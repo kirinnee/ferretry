@@ -44,8 +44,16 @@ import {
   LIMITS_TICK_MS,
   LimitsService,
   MANAGER_ENVIRONMENT_NAMES,
+  busAddressOf,
+  guardAwaiting,
+  placementSentence,
   probeEnforcement,
   type SessionSpawnFactsPort,
+  TmuxServerPlacement,
+  type TmuxServerPlacementOutcome,
+  type TmuxScopeFinding,
+  tmuxScopeFinding,
+  type TmuxServerScopeSlot,
 } from './lib/cgroups/index.ts';
 import { spawnFactsOf } from './spawn-facts.ts';
 import { type LimitsConfig, resolveLimits } from './lib/protocol/limits.ts';
@@ -65,7 +73,7 @@ import type {
 } from './lib/session/processes/ports.ts';
 import type { ProcessIncarnation } from './lib/protocol/process-incarnation.ts';
 import { SessionProcessService } from './lib/session/processes/service.ts';
-import { hasSessionArguments } from './lib/tmux/commands.ts';
+import { hasSessionArguments, startEmptyServerArguments } from './lib/tmux/commands.ts';
 import type { TmuxCommandPort } from './lib/tmux/contracts.ts';
 import { TmuxController } from './lib/tmux/controller.ts';
 
@@ -76,6 +84,10 @@ export interface ProcessesDeps {
   readonly kernel: KernelPorts;
   /** The daemon's private tmux server. */
   readonly tmux: TmuxCommandPort;
+  /** The same server through a port that never asks the scope slot (what the scope guard itself runs on). */
+  readonly plainTmux: TmuxCommandPort;
+  /** Where the guard that puts the server in its own scope is bound once the host's facts are known. */
+  readonly serverScope: TmuxServerScopeSlot;
   /** That server's socket (absolute): the attach proof hands it to the person at this machine. */
   readonly socketPath: string;
   /** Told of every key a person types into a ferret's pane in the Console; the runner reads it for the send path. */
@@ -130,6 +142,8 @@ export interface Processes {
   readonly limits: LaunchLimits;
   /** The read-only looks at a ferret's own pane the Warden takes (`liveness`, `paneBrowsers`). */
   readonly look: PaneLook;
+  /** The doctor's `tmux-scope` row. */
+  readonly scopeDoctor: () => Promise<TmuxScopeFinding | undefined>;
 }
 
 /** Every vault-scrubbed string in the Processes tab goes through ONE `Redaction.read` per answer (S17). */
@@ -277,8 +291,52 @@ export function buildProcesses(deps: ProcessesDeps): Processes {
     },
   });
 
+  // ─── the terminal server's own scope ────────────────────────────────────────────────────────────────────────────
+  // On the limits cadence whether or not limits are on: a pane killed by a daemon restart is lost work either way
+  // (`lib/cgroups/tmux-server.ts`). Only where a user manager can be asked: Linux, cgroup v2, a daemon that knows its
+  // own cgroup. Each different sentence is said once in the daemon log.
+  const serverPlacement = measured.then(host =>
+    host.platform === 'linux' && host.unifiedHierarchy && host.ownCgroup !== undefined
+      ? new TmuxServerPlacement({
+          ownCgroup: host.ownCgroup,
+          serverPid: async () => await new TmuxController(deps.plainTmux).serverPid(),
+          placement: new ProcCgroupPlacements(),
+          commands,
+          nonce,
+          busAddress: () => busAddressOf(hostNamedEnvironment(MANAGER_ENVIRONMENT_NAMES)),
+          startEmptyServer: async () => (await deps.plainTmux.execute(startEmptyServerArguments())).code === 0,
+          pause: async ms => await new Promise<void>(resolve => void after(ms, resolve)),
+          now: nowMs,
+        })
+      : undefined,
+  );
+  let toldPlacement: string | undefined;
+  const reportPlacement = (outcome: TmuxServerPlacementOutcome): void => {
+    const said = placementSentence(outcome);
+    if (said === undefined || said === toldPlacement) return;
+    toldPlacement = said;
+    if (outcome.kind === 'failed') log.warn(said);
+    else log.info(said);
+  };
+  // Bound NOW, not once the host's facts have been read: a command that starts the server in that first instant waits
+  // for the facts instead of passing unguarded. Where there is no placement (macOS, no user manager) it does nothing.
+  deps.serverScope.bind(guardAwaiting(serverPlacement, reportPlacement));
+  kernel.jobs.add({
+    id: 'tmux-server-placement',
+    schedule: { every: milliseconds(LIMITS_TICK_MS) },
+    run: async () => {
+      const placement = await serverPlacement;
+      if (placement === undefined) return;
+      reportPlacement(await placement.ensure());
+    },
+  });
+
   const handlers = processHandlers(processes, deps.ferrets);
+  /** The doctor's `tmux-scope` row: the latest look at the terminal server, asked of nothing (a doctor report starts no move). */
+  const scopeDoctor = async (): Promise<TmuxScopeFinding | undefined> =>
+    tmuxScopeFinding((await serverPlacement)?.latest());
   return {
+    scopeDoctor,
     routes: {
       'GET /v1/ferrets/:ferretId/processes': handlers.list,
       'GET /v1/ferrets/:ferretId/processes/:processId/output': handlers.output,

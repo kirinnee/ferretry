@@ -149,6 +149,7 @@ export function fakeRuntimes(): FakeRuntimes {
   return {
     list: async () => runtimes,
     get,
+    channel: async id => runtimes.find(runtime => runtime.id === id)?.channel,
     default: async () => defaultRuntime,
     resolve: async (id): Promise<ResolveResult> => {
       const wanted = id ?? defaultRuntime;

@@ -11,6 +11,7 @@ export * from './runtime.ts';
 export * from './scope.ts';
 export * from './service.ts';
 export * from './support.ts';
+export * from './tmux-server.ts';
 export * from './view.ts';
 export * from './watch.ts';
 export * from './product.ts';

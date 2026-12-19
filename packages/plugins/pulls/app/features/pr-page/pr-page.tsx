@@ -13,6 +13,7 @@ import { Conversation } from './conversation.tsx';
 import { FilesTab } from './files-tab.tsx';
 import { localTime } from './format.ts';
 import { PullHeader } from './header.tsx';
+import { MergeBar } from '../merge/merge-bar.tsx';
 
 export type PullTab = 'conversation' | 'files' | 'ci';
 type TabId = PullTab;
@@ -118,6 +119,7 @@ function Body({
     >
       <PullHeader pull={pull} />
       <ReviewButton open={pull.state === 'open'} />
+      <MergeBar address={address} client={client} onChanged={refresh} pull={pull} />
       <UnderlineTabs
         current={tab}
         label="Pull request"

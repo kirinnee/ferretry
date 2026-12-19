@@ -328,3 +328,16 @@ describe('the timeline through a pause and through main-thread clock reads (c60)
     expect(suspended).toEqual([false, true, true, false]);
   });
 });
+
+describe('the delay the canceller converged on (3454 fix 3)', () => {
+  test('is said only once the filter is warm: a cold one says nothing, so a chance correlation is never a path', () => {
+    const { canceller } = spy();
+    let warm = false;
+    const reference = createEchoReference({
+      canceller: { ...canceller, stats: () => ({ erleDb: 0, delayMs: 41.6, warm, seeds: 1 }) },
+    });
+    expect(reference.delayMs()).toBeUndefined();
+    warm = true;
+    expect(reference.delayMs()).toBe(41.6);
+  });
+});

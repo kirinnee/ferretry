@@ -8,18 +8,47 @@ import {
   type Started,
   type StartRefusal,
 } from '@ferretry/core-ferrets/contract';
+import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import { buildCodexLaunchArgv, codexCompactPrompt, codexExecChain } from '../../lib/index.ts';
+import {
+  appServerSocketPath,
+  protocolPaneCommand,
+  protocolWorkspaceArguments,
+  remoteAddress,
+} from '../../lib/app-server/launch.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
-import { settingsFlags } from '../../lib/settings.ts';
-import { CODEX_LAUNCH_SETTINGS, type HarnessConfig } from '../../../contract/index.ts';
-import { CODEX_QUESTIONS_OFF, codexFixedArguments, codexPermissionArguments } from '../../lib/fixed-layer.ts';
+import { settingsDocument, settingsFlags } from '../../lib/settings.ts';
+import { CODEX_LAUNCH_SETTINGS, type CodexLaunchSettingsRecord, type HarnessConfig } from '../../../contract/index.ts';
+import {
+  CODEX_QUESTIONS_OFF,
+  codexFixedArguments,
+  codexPermissionArguments,
+  codexToolsServerArguments,
+} from '../../lib/fixed-layer.ts';
 import { codexLaunchSettingsRecord } from '../../lib/launch-settings.ts';
-import { codexCorrelationArguments } from '../../lib/transcript/rollout.ts';
+import { codexCorrelationArguments, codexCorrelationServerArguments } from '../../lib/transcript/rollout.ts';
 import type { HarnessPart } from './context.ts';
+
+/**
+ * The servers the launch decides completely (`pin`), by name, as the config each is written with. Never the reserved
+ * `ferretry` name: that server is the launch's own (`codexToolsServerArguments`), and a profile cannot supply one.
+ */
+export function pinnedMcpServers(parts: LaunchSpec['parts']): Record<string, unknown> {
+  return Object.fromEntries(
+    parts.flatMap(part =>
+      part.kind === 'mcp' && part.pin === true && part.name !== FERRETRY_MCP_SERVER
+        ? [[part.name, part.config] as const]
+        : [],
+    ),
+  );
+}
 
 /** The Vault-resolved environment a launch passes on unopened. */
 type ChildEnvironment = RunSpec['env'];
+
+/** The two ways a Codex ferret is launched (`resolveChannel`): the plain TUI, or an app-server in the pane with the TUI joined to it. */
+type LaunchChannel = NonNullable<CodexLaunchSettingsRecord['channel']>;
 
 /** Starting, resuming and stopping a ferret through whichever runner Ferrets hands over. */
 export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
@@ -34,14 +63,16 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
   options,
 }) => {
   /**
-   * `CODEX_HOME` (and, for a pooled ferret, `CODEX_SQLITE_HOME`) is set by an `env` prefix: the Vault's environment is an
-   * opaque handle this code cannot add to.
+   * `CODEX_HOME` and `CODEX_SQLITE_HOME` are set by an `env` prefix: the Vault's environment is an opaque handle this
+   * code cannot add to. Both are ALWAYS set, so a value the pane's own environment already carries can never decide where
+   * Codex keeps its databases: `codex queue` reaches the running TUI only through one of them.
    */
   const command = async (
     spec: LaunchSpec,
     executable: string,
     permissionMode: HarnessConfig['permissionMode'],
-    sqliteHome: string | undefined,
+    sqliteHome: string,
+    channel: LaunchChannel,
     resume?: string,
   ): Promise<readonly string[]> => {
     const items = await settingsNow(spec.runtime);
@@ -49,30 +80,60 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     // tier) costs nothing extra, so it is passed as asked.
     const fast =
       spec.options?.fast === true && !(await options.fastVerified?.(spec.model)) ? undefined : spec.options?.fast;
+    // The ONE builder, for the TUI and (through its configuration overrides) for the app-server of a protocol launch.
+    const argv = buildCodexLaunchArgv({
+      executable,
+      settingsFlags: settingsFlags(items),
+      mcpServers: pinnedMcpServers(spec.parts),
+      compactPrompt: codexCompactPrompt(spec.ferret, compactionExtrasOf(spec.parts)),
+      harnessFlags: [
+        ...codexPermissionArguments(permissionMode),
+        ...codexFixedArguments(permissionMode, spec.folder),
+        // A TUI joined to a server refuses `--add-dir`: on a protocol launch the SERVER declares the root instead.
+        ...(channel === 'protocol' ? [] : codexCorrelationArguments(spec.home)),
+        ...CODEX_QUESTIONS_OFF,
+        ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
+      ],
+      ...(resume === undefined ? {} : { resume }),
+      ...(spec.model === undefined ? {} : { model: spec.model }),
+      ...(spec.effort === undefined ? {} : { effort: spec.effort }),
+      // The recorded start's fast mode, on every launch (a start, a resume, a revive all rebuild the spec from the
+      // ferret's details). Unset (or priority nobody verified) passes nothing, so Codex's own tier stays in charge.
+      ...(fast === undefined ? {} : { fast }),
+      ...(channel === 'protocol' ? { remote: remoteAddress(appServerSocketPath(spec.home)) } : {}),
+    });
+    const workspace =
+      channel === 'protocol'
+        ? protocolWorkspaceArguments(
+            argv,
+            (settingsDocument(items).sandbox_workspace_write as { writable_roots?: unknown } | undefined)
+              ?.writable_roots,
+          )
+        : undefined;
     return [
       'env',
       `CODEX_HOME=${spec.home}`,
-      ...(sqliteHome === undefined ? [] : [`CODEX_SQLITE_HOME=${sqliteHome}`]),
+      `CODEX_SQLITE_HOME=${sqliteHome}`,
       // Ferretry's own copy needs its `codex-path` (rg, ...) first on PATH, as Codex's npm launcher puts it; no other copy does.
       ...pinnedLaunchPrefix(executable),
-      ...buildCodexLaunchArgv({
-        executable,
-        settingsFlags: settingsFlags(items),
-        compactPrompt: codexCompactPrompt(spec.ferret, compactionExtrasOf(spec.parts)),
-        harnessFlags: [
-          ...codexPermissionArguments(permissionMode),
-          ...codexFixedArguments(permissionMode, spec.folder),
-          ...codexCorrelationArguments(spec.home),
-          ...CODEX_QUESTIONS_OFF,
-        ],
-        ...(resume === undefined ? {} : { resume }),
-        ...(spec.model === undefined ? {} : { model: spec.model }),
-        ...(spec.effort === undefined ? {} : { effort: spec.effort }),
-        // The recorded start's fast mode, on every launch (a start, a resume, a revive all rebuild the spec from the
-        // ferret's details). Unset (or priority nobody verified) passes nothing, so Codex's own tier stays in charge.
-        ...(fast === undefined ? {} : { fast }),
-      }),
+      ...(workspace === undefined
+        ? argv
+        : protocolPaneCommand({
+            argv: workspace.argv,
+            serverArgv: argv,
+            home: spec.home,
+            serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
+          })),
     ];
+  };
+
+  /** The channel this launch runs on. Total: no answer, a refusal or anything but `protocol` is `typed`, today's launch. */
+  const channelNow = async (runtime: string | undefined): Promise<LaunchChannel> => {
+    try {
+      return (await options.channel?.(runtime)) === 'protocol' ? 'protocol' : 'typed';
+    } catch {
+      return 'typed';
+    }
   };
 
   const launch = async (
@@ -86,11 +147,27 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     const location = await locate();
     if (location.outcome !== 'located') return err('unavailable');
     await ensureHome(spec);
-    const sqliteHome = await poolHistory(spec.ferret);
-    const argv = await command(spec, location.path, permissionMode, sqliteHome, harnessConversation);
+    // The pool's database folder for a pooled ferret; Codex's own default (its home) otherwise, said out loud.
+    const pooledSqlite = await poolHistory(spec.ferret);
+    // Read FRESH at every launch (a start, a resume, a revive): a runtime changed since the last one is followed now.
+    const channel = await channelNow(spec.runtime);
+    const argv = await command(
+      spec,
+      location.path,
+      permissionMode,
+      pooledSqlite ?? spec.home,
+      channel,
+      harnessConversation,
+    );
     const execChain = codexExecChain(location.path);
     await rollouts.launched(spec, harnessConversation);
-    await recordLaunchSettings(spec.ferret, permissionMode, spec.runtime);
+    await recordLaunchSettings(
+      spec.ferret,
+      permissionMode,
+      spec.runtime,
+      pooledSqlite === undefined ? 'own' : 'pooled',
+      channel,
+    );
     const running =
       harnessConversation === undefined
         ? await runner.start({ ferret: spec.ferret, command: argv, cwd: spec.folder, env, execChain, harness: 'codex' })
@@ -104,20 +181,25 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
   };
 
   /**
-   * Records what this launch runs under, before the process starts (W2-c). A launch never fails over it: when the record
-   * cannot be written, the one an earlier launch left is removed, so the answer for this process is `unknown` and never
-   * an older launch's.
+   * Records what this launch runs under, before the process starts (W2-c), where it put Codex's databases
+   * (`CODEX_SQLITE_HOME`) included: the one place that decision is kept, read back by `inject`. A launch never fails over it: when the record cannot be
+   * written, the one an earlier launch left is removed, so the answer for this process is `unknown` and never an older
+   * launch's (an `inject` then types the message instead of queueing it into a database it cannot name).
    */
   const recordLaunchSettings = async (
     ferret: FerretId,
     permissionMode: HarnessConfig['permissionMode'],
     runtime: string | undefined,
+    sqlite: 'pooled' | 'own',
+    channel: LaunchChannel,
   ): Promise<void> => {
     const record = codexLaunchSettingsRecord(
       permissionMode,
       await settingsNow(runtime),
       await hooksNow(runtime),
       runtime,
+      sqlite,
+      channel,
     );
     try {
       await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, ferret);

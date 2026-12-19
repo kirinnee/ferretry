@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import type { AuditDraft } from '@ferretry/core-gate/contract';
 import type { CallContext } from '@ferretry/kernel/contract';
 import { MAX_PROJECT_JOBS, type ProjectInfo, ProjectPathMustBeAbsoluteMessage } from '../../../contract/index.ts';
 import { listRoute, registerRoute, renameRoute } from '../../../daemon/lib/routes.ts';
@@ -234,6 +235,126 @@ describe('POST /v1/projects at the home folder', () => {
     const added = answer(await route(callWith({ kind: 'existing-folder', path: '/home/owner/x' })));
     expect(added.status).toBe(200);
     const refused = await failure(() => route(callWith({ kind: 'existing-folder', path: '/home/owner' })));
-    expect([refused.status, refused.code]).toEqual([422, 'project_registration_failed']);
+    expect([refused.status, refused.code]).toEqual([422, 'home_folder']);
+  });
+
+  const asPerson = { credential: { tokenClass: 'device' }, actor: 'device:phone' };
+  const asFerret = { credential: { tokenClass: 'ferret', ferret: 'f1' }, actor: 'ferret:f1' };
+  const withStanding = (body: unknown, standing: object): CallContext =>
+    ({ ...(callWith(body) as object), ...standing }) as unknown as CallContext;
+  const audited = () => {
+    const lines: AuditDraft[] = [];
+    return {
+      lines,
+      deps: {
+        home: async () => '/home/owner',
+        record: () => async (draft: AuditDraft) => {
+          lines.push(draft);
+        },
+        log: { error: () => {} },
+      },
+    };
+  };
+
+  test('the home folder is refused without a confirmation, in the owner’s sentence, and nothing is registered', async () => {
+    const { registry } = over(home);
+    const refused = await failure(() =>
+      registerRoute(registry, testJobs())(callWith({ kind: 'existing-folder', path: '/home/owner' })),
+    );
+    expect([refused.status, refused.code]).toEqual([422, 'home_folder']);
+    expect(refused.message).toBe(
+      'This is your whole home folder. Ferrets and paired devices could see every file in it. Pick a project folder inside it instead.',
+    );
+    expect(await registry.list()).toEqual([]);
+  });
+
+  test('the folder above the home is the same choice', async () => {
+    const { registry } = over([...home, '/home']);
+    const refused = await failure(() =>
+      registerRoute(registry, testJobs())(callWith({ kind: 'existing-folder', path: '/home' })),
+    );
+    expect(refused.code).toBe('home_folder');
+  });
+
+  test('a person who confirms registers the home folder, and one audit line says so', async () => {
+    const { registry } = over(home);
+    const { lines, deps } = audited();
+    const done = answer(
+      await registerRoute(
+        registry,
+        testJobs(),
+        deps,
+      )(withStanding({ kind: 'existing-folder', path: '/home/owner', confirmHome: true }, asPerson)),
+    );
+    expect(done.status).toBe(200);
+    expect(done.json).toMatchObject({ path: '/home/owner' });
+    expect(lines).toHaveLength(1);
+    expect(String(lines[0]?.event)).toContain('project.home-registered');
+    expect(lines[0]?.detail).toEqual({ folder: '/home/owner' });
+  });
+
+  test('an audit line that cannot be written is logged, and the registration the person asked for still stands', async () => {
+    const { registry } = over(home);
+    const logged: string[] = [];
+    const done = answer(
+      await registerRoute(registry, testJobs(), {
+        home: async () => '/home/owner',
+        record: () => async () => {
+          throw new Error('audit store is full');
+        },
+        log: { error: message => logged.push(message) },
+      })(withStanding({ kind: 'existing-folder', path: '/home/owner', confirmHome: true }, asPerson)),
+    );
+    expect(done.status).toBe(200);
+    expect(logged).toEqual(['a home-folder project was registered and its audit line could not be written']);
+    expect(await registry.list()).toHaveLength(1);
+  });
+
+  test('with no Gate there is nothing to audit with: the registration still stands', async () => {
+    const { registry } = over(home);
+    const done = answer(
+      await registerRoute(registry, testJobs(), {
+        home: async () => '/home/owner',
+        record: () => undefined,
+        log: { error: () => {} },
+      })(withStanding({ kind: 'existing-folder', path: '/home/owner', confirmHome: true }, asPerson)),
+    );
+    expect(done.status).toBe(200);
+  });
+
+  test('a ferret that sends the confirmation is refused outright, and nothing is registered or audited', async () => {
+    const { registry } = over(home);
+    const { lines, deps } = audited();
+    const refused = await failure(() =>
+      registerRoute(
+        registry,
+        testJobs(),
+        deps,
+      )(withStanding({ kind: 'existing-folder', path: '/home/owner', confirmHome: true }, asFerret)),
+    );
+    expect([refused.status, refused.code]).toEqual([403, 'home_folder_person_only']);
+    expect(await registry.list()).toEqual([]);
+    expect(lines).toEqual([]);
+  });
+
+  test('confirming a folder INSIDE the home is allowed and writes no home audit line', async () => {
+    const { registry } = over(home);
+    const { lines, deps } = audited();
+    const done = answer(
+      await registerRoute(
+        registry,
+        testJobs(),
+        deps,
+      )(withStanding({ kind: 'existing-folder', path: '/home/owner/x', confirmHome: true }, asPerson)),
+    );
+    expect(done.status).toBe(200);
+    expect(lines).toEqual([]);
+  });
+
+  test('the port other plugins call never confirms: register(request) alone refuses the home folder', async () => {
+    const { registry } = over(home);
+    const refused = await registry.register({ kind: 'existing-folder', path: '/home/owner', confirmHome: true });
+    expect(refused.ok).toBe(false);
+    expect(refused.ok ? undefined : refused.error.code).toBe('home_folder');
   });
 });

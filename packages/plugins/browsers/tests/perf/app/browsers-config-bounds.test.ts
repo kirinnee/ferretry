@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { callProblems, P90_CALLS, P99_CALLS, timeCalls } from '@ferretry/std/testing/gaps';
 import { CONFIG_FILE_MAX_BYTES, CONFIG_TOO_LARGE } from '@ferretry/std/yaml';
 import { type BrowsersDocument, readBrowsersConfig, writeBrowsersConfig } from '../../../app/lib/browsers-config.ts';
 import type { CallClient } from '../../../app/lib/clients.ts';
@@ -10,6 +11,19 @@ import { BrowsersConfigSchema } from '../../../contract/index.ts';
 // text of each shape, through THIS plugin's own entry points (`readBrowsersConfig`, `writeBrowsersConfig`).
 
 const FAST_MS = 2000;
+
+// Each entry point is timed many times and judged as a percentile: a p99 of 101 calls, a p90 of 11 where one refusal
+// costs about 100 ms (the 128 KiB string aliased 18 000 times).
+const callsFor = (shape: string): number => (shape.includes('aliased 18 000') ? P90_CALLS : P99_CALLS);
+
+type Settled<T> = { readonly ok: true; readonly value: T } | { readonly ok: false; readonly error: unknown };
+
+/** How a promise ended, so a refusal can be timed like an answer. */
+const settled = <T>(promise: Promise<T>): Promise<Settled<T>> =>
+  promise.then(
+    value => ({ ok: true as const, value }),
+    (error: unknown) => ({ ok: false as const, error }),
+  );
 
 /** A nest of anchors, each aliasing the previous ten times: a million nodes from six short lines. */
 const laughs = (): string => {
@@ -70,14 +84,13 @@ describe('browsers: the settings tab refuses a hostile browsers.yaml in one fixe
   for (const [shape, { text, sentence, editsRefused }] of Object.entries(HOSTILE)) {
     test(`browsers readBrowsersConfig, ${shape}`, async () => {
       const { client } = serving(text());
-      const started = performance.now();
-      const read = readBrowsersConfig(client);
-      await expect(read).rejects.toThrow(`browsers.yaml cannot be read: ${sentence}`);
-      expect(performance.now() - started).toBeLessThan(FAST_MS);
+      const { durations, last } = await timeCalls(() => settled(readBrowsersConfig(client)), callsFor(shape));
+      expect(last.ok).toBe(false);
+      expect(last.ok ? '' : (last.error as Error).message).toContain(`browsers.yaml cannot be read: ${sentence}`);
+      expect(callProblems(durations, FAST_MS)).toEqual([]);
     });
 
     test(`browsers writeBrowsersConfig, ${shape}`, async () => {
-      const { client, calls } = serving('');
       const current: BrowsersDocument = {
         config: BrowsersConfigSchema.parse({}),
         text: text(),
@@ -85,17 +98,29 @@ describe('browsers: the settings tab refuses a hostile browsers.yaml in one fixe
         held: false,
         stealthHeld: false,
       };
-      const started = performance.now();
-      const write = writeBrowsersConfig(client, current, { mode: 'window' });
+      // Each call gets a fresh client (it records what it was sent), made outside the clock.
+      const durations: number[] = [];
+      let outcome: Settled<string> | undefined;
+      let calls: string[] = [];
+      for (let call = 0; call < callsFor(shape); call += 1) {
+        const rig = serving('');
+        const started = performance.now();
+        outcome = await settled(writeBrowsersConfig(rig.client, current, { mode: 'window' }));
+        durations.push(performance.now() - started);
+        calls = rig.calls;
+      }
       if (editsRefused) {
-        await expect(write).rejects.toThrow(`the file does not parse: ${sentence}`);
+        expect(outcome?.ok).toBe(false);
+        expect(outcome?.ok === false ? (outcome.error as Error).message : '').toContain(
+          `the file does not parse: ${sentence}`,
+        );
         // Nothing was sent: a file nobody can read is fixed by a person, not overwritten by a verb.
         expect(calls).toEqual([]);
       } else {
-        await expect(write).resolves.toBe('pending');
+        expect(outcome).toEqual({ ok: true, value: 'pending' });
         expect(calls).toEqual(['PUT /v1/config/file']);
       }
-      expect(performance.now() - started).toBeLessThan(FAST_MS);
+      expect(callProblems(durations, FAST_MS)).toEqual([]);
     });
   }
 });

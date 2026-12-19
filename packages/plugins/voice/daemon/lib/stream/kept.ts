@@ -30,6 +30,8 @@ export interface KeptEntry {
   readonly streamId: string;
   readonly turn: number;
   readonly words: string;
+  /** The voice-mode session the words were spoken in; the first turn's Send carries the ON marker for it. */
+  readonly session?: string | undefined;
   readonly until: number;
   state: 'kept' | 'sending' | 'sent';
 }
@@ -44,7 +46,12 @@ export class KeptStore {
   private readonly entries = new Map<string, KeptEntry>();
 
   /** Keeps these words for (device, ferret), replacing any older entry. `false` when they are over the cap (nothing is kept). */
-  keep(device: string, ferretId: string, kept: Pick<KeptWords, 'streamId' | 'turn' | 'words'>, nowMs: number): boolean {
+  keep(
+    device: string,
+    ferretId: string,
+    kept: Pick<KeptWords, 'streamId' | 'turn' | 'words'> & { readonly session?: string | undefined },
+    nowMs: number,
+  ): boolean {
     this.sweep(nowMs);
     if (kept.words.trim() === '' || utf8Bytes(kept.words) > KEPT_WORDS_MAX_BYTES) return false;
     const key = keyOf(device, ferretId);
@@ -192,13 +199,18 @@ function sendKeptRoute(deps: KeptDeps): RouteHandler {
     // A second tap while the first is still in flight: the same id would dedup, but it is one audit record, so wait it out.
     if (entry.state === 'sending') throw new ApiError(409, 'That message is being sent.', 'send_in_progress');
     entry.state = 'sending';
+    // The first words of a voice-mode session carry the ON marker, here as on a live turn, unless the ferret was already told.
+    const { session } = entry;
+    const announce = session !== undefined && deps.registry.claimAnnounced(ferretId, session, deps.clock.nowMs());
     let accepted = false;
     try {
-      accepted = (await send(ferretId, formatSpokenTurn(entry.words), `${entry.streamId}:${entry.turn}`)).ok;
+      const message = formatSpokenTurn(entry.words, undefined, announce);
+      accepted = (await send(ferretId, message, `${entry.streamId}:${entry.turn}`)).ok;
     } catch {
       accepted = false;
     }
     if (!accepted) {
+      if (announce && session !== undefined) deps.registry.releaseAnnounced(ferretId, session);
       entry.state = 'kept';
       deps.log.info('voice.kept.send_refused', { turn });
       throw new ApiError(502, 'The machine could not hand that message to the ferret.', 'send_refused');

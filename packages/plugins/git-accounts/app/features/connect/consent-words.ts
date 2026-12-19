@@ -44,6 +44,15 @@ export const GPG_CONSENT_ITEM: ConsentItem = {
   text: 'add the signing key and remove it when you disconnect. GitHub gives this permission over **all** GPG keys on the account; Ferretry only removes keys it registered.',
 };
 
+/** Only when the person ticks "instant updates": a wider consent, said as one. */
+export const WEBHOOK_CONSENT_ITEM: ConsentItem = {
+  title: 'Manage repository webhooks',
+  scopes: ['admin:repo_hook'],
+  text: 'add and remove the webhook that tells Ferretry a PR or CI run changed. GitHub gives this permission over **all** webhooks on repositories you administer; Ferretry only removes hooks it made.',
+};
+
+export const WEBHOOK_CHOICE = 'Also allow instant PR and CI updates (a wider consent)';
+
 export const CONSENT_MEANING_HEADING = 'What this means:';
 
 export const CONSENT_MEANING =

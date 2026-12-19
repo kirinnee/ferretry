@@ -23,7 +23,7 @@ import { readChatTasksUrl } from '../lib/board-chat-url.ts';
 import { ferretNamer } from '../lib/board-present.ts';
 import { THIS_MACHINE } from '../lib/machine.ts';
 import { navigateTo, replaceTo } from '../lib/navigate.ts';
-import { boardTaskPath, boardPath, taskPagePath, projectLanesPath } from '../lib/paths.ts';
+import { boardTaskPath, boardPath, taskPagePath } from '../lib/paths.ts';
 import { BoardPage } from './board-page.tsx';
 import { createBoardSettings } from './board-settings.tsx';
 import { LaneEditorPage } from './lane-editor.tsx';
@@ -32,6 +32,7 @@ import { TaskEmbed } from './embed.tsx';
 import { BoardDetail } from './detail/board-detail.tsx';
 import { useLocationSearch } from './location.ts';
 import { taskProse } from './prose.tsx';
+import { TaskReferences } from './task-references.tsx';
 import { type BoardRuntime, boardRuntimeOf, type FerretRow } from './runtime.ts';
 
 const MACHINE = { connection: THIS_MACHINE, name: 'This machine' } as const;
@@ -111,17 +112,8 @@ const boardScreen = (runtime: BoardRuntime): AppComponent<ScreenProps> =>
         store={runtime.store}
       />
     );
-    if (named === undefined || openTask !== null) return page;
-    return (
-      <>
-        <p data-board-lanes-link={named}>
-          <RouteLink onNavigate={navigateTo} to={projectLanesPath(named)}>
-            Edit lanes
-          </RouteLink>
-        </p>
-        {page}
-      </>
-    );
+    // The nine Work lanes are fixed, so a project's board offers no "Edit lanes" link; the editor stays at `?lanes=1` until it is retired.
+    return page;
   };
 
 /** One task on a page of its own: `/task/:id`, and `/card/:id` while it moves the address. */
@@ -220,14 +212,20 @@ const taskProgress = (runtime: BoardRuntime): AppComponent<PanelProps> =>
     const parts = writtenProgressParts(state.task.progress);
     if (parts.length === 0) return <p role="status">{formatTaskRef({ id })} has no progress yet.</p>;
     return (
-      <section aria-label={`Progress of ${formatTaskRef({ id })}`} className="fy-card__status" data-card-progress={id}>
-        {parts.map(part => (
-          <div className="fy-card__status-part" data-progress-part={part.key} key={part.key}>
-            <h5 className="fy-card__status-label">{part.label}</h5>
-            {taskProse(part.text)}
-          </div>
-        ))}
-      </section>
+      <TaskReferences connection={THIS_MACHINE} onNavigate={navigateTo} store={runtime.store}>
+        <section
+          aria-label={`Progress of ${formatTaskRef({ id })}`}
+          className="fy-card__status"
+          data-card-progress={id}
+        >
+          {parts.map(part => (
+            <div className="fy-card__status-part" data-progress-part={part.key} key={part.key}>
+              <h5 className="fy-card__status-label">{part.label}</h5>
+              {taskProse(part.text)}
+            </div>
+          ))}
+        </section>
+      </TaskReferences>
     );
   };
 

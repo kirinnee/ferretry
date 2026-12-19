@@ -12,12 +12,14 @@ import type { SocketDownstream } from '@ferretry/kernel/contract';
 import { startShaper, type LinkProfile, type Shaper } from '../../../../../../scripts/test/shaper/index.ts';
 import { decodeDownlinkUnit, type LinkClass } from '../../../contract/index.ts';
 import { realCodecs } from '../../support/daemon/stream-codec.ts';
-import type { ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
+import type { KeywordThread, ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
+import { KeywordEngine } from '../../../daemon/lib/engine/keyword-engine.ts';
+import { KEYWORD_LINES, type KeywordPort } from '../../../daemon/lib/stream/keyword-spotter.ts';
 import { replyNativeThreads, REPLY_FILES } from '../../../daemon/lib/reply/catalog.ts';
 import { ReplyVoiceEngine } from '../../../daemon/lib/reply/engine.ts';
 import { nativeTargetFor, type NativeParts } from '../../../daemon/lib/native/catalog.ts';
-import { VoiceStream } from '../../../daemon/lib/stream/session.ts';
+import { VoiceStream, type StreamParts } from '../../../daemon/lib/stream/session.ts';
 import { DiskFiles, nativeFor, nativeHost } from '../disk-files.ts';
 import type { RigLog } from './scene.tsx';
 
@@ -46,6 +48,8 @@ const afterClock = { after: (delay: unknown, fn: () => void) => realClock.after(
 
 export interface Engines {
   readonly speech: SpeechEngine;
+  /** The keyword spotter, when the rig is asked for one (`FY_VOICE_KWS=1`): a stream's, as the daemon's own feature opens it. */
+  readonly spotter?: () => Promise<KeywordPort | undefined>;
   readonly reply: ReplyVoiceEngine;
   stop(): Promise<void>;
 }
@@ -87,12 +91,30 @@ export async function startEngines(): Promise<Engines> {
   // Load both models now (the first stream of a real machine pays this once; the rig must not time it inside a phone session).
   await speech.transcribe(new Float32Array(16_000));
   await reply.warm();
+  // The keyword spotter (`FY_VOICE_KWS=1`): the native library from `FY_VOICE_NATIVE_DIR` and the model files from `FY_VOICE_KWS_DIR`, one file
+  // per role, in a speech thread of the same host (what the daemon's engine feature does).
+  const keywords =
+    process.env.FY_VOICE_KWS === '1'
+      ? new KeywordEngine({
+          http: { request: async url => await fetch(url, { redirect: 'manual' }) },
+          clock: afterClock as never,
+          engineFiles: new DiskFiles(process.env.FY_VOICE_NATIVE_DIR ?? '/tmp/claude-1000/c59-acc/speech'),
+          files: new DiskFiles(process.env.FY_VOICE_KWS_DIR ?? '/tmp/claude-1000/kws-build-dl/model'),
+          native: nativeFor(undefined),
+          start: () => nativeHost('speech') as KeywordThread,
+          keywords: KEYWORD_LINES,
+          enabled: () => true,
+          log: { info: () => undefined, warn: message => process.stderr.write(`kws: ${message}\n`) },
+        })
+      : undefined;
   return {
     speech,
+    ...(keywords === undefined ? {} : { spotter: async () => await keywords.open() }),
     reply,
     stop: async () => {
       await speech.unload();
       await reply.unload();
+      await keywords?.unload();
     },
   };
 }
@@ -131,10 +153,12 @@ export interface Bridge {
   stop(): void;
 }
 
-/** Builds the scene bundle once. */
-export async function buildScene(work: string): Promise<{ css: string; js: string }> {
+/** Builds the scene bundle once: `./scene.tsx` of `from` (this folder by default; another rig builds its own). */
+export async function buildScene(work: string, from: string = import.meta.dir): Promise<{ css: string; js: string }> {
   const built = Bun.spawn([process.execPath, sceneBuilder, '--out', join(work, 'scene'), '--entry', './scene.tsx'], {
-    cwd: import.meta.dir,
+    cwd: from,
+    // The scene cache is keyed by files a rig's own scene is not among: an edited scene must never be served its older bundle.
+    env: { ...process.env, FY_FIXTURE_CACHE: 'off' },
     stderr: 'pipe',
     stdout: 'pipe',
   });
@@ -160,7 +184,17 @@ const RIG_CLASS: LinkClass = 'a';
 /** Reads a downlink frame of the class: its snapshot and the Opus packets of its audio area. */
 export const snapshotOf = (frame: Uint8Array, linkClass: LinkClass = RIG_CLASS) => decodeDownlinkUnit(linkClass, frame);
 
-export function startBridge(engines: Engines, scene: { css: string; js: string }, onLoopEvent?: () => void): Bridge {
+/** What the stream logs (its own codes and counts, never a word), for a rig that keeps a log. */
+export type StreamLog = (message: string, fields?: Record<string, string | number | boolean>) => void;
+
+export function startBridge(
+  engines: Engines,
+  scene: { css: string; js: string },
+  onLoopEvent?: () => void,
+  streamLog?: StreamLog,
+  /** Parts of the stream a rig adds or replaces (the speaker lock's embedder): none for the rigs that do not measure it. */
+  extraParts?: Partial<StreamParts>,
+): Bridge {
   let stamps = freshStamps();
   let streamId = 'rig';
   let rows: { n: number; id: string; text: string }[] = [];
@@ -210,6 +244,7 @@ export function startBridge(engines: Engines, scene: { css: string; js: string }
         const stream = new VoiceStream({
           engine: engines.speech,
           reply: engines.reply,
+          spotter: engines.spotter,
           clock: realClock as never,
           codecs: realCodecs(),
           downstream,
@@ -224,7 +259,8 @@ export function startBridge(engines: Engines, scene: { css: string; js: string }
           recordSent: () => undefined,
           claimFerret: () => () => undefined,
           onEnd: () => undefined,
-          log: { info: () => undefined },
+          log: { info: (message, fields) => streamLog?.(message, fields) },
+          ...extraParts,
         });
         streams.set(ws, stream);
         // A speak frame arms the next reply sound to be stamped as the first one out.

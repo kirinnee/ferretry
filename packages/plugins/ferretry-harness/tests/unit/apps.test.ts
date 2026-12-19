@@ -70,6 +70,7 @@ async function fixture(
     send: async () => 'handed',
     session: async () => 's',
     records: async (id, limit) => (records[id] ?? []).slice(-limit),
+    draft: () => undefined,
     ...(options.noRequest === true
       ? {}
       : {

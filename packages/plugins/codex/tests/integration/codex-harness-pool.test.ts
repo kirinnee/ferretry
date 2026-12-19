@@ -1,7 +1,8 @@
 /**
  * The Codex harness on the shared history pool, over the REAL kernel roots: a launch links the history entries and runs
  * Codex with `CODEX_SQLITE_HOME` in the pool; a ferret that already holds a real `sessions` folder has it merged in; and a
- * pooling that cannot be made lets the launch go on unpooled, with no `CODEX_SQLITE_HOME` and one sentence.
+ * pooling that cannot be made lets the launch go on unpooled, with `CODEX_SQLITE_HOME` at the ferret's own home and one
+ * sentence.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, link, lstat, mkdir, mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises';
@@ -41,6 +42,8 @@ async function world(
     afterMove?: () => void;
     refuseSqlite?: boolean;
   } = {},
+  /** How many more looks at a ferret home's `sessions` fail (a launch-time fault). */
+  fault = { sessionsLooks: 0 },
 ) {
   const parent = await mkdtemp(join(tmpdir(), 'ferretry-codex-harness-pool-'));
   parents.push(parent);
@@ -83,6 +86,13 @@ async function world(
       if (name !== 'agent-homes') return home;
       return {
         ...home,
+        async lstat(path) {
+          if (fault.sessionsLooks > 0 && path.endsWith('/sessions')) {
+            fault.sessionsLooks -= 1;
+            throw new Error('synthetic look fault');
+          }
+          return await home.lstat(path);
+        },
         async moveToHistoryPool(from, pool, to) {
           moves.push({ from, to });
           await options.beforeMove?.(from, to);
@@ -93,8 +103,16 @@ async function world(
     },
   };
   const said: string[] = [];
+  /** Every `codex queue` child `inject` ran, and its environment. */
+  const queueRuns: { args: readonly string[]; env: unknown }[] = [];
   const kernel = {
     roots,
+    spawn: {
+      run: async (_program: string, args: readonly string[], options?: { env?: unknown }) => {
+        queueRuns.push({ args, env: options?.env });
+        return { exitCode: 0, signal: null, stderr: '', stdout: `Queued message 0197-aa for thread ${args[2]}\n` };
+      },
+    },
     state: state.createStatePort({
       home,
       pluginId: 'codex',
@@ -136,7 +154,7 @@ async function world(
       instructions: [],
       parts: [],
     }) as unknown as LaunchSpec;
-  return { harness, runner, seen, said, agent, pool, specOf, moves, parent };
+  return { harness, runner, seen, said, agent, pool, specOf, moves, parent, queueRuns, fault };
 }
 
 const exists = async (path: string) => (await lstat(path).catch(() => undefined)) !== undefined;
@@ -160,6 +178,61 @@ describe('the Codex harness and the shared history pool', () => {
     expect(w.said).toEqual([]);
   });
 
+  for (const pooled of [true, false]) {
+    test(`inject queues into the database the launch ran Codex on (${pooled ? 'the pool’s' : 'the home’s own'})`, async () => {
+      // 16 Dec 2026 (Codex 0.170.0): the TUI read the pool's queue_1.sqlite while `codex queue` wrote the home's, so two
+      // messages Codex acknowledged never reached the idle ferret.
+      const w = await world({ pooled });
+      const spec = w.specOf('f1');
+      expect((await w.harness.start(spec, w.runner, {} as never)).ok).toBe(true);
+      const id = '019fab95-c49a-7843-b42f-40a6390eefc3';
+      const day = pooled ? w.pool('sessions/2026/11/16') : join(w.agent('f1'), 'sessions/2026/11/16');
+      await mkdir(day, { recursive: true });
+      const meta = {
+        id,
+        cwd: '/work/project',
+        runtime_workspace_roots: [`${spec.home}/codex-correlation/unreachable`],
+      };
+      await writeFile(
+        join(day, `rollout-2026-11-16T12-00-00-${id}.jsonl`),
+        `${JSON.stringify({ timestamp: '2026-11-16T12:00:00.000Z', type: 'session_meta', payload: meta })}\n`,
+      );
+      expect(await w.harness.inject?.(spec.ferret, 'the second message')).toBe('handed');
+      const launchedWith = (w.seen[0]?.command ?? []).filter(part => /^CODEX_(HOME|SQLITE_HOME)=/u.test(part));
+      const queuedWith = Object.entries(w.queueRuns[0]?.env ?? {}).map(([key, value]) => `${key}=${String(value)}`);
+      expect(queuedWith).toEqual(launchedWith);
+      // Always set, to the pool's folder or to the home Codex would have used anyway.
+      expect(queuedWith).toContain(`CODEX_SQLITE_HOME=${pooled ? w.pool('sqlite') : w.agent('f1')}`);
+    });
+  }
+
+  test('a launch whose look at sessions failed ran Codex on its OWN database, and inject queues there, not into the pool of a stale link', async () => {
+    // The first launch pooled the ferret (`sessions` is a link). A later launch could not look at `sessions`, so it went on
+    // unpooled: the TUI reads the home's own queue_1.sqlite, while the link still says "pooled". The launch's recorded
+    // choice decides, never the link.
+    const w = await world();
+    const spec = w.specOf('f1');
+    expect((await w.harness.start(spec, w.runner, {} as never)).ok).toBe(true);
+    expect((await lstat(join(w.agent('f1'), 'sessions'))).isSymbolicLink()).toBe(true);
+    w.fault.sessionsLooks = 1;
+    expect((await w.harness.start(spec, w.runner, {} as never)).ok).toBe(true);
+    expect(w.fault.sessionsLooks).toBe(0);
+    expect((await lstat(join(w.agent('f1'), 'sessions'))).isSymbolicLink()).toBe(true);
+    const launchedWith = (w.seen[1]?.command ?? []).filter(part => /^CODEX_(HOME|SQLITE_HOME)=/u.test(part));
+    expect(launchedWith).toEqual([`CODEX_HOME=${w.agent('f1')}`, `CODEX_SQLITE_HOME=${w.agent('f1')}`]);
+    const id = '019fab95-c49a-7843-b42f-40a6390eefc3';
+    const day = w.pool('sessions/2026/11/16');
+    await mkdir(day, { recursive: true });
+    const meta = { id, cwd: '/work/project', runtime_workspace_roots: [`${spec.home}/codex-correlation/unreachable`] };
+    await writeFile(
+      join(day, `rollout-2026-11-16T12-00-00-${id}.jsonl`),
+      `${JSON.stringify({ timestamp: '2026-11-16T12:00:00.000Z', type: 'session_meta', payload: meta })}\n`,
+    );
+    expect(await w.harness.inject?.(spec.ferret, 'the second message')).toBe('handed');
+    const queuedWith = Object.entries(w.queueRuns[0]?.env ?? {}).map(([key, value]) => `${key}=${String(value)}`);
+    expect(queuedWith).toEqual(launchedWith);
+  });
+
   test('a ferret that already holds a real sessions folder has it moved into the pool, and the other ferret reads it', async () => {
     const w = await world();
     await mkdir(join(w.agent('f1'), 'sessions/2026/11/16'), { recursive: true });
@@ -171,11 +244,11 @@ describe('the Codex harness and the shared history pool', () => {
     expect(w.said.filter(message => message.includes('history'))).toEqual([]);
   });
 
-  test('with no pool the launch goes on unpooled: no CODEX_SQLITE_HOME, nothing linked, one sentence', async () => {
+  test('with no pool the launch goes on unpooled: CODEX_SQLITE_HOME is the ferret’s own home, nothing linked, one sentence', async () => {
     const w = await world({ pooled: false });
     const started = await w.harness.start(w.specOf('f1'), w.runner, {} as never);
     expect(started.ok).toBe(true);
-    expect(w.seen[0]?.command.some(part => part.startsWith('CODEX_SQLITE_HOME='))).toBe(false);
+    expect(w.seen[0]?.command).toContain(`CODEX_SQLITE_HOME=${w.agent('f1')}`);
     expect((await lstat(join(w.agent('f1'), 'sessions')).catch(() => undefined))?.isSymbolicLink()).not.toBe(true);
     expect(w.said.filter(message => message.includes('its own history'))).toHaveLength(1);
   });
@@ -206,7 +279,8 @@ describe('the Codex harness and the shared history pool', () => {
       expect(resumed.ok).toBe(true);
       expect(w.seen).toHaveLength(1);
       expect(w.seen[0]?.command).toContain(id);
-      expect(w.seen[0]?.command.some(part => part.startsWith('CODEX_SQLITE_HOME='))).toBe(false);
+      expect(w.seen[0]?.command).toContain(`CODEX_SQLITE_HOME=${w.agent('f1')}`);
+      expect(w.seen[0]?.command).not.toContain(`CODEX_SQLITE_HOME=${w.pool('sqlite')}`);
       expect(w.moves).toEqual([]);
       expect(await readFile(rollout, 'utf8')).toBe('the original conversation\n');
       expect(await exists(join(w.agent('f1'), '.history-pool-pending-sessions'))).toBe(false);

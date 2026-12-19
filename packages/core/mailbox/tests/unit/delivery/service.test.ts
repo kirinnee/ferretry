@@ -206,6 +206,7 @@ class FakeTerminal implements SendTerminal {
     this.by.push(by);
     if (this.occupied !== undefined) throw new SendComposerOccupied(this.occupied);
     if (this.unreadable) throw new SendComposerUnreadable();
+    if (this.queueNotReady !== undefined) throw this.queueNotReady;
     this.calls.push('queue');
     this.typed.push(text);
     if (this.queueFailure !== undefined) throw this.queueFailure;
@@ -223,6 +224,8 @@ class FakeTerminal implements SendTerminal {
   unreadable = false;
   /** Thrown by the idle transport before any key, as the terminal does at a pane that never comes to a prompt. */
   notReady: SendPaneNotReady | undefined;
+  /** Thrown by the queue before any key: the same refusals the idle transport meets, at the queue's own write. */
+  queueNotReady: SendPaneNotReady | undefined;
 
   async heldAt(_id: SessionId, text: string): Promise<SendHeldAt | undefined> {
     this.calls.push('heldAt');
@@ -406,6 +409,30 @@ function request(overrides: Partial<Parameters<SessionSendService['send']>[0]> =
 }
 
 describe('send to an idle prompt', () => {
+  it('refuses every retry or Enter for a passive receipt even if its fate is stranded', async () => {
+    const w = parts();
+    const passive = {
+      sendId: 'passive',
+      passive: true,
+      acceptedAt: NOW,
+      acceptedTurn: 0,
+      path: 'turn-file',
+      fate: 'accepted',
+      message: 'passive notice',
+      matchText: 'Read the file /state/turns/turn-004.md now, then follow it.',
+    } as const;
+    w.ledger.records.set('passive', passive);
+    await w.service.reattempt(ID, 'passive', { by: 'daemon' }).then(
+      () => should.fail('', '', 'passive retry must be refused'),
+      error => should(error.message).containEql('passive'),
+    );
+    await w.service.submit(ID, 'passive').then(
+      () => should.fail('', '', 'passive Enter must be refused'),
+      error => should(error.message).containEql('passive'),
+    );
+    should(await w.service.resubmit(ID, 'passive')).eql(passive);
+    should(await w.service.resubmitStuck(ID, 'passive')).equal('refused');
+  });
   it('writes the turn document, accepts the send, types it, and only then advances the turn', async () => {
     const { service, repository, ledger, terminal, turns } = parts();
     const outcome = await service.send(request());
@@ -992,6 +1019,7 @@ describe('re-attempting a send under its original id', () => {
   it('keeps a retype retryable when a person starts typing during the write itself: nothing typed, the record restored', async () => {
     const built = await settled('accepted', { untyped: true, senderKind: 'daemon' });
     built.terminal.notReady = new SendPaneNotReady('a person is typing in the ferret’s terminal', 'busy');
+    built.terminal.queueNotReady = built.terminal.notReady;
     const before = { ...built.ledger.only() };
 
     const withheld = await built.service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
@@ -1017,6 +1045,119 @@ describe('re-attempting a send under its original id', () => {
     should(terminal.calls).not.containEql('queue');
     should(terminal.typed).be.empty();
     should(ledger.only()).containEql({ fate: 'accepted', untyped: true, attempt: 1 });
+  });
+
+  describe('a harness that takes messages through its own queue answers an idle prompt BUSY (Codex)', () => {
+    // 16 Dec 2026: `terminal.deliver` answers busy for every message of such a harness, so a retry that stopped at that
+    // answer never went out. A send nothing was typed for takes the road a first send takes (deliver → busy → queue).
+    const busy = new SendPaneNotReady('the agent takes this message through its own queue', 'busy');
+    const retries = (repository: { journal_: Array<{ event: string }> }) =>
+      repository.journal_.filter(entry => entry.event === 'control.send_retried');
+
+    it('queues a send nothing was typed for, once, marks it as sent to a queue before the keys, and journals one retry', async () => {
+      const { service, terminal, ledger, repository } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+      terminal.queueOutcome = 'unproven';
+
+      const record = await service.reattempt(ID, 'send-1', { by: 'daemon' });
+
+      should(terminal.calls.filter(call => call === 'queue')).have.length(1);
+      should(terminal.typed).eql(['ship it']);
+      should(record).match({ fate: 'accepted', attempt: 1, busyTyped: true });
+      should(record.untyped).be.undefined();
+      should(ledger.only()).match({ fate: 'accepted', busyTyped: true });
+      should(retries(repository)).have.length(1);
+      should(retries(repository)[0]).match({ data: { sendId: 'send-1', attempt: 1, by: 'daemon' } });
+    });
+
+    it('records the proof when the queue shows it held', async () => {
+      const { service, terminal } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+
+      should(await service.reattempt(ID, 'send-1', { by: 'daemon' })).match({ fate: 'queued', busyTyped: true });
+    });
+
+    it('never queues a send that already went anywhere again: it is invisible until it lands, so a second copy is the harm', async () => {
+      const { service, terminal, ledger, repository } = await settled('accepted', { busyTyped: true });
+      terminal.notReady = busy;
+      const before = { ...ledger.only() };
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should((withheld as SendRetypeWithheld).reason).equal('busy');
+      should(terminal.calls).not.containEql('queue');
+      should(terminal.typed).be.empty();
+      should(ledger.only()).match({ fate: 'accepted', attempt: before.attempt, busyTyped: true });
+      // Nothing was attempted, so nothing is journalled as a retry.
+      should(retries(repository)).be.empty();
+    });
+
+    it('does not journal a retry the pane refused before its first key, and puts the record back', async () => {
+      const { service, terminal, ledger, repository } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+      terminal.queueNotReady = new SendPaneNotReady('the agent is at a permission prompt', 'dialog');
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should(terminal.typed).be.empty();
+      // The mark made before the keys is taken back with the rest of the attempt.
+      should(ledger.only()).containEql({ fate: 'accepted', untyped: true, attempt: 1 });
+      should(ledger.only().busyTyped).be.undefined();
+      should(retries(repository)).be.empty();
+    });
+
+    it('does not journal a retry a first look found withheld (a composer that holds text)', async () => {
+      const { service, terminal, repository } = await settled('accepted', { untyped: true });
+      terminal.occupied = 'half a thought';
+
+      await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch(() => undefined);
+
+      should(retries(repository)).be.empty();
+    });
+
+    it('does not take a pane that shows work for an idle one: nothing is queued behind a running turn', async () => {
+      const { service, terminal } = await settled('accepted', { untyped: true }, [
+        pane({ promptReady: true, activeWork: true }),
+      ]);
+      terminal.notReady = busy;
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should(terminal.calls).not.containEql('queue');
+    });
+
+    it('does not queue a body that would ride the queue as a pointer to a file the ledger does not name', async () => {
+      const long = 'x'.repeat(1_500);
+      const { service, terminal } = await settled('accepted', { untyped: true, message: long, matchText: long });
+      terminal.notReady = busy;
+
+      const withheld = await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch((error: unknown) => error);
+
+      should(withheld).be.instanceof(SendRetypeWithheld);
+      should(terminal.calls).not.containEql('queue');
+    });
+
+    it('queues only for the busy answer: a dialog at the idle write is still waited out', async () => {
+      const { service, terminal } = await settled('accepted', { untyped: true });
+      terminal.notReady = new SendPaneNotReady('the agent is at a permission prompt', 'dialog');
+
+      await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch(() => undefined);
+
+      should(terminal.calls).not.containEql('queue');
+    });
+
+    it('settles a queue write that could not prove its landing as unconfirmed, and still journals the attempt', async () => {
+      const { service, terminal, repository } = await settled('accepted', { untyped: true });
+      terminal.notReady = busy;
+      terminal.queueFailure = new SendLandingUnconfirmed('typed, and the composer never showed it');
+
+      await service.reattempt(ID, 'send-1', { by: 'daemon' }).catch(() => undefined);
+
+      should(retries(repository)).have.length(1);
+    });
   });
 
   /**
@@ -1614,6 +1755,20 @@ describe('pressing Enter for a message typed and not sent', () => {
     should(tracked).eql([ID]);
   });
 
+  it('3449 r1 (B2): presses nothing for a ferret holding an unanswered structured question ("Send it")', async () => {
+    const built = await typed();
+    // The question opened after the message was typed: the record now holds it.
+    (built.repository as unknown as { current: SendTarget }).current = target({
+      status: 'awaiting_question',
+      pendingQuestion: { toolUseId: 'tool-1' },
+    });
+
+    const refused = await built.service.submit(ID, 'send-1').catch((error: unknown) => error);
+
+    should(refused).be.instanceOf(SendRefused);
+    should(built.terminal.calls).not.containEql('submitComposer');
+  });
+
   it('keeps the flag when the message stayed, and refuses when it is not in the composer', async () => {
     const holding = await typed();
     holding.terminal.submitOutcome = 'holding';
@@ -2056,8 +2211,12 @@ describe('a pointer of ours left typed in the composer — the owner’s stuck t
 describe('the tracker nudging a pointer of ours with one more Enter', () => {
   const POINTER = turnFileInstruction('/state/turns/turn-004.md');
 
-  function typed(overrides: Partial<SendRecord> = {}, frames: SendPaneObservation[] = [pane({ draft: POINTER })]) {
-    const built = parts(target({ status: 'awaiting_user' }), frames);
+  function typed(
+    overrides: Partial<SendRecord> = {},
+    frames: SendPaneObservation[] = [pane({ draft: POINTER })],
+    current: SendTarget = target({ status: 'awaiting_user' }),
+  ) {
+    const built = parts(current, frames);
     built.ledger.records.set('send-0', {
       sendId: 'send-0',
       acceptedAt: at('2026-08-01T11:59:50.000Z'),
@@ -2084,6 +2243,37 @@ describe('the tracker nudging a pointer of ours with one more Enter', () => {
     should(built.repository.journal_.at(0)).match({ event: 'control.send_resubmitted', data: { by: 'daemon' } });
     should(built.repository.transitions).match([{ turn: 4 }]);
     should(built.tracked).eql([ID]);
+  });
+
+  it('presses nothing for a ferret holding an unanswered structured question, whatever its pane draws', async () => {
+    // The pane reads as an idle composer holding the pointer — as a form's queued-message line does — but the record
+    // says a question is open: the same refusal a normal send gets, before the pane is even read.
+    const built = typed(
+      {},
+      [pane({ draft: POINTER })],
+      target({ status: 'awaiting_question', pendingQuestion: { toolUseId: 'tool-1' } }),
+    );
+    const before = built.ledger.records.get('send-0');
+
+    const record = await built.service.resubmit(ID, 'send-0');
+    const stuck = await built.service.resubmitStuck(ID, 'send-0');
+
+    should(record).equal(before);
+    should(stuck).equal('refused');
+    should(built.terminal.calls).not.containEql('submitComposer');
+  });
+
+  it('does not mistake a failed read of the session for a refusal: the failure surfaces and nothing is pressed', async () => {
+    const built = typed();
+    const failure = new Error('the session store is unreadable');
+    built.repository.read = async () => {
+      throw failure;
+    };
+
+    const stuck = await built.service.resubmitStuck(ID, 'send-0').catch((error: unknown) => error);
+
+    should(stuck).equal(failure);
+    should(built.terminal.calls).not.containEql('submitComposer');
   });
 
   it('keeps counting when the Enter does not take, and starts nothing', async () => {

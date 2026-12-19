@@ -16,6 +16,13 @@ import {
 export interface TurnStopped {
   readonly pressed: boolean;
   readonly working?: boolean | undefined;
+  /** Nothing was pressed because the pane showed an open structured-question form (one the watch may not have stored). */
+  readonly questionOpen?: true | undefined;
+}
+
+/** How an interrupt is asked: `refuseOverPrompt` presses nothing at a pane showing a blocking prompt (an unattended caller's). */
+export interface InterruptOptions {
+  readonly refuseOverPrompt?: true;
 }
 
 export interface SessionInterruptPorts {
@@ -24,7 +31,7 @@ export interface SessionInterruptPorts {
    * Stops the turn with the harness's own stop key, under the harness's own rule for when it may be pressed: Ferrets
    * reads the pane, presses at most once, and reads it again. Throws its refusal, which pressed nothing.
    */
-  readonly stopTurn: (id: SessionId) => Promise<TurnStopped>;
+  readonly stopTurn: (id: SessionId, options?: InterruptOptions) => Promise<TurnStopped>;
   /** Serializes the interrupts of one ferret, so two stops cannot both read the same "before". */
   readonly serial: SerialExecutor;
 }
@@ -40,11 +47,11 @@ export interface SessionInterruptPorts {
 export class SessionInterrupt {
   constructor(private readonly ports: SessionInterruptPorts) {}
 
-  async interrupt(id: SessionId): Promise<SendTarget> {
-    return await this.ports.serial.run(id, async () => await this.locked(id));
+  async interrupt(id: SessionId, options?: InterruptOptions): Promise<SendTarget & { readonly pressed: boolean }> {
+    return await this.ports.serial.run(id, async () => await this.locked(id, options));
   }
 
-  private async locked(id: SessionId): Promise<SendTarget> {
+  private async locked(id: SessionId, options?: InterruptOptions): Promise<SendTarget & { readonly pressed: boolean }> {
     const target = await this.ports.repository.read(id);
     if (target === undefined) throw new SendRefused(`session not found: ${id}`);
     if (target.status === 'kill_failed')
@@ -58,13 +65,19 @@ export class SessionInterrupt {
       );
     if (TERMINAL_SEND_STATUSES.has(target.status))
       throw new SendRefused(`session ${id} is ${target.status}; there is no running turn to interrupt`);
-    const stopped = await this.ports.stopTurn(id);
+    const stopped = await this.ports.stopTurn(id, options);
+    // The form came up after the record was read (the watch stores it every 2 s): the key was withheld, so this is the
+    // same refusal as a stored question, and the session's state is left exactly as it was — no stop is reported.
+    if (stopped.questionOpen === true)
+      throw new SendUnavailable(
+        `session ${id} is showing a structured question; nothing was pressed, since a stop key would cancel it`,
+      );
     // An interactive pane with no active work goes to `awaiting_user`, not `interrupted`: the human
     // pressed stop and the terminal is theirs again. `interrupted` would also be STICKY — the status
     // an idle session claims forever — so a person who paused their own agent would keep being shown
     // as having interrupted it. A pane that could not be read afterwards proves nothing, so it stays `interrupted`.
     const handedBack = target.mode === 'interactive' && stopped.working === false;
-    return await this.ports.repository.transition(id, {
+    const after = await this.ports.repository.transition(id, {
       event: 'control.interrupted',
       status: handedBack ? 'awaiting_user' : 'interrupted',
       health: 'idle',
@@ -72,5 +85,7 @@ export class SessionInterrupt {
       ...(handedBack ? {} : { reason: 'interrupted by client' }),
       data: { pressed: stopped.pressed },
     });
+    // Whether the key was really pressed is the caller's to know: a stop that pressed nothing is still the state edge above.
+    return { ...after, pressed: stopped.pressed };
   }
 }

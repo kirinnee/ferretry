@@ -9,7 +9,12 @@
  * values that changed are touched.
  */
 import { z } from 'zod';
-import { type ProjectSettings, ProjectSettingsSchema, projectSettingsPath } from '../../contract/index.ts';
+import {
+  type MergeConsentSetting,
+  type ProjectSettings,
+  ProjectSettingsSchema,
+  projectSettingsPath,
+} from '../../contract/index.ts';
 import type { ProjectsClient } from './client.ts';
 
 const READ = 'GET /v1/config/file' as const;
@@ -25,6 +30,8 @@ export const SETTINGS_FILE_NOT_UNDERSTOOD =
 /** A section's `key: value` lines, two spaces in. Anything else under a section is not understood. */
 const NESTED = /^( {2,}|\t)([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/u;
 const TOP = /^([A-Za-z][A-Za-z0-9_-]*):[ \t]*(.*)$/u;
+/** One item of a list under a key (`    - owner/name`); only the repository order has one. */
+const LIST_ITEM = /^( {2,}|\t)-[ \t]+(.*)$/u;
 
 /** The text of one scalar: a double-quoted JSON-style string, a single-quoted one, or a bare word. `undefined` for none. */
 const scalar = (raw: string): string | undefined => {
@@ -51,8 +58,9 @@ const scalar = (raw: string): string | undefined => {
  * schema refuses), so the caller never rewrites a file it could not read whole.
  */
 export function parseSettingsText(text: string): { settings: ProjectSettings } {
-  const sections: Record<string, Record<string, string | undefined>> = {};
-  let current: Record<string, string | undefined> | undefined;
+  const sections: Record<string, Record<string, string | string[] | undefined>> = {};
+  let current: Record<string, string | string[] | undefined> | undefined;
+  let lastKey: string | undefined;
   try {
     for (const line of text.split(/\r?\n/u)) {
       if (line.trim() === '') continue;
@@ -62,12 +70,23 @@ export function parseSettingsText(text: string): { settings: ProjectSettings } {
       if (top?.[1] !== undefined) {
         if ((top[2] ?? '').trim() !== '' && !(top[2] ?? '').trim().startsWith('#')) throw new Error('inline');
         current = {};
+        lastKey = undefined;
         sections[top[1]] = current;
+        continue;
+      }
+      const item = LIST_ITEM.exec(line);
+      if (item?.[2] !== undefined) {
+        const held = lastKey === undefined ? undefined : current?.[lastKey];
+        const value = scalar(item[2]);
+        if (current === undefined || lastKey === undefined || value === undefined || typeof held === 'string')
+          throw new Error('shape');
+        current[lastKey] = [...(held ?? []), value];
         continue;
       }
       const nested = NESTED.exec(line);
       if (nested?.[2] === undefined || current === undefined) throw new Error('shape');
       current[nested[2]] = scalar(nested[3] ?? '');
+      lastKey = nested[2];
     }
     const clean = Object.fromEntries(
       Object.entries(sections).map(([name, values]) => [
@@ -90,6 +109,8 @@ const quoted = (value: string): string => JSON.stringify(value);
 const wanted = (settings: ProjectSettings): readonly { section: string; key: string; value: string | undefined }[] => [
   { section: 'defaults', key: 'runtime', value: settings.defaults?.runtime },
   { section: 'setup', key: 'completedAt', value: settings.setup?.completedAt },
+  { section: 'consent', key: 'merge', value: settings.consent?.merge },
+  { section: 'browser', key: 'homeProfile', value: settings.browser?.homeProfile },
 ];
 
 /** Where a line's value ends and its trailing `# …` comment begins (the whole text when there is none). */
@@ -232,3 +253,31 @@ export const saveDefaultRuntime = async (
   await saveProjectSettings(client, projectId, ({ defaults, ...rest }) =>
     runtime === '' ? rest : { ...rest, defaults: { ...defaults, runtime } },
   );
+
+/**
+ * Says what a project says about a ferret merging (owner, Q4). `ask` and `never` take effect at once; `always` is standing
+ * consent (the suggested default when a lead is granted, never an allow by itself), still held for the owner's confirm: `held`.
+ */
+export const saveMergeSetting = async (
+  client: ProjectsClient,
+  projectId: string,
+  merge: MergeConsentSetting,
+): Promise<SettingsWrite> =>
+  await saveProjectSettings(client, projectId, settings => ({ ...settings, consent: { ...settings.consent, merge } }));
+
+/**
+ * Names the browser profile a ferret started from this project signs in from, or (`''`) takes the name away so the machine's
+ * default profile applies. One write. It names a profile that already exists and grants nothing, so it is never held.
+ */
+export const saveHomeProfile = async (
+  client: ProjectsClient,
+  projectId: string,
+  profile: string,
+): Promise<SettingsWrite> =>
+  await saveProjectSettings(client, projectId, ({ browser, ...rest }) => {
+    const name = profile.trim();
+    const kept = { ...browser };
+    delete kept.homeProfile;
+    const next = name === '' ? kept : { ...kept, homeProfile: name };
+    return Object.keys(next).length === 0 ? rest : { ...rest, browser: next };
+  });

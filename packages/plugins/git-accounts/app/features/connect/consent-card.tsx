@@ -14,6 +14,8 @@ import {
   CONSENT_MEANING,
   CONSENT_MEANING_HEADING,
   GPG_CONSENT_ITEM,
+  WEBHOOK_CHOICE,
+  WEBHOOK_CONSENT_ITEM,
 } from './consent-words.ts';
 
 function Rich({ text }: { readonly text: string }) {
@@ -38,10 +40,11 @@ export function ConsentCard({
   onContinue,
   onCancel,
 }: {
-  readonly onContinue: (format: GitKeyFormat) => void;
+  readonly onContinue: (format: GitKeyFormat, webhooks: boolean) => void;
   readonly onCancel: () => void;
 }) {
   const [format, setFormat] = useState<GitKeyFormat>('ssh');
+  const [webhooks, setWebhooks] = useState(false);
   return (
     <section
       className="flex flex-col gap-3 border-t border-border pt-4"
@@ -52,8 +55,21 @@ export function ConsentCard({
         {CONSENT_HEADING}
       </h3>
       <SigningChoice name="connect-signing" value={format} onChange={setFormat} />
+      <label className="flex min-h-[44px] cursor-pointer items-center gap-2 text-cell text-fg">
+        <input
+          type="checkbox"
+          checked={webhooks}
+          data-testid="git-consent-webhooks"
+          onChange={event => setWebhooks(event.currentTarget.checked)}
+        />
+        {WEBHOOK_CHOICE}
+      </label>
       <ul className="m-0 flex list-none flex-col gap-2 p-0">
-        {[...CONSENT_ITEMS, ...(format === 'gpg' ? [GPG_CONSENT_ITEM] : [])].map(item => (
+        {[
+          ...CONSENT_ITEMS,
+          ...(format === 'gpg' ? [GPG_CONSENT_ITEM] : []),
+          ...(webhooks ? [WEBHOOK_CONSENT_ITEM] : []),
+        ].map(item => (
           <li key={item.title} className="text-cell leading-base text-muted" data-consent-item={item.scopes.join(' ')}>
             <strong className="font-semibold text-fg">{item.title}</strong>{' '}
             <span className="mono text-meta text-faint">({item.scopes.join(', ')})</span>: <Rich text={item.text} />
@@ -65,7 +81,12 @@ export function ConsentCard({
       </p>
       <p className="m-0 text-meta leading-base text-faint">{CONSENT_LIMIT}</p>
       <div className="sticky bottom-0 flex flex-wrap gap-2 bg-surface py-2">
-        <button type="button" className="kt-btn min-h-[44px]" data-variant="primary" onClick={() => onContinue(format)}>
+        <button
+          type="button"
+          className="kt-btn min-h-[44px]"
+          data-variant="primary"
+          onClick={() => onContinue(format, webhooks)}
+        >
           {CONSENT_CONTINUE}
         </button>
         <button type="button" className="kt-btn min-h-[44px]" onClick={onCancel}>

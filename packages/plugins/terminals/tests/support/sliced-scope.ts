@@ -69,25 +69,3 @@ export function slicedScope(
   } as RedactionScope & { asyncCalls: number; syncCalls: number };
   return scope;
 }
-
-/** The longest gap between 1 ms timer ticks while `work` runs: how long the main thread was held at a stretch. */
-export async function maxGapOf(
-  work: () => Promise<unknown>,
-): Promise<{ maxGap: number; total: number; ticks: number }> {
-  let last = performance.now();
-  let maxGap = 0;
-  let ticks = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-    ticks += 1;
-  }, 1);
-  const started = performance.now();
-  last = started;
-  await work();
-  const total = performance.now() - started;
-  maxGap = Math.max(maxGap, performance.now() - last);
-  clearInterval(timer);
-  return { maxGap, total, ticks };
-}

@@ -316,6 +316,22 @@ describe('hush (barge-in) on the browser end', () => {
     expect(decodeLineFrame(frames().at(-1) ?? '')).toEqual({ t: 'hush' });
   });
 
+  test(`a voiced stop (a "Stop." judged the person's) names its turn in the hush; a tap after it names none`, () => {
+    const r = rig();
+    r.listeners().onOpen?.();
+    r.handle.speak('First.');
+    r.hearing({ id: 0, samples: 1_234 });
+    const frames = (): string[] =>
+      r.sent.filter((frame): frame is string => typeof frame === 'string' && frame.length === SPEAK_FRAME_BYTES);
+    r.handle.voiced(7, () => r.handle.interrupt());
+    expect(decodeLineFrame(frames().at(-1) ?? '')).toEqual({ t: 'hush', cut: { id: 0, samples: 1_234 }, turn: 7 });
+    r.handle.speak('Second.');
+    r.handle.interrupt();
+    expect(decodeLineFrame(frames().at(-1) ?? '')).toEqual({ t: 'hush', cut: { id: 0, samples: 1_234 } });
+    r.handle.voiced(8, () => r.handle.hush()); // a plain hush (a reading replaced) is never a person's stop
+    expect(decodeLineFrame(frames().at(-1) ?? '')).toEqual({ t: 'hush' });
+  });
+
   test('V3: nothing has played yet is "nothing heard", not "no position"', () => {
     const r = rig();
     r.listeners().onOpen?.();
@@ -412,5 +428,77 @@ describe('the silent microphone', () => {
     ).toBe(true);
     await Bun.sleep(100);
     expect(units).toHaveLength(count);
+  });
+});
+
+describe('lines wait for the reply route to settle (fix round 3)', () => {
+  const open = (ready: (() => Promise<void> | null) | undefined) => {
+    const sent: (string | Uint8Array)[] = [];
+    let listeners!: PluginSocketListeners;
+    const client = {
+      socket: (_route: string, _params: unknown, given: PluginSocketListeners) => {
+        listeners = given;
+        return { send: (frame: string | Uint8Array) => void sent.push(frame), close: () => undefined };
+      },
+    };
+    const player: ReplyPlayer = {
+      position: () => undefined,
+      play: () => undefined,
+      stop: () => undefined,
+      remainingMs: () => 0,
+      close: () => undefined,
+      ...(ready === undefined ? {} : { ready }),
+    };
+    const handle = openVoiceStream(
+      client,
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'test', reply: 'machine' },
+      { start: async () => undefined, setMuted: () => undefined, stop: () => undefined },
+      {
+        onSnapshot: () => undefined,
+        onWords: () => undefined,
+        onEnded: () => undefined,
+        onMicFailed: () => undefined,
+      },
+      { player },
+    );
+    const speaks = (): number =>
+      sent.filter(frame => typeof frame === 'string' && frame.length === SPEAK_FRAME_BYTES).length;
+    return { handle, listeners: () => listeners, speaks };
+  };
+
+  test('a line waiting for the stream is not sent while the route settles, and goes when it has', async () => {
+    let settle!: () => void;
+    const r = open(() => new Promise<void>(resolve => (settle = resolve)));
+    r.handle.speak('Hello.'); // before the stream opens
+    r.listeners().onOpen?.();
+    r.handle.speak('And more.'); // after it opened, still before the route settled
+    expect(r.speaks()).toBe(0);
+    settle();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(r.speaks()).toBe(2);
+    r.handle.speak('Later.');
+    expect(r.speaks()).toBe(3);
+  });
+
+  test('a stream that ends while the route settles never sends them', async () => {
+    let settle!: () => void;
+    const r = open(() => new Promise<void>(resolve => (settle = resolve)));
+    r.handle.speak('Hello.');
+    r.listeners().onOpen?.();
+    r.handle.stop();
+    settle();
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(r.speaks()).toBe(0);
+  });
+
+  test('Direct (no pending route): lines go in the very same turn the stream opens, as they always did', () => {
+    for (const ready of [undefined, () => null]) {
+      const r = open(ready);
+      r.handle.speak('Hello.');
+      r.listeners().onOpen?.();
+      expect(r.speaks()).toBe(1);
+    }
   });
 });

@@ -5,11 +5,25 @@ import { useReferenceSurface } from '../references/reference-surface.tsx';
 import { useOptionalShell } from '../shell/context.tsx';
 import { useViewPlace } from '../shell/view-place.tsx';
 import { Markdown, type MarkdownProps } from './markdown.tsx';
+import { PENDING_PROSE_ATTRIBUTE } from './pending-prose.ts';
 
 const noSubscription = (): (() => void) => () => {};
 
 /** What a surface hands the prose view: the text, and the few ways a surface may shape how it is drawn. */
-export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' | 'demoteHeadings'>;
+export type ProseProps = Pick<MarkdownProps, 'text' | 'className' | 'copyable' | 'demoteHeadings'> & {
+  /**
+   * The glossary of the task the text belongs to: each use of a term in its prose is drawn as a term the reader can ask about.
+   * Only Conversation's Durian view draws them (they are Durian host inlines); the shell's own Markdown, which stands in while
+   * that view loads or where it may not draw, shows none, and a task's Terms table lists every term either way.
+   */
+  readonly terms?: readonly ProseTerm[];
+};
+
+/** One term of a task's glossary: the words, and what they mean. */
+export interface ProseTerm {
+  readonly term: string;
+  readonly meaning: string;
+}
 
 /** What Conversation provides as `ShellProvides.prose`: a view of {@link ProseProps}, which may suspend while it loads. */
 export type ProseProvision = ComponentType<ProseProps>;
@@ -41,7 +55,14 @@ export function ProseView(props: ProseProps) {
   return Provided === undefined ? (
     plain
   ) : (
-    <Suspense fallback={plain}>
+    // While Conversation's view loads the plain text stands in for it, and says so: a Work text holds its box at its last height until it is gone (`WorkProse`).
+    <Suspense
+      fallback={
+        <div {...{ [PENDING_PROSE_ATTRIBUTE]: '' }} style={{ display: 'contents' }}>
+          {plain}
+        </div>
+      }
+    >
       <Provided {...props} />
     </Suspense>
   );

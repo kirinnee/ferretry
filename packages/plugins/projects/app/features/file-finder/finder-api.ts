@@ -24,11 +24,16 @@ export const findFiles = async (
   query: string,
   limit: number = DEFAULT_PROJECT_FILE_MATCHES,
   signal?: AbortSignal,
+  showHidden = false,
 ): Promise<ProjectFilesAnswer> =>
   ProjectFilesAnswerSchema.parse(
     await client.call(FILES_ROUTE, {
       params: { id: projectId },
-      query: { ...(query === '' ? {} : { q: query }), limit: String(limit) },
+      query: {
+        ...(query === '' ? {} : { q: query }),
+        limit: String(limit),
+        ...(showHidden ? { showHidden: 'true' } : {}),
+      },
       ...(signal === undefined ? {} : { signal }),
     }),
   );

@@ -31,7 +31,7 @@ export interface SpeechWins {
   words(turn: number, text: string): boolean;
 }
 
-export function createSpeechWins(interrupt: () => void): SpeechWins {
+export function createSpeechWins(interrupt: (turn: number) => void): SpeechWins {
   let from: number | undefined;
   let asked = false;
   return {
@@ -44,7 +44,7 @@ export function createSpeechWins(interrupt: () => void): SpeechWins {
     words(turn, text) {
       if (from === undefined || asked || turn < from || !interruptsWork(text)) return false;
       asked = true;
-      interrupt();
+      interrupt(turn);
       return true;
     },
   };

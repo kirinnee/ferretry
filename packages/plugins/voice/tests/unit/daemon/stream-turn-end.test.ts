@@ -75,13 +75,13 @@ describe('HeldWords: when unfinished words are held, and when they must go', () 
   });
   test('a chain that outgrows the turn cap is sent as it is', () => {
     const held = new HeldWords();
-    held.hold('and', 1, 0, TURN_MAX_SAMPLES - 500);
+    held.hold('and', 1, 0, TURN_MAX_SAMPLES - 500, 0);
     expect(held.holds('and and', 1_000, live)).toBe(false);
     expect(held.holds('and and', 100, live)).toBe(true);
   });
   test('held words are due at hold or on mute, and are taken once', () => {
     const held = new HeldWords();
-    held.hold('so', 4, 10_000, 100);
+    held.hold('so', 4, 10_000, 100, 0);
     expect(held.due(12_900, 3_000, false)).toBe(false);
     expect(held.due(13_000, 3_000, false)).toBe(true);
     expect(held.due(10_100, 3_000, true)).toBe(true);
@@ -89,12 +89,21 @@ describe('HeldWords: when unfinished words are held, and when they must go', () 
     expect(held.take()).toBeUndefined();
     expect(held.due(99_000, 3_000, true)).toBe(false);
   });
+  test('the hold runs on the phone’s sound, never further behind the machine’s clock than when held plus 400 ms', () => {
+    const held = new HeldWords();
+    expect(held.clock(5_000, 9_000)).toBe(5_000);
+    // Held while the sound was 1.5 s behind: that lag is the phone's own and is kept (the hold is not cut short)…
+    held.hold('so', 1, 10_000, 100, 1_500);
+    expect(held.clock(12_000, 13_500)).toBe(12_000);
+    // …but sound that trickles in afterwards cannot hold the words longer: the machine's clock less 1.9 s bounds it.
+    expect(held.clock(12_100, 20_000)).toBe(18_100);
+  });
 });
 
 describe('HeldWords: ONE unsent transcript, from the hold through the proof', () => {
   test('words in the proof are still taken (once) by a close, and are no longer waiting', () => {
     const held = new HeldWords();
-    held.hold('so', 4, 10_000, 100);
+    held.hold('so', 4, 10_000, 100, 0);
     expect(held.waiting()).toMatchObject({ text: 'so', turn: 4 });
     held.prove('so thirty dollars', 4);
     expect(held.active).toBe(false);
@@ -105,7 +114,7 @@ describe('HeldWords: ONE unsent transcript, from the hold through the proof', ()
   test('the deadline is the speech end plus the hold, and none when nothing waits', () => {
     const held = new HeldWords();
     expect(held.deadline(3_000)).toBeUndefined();
-    held.hold('so', 1, 10_000, 100);
+    held.hold('so', 1, 10_000, 100, 0);
     expect(held.deadline(3_000)).toBe(13_000);
   });
   test('words too long to be kept are sent, not held further', () => {

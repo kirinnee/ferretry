@@ -40,6 +40,7 @@ import { AddLoginPanel } from './add-login-panel.tsx';
 import {
   authorityRefusal,
   CardSwitch,
+  AutoMoveControl,
   DisableControl,
   LabelEditor,
   RemoveZone,
@@ -323,6 +324,7 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
       <div className="fy-lg-group">
         <LabelEditor login={login} machineName={machineName} changes={changes} reload={reload} />
         <DisableControl login={login} machineName={machineName} changes={changes} reload={reload} now={clock} />
+        <AutoMoveControl login={login} changes={changes} reload={reload} />
       </div>
 
       <div className="fy-lg-group">

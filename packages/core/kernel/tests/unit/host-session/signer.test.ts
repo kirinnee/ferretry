@@ -293,6 +293,39 @@ describe('kernel.signer: each signature is offered only to the plugin that needs
   });
 });
 
+describe('kernel.signer: the plugin list (Plugin Host)', () => {
+  const canonical = utf8Bytes('{"daemonId":"fy_daemon_x","entries":[],"signedAt":"2026-12-17T08:00:00.000Z"}');
+
+  it('signs label ‖ 0x00 ‖ SHA-256(canonical) under its own label, which no other kind verifies as', async () => {
+    const identity = await newDaemonIdentity();
+    const signed = await createIdentitySigner(identity).signCatalog({ kind: 'plugin-list', canonical });
+    const digest = await relayCrypto.sha256(canonical);
+    const expected = concatBytes([utf8Bytes('ferretry-plugin-list-v1'), new Uint8Array([0]), digest]);
+    expect(catalogSignedBytes('plugin-list', digest)).toEqual(expected);
+    const signature = fromBase64UrlFixed(signed.signature, 64) as Uint8Array;
+    expect(await relayCrypto.verifyEd25519(identity.publicKeySpki, signature, expected)).toBe(true);
+    expect(
+      await verifyCatalogSignature(relayCrypto, signed.publicKey, 'plugin-list', canonical, signed.signature),
+    ).toBe(true);
+    for (const other of ['manifest', 'versions', 'link'] as const)
+      expect(await verifyCatalogSignature(relayCrypto, signed.publicKey, other, canonical, signed.signature)).toBe(
+        false,
+      );
+  });
+
+  it("is Plugin Host's alone, and Plugin Host signs nothing else", async () => {
+    const signer = createIdentitySigner(await newDaemonIdentity());
+    const host = signerFor('plugin-host', signer);
+    expect((await host.signCatalog({ kind: 'plugin-list', canonical })).signature.length).toBeGreaterThan(0);
+    await expect(host.signCatalog({ kind: 'manifest', canonical })).rejects.toThrow(TypeError);
+    await expect(signerFor('catalogs', signer).signCatalog({ kind: 'plugin-list', canonical })).rejects.toThrow(
+      TypeError,
+    );
+    await expect(signerFor('board', signer).signCatalog({ kind: 'plugin-list', canonical })).rejects.toThrow(TypeError);
+    await expect(host.sign({ host: 'relay.example', nonce: nonceText() })).rejects.toThrow(TypeError);
+  });
+});
+
 describe('identity signer: secret-import offers (Vault)', () => {
   const request = {
     v: 1,

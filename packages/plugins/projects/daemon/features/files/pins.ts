@@ -137,6 +137,12 @@ export interface FolderPins {
    */
   descendant(real: string): Promise<'private' | 'unreadable' | 'partial' | 'spent' | undefined>;
   /**
+   * The person's home folder as the policy read it (resolved, no link on the way). The harness homes `.claude*` and
+   * `.codex*` are secret only directly in it, so the build needs it to tell a repository's own `.claude/` from the person's.
+   * Absent only where the pins were spent before the home arrived: nothing is held then, so no name is judged.
+   */
+  readonly home?: string;
+  /**
    * Resolves when every read these pins started has actually stopped. A pin stops WAITING at the deadline, but the read it
    * had in flight finishes on its own (and starts nothing after, and closes what it was handed): the build gives this to
    * the cache so the build's slot stays held, and counted, until then.
@@ -247,7 +253,10 @@ export function kernelPins(kernel: Kernel, browser: FolderBrowser): (budget: Spa
     const read = await within(
       kernel.clock,
       budget,
-      async () => await folderPolicy(guarded, await guarded.home()),
+      async () => {
+        const home = await guarded.home();
+        return { home, policy: await folderPolicy(guarded, home) };
+      },
       outstanding,
     );
     if (!read.done) {
@@ -259,8 +268,9 @@ export function kernelPins(kernel: Kernel, browser: FolderBrowser): (budget: Spa
         settled: () => outstanding.settled(),
       };
     }
-    const policy = read.value;
+    const { policy, home } = read.value;
     return {
+      home,
       project: holder(kernel, policy.verdict, true, budget, outstanding),
       nested: holder(kernel, policy.child, false, budget, outstanding),
       descendant: async real => {

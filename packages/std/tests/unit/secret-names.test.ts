@@ -6,6 +6,7 @@ import {
   isPrivateFolder,
   isSecretFileName,
   isSecretFolderName,
+  isSecretPath,
   PRIVATE_FOLDERS,
   SIGN_IN_FILES,
 } from '../../src/secret-names.ts';
@@ -45,8 +46,10 @@ describe('isSecretFileName', () => {
     should(isSecretFileName('.env​')).be.true();
   });
 
-  it('leaves ordinary names alone', () => {
+  it('leaves the example env files and ordinary names alone', () => {
     for (const name of [
+      '.env.example',
+      '.ENV.SAMPLE',
       'environment.ts',
       'secrets-policy.md',
       'keyboard.ts',
@@ -100,5 +103,120 @@ describe('isSecretFolderName', () => {
 
   it('leaves the folders a project keeps for itself', () => {
     for (const name of ['.claude', '.codex', '.docker', '.config', 'ssh']) should(isSecretFolderName(name)).be.false();
+  });
+});
+
+describe('isSecretPath', () => {
+  const SECRET = [
+    '.bash_history',
+    '.zsh_history',
+    'a/b/node_history',
+    '.aws/credentials',
+    '.kube/config',
+    '.docker/config.json',
+    '.config/gh/hosts.yml',
+    '.config/gcloud/credentials.db',
+    '.okta_aws_login_config',
+    '.secrets',
+    '.secrets.bak',
+    '.git-credentials',
+    'credentials',
+    'credentials.json',
+    '.cargo/credentials.toml',
+    '.cargo/credentials',
+    'Downloads/credentials.csv',
+    'jenkins/credentials.xml',
+    'deploy/credentials.yaml',
+    'deploy/Credentials.YML',
+    'etc/credentials.ini',
+    'etc/credentials.cfg',
+    'etc/credentials.conf',
+    'notes/credentials.txt',
+    'app/credentials.env',
+    'data/credentials.db',
+    'data/credentials.sqlite',
+    '.credentials.bak',
+    '.ferretry5/config/machine.yaml',
+    '.claude.json',
+    'repo/.claude.json',
+    'repo/.claude/.credentials.json',
+    'repo/.codex/auth.json',
+    '.codex/auth.json',
+    '.ssh/config',
+    '.env',
+    '.env.production',
+    'tls/server.pem',
+    'work/proj/.AWS/credentials',
+    'ＩＤ_ＲＳＡ',
+  ];
+  for (const path of SECRET)
+    it(`${path} is secret`, () => {
+      should(isSecretPath(path)).be.true();
+    });
+
+  const ORDINARY = [
+    'README.md',
+    'src/app.ts',
+    '.env.example',
+    'app/.env.sample',
+    'src/credentials.ts',
+    'src/credentials.js',
+    'src/credentials.py',
+    'src/credentials.go',
+    'src/credentials.rs',
+    'docs/credentials-policy.md',
+    'docs/history.md',
+    'src/order_history.ts',
+    'deploy/.docker/compose.yml',
+    '.gitignore',
+    // a repository keeps its own harness folders: ordinary project content when the root is not the home
+    '.claude/skills/x.md',
+    '.claude/settings.json',
+    '.claude/commands/ship.md',
+    '.codex/config.toml',
+    'packages/app/.claude/skills/x.md',
+    '',
+  ];
+  for (const path of ORDINARY)
+    it(`${path || '(root)'} is ordinary`, () => {
+      should(isSecretPath(path)).be.false();
+    });
+});
+
+describe('isSecretPath: the harness homes are secret only directly in the home folder', () => {
+  const HOME = '/home/owner';
+  const at = (root: string) => ({ root, home: HOME });
+
+  it('refuses .claude* and .codex* when the root IS the home', () => {
+    for (const path of ['.claude/skills/x.md', '.claude/history.jsonl', '.codex/config.toml', '.claude', '.Codex/x'])
+      should(isSecretPath(path, at(HOME))).be.true();
+  });
+
+  it('refuses them by the absolute path too, when the root sits above the home', () => {
+    should(isSecretPath('owner/.claude/skills/x.md', at('/home'))).be.true();
+    should(isSecretPath('home/owner/.codex/x', at('/'))).be.true();
+  });
+
+  it("serves a repository's own .claude/ and .codex/", () => {
+    for (const root of [`${HOME}/repo`, `${HOME}/Workspace/app`, '/srv/app', `${HOME}/.claude/worktrees/app`])
+      for (const path of ['.claude/skills/x.md', '.claude/settings.json', '.codex/config.toml', 'sub/.claude/x.md'])
+        should(isSecretPath(path, at(root))).be.false();
+  });
+
+  it('does not refuse a .claude that sits one level below the home', () => {
+    should(isSecretPath('repo/.claude/skills/x.md', at(HOME))).be.false();
+  });
+
+  it('keeps the sign-in files and .ferretry* secret anywhere, with a base or without', () => {
+    for (const root of [HOME, `${HOME}/repo`])
+      for (const path of [
+        '.claude/.credentials.json',
+        '.codex/auth.json',
+        '.claude.json',
+        'repo/.claude.json',
+        '.ferretry/config/machine.yaml',
+        'x/.ferretry5/y',
+      ])
+        should(isSecretPath(path, at(root))).be.true();
   });
 });

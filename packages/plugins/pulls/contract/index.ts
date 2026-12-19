@@ -5,6 +5,8 @@
 import type { Word } from '@ferretry/kernel/contract';
 
 export * from './branches.ts';
+export * from './issues.ts';
+export * from './releases.ts';
 export * from './page.ts';
 export * from './post.ts';
 export * from './review.ts';
@@ -13,6 +15,8 @@ export * from './content.ts';
 export * from './files.ts';
 export * from './poke.ts';
 export * from './job-log.ts';
+export * from './merge.ts';
+export * from './rerun.ts';
 export * from './policy.ts';
 export * from './state-def.ts';
 export * from './watch.ts';
@@ -22,3 +26,4 @@ export const PULLS_WORDS: readonly Word[] = [
   { word: 'PR', means: 'a pull request on a connected GitHub repository' },
   { word: 'CI', means: 'the checks and workflow runs GitHub shows for a commit' },
 ];
+export * from './webhook.ts';

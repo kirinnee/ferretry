@@ -17,6 +17,8 @@ export class SessionStatusController {
     const screen =
       view.state === 'stopped' && endHasLastWords(view.cause) ? await this.api.lastScreen?.(view.id) : undefined;
     const live = await this.api.live?.(view.id);
-    this.presenter.view(view, false, screen === undefined ? undefined : lastWordsOf(screen), live);
+    // Who started, stopped and revived it and why: said so that nobody has to guess why a ferret vanished or came back.
+    const causes = await this.api.causes?.(view.id);
+    this.presenter.view(view, false, screen === undefined ? undefined : lastWordsOf(screen), live, causes);
   }
 }

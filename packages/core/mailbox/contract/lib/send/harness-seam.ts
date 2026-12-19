@@ -10,7 +10,8 @@ import type {
 } from '@ferretry/core-ferrets/contract';
 import { ApiError, REFUSAL_SENTENCES } from '@ferretry/kernel/contract';
 import type { TurnStopped } from './interrupt.ts';
-import { composerOccupiedRefusal, composerUnreadableRefusal } from './types.ts';
+import { composerOccupiedRefusal, composerUnreadableRefusal, SendRefused, type SendTarget } from './types.ts';
+import { authorizeSend } from './policy.ts';
 import { SessionSendError } from './errors.ts';
 import { tryParseSessionId } from '../../session-id.ts';
 import type { SendSenderKind } from '../../stores.ts';
@@ -113,7 +114,7 @@ interface BoundTerminal {
    */
   observe(): Promise<RunnerPaneObservation | undefined>;
   /** Presses the harness's stop under its own rule and says what it did. Throws the answer for a refusal. */
-  interrupt(): Promise<TurnStopped>;
+  interrupt(options?: { readonly refuseOverPrompt?: true }): Promise<TurnStopped>;
   /**
    * The send-now's stop: the harness's stop key, pressed ONLY while the pane shows active work and NEVER at an idle one
    * (Ferrets' rule for this member; the interrupt's idle rule is the person's own Stop), then a wait for the pane to come
@@ -196,6 +197,30 @@ export const TYPING_HELD_SENTENCE = "a person is typing in the ferret's terminal
 export class TypingHeld extends SessionSendError {
   constructor() {
     super('refused', `${TYPING_HELD_SENTENCE}, so nothing was typed; it is typed once they stop`);
+  }
+}
+
+/**
+ * The ferret is holding an unanswered structured question, so NOTHING was typed (`authorizeSend`'s refusal, the same
+ * sentence). Its own class because a queued message must WAIT for the answer, not fail: the question can open after the
+ * queue's look and before the send path's own check, and the queue retries it once the question is answered.
+ */
+export class QuestionPending extends SessionSendError {
+  constructor(message: string) {
+    super('refused', message);
+  }
+}
+
+/**
+ * {@link authorizeSend} for a typing send: every other refusal is thrown as it is, and a refusal for the pending question
+ * ALONE is thrown as {@link QuestionPending}, which the queue waits on.
+ */
+export function authorizeOrAwaitQuestion(target: SendTarget): void {
+  authorizeSend({ ...target, pendingQuestion: undefined }, []);
+  try {
+    authorizeSend(target, []);
+  } catch (error) {
+    throw error instanceof SendRefused ? new QuestionPending(error.message) : error;
   }
 }
 
@@ -291,12 +316,13 @@ export function terminalSeam(ferrets: Pick<FerretsApi, 'harness'>): TerminalSeam
           if (!stopped.ok)
             throw refusalAnswer(stopped.error, `session ${ferret} has no live agent to type into; revive it first`);
         },
-        interrupt: async () => {
-          const interrupted = await harness.interrupt();
+        interrupt: async options => {
+          const interrupted = await harness.interrupt(options);
           if (!interrupted.ok) throw refusalAnswer(interrupted.error, INTERRUPT_NO_PANE);
           return {
             pressed: interrupted.value.pressed,
             ...(interrupted.value.working === undefined ? {} : { working: interrupted.value.working }),
+            ...(interrupted.value.questionOpen === true ? { questionOpen: true as const } : {}),
           };
         },
       };

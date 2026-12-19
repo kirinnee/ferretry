@@ -16,6 +16,12 @@ export interface VoiceStreamDeps {
   readonly reply?: StreamParts['reply'];
   /** The ferrets' Tail records, when Ferrets provides them (V-3): a chat stream that asks for the machine's voice speaks from them. */
   readonly tail?: StreamParts['tail'];
+  /** The machine's speaker embedder (speaker lock), when it has one. */
+  readonly speaker?: StreamParts['speaker'];
+  /** The ferret's conversation terms, ready now (a snapshot, never fetched in a turn); absent in a suite. */
+  readonly terms?: StreamParts['terms'];
+  /** The machine's keyword spotter, per stream (`undefined`: the setting is off, or this machine has none). */
+  readonly spotter?: StreamParts['spotter'];
   readonly clock: Pick<Clock, 'nowMs' | 'every' | 'after'>;
   /** Read at each stream, so Conversation loading or unloading later is seen. `undefined` = Conversation is off. */
   readonly send: () => StreamParts['send'];
@@ -127,6 +133,9 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
         codecs: deps.codecs,
         reply: deps.reply,
         tail: deps.tail,
+        speaker: deps.speaker,
+        spotter: deps.spotter,
+        terms: deps.terms,
         clock: deps.clock,
         downstream,
         streamId,
@@ -141,8 +150,8 @@ export function voiceStreamAccept(deps: VoiceStreamDeps): SocketAccept {
           peek: ferretId => registry.kept.peek(device, ferretId, deps.clock.nowMs()),
         },
         announced: {
-          has: (ferret, session) => registry.announcedTo(ferret, session, deps.clock.nowMs()),
-          mark: (ferret, session) => registry.markAnnounced(ferret, session, deps.clock.nowMs()),
+          claim: (ferret, session) => registry.claimAnnounced(ferret, session, deps.clock.nowMs()),
+          release: (ferret, session) => registry.releaseAnnounced(ferret, session),
         },
         onEnd: () => {
           try {

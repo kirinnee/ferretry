@@ -19,6 +19,7 @@ import {
   paneHoldOf,
   paneShowsActiveWork,
   paneShowsCompacting,
+  paneShowsQuestionForm,
   paneShowsStartupWait,
   readComposer,
   showsPayload,
@@ -40,7 +41,9 @@ function holdsExactly(frame: DeliveryFrame, text: string, strict = false): boole
   if (
     paneBlockingPrompt(frame.visible) !== undefined ||
     paneBlockingPermission(frame.visible) !== undefined ||
-    paneBlockingDialog(frame.visible) !== undefined
+    paneBlockingDialog(frame.visible) !== undefined ||
+    // An open structured-question form takes Enter as an answer: the text above it is the harness's queue, not a draft.
+    paneShowsQuestionForm(frame.visible) !== undefined
   )
     return false;
   const composer = readComposer(frame.visible, frameCursor(frame));
@@ -79,7 +82,10 @@ function observationOf(frame: DeliveryFrame): RunnerPaneObservation {
   const draft = draftBlockingReadiness(frame);
   // A permission prompt blocks a send as surely as a dialog: a message typed into its choice list could pick a row.
   const blocking =
-    paneBlockingPrompt(frame.visible) ?? paneBlockingPermission(frame.visible) ?? paneBlockingDialog(frame.visible);
+    paneBlockingPrompt(frame.visible) ??
+    paneBlockingPermission(frame.visible) ??
+    paneBlockingDialog(frame.visible) ??
+    paneShowsQuestionForm(frame.visible);
   return {
     alive: frame.alive,
     dead: frame.dead,
@@ -133,6 +139,8 @@ export class ComposerActs {
       const frame = await captureFrame(this.tmux, this.session);
       // A parked composer holds a message Codex already accepted: C-u would erase text that is about to be sent.
       if (paneShowsStartupWait(frame.visible)) return 'stuck';
+      // A form's keys are answers: C-u there would edit one, and the text above it is the harness's queue.
+      if (paneShowsQuestionForm(frame.visible) !== undefined) return 'stuck';
       const composer = readComposer(frame.visible, frameCursor(frame));
       if (
         frame.screen !== undefined &&

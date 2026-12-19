@@ -1,8 +1,11 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import type { PluginSocket, PluginSocketListeners } from '@ferretry/kernel/manifest';
-import { UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
+import { type SampleCut, UNIT_SAMPLES, uplinkUnitBytesOf } from '../../../contract/index.ts';
 import { createEchoReference, echoReference } from '../../../app/lib/stream/echo-reference.ts';
+import { forgetVoiceOutput, reopenVoiceOutput, unlockVoiceOutput } from '../../../app/lib/stream/media-output.ts';
+import { outputRig } from '../../support/app/output-env.ts';
 import { browserMic, type MicEnvironment, type OpenEncoder, voiceModeMic } from '../../../app/lib/stream/mic-source.ts';
+import type { PausableReplyPlayer } from '../../../app/lib/stream/pausable-player.ts';
 import { createBargeInDetector } from '../../../app/lib/voice-mode/barge-in.ts';
 import { createBargeWiring } from '../../../app/lib/voice-mode/barge-wiring.ts';
 import {
@@ -581,6 +584,53 @@ describe('the units are encoded here, in order, and a mute cannot be overtaken b
     expect(told).toEqual([false, false, true, true]);
   });
 
+  test('HELD encoding: each unit leaves with the reply place of its CAPTURE, never the place when it is sent (3454 fix 1)', async () => {
+    const f = fake(16_000);
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const held: OpenEncoder = async () => ({
+      engine: 'wasm',
+      encode: async samples => {
+        if (samples.every(sample => sample === 0)) return Uint8Array.of(0, 0, 0, 0);
+        await gate;
+        return Uint8Array.of(9, 9, 9, 9);
+      },
+      close: () => undefined,
+    });
+    let at: SampleCut | undefined = { id: 1, samples: 22_400 };
+    let paused = false;
+    const player: PausableReplyPlayer = {
+      play: () => undefined,
+      position: () => at,
+      paused: () => paused,
+      stop: () => undefined,
+      remainingMs: () => 2_000,
+      close: () => undefined,
+    };
+    const told: (SampleCut | undefined)[] = [];
+    openVoiceStream(
+      {
+        socket: (_route: string, _params: unknown, listeners: PluginSocketListeners) => {
+          setTimeout(() => listeners.onOpen?.(), 0);
+          return { send: () => undefined, close: () => undefined } as PluginSocket;
+        },
+      },
+      { t: 'start', v: 2, codec: 'opus', class: 'clean', purpose: 'chat', ferretId: 'fer-1', reply: 'machine' },
+      browserMic(f.environment, held),
+      { onSnapshot: () => undefined, onWords: () => undefined, onEnded: () => undefined, onMicFailed: () => undefined },
+      { player, onMicUnit: (_samples, _local, _heard, _echo, _raw, place) => void told.push(place) },
+    );
+    await new Promise(resolve => setTimeout(resolve, 5));
+    f.process(new Float32Array(1280).fill(0.5)); // two units heard while the ears are 1.4 s into the line
+    at = { id: 1, samples: 35_200 }; // the reply moves on (2.2 s) while they wait for the encoder
+    paused = true; // and is then paused
+    f.process(new Float32Array(1280).fill(0.5)); // two units heard while it was paused: no place
+    paused = false;
+    release();
+    await flush();
+    expect(told).toEqual([{ id: 1, samples: 22_400 }, { id: 1, samples: 22_400 }, undefined, undefined]);
+  });
+
   test('an encoder that fails after the start is said once, and nothing more is sent', async () => {
     const f = fake(16_000);
     const units: MicUnit[] = [];
@@ -981,6 +1031,57 @@ describe("the page's echo canceller sits between the capture and the units", () 
     }
   });
 
+  test('the output is re-opened once the microphone is live, before the encoder, and again on every start', async () => {
+    forgetVoiceOutput();
+    const rig = outputRig();
+    // The tap made the output first.
+    unlockVoiceOutput(rig.environment);
+    expect(rig.log.sources).toHaveLength(1);
+    const order: string[] = [];
+    const f = fake(16_000);
+    const asking = f.environment.getUserMedia;
+    f.environment.getUserMedia = async wanted => {
+      const granted = await asking(wanted);
+      order.push(`mic live (output opened ${rig.log.sources.length}x)`);
+      return granted;
+    };
+    const slowEncoder: OpenEncoder = async linkClass => {
+      order.push(`encoder (output opened ${rig.log.sources.length}x)`);
+      return await encoder(linkClass);
+    };
+    try {
+      const mic = browserMic(f.environment, slowEncoder, undefined, reopenVoiceOutput);
+      await mic.start(() => undefined, 'clean', FAILED);
+      // Mic live first, THEN the output re-opened (before the encoder is even made), never the other way round.
+      expect(order).toEqual(['mic live (output opened 1x)', 'encoder (output opened 2x)']);
+      mic.stop();
+      await browserMic(f.environment, slowEncoder, undefined, reopenVoiceOutput).start(
+        () => undefined,
+        'clean',
+        FAILED,
+      );
+      expect(rig.log.sources).toHaveLength(3);
+    } finally {
+      forgetVoiceOutput();
+    }
+  });
+
+  test('a start stopped while the browser was still asking never re-opens the output', async () => {
+    forgetVoiceOutput();
+    const rig = outputRig();
+    unlockVoiceOutput(rig.environment);
+    const f = fake(16_000);
+    try {
+      const mic = browserMic(f.environment, encoder, undefined, reopenVoiceOutput);
+      const starting = mic.start(() => undefined, 'clean', FAILED);
+      mic.stop();
+      await starting;
+      expect(rig.log.sources).toHaveLength(1);
+    } finally {
+      forgetVoiceOutput();
+    }
+  });
+
   test("keeps the browser's own echo cancellation on", () => {
     const f = fake(16_000);
     void browserMic(f.environment, encoder).start(() => undefined, 'clean', FAILED);
@@ -1259,4 +1360,69 @@ describe('voice mode: talking over the reply pauses it as with no canceller, thr
       expect(ours.pauses[0]?.unit as number).toBeLessThanOrEqual(plain.pauses[0]?.unit as number);
     });
   }
+});
+
+describe('the reply route is settled before the microphone captures (fix round 3)', () => {
+  test('a live hook that returns a promise holds the start: no encoder is opened and no unit is made until it resolves', async () => {
+    const f = fake(16_000);
+    const log = { encoded: 0 };
+    let opened = 0;
+    let settle!: () => void;
+    const mic = browserMic(
+      f.environment,
+      async linkClass => {
+        opened += 1;
+        return encoderOf(log)(linkClass);
+      },
+      undefined,
+      () => new Promise<void>(resolve => (settle = resolve)),
+    );
+    const started = mic.start(() => undefined, 'clean', FAILED);
+    await flush();
+    expect(opened).toBe(0); // waiting for the route
+    settle();
+    await started;
+    expect(opened).toBe(1);
+  });
+
+  test('stopped while the route is settling: the tracks are released and nothing is built', async () => {
+    const f = fake(16_000);
+    let opened = 0;
+    let settle!: () => void;
+    const mic = browserMic(
+      f.environment,
+      async linkClass => {
+        opened += 1;
+        return encoderOf({ encoded: 0 })(linkClass);
+      },
+      undefined,
+      () => new Promise<void>(resolve => (settle = resolve)),
+    );
+    const started = mic.start(() => undefined, 'clean', FAILED);
+    await flush();
+    mic.stop();
+    settle();
+    await started;
+    expect(opened).toBe(0);
+    expect(f.trackStops()).toBe(1);
+  });
+
+  test('Direct: a live hook that returns nothing adds no wait — the encoder opens in the same turn as before', async () => {
+    const f = fake(16_000);
+    let opened = 0;
+    const mic = browserMic(
+      f.environment,
+      async linkClass => {
+        opened += 1;
+        return encoderOf({ encoded: 0 })(linkClass);
+      },
+      undefined,
+      () => undefined,
+    );
+    const started = mic.start(() => undefined, 'clean', FAILED);
+    // One microtask round after the capture is granted is all the encoder needs: nothing waits on the hook.
+    for (let round = 0; round < 3; round += 1) await Promise.resolve();
+    expect(opened).toBe(1);
+    await started;
+  });
 });

@@ -1097,3 +1097,17 @@ describe('DaemonBoardStore start', () => {
     expect(result).toEqual(boardOk({ card: 'F1', ferret: 'worker', started: true }));
   });
 });
+
+describe('DaemonBoardStore reads the Work lanes', () => {
+  it('reads a task stored under a Work lane that the lane set does not name', async () => {
+    const daemon = fakeDaemon([
+      boardTask('F1', { laneId: 'doing', lane: 'doing' }),
+      boardTask('F2', { laneId: 'implement', lane: 'doing' }),
+    ]);
+    const { store, port } = open(fakePort({ ...daemon.port }));
+    const { key } = store.watch(query, [laptop]);
+    await flush();
+    expect(tasksOf(store, key, laptop.daemonId).toSorted()).toEqual(['F1:doing', 'F2:implement']);
+    expect(pagesOf(port).some(call => call.includes('doing'))).toBe(true);
+  });
+});

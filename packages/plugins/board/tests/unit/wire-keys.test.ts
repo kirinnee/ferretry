@@ -37,9 +37,19 @@ describe('the task wire keys (O18, RULING 2)', () => {
       pr: 'https://github.com/o/r/pull/1',
       unit: [{ id: 'F1' }],
       waits: [{ card: { id: 'F1' }, on: { id: 'F2' }, until: 'shipped' }],
+      repoWaits: [
+        {
+          card: { id: 'F1' },
+          pr: 'https://github.com/o/r/pull/1',
+          first: 'https://github.com/o/a/pull/2',
+        },
+      ],
       unreadable: [],
-    }) as { waits: Record<string, unknown>[] };
+    }) as { waits: Record<string, unknown>[]; repoWaits: Record<string, unknown>[] };
     expect(sent.waits).toEqual([{ task: { id: 'F1' }, on: { id: 'F2' }, until: 'shipped' }]);
+    expect(sent.repoWaits).toEqual([
+      { task: { id: 'F1' }, pr: 'https://github.com/o/r/pull/1', first: 'https://github.com/o/a/pull/2' },
+    ]);
   });
 
   test('a reader of our own JSON takes either spelling, so a daemon one build behind still answers it', () => {
@@ -64,6 +74,12 @@ describe('the task wire keys (O18, RULING 2)', () => {
       waits: [{ ...wait, [key]: { id: 'F1' } }],
       unreadable: [],
     });
+    const repo = { pr: 'https://github.com/o/r/pull/1', first: 'https://github.com/o/a/pull/2' };
+    expect(readMergeGate({ ...gate('task'), repoWaits: [{ ...repo, task: { id: 'F1' } }] }).repoWaits).toEqual([
+      { ...repo, card: { id: 'F1' } },
+    ]);
+    // A daemon one build behind sends no repo waits at all.
+    expect(readMergeGate(gate('task')).repoWaits).toEqual([]);
     expect(readMergeGate(gate('task')).waits[0]?.card).toEqual({ id: 'F1' });
     expect(readMergeGate(gate('card')).waits[0]?.card).toEqual({ id: 'F1' });
 

@@ -22,7 +22,8 @@
  *
  * THE PERSON CUTTING IN (`cut`): talking over the voice, typing, or Mute reply voice ends the turn for the voice. Every line still
  * waiting is dropped for good, no later line of that turn is said, and its end-of-turn reading says nothing. The next turn, which
- * starts with the person's next message, starts clean.
+ * starts with the person's next message, starts clean. A turn that begins with the person's bare stop (`silencesTurn`) starts as
+ * cut: its reply ("Waiting.") is shown, and neither a line nor the end-of-turn reading says it.
  */
 
 /**
@@ -41,13 +42,20 @@ export type LineOutcome = 'played' | 'dropped' | 'hushed' | 'failed' | 'unplayed
 /** The reply the end-of-turn reading picked: its words, and the rows they came from (none for a silent turn or a question). */
 export interface ReplyWords {
   readonly markdown: string;
-  readonly rows?: readonly { readonly id: string; readonly text: string }[];
+  readonly rows?: readonly { readonly id: string; readonly text: string; readonly speechId?: string }[];
 }
 
 export interface LiveRow {
   readonly id: string;
   readonly kind: string;
   readonly text: string;
+  /**
+   * The id of the growing reply draft this row replaced (`docs/reply-streaming.md`). The reader follows a row by
+   * `speechId ?? id`, so a draft and the message that covered it are ONE row: lines the draft already closed are not said again.
+   */
+  readonly speechId?: string;
+  /** When the row was logged (ms): the voice compares it with the turn state's date. */
+  readonly at?: number;
   readonly sent?: unknown;
   readonly pack?: unknown;
   readonly peer?: unknown;
@@ -92,6 +100,9 @@ export interface LiveReader {
 /** The id of a line: its row, and its place among the row's closed lines. */
 const lineId = (rowId: string, index: number): string => `${rowId}#${String(index)}`;
 
+/** What the reader follows a row by: the draft it replaced, when it replaced one, else its own id. */
+const rowKey = (row: { readonly id: string; readonly speechId?: string }): string => row.speechId ?? row.id;
+
 const isPerson = (row: LiveRow): boolean => row.kind === 'user' && row.peer === undefined;
 const isAssistantWords = (row: LiveRow): boolean =>
   row.kind === 'assistant' &&
@@ -106,7 +117,7 @@ const isWork = (row: LiveRow): boolean => row.kind === 'tool';
 
 type Said = 'pending' | 'played' | 'dropped';
 
-export function createReader(closedLines: ClosedLines): LiveReader {
+export function createReader(closedLines: ClosedLines, silencesTurn?: (message: string) => boolean): LiveReader {
   /** Per row: how many closed lines of it were already handled. */
   let consumed = new Map<string, number>();
   let seeded = false;
@@ -137,7 +148,8 @@ export function createReader(closedLines: ClosedLines): LiveReader {
       if (live) seeded = true;
       if (key !== turnKey) {
         newTurn = wasSeeded && live && turnKey !== undefined;
-        cutTurn = false;
+        // A turn the person's bare stop began (its message is the instruction to wait) is shown and never spoken.
+        cutTurn = silencesTurn?.(held[lastPerson]?.text ?? '') === true;
         turnKey = key;
         linesThisTurn = 0;
         said = new Map();
@@ -156,12 +168,13 @@ export function createReader(closedLines: ClosedLines): LiveReader {
       held.forEach((row, index) => {
         if (!isAssistantWords(row)) return;
         const lines = closedLines(row.text, index < finishedBefore);
-        const from = consumed.get(row.id) ?? 0;
-        consumed.set(row.id, Math.max(from, lines.length));
+        const followed = rowKey(row);
+        const from = consumed.get(followed) ?? 0;
+        consumed.set(followed, Math.max(from, lines.length));
         // A row from before the person's last message belongs to an earlier turn: it is never said now.
         if (silent || index < lastPerson || !visible || cutTurn) return;
         lines.slice(from).forEach((text, offset) => {
-          const id = lineId(row.id, from + offset);
+          const id = lineId(followed, from + offset);
           // A line the end-of-turn reading already took (or the voice already has) is never offered again.
           if (said.has(id)) return;
           out.push({
@@ -173,9 +186,9 @@ export function createReader(closedLines: ClosedLines): LiveReader {
         });
         // The ferret used a tool after these words: they were narration, not the end of the turn.
         if (lastWork > index) {
-          const before = reported.get(row.id) ?? 0;
-          progress.push(...lines.slice(before).map((_, offset) => lineId(row.id, before + offset)));
-          reported.set(row.id, lines.length);
+          const before = reported.get(followed) ?? 0;
+          progress.push(...lines.slice(before).map((_, offset) => lineId(followed, before + offset)));
+          reported.set(followed, lines.length);
         }
       });
       return { lines: out, progress, ...(newTurn ? { newTurn: true as const } : {}) };
@@ -203,7 +216,7 @@ export function createReader(closedLines: ClosedLines): LiveReader {
     unsaid(pick, again) {
       if (cutTurn) return '';
       const lines = (pick.rows ?? []).flatMap(row =>
-        closedLines(row.text, true).map((text, index) => ({ id: lineId(row.id, index), text })),
+        closedLines(row.text, true).map((text, index) => ({ id: lineId(rowKey(row), index), text })),
       );
       if (lines.length === 0) return pick.markdown;
       const owed = lines.filter(line => !said.has(line.id));

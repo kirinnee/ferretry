@@ -28,6 +28,7 @@ import {
 import { launchFlagsLoosen } from './launch-flags.ts';
 
 export * from './wire.ts';
+export type * from './link.ts';
 export { launchFlagsKept } from './launch-flags.ts';
 
 /** The harness key and plugin id. */
@@ -174,6 +175,19 @@ export const CodexLaunchSettingsRecordSchema = z.strictObject({
   }),
   /** The runtime this launch ran as (a name, not a secret): the selection of settings and hooks is read for it again. */
   runtime: z.string().min(1).max(128).optional(),
+  /**
+   * Where this launch put Codex's databases (`CODEX_SQLITE_HOME`), recorded ONCE where the launch decided it: `pooled`
+   * is the history pool's `sqlite` folder, `own` is the ferret's own home. A word, not the folder, so the record keeps
+   * no path. Every other program run against the same Codex (`codex queue`) reads it from here instead of working it out
+   * again: Codex's queue lives in that folder's `queue_1.sqlite`, so a different guess is a message nobody ever reads.
+   * Absent on a record written before it existed: nothing is then known, and the message is typed.
+   */
+  sqlite: z.enum(['pooled', 'own']).optional(),
+  /**
+   * The channel this launch ran on, read from the runtime at THIS launch (`resolveChannel`): `protocol` is an app-server in
+   * the pane with the TUI joined to it, `typed` the plain TUI. Absent on a record written before it existed: typed.
+   */
+  channel: z.enum(['typed', 'protocol']).optional(),
 });
 export type CodexLaunchSettingsRecord = z.infer<typeof CodexLaunchSettingsRecordSchema>;
 export const CODEX_LAUNCH_SETTINGS = defineState({

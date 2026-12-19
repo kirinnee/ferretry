@@ -141,6 +141,17 @@ export function FileFinder({
         </button>
       </div>
 
+      <label className="flex min-h-control w-fit items-center gap-sm text-ui text-fg">
+        <input
+          type="checkbox"
+          className="size-4 shrink-0 accent-accent"
+          checked={finder.showHidden}
+          onChange={event => finder.setShowHidden(event.target.checked)}
+          data-finder-show-hidden=""
+        />
+        Show hidden files
+      </label>
+
       <p className="m-0 text-meta text-muted" data-finder-built="">
         {answer.index.indexed.toLocaleString('en-US')} {answer.index.indexed === 1 ? 'file' : 'files'} indexed · updated{' '}
         {built}
@@ -251,6 +262,10 @@ export function FileFinder({
           {counted} Type more to narrow them.
         </p>
       )}
+
+      <p className="m-0 text-meta text-faint" data-finder-private="">
+        Private files are never listed here.
+      </p>
     </div>
   );
 }

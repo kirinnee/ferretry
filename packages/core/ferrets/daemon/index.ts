@@ -41,6 +41,7 @@ import {
   LAUNCH_ROOTS_KEY,
   LaunchRoots,
   Logins,
+  MachineCredentials,
   type LoginKind,
   LaunchParts,
   OPENING_ATTACHMENTS_KEY,
@@ -78,6 +79,9 @@ import { FerretRegistry } from './lib/registry/registry.ts';
 import { heldLifecycleLauncher } from './adapters/session/lifecycle/ferret-session-lifecycle-launcher.ts';
 import { ConversationLeaseStateDisk } from './adapters/session/lifecycle/conversation-lease-disk.ts';
 import { processIncarnationFor } from './adapters/session/lifecycle/process-incarnation.ts';
+import { hostBootId } from './adapters/causes/host-boot-id.ts';
+import { stateCauseStore } from './adapters/causes/state-cause-store.ts';
+import { createCauseLedger } from './lib/ferrets/causes.ts';
 import { ConversationLeaseStore } from '../contract/conversation-lease.ts';
 import { ConversationLeases, registryLeaseSessions } from './lib/session/lifecycle/conversation-leases.ts';
 import { FerretTokenDirectory, type TokenEntry } from './lib/tokens/tokens.ts';
@@ -89,7 +93,12 @@ import { RegistryWorkFolders } from './lib/work-folders/work-folders.ts';
 import { ferretsAgendaContext } from './modules/agenda-context.ts';
 import { SessionFilesystem } from './lib/session/filesystem/index.ts';
 import { KernelGitRunner } from './adapters/git/runner.ts';
-import { KernelDiffScratch, KernelSessionRootPinner, RunnerSessionGit } from './adapters/session/filesystem/index.ts';
+import {
+  KernelDiffScratch,
+  KernelSessionRootPinner,
+  RunnerSessionGit,
+  realHomeOf,
+} from './adapters/session/filesystem/index.ts';
 import { StateAgentPinRepository } from './adapters/agent-pins/index.ts';
 import { KeyedSerialExecutor } from './adapters/storage/keyed-serial-executor.ts';
 import type { StateHomeLaunchReach } from './lib/route-security/state-home.ts';
@@ -602,6 +611,12 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     recordLaunchSecrets: async (ferret, names) => {
       await kernel.state.write(FerretLaunchSecretFiles, { names: [...new Set(names)].sort() }, ferret);
     },
+    // Every start, stop and revive writes its cause here first (Warden piece 39); the owner's stop sticks through it.
+    causes: createCauseLedger({
+      store: stateCauseStore(kernel.state),
+      boot: hostBootId(kernel.hostFacts, kernel.spawn),
+      now: () => kernel.clock.now(),
+    }),
     launchSections: {
       write: async (ferret, sections) => await kernel.state.write(FerretLaunchSectionsFiles, { sections }, ferret),
       forget: async ferret => await kernel.state.remove(FerretLaunchSectionsFiles, ferret),
@@ -737,6 +752,19 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         };
       }
     },
+    machineCredential: async harness => {
+      const unavailable = {
+        kind: 'unavailable' as const,
+        sentence: `the machine sign-in for ${harness} could not be checked, so the ferret was not started`,
+      };
+      const source = hooks.provider(MachineCredentials, harness);
+      if (source === 'unavailable') return unavailable;
+      try {
+        return await source.credential();
+      } catch {
+        return unavailable;
+      }
+    },
     openingAttachments: () => {
       const found = hooks.provider(OpeningAttachments, OPENING_ATTACHMENTS_KEY);
       return found === 'unavailable' ? undefined : found;
@@ -786,12 +814,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       hooks.observe(FerretStarted, payload);
     },
     saveDetails: async (ferret, details) => await kernel.state.write(FerretDetailsFile, details, ferret),
-    // A stopped ferret holds no declared wait; the credit it banked stays.
+    // A stopped ferret holds no declared wait and no declared long work; the credit it banked stays.
     endWait: async ferret => {
-      if (registry.waitingOf(ferret) === undefined) return;
-      const { waiting: _ended, ...kept } = await parkedFile(ferret);
+      if (registry.waitingOf(ferret) === undefined && registry.workingOf(ferret) === undefined) return;
+      const { waiting: _ended, working: _over, ...kept } = await parkedFile(ferret);
       await kernel.state.write(FerretWaitFiles, kept, ferret);
       registry.putWaiting(ferret, undefined);
+      registry.putWorking(ferret, undefined);
     },
     history: appendHistory,
     limits: () => kernel.config.file(LimitsConfigFile),
@@ -818,6 +847,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     // The registry the worktrees module keeps (built below); read only, through its own lifecycle chain.
     managedWorktrees: async () => await lateOf(late.worktrees, 'worktrees').service.records(),
+    relocateWorktrees: async (from, to) => await lateOf(late.worktrees, 'worktrees').service.relocate(from, to),
     // Bound below, once the moves are built (the moves resume through this very service).
     move: async (ferret, runtime, options) =>
       await lateOf(late.moves, 'moves').move.move(ferret, {
@@ -825,6 +855,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
         ...(options.model === undefined ? {} : { model: options.model }),
         allowContextDowngrade: options.allowContextDowngrade ?? false,
         forceInflight: options.forceInflight ?? false,
+        ...(options.expectedAgent === undefined ? {} : { expectedAgent: options.expectedAgent }),
         ...(options.conversation === undefined ? {} : { conversation: options.conversation }),
         ...(options.note === undefined ? {} : { note: options.note }),
         ...(options.actor === undefined ? {} : { actor: options.actor }),
@@ -1000,11 +1031,13 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     }),
     new KernelDiffScratch(kernel.scratch),
   );
+  const home = realHomeOf(kernel);
   const sessionFilesystemOf = (ferret: string): SessionFilesystem =>
     new SessionFilesystem(
       new KernelSessionRootPinner(kernel.roots.root('work', { ferret: ferret as FerretId })),
       sessionGit,
       () => kernel.clock.nowMs(),
+      home.current(),
     );
 
   const parseJson = (text: string): unknown => {

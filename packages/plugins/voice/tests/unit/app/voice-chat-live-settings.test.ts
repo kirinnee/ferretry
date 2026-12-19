@@ -32,6 +32,8 @@ describe('defaults', () => {
       speakProgress: false,
       replyOnPhone: false,
       pauseStyle: 'quick',
+      replyRoute: 'direct',
+      speakerLock: true,
       whatToRead: 'last',
     });
     expect(LIVE_VOICE_SETTINGS_KEY).toBe('fy:voice:live-settings');
@@ -46,6 +48,12 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
     expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, autoRead: true })).readAloudButton).toBe(false);
     expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, readAloudButton: 'yes' })).readAloudButton).toBe(false);
     expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, readAloudButton: true })).readAloudButton).toBe(true);
+  });
+
+  test('the reply audio route is direct unless the record says loopback; anything else falls back to direct', () => {
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1 })).replyRoute).toBe('direct');
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, replyRoute: 'loopback' })).replyRoute).toBe('loopback');
+    expect(parseLiveVoiceSettings(JSON.stringify({ format: 1, replyRoute: 'tunnel' })).replyRoute).toBe('direct');
   });
 
   test('null, garbage, the wrong shape and an unknown version all give the defaults', () => {
@@ -70,6 +78,8 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       speakProgress: true,
       replyOnPhone: true,
       pauseStyle: 'thinker',
+      replyRoute: 'loopback',
+      speakerLock: false,
     } as const;
     expect(parseLiveVoiceSettings(JSON.stringify(good))).toEqual(good);
   });
@@ -138,7 +148,9 @@ describe('parseLiveVoiceSettings: defensive, capped, versioned', () => {
       'rate',
       'readAloudButton',
       'replyOnPhone',
+      'replyRoute',
       'speakProgress',
+      'speakerLock',
       'voiceId',
       'voiceModeSounds',
       'whatToRead',

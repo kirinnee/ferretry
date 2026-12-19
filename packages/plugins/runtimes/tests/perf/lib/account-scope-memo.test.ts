@@ -4,17 +4,21 @@
  * on a 4-deep one; this file holds only the time.
  */
 import { describe, it } from 'bun:test';
+import { callProblems, timeCallsSync } from '@ferretry/std/testing/gaps';
 import should from 'should';
 import { layersScope, profileScope } from '../../../daemon/lib/account/scope.ts';
 import { catalogueOf, diamond } from '../../support/scope-diamond.ts';
+
+/** The deadline: a pure fold answers in milliseconds; walking every path is minutes. */
+const DEADLINE_MS = 1000;
 
 describe('R2 the scope fold answers a 20-deep diamond at once', () => {
   it('R2 should fold a draft that edits the diamond’s bottom to name its top (a loop cut under every path) inside the deadline', () => {
     // a0 reaches the Claude leaf; every path of a0 ends back at b20, which is on the chain, so a fold that remembers
     // nothing below a cut walks all 2^20 of them.
-    const started = performance.now();
-    const actual = layersScope(catalogueOf(diamond(20)), ['profile/a0', 'mcp/cx'], 'b20');
-    const took = performance.now() - started;
+    const { durations, last: actual } = timeCallsSync(() =>
+      layersScope(catalogueOf(diamond(20)), ['profile/a0', 'mcp/cx'], 'b20'),
+    );
 
     should(actual).deepEqual({
       kind: 'mixed',
@@ -23,15 +27,13 @@ describe('R2 the scope fold answers a 20-deep diamond at once', () => {
         { harness: 'codex', layer: 'mcp/cx' },
       ],
     });
-    should(took).be.below(1000);
+    should(callProblems(durations, DEADLINE_MS)).deepEqual([]);
   });
 
   it('R2 should fold a 20-deep diamond (2^20 paths) inside the deadline, keeping a Claude leaf at the bottom', () => {
-    const started = performance.now();
-    const actual = profileScope(catalogueOf(diamond(20)), 'a0');
-    const took = performance.now() - started;
+    const { durations, last: actual } = timeCallsSync(() => profileScope(catalogueOf(diamond(20)), 'a0'));
 
     should(actual).deepEqual({ kind: 'scoped', scope: 'claude' });
-    should(took).be.below(1000);
+    should(callProblems(durations, DEADLINE_MS)).deepEqual([]);
   });
 });

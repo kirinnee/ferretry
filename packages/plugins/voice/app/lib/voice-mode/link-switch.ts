@@ -40,6 +40,18 @@ export const testClassOf = (link: DeviceLinkClass = currentLinkClass()): LinkCla
 export const currentPlace = (): StreamPlace =>
   linkModePort().linkMode() === 'saver' ? 'a' : placeOf(currentLinkClass());
 
+/** When a machine stream may change class, where the link says it should be, and the class it opens in: the page's own, which a suite replaces. */
+export interface ClassSwitchSource {
+  readonly everyMs: number;
+  readonly place: () => StreamPlace;
+  readonly start: () => LinkClass;
+}
+export const PAGE_CLASS_SWITCH: ClassSwitchSource = {
+  everyMs: CLASS_SWITCH_MS,
+  place: currentPlace,
+  start: currentPlace,
+};
+
 /** Backlog: more than this many units sent and not yet looked at, with the machine idle, is "behind". */
 export const BACKLOG_UNITS = Math.round(2_000 / UNIT_MS);
 /** ... for this long. */

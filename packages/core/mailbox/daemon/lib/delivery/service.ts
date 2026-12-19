@@ -401,6 +401,7 @@ export class SessionSendService {
     return await this.ports.serial.run(id, async () => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined) throw new SendRefused(`session ${id} has no send ${sendId}`);
+      if (current.passive === true) throw new SendRefused('a passive notice can never be submitted');
       if (current.fate === 'delivered') throw new SendRefused(`send ${sendId} is already delivered`);
       // A PERSON may only retry what the daemon proved absent (or force an unconfirmed one); an open
       // send is the tracker's alone to retype, because only the tracker has just proven it absent.
@@ -508,21 +509,57 @@ export class SessionSendService {
         ...(midTurn ? { busyTyped: true } : {}),
       });
       if (next === undefined) throw new SendRefused(`send ${sendId} could not be re-attempted`);
-      await this.ports.repository.journal(id, 'control.send_retried', { sendId, attempt, by: options.by });
+      // Said once something WAS attempted, never before it: a retype the pane refused before its first key typed
+      // nothing and is not a retry (a round that withholds every time would otherwise read as one retry per round).
+      const attempted = async (): Promise<void> =>
+        await this.ports.repository.journal(id, 'control.send_retried', { sendId, attempt, by: options.by });
       try {
         if (routing === 'idle') {
-          await this.ports.terminal.deliver(id, text, sender);
-          return next;
+          try {
+            await this.ports.terminal.deliver(id, text, sender);
+            await attempted();
+            return next;
+          } catch (error) {
+            // A harness that takes messages through its own queue (Codex) answers `deliver` BUSY for every message, idle
+            // or not, typing and handing nothing — so a retry that stopped here would never go out, round after round.
+            // A send NOTHING was ever typed for (`untyped`: no copy anywhere) then takes the road a first send takes at
+            // that answer (`deliverOrQueue`): the harness's own queue, once. It is NEVER taken by a send that already
+            // went anywhere: a message handed to a harness's queue is invisible until it lands, so no look can prove it
+            // absent, and queueing it again is the second copy. Nor by a body that would ride the queue as a pointer to a
+            // file the ledger does not name (the tracker could not prove that copy).
+            if (
+              !(error instanceof SendPaneNotReady) ||
+              error.why !== 'busy' ||
+              current.untyped !== true ||
+              midTurn ||
+              isFileBackedQueue(text, this.settings)
+            )
+              throw error;
+          }
+          // Marked BEFORE the keys, as a first send's queue is: from here on the guard above and the tracker know it went to
+          // a queue, whatever the attempt's own answer is.
+          const marked = (await this.ports.ledger.settle(id, sendId, { busyTyped: true })) ?? next;
+          const outcome = await this.ports.terminal.queue(id, text, sender);
+          await attempted();
+          return (await this.queued(id, marked, outcome)) ?? marked;
         }
-        return (await this.queued(id, next, await this.ports.terminal.queue(id, text, sender))) ?? next;
+        const outcome = await this.ports.terminal.queue(id, text, sender);
+        await attempted();
+        return (await this.queued(id, next, outcome)) ?? next;
       } catch (error) {
-        if (error instanceof SendLandingUnconfirmed) throw await this.unconfirmed(id, next);
+        if (error instanceof SendLandingUnconfirmed) {
+          await attempted();
+          throw await this.unconfirmed(id, next);
+        }
         if (
           !(error instanceof SendComposerOccupied) &&
           !(error instanceof SendComposerUnreadable) &&
           !(error instanceof SendPaneNotReady)
-        )
+        ) {
+          // Unclassified: keys may have gone, so it counts as attempted, and what failed is what is thrown.
+          await attempted().catch(() => undefined);
           throw error;
+        }
         // Nothing was typed, so the record goes back to exactly what it said before this attempt.
         await this.ports.ledger.settle(id, sendId, restorable(current));
         if (error instanceof SendComposerOccupied) throw composerOccupiedRefusal(error.draft);
@@ -981,11 +1018,14 @@ export class SessionSendService {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
       if (current === undefined || current.fate === 'withdrawn')
         throw new SendRefused(`session ${id} has no send ${sendId}`);
+      if (current.passive === true) throw new SendRefused('a passive notice can never be submitted');
       if (current.fate === 'delivered' || current.fate === 'cancelled')
         throw new SendRefused(`send ${sendId} is ${current.fate}; there is nothing to submit`);
       // THE ONE GUARD for every caller (the route, the Warden's port, a composer act): an Enter is a key, and only a
       // person's Retry may press one for a send the update left unconfirmed. Refused before the pane is even read.
       if (isUpdateUnconfirmed(current)) throw updateUnconfirmedRefusal(sendId);
+      // The same refusal a normal send gets (`authorizeSend`): with a structured question open, an Enter answers it.
+      authorizeSend(await this.require(id), []);
       // Codex parks a submission made during its startup and has already accepted it: the composer shows the
       // text, but Enter is not ours to press (the terminal refuses too; this says why).
       this.refuseWhileParked(id, await this.ports.terminal.observe(id));
@@ -1015,7 +1055,7 @@ export class SessionSendService {
       if (current === undefined) return undefined;
       // The tracker watches open sends only; a delivered pointer the harness took back is the Warden's, the
       // queue's and the next send's to finish (&B153), never a nudge's.
-      if (current.fate === 'delivered') return current;
+      if (current.fate === 'delivered' || current.passive === true) return current;
       const outcome = await this.enterOwnText(id, current, 'daemon', STRANDED_ENTER_LIMIT);
       return outcome.record;
     });
@@ -1064,7 +1104,7 @@ export class SessionSendService {
   async resubmitStuck(id: SessionId, sendId: string): Promise<StrandedEnterOutcome> {
     const outcome = await this.ports.serial.run(id, async (): Promise<StrandedEnterOutcome> => {
       const current = (await this.ports.ledger.list(id)).find(entry => entry.sendId === sendId);
-      if (current === undefined) return 'refused';
+      if (current === undefined || current.passive === true) return 'refused';
       const pane = await this.ports.terminal.observe(id);
       await this.noteRewinds(id, pane);
       if (this.finishable(pane) && pane.draft === undefined) return 'absent';
@@ -1089,7 +1129,10 @@ export class SessionSendService {
   ): Promise<{ readonly outcome: StrandedEnterOutcome; readonly record: SendRecord }> {
     // A send the update left unconfirmed is a person's to retry: no automatic Enter is pressed for it, and no Enter
     // here is consent to resend it (`isUpdateUnconfirmed`).
-    if (isUpdateUnconfirmed(record)) return { outcome: 'refused', record };
+    if (record.passive === true || isUpdateUnconfirmed(record)) return { outcome: 'refused', record };
+    // The same refusal a normal send gets (`authorizeSend`): an open structured question is a form, and an Enter there
+    // answers it for the person. Refused before the pane is read; the pane's own form check is the second line.
+    if (await this.sendRefusedByPolicy(id)) return { outcome: 'refused', record };
     const records = await this.ports.ledger.list(id);
     const text = strandableText(record, records);
     const retracted = record.fate === 'delivered';
@@ -1106,6 +1149,17 @@ export class SessionSendService {
     if (retracted && !takenBack.showsWholeTakenBack(draft, text)) return { outcome: 'refused', record };
     const counted = await this.ports.ledger.settle(id, record.sendId, takenBack.countedEnter(record));
     return await this.finishStranded(await this.require(id), counted ?? record, by);
+  }
+
+  /** Whether `authorizeSend` would refuse a send to this session now (a held structured question, a quarantine). */
+  private async sendRefusedByPolicy(id: SessionId): Promise<boolean> {
+    try {
+      authorizeSend(await this.require(id), []);
+      return false;
+    } catch (error) {
+      if (error instanceof SendRefused) return true;
+      throw error;
+    }
   }
 
   /**

@@ -323,6 +323,12 @@ spoken line is.
   once the ferret went on after it (more words, a tool call, a send) or the person spoke, so its unclosed answer is said then (a peer's
   message finishes nothing, and a line the end-of-turn reading already took is never offered again); the last row stays silent while it arrives, and
   the end-of-turn reading says it once, after the lines already said, never an empty reading.
+- **While the reply is still being written:** a harness that can stream shows its reply growing in the chat as a draft row
+  (`draft:<id>`), and the live reader treats it like any growing last row, so its closed lines are said as they close. The message that
+  later covers the draft carries the draft's id as its `speechId`, and the reader (`contract/voice-reader.ts`) and the reply picker
+  (`app/lib/voice-chat/reply-picker.ts`) key every row by `speechId ?? id`: the lines the draft already said are consumed under the
+  same key, so nothing is said twice, and the unclosed answer is still said once at the turn's end. This is the phone path (the chat
+  open); the machine-side tail speaker is not connected to drafts. See [Reply streaming](../reply-streaming.md).
 
 ## Auto-read replies: a finished turn, read aloud
 

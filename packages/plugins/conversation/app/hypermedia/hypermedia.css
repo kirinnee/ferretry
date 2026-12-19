@@ -101,3 +101,62 @@
 ::highlight(fy-voice-read) {
   color: var(--fy-voice-ink);
 }
+
+/* A term of a task's glossary (`glossary-term.tsx`): the words with a dotted underline; a tap shows what they mean right under them. */
+.fy-term {
+  position: relative;
+}
+.fy-term__word {
+  border: 0;
+  border-bottom: var(--border-width) dotted var(--muted);
+  padding: 0;
+  background: none;
+  color: inherit;
+  cursor: help;
+  font: inherit;
+  /* A term is any words a person wrote: a long one wraps where it must instead of widening the page. */
+  overflow-wrap: anywhere;
+  text-align: inherit;
+}
+.fy-term__word:focus-visible {
+  border-radius: var(--radius-xs);
+  outline: 2px solid var(--accent);
+}
+/* The tip is drawn into the prose box (`glossary-term.tsx` places it from measurements), so the box is what it is placed against. The
+   look is `kt-popover`'s (surface, edge, shadow); what is here is its measures. */
+.fy-work-prose {
+  position: relative;
+}
+/* A rewrite that ends the term the reader was on leaves them on the prose box, never on another term; the box takes focus only from code. */
+[data-fy-work-prose]:focus {
+  outline: none;
+}
+.fy-term__tip {
+  position: absolute;
+  z-index: 5;
+  width: 240px;
+  max-width: 100%;
+  padding: 7px 9px;
+  font-size: 0.86em;
+  font-style: normal;
+  font-weight: normal;
+  line-height: 1.45;
+  text-align: left;
+  /* The term and its meaning are free text: one long word wraps inside the tip, never past its edge. */
+  overflow-wrap: anywhere;
+}
+.fy-term__tip .fy-work-prose {
+  font-size: inherit;
+}
+
+/* A word inside a sentence keeps the line: the touch floor (a 44px box on every button, design-system.css) does not apply to a
+   target in a block of text (WCAG 2.5.8), and a box around a word would break the line it sits in. */
+.fy-hm .fy-term .fy-term__word {
+  display: inline;
+  min-width: 0;
+  min-height: 0;
+  margin: 0;
+  padding: 0;
+  line-height: inherit;
+  vertical-align: baseline;
+}

@@ -1,7 +1,9 @@
+import { recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
 import { COMPACTING_LINE } from '@ferretry/std/compaction-line';
 import type { PaneActivity, PaneMetadata, PaneState } from './contracts.ts';
 import { parseHarnessDialog } from './harness-dialog.ts';
 import { parsePermissionPrompt } from './permission-prompt.ts';
+import { themePickerShown } from './startup.ts';
 
 /**
  * Screens a harness shows BEFORE it will accept any input.
@@ -54,7 +56,6 @@ const BLOCKING_PROMPTS: readonly { readonly marker: string; readonly says: strin
   { marker: 'do you trust the contents of this directory', says: 'Do you trust this folder?' },
   { marker: 'trust this folder? codex can', says: 'Do you trust this folder?' },
   { marker: 'opening will not change saved trust', says: 'Open this untrusted folder restricted?' },
-  { marker: 'choose the text style', says: 'Choose a text style (first-run setup)' },
   { marker: 'do you want to use this api key', says: 'Use the custom API key it detected?' },
   { marker: 'resume full session as-is', says: 'Resume from a summary, or the full session?' },
 ];
@@ -287,6 +288,9 @@ export function paneShowsPermissionPrompt(pane: string): boolean {
   return PERMISSION_QUESTIONS.some(question => lower.includes(question));
 }
 
+/** What a person is shown for the first-run theme picker. */
+const THEME_PICKER_SAYS = 'Choose a text style (first-run setup)';
+
 /**
  * The harness dialog the VISIBLE pane is parked on, as the words a person is shown for it, or
  * `undefined` when it shows none this module knows.
@@ -295,14 +299,142 @@ export function paneShowsPermissionPrompt(pane: string): boolean {
  * scrolled up was answered.
  */
 export function paneBlockingPrompt(pane: string): string | undefined {
-  const lower = pane
+  const bottom = pane.replaceAll('\r\n', '\n').trimEnd().split('\n').slice(-PERMISSION_WINDOW_LINES).join('\n');
+  const lower = bottom.toLowerCase();
+  const marked = BLOCKING_PROMPTS.find(({ marker }) => lower.includes(marker))?.says;
+  // The theme picker by its structure, the same reading the startup action presses Enter on: its heading quoted in the
+  // transcript above an idle composer is not a dialog to wait on.
+  return marked ?? (themePickerShown(bottom) ? THEME_PICKER_SAYS : undefined);
+}
+
+/**
+ * Claude's question page footer (`Enter to select · Tab/Arrow keys to navigate · Esc to cancel`), and the other ways
+ * Claude 2.1.327 draws it (4.x PR 3446): led by vim's `-- INSERT -- ·` (the middot is drawn, and optional here), or lengthened by `ctrl+g to edit in <Editor>`
+ * with no `Esc to cancel` left. Matched with every space taken out, against the footer READ ACROSS ITS PHYSICAL ROWS
+ * ({@link claudeFooterEndsFrame}), so a narrow pane that wraps it anywhere — between words, or mid-word as a terminal
+ * does — still reads as one footer. Each is matched whole, to its last character: nothing else may follow the hint.
+ */
+const CLAUDE_FORM_FOOTERS = [
+  /^(?:--insert--·?)?entertoselect·.+·esctocancel$/u,
+  /^(?:--insert--·?)?entertoselect·(?:(?:↑\/↓(?:\(ortab\/arrowkeys\))?|tab\/arrowkeys)tonavigate(?:·ctrl\+gtoeditin[^·]+)?)?$/u,
+];
+
+/**
+ * The most footer text, spaces out, read upward before giving up. The longest footer Claude draws (`-- INSERT --`, the
+ * navigation hint and `ctrl+g to edit in <Editor>`) is about 90 characters, which at the narrowest pane the terminal
+ * allows (`TERMINAL_MIN_COLUMNS`, 20) is five rows; this bound covers every width with room for a long editor name.
+ */
+const CLAUDE_FOOTER_MAX_CHARS = 160;
+
+/**
+ * Whether the frame ENDS with a Claude form footer: read from the last drawn row upward, joining as many physical rows as
+ * the footer needs (no blank row between), until the joined text starts with the footer. Ending the frame is the
+ * structure: an open form is the last thing Claude draws (every recorded form has no drawn row after its footer), while
+ * the same words quoted in a transcript or typed into a composer always have the composer — and Codex its status row —
+ * drawn below them.
+ */
+function claudeFooterEndsFrame(lines: readonly string[]): boolean {
+  let row = lines.length - 1;
+  while (row >= 0 && lines[row] === '') row -= 1;
+  let joined = '';
+  for (; row >= 0 && lines[row] !== ''; row -= 1) {
+    // A rule is a composer's (or the form's own top edge), never a row of the footer.
+    if (RULE_ROW.test(lines[row] as string)) return false;
+    joined = (lines[row] as string).replace(/\s+/gu, '') + joined;
+    if (joined.length > CLAUDE_FOOTER_MAX_CHARS) return false;
+    if (CLAUDE_FORM_FOOTERS.some(footer => footer.test(joined))) return true;
+  }
+  return false;
+}
+
+/**
+ * Claude's review page: the heading (2.1.327 draws `Review your answers`; 2.1.281 `Ready to submit your answers?`), the
+ * selected answers, then `❯ 1. Submit answers` and `2. Cancel`. The same heading Conversation's review binder reads.
+ */
+const CLAUDE_REVIEW_HEADING = /^(?:review your answers|ready to submit your answers\?)$/u;
+const SUBMIT_CHOICE = /^(?:❯\s*)?1\.\s*submit answers$/u;
+const CANCEL_CHOICE = /^(?:❯\s*)?2\.\s*cancel$/u;
+
+/**
+ * The most rows a pane can be and still clip the review page's heading off while its `Submit answers` choice is the last
+ * row shown: the heading sits seven rows above that choice, so a pane under eight rows (`TERMINAL_MIN_ROWS` is five)
+ * never shows it.
+ */
+const CLAUDE_REVIEW_CLIPPED_MAX_ROWS = 7;
+
+/**
+ * Whether the frame ENDS with Claude's review page: the `Submit answers` choice is the last drawn row (a short pane
+ * clips `Cancel` off below it) or is followed only by `2. Cancel`, and the page's heading sits above it with no
+ * composer rule between (the page's own rule is above its heading). A pane too short to show the heading at all
+ * ({@link CLAUDE_REVIEW_CLIPPED_MAX_ROWS}) is read by the choice alone, with no rule anywhere in it. Text quoted in a
+ * transcript or typed into a composer always has the composer's rule and status row drawn below it.
+ */
+function claudeReviewEndsFrame(rows: readonly string[], frameRows: number): boolean {
+  const submit = rows.findLastIndex(row => SUBMIT_CHOICE.test(row));
+  if (submit < 0) return false;
+  const below = rows.slice(submit + 1);
+  if (below.length > 1 || (below.length === 1 && !CANCEL_CHOICE.test(below[0] as string))) return false;
+  for (let row = submit - 1; row >= 0; row -= 1) {
+    if (RULE_ROW.test(rows[row] as string)) return false;
+    if (CLAUDE_REVIEW_HEADING.test(rows[row] as string)) return true;
+  }
+  return below.length === 0 && frameRows <= CLAUDE_REVIEW_CLIPPED_MAX_ROWS;
+}
+
+/**
+ * Codex's form footer (`tab to add notes | enter to submit answer | esc to interrupt`): the bottom row, or followed only
+ * by its own wrapped tail (`esc to interrupt` on 0.156.1's multi-question pages).
+ */
+const CODEX_FORM_FOOTER = /^(?:.+\|\s*)?enter to submit (?:answer|all)(?:\s*\|.+)?$/u;
+const CODEX_FOOTER_TAIL = /^(?:.+\|\s*)?(?:esc to interrupt|←\/→ to navigate questions)$/u;
+
+/** A composer's horizontal rule. Claude draws one under its composer, so text inside a composer always has one below. */
+const RULE_ROW = /^[─━]{3,}/u;
+
+/** How many drawn rows from the bottom a Codex question form's footer may sit in (its wrapped tail follows it). */
+const QUESTION_FORM_WINDOW_LINES = 4;
+
+/** What a person is shown for an open structured-question form. */
+export const QUESTION_FORM_SAYS = 'A structured question is open';
+
+/**
+ * The structured-question form (Claude's AskUserQuestion, Codex's request_user_input) the VISIBLE pane is parked on,
+ * as the words a person is shown for it, or `undefined`.
+ *
+ * Its own reader, not a {@link paneBlockingPrompt} marker: the turn look reads that one as a harness dialog, while a
+ * form is the question service's to show. It exists for the send paths, which must never press a key at a form. With a
+ * form open Claude draws a message waiting in its queue as `❯ text` directly above the form's rule — the shape of a
+ * composer holding a draft — and a nudge that read it as its own unsent message pressed Enter into the form and
+ * answered it for the owner (4.x, 2026-12-15).
+ *
+ * It reads the form's STRUCTURE, never its words alone: Claude's footer only where it ends the frame, its review page
+ * only as the `Review your answers` heading with the `Submit answers` / `Cancel` choices ending the frame, and Codex's
+ * footer only at the bottom. So `Review your answers` typed into a composer stays an ordinary draft, and a footer quoted
+ * above a composer is conversation.
+ *
+ * `harness` is the REGISTERED key of the harness whose pane this is, where the caller knows it: each harness's form is
+ * then read on its own panes only, so Claude's footer words in a Codex draft or transcript never hold that pane. Absent
+ * (or a key the family table has no row for), both shapes are read, by structure alone.
+ */
+export function paneShowsQuestionForm(pane: string, harness?: string): string | undefined {
+  const family = harness === undefined ? undefined : recordedFamilyOfKey(harness);
+  const lines = pane
     .replaceAll('\r\n', '\n')
-    .trimEnd()
     .split('\n')
-    .slice(-PERMISSION_WINDOW_LINES)
-    .join('\n')
-    .toLowerCase();
-  return BLOCKING_PROMPTS.find(({ marker }) => lower.includes(marker))?.says;
+    .map(line => line.trim().toLowerCase());
+  const rows = lines.filter(line => line !== '');
+  const frameRows = lines.findLastIndex(line => line !== '') + 1;
+  if (family !== 'codex' && (claudeFooterEndsFrame(lines) || claudeReviewEndsFrame(rows, frameRows)))
+    return QUESTION_FORM_SAYS;
+  const first = Math.max(0, rows.length - QUESTION_FORM_WINDOW_LINES);
+  for (let index = first; index < rows.length; index++) {
+    const row = rows[index] as string;
+    const below = rows.slice(index + 1);
+    if (below.some(line => RULE_ROW.test(line))) continue;
+    if (family !== 'claude' && CODEX_FORM_FOOTER.test(row) && below.every(line => CODEX_FOOTER_TAIL.test(line)))
+      return QUESTION_FORM_SAYS;
+  }
+  return undefined;
 }
 
 /**

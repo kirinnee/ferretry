@@ -12,6 +12,10 @@ export interface PlayerContext {
   readonly currentTime: number;
   /** Seconds between a sample being scheduled and the person hearing it; absent where the browser does not say. */
   readonly outputLatency?: number;
+  /** Seconds a reply's sound is heard later than `outputLatency` alone says, because it plays through the local loopback; absent or 0: the direct route. */
+  readonly replyLagS?: number;
+  /** Non-null from the tap that starts voice mode until the output's route has settled (only where the loopback was chosen). */
+  settling?(): Promise<void> | null;
   readonly state: string;
   /** The output clock paired with a `performance.now()` reading (`AudioContext.getOutputTimestamp`), where the browser has it. */
   getOutputTimestamp?(): { readonly contextTime?: number; readonly performanceTime?: number };
@@ -77,7 +81,11 @@ export function createReplyPlayer(
   let generation = 0;
   /** Decoding is one at a time, in arrival order, so a later unit never plays before an earlier one. */
   let decoding: Promise<void> = Promise.resolve();
+  /** Samples handed to `play` and not yet scheduled (still decoding): sound the person has yet to hear, so `remainingMs` counts it. */
+  let undecoded = 0;
   let nextAt = 0;
+  /** Where the current run of sound begins (context seconds): the loopback's "heard" window opens there, not when the sound is scheduled. */
+  let runStart: number | undefined;
   /** The person's sound is paused: the context is suspended and nothing may wake it until `resume` or `stop`. */
   let paused = false;
   /** Pieces of sound that really reached the output: a decoder that opens but fails on every packet leaves this at 0. */
@@ -109,6 +117,7 @@ export function createReplyPlayer(
     source.buffer = buffer;
     source.connect(context.destination);
     const at = Math.max(context.currentTime + PLAYBACK_LEAD_S, nextAt);
+    if (runStart === undefined || nextAt <= heardNow()) runStart = at;
     source.onended = () => playing.delete(source);
     playing.add(source);
     source.start(at);
@@ -121,11 +130,17 @@ export function createReplyPlayer(
     play(packets, soundSamples, id) {
       if (packets.length === 0) return;
       const wanted = generation;
+      undecoded += soundSamples;
       decoding = decoding
         .then(async () => {
-          const open = await decoder;
           const frames: Float32Array[] = [];
-          for (const packet of packets) frames.push(await open.decode(packet));
+          try {
+            const open = await decoder;
+            for (const packet of packets) frames.push(await open.decode(packet));
+          } finally {
+            // A stop already forgot it; otherwise it is scheduled just below, or never will be (a packet that would not decode).
+            if (wanted === generation) undecoded -= soundSamples;
+          }
           if (wanted !== generation) return;
           const samples = new Float32Array(frames.reduce((sum, frame) => sum + frame.length, 0));
           let at = 0;
@@ -173,10 +188,21 @@ export function createReplyPlayer(
       playing.clear();
       queue.length = 0;
       done = undefined;
+      undecoded = 0;
       nextAt = 0;
+      runStart = undefined;
     },
-    remainingMs: () => Math.max(0, nextAt - context.currentTime) * 1000,
+    // Sound still being decoded is waiting to be heard too: a line is never "played" while its sound has yet to be scheduled.
+    remainingMs: () => Math.max(0, nextAt - context.currentTime) * 1000 + (undecoded / STREAM_SAMPLE_RATE) * 1000,
+    heardMs: () => {
+      // Direct (no lag): the clock it has always had. Through the loopback the reply is audible only from `runStart` plus the lag and
+      // is wholly heard once the receiver has played out the queue's end, so arming starts late and disarming ends late by the same lag.
+      if ((context.replyLagS ?? 0) === 0) return Math.max(0, nextAt - context.currentTime) * 1000;
+      const now = heardNow();
+      return runStart === undefined || now < runStart ? 0 : Math.max(0, nextAt - now) * 1000;
+    },
     failed: () => broken,
+    ready: () => context.settling?.() ?? null,
     scheduled: () => scheduledPieces,
     close() {
       this.stop();

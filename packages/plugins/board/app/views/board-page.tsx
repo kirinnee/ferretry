@@ -345,6 +345,8 @@ export function BoardPage({
     [filters, setFilters],
   );
   const hideClosed = filters.state === 'open';
+  // Every board read is a Work board (the nine lanes): its last lane is Done, and the header says so.
+  const finished = model.groups.length > 0 && model.groups.every(group => group.work) ? 'done' : 'closed';
   const reading = board.status === 'loading' || board.status === 'idle';
   const failed = board.status === 'error';
 
@@ -386,6 +388,7 @@ export function BoardPage({
           <BoardCountsBar
             activity={filters.activity}
             counts={model.counts}
+            finished={finished}
             onActivity={pressCount}
             onOpenArchive={() => setView('archive')}
           />
@@ -395,6 +398,7 @@ export function BoardPage({
           <BoardCountsBar
             activity={filters.activity}
             counts={model.counts}
+            finished={finished}
             onActivity={pressCount}
             onOpenArchive={() => setView('archive')}
           />

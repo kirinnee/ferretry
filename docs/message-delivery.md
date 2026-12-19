@@ -510,6 +510,34 @@ that reaches the top of the pane first, or a composer showing the queued placeho
 found, is **incomplete**: a payload found in it is held, but one not found is `unknown`, never absent
 (`paneHoldOf`), and the terminal's `heldAt` throws for it — an unread pane proves nothing.
 
+## A retry that never reached a prompt takes the queue once
+
+A harness that takes every message through its own queue (Codex) answers the idle write `busy`, idle or not, typing
+and handing nothing. A retry that stopped there was withheld again every round and never went out. Now a re-attempt
+whose idle write answers `busy` goes to the harness's own queue, once, as a first send does — when ALL of these hold:
+
+- the send is `untyped` (no copy of it went anywhere);
+- the answer is `busy` (a dialog, a composer that holds text or cannot be read, an exited pane still wait or refuse);
+- the pane is not mid-turn (nothing is queued behind a running turn by this road);
+- the body would not ride the queue as a pointer to a file (`isFileBackedQueue`: over `nativeQueueInlineMaxChars`,
+  1,000), because the tracker could not prove that copy.
+
+`busyTyped` is marked in the ledger BEFORE the keys go out, as for a first queued send, so from then on the mid-turn
+guard below and the tracker know it went to a queue whatever the attempt answers. A send that already went anywhere
+(`busyTyped`, typed, queued) is NEVER queued again: a message in a harness's queue is invisible until it lands, so no
+look can prove it absent, and a second queue write is the second copy. It stays withheld (`busy`).
+
+`control.send_retried` is journalled only once keys went out (a queue write, a typed retry, an unconfirmed landing, an
+unclassified failure — which may have typed). A retry the pane refused before its first key typed nothing, puts the record
+back exactly (the `busyTyped` mark taken back with it) and journals nothing, so a round that is withheld every time no
+longer reads as a retry per round. This reaches Claude Code and ACP too: a Claude Code send whose readiness wait timed
+out (`busy`) and was never typed now ends in a queue fill (`pane-queue.ts`) instead of being withheld forever.
+
+For Codex the queue is `codex queue`, which writes `queue_1.sqlite` in the `CODEX_SQLITE_HOME` the TUI was launched
+with. The launch records that choice once (`launch-settings/<ferret>.json`, `sqlite: pooled | own`) and `inject` reads
+it and always sets the same value in the child ([shared history](design/shared-history.md)); a launch with none
+recorded answers `unavailable`, and the message is typed as before.
+
 ## Never two copies behind a running turn
 
 A queue is the one place a typed message can sit unseen, so a send is typed into a **mid-turn** pane at
@@ -646,7 +674,9 @@ withheld (`unreadable`) and settled `unaccounted` (`pane_unreadable`) — never 
 A pane that never comes to a prompt is refused before a key the same way
 ([B153](#b153-a-send-that-gave-up-before-its-first-key)): a person's send is kept open and `untyped`, a
 ferret's or the daemon's is withdrawn with `SendNotReady`, a released held message is kept open and
-`untyped` too, and a re-attempt puts its record back and is withheld (`busy`), so the tracker waits. A pane
+`untyped` too, and a re-attempt puts its record back and is withheld (`busy`), so the tracker waits — except that a
+never-typed re-attempt takes the harness's own queue once when the idle write answers busy (see
+[a retry reaches the queue](#a-retry-that-never-reached-a-prompt-takes-the-queue-once)). A pane
 that went away during the wait is the exception: nothing is kept for the tracker, the send is withdrawn (a
 released one goes back to held), and the next send revives the session.
 
@@ -1090,7 +1120,8 @@ went", so `send()` threw before it told the tracker. The deliverer saw a ledger 
      tracker (back on hold, the held message would wait for a revive a live session never gets);
    - a pane that went away is withdrawn instead (a released message goes back to held), so the next send
      revives the session;
-   - a re-attempt puts its record back and is withheld (`busy`).
+   - a re-attempt puts its record back and is withheld (`busy`), unless it is a never-typed send at an idle write that
+     answered `busy` (below).
 
    A startup dialog's known answer may have been pressed on the way, but never a character of the message,
    so nothing is typed again that might have landed.
@@ -1165,9 +1196,11 @@ its receipt and never reaches the outbox, so it never flushes a reply queued sin
   queue tries again only once a prompt shows or `recheckMs` has passed. A pane stuck that way therefore
   costs one readiness wait, with both locks held, about every 90 s. A person's kept send is retried by the
   tracker every `untypedLookMs` and pays the same wait each time.
-- **A retype withheld before any key is still journalled as a retry.** `control.send_retried` is written
-  before the keys, so a re-attempt that put its record back (a composer it could not read, a pane with no
-  prompt) shows in the journal as an attempt that typed nothing. The ledger is right; readers that count
-  journal retries over-count.
+- **A crash between the first ledger write and the `busyTyped` mark leaves a Codex retry unsent.** The retry's first
+  write clears `untyped`; the queue road marks `busyTyped` a moment later, before any key. A daemon that dies between
+  the two leaves a record that is neither `untyped` nor marked, so no retry is queued again and the send ends
+  `unconfirmed` although nothing was sent. A rare window, declared rather than closed.
+- **A never-typed Codex retry over 1,000 characters is held back.** The file-backed check withholds it
+  (`busy`) although `codex queue` could carry it whole. Not a regression: it was never sent before either.
 - **Rows older than the two-hour ceiling are not re-examined.** A row stuck before this fix stays stuck
   until a person cancels it — which is what Cancel and Clear stuck messages are for.

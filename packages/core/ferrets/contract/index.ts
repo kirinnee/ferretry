@@ -16,6 +16,7 @@ export {
 export * from './app-hooks.ts';
 export * from './callsign.ts';
 export * from './compaction-text.ts';
+export * from './context-window.ts';
 export * from './agent-address.ts';
 export * from './file-reference.ts';
 export * from './instructions-report.ts';
@@ -63,6 +64,12 @@ export {
   type FerretCompactionRunning,
   type FerretLiveActivity,
   FerretLiveActivitySchema,
+  applyDraftPiece,
+  SESSION_DRAFT_MAX_CHARS,
+  SESSION_DRAFT_PIECE_MAX_CHARS,
+  SESSION_DRAFT_STREAM_FLAG,
+  type SessionReplyDraft,
+  SessionReplyDraftSchema,
 } from './view/session-live.ts';
 export * from './view/session-search.ts';
 export { LOGIN_ENDED_CODE } from './view/session-dialog.ts';

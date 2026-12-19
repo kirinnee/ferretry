@@ -41,7 +41,7 @@ export type HoldAudience = 'agent' | 'person';
 export function holdSentence(code: RefusalCode, reference: string, audience: HoldAudience): string {
   switch (code) {
     case 'input_pending':
-      return `an input request is pending on ${reference}; wait for it (input_wait) and do not type there yourself`;
+      return `an input request is pending on ${reference}; this tab is frozen to you until it ends, so wait for it (input_wait) and do not type, click, navigate or run scripts there yourself`;
     case 'held':
       return audience === 'agent'
         ? `${reference} is held: the owner's secret was just typed there, so you cannot read or picture it for a short while. You can still click and navigate; text reads come back once the page has moved on, pictures after the hold ends.`

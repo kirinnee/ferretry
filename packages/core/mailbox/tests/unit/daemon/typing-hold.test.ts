@@ -139,7 +139,7 @@ describe('the typing hold in the draft guard', () => {
   it('should keep a direct Agenda nudge, Warden message and notice untyped while a person types', async () => {
     const { send, typed } = world('interactive');
 
-    const flags = [{ agenda: true }, { warden: true }, { notice: true }] as const;
+    const flags = [{ agenda: true }, { loops: true }, { warden: true }, { notice: true }] as const;
     for (const [at, flag] of flags.entries()) {
       const sent = await send.submit(ID, { sendId: `own:${at}`, message: 'm', origin: AGENT, ...flag });
       should(sent.waitReason).equal('typing');
@@ -149,7 +149,7 @@ describe('the typing hold in the draft guard', () => {
   });
 
   it('should re-check at the write, after the readiness wait: an Agenda nudge, the Warden and a notice are kept, never typed', async () => {
-    for (const flag of [{ agenda: true }, { warden: true }, { notice: true }] as const) {
+    for (const flag of [{ agenda: true }, { loops: true }, { warden: true }, { notice: true }] as const) {
       // Quiet at the pre-check, typing when `beforeWrite` looks again, after the wait.
       const { send, typed, settled } = world('interactive', 1);
 

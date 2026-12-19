@@ -59,12 +59,12 @@ async function lister() {
 }
 
 describe('FerretsApi.listFolder behind the real kernel pin', () => {
-  test('the root lists its names and badges the state home denied and a link out escaping, never offering their contents', async () => {
+  test('the root lists its names and leaves the state home out and badges a link out escaping, never offering their contents', async () => {
     const { list } = await lister();
     const root = await list(F1, '');
     const byName = (name: string) => root?.entries.find(entry => entry.name === name);
     expect(byName('src')).toEqual({ name: 'src', type: 'dir' });
-    expect(byName('.ferretry')).toMatchObject({ denied: true });
+    expect(byName('.ferretry')).toBeUndefined();
     expect(byName('out')).toMatchObject({ escapes: true });
     expect(JSON.stringify(root)).not.toContain('loot');
     expect(JSON.stringify(root)).not.toContain('api-token');

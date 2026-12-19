@@ -1,6 +1,7 @@
 /**
- * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT (a login carries no kind label, so the Warden has
- * no licence to move a ferret off its login by itself).
+ * A MOVE TO ANOTHER LOGIN IS A PROPOSAL, NOT AN ACT, unless the owner marked both logins "allowed for automatic moves"
+ * (`auto-move-allowed.ts`): a login carries no kind label, so without that mark the Warden has no licence to move a
+ * ferret off its login by itself.
  *
  * The Warden still finds the login a ferret should go to (a limit hit, a login ended, a budget passed, a verdict), but it
  * raises ONE approval ("Move this ferret to X?") and the move is made only when the owner approves it. The approval is an
@@ -25,7 +26,7 @@ export interface MoveProposal {
   readonly trigger: ProposalTrigger;
   /**
    * What tells this episode from a later one with the same ferret and logins: the sign-in counter of an ended login, the
-   * reset instant of a limit, or the hour of a budget stop. A rejected proposal is not asked again within its episode.
+   * reset instant of a limit, or the hour of a budget stop. Open approvals and owner rejections never lapse.
    */
   readonly episode: string;
 }
@@ -66,12 +67,18 @@ export interface MoveProposalWords {
 
 /**
  * The words of one proposal. `because` is the trigger's own sentence ("claude-a hit its usage limit"); `ferret` is the name
- * the owner knows the ferret by.
+ * the owner knows the ferret by; `reading` is set when the login to go to has no fresh usage reading, and then the
+ * approval says so instead of saying the login has room.
  */
-export function proposalWords(proposal: MoveProposal, ferret: string, because: string): MoveProposalWords {
+export function proposalWords(
+  proposal: MoveProposal,
+  ferret: string,
+  because: string,
+  reading?: string,
+): MoveProposalWords {
   return {
     title: `Move ${ferret} to ${proposal.to}?`,
-    why: `${because}. ${proposal.to} is ready and has room. The Warden does not move a ferret to another login by itself.`,
+    why: `${because}. ${readyWords(proposal.to, reading)} ${proposal.trigger === 'verdict' ? 'Investigation moves always need your approval, even between logins marked allowed.' : reading !== undefined ? 'The target has no fresh usage reading, so the Warden needs your approval.' : 'The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.'}`,
     recommendation: `Approve, so ${ferret} carries on from where it stopped on ${proposal.to}.`,
     howToResolve: `Approve to move it now. Reject to leave it on ${proposal.from}. You can also move it yourself: fy ferret move ${proposal.sessionId} -a <runtime>.`,
   };
@@ -81,5 +88,11 @@ export function proposalWords(proposal: MoveProposal, ferret: string, because: s
 export const proposedFailover = (to: string): string => `Proposed moving it to ${to}. It waits for your approval.`;
 
 /** The same sentence, as a line in Recent actions. */
-export const proposedLine = (proposal: MoveProposal, because: string): string =>
-  `Proposed moving it from ${proposal.from} to ${proposal.to} because ${because}. It waits for your approval.`;
+export const proposedLine = (proposal: MoveProposal, because: string, reading?: string): string =>
+  `Proposed moving it from ${proposal.from} to ${proposal.to} because ${because}${reading === undefined ? '' : ` (${reading})`}. It waits for your approval.`;
+
+/** What is said of the login to go to: ready and with room, or ready with no fresh number to say how much. */
+const readyWords = (login: string, reading: string | undefined): string =>
+  reading === undefined
+    ? `${login} is ready and has room.`
+    : `${login} is ready, but it has ${reading}, so it is not known how much room it has.`;

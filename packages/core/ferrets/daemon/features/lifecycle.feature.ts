@@ -18,7 +18,7 @@ import { FY_REQUEST_ID_HEADER } from '../lib/protocol/headers.ts';
 import { WARDEN_LABEL } from '../lib/session/peers/warden-lifecycle.ts';
 import { RENAME_HTTP } from '../lib/ferrets/service.ts';
 import { parseRenameBody, parseResumeBody, parseStartBody, parseStopBody } from '../lib/ferrets/wire.ts';
-import { callerFerret, resumeActorOf } from './caller.ts';
+import { callerFerret, causeActorOf, resumeActorOf } from './caller.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
 
 /** Who asked, as Gate stamped it (device, ferret or admin): a request id is a namespace per principal. */
@@ -171,7 +171,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         mayAct(call, id);
         const how = queryValue(call.request, 'how') === 'now' ? 'now' : 'polite';
         const { reason } = parseStopBody(await body(call));
-        await service.stop(id, how, reason);
+        // Who asked is Gate's standing: only the owner's stop sticks.
+        await service.stop(id, how, reason, { kind: 'stopped' }, causeActorOf(call));
         return jsonResponse({ id, state: registry.get(id)?.state });
       },
       'POST /v1/ferrets/:ferretId/resume': async call => {

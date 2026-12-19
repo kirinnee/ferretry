@@ -32,3 +32,13 @@ export const buttonNamed = (root: ParentNode, text: string): HTMLButtonElement =
 export const settleUntil = async (done: () => boolean, steps = 60): Promise<void> => {
   for (let step = 0; step < steps && !done(); step += 1) await settle(8);
 };
+
+/** Types into a controlled React input the way a keyboard does: through the native setter, then `input`. */
+export const typeInto = async (element: Element | null, value: string): Promise<void> => {
+  const input = must(element, 'an input') as HTMLInputElement;
+  await interact(() => {
+    const setter = must(Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')?.set, 'a value setter');
+    setter.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};

@@ -39,9 +39,11 @@ import {
   type ReleasedIn,
   type TaskKind,
   CardKindSchema,
+  WORK_LANES,
 } from '../../contract/index.ts';
 import { compareReleaseVersions } from './release-order.ts';
 import { isPrivateTask, splitAvailable } from './board-human.ts';
+import { categoryOfWorkLane, isWorkBoard, showsCategory, sourceCategory, workColumns } from './board-work-lanes.ts';
 import type { DaemonId } from './machine.ts';
 
 // ---------------------------------------------------------------------------------------------------
@@ -391,8 +393,9 @@ export const showsAgents = (filters: Pick<BoardFilters, 'agents' | 'ferret' | 'a
 /** Whether the owner has a stake in the task: they raised it. */
 export const isMine = (task: Pick<TaskView, 'createdBy'>): boolean => task.createdBy.kind === 'owner';
 
+/** The category of the lane the task sits in: its lane set's, else the Work lane's the daemon says it stands in. */
 const categoryIn = (laneSet: LaneSet | null, task: TaskView): LaneCategory | null =>
-  laneSet?.lanes.find(lane => lane.id === task.laneId)?.category ?? null;
+  laneSet?.lanes.find(lane => lane.id === task.laneId)?.category ?? categoryOfWorkLane(task.lane);
 
 const matchesActivity = (filter: BoardActivityFilter, task: TaskView): boolean => {
   switch (filter) {
@@ -435,7 +438,10 @@ export const taskMatchesQuery = (task: TaskView, laneSet: LaneSet | null, query:
     return false;
   // A lane view reads public tasks, and private ones only when asked: a private task that arrives otherwise is not this view's.
   if (query.parent === null && query.ferrets === null && !query.agents && isPrivateTask(task)) return false;
-  if (query.laneIds !== null && !query.laneIds.includes(task.laneId)) return false;
+  // A Work lane id names every stored lane that feeds it, so a task is in it by the lane it is stored under or the Work lane the daemon says.
+  if (query.laneIds !== null && !query.laneIds.includes(task.laneId) && !query.laneIds.includes(task.lane ?? '')) {
+    return false;
+  }
   if (query.ferret !== null && task.owner !== query.ferret && task.assignee !== query.ferret) return false;
   if (query.kind !== null && task.kind !== query.kind) return false;
   if (category !== null && !isInBoardState(query.state, category, task.dropped !== null)) return false;
@@ -475,9 +481,11 @@ export const inDateRange = (range: BoardDateRange, instant: string | null, now: 
  * Whether a task sits in the lane a filter names: by lane id, or by the lane's name in the task's own
  * project on its own machine (so `Review` means that project's Review lane, whatever its id).
  */
-export const inLane = (lane: string, task: Pick<TaskView, 'laneId'>, laneSet: LaneSet | null): boolean => {
-  if (task.laneId === lane) return true;
+export const inLane = (lane: string, task: Pick<TaskView, 'laneId' | 'lane'>, laneSet: LaneSet | null): boolean => {
+  if (task.laneId === lane || task.lane === lane) return true;
   const wanted = lane.toLowerCase();
+  if (task.lane !== undefined && WORK_LANES.some(l => l.id === task.lane && l.name.toLowerCase() === wanted))
+    return true;
   return laneSet?.lanes.some(l => l.id === task.laneId && l.name.toLowerCase() === wanted) ?? false;
 };
 
@@ -497,8 +505,17 @@ export interface BoardMachineData {
   readonly quarantined: readonly BoardQuarantinedTask[];
   /** How many tasks each lane of each project holds, from the machine's counts; empty before they are read. */
   readonly laneCounts: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
+  /** Of those counts, how many are snoozed old tasks (stored in that lane, read as Parked). Absent: none. */
+  readonly snoozedCounts?: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
+  /** How many DROPPED tasks each stored lane holds (the lane counts leave them out); each reads as Done. Absent: none. */
+  readonly droppedCounts?: ReadonlyMap<BoardProjectId, ReadonlyMap<string, number>>;
   /** The lanes (`project\u0000lane`) that have another page to read. */
   readonly moreLanes: ReadonlySet<string>;
+  /**
+   * The lanes (`project\u0000lane`) the machine read at all, a lane with no task on this page included. Absent, a lane
+   * counts as read when it holds a task here or has another page; a counted lane that was not read adds its full count.
+   */
+  readonly readLanes?: ReadonlySet<string>;
 }
 
 /** The key a lane is named by in `moreLanes`. */
@@ -527,6 +544,8 @@ interface BoardGroup {
   readonly projectId: BoardProjectId;
   readonly laneSet: LaneSet | null;
   readonly lanes: readonly BoardLane[];
+  /** The lanes are the nine Work lanes, from each task's own `lane`; the lane set is then only the daemon's old lanes. */
+  readonly work: boolean;
   /** Tasks whose lane is not in the lane set (an edit raced the read); never dropped from view. */
   readonly unplaced: readonly BoardTask[];
 }
@@ -641,24 +660,51 @@ export const mergeBoard = (machines: readonly BoardMachineData[], filters: Board
     for (const [projectId, members] of byProject) {
       const laneSet = data.laneSets.get(projectId) ?? null;
       const known = new Set(laneSet?.lanes.map(lane => lane.id));
+      const work = isWorkBoard(members.map(member => member.task));
+      const counts = data.laneCounts.get(projectId);
       groups.push({
         key: JSON.stringify([data.daemonId, projectId]),
         daemonId: data.daemonId,
         machine: data.machine,
         projectId,
         laneSet,
-        lanes: (laneSet?.lanes ?? []).map(lane => {
-          const cards = members.filter(task => task.task.laneId === lane.id).sort(compareTasks);
-          return {
-            id: lane.id,
-            name: lane.name,
-            category: lane.category,
-            cards,
-            total: Math.max(cards.length, data.laneCounts.get(projectId)?.get(lane.id) ?? 0),
-            more: data.moreLanes.has(laneKeyOf(projectId, lane.id)),
-          };
-        }),
-        unplaced: members.filter(task => !known.has(task.task.laneId)).sort(compareTasks),
+        // A board whose tasks all say their Work lane is the nine fixed lanes; any other board keeps its own lane set.
+        lanes: work
+          ? workColumns(
+              members,
+              {
+                laneSet,
+                // The counts leave dropped tasks out, so under State: dropped they say nothing about what is shown.
+                counts: filters.state === 'dropped' ? undefined : counts,
+                snoozed: data.snoozedCounts?.get(projectId),
+                dropped: data.droppedCounts?.get(projectId),
+                state: filters.state,
+                hasMore: sourceLane => data.moreLanes.has(laneKeyOf(projectId, sourceLane)),
+                // A lane the state filter hides was never asked for and shows nothing: it counts as read, so it adds nothing.
+                read: sourceLane => {
+                  const category = sourceCategory(sourceLane, laneSet);
+                  if (category !== null && !showsCategory(filters.state, category)) return true;
+                  return data.readLanes === undefined
+                    ? data.moreLanes.has(laneKeyOf(projectId, sourceLane)) ||
+                        members.some(member => member.task.laneId === sourceLane)
+                    : data.readLanes.has(laneKeyOf(projectId, sourceLane));
+                },
+              },
+              compareTasks,
+            )
+          : (laneSet?.lanes ?? []).map(lane => {
+              const cards = members.filter(task => task.task.laneId === lane.id).sort(compareTasks);
+              return {
+                id: lane.id,
+                name: lane.name,
+                category: lane.category,
+                cards,
+                total: Math.max(cards.length, counts?.get(lane.id) ?? 0),
+                more: data.moreLanes.has(laneKeyOf(projectId, lane.id)),
+              };
+            }),
+        work,
+        unplaced: work ? [] : members.filter(task => !known.has(task.task.laneId)).sort(compareTasks),
       });
     }
   }

@@ -106,6 +106,25 @@ semantics. The worker keeps its own stdio and PID too. A scope setup failure use
 unconfined fallback as a ferret (or refuses on Linux with explicit `enabled: true`). The owner's own browser
 is outside this allowance. Existing browser children join only when relaunched.
 
+**A daemon stop stops no pane.** tmux puts each pane it spawns in a `tmux-spawn-*.scope` that is
+`PartOf=` the unit the tmux server runs in, and the daemon's server is born inside the daemon's own unit. So
+`KillMode=process` alone did not keep panes alive: stopping `fyd.service` propagated to every pane scope, and
+any ferret still in one (no ferret scope because the manager timed out, the Warden, limits off) got SIGTERM and
+SIGHUP. So the daemon puts the server in a scope of its own BEFORE the first pane exists: any command that can start
+the server (`new-session`, `start-server`) first starts it empty (`exit-empty off`) and asks the user manager to move it
+into `<product>-tmux-<nonce>.scope` in its own slice, then waits until the move has happened, and only then runs. Every pane
+is therefore `PartOf=` that scope, which lives as long as the server, and a daemon stop or restart stops none of them. The
+daemon names the manager's bus itself (`busctl --address=…`, from its own `DBUS_SESSION_BUS_ADDRESS` or
+`XDG_RUNTIME_DIR`), because a child of the daemon is given neither variable, and Terminals' manifest declares `busctl` for
+exactly this one call (`StartTransientUnit` with `PIDs=`). The limits tick still looks every 30 s as a backstop, and a
+server it cannot move is said in the daemon log and in the doctor (`tmux-scope`) with the reason, because then a daemon stop
+WOULD stop its panes. A failed move is believed for 60 s (two ticks): a wedged user manager costs one wait a minute, not the
+10 s `busctl` timeout on every pane, job and ferret open, and the pane still starts meanwhile. The guard is in place from the
+first instant of boot (a command that starts the server before the host's facts are read waits for them). Where the daemon has
+no bus (a container: neither variable), nothing is started or moved and the doctor row says so instead of warning. Declared gaps: the server now outlives its last pane (an idle empty server is the price of never
+having a pane born before the move), and a server reborn by a path that does not go through the terminal port is in the
+daemon's unit until the next tick.
+
 ### macOS (no cgroups)
 
 Ferrets launch as `taskpolicy -c utility nice -n 10 <cmd>`: the QoS is clamped to `utility` (still every core,

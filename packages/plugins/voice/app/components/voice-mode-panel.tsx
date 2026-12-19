@@ -57,8 +57,7 @@ import { SpeechInstallNotice } from './speech-install-offer.tsx';
 import { type ReactNode, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { displayCallsign } from '@ferretry/core-ferrets/contract';
 import type { ConversationComposerProps } from '@ferretry/plugin-conversation/contract';
-import type { ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
-import type { LinkClass } from '../../contract/index.ts';
+import type { LinkClass, ReplyState, StreamSnapshot, StreamState } from '../../contract/index.ts';
 import { useDeviceVoiceSettingsStore, useLiveVoiceSettings } from '../hooks/use-live-voice-settings.ts';
 import { useReadAloudController } from '../hooks/use-read-aloud.ts';
 import { useSessionSpeaker } from '../hooks/use-session-speaker.ts';
@@ -79,15 +78,15 @@ import { createRefusalWatch } from '../lib/voice-mode/ferret-stopped.ts';
 import { ResumeFerretButton } from './resume-ferret-button.tsx';
 import { createPhoneBargeIn } from '../lib/voice-mode/barge-in.ts';
 import { type BargeWiring, createBargeWiring } from '../lib/voice-mode/barge-wiring.ts';
+import { lateMs } from '../lib/voice-mode/playback-late.ts';
 import { outcomeSentence } from '../lib/voice-mode/outcome-sentence.ts';
 import { useBackgroundVoice } from '../lib/voice-mode/background.ts';
 import { usePageVisible, useScreenAwake } from '../lib/voice-mode/wake.ts';
 import {
   backlogWatch,
-  CLASS_SWITCH_MS,
+  type ClassSwitchSource,
   createLinkSwitch,
-  currentPlace,
-  type StreamPlace,
+  PAGE_CLASS_SWITCH,
   SWITCH_WAIT_MS,
 } from '../lib/voice-mode/link-switch.ts';
 import { createDeviceLiveLines, deviceLineOptions } from '../lib/voice-mode/device-live-lines.ts';
@@ -111,7 +110,7 @@ import {
   withRestartNote,
 } from '../lib/voice-mode/turn-loss.ts';
 import { readVoiceEngine } from '../features/settings/voice-engine-api.ts';
-import { useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
+import { createWorkStop, useInterruptTurn } from '../lib/voice-mode/interrupt-turn.ts';
 import { displayLevel, unitRms } from '../lib/voice-mode/mic-level.ts';
 import { useVoiceMode, type VoiceModeStore } from '../lib/voice-mode/voice-mode-store.ts';
 import { apiClientOver, Button, type VoicePluginClient } from '../shell-voice.ts';
@@ -145,18 +144,6 @@ export interface VoiceModeSlotProps {
   /** How long a lost stream waits before reopen number `attempt` (a suite shortens it). */
   readonly reconnectMs?: (attempt: number) => number;
 }
-
-/** When a machine stream may change class, where the link says it should be, and the class it opens in: the page's own, which a suite replaces. */
-interface ClassSwitchSource {
-  readonly everyMs: number;
-  readonly place: () => StreamPlace;
-  readonly start: () => LinkClass;
-}
-const PAGE_CLASS_SWITCH: ClassSwitchSource = {
-  everyMs: CLASS_SWITCH_MS,
-  place: currentPlace,
-  start: currentPlace,
-};
 
 export function VoiceModeSlot({
   ferretId,
@@ -465,22 +452,23 @@ function VoiceModeSession({
     };
     /** Whether the machine had a turn open and unanswered at its last snapshot: what a restart takes with it. */
     let turnOpen = false;
+    const workStop = createWorkStop(setInterrupted, () => disposed);
     const cutSpeech = (): void => {
       reader.stop('person');
       lines?.hush();
       // Everything the turn still had to say is dropped, on the phone's own voice as well: nothing is finished or resumed.
       deviceLive.hush();
       store.cutLive(ferretId);
-      setInterrupted(true);
+      workStop.cut();
     };
     const barge = createBargeWiring({
       pause: () => player?.pause?.(),
       resume: () => player?.resume?.(),
-      stop: cutSpeech,
-      // The ferret's turn is being stopped: whatever it still had to say is dropped with it (the wiring also stops the speech).
-      // Named as speech wins: Claude Code rewinds the words it cancels into the box, and only this stop's rewind is the
-      // daemon's to finish (a person's Interrupt turn leaves them as the person's draft).
-      interruptWork: () => void interruptNow.current?.(ferretId, 'speech-wins'),
+      stop: turn => (turn === undefined ? cutSpeech() : opened.voiced(turn, cutSpeech)), // a voiced stop names its turn
+      // The ferret's turn is stopped as speech wins (its unsaid rest dropped, the speech stopped too): Claude Code rewinds the cancelled
+      // words into the box, and only this stop's rewind is the daemon's to finish (a person's Interrupt leaves them as their draft).
+      interruptWork: () => workStop.asked(interruptNow.current?.(ferretId, 'speech-wins')),
+      notActed: (turn, why) => console.info('[voice-mode] words not acted on', { turn, why }),
     });
     bargeRef.current = barge;
     // Talking over the phone's own voice (V3): its own detector and its own echo check, per stream. Counts only are logged.
@@ -546,6 +534,7 @@ function VoiceModeSession({
         ferretId,
         session,
         style: voicePicks.current.pauseStyle,
+        speaker: voicePicks.current.speakerLock ? 'on' : 'off',
         ...(player === undefined ? {} : { reply: 'machine' as const }),
       },
       mic,
@@ -559,9 +548,14 @@ function VoiceModeSession({
           speaker?.onSpeech(line);
           lines?.onSpeech(line);
         },
+        // What was really heard when the stream ends, told before anyone learns it is over: a line the player had not yet sounded is read again.
+        onHeardCut: heard => {
+          speaker?.onStreamCut(heard);
+          lines?.onStreamCut(heard);
+        },
         // The words' timings (S4) reach whoever marks the words said: the reading and the live lines each keep their own.
         onLineWords: words => {
-          barge.spoken(words.text);
+          barge.spoken(words.text, words);
           speaker?.onWords(words);
           lines?.onWords(words);
         },
@@ -669,7 +663,7 @@ function VoiceModeSession({
         ...(player === undefined ? {} : { player }),
         // Talking over the machine's voice stops it. Under the phone's own voice the page hears the real sound (`local`) while
         // zeros go upstream; the same 300 ms of speech stops it once the echo check has passed.
-        onMicUnit: (samples, local, heardAtCapture, echo, raw) => {
+        onMicUnit: (samples, local, heardAtCapture, echo, raw, place) => {
           const heard = local ?? samples;
           // The waveform in the composer keeps moving under the phone's voice (a muted unit is zeros, so it draws flat).
           store.setLevel(ferretId, displayLevel(unitRms(heard)));
@@ -677,7 +671,7 @@ function VoiceModeSession({
           // Only sound in the player when the unit was CAPTURED counts as the reply being heard (the mark sent upstream; this is
           // told after the encode): a turn said before the first sound must not cut the reply with its late words.
           const sounding = heardAtCapture ?? replyHeard(player);
-          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw);
+          barge.unit(samples, live.current.machineVoice, workNow.current.working, sounding, echo, raw, place, lateMs());
           if (phoneBarge.push(heard, live.current.deviceVoice && !live.current.machineVoice)) cutPhone.current?.(true);
         },
       },

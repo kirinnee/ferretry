@@ -86,7 +86,12 @@ export function memoryDb(nowMs: () => number = () => 0): MemoryDb {
     exec: (sql, params = []) => {
       db.query(sql).run(...(params as never[]));
     },
-    read: async (sql, params) => ok(select(sql, params)) as never,
+    // The real worker refuses a point read over 1 MiB of JSON (`too-large`); the double keeps that rule too.
+    read: async (sql, params) => {
+      const rows = select(sql, params);
+      const bytes = Buffer.byteLength(JSON.stringify(rows), 'utf8');
+      return (bytes > 1024 * 1024 ? err({ kind: 'too-large', bytes, cap: 1024 * 1024 }) : ok(rows)) as never;
+    },
     // The real worker refuses a page over 256 KiB of JSON (`too-large`); the double keeps that rule.
     page: async (sql, params) => {
       if (!/\blimit\s+(\d+|\?)/iu.test(sql))

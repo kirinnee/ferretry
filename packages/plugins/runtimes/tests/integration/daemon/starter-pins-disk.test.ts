@@ -3,7 +3,7 @@
  * kept across a new process, and a file that exists but cannot be read is reported (never read as empty, never written over).
  */
 import { afterEach, describe, it } from 'bun:test';
-import { mkdir, mkdtemp, readFile, realpath, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { state } from '@ferretry/kernel/host';
@@ -40,7 +40,32 @@ async function world() {
     };
     return { count, pins: statePins(counting, sentence => said.push(sentence)) };
   };
-  return { file, said, pins, counted };
+  /**
+   * One adapter whose FIRST read of the file is held after it has seen the file as it stood: the bytes it captured are
+   * handed back only when `release` is called, however much the file has changed since.
+   */
+  const held = () => {
+    const inner = port();
+    let release: () => void = () => {};
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    let first = true;
+    const holding = {
+      version: inner.version.bind(inner),
+      update: inner.update.bind(inner),
+      read: (async (...args: Parameters<typeof inner.read>) => {
+        const seen = await inner.read(...args);
+        if (first) {
+          first = false;
+          await gate;
+        }
+        return seen;
+      }) as typeof inner.read,
+    };
+    return { release, pins: statePins(holding, sentence => said.push(sentence)) };
+  };
+  return { file, said, pins, counted, held };
 }
 
 describe('the model pins on a real disk', () => {
@@ -120,6 +145,60 @@ describe('the model pins on a real disk', () => {
         ['claude:a', 'm9'],
         ['claude:b', 'm2'],
       ]),
+    });
+  });
+
+  describe('a read that starts after the file was replaced', () => {
+    it('should not join an earlier read of a file that was missing, and see the pin written meanwhile', async () => {
+      // Arrange: the first read has seen no file and is held before it answers.
+      const { pins, held } = await world();
+      const earlier = held();
+      const first = earlier.pins.read();
+      await Bun.sleep(20);
+
+      // Act: another process pins m2, then a second read starts and sees the new file; only then is the first released.
+      await pins().record(new Map([['claude:a', 'm2']]), new Set(['a']));
+      const second = earlier.pins.read();
+      await Bun.sleep(20);
+      earlier.release();
+
+      // Assert: the second read sees m2, as a read started at that moment would; the first answers what it saw.
+      should(await second).eql({ state: 'read', pins: new Map([['claude:a', 'm2']]) });
+      should(await first).eql({ state: 'read', pins: new Map() });
+    });
+
+    it('should not join an earlier read of the old file, and see the pin that replaced it', async () => {
+      // Arrange: the first read has captured m1 and is held before it answers.
+      const { file, pins, held } = await world();
+      await pins().record(new Map([['claude:a', 'm1']]), new Set(['a']));
+      const earlier = held();
+      const first = earlier.pins.read();
+      await Bun.sleep(20);
+
+      // Act: the file is replaced atomically with m2 by a separate port, then a second read starts.
+      await writeFile(`${file}.next`, (await readFile(file, 'utf8')).replace('m1', 'm2'));
+      await rename(`${file}.next`, file);
+      const second = earlier.pins.read();
+      await Bun.sleep(20);
+      earlier.release();
+
+      // Assert
+      should(await second).eql({ state: 'read', pins: new Map([['claude:a', 'm2']]) });
+      should(await first).eql({ state: 'read', pins: new Map([['claude:a', 'm1']]) });
+    });
+
+    it('should still share one read between reads that overlap on the same file', async () => {
+      // Arrange
+      const { pins: seed, counted } = await world();
+      const { count, pins } = counted();
+
+      // Act: three first reads of a missing file at once.
+      const answers = await Promise.all([pins.read(), pins.read(), pins.read()]);
+
+      // Assert
+      should(count.reads).equal(1);
+      for (const answer of answers) should(answer).eql({ state: 'read', pins: new Map() });
+      should(await seed().read()).eql({ state: 'read', pins: new Map() });
     });
   });
 

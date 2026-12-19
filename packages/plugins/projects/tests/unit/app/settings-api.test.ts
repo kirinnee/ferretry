@@ -4,6 +4,8 @@ import {
   readProjectSettings,
   renderSettingsText,
   SETTINGS_FILE_NOT_UNDERSTOOD,
+  saveHomeProfile,
+  saveMergeSetting,
   saveProjectSettings,
 } from '../../../app/lib/settings-api.ts';
 import type { ProjectsClient } from '../../../app/lib/client.ts';
@@ -162,6 +164,24 @@ describe('the settings file through the config routes', () => {
       '# kept\ndefaults:\n  runtime: claude-opus\nsetup:\n  completedAt: "2026-12-12T09:00:00.000Z"\n',
     );
   });
+  test('the merge setting is written under consent, beside the runtime, and read back', async () => {
+    const { client, state } = fileClient({ exists: true, text: 'defaults:\n  runtime: claude-opus\n' });
+    expect(await saveMergeSetting(client, ID, 'never')).toBe('applied');
+    expect(state.text).toContain('runtime: claude-opus');
+    expect((await readProjectSettings(client, ID)).settings.consent).toEqual({ merge: 'never' });
+    expect(await saveMergeSetting(client, ID, 'ask')).toBe('applied');
+    expect((await readProjectSettings(client, ID)).settings.consent).toEqual({ merge: 'ask' });
+  });
+  test('a merge setting the daemon holds for the owner says held', async () => {
+    const { client } = fileClient();
+    const holding = {
+      call: async (route: string, init?: unknown) => {
+        const answer = (await (client.call as (r: string, i?: unknown) => Promise<unknown>)(route, init)) as object;
+        return route === 'GET /v1/config/file' ? answer : { ...answer, outcome: 'pending' };
+      },
+    } as unknown as ProjectsClient;
+    expect(await saveMergeSetting(holding, ID, 'always')).toBe('held');
+  });
   test('saving twice keeps every comment in place and touches only the changed key', async () => {
     const text =
       '# top\ndefaults:\n  # my favourite runtime, do not change\n  runtime: "claude-opus" # pinned\nsetup:\n  # when setup finished\n  completedAt: "2026-01-01T00:00:00.000Z" # first\n# bottom\n';
@@ -212,5 +232,43 @@ describe('the settings file through the config routes', () => {
         route === 'GET /v1/config/file' ? { exists: false, text: '', etag: 'absent' } : { outcome: 'pending' },
     } as unknown as ProjectsClient;
     expect(await saveProjectSettings(held, ID, settings => settings)).toBe('held');
+  });
+});
+
+describe('the repo order in the settings text', () => {
+  const TEXT = '# mine\nrepos:\n  order:\n    - o/zinc\n    - "o/argon"  # then this\ndefaults:\n  runtime: x\n';
+
+  test('reads the list under a key, and refuses a list item with nothing to belong to or an empty one', () => {
+    expect(parseSettingsText(TEXT).settings).toEqual({
+      repos: { order: ['o/zinc', 'o/argon'] },
+      defaults: { runtime: 'x' },
+    });
+    for (const odd of ['repos:\n  - o/a\n', '- o/a\n', 'repos:\n  order:\n    -\n'])
+      expect(() => parseSettingsText(odd)).toThrow(SETTINGS_FILE_NOT_UNDERSTOOD);
+  });
+
+  test('a save of another section keeps every line of the list and its notes', () => {
+    const settings = parseSettingsText(TEXT).settings;
+    const text = renderSettingsText({ ...settings, defaults: { runtime: 'y' } }, TEXT);
+    expect(text).toBe(TEXT.replace('runtime: x', 'runtime: "y"'));
+  });
+});
+
+describe('the home profile (a browser profile name)', () => {
+  test('is written under browser, beside the rest, read back, and taken away by an empty name', async () => {
+    const { client, state } = fileClient({ exists: true, text: 'defaults:\n  runtime: claude-opus\n' });
+    expect(await saveHomeProfile(client, ID, ' work ')).toBe('applied');
+    expect(state.text).toBe('defaults:\n  runtime: claude-opus\nbrowser:\n  homeProfile: "work"\n');
+    expect((await readProjectSettings(client, ID)).settings.browser).toEqual({ homeProfile: 'work' });
+    expect(await saveHomeProfile(client, ID, 'other')).toBe('applied');
+    expect(state.text).toContain('homeProfile: "other"');
+    expect(await saveHomeProfile(client, ID, '')).toBe('applied');
+    expect(state.text).toBe('defaults:\n  runtime: claude-opus\n');
+    expect((await readProjectSettings(client, ID)).settings.browser).toBeUndefined();
+  });
+  test('an empty name on a file with no browser section writes nothing new', async () => {
+    const { client, state } = fileClient();
+    await saveHomeProfile(client, ID, '');
+    expect(state.text).toBe('{}\n');
   });
 });

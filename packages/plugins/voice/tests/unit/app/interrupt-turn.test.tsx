@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { WithAppHooks, WithViewPlace } from '@ferretry/app/testing';
 import { CONVERSATION_INTERRUPT_TURN_HOOK } from '@ferretry/plugin-conversation/contract';
-import { type InterruptTurn, useInterruptTurn } from '../../../app/lib/voice-mode/interrupt-turn.ts';
+import { createWorkStop, type InterruptTurn, useInterruptTurn } from '../../../app/lib/voice-mode/interrupt-turn.ts';
 import { type Mounted, mount } from '../../support/app/dom.ts';
 
 let mounted: Mounted | null = null;
@@ -41,5 +41,34 @@ describe('voice mode reads the stop from Conversation’s app hook', () => {
     await mounted?.unmount();
     await draw({ [CONVERSATION_INTERRUPT_TURN_HOOK]: { interruptTurn: 'not a function' } });
     expect(seen.current).toBeUndefined();
+  });
+});
+
+describe('the panel says Stopped only on the machine’s own answer', () => {
+  const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
+  const run = async (stop: Promise<unknown> | undefined, disposed = false): Promise<boolean[]> => {
+    const said: boolean[] = [];
+    const workStop = createWorkStop(
+      s => said.push(s),
+      () => disposed,
+    );
+    workStop.asked(stop as never);
+    workStop.cut();
+    await settle();
+    return said;
+  };
+
+  test('with no work stop asked, our cut says stopped at once', async () => {
+    expect(await run(undefined)).toEqual([true]);
+  });
+
+  test('a stop answered as done says stopped', async () => {
+    expect(await run(Promise.resolve({ interrupted: true }))).toEqual([true]);
+  });
+
+  test('a refused stop, a stop that fails, or a disposed panel says nothing', async () => {
+    expect(await run(Promise.resolve({ refused: true }))).toEqual([]);
+    expect(await run(Promise.reject(new Error('down')))).toEqual([]);
+    expect(await run(Promise.resolve({ interrupted: true }), true)).toEqual([]);
   });
 });

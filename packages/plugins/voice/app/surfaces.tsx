@@ -16,6 +16,8 @@ import { VoiceMarkerBody } from './components/voice-markers.tsx';
 import { LiveDraftBubbles } from './components/live-draft.tsx';
 import { VoiceModeButton } from './components/voice-mode-button.tsx';
 import { registerEarcons } from './features/settings/earcon-row.tsx';
+import { registerReplyRoute } from './features/settings/reply-route-row.tsx';
+import { registerSpeakerLock } from './features/speaker-lock/speaker-lock.tsx';
 import { VoiceModeSlot } from './components/voice-mode-panel.tsx';
 import { ReadAloudControl } from './components/read-aloud.tsx';
 import { VoiceModeSettings } from './features/settings/voice-mode-settings.tsx';
@@ -61,6 +63,8 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
   /** Which ferrets this page is in voice mode with: the button starts it, the panel in front of the composer runs it. */
   const voiceMode = createVoiceModeStore();
   registerEarcons(voiceMode);
+  registerReplyRoute();
+  registerSpeakerLock(voiceMode);
   let held: VoiceStore | undefined;
   let loading: Promise<VoiceStore> | undefined;
   const build = (speechAssets: SpeechAssets | null | undefined): VoiceStore => {
@@ -225,6 +229,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       // "Speak progress" is off by default: only the opener and the answer are said, never the progress lines between them (owner 2026-12-13).
       speakProgress: useLiveVoiceSettings(useDeviceVoiceSettingsStore()).settings.speakProgress,
       working: turn.state === 'working',
+      turnAt: turn.at,
       sink: () => voiceMode.live(subject),
       onCut: listener => voiceMode.onCut(subject, listener),
       onNewTurn: () => {
@@ -248,7 +253,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       <>
         <AutoReadChip onStop={handle.stop} reading={handle.reading} />
         {/* What the machine hears while the person talks: grey, at the bottom of the chat, until the real message lands. */}
-        <LiveDraftBubbles drafts={voiceModeState.drafts ?? []} rows={rows} />
+        <LiveDraftBubbles drafts={voiceModeState.drafts ?? []} ferretId={subject} rows={rows} sends={sends} />
       </>
     );
   }

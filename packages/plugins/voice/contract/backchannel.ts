@@ -37,6 +37,9 @@ const BACKCHANNEL_WORDS: ReadonlySet<string> = new Set([
   'nice',
 ]);
 
+/** What recognition writes for a hesitation: neither echo nor not-echo, and never more than a bare stop. */
+export const FILLERS: ReadonlySet<string> = new Set(['uh', 'um', 'er', 'mm']);
+
 /** Two-word backchannels, read before the single words. */
 const BACKCHANNEL_PHRASES: readonly (readonly [string, string])[] = [
   ['got', 'it'],
@@ -89,6 +92,22 @@ export function isBackchannel(text: string): boolean {
   return wordsOf(text).length > 0 && realWords(text).length === 0;
 }
 
+/**
+ * Which of these words (as {@link wordsOf} gives them) belong to a stop: a stop word, or either word of a stop phrase
+ * ("hold on", "shut up"). The words that repair or rewrite a turn read it, so no repair can lose a stop.
+ */
+export function stopMarks(words: readonly string[]): readonly boolean[] {
+  const marks = words.map(() => false);
+  for (let at = 0; at < words.length; at += 1) {
+    if (STOP_WORDS.has(words[at] ?? '')) marks[at] = true;
+    if (startsPhrase(words, at, STOP_PHRASES)) {
+      marks[at] = true;
+      marks[at + 1] = true;
+    }
+  }
+  return marks;
+}
+
 /** True when the words hold a word that stops the reply by itself. */
 export function hasStopWord(text: string): boolean {
   const words = wordsOf(text);
@@ -96,19 +115,31 @@ export function hasStopWord(text: string): boolean {
 }
 
 /**
- * True when the words are NOTHING BUT stop words (`Stop.`, `wait`, `hold on`, `stop stop`). A bare "no" is not: it stops the reply but is an answer, so it is still sent. Said over the reply, such a turn is
+ * True when the words are a stop word and NOTHING ELSE but hesitation (`Stop.`, `wait`, `hold on`, `stop stop`, `Stop, uh`, `Stop, er.`, `uh, stop`).
+ * A bare "no" is not: it stops the reply but is an answer, so it is still sent. Said over the reply, such a turn is
  * the cut itself: the page has already stopped the reply on it, so it is not also a message. "Stop, use the other file" has
  * more in it, so it is not this.
  */
 export function isStopWordOnly(text: string): boolean {
   const words = wordsOf(text);
-  if (words.length === 0) return false;
+  let stopped = false;
   for (let at = 0; at < words.length; at += 1) {
-    if (startsPhrase(words, at, STOP_PHRASES)) at += 1;
-    else if (!CUT_ONLY_WORDS.has(words[at] ?? '')) return false;
+    const word = words[at] ?? '';
+    if (startsPhrase(words, at, STOP_PHRASES)) {
+      at += 1;
+      stopped = true;
+    } else if (startsPhrase(words, at, BACKCHANNEL_PHRASES)) at += 1;
+    else if (CUT_ONLY_WORDS.has(word)) stopped = true;
+    else if (!BACKCHANNEL_WORDS.has(word) && !FILLERS.has(word)) return false;
   }
-  return true;
+  return stopped;
 }
+
+/**
+ * True when the words are a bare stop whose stop word is "stop" itself (`Stop.`, `Stop!`, `Okay, stop`, `Stop, er.`). Said with nothing
+ * playing it is still the person stopping the ferret (its timers and watchers), where `Cancel.` or `Wait.` may answer a question.
+ */
+export const isStopOnly = (text: string): boolean => isStopWordOnly(text) && wordsOf(text).includes('stop');
 
 /** Real words that stop the SPOKEN reply. */
 export const STOP_SPEECH_WORDS = 2;

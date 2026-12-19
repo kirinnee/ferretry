@@ -84,8 +84,16 @@ export interface LiveVoiceSettings {
    * or ElevenLabs. OFF by default: the machine's voice reads when it has one, and this device's voice is the fallback.
    */
   readonly replyOnPhone: boolean;
-  /** How long a silence ends your turn in voice mode (`PAUSE_STYLES`); sent as the stream's `style`. Quick (1 s) by default. */
+  /** How long a silence ends your turn in voice mode (`PAUSE_STYLES`); sent as the stream's `style`. Quick (0.5 s) by default. */
   readonly pauseStyle: PauseStyle;
+  /**
+   * "Reply audio route": `direct` plays the reply's stream in the one `<audio>` element; `loopback` sends it through a local
+   * in-page peer-connection pair first, which every browser echo canceller references (`lib/stream/reply-loopback.ts`).
+   * `direct` by default; applies the next time voice mode is turned on.
+   */
+  readonly replyRoute: 'direct' | 'loopback';
+  /** Speaker lock (`speaker.ts`): voice mode sends only the voice that started the call. ON by default; sent as the stream's `speaker`. */
+  readonly speakerLock: boolean;
 }
 
 export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
@@ -100,6 +108,8 @@ export const DEFAULT_LIVE_VOICE_SETTINGS: LiveVoiceSettings = Object.freeze({
   speakProgress: false,
   replyOnPhone: false,
   pauseStyle: 'quick',
+  replyRoute: 'direct',
+  speakerLock: true,
 });
 
 const fieldsSchema = z.object({
@@ -124,6 +134,8 @@ const fieldsSchema = z.object({
   speakProgress: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.speakProgress),
   replyOnPhone: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.replyOnPhone),
   pauseStyle: PauseStyleSchema.catch(DEFAULT_LIVE_VOICE_SETTINGS.pauseStyle),
+  replyRoute: z.enum(['direct', 'loopback']).catch(DEFAULT_LIVE_VOICE_SETTINGS.replyRoute),
+  speakerLock: z.boolean().catch(DEFAULT_LIVE_VOICE_SETTINGS.speakerLock),
 });
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>

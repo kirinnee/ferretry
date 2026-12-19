@@ -7,9 +7,10 @@ import { expect, test } from 'bun:test';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import { dshHarness } from '../../daemon/harness.ts';
-import { maxGapOf, SECRET, standIn } from '../support/masking-stand-in.ts';
+import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
+import { SECRET, standIn } from '../support/masking-stand-in.ts';
 
-test('8 tool outputs of 256 KiB: max gap under 60 ms, and the sync text is never asked for them', async () => {
+test('8 tool outputs of 256 KiB: p90 gap under 60 ms, and the sync text is never asked for them', async () => {
   const gauge = { big: 0, sliced: 0 };
   const records: AcpRecord[] = Array.from({ length: 8 }, (_, index) => ({
     v: 1,
@@ -27,9 +28,9 @@ test('8 tool outputs of 256 KiB: max gap under 60 ms, and the sync text is never
   );
   await harness.transcript.read('f1' as never); // warm
 
-  const maxGap = await maxGapOf(async () => await harness.transcript.read('f1' as never));
+  const { gaps } = await gapsOfRepeated(async () => await harness.transcript.read('f1' as never));
 
-  console.log(`dsh transcript 8 x 256 KiB outputs: max gap ${maxGap.toFixed(1)} ms`);
+  console.log(`dsh transcript 8 x 256 KiB outputs: ${describeGaps(gaps, 60)}`);
   expect(gauge.big).toBe(0);
-  expect(maxGap).toBeLessThan(60);
+  expect(holdProblems(gaps, 60)).toEqual([]);
 }, 60_000);

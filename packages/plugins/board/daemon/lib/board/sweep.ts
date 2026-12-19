@@ -45,7 +45,6 @@ import {
   type TaskRef,
   type TaskView,
   formatTaskRef,
-  isBlockerDone,
   laneOf,
   type SweepFile,
 } from '../../../contract/index.ts';
@@ -57,7 +56,7 @@ import {
   type FerretRoster,
 } from './activity.ts';
 import { effectiveAssignee } from './authority.ts';
-import { taskCategory, type LaneSets } from './graph.ts';
+import { blockerDone, taskCategory, type LaneSets } from './graph.ts';
 import { noticeRecipient } from './notice-route.ts';
 import { endedForGrace, lineageThrough, returnTarget } from './return-to-lead.ts';
 import { isHandedHelper, isPrFreeHelper } from './sub-task-close.ts';
@@ -156,11 +155,16 @@ const shippedBlockers = (
 ): readonly string[] => {
   const words: string[] = [];
   for (const dependency of view.dependsOn) {
-    if (dependency.override !== undefined || !previous.includes(refKey(dependency.task))) continue;
+    if (
+      dependency.override !== undefined ||
+      dependency.freedAt !== undefined ||
+      !previous.includes(refKey(dependency.task))
+    )
+      continue;
     const blocker = localView(view, dependency.task, byId);
     if (blocker === undefined) continue;
-    const category = taskCategory(blocker, board.laneSets);
-    if (category === undefined || !isBlockerDone(category, dependency.until, blocker.shippedIn !== null)) continue;
+    if (!blockerDone(blocker, dependency.until, board.laneSets, blocker.shippedIn !== null, dependency.freedBy))
+      continue;
     words.push(`${formatTaskRef(blocker)} ${laneName(board, blocker, blocker.laneId).toLowerCase()}`);
   }
   return words;

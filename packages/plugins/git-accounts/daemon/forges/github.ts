@@ -6,6 +6,9 @@ import {
   GITHUB_REVOKE_URL,
   githubKnownHosts,
   githubScopes,
+  missingGithubScopes,
+  parseGrantedScopes,
+  refuseTokenKind,
 } from '../../contract/index.ts';
 import type { Forge } from './forge.ts';
 
@@ -32,6 +35,12 @@ export const GITHUB: Forge = {
   keyPaths: { auth: '/user/keys', signing: '/user/ssh_signing_keys', gpg: '/user/gpg_keys' },
   revokeUrl: GITHUB_REVOKE_URL,
   clientId: config => config.providers.github.clientId,
+  personalToken: {
+    refuseKind: refuseTokenKind,
+    missingScopes: missingGithubScopes,
+    /** A classic token always answers the header (empty for no scope); a fine-grained one answers none. */
+    grantedScopes: header => (header === undefined ? undefined : parseGrantedScopes(header)),
+  },
   scopes: githubScopes,
   parseUser(body) {
     const user = UserAnswer.safeParse(body);

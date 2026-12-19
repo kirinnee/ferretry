@@ -60,6 +60,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['command', 'view', 'item'],
   words: ACCOUNTS_WORDS,
 
@@ -248,6 +249,14 @@ export default definePlugin({
         guard: GUARD_NONE,
       }),
       route('GET /v1/accounts/identity-links', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/accounts/sign-in-trees', {
         minimum: 'operator',
         caller: 'person',
         capability: USE.secrets,
@@ -1170,7 +1179,8 @@ export default definePlugin({
         file: 'accounts.yaml',
         schema: AccountsConfigSchema,
         axis: 'configure',
-        loosens: (before, after) => accountDefaultsDifferences(before ?? {}, after),
+        // Only an ADDED or CHANGED line is a lasting choice made in the owner's name; removing one never is.
+        loosens: (before, after) => accountDefaultsDifferences(before ?? {}, after, 'added-or-changed'),
       }) as ConfigDef,
     ],
     readModels: ['sign-ins'],

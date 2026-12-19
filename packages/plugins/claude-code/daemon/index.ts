@@ -130,6 +130,11 @@ export default implementDaemon(manifest, {
       panes,
       permission,
       dialog,
+      // A pane draft's capture: the ferret's own pane through Ferrets' harness seam, the same door the answers use.
+      replyPane: async ferret => {
+        const read = await (await needs.ferrets.harness?.(ferret))?.replyPane?.();
+        return read?.ok === true ? read.value : undefined;
+      },
       hasProc: async () => (await host.platform()) === 'linux',
       newConversationId: () => crypto.randomUUID(),
       historyHome: async () => {

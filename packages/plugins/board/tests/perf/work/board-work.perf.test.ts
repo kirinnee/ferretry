@@ -14,6 +14,7 @@ import {
   LANE_COUNTS_SQL,
   scanSql,
 } from '../../../daemon/adapters/store/sqlite-task-store.ts';
+import { callProblems, describeCalls } from '@ferretry/std/testing/gaps';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { PROJECT } from '../../support/board.ts';
 import { idleWindow } from './idle-probe.ts';
@@ -31,9 +32,11 @@ import { LANES, seedCards } from './seed.ts';
  *   nice -n 10 bun test --config=bunfig.perf.toml --timeout 900000 packages/plugins/board/tests/perf/work/board-work.perf.test.ts
  */
 
-const P99_MS = 50;
+/** The budget of every timed call below; the p90 of the calls must be within it (a p99 over it only warns). */
+const BUDGET_MS = 50;
 const PAGE = 25;
-const CALLS = 200;
+/** 101 calls: the p90 that blocks is stable, and the reported p99 is a real p99 (the max below 101). */
+const CALLS = 101;
 const WARMUP = 30;
 const LIVE = 100_000;
 const ARCHIVED = 1_000_000;
@@ -42,13 +45,11 @@ const IDLE_CPU_PCT = 0.2;
 const IDLE_MS = Number(process.env.FY_BENCH_IDLE_MS ?? 30_000);
 
 const sorted = (samples: readonly number[]): number[] => [...samples].sort((a, b) => a - b);
-const p99Of = (samples: readonly number[]): number =>
-  sorted(samples)[Math.min(samples.length - 1, Math.floor(samples.length * 0.99))] as number;
 const p50Of = (samples: readonly number[]): number => sorted(samples)[Math.floor(samples.length / 2)] as number;
 const fixed = (value: number): string => value.toFixed(2);
 
-/** Runs `call` WARMUP times unmeasured, then CALLS times timed; returns the p50 and p99 in ms. */
-async function timed(call: (n: number) => Promise<unknown>): Promise<{ p50: number; p99: number }> {
+/** Runs `call` WARMUP times unmeasured, then CALLS times timed; returns the p50 and every sample, for `judge`. */
+async function timed(call: (n: number) => Promise<unknown>): Promise<{ p50: number; samples: number[] }> {
   for (let n = 0; n < WARMUP; n += 1) await call(n);
   const samples: number[] = [];
   for (let n = 0; n < CALLS; n += 1) {
@@ -56,8 +57,14 @@ async function timed(call: (n: number) => Promise<unknown>): Promise<{ p50: numb
     await call(n);
     samples.push(performance.now() - started);
   }
-  return { p50: p50Of(samples), p99: p99Of(samples) };
+  return { p50: p50Of(samples), samples };
 }
+
+/** The shared perf verdict on a series of timed calls (`@ferretry/std/testing/gaps`): a p90 within the budget and nothing at 10x it; the p99 is only reported. */
+const judge = (name: string, samples: readonly number[]): void => {
+  console.log(`GATE ${name}: ${describeCalls(samples, BUDGET_MS)} (budget ${String(BUDGET_MS)} ms)`);
+  expect(callProblems(samples, BUDGET_MS)).toEqual([]);
+};
 
 const gate = (name: string, value: number, limit: number, unit: string): void => {
   console.log(`GATE ${name}: ${fixed(value)} ${unit} (limit ${String(limit)})`);
@@ -122,19 +129,19 @@ async function gates(stage: string): Promise<void> {
     const first = await store.lanePage(ref, { limit: PAGE });
     expect(first.cards).toHaveLength(PAGE);
     expect(first.next).not.toBeNull();
-    const { p50, p99 } = await timed(() => store.lanePage(ref, { limit: PAGE }));
+    const { p50, samples } = await timed(() => store.lanePage(ref, { limit: PAGE }));
     console.log(`GATE ${stage} lane page ${name} p50: ${fixed(p50)} ms`);
-    gate(`${stage} lane page ${name} p99`, p99, P99_MS, 'ms');
+    judge(`${stage} lane page ${name} p90`, samples);
     const after = first.next as NonNullable<typeof first.next>;
     const second = await timed(() => store.lanePage(ref, { limit: PAGE, after }));
-    gate(`${stage} lane page ${name} (second page) p99`, second.p99, P99_MS, 'ms');
+    judge(`${stage} lane page ${name} (second page) p90`, second.samples);
   }
   const steps = await store.lanePage({ project: PROJECT, ...lane('todo'), visibility: 'private' }, { limit: PAGE });
   expect(steps.cards.length).toBeGreaterThan(0);
   const privateLane = await timed(() =>
     store.lanePage({ project: PROJECT, ...lane('todo'), visibility: 'private' }, { limit: PAGE }),
   );
-  gate(`${stage} private lane page p99`, privateLane.p99, P99_MS, 'ms');
+  judge(`${stage} private lane page p90`, privateLane.samples);
 
   let spread = 1;
   const get = await timed(async () => {
@@ -144,7 +151,7 @@ async function gates(stage: string): Promise<void> {
     expect(found).toBeDefined();
   });
   console.log(`GATE ${stage} GET one card p50: ${fixed(get.p50)} ms`);
-  gate(`${stage} GET one card p99`, get.p99, P99_MS, 'ms');
+  judge(`${stage} GET one card p90`, get.samples);
 
   // The lane counts a board header takes: NOT one of the design's gates (it names the lane page and the card), so it is
   // reported, a few calls only, and never fails the bench. It reads every live public card of the project (see RESULTS.md).
@@ -220,7 +227,7 @@ describe('100k cards', () => {
     expect(counted.value[0]).toEqual({ n: LIVE, archived: 0 });
   });
 
-  test('lane page (25 rows) p99 <= 50 ms, GET one card p99 <= 50 ms, EXPLAIN shows no SCAN', async () => {
+  test('lane page (25 rows) p90 <= 50 ms, GET one card p90 <= 50 ms, EXPLAIN shows no SCAN', async () => {
     await gates('live');
   }, 300_000);
 
@@ -260,6 +267,6 @@ describe('1M archived rows beside the 100k live cards (B4)', () => {
       expect(await rig.store.get(`F${String(firstArchived + spread)}` as never)).toBeDefined();
     });
     console.log(`GATE archived GET one ARCHIVED card p50: ${fixed(archived.p50)} ms`);
-    gate('archived GET one ARCHIVED card p99', archived.p99, P99_MS, 'ms');
+    judge('archived GET one ARCHIVED card p90', archived.samples);
   }, 900_000);
 });

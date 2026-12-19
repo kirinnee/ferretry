@@ -29,6 +29,9 @@ import {
   LaneTriggerSchema,
 } from './lanes.ts';
 import {
+  type AskRef,
+  AskIdTextSchema,
+  AskRefSchema,
   BoardAttachmentIdSchema,
   BoardProjectIdSchema,
   BoardReopenAttachmentsSchema,
@@ -47,6 +50,16 @@ import {
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 import { BoardInstantSchema as InstantSchema } from './refs.ts';
 import { CardFactsSchema } from './facts.ts';
+import { WorkBadgeSchema, WorkLaneIdSchema } from './work-lanes.ts';
+import { STAGED_EVENT_FIELDS, TRIAGED_EVENT_FIELDS } from './work-events.ts';
+import { WorkBlockSchema } from './work-wire.ts';
+import {
+  BlockExtrasShape,
+  BlockKindSchema,
+  BlockWordSchema,
+  MAX_BLOCK_NOTE_LENGTH,
+  NonCardBlocksSchema,
+} from './work-blocks.ts';
 import {
   TASK_KIND_PREFIX,
   type TaskKind,
@@ -110,13 +123,6 @@ export const taskIdPrefix = (kind: TaskKind): string => TASK_KIND_PREFIX[kind];
 // Ask references
 // ---------------------------------------------------------------------------------------------------
 
-/** An ask's id on its ferret's own ledger (`A48`): Asks keeps per-ferret ledgers and `A<n>` ids. */
-export const AskIdTextSchema = z.string().regex(/^A[1-9][0-9]*$/u, 'an ask id is A and a number');
-
-/** An ask, named. Ask ids repeat per ferret, so the ferret is part of the name. */
-export const AskRefSchema = z.strictObject({ ferret: FerretRefSchema, id: AskIdTextSchema });
-export type AskRef = z.infer<typeof AskRefSchema>;
-
 /** How an ask is written: `^A48` (the sigil is spelled once, in core-asks). Tasks are `&`, asks `^`, and the two never swap. */
 export const formatAskRef = (ref: AskRef): string => askReference(ref.id);
 
@@ -175,7 +181,11 @@ export type DependencyOverride = z.infer<typeof DependencyOverrideSchema>;
 
 export const BoardDependencySchema = z.object({
   task: CardRefSchema,
+  /** The block kind (`build-after`); `shipped` and `released` are the older spelling of `build-after` and `release-after`. */
   until: DependencyUntilSchema,
+  /** The event that frees it, when the kind's default is not meant (`work-blocks.ts`). */
+  freedBy: BlockWordSchema.optional(),
+  ...BlockExtrasShape,
   override: DependencyOverrideSchema.optional(),
 });
 export type BoardDependency = z.infer<typeof BoardDependencySchema>;
@@ -248,6 +258,14 @@ export const PrLinkSchema = z
      * poll reads the files again.
      */
     changesRevision: z
+      .string()
+      .regex(/^[0-9a-f]{40}$/u)
+      .optional(),
+    /**
+     * The commit `checks` was read for: set only when GitHub's rollup was of the PR's HEAD commit. A green that cannot name
+     * the head it belongs to (an older link, a rollup of another commit) is not evidence the head passed.
+     */
+    checksRevision: z
       .string()
       .regex(/^[0-9a-f]{40}$/u)
       .optional(),
@@ -395,8 +413,18 @@ export const CardEventSchema = z.discriminatedUnion('type', [
     override: DependencyOverrideSchema.optional(),
   }),
   z.strictObject({ ...EventBase, type: z.literal('undepended'), task: CardRefSchema, reason }),
-  z.strictObject({ ...EventBase, type: z.literal('blocked'), reason }),
-  z.strictObject({ ...EventBase, type: z.literal('unblocked'), reason: reason.nullable() }),
+  /** `kind` is present when the block is a Work block (`work-blocks.ts`); absent for the old external wait. */
+  z.strictObject({ ...EventBase, type: z.literal('blocked'), reason, kind: BlockKindSchema.optional() }),
+  z.strictObject({
+    ...EventBase,
+    type: z.literal('unblocked'),
+    reason: reason.nullable(),
+    kind: BlockKindSchema.optional(),
+    /** The task a freed block waited on: a freed block leaves the task's lists, and this is where its history stays. */
+    on: CardRefSchema.optional(),
+    /** Set when freeing this wait took the task out of a clash queue on purpose (see `applyEvent`): ship wait, claims clashing at that time. */
+    waives: z.literal(true).optional(),
+  }),
   z.strictObject({ ...EventBase, type: z.literal('field-edited'), field: BoardEditableFieldSchema }),
   z.strictObject({ ...EventBase, type: z.literal('file-claimed'), path: z.string().min(1).max(MAX_BOARD_FILE_LENGTH) }),
   z.strictObject({
@@ -429,6 +457,10 @@ export const CardEventSchema = z.discriminatedUnion('type', [
     reason: reason.nullable(),
   }),
   z.strictObject({ ...EventBase, type: z.literal('dropped'), reason }),
+  /** A triage record was written (Work). */
+  z.strictObject({ ...EventBase, type: z.literal('triaged'), ...TRIAGED_EVENT_FIELDS }),
+  /** A Work task moved from one stage to another (a stage can move while its lane stays). */
+  z.strictObject({ ...EventBase, type: z.literal('staged'), ...STAGED_EVENT_FIELDS }),
 ]);
 export type TaskEvent = z.infer<typeof CardEventSchema>;
 export type TaskEventType = TaskEvent['type'];
@@ -520,6 +552,8 @@ const TaskShape = {
   parent: CardRefSchema.nullable(),
   dependsOn: z.array(BoardDependencySchema).max(MAX_BOARD_DEPENDENCIES),
   blocked: ExternalBlockSchema.nullable(),
+  /** Blocks on the world (named `worldBlocks`: a task view's `blocks` are what waits on IT) beyond the one external wait above (Work wiring E4). Absent on a task stored before it existed. */
+  worldBlocks: NonCardBlocksSchema.optional(),
   dropped: BoardDropSchema.nullable(),
   /** Selects the lane variant. Immutable after create. */
   workflow: WorkflowSchema,
@@ -559,11 +593,16 @@ const TaskShape = {
    * the creating ferret's agenda. One Yes makes one task. Absent on every other task.
    */
   approval: AskRefSchema.optional(),
+  /**
+   * What the task model keeps about it (kind, stage, triage, spec, priority, deadline, topic): see `work-wire.ts`.
+   * Absent on a task stored before it existed, which reads as a legacy Work task and is never rewritten for it.
+   */
+  work: WorkBlockSchema.optional(),
 };
 
 type TaskCoherence = Pick<
   z.infer<z.ZodObject<typeof TaskShape>>,
-  'id' | 'machineId' | 'kind' | 'parent' | 'dependsOn' | 'files' | 'history'
+  'id' | 'machineId' | 'kind' | 'parent' | 'dependsOn' | 'files' | 'history' | 'work'
 >;
 
 /** Names this task, on its own machine or with the machine spelled out. */
@@ -575,6 +614,11 @@ const refKey = (ref: TaskRef): string => `${ref.machineId ?? ''}/${ref.id}`;
 const refineTask = (value: TaskCoherence, context: z.RefinementCtx): void => {
   if (!value.id.startsWith(taskIdPrefix(value.kind))) {
     context.addIssue({ code: 'custom', message: 'task id prefix must match its kind', path: ['id'] });
+  }
+  // A Work task keeps the old kind `feature` and its `F` id (the prefix check above ties the two); a bug or a chore with a
+  // block is another task model's id, so it is refused rather than stored half one thing, half another.
+  if (value.work !== undefined && value.kind !== 'feature') {
+    context.addIssue({ code: 'custom', message: 'a task with a work block is a feature (an F id)', path: ['work'] });
   }
   if (value.parent !== null && namesSelf(value, value.parent)) {
     context.addIssue({ code: 'custom', message: 'a task is not its own parent', path: ['parent'] });
@@ -691,6 +735,15 @@ const TaskViewShape = {
   origin: CardOriginSchema.optional(),
   /** The nearest ANCESTOR task (never the task itself) whose origin is `human`; `null` when there is none. */
   humanParent: CardRefSchema.nullable().optional(),
+  /**
+   * The Work lane the task stands in: derived from its stage (`workLaneOf`), or from its old lane's category when it has no
+   * `work` block. Absent from a daemon older than the Work lanes.
+   */
+  lane: WorkLaneIdSchema.optional(),
+  /** What a task wears beside its lane: blocked, stalled, needs-you, deadline, failed, superseded, dropped. */
+  badges: z.array(WorkBadgeSchema).optional(),
+  /** The agenda item the task belongs to: its top task's `work.topic`; `null` when it has none. */
+  effectiveTopic: AskRefSchema.nullable().optional(),
 };
 
 const askKey = (ref: AskRef): string => `${ref.ferret}/${ref.id}`;
@@ -838,6 +891,10 @@ export const BoardMergeWaitSchema = z.strictObject({
 });
 export type BoardMergeWait = z.infer<typeof BoardMergeWaitSchema>;
 
+/** One card of a PR's merge unit whose PR must wait for another repo's PR of the same card: `first` merges first (the project's repo order). */
+export const BoardRepoWaitSchema = z.strictObject({ card: CardRefSchema, pr: PrUrlSchema, first: PrUrlSchema });
+export type BoardRepoWait = z.infer<typeof BoardRepoWaitSchema>;
+
 /**
  * `GET /v1/board/merge-gate?pr=<url>` (docs/board.md § Clashing claims queue the later task): whether a PR may merge as
  * far as the board's queue goes, decided from ONE read of the board. The PR may merge when `waits` and `unreadable`
@@ -849,6 +906,8 @@ export const BoardMergeGateResponseSchema = z.strictObject({
   unit: z.array(CardRefSchema),
   /** Each wait of a unit task on a task outside the unit that is not done yet. */
   waits: z.array(BoardMergeWaitSchema),
+  /** Each earlier repo's PR of the same card that is still open: this PR merges after it (the project's repo order). */
+  repoWaits: z.array(BoardRepoWaitSchema).default([]),
   /** Tasks this daemon could not read: any of them might link the PR, so the gate cannot call it free. */
   unreadable: z.array(CardIdSchema),
 });
@@ -936,12 +995,46 @@ export const CardActionRequestSchema = z.discriminatedUnion('action', [
   z.strictObject({ action: z.literal('trigger'), event: ExternalLaneTriggerSchema, reason: reason.optional() }),
   /** Make this the task the calling session's activity is attributed to. */
   z.strictObject({ action: z.literal('focus') }),
-  z.strictObject({ action: z.literal('block'), reason }),
-  z.strictObject({ action: z.literal('unblock'), reason: reason.optional() }),
+  /**
+   * A block. With no `kind` it is the old external wait. With a `kind` and no `on` it is a block on the world (a non-card
+   * block, `reason` its note); with a `kind` and an `on` it is a block on that task, the same as `depend` with `until: kind`.
+   */
+  z
+    .strictObject({
+      action: z.literal('block'),
+      reason,
+      kind: BlockKindSchema.optional(),
+      on: CardRefSchema.optional(),
+      freedBy: BlockWordSchema.optional(),
+      nudgeAt: InstantSchema.optional(),
+    })
+    .refine(
+      value =>
+        value.kind !== undefined ||
+        (value.on === undefined && value.freedBy === undefined && value.nudgeAt === undefined),
+      'a block that names a task, an event or a nudge date names its kind',
+    )
+    // The note of a block is stored under its own limit: a longer reason is refused here, before anything is written.
+    .refine(
+      value => value.kind === undefined || value.reason.length <= MAX_BLOCK_NOTE_LENGTH,
+      `a block's reason is at most ${String(MAX_BLOCK_NOTE_LENGTH)} characters`,
+    ),
+  /** With a `kind`, frees that block (the one on `on` when it names a task); without, the old external wait. */
+  z
+    .strictObject({
+      action: z.literal('unblock'),
+      reason: reason.optional(),
+      kind: BlockKindSchema.optional(),
+      on: CardRefSchema.optional(),
+    })
+    .refine(value => value.on === undefined || value.kind !== undefined, 'an unblock that names a task names its kind'),
   z.strictObject({
     action: z.literal('depend'),
     task: CardRefSchema,
     until: DependencyUntilSchema.default('shipped'),
+    freedBy: BlockWordSchema.optional(),
+    note: BlockExtrasShape.note,
+    nudgeAt: InstantSchema.optional(),
     override: z.strictObject({ reason }).optional(),
   }),
   z.strictObject({ action: z.literal('undepend'), task: CardRefSchema, reason }),
@@ -1140,6 +1233,8 @@ export const BoardProjectSchema = z.strictObject({
   /** The registered folder; `null` for the Unfiled board. */
   path: z.string().min(1).nullable(),
   laneSet: LaneSetSchema.nullable(),
+  /** The order a card's pull requests merge in across the project's repos (`owner/name`, first merges first); absent for the Unfiled board. */
+  repoOrder: z.array(z.string().min(1).max(200)).optional(),
 });
 export type BoardProject = z.infer<typeof BoardProjectSchema>;
 

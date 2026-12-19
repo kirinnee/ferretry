@@ -14,7 +14,7 @@ export const FerretStartedPayloadSchema = z.strictObject({
   parent: FerretIdSchema.optional(),
   pack: z.string().optional(),
   folder: z.string().min(1),
-  by: z.enum(['owner', 'ferret', 'pack', 'board', 'warden']),
+  by: z.enum(['owner', 'ferret', 'pack', 'board', 'warden', 'loop']),
   /** The prompt the ferret was started with: its brief. Absent for a start with none (an interactive terminal). */
   brief: z.string().min(1).optional(),
   /** The ownership label given to start (`start --label`). */

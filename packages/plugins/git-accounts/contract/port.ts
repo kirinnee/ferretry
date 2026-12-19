@@ -1,5 +1,6 @@
 import { definePort, defineEvent } from '@ferretry/kernel/contract';
 import { GitAccountIdSchema, type GitAccount, type GitAccountId, type GitAccountKeys } from './wire.ts';
+import type { GitPullEnqueue, GitPullMerge } from './merge.ts';
 import { z } from 'zod';
 
 /**
@@ -94,6 +95,18 @@ export interface GitAccountsApi {
    */
   jobLog(account: GitAccountId, job: GitJobRef, options?: { readonly maxBytes?: number }): Promise<GitJobLog>;
   /**
+   * Merges ONE pull request as the account: `PUT /repos/{owner}/{name}/pulls/{number}/merge` and no other PUT (`api()`
+   * has none, on purpose). The caller has already decided the merge may happen: consent is the caller's to check, and
+   * the person's merge route is the only caller outside Git accounts' own `gh`. `sha` pins the head that was shown.
+   */
+  mergePull(account: GitAccountId, merge: GitPullMerge): Promise<GitApiAnswer>;
+  /**
+   * Joins a pull request to its repository's merge queue as the account: the one `enqueuePullRequest` GraphQL mutation,
+   * built here with fixed text (`api()` refuses every merging mutation). The answer is GitHub's own GraphQL body: a
+   * `200` with `errors` is a refusal. Consent is the caller's to check, as it is for `mergePull`.
+   */
+  enqueuePull(account: GitAccountId, enqueue: GitPullEnqueue): Promise<GitApiAnswer>;
+  /**
    * Runs `gh` as the account: the daemon puts the token in THAT child's environment (`GH_TOKEN`), sealed from the
    * host's own variables, and returns the child's scrubbed output. The use-never-read seam: there is no getter.
    */
@@ -113,7 +126,7 @@ export const GitAccountsPort = definePort<GitAccountsApi>('git-accounts');
 
 /**
  * What `api()` forwards, by method. REST reads and writes on `api.github.com` and the one GraphQL endpoint; a `DELETE`
- * only for the two kinds of registered key (so no plugin can delete a repository or a branch through here). Whoever
+ * only for the kinds of registered key and one repository webhook by number (so no plugin can delete a repository or a branch through here). Whoever
  * holds the seam acts with `repo` scope, so only a daemon half that needs it should `use` this plugin.
  */
 const REST = /^\/(?!graphql(?:\/|$))[A-Za-z0-9._~!$&'()*+,;=:@%/-]+$/u;
@@ -125,6 +138,8 @@ export const GITHUB_API_RULES = {
     /^\/user\/keys\/[0-9]{1,20}$/u,
     /^\/user\/ssh_signing_keys\/[0-9]{1,20}$/u,
     /^\/user\/gpg_keys\/[0-9]{1,20}$/u,
+    // P16: a repository's own webhook, by number, so a hook Ferretry made can be removed (nothing else of a repository).
+    /^\/repos\/[A-Za-z0-9._-]{1,100}\/[A-Za-z0-9._-]{1,100}\/hooks\/[0-9]{1,20}$/u,
   ],
 } as const satisfies Record<GitApiCall['method'], readonly RegExp[]>;
 

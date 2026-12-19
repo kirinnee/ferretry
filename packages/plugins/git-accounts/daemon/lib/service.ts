@@ -5,12 +5,16 @@ import {
   GIT_ACCOUNT_CODES,
   GIT_JOB_LOG_DEFAULT_BYTES,
   GIT_JOB_LOG_MAX_BYTES,
+  GITHUB_TOKENS_URL,
   MAX_GH_OUTPUT_BYTES,
   type GitAccount,
   type GitAccountId,
   type GitAccountKeys,
   type GitAccountRemoved,
   GitProviderSchema,
+  type GitPullEnqueue,
+  type GitPullMerge,
+  MergeMethodSchema,
   type GitProvider,
   type GitApiAnswer,
   type GitApiCall,
@@ -22,10 +26,12 @@ import {
 import type { ScratchPort, SpawnPort } from '@ferretry/kernel/contract';
 import { forgeFor } from '../forges/index.ts';
 import { checkGhArgs, scrubCut, scrubToken } from './gh-guard.ts';
+import { ENQUEUE_MUTATION, mergeMutation, mergeShaped } from './merge-shape.ts';
 import type { GithubHttp } from './github-http.ts';
 import type { AccountBook } from './accounts.ts';
 import type { GhLaunch } from './gh-locator.ts';
 import { ghHelpArgs, splitGhFormat } from './gh-format.ts';
+import { fitLeftOnProvider } from './left-on-provider.ts';
 
 const MAX_BODY_BYTES = 256 * 1024;
 
@@ -37,6 +43,9 @@ const providerOfId = (id: GitAccountId): GitProvider => {
 };
 
 export class GitAccountsService {
+  /** Accounts GitHub answered 401 to since they were last connected: read live, never stored. */
+  readonly #refused = new Set<GitAccountId>();
+
   constructor(
     private readonly book: AccountBook,
     private readonly http: GithubHttp,
@@ -54,8 +63,20 @@ export class GitAccountsService {
     private readonly exclusive: <T>(id: GitAccountId, work: () => Promise<T>) => Promise<T>,
   ) {}
 
-  list(): Promise<readonly GitAccount[]> {
-    return this.book.list();
+  async list(): Promise<readonly GitAccount[]> {
+    return (await this.book.list()).map(account =>
+      this.#refused.has(account.id) ? { ...account, needsReconnect: true as const } : account,
+    );
+  }
+
+  /** A new token or sign-in was stored for this account: forget that GitHub refused the old one. */
+  accepted(id: GitAccountId): void {
+    this.#refused.delete(id);
+  }
+
+  #noteStatus(id: GitAccountId, status: number): void {
+    if (status === 401) this.#refused.add(id);
+    else if (status < 400) this.#refused.delete(id);
   }
 
   find(id: GitAccountId): Promise<GitAccount | undefined> {
@@ -75,6 +96,20 @@ export class GitAccountsService {
     const plain = !path.includes('..') && !path.includes('//');
     if (!plain || !rules.some(pattern => pattern.test(path)) || (query !== '' && !forge.apiQuery.test(query)))
       throw new ApiError(403, 'that GitHub API call is not one Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    // No merge, queued or not, goes through the generic seam: a merge is `mergePull`, the one PUT, and nothing else.
+    const decoded = (() => {
+      try {
+        return decodeURIComponent(path);
+      } catch {
+        return path;
+      }
+    })();
+    if (
+      call.method !== 'GET' &&
+      (mergeShaped(decoded.replace(/^\//u, '')) ||
+        (path === '/graphql' && mergeMutation(JSON.stringify(call.body ?? ''))))
+    )
+      throw new ApiError(403, 'that GitHub API call is not one Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
     if (call.body !== undefined && JSON.stringify(call.body).length > MAX_BODY_BYTES)
       throw new ApiError(413, 'that request body is too large', GIT_ACCOUNT_CODES.invalidRequest);
     const token = await this.#tokenOf(id);
@@ -85,6 +120,7 @@ export class GitAccountsService {
       ...(call.ifNoneMatch === undefined ? {} : { ifNoneMatch: call.ifNoneMatch }),
       ...(call.body === undefined ? {} : { json: call.body }),
     });
+    this.#noteStatus(id, response.status);
     return { status: response.status, body: response.body, headers: response.headers };
   }
 
@@ -111,6 +147,7 @@ export class GitAccountsService {
       bearer: token,
       maxBytes,
     });
+    this.#noteStatus(id, answer.status);
     if (answer.status === 200 && answer.log !== undefined) return answer.log;
     if (answer.status === 404 || answer.status === 410)
       throw new ApiError(
@@ -121,6 +158,49 @@ export class GitAccountsService {
     if (answer.status === 401 || answer.status === 403)
       throw new ApiError(403, 'GitHub would not show that log to this account', GIT_ACCOUNT_CODES.providerRefused);
     throw new ApiError(502, 'GitHub could not give that log', GIT_ACCOUNT_CODES.providerRefused);
+  }
+
+  /** The one PUT there is: a pull request's merge. Owner, name and sha are checked here, so no other path can be built. */
+  async mergePull(id: GitAccountId, merge: GitPullMerge): Promise<GitApiAnswer> {
+    const forge = forgeFor((await this.#accountOf(id)).provider);
+    const named = /^[A-Za-z0-9._-]{1,100}$/u;
+    if (
+      !named.test(merge.owner) ||
+      !named.test(merge.name) ||
+      merge.owner === '.' ||
+      merge.owner === '..' ||
+      merge.name === '.' ||
+      merge.name === '..' ||
+      !Number.isSafeInteger(merge.number) ||
+      merge.number < 1 ||
+      !/^[0-9a-f]{7,64}$/u.test(merge.sha) ||
+      !MergeMethodSchema.safeParse(merge.method).success
+    )
+      throw new ApiError(403, 'that is not a merge Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    const token = await this.#tokenOf(id);
+    const response = await this.http.request({
+      method: 'PUT',
+      url: `${forge.apiBase}/repos/${merge.owner}/${merge.name}/pulls/${merge.number}/merge`,
+      bearer: token,
+      json: { merge_method: merge.method, sha: merge.sha },
+    });
+    return { status: response.status, body: response.body, headers: response.headers };
+  }
+
+  /** The one GraphQL write there is: joining a merge queue. The mutation text is fixed here; only the id and the head vary. */
+  async enqueuePull(id: GitAccountId, enqueue: GitPullEnqueue): Promise<GitApiAnswer> {
+    const forge = forgeFor((await this.#accountOf(id)).provider);
+    if (!/^[A-Za-z0-9_=-]{4,100}$/u.test(enqueue.pullRequestId) || !/^[0-9a-f]{7,64}$/u.test(enqueue.sha))
+      throw new ApiError(403, 'that is not a queue join Git accounts makes', GIT_ACCOUNT_CODES.invalidRequest);
+    const token = await this.#tokenOf(id);
+    const response = await this.http.request({
+      method: 'POST',
+      url: `${forge.apiBase}/graphql`,
+      bearer: token,
+      json: { query: ENQUEUE_MUTATION, variables: { id: enqueue.pullRequestId, sha: enqueue.sha } },
+    });
+    this.#noteStatus(id, response.status);
+    return { status: response.status, body: response.body, headers: response.headers };
   }
 
   /**
@@ -299,12 +379,13 @@ export class GitAccountsService {
       return {
         id,
         removed: true,
-        keysLeftOnProvider: [...projectKeys],
+        keysLeftOnProvider: fitLeftOnProvider(projectKeys),
         gpgUploadsToCheck: [],
         revokeAt: forgeFor(providerOfId(id)).revokeUrl,
       };
     }
     const left: string[] = [...projectKeys];
+    this.#refused.delete(id);
     const gpgUploadsToCheck: string[] = [];
     const forge = forgeFor(account.provider);
     const registered = [{ key: account.keys.signing, base: forge.keyPaths.gpg }];
@@ -334,7 +415,15 @@ export class GitAccountsService {
     }
     await this.book.forget(id);
     await this.removed(id);
-    return { id, removed: true, keysLeftOnProvider: left, gpgUploadsToCheck, revokeAt: forge.revokeUrl };
+    return {
+      id,
+      removed: true,
+      keysLeftOnProvider: fitLeftOnProvider(left),
+      gpgUploadsToCheck,
+      // A token has no revoke call Ferretry may make (and the OAuth app one is not it): point at the token list.
+      revokeAt: account.connectedBy === 'token' ? GITHUB_TOKENS_URL : forge.revokeUrl,
+      ...(account.connectedBy === undefined ? {} : { connectedBy: account.connectedBy }),
+    };
   }
 
   async #accountOf(id: GitAccountId): Promise<GitAccount> {

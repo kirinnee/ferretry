@@ -1,19 +1,17 @@
 import type { Clock } from '@ferretry/kernel/contract';
-import { formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
+import { formatCutOnlyTurn, formatSpokenTurn } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
-import type { KeptWords, TurnOutcome } from '../../../contract/index.ts';
+import { isStopWordOnly, type KeptWords, noteText, type TurnOutcome } from '../../../contract/index.ts';
 import type { Announcer } from './announce.ts';
-import type { Said } from './said.ts';
+import type { ReplyOut } from './reply-out.ts';
+import { StopAlone } from './stop-alone.ts';
+import { StopNote } from './stop-note.ts';
 
-/**
- * HANDING A TURN TO THE FERRET, moved out of the dispatcher unchanged (V-0): the one send of a finished turn (its id is stable,
- * so even a repeat is one message) and the note that tells the ferret what was heard of a cut-off reply.
- */
-
+/** HANDING A TURN TO THE FERRET (V-0): the one send of a finished turn (a stable id) and the note that says what was heard of a cut-off reply. */
 const NOTE_RETRY_MS = 2_000; // a refused cut-off note is sent again after this, doubling each time...
 const NOTE_RETRY_MAX_MS = 30_000; // ...up to this
 
-/** What a send answers: the ferret has the message, or the machine could not hand it over (a code, never a sentence). */
+/** What a send answers: the ferret has it, or a code (never a sentence). */
 type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
 
 export type SendMessage = (ferretId: string, message: string, sendId: string) => Promise<SendResult>;
@@ -28,7 +26,10 @@ interface DeliverParts {
   readonly recordSent: (ferretId: string) => void;
   /** Keeps the words of a turn the phone went silent on, for this device and ferret (V-5); `false` when they are over the cap. */
   readonly kept?: {
-    readonly keep: (ferretId: string, kept: Pick<KeptWords, 'streamId' | 'turn' | 'words'>) => boolean;
+    readonly keep: (
+      ferretId: string,
+      kept: Pick<KeptWords, 'streamId' | 'turn' | 'words'> & { readonly session?: string | undefined },
+    ) => boolean;
   };
   readonly clock: Pick<Clock, 'after' | 'nowMs'>;
   readonly streamId: string;
@@ -40,7 +41,8 @@ export interface DeliverHost {
   readonly parts: DeliverParts;
   /** Carries the ON marker on the session's first spoken turn. */
   readonly announcer: Announcer;
-  readonly said: Said;
+  /** The reply voice: what the person heard of it, and when they cut it off. */
+  readonly out: Pick<ReplyOut, 'said' | 'onCut'>;
   readonly ended: () => boolean;
   readonly ferretId: () => string | undefined;
   /** No turn is being heard or decoded: a note may go on its own now. */
@@ -51,9 +53,13 @@ export interface DeliverHost {
   readonly settle: (outcome: TurnOutcome) => void;
 }
 
-/** The clock marks (ms) of a finished turn: the end of the voice, the flush's start and end (the phone's proof starts where the flush ends). */
+/**
+ * The clock marks (ms) of a finished turn: the end of the voice and how much of the phone's sound had arrived when the flush
+ * began (both on the phone's capture clock, `capture.ts`), then the flush's start and end (the phone's proof starts where it ends).
+ */
 export interface TurnMarks {
   readonly speechEndMs: number;
+  readonly heardMs: number;
   readonly flushStartMs: number;
   readonly flushEndMs: number;
 }
@@ -62,23 +68,59 @@ const lap = (from: number, to: number): number => Math.max(0, Math.round(to - fr
 
 export class Deliverer {
   private readonly sentTurns = new Set<number>();
+  private readonly stop: StopNote;
+  private readonly alone: StopAlone;
 
-  constructor(private readonly host: DeliverHost) {}
+  constructor(private readonly host: DeliverHost) {
+    this.stop = new StopNote(host.out, host.idle);
+    this.alone = new StopAlone(host, this.stop);
+  }
 
   async deliver(text: string, turn: number, marks?: TurnMarks): Promise<void> {
+    await this.handOver(text, turn, outcome => this.host.settle(outcome), marks);
+  }
+
+  /**
+   * "That was me": the words of a turn the speaker lock dropped go to the ferret exactly as a spoken turn's do, under that turn's
+   * usual send id (so a repeat, or a replay, is one message). The outcome goes to `settled`, NOT to the stream's own settle: the
+   * turn that is open now is not this one. A send that failed leaves the turn unsent (and claimable again): `false` says so.
+   */
+  async claim(text: string, turn: number, settled: (outcome: TurnOutcome) => void): Promise<boolean> {
+    const first = !this.sentTurns.has(turn); // a repeat that is refused must not forget the send it repeats
+    const sent = await this.handOver(text, turn, settled);
+    if (!sent && first) this.sentTurns.delete(turn);
+    return sent;
+  }
+
+  /** The one send of a finished turn. Returns whether the ferret has the message (`false`: nothing went). */
+  private async handOver(
+    text: string,
+    turn: number,
+    settle: (outcome: TurnOutcome) => void,
+    marks?: TurnMarks,
+  ): Promise<boolean> {
     const arrivedMs = this.host.parts.clock.nowMs();
     const { host } = this;
     const { parts } = host;
     // A turn is handed over once. The send id is stable, so even a repeat of this very call would be ONE message.
     const ferretId = host.ferretId();
-    if (host.ended() || ferretId === undefined || this.sentTurns.has(turn) || parts.send === undefined) return;
-    if (!parts.mayChat()) return host.refuse('fleet_not_granted');
+    if (host.ended() || ferretId === undefined || this.sentTurns.has(turn) || parts.send === undefined) return false;
+    if (!parts.mayChat()) {
+      host.refuse('fleet_not_granted');
+      return false;
+    }
     this.sentTurns.add(turn);
     const sendId = `${parts.streamId}:${turn}`;
     // A cut-off reply is told to the ferret in front of the person's next words: this message is the note's one way out until it is refused.
-    const sending = host.said.carry();
-    const announce = host.announcer.pending();
-    const message = formatSpokenTurn(text, sending.note?.text, announce);
+    const sending = host.out.said.carry();
+    // A bare stop the page acted on (it cut the reply or stopped the work during this turn, or a cut of the reply waits to be told)
+    // is the person stopping the ferret: it goes as the instruction to stop and wait, never as the words "Stop.". One the page did
+    // not act on (the reply's own "Stop." coming back, or "Cancel." answering a question once the reply is over) is their words.
+    const bare = isStopWordOnly(text) && (this.stop.hushedInTurn || sending.note !== undefined);
+    const announce = !bare && host.announcer.claim();
+    const message = bare
+      ? formatCutOnlyTurn(sending.note?.text ?? noteText([]))
+      : formatSpokenTurn(text, sending.note?.text, announce);
     let result: SendResult;
     const sendStartMs = parts.clock.nowMs();
     try {
@@ -88,20 +130,26 @@ export class Deliverer {
     }
     const sendMs = lap(sendStartMs, parts.clock.nowMs());
     if (!result.ok) {
-      host.said.failed(sending);
-      return host.settle({ turn, outcome: 'failed', code: result.code });
+      host.out.said.failed(sending);
+      if (announce) host.announcer.release();
+      settle({ turn, outcome: 'failed', code: result.code });
+      return false;
     }
-    host.said.delivered(sending);
-    if (announce) host.announcer.announced();
+    host.out.said.delivered(sending);
+    this.alone.sent(turn);
     parts.recordSent(ferretId);
     // Where the time went, in whole milliseconds (numbers only, never words); `sendMs` is the Mailbox send itself, and words held from an earlier turn have no other marks.
+    // `pauseLagMs` is the phone's own time from the end of the voice to the decision (the pause and the wait for a tick);
+    // `behindMs` is how far that sound was behind the machine's clock then (the uplink's delay, and sound the phone never sent).
     const timing = marks && {
-      pauseLagMs: lap(marks.speechEndMs, marks.flushStartMs),
+      pauseLagMs: lap(marks.speechEndMs, marks.heardMs),
+      behindMs: lap(marks.heardMs, marks.flushStartMs),
       flushMs: lap(marks.flushStartMs, marks.flushEndMs),
       proofMs: lap(marks.flushEndMs, arrivedMs),
     };
     parts.log.info('voice.stream.sent', { stream: parts.streamId, turn, sendMs, ...timing });
-    host.settle({ turn, outcome: 'sent', sendId });
+    settle({ turn, outcome: 'sent', sendId });
+    return true;
   }
 
   /**
@@ -113,8 +161,41 @@ export class Deliverer {
     const { host } = this;
     const ferretId = host.ferretId();
     if (host.ended() || ferretId === undefined || host.parts.kept === undefined) return;
-    const kept = host.parts.kept.keep(ferretId, { streamId: host.parts.streamId, turn, words: text });
+    const kept = host.parts.kept.keep(ferretId, {
+      streamId: host.parts.streamId,
+      turn,
+      words: text,
+      session: host.announcer.sessionId(),
+    });
     host.parts.log.info('voice.stream.kept', { stream: host.parts.streamId, turn, kept });
+  }
+
+  /** The turn is over (sent, dropped, cancelled or failed): a hush in it never makes a LATER turn's bare stop a stop. A held turn is not over. */
+  turnOver(): void {
+    this.stop.turnOver();
+  }
+
+  /** Turn `turn` was a bare stop over the reply (or `idle`: nothing playing): any stop may cut the AUDIO, only one the lock vouches for (`callers`) stops the WORK ({@link StopNote.stopped}). */
+  bareStopped(turn: number, callers: boolean, idle = false): void {
+    this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined, idle);
+    if (callers) this.alone.arm(turn); // the page cuts for it, or the machine sends the stop itself
+  }
+
+  /** The person cut the reply and a note waits: `voiced` is the spoken turn whose words cut it (none for a tap or a mute). */
+  cut(ms: number, voiced: number | undefined): void {
+    this.stop.cut(voiced);
+    this.noteSoon(ms);
+  }
+
+  /** A turn ended unsent: a dropped one says why (a code, never a word, so a lost "Stop." is diagnosable); a waiting note may go. */
+  notSent(outcome: TurnOutcome): void {
+    if (outcome.outcome === 'dropped')
+      this.host.parts.log.info('voice.stream.dropped', {
+        stream: this.host.parts.streamId,
+        turn: outcome.turn,
+        code: outcome.code ?? '',
+      });
+    this.noteSoon(0);
   }
 
   /**
@@ -123,24 +204,26 @@ export class Deliverer {
    */
   noteSoon(ms: number, attempt = 0): void {
     const { host } = this;
-    if (host.said.note() === undefined) return;
+    if (host.out.said.note() === undefined) return;
     host.parts.clock.after(milliseconds(ms), () => {
       const { parts } = host;
       const ferretId = host.ferretId();
       if (host.ended() || !host.idle() || ferretId === undefined || parts.send === undefined || !parts.mayChat())
         return;
-      const sending = host.said.alone();
+      const sending = host.out.said.alone();
       if (sending === undefined) return;
       const { text, n } = sending.note;
+      const waits = this.stop.waitsToGo;
       void parts
-        .send(ferretId, text, `${parts.streamId}:heard:${n}`)
+        .send(ferretId, waits ? formatCutOnlyTurn(text) : text, `${parts.streamId}:heard:${n}`)
         .catch(() => undefined)
         .then(sent => {
           if (sent?.ok === true) {
-            host.said.delivered(sending);
+            host.out.said.delivered(sending);
+            this.stop.noteSent(waits);
             parts.recordSent(ferretId);
           } else {
-            host.said.failed(sending);
+            host.out.said.failed(sending);
             this.noteSoon(Math.min(NOTE_RETRY_MS * 2 ** attempt, NOTE_RETRY_MAX_MS), attempt + 1);
           }
         });

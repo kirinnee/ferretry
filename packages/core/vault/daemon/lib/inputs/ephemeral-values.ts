@@ -156,6 +156,7 @@ export class EphemeralValues {
       cover: (text, additional, minimumValueLength) => scrub.cover(text, entries(additional), minimumValueLength),
       coverAsync: (text, additional, minimumValueLength) =>
         scrub.coverAsync(text, entries(additional), minimumValueLength),
+      heldBack: (text, additional) => scrub.heldBack(text, entries(additional)),
       fingerprint: additional => scrub.fingerprint(entries(additional)),
     };
   }

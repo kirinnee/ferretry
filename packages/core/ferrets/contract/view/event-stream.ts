@@ -1,6 +1,10 @@
 import { z } from 'zod';
 import { InstantSchema, NonNegativeIntegerSchema, PositiveIntegerSchema } from './common.ts';
-import { FerretLiveActivitySchema as SessionLiveActivitySchema, SessionTranscriptMovedSchema } from './session-live.ts';
+import {
+  FerretLiveActivitySchema as SessionLiveActivitySchema,
+  SessionReplyDraftSchema,
+  SessionTranscriptMovedSchema,
+} from './session-live.ts';
 
 /**
  * The shapes on the journal event socket (`GET /v1/events`): the daemon writes them, the `fy stream` verb and the app
@@ -50,6 +54,13 @@ export const FyEventStreamIdleScopeSchema = z.discriminatedUnion('kind', [
 ]);
 export type FyEventStreamIdleScope = z.infer<typeof FyEventStreamIdleScopeSchema>;
 
+/** What a `reset` frame says: which session, and the sequence the stream continues live from. */
+export const FyEventStreamResetSchema = z.strictObject({
+  sessionId: z.string().min(1),
+  after: NonNegativeIntegerSchema,
+});
+export type FyEventStreamReset = z.infer<typeof FyEventStreamResetSchema>;
+
 /**
  * One frame on `/v1/events`.
  *
@@ -74,5 +85,17 @@ export const FyEventStreamFrameSchema = z.discriminatedUnion('kind', [
    * `?transcript=1` ever carries one, for the same reason as `live`.
    */
   z.strictObject({ kind: z.literal('transcript'), transcript: SessionTranscriptMovedSchema }),
+  /**
+   * A piece of the reply the harness is writing (`session-live.ts`). Only a per-session stream opened with `?draft=1`
+   * ever carries one, for the same reason as `live`.
+   */
+  z.strictObject({ kind: z.literal('draft'), draft: SessionReplyDraftSchema }),
+  /**
+   * "You are too far behind to be replayed" (a per-session stream opened with an `after` more than a bounded catch-up
+   * behind). Nothing between the reader's cursor and `after` is sent: the reader re-reads the ferret's current state
+   * with its ordinary reads and continues live from `after`, which is the session's last sequence when this was sent.
+   * A reset only ever asks a reader to read; no action is taken or repeated because of one.
+   */
+  z.strictObject({ kind: z.literal('reset'), reset: FyEventStreamResetSchema }),
 ]);
 export type FyEventStreamFrame = z.infer<typeof FyEventStreamFrameSchema>;

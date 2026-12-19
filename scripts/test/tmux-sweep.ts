@@ -88,11 +88,18 @@ export function rootRefusal(
   root: string,
   guarded: readonly string[] = protectedPaths(),
   temporary: string = tmpdir(),
+  chosen: string | undefined = process.env.FY_TEST_TMP_BASE,
 ): string | undefined {
   if (!isAbsolute(root)) return `${JSON.stringify(root)} is not an absolute path`;
   const target = canonical(root);
   const scratch = canonical(temporary);
-  const bases = [...TEMPORARY_BASES.map(canonical), ...(scratch === sep ? [] : [scratch])];
+  // `chosen` is the base scripts/test/swept.sh was told to put its run root under (FY_TEST_TMP_BASE, a tmpfs where /tmp cannot pin folders by
+  // identity): the run root it made lies strictly inside it, so it is as disposable as one under /tmp.
+  const bases = [
+    ...TEMPORARY_BASES.map(canonical),
+    ...(scratch === sep ? [] : [scratch]),
+    ...(chosen !== undefined && isAbsolute(chosen) && canonical(chosen) !== sep ? [canonical(chosen)] : []),
+  ];
   if (!bases.some(base => base !== target && inside(base, target)))
     return `${target} is not inside a temporary directory`;
   const reached = guarded.map(canonical).find(path => inside(path, target) || inside(target, path));

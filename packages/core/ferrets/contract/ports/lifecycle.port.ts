@@ -159,7 +159,7 @@ export interface StartRequest {
   /** Relocate stages a stopped record; the source must confirm its durable fence before the owner resumes it. */
   readonly relocated?: PackedConversation & { readonly pending?: true };
   readonly conversationSource?: ConversationSource;
-  readonly by: 'owner' | 'ferret' | 'pack' | 'board' | 'warden';
+  readonly by: 'owner' | 'ferret' | 'pack' | 'board' | 'warden' | 'loop';
   /**
    * `fy start --detach` (v4's meaning): answer as soon as the ferret is recorded (`starting`); the launch carries on in the
    * background and a launch that fails settles the ferret as a failed start, as any other does. A request-only fact: it is
@@ -228,6 +228,12 @@ export interface ResumeOptions {
    * through the ordinary launch, all in this one resume. Any other consumer is refused with a sentence, nothing resumed.
    */
   readonly replaceLiveTerminal?: boolean;
+  /**
+   * The resume delivers a message that was QUEUED (the Mailbox's own, after the ferret was busy), not a person's act of
+   * the moment: it is never the owner's revive, however the message's origin reads, so it cannot lift a stop the owner
+   * made in between. Attribution of nothing else: it changes no admission.
+   */
+  readonly queued?: true;
 }
 
 /** Why a move did not happen (today's `SessionMoveFailure` words and sentence). */
@@ -247,6 +253,8 @@ export interface MoveOptions {
   readonly model?: string;
   readonly allowContextDowngrade?: boolean;
   readonly forceInflight?: boolean;
+  /** Refuse under the move lock if the ferret has left the source the caller validated. */
+  readonly expectedAgent?: string;
   readonly conversation?: 'resume' | 'fresh' | 'previous' | 'convert';
   /** Words that open the turn the relaunched ferret is handed: why it was moved. */
   readonly note?: string;

@@ -1,0 +1,131 @@
+/**
+ * The scheduler's own input shapes (work-model.md "Board and scheduling").
+ *
+ * WHY its own types: the scheduler is pure and ships before the card contract (part A) and the storage
+ * (part E) exist. It states the few facts it needs about a card and nothing else, so wiring is a mapping
+ * from the stored card to this shape, and nothing here changes when the stored card grows a field.
+ *
+ * Every shape is a zod schema, parsed once at the boundary (`parseScheduleInput`); past that the code
+ * works on trusted, readonly values and never re-validates.
+ */
+import { err, InstantSchema, ok, type Result } from '@ferretry/std';
+import { z } from 'zod';
+
+const CardIdSchema = z.string().min(1);
+export type CardId = z.infer<typeof CardIdSchema>;
+
+/** The four stored priorities. `null` on a card means "inherit". */
+const PrioritySchema = z.enum(['urgent', 'high', 'normal', 'low']);
+export type Priority = z.infer<typeof PrioritySchema>;
+
+/**
+ * A block is `{ kind, on, freedBy }` plus whether it is still in the way. `kind` is an OPEN set (any
+ * non-empty string): a new kind needs no change here. `on` is the card it waits for, or `null` when it
+ * waits for something that is not a card (an owner decision, a date, a login). `open` is decided by the
+ * caller from the freed-by event, because only the board knows whether that event has happened.
+ */
+const SchedulerBlockSchema = z.object({
+  kind: z.string().min(1),
+  on: CardIdSchema.nullable(),
+  freedBy: z.string().min(1),
+  open: z.boolean(),
+});
+export type SchedulerBlock = z.infer<typeof SchedulerBlockSchema>;
+
+/**
+ * The card states the scheduler distinguishes. Only `ready` and `stalled` (a ready card that did not fit
+ * last time) are ever assigned; `running` is occupied; `done`, `superseded` and `dropped` are finished
+ * and count for nothing; every other state is somebody else's phase and is left alone.
+ */
+const SchedulerStateSchema = z.enum([
+  'new',
+  'triage',
+  'discovery',
+  'spec',
+  'ready',
+  'running',
+  'blocked',
+  'stalled',
+  'built',
+  'proving',
+  'parked',
+  'done',
+  'superseded',
+  'dropped',
+  'failed',
+]);
+export type SchedulerState = z.infer<typeof SchedulerStateSchema>;
+
+const SchedulerCardSchema = z.object({
+  id: CardIdSchema,
+  parent: CardIdSchema.nullable(),
+  project: z.string().min(1),
+  priority: PrioritySchema.nullable(),
+  emergency: z.boolean(),
+  state: SchedulerStateSchema,
+  /** A leaf goes to a helper ferret; a card with children stays with the lead. */
+  leaf: z.boolean(),
+  /**
+   * The topic whose lead ferret holds this card when it is a parent. Optional: absent means the top of the
+   * card's own tree stands in for it, so cards of one tree share one lead and capacity counts that lead once.
+   */
+  topic: z.string().min(1).optional(),
+  deadline: InstantSchema.nullable(),
+  blocks: z.array(SchedulerBlockSchema),
+  createdAt: InstantSchema,
+  /** What starting it is expected to spend today, in USD. Optional: absent means free for the budget check. */
+  costUsd: z.number().nonnegative().optional(),
+});
+export type SchedulerCard = z.infer<typeof SchedulerCardSchema>;
+
+/** How much may run at once, and optionally how much may be spent in a day. */
+const CapacitySchema = z.object({
+  maxRunning: z.number().int().nonnegative(),
+  usdPerDay: z.number().nonnegative().optional(),
+  /** What the caller says is already spent today (so the scheduler never reads a ledger). */
+  spentUsdToday: z.number().nonnegative().optional(),
+});
+export type Capacity = z.infer<typeof CapacitySchema>;
+
+/**
+ * One card that a ferret is working right now. A helper holds one card. A lead holds every parent card of its
+ * topic under ONE lead ferret; capacity counts slots per tree (see scheduler.ts), not per card.
+ */
+const RunningEntrySchema = z.object({
+  card: CardIdSchema,
+  as: z.enum(['helper', 'lead']),
+});
+export type RunningEntry = z.infer<typeof RunningEntrySchema>;
+
+const ScheduleInputSchema = z
+  .object({
+    cards: z.array(SchedulerCardSchema),
+    /** Capacity per project id. A project with no entry has no capacity: its cards stall, never run. */
+    projects: z.record(z.string(), CapacitySchema),
+    machine: CapacitySchema,
+    running: z.array(RunningEntrySchema),
+  })
+  .superRefine((input, ctx) => {
+    const ids = new Set<string>();
+    for (const card of input.cards) {
+      if (ids.has(card.id)) ctx.addIssue({ code: 'custom', message: `duplicate task id ${card.id}` });
+      ids.add(card.id);
+    }
+    const running = new Set<string>();
+    for (const entry of input.running) {
+      if (!ids.has(entry.card))
+        ctx.addIssue({ code: 'custom', message: `running task ${entry.card} is not a task in this input` });
+      if (running.has(entry.card)) ctx.addIssue({ code: 'custom', message: `duplicate running task ${entry.card}` });
+      running.add(entry.card);
+    }
+  });
+export type ScheduleInput = z.infer<typeof ScheduleInputSchema>;
+
+/** Parse raw input once; a refusal names what is wrong so a caller can show it. */
+export function parseScheduleInput(raw: unknown): Result<ScheduleInput, string> {
+  const parsed = ScheduleInputSchema.safeParse(raw);
+  return parsed.success ? ok(parsed.data) : err(parsed.error.issues.map(i => i.message).join('; '));
+}
+
+/** Priorities as the scheduler ranks them: `emergency` sits above `urgent` and is a flag, never stored as one. */
+export type EffectivePriority = Priority | 'emergency';

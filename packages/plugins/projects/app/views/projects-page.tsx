@@ -23,14 +23,17 @@ import {
   PROJECTS_CONNECT_ACCOUNT_HOOK,
   type RegisterProjectRequest,
 } from '../../contract/index.ts';
+import { useMachineGroups } from '../hooks/use-machine-groups.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
 import { useSuggestions } from '../hooks/use-suggestions.ts';
 import { type ProjectsClient, reasonOf } from '../lib/client.ts';
 import { suggestedRows } from '../lib/suggestions-model.ts';
 import { type FerretRow, readFerrets } from '../lib/ferrets.ts';
 import { projectPath } from '../lib/paths.ts';
-import { alreadyRegistered, insideProjectOf, registerProject } from '../lib/projects-api.ts';
+import { tombstoneOf } from '../features/archive/archive-api.ts';
+import { alreadyRegistered, insideProjectOf, isHomeFolderRefusal, registerProject } from '../lib/projects-api.ts';
 import type { ProjectRegistrationStatus } from '../lib/registration-model.ts';
+import { useProjectPins } from '../features/project-switch/pins-store.ts';
 import { projectsStoreFor } from './context.ts';
 import { ProjectsHub } from './projects-hub.tsx';
 
@@ -39,6 +42,9 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
   const { navigate } = useRouter();
   const now = useNow();
   const slice = useProjectsSlice(store);
+  const pinned = useProjectPins();
+  // The list is across machines: the same project on two of them is one row with a chip each. Boards stay per machine.
+  const groups = useMachineGroups(daemon, store);
   // Git accounts' connect card, if this machine has that plugin: read here so the flow below is handed what it draws.
   const provided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);
   const connectAccount = isProjectsConnectAccount(provided) ? provided : undefined;
@@ -119,7 +125,15 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
     } catch (reason) {
       if (onScreen.current !== issued) return false;
       const inside = insideProjectOf(reason);
-      setStatus({ phase: 'refused', request, message: reasonOf(reason), ...(inside === undefined ? {} : { inside }) });
+      const bringBack = tombstoneOf(reason);
+      setStatus({
+        phase: 'refused',
+        request,
+        message: reasonOf(reason),
+        ...(inside === undefined ? {} : { inside }),
+        ...(bringBack === undefined ? {} : { bringBack }),
+        ...(isHomeFolderRefusal(reason) ? { home: true as const } : {}),
+      });
       return false;
     }
   };
@@ -135,6 +149,8 @@ export function ProjectsPage({ client, daemon }: { readonly client: ProjectsClie
       onLookAgain={suggested.rescan}
       ferrets={ferrets.rows}
       daemon={daemon}
+      groups={groups}
+      pins={{ keys: pinned.pins, toggle: pinned.toggle }}
       status={status}
       onRegister={register}
       onDismiss={() => setStatus(null)}

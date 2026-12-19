@@ -129,10 +129,10 @@ export function useDeviceFlow({
   const ask = useCallback(() => setState({ step: 'consent' }), []);
   const cancel = useCallback(() => setState({ step: 'idle' }), []);
   const proceed = useCallback(
-    async (format: GitKeyFormat = 'ssh') => {
+    async (format: GitKeyFormat = 'ssh', webhooks = false) => {
       setState({ step: 'starting' });
       try {
-        const flow = await startFlow(client, format, expectedLogin);
+        const flow = await startFlow(client, format, expectedLogin, 'github', webhooks);
         setState({ step: 'waiting', flow, interval: flow.interval, slow: false, needsStepUp: false });
       } catch (cause) {
         setState({ step: 'error', message: explainFailure(cause) });

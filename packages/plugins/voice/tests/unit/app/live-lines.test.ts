@@ -244,7 +244,8 @@ describe('live lines: speaking while the ferret works', () => {
     expect(f.dropped).toEqual([]);
     f.lines.hush();
     f.lines.hush();
-    expect(f.hushes()).toBe(2);
+    // Each stop by the person is told to the machine, the second with nothing left to stop as well.
+    expect(f.hushes()).toBe(3);
   });
 
   test('a cut stops the sound still playing even when every line has been handed over (round 10)', () => {
@@ -253,10 +254,21 @@ describe('live lines: speaking while the ferret works', () => {
     f.remaining = 600;
     f.lines.hush();
     expect(f.hushes()).toBe(1);
-    // With nothing waiting and no sound left there is nothing to stop.
+  });
+
+  test('a stop by the person with nothing waiting or sounding (speech won over the work) still tells the machine it was the person', () => {
+    const f = fake();
+    const t = track();
+    f.lines.say({ id: 'Done.', text: 'Done.', kind: 'first' }, t.ended('Done.'));
+    f.lines.onSpeech(heard(0, 'started'));
+    f.lines.onSpeech(heard(0, 'finished'));
     f.remaining = 0;
+    f.tick();
     f.lines.hush();
+    // One person's hush: the machine knows the page stopped this turn, so a bare "Stop." in it is stop and wait.
     expect(f.hushes()).toBe(1);
+    // A line already played out is not taken back.
+    expect(t.outcomes).toEqual({ 'Done.': 'played' });
   });
 
   test('when the panel goes away nothing stays polled, and what had not played is told as unplayed', () => {

@@ -41,7 +41,7 @@ beforeAll(async () => {
   // Every token this provider issues lives 30 s, inside the sign-in service's 60 s margin: each use finds it due.
   let current: FakeProvider | undefined;
   server = listen(async request => await (current as FakeProvider).handle(request));
-  provider = new FakeProvider(`http://127.0.0.1:${String(server.port)}`, { expiresIn: 30 });
+  provider = new FakeProvider(`http://127.0.0.1:${String(server.port)}`, { expiresIn: 30, sse: true });
   current = provider;
   variable = mcpOAuthSecretNames('linear', provider.serverUrl).variable;
   scratch = await mkdtemp(join(tmpdir(), 'fy-token-e2e-'));

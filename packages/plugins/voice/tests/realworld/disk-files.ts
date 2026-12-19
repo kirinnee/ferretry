@@ -119,9 +119,11 @@ const sharedHost = (): VoiceHost => {
  * Native and WebAssembly engines alike run on a worker thread of that host.
  */
 export function nativeHost<Call extends { readonly kind: string }, Reply extends { readonly ok: true }>(
-  engine: 'speech' | 'reply' | 'google',
+  engine: 'speech' | 'reply' | 'google' | 'speaker',
 ) {
-  return sharedHost().channel<Call, Reply>(engine, engine === 'reply' ? 'reply voice' : 'speech engine');
+  const words =
+    { reply: 'reply voice', speaker: 'speaker recognition' }[engine as 'reply' | 'speaker'] ?? 'speech engine';
+  return sharedHost().channel<Call, Reply>(engine, words);
 }
 
 /** The voice hosts started by these tests that are still running (after an unload there must be none: no orphan). */

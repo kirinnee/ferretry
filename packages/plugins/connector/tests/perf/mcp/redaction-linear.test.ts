@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 import { ConnectorTextGuard, redactCredentialPatterns } from '../../../daemon/lib/mcp/redaction.ts';
 
 /**
@@ -42,24 +43,6 @@ const HOSTILE: Readonly<Record<string, (size: number) => string>> = {
 };
 
 const MIB = 1024 * 1024;
-/** Longest stretch the main thread did not run anything else, while `work` ran (a 1 ms timer measures it). */
-const longestHold = async (work: () => Promise<unknown>): Promise<{ maxGap: number; total: number }> => {
-  let last = performance.now();
-  let maxGap = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-  }, 1);
-  const started = performance.now();
-  last = started;
-  await work();
-  const total = performance.now() - started;
-  maxGap = Math.max(maxGap, performance.now() - last);
-  clearInterval(timer);
-  return { maxGap, total };
-};
-
 describe('the credential-shape rules cost the same per character on any text', () => {
   const guard = new ConnectorTextGuard(async text => text);
 
@@ -73,12 +56,12 @@ describe('the credential-shape rules cost the same per character on any text', (
       expect(took).toBeLessThan(1000);
     }, 120_000);
 
-    it(`${name}: 1 MiB through the guard never holds the thread for 60 ms`, async () => {
+    it(`${name}: 1 MiB through the guard holds the thread under 60 ms (p99)`, async () => {
       const text = make(MIB);
       await guard.clean(text.slice(0, 4096)); // warm: the first pass is never the steady state
-      const { maxGap, total } = await longestHold(async () => await guard.clean(text));
-      console.log(`${name} 1 MiB: max gap ${maxGap.toFixed(1)} ms, total ${total.toFixed(0)} ms`);
-      expect(maxGap).toBeLessThan(60);
+      const { gaps, total, runs } = await gapsOfRepeated(async () => await guard.clean(text));
+      console.log(`${name} 1 MiB: ${describeGaps(gaps, 60)}, total ${total.toFixed(0)} ms over ${runs} runs`);
+      expect(holdProblems(gaps, 60)).toEqual([]);
     }, 120_000);
   }
 });

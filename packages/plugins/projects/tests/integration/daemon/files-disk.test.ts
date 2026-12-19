@@ -359,3 +359,38 @@ describe('one candidate budget covers the whole project', () => {
     expect(skip(index.summary, 'truncated')).toBeGreaterThanOrEqual(1);
   });
 });
+
+describe('a project that is the home folder itself (P17): dotfiles on a real disk', () => {
+  const HOME_FILES = {
+    '.bash_history': 'ls',
+    '.secrets': 'T=1',
+    '.okta_aws_login_config': 'x',
+    '.git-credentials': 'https://u:p@h',
+    '.profile': 'export A=1',
+    '.gitignore': 'x',
+    'notes.md': '# n',
+    'credentials.csv': 'a,b',
+  };
+
+  test('the plain walk never holds a private name; ordinary dotfiles are held (the route hides them until asked)', async () => {
+    const w = await world();
+    await put(w.project, HOME_FILES);
+
+    const index = await w.build();
+
+    expect(paths(index.files).sort()).toEqual(['.gitignore', '.profile', 'notes.md']);
+    expect(JSON.stringify(index)).not.toContain('history');
+    expect(skip(index.summary, 'denied')).toBe(5);
+  });
+
+  test('a Git list drops them too', async () => {
+    const w = await world();
+    git(w.project, w.user, 'init', '-q');
+    await put(w.project, HOME_FILES);
+    git(w.project, w.user, 'add', '-A', '-f');
+
+    const index = await w.build();
+
+    expect(paths(index.files).sort()).toEqual(['.gitignore', '.profile', 'notes.md']);
+  });
+});

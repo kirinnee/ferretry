@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { SpeakerLockRequestSchema, SpeakerSnapshotSchema } from './speaker.ts';
 
 /**
  * The voice stream (`GET /v1/voice/stream`, design `docs/design/voice-modes.md` §3.1, v2 since V-2): the phone or browser sends
@@ -117,7 +118,7 @@ const NONCE_BYTES = 8;
  * joins them into ONE message, and past it they are sent as they are.
  */
 export const PAUSE_STYLES = {
-  quick: { done: 600, hold: 3_000 },
+  quick: { done: 500, hold: 3_000 },
   normal: { done: 1_000, hold: 3_000 },
   thinker: { done: 1_500, hold: 4_000 },
 } as const;
@@ -125,7 +126,7 @@ export const PauseStyleSchema = z.enum(['quick', 'normal', 'thinker']);
 export type PauseStyle = z.infer<typeof PauseStyleSchema>;
 
 /**
- * The pause a stream uses when its start names no style. Voice mode (`chat`) answers sooner: Quick, 0.6 s for a finished sentence
+ * The pause a stream uses when its start names no style. Voice mode (`chat`) answers sooner: Quick, 0.5 s for a finished sentence
  * (it holds an unfinished one longer). Talk to test and dictation use Normal. A style the start names always wins.
  */
 export const defaultPauseStyle = (purpose: 'test' | 'chat' | 'dictate'): PauseStyle =>
@@ -172,6 +173,11 @@ export const StreamStartSchema = z.discriminatedUnion('purpose', [
     session: VoiceSessionSchema.optional(),
     style: PauseStyleSchema.optional(),
     reply: ReplyRequestSchema.optional(),
+    /**
+     * OPTIONAL (additive): speaker lock (`speaker.ts`), `on` or `off`. A page that sends it reads `speaker` in snapshots; one
+     * that does not gets none (the lock still runs, on).
+     */
+    speaker: SpeakerLockRequestSchema.optional(),
   }),
   /**
    * Dictation on the machine (V-6a): live words, then the final text once for the whole take, then the stream ends. Nothing is sent
@@ -427,6 +433,8 @@ export const StreamSnapshotSchema = z.strictObject({
   packets: DownlinkPacketsSchema.optional(),
   /** The line this unit's audio belongs to, with the next piece of its caption. */
   line: LineCaptionSchema.optional(),
+  /** Speaker lock (`speaker.ts`): only to a chat page that sent `speaker` in its start record. */
+  speaker: SpeakerSnapshotSchema.optional(),
   /** A fatal refusal: the stream closes right after this unit. Fixed sentences only; never a transcript. */
   error: z.strictObject({ code: z.string().min(1).max(64), message: z.string().min(1).max(200) }).optional(),
 });

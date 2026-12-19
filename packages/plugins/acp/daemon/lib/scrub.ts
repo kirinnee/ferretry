@@ -17,6 +17,12 @@ export const MASK = '[redacted]';
 
 export interface Scrubber {
   readonly text: (text: string) => string;
+  /**
+   * {@link text} for a reply still being written: after masking, the trailing run that is a PROPER prefix of some secret value
+   * (written or JSON-escaped) is cut off, because the rest of the value has not arrived yet and a prefix of it is already a leak.
+   * It reappears, masked, once the value completes (or as plain text once it stops matching).
+   */
+  readonly draft: (text: string) => string;
   /** The same over every string in a JSON-like value (the keys too), without changing its shape. */
   readonly deep: (value: unknown) => unknown;
   readonly record: (record: AcpRecord) => AcpRecord;
@@ -70,11 +76,24 @@ export async function maskDeepAsync(value: unknown, text: (input: string) => Pro
   return value;
 }
 
+/** How many trailing characters of `text` are a proper (shorter than the whole) prefix of `value`; 0 when none. */
+function partialSuffix(text: string, value: string): number {
+  for (let length = Math.min(value.length - 1, text.length); length > 0; length -= 1)
+    if (text.endsWith(value.slice(0, length))) return length;
+  return 0;
+}
+
 export function scrubber(values: readonly string[]): Scrubber {
   const text = (input: string): string => values.reduce((out, value) => out.split(value).join(MASK), input);
   const deep = (value: unknown): unknown => maskDeep(value, text);
+  const draft = (input: string): string => {
+    const masked = text(input);
+    const held = values.reduce((most, value) => Math.max(most, partialSuffix(masked, value)), 0);
+    return masked.slice(0, masked.length - held);
+  };
   return {
     text,
+    draft,
     deep,
     record: record => deep(record) as AcpRecord,
   };

@@ -49,7 +49,12 @@ export interface ClaudeChannel {
   readonly writeBudgetMs: number;
   /** The sender as the channel tag names it, or none for neither a ferret nor the daemon. */
   senderName(
-    speaker: { readonly senderSessionId?: string | undefined; readonly notice?: true; readonly agenda?: true },
+    speaker: {
+      readonly senderSessionId?: string | undefined;
+      readonly notice?: true;
+      readonly agenda?: true;
+      readonly loops?: true;
+    },
     fromName: string | undefined,
   ): string | undefined;
 }

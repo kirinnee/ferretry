@@ -302,9 +302,14 @@
   padding: var(--gap-xs) var(--gap-sm) var(--gap-xs) 0;
   text-align: left;
   vertical-align: top;
+  /* A term or a meaning is any words a person wrote, so ONE long word (a hash, a path, a URL) must wrap rather than widen the table past its
+     column: `anywhere` counts every break point in the cell's minimum width, which `break-word` does not (r7 #7). */
+  overflow-wrap: anywhere;
 }
 .fy-board-detail__terms th {
   font-weight: var(--weight-medium);
+  /* Short terms keep their own word on a narrow screen: the least width is a few characters, never the whole of a long term. */
+  min-width: 7em;
 }
 
 /* ---- Dependencies --------------------------------------------------------------------------------- */
@@ -355,8 +360,8 @@ fieldset.fy-board-detail__chiprow {
 }
 
 /* The card's own reading (premise and context, the ask, How to test, the brief, the terms) keeps the
-   page's rhythm inside the term layer that holds it. */
-.fy-board-detail .fy-terms-layer {
+   page's rhythm inside the box that holds it. */
+.fy-board-detail .fy-board-detail__reading {
   gap: calc(var(--space-unit) * 4);
 }
 

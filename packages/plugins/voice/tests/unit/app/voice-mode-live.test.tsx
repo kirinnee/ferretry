@@ -297,7 +297,7 @@ describe('V4: voice mode speaks while the ferret works', () => {
       ),
     );
     expect(r.stops()).toBeGreaterThan(stopsBefore);
-    expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 } });
+    expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 }, turn: 1 }); // a words stop names its turn
     expect(said(r).sentence).toContain('Stopped');
   });
 

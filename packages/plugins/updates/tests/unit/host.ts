@@ -12,10 +12,14 @@ export interface FakeHostOptions extends Partial<ExecutableFacts> {
   readonly homeDirectory?: string;
   readonly which?: (name: string) => string | undefined;
   readonly launch?: UpdateHostPort['launchUpdate'];
+  readonly restart?: UpdateHostPort['launchRestart'];
 }
 
-export function fakeHost(overrides: FakeHostOptions = {}): InstallHost & { readonly launched: string[] } {
+export function fakeHost(
+  overrides: FakeHostOptions = {},
+): InstallHost & { readonly launched: string[]; readonly restarts: number[] } {
   const launched: string[] = [];
+  const restarts: number[] = [];
   const executable: ExecutableFacts = {
     argv0: `${HOME}/.nix-profile/bin/fyd`,
     execPath: `${STORE}/bin/fyd`,
@@ -36,6 +40,12 @@ export function fakeHost(overrides: FakeHostOptions = {}): InstallHost & { reado
         launched.push(target);
         return { kind: 'started' };
       }),
+    launchRestart:
+      overrides.restart ??
+      (async () => {
+        restarts.push(restarts.length);
+        return { kind: 'started' };
+      }),
   };
   return {
     port,
@@ -43,5 +53,6 @@ export function fakeHost(overrides: FakeHostOptions = {}): InstallHost & { reado
     homeDirectory: overrides.homeDirectory ?? HOME,
     which: overrides.which ?? (() => undefined),
     launched,
+    restarts,
   };
 }

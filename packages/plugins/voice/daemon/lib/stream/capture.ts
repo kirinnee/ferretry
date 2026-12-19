@@ -45,6 +45,15 @@ export class CaptureClock {
     return this.began === undefined ? undefined : this.began + unit * UNIT_MS;
   }
 
+  /**
+   * The stream-clock time the newest unit's sound ENDS: how much of the person's time the machine has heard. A phone that
+   * captured less than real time (a busy page drops audio) falls behind the stream clock, and this stays with its sound: a
+   * wait measured from a place on this clock is measured on it too, so it can only run longer than the stream clock, never shorter.
+   */
+  through(): number | undefined {
+    return this.began === undefined ? undefined : this.began + this.arrived * UNIT_MS;
+  }
+
   /** Whether the device marked the unit that holds `unit` (fractional) as captured while its reply was heard. */
   heard(unit: number): boolean {
     const whole = Math.floor(unit);

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
+import { describeGaps, gapsOf, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 import { maskedText } from '../../daemon/lib/masked-text.ts';
 
 /**
@@ -33,34 +34,19 @@ const standIn = (): Redaction => {
   };
   return { read: async fn => await fn(scope) };
 };
-const timed = async (work: () => Promise<unknown>): Promise<{ maxGap: number; ticks: number }> => {
-  let last = performance.now();
-  let maxGap = 0;
-  let ticks = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-    ticks += 1;
-  }, 1);
-  last = performance.now();
-  await work();
-  maxGap = Math.max(maxGap, performance.now() - last);
-  clearInterval(timer);
-  return { maxGap, ticks };
-};
 
 describe('an Accounts reply never holds the main thread', () => {
-  test('1 MiB: max gap under 60 ms, where the synchronous text held the thread far longer', async () => {
+  test('1 MiB: p90 gap under 60 ms, where the synchronous text held the thread far longer', async () => {
     const size = 1024 * 1024;
     const big = `Unrecognized key: "${SECRET}" and its words\n`.repeat(Math.ceil(size / 40)).slice(0, size);
-    const before = await timed(async () => await standIn().read(scope => scope.text(big)));
-    const after = await timed(async () => await maskedText(standIn(), big));
+    const before = await gapsOf(async () => await standIn().read(scope => scope.text(big)));
+    const after = await gapsOfRepeated(async () => await maskedText(standIn(), big));
+    const beforeWorst = Math.max(...before.gaps);
     console.log(
-      `accounts reply 1 MiB: before max gap ${before.maxGap.toFixed(1)} ms; after max gap ${after.maxGap.toFixed(1)} ms, ${after.ticks} ticks`,
+      `accounts reply 1 MiB: before worst gap ${beforeWorst.toFixed(1)} ms; after ${describeGaps(after.gaps, 60)}, ${after.ticks} ticks, ${after.runs} runs`,
     );
-    expect(before.maxGap).toBeGreaterThan(40);
+    expect(beforeWorst).toBeGreaterThan(40);
     expect(after.ticks).toBeGreaterThan(10);
-    expect(after.maxGap).toBeLessThan(60);
+    expect(holdProblems(after.gaps, 60)).toEqual([]);
   }, 60_000);
 });

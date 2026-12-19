@@ -7,9 +7,9 @@
  * every carrier. It is never stored.
  */
 import {
-  type LinkClass,
   type ReplyState,
   type SampleCut,
+  type SpeakerAnswer,
   STREAM_CLOSES,
   StreamProtocolError,
   type StreamControl,
@@ -24,72 +24,22 @@ import {
   encodeDropFrame,
   encodeHushFrame,
   encodeSpeakFrame,
+  encodeClaimFrame,
+  encodeSpeakerFrame,
   encodeUplinkUnit,
   fitSpeakText,
   framesFor,
 } from '../../../contract/index.ts';
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { replyHeard } from './pausable-player.ts';
+import { replyHeard, replyPlace, type ReplyRoute, whenRouteReady } from './pausable-player.ts';
+import type { MicSource, MicState, MicUnit } from './mic-types.ts';
+
+export type { MicSource, MicState, MicUnit };
 
 export const VOICE_STREAM_ROUTE = 'GET /v1/voice/stream';
 
-/**
- * One 40 ms unit of the microphone: the 640 samples (barge-in listens to them) and the one constant-size Opus packet they were
- * encoded to, in the microphone's own code, where the audio is captured.
- */
-export interface MicUnit {
-  readonly samples: Int16Array;
-  readonly packet: Uint8Array;
-  /** Only while the microphone is LOCAL ONLY: what it really heard. `samples` and `packet` are then silence, and this never leaves the page. */
-  readonly local?: Int16Array;
-  /** The page's reply was heard when this unit was CAPTURED (before any encoding), by the {@link MicSource.markHeard} probe. */
-  readonly heard?: boolean;
-  /** Echo RMS expected left in `samples` (voice mode's canceller, never `Infinity`); 0 with no reply playing or no canceller. */
-  readonly echo?: number;
-  /** The same unit BEFORE the canceller, only where the canceller changed it (never sent): barge-in's no-canceller baseline. */
-  readonly raw?: Int16Array;
-}
-
-/**
- * Whether the microphone is paused (V-11): the capture went quiet (the system took it, the page was hidden and stopped delivering samples)
- * while the stream stays open. `failure` is why a reopen did not work, in a sentence for the person.
- */
-export type MicState = { readonly paused: false } | { readonly paused: true; readonly failure?: string };
-
-/** The microphone as 640-sample units, one every 40 ms for as long as it is open, each already encoded. */
-export interface MicSource {
-  /**
-   * Opens the microphone; each call of `onUnit` is exactly one 40 ms unit, in order. Rejects if it is refused. `linkClass` is the
-   * class the stream named, which sets the packet size. `onFailed` is told once if the encoder fails after the start.
-   * `onState` is told each time the microphone pauses or comes back; the panel then mutes the stream, so a paused microphone sends exactly what Mute sends.
-   */
-  start(
-    onUnit: (unit: MicUnit) => void,
-    linkClass: LinkClass,
-    onFailed: (cause: unknown) => void,
-    onState?: (state: MicState) => void,
-  ): Promise<void>;
-  /** Opens the capture again after a pause (the person's Resume, or the page coming back). Never rejects: a failure is told to `onState`. */
-  resume?(): Promise<void>;
-  /**
-   * Told at each mute edge: from then on the microphone makes silence where it captures (before any buffering or encoding), and a
-   * unit that was captured before the edge and is still being encoded is replaced by silence. The stream sends what it is given.
-   */
-  setMuted(muted: boolean): void;
-  /** The question asked AT CAPTURE of each block: is the reply heard now? Its answer rides the units as `heard` (none: never marked). */
-  markHeard?(heardNow: () => boolean): void;
-  /**
-   * LOCAL ONLY (V3, under the phone's own voice): units still come every 40 ms with the real sound in `local`, but what is sent is
-   * silence, and the last 600 ms of real units are kept. Leaving it without `release` drops what was kept.
-   */
-  setLocalOnly?(on: boolean): void;
-  /** Ends local-only and sends the kept real units in order, then live audio (barge-in fired). Nothing is sent unless it is called. */
-  release?(): void;
-  stop(): void;
-}
-
 /** The machine's sound for a reply line, played as it arrives: 40 ms Opus packets, in order, with no gap the machine did not make. */
-export interface ReplyPlayer {
+export interface ReplyPlayer extends ReplyRoute {
   /**
    * The packets of one downlink unit, decoded here, in order. `samples` is how much of them is sound (the last frame of a line is
    * zero padded). `line` is the id the machine gave the line this sound belongs to.
@@ -102,7 +52,7 @@ export interface ReplyPlayer {
   position(): SampleCut | undefined;
   /** Silences everything queued at once. */
   stop(): void;
-  /** How much sound is still waiting to be heard, in milliseconds. */
+  /** How much sound is still waiting to be heard, in milliseconds: sound handed over and still being decoded counts. */
   remainingMs(): number;
   /** True once this device's sound decoder could not open: nothing it is given is heard, so the device's own voice must read. */
   failed?(): boolean;
@@ -121,6 +71,14 @@ export interface SpeechLineEvent {
   readonly firstSoundMs?: number;
 }
 
+/** What the person had heard when a stream ended: read BEFORE its player is silenced, because a stopped player knows nothing. */
+export interface HeardCut {
+  /** Every line up to this id was wholly heard; `-1`: none was. */
+  readonly through: number;
+  /** The line the ears were in and how many of its samples were heard (a line sent to the player but still 150 ms from sounding is at 0). Every later line was not heard. */
+  readonly into?: SampleCut;
+}
+
 /** One piece of a line the machine speaks: what it says, where it starts in the line's text, and where each word starts in the line's sound. */
 export interface LineWordsEvent {
   readonly id: number;
@@ -136,6 +94,8 @@ export interface VoiceStreamEvents {
   readonly onReply?: (state: ReplyState) => void;
   /** One line's progress. Only a stream that asked for the reply voice. */
   readonly onSpeech?: (line: SpeechLineEvent) => void;
+  /** The stream is ending: what had really been heard, told before the owners of its lines learn it is over. Only a stream that asked for the reply voice. */
+  readonly onHeardCut?: (heard: HeardCut) => void;
   /** The estimated start of each word of a piece of a line the machine is speaking, with the piece's sound. Only a stream that asked for the reply voice. */
   readonly onLineWords?: (words: LineWordsEvent) => void;
   /** Every snapshot, as it arrives. */
@@ -162,9 +122,16 @@ export interface VoiceStreamOptions {
   /**
    * Told every unit as it is SENT (silence while muted): barge-in hears what the machine hears, never a muted person. `local`:
    * the real sound under the phone's own voice, where `pcm` is silence (never sent). Keep neither (the microphone's buffers).
-   * `heard`: the CAPTURE mark sent upstream (not the player now; `undefined` from a mic that cannot stamp). `echo`, `raw`: {@link MicUnit}.
+   * `heard`: the CAPTURE mark sent upstream (not the player now; `undefined` from a mic that cannot stamp). `echo`, `raw`, `place`: {@link MicUnit}.
    */
-  readonly onMicUnit?: (pcm: Int16Array, local?: Int16Array, heard?: boolean, echo?: number, raw?: Int16Array) => void;
+  readonly onMicUnit?: (
+    pcm: Int16Array,
+    local?: Int16Array,
+    heard?: boolean,
+    echo?: number,
+    raw?: Int16Array,
+    place?: SampleCut,
+  ) => void;
 }
 
 /** Something that listens to a stream. Returned by every `on…` seam: call it to stop listening. */
@@ -215,6 +182,15 @@ export interface VoiceStreamHandle {
    * and the words it did not, and the machine builds the same note from them.
    */
   interrupt(said?: TextCut): void;
+  /**
+   * Runs `stop`, the person's stop made by the words of spoken turn `turn` (a "Stop." judged theirs): a person's hush it makes names
+   * that turn, so the machine tells the ferret to wait for THAT stop only. Hushes made after it returns name none (a tap, a mute).
+   */
+  voiced(turn: number, stop: () => void): void;
+  /** The person's answer to the machine's speaker question `ask` (`speaker.ts`): "me", "admit" or "ignore". Sent only while the stream is open. */
+  answerSpeaker(ask: number, answer: SpeakerAnswer): void;
+  /** "That was me": the person says the turn the speaker lock dropped was theirs (`speaker.ts`). Sent only while the stream is open. */
+  claimTurn(turn: number): void;
   /** How many microphone units have gone to the machine so far (muted zeros included): what `scanned` in a snapshot counts against. */
   unitsSent(): number;
   /** Leaves on purpose: tells the machine, then closes. */
@@ -253,11 +229,16 @@ export function openVoiceStream(
   const assembler = new UnitAssembler(downlinkUnitBytesOf(linkClass));
   const sentAt = new Map<number, number>();
   const began = new Set<number>();
+  /** The samples of each line handed to the player so far, and the lines whose last sound has arrived: what "heard to its end" needs. */
+  const handed = new Map<number, number>();
+  const lastIn = new Set<number>();
   /** Lines taken back before any sound was heard: whatever of theirs still arrives is not played. */
   const droppedIds = new Set<number>();
   /** Sound of a line numbered below this is from before a hush and is never played. */
   let hushedBelow = 0;
   let nextLine = 0;
+  /** The spoken turn whose words are stopping the reply, only while {@link VoiceStreamHandle.voiced} runs its stop. */
+  let voicedTurn: number | undefined;
   /** Whether the start record has gone: a line spoken before then waits in `held`, since the transport drops it. */
   let opened = false;
   let held: { readonly id: number; readonly text: string }[] = [];
@@ -310,6 +291,7 @@ export function openVoiceStream(
     if (audio.id < hushedBelow || droppedIds.has(audio.id)) return;
     if (packets.length > 0) {
       options.player?.play(packets, audio.samples, audio.id);
+      handed.set(audio.id, (handed.get(audio.id) ?? 0) + audio.samples);
       if (!began.has(audio.id)) {
         began.add(audio.id);
         notify(firstLineListeners, audio.id);
@@ -323,7 +305,10 @@ export function openVoiceStream(
     }
     if (audio.failed !== undefined) events.onSpeech?.({ id: audio.id, event: 'failed', code: audio.failed });
     else if (audio.last) events.onSpeech?.({ id: audio.id, event: 'finished' });
-    if (audio.last) sentAt.delete(audio.id);
+    if (audio.last) {
+      sentAt.delete(audio.id);
+      lastIn.add(audio.id);
+    }
   };
 
   /** Sends one line to be spoken; its first sound is timed from now, when it really left. */
@@ -332,9 +317,23 @@ export function openVoiceStream(
     transmit(encodeSpeakFrame({ t: 'speak', id, text }));
   };
 
+  /**
+   * A line is "started" when its packets reach the player, which sounds them 150 ms later: only the player knows what was heard. The
+   * line the ears are in (or last were in) is wholly heard only once its LAST sound arrived and every sample of it was heard: a line
+   * whose sound drained before the rest of it reached this device is half heard, and goes on from the word after the last heard.
+   * It is judged from that line's own samples only: a later line still decoding is the later line's business, never this one's.
+   */
+  const heardCut = (player: ReplyPlayer): HeardCut => {
+    const at = player.position();
+    if (at === undefined) return { through: -1 };
+    const whole = lastIn.has(at.id) && at.samples >= (handed.get(at.id) ?? 0);
+    return whole ? { through: at.id } : { through: at.id - 1, into: at };
+  };
+
   const finish = (code: number | undefined, reason: string): void => {
     if (ended) return;
     ended = true;
+    if (options.player !== undefined) events.onHeardCut?.(heardCut(options.player));
     options.player?.stop();
     mic.stop();
     events.onEnded({ code, reason, ...(sentence === undefined ? {} : { sentence }) });
@@ -347,15 +346,16 @@ export function openVoiceStream(
       onOpen: () => {
         // The audio timeline (`timeline`): this page reads `began` and marks every unit captured while its reply was heard.
         transmit(JSON.stringify({ ...start, timeline: 1 }));
-        opened = true;
-        const waiting = held;
-        held = [];
-        for (const line of waiting) sendLine(line.id, line.text);
+        whenRouteReady(options.player, () => {
+          opened = !ended;
+          for (const line of opened ? held.splice(0) : []) sendLine(line.id, line.text);
+        });
         const micFailed = (cause: unknown): void => {
           events.onMicFailed(cause);
           handle.stop();
         };
         mic.markHeard?.(() => replyHeard(options.player)); // at capture: a lagging encoder cannot move a "yes" into the reply
+        mic.markPlace?.(() => replyPlace(options.player)); // at capture too: the word the reply was saying when it was heard
         mic
           .start(
             unit => {
@@ -372,7 +372,7 @@ export function openVoiceStream(
                 return;
               }
               unitsSent += 1;
-              options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw);
+              options.onMicUnit?.(unit.samples, unit.local, unit.heard, unit.echo, unit.raw, unit.place);
               // A control rides ONE unit; the next is plain audio again.
               if (control === 'unmuted' || control === 'muted') control = 'none';
             },
@@ -435,7 +435,7 @@ export function openVoiceStream(
     began.clear();
     // Lines still held never reached the machine: dropping them is the whole hush.
     held = [];
-    if (wantsReply && opened) transmit(encodeHushFrame(cut));
+    if (wantsReply && opened) transmit(encodeHushFrame(cut, cut === undefined ? undefined : voicedTurn));
   };
 
   const handle: VoiceStreamHandle = {
@@ -470,9 +470,23 @@ export function openVoiceStream(
         else if (opened) transmit(encodeDropFrame(id));
       }
     },
+    answerSpeaker: (ask, answer) => {
+      if (opened && !ended) transmit(encodeSpeakerFrame({ t: 'speaker', ask, answer }));
+    },
+    claimTurn: turn => {
+      if (opened && !ended) transmit(encodeClaimFrame({ t: 'claim', turn }));
+    },
     unitsSent: () => unitsSent,
     hush: () => hush(false),
     interrupt: said => hush(true, said),
+    voiced: (turn, stop) => {
+      voicedTurn = turn;
+      try {
+        stop();
+      } finally {
+        voicedTurn = undefined;
+      }
+    },
     stop: () => {
       if (ended) return;
       // The machine hears "end" in a unit of its own, then the close: it stops listening at once and frees its place.

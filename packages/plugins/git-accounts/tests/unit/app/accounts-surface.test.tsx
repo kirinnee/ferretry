@@ -174,6 +174,17 @@ describe('connecting an account', () => {
       expect(posted(calls)[0]?.init?.body).toEqual({ signingFormat: format });
     });
 
+  it('P16: instant updates are an opt-in wider consent: unticked sends no webhooks flag; ticked names admin:repo_hook and sends it', async () => {
+    const { root, calls } = await open();
+    await click(buttonNamed(root, 'Connect a GitHub account'));
+    expect(q(root, '[data-testid="git-consent"]').textContent).not.toContain('admin:repo_hook');
+    await click(q(root, '[data-testid="git-consent-webhooks"]'));
+    expect(q(root, '[data-testid="git-consent"]').textContent).toContain('admin:repo_hook');
+    expect(q(root, '[data-testid="git-consent"]').textContent).toContain('wider consent');
+    await click(buttonNamed(root, 'Continue to GitHub'));
+    expect(posted(calls)[0]?.init?.body).toEqual({ signingFormat: 'ssh', webhooks: true });
+  });
+
   it('shows the consent words first and asks GitHub for nothing until Continue', async () => {
     const { root, calls } = await open();
     await click(buttonNamed(root, 'Connect a GitHub account'));

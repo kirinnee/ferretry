@@ -52,7 +52,8 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
   const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
   return {
     homeFor,
-    async prepareHome(spec: LaunchSpec) {
+    /** `acp`: the ferret runs `kiro-cli acp`, which reads its engine from the `acp.agentEngine` setting (the docs' alternative to `--agent-engine`). */
+    async prepareHome(spec: LaunchSpec, options: { readonly acp?: boolean } = {}) {
       if (spec.home !== (await homeFor(spec.ferret)))
         throw new LaunchRefusal('The launch home is not this ferret’s Kiro home');
       if (spec.credential !== undefined)
@@ -79,7 +80,16 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
       const settings = resolve(home, SETTINGS_FILE);
       await home.writeText(
         settings,
-        `${JSON.stringify({ 'app.disableAutoupdates': true, 'chat.greeting.enabled': false, 'chat.enableNotifications': false }, null, 2)}\n`,
+        `${JSON.stringify(
+          {
+            'app.disableAutoupdates': true,
+            'chat.greeting.enabled': false,
+            'chat.enableNotifications': false,
+            ...(options.acp === true ? { 'acp.agentEngine': 'v3' } : {}),
+          },
+          null,
+          2,
+        )}\n`,
       );
       return { files: [instruction, mcp, settings], args: [] };
     },

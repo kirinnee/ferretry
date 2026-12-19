@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { BodyTooLargeError, type ApiResponse } from '@ferretry/kernel/contract';
+import { ANTIGRAVITY_VERSION } from '../../daemon/lib/release.ts';
 import { AntigravitySignInFlow, type SignInChild } from '../../daemon/lib/sign-in.ts';
 import { spawnSignInChild } from '../../daemon/lib/sign-in-child.ts';
 import { antigravitySignInRoutes } from '../../daemon/lib/sign-in-routes.ts';
@@ -26,7 +27,7 @@ function routes() {
   let print: (chunk: string) => void = () => undefined;
   let killed = 0;
   const flow = new AntigravitySignInFlow({
-    program: async () => ({ binary: '/pinned/antigravity', version: '1.5.26' }),
+    program: async () => ({ binary: '/pinned/antigravity', version: ANTIGRAVITY_VERSION }),
     spawn: async (_binary, onOutput) => {
       print = onOutput;
       const child: SignInChild = {
@@ -56,7 +57,7 @@ describe('the Antigravity sign-in routes', () => {
   test('start, read, code and cancel answer the one flow, and the answers carry no code', async () => {
     const r = routes();
     expect(json(await r.table['POST /v1/antigravity/sign-in']())).toMatchObject({ state: 'starting' });
-    r.print('Select login method:\r\n > 1. Google OAuth\r\n');
+    r.print('Select login method:\r\n > 1. Continue with Google\r\n');
     r.print(`${LINK}\r\n`);
     expect(json(await r.table['GET /v1/antigravity/sign-in']())).toMatchObject({
       state: 'awaiting-code',
@@ -101,7 +102,7 @@ describe('the Antigravity sign-in routes', () => {
       test(name, async () => {
         const r = routes();
         await r.table['POST /v1/antigravity/sign-in']();
-        r.print('Select login method:\r\n > 1. Google OAuth\r\n');
+        r.print('Select login method:\r\n > 1. Continue with Google\r\n');
         r.print(`${LINK}\r\n`);
         const caught = await r.table['POST /v1/antigravity/sign-in/code'](call({ code })).then(
           () => undefined,
@@ -116,7 +117,7 @@ describe('the Antigravity sign-in routes', () => {
     test('a valid code is written followed by exactly one carriage return', async () => {
       const r = routes();
       await r.table['POST /v1/antigravity/sign-in']();
-      r.print('Select login method:\r\n > 1. Google OAuth\r\n');
+      r.print('Select login method:\r\n > 1. Continue with Google\r\n');
       r.print(`${LINK}\r\n`);
       await r.table['POST /v1/antigravity/sign-in/code'](call({ code: '4/0AbC_d-E.f~g+h=Ij' }));
       expect(r.written).toEqual(['\r', '4/0AbC_d-E.f~g+h=Ij\r']);

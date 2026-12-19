@@ -264,7 +264,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     await interact(() => r.listeners().onFrame?.(unit(heard('please change', 1, unitsBefore))));
     expect(r.controller.getState().status).toBe('stopped');
     expect(r.player.stops).toBeGreaterThan(stopsBefore);
-    expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 } });
+    expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 }, turn: 1 }); // a words stop names its turn
     expect(needed * UNIT_MS).toBeLessThanOrEqual(320);
     // What the machine heard is the person's voice, untouched: it sends it after the pause as usual.
     const sentUp = r.uplinks().slice(unitsBefore);
@@ -308,7 +308,7 @@ describe('voice mode speaks with the machine and can be talked over', () => {
     await talk(r, SPEECH, 8);
     await interact(() => r.listeners().onFrame?.(unit(heard('wait', 1, spoke))));
     expect(r.controller.getState().status).toBe('stopped');
-    expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 } });
+    expect(r.lineFrames().at(-1)).toEqual({ t: 'hush', cut: { id: 0, samples: 50 }, turn: 1 }); // a words stop names its turn
   });
 
   test('late words of a turn that opened before the reply was heard never cut it (review 3358 fix1, 1)', async () => {

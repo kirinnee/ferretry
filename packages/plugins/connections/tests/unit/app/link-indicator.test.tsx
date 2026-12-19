@@ -87,6 +87,32 @@ test('a tap opens the measured reason; a second tap closes it', async () => {
   expect(icon()?.getAttribute('aria-expanded')).toBe('false');
 });
 
+test('in the phone title bar the panel sits on the bar and ends before the icon, so a second tap on the icon still closes it', async () => {
+  const { store, slow } = newStore();
+  slow();
+  const Indicator = linkIndicatorView(() => ({ mode: store }));
+  view = await mount(
+    <div data-slot="phone-title">
+      <Indicator />
+    </div>,
+  );
+  const bar = document.querySelector<HTMLElement>('[data-slot="phone-title"]');
+  bar!.getBoundingClientRect = () => ({ top: 24, bottom: 68 }) as DOMRect;
+  // The icon as the 390 px title bar draws it: a 44 px square near the right edge.
+  icon()!.getBoundingClientRect = () => ({ top: 24, bottom: 68, left: 300, right: 344 }) as DOMRect;
+  await act(async () => icon()?.click());
+  const style = (panel() as HTMLElement).style;
+  const top = Number.parseFloat(style.top);
+  const left = Number.parseFloat(style.left);
+  const right = left + Number.parseFloat(style.width);
+  // On the bar, not under it: nothing of the panel reaches the page row that starts at the bar's bottom.
+  expect(top).toBe(24);
+  expect(top + 44).toBeLessThanOrEqual(68);
+  // Clear of the icon's box, so the icon is what a second tap lands on, not the panel's info button.
+  expect(right).toBeLessThanOrEqual(300);
+  expect(left).toBeGreaterThanOrEqual(16);
+});
+
 test('Escape closes it and puts focus back on the icon; a tap outside closes it too', async () => {
   const { store, slow } = newStore();
   slow();

@@ -341,3 +341,38 @@ describe('runtime renderings of a switched-off runtime', () => {
     should(renderRuntime(off)).match(/Switch: disabled \(spend limit\) until 2026-11-01 \(on its login\)/);
   });
 });
+
+describe('how a runtime page says its replies are talked to', () => {
+  const choice = (
+    asked: 'default' | 'typed' | 'protocol',
+    resolved: 'typed' | 'protocol',
+    why?: string,
+  ): ReturnType<typeof runtime> =>
+    runtime({
+      channel: {
+        asked,
+        resolved,
+        ...(why === undefined ? {} : { why }),
+        replies: { control: 'choice', protocol: 'app-server', defaultsTo: 'protocol', liveRepliesOn: true },
+      },
+    });
+
+  it('should say Live or Normal, and whether that is the default or was set', () => {
+    should(renderRuntime(choice('default', 'protocol'))).match(/Replies: Live \(default\)\n/);
+    should(renderRuntime(choice('typed', 'typed'))).match(/Replies: Normal \(set to typed\)\n/);
+  });
+
+  it('should say why when what was set is not what runs', () => {
+    should(renderRuntime(choice('protocol', 'typed', 'It cannot stream.'))).match(
+      /Replies: Normal \(set to protocol\) — It cannot stream\.\n/,
+    );
+  });
+
+  it('should print the one plain line for a harness with nothing to switch, and nothing for a daemon that did not say', () => {
+    const line = 'Claude Code shows live text from its screen; there is no protocol to switch.';
+    should(
+      renderRuntime(runtime({ channel: { asked: 'default', resolved: 'typed', replies: { control: 'line', line } } })),
+    ).match(/Replies: Claude Code shows live text from its screen; there is no protocol to switch\.\n/);
+    should(renderRuntime(runtime())).not.match(/Replies:/);
+  });
+});

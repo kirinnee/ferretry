@@ -1,5 +1,6 @@
-import { type LinkClass, STREAM_SAMPLE_RATE, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
+import { type LinkClass, type SampleCut, STREAM_SAMPLE_RATE, UNIT_MS, UNIT_SAMPLES } from '../../../contract/index.ts';
 import { echoReference, type MicEcho } from './echo-reference.ts';
+import { reopenVoiceOutput } from './media-output.ts';
 import { createPacketEncoder, type PacketEncoder } from './opus-encoder.ts';
 import type { MicSource, MicState, MicUnit } from './voice-stream.ts';
 
@@ -78,6 +79,8 @@ export function browserMic(
   environment: MicEnvironment = browserEnvironment(),
   openEncoder: OpenEncoder = linkClass => createPacketEncoder(linkClass),
   echo?: MicEcho,
+  /** Told the moment the capture is granted (the microphone is open), before the encoder is made; a promise it returns is awaited before any sound is captured. */
+  live: () => void | Promise<void> = ignore,
 ): MicSource & { resume(): Promise<void> } {
   let encoder: PacketEncoder | undefined;
   let stream: MediaStream | undefined;
@@ -122,6 +125,8 @@ export function browserMic(
    * every unit that block completes (review 3361 fix2, 2). Units only leave after their encode, which can fall far behind the capture.
    */
   let heardNow: () => boolean = () => false;
+  /** Asked at the same moment: where the reply's sound is (its `place`, carried through the encode like `heard`). */
+  let placeNow: () => SampleCut | undefined = () => undefined;
   /** Queues the release behind every unit already being encoded; set by `start`. */
   let queueRelease: () => void = ignore;
   /** Pending samples and resampler state belong to one side of a mute edge: neither crosses it. */
@@ -206,6 +211,9 @@ export function browserMic(
     markHeard(probe) {
       heardNow = probe;
     },
+    markPlace(probe) {
+      placeNow = probe;
+    },
     setLocalOnly(next) {
       if (releasing) afterRelease = next;
       else {
@@ -237,6 +245,15 @@ export function browserMic(
         for (const track of granted.getTracks()) track.stop();
         return;
       }
+      // Where the reply route is being chosen the start waits for it: nothing is captured, so no turn is sent, before it settles.
+      const routing = live();
+      if (routing !== undefined) {
+        await routing;
+        if (wanted !== generation) {
+          for (const track of granted.getTracks()) track.stop();
+          return;
+        }
+      }
       const opened = await openEncoder(linkClass);
       if (wanted !== generation) {
         opened.close();
@@ -266,6 +283,7 @@ export function browserMic(
         samples: Int16Array,
         mutedAtCapture: boolean,
         heard: boolean,
+        place: SampleCut | undefined,
         echo: number,
         raw: Int16Array | undefined,
       ): void => {
@@ -275,15 +293,16 @@ export function browserMic(
             const packet = mutedAtCapture ? silence : await opened.encode(samples);
             if (wanted !== generation) return;
             // `heard` is what it was at CAPTURE, carried through the encode (and the keep below), never read again here.
-            if (muted) onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, heard });
+            const stamp = place === undefined ? {} : { place };
+            if (muted) onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, heard, ...stamp });
             else if (localOnly) {
               // The page hears the real sound; the machine is sent silence, and the real unit is kept for a barge-in.
               if (!mutedAtCapture) {
-                kept.push({ samples, packet, heard, echo, ...(raw === undefined ? {} : { raw }) });
+                kept.push({ samples, packet, heard, echo, ...stamp, ...(raw === undefined ? {} : { raw }) });
                 if (kept.length > PRE_ROLL_UNITS) kept.shift();
               }
-              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples, heard, echo });
-            } else onUnit({ samples, packet, heard, echo, ...(raw === undefined ? {} : { raw }) });
+              onUnit({ samples: new Int16Array(UNIT_SAMPLES), packet: silence, local: samples, heard, echo, ...stamp });
+            } else onUnit({ samples, packet, heard, echo, ...stamp, ...(raw === undefined ? {} : { raw }) });
           })
           .catch((cause: unknown) => {
             if (wanted === generation) onFailed(cause);
@@ -313,6 +332,7 @@ export function browserMic(
         const raw = event.inputBuffer.getChannelData(0);
         const mutedAtCapture = muted || straddles;
         const heardAtCapture = heardNow();
+        const placeAtCapture = placeNow();
         const resampled = resample(mutedAtCapture ? new Float32Array(raw.length) : raw);
         // A muted or straddling block is zeros and stays so: it is never cancelled, never encoded as sound.
         const cancelled = mutedAtCapture ? undefined : echo?.cancel(resampled, captureContext, event.playbackTime);
@@ -341,6 +361,7 @@ export function browserMic(
             unitSamples,
             mutedAtCapture,
             heardAtCapture,
+            placeAtCapture,
             Math.max(carried, blockEcho),
             changed ? rawUnit : undefined,
           );
@@ -403,9 +424,13 @@ function toUnit(joined: Float32Array, at: number): Int16Array {
   return unit;
 }
 
-/** Voice mode's microphone: the real one, cancelled against the page's one played-sound timeline. */
+/**
+ * Voice mode's microphone: the real one, cancelled against the page's one played-sound timeline. The moment it is open the page's
+ * reply output is opened again (`reopenVoiceOutput`): the tap made it before the microphone, so Chrome on Android would play the
+ * reply as media instead of as a voice call, which the phone's own echo canceller may not hear.
+ */
 export const voiceModeMic = (): MicSource & { resume(): Promise<void> } =>
-  browserMic(undefined, undefined, echoReference);
+  browserMic(undefined, undefined, echoReference, reopenVoiceOutput);
 
 function browserEnvironment(): MicEnvironment {
   return {

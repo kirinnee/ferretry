@@ -194,8 +194,13 @@ const SWEEP: readonly Entry[] = [
   ['accounts', 'identity-links.json', false],
   ['git-accounts', 'keys.json', false],
   ['git-accounts', 'tokens.json', false],
+  ['git-accounts', 'merge-claims', true],
+  ['git-accounts', 'merge-requests', true],
+  ['git-accounts', 'merge-grants', true],
   ['pulls', 'cache', true],
   ['pulls', 'watch', true],
+  ['pulls', 'webhooks.json', false],
+  ['pulls', 'webhook-secrets.json', false],
   ['catalogs', 'link-keys.json', false],
   ['catalogs', 'member-passkeys.json', false],
   ['catalogs', 'member-unlocks.json', false],
@@ -205,6 +210,7 @@ const SWEEP: readonly Entry[] = [
   ['terminals', 'tmux.sock', false],
   ['logins', 'credentials', true],
   ['warden', 'dialog-frames', true],
+  ['warden', 'episode-key.json', false],
 ].map(([plugin, path, folder]) => ({ plugin: plugin as string, path: path as string, folder: folder as boolean }));
 
 const declared = (list: readonly Entry[]): string[] => list.map(entry => `${entry.plugin}/${entry.path}`).sort();

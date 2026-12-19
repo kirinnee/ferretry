@@ -32,6 +32,7 @@ import type { RegisterProjectRequest } from '../../contract/index.ts';
 import { FolderPlus, TriangleAlert } from 'lucide-react';
 import { type FormEvent, useEffect, useId, useRef } from 'react';
 import { cn, Spinner } from '@ferretry/app/ui';
+import { HomeFolderWarning } from './home-folder-warning.tsx';
 import {
   BROAD_ROOT_WARNING,
   CLONE_PATIENCE,
@@ -97,6 +98,9 @@ export function AddProjectForm({ draft, onDraftChange, onSubmit, onCancel, statu
   const busy = status?.phase === 'submitting';
   const cloning = busy && status.request.kind === 'clone';
   const ready = verdict.request !== null && !busy;
+  // The folder the daemon refused as the home folder, to be sent again only if the person says so.
+  const refusedRequest = status?.phase === 'refused' && status.home === true ? status.request : null;
+  const refusedHome = refusedRequest?.kind === 'existing-folder' ? refusedRequest : null;
 
   const submit = (event: FormEvent) => {
     event.preventDefault();
@@ -225,7 +229,15 @@ export function AddProjectForm({ draft, onDraftChange, onSubmit, onCancel, statu
         </p>
       )}
 
-      <Refusal status={status} />
+      {refusedHome !== null ? (
+        <HomeFolderWarning
+          busy={busy}
+          onPickInside={() => pathField.current?.focus()}
+          onUseAnyway={() => onSubmit({ ...refusedHome, confirmHome: true })}
+        />
+      ) : (
+        <Refusal status={status} />
+      )}
 
       {verdict.problem !== null && (
         <p className="m-0 text-meta leading-base text-err" data-project-draft-problem="">

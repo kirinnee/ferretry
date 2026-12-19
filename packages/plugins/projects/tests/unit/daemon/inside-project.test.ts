@@ -173,17 +173,34 @@ describe('the home folder is never a project, and never holds one', () => {
       '/home/owner/y',
     ]);
   });
-  test('registering the home folder, or a folder above it, is refused in plain words and nothing is written', async () => {
+  test('registering the home folder, or a folder above it, is refused without a confirmation (the app offers two choices) and nothing is written', async () => {
     const over = registryOver(fakeMachine(['/', '/home', '/home/owner']));
     for (const path of ['/home/owner', '/home', '/']) {
       const refused = await over.registry.register({ kind: 'existing-folder', path });
-      expect([path, !refused.ok && refused.error.code]).toEqual([path, 'registration_failed']);
+      expect([path, !refused.ok && refused.error.code]).toEqual([path, 'home_folder']);
       expect(!refused.ok && refused.error.message).toContain('home folder');
     }
     const made = await over.registry.register({ kind: 'new-folder', path: '/home', initializeGit: false });
     expect(made.ok).toBe(false);
     expect(over.store.file.projects).toEqual([]);
     expect(over.machine.calls.filter(call => /^(mkdir|git init|git clone)/u.test(call))).toEqual([]);
+  });
+  test('a person’s confirmation registers an EXISTING home folder, and does nothing for a new folder or a clone', async () => {
+    const over = registryOver(fakeMachine(['/', '/home', '/home/owner']));
+    const made = await over.registry.register({ kind: 'existing-folder', path: '/home/owner' }, undefined, {
+      confirmedHome: true,
+    });
+    expect(made.ok && made.value.path).toBe('/home/owner');
+    const fresh = registryOver(fakeMachine(['/home/owner']));
+    const created = await fresh.registry.register(
+      { kind: 'new-folder', path: '/home/owner', initializeGit: false },
+      undefined,
+      {
+        confirmedHome: true,
+      },
+    );
+    expect(!created.ok && created.error.code).toBe('home_folder');
+    expect(fresh.store.file.projects).toEqual([]);
   });
   test('a real nested project is still refused: $HOME/a, then $HOME/a/b', async () => {
     const over = registryOver(fakeMachine(['/home/owner/a', '/home/owner/a/b']));

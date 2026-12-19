@@ -1,0 +1,10 @@
+/** The task model: kinds, phases, triage, discovery, specs, approval, done, supersede. Pure; nothing here is wired yet. */
+export * from './approval.ts';
+export * from './discovery.ts';
+export * from './done.ts';
+export * from './inquiry.ts';
+export * from './kinds.ts';
+export * from './phases.ts';
+export * from './spec.ts';
+export * from './supersede.ts';
+export * from './triage.ts';

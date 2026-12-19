@@ -150,6 +150,11 @@ export interface FleetCredentialCatalogDeps {
   inspect(resolution: StoredCredentialResolution): Promise<CredentialStoreInspection>;
   /** Creates a directory a sign-in writes into (0700). */
   ensureDirectory(path: string): Promise<void>;
+  /**
+   * Runs one harness child whose home is the login folder `folder`, sweeping the harness's caches out of it before and after
+   * (never while another child is still running there). Absent: the child just runs.
+   */
+  aroundChild?<T>(folder: string, run: () => Promise<T>): Promise<T>;
 }
 
 // ── The catalog: which credentials exist and where each one's login lives ───────────────────────
@@ -222,6 +227,13 @@ export class FleetCredentialCatalog {
     );
   }
 
+  /** Runs one harness child in this store's folder with the cache sweeps around it (see `aroundChild`). */
+  async aroundChild<T>(resolution: StoredCredentialResolution, run: () => Promise<T>): Promise<T> {
+    const folder = resolution.ownedDirectory;
+    if (folder === undefined || this.deps.aroundChild === undefined) return await run();
+    return await this.deps.aroundChild(folder, run);
+  }
+
   /** Where the harness recorded this login's email, for display. */
   emailSource(entry: CredentialEntry): CredentialEmailSource | undefined {
     const resolution = stored(entry.resolution);
@@ -287,6 +299,7 @@ export class FleetCredentialCatalog {
       prepare: async () => {
         for (const directory of launch.directories) await ensure(directory);
       },
+      around: run => this.aroundChild(resolution, run),
       check,
     };
   }
@@ -316,6 +329,8 @@ export type CredentialSignInTarget =
       readonly arguments: readonly string[];
       /** Creates the directories the login writes into. */
       prepare(): Promise<void>;
+      /** Runs one harness child with the login folder's cache sweeps around it: the child's whole life goes through this. */
+      around<T>(run: () => Promise<T>): Promise<T>;
       /** Whether the store now holds a usable login, and what was found when it does not. Re-reads every call. */
       check(): Promise<SignInCheck>;
     }
@@ -537,6 +552,12 @@ export interface FleetCredentialsServiceDeps {
   /** A login's spend budget and where it stands (docs/budgets.md), from the last check. Absent: none shown. */
   readonly budget?: { view(id: string): LoginBudget | undefined };
   /**
+   * Whether a login's file is in effect right now (it checks, or a held edit waits beside the version in effect). A file
+   * that does not check keeps its last good version in effect, which must never count as the owner's mark: the mark
+   * ("allowed for automatic moves") is shown only while this says yes. Absent: every file is taken as in effect.
+   */
+  readonly fileInEffect?: (id: string) => boolean;
+  /**
    * How long one list answers every caller that asks for the same view of the same catalogue. Absent, a
    * list is shared only by the callers that ask while it is being made.
    */
@@ -629,6 +650,8 @@ export class FleetCredentialsService {
         entry.credential.store === 'environment' ? (this.deps.providerQuota?.peek(entry.id) ?? null) : null,
       ),
       held === undefined ? null : [...held].sort(),
+      // A mark taken away, or a file that broke, changes what the Warden may do at once: never answered from a kept list.
+      catalog.entries.map(entry => this.#marked(entry.id, entry.credential)),
     ]);
     const kept = this.#lists.get(view);
     const cache = this.deps.listCache;
@@ -836,10 +859,14 @@ export class FleetCredentialsService {
       };
     }
     const launch = credentialLaunch(resolution);
-    const code = await this.deps.run({
-      command: [binary, ...launch.arguments, ...LOGOUT_ARGV[resolution.harness]],
-      environment: { ...this.deps.baseEnvironment(), ...launch.environment },
-    });
+    const code = await this.deps.catalog.aroundChild(
+      resolution,
+      async () =>
+        await this.deps.run({
+          command: [binary, ...launch.arguments, ...LOGOUT_ARGV[resolution.harness]],
+          environment: { ...this.deps.baseEnvironment(), ...launch.environment },
+        }),
+    );
     this.#forgetLists();
     const credential = await answer();
     if (credential.status.word === 'needs_sign_in') return { outcome: 'signed-out', credential };
@@ -897,6 +924,11 @@ export class FleetCredentialsService {
     return await environment.secretNames();
   }
 
+  /** The owner's mark "allowed for automatic moves", only while the file that carries it is in effect. */
+  #marked(id: string, credential: Credential): boolean {
+    return credential.allowAutoMove === true && (this.deps.fileInEffect?.(id) ?? true);
+  }
+
   /** The presets every environment row needs, and the names {@link list} read, once per list. */
   async #environmentFacts(
     entries: readonly CredentialEntry[],
@@ -952,6 +984,7 @@ export class FleetCredentialsService {
       needsLabel: needsLabel(entry, email, emails, entries),
       ...disabledField(entry.credential.disabled, this.deps.listCache?.now() ?? 0),
       ...budgetField(this.deps.budget?.view(entry.id)),
+      ...(this.#marked(entry.id, entry.credential) ? { allowAutoMove: true as const } : {}),
       ...(entry.credential.clonedFrom === undefined ? {} : { clonedFrom: entry.credential.clonedFrom }),
       ...(entry.credential.clonedFromDaemon === undefined
         ? {}

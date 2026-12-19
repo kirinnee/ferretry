@@ -115,3 +115,10 @@ export type BoardReopenAttachments = z.infer<typeof BoardReopenAttachmentsSchema
 
 /** An instant as the board stores it: an ISO-8601 datetime with an offset, plain text (today's `InstantSchema`). */
 export const BoardInstantSchema = z.iso.datetime({ offset: true });
+
+/** An ask's id on its ferret's own ledger (`A48`): Asks keeps per-ferret ledgers and `A<n>` ids. */
+export const AskIdTextSchema = z.string().regex(/^A[1-9][0-9]*$/u, 'an ask id is A and a number');
+
+/** An ask, named. Ask ids repeat per ferret, so the ferret is part of the name. */
+export const AskRefSchema = z.strictObject({ ferret: FerretRefSchema, id: AskIdTextSchema });
+export type AskRef = z.infer<typeof AskRefSchema>;
