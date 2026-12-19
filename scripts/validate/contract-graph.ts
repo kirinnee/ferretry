@@ -24,6 +24,7 @@ export const ALLOWED_PLUGIN_EDGES: ReadonlySet<string> = new Set([
   'terminals→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
   'browsers→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
   'loops→board', // W0a: a loop file names its board project and its card; the contract reads the board's own id and lane schemas
+  'devices→remotes', // W8: a phone's shape, keys and tree rows are the worker channel's own schemas (Remotes owns the channel; Devices reads them, never copies)
   'skills→conversation', // reference.catalog provider (lead ruling 2026-11-07: providers take Conversation as optional uses)
 ]);
 

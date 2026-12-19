@@ -21,7 +21,6 @@ import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
 import { machineScan, reposRoutes } from './features/repos/index.ts';
 import { rescanJob } from './features/repos/boot-rescan.ts';
-import { launchRepository } from './features/repos/launch-repository.ts';
 import { sshHostOf } from './features/repos/ssh-alias.ts';
 import { repoOrderRoute } from './features/repos/order.ts';
 import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
@@ -30,6 +29,7 @@ import type { ProjectFolders } from './lib/ports.ts';
 import { noteStartedFolder } from './lib/discover.ts';
 import { ProjectRegistry } from './lib/registry.ts';
 import { startDecision } from './features/archive/start.ts';
+import { launchRoots } from './features/launch-roots.ts';
 import { archiveRoute, folderRoute, goneRoutes, listRoute, registerRoute, renameRoute } from './lib/routes.ts';
 import { removalPreviewRoute, removeRoute } from './features/removal/routes.ts';
 import { ProjectRemoval } from './features/removal/service.ts';
@@ -154,19 +154,9 @@ export const implementProjects = (
               input,
               folder => machine.gitCommonDirectory(folder),
             ),
-          'launch.roots:projects': {
-            roots: async () =>
-              (await registry.list()).flatMap(project => [
-                project.path,
-                ...(project.extraRepos ?? []).map(extra => extra.path),
-              ]),
-            // The repository list is asked by project id; the directory is the one registration recorded, never a caller's.
-            repository: async (project, commonDirectory) => {
-              const found = await registry.find(project as ProjectId);
-              if (found === undefined) return undefined;
-              return launchRepository(found, commonDirectory);
-            },
-          },
+          'launch.roots:projects': launchRoots(registry, id =>
+            kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
+          ),
           // A ferret started in a repository nobody registered: the folder is suggested, never registered.
           'ferret.started': async started => await noteStartedFolder(started, machine, registry, suggested.suggestions),
         },
