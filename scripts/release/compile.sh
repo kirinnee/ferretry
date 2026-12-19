@@ -6,7 +6,8 @@ set -euo pipefail
 # and a 4.x release that compiled only the first entry shipped a daemon whose browser worker could never
 # start. The shipped packages are the CLI (`fy`, packages/cli), the daemon host (`fyd`, packages/core/kernel)
 # and the browser worker the daemon runs beside it (`fyd-browser-worker`, packages/plugins/browsers: the
-# kernel never points into a plugin, so the worker's bin entry is the Browsers package's own).
+# kernel never points into a plugin, so the worker's bin entry is the Browsers package's own) and the
+# worker program (`fyw`, packages/plugins/remotes) that registers another machine with a daemon.
 #
 # `COMPILE_TARGETS` narrows that to the named artifact suffixes (space-separated, e.g. `linux-x64-baseline`)
 # for a caller that runs only some of them (a local check of its own host's binary: compiling every
@@ -22,6 +23,8 @@ CLI_PKG="packages/cli"
 DAEMON_PKG="packages/core/kernel"
 # The daemon's helper executables that live in a plugin package and ship beside it.
 BROWSERS_PKG="packages/plugins/browsers"
+# The worker program (`fyw`) runs on another machine and dials this daemon; it ships beside the daemon.
+REMOTES_PKG="packages/plugins/remotes"
 
 # The FIRST bin key is the package's own executable name (the two-name model reads
 # `.bin | to_entries[0].key`); the remaining entries are helpers that ship beside it.
@@ -37,6 +40,7 @@ shipped_bins() {
   package_bins "${CLI_PKG}"
   package_bins "${DAEMON_PKG}"
   package_bins "${BROWSERS_PKG}"
+  package_bins "${REMOTES_PKG}"
 }
 
 if [ "${1:-}" = "--list" ]; then

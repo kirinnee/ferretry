@@ -128,8 +128,15 @@ function routesOf(id: string, raw: unknown, problems: string[]): readonly AddedR
     if (keys.has(key)) problems.push(`route ${key} is declared twice`);
     keys.add(key);
     // An added route is served behind the owner's sign-in and unlock like any other; it cannot waive either.
-    if (detail.door !== undefined || detail.unlockExempt === true || detail.minimum === 'none')
-      problems.push(`route ${key}: an added plugin cannot serve a public route or skip sign-in or unlock`);
+    if (
+      detail.door !== undefined ||
+      detail.unlockExempt === true ||
+      detail.principal !== undefined ||
+      detail.minimum === 'none'
+    )
+      problems.push(
+        `route ${key}: an added plugin cannot serve a public route or skip sign-in or unlock, or be a worker route`,
+      );
     out.push({ key, method: method as AddedRoute['method'], path });
   }
   return out;

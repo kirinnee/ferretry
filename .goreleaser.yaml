@@ -45,10 +45,23 @@ builds:
     hooks:
       post:
         - cmd: ./scripts/release/goreleaser-shim.sh "{{ .Path }}" "{{ .Os }}" "{{ .Arch }}"
+  # The worker program: runs on ANOTHER machine and dials a daemon (`fyw register`, `fyw run`, `fyw install`), so it ships
+  # in every archive and package beside the daemon (the contracts in cli-contracts.sh read its name from its package).
+  - id: bun-worker
+    main: ./goreleaser.go
+    binary: fyw
+    goos: [linux, darwin]
+    goarch: [amd64, arm64]
+    ignore:
+      - goos: darwin
+        goarch: amd64
+    hooks:
+      post:
+        - cmd: ./scripts/release/goreleaser-shim.sh "{{ .Path }}" "{{ .Os }}" "{{ .Arch }}"
 
 archives:
   - id: archive
-    ids: [bun-cli, bun-daemon, bun-browser-worker]
+    ids: [bun-cli, bun-daemon, bun-browser-worker, bun-worker]
     formats: [tar.gz]
     name_template: 'fy_{{ .Os }}_{{ .Arch }}'
 
@@ -59,7 +72,7 @@ checksum:
 # account kirinnee) by scripts/release/fury.sh — see INSTALLATION.md.
 nfpms:
   - id: packages
-    ids: [bun-cli, bun-daemon, bun-browser-worker]
+    ids: [bun-cli, bun-daemon, bun-browser-worker, bun-worker]
     package_name: fy
     # Derives from package_name so rename.sh --bin only has to rewrite the line above.
     file_name_template: '{{ .PackageName }}_{{ .Version }}_{{ .Os }}_{{ .Arch }}'
@@ -96,7 +109,7 @@ homebrew_casks:
     conflicts:
       - cask: ferretry@4
     ids: [archive]
-    binaries: [fy, fyd, fyd-browser-worker]
+    binaries: [fy, fyd, fyd-browser-worker, fyw]
     # `auto`: a pre-release commits nothing to Casks/ (so `brew` never sees it). ferretry@4 overrides this below.
     skip_upload: auto
     repository:
@@ -115,7 +128,7 @@ homebrew_casks:
       post:
         install: |
           if OS.mac?
-            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/fy", "#{staged_path}/fyd", "#{staged_path}/fyd-browser-worker"]
+            system_command "/usr/bin/xattr", args: ["-dr", "com.apple.quarantine", "#{staged_path}/fy", "#{staged_path}/fyd", "#{staged_path}/fyd-browser-worker", "#{staged_path}/fyw"]
           end
   # Every v4 release refreshes this cask from its real archives and checksums.
   # Releases of every other major leave the committed Casks/ferretry@4.rb untouched.
