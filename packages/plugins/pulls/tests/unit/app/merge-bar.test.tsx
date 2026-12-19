@@ -2,7 +2,13 @@ import { describe, expect, it } from 'bun:test';
 import { interact, type Mounted, mount, must, settleUntil } from '@ferretry/app/testing';
 import type { PullAddress, PullsClient } from '../../../app/features/compose/api.ts';
 import { MergeBar } from '../../../app/features/merge/merge-bar.tsx';
-import { canOfferMerge, rememberedMethod, rememberMethod } from '../../../app/features/merge/merge-model.ts';
+import {
+  canOfferMerge,
+  modeOf,
+  queueSpotWords,
+  rememberedMethod,
+  rememberMethod,
+} from '../../../app/features/merge/merge-model.ts';
 
 const ADDRESS: PullAddress = {
   project: '11111111-1111-4111-8111-111111111111',
@@ -19,13 +25,28 @@ interface Call {
   readonly headers: Record<string, string> | undefined;
 }
 
-function scripted(onMerge: (call: Call, count: number) => unknown, login: string | Error = 'octo-fake') {
+const PLAIN_STATE = {
+  queue: { enabled: false },
+  approval: { decision: 'approved', viewerIsAuthor: false, canBypass: false },
+  fetchedAt: '2026-12-17T00:00:00.000Z',
+};
+
+function scripted(
+  onMerge: (call: Call, count: number) => unknown,
+  login: string | Error = 'octo-fake',
+  state: unknown = PLAIN_STATE,
+) {
   const calls: Call[] = [];
   const client: PullsClient = {
     call: (async (route: string, init?: { body?: Record<string, unknown>; headers?: Record<string, string> }) => {
       if (route.endsWith('/poster')) {
         if (login instanceof Error) throw login;
         return { id: 'github-4242', login };
+      }
+      // The state read is not a merge: it is not counted among the calls a test makes.
+      if (route.endsWith('/merge-state')) {
+        if (state instanceof Error) throw state;
+        return state;
       }
       calls.push({ route, body: init?.body, headers: init?.headers });
       return await onMerge({ route, body: init?.body, headers: init?.headers }, calls.length);
@@ -42,8 +63,10 @@ const open = async (
   pull: Parameters<typeof MergeBar>[0]['pull'] = OPEN,
   onChanged = () => undefined,
 ) => await mount(<MergeBar address={ADDRESS} client={client} pull={pull} onChanged={onChanged} />);
-const ready = async (mounted: Mounted) =>
+const ready = async (mounted: Mounted) => {
   await settleUntil(() => button(mounted).textContent?.includes('@octo-fake') === true, 'the login', interact);
+  await settleUntil(() => button(mounted).disabled === false, 'the state read', interact);
+};
 const tap = async (mounted: Mounted) => {
   const target = button(mounted);
   await interact(() => target.click());
@@ -176,6 +199,191 @@ describe('the merge bar', () => {
     }
     expect(canOfferMerge({ state: 'open', draft: false })).toBe(true);
     expect(canOfferMerge({ state: 'open', draft: true })).toBe(false);
+  });
+});
+
+const QUEUE_STATE = { ...PLAIN_STATE, queue: { enabled: true } };
+const mode = (mounted: Mounted) => mounted.container.querySelector('[data-merge-bar]')?.getAttribute('data-merge-mode');
+
+describe('the merge queue', () => {
+  it('where the branch has a queue, the one button joins it, as the account, with no merge method to pick', async () => {
+    const { client, calls } = scripted(
+      () => ({ kind: 'queued', position: 2, replayed: false }),
+      'octo-fake',
+      QUEUE_STATE,
+    );
+    const mounted = await open(client);
+    await ready(mounted);
+    expect(mode(mounted)).toBe('queue');
+    expect(button(mounted).textContent).toContain('Join the merge queue as @octo-fake');
+    expect(mounted.container.querySelector('select, [role="combobox"]')).toBeNull();
+    expect(calls).toHaveLength(0);
+    await tap(mounted);
+    await settleUntil(() => phase(mounted) === 'queued', 'queued', interact);
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.route).toBe('POST /v1/pulls/:project/:repo/:number/enqueue');
+    expect(calls[0]?.body).toEqual({ sha: HEAD, account: { id: 'github-4242', login: 'octo-fake' } });
+    expect(calls[0]?.headers?.['x-fy-request-id']?.length).toBeGreaterThanOrEqual(16);
+    // The spot GitHub gave is shown, and nothing says merged.
+    expect(mounted.container.querySelector('[data-merge-queue-spot]')?.textContent).toContain('Spot 2');
+    expect(mounted.container.textContent).not.toContain('GitHub says it is merged.');
+    await mounted.unmount();
+  });
+
+  it('a join answered with no spot still says GitHub queued it', async () => {
+    const { client } = scripted(() => ({ kind: 'queued', replayed: false }), 'octo-fake', QUEUE_STATE);
+    const mounted = await open(client);
+    await ready(mounted);
+    await tap(mounted);
+    await settleUntil(() => phase(mounted) === 'queued', 'queued', interact);
+    expect(mounted.container.querySelector('[data-merge-queue-spot]')?.textContent).toBe(
+      'GitHub put it in the merge queue.',
+    );
+    await mounted.unmount();
+  });
+
+  it('a pull request already in the queue shows its spot and its state, and offers no button', async () => {
+    const state = { ...QUEUE_STATE, queue: { enabled: true, entry: { position: 3, state: 'awaiting_checks' } } };
+    const { client, calls } = scripted(() => ({ kind: 'queued', replayed: false }), 'octo-fake', state);
+    const mounted = await open(client);
+    await settleUntil(() => mode(mounted) === 'in-queue', 'in the queue', interact);
+    expect(mounted.container.querySelector('[data-merge-queue-spot]')?.textContent).toBe(
+      'Spot 3 in the merge queue: its checks are running.',
+    );
+    expect(mounted.container.querySelector('[data-merge-button]')).toBeNull();
+    expect(calls).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('a double tap joins once', async () => {
+    let release: (() => void) | undefined;
+    const { client, calls } = scripted(
+      () =>
+        new Promise(resolve => {
+          release = () => resolve({ kind: 'queued', replayed: false });
+        }),
+      'octo-fake',
+      QUEUE_STATE,
+    );
+    const mounted = await open(client);
+    await ready(mounted);
+    const target = button(mounted);
+    await interact(() => {
+      target.click();
+      target.click();
+    });
+    expect(calls).toHaveLength(1);
+    await interact(() => release?.());
+    await settleUntil(() => phase(mounted) === 'queued', 'queued', interact);
+    expect(calls).toHaveLength(1);
+    await mounted.unmount();
+  });
+
+  it('a refused join is shown in the daemon’s words and the person can try again', async () => {
+    const { client } = scripted(
+      () => {
+        throw refusal('pulls_merge_no_queue', 'This branch has no merge queue to join.');
+      },
+      'octo-fake',
+      QUEUE_STATE,
+    );
+    const mounted = await open(client);
+    await ready(mounted);
+    await tap(mounted);
+    await settleUntil(() => phase(mounted) === 'failed', 'failed', interact);
+    expect(mounted.container.querySelector('[data-merge-result="failed"]')?.textContent).toContain('no merge queue');
+    expect(button(mounted).disabled).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('a join that may not have arrived is "not known", never "queued"', async () => {
+    const { client } = scripted(() => ({ kind: 'unknown' }), 'octo-fake', QUEUE_STATE);
+    const mounted = await open(client);
+    await ready(mounted);
+    await tap(mounted);
+    await settleUntil(() => phase(mounted) === 'unknown', 'unknown', interact);
+    expect(mounted.container.querySelector('[data-merge-queue-spot]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('with no account linked the queue button is held and does not say who it joins as', async () => {
+    const { client, calls } = scripted(
+      () => ({ kind: 'queued', replayed: false }),
+      new Error('no account'),
+      QUEUE_STATE,
+    );
+    const mounted = await open(client);
+    await settleUntil(
+      () => mounted.container.querySelector('[data-merge-no-account]') !== null,
+      'no account',
+      interact,
+    );
+    expect(button(mounted).textContent).toBe('Join the merge queue');
+    expect(button(mounted).disabled).toBe(true);
+    expect(calls).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('keeps the button held until the state is read, so a queue is never merged around', async () => {
+    const { client } = scripted(() => ({ kind: 'merged', replayed: false }), 'octo-fake', new Error('no state'));
+    const mounted = await open(client);
+    // A state that cannot be read leaves the plain merge, as before.
+    await ready(mounted);
+    expect(mode(mounted)).toBe('merge');
+    expect(button(mounted).textContent).toContain('Merge as @octo-fake');
+    await mounted.unmount();
+  });
+});
+
+describe('needs another reviewer', () => {
+  const author = (extra: object = {}) => ({
+    ...PLAIN_STATE,
+    approval: { decision: 'review_required', viewerIsAuthor: true, canBypass: false, ...extra },
+  });
+
+  it('says so in words and offers no dead Merge button when the account wrote the PR and a review is required', async () => {
+    const { client, calls } = scripted(() => ({ kind: 'merged', replayed: false }), 'octo-fake', author());
+    const mounted = await open(client);
+    await settleUntil(() => mode(mounted) === 'needs-reviewer', 'needs reviewer', interact);
+    expect(mounted.container.querySelector('[data-merge-needs-reviewer]')?.textContent).toContain(
+      'Needs another reviewer',
+    );
+    expect(mounted.container.querySelector('[data-merge-button]')).toBeNull();
+    expect(calls).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('keeps Merge when the account may bypass the rule, or did not write the pull request', async () => {
+    for (const extra of [{ canBypass: true }, { viewerIsAuthor: false }, { decision: 'approved' }]) {
+      const { client } = scripted(() => ({ kind: 'merged', replayed: false }), 'octo-fake', author(extra));
+      const mounted = await open(client);
+      await ready(mounted);
+      expect(mode(mounted)).toBe('merge');
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the merge model', () => {
+  it('reads one mode from what GitHub said', () => {
+    expect(modeOf(undefined)).toEqual({ kind: 'merge' });
+    expect(modeOf(null)).toEqual({ kind: 'merge' });
+    expect(modeOf(PLAIN_STATE as never)).toEqual({ kind: 'merge' });
+    expect(modeOf(QUEUE_STATE as never)).toEqual({ kind: 'queue' });
+    const entry = { position: 1, state: 'queued' } as const;
+    // In the queue wins over everything: the spot is what the person asked about.
+    expect(
+      modeOf({
+        ...QUEUE_STATE,
+        queue: { enabled: true, entry },
+        approval: { decision: 'review_required', viewerIsAuthor: true, canBypass: false },
+      } as never),
+    ).toEqual({ kind: 'in-queue', entry });
+  });
+
+  it('says every queue state in plain words', () => {
+    for (const state of ['queued', 'awaiting_checks', 'mergeable', 'locked', 'unmergeable'] as const)
+      expect(queueSpotWords({ position: 4, state })).toMatch(/^Spot 4 in the merge queue: .+\.$/u);
   });
 });
 

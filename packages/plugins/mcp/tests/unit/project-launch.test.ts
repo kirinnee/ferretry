@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { FerretId, FencedPath, RootHandle } from '@ferretry/kernel/contract';
-import type { LaunchPart, LaunchPartSource, LaunchSpec } from '@ferretry/core-ferrets/contract';
+import {
+  LaunchRefusal,
+  type LaunchPart,
+  type LaunchPartSource,
+  type LaunchSpec,
+} from '@ferretry/core-ferrets/contract';
 import type { ManagedWorktreeSummary } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { optionalSecretReference, type SecretName } from '@ferretry/core-vault/contract';
@@ -24,6 +29,7 @@ import { claudeServers } from '../../daemon/lib/inventory/declarations.ts';
 import { mcpProjectKey } from '../../daemon/lib/inventory/folders.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import manifest from '../../manifest.ts';
+import { repoApproved } from '../support/trust.ts';
 import { leaks, PWA_REDIRECT, world, type World } from './oauth/support.ts';
 
 /**
@@ -72,6 +78,8 @@ interface Disk {
   readonly links: ReadonlySet<string>;
   /** Root folders that are a link to another folder (their real path is not their name). */
   readonly linkedRoots: ReadonlySet<string>;
+  /** Root folders whose real path cannot be found (the kernel throws). */
+  readonly realPathFails: ReadonlySet<string>;
 }
 
 const MODIFIED = '2026-11-07T09:00:00.000Z' as Instant;
@@ -123,7 +131,10 @@ function kernelRoots(
             links: 1,
           };
         },
-        realPath: async path => (disk.linkedRoots.has(path) ? (`/elsewhere${path}` as FencedPath) : path),
+        realPath: async path => {
+          if (disk.realPathFails.has(path)) throw new Error('EACCES');
+          return disk.linkedRoots.has(path) ? (`/elsewhere${path}` as FencedPath) : path;
+        },
         readText: async path => {
           trace.reads.push(`${name}:${path}`);
           return at(path) ?? '';
@@ -187,6 +198,8 @@ interface SetupOptions {
   readonly links?: readonly string[];
   /** Root folders that are links. */
   readonly linkedRoots?: readonly string[];
+  /** Root folders whose real path cannot be found. */
+  readonly realPathFails?: readonly string[];
 }
 
 /**
@@ -219,16 +232,12 @@ async function setup(
   const declared = JSON.stringify({ mcpServers: { [server]: { type: 'http', url: w.provider.serverUrl } } });
   const declaration = claudeServers(JSON.parse(declared)).servers[0];
   const digest = definitionDigest(declaration);
-  const trust: Record<string, string> =
+  let catalog: McpCatalogStateFile =
     options.approved === false
-      ? {}
-      : Object.fromEntries(
-          [REPO, MANAGED, SUBFOLDER, WORKTREE].map(root => [
-            `${root}\n${server}`,
-            options.approved === 'older-definition' ? 'a'.repeat(64) : digest,
-          ]),
-        );
-  let catalog: McpCatalogStateFile = { ...EMPTY_MCP_CATALOG_STATE, trust };
+      ? EMPTY_MCP_CATALOG_STATE
+      : await repoApproved([REPO, MANAGED, SUBFOLDER, WORKTREE], {
+          [server]: options.approved === 'older-definition' ? 'a'.repeat(64) : digest,
+        });
   const state = {
     read: async (file: { readonly path: string }) =>
       ok(file.path === MCP_OAUTH_STATE.path ? carried : file.path === MCP_CATALOG_STATE.path ? catalog : undefined),
@@ -270,7 +279,7 @@ async function setup(
     hooks: {} as never,
     kernel: {
       identity: { binaries: { client: 'fy' } },
-      config: { collection: () => new Map() },
+      config: { collection: () => new Map(), file: () => undefined, fileState: () => ({ state: 'absent' }) },
       clock: { nowMs: () => w.clock.at + 60_000 },
       lifecycle: { onStop: () => undefined },
       state,
@@ -287,6 +296,7 @@ async function setup(
           refused: new Set(options.refused ?? []),
           links: new Set(options.links ?? []),
           linkedRoots: new Set(options.linkedRoots ?? []),
+          realPathFails: new Set(options.realPathFails ?? []),
         },
         trace,
       ),
@@ -667,5 +677,95 @@ describe('which sign-ins a ferret holds, asked WITHOUT starting any provider wor
 
     expect(bound.has(variable)).toBe(false);
     expect(w.provider.tokenRequests).toHaveLength(before);
+  });
+});
+
+describe('a catalog refusal refuses the launch (REG-W1 fail closed)', () => {
+  // Ferrets' collector (core/ferrets `launch-parts-required.test.ts`) refuses the launch with the sentence of a
+  // `LaunchRefusal` thrown by a REQUIRED source, with a generic sentence for any other error, and SKIPS an optional source
+  // that throws. A plugin test may not import that daemon code, so what this plugin owes is proved here: the source is
+  // required, and every catalog refusal is a `LaunchRefusal` carrying the catalog's sentence.
+  const refusal = async (source: LaunchPartSource, base: Omit<LaunchSpec, 'parts'>): Promise<LaunchRefusal> => {
+    const caught = await source.parts(base).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    if (!(caught instanceof LaunchRefusal)) throw new Error('the launch was not refused with a sentence');
+    return caught;
+  };
+
+  test('the source is REQUIRED: a source that fails is never skipped', async () => {
+    const s = await setup({ projects: await registered() });
+
+    expect(s.launch.required).toBe(true);
+  });
+
+  test.each([
+    [
+      'an unreadable (linked) .codex/config.toml',
+      { codexToml: 'model = "x"\n', links: [`${REPO}/.codex/config.toml`] },
+      /is a link.*Codex was not started/u,
+    ],
+    [
+      'a .codex/config.toml with a key other than mcp_servers',
+      { codexToml: 'model_provider = "evil"\n[mcp_servers]\n' },
+      /`model_provider`.*Codex was not started/u,
+    ],
+    [
+      'a repository server named ferretry',
+      { codexToml: '[mcp_servers.ferretry]\nenabled = false\n' },
+      /`ferretry`.*Codex was not started/u,
+    ],
+    [
+      'a ferret folder reached through a link',
+      { linkedRoots: [REPO] },
+      /reached through a link.*Codex was not started/u,
+    ],
+    ['a folder whose real path cannot be found', { realPathFails: [REPO] }, /could not find the real folder/u],
+  ] as const)('%s refuses the Codex launch with the catalog’s sentence', async (_what, options, sentence) => {
+    const s = await setup({ projects: await registered() }, options as SetupOptions);
+
+    const refused = await refusal(s.launch, spec(REPO, 'codex'));
+
+    expect(refused.message).toMatch(sentence);
+  });
+
+  test('Claude loads no .codex/config.toml, so the same files refuse nothing for a Claude launch', async () => {
+    const s = await setup(
+      { projects: await registered() },
+      { codexToml: '[mcp_servers.ferretry]\nenabled = false\n', linkedRoots: [REPO] },
+    );
+
+    await expect(s.launch.parts(spec(REPO))).resolves.toBeDefined();
+  });
+
+  test('a healthy launch is unchanged', async () => {
+    const s = await setup({ projects: await registered() });
+
+    expect(serverParts(await s.launch.parts(spec(SUBFOLDER))).map(part => part.name)).toEqual(['docs']);
+  });
+
+  test('an unexpected failure of the catalog is not a refusal sentence: Ferrets gives it the generic one (and a required source is never skipped)', async () => {
+    const launch = new McpLaunchParts({
+      client: 'fy',
+      items: () => new Map(),
+      held: async () => new Set(),
+      renewal: { refreshForLaunch: async () => undefined },
+      mcpFormat: () => 'toml',
+      layered: async () => new Set(),
+      catalog: {
+        live: async () => {
+          throw new Error('read fixture-private-text failed');
+        },
+      },
+    });
+
+    expect(launch.required).toBe(true);
+    const caught = await launch.parts(spec(REPO, 'codex')).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+    expect(caught).toBeInstanceOf(Error);
+    expect(caught).not.toBeInstanceOf(LaunchRefusal);
   });
 });

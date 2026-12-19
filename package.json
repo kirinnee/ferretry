@@ -26,7 +26,8 @@
     "oxc-parser": "0.140.0",
     "semantic-release": "^25.0.8",
     "should": "^13.2.3",
-    "typescript": "^7.0.2"
+    "typescript": "^7.0.2",
+    "zod": "4.4.3"
   },
   "overrides": {
     "chart.js": "4.6.1",

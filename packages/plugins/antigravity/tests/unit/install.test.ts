@@ -97,7 +97,6 @@ function world(options: Options = {}) {
     kernel,
     () => ({
       permissionMode: 'skip',
-      acp: false,
       ...(options.configured === undefined ? {} : { binary: options.configured }),
     }),
     () => undefined,

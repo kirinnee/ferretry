@@ -16,7 +16,19 @@ describe('the catalog store', () => {
   test('reads nothing as the empty document, and what is there as it is', async () => {
     expect(await new StateMcpCatalogStore(state(ok(undefined))).read()).toEqual(EMPTY_MCP_CATALOG_STATE);
 
-    const decided: McpCatalogStateFile = { ...EMPTY_MCP_CATALOG_STATE, trust: { '/a\nb': 'a'.repeat(64) } };
+    const decided: McpCatalogStateFile = {
+      ...EMPTY_MCP_CATALOG_STATE,
+      grants: {
+        '0123456789abcdef': {
+          scope: 'repo',
+          repo: 'github.com/o/r',
+          rides: true,
+          via: { key: 'github.com/o/r', common: '/w/.git', origin: 'github.com/o/r', branch: 'main' },
+          servers: { build: 'a'.repeat(64) },
+          at: '2026-12-17T00:00:00.000Z',
+        },
+      },
+    };
     expect(await new StateMcpCatalogStore(state(ok(decided))).read()).toEqual(decided);
   });
 

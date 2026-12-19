@@ -13,6 +13,8 @@ import { resolveList, type ResolverPorts } from './resolver.ts';
 
 /** What the shell gives the hub for ONE daemon's connection. */
 export interface DaemonLoadingPorts {
+  /** Whether the daemon may be asked for its list now (not blocked whole); read before every read. */
+  readonly mayReadList: () => boolean;
   readonly readList: () => Promise<unknown>;
   readonly readHalf: (url: string) => Promise<Uint8Array | undefined>;
   readonly running: (ids: readonly string[]) => void;
@@ -55,6 +57,7 @@ export class LoadingHub {
   attach(daemon: string, ports: DaemonLoadingPorts): DaemonLoader {
     this.detach(daemon);
     const loader = new DaemonLoader({
+      mayRead: ports.mayReadList,
       read: ports.readList,
       verify: async body => this.#current(daemon, await this.options.verify(daemon, body)),
       resolve: (list: VerifiedPluginList) => resolveList(list, { ...this.options.resolver, fetchHalf: ports.readHalf }),
