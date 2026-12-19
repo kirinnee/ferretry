@@ -1,6 +1,5 @@
 import type { Cancel } from '@ferretry/kernel/contract';
-import type { ByteLink } from './stream-link.ts';
-import { LINK_CLOSES, MAX_LIVE_WORKERS, type Hello, type RemoteWorker } from '../../contract/index.ts';
+import { type ByteLink, LINK_CLOSES, MAX_LIVE_WORKERS, type Hello, type RemoteWorker } from '../../contract/index.ts';
 
 /** How a link is ended from outside it (a revoke, a newer link): a close code and its one sentence. */
 export interface LinkClose {
@@ -74,6 +73,11 @@ export class WorkerRegistry {
       capabilities: [...worker.capabilities],
       linkedAt: worker.linkedAt,
     }));
+  }
+
+  /** Every live worker with its link, in the order the links came up. */
+  live(): readonly LiveWorker[] {
+    return [...this.#live.values()];
   }
 
   /** A worker's link, when it is up. */
