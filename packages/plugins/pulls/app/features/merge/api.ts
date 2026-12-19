@@ -38,6 +38,8 @@ export async function sendEnqueue(
     /** The head commit the page showed: the daemon refuses the join if the pull request has moved. */
     readonly sha: string;
     readonly account: ExpectedAccount;
+    /** The person chose to go on although an earlier repo's PR of the card is still open. */
+    readonly anyway?: boolean;
   },
 ): Promise<EnqueueAnswer> {
   const { requestId, ...body } = request;
@@ -60,6 +62,8 @@ export async function sendMerge(
     /** The head commit the page showed: GitHub refuses the merge if the pull request has moved. */
     readonly sha: string;
     readonly account: ExpectedAccount;
+    /** The person chose to go on although an earlier repo's PR of the card is still open. */
+    readonly anyway?: boolean;
   },
 ): Promise<MergeAnswer> {
   const { requestId, ...body } = request;

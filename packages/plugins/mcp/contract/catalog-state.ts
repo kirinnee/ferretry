@@ -9,11 +9,13 @@
  *   scope's other places (other branches, worktrees, clones, an organization's other repositories); off, it is good only
  *   where it was approved (`via`: that clone, that branch). An organization grant only counts while the organization is in
  *   the allowlist (`config/mcp-trust.yaml`), and an organization's approvals always ride.
+ * - `files` / `waiting`: the repository harness files the person approved, and the ferrets waiting for such an approval (docs/repo-trust.md).
  * - `projects` / `ferrets`: the on/off switches, by project root and by ferret id, each a map of the row's switch key
  *   (`global/<name>`, `personal/<name>`, `repo/<repository>/<name>`) to `true` (on) or `false` (off). A ferret's own
  *   switch outranks its project's; a key nobody set is on.
  */
 import { z } from 'zod';
+import { RepoFilesApprovalSchema, RepoFilesWaitingSchema } from './repo-files.ts';
 
 const Switches = z.record(z.string().min(1).max(1024), z.boolean());
 
@@ -62,7 +64,22 @@ export const McpCatalogStateFileSchema = z.strictObject({
   grants: z.record(z.string().regex(/^[0-9a-f]{16}$/u), McpGrantSchema),
   projects: z.record(z.string().min(1).max(4096), Switches),
   ferrets: z.record(z.string().min(1).max(256), Switches),
+  /**
+   * The repository harness files the person approved (docs/repo-trust.md), by `<claude|codex>\n<repository key>`: every
+   * approved set (digest and the entries it covered), newest last. One approval covers the repository, every branch and
+   * worktree of it; a set that reads differently asks again.
+   */
+  files: z.record(z.string().min(1).max(4096), z.array(RepoFilesApprovalSchema).max(16)).default({}),
+  /** Ferrets whose start was refused until those files are approved, by ferret id; an approval starts them again. */
+  waiting: z.record(z.string().min(1).max(256), RepoFilesWaitingSchema).default({}),
 });
 export type McpCatalogStateFile = z.infer<typeof McpCatalogStateFileSchema>;
 
-export const EMPTY_MCP_CATALOG_STATE: McpCatalogStateFile = { format: 1, grants: {}, projects: {}, ferrets: {} };
+export const EMPTY_MCP_CATALOG_STATE: McpCatalogStateFile = {
+  format: 1,
+  grants: {},
+  projects: {},
+  ferrets: {},
+  files: {},
+  waiting: {},
+};

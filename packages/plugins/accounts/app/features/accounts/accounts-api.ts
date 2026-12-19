@@ -40,6 +40,8 @@ import {
   RemovedTwoFactorKeySchema,
   type SignInId,
   type SignInSummary,
+  type SignInTreesView,
+  SignInTreesViewSchema,
   SignInSummarySchema,
   type StageTwoFactorSeedRequest,
   StageTwoFactorSeedRequestSchema,
@@ -147,6 +149,11 @@ export async function readLookAlike(client: AccountsClient): Promise<AccountLook
 /** Where each account lives (the browser identities its sign-ins are live in): keys, names and times, never a value. */
 export async function readIdentityLinks(client: AccountsClient, read: ReadMode = {}): Promise<IdentityLinksView> {
   return await ask(client, 'GET /v1/accounts/identity-links', IdentityLinksViewSchema, quietInit(read));
+}
+
+/** The sign-in tree of each browser profile (W1-7): Google → GitHub → another site. Ids, names, places and times only. */
+export async function readSignInTrees(client: AccountsClient, read: ReadMode = {}): Promise<SignInTreesView> {
+  return await ask(client, 'GET /v1/accounts/sign-in-trees', SignInTreesViewSchema, quietInit(read));
 }
 
 /** "Forget this link": the graph's edge only. The account, its sign-in and the login in the browser all stay. */

@@ -214,7 +214,7 @@ governed device, because a tunnel or proxy to `127.0.0.1` is indistinguishable f
 how the request ARRIVED, decided from the carrier: the relay terminates on the host it serves, so any check
 reading a peer address, a `Host` header or a URL would hand a remote phone full control. Every "at the
 machine" decision calls `arrivedOnHost`. **A governed device does nothing until it UNLOCKS the machine with a
-passkey** (owner decision 2026-10-14; on by default, 8 h per device), and while unlocked it may do anything
+passkey** (owner decision 2026-10-14; 8 h per device; a per-device setting since owner ruling 2026-12-17: on for a laptop, off for a phone, chosen by whoever mints the pairing code), and while unlocked it may do anything
 its grants allow with no further prompt — the unlock is the step-up that guards configure and the
 terminal/browser/pairing/secrets uses, unless the owner turns on a per-act step-up. A grant can only
 ever narrow what a credential could already do, a device can only pass on what it holds, and an
