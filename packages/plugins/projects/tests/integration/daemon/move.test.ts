@@ -75,6 +75,17 @@ describe('POST /v1/projects/:id/move', () => {
     expect((await move(old.id, { folder: `${HOME}/work/new` }, ferret('f1') as never)).status).toBe(403);
   });
 
+  test('answers how git worktree repair fared, and takes the person’s "move anyway" as a flag, never as anything else', async () => {
+    const { register, move } = await start();
+    const old = await register(`${HOME}/work/old`, 'Old');
+    const moved = await move(old.id, { folder: `${HOME}/work/new`, confirmDifferent: true });
+    expect(moved.status).toBe(200);
+    expect(moved.json<{ worktrees?: unknown }>().worktrees).toEqual({ repaired: 0, left: 0 });
+    expect((await move(old.id, { folder: `${HOME}/work/old`, confirmDifferent: 'yes' })).status).toBe(400);
+    const again = await move(old.id, { folder: `${HOME}/work/new` });
+    expect(again.json<{ worktrees?: unknown }>().worktrees).toBeUndefined();
+  });
+
   test('a project nobody holds is 404, and a malformed request is 400', async () => {
     const { register, move } = await start();
     const old = await register(`${HOME}/work/old`, 'Old');
