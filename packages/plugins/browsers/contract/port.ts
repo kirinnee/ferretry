@@ -260,6 +260,11 @@ export type BrowserMachineSignInAnswer =
 export interface BrowserClearedSignIn {
   readonly signIn: string;
   readonly nodes: readonly string[];
+  /**
+   * The exact origins each node's recipe is bound to (W1-15), by node id: every step runs only where the page's top-level origin
+   * AND the origin of the document it acts in are one of its node's. A node with none (its recipe needs approval) runs nothing.
+   */
+  readonly hosts: Readonly<Record<string, readonly string[]>>;
 }
 
 /** Accounts' one door to the machine's own window; present for Accounts only. */

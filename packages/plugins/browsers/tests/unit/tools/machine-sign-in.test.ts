@@ -35,11 +35,21 @@ const FORM = facts('site.example', {
   fields: [{ selector: 'input', role: 'password' }],
 });
 const runner: LoginRecoveryPorts['act'] = async (_target, _op, work) => ({ ok: true, value: await work({} as never) });
+const SITE = 'https://site.example';
 const ask = { sessionId: 'f1', page: 'win', identity: 'work', from: 'site.example', origin: 'https://site.example' };
 
 /** One page that shows a login form until the card is answered, then the site; the guide answers from what the page shows. */
 function recoveryWorld(
-  options: { signedIn?: boolean; refuse?: string; raise?: 'asked' | 'filled' | 'refused'; alreadyIn?: boolean } = {},
+  options: {
+    signedIn?: boolean;
+    refuse?: string;
+    raise?: 'asked' | 'filled' | 'refused';
+    alreadyIn?: boolean;
+    /** The host the login form is on (the document the step acts in); the site's own by default. */
+    formUrl?: string;
+    /** The page's top-level origin as the browser says it; `null`: it cannot say. The site's own by default. */
+    top?: string | null;
+  } = {},
 ) {
   const lifetime = new PageLifetime();
   const turns: string[] = [];
@@ -71,9 +81,12 @@ function recoveryWorld(
       pageLifetime: () => lifetime,
       status: async () => ({ state: 'running', pages: [{ id: 'win', identity: 'work' }] }) as never,
       actOnPage: async (_s, _k, _action, guard) => {
-        const current = answered ? facts('site.example') : FORM;
+        const form =
+          options.formUrl === undefined ? FORM : { ...FORM, host: new URL(options.formUrl).host, url: options.formUrl };
+        const current = answered ? facts('site.example') : form;
         const after = await guard?.({
           document: async () => String(answered),
+          origin: async () => (options.top === null ? undefined : (options.top ?? 'https://site.example')),
           host: async () => current.host,
           login: async () => current,
         });
@@ -180,7 +193,7 @@ describe('LoginRecovery.signIn: how a recovery ended', () => {
     const { recovery, control, raised, turns } = recoveryWorld();
     let over = 0;
     const result = await recovery.signIn(
-      { ...ask, cleared: { signIn: 'si_2', nodes: ['si_2'] } },
+      { ...ask, cleared: { signIn: 'si_2', nodes: ['si_2'], hosts: { si_2: [SITE] } } },
       control,
       async () => {
         over += 1;
@@ -195,7 +208,8 @@ describe('LoginRecovery.signIn: how a recovery ended', () => {
 
   it('should go on and raise when the step is a sign-in on the cleared chain (the target or a provider)', async () => {
     const { recovery, control, raised } = recoveryWorld();
-    const result = await recovery.signIn({ ...ask, cleared: { signIn: 'si_9', nodes: ['si_9', 'si_1'] } }, control);
+    const cleared = { signIn: 'si_9', nodes: ['si_9', 'si_1'], hosts: { si_9: [SITE], si_1: [SITE] } };
+    const result = await recovery.signIn({ ...ask, cleared }, control);
     should(result.kind).equal('signed-in');
     should(raised).have.length(1);
   });
@@ -203,6 +217,75 @@ describe('LoginRecovery.signIn: how a recovery ended', () => {
   it('should keep `recover` exactly what it was: the line, and nothing for a page with no wall', async () => {
     const { recovery, control } = recoveryWorld();
     should(await recovery.recover(ask, control)).containEql('signed back in');
+  });
+});
+
+describe('LoginRecovery.signIn: a step runs only on the exact host its recipe is bound to (W1-15)', () => {
+  const bound = (...hosts: string[]) => ({
+    ...ask,
+    cleared: { signIn: 'si_1', nodes: ['si_1'], hosts: { si_1: hosts } },
+  });
+  const stoppedAt = async (host: string, world = recoveryWorld(), cleared = bound(SITE)) => {
+    const result = await world.recovery.signIn(cleared, world.control);
+    should(result.kind).equal('stopped');
+    should(result.say).equal(`unexpected host ${host}`);
+    should(world.raised).eql([]);
+    should(world.turns).eql(['begin', 'release']);
+  };
+
+  it('should run the step when the page and the document are on the listed origin', async () => {
+    const { recovery, control, raised } = recoveryWorld();
+    should((await recovery.signIn(bound(SITE), control)).kind).equal('signed-in');
+    should(raised).have.length(1);
+  });
+
+  it('should STOP and raise nothing after a redirect to a host the recipe does not list', async () => {
+    await stoppedAt(
+      'evil.example',
+      recoveryWorld({ formUrl: 'https://evil.example/login', top: 'https://evil.example' }),
+    );
+  });
+
+  it('should STOP on a subdomain, a look-alike and another port: no parent-domain or wildcard match', async () => {
+    for (const url of [
+      'https://login.site.example/x',
+      'https://site.example.evil.test/x',
+      'https://site.example:8443/x',
+    ])
+      await stoppedAt(new URL(url).host, recoveryWorld({ formUrl: url, top: new URL(url).origin }));
+  });
+
+  it('should STOP on the same host over another scheme, and raise nothing', async () => {
+    const world = recoveryWorld({ formUrl: 'http://site.example/x', top: 'http://site.example' });
+    const result = await world.recovery.signIn(bound(SITE), world.control);
+    should(result.kind).equal('stopped');
+    should(world.raised).eql([]);
+  });
+
+  it("should STOP when the document the step acts in is not the listed origin though the page's top-level origin is", async () => {
+    await stoppedAt('frame.example', recoveryWorld({ formUrl: 'https://frame.example/login' }));
+  });
+
+  it('should STOP when the document is on the listed origin but the top-level origin is not', async () => {
+    await stoppedAt('top.example', recoveryWorld({ top: 'https://top.example' }));
+  });
+
+  it('should STOP when the browser cannot say the top-level origin: an origin nobody told is never a listed one', async () => {
+    await stoppedAt('site.example', recoveryWorld({ top: null }));
+  });
+
+  it('should STOP when the recipe is bound to no host (it needs approval): never widened to the site it is on', async () => {
+    await stoppedAt('site.example', recoveryWorld(), bound());
+  });
+
+  it("should run a raised sign-in only on THAT sign-in's hosts, not on the other nodes' of the chain", async () => {
+    const world = recoveryWorld();
+    const cleared = {
+      signIn: 'si_9',
+      nodes: ['si_9', 'si_1'],
+      hosts: { si_9: [SITE], si_1: ['https://accounts.example'] },
+    };
+    await stoppedAt('site.example', world, { ...ask, cleared });
   });
 });
 
@@ -236,7 +319,7 @@ describe('machineSignIn: the machine opens its OWN window', () => {
     ferret: 'f1',
     profile: 'work',
     host: 'site.example',
-    cleared: { signIn: 'si_1', nodes: ['si_1'] },
+    cleared: { signIn: 'si_1', nodes: ['si_1'], hosts: { si_1: [SITE] } },
   };
 
   it('should open its own page in the named profile at the host, run the recovery on THAT page, and close it', async () => {
