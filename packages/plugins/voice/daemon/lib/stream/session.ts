@@ -518,7 +518,15 @@ export class VoiceStream implements SocketHandler {
     const words = this.held.join(text); // held words are the start of this one: "Our budget for dinner is" + "thirty dollars" is one message
     if (other === SHORT_HOLD || (this.start?.purpose === 'chat' && this.held.holds(words, heardLength, ending))) {
       // Unfinished (or too short to tell): keep listening instead of sending half a sentence. No outcome is settled: the turn is not over.
-      this.held.hold(words, turn, speechEndMs, heardLength, marks.flushStartMs - marks.heardMs, other === SHORT_HOLD);
+      this.held.hold(
+        words,
+        turn,
+        speechEndMs,
+        heardLength,
+        marks.flushStartMs - marks.heardMs,
+        other === SHORT_HOLD,
+        onset,
+      );
       this.parts.log.info('voice.stream.held', { stream: this.parts.streamId, turn });
       this.setWords(words, false);
       this.opened = undefined;
@@ -534,7 +542,7 @@ export class VoiceStream implements SocketHandler {
     if (held === undefined) return;
     if (held.short) return this.expireShort(true); // too short to tell, and nothing followed: never sent from here
     this.phase = 'working';
-    await this.sendWords(held.text, held.turn);
+    await this.sendWords(held.text, held.turn, undefined, { at: held.began });
   }
 
   /**
@@ -558,14 +566,20 @@ export class VoiceStream implements SocketHandler {
   }
 
   /** The tail of a turn: the final words go down AT ONCE (not on the next tick), the phone is proved alive by a nonce issued after the decode, then they are sent (or kept). */
-  private async sendWords(text: string, turn: number, marks?: TurnMarks): Promise<void> {
+  private async sendWords(
+    text: string,
+    turn: number,
+    marks?: TurnMarks,
+    onset?: { readonly at: number | undefined },
+  ): Promise<void> {
     const pausedAfter = this.nonces.last;
     this.setWords(text, true);
     const start = this.start;
     if (start === undefined || start.purpose === 'test' || start.purpose === 'dictate')
       return this.settle({ turn, outcome: 'heard' });
     // A bare stop with nothing to cut is the person stopping the ferret: it goes as stop and wait. Marked only now, when the words go: a held one is not over.
-    const began = this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan);
+    const began =
+      onset !== undefined ? onset.at : this.turnBegan === undefined ? undefined : this.capture.at(this.turnBegan); // a held turn is judged where ITS turn began
     if (this.replyOut.stopsIdle(text, start.purpose, began)) this.deliverer.bareStopped(turn, false, true);
     // Until the phone proves itself the words are still unsent: a close or End now keeps them (once, from `finish`).
     this.held.prove(text, turn);
