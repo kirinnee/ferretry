@@ -6,10 +6,11 @@
  *
  * EVERY WRITE IS THE OWNER'S: a ferret is refused before the body is read (S77, I176).
  */
+import { createHash } from 'node:crypto';
 import {
   CAPABILITIES,
   type CallerGovernance,
-  claimOwnerOnly,
+  claimEveryCallerProof,
   grantRefusalCode,
   isFerretCall,
   ferretOf,
@@ -51,6 +52,9 @@ import {
   loginHintSite,
   PatchTwoFactorKeyRequestSchema,
   PutAccountDefaultRequestSchema,
+  PutAccountSwitchRequestSchema,
+  type AccountSwitchesView,
+  type PutAccountDefaultRequest,
   type PutAccountDefaultResult,
   PutAccountRequestSchema,
   PutSignInRequestSchema,
@@ -63,6 +67,7 @@ import {
   type TwoFactorId,
   TwoFactorIdSchema,
   TwoFactorSeedConfirmingSchema,
+  searchAccounts,
   TwoFactorSeedSavedSchema,
   TwoFactorSeedStagedSchema,
   TwoFactorSeedStageViewSchema,
@@ -70,7 +75,13 @@ import {
   TwoFactorStageIdSchema,
 } from '../../contract/routes/index.ts';
 import { AccountDefaultsNotWritten } from '../adapters/kernel-defaults-writer.ts';
-import { AccountDefaultNotUsable, type AccountDefaults, AccountDefaultsFileBroken } from '../lib/account-defaults.ts';
+import {
+  AccountDefaultNotUsable,
+  type AccountDefaults,
+  AccountDefaultsFileBroken,
+  AccountSwitchUnknown,
+  AccountSwitchArchived,
+} from '../lib/account-defaults.ts';
 import { type AccountDirectory, type AccountListing, type AccountVault, LoginEntryError } from '../lib/accounts.ts';
 import { parseBody } from '../lib/body.ts';
 import { resolveIdentity } from '../lib/identity-graph.ts';
@@ -134,6 +145,7 @@ const ACCOUNT_DEFAULTS_FILE = 'accounts.yaml';
 /**
  * What a ferret is told when it tries to set a place's default account: only the owner does, and how a ferret asks.
  */
+const ACCOUNT_SWITCH_OWNER_ONLY = `${ownerOnlyWords('sets what ferrets may do with an account')}: say which account and why on an agenda item`;
 const ACCOUNT_DEFAULT_OWNER_ONLY = `${ownerOnlyWords('chooses the default account for a place')}: say which account and why on an agenda item, or, where "Ferretry settings" is on, write the line with config_write to ${ACCOUNT_DEFAULTS_FILE}, where it waits for them`;
 
 /** A domain failure's HTTP answer. A damaged store is a 500: the caller did nothing wrong. */
@@ -146,6 +158,7 @@ const STORE_STATUS: Readonly<Record<SecretStoreError['failure'], number>> = {
 
 const LOGIN_STATUS: Readonly<Record<LoginEntryError['refusal'], number>> = {
   unknown_login: 404,
+  account_archived: 409,
   login_exists: 409,
   label_required: 400,
   no_such_field: 400,
@@ -227,8 +240,12 @@ function pathStageId(call: Call): TwoFactorStageId {
 }
 
 /** The listing as a route may answer it: every recipe and proposal masked at READ time, or left out (S78, I133). */
-async function servedAccounts(accounts: AccountDirectory, recipes: RecipeMasking | undefined): Promise<AccountListing> {
-  const listing = await accounts.list();
+async function servedAccounts(
+  accounts: AccountDirectory,
+  recipes: RecipeMasking | undefined,
+  archived: 'hide' | 'include' = 'hide',
+): Promise<AccountListing> {
+  const listing = archived === 'include' ? await accounts.listAll() : await accounts.list();
   if (recipes !== undefined) return await recipes.scrubbedAccounts(listing);
   return {
     accounts: listing.accounts,
@@ -245,9 +262,18 @@ async function servedSignIn(signIn: SignInSummary, recipes: RecipeMasking | unde
   return bare;
 }
 
-async function listAccounts(accounts: AccountDirectory, recipes: RecipeMasking | undefined): Promise<ApiResponse> {
+async function listAccounts(
+  accounts: AccountDirectory,
+  recipes: RecipeMasking | undefined,
+  show: { readonly archived: 'hide' | 'include' | 'only'; readonly q: string },
+): Promise<ApiResponse> {
   try {
-    return jsonResponse({ v: 1, health: 'ready', ...(await servedAccounts(accounts, recipes)) } satisfies AccountList);
+    const listing = await servedAccounts(accounts, recipes, show.archived === 'hide' ? 'hide' : 'include');
+    const kept = listing.accounts.filter(account => show.archived !== 'only' || account.archived === true);
+    const found = searchAccounts({ accounts: kept, signIns: listing.signIns }, show.q);
+    const ids = new Set(found.map(account => account.id));
+    const signIns = listing.signIns.filter(signIn => ids.has(signIn.account));
+    return jsonResponse({ v: 1, health: 'ready', accounts: found, signIns } satisfies AccountList);
   } catch (error) {
     if (!(error instanceof SecretStoreError)) throw error;
     return jsonResponse({
@@ -335,22 +361,50 @@ function widenRefusal(governance: CallerGovernance | undefined): ApiResponse | u
 }
 
 /**
- * Adding or changing a line in a config file a person reads in the owner's name: from a governed device, a passkey
- * proved for `loosen-config` (today's `heldEditRefusal(…, 'confirm')`); at the machine, nothing more (S79).
+ * The subject an `approve-account-default` proof is bound to: `ad_` and 24 hex digits of the SHA-256 of THIS default
+ * (scope, place, key, account), so a proof for one line puts that line into effect and no other.
+ */
+function accountDefaultSubject(change: PutAccountDefaultRequest): `ad_${string}` {
+  return subjectOf([change.scope, change.within ?? null, change.key, change.account]);
+}
+
+/** Turning ONE account to Use automatically is the same lasting act (one gate, never a second): its proof is bound to that account. */
+const accountSwitchSubject = (account: AccountId): `ad_${string}` => subjectOf(['switch', account, 'auto']);
+
+function subjectOf(parts: readonly unknown[]): `ad_${string}` {
+  return `ad_${createHash('sha256').update(JSON.stringify(parts)).digest('hex').slice(0, 24)}`;
+}
+
+/**
+ * Adding or changing a default ("Use automatically") is a lasting act and asks a fresh passkey from EVERY caller
+ * (owner ruling 2026-12-17), whatever the unlock or `stepUpOnActions` say: the proof is bound to this one default, the
+ * machine's admin token included. Removing a line never gets here.
  *
  * THE PROOF IS CLAIMED HERE, before the write, never read off the admission snapshot and spent after: of two requests
  * admitted on one proof exactly one writes. No restore — a write that then fails has used the proof up. Gate's
- * `claimOwnerOnly` takes it, because the write below is itself a loosening that Gate's config judge rules on, and that
- * judge accepts a standing whose proof an owner-only act already claimed without taking a second one (the loosening
- * rides on this claim). The refusal is still today's, naming `loosen-config`; the machine claims nothing.
+ * `claimEveryCallerProof` takes it and marks it, so the write's own loosening (Gate's config judge) rides on this claim.
+ * The admin token at the machine holds no passkey, so it is refused in words that say to do it from the app; the
+ * generic `PUT /v1/config/file` holds such a line the same way.
  */
-function heldEditRefusal(call: Call): ApiResponse | undefined {
-  if (call.governance?.governed !== true) return undefined;
-  if (claimOwnerOnly(call, `put a default account into ${ACCOUNT_DEFAULTS_FILE}`) === undefined) return undefined;
-  return stepUpRequired(`putting this change to ${ACCOUNT_DEFAULTS_FILE} into effect needs a passkey confirmation`, {
+function defaultProofRefusal(call: Call, change: PutAccountDefaultRequest): ApiResponse | undefined {
+  return proofRefusal(call, accountDefaultSubject(change), 'choosing a default account');
+}
+
+function proofRefusal(call: Call, subject: `ad_${string}`, what: string): ApiResponse | undefined {
+  if (claimEveryCallerProof(call, STEP_UP_ACTS.approveAccountDefault, subject)) return undefined;
+  if (call.governance?.governed !== true)
+    return jsonResponse(
+      {
+        error: `${what} needs a passkey, which this machine cannot prove: do it from the app on a paired device (the "Use automatically" button), where you confirm it with your passkey`,
+        code: 'forbidden',
+      },
+      403,
+    );
+  return stepUpRequired('using this account automatically needs a passkey confirmation for this one choice', {
     capability: 'secrets',
     axis: 'configure',
-    act: 'loosen-config',
+    act: 'approve-account-default',
+    subject,
   });
 }
 
@@ -432,7 +486,13 @@ export function accountRoutes(deps: AccountRoutesDeps) {
     // worked, every username and place. A ferret reads `/v1/accounts/hint` instead.
     'GET /v1/accounts': async (call: Call) => {
       ownerOnly(call, 'list the accounts');
-      return await listAccounts(accounts, deps.recipes);
+      // The owner's list: `?archived=include|only` shows archived accounts (the default hides them), `?q=` searches
+      // names, labels, tags, kinds and hosts and never a value.
+      const archived = call.request.query.get('archived')?.[0];
+      return await listAccounts(accounts, deps.recipes, {
+        archived: archived === 'include' || archived === 'only' ? archived : 'hide',
+        q: call.request.query.get('q')?.[0] ?? '',
+      });
     },
     'GET /v1/accounts/hint': async (call: Call) =>
       jsonResponse(await accountHint(deps, call.request.query.get('site')?.[0] ?? '', callingSession(call))),
@@ -521,7 +581,8 @@ export function accountRoutes(deps: AccountRoutesDeps) {
       return { id: signIn, removed: true };
     }),
     // THE DEFAULT ACCOUNT FOR A PLACE (S79, S80). A ferret is refused before the body is read. From a paired device,
-    // ADDING OR CHANGING a line needs the passkey step-up for loosening a configuration file; REMOVING one
+    // ADDING OR CHANGING a line needs a fresh `approve-account-default` passkey bound to that line,
+    // from EVERY caller (the machine's admin token is refused, in words saying to use the app); REMOVING one
     // (`account: null`) only takes away and asks the grant alone, never a passkey. So the boundary admits the route as
     // a narrowing and the handler judges a widen inside.
     'PUT /v1/accounts/defaults':
@@ -531,7 +592,7 @@ export function accountRoutes(deps: AccountRoutesDeps) {
             if (isFerretCall(call)) throw new ApiError(403, ACCOUNT_DEFAULT_OWNER_ONLY, OWNER_ONLY_CODE);
             const change = await parseBody(call.request, PutAccountDefaultRequestSchema);
             const removes = change.account === null;
-            const refused = removes ? undefined : (widenRefusal(call.governance) ?? heldEditRefusal(call));
+            const refused = removes ? undefined : (widenRefusal(call.governance) ?? defaultProofRefusal(call, change));
             if (refused !== undefined) return refused;
             try {
               const written = await defaults.set(change, change.account);
@@ -545,9 +606,64 @@ export function accountRoutes(deps: AccountRoutesDeps) {
               return reraise(error);
             }
           }) satisfies Handler),
+    // THE ACCOUNT SWITCH (W1-10): what ferrets may do with each account. Reading it is the owner's; setting it to Use
+    // automatically claims the SAME `approve-account-default` passkey as a default line, bound to this one account, and is
+    // refused to the machine's admin token; Ask first and Never only narrow and ask the grant alone.
+    'GET /v1/accounts/switches':
+      defaults === undefined
+        ? unavailable('cannot read account switches yet')
+        : owned('see what ferrets may do with each account', async () => await defaults.switches()),
+    'PUT /v1/accounts/:id/switch':
+      defaults === undefined
+        ? unavailable('cannot write account switches yet')
+        : ((async (call: Call) => {
+            if (isFerretCall(call)) throw new ApiError(403, ACCOUNT_SWITCH_OWNER_ONLY, OWNER_ONLY_CODE);
+            const id = pathAccountId(call);
+            const { switch: value } = await parseBody(call.request, PutAccountSwitchRequestSchema);
+            const now = await defaults.switches();
+            // Already in effect (an account the owner marked "always use" before the switch existed): nothing changes, so no passkey.
+            if (value === now.switches[id]) return jsonResponse(now satisfies AccountSwitchesView);
+            const refused =
+              value === 'auto'
+                ? (widenRefusal(call.governance) ??
+                  proofRefusal(call, accountSwitchSubject(id), 'using an account automatically'))
+                : undefined;
+            if (refused !== undefined) return refused;
+            try {
+              return jsonResponse((await defaults.setSwitch(id, value)) satisfies AccountSwitchesView);
+            } catch (error) {
+              if (error instanceof AccountSwitchUnknown) throw new ApiError(404, error.message, 'unknown_login');
+              if (error instanceof AccountSwitchArchived) throw new ApiError(409, error.message, 'account_archived');
+              if (error instanceof AccountDefaultsFileBroken)
+                throw new ApiError(409, error.message, 'defaults_file_invalid');
+              if (error instanceof AccountDefaultsNotWritten)
+                throw new ApiError(409, error.message, error.outcome === 'held' ? 'held_for_owner' : 'conflict');
+              return reraise(error);
+            }
+          }) satisfies Handler),
     'PUT /v1/accounts/:id': owned('change an account', async call => {
       const id = pathAccountId(call);
       return await accounts.putAccount(id, await parseBody(call.request, PutAccountRequestSchema));
+    }),
+    // ARCHIVE (W3-1): hides the account from ferrets and the default list. Only ever narrows, so no passkey; the switch is
+    // stepped down first so no path leaves it Use automatically. Unarchive returns it to Ask first and refuses if that
+    // step-down cannot be written: it must never come back automatic.
+    'POST /v1/accounts/:id/archive': owned('archive an account', async call => {
+      const id = pathAccountId(call);
+      await deps.defaults?.stepDown(id).catch(() => undefined);
+      return await accounts.archive(id);
+    }),
+    'POST /v1/accounts/:id/unarchive': owned('unarchive an account', async call => {
+      const id = pathAccountId(call);
+      try {
+        await deps.defaults?.stepDown(id);
+      } catch (error) {
+        if (error instanceof AccountDefaultsFileBroken) throw new ApiError(409, error.message, 'defaults_file_invalid');
+        if (error instanceof AccountDefaultsNotWritten)
+          throw new ApiError(409, error.message, error.outcome === 'held' ? 'held_for_owner' : 'conflict');
+        throw error;
+      }
+      return await accounts.unarchive(id);
     }),
     'POST /v1/accounts/:id/rename': owned('rename an account', async call => {
       const id = pathAccountId(call);

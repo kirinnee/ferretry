@@ -31,8 +31,11 @@ import {
   PutAccountDefaultRequestSchema,
   type PutAccountDefaultResult,
   PutAccountDefaultResultSchema,
+  type AccountSwitchesView,
+  AccountSwitchesViewSchema,
   type PutAccountRequest,
   PutAccountRequestSchema,
+  PutAccountSwitchRequestSchema,
   type PutSignInRequest,
   PutSignInRequestSchema,
   RemovedAccountSchema,
@@ -54,6 +57,7 @@ import {
   TwoFactorSeedStageViewSchema,
   type TwoFactorStageId,
 } from '../../../contract/routes/index.ts';
+import type { AccountSwitch } from '../../../contract/wire.ts';
 import { quietInit, type ReadMode } from '../../lib/step-up-refusal.ts';
 import type { AccountsClient } from '../../shell.tsx';
 
@@ -85,6 +89,16 @@ export async function putAccount(
 
 export async function removeAccount(client: AccountsClient, id: AccountId): Promise<void> {
   await ask(client, 'DELETE /v1/accounts/:id', RemovedAccountSchema, { params: { id } });
+}
+
+/** Hides the account from ferrets and the default list; only ever narrows, so no passkey. */
+export async function archiveAccount(client: AccountsClient, id: AccountId): Promise<AccountSummary> {
+  return await ask(client, 'POST /v1/accounts/:id/archive', AccountSummarySchema, { params: { id }, body: {} });
+}
+
+/** Brings it back to Ask first (never Use automatically). */
+export async function unarchiveAccount(client: AccountsClient, id: AccountId): Promise<AccountSummary> {
+  return await ask(client, 'POST /v1/accounts/:id/unarchive', AccountSummarySchema, { params: { id }, body: {} });
 }
 
 export async function addSignIn(client: AccountsClient, id: AccountId, body: AddSignInRequest): Promise<SignInSummary> {
@@ -198,12 +212,40 @@ export async function readAccounts(client: AccountsClient, read: ReadMode = {}):
   return await ask(client, 'GET /v1/accounts', AccountListSchema, quietInit(read));
 }
 
+/**
+ * The OWNER'S full list: archived accounts too, each marked `archived`. Only the Accounts screen reads this (it filters the
+ * archived ones out of its default view); every other reader takes {@link readAccounts}, which leaves them out.
+ */
+export async function readAccountsWithArchived(client: AccountsClient, read: ReadMode = {}): Promise<AccountList> {
+  return await ask(client, 'GET /v1/accounts', AccountListSchema, {
+    query: { archived: 'include' },
+    ...quietInit(read),
+  });
+}
+
 export async function putAccountDefault(
   client: AccountsClient,
   body: PutAccountDefaultRequest,
 ): Promise<PutAccountDefaultResult> {
   return await ask(client, 'PUT /v1/accounts/defaults', PutAccountDefaultResultSchema, {
     body: PutAccountDefaultRequestSchema.parse(body),
+  });
+}
+
+/** Every account's switch in effect (W1-10), by handle: the owner's entry, else the upgrade reading. */
+export async function readAccountSwitches(client: AccountsClient): Promise<AccountSwitchesView> {
+  return await ask(client, 'GET /v1/accounts/switches', AccountSwitchesViewSchema);
+}
+
+/** Sets what ferrets may do with one account. Use automatically takes the owner's passkey; the others never do. */
+export async function putAccountSwitch(
+  client: AccountsClient,
+  id: AccountId,
+  value: AccountSwitch,
+): Promise<AccountSwitchesView> {
+  return await ask(client, 'PUT /v1/accounts/:id/switch', AccountSwitchesViewSchema, {
+    params: { id },
+    body: PutAccountSwitchRequestSchema.parse({ switch: value }),
   });
 }
 

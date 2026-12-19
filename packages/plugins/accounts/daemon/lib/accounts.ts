@@ -54,7 +54,11 @@ import {
   type TwoFactorKeyRecord,
   type TwoFactorKeySummary,
   foldObservation,
+  kindPartsOf,
+  normalisedTag,
+  organisingOf,
   recipeRenamed,
+  upgradedKind,
   sealedNamesOf,
   twoFactorKeySummaryOf,
 } from '../../contract/routes/index.ts';
@@ -67,6 +71,7 @@ import {
   type SecretVaultDocument,
 } from './seal.ts';
 import type { RecipeAsk, RecipeGuard } from './secrets/login-recipes.ts';
+import { appliedKindParts, holdsKindParts, KindPartsRefused, type SealRole } from './account-kinds.ts';
 import { providerOwnSignIn } from './provider-hosts.ts';
 import { totpCode } from './totp.ts';
 
@@ -85,6 +90,7 @@ export interface LoginIndexStore {
 /** Why a change to an account or sign-in was refused: each is a different thing for the person to do. */
 export type LoginRefusal =
   | 'unknown_login'
+  | 'account_archived'
   | 'login_exists'
   | 'label_required'
   | 'no_such_field'
@@ -112,8 +118,14 @@ export class LoginEntryError extends Error {
 }
 
 /** A FRESH sealed name for one value of one field: the account's immutable key, the field, a random generation. */
-function freshSealedName(key: string, role: 'password' | 'totp'): string {
-  return `${key}_${role === 'password' ? 'PASSWORD' : 'TOTP'}_${randomBytes(4).toString('hex').toUpperCase()}`;
+function freshSealedName(key: string, role: SealRole): string {
+  return `${key}_${role.toUpperCase()}_${randomBytes(4).toString('hex').toUpperCase()}`;
+}
+
+/** An archived account is hidden from ferrets entirely: nothing is typed from it, whoever asks (W3-1). */
+function refuseArchived(account: Pick<AccountRecord, 'label' | 'archivedAt'>): void {
+  if (account.archivedAt !== undefined)
+    throw new LoginEntryError('account_archived', `${account.label} is archived, so nothing is typed from it`);
 }
 
 /** A fresh immutable account key: 96 random bits. */
@@ -236,7 +248,7 @@ export interface AccountDirectoryOptions {
   readonly newKey?: () => string;
   readonly newSignInId?: () => SignInId;
   readonly newTwoFactorId?: () => string;
-  readonly newSealedName?: (key: string, role: 'password' | 'totp') => string;
+  readonly newSealedName?: (key: string, role: SealRole) => string;
   readonly lock?: LoginStoreLock;
   /** What a merge moves a sealed value with. Absent: a merge that would move one is refused. */
   readonly seals?: AccountSealPort;
@@ -264,15 +276,30 @@ export interface KeyedAccountListing extends AccountListing {
 }
 
 /** The listing of one committed index document: accounts by label, sign-ins in their account's order. */
-function listingOf(document: Pick<AccountIndexDocument, 'accounts' | 'signIns'>): KeyedAccountListing {
+function listingOf(
+  document: Pick<AccountIndexDocument, 'accounts' | 'signIns'>,
+  archived: 'hide' | 'include',
+): KeyedAccountListing {
+  const shown = (account: AccountRecord): boolean => archived === 'include' || account.archivedAt === undefined;
   const accounts = Object.entries(document.accounts)
+    .filter(([, account]) => shown(account))
     .map(([id, account]) => accountSummary(id, account, document.signIns))
     .sort((left, right) => left.label.localeCompare(right.label) || left.id.localeCompare(right.id));
   const order = new Map(accounts.map((account, index) => [account.id, index]));
+  const hidden = new Set(
+    Object.values(document.accounts)
+      .filter(account => !shown(account))
+      .map(account => account.key),
+  );
   const signIns = Object.entries(document.signIns)
+    .filter(([, signIn]) => !hidden.has(signIn.account))
     .map(([id, signIn]) => signInSummary(id, signIn, document.accounts, document.signIns))
     .sort((left, right) => (order.get(left.account) ?? 0) - (order.get(right.account) ?? 0));
-  const keys = new Map(Object.entries(document.accounts).map(([handle, account]) => [handle, account.key]));
+  const keys = new Map(
+    Object.entries(document.accounts)
+      .filter(([, account]) => shown(account))
+      .map(([handle, account]) => [handle, account.key]),
+  );
   return { accounts, signIns, keys };
 }
 
@@ -298,6 +325,8 @@ function accountSummary(
   return {
     id,
     label: account.label,
+    ...kindPartsOf(account),
+    ...organisingOf(account),
     ...(account.username === undefined ? {} : { username: account.username }),
     fields: { password: account.seals.password !== undefined },
     factors,
@@ -404,7 +433,7 @@ export class AccountDirectory {
   private readonly newKey: () => string;
   private readonly newSignInId: () => SignInId;
   private readonly newTwoFactorId: () => string;
-  private readonly newSealedName: (key: string, role: 'password' | 'totp') => string;
+  private readonly newSealedName: (key: string, role: SealRole) => string;
   private readonly seals: AccountSealPort | undefined;
   private repointDefaults: ((changes: readonly AccountDefaultsRepoint[]) => Promise<void>) | undefined;
   private followRules: ((after: KeyedAccountListing) => Promise<void>) | undefined;
@@ -442,7 +471,11 @@ export class AccountDirectory {
     this.followRules = follow;
   }
 
-  /** Every account by label, and every sign-in. Raises `SecretStoreError` when it cannot tell — never an empty list. */
+  /**
+   * Every ACTIVE account by label, and every sign-in of one. An archived account is left out (W3-1): this is the listing
+   * a ferret's hint, a fill, a rule and the sign-in tree read, so an archived account is never offered to any of them.
+   * Raises `SecretStoreError` when it cannot tell — never an empty list.
+   */
   async list(): Promise<AccountListing> {
     const { accounts, signIns } = await this.keyedList();
     return { accounts, signIns };
@@ -450,9 +483,19 @@ export class AccountDirectory {
 
   /** {@link list}, with each account's immutable key: what a standing sign-in rule pins and checks. */
   async keyedList(): Promise<KeyedAccountListing> {
+    return await this.read('hide');
+  }
+
+  /** The OWNER'S listing: archived accounts too (each says `archived`). Only the owner's own routes read this. */
+  async listAll(): Promise<AccountListing> {
+    const { accounts, signIns } = await this.read('include');
+    return { accounts, signIns };
+  }
+
+  private async read(archived: 'hide' | 'include'): Promise<KeyedAccountListing> {
     const { document } = await this.documents.read();
     await this.documents.readSealed();
-    return listingOf(document);
+    return listingOf(document, archived);
   }
 
   /**
@@ -504,7 +547,7 @@ export class AccountDirectory {
       await this.documents.commit(next);
       if (sealed !== undefined) await this.sweep(next, staged);
       await this.followDefaults(read.document.accounts, next.accounts, draft.repoints);
-      await this.followRules?.(listingOf(next)).catch(() => undefined);
+      await this.followRules?.(listingOf(next, 'hide')).catch(() => undefined);
       return result;
     });
   }
@@ -537,7 +580,7 @@ export class AccountDirectory {
   }
 
   /** Seals `value` for `role` of `account` under a fresh name, staged in the draft; answers the name. */
-  async seal(draft: AccountDraft, key: string, role: 'password' | 'totp', value: string, previous?: string) {
+  async seal(draft: AccountDraft, key: string, role: SealRole, value: string, previous?: string) {
     const name = this.newSealedName(key, role);
     const before = previous === undefined ? undefined : draft.sealed.entries[previous];
     draft.added[name] = {
@@ -603,9 +646,35 @@ export class AccountDirectory {
     else if (change.password !== undefined)
       seals.password = await this.seal(draft, key, 'password', change.password, existing?.seals.password);
     const username = change.username === undefined ? existing?.username : (change.username ?? undefined);
-    const { username: _username, ...rest } = existing ?? { key, seals: {}, createdAt: draft.at };
+    const parts = await appliedKindParts(existing, change, (role, value, previous) =>
+      this.seal(draft, key, role, value, previous),
+    ).catch((error: unknown) => {
+      if (error instanceof KindPartsRefused) throw new LoginEntryError(error.why, error.message);
+      throw error;
+    });
+    const {
+      username: _username,
+      kind: _kind,
+      extras: _extras,
+      recoveryCodes: _codes,
+      note: _note,
+      tags: _tags,
+      favourite: _favourite,
+      ...rest
+    } = existing ?? { key, seals: {}, createdAt: draft.at };
+    // One spelling each, whoever calls: the wire schema already does this, and the store does not rely on it.
+    const tags =
+      change.tags === undefined
+        ? existing?.tags
+        : change.tags === null
+          ? undefined
+          : [...new Set(change.tags.map(normalisedTag).filter(tag => tag !== ''))];
+    const favourite = change.favourite === undefined ? existing?.favourite : change.favourite ? true : undefined;
     const next: AccountRecord = {
       ...rest,
+      ...parts,
+      ...(tags === undefined || tags.length === 0 ? {} : { tags }),
+      ...(favourite === true ? { favourite: true as const } : {}),
       key,
       label: change.label ?? (existing?.label as string),
       ...(username === undefined ? {} : { username }),
@@ -998,6 +1067,11 @@ export class AccountDirectory {
             `a sign-in of ${keep.label} would sign in via itself; change its method first`,
           );
       }
+      if (holdsKindParts(from))
+        throw new LoginEntryError(
+          'merge_refused',
+          `${from.label} keeps extra fields, recovery codes or a note; move them to ${keep.label} first`,
+        );
       const seals = await this.mergedSeals(draft, keep, from);
       const factors = await this.mergedFactors(draft, keep, from);
       const apart = [...new Set([...(keep.apartFrom ?? []), ...(from.apartFrom ?? [])])].filter(
@@ -1103,6 +1177,46 @@ export class AccountDirectory {
       updatedAt: draft.at,
     };
     return to;
+  }
+
+  /**
+   * THE ONE-TIME KINDS UPGRADE (W3-1): every account with no kind written down gets one — an API key when it holds only
+   * a token ({@link upgradedKind}), otherwise a login. Nothing is dropped and a sealed field stays sealed (only the
+   * `kind` word is added). The marker is set only after the write, so a failure tries again at the next start; a rerun
+   * finds every account already marked and writes nothing.
+   */
+  async upgradeKinds(marker: { done(): Promise<boolean>; mark(): Promise<void> }): Promise<void> {
+    if (await marker.done()) return;
+    await this.transact(draft => {
+      for (const [handle, account] of Object.entries(draft.accounts)) {
+        if (account.kind !== undefined) continue;
+        const hasSignIns = signInsOf(draft.signIns, account.key).length > 0;
+        draft.accounts[handle] = { ...account, kind: upgradedKind({ ...account, hasSignIns }) };
+      }
+    });
+    await marker.mark();
+  }
+
+  /**
+   * ARCHIVE (W3-1): hides the account from ferrets and from the default list. The caller writes its switch down FIRST (so
+   * no path leaves it Use automatically); this marks it. Archiving twice is the same answer.
+   */
+  async archive(id: AccountId): Promise<AccountSummary> {
+    return await this.transact(draft => {
+      const account = this.accountIn(draft, id);
+      if (account.archivedAt === undefined)
+        draft.accounts[id] = { ...account, archivedAt: draft.at, updatedAt: draft.at };
+      return accountSummary(id, draft.accounts[id] as AccountRecord, draft.signIns);
+    });
+  }
+
+  /** Brings an archived account back to the list. What ferrets may then do is the caller's: it returns to Ask first. */
+  async unarchive(id: AccountId): Promise<AccountSummary> {
+    return await this.transact(draft => {
+      const { archivedAt: _archived, ...rest } = this.accountIn(draft, id);
+      draft.accounts[id] = { ...rest, updatedAt: draft.at };
+      return accountSummary(id, draft.accounts[id] as AccountRecord, draft.signIns);
+    });
   }
 
   /** "THESE ARE NOT ONE ACCOUNT": each account's key in the other's `apartFrom`, so look-alike leaves the pair out. */
@@ -1326,8 +1440,16 @@ export function narrowAccountVault(vault: AccountVault): {
  * other seed), and — for a name that is neither, which `sealedNamesOf` never yields today — `totp:<the sealed name>`,
  * so every value still gets a key of its own and is never left unmasked by sharing one.
  */
-export function maskRoleOf(account: Pick<AccountRecord, 'seals' | 'factors'>, name: string): string {
+export function maskRoleOf(
+  account: Pick<AccountRecord, 'seals' | 'factors'> & Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note'>>,
+  name: string,
+): string {
   if (name === account.seals.password) return 'password';
+  const extra = account.extras?.find(field => field.seal === name);
+  if (extra !== undefined) return `extra:${extra.id}`;
+  const code = account.recoveryCodes?.findIndex(each => each.seal === name) ?? -1;
+  if (code !== -1) return `code:${String(code)}`;
+  if (name === account.note?.seal) return 'note';
   const seeded = (account.factors ?? []).filter(key => key.kind === 'totp' && key.seal !== undefined);
   const position = seeded.findIndex(key => key.kind === 'totp' && key.seal === name);
   return position === 0 ? 'totp' : `totp:${seeded[position]?.id ?? name}`;
@@ -1351,8 +1473,42 @@ const foldedUsername = (username: string): string => username.trim().normalize('
 export class AccountVault implements AccountSealPort {
   private readonly documents: AccountDocuments;
 
-  constructor(index: LoginIndexStore, sealed: SecretDocumentStore, cipher: SecretCipherPort) {
+  /** `lock` and `clock`: what crossing off a recovery code needs (the same lock every change of the store takes). */
+  constructor(
+    index: LoginIndexStore,
+    sealed: SecretDocumentStore,
+    cipher: SecretCipherPort,
+    private readonly crossOff: { readonly lock: LoginStoreLock; readonly clock: ClockPort } | undefined = undefined,
+  ) {
     this.documents = new AccountDocuments(index, sealed, cipher);
+  }
+
+  /**
+   * The next recovery code an account has not used, opened inside the use boundary AND CROSSED OFF BEFORE IT IS HANDED
+   * ON: the mark is committed first, so a code can be typed once and a failure after this point loses a code rather than
+   * allowing a second use. Under the store's lock, so two typings never take the same code.
+   */
+  async useRecoveryCode(id: AccountId): Promise<string> {
+    if (this.crossOff === undefined)
+      throw new LoginEntryError('no_such_field', 'this daemon cannot cross a code off, so it types none');
+    const { lock, clock } = this.crossOff;
+    return await lock.run(async () => {
+      const { document } = await this.documents.read();
+      const account = Object.hasOwn(document.accounts, id) ? document.accounts[id] : undefined;
+      if (account === undefined) throw new LoginEntryError('unknown_login', `there is no account ${id}`);
+      refuseArchived(account);
+      const codes = account.recoveryCodes ?? [];
+      const at = codes.findIndex(code => code.usedAt === undefined);
+      if (at === -1) throw new LoginEntryError('no_such_field', `${account.label} has no recovery code left`);
+      const value = await this.open((codes[at] as { readonly seal: string }).seal);
+      if (value === undefined) throw new LoginEntryError('no_such_field', `${account.label} has lost a recovery code`);
+      const crossed = codes.map((code, index) => (index === at ? { ...code, usedAt: clock.now() } : code));
+      await this.documents.commit({
+        ...document,
+        accounts: { ...document.accounts, [id]: { ...account, recoveryCodes: crossed } },
+      });
+      return value;
+    });
   }
 
   /**
@@ -1403,6 +1559,7 @@ export class AccountVault implements AccountSealPort {
     const { document } = await this.documents.read();
     const account = Object.hasOwn(document.accounts, id) ? document.accounts[id] : undefined;
     if (account === undefined) throw new LoginEntryError('unknown_login', `there is no account ${id}`);
+    refuseArchived(account);
     if (role === 'username') {
       if (account.username === undefined)
         throw new LoginEntryError('no_such_field', `${account.label} has no username saved`);

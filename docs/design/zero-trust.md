@@ -393,10 +393,17 @@ cost stated below.
   (`add-device` / `widen-device`), so the prompt names the act. The machine itself (the admin token
   over loopback) is never asked.
 - **The per-act step-up remains as an option** (`stepUpOnActions`, off by default). When the owner turns
-  it on, the acts below ask for a passkey again inside an unlock, for `stepUpWindowMinutes`. A machine
-  with the unlock turned off asks per act for a `configure` only; a plain `use` (a read included) asks a passkey
-  only when `stepUpOnActions` is on, so a machine with both switches off asks none for it (the device key alone
-  governs, an accepted trade-off).
+  it on, the acts below ask for a passkey again inside an unlock, for `stepUpWindowMinutes`. **A machine
+  with the unlock turned off asks nothing more per act** (owner ruling 2026-12-17: turning the unlock off must
+  not mean "a passkey on every act"); a plain `use` and a `configure` ask a passkey only when `stepUpOnActions`
+  is on, so a machine with both switches off asks none for them (the device key alone governs, an accepted
+  trade-off) — except the lasting acts, which always ask (below).
+- **The lasting acts always ask** (owner ruling 2026-12-17, "Always a passkey"). Saving a code seed (`add-2fa-key`),
+  approving a plugin (`approve-plugin`, bound to the plugin and the hash read), installing from a catalog, moving a ferret to another machine (`relocate-ferret`, asked on each machine), and
+  choosing "Use automatically" for an account (`approve-account-default`, bound to that one line, asked of every
+  caller: the machine's own admin token has no passkey, so the CLI is refused and it is done from the app) want a passkey
+  proved for that act whatever the unlock and strength settings say, because each one outlives the moment it is done in. Marking a secret In every terminal and
+  revealing or exporting one will join them when built.
 
 The acts a per-act step-up covers, when it is asked for:
 
@@ -856,8 +863,8 @@ fail-closed path; and the audit record for every change.
   page can forge an attestation): a new device registers its first passkey, then unlocks with it. Every
   browser is asked, on the host too (B4).
 - **The unlock is the step-up.** `StepUpService.held` — the witness the boundary asks — answers yes for a
-  device inside its unlock unless `asksStepUpPerAction` (the owner turned `stepUpOnActions` on, or the
-  unlock off) — and a plain `use` skips the question unless `stepUpOnActions` is on (`useAsksStepUp`, one rule in Gate) —
+  device inside its unlock — and with the unlock off — unless `asksStepUpPerAction` (the owner turned
+  `stepUpOnActions` on; the unlock being off no longer counts, owner ruling 2026-12-17) — and a plain `use` skips the question unless `stepUpOnActions` is on (`useAsksStepUp`, one rule in Gate) —
   so every step-up-gated act is served with no further prompt. `spend` never spends an
   unlock. An unlock also records a per-act step-up for its `appSession`, so a machine that asks per act
   does not ask again for the act that follows the unlock at once.

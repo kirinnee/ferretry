@@ -1,2 +1,2 @@
 kind	path	limit	expires	reason
-oversize	daemon/lib/accounts.ts	1517	2026-12-31	one accounts module; split by concern when next touched; renewed 2026-12-18: split tracked
+oversize	daemon/lib/accounts.ts	1700	2027-01-31	one accounts module; W3-1 part 2 added archive, tags and the owner-wide listing; split listing/summary and kinds out of it when next touched
