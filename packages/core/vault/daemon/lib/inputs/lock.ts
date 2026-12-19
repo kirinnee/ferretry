@@ -24,8 +24,8 @@ import { identityOf, placeOf } from './login-observer.ts';
  *   or this site, or an act on this page (or on a tab sharing its storage on its site) since the card was raised.
  * - Every long lock says its own cause (`InputLockReason`), so the owner reads why.
  * - A `private` value shows as it is typed: never short.
- * - A `plain` value and a one-time `code` are not held at all ({@link heldFromView}): the ferret may see both, so a
- *   lock would hide nothing it is not allowed to read. A card with a `code` beside a `secret` is locked for the
+ * - A `plain` value and a one-time `code` are not held at all ({@link heldFromView}): a plain value the ferret may see, and a code is masked from every read
+ *   in the redaction window instead (`maskedFromReads`), so a lock would add nothing. A card with a `code` beside a `secret` is locked for the
  *   secret alone, by the rules above.
  */
 

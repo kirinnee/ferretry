@@ -254,7 +254,7 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   },
   {
     name: 'terminal_request_input',
-    description: `Ask the owner to type ONE value into a terminal as an input: secret (a password; ALWAYS for sudo), code (a 2FA, email, SMS or device code; you see it), private (shows, not one-time) or plain (you see it). Returns ${INPUT_CARD}; then input_wait.`,
+    description: `Ask the owner to type ONE value into a terminal as an input: secret (a password; ALWAYS for sudo), code (a 2FA, email, SMS or device code; typed for you, never shown to you), private (shows, not one-time) or plain (you see it). Returns ${INPUT_CARD}; then input_wait.`,
     inputSchema: object(
       {
         name: NAME,
@@ -737,7 +737,7 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'browser_request_input',
     description:
-      'Ask the owner for a login form in ONE input; the daemon types each field: plain (an e-mail you see), secret (a password) or code (a 2FA, email or SMS code). Then input_wait. Next page: a new input with chain.',
+      'Ask the owner for a login form in ONE input; the daemon types each field: plain (an e-mail you see), secret (a password) or code (a 2FA, email or SMS code; typed for you, never shown to you). Then input_wait. Next page: a new input with chain.',
     inputSchema: object(
       {
         name: NAME,

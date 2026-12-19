@@ -538,3 +538,77 @@ describe('W1-22: a code the owner types never reaches the ferret', () => {
     should(w.values.scrub(SESSION, `the page shows ${TYPED}`)).not.containEql(TYPED);
   });
 });
+
+describe('W1-22 fix 1: the card promises "the ferret never sees it" only where the reader is proved', () => {
+  const NEVER = 'never sees it';
+  const OTP_RAISE: InputRaise = {
+    target: { kind: 'terminal', key: 'dev' },
+    prompt: 'the script wants the verification code',
+    sensitivity: 'code',
+    submit: 'owner-default',
+  };
+  /** An echoing "Verification code:" prompt: a code, since a code may echo. */
+  const otp = (over: Parameters<typeof terminal>[0] = {}) =>
+    terminal({
+      foreground: { pid: 11, pgid: 11, comm: 'bash', argv: 'bash ./get-code.sh' },
+      echo: 'on',
+      promptLine: 'Verification code:',
+      program: 'bash',
+      recognisedConsumer: false,
+      ...over,
+    });
+  const cardOf = async (facts: InputTargetFacts, over: { codeProgram?: boolean; tainted?: boolean } = {}) => {
+    const w = world({ facts, ...(over.tainted === undefined ? {} : { tainted: over.tainted }) });
+    w.state.codeProgram = over.codeProgram ?? false;
+    await w.service.raise(SESSION, facts.kind === 'page' ? CODE_RAISE : OTP_RAISE);
+    const request = await w.pending();
+    return {
+      risk: request.risk ?? { level: 'red' as const, reason: 'no risk on the card' },
+      ask: w.cards[0]?.ask ?? '',
+    };
+  };
+
+  it('should flag a code at a terminal reader that is not a known program amber, never "never sees it"', async () => {
+    const { risk, ask } = await cardOf(otp());
+
+    should(risk.level).equal('amber');
+    should(risk.reason).startWith('The program reading the terminal is a bare shell');
+    should(risk.reason).not.containEql(NEVER);
+    should(ask).not.containEql(NEVER);
+  });
+
+  it('should flag a code at a program it could not prove as Unverified, and one that is not reading a line as a relay', async () => {
+    const unverified = await cardOf(otp({ program: undefined, trustedProgram: undefined }));
+    const relay = await cardOf(otp({ recognisedConsumer: true, canonical: false }));
+
+    should(unverified.risk.reason).startWith('Unverified: Ferretry could not prove');
+    should(relay.risk.reason).startWith('The terminal is not reading a line');
+    for (const card of [unverified, relay]) {
+      should(card.risk.level).equal('amber');
+      should(card.risk.reason).not.containEql(NEVER);
+      should(card.ask).not.containEql(NEVER);
+    }
+  });
+
+  it('should keep "never sees it" for a recognised reader and for a proved code program, whether the code echoes or not', async () => {
+    const known = await cardOf(otp({ recognisedConsumer: true }));
+    const proved = await cardOf(otp({ echo: 'off' }), { codeProgram: true });
+
+    for (const card of [known, proved]) {
+      should(card.risk).eql({ level: 'neutral', reason: 'One-time code: the ferret never sees it.' });
+      should(card.ask).containEql(NEVER);
+    }
+  });
+
+  it('should flag a code on a page the ferret steered amber, and keep it neutral on one it did not', async () => {
+    const steered = await cardOf(codePage(), { tainted: true });
+    const untouched = await cardOf(codePage(), { tainted: false });
+
+    should(steered.risk.level).equal('amber');
+    should(steered.risk.reason).startWith('The ferret used this page after asking you');
+    should(steered.risk.reason).not.containEql(NEVER);
+    should(steered.ask).not.containEql(NEVER);
+    should(untouched.risk).eql({ level: 'neutral', reason: 'One-time code: the ferret never sees it.' });
+    should(untouched.ask).containEql(NEVER);
+  });
+});

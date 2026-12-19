@@ -379,6 +379,7 @@ export function world(options: WorldOptions = {}) {
               delivered.push(delivery);
             },
             tainted: () => state.tainted,
+            pageSteer: () => (state.tainted ? ('acted' as const) : undefined),
             codeTyped: async (typed: unknown) => {
               codesChecked.push(typed);
               await state.codeGate;
