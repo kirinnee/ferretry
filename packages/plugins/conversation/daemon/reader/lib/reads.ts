@@ -47,6 +47,7 @@ import { neutraliseAppMarkers } from '../../../contract/wire-app-marker.ts';
 import { isOwnerMessage } from './transcript/owner.ts';
 import { snippetAround } from './transcript/search.ts';
 import type { TranscriptEvent } from './transcript/types.ts';
+import type { TranscriptTailIntegrity } from './session/reader.ts';
 import { type PortableConversationRow, sameConversationMessagePoint } from './session/digest.ts';
 import { prefilterNeedle } from './session/log-search.ts';
 import { clipEvent, newestRecords, newestWithinBytes, recordCount } from './session/log-page-budget.ts';
@@ -151,10 +152,15 @@ export type TranscriptTailResult =
    * harness's own id of the conversation the file holds (a Codex rollout's session id, from its header record), which a
    * renamed file keeps and another conversation does not; absent where the format names none or the header was unreadable.
    */
-  | { readonly kind: 'read'; readonly events: readonly TranscriptEvent[]; readonly conversation?: string };
+  | {
+      readonly kind: 'read';
+      readonly events: readonly TranscriptEvent[];
+      readonly conversation?: string;
+      readonly integrity?: TranscriptTailIntegrity;
+    };
 
 export interface SessionTranscriptTail {
-  tail(sessionId: string, limit: number): Promise<TranscriptTailResult>;
+  tail(sessionId: string, limit: number, requireIntegrity?: boolean): Promise<TranscriptTailResult>;
 }
 
 /**
@@ -608,15 +614,26 @@ export class TranscriptReadService {
    * vault open for the whole tail, every string in it masked, the structure untouched. An UNRESOLVED transcript refuses,
    * as `logs` does: an empty tail of a file nobody proved is the ferret's would read as "it did nothing".
    */
-  async transcriptEvents(sessionId: string, limit: number | undefined): Promise<TranscriptEventTail> {
+  async transcriptEvents(
+    sessionId: string,
+    limit: number | undefined,
+    requireIntegrity = false,
+  ): Promise<TranscriptEventTail> {
     const tail = boundedLimit(limit, DEFAULT_LOG_TAIL, MAX_LOG_TAIL, 'limit');
-    const result = await this.transcript.tail(sessionId, tail);
+    const result = await this.transcript.tail(sessionId, tail, requireIntegrity);
     if (result.kind === 'unresolved')
       throw new TranscriptReadError(
         'no_transcript',
         `session ${sessionId} has no transcript this daemon can prove is its own`,
       );
-    if (result.kind === 'unreadable')
+    if (
+      result.kind === 'unreadable' ||
+      (requireIntegrity &&
+        (result.integrity === undefined ||
+          result.integrity.issues > 0 ||
+          result.integrity.pendingBytes > 0 ||
+          !result.integrity.complete))
+    )
       throw new TranscriptReadError(
         'transcript_unreadable',
         `session ${sessionId} has a proved transcript, but this daemon could not read it`,

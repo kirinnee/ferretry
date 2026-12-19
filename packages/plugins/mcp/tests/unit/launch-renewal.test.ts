@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { LaunchPart, LaunchPartSource, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
@@ -262,8 +263,9 @@ describe('MCP launch renewal through the daemon half', () => {
     ferrets.add({ id: ferretId('f1'), folder: '/work/app' });
     const half = daemon.build?.({
       manifest,
-      needs: { ferrets, vault, sealed },
+      needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
       uses: {
+        usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
         logins: { current: () => undefined },
@@ -273,6 +275,7 @@ describe('MCP launch renewal through the daemon half', () => {
       },
       hooks: {} as never,
       kernel: {
+        jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },
         clock: { nowMs: () => w.clock.at + 60_000 },

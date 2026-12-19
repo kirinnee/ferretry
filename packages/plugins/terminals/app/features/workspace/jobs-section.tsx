@@ -1,4 +1,5 @@
 import { Loading } from '@ferretry/app/ui';
+import { useWorkspaceInstanceList, useWorkspaceInstances } from '@ferretry/app';
 /**
  * BACKGROUND JOBS, under the Processes list (docs/jobs.md): the commands the keeper runs for this ferret — name, state, age, exit
  * code — and, opened, the tail of each one's log. A job is not a process of the agent's: it lives in the daemon-owned tmux
@@ -114,9 +115,29 @@ function JobLog({
 }
 
 export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_MS }: JobsSectionProps) {
+  const owner = useWorkspaceInstances();
   const [list, setList] = useState<JobListView | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
+  const [opened, setOpened] = useState<readonly string[]>(
+    () =>
+      owner
+        ?.list()
+        .filter(tab => tab.key.startsWith('terminals.processes:'))
+        .map(tab => tab.key.slice('terminals.processes:'.length)) ?? [],
+  );
+  const workspace = useWorkspaceInstanceList(
+    'terminals.processes',
+    (list?.jobs ?? []).filter(job => opened.includes(job.id)).map(job => ({ id: job.id, label: job.name })),
+    {
+      select: setOpenId,
+      close: id => {
+        setOpened(current => current.filter(key => key !== id));
+        setOpenId(current => (current === id ? null : current));
+      },
+    },
+    list !== null,
+  );
   useEffect(() => {
     let live = true;
     let timer: ReturnType<typeof setTimeout> | undefined;
@@ -159,7 +180,17 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
             <button
               aria-expanded={openId === job.id}
               className="fy-proc-job__row"
-              onClick={() => setOpenId(openId === job.id ? null : job.id)}
+              onClick={() => {
+                if (workspace !== null && openId === job.id) {
+                  void workspace.close(`terminals.processes:${job.id}`);
+                  return;
+                }
+                setOpenId(openId === job.id ? null : job.id);
+                if (workspace !== null) {
+                  setOpened(current => (current.includes(job.id) ? current : [...current, job.id]));
+                  workspace.select(`terminals.processes:${job.id}`);
+                }
+              }}
               type="button"
             >
               <span className="fy-proc-job__name">{job.name}</span>
