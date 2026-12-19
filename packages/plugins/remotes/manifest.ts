@@ -1,6 +1,6 @@
 import { definePlugin, route, settingsTab, socket, verb } from '@ferretry/kernel/manifest';
 import { AccessPort, DevicesChanged } from '@ferretry/plugin-access/contract';
-import { USE_FLEET } from './contract/index.ts';
+import { RemotesPort, USE_FLEET } from './contract/index.ts';
 
 /**
  * Remotes: the machines that DIAL IN to this one. A worker is a paired record of its own kind (`platform: 'worker'`,
@@ -19,6 +19,8 @@ export default definePlugin({
 
   // The app and cli halves read and revoke the registered workers (Access's records) and mint their code through Access's own routes.
   uses: { access: AccessPort },
+  /** What a phone screen (or any later user of a link) needs: who is linked, and each link's bytes. */
+  provides: { remotes: RemotesPort },
 
   actions: {
     routes: [
