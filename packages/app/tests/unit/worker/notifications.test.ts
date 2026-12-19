@@ -484,9 +484,22 @@ describe('notificationUrl (a push’s url is NOT trusted: only an accepted route
     expect(notificationClickUrl(`${ORIGIN}/d/%E0%A4%A/ferrets/x/chat`, ORIGIN, null)).toBe(APP);
   });
 
-  it('has no /session/ alias, and a machine home carries no ask', () => {
+  it('has no /session/ alias', () => {
     expect(notificationUrl('/session/f1?ask=A3', ORIGIN, WORK)).toBe(HOME);
-    expect(notificationUrl(`${HOME.slice(ORIGIN.length)}?ask=A3`, ORIGIN, WORK)).toBe(HOME);
+  });
+
+  it('a Request’s tap opens the machine’s home AT its ask, named relative to the machine or under it', () => {
+    expect(notificationUrl('/?ask=A3', ORIGIN, WORK)).toBe(`${HOME}?ask=A3`);
+    expect(notificationUrl(`${HOME.slice(ORIGIN.length)}?ask=A3`, ORIGIN, WORK)).toBe(`${HOME}?ask=A3`);
+    expect(notificationClickUrl(`${ORIGIN}/?ask=A12`, ORIGIN, WORK)).toBe(`${HOME}?ask=A12`);
+    // Only a well-formed ask is carried, and nothing else the push said.
+    expect(notificationUrl('/?ask=A3&next=https://evil.test#frag', ORIGIN, WORK)).toBe(`${HOME}?ask=A3`);
+    expect(notificationUrl('/?ask=%3Cscript%3E', ORIGIN, WORK)).toBe(HOME);
+    expect(notificationUrl('/?ask=A0', ORIGIN, WORK)).toBe(HOME);
+    expect(notificationUrl('/', ORIGIN, WORK)).toBe(HOME);
+    expect(notificationUrl('/', ORIGIN, WORK, 'f1')).toBe(`${HOME}/ferrets/f1/chat`);
+    // The app-wide registration has no machine to open it under.
+    expect(notificationUrl('/?ask=A3', ORIGIN, null)).toBe(APP);
   });
 });
 
