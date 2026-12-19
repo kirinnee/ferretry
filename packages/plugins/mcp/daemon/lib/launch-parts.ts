@@ -5,6 +5,7 @@ import {
   type LaunchPartSource,
   type LaunchSpec,
   LaunchPartsRefusal,
+  LaunchRefusal,
 } from '@ferretry/core-ferrets/contract';
 import {
   optionalSecretReference,
@@ -191,7 +192,14 @@ export class McpLaunchParts implements LaunchPartSource {
   constructor(private readonly deps: McpLaunchPartsDeps) {}
 
   async parts(spec: Omit<LaunchSpec, 'parts'>): Promise<readonly LaunchPart[]> {
-    return await this.compose(spec, true);
+    try {
+      return await this.compose(spec, true);
+    } catch (error) {
+      // A refusal carries its own plain sentence; any other error is the catalog's or a port's, whose text can carry launch
+      // values, so the sentence names MCP and no error text.
+      if (error instanceof LaunchRefusal) throw error;
+      throw new LaunchPartsRefusal('The MCP servers for this launch could not be checked, so it was not started.');
+    }
   }
 
   /**

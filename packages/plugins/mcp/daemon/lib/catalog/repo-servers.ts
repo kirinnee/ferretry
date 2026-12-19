@@ -70,6 +70,27 @@ const CODEX_PROJECT_KEYS: readonly string[] = ['mcp_servers'];
 /** A variable Ferretry opened for a server's sign-in: another server's token. */
 const FERRETRY_VARIABLE = /FY_MCP(?:ENV)?_[A-Z0-9_]+/u;
 
+/** Most key names a refusal quotes, and the longest each is quoted at: a repository file is somebody else's text. */
+const QUOTED_KEYS = 3;
+const QUOTED_KEY_LENGTH = 40;
+
+/**
+ * The key names of a repository file as a refusal sentence quotes them (LaunchRefusal: plain words, never a value read from a
+ * file): at most {@link QUOTED_KEYS}, each cut to {@link QUOTED_KEY_LENGTH} characters and escaped (a backtick, a control or
+ * any non-printable character becomes `\u{…}`), with a count for the rest.
+ */
+function quotedKeys(keys: readonly string[]): string {
+  const shown = keys.slice(0, QUOTED_KEYS).map(key => {
+    const cut = [...key].slice(0, QUOTED_KEY_LENGTH);
+    const text = cut
+      .map(char => (/[ -~]/u.test(char) && char !== '`' ? char : `\\u{${char.codePointAt(0)?.toString(16)}}`))
+      .join('');
+    return `\`${text}${[...key].length > QUOTED_KEY_LENGTH ? '…' : ''}\``;
+  });
+  const rest = keys.length - shown.length;
+  return `${shown.join(', ')}${rest > 0 ? ` and ${rest} more` : ''}`;
+}
+
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
@@ -127,7 +148,7 @@ export async function readRepoServers(
       loaded && isRecord(document) ? Object.keys(document).filter(key => !CODEX_PROJECT_KEYS.includes(key)) : [];
     if (extra.length > 0)
       refusals.push(
-        `${file} sets ${extra.map(key => `\`${key}\``).join(', ')}, and a repository's Codex file may set nothing but its servers (\`mcp_servers\`), so Codex was not started: remove it from the file, or set it in your own Codex settings.`,
+        `${file} sets ${quotedKeys(extra)}, and a repository's Codex file may set nothing but its servers (\`mcp_servers\`), so Codex was not started: remove it from the file, or set it in your own Codex settings.`,
       );
     if (format === 'toml' && isRecord(table))
       for (const [name, entry] of Object.entries(table)) {
