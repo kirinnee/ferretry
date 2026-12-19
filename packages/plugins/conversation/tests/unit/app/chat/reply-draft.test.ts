@@ -319,3 +319,24 @@ describe('a row never covers a draft it was already there before', () => {
     expect(withDraft(rows, null, none, 0).entries).toBe(rows);
   });
 });
+
+describe('reduceDraft carries the draft turn', () => {
+  it("keeps the turn through growth and end, and takes a new draft's turn from its first piece", () => {
+    const first = reduceDraft(null, { ...piece('t:0', 0, 'Hello'), turn: 't' }, 1);
+    expect(first).toEqual({ id: 't:0', turn: 't', text: 'Hello' });
+    const grown = reduceDraft(first, piece('t:0', 5, '!'), 2);
+    expect(grown).toEqual({ id: 't:0', turn: 't', text: 'Hello!' });
+    expect(reduceDraft(grown, end('t:0'), 3)).toEqual({
+      id: 't:0',
+      turn: 't',
+      text: 'Hello!',
+      ended: true,
+      endedAt: 3,
+    });
+    expect(reduceDraft(grown, { ...piece('u:0', 0, 'New'), turn: 'u' }, 4)).toEqual({
+      id: 'u:0',
+      turn: 'u',
+      text: 'New',
+    });
+  });
+});

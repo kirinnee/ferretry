@@ -103,6 +103,12 @@ export interface LoginRecoveryPorts {
   readonly nowMs: () => number;
   /** The live shared profile of the ferret's page (`BrowserProfileScopePort.profileOf`); `undefined`: incognito, throwaway, closed or foreign. */
   readonly profileOf: (ferret: string, page: string) => Promise<string | undefined>;
+  /**
+   * Where the page is after each read of the recovery's own steps (the host trail, `HostTrail.landed`): a recovery drives the
+   * page past the agent tools' notice of it, so without this the identity observer would see only the page's last stop, never
+   * that it moved from the provider back to the site, and a sign-in it did could never be confirmed. Hosts only; absent, nothing is told.
+   */
+  readonly landed?: (page: string, url: string, lifetime: string) => void;
 }
 
 /** What the graph says of a site a ferret is opening. */
@@ -455,6 +461,8 @@ export class LoginRecovery {
         return { say: 'Sign-in recovery stopped: the page could not be verified. Read the page.' };
       const { facts } = snapshot;
       run.last = snapshot;
+      const lifetime = page.lifetimeId;
+      if (lifetime !== undefined) this.ports.landed?.(ask.page, facts.url, lifetime);
       const origin = new URL(facts.url).origin;
       // After the owner's step the page may be back on the original site: that return ends the provider leg. Before it, and
       // anywhere but the original origin, the destination check below is exactly what it was.

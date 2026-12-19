@@ -50,6 +50,11 @@ export class RecoveryPage {
     this.lifetime = control.lifetime;
   }
 
+  /** The page's live lifetime id, for the host trail: none once the page is gone. */
+  get lifetimeId(): string | undefined {
+    return this.lifetime?.live === true ? this.lifetime.id : undefined;
+  }
+
   async read(names: readonly string[]): Promise<RecoverySnapshot | undefined> {
     let snapshot: RecoverySnapshot | undefined;
     const answer = await this.act(pageTarget(this.ask.page), 'read', async () => {
