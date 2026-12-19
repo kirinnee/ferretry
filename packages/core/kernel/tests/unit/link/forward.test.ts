@@ -5,6 +5,7 @@ import { BUS_ERROR_SENTENCES, type BusClosed } from '../../../contract/bus/index
 import {
   FORWARD_HELD_FRAMES,
   Forwarder,
+  type ForwardScope,
   type ForwardTransport,
   prefixed,
   rewrite,
@@ -12,6 +13,8 @@ import {
 } from '../../../host/link/lib/forward.ts';
 
 /** One end of a transport the forwarder drives: it records what is sent, and the test says what arrives. */
+const SCOPE: ForwardScope = { incarnation: 'i', connection: 1 };
+
 class Port implements ForwardTransport {
   readonly sent: unknown[] = [];
   closedWith: BusClosed | undefined;
@@ -19,7 +22,13 @@ class Port implements ForwardTransport {
   private readonly frames = new Set<(frame: unknown) => void>();
   private readonly drains = new Set<() => void>();
   private readonly closers = new Set<(closed: BusClosed) => void>();
+  /** Runs while a frame is being sent, before the answer: a transport whose send ends the link under it. */
+  duringSend: ((frame: unknown) => void) | undefined;
+  get listeners(): { drains: number; closers: number } {
+    return { drains: this.drains.size, closers: this.closers.size };
+  }
   send(frame: unknown): 'sent' | 'full' | 'closed' {
+    this.duringSend?.(frame);
     if (this.answer === 'sent') this.sent.push(frame);
     return this.answer;
   }
@@ -127,8 +136,8 @@ describe('Forwarder', () => {
       const outer = new Port();
       const one = new Port();
       const two = new Port();
-      new Forwarder('h1', one, outer);
-      new Forwarder('h2', two, outer);
+      new Forwarder('h1', one, outer, SCOPE);
+      new Forwarder('h2', two, outer, SCOPE);
       // Act
       if (code === 'ended') one.close();
       else if (code === 'malformed') one.hear({ t: 'req' });
@@ -138,12 +147,12 @@ describe('Forwarder', () => {
         outer.answer = 'sent';
       }
       two.hear(req('live'));
-      outer.hear(res('h2/live'));
+      outer.hear(res('h2.i/live'));
       // Assert
       expect(one.closedWith?.code).toBe(code);
       expect(outer.closedWith).toBeUndefined();
       expect(two.closedWith).toBeUndefined();
-      expect(outer.sent.at(-1)).toEqual(req('h2/live'));
+      expect(outer.sent.at(-1)).toEqual(req('h2.i/live'));
       expect(two.sent).toEqual([res('live')]);
     },
   );
@@ -151,7 +160,7 @@ describe('Forwarder', () => {
   const setup = (name = 'h1'): { inner: Port; outer: Port; forwarder: Forwarder } => {
     const inner = new Port();
     const outer = new Port();
-    return { inner, outer, forwarder: new Forwarder(name, inner, outer) };
+    return { inner, outer, forwarder: new Forwarder(name, inner, outer, SCOPE) };
   };
 
   test('two hosts that both ask with id "1" reach the shared engine under two different ids, and each gets its own answer', () => {
@@ -159,15 +168,15 @@ describe('Forwarder', () => {
     const outer = new Port();
     const one = new Port();
     const two = new Port();
-    new Forwarder('h1', one, outer);
-    new Forwarder('h2', two, outer);
+    new Forwarder('h1', one, outer, SCOPE);
+    new Forwarder('h2', two, outer, SCOPE);
 
     // Act
     one.hear(req('1'));
     two.hear(req('1'));
 
     // Assert
-    expect(outer.sent).toEqual([req('h1/1'), req('h2/1')]);
+    expect(outer.sent).toEqual([req('h1.i/1'), req('h2.i/1')]);
   });
 
   test('an answer comes back to its asker with the id it chose; a request from the engine goes in as it is', () => {
@@ -175,13 +184,13 @@ describe('Forwarder', () => {
     const { inner, outer } = setup();
 
     // Act
-    outer.hear(res('h1/1'));
-    outer.hear(req('h1/9'));
+    outer.hear(res('h1.i/1'));
+    outer.hear(req('h1.i/9'));
     inner.hear(res('9'));
 
     // Assert
     expect(inner.sent).toEqual([res('1'), req('9')]);
-    expect(outer.sent).toEqual([res('h1/9')]);
+    expect(outer.sent).toEqual([res('h1.i/9')]);
   });
 
   test('only exchange frames cross: a hello or a beat belongs to one bus', () => {
@@ -205,8 +214,8 @@ describe('Forwarder', () => {
     const { inner, outer } = setup();
 
     // Act
-    outer.hear(res('h2/1'));
-    outer.hear(res('h1/2'));
+    outer.hear(res('h2.i/1'));
+    outer.hear(res('h1.i/2'));
 
     // Assert
     expect(inner.closedWith).toBeUndefined();
@@ -226,7 +235,7 @@ describe('Forwarder', () => {
     outer.drain();
 
     // Assert
-    expect(outer.sent).toEqual([req('h1/1'), req('h1/2')]);
+    expect(outer.sent).toEqual([req('h1.i/1'), req('h1.i/2')]);
   });
 
   test('a destination that stays full past the bound closes only its link overflow, and nothing waits', () => {
@@ -271,9 +280,9 @@ describe('Forwarder', () => {
   });
 
   test('a name with a slash, or none, is refused at construction', () => {
-    expect(() => new Forwarder('a/b', new Port(), new Port())).toThrow(RangeError);
-    expect(() => new Forwarder('', new Port(), new Port())).toThrow(RangeError);
-    expect(() => new Forwarder('x'.repeat(65), new Port(), new Port())).toThrow(RangeError);
+    expect(() => new Forwarder('a/b', new Port(), new Port(), SCOPE)).toThrow(RangeError);
+    expect(() => new Forwarder('', new Port(), new Port(), SCOPE)).toThrow(RangeError);
+    expect(() => new Forwarder('x'.repeat(65), new Port(), new Port(), SCOPE)).toThrow(RangeError);
   });
 });
 
@@ -293,8 +302,8 @@ describe('shared forwarding regressions', () => {
     const one = new Port();
     const two = new Port();
     const outer = new Port();
-    new Forwarder('h1', one, outer);
-    new Forwarder('h2', two, outer);
+    new Forwarder('h1', one, outer, SCOPE);
+    new Forwarder('h2', two, outer, SCOPE);
     const answer = (id: string, value: string) => ({ ...(res(id) as object), result: { ok: true, value } });
     // Act: both links originate the same ids.
     one.hear(req('same'));
@@ -305,18 +314,18 @@ describe('shared forwarding regressions', () => {
     const [engineOne, engineTwo] = outer.sent
       .filter(frame => (frame as { t: string }).t === 'stream-open')
       .map(frame => (frame as { stream: string }).stream) as [string, string];
-    outer.hear(answer('h1/same', 'one answer'));
+    outer.hear(answer('h1.i/same', 'one answer'));
     outer.hear(item(engineTwo, 'two'));
-    outer.hear(answer('h2/same', 'two answer'));
+    outer.hear(answer('h2.i/same', 'two answer'));
     outer.hear(item(engineOne, 'one'));
     // Concurrent requests and streams in the other direction are explicitly addressed to their link.
-    const requestOne = { ...(req('h1/server') as object), body: 'one request', principal: { kind: 'owner' } };
-    const requestTwo = { ...(req('h2/server') as object), body: 'two request', principal: { kind: 'owner' } };
+    const requestOne = { ...(req('h1.i/server') as object), body: 'one request', principal: { kind: 'owner' } };
+    const requestTwo = { ...(req('h2.i/server') as object), body: 'two request', principal: { kind: 'owner' } };
     outer.hear(requestOne);
     outer.hear(requestTwo);
-    outer.hear(stream('h1/server-tail'));
-    outer.hear(stream('h2/server-tail'));
-    expect([engineOne, engineTwo]).toEqual([expect.stringMatching(/^h1\//u), expect.stringMatching(/^h2\//u)]);
+    outer.hear(stream('h1.i/server-tail'));
+    outer.hear(stream('h2.i/server-tail'));
+    expect([engineOne, engineTwo]).toEqual([expect.stringMatching(/^h1\.i\//u), expect.stringMatching(/^h2\.i\//u)]);
     one.hear(answer('server', 'one response'));
     two.hear(answer('server', 'two response'));
     two.hear(item('server-tail', 'two reply'));
@@ -334,35 +343,35 @@ describe('shared forwarding regressions', () => {
       { ...requestTwo, id: 'server' },
       stream('server-tail'),
     ]);
-    expect(outer.sent.slice(0, 4)).toEqual([req('h1/same'), req('h2/same'), stream(engineOne), stream(engineTwo)]);
+    expect(outer.sent.slice(0, 4)).toEqual([req('h1.i/same'), req('h2.i/same'), stream(engineOne), stream(engineTwo)]);
     expect(outer.sent.slice(-4)).toEqual([
-      answer('h1/server', 'one response'),
-      answer('h2/server', 'two response'),
-      item('h2/server-tail', 'two reply'),
-      item('h1/server-tail', 'one reply'),
+      answer('h1.i/server', 'one response'),
+      answer('h2.i/server', 'two response'),
+      item('h2.i/server-tail', 'two reply'),
+      item('h1.i/server-tail', 'one reply'),
     ]);
     expect([one.closedWith, two.closedWith, outer.closedWith]).toEqual([undefined, undefined, undefined]);
     for (const frame of outer.sent) expect(parseProcessFrame(frame)).toBeDefined();
     for (const frame of [...one.sent, ...two.sent]) expect(parseHostFrame(frame)).toBeDefined();
     // A peer-supplied namespace can only become content inside its own trusted namespace.
     one.hear(res('h2/server'));
-    expect(outer.sent.at(-1)).toEqual(res('h1/h2/server'));
+    expect(outer.sent.at(-1)).toEqual(res('h1.i/h2/server'));
   });
 
   test.each(['outward', 'inward'])('only the destination drain releases %s frames', direction => {
     // Arrange
     const inner = new Port();
     const outer = new Port();
-    new Forwarder('h1', inner, outer);
+    new Forwarder('h1', inner, outer, SCOPE);
     const destination = direction === 'outward' ? outer : inner;
     destination.answer = 'full';
     // Act
     if (direction === 'outward') inner.hear(req('1'));
-    else outer.hear(res('h1/1'));
+    else outer.hear(res('h1.i/1'));
     destination.answer = 'sent';
     destination.drain();
     // Assert
-    expect(destination.sent).toEqual([direction === 'outward' ? req('h1/1') : res('1')]);
+    expect(destination.sent).toEqual([direction === 'outward' ? req('h1.i/1') : res('1')]);
   });
 
   test.each(['x'.repeat(128), '😺'.repeat(64)])('a full-length request id survives forwarding (%s)', id => {
@@ -396,7 +405,7 @@ describe('forwarding admission boundaries', () => {
       // Arrange
       const inner = new Port();
       const outer = new Port();
-      new Forwarder('h1', inner, outer);
+      new Forwarder('h1', inner, outer, SCOPE);
       // Act
       inner.hear(input);
       // Assert
@@ -408,7 +417,7 @@ describe('forwarding admission boundaries', () => {
     // Arrange
     const inner = new Port();
     const outer = new Port();
-    new Forwarder('h1', inner, outer);
+    new Forwarder('h1', inner, outer, SCOPE);
     // Act
     outer.hear(res('unaddressed'));
     outer.hear({ t: 'stream-item' });
@@ -444,7 +453,7 @@ describe('streams a link leaves open in the shared engine', () => {
   const streams = (): { inner: Port; outer: Port } => {
     const inner = new Port();
     const outer = new Port();
-    new Forwarder('h1', inner, outer);
+    new Forwarder('h1', inner, outer, SCOPE);
     return { inner, outer };
   };
   /** The engine-side ids of every stream-open the shared engine has received, in order. */
@@ -460,8 +469,8 @@ describe('streams a link leaves open in the shared engine', () => {
     const { inner, outer } = streams();
     inner.hear(open('s1'));
     inner.hear(open('s2'));
-    outer.hear(open('h1/e1'));
-    outer.hear(open('h1/e2'));
+    outer.hear(open('h1.i/e1'));
+    outer.hear(open('h1.i/e2'));
     const [first, second] = engineIds(outer) as [string, string];
     outer.sent.length = 0;
     // Act
@@ -470,8 +479,8 @@ describe('streams a link leaves open in the shared engine', () => {
     expect(outer.sent).toEqual([
       { t: 'stream-close', stream: first },
       { t: 'stream-close', stream: second },
-      closedEnd('h1/e1'),
-      closedEnd('h1/e2'),
+      closedEnd('h1.i/e1'),
+      closedEnd('h1.i/e2'),
     ]);
     expect(outer.closedWith).toBeUndefined();
   });
@@ -483,8 +492,8 @@ describe('streams a link leaves open in the shared engine', () => {
     inner.hear(open('s1'));
     // Assert
     const [engineId] = engineIds(outer) as [string];
-    expect(engineId).toMatch(/^h1\/\d+\.1$/u);
-    expect(engineId).not.toBe('h1/s1');
+    expect(engineId).toMatch(/^h1\.i\/\d+\.1$/u);
+    expect(engineId).not.toBe('h1.i/s1');
   });
 
   test('credit, close, items and the end of a stream follow its own ids in both directions', () => {
@@ -534,9 +543,9 @@ describe('streams a link leaves open in the shared engine', () => {
     inner.hear(open('s2')); // the engine ends it
     const second = engineIds(outer)[1] as string;
     outer.hear({ t: 'stream-end', stream: second });
-    outer.hear(open('h1/e1')); // the engine closes its follow
-    outer.hear({ t: 'stream-close', stream: 'h1/e1' });
-    outer.hear(open('h1/e2')); // the inner server ends it
+    outer.hear(open('h1.i/e1')); // the engine closes its follow
+    outer.hear({ t: 'stream-close', stream: 'h1.i/e1' });
+    outer.hear(open('h1.i/e2')); // the inner server ends it
     inner.hear({ t: 'stream-end', stream: 'e2' });
     outer.sent.length = 0;
     // Act
@@ -548,8 +557,8 @@ describe('streams a link leaves open in the shared engine', () => {
   test('a stream the inner server sends on after either side ended it is dropped', () => {
     // Arrange
     const { inner, outer } = streams();
-    outer.hear(open('h1/e1'));
-    outer.hear({ t: 'stream-close', stream: 'h1/e1' });
+    outer.hear(open('h1.i/e1'));
+    outer.hear({ t: 'stream-close', stream: 'h1.i/e1' });
     outer.sent.length = 0;
     // Act
     inner.hear(item('e1'));
@@ -564,10 +573,10 @@ describe('streams a link leaves open in the shared engine', () => {
     const outer = new Port();
     const one = new Port();
     const two = new Port();
-    new Forwarder('h1', one, outer);
-    new Forwarder('h2', two, outer);
+    new Forwarder('h1', one, outer, SCOPE);
+    new Forwarder('h2', two, outer, SCOPE);
     two.hear(open('s1'));
-    outer.hear(open('h2/e1'));
+    outer.hear(open('h2.i/e1'));
     outer.sent.length = 0;
     // Act
     one.close();
@@ -611,11 +620,11 @@ describe('streams a link leaves open in the shared engine', () => {
     const outer = new Port();
     const before = new Port();
     const after = new Port();
-    new Forwarder('h1', before, outer);
+    new Forwarder('h1', before, outer, SCOPE);
     before.hear(open('s1'));
     const old = engineIds(outer)[0] as string;
     before.close();
-    new Forwarder('h1', after, outer);
+    new Forwarder('h1', after, outer, { ...SCOPE, connection: 2 });
     after.hear(open('s1'));
     const fresh = engineIds(outer)[1] as string;
     // Act: a frame still in flight from the old link's stream
@@ -661,7 +670,7 @@ describe('streams a link leaves open in the shared engine', () => {
     // Arrange
     const { inner, outer } = streams();
     inner.hear(open('s1'));
-    outer.hear(open('h1/e1'));
+    outer.hear(open('h1.i/e1'));
     const [engineId] = engineIds(outer) as [string];
     outer.sent.length = 0;
     outer.answer = 'full';
@@ -670,7 +679,7 @@ describe('streams a link leaves open in the shared engine', () => {
     outer.answer = 'sent';
     outer.drain();
     // Assert
-    expect(outer.sent).toEqual([{ t: 'stream-close', stream: engineId }, closedEnd('h1/e1')]);
+    expect(outer.sent).toEqual([{ t: 'stream-close', stream: engineId }, closedEnd('h1.i/e1')]);
   });
 
   test('settling frames that were waiting are dropped when the shared transport closes', () => {
@@ -718,7 +727,7 @@ describe('an outer transport that fires its drain listeners from inside send', (
     // Arrange
     const inner = new Port();
     const outer = new EagerPort();
-    new Forwarder('h1', inner, outer);
+    new Forwarder('h1', inner, outer, SCOPE);
     outer.answer = 'full';
     inner.hear(open('s1'));
     inner.hear(open('s2'));
@@ -739,7 +748,7 @@ describe('an outer transport that fires its drain listeners from inside send', (
     // Arrange
     const inner = new Port();
     const outer = new EagerPort();
-    new Forwarder('h1', inner, outer);
+    new Forwarder('h1', inner, outer, SCOPE);
     inner.hear(open('s1'));
     inner.hear(open('s2'));
     outer.sent.length = 0;
@@ -791,7 +800,7 @@ describe('an outer transport that fires its drain listeners from inside send', (
     };
     const outer = new FramedTransport<unknown>(link, 200);
     const inner = new Port();
-    new Forwarder('h1', inner, outer);
+    new Forwarder('h1', inner, outer, SCOPE);
     for (let i = 1; i <= 4; i += 1) inner.hear(open(`s${i}`));
     // Three opens queue (97 bytes each, the cap is 200) and the fourth is held; the link takes 150 bytes, a partial write
     budget = 150;
@@ -806,5 +815,148 @@ describe('an outer transport that fires its drain listeners from inside send', (
     expect(streams).toHaveLength(5);
     expect(new Set(streams).size).toBe(5);
     expect(streams.map(stream => stream.split('.').at(-1))).toEqual(['1', '2', '3', '4', '5']);
+  });
+});
+
+describe('who an id belongs to (host incarnation, connection)', () => {
+  const scope = (incarnation: string, connection = 1): ForwardScope => ({ incarnation, connection });
+
+  test('a reply for a host that was before a restart is dropped by the one that came after, though both use one name', () => {
+    const outer = new Port();
+    const before = new Port();
+    const after = new Port();
+    new Forwarder('h1', before, outer, scope('boot1'));
+    before.hear(req('7'));
+    new Forwarder('h1', after, outer, scope('boot2', 2));
+    after.hear(req('7'));
+    expect(outer.sent).toEqual([req('h1.boot1/7'), req('h1.boot2/7')]);
+
+    outer.hear(res('h1.boot1/7'));
+    expect(after.sent).toEqual([]);
+    expect(before.sent).toEqual([res('7')]);
+    outer.hear(res('h1.boot2/7'));
+    expect(after.sent).toEqual([res('7')]);
+  });
+
+  test('the same host process reconnecting still gets the answer to the id it repeats: that is what exactly-once is', () => {
+    const outer = new Port();
+    const first = new Port();
+    new Forwarder('h1', first, outer, scope('boot1', 1));
+    first.hear(req('7'));
+    first.close();
+    const second = new Port();
+    new Forwarder('h1', second, outer, scope('boot1', 2));
+    second.hear(req('7'));
+    outer.hear(res('h1.boot1/7'));
+    expect(second.sent).toEqual([res('7')]);
+    expect(outer.sent.filter(frame => (frame as { t: string }).t === 'req')).toEqual([
+      req('h1.boot1/7'),
+      req('h1.boot1/7'),
+    ]);
+  });
+
+  test('streams a reconnect opens never reuse the id of its earlier connection, whatever else is the same', () => {
+    const outer = new Port();
+    const one = new Port();
+    const two = new Port();
+    new Forwarder('h1', one, outer, scope('boot1', 1));
+    new Forwarder('h1', two, outer, scope('boot1', 2));
+    const stream = { t: 'stream-open', stream: 's1', caller: 'work', topic: 'tail', from: 'none', window: 4 };
+    one.hear(stream);
+    two.hear(stream);
+    const ids = outer.sent.map(frame => (frame as { stream: string }).stream);
+    expect(new Set(ids).size).toBe(2);
+    expect(ids[0]).toStartWith('h1.boot1/1.');
+    expect(ids[1]).toStartWith('h1.boot1/2.');
+  });
+
+  test.each([
+    ['', 1],
+    ['bad id', 1],
+    ['x'.repeat(25), 1],
+    ['i', -1],
+    ['i', 1.5],
+  ])('an incarnation %p with connection %p is refused at construction', (incarnation, connection) => {
+    expect(() => new Forwarder('h1', new Port(), new Port(), { incarnation, connection })).toThrow(RangeError);
+  });
+
+  test('a name and an incarnation that together pass 64 characters are refused', () => {
+    expect(() => new Forwarder('n'.repeat(60), new Port(), new Port(), scope('boot1'))).toThrow(RangeError);
+  });
+});
+
+describe('what an ended link leaves behind on a shared transport that never drains', () => {
+  const stream = { t: 'stream-open', stream: 's1', caller: 'work', topic: 'tail', from: 'none', window: 4 };
+
+  test('the settling frames of many ended links wait on ONE pair of listeners, not two per link', () => {
+    const outer = new Port();
+    for (let link = 1; link <= 6; link += 1) {
+      const inner = new Port();
+      new Forwarder(`h${link}`, inner, outer, SCOPE);
+      inner.hear(stream);
+      outer.answer = 'full';
+      inner.close(); // its stream-close cannot be sent: the shared transport is full
+      outer.answer = 'sent';
+    }
+    outer.answer = 'full';
+    const full = new Port();
+    new Forwarder('x', full, outer, SCOPE);
+    full.hear(stream);
+    full.close();
+    expect(outer.listeners.drains).toBe(1);
+    expect(outer.listeners.closers).toBe(1);
+    // Draining sends what waited, in order, and lets the listeners go.
+    outer.answer = 'sent';
+    outer.drain();
+    expect(outer.listeners).toEqual({ drains: 0, closers: 0 });
+  });
+
+  test('a transport that closes drops what waited and lets its listeners go', () => {
+    const outer = new Port();
+    const inner = new Port();
+    new Forwarder('h1', inner, outer, SCOPE);
+    inner.hear(stream);
+    outer.answer = 'full';
+    inner.close();
+    expect(outer.listeners.closers).toBe(1);
+    outer.close();
+    expect(outer.listeners).toEqual({ drains: 0, closers: 0 });
+  });
+
+  test('what is held for one shared transport is bounded', () => {
+    const outer = new Port();
+    outer.answer = 'full';
+    for (let link = 0; link < FORWARD_HELD_FRAMES + 5; link += 1) {
+      const inner = new Port();
+      new Forwarder('h1', inner, outer, { incarnation: 'i', connection: link });
+      inner.close();
+    }
+    outer.answer = 'sent';
+    outer.drain();
+    expect(outer.sent.length).toBeLessThanOrEqual(FORWARD_HELD_FRAMES);
+  });
+});
+
+describe('an end during an outward send', () => {
+  test('a stream the engine took while the link was ending is closed, not left held for a link that is gone', () => {
+    const outer = new Port();
+    const inner = new Port();
+    new Forwarder('h1', inner, outer, SCOPE);
+    outer.duringSend = frame => {
+      if ((frame as { t: string }).t === 'stream-open') inner.close();
+    };
+    inner.hear({ t: 'stream-open', stream: 's1', caller: 'work', topic: 'tail', from: 'none', window: 4 });
+    const sent = outer.sent as { t: string; stream: string }[];
+    expect(sent.map(frame => frame.t)).toEqual(['stream-open', 'stream-close']);
+    expect(sent[1]?.stream).toBe(sent[0]?.stream);
+  });
+
+  test('a request or credit frame sent while the link ends needs nothing more', () => {
+    const outer = new Port();
+    const inner = new Port();
+    new Forwarder('h1', inner, outer, SCOPE);
+    outer.duringSend = () => inner.close();
+    inner.hear(req('1'));
+    expect(outer.sent).toEqual([req('h1.i/1')]);
   });
 });

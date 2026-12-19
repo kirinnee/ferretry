@@ -3,9 +3,9 @@
  * atomically saves source-specific progress, staged registers and provenance. An append carries only the previous
  * transcript checkpoint: a crash or failed batch can replay rows by id, but never skip an earlier failure.
  */
-import type { Clock } from '@ferretry/kernel/contract';
+import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import { type DbFailure, requestDigest } from '@ferretry/kernel/worker-db';
-import { type Result, epochMs, err, ok } from '@ferretry/std';
+import { type Result, epochMs, err, milliseconds, ok } from '@ferretry/std';
 import { z } from 'zod';
 import type {
   AttemptSettled,
@@ -42,6 +42,34 @@ const checkpointSchema = z.object({
 });
 type Checkpoint = z.infer<typeof checkpointSchema>;
 
+/**
+ * Transcript entries the checkpoint keeps, newest first kept. One entry is made per transcript FILE, so without a cap a
+ * ferret that rolls files for long enough grows its envelope past the 64 KiB the safety check allows, and every ingest
+ * fails `checkpoint is unsafe` for ever. An older file's cursor is only ever used as "the previous file" on a rotation.
+ */
+export const MAX_TRANSCRIPT_SOURCES = 16;
+/** A checkpoint of an ingest that stored no row waits this long for company (Codex deltas arrive many times a second). */
+export const CHECKPOINT_COALESCE_MS = 250;
+
+const isTranscriptKey = (key: string): boolean => key.startsWith('transcript:');
+
+/** `key` moves to the newest end, and only the newest {@link MAX_TRANSCRIPT_SOURCES} transcript entries stay. */
+function withSource(
+  sources: Checkpoint['sources'],
+  key: string,
+  value: Checkpoint['sources'][string],
+): Checkpoint['sources'] {
+  const moved = Object.entries(sources).filter(([held]) => held !== key);
+  moved.push([key, value]);
+  const kept = new Set(
+    moved
+      .map(([held]) => held)
+      .filter(isTranscriptKey)
+      .slice(-MAX_TRANSCRIPT_SOURCES),
+  );
+  return Object.fromEntries(moved.filter(([held]) => !isTranscriptKey(held) || kept.has(held)));
+}
+
 export interface TailRuntimeDeps<E> {
   readonly ferret: FerretId;
   readonly boot: string;
@@ -57,6 +85,8 @@ export interface TailRuntimeDeps<E> {
   readonly restored?: RegisterSnapshot;
   readonly limits?: LaneLimits;
   readonly remember?: number;
+  /** How long progress that stored no row waits for company before it is saved; 0 saves it with every input. Default {@link CHECKPOINT_COALESCE_MS}. */
+  readonly checkpointEveryMs?: number;
 }
 
 export type IngestFailure =
@@ -78,6 +108,10 @@ export type EffectLane = Exclude<LaneName, 'translate' | 'send'>;
 export interface TailRuntime<E> extends SendPort {
   ingest(input: TranslatorInput<E>): Promise<Result<Ingested, IngestFailure>>;
   registers(): RegisterSnapshot;
+  /** The transcript byte the next read starts at: the checkpoint's own progress, which a late-finishing ingest may have moved. */
+  position(): number;
+  /** Saves progress an ingest left waiting (see {@link CHECKPOINT_COALESCE_MS}); answers when the log has it or refused it. */
+  flush(): Promise<void>;
   run<T>(lane: EffectLane, task: (signal: AbortSignal) => Promise<T>): Promise<Result<T, LaneFailure>>;
 }
 
@@ -135,6 +169,29 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     }
   }
 
+  // Progress an input left without a row to carry it: saved once, after {@link CHECKPOINT_COALESCE_MS}, or by `flush`.
+  let dirty = false;
+  let flushTimer: Cancel | undefined;
+  const flush = async (): Promise<void> => {
+    flushTimer?.();
+    flushTimer = undefined;
+    if (!dirty) return;
+    dirty = false;
+    const saved = await deps.log.checkpoint({
+      ferret: deps.ferret,
+      sourceOffset: checkpoint.transcriptOffset,
+      cursors: JSON.stringify(checkpoint),
+      registers: savedRegisters(table.snapshot()),
+      records: [],
+    });
+    // A refused save stays owed: the next input, or the next flush, offers it again.
+    if (!saved.ok) dirty = true;
+  };
+  const waiting = (): void => {
+    dirty = true;
+    flushTimer ??= deps.clock.after(milliseconds(deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS), () => void flush());
+  };
+
   const shorten = (
     record: UnifiedRecord,
     via: RecordSourceKind,
@@ -168,7 +225,12 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const file = source.source === 'transcript' ? source.file : undefined;
     const key = source.source === 'transcript' ? `transcript:${requestDigest(source.file)}` : via;
     const held = checkpoint.sources[key];
-    const cursor = input.cursor ?? held?.cursor;
+    // A NEW transcript file has no cursor of its own: it is handed the previous file's, so its translator can see that
+    // the file changed and say `source-rotated` (the entries keep insertion order, the newest file last).
+    const previous = Object.entries(checkpoint.sources)
+      .filter(([name]) => isTranscriptKey(name))
+      .at(-1)?.[1].cursor;
+    const cursor = input.cursor ?? held?.cursor ?? (source.source === 'transcript' ? previous : undefined);
     if (cursor !== undefined && !safeCursor(deps.masker, cursor))
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     let out: TranslatorOutput;
@@ -183,6 +245,19 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const end = start + out.consumed;
     if (!offsetSchema.safeParse(end).success || !offsetSchema.safeParse(out.consumed).success)
       return err({ kind: 'translator', message: 'the translator source progress is invalid' });
+    const finished = (): Result<Ingested, IngestFailure> => {
+      for (const proof of out.proofs) notify(proofListeners, proof);
+      return ok({
+        stored,
+        duplicates,
+        merged: merged.length,
+        gaps: out.gaps.length,
+        proofs: out.proofs.length,
+        changed,
+        cursor: out.cursor,
+        offset: end,
+      });
+    };
     const staged = table.fork();
     const changed = staged.apply(maskOps(deps.masker, out.registers));
     const anchor = JSON.stringify([key, source.source === 'transcript' ? start : (input.cursor ?? start)]);
@@ -207,11 +282,19 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const next: Checkpoint = {
       version: 1,
       transcriptOffset: via === 'transcript' ? end : checkpoint.transcriptOffset,
-      sources: { ...checkpoint.sources, [key]: { offset: end, cursor: out.cursor } },
+      sources: withSource(checkpoint.sources, key, { offset: end, cursor: out.cursor }),
     };
     const serialized = JSON.stringify(next);
     if (!safeCursor(deps.masker, serialized, 64 * 1024))
       return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
+    // No row to anchor the progress to: remember it and let it wait for company, instead of one transaction per input.
+    if (fresh.length === 0 && merged.length === 0 && (deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS) > 0) {
+      table = staged;
+      checkpoint = next;
+      conversation.commit(masked, via);
+      waiting();
+      return finished();
+    }
     const saved = await deps.log.checkpoint({
       ferret: deps.ferret,
       sourceOffset: next.transcriptOffset,
@@ -222,22 +305,14 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         seenVia: [...new Set([...(record.seenVia ?? []), via])],
       })),
     });
-    if (signal.aborted) return timedOut();
     if (!saved.ok) return logFailure();
+    // The log HAS this state now, so memory takes it even when the deadline fell during the save: durable state must never
+    // be ahead of memory. The caller (a timed-out lane) has already been answered; its tap re-reads `position()`.
+    dirty = false;
     table = staged;
     checkpoint = next;
     conversation.commit(masked, via);
-    for (const proof of out.proofs) notify(proofListeners, proof);
-    return ok({
-      stored,
-      duplicates,
-      merged: merged.length,
-      gaps: out.gaps.length,
-      proofs: out.proofs.length,
-      changed,
-      cursor: out.cursor,
-      offset: end,
-    });
+    return finished();
   };
   const settle = (request: DeliverRequest, result: AttemptSettled['result']): void =>
     notify(settledListeners, { sendId: request.sendId, n: request.attempt.n, result });
@@ -254,6 +329,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       return ran.ok ? ran.value : err(ran.error);
     },
     registers: () => table.snapshot(),
+    position: () => checkpoint.transcriptOffset,
+    flush,
     run: (lane, task) => lanes.run(lane, task),
     deliver: request => {
       void lanes
@@ -261,6 +338,9 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         .then(ran => {
           if (ran.ok) return settle(request, safeSettlement(ran.value));
           if (ran.error.kind === 'busy') return settle(request, { result: 'refused', reason: 'the send lane is full' });
+          // A deadline that fell while the send still WAITED for a slot: it never began, so nothing left (S-3).
+          if (ran.error.kind === 'timeout' && ran.error.queued === true)
+            return settle(request, { result: 'refused', reason: 'the send waited too long for a free slot' });
           settle(request, {
             result: 'unknown',
             reason:

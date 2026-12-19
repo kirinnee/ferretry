@@ -8,9 +8,11 @@ import type {
   StreamVersion,
 } from '../../../contract/bus/index.ts';
 import { BusEngine, type SizedTransport, type StreamSource } from '../../../bus/index.ts';
-import { FORWARD_HELD_FRAMES, Forwarder } from '../../../host/link/lib/forward.ts';
+import { FORWARD_HELD_FRAMES, type ForwardScope, Forwarder } from '../../../host/link/lib/forward.ts';
 import { fixedClock } from '../../../testing/clock.ts';
 import { HELLO, MemoryTransport, OWNER, PRINCIPAL, settle, welcome } from '../bus/rig.ts';
+
+const SCOPE: ForwardScope = { incarnation: 'i', connection: 1 };
 
 class Source implements StreamSource {
   stopped = 0;
@@ -48,7 +50,7 @@ describe('daemon streams through trusted link namespaces', () => {
       const inner = new MemoryTransport<unknown>();
       inner.peer = peers[i]!;
       peers[i]!.peer = inner;
-      new Forwarder(`h${i + 1}`, inner, outer);
+      new Forwarder(`h${i + 1}`, inner, outer, SCOPE);
     }
     const subject = new BusEngine({
       side: 'host',
@@ -113,7 +115,7 @@ describe('daemon streams through trusted link namespaces', () => {
       const processPort = ports[i]!;
       inner.peer = processPort as MemoryTransport<unknown>;
       processPort.peer = inner as MemoryTransport<unknown>;
-      new Forwarder(`h${i + 1}`, inner, outer);
+      new Forwarder(`h${i + 1}`, inner, outer, SCOPE);
       const process = new BusEngine({
         side: 'process',
         clock,
@@ -129,7 +131,7 @@ describe('daemon streams through trusted link namespaces', () => {
     await settle();
     const heard: StreamEvent<BusPayload, BusPayload>[][] = [[], []];
     // Act: these ids come from the real StreamFollower, not hand-written frames.
-    const stops = ['h1', 'h2'].map((forwardName, i) =>
+    const stops = ['h1.i', 'h2.i'].map((forwardName, i) =>
       subject
         .peer<BusApi>({ caller: OWNER, principal: PRINCIPAL, forwardName })
         .open('tail', { epoch: 1, seq: 0 }, event => heard[i]!.push(event)),
@@ -137,8 +139,8 @@ describe('daemon streams through trusted link namespaces', () => {
     await settle();
     // Assert
     expect(hostPort.sent.filter(frame => frame.t === 'stream-open').map(frame => String(frame.stream))).toEqual([
-      'h1/s1',
-      'h2/s2',
+      'h1.i/s1',
+      'h2.i/s2',
     ]);
     for (const events of heard) {
       expect(events[0]).toEqual({ kind: 'reset', version: { epoch: 1, seq: 0 }, page: 'initial', more: false });
@@ -186,7 +188,7 @@ describe('daemon streams through trusted link namespaces', () => {
       const inner = new MemoryTransport<BusFrame>();
       inner.peer = processPort as MemoryTransport<unknown>;
       processPort.peer = inner as MemoryTransport<unknown>;
-      new Forwarder(`h${i + 1}`, inner, outer);
+      new Forwarder(`h${i + 1}`, inner, outer, SCOPE);
       const process = new BusEngine({
         side: 'process',
         clock,
@@ -208,7 +210,7 @@ describe('daemon streams through trusted link namespaces', () => {
     // Act: h1 follows the engine's stream and the engine follows h1's; then h1's link ends.
     processes[0]!.peer<BusApi>({ caller: OWNER }).open('tail', 'none', event => servedByEngine.push(event));
     subject
-      .peer<BusApi>({ caller: OWNER, principal: PRINCIPAL, forwardName: 'h1' })
+      .peer<BusApi>({ caller: OWNER, principal: PRINCIPAL, forwardName: 'h1.i' })
       .open('tail', 'none', event => followedByEngine.push(event));
     await settle();
     const before = { watching: hostSource.stopped, served: servedByEngine.length, followed: followedByEngine.length };
@@ -260,7 +262,7 @@ describe('daemon streams through trusted link namespaces', () => {
     const peer = new MemoryTransport<unknown>();
     inner.peer = peer;
     peer.peer = inner;
-    new Forwarder('h1', inner, outer);
+    new Forwarder('h1', inner, outer, SCOPE);
     await settle();
     return {
       hostPort,

@@ -330,6 +330,39 @@ compare. `status().buildCheck` explicitly declares that gap; hashing the Bun int
 The hello build field still has to match `FYD_HOSTED`. A compiled daemon never takes this development exception for a
 candidate interpreter/script launch: it refuses it.
 
+## What the Tail host does (FT-7b)
+
+The Tail host is the process `fyd tails` runs. Every ferret's tail lives in it: its translator, its runtime (FT-7a), a tap that reads its
+transcript file, and its log (FT-6). The code is `packages/core/ferrets/tail/`; the daemon is the bus's host end and the Tail host the process end.
+
+| Method (daemon asks) | Does                                                                                                        |
+| -------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `tails.attach`       | Tail this ferret's transcript file. Repeating it is harmless; another file is followed from its first byte. |
+| `tails.detach`       | Stop; save what waits.                                                                                      |
+| `tails.resume`       | Say what the host holds: its boot, and per ferret the newest **committed** version and its registers.       |
+| `tails.warm`         | Load one ferret's window from the log (it is lazy) and say its newest committed version.                    |
+| `tails.read`         | Up to 50 older records, for a reader that fell below the window.                                            |
+
+Stream `tail.<ferret>` serves the records in version order. Event `tails.registers` says a ferret's registers changed. All bodies are parsed with
+zod where the host receives them; an unreadable one is refused as a value.
+
+- **Resume by version.** When a link comes up again the daemon's mirror asks `tails.resume`, then opens each stream FROM THE VERSION IT HOLDS. The host
+  answers what is newer, or one reset page if its window no longer reaches back; a subscriber then hears a `reset`. A drop of 30 s costs the records
+  written meanwhile and nothing else: none lost, none twice (H17).
+- **Committed only.** A window takes rows only after the log has answered for them, so a replay can never run ahead of what a crash keeps (S4's first
+  bug: "head" must mean committed).
+- **Lazy.** Attaching loads nothing; a window is read when something first asks. A host that crashed serves again from each ferret's newest row (its
+  source offset) and its view (cursors, registers): S4 measured 300 tails serving again in 0.10 s this way, against 2.6 s with every window loaded (M).
+- **The numbers chosen, from S4:** window 200 records or 256 KiB per ferret (S4's own "e.g. 200 records or 256 KiB"; ~54 MB at 300 busy tails (C), against
+  631 MB); the log keeps its batching of 64 records, 1 MiB or 100 ms with the view and receipt coalesced per ferret per batch; one pass per tap with at
+  most one more waiting (a burst of file events is one re-read), reading 256 KiB at a time and growing to 16 MiB for one long line; the 1 s sweep behind the
+  file watches (S4: inotify missed 26 events in one run while the loop stalled ~100 ms); register changes told once per change; a slow feed subscriber is
+  given a `reset` past 1,024 waiting events, never a longer queue.
+- **Restart.** The supervisor (FT-3) waits for the old host to EXIT before the new one starts, so the new one never meets a locked database (S4, 6).
+  The daemon's mirror is memory only: after a daemon restart its first `tails.resume` rebuilds every window in one reset page each.
+- **Declared gaps.** The send lane of a tail has no channel yet (a send is refused: provably nothing left, S-3); the pane and protocol taps and the
+  attempt ledger come with FT-13 and the harness channels; transcript paths are fenced by the host's own guard, which the composition supplies.
+
 ## What CORE-30 builds
 
 - The engine: parsing every inbound frame, ids, answer memory, cancel, credit, beats, drain.

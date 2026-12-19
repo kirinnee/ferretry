@@ -10,7 +10,15 @@ export {
   type LinkDispatchOptions,
   type LinkEnd,
 } from './lib/daemon-end.ts';
-export { Forwarder, FORWARD_HELD_FRAMES, prefixed, rewrite, splitId, type ForwardTransport } from './lib/forward.ts';
+export {
+  Forwarder,
+  FORWARD_HELD_FRAMES,
+  prefixed,
+  rewrite,
+  splitId,
+  type ForwardScope,
+  type ForwardTransport,
+} from './lib/forward.ts';
 export {
   DEFAULT_LINK_BACKOFF,
   HostLink,

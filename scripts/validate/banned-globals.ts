@@ -174,6 +174,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         "the model-feed signer the workflow's `sign` job runs with plain node and no installed package (it reads the key from stdin and writes the signed site); it never runs inside a daemon",
     },
     {
+      pkg: 'ferrets',
+      folder: 'tail/adapters/transcript-files.ts',
+      reason:
+        "the Tail host's transcript reader: the Tail host is its own process (fyd tails, possibly on another machine), outside any kernel; it opens a harness transcript O_NOFOLLOW behind its own fence guard and reads it by position",
+    },
+    {
       pkg: 'connections',
       folder: 'daemon/adapters/webrtc/node-datachannel-engine.ts',
       reason: 'the WebRTC native engine (node-datachannel), loaded below the carrier rather than through a port',

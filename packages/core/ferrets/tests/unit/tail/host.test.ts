@@ -1,0 +1,228 @@
+import { describe, expect, test } from 'bun:test';
+import type { BusError, BusPeer } from '@ferretry/kernel/contract/bus';
+import type { TailsApi } from '../../../tail/lib/api.ts';
+import { RETENTION_MS, SWEEP_MS } from '../../../tail/lib/host.ts';
+import { line, nextId, settle, tailRig } from './support.ts';
+
+const FILE = '/h/oak.jsonl';
+const catchUp = async (): Promise<void> => {
+  for (let turn = 0; turn < 6; turn += 1) await settle();
+};
+const errorOf = (result: { ok: boolean; error?: BusError }): string =>
+  result.ok ? 'ok' : result.error?.code === 'refused' ? `refused:${result.error.reason}` : String(result.error?.code);
+
+const connected = async (rig = tailRig()) => {
+  rig.host.start();
+  const conn = await rig.connect();
+  return { rig, peer: conn.peer, conn };
+};
+const attach = (peer: BusPeer<TailsApi>, ferretId = 'oak', file = FILE, harness = 'fake') =>
+  peer.call(nextId(), 'tails.attach', { ferretId, harness, file });
+
+describe('the Tail host over the bus', () => {
+  test('attach tails the file: rows go into the log and the answer is the newest committed version', async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, line('a') + line('b'));
+    const first = await attach(peer);
+    expect(first).toEqual({ ok: true, value: null });
+    await catchUp();
+    const again = await attach(peer);
+    expect(again).toEqual({ ok: true, value: { epoch: 1, seq: 2 } });
+  });
+
+  test('an unknown harness, a bad body and an unreadable log are refused as values, never thrown', async () => {
+    const { peer } = await connected();
+    expect(errorOf(await attach(peer, 'oak', FILE, 'nope'))).toBe('refused:unknown-harness');
+    expect(errorOf(await peer.call(nextId(), 'tails.attach', { ferretId: '' } as never))).toBe('refused:bad-request');
+    expect(errorOf(await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: -1, after: 0 }))).toBe(
+      'refused:bad-request',
+    );
+
+    const broken = await connected(
+      tailRig({}, reader => ({
+        ...reader,
+        resume: async () => ({ ok: false, error: { kind: 'failed', message: 'x' } }),
+      })),
+    );
+    expect(errorOf(await attach(broken.peer))).toBe('refused:log-unreadable');
+    const noHead = await connected(
+      tailRig({}, reader => ({
+        ...reader,
+        head: async () => ({ ok: false, error: { kind: 'failed', message: 'x' } }),
+      })),
+    );
+    expect(errorOf(await attach(noHead.peer))).toBe('refused:log-unreadable');
+    expect(errorOf(await noHead.peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 }))).toBe('ok');
+  });
+
+  test('a read that the log cannot answer is refused', async () => {
+    const { peer } = await connected(
+      tailRig({}, reader => ({
+        ...reader,
+        page: async () => ({ ok: false, error: { kind: 'failed', message: 'x' } }),
+      })),
+    );
+    expect(errorOf(await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 0 }))).toBe(
+      'refused:log-unreadable',
+    );
+  });
+
+  test('two attaches of one ferret at once make one tail; a repeat with another file follows that file', async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, line('a'));
+    rig.files.append('/h/new.jsonl', line('n1') + line('n2'));
+    await Promise.all([attach(peer), attach(peer)]);
+    await catchUp();
+    await attach(peer, 'oak', '/h/new.jsonl');
+    await catchUp();
+    const rows = rig.db.raw.query('SELECT record_id FROM tail_log ORDER BY g').all() as { record_id: string }[];
+    expect(rows.map(row => row.record_id)).toEqual(['a', 'n1', 'n2']);
+  });
+
+  test('detach stops the tail and its stream; a ferret never attached is a no-op', async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, line('a'));
+    await attach(peer);
+    await catchUp();
+    expect(await peer.call(nextId(), 'tails.detach', { ferretId: 'ghost' })).toEqual({ ok: true, value: null });
+    expect(await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' })).toEqual({ ok: true, value: null });
+    rig.files.append(FILE, line('b'));
+    await catchUp();
+    expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 1 });
+    expect(rig.host.sources['tail.oak']).toBeUndefined();
+  });
+
+  test('resume lists only ferrets that have a committed head, each with its registers', async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, line('a', 'hi', 'working'));
+    await attach(peer);
+    await attach(peer, 'empty', '/h/empty.jsonl');
+    await catchUp();
+    const resumed = await peer.call(nextId(), 'tails.resume', null);
+    expect(resumed.ok && resumed.value.boot).toBe('boot-1');
+    expect(resumed.ok && resumed.value.ferrets.map(item => [item.ferretId, item.epoch, item.seq])).toEqual([
+      ['oak', 1, 1],
+    ]);
+    expect(resumed.ok && JSON.parse(resumed.value.ferrets[0]?.registers ?? '{}').turn.value.state).toBe('working');
+  });
+
+  test("warm answers a ferret's head, or null when it has none or is unknown; read pages the log", async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, line('a') + line('b'));
+    await attach(peer);
+    await catchUp();
+    expect(await peer.call(nextId(), 'tails.warm', { ferretId: 'oak' })).toEqual({
+      ok: true,
+      value: { epoch: 1, seq: 2 },
+    });
+    expect(await peer.call(nextId(), 'tails.warm', { ferretId: 'ghost' })).toEqual({ ok: true, value: null });
+    const read = await peer.call(nextId(), 'tails.read', { ferretId: 'oak', epoch: 1, after: 1 });
+    expect(read.ok && read.value.records.map(record => record.recordId)).toEqual(['b']);
+  });
+
+  test('words are masked once on their way in: the secret never reaches the log or the window', async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, line('a', 'the key is sk-secret'));
+    await attach(peer);
+    await catchUp();
+    const stored = rig.db.raw.query('SELECT CAST(body AS TEXT) AS body FROM tail_log').get() as { body: string };
+    expect(stored.body).not.toContain('sk-secret');
+    expect(stored.body).toContain('***');
+  });
+
+  test('a register is announced once per change, not once per ingest', async () => {
+    const { rig, peer } = await connected();
+    await attach(peer);
+    rig.files.append(FILE, line('a', 'x', 'working'));
+    await catchUp();
+    rig.files.append(FILE, line('b', 'y', 'working'));
+    await catchUp();
+    rig.files.append(FILE, line('c', 'z', 'idle'));
+    await catchUp();
+    expect(rig.registers.map(event => JSON.parse(event.registers).turn.value.state)).toEqual(['working', 'idle']);
+  });
+
+  test('the sweep reads a file whose change nobody announced (S4: inotify misses events under a stalled loop)', async () => {
+    const { rig, peer } = await connected();
+    await attach(peer);
+    await catchUp();
+    rig.files.watched.clear();
+    rig.files.append(FILE, line('late'));
+    await catchUp();
+    expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 0 });
+    await rig.time.advance(SWEEP_MS);
+    await catchUp();
+    expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 1 });
+  });
+
+  test("retention runs on its timer, and a sweep that fails is not the host's end", async () => {
+    let swept = 0;
+    const { rig } = await connected(
+      tailRig({
+        retention: {
+          sweepAll: async () => {
+            swept += 1;
+            throw new Error('disk');
+          },
+        },
+      }),
+    );
+    await rig.time.advance(RETENTION_MS);
+    await catchUp();
+    expect(swept).toBe(1);
+  });
+
+  test('a refresh that fails does not stop the tail', async () => {
+    let fail = false;
+    const { rig, peer } = await connected(
+      tailRig({}, reader => ({
+        ...reader,
+        head: async ferret => {
+          if (fail) throw new Error('disk');
+          return reader.head(ferret);
+        },
+      })),
+    );
+    rig.files.append(FILE, line('a'));
+    await attach(peer);
+    await peer.call(nextId(), 'tails.warm', { ferretId: 'oak' });
+    await catchUp();
+    fail = true;
+    rig.files.append(FILE, line('b'));
+    await catchUp();
+    expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 2 });
+  });
+
+  test('a tail detached while its pass is reading finishes that pass and then stays quiet', async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, line('a'));
+    let release!: () => void;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    const read = rig.files.read;
+    rig.files.read = async (...args) => {
+      await gate;
+      return read(...args);
+    };
+    await attach(peer);
+    await settle();
+    const detaching = peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+    await settle();
+    release();
+    await detaching;
+    await catchUp();
+    expect(rig.db.raw.query('SELECT count(*) AS n FROM tail_log').get()).toEqual({ n: 1 });
+  });
+
+  test('stop ends the sweep and every tap, and writes what is queued', async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, line('a'));
+    await attach(peer);
+    await catchUp();
+    await rig.host.stop();
+    const reads = rig.files.reads.length;
+    rig.files.append(FILE, line('b'));
+    await rig.time.advance(SWEEP_MS * 3);
+    await catchUp();
+    expect(rig.files.reads.length).toBe(reads);
+  });
+});

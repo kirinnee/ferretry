@@ -1,0 +1,223 @@
+/**
+ * THE TAIL HOST's program (FT-7b): every ferret's tail in ONE process, answering the daemon over the process bus. Per ferret
+ * it joins a translator, a runtime (FT-7a), a tap that reads the transcript file, the log (FT-6) and a window served as a
+ * stream (sync.ts). It holds no policy about WHICH ferrets exist: the daemon says so with `tails.attach` and `tails.detach`.
+ *
+ * WHAT IT KEEPS ACROSS A CRASH is only what the log keeps: each tail rebuilds from its newest row (the source offset) and its
+ * view (cursors, registers), and no window is loaded until something asks (S4: 300 tails serving again in 0.10 s). The 1 s
+ * sweep behind the file watches is S4's advice too: inotify missed 26 events in one run while the loop stalled ~100 ms.
+ */
+import type { Cancel, Clock } from '@ferretry/kernel/contract';
+import type { BusPayload, BusResult } from '@ferretry/kernel/contract/bus';
+import { milliseconds } from '@ferretry/std';
+import type { z } from 'zod';
+import type { FerretId, HarnessChannel, Translator } from '../../contract/index.ts';
+import type { Masker } from '../../daemon/lib/tail/conversation.ts';
+import { parseSavedRegisters, savedRegisters } from '../../daemon/lib/tail/registers.ts';
+import { type TailRuntime, createTailRuntime } from '../../daemon/lib/tail/runtime.ts';
+import type { TailLogReader } from '../../daemon/lib/tail-log/reader.ts';
+import type { TailLogRetention } from '../../daemon/lib/tail-log/retention.ts';
+import type { TailLogWriter } from '../../daemon/lib/tail-log/writer.ts';
+import {
+  AttachSchema,
+  FerretOnlySchema,
+  type HeadWire,
+  ReadSchema,
+  type RegistersWire,
+  type ResumeWire,
+  type TailHandler,
+  type TailMethod,
+  type TailStreamSource,
+} from './api.ts';
+import { createTailSync, type TailSync } from './sync.ts';
+import { type Tap, type TranscriptFiles, createTap } from './taps.ts';
+import type { WindowLimits } from './window.ts';
+
+/** How often every tap is looked at whether or not its file said anything (S4, "Keep a 1 s sweep behind inotify"). */
+export const SWEEP_MS = 1_000;
+/** How often the log's retention runs (one row read per ferret when none is over). */
+export const RETENTION_MS = 5 * 60_000;
+
+export interface TailHostDeps {
+  /** Names this start of the host: a different boot than the daemon saw means every register it held is stale. */
+  readonly boot: string;
+  readonly clock: Clock;
+  readonly writer: TailLogWriter;
+  readonly reader: TailLogReader;
+  readonly retention?: Pick<TailLogRetention, 'sweepAll'>;
+  readonly files: TranscriptFiles;
+  /** The translator of a harness this host knows, or `undefined`. */
+  readonly translators: (harness: string) => Translator<never> | undefined;
+  readonly masker: Masker;
+  /** A ferret's registers changed. */
+  readonly emit: (event: RegistersWire) => void;
+  readonly window?: WindowLimits;
+}
+
+export interface TailHost {
+  /** What the bus engine of this process answers and serves. `sources` is live: an attach adds a stream to it. */
+  readonly methods: Record<string, TailMethod>;
+  readonly handlers: Record<string, TailHandler>;
+  readonly sources: Record<string, TailStreamSource>;
+  start(): void;
+  /** Stops the taps, saves what waits and writes what is queued. */
+  stop(): Promise<void>;
+}
+
+interface Tail {
+  readonly runtime: TailRuntime<never>;
+  readonly tap: Tap;
+  file: string;
+  /** The registers last announced, as saved text: a change is told once. */
+  told: string;
+}
+
+const refused = (reason: string): BusResult<never> => ({
+  ok: false,
+  error: { code: 'refused', reason, sentence: 'The Tail host refused this request.' },
+});
+
+/** The send channel a tail has until a harness supplies one: it provably sent nothing (S-3). */
+const NO_CHANNEL: Pick<HarnessChannel, 'deliver'> = {
+  deliver: () => Promise.resolve({ result: 'refused', reason: 'this tail has no way to send yet' }),
+};
+
+export function createTailHost(deps: TailHostDeps): TailHost {
+  const sync: TailSync = createTailSync({
+    reader: deps.reader,
+    ...(deps.window === undefined ? {} : { limits: deps.window }),
+  });
+  const tails = new Map<string, Tail>();
+  let stops: Cancel[] = [];
+
+  const announce = (ferret: string, tail: Tail): void => {
+    const registers = savedRegisters(tail.runtime.registers());
+    if (registers === tail.told) return;
+    tail.told = registers;
+    deps.emit({ ferretId: ferret, registers });
+  };
+
+  const attach = async (ferret: string, harness: string, file: string): Promise<BusResult<HeadWire | null>> => {
+    const held = tails.get(ferret);
+    if (held !== undefined) {
+      held.file = file;
+      held.tap.follow(file);
+      return { ok: true, value: (await sync.head(ferret)) ?? null };
+    }
+    const translator = deps.translators(harness);
+    if (translator === undefined) return refused('unknown-harness');
+    const id = ferret as FerretId;
+    const [resume, head] = await Promise.all([deps.reader.resume(id), deps.reader.head(id)]);
+    if (!resume.ok || !head.ok) return refused('log-unreadable');
+    // Another attach for the same ferret may have won while the log was read.
+    if (tails.has(ferret)) return { ok: true, value: head.value?.version ?? null };
+    const runtime = createTailRuntime<never>({
+      ferret: id,
+      boot: deps.boot,
+      translator,
+      masker: deps.masker,
+      log: deps.writer,
+      channel: NO_CHANNEL,
+      clock: deps.clock,
+      ...(resume.value === undefined ? {} : { resumeAt: resume.value.sourceOffset }),
+      ...(head.value === undefined
+        ? {}
+        : { cursor: head.value.cursors, restored: parseSavedRegisters(head.value.registers) }),
+    });
+    sync.attach(ferret);
+    const tail: Tail = {
+      runtime,
+      file,
+      told: savedRegisters(runtime.registers()),
+      tap: createTap({
+        file,
+        files: deps.files,
+        runtime,
+        onIngest: () => {
+          const held = tails.get(ferret);
+          if (held !== undefined) announce(ferret, held);
+          void sync.refresh(ferret).catch(() => undefined);
+        },
+      }),
+    };
+    tails.set(ferret, tail);
+    tail.tap.poke();
+    return { ok: true, value: head.value?.version ?? null };
+  };
+
+  const detach = async (ferret: string): Promise<void> => {
+    const tail = tails.get(ferret);
+    if (tail === undefined) return;
+    tails.delete(ferret);
+    tail.tap.stop();
+    await tail.tap.settled();
+    await tail.runtime.flush();
+    sync.detach(ferret);
+  };
+
+  /** Parses a request body once, at the boundary: what does not fit its schema is refused, never half-read. */
+  const handle =
+    <S extends z.ZodType>(schema: S, run: (body: z.infer<S>) => Promise<BusResult<BusPayload>>): TailHandler =>
+    async body => {
+      const parsed = schema.safeParse(body);
+      return parsed.success ? await run(parsed.data) : refused('bad-request');
+    };
+
+  const handlers: Record<string, TailHandler> = {
+    'tails.attach': handle(AttachSchema, body => attach(body.ferretId, body.harness, body.file)),
+    'tails.detach': handle(FerretOnlySchema, async body => {
+      await detach(body.ferretId);
+      return { ok: true, value: null };
+    }),
+    'tails.resume': async () => {
+      const ferrets: ResumeWire['ferrets'][number][] = [];
+      for (const ferret of tails.keys()) {
+        const head = await sync.head(ferret);
+        const tail = tails.get(ferret);
+        if (head !== undefined && tail !== undefined)
+          ferrets.push({
+            ferretId: ferret,
+            epoch: head.epoch,
+            seq: head.seq,
+            registers: savedRegisters(tail.runtime.registers()),
+          });
+      }
+      return { ok: true, value: { boot: deps.boot, ferrets } };
+    },
+    'tails.warm': handle(FerretOnlySchema, async body => ({
+      ok: true,
+      value: (await sync.warm(body.ferretId)) ?? null,
+    })),
+    'tails.read': handle(ReadSchema, async body => {
+      const read = await sync.read(body.ferretId, body.epoch, body.after);
+      return read === undefined ? refused('log-unreadable') : { ok: true, value: read };
+    }),
+  };
+  const methods: Record<string, TailMethod> = Object.fromEntries(
+    Object.keys(handlers).map(name => [name, { effect: 'none' } satisfies TailMethod]),
+  );
+
+  return {
+    methods,
+    handlers,
+    sources: sync.sources,
+    start: () => {
+      stops = [
+        deps.clock.every(milliseconds(SWEEP_MS), () => {
+          for (const tail of tails.values()) tail.tap.poke();
+        }),
+      ];
+      const { retention } = deps;
+      if (retention !== undefined)
+        stops.push(
+          deps.clock.every(milliseconds(RETENTION_MS), () => void retention.sweepAll().catch(() => undefined)),
+        );
+    },
+    stop: async () => {
+      for (const stop of stops) stop();
+      stops = [];
+      await Promise.all([...tails.keys()].map(detach));
+      await deps.writer.flush();
+    },
+  };
+}

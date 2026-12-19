@@ -1,0 +1,202 @@
+import type { BusFrame, BusPeer, BusRequestId } from '@ferretry/kernel/contract/bus';
+import {
+  BusEngine,
+  HELLO,
+  MemoryTransport,
+  OWNER,
+  PRINCIPAL,
+  type SizedTransport,
+  fixedClock,
+  settle,
+  welcome,
+} from '@ferretry/kernel/testing';
+import { err, instantFromEpochMs, ok } from '@ferretry/std';
+import type { RegisterOp, Translator, TranslatorOutput, UnifiedRecord } from '../../../contract/index.ts';
+import { createTailLogReader, type TailLogReader } from '../../../daemon/lib/tail-log/reader.ts';
+import { createTailLogWriter } from '../../../daemon/lib/tail-log/writer.ts';
+import type { TailsApi, RegistersWire } from '../../../tail/lib/api.ts';
+import { createTailHost, type TailHost } from '../../../tail/lib/host.ts';
+import type { TranscriptFiles } from '../../../tail/lib/taps.ts';
+import { literalMasker } from '../daemon/tail/masking.ts';
+import { sqliteDouble } from '../daemon/tail-log/support.ts';
+
+export { settle };
+
+/** A translator for a transcript of lines like `{"id":"a","text":"hi"}`: whole lines only, one record each. */
+const lineTranslator: Translator<never> = {
+  harness: 'fake',
+  translate: ({ input }): TranslatorOutput => {
+    if (input.source !== 'transcript')
+      return { records: [], registers: [], proofs: [], gaps: [], cursor: 'none', consumed: 0 };
+    const text = new TextDecoder().decode(input.bytes);
+    const whole = text.slice(0, text.lastIndexOf('\n') + 1);
+    const parsed = whole
+      .split('\n')
+      .filter(line => line !== '')
+      .map(
+        line =>
+          JSON.parse(line) as { id: string; text?: string; kind?: UnifiedRecord['kind']; turn?: 'working' | 'idle' },
+      );
+    const records: UnifiedRecord[] = parsed.map(item => ({
+      recordId: item.id,
+      kind: item.kind ?? 'assistant-text',
+      text: item.text,
+    }));
+    // A line that names a turn state sets the turn register: the only register the fake needs.
+    const registers: RegisterOp[] = parsed.flatMap(item =>
+      item.turn === undefined
+        ? []
+        : [{ register: 'turn' as const, value: { state: item.turn, since: instantFromEpochMs(1_000) } }],
+    );
+    const consumed = new TextEncoder().encode(whole).length;
+    return { records, registers, proofs: [], gaps: [], cursor: String(input.from + consumed), consumed };
+  },
+};
+
+export const line = (id: string, text = `text of ${id}`, turn?: 'working' | 'idle'): string =>
+  `${JSON.stringify({ id, text, ...(turn === undefined ? {} : { turn }) })}\n`;
+
+export interface MemoryFiles extends TranscriptFiles {
+  readonly watched: Map<string, Set<() => void>>;
+  append(file: string, text: string): void;
+  replace(file: string, text: string): void;
+  remove(file: string): void;
+  readonly reads: { file: string; from: number; max: number }[];
+  /** The next read answers this instead of the file. */
+  unreadable: boolean;
+}
+
+export function memoryFiles(): MemoryFiles {
+  const content = new Map<string, Uint8Array>();
+  const watched = new Map<string, Set<() => void>>();
+  const reads: MemoryFiles['reads'] = [];
+  const wake = (file: string): void => {
+    for (const waker of [...(watched.get(file) ?? [])]) waker();
+  };
+  const files: MemoryFiles = {
+    watched,
+    reads,
+    unreadable: false,
+    append: (file, text) => {
+      const held = content.get(file) ?? new Uint8Array();
+      const add = new TextEncoder().encode(text);
+      const next = new Uint8Array(held.length + add.length);
+      next.set(held);
+      next.set(add, held.length);
+      content.set(file, next);
+      wake(file);
+    },
+    replace: (file, text) => {
+      content.set(file, new TextEncoder().encode(text));
+      wake(file);
+    },
+    remove: file => void content.delete(file),
+    read: async (file, from, max) => {
+      reads.push({ file, from, max });
+      if (files.unreadable) return err('unreadable');
+      const held = content.get(file);
+      if (held === undefined) return err('missing');
+      return ok({ bytes: held.slice(from, from + max), size: held.length });
+    },
+    watch: (file, waker) => {
+      const set = watched.get(file) ?? new Set();
+      set.add(waker);
+      watched.set(file, set);
+      return () => void set.delete(waker);
+    },
+  };
+  return files;
+}
+
+export interface Connection {
+  readonly peer: BusPeer<TailsApi>;
+  readonly daemon: BusEngine;
+  readonly process: BusEngine;
+  readonly daemonT: MemoryTransport<BusFrame>;
+  readonly processT: MemoryTransport<BusFrame>;
+}
+
+let ids = 0;
+export const nextId = (): BusRequestId => `t${++ids}` as BusRequestId;
+
+/** The Tail host rig: a real log over sqlite, a real host, memory transcript files, and as many connections as a test makes. */
+export function tailRig(
+  overrides: Partial<Parameters<typeof createTailHost>[0]> = {},
+  wrapReader: (reader: TailLogReader) => TailLogReader = reader => reader,
+) {
+  const time = fixedClock();
+  const db = sqliteDouble();
+  // One record per transaction: a test does not wait on the batching timer.
+  const writer = createTailLogWriter({ db, clock: time, limits: { events: 1, bytes: 1 << 30, delayMs: 100 } });
+  const reader = wrapReader(createTailLogReader(db));
+  const files = memoryFiles();
+  const registers: RegistersWire[] = [];
+  let emit: ((event: RegistersWire) => void) | undefined;
+  const build = (boot: string): TailHost =>
+    createTailHost({
+      boot,
+      clock: time,
+      writer,
+      reader,
+      files,
+      translators: harness => (harness === 'fake' ? lineTranslator : undefined),
+      masker: literalMasker(),
+      emit: event => {
+        registers.push(event);
+        emit?.(event);
+      },
+      ...overrides,
+    });
+  const current = { host: build('boot-1') };
+  const connect = async (host: TailHost = current.host): Promise<Connection> => {
+    const daemonT = new MemoryTransport<BusFrame>();
+    const processT = new MemoryTransport<BusFrame>();
+    daemonT.peer = processT as MemoryTransport<unknown>;
+    processT.peer = daemonT as MemoryTransport<unknown>;
+    const daemon = new BusEngine({
+      side: 'host',
+      transport: daemonT as SizedTransport<never>,
+      clock: time,
+      admit: () => ({ ok: true, welcome: welcome() }),
+    });
+    const process = new BusEngine({
+      side: 'process',
+      transport: processT as SizedTransport<never>,
+      clock: time,
+      hello: HELLO,
+      methods: host.methods,
+      handlers: host.handlers,
+      sources: host.sources,
+    });
+    emit = event => process.emitter<TailsApi>().emit('tails.registers', event);
+    daemon.start();
+    process.start();
+    await settle();
+    return {
+      peer: daemon.peer<TailsApi>({ caller: OWNER, principal: PRINCIPAL }),
+      daemon,
+      process,
+      daemonT,
+      processT,
+    };
+  };
+  return {
+    time,
+    db,
+    writer,
+    reader,
+    files,
+    registers,
+    connect,
+    build,
+    get host(): TailHost {
+      return current.host;
+    },
+    /** A new Tail host over the same log and files, as after a crash: the old process is gone (its taps no longer read). */
+    restart: async (boot: string): Promise<TailHost> => {
+      await current.host.stop();
+      current.host = build(boot);
+      return current.host;
+    },
+  };
+}

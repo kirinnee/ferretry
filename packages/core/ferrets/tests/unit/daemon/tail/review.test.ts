@@ -94,6 +94,8 @@ const rig = (...outputs: TranslatorOutput[]) => {
     log,
     channel: { deliver: async () => ({ result: 'acked' as const, key: 'key' }) },
     clock: time,
+    // These tests read what each input saved, so none of them waits for company (the coalescing has its own tests).
+    checkpointEveryMs: 0,
   };
   return { runtime: createTailRuntime(deps), deps, time, asked, entries, attempts, checkpoints, control };
 };
@@ -445,7 +447,7 @@ describe('checkpoint and cancellation boundaries', () => {
     expect(proofs).toHaveLength(1);
   });
 
-  test('timeout during checkpoint cannot publish late registers or proofs', async () => {
+  test('a timeout during the checkpoint save: the caller hears timeout, and memory takes what the log then saved', async () => {
     // Arrange
     const subject = rig(
       output({
@@ -466,8 +468,9 @@ describe('checkpoint and cancellation boundaries', () => {
     await flush();
     // Assert
     expect(actual).toMatchObject({ ok: false, error: { kind: 'timeout' } });
-    expect(subject.runtime.registers()).toEqual({});
-    expect(proofs).toEqual([]);
+    // The log saved it, so durable state is never ahead of memory (FT-7b): registers and proofs follow the save.
+    expect(subject.runtime.registers().partial?.value).toBeNull();
+    expect(proofs).toHaveLength(1);
   });
 
   test('a token expired before execution cannot invoke the translator', async () => {
