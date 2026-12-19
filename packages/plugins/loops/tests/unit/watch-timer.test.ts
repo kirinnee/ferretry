@@ -308,3 +308,57 @@ describe('the watch timer: a result of a stopped watch is never written into the
     expect((await r.store.get('F1'))?.generation).toBe(2);
   });
 });
+
+describe('the watch timer: the decision API and the cheap model (E13)', () => {
+  const doubtful = (r: Awaited<ReturnType<typeof timerRig>>) =>
+    r.script(() => ({
+      startedAtMs: r.time.clock.nowMs(),
+      observation: quiet(r.time.clock, { text: 'a new reading' }),
+    }));
+  const filtered = spec({ rules: [{ kind: 'changed' }], decisionApi: true });
+
+  test('a confident quiet verdict settles a doubt quietly, and nobody is woken', async () => {
+    const r = await timerRig({ filters: async () => ({ api: { verdict: 'quiet', confidence: 0.95 } }) });
+    doubtful(r);
+    await r.start('F1', spec({ rules: [], decisionApi: true }), true);
+    await r.fire();
+    expect(r.woke).toEqual([]);
+    expect((await r.store.get('F1'))?.stats.quietRun).toBe(1);
+    expect(r.asked).toHaveLength(1);
+  });
+
+  test('a confident wake verdict wakes the lead', async () => {
+    const r = await timerRig({ filters: async () => ({ api: { verdict: 'wake', confidence: 0.95 } }) });
+    doubtful(r);
+    await r.start('F1', spec({ rules: [], decisionApi: true }), true);
+    await r.fire();
+    expect(r.woke).toHaveLength(1);
+  });
+
+  test('no verdict (the Warden has no answer) is doubt, and doubt wakes', async () => {
+    const r = await timerRig();
+    doubtful(r);
+    await r.start('F1', spec({ rules: [], decisionApi: true }), true);
+    await r.fire();
+    expect(r.woke).toHaveLength(1);
+  });
+
+  test('a stop that lands while a filter is asked records nothing and wakes nobody', async () => {
+    let release: (() => void) | undefined;
+    const r = await timerRig({
+      filters: async () => {
+        await new Promise<void>(resolve => (release = resolve));
+        return { api: { verdict: 'wake', confidence: 0.95 } };
+      },
+    });
+    doubtful(r);
+    await r.start('F1', filtered, true);
+    await r.timer.tick();
+    await Promise.resolve();
+    r.timer.abort('F1');
+    release?.();
+    await r.timer.settled();
+    expect(r.woke).toEqual([]);
+    expect((await r.store.get('F1'))?.stats.checks).toBe(0);
+  });
+});

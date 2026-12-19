@@ -19,6 +19,7 @@ import {
   WardenConfigChanged,
   WardenFlagged,
   WardenPort,
+  DecisionPort,
   WARDEN_CONFIG,
   WARDEN_DIALOG_FRAMES,
   WARDEN_EPISODE_KEY,
@@ -83,7 +84,7 @@ export default definePlugin({
     voice: VoicePort,
     gate: GatePort,
   },
-  provides: { warden: WardenPort },
+  provides: { warden: WardenPort, decisions: DecisionPort },
 
   actions: {
     routes: [

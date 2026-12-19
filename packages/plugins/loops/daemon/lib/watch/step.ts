@@ -22,6 +22,7 @@ import {
   type WatchStats,
   wakeLine,
 } from '../../../contract/index.ts';
+import type { Verdicts } from './filters.ts';
 import { KILL_GRACE_MS } from './probes.ts';
 
 export type Plan =
@@ -64,14 +65,16 @@ export interface SettleInput {
   readonly tick: Instant;
   readonly brokenAfter: number;
   readonly format: TimeFormatter;
+  /** What the decision API and the cheap model said (E13); absent is doubt. Part D's chain decides how far each is believed. */
+  readonly verdicts?: Verdicts;
 }
 
 export const settle = (input: SettleInput): Settled => {
   const { spec, stats, observation } = input;
   // D5: the threshold is a whole number from 1, whatever the config said.
   const brokenAfter = Number.isInteger(input.brokenAfter) && input.brokenAfter >= 1 ? input.brokenAfter : 3;
-  // API and model verdicts are undefined in this PR (E13): doubt therefore wakes.
-  const decision = decideWatch(spec, observation, stats, undefined, undefined, brokenAfter);
+  // A verdict the watch did not switch on, or a doubtful one, is ignored by Part D's chain: doubt wakes.
+  const decision = decideWatch(spec, observation, stats, input.verdicts?.api, input.verdicts?.model, brokenAfter);
   const broken = decision.reason.code === 'probe-broken';
   const repeat = broken && input.brokenReported;
   const stillBroken = observation.status === 'ok' ? false : input.brokenReported || broken;
