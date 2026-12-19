@@ -17,6 +17,7 @@ import {
 } from '../../../../daemon/lib/grants/index.ts';
 import {
   type DeviceGrantSubsystem,
+  type DeviceUnlockSubsystem,
   type PairingSubsystem,
   pairingRoutes,
 } from '../../../../daemon/lib/routes/pairing.ts';
@@ -97,6 +98,7 @@ function deviceGrantsOver(
   return new DeviceGrantService({
     devices: {
       deviceGrants: id => devices.get(id),
+      isWorker: () => false,
       setDeviceGrants: async (id, next) => {
         if (!devices.has(id)) return false;
         devices.set(id, next);
@@ -162,7 +164,7 @@ async function mount(world: World = {}) {
     devices: async () => [...devices].map(([id, own]) => record(id, own)),
     revokeDevice: async () => false,
   };
-  const routes = pairingRoutes(pairing, world.service ?? service);
+  const routes = pairingRoutes(pairing, world.service ?? service, {} as DeviceUnlockSubsystem);
   /** One call, admitted as Gate would admit it, then answered by the route. */
   const dispatch = async (request: Call): Promise<ApiResponse> => {
     const [method, path] = request.key.split(' ') as [string, string];
@@ -235,6 +237,7 @@ describe('changing one device’s grants', () => {
     const route = pairingRoutes(
       {} as PairingSubsystem,
       { mayWiden: () => ALL_OFF, change: async () => 'changed' } as DeviceGrantSubsystem,
+      {} as DeviceUnlockSubsystem,
     ).find(candidate => `${candidate.method} ${candidate.path}` === KEY);
     const declared = manifest.actions?.routes?.find(candidate => `${candidate.method} ${candidate.path}` === KEY);
 
@@ -603,7 +606,7 @@ describe('the device-grant service on its own', () => {
     const grants = grantSubsystem();
     await grants.refresh();
     const racing = new DeviceGrantService({
-      devices: { deviceGrants: () => LIMITED_DEVICE_GRANTS, setDeviceGrants: async () => false },
+      devices: { deviceGrants: () => LIMITED_DEVICE_GRANTS, setDeviceGrants: async () => false, isWorker: () => false },
       daemonWide: () => grants.enforced(),
       audit: { record: async () => undefined, recent: async () => ({ entries: [], unreadable: 0, truncated: false }) },
       clock: { nowMs: () => 0 },

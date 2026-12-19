@@ -58,12 +58,12 @@ import {
 type SecuritySettingsClientFactory = (connection: DaemonConnection) => Promise<SecuritySettingsClient>;
 
 /**
- * Two groups, because they save differently: the two switches take effect NOW; the numbers are one form with ONE Save bar.
+ * Two groups, because they save differently: the switch takes effect NOW; the numbers are one form with ONE Save bar.
  * The numbers follow the order the design lists them in. The change
  * confirmation window is shown only while the machine asks per act, because with it off the number
  * governs nothing a person could see.
  */
-const SWITCH_FIELDS = ['unlockOnOpen', 'stepUpOnActions'] as const satisfies readonly SecuritySwitchField[];
+const SWITCH_FIELDS = ['stepUpOnActions'] as const satisfies readonly SecuritySwitchField[];
 const numberFieldsFor = (view: SecuritySettingsView): readonly NumericSecuritySetting[] => [
   'unlockValidityHours',
   ...(view.settings.stepUpOnActions ? (['stepUpWindowMinutes'] as const) : []),

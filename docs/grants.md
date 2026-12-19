@@ -7,9 +7,10 @@ than the name suggests.
 
 **Only the owner at the machine — `fy` with the host's admin token — is ungoverned. Everything here is about
 every other caller**: a paired phone, a browser across the network, a session carried over the relay, and a
-browser on the host itself, and a remote MCP connector. For a **paired device**, being governed means needing an unlock: it can do nothing until its
-device unlocks the machine with a passkey, and then may do what the operator granted for the unlock period,
-with no further prompt unless the owner asked for one per act.
+browser on the host itself, and a remote MCP connector. For a **paired device**, being governed means needing an unlock **if its own setting says so**: a laptop browser
+can do nothing until it unlocks the machine with a passkey, and then may do what the operator granted for the unlock
+period, with no further prompt unless the owner asked for one per act; a phone's own screen lock is its check, so the
+unlock is off for it by default ([per device](#the-unlock-is-per-device)).
 
 ## Why the host command line is exempt
 
@@ -926,15 +927,54 @@ after the admission is not taken by that call or by work it spawns (a config wri
 returned is then held), even after a lock and an unlock. The admission instant and the proof's are wall-clock
 milliseconds, so a proof made in the very same millisecond as the admission, or after the system clock stepped back,
 is not told apart from an earlier one.
+
+### The unlock is per device
+
+**Owner ruling 2026-12-17** ("the 2-minute screen lock that blocks everything … it goes"): the machine unlock is a
+**setting on each paired device**, not a machine-wide wall. The device record carries `unlock` (does the machine ask this
+device to unlock?) and `form` (`phone` or `laptop`, what the minter said it is).
+
+- **The minter chooses the form, at mint** (`POST /v1/pair/code` takes `form`; none said is `laptop`). The machine
+  cannot tell a phone from a laptop, and what a redeeming device says about itself is untrusted, so the device's own
+  word is never read. A `phone` starts with `unlock: false`, a `laptop` with `unlock: true`.
+- **A record with no `unlock` reads as ON** (the safe reading of every record written before this), and no `form` reads
+  `laptop`.
+- **Gate asks per device.** Admission no longer reads `security.unlockOnOpen`: it asks the `step-up:device` witness
+  `unlockRequired(device)`, and Access answers from that device's own setting. **The machine-wide `unlockOnOpen` stays,
+  as the master switch above it** — the smaller honest change: off means nobody is asked (as before), on means each
+  device is asked unless its own setting is off. The one thing Gate keeps is the stricter reading of an **undetermined
+  policy**: with no `gate.yaml` in effect a device that has not unlocked is not served, whatever its own setting says.
+- **A device with its unlock off holds the step-up the unlock stood in for** (the ordinary acts are served), exactly as on
+  a machine with the unlock off (G79). Its **lasting acts and the acts that add access still ask a fresh passkey**: the
+  unlock being off never makes one of them easier.
+- **Turning a device's unlock OFF is a loosening** — `PATCH /v1/pair/devices/:deviceId/unlock` (`pairing.use`, a
+  narrowing at the boundary) with `{ unlock?, form? }`. Naming a `form` alone takes that form's starting unlock, so
+  laptop → phone is the same loosening. **The owner at the machine may do it for any device. A governed device may
+  loosen only ITSELF, and only with a passkey proved for `widen-device`** (claimed once, right before the write);
+  another device's unlock is refused (`403 grant_forbidden`) even with a fresh passkey. A lost phone is revoked, from
+  another device. **Turning it ON is free** for any governed caller, as every narrowing is. Audited as `grants.changed`
+  (scope `device-unlock`).
+- **The screens and the flag.** Add a device asks **"Phone or laptop?"** before it mints (prefilled from the minting
+  browser's own kind, only a prefill: the answer sent is the person's) with one sentence for each; `fy pair --phone|--laptop`
+  says it at a terminal (default `--laptop`). Each **paired-device row** in Settings › Devices carries that device's unlock
+  switch, and turning it off asks for the passkey (the carrier raises it on `widen-step-up-required` and sends the change
+  again). A row the caller could not loosen (another device, seen remotely) is dead and says it is done at the machine or on
+  that device — nothing is drawn that would only fail on press. **The machine-wide `unlockOnOpen` switch is no longer drawn** in
+  Settings › Security (it stays as the master in `gate.yaml` and `fy`, above); the app's **unlock banner** is the machine
+  locking THIS device, so it appears only where the unlock is on — a part of a page that wants one confirmation takes the
+  separate `confirm` place in the banner queue instead. A device's own passkey still has to exist before it can loosen itself.
+
 **While a device is unlocked, its step-up is held** for every act below — the unlock IS the step-up — unless
-the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. A machine
-with the unlock turned off asks per act for every `configure` only: a plain `use` (a read included) asks a passkey
-only when the owner turned `stepUpOnActions` on, so a machine with BOTH switches off never greets a person with a
-passkey prompt for opening a page.
+the owner turned on `stepUpOnActions`, which asks for a passkey again per act inside an unlock. **Turning the unlock
+off is not "a passkey on every act"** (owner ruling 2026-12-17: the blanket machine unlock is going to phones, and a
+laptop that opts out must not start asking for everything): `asksStepUpPerAction` is `stepUpOnActions` and nothing
+else, so with the unlock off and `stepUpOnActions` off the step-up is held for the ordinary acts, a `configure`
+included, and a plain `use` asks a passkey only when `stepUpOnActions` is on. The **lasting acts** below ask
+a passkey whatever either switch says, so what the unlock no longer guards is still guarded.
 **The trade-off, stated plainly:** with `unlockOnOpen` AND `stepUpOnActions` both off, a paired remote device uses
 terminals, the browser, pairing reads, secrets and sharing with its device key alone — no passkey, ever, for a `use`.
 It is the owner's explicit opt-out of both prompts, so it is not a default (both stay as they were: unlock on, per-act
-off). A `configure` still asks, and so do the acts that add access (minting a code, widening a device, agent control).
+off). The acts that add access (minting a code, widening a device, agent control) and the lasting acts still ask.
 The doors that START a ferret (`POST /v1/ferrets`, a board task's Start, `lessons/run` and `lessons/scan`, pack
 clean-up) ask the `fleet.configure` grant but a passkey only as a `use` would (`promptsAsUse` on the demand), so a
 `--limited` device is still refused there and a fully granted one starts a ferret with no prompt when both switches are off. **Narrowing never asks again** (below). **Adding access always asks:** minting a pairing code,
@@ -946,17 +986,20 @@ fresh proof for any act**: it opens the machine and holds the step-up for ordina
 pairing code, widening a device, agent control, a daemon update and an install each ask for a passkey even
 right after an unlock. **A fresh proof is stamped with the act it was proved for** (the app names the act when
 it asks for the passkey), and a claim for one act takes only a proof stamped for that act, so a leftover proof
-for another act (loosening a configuration file, say) never buys an install. The proof is claimed atomically
+for another act (loosening a configuration file, say) never buys an install. **The same holds the other way: a claim that names no act takes only a proof stamped for none**, so a proof stamped for `register-worker` (or any named act) never confirms an act that asks for "a passkey" without naming one; every route that demands an act claims it by name. The proof is claimed atomically
 at admission, so one passkey buys one install. At the machine, nothing is asked — **except saving a 2FA seed**
 (act `add-2fa-key`), **approving any line of a task plan** (act `approve-task-plan`, a paste line too by owner
 ruling on !A244), **approving a standing sign-in rule** (act `approve-sign-in-rule`), **making or widening a paste
 rule** (act `approve-paste-rule`, owner decision !A244) **and letting paste rules use programs in your own profile**
-(act `allow-profile-targets`, secrev-1334 M2): those five are asked of EVERY caller, the admin token on loopback
-included, and each proof is bound to the one staged thing it commits (`subject`: the staged save `st_…`, the staged
-selection `tps_…`, the staged rule `srs_…`, or the staged paste change `prs_…`, which only the device it is bound to
-gets a challenge for; never another's), opens no step-up window, and is never the fresh proof another act takes; a
+(act `allow-profile-targets`, secrev-1334 M2) **and approving a plugin** (act `approve-plugin`, owner ruling
+2026-12-17, [code-plugins.md](code-plugins.md#approval)) **and choosing "Use automatically" for an account** (act
+`approve-account-default`, owner ruling 2026-12-17): those seven are asked of EVERY caller, the admin token on loopback
+included, and each proof is bound to the one thing it commits (`subject`: the staged save `st_…`, the staged
+selection `tps_…`, the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
+gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, or an account
+default's `ad_<24 hex of the SHA-256 of that one line>`, nothing being staged for those two), opens no step-up window, and is never the fresh proof another act takes; a
 held window is never enough ([secrets.md](secrets.md#2fa-keys),
-[secure-copy.md](secure-copy.md#sign-in-plans), [secure-copy.md](secure-copy.md#approving-in-advance)). A standing rule's
+[secure-copy.md](secure-copy.md#sign-in-plans), [secure-copy.md](secure-copy.md#approving-in-advance)). Only an ADDED or CHANGED default is that act: removing a line, or a rename, merge or delete moving it to follow an account, asks nothing and is never held. The bound `ad_…` proof is the route's (`PUT /v1/accounts/defaults`); a paired device that writes the same line through the generic `PUT /v1/config/file` gives its ordinary fresh `loosen-config` passkey instead, and the machine's admin token is held there. A standing rule's
 proof is also a **stored proof** (`STEP_UP_ACTS_STORED_PROOF`): its challenge is derived from the rule's signed bytes
 and the daemon keeps the assertion, claimed only through `ClaimStoredProof`, never as a fresh proof. Its options
 answer only the paired device the stage waits on; any other caller, or a stage that is not waiting, gets
@@ -965,6 +1008,28 @@ confirming a selection demand `terminal.configure` (plus `browser.use` for a pag
 `secrets.configure` for a paste into the store), while reading plans, dropping a stage and revoking only narrow and
 demand `terminal.use`; revoking never asks for a passkey. Every one that answers a plan or a stage's summary also
 needs `secrets.use`, as `GET /v1/accounts` does, because a plan names the owner's accounts.
+
+**The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
+[ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
+never stand in for it, because each one outlives the moment it is done in. They are: **choosing "Use automatically"
+for an account** (`approve-account-default`, bound to that one line; `PUT /v1/accounts/defaults` claims it before it
+writes, so an ADDED or CHANGED default asks a fresh passkey of EVERY caller, the admin token at the machine included —
+which holds none, so `fy` is refused in words that say to do it from the app. `PUT /v1/config/file` writes a bare
+`accounts.yaml` line HELD from the host, and `confirm` of it is refused from the host and asks a fresh `loosen-config`
+passkey from a device; removing a line never asks), **saving a code seed** (`add-2fa-key`), **installing or updating
+from a catalog** (`catalog-install`), **approving a plugin** (`approve-plugin`, the plugin-host's approve route), **moving a ferret to
+another machine** (`relocate-ferret`, lead ruling 2026-12-18 on #3667: a cross-machine act whose own contract wants a
+passkey on each machine; Relocate's target `POST /v1/relocate/offers` and source `POST /v1/relocate/:ferretId/preflight`
+claim it before the move opens on that machine, so a governed device proves it once per machine, whatever the unlock and
+strength settings say; the source's `POST /v1/relocate/:ferretId/export` spends a one-use authorization its own preview minted
+(bound to that device, ferret and the target's signed offer, which the preview verifies) or proves a fresh proof, so it cannot skip the passkey; all three name the act in
+their capability demand, so the first challenge asks it; the machine's own owner is asked nothing, as for a catalog install), and
+the two not built yet — marking a secret **In every terminal** and **revealing or exporting** a secret — which join this
+list when they land. All five are claimed at the route, never read off the unlock, so none of them follows
+`asksStepUpPerAction`. **Two caveats on "every caller":** the rule for EVERY caller (admin token included) is
+`approve-plugin` and `approve-account-default`, besides the older `add-2fa-key`. **A catalog install and a ferret move still exempt the
+local caller**: the `catalog-install` and `relocate-ferret` proofs are asked of a governed device only, and the admin token at
+the machine installs from a file, or moves a ferret, without one.
 
 **Input requests** (`/v1/input-requests`, [input-requests.md](input-requests.md#saved-logins)) are `terminal.use`
 routes, but an input's `saved` names accounts and people (offers, the account Update would write, the new account's
@@ -1246,7 +1311,8 @@ from. This is the version-skew rule in `packages/protocol/src/lib/version-skew.t
 **A stored grant set missing a capability reads it as OFF** (`StoredCapabilityGrantsSchema`, see [Per-device grants](#per-device-grants)), so a new capability never makes an older record unreadable.
 
 - **A newly paired device holds every capability** (`FULL_DEVICE_GRANTS`, owner decision 2026-10-14), behind
-  the unlock: it can do nothing until it unlocks, and then anything the daemon-wide document allows.
+  the unlock where its own setting asks for one (a laptop; a phone's is off, [per device](#the-unlock-is-per-device)):
+  it can do nothing until it unlocks, and then anything the daemon-wide document allows.
 - **A `fy pair --limited` code** gives the device that redeems it `fleet.use` only (`LIMITED_DEVICE_GRANTS`):
   it can read the fleet and work with sessions (send, stop, resume, rename, signal, pin), and every other axis starts off until somebody widens it — so it cannot start, fork, move, hand over, revoke or restart a ferret (`fleet.configure`, [above](#the-ferret-writes-are-fleet-c58-sec3)).
   A full code minted from another device is refused unless that device holds every capability itself, so no

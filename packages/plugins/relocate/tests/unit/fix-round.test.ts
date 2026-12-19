@@ -307,7 +307,7 @@ test('MUST 6: real source launch secret names reach target preflight and import'
     runtime: 'source-runtime',
   });
   const t = await targetWorld({}, w.fixture.remote);
-  const preflight = await w.relocation.preflight(FERRET, t.daemonId);
+  const preflight = await w.relocation.preflight(FERRET, (await w.offer()).offer);
   expect(preflight.needs.secrets).toEqual(['ENV_TOKEN', 'MCP_TOKEN', 'PROFILE_TOKEN']);
   const made = await t.carry(w);
   const before = disk(t.root);

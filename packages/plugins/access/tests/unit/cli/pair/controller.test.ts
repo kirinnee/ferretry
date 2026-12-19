@@ -439,7 +439,9 @@ describe('fy pair --limited', () => {
     // Assert
     should(gateway.mintedWith).eql(['full']);
     const screen = h.screen.writes.join('\n');
-    should(screen).containEql('can do anything on this machine once it unlocks it with its passkey');
+    should(screen.replace(/\s+/gu, ' ')).containEql(
+      'can do anything on this machine once it unlocks it with its passkey',
+    );
     should(screen).not.containEql('LIMITED:');
   });
 });

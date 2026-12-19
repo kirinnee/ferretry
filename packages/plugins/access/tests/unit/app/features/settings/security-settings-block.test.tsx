@@ -142,19 +142,19 @@ describe('SecuritySettingsBlock reading', () => {
     expect(text(block)).toContain('Allowed: 1 hour to 7 days.');
     expect(text(block)).toContain('30 days');
     expect(text(block)).toContain('A change confirmation lasts');
-    should(marked(block, 'data-security-value', 'unlockOnOpen')[0]?.children).eql(['On']);
     should(marked(block, 'data-security-value', 'stepUpOnActions')[0]?.children).eql(['On']);
     should(marked(block, 'data-security-damaged')).be.empty();
     run(() => block.unmount());
   });
 
-  it('says both switches in the owner’s words, and hides the change window while it asks for nothing', async () => {
+  it('says its one switch in the owner’s words, and hides the change window while it asks for nothing', async () => {
     // Arrange / Act
     const block = await mountBlock(machine(view(), () => new Error('unused')));
 
     // Assert
-    expect(text(block)).toContain('Unlock with a passkey on opening');
-    expect(text(block)).toContain('A device must unlock this machine with its passkey before it can do anything.');
+    // The unlock is a setting of each paired device now (owner ruling 2026-12-17): no machine-wide switch is drawn.
+    should(marked(block, 'data-security-switch', 'unlockOnOpen')).be.empty();
+    expect(text(block)).not.toContain('Unlock with a passkey on opening');
     expect(text(block)).toContain('An unlock lasts');
     expect(text(block)).toContain('Ask again for each change');
     expect(text(block)).toContain(
@@ -247,24 +247,6 @@ describe('SecuritySettingsBlock narrowing', () => {
     run(() => block.unmount());
   });
 
-  it('turns the unlock on, which tightens, from a caller who may not loosen', async () => {
-    // Arrange
-    const ledger: Ledger = { patches: [] };
-    const block = await mountBlock(
-      machine(view({}, { unlockOnOpen: false }), patch => ({ view: view({}, patch), devicesExpiring: 0 }), ledger),
-    );
-    should(switchIn(marked(block, 'data-security-switch', 'unlockOnOpen')[0])?.props.disabled).equal(false);
-
-    // Act
-    await press(block, 'data-security-switch', 'unlockOnOpen');
-
-    // Assert
-    should(ledger.patches).eql([{ unlockOnOpen: true }]);
-    should(marked(block, 'data-security-value', 'unlockOnOpen')[0]?.children).eql(['On']);
-    expect(text(block)).toContain('Unlock with a passkey on opening: now on.');
-    run(() => block.unmount());
-  });
-
   it('turns asking again on, which tightens, and then offers the change window', async () => {
     // Arrange
     const ledger: Ledger = { patches: [] };
@@ -301,16 +283,13 @@ describe('SecuritySettingsBlock loosening', () => {
     run(() => block.unmount());
   });
 
-  it('switches each switch off only at the machine, and says so in one sentence', async () => {
+  it('switches the switch off only at the machine, and says so in one sentence', async () => {
     // Arrange
     const block = await mountBlock(machine(view({}, { stepUpOnActions: true }), () => new Error('unused')));
 
     // Assert
-    for (const field of ['unlockOnOpen', 'stepUpOnActions'])
-      should(switchIn(marked(block, 'data-security-switch', field)[0])?.props.disabled).equal(true);
-    should(marked(block, 'data-security-note', 'unlockOnOpen')).have.length(1);
+    should(switchIn(marked(block, 'data-security-switch', 'stepUpOnActions')[0])?.props.disabled).equal(true);
     should(marked(block, 'data-security-note', 'stepUpOnActions')).have.length(1);
-    expect(text(block)).toContain(`Loosening this can only be done at the machine: run ${COMMAND} unlockOnOpen false.`);
     expect(text(block)).toContain(
       `Loosening this can only be done at the machine: run ${COMMAND} stepUpOnActions false.`,
     );
@@ -322,8 +301,8 @@ describe('SecuritySettingsBlock loosening', () => {
     const ledger: Ledger = { patches: [] };
     const block = await mountBlock(
       machine(
-        view({ mayWiden: true }, { unlockOnOpen: true }),
-        patch => ({ view: view({ mayWiden: true }, { unlockOnOpen: true, ...patch }), devicesExpiring: 0 }),
+        view({ mayWiden: true }, { stepUpOnActions: true }),
+        patch => ({ view: view({ mayWiden: true }, { stepUpOnActions: true, ...patch }), devicesExpiring: 0 }),
         ledger,
       ),
     );
@@ -332,10 +311,10 @@ describe('SecuritySettingsBlock loosening', () => {
     await typeInto(block, 'idleExpiryDays', '60');
     should(saveButton(block, 'idleExpiryDays')?.props.disabled).equal(false);
     await press(block, 'data-security-save', 'form');
-    await press(block, 'data-security-switch', 'unlockOnOpen');
+    await press(block, 'data-security-switch', 'stepUpOnActions');
 
     // Assert
-    should(ledger.patches).eql([{ idleExpiryDays: 60 }, { unlockOnOpen: false }]);
+    should(ledger.patches).eql([{ idleExpiryDays: 60 }, { stepUpOnActions: false }]);
     expect(text(block)).not.toContain('Loosening this');
     run(() => block.unmount());
   });

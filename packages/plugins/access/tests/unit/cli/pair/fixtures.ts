@@ -1,5 +1,6 @@
 import type { Instant } from '@ferretry/std';
 import {
+  type DeviceForm,
   type PairingCodeMintResponse,
   PairingCodeMintResponseSchema,
   type PairingCodeStatusResponse,
@@ -203,6 +204,9 @@ export class FixedTerminalSize implements ITerminalSize {
 export class ScriptedPairGateway implements IPairGateway {
   minted = 0;
   readonly mintedWith: string[] = [];
+  readonly mintedForm: (string | undefined)[] = [];
+  /** The kind each mint asked for. */
+  readonly mintedKinds: string[] = [];
   readonly polled: string[] = [];
 
   constructor(
@@ -212,9 +216,15 @@ export class ScriptedPairGateway implements IPairGateway {
     private readonly mint_: PairingCodeMintResponse | Error = MINT,
   ) {}
 
-  async mint(grants: PairingGrantSet): Promise<PairingCodeMintResponse> {
+  async mint(
+    grants: PairingGrantSet,
+    form?: DeviceForm,
+    kind: 'device' | 'worker' = 'device',
+  ): Promise<PairingCodeMintResponse> {
     this.minted += 1;
     this.mintedWith.push(grants);
+    this.mintedForm.push(form);
+    this.mintedKinds.push(kind);
     if (this.mint_ instanceof Error) throw this.mint_;
     return await Promise.resolve(this.mint_);
   }

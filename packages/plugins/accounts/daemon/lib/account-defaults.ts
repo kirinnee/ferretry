@@ -66,7 +66,12 @@ export class AccountDefaultNotUsable extends Error {
  * is `refuse` (raising {@link AccountDefaultsFileBroken}) and only the version in effect is corrected when `record`.
  */
 export interface AccountDefaultsWriter {
-  amend(edit: (file: AccountDefaultsFile) => AccountDefaultsFile, broken: 'refuse' | 'record'): Promise<void>;
+  /** `follows`: the edit only moves lines to follow an account act (rename, merge, delete), never a new choice of the owner's. */
+  amend(
+    edit: (file: AccountDefaultsFile) => AccountDefaultsFile,
+    broken: 'refuse' | 'record',
+    follows?: true,
+  ): Promise<void>;
 }
 
 export interface AccountDefaultsDeps {
@@ -118,7 +123,7 @@ export class AccountDefaults {
    */
   async repoint(changes: readonly AccountDefaultsRepoint[]): Promise<void> {
     try {
-      await this.deps.writer.amend(file => repointAccountDefaults(file, changes), 'record');
+      await this.deps.writer.amend(file => repointAccountDefaults(file, changes), 'record', true);
       this.#failed = undefined;
     } catch (error) {
       // The account directory keeps the account change and swallows this; the owner reads it in the status instead.
