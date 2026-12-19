@@ -4,6 +4,8 @@
  *
  *   ?place=requests|inbox|topics|log   which place (default inbox)
  *   ?empty=1                           the machine holds nothing (the "All done" screen)
+ *   ?cut=1                             the open read has more behind it (the tab counts say "n+")
+ *   ?stale=1                           an agenda's round changes after its row was drawn (a tap is refused: "This changed.")
  *   ?theme=studio-light|studio-dark
  */
 import { createRoot } from 'react-dom/client';
@@ -21,6 +23,10 @@ document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const asked = params.get('place');
 const place: Place = PLACES.find(each => each === asked) ?? 'inbox';
 const empty = params.get('empty') === '1';
+const cut = params.get('cut') === '1';
+const stale = params.get('stale') === '1';
+/** How many times each agenda has been read: the first read draws the button, a later one is the tap's. */
+const reads = new Map<string, number>();
 
 const NOW = Date.now();
 const ago = (minutes: number): string => new Date(NOW - minutes * 60_000).toISOString();
@@ -49,6 +55,12 @@ const OPEN = [
   row(3, { urgency: 3, title: 'The release login is full and no other login has the same model' }),
   row(4, { type: 'notice', urgency: 0, title: 'CI was red once; fixed by itself' }),
   row(5, { type: 'review', title: 'Look at the new Inbox and tell me if it works' }),
+  row(6, { type: 'agenda', title: 'Ship the phone file listing this week?', summary: 'It is built and proven.' }),
+  row(7, {
+    type: 'agenda',
+    title: 'Which login should the release use?',
+    summary: 'The first has the most room left.',
+  }),
 ];
 const TOPICS = [
   row(40, { type: 'topic', title: 'Phone file speed', from: 'lead', at: ago(12) }),
@@ -61,7 +73,7 @@ const pageOf = (rows: readonly unknown[]) => ({
   v: 1,
   entity: 'ask',
   rows,
-  next: null,
+  next: cut ? 'c1' : null,
   version: 1,
   indexedAt: ago(0),
 });
@@ -76,9 +88,23 @@ const answerFor = (route: string, query: Record<string, string> | undefined, id:
           ? [
               { id: 'A1', state: 'open' },
               { id: 'A5', state: 'open' },
+              { id: 'A6', state: 'open', waiting: 'owner', action: 'got-it' },
+              { id: 'A7', state: 'open', waiting: 'owner', action: 'choice' },
             ]
           : [],
     };
+  if (route === 'GET /v1/agendas/:id') {
+    const seen = (reads.get(id ?? '') ?? 0) + 1;
+    reads.set(id ?? '', seen);
+    // A7's writer rewrites the round after the row was drawn when ?stale=1: the tap's read no longer says what was shown.
+    if (id === 'A7')
+      return {
+        etag: stale && seen > 1 ? 'A7.v2' : 'A7.v1',
+        action: { type: 'choice', recommended: stale && seen > 1 ? 'second' : 'first' },
+      };
+    return { etag: 'A6.v1', action: { type: 'got-it' } };
+  }
+  if (route === 'POST /v1/agendas/:id/answer') return { answered: true };
   if (route === 'GET /v1/audit') return { records: [], kept: [], keptTotal: 0, unreadable: 0 };
   if (route === 'GET /v1/search')
     return {

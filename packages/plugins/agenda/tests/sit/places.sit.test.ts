@@ -176,9 +176,9 @@ describe('the four places over a real daemon (SIT)', () => {
     const entry = closed.filter(row => row.id === agendaId).map(closedEntry)[0];
     expect(entry?.detail).toBe('Answered');
 
-    // The search finds it (E22's indexed route; a daemon without it refuses the newer query).
+    // The search finds it: E22's indexed route is on this stack, so the step is strict.
     const found = await call('GET', '/v1/search?q=Release%20login&v=2&kind=ask&state=closed');
-    if (found.status === 200) expect((found.json().hits as { id: string }[]).map(hit => hit.id)).toContain(agendaId);
-    else expect(found.status, `search needs E22: ${found.text}`).toBe(400);
+    expect(found.status, `${found.text}\n${logs.slice(-1500)}`).toBe(200);
+    expect((found.json().hits as { id: string }[]).map(hit => hit.id)).toContain(agendaId);
   });
 });
