@@ -72,6 +72,10 @@ describe("today's secure-copy agent tools", () => {
     await proves('account_propose', true);
   });
 
+  test('W1-13 sign_in is declared and answered by the daemon half (a call with nothing in it is stopped at the call, in its own words)', async () => {
+    await proves('sign_in', true);
+  });
+
   test('T-0043 signin_plan (task.plan) is declared and answered by the daemon half', async () => {
     await proves('signin_plan', true);
   });

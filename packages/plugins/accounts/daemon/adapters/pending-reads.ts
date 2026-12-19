@@ -4,6 +4,7 @@ import type { UsesHandle } from '@ferretry/kernel/manifest';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
 import type { BrowsersApi } from '@ferretry/plugin-browsers/contract';
 import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
+import { IdentityKeySchema } from '../../contract/routes/identity-links.ts';
 import { stampedProjectOf } from '../lib/sign-in-grants/rules.ts';
 import type { ProjectInfo } from '../lib/sign-in-context.ts';
 
@@ -105,4 +106,28 @@ export async function registeredProjects(projects: UsesHandle<ProjectsApi>): Pro
     ?.list()
     .catch(() => undefined);
   return (listed ?? []).map(each => ({ id: each.id, name: each.name }));
+}
+
+/** The browser profile a ferret signs in from when its project names none: the built-in `agent` identity. */
+export const DEFAULT_SIGN_IN_PROFILE = 'agent';
+
+/**
+ * The browser profile `ferret` signs in from: its board project's home profile (`ProjectsApi.homeProfileOf`, W1-1), else the
+ * machine's default. Total: Projects off, a project that names none, a port that has no `homeProfileOf` yet (W1-1 unmerged),
+ * an Unfiled ferret, a name that is not a profile key and a failed read all answer the default, never a throw.
+ */
+export async function homeProfileOfFerret(
+  board: UsesHandle<BoardApi>,
+  projects: UsesHandle<ProjectsApi>,
+  ferret: string,
+): Promise<string> {
+  const project = await boardProjectOf(board, ferret);
+  const api = projects.current() as
+    | (ProjectsApi & { homeProfileOf?: (id: string) => Promise<string | undefined> })
+    | undefined;
+  if (project === undefined || project === 'unfiled' || api?.homeProfileOf === undefined)
+    return DEFAULT_SIGN_IN_PROFILE;
+  const named = await api.homeProfileOf(project).catch(() => undefined);
+  const parsed = IdentityKeySchema.safeParse(named);
+  return parsed.success ? parsed.data : DEFAULT_SIGN_IN_PROFILE;
 }

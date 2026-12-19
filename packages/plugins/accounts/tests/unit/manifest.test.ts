@@ -42,9 +42,10 @@ describe('accounts manifest', () => {
       }
     }
   });
-  test('lists the agent tools (account_hint, the four secure-copy tools and the asking tools, signin_plan with its old name task_plan), none showing a value', () => {
+  test('lists the agent tools (account_hint, sign_in, the four secure-copy tools and the asking tools, signin_plan with its old name task_plan), none showing a value', () => {
     expect(manifest.actions.agentTools.map(entry => entry.name)).toEqual([
       'account_hint',
+      'sign_in',
       'secure_copy',
       'secure_list',
       'secure_discard',

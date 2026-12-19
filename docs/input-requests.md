@@ -1772,12 +1772,48 @@ sign-in rules and task plans (their removal is the next two pieces; until then t
 - **A rename, merge or removal never hands a switch to a different account.** A rename keeps the explicit state (Never, Ask first) and writes
   a Use automatically down to an explicit Ask first; a merge keeps Never if either side had it and writes the kept account's Use
   automatically down to an explicit Ask first (a moved default line can no longer make it `auto`); a removed or newly made handle starts clean.
-- **GAP: the switch is stored, and read by the matcher only.** `JustInTimeGrants.need` has no production caller yet, so **Use automatically does
-  not fill and Never does not refuse a real fill** until W1-12a / W1-13 wire it. The app says so under the list ("Saved now; ferrets start
-  following it in a coming update"). The passkey for `auto` stays. Never is checked on the sign-ins the chain must ask for (`ask.covers`),
-  so a chain whose Never account is already signed in clears as signed-in.
+- **GAP: the switch is read by the matcher, and the matcher is reached by `sign_in` only.** [`sign_in`](#the-sign_in-tool) (W1-13) is the one
+  production caller of `JustInTimeGrants.need`, so Use automatically and Never are honoured for a ferret that signs in THROUGH IT.
+  Every other fill path (an input request's saved login, a standing rule, a task plan) does not go through the matcher: it still asks the
+  owner's tap and does not yet read `never`, until W1-12a / W1-12 fold them in. The app says so under the list ("Saved now; ferrets
+  start following it in a coming update"). The passkey for `auto` stays. Never is checked on the sign-ins the chain must ask for
+  (`ask.covers`), so a chain whose Never account is already signed in clears as signed-in.
 - **Not here:** "this host only" matching, the 60-day pause and "Lock all" (later pieces), and the other fill paths (an input request's saved
   login) that do not go through the just-in-time grant: they still ask the owner's tap and do not yet read `never`.
+
+### The `sign_in` tool
+
+Design: [Signing in, "The sign_in tool"](https://ferretry-secrets.pages.dev/sign-in/) (owner ruling 17 Dec 2026). A ferret calls
+**`sign_in`** with `{ site }` (a host or URL) or `{ tool }` (a program like `sudo`), and optionally `words` ("work"). It never names a
+username or a password and **never gets one back**: the call is a strict schema (a `username`, `password` or `code` field is refused
+as a call error, never ignored), and the answer is one of three, holding names and ids only:
+
+| Answer      | Holds                                   | When                                                                                                                            |
+| ----------- | --------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `signed-in` | the account (id, label) and the profile | the chain's every sign-in is already live in the ferret's browser profile                                                       |
+| `waiting`   | the request id                          | an account on the chain is Ask first and not yet covered: one request under the chain's root ([grant](#the-just-in-time-grant)) |
+| `stopped`   | the login, the step, why                | the call, the cap, the account, the switch (Never), the chain, the request, or the run (see the GAP)                            |
+
+- **Which account.** The owner's remembered pick (project, folder, site line: `chosenSignIn`) always wins; a ferret's words never
+  override it. The switch comes first: Never is not "on", so words cannot reach it, and a remembered pick that names a Never account
+  STOPS the call at `switch`. Words choose only among the accounts that are on, by their **label and handle, never their username**
+  (so words cannot probe usernames); filler ("my", "account") is ignored; two matches or none stops at `account` with a sentence.
+- **Which profile.** The ferret's project's home profile (`ProjectsApi.homeProfileOf`, W1-1), else the machine's default profile
+  `agent`. Until W1-1 merges every ferret signs in under `agent`. One account per site per profile: a profile already signed in at the
+  site as ANOTHER account stops at `chain`.
+- **The switch decides** (`JustInTimeGrants.need`, the first production caller): Use automatically → go; Ask first → the one
+  just-in-time grant request for the chain; Never → stopped; strength `off` → go.
+- **Capped per ferret: 10 calls an hour** (a sliding window, memory only; a refused call counts, so a stopped ferret cannot call for free).
+  The 11th is `stopped` at `limit`.
+- **A tool** (`sudo`): the account is chosen the same way and a Never account stops it, then it stops at `run`: a terminal signs in at the
+  program's own password prompt (`terminal_request_input`), which the machine does not run for it yet.
+- **Audit and redaction.** Each call is one `agent.tool` line (the tool and ids, never a value); every sentence goes through the vault redactor.
+- **GAP (W1-14): the machine does not run the sign-in yet.** "The machine runs the sign-in in its own window of the profile" is the next
+  piece. Until then a cleared sign-in (Use automatically, a yes already given, or strength off) is **`stopped` at `run`**, with words that send
+  the ferret down the existing path (`browser_open`, then the Vault's input on the page), and is NEVER reported as `signed-in`:
+  `signed-in` is only said when the profile already holds the sign-in.
+- **GAP: the always-on agent instruction does not mention `sign_in` yet.** The tool's own description carries it; the one-line addition to
+  the fixed prompt waits for W1-14, because that prompt is pinned by every launch golden and `sign_in` is not yet the whole path.
 
 ## Who reads the terminal
 

@@ -164,6 +164,10 @@ const edgeIn = (links: readonly IdentityLink[], signIn: SignInId, profile: strin
 const isLive = (edge: IdentityLink | undefined): boolean =>
   edge !== undefined && (edge.lastSeenSignedOut === undefined || edge.lastSeenSignedOut < edge.seenAt);
 
+/** Whether `signIn` is live in `profile` now (seen there, and not seen signed out since). */
+export const isSignInLive = (links: readonly IdentityLink[], signIn: SignInId, profile: string): boolean =>
+  isLive(edgeIn(links, signIn, profile));
+
 const labelOf = (list: Listing, account: AccountId): string =>
   list.accounts.find(each => each.id === account)?.label ?? account;
 

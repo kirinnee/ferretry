@@ -687,6 +687,14 @@ export default definePlugin({
       // SECURE COPY (docs/secure-copy.md): a value moves page/command → secure clipboard → terminal / page field / named
       // secret without entering the agent's context. Each tool parses its own call (the strict schemas are the contract's
       // `CopyCaptureSchema`, `SecurePasteInputSchema`, …) and answers a handle, a name, an origin, a length and a state.
+      // SIGN IN (W1-13): the ferret names a site or a tool and maybe a word like "work"; the machine decides which account and
+      // whether to ask. The answer holds a label, a profile, a request id or a reason: never a username or a value.
+      tool('sign_in', {
+        ...TOOL,
+        capability: USE.secrets,
+        guard: NO_VALUE,
+        summary: 'sign in to a site or tool by name; you never name or see a username or password',
+      }),
       tool('secure_copy', {
         ...TOOL,
         capability: USE.terminal,
