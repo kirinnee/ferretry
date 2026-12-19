@@ -184,11 +184,12 @@ describe('the live draft bubble', () => {
     // Turn 0 stops on an unfinished sentence: the machine holds it, so the turn ends with no outcome and its bubble stays.
     await hear(r, { state: 'hearing', turn: 0, ...words('I want to check the', 0) });
     await hear(r, { state: 'listening', turn: 0, ...words('I want to check the', 1, false, 0) });
-    expect(bubbles()).toEqual(['I want to check the']);
+    expect(bubbles()).toEqual(['I want to check theNot sent yet']);
     // The person carries on (turn 1); the machine sends ONE message, the held words joined to the new ones, as turn 1.
     const JOINED = 'I want to check the logs please';
     await hear(r, { state: 'hearing', turn: 1, ...words('logs please', 0, false, 1) });
-    expect(bubbles()).toEqual(['I want to check the', 'logs please']);
+    // V3: still ONE bubble (the held words are the start of it), never a stack of the held fragment and the new one.
+    expect(bubbles()).toEqual(['I want to check the logs please']);
     await hear(r, { state: 'working', turn: 1, ...words(JOINED, 1, true, 1) });
     await hear(r, { state: 'listening', turn: 2, last: { turn: 1, outcome: 'sent', sendId: 'stream-1:1' } });
     // No grey draft of the held words is left beside the joined message's own bubble.

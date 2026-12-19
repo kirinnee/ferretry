@@ -1,4 +1,4 @@
-import type { JobExit, JobMeta } from '../../../contract/index.ts';
+import type { JobExit, JobMeta, JobStop } from '../../../contract/index.ts';
 import { JobService } from '../../../daemon/adapters/jobs/job-service.ts';
 import { type AttachmentsState, EMPTY_ATTACHMENTS } from '../../../daemon/lib/jobs/attachments.ts';
 import type { JobFilesPort, JobRuntimePort, RunningJob, TrackedProcess } from '../../../daemon/lib/jobs/contracts.ts';
@@ -8,7 +8,7 @@ export class MemoryFiles implements JobFilesPort {
   readonly metas = new Map<string, JobMeta>();
   readonly exits = new Map<string, JobExit>();
   readonly logs = new Map<string, string>();
-  readonly stops = new Set<string>();
+  readonly stops = new Map<string, JobStop>();
   readonly reported = new Set<string>();
   failWrite = false;
   private key = (owner: string, id: string): string => `${owner}/${id}`;
@@ -33,8 +33,11 @@ export class MemoryFiles implements JobFilesPort {
   async readTracked(owner: string, id: string): Promise<readonly TrackedProcess[]> {
     return this.tracked.get(this.key(owner, id)) ?? [];
   }
-  async requestStop(owner: string, id: string): Promise<void> {
-    this.stops.add(this.key(owner, id));
+  async requestStop(owner: string, id: string, stop: JobStop): Promise<void> {
+    if (!this.stops.has(this.key(owner, id))) this.stops.set(this.key(owner, id), stop);
+  }
+  async readStop(owner: string, id: string): Promise<JobStop | undefined> {
+    return this.stops.get(this.key(owner, id));
   }
   async isReported(owner: string, id: string): Promise<boolean> {
     return this.reported.has(this.key(owner, id));
