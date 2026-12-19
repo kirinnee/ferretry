@@ -256,12 +256,20 @@ export type BrowserMachineSignInAnswer =
   /** Why it stopped, in a fixed sentence a ferret can act on. */
   | { readonly status: 'stopped'; readonly why: string };
 
+/** What the owner cleared for a machine sign-in, by id only: the sign-in to run and the sign-ins (it and its providers) it may raise. */
+export interface BrowserClearedSignIn {
+  readonly signIn: string;
+  readonly nodes: readonly string[];
+}
+
 /** Accounts' one door to the machine's own window; present for Accounts only. */
 export interface BrowsersMachineSignIn {
   run(ask: {
     readonly ferret: FerretId;
     readonly profile: string;
     readonly host: string;
+    /** What the owner cleared, by id only: the sign-in to run and the sign-ins (it and its providers) the run may raise. Anything else stops. */
+    readonly cleared: BrowserClearedSignIn;
   }): Promise<BrowserMachineSignInAnswer>;
 }
 

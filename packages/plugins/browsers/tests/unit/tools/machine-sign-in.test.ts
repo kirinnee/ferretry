@@ -43,6 +43,7 @@ function recoveryWorld(
 ) {
   const lifetime = new PageLifetime();
   const turns: string[] = [];
+  const raised: unknown[] = [];
   const since: number[] = [];
   let answered = options.alreadyIn === true;
   const guide: BrowserIdentityGuide = {
@@ -80,7 +81,8 @@ function recoveryWorld(
         return {} as never;
       },
     },
-    raise: async () => {
+    raise: async (_ferret, raise) => {
+      raised.push(raise);
       const outcome = options.raise ?? 'filled';
       if (outcome !== 'asked') {
         answered = outcome === 'filled';
@@ -98,6 +100,7 @@ function recoveryWorld(
     control,
     turns,
     since,
+    raised,
     owner: (outcome: Outcome) => {
       answered = outcome === 'answered';
       settle(outcome);
@@ -173,6 +176,30 @@ describe('LoginRecovery.signIn: how a recovery ended', () => {
     should(over).equal(1);
   });
 
+  it('should STOP, raise nothing and never say signed in when the step would raise a sign-in the owner did NOT clear', async () => {
+    const { recovery, control, raised, turns } = recoveryWorld();
+    let over = 0;
+    const result = await recovery.signIn(
+      { ...ask, cleared: { signIn: 'si_2', nodes: ['si_2'] } },
+      control,
+      async () => {
+        over += 1;
+      },
+    );
+    should(result.kind).equal('stopped');
+    should(result.say).containEql('not one the owner allowed');
+    should(raised).eql([]);
+    should(over).equal(1);
+    should(turns).eql(['begin', 'release']);
+  });
+
+  it('should go on and raise when the step is a sign-in on the cleared chain (the target or a provider)', async () => {
+    const { recovery, control, raised } = recoveryWorld();
+    const result = await recovery.signIn({ ...ask, cleared: { signIn: 'si_9', nodes: ['si_9', 'si_1'] } }, control);
+    should(result.kind).equal('signed-in');
+    should(raised).have.length(1);
+  });
+
   it('should keep `recover` exactly what it was: the line, and nothing for a page with no wall', async () => {
     const { recovery, control } = recoveryWorld();
     should(await recovery.recover(ask, control)).containEql('signed back in');
@@ -205,14 +232,26 @@ describe('machineSignIn: the machine opens its OWN window', () => {
     };
     return { ports, calls };
   }
-  const call = { ferret: 'f1', profile: 'work', host: 'site.example' };
+  const call = {
+    ferret: 'f1',
+    profile: 'work',
+    host: 'site.example',
+    cleared: { signIn: 'si_1', nodes: ['si_1'] },
+  };
 
   it('should open its own page in the named profile at the host, run the recovery on THAT page, and close it', async () => {
     const { ports, calls } = window({ kind: 'signed-in', say: 'ok' });
     should(await machineSignIn(ports, call)).eql({ status: 'signed-in' });
     should(calls.open).eql([{ ferret: 'f1', identity: 'work', url: 'https://site.example/' }]);
     should(calls.asks).eql([
-      { sessionId: 'f1', page: 'machine-page', identity: 'work', from: 'site.example', origin: 'https://site.example' },
+      {
+        sessionId: 'f1',
+        page: 'machine-page',
+        identity: 'work',
+        from: 'site.example',
+        origin: 'https://site.example',
+        cleared: call.cleared,
+      },
     ]);
     should(calls.control).eql(['f1:machine-page']);
     should(calls.close).eql(['machine-page']);

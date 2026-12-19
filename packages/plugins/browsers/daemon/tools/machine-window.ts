@@ -1,5 +1,5 @@
 import type { FerretId } from '@ferretry/kernel/contract';
-import type { BrowserMachineSignInAnswer } from '../../contract/port.ts';
+import type { BrowserClearedSignIn, BrowserMachineSignInAnswer } from '../../contract/port.ts';
 import type { PageLifetime } from '../pages/lifetime.ts';
 import type { LoginRecovery } from './recovery.ts';
 import type { RecoveryControl } from './recovery-page.ts';
@@ -48,9 +48,14 @@ const FAILED =
 
 export async function machineSignIn(
   ports: MachineWindowPorts,
-  ask: { readonly ferret: FerretId | string; readonly profile: string; readonly host: string },
+  ask: {
+    readonly ferret: FerretId | string;
+    readonly profile: string;
+    readonly host: string;
+    readonly cleared: BrowserClearedSignIn;
+  },
 ): Promise<BrowserMachineSignInAnswer> {
-  const { ferret, profile, host } = ask;
+  const { ferret, profile, host, cleared } = ask;
   let url: URL;
   try {
     url = new URL(`https://${host}/`);
@@ -69,7 +74,7 @@ export async function machineSignIn(
   const closing = async (): Promise<void> => await ports.close(ferret, (page as { id: string }).id);
   try {
     const result = await ports.recovery.signIn(
-      { sessionId: ferret, page: page.id, identity: profile, from: url.host, origin: url.origin },
+      { sessionId: ferret, page: page.id, identity: profile, from: url.host, origin: url.origin, cleared },
       ports.control(ferret, page.id, page.lifetime),
       closing,
     );

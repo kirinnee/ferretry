@@ -10,7 +10,7 @@ import {
 } from '../../../contract/routes/index.ts';
 import { SignInCallSchema, type SignInResult } from '../../../contract/sign-in-tool.ts';
 import type { AccountSwitch } from '../../../contract/wire.ts';
-import { isSignInLive, signInChain } from '../identity-graph.ts';
+import { isSignInLive, routeIsCleared, signInChain } from '../identity-graph.ts';
 import type { JustInTimeVerdict } from '../just-in-time/service.ts';
 import type { SignInChoicePort } from '../sign-in-context.ts';
 import type { CallCap } from './cap.ts';
@@ -51,6 +51,8 @@ export interface SignInToolDeps {
     readonly ferret: string;
     readonly profile: string;
     readonly host: string;
+    /** The chain the owner cleared: the run may act only on this sign-in and the providers in these nodes. */
+    readonly chain: SignInChain;
   }) => Promise<MachineSignInAnswer>;
 }
 
@@ -68,6 +70,8 @@ const RUN_WORDS =
   'The owner has allowed this sign-in, but the machine could not run it in its own window. Read the site with browser_open and ask the owner if it is still signed out.';
 const TERMINAL_WORDS =
   "The machine does not sign in to a program for you: a terminal signs in at the program's own password prompt, so call terminal_request_input with sensitivity secret when it asks. Nothing was run.";
+const ROUTE_WORDS =
+  "The owner allowed this account, but the site's sign-in in this profile belongs to a different account or route, so the machine did not open a window or type anything. Ask the owner to sign in.";
 const NEED_WORDS = 'The owner could not be asked right now; try again later.';
 
 const stopped = (
@@ -160,6 +164,8 @@ export class SignInTool {
     const drawn = signInChain(links, only, profile, host);
     if (!drawn.ok) return stopped(host, 'chain', drawn.refusal.message);
     const { chain } = drawn;
+    // A chain that must run is run by the machine along the graph's route: when that is not the cleared one, nothing is asked or opened.
+    if (chain.needs.length > 0 && !routeIsCleared(links, list, host, chain)) return stopped(host, 'run', ROUTE_WORDS);
     const verdict = await this.deps
       .need(ferret, chain)
       .catch((): JustInTimeVerdict => ({ kind: 'unavailable', message: NEED_WORDS }));
@@ -173,8 +179,10 @@ export class SignInTool {
       case 'clear': {
         // Cleared by a grant (not already signed in): the machine runs it in its own window and the answer is what it proved.
         if (verdict.because !== 'signed-in') {
+          // The machine runs the graph's route for this host: it must be the route the owner cleared, or nothing opens.
+          if (!routeIsCleared(links, list, host, chain)) return stopped(host, 'run', ROUTE_WORDS);
           const ran = await this.deps
-            .machine({ ferret, profile: chain.profile, host })
+            .machine({ ferret, profile: chain.profile, host, chain })
             .catch((): MachineSignInAnswer => ({ status: 'stopped', why: RUN_WORDS }));
           if (ran.status === 'waiting') return { status: 'waiting', request: ran.request };
           if (ran.status === 'stopped') return stopped(host, 'run', ran.why.slice(0, 600) || RUN_WORDS);

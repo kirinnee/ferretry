@@ -294,7 +294,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       const browser = ctx.uses.browsers.current()?.signIn;
       return browser === undefined
         ? { status: 'stopped', why: 'Browsers is not available, so the machine cannot open a window to sign in.' }
-        : await browser.run({ ...ask, ferret: ask.ferret as FerretId });
+        : await browser.run({
+            ferret: ask.ferret as FerretId,
+            profile: ask.profile,
+            host: ask.host,
+            cleared: { signIn: ask.chain.target, nodes: ask.chain.nodes.map(node => node.signIn) },
+          });
     },
   });
   const half = halfB({

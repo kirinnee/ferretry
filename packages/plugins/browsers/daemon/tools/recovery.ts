@@ -2,6 +2,7 @@ import type { InputRaise } from '@ferretry/core-vault/contract';
 import type { ActRunner } from '@ferretry/kernel/contract';
 import { loginAddress } from '../challenges/recognise.ts';
 import type {
+  BrowserClearedSignIn,
   BrowserIdentityGuide,
   BrowserLoginFacts,
   BrowserRecoveryAct,
@@ -111,6 +112,8 @@ export interface LoginRecoveryAsk {
   readonly identity: string;
   readonly from: string;
   readonly origin: string;
+  /** Only the machine's own window sets it: the sign-ins the owner cleared. A step that raises any other sign-in stops. */
+  readonly cleared?: BrowserClearedSignIn;
 }
 
 /** What a finished stretch means to a caller: only a verified wall-gone is `signed-in`; an open owner part is `waiting`. */
@@ -150,6 +153,9 @@ interface Turn {
   readonly release: () => void;
   readonly live?: () => boolean;
 }
+
+const UNCLEARED =
+  'Sign-in recovery stopped: the next sign-in is not one the owner allowed for this request. Nothing more was pressed, typed or raised. Read the page.';
 
 const TURN_ENDED =
   'Sign-in recovery stopped: its turn on this browser profile ended before it could go on. Nothing more was pressed, typed or raised. Read the page.';
@@ -394,6 +400,8 @@ export class LoginRecovery {
         };
       const act = await guide.next({ ferret: ask.sessionId, identity: ask.identity, from: ask.from, facts });
       if (act.do === 'none') return run.did === 0 ? { say: undefined } : await this.ended(guide, ask, facts, run);
+      if (act.do === 'raise' && ask.cleared !== undefined && !ask.cleared.nodes.includes(act.signIn))
+        return { say: UNCLEARED };
       if (lost(run)) return { say: TURN_ENDED };
       // A login wall is showing: the page is signed out, so any earlier "signed in" proof for it is void.
       await guide.walled?.({ page: ask.page, identity: ask.identity, host: ask.from }).catch(() => undefined);
