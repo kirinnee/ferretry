@@ -10,6 +10,7 @@
  */
 import { type FerretsApi, AGENT_ORIGIN, FerretIdSchema } from '@ferretry/core-ferrets/contract';
 import { err, ok, type Result } from '@ferretry/std';
+import type { HolderEnd } from '../lib/work/holder-action.ts';
 
 /** What one helper start asks for. */
 export interface HelperStart {
@@ -25,7 +26,7 @@ export interface HelperStart {
 const wordsOf = (error: unknown): string => String(error instanceof Error ? error.message : error);
 
 export class ScheduledFerrets {
-  constructor(private readonly ferrets: Pick<FerretsApi, 'start' | 'stop' | 'resume'>) {}
+  constructor(private readonly ferrets: Pick<FerretsApi, 'start' | 'stop' | 'resume' | 'get'>) {}
 
   /** Starts a helper under its lead: the ferret's id, or why none was started. */
   async startHelper(job: HelperStart): Promise<Result<string, string>> {
@@ -60,6 +61,19 @@ export class ScheduledFerrets {
     } catch (error) {
       return err(wordsOf(error));
     }
+  }
+
+  /**
+   * Why a ferret that is not live ended. Ferrets' own rule (`endedOnPurpose`): its own `signal done` (`completed`) and the owner's
+   * stop (`stopped`) are CHOSEN ends; a crash, a lost terminal, a failed start, a record that is gone are nobody's choice.
+   */
+  async endOf(ferret: string): Promise<HolderEnd> {
+    const id = FerretIdSchema.safeParse(ferret);
+    if (!id.success) return 'crashed';
+    const record = await this.ferrets.get(id.data).catch(() => undefined);
+    if (record === undefined || record.state !== 'stopped') return 'crashed';
+    if (record.cause?.kind === 'completed') return 'finished';
+    return record.cause?.kind === 'stopped' ? 'stopped' : 'crashed';
   }
 
   /** Stops a ferret, recording why. Throws when the stop itself fails (the caller says so). */

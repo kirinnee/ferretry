@@ -45,7 +45,9 @@ export const endedForGrace = (
  * sweep, because a returned task reads as bookkeeping once its lead owns it.
  */
 export const returnLead = (
-  task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'parent' | 'links'> & { readonly work?: unknown },
+  task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'parent' | 'links'> & {
+    readonly work?: { readonly stage: string } | undefined;
+  },
   category: LaneCategory | undefined,
   roster: FerretRoster,
 ): string | null => {
@@ -59,7 +61,7 @@ export const returnLead = (
 /** {@link returnLead} for a ferret that has been gone for the grace (a session that blinks is not ended). */
 export const returnTarget = (
   task: Pick<Task, 'assignee' | 'owner' | 'dropped' | 'createdAt' | 'parent' | 'links'> & {
-    readonly work?: unknown;
+    readonly work?: { readonly stage: string } | undefined;
     readonly lastTouchedAt?: string | null;
   },
   category: LaneCategory | undefined,

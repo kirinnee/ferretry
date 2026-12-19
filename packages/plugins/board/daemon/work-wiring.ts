@@ -46,7 +46,7 @@ export interface WorkPlannerNeeds {
 
 /** What the dispatcher needs besides what the planner does: the Ferrets calls that start, stop and resume, and the words to a ferret. */
 export interface WorkDispatchNeeds {
-  readonly ferrets: Pick<FerretsApi, 'list' | 'start' | 'stop' | 'resume'>;
+  readonly ferrets: Pick<FerretsApi, 'list' | 'start' | 'stop' | 'resume' | 'get'>;
   /** Makes the ferret's focus the task (its anchor). */
   readonly focus: (ferret: string, task: Task) => Promise<void>;
   /** Says something to a ferret as the board. */
@@ -161,6 +161,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     ferrets: {
       startHelper: async job => await ferrets.startHelper(job),
       resume: async (ferret, message) => await ferrets.resume(ferret, message),
+      endOf: async ferret => await ferrets.endOf(ferret),
       stop: async (ferret, how, reason) => await ferrets.stop(ferret, how, reason),
     },
     told: dispatch.tell,

@@ -163,7 +163,7 @@ export async function rig(config: RoundRunConfig = CONFIG, setup?: (fakes: Fakes
   setup?.(fakes);
   const loops = new LoopsStore(w.db);
   const rounds = new RoundStore(loops, w.db);
-  const runs = new RunStore(loops, w.db);
+  const runs = new RunStore(loops, w.db, () => 0);
   const build = () =>
     new RoundRunner({
       rounds,

@@ -6,6 +6,7 @@
  * Pure: the task arrives whole, the start itself is the caller's port.
  */
 import { type Task, formatTaskRef } from '../../../contract/index.ts';
+import { MAX_REPLACEMENTS } from './holder-action.ts';
 import type { WorkTask } from './to-scheduler.ts';
 
 /** The name of one start of one task: the same name twice is ONE ferret (the F0 crash-safe start), the next hand-over is a new one. */
@@ -47,3 +48,23 @@ export const leadFailedNote = (task: WorkTask): string =>
 /** What a paused helper is told when it is resumed. */
 export const resumeNote = (task: WorkTask): string =>
   `A slot is free again: carry on with ${formatTaskRef({ id: task.id })} where you stopped.`;
+
+/** The words for why a task went back to its lead (the note on the task, and the start of the lead's message). */
+export const handBackWords = (
+  why: 'finished' | 'stopped' | 'failed',
+  helper: string | null,
+  starts: number,
+  refusal?: string,
+): string => {
+  const who = helper ?? 'its helper';
+  if (why === 'finished') return `${who} finished its work (\`signal done\`) but the task is still at work`;
+  if (why === 'stopped')
+    return refusal === undefined
+      ? `${who} was stopped by the owner`
+      : `${who} was stopped on purpose and could not be resumed (${refusal})`;
+  return `its helper failed ${String(starts)} times (the scheduler replaces a crashed helper ${String(MAX_REPLACEMENTS)} times at most)`;
+};
+
+/** What a lead is told, once, when a task goes back to it. */
+export const leadHandBackNote = (task: WorkTask, words: string): string =>
+  `Task ${formatTaskRef({ id: task.id })}: ${words}. The scheduler starts nothing more on it: the lead moves the stage (or hands it to a new helper).`;

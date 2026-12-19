@@ -1709,12 +1709,26 @@ scheduler starts ferrets, so every start is bounded:
   `fy task show <id>`; never its title, summary, spec or lead), because Ferrets binds a key to a digest of the whole request: a replay after the
   task was edited must be byte-identical. A hand-over that fails, or a key that names the very ferret that stopped, spends the key
   (`work.starts` moves on), so a start never replays into a stopped ferret.
-- **A helper that stopped WITHOUT a pause is replaced, never refused again.** The scheduler starts a new helper under the next key, hands the task
-  over and writes ONE note for the lead (`<old> stopped without a pause; <new> took the task`). The old ferret, if the Warden revives it, is no
-  longer the assignee, so every board write of it is refused by authority. A paused helper is resumed instead (its own ferret).
-- **The board sweep leaves every Work task alone.** The scheduler owns the holder of a Work task, so a gone or paused helper never reads as
-  "helper finished": `helperEnded`, `returnLead` and `helperCloseReason` answer none for a task with a `work` block, and `closeEndedHelper`
-  refuses it. A task without one keeps today's sweep.
+- **What becomes of a task's holder is ONE pure decision** (`holderAction`, `daemon/lib/work/holder-action.ts`); the dispatcher only executes it
+  and keeps no rule about a holder in `startHelper`, `resumePaused`, `pause` or `stillRuns`. Its inputs are the holder (none, live — a lead or not —,
+  ended, paused, paused with a refused resume), the task's rounds (`none`, `running`, `held`) and `work.starts`; it answers exactly one of
+  `keep`, `pause-order`, `pause-stop`, `resume`, `replace`, `hand-to-lead`. The table test lists every cell.
+  - **An end somebody CHOSE is never undone.** A helper's own `fy signal done` and the owner's stop (Ferrets' `endedOnPurpose`: cause
+    `completed` or `stopped`) go to the lead ONCE: the task is set to `stalled` returning to `spec` (no plan reads that as waiting for a slot, so
+    it holds none and nothing starts on it), the pause mark clears, the task gets a note and the lead ONE message ("the lead moves the stage").
+    The old behaviour replaced every ended helper, so a helper that finished the way its brief says started a new paid ferret on the same task
+    for ever.
+  - **A crash is replaced, at most 3 times** (`MAX_REPLACEMENTS`): the scheduler starts a new helper under the next key, hands the task over and
+    writes ONE note (`<old> ended without anyone choosing it; <new> took the task`). The fourth crash goes to the lead ("failed 4 times").
+    The old ferret, if the Warden revives it, is no longer the assignee, so every board write of it is refused by authority; until it notices,
+    **two ferrets work the task** (the revived one still runs and spends): accepted, because the owner ruled replace over refuse.
+  - **A refused resume is decided once.** A paused helper is resumed (its own ferret); when Ferrets refuses (for example "the owner cut off this
+    ferret"), the pause clears and the rule of how it ended applies right then (chosen: to the lead; a crash: replaced), never the same refusal on
+    every tick.
+- **The board sweep leaves a Work task alone only at the stages the scheduler owns** (`work` and `stalled`). There the scheduler owns the holder, so a
+  gone or paused helper never reads as "helper finished": `helperEnded`, `returnLead` and `helperCloseReason` answer none, and `closeEndedHelper`
+  refuses it. At `spec`, `discovery`, `built` and every other stage the scheduler starts nothing, so the sweep's return-to-lead and close rules
+  apply as for any task. A task without a `work` block keeps today's sweep.
 - **A helper is always started with its topic's lead as `parent`** (the lead is the ferret of the topic its TOP task carries). Part M's lineage
   rule reads `parent` alone, so a helper with no parent would read as a lead: a task with no lead is refused and nothing starts on it. It is
   started `by: 'board'`, for its lead (an agent's origin: fenced out of the state home), in the task's project folder, under the machine's
@@ -1728,10 +1742,13 @@ scheduler starts ferrets, so every start is bounded:
   next round opens, and the run is HELD, not ended; the answer says whether the round still runs) and the `start` that RESUMES a paused run (its
   next round opens). Any other `start` is refused in words until E11 gives the scheduler the lead's round plan. A stop or a pause with no taker, or
   no active rounds, is not taken; a pause that is not taken while a live non-lead helper holds the task stops that helper like any other.
-- **Pausing pauses the task's work, never the lead's session** (B11). A helper is marked `work.paused {at, for}` and then stopped politely (a
-  stop that fails takes the mark back); the task keeps its assignee and, when a slot frees, its OWN ferret is resumed and the mark clears. A
-  make or watch task is asked of its taker, and a lead holding the task is only told (the report says `waiting on lead`, not paused). A victim
-  already marked is not stopped again.
+- **Pausing pauses the task's work, never the lead's session** (B11). A make or watch task's rounds are asked to pause with the one idempotent
+  `pause` order, whose answer says whether a round still runs: a round that runs ends AT ITS END (`pause-order`; the emergency waits, nothing
+  is stopped), and once the run is HELD, or when there are no rounds, a live helper that holds the task is marked `work.paused {at, for}` and
+  stopped politely (`pause-stop`; a stop that fails takes the mark back). `freed` is reported only when a slot really freed. The task keeps its
+  assignee and, when a slot frees, its OWN ferret is resumed AND a `start` order goes to the taker, which clears the run's pause. **A task a
+  lead holds is not asked to pause its rounds** (D14): the lead is only told, the report says `waiting on lead`, and the emergency waits for
+  the lead. A victim already marked is not stopped again.
 - **An emergency waits for the work it paused to be gone** before its own start, so capacity is never exceeded while a polite stop or a round
   runs: the victim still runs while a taker said its round has not ended, its assignee is live, or a round-roles source lists a live role for it.
   Never because of its kind alone.
@@ -1742,7 +1759,8 @@ scheduler starts ferrets, so every start is bounded:
 - **Kicks are debounced.** A board write, a ferret start and a ferret change each ask for a run; a burst is ONE run, two seconds after the
   first (`kick-gate.ts`), so the job never reads the open board twice back to back. The 30-second beat still runs when nobody asks.
 
-Declared gaps: a failed task whose ferret could not be stopped is not retried (it still holds its slot, and the next sweep does not list it);
+Declared gaps: an unheld make or watch task with no taker that can start it (the lead's round plan, E11) is refused in words on every tick
+until E11 lands; a failed task whose ferret could not be stopped is not retried (it still holds its slot, and the next sweep does not list it);
 a live lead's own work is set down by its own say-so, so a lead that ignores a pause note keeps its slot; the live roster read at the start is
 the one the plan counted, so a start the owner makes by hand between the plan and the dispatch can exceed a cap by that one ferret until the
 next plan sees it. Realworld note: this needs a real harness, so there is no SIT; the dispatch is proved against a real store with a fake roster.

@@ -40,8 +40,18 @@ const roster = (initial: string[] = ['lead']) => {
   const live = new Set(initial);
   const minted = new Map<string, string>();
   const calls = { starts: [] as string[], stops: [] as string[], resumes: [] as string[] };
+  /** How a ferret that is gone ended (Ferrets' end cause): none says a crash. */
+  const ends = new Map<string, 'completed' | 'stopped'>();
+  /** What a resume of a ferret answers when it is refused (a ferret absent here resumes). */
+  const refusals = new Map<string, string>();
   const ferrets = {
     list: async () => [...live].map(id => ({ id })),
+    get: async (id: string) =>
+      live.has(id)
+        ? { id, state: 'idle' }
+        : ends.has(id)
+          ? { id, state: 'stopped', cause: { kind: ends.get(id) } }
+          : undefined,
     start: async (_request: unknown, _origin: unknown, call: { requestId: string }) => {
       calls.starts.push(call.requestId);
       if (!minted.has(call.requestId)) minted.set(call.requestId, `h-${String(minted.size + 1)}`);
@@ -55,14 +65,17 @@ const roster = (initial: string[] = ['lead']) => {
     },
     resume: async (ferret: string) => {
       calls.resumes.push(ferret);
+      const refused = refusals.get(ferret);
+      if (refused !== undefined) return { ok: false, error: { reason: refused } };
       live.add(ferret);
       return { ok: true, value: ferret };
     },
   };
-  return { live, calls, ferrets };
+  return { live, calls, ferrets, ends, refusals };
 };
 
 const world = async (tasks: readonly Task[], config: unknown = {}, ferrets = roster()) => {
+  const told: { ferret: string; message: string }[] = [];
   /** Who runs rounds (the round-roles sources) and who takes a make task's orders: a test fills them. */
   const sources: RoundRolesSource[] = [];
   const takers: WorkDispatchTaker[] = [];
@@ -89,11 +102,11 @@ const world = async (tasks: readonly Task[], config: unknown = {}, ferrets = ros
   const dispatch: WorkDispatchNeeds = {
     ferrets: ferrets.ferrets as never,
     focus: async () => undefined,
-    tell: async () => undefined,
+    tell: async (ferret, message) => void told.push({ ferret, message }),
     takers: () => takers,
     bin: 'fy',
   };
-  return { rig, ferrets, needs, dispatch, sources, takers, planner: workPlanner(needs(), dispatch) };
+  return { rig, ferrets, needs, dispatch, sources, takers, told, planner: workPlanner(needs(), dispatch) };
 };
 
 const stored = async (rig: BoardDbRig, id: string): Promise<Task | undefined> => await rig.store.get(id as TaskId);
@@ -286,7 +299,154 @@ describe('the planning tick that acts, on board.sqlite', () => {
     should(ferrets.calls.starts).deepEqual(['work:F2:0']);
     const task = await stored(rig, 'F2');
     should(task?.assignee).equal('h-1');
-    should(task?.history.at(-1)).containDeep({ text: 'h-dead stopped without a pause; h-1 took the task' });
+    should(task?.history.at(-1)).containDeep({ text: 'h-dead ended without anyone choosing it; h-1 took the task' });
     should((await stored(rig, 'F3'))?.assignee).equal(null);
+  });
+
+  it('should hand a task to its lead ONCE when its helper signals done, and start the next task: F2 ONE start, F3 starts (GPT 1)', async () => {
+    // Arrange: one slot; F2 is urgent, F3 waits; every helper "signals done" (ends completed) right after its tick
+    const ferrets = roster(['lead']);
+    const { rig, planner, told } = await world(
+      [top(), child('F2', { priority: 'urgent' }), child('F3')],
+      ONE_SLOT,
+      ferrets,
+    );
+
+    // Act
+    const ticks = [];
+    for (let each = 0; each < 5; each++) {
+      ticks.push(await planner.tick());
+      for (const ferret of [...ferrets.live].filter(id => id.startsWith('h-'))) {
+        ferrets.live.delete(ferret);
+        ferrets.ends.set(ferret, 'completed');
+      }
+    }
+
+    // Assert
+    should(ferrets.calls.starts).deepEqual(['work:F2:0', 'work:F3:0']);
+    // one helper each, one hand-back each: no endless chain of ferrets on F2 (before: h-1..h-5 on F2 and F3 never started)
+    should(ticks.flatMap(tick => tick.dispatch?.handedBack ?? [])).deepEqual([
+      { task: 'F2', why: 'finished' },
+      { task: 'F3', why: 'finished' },
+    ]);
+    const handed = await stored(rig, 'F2');
+    should([handed?.work?.stage, handed?.work?.resumeTo]).deepEqual(['stalled', 'spec']);
+    should(told.filter(each => each.message.includes('&F2'))).have.length(1);
+    should((await stored(rig, 'F3'))?.assignee).equal('h-2');
+  });
+
+  it('should not undo the owner’s stop of a helper: the task goes to its lead and F3 starts (GPT 1)', async () => {
+    // Arrange
+    const ferrets = roster(['lead']);
+    const { rig, planner } = await world([top(), child('F2', { priority: 'urgent' }), child('F3')], ONE_SLOT, ferrets);
+
+    // Act
+    const ticks = [];
+    for (let each = 0; each < 4; each++) {
+      ticks.push(await planner.tick());
+      for (const ferret of [...ferrets.live].filter(id => id.startsWith('h-'))) {
+        ferrets.live.delete(ferret);
+        ferrets.ends.set(ferret, 'stopped');
+      }
+    }
+
+    // Assert
+    should(ferrets.calls.starts).deepEqual(['work:F2:0', 'work:F3:0']);
+    // each task got ONE helper (the owner stopped it), and each went back to the lead once
+    should(ticks.flatMap(tick => tick.dispatch?.handedBack ?? [])).deepEqual([
+      { task: 'F2', why: 'stopped' },
+      { task: 'F3', why: 'stopped' },
+    ]);
+    should((await stored(rig, 'F2'))?.work?.stage).equal('stalled');
+  });
+
+  it('should replace a crashing helper up to 3 times, then hand the task to its lead and start F3 (GPT 1)', async () => {
+    // Arrange: every helper crashes (it leaves the roster with no end cause)
+    const ferrets = roster(['lead']);
+    const { rig, planner } = await world([top(), child('F2', { priority: 'urgent' }), child('F3')], ONE_SLOT, ferrets);
+
+    // Act
+    const ticks = [];
+    for (let each = 0; each < 8; each++) {
+      ticks.push(await planner.tick());
+      for (const ferret of [...ferrets.live].filter(id => id.startsWith('h-') && id !== 'h-5'))
+        ferrets.live.delete(ferret);
+    }
+
+    // Assert: F2 got its first helper and three replacements, then went to the lead
+    should(ferrets.calls.starts.filter(key => key.startsWith('work:F2'))).deepEqual([
+      'work:F2:0',
+      'work:F2:1',
+      'work:F2:2',
+      'work:F2:3',
+    ]);
+    should(ticks.flatMap(tick => tick.dispatch?.handedBack ?? [])).deepEqual([{ task: 'F2', why: 'failed' }]);
+    should((await stored(rig, 'F2'))?.work?.stage).equal('stalled');
+    should(ferrets.calls.starts).containEql('work:F3:0');
+  });
+
+  it('should decide a refused resume ONCE and start F3: the pause clears and the task goes to its lead (GPT 2)', async () => {
+    // Arrange: F2 is paused, its helper h-9 is gone and its resume is refused; F3 is ready, one slot
+    const ferrets = roster(['lead']);
+    ferrets.ends.set('h-9', 'stopped');
+    ferrets.refusals.set('h-9', 'the owner cut off this ferret; a confirmed owner resume is required');
+    const { rig, planner } = await world(
+      [
+        top(),
+        child('F2', { priority: 'urgent', paused: { at: NOW, for: 'F9' }, starts: 1 }, { assignee: 'h-9' }),
+        child('F3'),
+      ],
+      ONE_SLOT,
+      ferrets,
+    );
+
+    // Act
+    const ticks = [await planner.tick(), await planner.tick(), await planner.tick()];
+
+    // Assert
+    should(ferrets.calls.resumes).deepEqual(['h-9']);
+    should(ticks.flatMap(tick => tick.dispatch?.refused ?? [])).have.length(1);
+    should(ticks.flatMap(tick => tick.dispatch?.handedBack ?? [])).deepEqual([{ task: 'F2', why: 'stopped' }]);
+    should((await stored(rig, 'F2'))?.work?.paused).equal(undefined);
+    should(ferrets.calls.starts).deepEqual(['work:F3:0']);
+  });
+
+  it('should start an emergency once a make task’s round is held, and resume the make task with its taker (Opus 2)', async () => {
+    // Arrange: F2 is a make task held by the live helper h-9, its round already ended (the run is held); F3 is the emergency
+    const ferrets = roster(['lead', 'h-9']);
+    const {
+      rig,
+      planner,
+      takers: wired,
+    } = await world(
+      [top(), child('F2', { kind: 'make' }, { assignee: 'h-9' }), child('F3', { emergency: true, priority: 'urgent' })],
+      ONE_SLOT,
+      ferrets,
+    );
+    const orders: string[] = [];
+    wired.push({ dispatch: async order => (orders.push(`${order.action}:${order.task}`), { taken: true as const }) });
+
+    // Act
+    const emergency = await planner.tick();
+
+    // Assert: the helper is marked and stopped, the slot really freed and F3 starts in the same tick
+    should(orders).deepEqual(['pause:F2']);
+    should(emergency.dispatch?.paused).deepEqual([{ task: 'F2', for: 'F3' }]);
+    should(ferrets.calls.stops).deepEqual(['h-9']);
+    should((await stored(rig, 'F2'))?.work?.paused).containDeep({ for: 'F3' });
+    should(emergency.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
+
+    // Act: the emergency is over, its helper leaves, the plan gives F2 back
+    await rig.store.write('F3' as TaskId, async current => {
+      const done = { ...(current as Task), work: { ...(current as Task).work, stage: 'built' as const } };
+      return { task: done as Task, result: null };
+    });
+    ferrets.live.delete('h-1');
+    const back = await planner.tick();
+
+    // Assert: the ferret AND its held run both go on
+    should(back.dispatch?.resumed).deepEqual([{ task: 'F2', ferret: 'h-9' }]);
+    should(orders).containEql('start:F2');
+    should((await stored(rig, 'F2'))?.work?.paused).equal(undefined);
   });
 });

@@ -64,3 +64,19 @@ test('a stop names how and why, and lets a failure through for the caller to say
   );
   await expect(api().stop('', 'now', 'x')).rejects.toThrow();
 });
+
+test.each([
+  ['its own `signal done` is a CHOSEN end', { state: 'stopped', cause: { kind: 'completed' } }, 'finished'],
+  ['the owner’s stop is a CHOSEN end', { state: 'stopped', cause: { kind: 'stopped' } }, 'stopped'],
+  ['a crash is nobody’s choice', { state: 'stopped', cause: { kind: 'agent_crashed', exitCode: 1 } }, 'crashed'],
+  ['a stop with no cause is nobody’s choice', { state: 'stopped' }, 'crashed'],
+  ['a ferret that is not stopped is not one that ended on purpose', { state: 'idle' }, 'crashed'],
+  ['a record that is gone is nobody’s choice', undefined, 'crashed'],
+])('how a ferret ended: %s', async (_name, record, end) => {
+  expect(await api({ get: async () => record }).endOf(LEAD)).toBe(end as never);
+});
+
+test('how a ferret ended: a lookup that throws, or an id that is none, reads as a crash', async () => {
+  expect(await api({ get: async () => Promise.reject(new Error('down')) }).endOf(LEAD)).toBe('crashed');
+  expect(await api().endOf('')).toBe('crashed');
+});

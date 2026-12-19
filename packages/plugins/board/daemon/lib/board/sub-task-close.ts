@@ -29,10 +29,13 @@ const hasMergedPr = (task: Pick<Task, 'links'>): boolean => task.links.prs.some(
 export const isPrFreeHelper = (task: Pick<Task, 'links'>): boolean => !hasOpenPr(task) && !hasMergedPr(task);
 
 /**
- * A Work task: the scheduler owns whoever holds it (it starts, pauses, resumes and replaces the holder), so a helper that is gone or
- * paused never reads as "finished" and the board sweep never closes it or hands it back. Only the task's own stage moves it.
+ * A Work task at a stage the SCHEDULER owns (`work`, and `stalled` on its way back or handed to its lead): it starts, pauses,
+ * resumes and replaces the holder, so a helper that is gone or paused never reads as "finished" and the sweep never closes it or
+ * hands it back. At every other stage (`spec`, `discovery`, `built`, ...) the scheduler starts nothing, so the sweep's return-to-lead
+ * and close rules apply as for any task. Only the task's own stage moves it.
  */
-export const ownedByScheduler = (task: { readonly work?: unknown }): boolean => task.work !== undefined;
+export const ownedByScheduler = (task: { readonly work?: { readonly stage: string } | undefined }): boolean =>
+  task.work?.stage === 'work' || task.work?.stage === 'stalled';
 
 /** A sub-card handed to another ferret: a helper's task, never the lead's own bookkeeping. */
 export const isHandedHelper = (task: Pick<Task, 'parent' | 'assignee' | 'owner'>): boolean =>

@@ -91,10 +91,10 @@ export interface StartIntent {
 /** The run generation is still the task's ACTIVE one. Its two parameters: the task, the generation. */
 const RUN_ACTIVE = `EXISTS (SELECT 1 FROM round_runs WHERE task = ? AND state = 'active' AND generation = ?)`;
 /** The run is not being paused: a round may open. Its two parameters: the task, the generation. */
-const NOT_PAUSING = `EXISTS (SELECT 1 FROM round_runs WHERE task = ? AND generation = ? AND pause = 'none')`;
+const NOT_PAUSING = `EXISTS (SELECT 1 FROM round_runs r WHERE r.task = ? AND r.generation = ? AND NOT EXISTS (SELECT 1 FROM round_run_pauses p WHERE p.task = r.task AND p.generation = r.generation))`;
 /** A pause that waited for the round to end is now held: the same transaction that closed the round says so. */
 const holdIfPausing = (run: { readonly task: string; readonly generation: number }): Statement => ({
-  sql: `UPDATE round_runs SET pause = 'held' WHERE task = ? AND state = 'active' AND generation = ? AND pause = 'after-round'`,
+  sql: `UPDATE round_run_pauses SET pause = 'held' WHERE task = ? AND generation = ? AND pause = 'after-round'`,
   params: [run.task, run.generation],
 });
 /** The round is open at exactly this identity. Its five parameters: task, n, generation, rev, spec digest. */

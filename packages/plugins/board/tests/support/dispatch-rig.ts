@@ -1,6 +1,7 @@
 import { err, ok, type Result } from '@ferretry/std';
 import type { Task, WorkBlock, WorkDispatchTaker, WorkOrder } from '../../contract/index.ts';
 import { type DispatchPorts, type Dispatchable, WorkDispatcher } from '../../daemon/lib/work/dispatch.ts';
+import type { HolderEnd } from '../../daemon/lib/work/holder-action.ts';
 import type { Plan } from '../../daemon/lib/work/scheduler.ts';
 import { LATER } from './work-plan-rig.ts';
 import { workTask } from './work.ts';
@@ -47,6 +48,8 @@ export interface DispatchRig {
     /** What a start answers; the default mints one ferret per key. */
     start: (job: { key: string }) => Result<string, string> | Promise<Result<string, string>>;
     resume: Result<string, string>;
+    /** Why a ferret that is not live ended (a crash unless a test says it was chosen). */
+    end: (ferret: string) => HolderEnd;
     stop: () => void;
     told: () => void;
     focus: () => void;
@@ -83,6 +86,7 @@ export const dispatchRig = (tasks: readonly Task[], over: Partial<DispatchPorts>
         return ok(minted.get(job.key) as string);
       },
       resume: ok('resumed'),
+      end: () => 'crashed',
       stop: () => undefined,
       told: () => undefined,
       focus: () => undefined,
@@ -114,6 +118,7 @@ export const dispatchRig = (tasks: readonly Task[], over: Partial<DispatchPorts>
         rig.resumes.push({ ferret, message });
         return rig.set.resume;
       },
+      endOf: async ferret => rig.set.end(ferret),
       stop: async (ferret, how, reason) => {
         calls.push(`stop:${ferret}`);
         rig.stops.push({ ferret, how, reason });

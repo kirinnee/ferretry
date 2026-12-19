@@ -52,6 +52,8 @@ const world = (
       start: async (...args: unknown[]) => (said.starts.push(args), { ok: true, value: 'h-1' }) as never,
       resume: async (...args: unknown[]) => (said.resumes.push(args), { ok: true, value: 'lead' }) as never,
       stop: async (...args: unknown[]) => void said.stops.push(args),
+      // every ferret that is not live finished with its own `signal done`
+      get: async (id: string) => ({ id, state: 'stopped', cause: { kind: 'completed' } }) as never,
     } as never,
     focus: async (...args) => void said.focus.push(args),
     tell: async (...args) => void said.told.push(args),
@@ -76,6 +78,17 @@ test('the wired job starts a helper under the lead of the topic its TOP task car
   expect(call).toEqual({ requestId: 'work:F2:0' });
   expect(r.store.cards.get('F2')?.assignee).toBe('h-1');
   expect(r.said.focus).toEqual([['h-1', expect.objectContaining({ id: 'F2' })]]);
+});
+
+test('a helper that finished with its own signal done is read from Ferrets: the task goes to its lead, nothing starts', async () => {
+  const r = world([
+    named('F1', { kind: 'make', stage: 'spec', topic: TOPIC }),
+    named('F2', {}, { parent: { id: 'F1' } as never, assignee: 'h-gone' }),
+  ]);
+  const out = await r.job.tick();
+  expect(out.dispatch?.handedBack).toEqual([{ task: 'F2', why: 'finished' }]);
+  expect(r.said.starts).toEqual([]);
+  expect(r.said.told[0]?.[0]).toBe('lead');
 });
 
 test('a preview starts nothing', async () => {

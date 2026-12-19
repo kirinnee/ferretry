@@ -26,7 +26,9 @@ interface Stored {
   readonly generation: number;
 }
 
-const COLUMNS = `task, project, lead, state, pause, reason, config, started_at AS startedAt, ended_at AS endedAt, generation`;
+/** A run's pause is its row in `round_run_pauses` at its generation (no row: it goes on). */
+const PAUSE = `COALESCE((SELECT p.pause FROM round_run_pauses p WHERE p.task = round_runs.task AND p.generation = round_runs.generation), 'none')`;
+const COLUMNS = `task, project, lead, state, ${PAUSE} AS pause, reason, config, started_at AS startedAt, ended_at AS endedAt, generation`;
 /** The most runs one tick drives: a machine does not run more rounds than this at once (the ceiling is far lower). */
 const MAX_ACTIVE = 200;
 
@@ -39,6 +41,7 @@ export class RunStore {
   constructor(
     private readonly store: LoopsStore,
     private readonly db: WorkerDb,
+    private readonly nowMs: () => number,
   ) {}
 
   async get(task: string): Promise<RoundRunRow | undefined> {
@@ -49,7 +52,7 @@ export class RunStore {
   async active(): Promise<readonly RoundRunRow[]> {
     const rows = unwrap(
       await this.db.page<Stored>(
-        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'active' AND pause != 'held' ORDER BY started_at LIMIT ?`,
+        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'active' AND ${PAUSE} != 'held' ORDER BY started_at LIMIT ?`,
         [MAX_ACTIVE],
       ),
     );
@@ -61,18 +64,33 @@ export class RunStore {
    * Each call is its own write (a pause after a resume must land again).
    */
   async pauseAfterRound(run: { readonly task: string; readonly generation: number }): Promise<boolean> {
-    return await this.setPause(run, 'none', 'after-round');
+    return await this.writePause(run, 'pause', [
+      {
+        sql: `INSERT INTO round_run_pauses (task, generation, pause, at)
+                SELECT ?, ?, 'after-round', ? WHERE EXISTS (SELECT 1 FROM round_runs WHERE task = ? AND state = 'active' AND generation = ?)
+                ON CONFLICT (task, generation) DO NOTHING`,
+        params: [run.task, run.generation, this.nowMs(), run.task, run.generation],
+        expectChanges: 1,
+      },
+    ]);
   }
 
   /** Clears a pause (after-round or held): the round in progress goes on, or the next one opens. `false`: nothing was paused. */
   async resume(run: { readonly task: string; readonly generation: number }): Promise<boolean> {
-    return await this.setPause(run, undefined, 'none');
+    return await this.writePause(run, 'resume', [
+      {
+        sql: 'DELETE FROM round_run_pauses WHERE task = ? AND generation = ?',
+        params: [run.task, run.generation],
+        expectChanges: 1,
+      },
+    ]);
   }
 
-  private async setPause(
+  /** One pause write, its own request each time (a pause after a resume must land again). */
+  private async writePause(
     run: { readonly task: string; readonly generation: number },
-    from: RoundRunPause | undefined,
-    to: RoundRunPause,
+    to: 'pause' | 'resume',
+    statements: Parameters<LoopsStore['write']>[1],
   ): Promise<boolean> {
     const stamped = await this.store.write(
       {
@@ -80,13 +98,7 @@ export class RunStore {
         requestId: `run-pause:${run.task}:${String(run.generation)}:${to}:${crypto.randomUUID()}`,
         payload: { task: run.task, generation: run.generation, to },
       },
-      [
-        {
-          sql: `UPDATE round_runs SET pause = ? WHERE task = ? AND state = 'active' AND generation = ? AND pause != ?${from === undefined ? '' : ` AND pause = '${from}'`}`,
-          params: [to, run.task, run.generation, to],
-          expectChanges: 1,
-        },
-      ],
+      statements,
       { entity: 'round', id: run.task },
     );
     return stamped.ok;
@@ -113,7 +125,7 @@ export class RunStore {
         {
           sql: `INSERT INTO round_runs (task, project, lead, state, reason, config, started_at, ended_at)
                   VALUES (?, ?, ?, 'active', NULL, ?, ?, NULL)
-                  ON CONFLICT (task) DO UPDATE SET project = excluded.project, lead = excluded.lead, state = 'active', pause = 'none',
+                  ON CONFLICT (task) DO UPDATE SET project = excluded.project, lead = excluded.lead, state = 'active',
                     reason = NULL, config = excluded.config, started_at = excluded.started_at, ended_at = NULL,
                     generation = round_runs.generation + 1
                     WHERE round_runs.state != 'active'`,
