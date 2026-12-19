@@ -2159,17 +2159,3 @@ export const AgendaCountResponseSchema = z.object({
   count: NonNegativeIntegerSchema,
 });
 export type AgendaCountResponse = z.infer<typeof AgendaCountResponseSchema>;
-
-/** The query parameter a conversation link names an ask by: `?ask=A3` (the one spelling; pushes write it too). */
-export const ASK_LINK_PARAMETER = 'ask';
-
-/**
- * Where a push about a conversation opens, RELATIVE TO THE MACHINE'S OWN PAGES: the daemon names the ferret, and the
- * browser's per-machine push worker puts it under that machine; the daemon never names an origin for itself. A push
- * with no item to point at opens here.
- */
-export const sessionNotificationPath = (sessionId: string): string => `/ferrets/${encodeURIComponent(sessionId)}/chat`;
-
-/** Where an Agenda notification opens: the ferret's chat, AT the ask (`/ferrets/<ferret>/chat?ask=A3`). */
-export const agendaNotificationPath = (sessionId: string, id: AgendaId): string =>
-  `${sessionNotificationPath(sessionId)}?${ASK_LINK_PARAMETER}=${encodeURIComponent(id)}`;

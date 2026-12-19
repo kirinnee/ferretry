@@ -16,6 +16,7 @@ import { createElement, type ReactNode, useEffect, useMemo, useState } from 'rea
 import {
   isProjectsConnectAccount,
   isProjectsInsights,
+  type MoveProjectAnswer,
   type ProjectInfo,
   ProjectInfoSchema,
   PROJECTS_CONNECT_ACCOUNT_HOOK,
@@ -35,10 +36,12 @@ import { ProjectMergingLine } from '../features/project-setup/merging-line.tsx';
 import { needsSetup } from '../features/project-setup/settings-model.ts';
 import { useProjectSettings } from '../features/project-setup/use-project-settings.ts';
 import { FolderMissing } from '../features/move-folder/folder-missing.tsx';
+import { MovedNotice } from '../features/move-folder/moved-notice.tsx';
 import { useFolderPresence } from '../features/move-folder/use-folder-present.ts';
 import { ProjectRepos } from '../features/clone-repo/project-repos.tsx';
 import { ProjectWorktrees } from '../features/worktrees/project-worktrees.tsx';
 import { ProjectBoardSwitch } from './project-board-switch.tsx';
+import { ProjectSwitchHeading } from '../features/project-switch/project-switch-heading.tsx';
 import { ArchivedBanner } from '../features/archive/archived-banner.tsx';
 import { ProjectGone } from '../features/archive/project-gone.tsx';
 import { isArchived } from '../features/archive/archive-model.ts';
@@ -110,6 +113,8 @@ function ProjectDetailView({
   const settings = useProjectSettings(client, project.id);
   const [finishing, setFinishing] = useState(false);
   const folder = useFolderPresence(client, project.id, project.path);
+  // What the last move said about the project's linked worktrees (repaired, left); shown once the page reads the new folder.
+  const [moveNote, setMoveNote] = useState<MoveProjectAnswer | null>(null);
   const connectProvided = useAppHook(daemon, PROJECTS_CONNECT_ACCOUNT_HOOK);
   const connectAccount = isProjectsConnectAccount(connectProvided) ? connectProvided : undefined;
   const runtime = settings.reading.phase === 'ready' ? settings.reading.settings.defaults?.runtime : undefined;
@@ -133,7 +138,14 @@ function ProjectDetailView({
           >
             <ArrowLeft size={14} aria-hidden="true" /> Back to Projects
           </button>
-          <h1 className="m-0 font-display text-display font-bold tracking-display">{project.name}</h1>
+          <ProjectSwitchHeading
+            client={client}
+            daemon={daemon}
+            project={project}
+            target={id => projectPath(daemon, id)}
+            onNavigate={onNavigate}
+            className="m-0 font-display text-display font-bold tracking-display"
+          />
         </div>
         <div className="flex flex-wrap items-start gap-md">
           <button
@@ -176,7 +188,17 @@ function ProjectDetailView({
 
       {isArchived(project) && <ArchivedBanner client={client} project={project} onUnarchived={onAccountsSaved} />}
 
-      {folder.presence === 'missing' && <FolderMissing client={client} project={project} onMoved={onAccountsSaved} />}
+      {folder.presence === 'missing' && (
+        <FolderMissing
+          client={client}
+          project={project}
+          onMoved={answer => {
+            setMoveNote(answer);
+            onAccountsSaved();
+          }}
+        />
+      )}
+      {moveNote === null ? null : <MovedNotice answer={moveNote} />}
 
       {settings.reading.phase === 'ready' && needsSetup(settings.reading.settings) && (
         <SetupBanner

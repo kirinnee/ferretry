@@ -1,6 +1,8 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { FerretId, FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import {
+  LaunchPartsRefusal,
   LaunchRefusal,
   type LaunchPart,
   type LaunchPartSource,
@@ -29,6 +31,7 @@ import { claudeServers } from '../../daemon/lib/inventory/declarations.ts';
 import { mcpProjectKey } from '../../daemon/lib/inventory/folders.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import manifest from '../../manifest.ts';
+import { repoApproved } from '../support/trust.ts';
 import { leaks, PWA_REDIRECT, world, type World } from './oauth/support.ts';
 
 /**
@@ -231,16 +234,12 @@ async function setup(
   const declared = JSON.stringify({ mcpServers: { [server]: { type: 'http', url: w.provider.serverUrl } } });
   const declaration = claudeServers(JSON.parse(declared)).servers[0];
   const digest = definitionDigest(declaration);
-  const trust: Record<string, string> =
+  let catalog: McpCatalogStateFile =
     options.approved === false
-      ? {}
-      : Object.fromEntries(
-          [REPO, MANAGED, SUBFOLDER, WORKTREE].map(root => [
-            `${root}\n${server}`,
-            options.approved === 'older-definition' ? 'a'.repeat(64) : digest,
-          ]),
-        );
-  let catalog: McpCatalogStateFile = { ...EMPTY_MCP_CATALOG_STATE, trust };
+      ? EMPTY_MCP_CATALOG_STATE
+      : await repoApproved([REPO, MANAGED, SUBFOLDER, WORKTREE], {
+          [server]: options.approved === 'older-definition' ? 'a'.repeat(64) : digest,
+        });
   const state = {
     read: async (file: { readonly path: string }) =>
       ok(file.path === MCP_OAUTH_STATE.path ? carried : file.path === MCP_CATALOG_STATE.path ? catalog : undefined),
@@ -277,12 +276,13 @@ async function setup(
   const handle = <Api>(api: Api | undefined) => ({ current: () => api });
   const half = daemon.build?.({
     manifest,
-    needs: { ferrets, vault, sealed },
+    needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
     uses: { claudeCode: handle(undefined), projects: handle(uses.projects), runtimes: handle(undefined) },
     hooks: {} as never,
     kernel: {
+      jobs: { add: () => undefined },
       identity: { binaries: { client: 'fy' } },
-      config: { collection: () => new Map() },
+      config: { collection: () => new Map(), file: () => undefined, fileState: () => ({ state: 'absent' }) },
       clock: { nowMs: () => w.clock.at + 60_000 },
       lifecycle: { onStop: () => undefined },
       state,
@@ -748,7 +748,7 @@ describe('a catalog refusal refuses the launch (REG-W1 fail closed)', () => {
     expect(serverParts(await s.launch.parts(spec(SUBFOLDER))).map(part => part.name)).toEqual(['docs']);
   });
 
-  test('an unexpected failure of the catalog is not a refusal sentence: Ferrets gives it the generic one (and a required source is never skipped)', async () => {
+  test('an unexpected failure of the catalog refuses with a sentence that names MCP and carries no error text (and a required source is never skipped)', async () => {
     const launch = new McpLaunchParts({
       client: 'fy',
       items: () => new Map(),
@@ -768,7 +768,10 @@ describe('a catalog refusal refuses the launch (REG-W1 fail closed)', () => {
       () => undefined,
       (error: unknown) => error,
     );
-    expect(caught).toBeInstanceOf(Error);
-    expect(caught).not.toBeInstanceOf(LaunchRefusal);
+    expect(caught).toBeInstanceOf(LaunchPartsRefusal);
+    expect((caught as Error).message).toBe(
+      'The MCP servers for this launch could not be checked, so it was not started.',
+    );
+    expect((caught as Error).message).not.toContain('fixture-private-text');
   });
 });

@@ -127,6 +127,8 @@ the value's whole length, and the first 12 characters of most real keys are publ
 for by its hits), then the scan resumes at the same position. The verdict and the names-in-bytes check are therefore
 asynchronous and are awaited inside the read. **Large text is masked in slices**, below. Nothing a log, route or event carries holds a digest or the key.
 
+**A masked search index is made under every durable saved value, and named by their sealed entries.** The work search's full-text indexes ([work-search.md](work-search.md#indexed-search-50-work-wiring-e22)) hold text masked with the vault's secrets AND the logins' passwords and 2FA seeds Accounts holds (typed values and unsaved memory-only stages are left to the answer), so a prefix search cannot read one back a character at a time. They are named by one SHA-256 over the sorted sealed entries of both stores (the vault's names, nonces and ciphertext; Accounts' ids and ciphertext), computed once when each document is loaded or written; `vault.json` carries no counter or token of its own for it, so a binary rollback that changes either file is seen on the next start. A declared Accounts source that cannot be opened or cannot name its identity makes the index job write nothing and a search refuse.
+
 ### Masking large text
 
 Masking never holds the daemon's main thread for long, whatever the size of the text. Two paths:
@@ -205,7 +207,7 @@ including related pages, frames and popups. Clearing a field, opening another pa
 not make an opaque file safe. Restart that identity's browser to reset the in-memory taint; other identities are
 unaffected. Downloads generated in a protected context are cancelled and permanently unclaimable, and staging paths
 never contain page-provided names. An isolated new context has its own guard.
-The terminal quarantine remains 120 seconds. Normal answered input requests still add **zero seconds** of read delay.
+There is no terminal quarantine (removed 2026-12-17 on top of !A607): an answered input request adds **zero seconds** of read delay, for a terminal and for a page.
 Five seconds is the submitted-fill cleanup deadline, never permission to export unsafe bytes. A submitted plan/rule
 password fill clears two seconds before it, after about three seconds (previously about eight or 118). An unsubmitted
 fill (`submit=agent`) keeps the 120-second deadline and clears after about 118 seconds, so the agent can still submit.
@@ -358,6 +360,52 @@ token, by the rule above. Shape is a floor, not a guarantee: the store is the on
 
 Say the narrow version wherever this is described. Someone who believes the wide one will hand an
 untrusted agent a production credential.
+
+### The daemon never writes a core dump
+
+What the daemon holds in memory — proxy credentials, the CapSolver key, every `${secret:NAME}` it resolves for a child —
+would be copied into a core file if the process crashed on a host with core dumps enabled, and a core file is an ordinary
+file that a backup, a bug report or another account on a shared machine can carry away. So the daemon closes core dumps
+itself, first thing at every start (`closeCoreDumpsAtStart`, `packages/core/kernel/host/adapters/core-dumps.ts`, the second
+statement of `main()` in `fyd`), on every launch path: the systemd user unit, the launchd job and a foreground `fyd`.
+
+| What                                            | Daemon | Plugin child | Where                                                   |
+| ----------------------------------------------- | ------ | ------------ | ------------------------------------------------------- |
+| `RLIMIT_CORE` soft and hard set to 0            | yes    | yes          | Linux and macOS, `setrlimit`, before any secret is read |
+| `LimitCORE=0` in the generated unit             | yes    | inherited    | `packages/cli/src/lib/daemon/unit-file.ts`              |
+| `Soft/HardResourceLimits` `Core` 0 in the plist | yes    | inherited    | the same file                                           |
+
+The hard limit goes to 0 too, so nothing the daemon starts can raise it again, and every child inherits it: a ferret in a
+tmux pane, a `systemd-run --scope` wrapper, the browser worker, Chrome and every plugin child.
+
+**There is no `prctl(PR_SET_DUMPABLE, 0)`, on purpose.** A non-dumpable process makes `/proc/<pid>/fd` root-owned, and the
+kernel hands a pinned folder to a child as its working directory spelled `/proc/<daemon-pid>/fd/<n>`. A non-dumpable daemon
+could therefore start no child in a pinned folder (every ferret worktree, project clone, file view and relocate step would
+fail with EACCES), and could no longer read another `fyd`'s descriptors, which the terminals' secret-input check does. An
+integration test runs a pinned spawn in a process that has closed core dumps, and the same spawn after a
+`PR_SET_DUMPABLE` of 0 as the control that fails.
+
+The state is **read back from the kernel**, never remembered. The doctor has a `core dumps` row (`ok`, or a warning that
+says a crash could write the secrets to a core file); it runs inside the daemon, so it names the running daemon's own limit.
+`fyd --check` prints a `core dumps` line too (a `!` failure, exit 1, if it is not closed), but it reads the check process,
+which has just closed its own dumps: it says what **this binary** does at start, not that a daemon already running is closed.
+A host where it cannot be closed still starts the daemon and says so on stderr: a refused boot would leave nobody with a
+daemon at all.
+
+**What this does not protect against:**
+
+- **A ferret's own process.** A ferret is a child with limit 0 (so it writes no core file) but is dumpable, and the secret a
+  `use` puts in its environment is readable by the same user through `/proc/<pid>/environ` and `ptrace` as it is today.
+- **A core dump to a pipe handler.** Whether a `core_pattern` starting with `|` honours a limit of 0 depends on the kernel
+  and the handler, and so for the daemon and its children alike: declared here, not measured by a test.
+- **A tmux server older than this change.** The server outlives daemon restarts in its own scope, so one started by a daemon
+  from before this change keeps its old limit until it restarts, and ferrets it starts are not covered until then.
+- **Chrome's crash reporter.** Crashpad minidumps do not depend on `RLIMIT_CORE`, and Chrome is not started with
+  `--disable-crash-reporter`; proxy credentials live in that process.
+- **macOS crash reports.** ReportCrash `.ips` reports (stack and registers, not full memory) are written whatever the limit.
+- **Anyone who can read the daemon's memory without a crash**: `root`, or a same-user process on a host where `ptrace` is
+  allowed (the daemon stays dumpable and ptrace-able by the same user).
+- **Swap, hibernation images and memory snapshots of a virtual machine.** Those are the host's, not the process's.
 
 ### What the state-home fence refuses
 
@@ -1735,6 +1783,34 @@ key**, which writes that one reference (`POST /v1/warden/jev-key`, no body, no v
 when the caller is the owner, otherwise held for the owner and shown as "Waiting for your approval". The settings read
 says only `jevKey: named | not_named`.
 
+**The decision API is the same key, named once.** Work's watches ask the Warden's decision port ([config-files.md](config-files.md#the-decision-api))
+a yes/no question when their fixed rules leave a doubt. It spends the same `JEV_API_KEY` on the same host, and the key is
+named in one place only, `jev.key`. The port has its own switch:
+
+```yaml
+jev:
+  key: ${secret:JEV_API_KEY} # names the key (and lets the triage guard spend it)
+decisionApi:
+  enabled: true # lets the decision port spend it
+```
+
+The port needs both lines; without either it answers "no answer" and nothing leaves the machine. `decisionApi` has no key
+line, so switching the port on never names the key for the triage guard, and naming the key never switches the port on.
+Turning it on, aiming it at another address,
+asking another model, answering at a lower confidence and allowing more asks an hour are each held for the owner. The
+reading is masked by the Vault before it is sent, and the caller never sees the key.
+
+### A family of names: `permissions.secretPrefixes`
+
+A plugin whose secrets are many and named by the owner (Proxies: one pair per proxy) declares a prefix, `secretPrefixes:
+['PROXY_']`, instead of a list. `kernel.secrets.resolve` and `send` then accept an upper-case name LONGER than the
+prefix, and nothing more: the plugin's own configuration in effect must still name it as `${secret:NAME}`, the owner must
+have confirmed that reference, and the Vault must know it, in that order. `GITHUB_TOKEN`, the bare prefix and a plugin
+without the declaration are refused as before. A malformed prefix widens nothing. The Vault's reach for a plugin
+(`allowedSecretNames`) is unchanged. Vault names are one machine-wide namespace: an unrelated secret the owner already
+keeps under the prefix can be resolved by that plugin once a confirmed reference in its own file names it, and the owner's
+confirmation of that reference is the check. See [proxies.md](proxies.md).
+
 ## A secret a plugin minted, placed on its request by the Vault
 
 A plugin that FILES a secret itself (MCP's sign-in access tokens, `permissions.mintedSecrets`) has no configuration that
@@ -1928,6 +2004,44 @@ own file, which is what "shared in place" means (as in v4): their terminal's Cod
 signs out signs the terminal out too. A missing, linked, second-named or unnamed host file is not a crash: the start is refused
 with "needs sign-in: run `codex login` in your terminal", and the displayed status stays "Uses your terminal sign-in"
 (it is not looked at). A host on keyring storage has no file to link and reads as signed out the same way.
+
+**A host Antigravity sign-in is also shared in place (`store: host`).** Logins alone can mint
+`shareCredential({ host: 'antigravity', file: 'antigravity-oauth-token-unified', receiver: 'antigravity' })`.
+The kernel names `<owner home>/.gemini/antigravity-cli` itself and makes a symlink only at
+`<Antigravity ferret home>/home/.gemini/antigravity-cli/antigravity-oauth-token-unified`. The only other allowed host file is
+`cache/onboarding.json`, minted separately as `file: 'onboarding.json'` and linked at the matching private HOME path only
+when the host has it. Ferretry never generates its consent booleans: absent onboarding leaves agy's own pane consent
+screen intact, and ACP needs no onboarding record. If the owner removes the host onboarding record after a launch,
+revive refuses a stale private onboarding symlink and asks the owner to remove it before retrying. It never deletes an
+unproved link or recreates consent through a dangling link. Ferretry writes only the empty `.gemini/antigravity-unified-session`
+marker needed to select agy's unified token, using exclusive, no-follow creation at its literal private HOME path;
+an existing regular marker is left untouched, and links or other non-regular markers are refused. It judges each source by descriptor
+without reading its contents; no token is copied, logged, returned, or written to Logins' state. A missing host file
+refuses launch as not signed in. Each launch mints a fresh capability; revive may retain an existing link only when it
+names this exact host file. Placement requires one direct ferret folder whose scope identity matches its name.
+Other receivers, destinations and existing files are refused. Antigravity creation and cleanup use descriptor paths only;
+hosts without them, including macOS without descriptor paths, fail closed with an unsupported-host sentence.
+Codex keeps its existing checked-path fallback on those hosts. A failed placement atomically moves the leaf to a unique
+private quarantine name before checking its identity and link text. Only a matching credential symlink is deleted;
+a captured replacement stays quarantined and launch refuses. The proof never follows a replacement destination link.
+The symlink follows a host
+token replaced by rename, so every ferret keeps reaching the one host sign-in. Source swaps during placement still fail
+the before/after inode proofs. The generic credential-home link fence and plugin read fence remain in force.
+
+The kernel admits only the two named regular host files, proved only at placement, not for the link's lifetime.
+A later host-side symlink replacing either source makes a running child follow its new target, including another
+host file; a future mint refuses that source, but does not stop an already running child. This is **not a sandbox around agy or its shell tools**: the child runs as the owner and can read or rewrite the shared
+host token, changing the account or sign-in for every Antigravity ferret and the owner's terminal. Revoking an opaque
+capability prevents future placement; it does not revoke a link already placed or a token the child already obtained.
+The same write-through access applies to the linked onboarding record: agy or a same-user shell can change the owner's
+data-use choices. If a future agy refresh instead renames a new token onto the link in the private HOME, that replaces the
+link with a private regular file. Ferretry refuses that existing file on the next launch; it never copies it back or
+deletes it automatically. The owner must remove that private file before the kernel can share the host sign-in again.
+
+The app's agy sign-in also runs in the owner's real HOME, so it updates the same terminal sign-in. A remote device with
+`fleet.configure` and the required passkey step-up can therefore substitute the owner's terminal Antigravity account,
+as with the other harness sign-in flows. It receives no token from Ferretry; this is account substitution, not a token
+read API.
 
 Every ferret on a login shares that ONE `auth.json`, and each runs as the same user, so **any ferret on a login can
 rewrite the shared file** and so change the account for every other ferret on it (or hard-link it, which makes the next

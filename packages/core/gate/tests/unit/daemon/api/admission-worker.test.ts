@@ -1,6 +1,18 @@
 import { describe, expect, test } from 'bun:test';
+import { PROTOCOL } from '@ferretry/kernel/contract';
 import { cap } from '../../../../contract/index.ts';
-import { ADMIN, admit, carried, declaredRoutes, descriptor, FERRET_TOKEN, local, WARDEN, world } from '../support.ts';
+import {
+  ADMIN,
+  admit,
+  carried,
+  declaredRoutes,
+  descriptor,
+  FERRET_TOKEN,
+  local,
+  request,
+  WARDEN,
+  world,
+} from '../support.ts';
 
 /**
  * The worker gate (W2): a registered worker machine is admitted ONLY on a route that says `principal: 'worker'`, and such a
@@ -119,5 +131,21 @@ describe('W2 the shipped manifests', () => {
       if (route === undefined) throw new Error(`no manifest declares ${key}`);
       expect(admit(w, route, { device: 'rig', method: route.method }).outcome).toBe(NOT_ADMITTED);
     }
+  });
+});
+
+describe('W2 inventory: a worker machine sees no plugin', () => {
+  const inventory = { protocol: PROTOCOL, plugins: [{ id: 'fixture', on: true, contract: 'fixture' }] };
+  const surfaces = new Map([['fixture', [descriptor({ path: '/v1/fixture' })]]]);
+
+  test('a registered worker is shown an empty inventory, where a paired browser device is shown the plugin', () => {
+    const w = world();
+    w.enrolWorker('rig');
+    w.enrol('phone');
+    expect(w.gate.project(request({ device: 'phone' }), inventory, surfaces).plugins).toHaveLength(1);
+    expect(w.gate.project(request({ device: 'rig' }), inventory, surfaces)).toEqual({
+      protocol: PROTOCOL,
+      plugins: [],
+    });
   });
 });

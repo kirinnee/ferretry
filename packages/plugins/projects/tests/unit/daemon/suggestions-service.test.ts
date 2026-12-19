@@ -73,7 +73,7 @@ function over(
     store: {
       read: async () => file,
       update: async change => {
-        file = change(file);
+        file = await change(file);
       },
     },
     projects: async () => state.projects,

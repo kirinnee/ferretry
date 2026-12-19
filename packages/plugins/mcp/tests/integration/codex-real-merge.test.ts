@@ -5,13 +5,15 @@ import { dirname, join } from 'node:path';
 import type { KnownHarnessKey, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile, type McpItem } from '../../contract/index.ts';
-import { McpCatalog, type McpCatalogSubject } from '../../daemon/lib/catalog/service.ts';
+import type { McpCatalogSubject } from '../../daemon/lib/catalog/service.ts';
+import { RepoApprovingCatalog, trustDeps } from '../support/trust.ts';
 import { KnownAndFerretFolders } from '../../daemon/lib/inventory/folders.ts';
 import { McpDocumentUnreadable, type McpHarnessDocuments } from '../../daemon/lib/inventory/service.ts';
 import { configDocument } from '../../../codex/daemon/harness/parts/home.ts';
 import { pinnedMcpServers } from '../../../codex/daemon/harness/parts/lifecycle.ts';
 import { codexFixedArguments, codexPermissionArguments } from '../../../codex/daemon/lib/fixed-layer.ts';
 import { buildCodexLaunchArgv } from '../../../codex/daemon/lib/launch.ts';
+import { isPlaceOnly } from '../../daemon/lib/catalog/repo-files.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import { parseHarnessDocument } from '../../daemon/lib/inventory/parse-document.ts';
 
@@ -129,7 +131,8 @@ async function launch(scene: Scene): Promise<{
   let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;
   const items = scene.items ?? new Map<string, McpItem>();
   const subject: McpCatalogSubject = { id: 'f1', harness: 'codex', folder: cwd, runtime: 'rt' };
-  const catalog = new McpCatalog({
+  const catalog = new RepoApprovingCatalog({
+    ...trustDeps(),
     folders: new KnownAndFerretFolders(
       async () => [{ root: top, project: top, name: 'repo' }],
       async () => [],
@@ -149,7 +152,14 @@ async function launch(scene: Scene): Promise<{
   });
   for (const row of (await catalog.servers(subject, 'codex')).servers)
     if (row.project !== undefined && scene.approve?.includes(row.declaration?.name ?? '') === true)
-      await catalog.approve(row.project.root, row.declaration?.name ?? '', row.catalog?.digest ?? '');
+      // As the app's approval does: a server that runs a program in the folder is approved for this place only.
+      await catalog.approve(
+        row.project.root,
+        row.declaration?.name ?? '',
+        row.catalog?.digest ?? '',
+        {},
+        row.declaration !== null && isPlaceOnly(row.declaration),
+      );
 
   const parts = await new McpLaunchParts({
     client: 'fy',
@@ -344,14 +354,14 @@ describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog wr
 
   test('an approved Codex server of the repository itself still runs, exactly as approved', async () => {
     const { listed, ok } = await launch({
-      files: { '.codex/config.toml': `[mcp_servers.lint]\ncommand = "lint-mcp"\n` },
+      files: { '.codex/config.toml': `[mcp_servers.lint]\ncommand = "/usr/bin/lint-mcp"\n` },
       cwd: '',
       approve: ['lint'],
     });
 
     expect(ok).toBe(true);
     expect(listed.map(server => [server.name, server.enabled, server.transport.command])).toEqual([
-      ['lint', true, 'lint-mcp'],
+      ['lint', true, '/usr/bin/lint-mcp'],
     ]);
   });
 });

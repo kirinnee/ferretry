@@ -245,6 +245,13 @@ export default implementDaemon(manifest, {
         return fastLaunchVerified(model, catalog.held());
       },
       selected: async runtime => await selectedComponents(ctx.uses.runtimes.current(), runtime),
+      // The channel the runtime resolves to NOW (its file's `channel`, Codex's measured protocol and the Live replies switch,
+      // `resolveChannel`), asked at every launch; anything unreadable is the plain TUI.
+      channel: async runtime => {
+        if (runtime === undefined) return 'typed';
+        const views = await ctx.uses.runtimes.current()?.catalog();
+        return views?.find(view => view.id === runtime || view.name === runtime)?.channel?.resolved ?? 'typed';
+      },
       locate,
       probe,
       permissionMode: () => paths().permissionMode,

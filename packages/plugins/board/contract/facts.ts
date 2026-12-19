@@ -6,7 +6,7 @@
  *
  * | fact               | set by                                           | kept in                              |
  * | ------------------ | ------------------------------------------------ | ------------------------------------ |
- * | `landed`           | created, moved, reopened, refiled                | the card body                        |
+ * | `landed`           | created, moved, reopened, refiled, triaged, staged | the card body                       |
  * | `sentBackAt`       | reopened, a backward move not made by the daemon | the card body                        |
  * | `unfiledOnPurpose` | refiled to Unfiled by a person or a ferret       | the card body                        |
  * | `claims`           | file-claimed (cleared by file-released)          | `card_links` `file` rows, `state_at` |
@@ -84,6 +84,9 @@ export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
         unfiledOnPurpose:
           event.toProject === UNFILED_PROJECT_ID ? event.actor.kind !== 'daemon' : facts.unfiledOnPurpose,
       };
+    case 'triaged':
+    case 'staged':
+      return { ...facts, landed: { laneId: event.lane, seq: event.seq } };
     case 'file-claimed':
       return { ...facts, claims: { ...facts.claims, [event.path]: event.at } };
     case 'file-released': {

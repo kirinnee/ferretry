@@ -24,6 +24,7 @@ import {
   type WardenExchangeReader,
   type WardenLeftoverClose,
   type WardenStuckInboxPort,
+  type WardenStuckLadder,
   type WardenStuckInputPort,
   type WardenFleetSession,
   WardenReviveService,
@@ -152,6 +153,8 @@ class ObservedSweep extends WardenSweepService {
 
 export interface Harness {
   readonly service: WardenSweepService;
+  /** The ports the service was built over: another reader of the same state, guard and journal (the stuck ladder's model step). */
+  readonly ports: WardenSweepPorts;
   /**
    * Who the owner heard from, as the sweep's own owner-facing ports report it (`attention.raise`, `orphans.sync`). The
    * proof suite asserts on it with `expectOwnerHeard(harness, ...)`; a second harness over the same ferrets passes
@@ -276,8 +279,12 @@ export function harness(
       sessionId: string,
     ) => Promise<{ readonly recentTurns: readonly string[]; readonly paneTail?: string }>;
     readonly redact?: (text: string) => string;
+    /** The stuck ladder (steps 3 and 4), when a test is about one. */
+    readonly ladder?: WardenStuckLadder;
     /** Make one remedy throw. */
     readonly remedyFails?: string;
+    /** What Mailbox says of a reflex nudge; `false`: the remedy has no receipt to give (the plain nudge is used). */
+    readonly receipt?: { readonly delivered: boolean; readonly sendId?: string } | false;
     /** What a leftover close does; one closed, none left alone, by default. */
     readonly closeLeftoverBrowsers?: (sessionId: string) => Promise<WardenLeftoverClose>;
     readonly cost?: (wardenId: string) => Promise<number | undefined>;
@@ -331,6 +338,7 @@ export function harness(
   const jevChecks: WardenJevCheck[] = [];
   const remedies: { readonly action: string; readonly sessionId: string; readonly detail: string }[] = [];
   let guardCall = 0;
+  const receipt = options.receipt;
   const remedy = (action: string, sessionId: string, detail: string): void => {
     if (options.remedyFails === action) throw new Error(`${action} refused`);
     remedies.push({ action, sessionId, detail });
@@ -363,9 +371,21 @@ export function harness(
     },
     remedies: {
       nudge: async (sessionId, message) => remedy('nudge', sessionId, message),
+      ...(receipt === false
+        ? {}
+        : {
+            nudgeReceipt: async (sessionId: string, message: string) => {
+              await remedy('nudge', sessionId, message);
+              return receipt ?? { delivered: true, sendId: 'send-1' };
+            },
+          }),
       resume: async (sessionId, message) => remedy('resume', sessionId, message ?? ''),
       restart: async (sessionId, message) => remedy('restart', sessionId, message ?? ''),
       stop: async (sessionId, reason) => remedy('stop', sessionId, reason),
+      interrupt: async sessionId => {
+        await remedy('interrupt', sessionId, '');
+        return { pressed: true };
+      },
       closeLeftoverBrowsers: async sessionId => {
         remedy('close_leftover', sessionId, '');
         return await (options.closeLeftoverBrowsers?.(sessionId) ?? Promise.resolve({ closed: 1, leftAlone: [] }));
@@ -522,6 +542,7 @@ export function harness(
           .slice(0, limit);
       },
     },
+    ...(options.ladder === undefined ? {} : { ladder: options.ladder }),
     nowMs: () => options.now?.() ?? NOW,
     capabilities: () => {
       capability += 1;
@@ -531,6 +552,7 @@ export function harness(
 
   return {
     service: new ObservedSweep(ports, settings(options.settings), sink, tally),
+    ports,
     sink,
     tally,
     journal,

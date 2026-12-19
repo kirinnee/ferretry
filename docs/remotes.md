@@ -40,6 +40,22 @@ Revoking or idle-expiring a worker ends its link with `4403`, the refusal a revo
 ends the device's sessions, and the plugin hears `access.devices-changed` (`revoked`, `expired`) and ends the link itself.
 Tabs a worker's machine owns end with its link (a later piece subscribes through the registry's `onLinked` and the link's end).
 
+## The Machines list (app and `fy remote`)
+
+**Settings › Machines** and `fy remote list` show the same list, joined by `contract/machines.ts`: the workers **registered** (Access's
+paired records with `platform: 'worker'`, from `GET /v1/pair/devices`) with the ones **linked now** (`GET /v1/remotes`). A linked worker
+shows an online dot and the chips for what it said it can run. A registered worker with no link shows offline and when it was last seen,
+with no chips: the daemon keeps no capability list for a link that is down. An offline row offers **Start it**, the owner's own steps for a
+stopped machine. Ferretry never starts one and holds no cloud key.
+
+- **Revoke** asks once, naming the machine, then calls Access's `DELETE /v1/pair/devices/:deviceId`; the link ends with `4403` as above.
+  `fy remote revoke <name|id>` asks by typing `revoke` and refuses off a terminal without `--yes`.
+- **Add machine** mints a worker code (`POST /v1/pair/code` with `kind: 'worker'`), which the app can only do behind a passkey step-up
+  the carrier raises by itself. The screen shows the full pairing link as ONE install line, `fyw register '<link>'`, a QR drawn in the
+  page, and a two-minute countdown. The code lives in component state only: the link and its line are `aria-hidden`, the QR's name never
+  says what it encodes, and the page holds the pairing-screen marker while the code shows ([pairing.md](pairing.md)). No relay, no link:
+  the screen says so instead of showing a line that cannot work.
+
 ## The bus transport
 
 The bus engine does not know what carries it. The plugin's `StreamByteLink` is a byte link (the five calls the kernel's own

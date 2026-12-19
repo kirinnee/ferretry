@@ -127,7 +127,10 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
   }
   const open = subject.state === 'open';
   const answers = shown === undefined || !open ? [] : askAnswers(shown);
-  const from = shown === undefined ? undefined : askFromOf(shown, names);
+  const from =
+    shown === undefined
+      ? undefined
+      : (askFromOf(shown, names) ?? (shown.raiser === 'mcp' ? { ferret: '', ferretName: '' } : undefined));
   const forms = shown === undefined || from === undefined ? {} : askFormFor(daemon, shown, from);
   const sendable = phase.kind !== 'sending' && phase.kind !== 'sent';
   const spinning = (key: string): boolean => phase.kind === 'sending' && pressed === key;
@@ -217,17 +220,16 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       ) : null}
       {forms.planForm}
       {forms.inputForm}
+      {forms.details}
       {read.kind === 'failed' ? (
         <p className="fy-ask-page__error">Couldn’t read the whole ask: showing its summary.</p>
       ) : null}
       {shown === undefined ? null : (
-        <>
-          <AskReferences ferret={subject.from} runtime={runtime}>
-            <section className="fy-ask-page__section" data-ask-why="">
-              <WorkProse docKey={`agenda:${id}:why`} text={shown.why} />
-            </section>
-          </AskReferences>
-        </>
+        <AskReferences ferret={subject.from} runtime={runtime}>
+          <section className="fy-ask-page__section" data-ask-why="">
+            <WorkProse docKey={`agenda:${id}:why`} text={shown.why} />
+          </section>
+        </AskReferences>
       )}
     </main>
   );
