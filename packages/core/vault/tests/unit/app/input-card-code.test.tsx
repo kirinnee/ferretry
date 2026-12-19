@@ -83,6 +83,11 @@ describe('which cards are code cards', () => {
     });
     expect(codeLineParts(matched, 'deploy')).toEqual(['example.test', 'GitHub work', 'deploy']);
   });
+
+  it('falls back to the origin as written when it is not a URL', () => {
+    const odd = codePage({ observed: { ...codePage().observed, origin: 'not a url' } });
+    expect(codeLineParts(odd, 'deploy')).toEqual(['not a url', 'deploy']);
+  });
 });
 
 describe('the code card', () => {
