@@ -264,11 +264,11 @@ describe('Settings forms: one save model, said out loud', () => {
         await page.locator('[data-setting-savebar]').first().getAttribute('data-state'),
         'clean after reload',
       ).toBe('clean');
-      // The machine's passkey-at-the-machine rule: the switch that would loosen security is disabled here, with the reason beside it.
-      const locked = page.locator('[data-security-switch="unlockOnOpen"] [role=switch]');
+      // The machine's passkey-at-the-machine rule: the switch that would loosen security ("Ask again for each change", on, turned off) is disabled here, with the reason beside it.
+      const locked = page.locator('[data-security-switch="stepUpOnActions"] [role=switch]');
       expect(await locked.isDisabled(), 'a locked switch cannot be pressed from here').toBe(true);
       expect(
-        await page.locator('[data-security-note="unlockOnOpen"]').innerText(),
+        await page.locator('[data-security-note="stepUpOnActions"]').innerText(),
         'the reason is on the page, beside the control',
       ).toContain('fy daemon security set');
     } finally {
@@ -360,11 +360,11 @@ describe('Settings forms: one save model, said out loud', () => {
   for (const viewport of VIEWPORTS) {
     it(`${viewport.name}: Security: a refused instant switch says so in its own row, inside the viewport`, async () => {
       const { page, close } = await open(viewport.width, viewport.height, 'access', 'security', {
-        'fyFake.security': JSON.stringify({ unlockOnOpen: false }),
+        'fyFake.security': JSON.stringify({ stepUpOnActions: false }),
         'fyFake.refuseSecurity': '1',
       });
       try {
-        await page.locator('[data-security-switch="unlockOnOpen"] [role=switch]').click();
+        await page.locator('[data-security-switch="stepUpOnActions"] [role=switch]').click();
         const status = page.locator('[data-security-failure-settings]');
         await status.waitFor({ timeout: 5_000 });
         await shot(page, `${viewport.name}-switch-refused`);
@@ -378,7 +378,7 @@ describe('Settings forms: one save model, said out loud', () => {
         expect(
           await status.evaluate(node => node.closest('[data-setting-row]')?.getAttribute('data-setting-row') ?? ''),
           'it sits in the row of the switch that failed',
-        ).toBe('Unlock with a passkey on opening');
+        ).toBe('Ask again for each change');
         expect(
           await status.evaluate(node => node.closest('[data-setting-group]')?.getAttribute('data-setting-group')),
           'inside the Prompts group, not below the Limits',

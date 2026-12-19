@@ -24,7 +24,7 @@ describe('fyw register against a real daemon', () => {
     const machine = await workerMachine();
     const directory = join(mkdtempSync(join(tmpdir(), 'fyw-')), 'worker');
     try {
-      const minted = machine.service.mint('full', 'worker');
+      const minted = machine.service.mint('full', undefined, 'worker');
       const said = await registerWorker(machine, minted.code, directory);
       expect(said).toContain('Registered with workstation');
 
@@ -104,14 +104,14 @@ describe('fyw register against a real daemon', () => {
     const machine = await workerMachine();
     const directory = join(mkdtempSync(join(tmpdir(), 'fyw-')), 'worker');
     try {
-      machine.service.mint('full', 'worker');
+      machine.service.mint('full', undefined, 'worker');
       await expect(registerWorker(machine, '2222-2222', directory)).rejects.toThrow(
         /^That code is wrong, expired or already used\./u,
       );
       expect(loadIdentity(directory)).toBeUndefined();
       expect(machine.lines.map(line => line.event)).toEqual(['pairing.refused']);
 
-      const again = machine.service.mint('full', 'worker');
+      const again = machine.service.mint('full', undefined, 'worker');
       machine.now.ms += 3 * 60 * 1_000;
       await expect(registerWorker(machine, again.code, directory)).rejects.toBeInstanceOf(RegisterRefusal);
       expect(loadIdentity(directory)).toBeUndefined();

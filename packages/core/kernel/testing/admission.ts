@@ -9,7 +9,7 @@ import type { Arrival, LocalArrival } from '../contract/session.ts';
 
 /** Who a test request comes from. The test host turns it into an arrival, a principal and headers. */
 export type TestCaller =
-  | { readonly kind: 'owner' }
+  | { readonly kind: 'owner'; readonly passkey?: (...claim: readonly unknown[]) => boolean }
   | { readonly kind: 'ferret'; readonly id: string }
   | { readonly kind: 'device'; readonly holder: string; readonly capabilities?: readonly string[] }
   | { readonly kind: 'member'; readonly holder: string }
@@ -17,6 +17,14 @@ export type TestCaller =
   | { readonly kind: 'anonymous' };
 
 export const owner = (): TestCaller => ({ kind: 'owner' });
+/**
+ * The owner holding a fresh passkey proof for whatever a route claims: the stand-in is not Gate, so it answers every claim
+ * through `claim` (yes by default), which a test may use to see WHICH act and subject the route claimed.
+ */
+export const ownerWithPasskey = (claim: (...claim: readonly unknown[]) => boolean = () => true): TestCaller => ({
+  kind: 'owner',
+  passkey: claim,
+});
 export const ferret = (id: string): TestCaller => ({ kind: 'ferret', id });
 export const device = (holder: string, capabilities?: readonly string[]): TestCaller =>
   capabilities === undefined ? { kind: 'device', holder } : { kind: 'device', holder, capabilities };
@@ -98,7 +106,14 @@ export function standInAdmission(callerOf: (request: ApiRequest) => TestCaller):
     const belowMinimum = (): AdmissionDecision<never> =>
       refuse(403, `the presented credential may not use ${request.method} ${request.path}`, 'forbidden');
     const actor: Actor = caller.kind === 'warden' ? 'warden' : caller.kind === 'ferret' ? 'ferret' : 'owner-tools';
-    const admitted = { outcome: 'admitted', standing: { caller } as CallStanding, actor } as const;
+    const admitted = {
+      outcome: 'admitted',
+      standing: {
+        caller,
+        ...(caller.kind === 'owner' && caller.passkey !== undefined ? { claimFreshStepUp: caller.passkey } : {}),
+      } as CallStanding,
+      actor,
+    } as const;
     if (caller.kind === 'warden') {
       if (d.wardenRemedy === undefined || !(caller.remedies ?? []).includes(d.wardenRemedy))
         return refuse(403, 'A warden may not act here.', 'forbidden');

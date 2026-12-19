@@ -62,6 +62,9 @@ export function projectWriteRefusal(
   accounts: readonly GitAccount[],
 ): string | undefined {
   const matches = (project.repos ?? []).filter(repo => remoteRepository(repo.remote, account.host) === repository);
+  // A repository from elsewhere names no account of its own: it pushes under the project's (first) account, as `accountForFolder` decides.
+  const extra = (project.extraRepos ?? []).some(each => remoteRepository(each.remote, account.host) === repository);
+  if (matches.length === 0 && extra) return undefined;
   if (matches.length === 0)
     return `Refused: ${repository} is not a repo of project ${project.name.replace(/\p{Cc}/gu, ' ').slice(0, 200)}. Add it to the project, or push from its own project.`;
   const wrong = matches.find(repo => repo.account !== undefined && repo.account !== account.id);
