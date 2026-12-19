@@ -1,4 +1,4 @@
-import { claimOwnerOnly } from '@ferretry/core-gate/contract';
+import { claimOwnerOnly, STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import { jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import {
   type BrowserStateView,
@@ -35,7 +35,7 @@ export function proxyRoutes(subsystem: BrowserProxySubsystem) {
     }) satisfies RouteHandler,
     'POST /v1/browser/proxy/test': (async call => {
       const request = await parseBody(call.request, BrowserProxyTestRequestSchema);
-      const refused = claimOwnerOnly(call, 'test the browser proxy');
+      const refused = claimOwnerOnly(call, 'test the browser proxy', STEP_UP_ACTS.testBrowserProxy);
       if (refused !== undefined) return refused;
       const result = await subsystem.tester.test(request);
       return jsonResponse(result);

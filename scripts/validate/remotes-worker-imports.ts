@@ -1,0 +1,38 @@
+/**
+ * The worker program (`fyw`, `packages/plugins/remotes/agent/`) is a standalone process on another machine, not a plugin half, and
+ * it must run the SAME pairing client the browser runs and read the SAME relay advertisement: a copy of either would be a second
+ * reading of one protocol. So it may import exactly two leaf entries, each its owner's published seam for it, and nothing else of
+ * another package. Its integration proof drives the real rendezvous and Access's real pairing service, through exactly the
+ * private fixtures named below (the same pattern as `move-relay-imports.ts`); no product half gains an edge.
+ */
+import { dirname, resolve } from 'node:path';
+import type { ImportEdge } from '../gen/lib/imports.ts';
+
+const PROGRAM_SEAMS: ReadonlySet<string> = new Set([
+  '@ferretry/app/pair-client',
+  '@ferretry/plugin-connections/discovery',
+]);
+
+const FIXTURES: Readonly<Record<string, Readonly<Record<string, readonly string[]>>>> = {
+  '@ferretry/plugin-connections': { 'tests/support/worker-machine.ts': ['tests/support/rendezvous-bridge.ts'] },
+  '@ferretry/plugin-access': {
+    'tests/support/worker-machine.ts': [
+      'daemon/adapters/pairing/state-pairing-repository.ts',
+      'daemon/lib/pairing/index.ts',
+      'daemon/lib/wire.ts',
+    ],
+  },
+};
+
+export function isRemotesWorkerImport(edge: ImportEdge): boolean {
+  if (edge.fromPkg.name !== '@ferretry/plugin-remotes') return false;
+  const from = edge.from.slice(edge.fromPkg.dir.length + 1);
+  if (from.startsWith('agent/')) return PROGRAM_SEAMS.has(edge.specifier);
+  const target = edge.toPkg;
+  if (edge.fromArea !== 'tests' || target === undefined) return false;
+  return (
+    FIXTURES[target.name]?.[from]?.some(
+      file => resolve(dirname(edge.from), edge.specifier) === resolve(target.dir, file),
+    ) === true
+  );
+}

@@ -136,6 +136,40 @@ describe('the transcript tail carries the tool calls of a turn', () => {
     expect(unreadable).toMatchObject({ failure: 'transcript_unreadable' });
   });
 
+  test('a safety read refuses missing integrity evidence, parser issues, partial bytes and an undrained window', async () => {
+    for (const integrity of [
+      undefined,
+      { issues: 1, pendingBytes: 0, complete: true },
+      { issues: 0, pendingBytes: 3, complete: true },
+      { issues: 0, pendingBytes: 0, complete: false },
+    ]) {
+      const reads = new TranscriptReadService(
+        { tail: async () => ({ kind: 'read', events, ...(integrity === undefined ? {} : { integrity }) }) },
+        { read: async () => ({ kind: 'unresolved' }) },
+        CODEC,
+        masking(),
+      );
+      await expect(reads.transcriptEvents('s1', 20, true)).rejects.toMatchObject({ failure: 'transcript_unreadable' });
+      // Ordinary display reads keep their existing lenient behavior.
+      expect((await reads.transcriptEvents('s1', 20)).events.length).toBeGreaterThan(0);
+    }
+    let strict: boolean | undefined;
+    const reads = new TranscriptReadService(
+      {
+        tail: async (_session, _limit, requireIntegrity) => {
+          strict = requireIntegrity;
+          return { kind: 'read', events, integrity: { issues: 0, pendingBytes: 0, complete: true } };
+        },
+      },
+      { read: async () => ({ kind: 'unresolved' }) },
+      CODEC,
+      masking(),
+    );
+    const answer = await reads.transcriptEvents('s1', 20, true);
+    expect(strict).toBe(true);
+    expect(JSON.stringify(answer)).not.toContain(SECRET);
+  });
+
   test('a vault that cannot be opened refuses the read rather than serving raw tool input', async () => {
     const error = await service(masking(true))
       .transcriptEvents('s1', undefined)

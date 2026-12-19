@@ -3,6 +3,7 @@ import { dirname, resolve } from 'node:path';
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
+import { isRemotesWorkerImport } from './remotes-worker-imports.ts';
 import { copilotDeliveryExemption } from './copilot-delivery-exemption.ts';
 import { identityJourneyExemption } from './identity-journey-exemption.ts';
 import { kiroLoginExemption } from './kiro-login-exemption.ts';
@@ -10,6 +11,7 @@ import { boardPerfExemption } from './board-perf-exemption.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { acpSeamExemption } from './acp-seam-exemption.ts';
 import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
+import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 /** The packages whose tests drive Onboarding's real setup flow (see the second exemption in `refusal`). */
 const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-claude-code',
@@ -57,6 +59,7 @@ export function refusal(edge: ImportEdge): string | undefined {
     return `a manifest imports only @ferretry/kernel/manifest, @ferretry/kernel/contract and contracts, not ${name}`;
   }
   if (toStd) return undefined;
+  if (isRemotesWorkerImport(edge)) return undefined; // The worker program's two named seams and its proof's fixtures
 
   // The app shell's public browser facilities are the common seam for app halves.
   // Tests may also use its shared harness; daemon/CLI halves and private src paths may not.
@@ -282,6 +285,7 @@ export function refusal(edge: ImportEdge): string | undefined {
   if (kiroLoginExemption(edge) || acpSeamExemption(edge)) return undefined; // Kiro's launch SIT login; the fy acp slim root's seam
   if (mcpCodexRealExemption(edge)) return undefined; // MCP’s real-Codex proof
   if (boardPerfExemption(edge)) return undefined; // Board's perf tests boot Asks' real daemon half, named in its own file
+  if (wardenMoveApprovalExemption(edge)) return undefined; // One real Asks/Warden approval-race integration test
   if (streamingRealRedactionExemption(edge)) return undefined; // Live replies' real-redaction test, named in its own file
   // Another package.
   switch (to) {

@@ -1408,3 +1408,22 @@ describe('how a checkout says who stands in it', () => {
     should(ferretOccupancy(['idle', 'idle'])).equal('an idle ferret is still in this checkout');
   });
 });
+
+describe('a project folder that moved (Projects tells Ferrets)', () => {
+  it('should keep every checkout of the moved repository on record, under its new common directory', async () => {
+    // Arrange
+    const { subject, registry } = build({ entries: [record()] });
+
+    // Act
+    await subject.relocate('/work/ferretry', '/moved/ferretry');
+
+    // Assert — the record still proves its checkout (token, branch) and the listing reads it under the new repository
+    should(registry.state.worktrees[0]).match({
+      path: '/managed/repo/feat-one',
+      commonDir: '/moved/ferretry/.git',
+      repositoryRoot: '/moved/ferretry',
+      ownershipToken: 'ownership-token-0001',
+    });
+    should((await subject.records())[0]?.commonDirectory).equal('/moved/ferretry/.git');
+  });
+});

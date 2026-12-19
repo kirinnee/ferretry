@@ -26,6 +26,8 @@ export function fakeMachine(
     remotes = {} as Record<string, string>,
     /** A clone that fails with this sentence, as git's own would. */
     cloneFails = undefined as string | undefined,
+    /** root -> what `git worktree repair` made of that repository's linked worktrees. */
+    repairs = {} as Record<string, { repaired: number; left: number }>,
   } = {},
 ): FakeMachine {
   const dirs = new Set(directories);
@@ -74,9 +76,14 @@ export function fakeMachine(
     home: async () => home,
     tempRoots: async () => temp,
     gitRemote: async root => remotes[root],
+    gitRootCommits: async () => undefined,
     isCheckout: async (root, common) => {
       calls.push(`isCheckout ${root}`);
       return repos.get(root) === common && !notCheckouts.includes(root);
+    },
+    repairWorktrees: async root => {
+      calls.push(`repairWorktrees ${root}`);
+      return repairs[root] ?? { repaired: 0, left: 0 };
     },
   };
   return machine;
@@ -89,10 +96,10 @@ function memoryStore(initial: readonly ProjectInfo[] = []): RegistryStore & { fi
     file: { format: 1, projects: [...initial] } as ProjectsFile,
     read: async () => store.file.projects,
     tombstones: async () => store.file.tombstones ?? [],
-    update: (change: (current: ProjectsFile) => ProjectsFile) => {
+    update: (change: (current: ProjectsFile) => ProjectsFile | Promise<ProjectsFile>) => {
       const run = chain.then(async () => {
         await Promise.resolve();
-        store.file = change(store.file);
+        store.file = await change(store.file);
       });
       chain = run.catch(() => undefined);
       return run;
@@ -102,13 +109,18 @@ function memoryStore(initial: readonly ProjectInfo[] = []): RegistryStore & { fi
 }
 
 /** A registry over a fake machine and an in-memory file, with every announcement written down. */
-export function registryOver(machine: FakeMachine = fakeMachine(), store = memoryStore()) {
+export function registryOver(
+  machine: FakeMachine = fakeMachine(),
+  store = memoryStore(),
+  hostOf?: (alias: string) => Promise<string | null>,
+) {
   let counter = 0;
   const said: string[] = [];
   const changes: string[] = [];
   const registry = new ProjectRegistry({
     store,
     folders: machine,
+    ...(hostOf === undefined ? {} : { hostOf }),
     clock: { now: () => '2026-11-07T09:00:00.000Z' as Instant },
     newId: () => `00000000-0000-4000-8000-${(++counter).toString(16).padStart(12, '0')}`,
     registered: id => said.push(`registered ${id}`),
@@ -142,10 +154,14 @@ export const listingBrowser = (root: string, names: () => readonly string[]): Fo
               : [],
           more: false,
         }),
-        lookup: async () => 'missing',
+        lookup: async rel =>
+          rel === '.git' && names().some(name => path === `${root}/${name}`) ? 'present' : 'missing',
         // Each repository has its own remote, named after its folder: checkouts of ONE remote are one repository.
         readText: async rel => {
-          const name = /^(.+)\/\.git\/config$/u.exec(rel)?.[1];
+          const name =
+            rel === '.git/config'
+              ? names().find(name => path === `${root}/${name}`)
+              : /^(.+)\/\.git\/config$/u.exec(rel)?.[1];
           return name === undefined ? undefined : `[remote "origin"]\n\turl = https://github.com/o/${name}.git\n`;
         },
         hasGit: async name => names().includes(name),

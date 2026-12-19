@@ -43,6 +43,20 @@ An org may also restrict classic tokens by policy; then only an org owner can al
 - **Disconnect does not delete the token on GitHub.** Ferretry has no call for that. It removes the keys it registered and forgets
   the token here; delete the token at [github.com/settings/tokens](https://github.com/settings/tokens) too.
 
+## What a ferret may merge, and where it may push
+
+- **A merge waits for the project's repo order.** A task that ships PRs in several repos merges them in the project's order.
+  A ferret's `gh pr merge` for a later repo's PR is refused, with a sentence naming the earlier open PR, whatever consent it
+  holds (Pulls asks Board's merge gate). The owner's Merge bar shows the wait and asks "Merge anyway?"; only the person may
+  go on, and the audit line says the order was overridden. If Pulls is off nothing here knows the order (a declared gap).
+- **A push to the default branch is a merge with no pull request**, so it needs the same owner grant. For a set-up project
+  the push check tells the `fy git-ssh` helper which refs a ferret may not change (the repository's default branch as
+  GitHub names it, or main, master, trunk and develop when GitHub cannot say). The helper reads the command list git sends
+  first, before ssh sends a byte, and ends a push that names one: nothing reaches GitHub. A command list it cannot read is
+  refused too. A lead holding the owner's merge grant is told nothing to protect. Like the repository fence, this is the one
+  place the check can stand; it is not a defence against a ferret that runs ssh itself with the project's agent socket. The
+  repository's own branch protection is the second lock.
+
 ## Never
 
 - Ferretry **never reads the GitHub CLI's token** and never borrows its client id.

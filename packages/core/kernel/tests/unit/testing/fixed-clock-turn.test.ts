@@ -51,3 +51,72 @@ describe('fixedClock sleep', () => {
     expect(clock.pending()).toBe(0);
   });
 });
+
+describe('fixedClock after', () => {
+  test('after(0) fires on the next loop turn with no advance', async () => {
+    const clock = fixedClock();
+    let fired = 0;
+    clock.after(milliseconds(0), () => fired++);
+
+    expect(fired).toBe(0);
+    await new Promise(resolve => setImmediate(resolve));
+    expect(fired).toBe(1);
+    expect(clock.pending()).toBe(0);
+  });
+
+  test('a negative delay is also a turn, not a wait', async () => {
+    const clock = fixedClock();
+    let fired = 0;
+    clock.after(milliseconds(-5), () => fired++);
+
+    await new Promise(resolve => setImmediate(resolve));
+    expect(fired).toBe(1);
+  });
+
+  test('after(0) fires once even when advance runs first and the turn comes after', async () => {
+    const clock = fixedClock();
+    let fired = 0;
+    clock.after(milliseconds(0), () => fired++);
+
+    await clock.advance(0);
+    expect(fired).toBe(1);
+    await new Promise(resolve => setImmediate(resolve));
+    await clock.advance(10);
+    expect(fired).toBe(1);
+    expect(clock.pending()).toBe(0);
+  });
+
+  test('after(0) fires once when the turn comes first and advance runs after', async () => {
+    const clock = fixedClock();
+    let fired = 0;
+    clock.after(milliseconds(0), () => fired++);
+
+    await new Promise(resolve => setImmediate(resolve));
+    await clock.advance(10);
+    expect(fired).toBe(1);
+  });
+
+  test('cancelling before the turn stops it, for the turn and for advance', async () => {
+    const clock = fixedClock();
+    let fired = 0;
+    const cancel = clock.after(milliseconds(0), () => fired++);
+    cancel();
+
+    expect(clock.pending()).toBe(0);
+    await new Promise(resolve => setImmediate(resolve));
+    await clock.advance(10);
+    expect(fired).toBe(0);
+  });
+
+  test('after(1) still waits for advance', async () => {
+    const clock = fixedClock();
+    let fired = 0;
+    clock.after(milliseconds(1), () => fired++);
+
+    await new Promise(resolve => setImmediate(resolve));
+    expect(fired).toBe(0);
+    expect(clock.pending()).toBe(1);
+    await clock.advance(1);
+    expect(fired).toBe(1);
+  });
+});

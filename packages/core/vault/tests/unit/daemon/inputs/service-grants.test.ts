@@ -79,7 +79,7 @@ describe('a task-plan line fills a sign-in at the raise', () => {
 /**
  * No lock after an answer: the ferret reads the surface at once. The deadline of the field's own cleanup (and of the
  * grant's did-not-move-on check) is a separate fact: a submitted 5 s browser window, run 2 s early,
- * whatever the ferret reads or does after the fill. Terminal quarantine keeps its independent duration.
+ * whatever the ferret reads or does after the fill. There is no terminal quarantine.
  */
 const proven = () => ({
   accounts: [account()],
@@ -185,7 +185,6 @@ describe('the cleanup deadline of a grant fill is independent of what the ferret
     const view = await w.service.raise(SESSION, PAGE_LOGIN);
 
     should(await w.service.agentView(SESSION, view.id, 0)).not.have.property('lockSeconds');
-    should(w.service.pageHeld(SESSION, ['github.com'])).be.undefined();
   });
 });
 

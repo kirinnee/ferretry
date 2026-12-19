@@ -1,11 +1,12 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { defineEvent } from '@ferretry/kernel/contract';
 import { implementApp, type PanelIntent, type PanelProps } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import { type BackgroundViewProps, provideToShell } from '../../../src/connect/provides.ts';
 import { storedOverrides } from '../../../src/layout/device-layout.ts';
 import { FerretWorkspace } from '../../../src/shell/ferret-workspace.tsx';
+import { useWorkspaceInstanceList } from '../../../src/shell/workspace-instances-context.tsx';
 import { SidePaneToggle } from '../../../src/shell/side-pane-toggle.tsx';
 import {
   announcePanelReveal,
@@ -37,21 +38,46 @@ const PageChanged = defineEvent(
 /** The intents the stand-in Browser panel was handed, newest last. */
 const intents: PanelIntent[] = [];
 
+/** The pages the daemon has open, as the stand-in Browser panel reads them (the real one lists them from its own route). */
+let openPages: readonly string[] = [];
+const pageListeners = new Set<() => void>();
+const openPage = (page: string): void => {
+  if (openPages.includes(page)) return;
+  openPages = [...openPages, page];
+  for (const listener of pageListeners) listener();
+};
+
 /** The plugin's listener: runs for the machine on every page, whatever is drawn. */
 function Listener({ daemon, client }: BackgroundViewProps) {
   useEffect(
     () =>
       client.subscribe(PageChanged, event => {
-        if (event.change === 'opened')
+        if (event.change === 'opened') {
+          openPage(event.page);
           announcePanelReveal({ daemon, ferret: event.ferret, panel: 'ferretpage.browser', page: event.page });
+        }
       }),
     [daemon, client],
   );
   return null;
 }
 
+/** The Browser panel publishes each open page as an instance tab, as the real one does. */
 function Browser({ intent }: PanelProps) {
   if (intent !== undefined && !intents.some(seen => seen.id === intent.id)) intents.push(intent);
+  const [pages, setPages] = useState(openPages);
+  useEffect(() => {
+    const update = (): void => setPages(openPages);
+    pageListeners.add(update);
+    return () => {
+      pageListeners.delete(update);
+    };
+  }, []);
+  useWorkspaceInstanceList(
+    'ferretpage.browser',
+    pages.map(id => ({ id, label: id })),
+    { select: () => {}, close: () => {} },
+  );
   return <p data-testid="browser">browser</p>;
 }
 
@@ -135,6 +161,7 @@ afterEach(async () => {
   sidePaneOpen.set(false);
   document.documentElement.removeAttribute(CARD_MODAL_ATTRIBUTE);
   intents.length = 0;
+  openPages = [];
 });
 
 const boot = async (viewport?: 'phone') => {
@@ -186,10 +213,14 @@ describe('a page the agent opens', () => {
     const page = app.view.container;
     await interact(() => toggle(page).click());
     await settle();
-    expect(onShow(page)).toEqual(['ferretpage.terminals']);
+    expect(onShow(page), 'nothing is open yet, so the column shows none').toEqual([]);
     await hear(app, 'zoe', 'p7');
     expect(onShow(page)).toEqual(['ferretpage.browser']);
     expect(intents.at(-1)).toMatchObject({ action: 'show-page', target: 'p7' });
+    expect(
+      page.querySelector('[data-phone-chip="ferretpage.browser:p7"]')?.getAttribute('aria-selected'),
+      'the opened page is the selected instance tab',
+    ).toBe('true');
     expect(page.querySelector('[data-testid="mark-zoe"]')).toBeNull();
   });
 
@@ -215,7 +246,7 @@ describe('a page the agent opens', () => {
     await interact(() => toggle(page).click());
     await settle();
     await hear(app, 'kai', 'p1');
-    expect(onShow(page)).toEqual(['ferretpage.terminals']);
+    expect(onShow(page), 'nothing is open yet, so the column shows none').toEqual([]);
     expect(intents).toEqual([]);
     expect(page.querySelector('[data-testid="mark-kai"]')).not.toBeNull();
     expect(page.querySelector('[data-testid="mark-zoe"]')).toBeNull();
@@ -247,7 +278,7 @@ describe('on the phone', () => {
     expect(intents).toEqual([]);
     expect(page.querySelector('[data-testid="mark-zoe"]')).not.toBeNull();
     document.documentElement.removeAttribute(CARD_MODAL_ATTRIBUTE);
-    await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-chip="ferretpage.browser"]')?.click());
+    await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-chip="ferretpage.browser:p7"]')?.click());
     await settle();
     expect(page.querySelector('[data-testid="mark-zoe"]')).toBeNull();
   });

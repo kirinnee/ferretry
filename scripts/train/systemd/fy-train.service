@@ -1,0 +1,15 @@
+# The merge train's cutter: one tick (scripts/train/train.ts tick). `task train:install` fills the @…@ placeholders
+# and copies this to ~/.config/systemd/user/. The tick takes its own flock, so two never overlap.
+[Unit]
+Description=Merge train cutter: one tick over rebuild/5.0-after
+Documentation=https://github.com/kirinnee/ferretry/blob/main/docs/standards/ci-cd/merge-train.md
+OnFailure=fy-train-alarm.service
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.nix-profile/bin:/nix/var/nix/profiles/default/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=FY_TRAIN_BUILD=@BUILD_DIR@
+WorkingDirectory=@CUTTER_DIR@
+ExecStart=/usr/bin/env direnv exec . bun scripts/train/train.ts tick
+TimeoutStartSec=20min
+Nice=10

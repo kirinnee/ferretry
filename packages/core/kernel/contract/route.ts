@@ -67,6 +67,12 @@ export interface ScopedRoute extends RoutePattern {
   readonly privilegedOnly?: true;
   /** Served before the device has unlocked (first passkey, the unlock itself, the inventory read). */
   readonly unlockExempt?: true;
+  /**
+   * `'worker'`: a route ONLY a registered worker machine may call (its link). A worker session is admitted on a route
+   * declaring this and refused on every other; a route declaring this refuses every other caller, and asks no unlock (a
+   * worker holds no passkey). Absent = not a worker route, so a worker is refused: the gate fails closed.
+   */
+  readonly principal?: 'worker';
   /** Absent = ungoverned, not unguarded. */
   readonly capability?: CapabilityDemand;
   /** Ungoverned route with one governed act: the boundary derives `governance` for the handler. */
