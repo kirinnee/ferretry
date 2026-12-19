@@ -60,6 +60,8 @@ export const WardenMayActAloneSchema = z.strictObject({
   failover: z.boolean(),
   stop: z.boolean(),
   closeLeftovers: z.boolean(),
+  /** The stuck ladder's last step (S3): stop a ferret that answered neither a nudge nor an interrupt. A rule, never a verdict. */
+  kill: z.boolean(),
 });
 export const WardenEventTriggersSchema = z.strictObject({
   turnEnd: z.boolean(),
@@ -208,7 +210,15 @@ export const DEFAULT_WARDEN_CONFIG: WardenConfig = {
   layers: { jev: false, llm: false },
   guard: { threshold: 0.7, model: 'jev-latest', usdPerMillionInputTokens: 0.042 },
   caps: { jevUsdPerDay: 0.5, investigationUsdPerDay: 2, maxInvestigationsPerHour: 6 },
-  mayActAlone: { nudge: true, resume: true, restart: true, failover: true, stop: false, closeLeftovers: true },
+  mayActAlone: {
+    nudge: true,
+    resume: true,
+    restart: true,
+    failover: true,
+    stop: false,
+    closeLeftovers: true,
+    kill: true,
+  },
   jevActs: DEFAULT_WARDEN_JEV_ACTS,
   events: { turnEnd: true, question: true, paneDied: true },
   investigation: { effort: 'low' },
@@ -431,6 +441,7 @@ export const WardenActionKindSchema = z.enum([
   'revive',
   'approve_command',
   'refuse_command',
+  'interrupt',
 ]);
 export const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
 export const WardenActionSchema = z.looseObject({
@@ -557,6 +568,7 @@ export const WardenJevCheckSchema = z.object({
     'revive',
     'approve_command',
     'refuse_command',
+    'interrupt',
   ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),

@@ -17,7 +17,9 @@ import { messageWithAttachments } from './lib/attachments-delivery.ts';
 import { sessionSendRoutes, SessionSendError } from './lib/delivery/mounts/session-send.ts';
 import { SendsPager } from './lib/delivery/sends-pager.ts';
 import { lapSince, type SendLaps, SLOW_SEND_MS, timeInto } from './send-timing.ts';
-import { actRefusal, type buildSendHalf, refusalCode, sendActRefusal, type UnwiredSend } from './send-half.ts';
+import { type buildSendHalf, type UnwiredSend } from './send-half.ts';
+import { actRefusal, refusalCode, sendActRefusal } from './lib/send-refusals.ts';
+import { passiveState } from './lib/passive-lead.ts';
 
 /** What the send half hands over, and the queue it and the routes read: everything the port and the routes need. */
 export interface MailboxParts {
@@ -45,7 +47,8 @@ export function sendApi({
   queue,
   ledger,
 }: MailboxParts): Omit<MailboxApi, 'queue' | 'editQueued' | 'cancelQueued'> {
-  const { prepared, sendActs, interruptFerret, mayGo, deliverAttachments, submit, keptSend, records, lookFirst } = send;
+  const { prepared, sendActs, interruptOutcome, mayGo, deliverAttachments, submit, keptSend, records, lookFirst } =
+    send;
   const { deliverer } = send;
   return {
     send: async (ferret, caller, request) => {
@@ -57,7 +60,11 @@ export function sendApi({
         await timeInto(kernel.clock, laps, step, run);
       let counted: string | undefined;
       try {
-        const kept = await timed('keptSendMs', async () => await keptSend(ferret, request.sendId));
+        const kept = await timed(
+          'keptSendMs',
+          async () =>
+            await keptSend(ferret, request.sendId, false, caller.kind === 'warden' && caller.delivery === 'live-lead'),
+        );
         if (kept !== undefined) return ok(kept);
         // Asked before an id is minted or the text is prepared: a refused send runs no transform and spends nothing.
         mayGo(request);
@@ -83,7 +90,9 @@ export function sendApi({
             origin: originOfCaller(caller),
             // The route and the port follow one rule: a ferret is the message's SENDER, never a different target's rule.
             ...(caller.kind === 'ferret' ? { senderSessionId: caller.ferret } : {}),
-            ...(caller.kind === 'warden' ? { warden: true as const } : {}),
+            ...(caller.kind === 'warden'
+              ? { warden: true as const, ...(caller.delivery === 'live-lead' ? { liveLead: true as const } : {}) }
+              : {}),
             ...(caller.kind === 'agenda' ? { agenda: true as const } : {}),
             ...(caller.kind === 'loops' ? { loops: true as const } : {}),
           }),
@@ -120,8 +129,12 @@ export function sendApi({
             `abandoning structured question ${request.toolUseId} is not served: a plain stop cannot tell the question you named from one that appeared afterwards`,
             'question_abandon_unsupported',
           );
-        await interruptFerret(ferret, request.cause);
-        return ok(undefined);
+        const outcome = await interruptOutcome(
+          ferret,
+          request.cause,
+          request.refuseOverPrompt === true ? { refuseOverPrompt: true } : undefined,
+        );
+        return ok({ pressed: outcome.pressed });
       } catch (error) {
         return err({ code: refusalCode(error), message: error instanceof Error ? error.message : String(error) });
       }
@@ -169,6 +182,7 @@ export function sendApi({
     },
     retractedDraft: async ferret => await sendActs.retractedDraft(ferret).catch(() => undefined),
     deliveryLook: async ferret => await deliverer.look(ferret).catch(() => undefined),
+    passiveRead: async (ferret, sendId) => passiveState(await ledger.list(ferret), sendId),
     composer: async (ferret, action, draft) => {
       try {
         const outcome = await sendActs.resolveDraft(ferret, action, draft).catch(sendActRefusal);

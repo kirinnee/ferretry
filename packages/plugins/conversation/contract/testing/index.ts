@@ -96,7 +96,7 @@ export function fakeConversation(options: { readonly now?: () => Instant } = {})
     },
     interrupt: async ferret => {
       turns.delete(ferret);
-      return ok(undefined);
+      return ok({ pressed: true });
     },
     queue: async ferret => ({ messages: [...queueOf(ferret)] }),
     editQueued: async (ferret, message, request) => {
