@@ -1,3 +1,4 @@
+import type { PanelInstance, PanelInstanceActions } from '@ferretry/kernel/manifest';
 import { createContext, type ReactNode, useContext, useEffect, useRef } from 'react';
 import type { InstanceActions, WorkspaceInstances } from './workspace-instances.ts';
 
@@ -14,8 +15,8 @@ export const useWorkspaceInstances = (): WorkspaceInstances | null => useContext
 /** A panel publishes its existing list; no second polling or transport in the shell. */
 export function useWorkspaceInstanceList(
   panel: string,
-  items: readonly { readonly id: string; readonly label: string }[],
-  actions: { readonly select: (id: string) => void; readonly close: (id: string) => unknown },
+  items: readonly PanelInstance[],
+  actions: PanelInstanceActions,
   ready = true,
 ): WorkspaceInstances | null {
   const store = useWorkspaceInstances();
@@ -39,7 +40,17 @@ export function useWorkspaceInstanceList(
         select: () => latest.current.select(item.id),
         close: () => latest.current.close(item.id),
       };
-      store.open({ key: `${panel}:${item.id}`, panel, label: item.label }, callbacks);
+      store.open(
+        {
+          key: `${panel}:${item.id}`,
+          panel,
+          label: item.label,
+          ...(item.opener === undefined ? {} : { opener: item.opener }),
+          state: item.state ?? 'running',
+          inUse: item.inUse ?? false,
+        },
+        callbacks,
+      );
     }
     const added = keys.filter(key => !previous.current.includes(key));
     if (added.length > 0 && store.active() === panel) store.select(added.at(-1) ?? panel);
