@@ -4,6 +4,7 @@ import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { PokeRequest } from '@ferretry/plugin-pulls/contract';
 import { accountForFolder, type CommonDirectory } from '../../lib/account-for-folder.ts';
 import type { AccountKit } from '../launch/environment.ts';
+import { defaultBranchRefs } from './default-branch.ts';
 import { type GitSshInvocation, gitSshInvocation, projectWriteRefusal } from './policy.ts';
 
 export interface GitSshCheckDeps {
@@ -14,6 +15,13 @@ export interface GitSshCheckDeps {
   /** `ProjectKeyService.launchKit`: the one function a launch and this check both ask for the project's key; throws when it cannot be served. */
   readonly kit: (account: GitAccount['id'], project: ProjectInfo['id']) => Promise<AccountKit>;
   readonly ssh: () => Promise<string>;
+  /**
+   * Whether this ferret may change the repository's default branch (owner Q4): it is a lead the owner granted merging for
+   * this session, in this project. A helper, a lead without a grant, or any doubt is `false`.
+   */
+  readonly mayPushDefault: (ferret: string, project: ProjectInfo['id']) => Promise<boolean>;
+  /** The repository's default branch as GitHub says it (`owner/name`, as this account); `undefined` when it cannot be read. */
+  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<string | undefined>;
   /** `PullsPort.poke`: look at a repository now. Absent when the PR tool is off. Best effort: a failure here never reaches the push. */
   readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
@@ -67,8 +75,14 @@ export class GitSshCheck {
     const kit = await this.deps.kit(account.id, project.id).catch(() => undefined);
     if (kit === undefined || !kit.auth)
       return { refused: 'Refused: this project’s SSH key is unavailable. Open the Git accounts page and try again.' };
+    // A push by a ferret without the owner's grant may not change the default branch: the helper reads the pushed refs and
+    // refuses before anything is sent. A doubt about the grant or about which branch is the default only ever protects more.
+    const protect = isPush(invocation)
+      ? await defaultBranchRefs(this.deps, ferret as string, project.id, account.id, invocation.command.repository)
+      : undefined;
     return {
       ...(isPush(invocation) ? { pushed: true as const } : {}),
+      ...(protect === undefined ? {} : { protect }),
       program: await this.deps.ssh(),
       argv: [
         '-F',

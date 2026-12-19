@@ -21,13 +21,12 @@ import {
   JobOutputViewSchema,
   type JobView,
 } from '../../../contract/index.ts';
-import type { ProcessCalls } from '../../lib/session-processes.ts';
+import { type ProcessCalls, stopJob } from '../../lib/session-processes.ts';
 import type { DaemonSessionScope } from '../../shell.ts';
 
 const JOB_ROUTES = {
   list: 'GET /v1/ferrets/:ferretId/jobs',
   output: 'GET /v1/ferrets/:ferretId/jobs/:jobId/output',
-  stop: 'POST /v1/ferrets/:ferretId/jobs/:jobId/stop',
 } as const;
 
 const JOBS_POLL_MS = 3_000;
@@ -48,6 +47,13 @@ export function jobStateText(job: JobView): string {
   return job.signal === undefined
     ? `exit ${String(job.exitCode ?? '?')}`
     : `exit ${String(job.exitCode ?? '?')} (${job.signal})`;
+}
+
+/** Who stopped an ended job, in the owner's words: "stopped by you", "stopped by its ferret", "stopped by Warden". */
+export function jobStoppedText(job: JobView): string | undefined {
+  if (job.stoppedBy === undefined) return undefined;
+  if (job.stoppedBy.by === 'owner') return 'stopped by you';
+  return job.stoppedBy.by === 'warden' ? 'stopped by Warden' : 'stopped by its ferret';
 }
 
 /** The job's age in the coarsest sensible unit. */
@@ -147,17 +153,23 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
   // Bumped after a stop so the list is read again at once, not at the next poll.
   const [reads, setReads] = useState(0);
   const [stopping, setStopping] = useState<ReadonlySet<string>>(new Set());
+  const [stopProblem, setStopProblem] = useState<string | null>(null);
   const closeAsk = useCloseSurfaceAsk();
   /** THE ONE STOP of this section: asks only when a ferret is using the job, then calls the daemon's stop route once. */
   const requestStop = async (job: JobView): Promise<boolean> => {
     const request = jobStopAsk(job);
     if (request !== undefined && !(await closeAsk.ask(request))) return false;
     setStopping(current => new Set(current).add(job.id));
+    setStopProblem(null);
     try {
-      await client.call(JOB_ROUTES.stop, { params: { ferretId: scope.sessionId, jobId: job.id } });
-      setProblem(null);
+      const stopped = await stopJob(client, scope, job.id);
+      setList(current =>
+        current === null
+          ? current
+          : { ...current, jobs: current.jobs.map(one => (one.id === stopped.id ? stopped : one)) },
+      );
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : 'the job could not be stopped');
+      setStopProblem(error instanceof Error ? error.message : 'the job could not be stopped');
     } finally {
       setStopping(current => new Set([...current].filter(id => id !== job.id)));
       setReads(count => count + 1);
@@ -220,6 +232,11 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
           Showing the last answer — {problem}
         </p>
       )}
+      {stopProblem === null ? null : (
+        <p className="fy-proc-banner text-meta" role="alert">
+          Could not stop the job — {stopProblem}
+        </p>
+      )}
       <ul className="fy-proc-list">
         {list.jobs.map(job => (
           <li className="fy-proc-job" data-job={job.id} data-state={job.state} key={job.id}>
@@ -241,13 +258,15 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
                 type="button"
               >
                 <span className="fy-proc-job__name">{job.name}</span>
-                <span className="fy-proc-job__state text-meta">{jobStateText(job)}</span>
+                <span className="fy-proc-job__state text-meta">
+                  {[jobStateText(job), jobStoppedText(job)].filter(Boolean).join(' · ')}
+                </span>
                 <span className="fy-proc-job__age text-meta">{jobAgeText(job, nowMs)}</span>
                 <span className="fy-proc-job__command text-muted">{job.command}</span>
               </button>
               {job.state === 'running' && (
                 <Button
-                  aria-label={`Stop ${job.name}`}
+                  aria-label={`Stop job ${job.name}`}
                   className="fy-proc-job__stop min-h-[44px]"
                   data-job-stop={job.id}
                   disabled={stopping.has(job.id)}

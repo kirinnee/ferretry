@@ -27,7 +27,7 @@ const until = async (what: string, ready: () => boolean): Promise<void> => {
 async function enrolled(machine: Machine): Promise<{ directory: string; cleanup: () => void }> {
   const root = mkdtempSync(join(tmpdir(), 'fyw-run-'));
   const directory = join(root, 'worker');
-  await registerWorker(machine, machine.service.mint('full', 'worker').code, directory);
+  await registerWorker(machine, machine.service.mint('full', undefined, 'worker').code, directory);
   return { directory, cleanup: () => rmSync(root, { recursive: true, force: true }) };
 }
 
