@@ -88,6 +88,18 @@ describe('install and uninstall', () => {
     expect(m.commands.join('\n')).not.toContain('sudo');
   });
 
+  test('Linux: a re-install with different offers restarts the running unit; an unchanged one does not', async () => {
+    const m = machine();
+    await install(m.ports, plan);
+    const before = m.files.get(UNIT);
+    m.commands.length = 0;
+    await install(m.ports, plan);
+    expect(m.commands.some(c => c.includes('restart'))).toBe(false);
+    await install(m.ports, { ...plan, offers: ['browser'] });
+    expect(m.files.get(UNIT)).not.toBe(before);
+    expect(m.commands.at(-1)).toBe(`systemctl --user restart ${UNIT_NAME}`);
+  });
+
   test("macOS: writes the LaunchAgent and loads it into the user's own domain", async () => {
     const m = machine({ platform: 'darwin', home: '/Users/kit', uid: 501 });
     await install(m.ports, plan);

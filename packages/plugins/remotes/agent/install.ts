@@ -135,7 +135,8 @@ export function renderLaunchAgent(ports: InstallPorts, plan: InstallPlan): strin
 interface Target {
   readonly path: string;
   readonly render: (plan: InstallPlan) => string;
-  readonly start: () => Promise<readonly string[]>;
+  /** `rewritten`: an unit already on disk was replaced, so a running worker still holds the old offers. */
+  readonly start: (rewritten: boolean) => Promise<readonly string[]>;
   readonly stop: () => Promise<void>;
   readonly after: string;
 }
@@ -154,9 +155,11 @@ function target(ports: InstallPorts): Target {
     return {
       path,
       render: plan => renderSystemdUnit(ports, plan),
-      start: async () => {
+      start: async rewritten => {
         await must('systemctl', ['--user', 'daemon-reload']);
         await must('systemctl', ['--user', 'enable', '--now', UNIT_NAME]);
+        // `enable --now` leaves a running unit alone, so new offers would wait for a reboot.
+        if (rewritten) await must('systemctl', ['--user', 'restart', UNIT_NAME]);
         return [];
       },
       stop: async () => {
@@ -198,8 +201,9 @@ export async function install(ports: InstallPorts, plan: InstallPlan): Promise<s
   asUser(ports);
   const where = target(ports);
   const text = where.render(plan);
-  if (ports.read(where.path) !== text) ports.write(where.path, text);
-  await where.start();
+  const before = ports.read(where.path);
+  if (before !== text) ports.write(where.path, text);
+  await where.start(before !== undefined && before !== text);
   return `Installed: ${where.path}. ${where.after}`;
 }
 
