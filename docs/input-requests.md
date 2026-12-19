@@ -1052,15 +1052,23 @@ machine holds. The tap is the permission, as for a password; what follows is whe
   buttons and grants nothing. Nothing is kept when the daemon cannot tell, or when the ferret acted on that kind of
   surface after the write (or ever ran a page script).
 - **A code the site rejects is never sent again (W1-18).** The old request stays `delivered`: it never types a second
-  time, and a repeat of its `deliveryId` answers the first outcome. The value is let go at once (its redaction hold is
-  released; nothing keeps it to type). The owner is asked for ONE fresh code on a NEW request (a new id, a new input)
-  that starts "The last code was not accepted: send a new one.", with the same title; the ferret is told the new
-  input's id. Only for an input that is all codes, while nothing else waits on that target and the target is still
-  there; otherwise the ferret is told to read the target and raise again. **The third rejection for one account (a
-  code typed without a saved account: the place it was typed) inside ten minutes asks for nothing:** the ferret is told
-  three codes were not accepted and to raise no more, because repeated wrong codes can lock the account. The count
-  holds times only, in memory, and starts again after that stop. Not yet: the stop's picture for the owner (W1-17),
-  and reading an error message on the page (only "the page stayed" is seen).
+  time, and a repeat of its `deliveryId` answers the first outcome. The value is NOT unmasked: whatever was masked from
+  the ferret's reads stays masked for its normal window, because the page or the terminal may still show the code and a
+  "rejected" verdict is only a guess (an accepted code on a page that loads no new document reads as rejected). The owner
+  is asked for ONE fresh code on a NEW request (a new id, a new input) that starts "The last code was not accepted: send
+  a new one.", with the same title. The ferret is told the new input's id in a message of its own (a send id apart from
+  the one told when the old input ended, so neither is dropped as a repeat). Only for an input that is all codes, while
+  nothing else waits on that target and the target is still there; otherwise the ferret is told to read the target and
+  raise again. **The third rejection for one PLACE inside ten minutes asks for nothing.** The place is what the daemon
+  saw (a page's host, a terminal's `program@host`; a terminal with no proved program counts as
+  `unproved-terminal@<this machine>`, never the name the ferret gave it), and codes Ferretry made and codes the owner
+  typed count together. The owner is handed the page on the agenda ("Ferretry stopped asking for codes for <place> after
+  3 rejected codes in 10 minutes. Take the page to finish signing in."), the ferret is told to raise no more, and a new
+  code request for that place is refused with that sentence (no input is raised) until the ten minutes since its first
+  counted rejection have passed. The count holds times only, in memory (a daemon restart clears it). Not yet: the stop's
+  picture for the owner (W1-17), and reading an error message on the page (only "the page stayed" is seen). **Declared
+  limit:** a single-page sign-in that accepts a code without loading a new document within 10 s reads as "not
+  accepted": it raises one spurious fresh input and counts toward the stop.
 - **Use it now.** A seed saved with a passkey from an open code input (the stage's `request`, from a paired device)
   types the new key's first code into that input at once, through the same deliver and every check above, as that
   device, against the input as it was when the seed was staged (an input redrawn since types nothing, as a tap on it

@@ -69,7 +69,7 @@ import { type GrantMatch, type GrantSighting, matchSignInGrant, type SignInGrant
 import type { ScriptedOriginsView, SignInGrantSource } from './borrowed-grants.ts';
 import { GRANT_MISS_CONTEXT_LINE, grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
 import { digestFacts } from './digest.ts';
-import { CodeRejections } from './code-rejections.ts';
+import { CODE_REJECTION_LIMIT, CodeRejections } from './code-rejections.ts';
 import type { EphemeralValues } from './ephemeral-values.ts';
 import { InputRequestError } from './errors.ts';
 import { barredFromLoginPassword, FIELD_LABELS, pickedOnPage } from './field-kinds.ts';
@@ -102,6 +102,7 @@ import {
   type SavedListing,
   savedForFields,
   signInOfAt,
+  shortHost,
   someoneElse,
   targetMatchKey,
 } from './saved-logins.ts';
@@ -307,7 +308,7 @@ function groupBySession<T extends { readonly sessionId: string }>(events: readon
 
 export class InputRequestService {
   private readonly held = new Map<string, Held>();
-  /** Codes the sites refused, by account (or the place it was typed): times only, never a code. */
+  /** Codes the sites refused, by the PLACE the daemon saw (saved or typed alike): times only, never a code. */
   private readonly rejections = new CodeRejections();
   /**
    * What a card being raised is about, by request id, while `agenda.raise` runs: the card's push is made INSIDE that
@@ -415,6 +416,10 @@ export class InputRequestService {
         : undefined;
     const step = raise.chain === undefined ? undefined : this.stepAfter(sessionId, raise.chain);
     const matchKey = targetMatchKey(seen.facts, this.deps.hostName ?? '');
+    // A place that took three refused codes in ten minutes is asked for none until the window ends: no card is raised.
+    const place = this.placeOf(target.kind, matchKey);
+    if (fields.every(field => fillRoleFor(field.sensitivity) === 'totp') && this.rejections.stopped(place, now))
+      throw new InputRequestError('conflict', codeStopSentence(place, false));
     const title =
       copy === undefined
         ? ((await this.codeTitle(sessionId, fields, matchKey, raise.secretHint, raise.factor)) ?? titleOf(fields))
@@ -1376,33 +1381,37 @@ export class InputRequestService {
         surfaces: [...held.names],
         deliveredAt: typed.deliveredAt,
       });
-      if (worked === false) await this.rejected(held, typed.account);
+      if (worked === false) await this.rejected(held);
     } catch {
       // A check not made is a check not made: the code was typed either way.
     }
   }
 
   /**
-   * THE SITE REJECTED A CODE (the page stayed, the same prompt came back). The code is never sent again: it is let go of
-   * at once, and the owner is asked for a new one on a NEW request (a new id, a new card that says the last code was not
-   * accepted). The third rejection for one account inside ten minutes asks for nothing: the account would lock, so the
-   * ferret is told to stop. Only a card of one-time codes, only while nothing else waits on that target and the target is
+   * THE SITE REJECTED A CODE (the page stayed, the same prompt came back). The code is never sent again (nothing types
+   * from what is held; its redaction mask stays for its normal window, since the page or the screen may still show it),
+   * and the owner is asked for a new one on a NEW request (a new id, a new card that says the last code was not
+   * accepted). The third rejection for one PLACE (the daemon-seen host or program@host, saved and typed codes alike)
+   * inside ten minutes asks for nothing: the account would lock, so the owner is handed the page and the ferret is
+   * told to stop, and a new code request for that place is refused until the window ends. Only a card of one-time codes, only while nothing else waits on that target and the target is
    * still there; otherwise the ferret is told and nothing is raised.
    */
-  private async rejected(held: Held, account: AccountId | undefined): Promise<void> {
+  private async rejected(held: Held): Promise<void> {
     const { sessionId } = held.request;
-    // Let go at once, before anything is awaited: nothing keeps the old code to mask, show or type again.
-    this.deps.values.release(sessionId, held.request.agendaItemId);
     await this.lock.run(sessionId, async () => {
       const { request } = held;
       if (request.state !== 'delivered' || (await this.deps.sessions.ended(sessionId))) return;
       const before = request.agendaItemId;
-      const tell = async (message: string): Promise<void> => await this.deps.notifier.tell(sessionId, before, message);
+      // Each of these is its OWN message: the card was already told of when it was delivered (finish), under the same send id.
+      const tell = async (message: string, followUp: string): Promise<void> =>
+        await this.deps.notifier.tell(sessionId, before, message, followUp);
       const where = `%${toolWord(request.target.kind)}:${request.target.key}`;
       const now = this.deps.clock.now();
-      const placeOrAccount = account ?? held.matchKey ?? request.target.key;
-      if (this.rejections.record(`${request.target.kind}:${placeOrAccount}`, now) === 'stop')
-        return await tell(`${before}: on ${where} ${CODE_REJECTION_STOP}.`);
+      const place = this.placeOf(request.target.kind, held.matchKey);
+      if (this.rejections.record(place, now) === 'stop') {
+        await this.deps.agenda.handOver?.(sessionId, `${request.id}:stopped`, codeStopSentence(place, true));
+        return await tell(`${before}: ${codeStopSentence(place, false)} (${where}).`, 'stopped');
+      }
       const cannot = `${before}: the code was not accepted on ${where}. Read it, and if it still asks for a code, raise a fresh ${toolWord(request.target.kind)}_request_input.`;
       const busy = [...this.held.values()].some(
         other =>
@@ -1412,9 +1421,10 @@ export class InputRequestService {
           other.request.target.kind === request.target.kind &&
           other.request.target.key === request.target.key,
       );
-      if (busy || !request.fields.every(field => fillRoleFor(field.sensitivity) === 'totp')) return await tell(cannot);
+      if (busy || !request.fields.every(field => fillRoleFor(field.sensitivity) === 'totp'))
+        return await tell(cannot, 'rejected');
       const seen = await this.deps.target.observe(sessionId, request.target, request.fields.map(pointerOf));
-      if (!seen.ok) return await tell(cannot);
+      if (!seen.ok) return await tell(cannot, 'rejected');
       const expiresAt = instant(now + INPUT_DEFAULT_EXPIRY_SECONDS * 1000);
       const names = [...new Set([...held.names, request.target.key, ...(seen.names ?? [])])];
       const upgraded = new Set(held.upgraded);
@@ -1437,7 +1447,7 @@ export class InputRequestService {
           ...(request.chain === undefined ? {} : { chain: request.chain }),
         })
         .finally(() => this.raising.delete(id));
-      if (!card.ok) return await tell(cannot);
+      if (!card.ok) return await tell(cannot, 'rejected');
       const { outcome: _outcome, ...rest } = request;
       const matchKey = targetMatchKey(seen.facts, this.deps.hostName ?? '');
       const fresh: Held = {
@@ -1476,6 +1486,7 @@ export class InputRequestService {
       await this.record(fresh.request, 'input.requested', { kind: 'daemon' }, this.auditOf(fresh.request));
       await tell(
         `${before}: the code was not accepted on ${where} and is not sent again, so the owner is asked for a new one on ${card.id}. Wait on ${card.id}.`,
+        `rejected:${card.id}`,
       );
     });
   }
@@ -1717,6 +1728,15 @@ export class InputRequestService {
       upgraded: new Set(),
       ...(event.reason === 'outcome_unknown' ? { reason: event.reason } : {}),
     });
+  }
+
+  /**
+   * WHERE a refused code was typed, as the DAEMON saw it: the page's host or the terminal's `program@host` (the same key
+   * the saved logins use). A target with no proved place (a terminal whose program the daemon could not prove) counts under
+   * this machine's own identity for that kind of surface, never the name the ferret gave it, so a new name starts no new count.
+   */
+  private placeOf(kind: InputTarget['kind'], matchKey: string | undefined): string {
+    return matchKey ?? `unproved-${kind}@${shortHost(this.deps.hostName ?? '') ?? 'this-machine'}`;
   }
 
   private guardRate(sessionId: string, target: InputTarget, now: number): void {
@@ -3102,9 +3122,16 @@ function pageRiskOf(
 /** What a fresh code request says first: the site did not accept the last code. */
 const CODE_NOT_ACCEPTED = 'The last code was not accepted: send a new one.';
 
-/** What the ferret reads when a third code in ten minutes was refused: nothing more is asked, so the account is not locked. */
-const CODE_REJECTION_STOP =
-  'three codes were not accepted in ten minutes. Ferretry stopped asking for codes so the account does not lock; the owner needs to take the page. Do not raise another code request for it';
+/**
+ * What is said when a third code for one place in ten minutes was refused: nothing more is asked, so the account is not
+ * locked. The owner's line (`forOwner`) says what to do; the ferret's says to raise no more.
+ */
+function codeStopSentence(place: string, forOwner: boolean): string {
+  const said = `Ferretry stopped asking for codes for ${place} after ${String(CODE_REJECTION_LIMIT)} rejected codes in 10 minutes.`;
+  return forOwner
+    ? `${said} Take the page to finish signing in.`
+    : `${said} Do not raise another code request for it; the owner takes the page to finish signing in.`;
+}
 
 /** A title cut to what an agenda card holds, on a word where it can be. */
 function clipped(title: string): string {
