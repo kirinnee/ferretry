@@ -139,6 +139,7 @@ export default implementDaemon(manifest, {
       heldBy: world.heldBy,
       switchOf: async project => await world.switches.read(BoardProjectIdSchema.parse(project)),
       projectOf: async ferret => await world.lanes.projectOf(ferret),
+      mergeGate: async pr => await service.mergeGate(pr),
     };
 
     // ── the planner: who would run, and who waits or failed (E5: it starts nothing) ─────────────────────────────
