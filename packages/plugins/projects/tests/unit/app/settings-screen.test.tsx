@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, must, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
 import { ProjectSettings } from '../../../app/features/project-setup/settings-screen.tsx';
+import { ProjectSettingsPage } from '../../../app/views/project-settings-page.tsx';
 import { useProjectsSlice } from '../../../app/hooks/use-projects.ts';
 import { projectsStoreFor } from '../../../app/views/context.ts';
-import { type Call, clickEvent, PROJECT, refusal, scripted, typeInto } from './support/client.ts';
+import { ANSWERED, type Call, clickEvent, PROJECT, refusal, scripted, typeInto } from './support/client.ts';
 
 const FILE = 'GET /v1/config/file';
 const PUT = 'PUT /v1/config/file';
@@ -109,6 +110,43 @@ afterEach(() => {
 });
 
 describe('ProjectSettings (B5-19 S11)', () => {
+  it('resets drafts, save state and confirmations when the route changes project or daemon', async () => {
+    const { client, calls } = daemon({
+      [LIST]: [PROJECT, ANSWERED],
+      [PATCH]: (call: Call) => ({ ...ANSWERED, name: (call.body as { name: string }).name }),
+    });
+    const page = (projectId: string, machine = 'd1') => (
+      <RouterProvider>
+        <ProjectSettingsPage client={client} daemon={machine} projectId={projectId} />
+      </RouterProvider>
+    );
+    const mounted = await mount(page(PROJECT.id));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-settings-name] input') !== null, 'the first project', interact);
+    await interact(() =>
+      typeInto(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name'), 'wrong-project-draft'),
+    );
+    await press(must(c.querySelector('[data-remove-ask]'), 'the old project’s remove button'));
+    await settleUntil(() => c.querySelector('[data-remove-confirm]') !== null, 'the old confirmation', interact);
+    await mounted.render(page(ANSWERED.id));
+    const field = must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'new name');
+    expect(field.value).toBe(ANSWERED.name);
+    expect(byLabel(c, 'Save name').disabled).toBe(true);
+    expect(c.querySelector('[data-saved="name"]')).toBeNull();
+    expect(c.querySelector('[data-remove-confirm]')).toBeNull();
+    await interact(() => typeInto(field, 'right-project-name'));
+    await press(byLabel(c, 'Save name'));
+    await settleUntil(() => sent(calls, PATCH).length === 1, 'new project saved', interact);
+    expect(sent(calls, PATCH)[0]?.params?.id).toBe(ANSWERED.id);
+    expect(sent(calls, PATCH)[0]?.body).toEqual({ name: 'right-project-name' });
+    await interact(() =>
+      typeInto(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name'), 'other-machine-draft'),
+    );
+    await mounted.render(page(ANSWERED.id, 'd2'));
+    expect(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name').value).toBe(ANSWERED.name);
+    expect(c.querySelector('[data-saved="name"]')).toBeNull();
+    await mounted.unmount();
+  });
   it('draws every section on a desktop, and each Save writes only its own section', async () => {
     const { client, calls } = daemon();
     const mounted = await mount(screen(client));
@@ -661,6 +699,58 @@ describe('ProjectSettings: archive (P3)', () => {
     await settleUntil(() => c.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
     expect(sent(calls, TIDY_CLEAN)).toHaveLength(0);
     await mounted.unmount();
+  });
+
+  it('says how many ferrets are still running in the project, counting only the active ones in its folder', async () => {
+    const ferret = (id: string, folder: string, state: string) => ({
+      id,
+      name: id,
+      harness: 'claude-code',
+      folder,
+      state,
+      stateAt: '2026-12-17T10:00:00.000Z',
+    });
+    const { client } = archiving({
+      'GET /v1/ferrets': [
+        ferret('a', PROJECT.path, 'working'),
+        ferret('b', PROJECT.path, 'idle'),
+        ferret('c', PROJECT.path, 'stopped'),
+        ferret('d', '/elsewhere', 'working'),
+      ],
+    });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-running]') !== null, 'the warning', interact);
+    expect(c.querySelector('[data-archive-running]')?.textContent).toContain('2 ferrets are still running');
+    await mounted.unmount();
+  });
+
+  it('says nothing about ferrets when none run here, or when the daemon cannot list them', async () => {
+    const none = archiving({ 'GET /v1/ferrets': [] });
+    const first = await mount(screen(none.client));
+    await settleUntil(() => first.container.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(first.container.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => first.container.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    expect(first.container.querySelector('[data-archive-running]')).toBeNull();
+    await first.unmount();
+
+    const refused = archiving({ 'GET /v1/ferrets': refusal(503, 'Ferrets is off.') });
+    const second = await mount(screen(refused.client));
+    await settleUntil(() => second.container.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(second.container.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => second.container.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    expect(second.container.querySelector('[data-archive-running]')).toBeNull();
+    await second.unmount();
   });
 
   it('a refused archive stays on the screen with the daemon’s sentence, and so does a refused unarchive', async () => {

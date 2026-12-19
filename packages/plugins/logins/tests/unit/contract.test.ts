@@ -25,8 +25,9 @@ describe('logins contract', () => {
         declared => declared.path.startsWith('/v1/logins') || declared.path.startsWith('/v1/models'),
       ),
     ).toBe(true);
-    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${take.key}`)).toEqual(
-      LOGIN_KINDS.map(kind => `logins:${kind}`),
+    expect(manifest.hooks.takes.map(take => `${take.hook.name}:${'key' in take ? take.key : undefined}`)).toEqual(
+      // the five login keys, then the doctor row for the login folders (`logins-store`)
+      [...LOGIN_KINDS.map(kind => `logins:${kind}`), 'doctor.checks:undefined'],
     );
   });
 

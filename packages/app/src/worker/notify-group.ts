@@ -10,9 +10,10 @@
  *   would not fit) gets no tag and never replaces anything.
  * - **Group, with the count.** The latest words stay; "+N more" says how many. A repeat under one tag merges with the
  *   count already showing, so the number never goes backwards.
- * - **Approvals are never grouped.** A phone approval (`pa-…`) shows the digits a lock screen is there to show, so it is
- *   not merged and not hidden under "+N more"; a changed body replaces the line and sounds again.
- * - **Loud when asked.** `urgency: 'high'` (and every approval) stays on screen until the reader acts and sounds again.
+ * - **A Request is never grouped.** A push of kind `request` (an approval, an input) says one plain line, so it is never
+ *   merged and never hidden under "+N more"; a second push under a tag already showing is a twin and sounds nothing.
+ * - **Loud when asked.** `urgency: 'high'` stays on screen until the reader acts and sounds again; a Request stays on
+ *   screen until acted on, and never sounds again under its own tag (a new number is not a new push).
  * - **A quiet line when the reader's own filter hides it** — never the hidden words, one fixed tag per machine.
  */
 
@@ -36,11 +37,12 @@ export const shownTag = (tag: string, machine: PushMachine | null): string =>
   machine === null ? `fy-push-unverified:${tag}` : `fy-push:${encodeURIComponent(machine.daemonId)}:${tag}`;
 
 /**
- * An approve-on-phone push's tag: `pa-<id>`, as the machine's worker namespaces it (`fy-push:<machine>:pa-<id>`). The
- * daemon sends no `urgency` for it, so the tag is what says it is one.
+ * The kind of a Request's push (owner ruling 17 Dec 2026): the daemon says it by `kind`, never by a tag's spelling. Its
+ * words are one plain line, so nothing on a lock screen names a ferret, account, site or number. The worker reads only
+ * this key, never the words, and shows no action button on it.
  */
-const PHONE_APPROVAL_TAG = /(?:^|:)pa-pa_[0-9a-f]{24}$/u;
-export const isPhoneApprovalTag = (tag: string): boolean => PHONE_APPROVAL_TAG.test(tag);
+const REQUEST_KIND = 'request';
+export const isRequestKind = (kind: string | undefined): boolean => kind === REQUEST_KIND;
 
 /** What a HIGH push asks the platform for beyond an ordinary one. Each platform honours what it supports. */
 export interface UrgentNotificationOptions {
@@ -51,14 +53,16 @@ export interface UrgentNotificationOptions {
 }
 
 /**
- * What a push asks the platform for beyond an ordinary one: a HIGH push, and every approve-on-phone push, stay on screen
- * until the reader acts and sound again under a tag already showing (a number that was re-read is a new push).
+ * What a push asks the platform for beyond an ordinary one: a HIGH push stays on screen until the reader acts and sounds
+ * again under a tag already showing; a Request stays on screen until acted on but never sounds again (no `renotify`).
  */
 export const urgentNotificationOptions = (shown: {
   readonly urgency?: 'high';
   readonly tag?: string;
+  readonly kind?: string;
 }): UrgentNotificationOptions => {
-  if (shown.urgency !== 'high' && !(shown.tag !== undefined && isPhoneApprovalTag(shown.tag))) return {};
+  if (isRequestKind(shown.kind)) return { requireInteraction: true, silent: false, vibrate: [200, 100, 200] };
+  if (shown.urgency !== 'high') return {};
   // `renotify: true` with no tag is a TypeError in the Notifications spec, and an untagged show is legitimate (a tag that
   // would not fit is sent untagged): the show would be rejected and the reader would see the generic line instead of
   // the words. An untagged line has nothing to sound "again" over, so it stays loud without `renotify`.
@@ -160,7 +164,7 @@ const namesOneEvent = (shown: ShownPush): boolean =>
  * Merges one incoming push with whatever is already showing under the same tag. A genuinely newer line replaces the
  * entry silently and carries the latest words plus a "+N more" tail. The count merge applies to every kind but the
  * paired-device notice ({@link UNMERGED_KIND}), as v4's did for every push that carried a `sessionId`; a push with no
- * kind shows its own count, and an approval is never merged. An exact `eventKey` twin of a line already showing (a push
+ * kind shows its own count, and a Request is never merged. An exact `eventKey` twin of a line already showing (a push
  * service's re-delivery of the same push, or the page's own line for the same event) is skipped, as v4's was; a push
  * that carries no `eventKey` is never skipped on that account.
  */
@@ -175,9 +179,9 @@ export const planNotificationPresentation = (
     ...(shown.daemonTag === undefined ? {} : { tag: shown.daemonTag }),
     ...(shown.eventKey === undefined ? {} : { eventKey: shown.eventKey }),
   });
-  if (shown.tag !== undefined && isPhoneApprovalTag(shown.tag)) {
-    // Only the same words are a twin; a re-read number is a new push and sounds again.
-    if (existing.some(item => item.latestBody === shown.body)) return { action: 'skip' };
+  if (isRequestKind(shown.kind)) {
+    // One plain line, never counted: a Request already showing under this tag is answered by it, not sounded again.
+    if (existing.length > 0) return { action: 'skip' };
     return { action: 'show', body: shown.body, count: 1, data: data(1) };
   }
   if (namesOneEvent(shown) && existing.some(item => item.eventKey === shown.eventKey)) return { action: 'skip' };

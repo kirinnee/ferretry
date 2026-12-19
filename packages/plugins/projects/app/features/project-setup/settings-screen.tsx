@@ -21,7 +21,8 @@ import {
 } from '../../../contract/index.ts';
 import { projectsStoreFor } from '../../views/context.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { projectPath, projectsPath } from '../../lib/paths.ts';
+import { projectPath, projectSettingsScreenPath, projectsPath } from '../../lib/paths.ts';
+import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
 import { readRemovalPreview, removeProject, renameProject } from '../../lib/projects-api.ts';
 import { saveDefaultRuntime, saveHomeProfile, saveMergeSetting } from '../../lib/settings-api.ts';
 import { COPY_SECTION_SUMMARY, CopySettingsSection } from '../settings-copy/copy-section.tsx';
@@ -44,6 +45,7 @@ import {
   cleanWorktrees,
   type CleanableWorktree,
   readCleanable,
+  readRunning,
   unarchiveProject,
 } from '../archive/archive-api.ts';
 import { type ReposState, ReposSection } from './sections/repos-section.tsx';
@@ -190,6 +192,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
       await refresh();
     });
   const loadCleanable = useCallback(() => readCleanable(client, project.id), [client, project.id]);
+  const loadRunning = useCallback(() => readRunning(client, project.id), [client, project.id]);
 
   // REMOVE.
   const removal = useSave();
@@ -217,7 +220,15 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
           <ArrowLeft size={14} aria-hidden="true" /> Back to {project.name}
         </button>
         <h1 className="m-0 font-display text-display font-bold tracking-display">Settings</h1>
-        <p className="m-0 text-ui text-muted">{project.name}</p>
+        <ProjectSwitchHeading
+          as="p"
+          client={client}
+          daemon={daemon}
+          project={project}
+          target={id => projectSettingsScreenPath(daemon, id)}
+          onNavigate={onNavigate}
+          className="m-0 text-ui text-muted"
+        />
       </div>
       <ProposalCard client={client} projectId={project.id} onApplied={saved.reload} />
       <div className="grid min-w-0 content-start gap-panel lg:grid-cols-2" data-settings-sections="">
@@ -368,6 +379,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               archivedAt={project.archivedAt}
               state={archiving.state}
               loadCleanable={loadCleanable}
+              loadRunning={loadRunning}
               onArchive={archive}
               onUnarchive={unarchive}
             />,

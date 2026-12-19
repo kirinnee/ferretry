@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { FerretId, FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import {
@@ -29,6 +30,7 @@ import { claudeServers } from '../../daemon/lib/inventory/declarations.ts';
 import { mcpProjectKey } from '../../daemon/lib/inventory/folders.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 import manifest from '../../manifest.ts';
+import { repoApproved } from '../support/trust.ts';
 import { leaks, PWA_REDIRECT, world, type World } from './oauth/support.ts';
 
 /**
@@ -231,16 +233,12 @@ async function setup(
   const declared = JSON.stringify({ mcpServers: { [server]: { type: 'http', url: w.provider.serverUrl } } });
   const declaration = claudeServers(JSON.parse(declared)).servers[0];
   const digest = definitionDigest(declaration);
-  const trust: Record<string, string> =
+  let catalog: McpCatalogStateFile =
     options.approved === false
-      ? {}
-      : Object.fromEntries(
-          [REPO, MANAGED, SUBFOLDER, WORKTREE].map(root => [
-            `${root}\n${server}`,
-            options.approved === 'older-definition' ? 'a'.repeat(64) : digest,
-          ]),
-        );
-  let catalog: McpCatalogStateFile = { ...EMPTY_MCP_CATALOG_STATE, trust };
+      ? EMPTY_MCP_CATALOG_STATE
+      : await repoApproved([REPO, MANAGED, SUBFOLDER, WORKTREE], {
+          [server]: options.approved === 'older-definition' ? 'a'.repeat(64) : digest,
+        });
   const state = {
     read: async (file: { readonly path: string }) =>
       ok(file.path === MCP_OAUTH_STATE.path ? carried : file.path === MCP_CATALOG_STATE.path ? catalog : undefined),
@@ -277,12 +275,13 @@ async function setup(
   const handle = <Api>(api: Api | undefined) => ({ current: () => api });
   const half = daemon.build?.({
     manifest,
-    needs: { ferrets, vault, sealed },
+    needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
     uses: { claudeCode: handle(undefined), projects: handle(uses.projects), runtimes: handle(undefined) },
     hooks: {} as never,
     kernel: {
+      jobs: { add: () => undefined },
       identity: { binaries: { client: 'fy' } },
-      config: { collection: () => new Map() },
+      config: { collection: () => new Map(), file: () => undefined, fileState: () => ({ state: 'absent' }) },
       clock: { nowMs: () => w.clock.at + 60_000 },
       lifecycle: { onStop: () => undefined },
       state,
