@@ -96,6 +96,10 @@ describe('Repository trust (REG-W1c)', () => {
               expect(await tab.locator('[data-mcp-trust-scope]').count()).toBe(3);
               expect(await tab.locator('[data-mcp-trust-scope="repo"]').isChecked()).toBe(true);
               expect(await tab.locator('[data-mcp-trust-rides]').isChecked()).toBe(true);
+              // A program that rides says it runs in an empty folder and does not see the project's files.
+              expect(await tab.locator('[data-mcp-trust-neutral]').innerText()).toContain(
+                'empty folder Ferretry keeps',
+              );
               expect((await tab.locator('[data-mcp-trust]').innerText()).toLowerCase()).toContain(
                 'default, not yet confirmed',
               );

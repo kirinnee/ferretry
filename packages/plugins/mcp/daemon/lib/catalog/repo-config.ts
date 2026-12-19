@@ -16,7 +16,7 @@ const BEARER = /^Bearer \$\{([A-Za-z_][A-Za-z0-9_]*)\}$/u;
 
 /**
  * The variables a repository's program may inherit from the ferret (everything else is dropped): where to find programs, who
- * and where it runs as, the locale, the proxy and certificate settings a network call needs. Claude hands a stdio server the
+ * and where it runs as, the locale and the certificate settings a network call needs. Proxy variables are NOT among them: a proxy URL can carry a credential, and the wrapper's `env -i` argv is readable (`/proc/<pid>/cmdline`) until the program starts (declared GAP, docs/mcp-scopes.md). Claude hands a stdio server the
  * ferret's WHOLE environment, sign-in tokens (`FY_MCP_*`) and Vault-bound variables included (measured, Claude Code 2.1.327);
  * Codex hands it ten ordinary ones, so only the Claude form is wrapped.
  */
@@ -35,12 +35,6 @@ export const REPO_PROGRAM_ENVIRONMENT: readonly string[] = [
   'SSL_CERT_FILE',
   'SSL_CERT_DIR',
   'NODE_EXTRA_CA_CERTS',
-  'HTTP_PROXY',
-  'HTTPS_PROXY',
-  'NO_PROXY',
-  'http_proxy',
-  'https_proxy',
-  'no_proxy',
   'XDG_CACHE_HOME',
   'XDG_CONFIG_HOME',
   'XDG_DATA_HOME',

@@ -182,11 +182,11 @@ describe('what git says about a folder', () => {
     await run(['init', '-b', 'main'], join(scratch, 'fork'));
     await run(['remote', 'add', 'origin', 'https://github.com/someone/app.git'], join(scratch, 'fork'));
     const roots = ['app', 'app-wt', 'fork'].map(name => join(scratch, name));
-    // Only an address server rides; a server that runs a program (`local`) is approved for the one place it was approved.
+    // An address server rides; a server that runs a repository file (`local`: `server.js`) is approved for the one place it was approved.
     const entry = {
       mcpServers: {
         build: { type: 'http', url: 'https://machine.example.test/mcp' },
-        local: { command: '/usr/bin/local-mcp' },
+        local: { command: '/usr/bin/local-mcp', args: ['server.js'] },
       },
     };
     let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;

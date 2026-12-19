@@ -158,7 +158,7 @@ async function launch(scene: Scene): Promise<{
         row.declaration?.name ?? '',
         row.catalog?.digest ?? '',
         {},
-        row.declaration !== null && isPlaceOnly(row.declaration),
+        row.declaration !== null && isPlaceOnly(row.declaration, [row.project.root]),
       );
 
   const parts = await new McpLaunchParts({
@@ -354,7 +354,7 @@ describe.skipIf(CODEX === null)('the real Codex, launched the way the catalog wr
 
   test('an approved Codex server of the repository itself still runs, exactly as approved', async () => {
     const { listed, ok } = await launch({
-      files: { '.codex/config.toml': `[mcp_servers.lint]\ncommand = "/usr/bin/lint-mcp"\n` },
+      files: { '.codex/config.toml': `[mcp_servers.lint]\ncommand = "/usr/bin/lint-mcp"\nargs = ["server.js"]\n` },
       cwd: '',
       approve: ['lint'],
     });

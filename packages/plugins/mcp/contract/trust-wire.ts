@@ -21,6 +21,8 @@ export const McpApproveTrustSchema = z.strictObject({
   defaultRides: z.boolean(),
   /** This server runs a file of the repository, so its approval is good only here (this checkout, this branch), whatever scope is picked. */
   placeOnly: z.literal(true).optional(),
+  /** This server is a program that rides: it is started in an empty folder Ferretry keeps, not in the checkout, so it does not see the project's files. */
+  neutral: z.literal(true).optional(),
 });
 export type McpApproveTrust = z.infer<typeof McpApproveTrustSchema>;
 

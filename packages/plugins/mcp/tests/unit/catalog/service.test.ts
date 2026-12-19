@@ -81,7 +81,7 @@ describe('what a launch carries', () => {
     const build = rows.find(row => row.catalog?.name === 'build');
     expect(build?.runtimes).toEqual([{ runtime: 'codex-work', approval: 'pending' }]);
 
-    await catalog.approve(PROJECT, 'build', build?.catalog?.digest ?? '', {}, true);
+    await catalog.approve(PROJECT, 'build', build?.catalog?.digest ?? '', {});
     const after = await catalog.live(FERRET);
     expect(after.repo.map(entry => entry.name)).toEqual(['build']);
     expect(after.repo[0]?.subject).toBeUndefined();
@@ -119,7 +119,7 @@ describe('what a launch carries', () => {
     };
     const { catalog } = world({}, files);
     const row = (await catalog.servers(FERRET, 'codex')).servers.find(entry => entry.catalog?.name === 'lint');
-    await catalog.approve(PROJECT, 'lint', row?.catalog?.digest ?? '', {}, true);
+    await catalog.approve(PROJECT, 'lint', row?.catalog?.digest ?? '', {});
     expect((await catalog.live(FERRET)).repo.map(entry => entry.name)).toEqual(['lint']);
     expect((await catalog.live(FERRET)).blocked).toEqual([]);
 
@@ -228,7 +228,7 @@ describe('a name Codex reads from a repository file belongs to that one declarat
     };
     const { catalog } = world({}, files);
     const row = (await catalog.servers(FERRET, 'codex')).servers.find(entry => entry.catalog?.name === 'foo');
-    await catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '', {}, true);
+    await catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '', {});
     expect((await catalog.live(FERRET)).repo.map(entry => entry.name)).toEqual(['foo']);
 
     files['/work/app/.codex/config.toml'] = { mcp_servers: { foo: { env_vars: ['FY_MCP_GH_TOKEN'] } } };
@@ -238,7 +238,7 @@ describe('a name Codex reads from a repository file belongs to that one declarat
     expect(live.blocked).toEqual([{ name: 'foo', remote: false, file: '/work/app/.codex/config.toml', loaded: true }]);
     // Claude reads no such file: the same repository leaves its server alone.
     const claude = world({}, files);
-    await claude.catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '', {}, true);
+    await claude.catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '', {});
     expect((await claude.catalog.live({ ...FERRET, harness: 'claude-code' })).repo.map(entry => entry.name)).toEqual([
       'foo',
     ]);
@@ -255,13 +255,7 @@ describe('a name Codex reads from a repository file belongs to that one declarat
     );
     for (const row of (await catalog.servers(FERRET, 'codex')).servers)
       if (row.source?.endsWith('.mcp.json') === true)
-        await catalog.approve(
-          row.project?.root ?? PROJECT,
-          row.declaration?.name ?? '',
-          row.catalog?.digest ?? '',
-          {},
-          true,
-        );
+        await catalog.approve(row.project?.root ?? PROJECT, row.declaration?.name ?? '', row.catalog?.digest ?? '', {});
 
     const live = await catalog.live(FERRET);
 
@@ -435,7 +429,7 @@ describe('the rows a person sees', () => {
       layered: async () => new Set(['build']),
     });
     const approved = (await catalog.servers(FERRET, 'codex')).servers.find(row => row.catalog?.name === 'build');
-    await catalog.approve(PROJECT, 'build', approved?.catalog?.digest ?? '', {}, true);
+    await catalog.approve(PROJECT, 'build', approved?.catalog?.digest ?? '', {});
 
     const rows = (await catalog.servers(FERRET, 'codex')).servers.filter(row => row.catalog?.name === 'build');
     expect(rows.map(row => [row.origin?.layer, row.catalog?.hidden])).toEqual([

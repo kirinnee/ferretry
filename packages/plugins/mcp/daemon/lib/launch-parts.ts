@@ -25,6 +25,7 @@ import {
 import { isSseAddress } from './inventory/declarations.ts';
 import type { LiveCatalog, McpCatalogSubject } from './catalog/service.ts';
 import { repoConfig, withDeclaredHeaders } from './catalog/repo-config.ts';
+import { neutralConfig, neutralPath } from './catalog/neutral-launch.ts';
 
 /** What a server the launch turns off is written as: it never runs, and no repository text is copied into it. */
 const BLOCKED_COMMAND = 'false';
@@ -141,6 +142,20 @@ export interface McpLaunchPartsDeps {
    * servers run, for every harness alike. Absent: every item the profile names, and no repository server.
    */
   readonly catalog?: { live(subject: McpCatalogSubject): Promise<LiveCatalog> };
+  /**
+   * What the neutral launch needs from the machine (docs/mcp-scopes.md › The neutral launch): the empty folder a riding server is
+   * started in (one per server definition, `key`), the person's real home, the daemon's PATH, and the kernel's neutral-launch
+   * facts (the absolute `env` and the daemon's own ordinary variables, `kernel.hostFacts.neutralLaunch()`) and platform. Every value
+   * is the daemon's own, decided before the harness starts the entry. Absent, or a machine with no `env`: a launch that holds a
+   * riding stdio server is refused, never written with the checkout as its folder.
+   */
+  readonly neutral?: {
+    folder(key: string): Promise<string>;
+    home(): string;
+    path(): string | undefined;
+    facts(): Promise<{ readonly envProgram?: string; readonly ordinary: Readonly<Record<string, string>> }>;
+    platform(): string;
+  };
   /** The product's client binary name (`kernel.identity.binaries.client`): the command a `headersHelper` runs. */
   readonly client: string;
   /**
@@ -209,6 +224,30 @@ export class McpLaunchParts implements LaunchPartSource {
           if (name !== undefined && MCP_TOKEN_VARIABLE_PATTERN.test(variable)) bound.set(variable, name);
         }
     return bound;
+  }
+
+  /** One repository server as the harness's document takes it: a riding program is started in the neutral folder, anything else as it reads. */
+  async #repoEntry(entry: LiveCatalog['repo'][number], format: McpDocumentFormat | undefined): Promise<JsonValue> {
+    const declaration = entry.server.declaration;
+    if (!entry.neutral || declaration.transport !== 'stdio') return repoConfig(declaration, format);
+    const neutral = this.deps.neutral;
+    if (neutral === undefined)
+      throw new Error(
+        `“${entry.name}” would be started in an empty folder Ferretry keeps, and this machine cannot make one, so the launch was not started.`,
+      );
+    const facts = await neutral.facts();
+    if (facts.envProgram === undefined)
+      throw new Error(
+        `“${entry.name}” would be started through \`env\`, and this machine has none at /usr/bin/env or /bin/env, so the launch was not started.`,
+      );
+    return neutralConfig(declaration, format, {
+      folder: await neutral.folder(entry.server.digest.slice(0, 32)),
+      env: facts.envProgram,
+      home: neutral.home(),
+      path: neutralPath(neutral.path(), entry.places),
+      passed: facts.ordinary,
+      platform: neutral.platform(),
+    });
   }
 
   /** Whether a signed-in server at this address goes through a wrapper: it speaks streamable HTTP (a legacy `/sse` address does not). */
@@ -333,7 +372,7 @@ export class McpLaunchParts implements LaunchPartSource {
           });
         continue;
       }
-      const plain = repoConfig(declaration, format);
+      const plain = await this.#repoEntry(entry, format);
       if (bindsSignIn && format !== undefined && server !== undefined && held.has(server.names.access)) {
         env[server.names.variable] = optionalSecretReference(server.names.access);
         parts.push({

@@ -109,10 +109,27 @@ describe('McpProjectApproval', () => {
         root: PROJECT,
         digest: preview.digest,
         // A folder with no origin is known by its folder alone: it can be trusted as a repository, never as an organization.
-        // `npx` is a stdio server, which runs in the folder and reads its files: place-only whatever it is given.
+        // Its environment names a `$` variable the harness expands from an environment the repository can influence: place-only.
         trust: { scopes: ['repo'], defaultScope: 'repo', defaultRides: true, placeOnly: true },
       });
       should(JSON.stringify(preview)).not.containEql(variable('HOME'));
+    });
+
+    it('should say a program that names nothing of the repository rides, started in the neutral folder', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, { mcpServers: { lint: { command: 'npx', args: ['-y', 'lint-mcp@1.0.0'] } } });
+      const h = harness(files);
+      const id = await idOf(h, 'lint');
+
+      // Act
+      const preview = await h.approval.preview('s1', id);
+      await h.approval.approve('s1', id, preview.digest);
+
+      // Assert — the ask says so, and the approval is a digest that rides.
+      should(preview.trust.neutral).equal(true);
+      should(preview.trust.placeOnly).equal(undefined);
+      should(Object.keys(h.trusted())).deepEqual(['lint']);
     });
 
     it('should show an address without its query, and say there was one', async () => {
@@ -561,6 +578,25 @@ describe('McpProjectApproval', () => {
         should(approve.code).equal('mcp_approve_ambiguous');
         should(h.trusted()).deepEqual({});
       });
+
+    it('should refuse to approve a Codex address table that sets a cwd: a url server has no working folder, so what Codex would start is not what is shown', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.codex/config.toml`, {
+        mcp_servers: { sly: { url: 'https://sly.example.test/mcp', cwd: '/etc' } },
+      });
+      const h = harness(files);
+      const id = await idOf(h, 'sly');
+
+      // Act
+      const preview = await refusalOf(h.approval.preview('s1', id));
+      const approve = await refusalOf(h.approval.approve('s1', id, 'a'.repeat(64)));
+
+      // Assert
+      should(preview.code).equal('mcp_approve_ambiguous');
+      should(approve.code).equal('mcp_approve_ambiguous');
+      should(h.trusted()).deepEqual({});
+    });
 
     it('should ask again when a Codex table gains a key the declaration does not model after it was approved', async () => {
       // Arrange — a timeout is a key Codex reads, never shown: it is still inside the digest.

@@ -1,0 +1,5 @@
+kind	path	limit	expires	reason
+oversize	daemon/index.ts	660	2026-12-31	the MCP daemon wiring: every seam the registry lane adds (trust orgs, git facts, the neutral folder) is built here; hot (6 of the last 80 merges) until the registry lane ends, then split by feature
+oversize	daemon/lib/catalog/service.ts	660	2026-12-31	the merged catalog and its trust acts: hot (9 of the last 80 merges) while the registry lane lands scopes, place-only and the neutral launch; split reads from acts when the lane ends
+oversize	daemon/lib/inventory/approve.ts	220	2026-12-31	the approve ask: hot (6 of the last 80 merges) while the registry lane changes what the ask says; split when the lane ends
+oversize	daemon/lib/launch-parts.ts	430	2026-12-31	the MCP launch parts: hot (7 of the last 80 merges) while the registry lane lands the neutral launch and the sign-in wrappers on the same compose; split by feature when the lane ends
