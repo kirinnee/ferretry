@@ -388,6 +388,7 @@ export function buildBrowsers(
     sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
     nowMs: () => kernel.clock.nowMs(),
     profileOf: async (ferret, page) => await pages.profileOf(ferret, page),
+    landed: (page, url, lifetime) => identities.landed?.(page, url, lifetime),
     // The Vault's ordinary input card on the page: a standing rule types it, else it waits for the owner (never bypassed).
     raise: async (ferret, raise) => {
       const made = await vault.raiseInput(ferret as FerretId, raise);

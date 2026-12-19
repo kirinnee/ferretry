@@ -308,6 +308,34 @@ describe('whether a page was seen signed in (the proof a sign-back-in is logged 
     should(observer.signedIn(ask)).equal(false);
   });
 
+  it('should cover the site a provider sign-in ends at: typed at the provider, the same page later lands on the site', async () => {
+    const { observer } = build();
+    const site = { ...ask, host: 'site.test' };
+    await observer.noticed(fill());
+    // Moving on at the provider marks it; the site is not covered until the page lands there.
+    await observer.noticed(notice('work', ['plain.test'], true));
+    should(observer.signedIn(site)).equal(false);
+    await observer.noticed(notice('work', ['plain.test', 'site.test'], true));
+    should(observer.signedIn(site)).equal(true);
+    should(observer.signedIn(ask)).equal(true);
+    // A login wall at the site forgets the whole mark.
+    observer.walled({ page: 'work-pg-1', identity: 'work', host: 'site.test' });
+    should(observer.signedIn(site)).equal(false);
+  });
+
+  it('should never make a mark from a landing alone, nor extend one to another page or lifetime', async () => {
+    const { observer } = build();
+    const site = { ...ask, host: 'site.test' };
+    await observer.noticed(notice('work', ['plain.test', 'site.test'], true));
+    should(observer.signedIn(site)).equal(false);
+    await observer.noticed(fill());
+    await observer.noticed(notice('work', ['plain.test'], true));
+    await observer.noticed({ ...notice('work', ['plain.test', 'site.test'], true), lifetime: 'lifetime-2' });
+    should(observer.signedIn(site)).equal(false);
+    await observer.noticed(notice('home', ['plain.test', 'site.test'], true));
+    should(observer.signedIn(site)).equal(false);
+  });
+
   it('should count only a mark made at or after the asker began, never one from before', async () => {
     const { observer, clock } = build();
     await observer.noticed(fill());
