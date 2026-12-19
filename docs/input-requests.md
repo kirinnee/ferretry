@@ -62,6 +62,42 @@ The generic agenda answer **refuses** `kind: 'input'` (400 `use_input_form`), so
 typed into the agent's pane as `[answer to ^A7] hunter2`. The agent adds `kind: 'input'` items only
 through the input tool; the generic add refuses it.
 
+### Where the owner answers: the Requests modal
+
+An input is the first **Request** the app shows in the one **Requests modal**, and Asks (not Vault) owns that modal
+(`packages/core/asks/app/features/requests/`). The shell mounts it once per paired machine at the frame root
+(`shell.background`), so it is there on every page, phone included, and it draws nothing while no Request waits.
+
+- **Vault gives it Requests; it does not host it.** Vault's app half mounts a background view that registers Vault's
+  _request kind_ with the shell's request seam (`useRegisterRequestKind`, `@ferretry/app`). A kind reads this machine's
+  waiting Requests (`GET /v1/input-requests`, quiet) and says when they changed (an ask changing); each carries its
+  `ask` (`A7`), a `rank`, when it was raised, a heading and how to draw itself. Asks never reads inside one, and Vault
+  never reads the queue.
+- **Order.** The lowest rank first (a code is rank 0: it expires in seconds), the newest first inside a rank. A Request past
+  `pending` (delivering, delivered, refused, expired, cancelled) stays on screen while it is the one shown, so it can say
+  what happened, and is never offered next.
+- **One modal at a time, app-wide.** Every open dialog makes the page inert, so two machines' modals would lock each other
+  out: a machine with a Request joins one queue and shows when it holds the seat. The dialog stays mounted while it waits and
+  after it closes, so the focus goes back to where it was.
+- **A tap names a Request.** A Request's push names the machine's home at the ask (`/d/<machine>?ask=A3`; an agenda ask's
+  push still names the ferret's chat), so the tap lands on the machine's home, not the chat. `?ask=A3` on a notification's
+  routed address (`notificationOpened`), an app opened cold by that address, and `openRequest({ daemon, ask })` all open exactly that Request. `openRequest` is on the shell's public
+  API (`@ferretry/app`, beside `useRegisterRequestKind`), so any plugin's app half can call it; the modal consumes the same
+  dispatch. The tap stays pending until a kind lists that Request and nothing else is opened meanwhile. A tap the app was
+  opened with (cold, or made before the modal mounted) cannot know every kind has registered (Vault registers a moment after
+  Asks), so only a 10 s deadline gives it up; a tap made while the app runs is also given up once every registered kind has
+  listed since it without the Request, or after 5 s (then the queue order takes over). A machine with no such Request opens nothing; a locked machine says so,
+  with the Unlock.
+- **Each kind is read on its own.** A kind keeps its own last list, at most one read in flight, and a dirty mark: its change
+  event re-reads that kind only (once, when the read in flight finishes), so a finished read is never discarded for a newer
+  one. A kind that is slow shows nothing of its own yet and holds no other kind's Requests back; a kind that cannot be read
+  right now keeps showing what it last listed; a kind that leaves (even the last) takes its Requests and the seat at once.
+- **A Request older than a minute** is observed by its kind the moment it opens (`observe`), and the list is read again.
+- **Agendas are unchanged**: an agenda item is still answered on its own page; the modal is only for a Request that needs a
+  typed or tapped answer now. `<html data-fy-input-modal="open">` is the one plain signal that the modal is up.
+
+The dialog is one call site (`requests-host.tsx`); the full-screen variant is a change to that call alone.
+
 ## The shapes
 
 - **`InputRaiseSchema`**: what the agent says: the target (`%terminal:<key>` or `%browser:<key>`), a
@@ -406,8 +442,11 @@ of blindness after every password, on every sign-in).
   "Hidden from the ferret" line or timer.
 - **Reads are allowed at once**, for the ferret and for the owner's tools and viewer: `terminal.read`,
   `terminal.wait`, the viewer stream, and a page's text, script, console, network and picture reads.
-  `GET .../input-quarantines` lists none. Only a hold an older daemon left in its journal is still restored on start
-  and can still be ended or revealed by the owner (`POST .../input-quarantines/:key/end`, "Show anyway", both audited).
+  **There is no quarantine to list, end or "Show anyway"**: the registry, its journal replay and the routes
+  `GET|POST .../input-quarantines` are deleted. A `holds.jsonl` an older daemon left is never read.
+  Owner decisions: !A607 (2026-11-23, no lock after typing; the value stays out of tool results by masking, not by
+  hiding the surface) and 2026-12-17 ("Currently there's a 2-minute screen lock that blocks everything, which makes
+  everything very slow. You're gonna remove that").
 - **A sign-in plan or rule fill** that types a password into a page still has that field emptied shortly before a
   deadline (the browser's own cleanup, armed before the write). That cleanup holds nothing from the ferret, and its
   deadline is its own fact, **never shortened or lengthened by what the ferret reads**: five seconds after a submitted
@@ -422,13 +461,18 @@ of blindness after every password, on every sign-in).
     [browser captures](secrets.md#browser-captures), including the lifetime binary-export refusal after protected input.
   - _The pending-input rules_: while an input waits, the ferret's `terminal_send` / `browser_type` and the like are still
     refused (those values are the owner's to type); a code-only input lets typing through.
-  - _The restart replay lock_: from boot until the input half has restored, reads of every terminal and page
-    are refused. It is not tied to any answer and ends when the restore finishes.
+  - _No restart replay lock_: there is none. A read is never refused at boot or after one, and no hold can stay
+    unsettled with a deadline always two minutes away. A restart drops the redaction window with the rest of RAM, which
+    is the declared GAP below (masking after a restart).
 - **Declared GAP: a page or program that echoes a password is now readable by the ferret.** Masking recognises a
   value as it was typed; a page that shows it back in another form (reformatted, split, in an image), or a program
   that prints it differently, is shown. Before this change the quarantine was the boundary behind the mask; there is
   none now. A literal browser text echo is masked at capture; pixels outside the sensitive fields, such as a
   canvas a page draws, remain a gap. The owner accepted the bounded guarantee to remove the post-answer wait.
+- **Declared GAP: masking after a restart.** The redaction window is RAM only, so a daemon restart forgets which values
+  were just typed and stops masking them in terminal reads. Before, every terminal was closed from boot until the hold
+  journal replayed (and a hold that never settled blocked a terminal for good); that guard is gone with the quarantine.
+  A value the owner saved to the vault is still matched by digest, restart or not.
 - **Gone:** the old adaptive lock (10 s / 120 s by what the daemon proved), its reasons, the raise-time dummy probe, the
   page hold that followed its document, and the live-lock estimate on a pending input. The wire still has an optional
   `lock` field and `lockSeconds`; they are never set.
@@ -1234,9 +1278,10 @@ the agenda subject and the push from the approval's own fields, and from nothing
 
 - **Input:** "Approve on your phone" · "ClickUp · a@gmail.com" · "ClickUp via Okta on company.okta.com" · "Tap 42
   on your phone" (Duo: "Enter 123456 in Duo Mobile").
-- **Push** (owner decision !A171): the daemon-read number comes first, as in "Tap 42 on your phone: your account on
-  company.okta.com". It names the place, never the account: a push reaches every subscribed device, one without
-  `secrets.use` included (secrev-1329a L7). With no number, it ends "— open for the number".
+- **Push** (owner ruling 17 Dec 2026, which reverses !A171): one plain line, "A ferret needs your approval", the same
+  for every Request. No ferret, account, site or number is on the lock screen, and there are no action buttons: a push
+  reaches every subscribed device, one without `secrets.use` included (secrev-1329a L7), and the owner can only tap it.
+  The number, the place and the account are on the page the tap opens ([notifications](notifications.md#what-a-push-says)).
 - **Agenda subject and why:** never the number, and never the account's label, its provider or the username: the
   place alone ("Approve on your phone: your account on company.okta.com"), because agenda text is every ferret's to
   read. The input names the account from the approval, read on a person's route. It is a plain `info` item with a
@@ -1338,8 +1383,9 @@ and ferret are the daemon's facts. With no number (`numberMissing`) it says so, 
 and a terminal each have their own state, and "Not me — stop" calls the refuse route. A settled approval says how it
 ended (moved on, timed out, refused, gone) and stops asking.
 
-**The push** is high priority inside the code inputs' caps. It is held no longer than the input has left, under the
-tag `pa-<id>` ([notifications](notifications.md#high-priority)).
+**The push** is high priority inside the code inputs' caps. It goes out once, at the raise (a new number sends no
+second one), is held no longer than the input has left, and is of kind `request`, under the tag `pa-<id>`
+([notifications](notifications.md#high-priority)).
 
 **Declared GAPs.**
 
@@ -1623,6 +1669,36 @@ identity is not listed until a ferret uses that sign-in there. A provider's choo
 link on a machine whose owner never sees the ask (it simply stays forgotten). The Browsers list shows what Accounts says and works nothing out
 itself: on a machine without Accounts, or for a device that may not read it, the list is simply absent.
 
+### The sign-in tree of a profile, and one approval per chain
+
+Design: [Signing in](https://ferretry-secrets.pages.dev/sign-in/#tree). Today's "signs in with" link (`method.via`) is read as a
+**tree per browser profile**: Google is the root, GitHub hangs off it, another site hangs off GitHub. A node is one sign-in,
+tagged with its account and the profile, with its parent (the provider sign-in) and whether it is **signed in** now: an edge
+above is live in the profile and no page has shown it signed out since. The tree is built from the links Accounts already holds
+and nothing else (`signInTree`, `contract/routes/sign-in-tree.ts`); a provider the profile has not signed in yet still shows, as
+a node that needs it. It holds names, ids, places and times only. (The tree **view** is a later piece; this is the daemon half.)
+
+**The chain.** `signInChain(profile, host)` answers the ordered chain one login runs: the provider sign-ins root first, the site's
+own sign-in last, and `needs`, what must still run. A node already signed in is skipped, and so is everything above it: Vercel
+via GitHub via Google asks nothing about Google while GitHub is live.
+
+**One approval, keyed by the root.** `chainAsk` keys the ask `accounts.sign-in-chain:<profile>:<root sign-in>` (ref
+`sign-in-chain`), never by a child. Every site on the same tree in the same profile is the **same ask**, and the ask covers
+every node that must run, root first. A root that expired is therefore one ask at the root, however many sites hang off it, and a
+site that is already signed in asks nothing. The key names ids only, never an account or a value, and only the daemon raises it.
+
+**Refused in words, never guessed.** No chain is drawn when: nobody signs in at the host (`unknown-site`); two accounts hold it and
+none is signed in under the profile (`ambiguous-account`: a second account at a site needs its own profile); the `via` links go
+round in a circle (`cycle`; saving such a link is already refused, and the walk ends anyway); a provider has no sign-in of its own
+on a site (`no-provider`); the chain is longer than nine nodes (`too-long`); or a node that must run
+is at a site where this profile is **already signed in as a different account** (`other-profile`: one account per site per profile,
+so use another profile for this site). A sign-in held only in **another** profile is never a reason to refuse: the node says
+`elsewhere` as information, and a provider that is not needed (the next node down is live) is not touched at all.
+
+**Honest limits.** "Signed in" is what Accounts last saw, not a live check of the browser, so a session that ended unseen shows as
+signed in until a page says otherwise. Nothing raises this ask yet: the just-in-time grant (W1-8) is what calls `chainAsk` and
+answers it.
+
 ## Who reads the terminal
 
 A secret input's green flag, the code exception, a secure-copy rule's destination and a saved login's
@@ -1707,10 +1783,10 @@ makes the input stricter.
 - **Declared GAP: nothing is held from the ferret after an answer.** A page or program that echoes a password in the
   clear, in a form masking does not recognise, is readable by the ferret at once. This is the owner's explicit call
   ([no lock after an answer](#no-lock-after-an-answer)): the old quarantine and page hold were the boundary behind the
-  mask, and they are gone.
-- **The audit trail is best effort.** The reveal and end acts are recorded through the common audit log,
-  which reports a persistence failure instead of propagating it. A reveal is refused if the call to record
-  it is rejected, but a record the log silently loses is lost.
+  mask, and they are gone, with their restart replay lock, their journal and the owner's end / "Show anyway" routes.
+- **The audit trail is best effort.** Each input's acts are recorded through the common audit log, which
+  reports a persistence failure instead of propagating it: a record the log silently loses is lost. (The owner's
+  "end quarantine" and "Show anyway" acts are gone with the quarantine, so nothing is audited for them.)
 - **A sign-in plan is for honest-client ferrets** (RF-5 is no-go: nobody can be walled on this machine). Ferrets
   here can read Ferretry's own files, so this stops misuse through their tools and page text, not a ferret that goes
   around Ferretry. A ferret that reads the admin token or `secrets.key` through its shell can already do everything a
@@ -1785,7 +1861,7 @@ makes the input stricter.
 | Phase | What                                                                                                                                    | State       |
 | ----- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | P0    | This contract and the schemas                                                                                                           | done        |
-| P1    | Terminal secret and plain: service, agent tools, deliver and cancel, quarantine, `fy input`                                             | done        |
+| P1    | Terminal secret and plain: service, agent tools, deliver and cancel, `fy input`                                                         | done        |
 | P2    | The app input, inputs of several fields, `chain` steps                                                                                  | done        |
 | P3    | Saved logins (one tap), "Save as", 2FA codes, `fy account` (alias `fy secret entry`), Settings › Saved logins (now Settings › Accounts) | done        |
 | P4    | Pages: browser fields, field shot, page holds, passkeys off, captcha handover                                                           | done        |

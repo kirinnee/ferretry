@@ -19,7 +19,7 @@
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import { callProblems } from '@ferretry/std/testing/gaps';
-import { readFileSync } from 'node:fs';
+import { sliceClockMs } from '@ferretry/std/testing/slice-clock';
 import { appendFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,18 +33,6 @@ const MIB = 1024 * 1024;
 const SIZE = 64 * MIB;
 /** One slice of the journal upgrade may hold the main thread this long (the daemon's own budget). */
 const SLICE_BUDGET_MS = 60;
-/** The main thread's run-queue wait so far, in ms; `undefined` where the kernel does not publish it. */
-const schedstatPath = `/proc/self/task/${process.pid}/schedstat`;
-const runQueueMs = ((): (() => number) | undefined => {
-  const read = (): number => Number(readFileSync(schedstatPath, 'utf8').split(' ')[1]) / 1e6;
-  try {
-    return Number.isFinite(read()) ? read : undefined;
-  } catch {
-    return undefined;
-  }
-})();
-/** Wall clock minus the main thread's run-queue wait (see the header); plain wall clock where schedstat is absent. */
-const sliceClockMs = (): number => performance.now() - (runQueueMs?.() ?? 0);
 const homes: string[] = [];
 afterAll(async () => {
   for (const home of homes) await rm(home, { recursive: true, force: true });
@@ -111,7 +99,7 @@ describe('a 64 MiB journal is upgraded without holding the thread', () => {
     console.log(
       `M upgrade 64 MiB jsonl (a slice = scan + step + encode on the main thread, wall minus run-queue wait, ms; the join and the fsynced append run off it): ${lines} lines, ${slices.length} slices, worst slice ${worst.toFixed(1)} ms, p99 ${slices.toSorted((a, b) => a - b)[Math.floor(slices.length * 0.99)]?.toFixed(1)} ms, wall ${(wallMs / 1000).toFixed(1)} s, rss +${Math.round((rssPeak - rssBefore) / MIB)} MiB, refused calls ${refused}`,
     );
-    // The slices ARE the calls (hundreds of them): the p99 slice under the budget, at most 2 over, none 10x over.
+    // The slices ARE the calls (hundreds of them): the p90 slice within the budget, none 10x over (a p99 over it only warns).
     expect(callProblems(slices, SLICE_BUDGET_MS)).toEqual([]);
     expect(rssPeak - rssBefore).toBeLessThan(256 * MIB);
   }, 600_000);

@@ -67,6 +67,62 @@ const failure = async (work: Promise<unknown>): Promise<BrowserSessionError> =>
   )) as BrowserSessionError;
 
 describe('identity browsers — one Chrome per identity behind the one surface', () => {
+  it('should expose only an owned page’s machine-local profile for login coordination', async () => {
+    // Arrange
+    const { pages, launched } = world();
+    const first = await pages.openPage('s1', 'app', { identity: 'work' });
+    const second = await pages.openPage('s2', 'docs', { identity: 'work' });
+
+    // Act / Assert — different ferrets resolve the same profile, but cannot resolve each other's ids.
+    should(await pages.profileOf('s1', 'app')).equal('work');
+    should(await pages.profileOf('s2', second.id)).equal('work');
+    should(await pages.profileOf('s1', second.id)).be.undefined();
+    should(await pages.profileOf('s2', first.id)).be.undefined();
+    should(launched).deepEqual(['work']);
+    await pages.closePage('s1', 'app');
+    should(await pages.profileOf('s1', first.id)).be.undefined();
+    should(await pages.profileOf('s2', 'docs')).equal('work');
+  });
+
+  it('should keep the profile key across a crash, and never resolve a throwaway context', async () => {
+    // Arrange
+    const launched: Tabs[] = [];
+    const pages = new IdentityBrowsers({
+      maxRunning: () => 1,
+      configured: () => true,
+      make: identity =>
+        new BrowserSessionService(
+          { get: async () => ({}) },
+          {
+            launch: async () => {
+              const tabs = new Tabs();
+              launched.push(tabs);
+              return tabs.automation;
+            },
+          },
+          () => 0,
+          undefined,
+          undefined,
+          undefined,
+          identity,
+        ),
+    });
+    const first = await pages.openPage('s1', 'before', { identity: 'work' });
+    const secret = await pages.openPage('s2', 'private', { identity: 'work', incognito: true });
+    should(await pages.profileOf('s2', secret.id)).be.undefined();
+    should(await pages.profileOf('s1', first.id)).equal('work');
+
+    // Act — the fake keeps the same identity while its browser is replaced.
+    launched[0]?.die();
+    await Promise.resolve();
+    should(await pages.profileOf('s1', first.id)).be.undefined();
+    const reopened = await pages.openPage('s1', 'after', { identity: 'work' });
+
+    // Assert
+    should(await pages.profileOf('s1', reopened.id)).equal('work');
+    should(await pages.profileOf('s9', reopened.id)).be.undefined();
+  });
+
   it('should prefer an exact page id over another identity’s page name', async () => {
     const { pages, tabsOf } = world();
     await pages.openPage('s1', 'p1-work');

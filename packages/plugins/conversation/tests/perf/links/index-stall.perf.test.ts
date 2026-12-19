@@ -17,6 +17,7 @@ import { FakeFerrets } from '@ferretry/core-ferrets/contract/testing';
 import mailboxDaemon from '@ferretry/core-mailbox/daemon';
 import { type DrivenClock, diskRoot, owner, type TestHost, testHost } from '@ferretry/kernel/testing';
 import { instantFromEpochMs } from '@ferretry/std';
+import { callProblems, holdProblems } from '@ferretry/std/testing/gaps';
 import conversationDaemon from '../../../daemon/index.ts';
 import {
   appendClaude,
@@ -84,14 +85,14 @@ const BIG_APPEND = 5_999_999;
 const GATES: {
   readonly idleFolderListingsMax: number | undefined;
   readonly idleMainBusyPctMax: number | undefined;
-  readonly listingStallP99MsMax: number | undefined;
-  readonly coldFerretsP99MsMax: number | undefined;
+  readonly listingStallBudgetMs: number | undefined;
+  readonly coldFerretsBudgetMs: number | undefined;
 } = {
   idleFolderListingsMax: 0,
   idleMainBusyPctMax: 3,
   // W1-4 (rebuild/w1-4): 5.8 ms measured after, 6.6 ms before, at 66,000 files.
-  listingStallP99MsMax: 50,
-  coldFerretsP99MsMax: undefined,
+  listingStallBudgetMs: 50,
+  coldFerretsBudgetMs: undefined,
 };
 
 /** A clock on real time, so a timer waits as long as it says. Its timers are held until `arm`, so a boot does not start the 2 s warm-up early. */
@@ -586,9 +587,9 @@ function expectGates(measured: {
   }
   if (GATES.idleMainBusyPctMax !== undefined && measured.idle?.mainBusyPct !== undefined)
     expect(measured.idle.mainBusyPct).toBeLessThanOrEqual(GATES.idleMainBusyPctMax);
-  if (GATES.listingStallP99MsMax !== undefined && measured.listing !== undefined)
-    expect(measured.listing.stall.p99).toBeLessThanOrEqual(GATES.listingStallP99MsMax);
+  if (GATES.listingStallBudgetMs !== undefined && measured.listing !== undefined)
+    expect(holdProblems(measured.listing.stall.samples, GATES.listingStallBudgetMs)).toEqual([]);
   const cold = measured.cold?.latency[BYSTANDER];
-  if (GATES.coldFerretsP99MsMax !== undefined && cold !== undefined)
-    expect(cold.p99).toBeLessThanOrEqual(GATES.coldFerretsP99MsMax);
+  if (GATES.coldFerretsBudgetMs !== undefined && cold !== undefined)
+    expect(callProblems(cold.samples, GATES.coldFerretsBudgetMs)).toEqual([]);
 }

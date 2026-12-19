@@ -85,7 +85,14 @@ const lines = (text: string): string[] =>
 
 const MENU_TITLE = 'Select login method:';
 const MENU_GOOGLE_SELECTED = /^>\s*1\.\s*Continue with Google$/u;
-const SIGNED_IN = /Describe your next engineering task here(?:\.\.\.|…)|^\? for shortcuts(?:\s{2,}.*)?$/u;
+/**
+ * A signed-in agy: its idle prompt, or the first screen it draws once it IS signed in and has more to ask (agy 1.5.32, seen live in a
+ * home that held a sign-in and nothing else: the colour-scheme page of its first-run onboarding, then the folder-trust question).
+ * The sign-in menu is never followed by either until a sign-in has been made, so each means "the credential is written".
+ * Whole lines only (the colour page draws a preview box after its title on the same row).
+ */
+const SIGNED_IN =
+  /Describe your next engineering task here(?:\.\.\.|…)|^\? for shortcuts(?:\s{2,}.*)?$|^Choose your color scheme:(?:\s{2,}.*)?$|^Do you trust the contents of this project\?$/u;
 const LINK_URL = /^https:\/\/accounts\.google\.com\/o\/oauth2\/auth\?[A-Za-z0-9\-._~:/?#[\]@!$&'()*+,;=%]+$/u;
 
 /**

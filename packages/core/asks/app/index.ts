@@ -1,8 +1,11 @@
-import { provideToShell } from '@ferretry/app';
+import { type BackgroundViewProps, provideToShell } from '@ferretry/app';
 import type { AppComponent, PanelProps, PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import { implementApp } from '@ferretry/kernel/manifest';
+import type { ReactNode } from 'react';
 import manifest from '../manifest.ts';
 import { asksCommands } from './command-bar.ts';
+import { askFromUrl } from './features/requests/requests-model.ts';
+import { tappedAsks } from './features/requests/requests-seat.ts';
 import { lazyComponent } from './lazy.ts';
 
 type Surfaces = {
@@ -16,10 +19,18 @@ type Surfaces = {
  */
 const loadSurfaces = (): Promise<Record<string, unknown>> => import(`./views/${'surfaces'}.tsx`);
 
+/** The Requests modal's host, loaded with the views on first draw. */
+const requestsHost = lazyComponent<BackgroundViewProps>(
+  async () => (await loadSurfaces()).RequestsHost as AppComponent<BackgroundViewProps>,
+);
+
 /**
  * Asks' app half (§2.2): where the owner answers an ask when the Agenda plugin is off — a "Waiting on you" screen across the
  * machine's ferrets, and each ferret's own open asks above its composer. Both read and answer through the core per-ferret
  * routes `fy ask` calls, and neither draws when Agenda is on (Agenda is then how the owner sees asks).
+ *
+ * It also owns the one Requests modal (`shell.background`, once per paired machine): the queue, the seat, the tap that names an
+ * ask (`notificationOpened`, `openRequest`) and the dialog. Plugins give it cards through the shell's request seam.
  */
 export default provideToShell(
   implementApp(manifest, {
@@ -37,5 +48,15 @@ export default provideToShell(
       };
     },
   }),
-  { commands: asksCommands },
+  {
+    commands: asksCommands,
+    // The Requests modal (react) loads when first drawn, like the views above; the shell draws a view as nodes.
+    background: {
+      requests: props => requestsHost(props) as ReactNode,
+    },
+    notificationOpened: ({ daemon }, { url }) => {
+      const ask = askFromUrl(url);
+      if (ask !== undefined) tappedAsks.want(daemon, ask);
+    },
+  },
 );
