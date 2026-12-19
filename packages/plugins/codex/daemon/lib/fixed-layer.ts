@@ -1,6 +1,7 @@
 /** Copied from the current account fixed layer: machine permission, trust, notices and terminal mode. */
 import type { HarnessConfig } from '../../contract/index.ts';
-import { tomlString } from './toml.ts';
+import { FERRETRY_MCP_ARGS, FERRETRY_MCP_ENV_VARS, FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
+import { tomlInline, tomlString } from './toml.ts';
 
 const CODEX_PERMISSIONS = {
   auto: { approvalPolicy: 'on-request', sandboxMode: 'workspace-write' },
@@ -104,3 +105,32 @@ export const CODEX_QUESTIONS_FEATURE = 'default_mode_request_user_input';
  * section, so a change can never make a recorded launch read as outdated.
  */
 export const CODEX_QUESTIONS_OFF: readonly string[] = ['-c', `features.${CODEX_QUESTIONS_FEATURE}=false`];
+
+/**
+ * Ferretry's own tools server (`fy mcp serve`) as the reserved `mcp_servers.ferretry` table, on EVERY launch: without it a
+ * Codex ferret has no Ferretry tools at all. The FULL table is pinned (command, args, env_vars and `enabled`): a `-c`
+ * override beats `config.toml`, but it MERGES into a table of the same name rather than replacing it (measured on Codex
+ * 0.170.0 with a `config.toml` holding `enabled = false` and an `env` table: both survived a whole-table override), so a
+ * runtime's own table of that name cannot swap the command or arguments, and the keys the pin does not name are removed from
+ * the home's `config.toml` by `settingsDocument` instead. `enabled = true` is pinned beside a command because Codex refuses
+ * to start on a server with no command (a bare `enabled` pin was tried and dropped).
+ *
+ * The pane's credential is NEVER here: `env_vars` names variables Codex copies from its own environment into the server,
+ * so `FY_SESSION_TOKEN` reaches it through the environment the daemon started the pane with, never through argv.
+ *
+ * Deliberately NOT part of {@link codexFixedArguments}, like {@link CODEX_QUESTIONS_OFF}: the launch record's
+ * `fixed-layer` section fingerprints that function, and this one names the `fy` path a machine may move, so folding it in
+ * would read every recorded launch as outdated the day a path or the argument list changed.
+ */
+export function codexToolsServerArguments(fyCommand: string): readonly string[] {
+  const set = (field: string, text: string): readonly string[] => [
+    '-c',
+    `mcp_servers.${FERRETRY_MCP_SERVER}.${field}=${text}`,
+  ];
+  return [
+    ...set('command', tomlString(fyCommand)),
+    ...set('args', tomlInline(FERRETRY_MCP_ARGS)),
+    ...set('env_vars', tomlInline(FERRETRY_MCP_ENV_VARS)),
+    ...set('enabled', 'true'),
+  ];
+}

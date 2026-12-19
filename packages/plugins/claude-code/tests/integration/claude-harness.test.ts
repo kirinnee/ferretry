@@ -2615,6 +2615,10 @@ describe('the Claude channel in a real launch (ClaudeHarness.start)', () => {
     return { argv: started.command ?? [], memory, mcp };
   };
 
+  /** The servers the launch's MCP file holds, in file order. */
+  const toolsServers = (mcp: string | undefined): unknown[] =>
+    Object.values((JSON.parse(mcp ?? '{}') as { mcpServers: Record<string, unknown> }).mcpServers);
+
   for (const method of ['start', 'resume'] as const)
     test(`a claude_max login is launched (${method}) with the channel flag, the tools server on the MCP file and the instruction`, async () => {
       const { argv, memory, mcp } = await launched({ method });
@@ -2646,8 +2650,11 @@ describe('the Claude channel in a real launch (ClaudeHarness.start)', () => {
       const { argv, memory, mcp } = await launched({ parts });
 
       expect(argv.some(word => word.includes('development-channels'))).toBe(false);
-      expect(argv).not.toContain('--mcp-config');
-      expect(mcp).toBeUndefined();
+      // The tools server is there with no channel: the MCP file is named, and carries no channel marker.
+      expect(argv).toContain('--mcp-config');
+      expect(toolsServers(mcp)).toEqual([
+        { command: 'fy', args: ['mcp', 'serve'], env: { FY_TOKEN: '' }, type: 'stdio' },
+      ]);
       expect(memory).not.toContain('<channel source="ferretry">');
     }
   });
@@ -2656,7 +2663,9 @@ describe('the Claude channel in a real launch (ClaudeHarness.start)', () => {
     const { argv, memory, mcp } = await launched({ channels: false });
 
     expect(argv.some(word => word.includes('development-channels'))).toBe(false);
-    expect(mcp).toBeUndefined();
+    expect(toolsServers(mcp)).toEqual([
+      { command: 'fy', args: ['mcp', 'serve'], env: { FY_TOKEN: '' }, type: 'stdio' },
+    ]);
     expect(memory).not.toContain('<channel source="ferretry">');
   });
 

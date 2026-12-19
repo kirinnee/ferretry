@@ -3,6 +3,7 @@ import { Icon } from './icons.tsx';
 import { type NavTarget, useNavTargets } from './nav-targets.ts';
 import { useShell } from './context.tsx';
 import { Link } from './pages.tsx';
+import { BottomNavShortcuts } from './nav-shortcuts.tsx';
 
 /**
  * THE APP'S DESTINATIONS, once, in the places they are drawn: DOCKED at the foot of the left drawer (the default, r11 S1: a row
@@ -103,23 +104,10 @@ export function BottomNav({ daemon }: { readonly daemon: string | undefined }) {
       // can go and come back intact, and it no longer covers the composer while someone types.
       data-kb-hide=""
     >
-      {targets.map(({ entry, to, label, key, current }) => {
-        const badge =
-          entry.kind === 'screen' ? (
-            <NavCount key="count" plugin={entry.screen.plugin} screen={entry.screen.id} label={label} />
-          ) : null;
-        return to === undefined ? (
-          <span key={key} className="fy-nav__item fy-nav__item--off">
-            {label}
-            {badge}
-          </span>
-        ) : (
-          <Link key={key} to={to} className="fy-nav__item" current={current}>
-            {label}
-            {badge}
-          </Link>
-        );
-      })}
+      {targets.map(target => (
+        <Row key={target.key} target={target} rail={false} />
+      ))}
+      <BottomNavShortcuts />
     </nav>
   );
 }

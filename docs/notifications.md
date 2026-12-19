@@ -77,7 +77,15 @@ sign-in no rule was ever about. The daemon instead asks `AgendaBuzz` to look at 
 (`AgendaBuzz.unquieted`), exactly as its edit would have, so the input still makes its one push. A suspension a fill
 caused raises no input in the ferret's session either: the owner sees it in Settings and on the input's reason line.
 
-Each push opens the ferret's chat at the item that triggered it (`?attention=<id>`): the first blocking item
+**A Request's push opens the modal, not the chat.** A push about a Request (an ask of kind `input`, or an
+approve-on-phone approval; [input requests](input-requests.md#the-requests-modal)) names the machine's home AT the ask
+(`/?ask=A3`, so `/d/<machine>?ask=A3` once the push worker has put it under its machine). Whether the app is closed,
+open on another page or open on another machine, the tap lands on that machine's home with the Requests modal open on
+that Request: the owner never hunts for it. A Request that has expired or been answered has nothing to open (the modal
+shows nothing for it) and its push is taken down by the clear below. Every other push is unchanged: an agenda item still
+opens the ferret's chat at its ask.
+
+Each other push opens the ferret's chat at the item that triggered it (`?attention=<id>`): the first blocking item
 for a stop, else the oldest. **The item opens AT ITS ASK**: its view scrolls to "What I need from you" and focuses it
 ([agenda.md](agenda.md#the-item-view)), so the owner lands on what to do.
 
@@ -99,8 +107,8 @@ the next idle period is a new stop.
 
 **Duplicate suppression is durable.** Each push is recorded in the notification ledger before it is
 sent, under a key naming its reason — `attention:<session>:stopped:<stoppedAt>`,
-`attention:<session>:<id>:deadline`, `attention:<session>:<id>:ping`, `agenda:<session>:<id>:phone-approval:<n>`
-(`n` is 0 at the raise, then one per new number) — so a repeat of the same stop,
+`attention:<session>:<id>:deadline`, `attention:<session>:<id>:ping`, `agenda:<session>:<id>:phone-approval:0`
+(one per approval, at the raise) — so a repeat of the same stop,
 item or notice is no second push. Keys of the retired pushes (`:info-N`, `:surfaced`) still read, so an
 old ledger loads.
 
@@ -123,16 +131,17 @@ Read at start; a change needs a restart.
   ask (`agendaTitle`). The body is at most 120 characters, trimmed with `…` (an ask is meant to be about 80, so it fits whole). A push never carries the
   context, the options or the recommendation.
 
-- **An approve-on-phone input:** the daemon's own title, "Approve on your phone", and a body built by
-  `phoneApprovalWords` from what the daemon observed. By owner decision !A171 the body leads with the number
-  the daemon read off the page: "Tap 42 on your phone: your account on company.okta.com", or "Enter 123 in Duo Mobile:
-  …". It names the place, never the account, because every subscribed device shows it.
-  With no number it ends "— open for the number" ("— check the terminal" for a terminal). The number only ever comes
-  from the provider's own challenge view, never from an element a ferret points at. A sign-in
-  Ferretry doesn't know is never named by its host here: the ferret chose that host by navigating.
+- **A Request** (an approve-on-phone input, a code or secret input, an Accounts approval): ONE plain line,
+  the same for every Request: the title "A ferret needs your approval" and a fixed body, "Tap to open it in
+  Ferretry." (`REQUEST_PUSH_TITLE`, `REQUEST_PUSH_BODY`). **No ferret, account, site or number reaches a lock
+  screen**, and there are no action buttons: the owner's only acts there are tap and swipe away. The detail is in
+  the Requests modal a tap opens. This is the owner's ruling of 17 Dec 2026; it **reverses !A171**, which put the
+  number first on the lock screen. A Request is told apart by what raised it: an `input` ask, or one raised under
+  the Vault's `vault.input:` or Accounts' `accounts.` key (`isRequestAsk`). A stop that waits on a Request shows
+  the same fixed body, never the Request's own words. The push carries `kind: "request"`.
 
-A title is an agent's own words, so it must never read as one of the daemon's own: the new-device alert or the
-approve-on-phone push. Only a name that reads as one of those is labelled, as `Ferret “…”`: any spelling, case or
+A title is an agent's own words, so it must never read as one of the daemon's own: the new-device alert or a
+Request push ("A ferret needs your approval"). Only a name that reads as one of those is labelled, as `Ferret “…”`: any spelling, case or
 punctuation, and Cyrillic, Greek and accented look-alikes (`agendaNotificationTitle`). Every other title is as
 written.
 
@@ -143,14 +152,16 @@ The owner asked for it: a push about a **one-time code** waiting on an input (se
 push at raise or a stop whose shown item is the input (a code input waiting behind another item does not make that item loud). One rule decides it, `pushUrgencyFor` (`packages/protocol/src/lib/push.ts`):
 `one-time-code` and `approve-on-phone` are high, everything else normal.
 
-An **approve-on-phone push** differs from a code input's in three ways: its tag is the approval's own (`pa-<id>`) at
-every priority, so a new number replaces the last one on the lock screen; its TTL is the seconds the input has left,
-never more than 600; and it pushes once per new number, not once per input. It spends the same per-ferret and
-daemon-wide high slots as a code input.
+An **approve-on-phone push** differs from a code input's in two ways: its tag is the approval's own (`pa-<id>`), so
+its clear takes down exactly that line; and its TTL is the seconds the input has left, never more than 600. It pushes
+**once, at the raise**: a new number the page shows later sends nothing, because the lock screen has nothing new to say
+(it used to push again for each number, up to four times). It spends the same per-ferret and daemon-wide high slots as
+a code input.
 
-The app's service worker reads the `pa-` tag (`fy-push:<daemonId>:pa-pa_…`): it shows the push on its own, never
-grouped into the ferret's summary, with `renotify` and `requireInteraction` so a new number sounds again and stays on
-a desktop screen. The daemon sends no `urgency` for it; the app decides from the tag alone.
+The app's service worker reads the push's **kind**, not its tag: a push of kind `request` is shown on its own, never
+grouped into the ferret's summary and never under "+N more", with `requireInteraction` so it stays on a desktop
+screen until the owner acts on it, and **no `renotify`**, so a second push under the line already showing is skipped
+rather than sounded again. Whether it is loud on a phone (`urgency: "high"`) is the daemon's, as for any push.
 
 What a high push does, and who honours it:
 
@@ -187,7 +198,7 @@ shows two lines**, not one line with "+1 more". A stop's push keeps the ferret's
 (`agendaSessionPushTag`), even when it goes out loud for a code input, because it is about the ferret and everything
 waiting then: clearing that one input never takes the stop's line down. The own tag is what lets a handled item's line
 come down on its own (below). A push recorded before tags were went out under the ferret's tag, the item's (a high
-push), its approval's (`pa-<id>`) or — a high stop — a code input's: a clear names each one it may have used, every
+push), its approval's (`pa-<id>`, a Request) or — a high stop — a code input's: a clear names each one it may have used, every
 code input that no longer waits included, since the ledger never said which input a high stop showed.
 
 ## When an alert is cleared
@@ -356,7 +367,8 @@ and Agenda writes version 2 of the document with it. A tag outside the kernel's 
 sent untagged by Access, never refused: the line is shown, but not replaced or cleared by tag.
 
 The daemon names a ferret's page relative to the machine's own pages — `/ferrets/<id>/chat?ask=A3`
-(`agendaNotificationPath`; `ask` is `ASK_LINK_PARAMETER`), or `/agenda?ask=A3` for a machine ask (`askBuzzPath`) — since
+(`agendaNotificationPath`; `ask` is `ASK_LINK_PARAMETER`), or `/agenda?ask=A3` for a machine ask (`askBuzzPath`), or `/?ask=A3` for a Request
+(`requestNotificationPath`: the machine's home, where the Requests modal opens) — since
 it never knows which name a browser files the machine under. The machine's per-machine push worker places the path under
 that machine and parses it with the shell's own route parse. Only these open, rebuilt from the parsed route (the query
 keeps `ask` and nothing else; the fragment is dropped):
@@ -365,7 +377,8 @@ keeps `ask` and nothing else; the fragment is dropped):
   (`^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$`, Ferrets' `FerretIdSchema`) and `ask` an Agenda id (`^A[1-9][0-9]*$`, Asks'
   `AgendaIdSchema`); a unit test beside each plugin pins the worker's copy to its schema;
 - the machine's Agenda page, `/d/<daemonId>/agenda` with an optional `?ask=<id>`;
-- the machine's home, `/d/<daemonId>`.
+- the machine's home, `/d/<daemonId>`, with an optional `?ask=<id>` — a Request's tap: the Requests modal opens on that ask
+  (a bare `/` with no `ask` names nothing and falls back as any unknown page does).
 
 **Anything else opens the app, `/app/`:** another origin, `javascript:`, `//host`, a backslash, literal or encoded
 traversal (`..`, `%2e%2e`), an encoded slash in a segment, another machine's page, an unknown route (the old `/session/`
@@ -554,7 +567,7 @@ recorded push errored or reached no device, plus a `notification log` note for s
 | A ferret stops on the owner                          | daemon `AgendaBuzz` → `NotificationService` | **The** push. One per stop, grouped. See above.                                                                               |
 | An item's `neededBy` comes near                      | daemon `AgendaBuzz`                         | **One push** per item. Never for a quiet input (filled under a paste rule, a task plan line or a standing rule at its raise). |
 | A notice with `--ping`                               | `fy notify --ping`                          | **One push** per notice.                                                                                                      |
-| A sign-in to approve on the phone                    | daemon `PhoneApprovalService`               | **One push** at the raise and one per new number read (at most four), high inside the caps.                                   |
+| A sign-in to approve on the phone                    | daemon `PhoneApprovalService`               | **One push** at the raise, plain words (a Request), high inside the caps.                                                     |
 | An item is created, edited, surfaced or answered     | daemon                                      | **Never pushed.** Inbox badge only. (The per-turn grouped push, the surfaced push and the more-info push are retired.)        |
 | A pushed item is handled, rests, sleeps or is opened | daemon `AgendaAlertClearer`                 | **One clear** per push: its line comes down on every device, content-free (see When an alert is cleared).                     |
 | A notice without `--ping`                            | `fy notify`                                 | **Never pushed.** Inbox badge only.                                                                                           |
