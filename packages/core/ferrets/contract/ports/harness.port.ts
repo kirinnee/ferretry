@@ -215,7 +215,9 @@ export interface FerretHarness {
   /**
    * Additive (G162): the seam's own ferret's transcript as raw bytes ({@link HarnessTranscriptBytes}), UNMASKED, for
    * the reader that parses records itself (Conversation's; Logins' passive usage pass keeps only the normalized `rate_limits` fields and timestamps). Rejects 503 `plugin_unavailable` while the ferret's
-   * harness is off; `undefined` when the harness proves none or offers no bytes. Bound: names no other ferret.
+   * harness is off; `undefined` when the harness proves none. The method is ABSENT (not merely undefined)
+   * when the harness the ferret was opened on has entries only (no bytes reader), so a reader that falls back to
+   * {@link FerretHarness.transcript} can tell the cases apart. Bound: names no other ferret.
    */
   transcriptBytes?(): Promise<HarnessTranscriptBytes | undefined>;
 }
