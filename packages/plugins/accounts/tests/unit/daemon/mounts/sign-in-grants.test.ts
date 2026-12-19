@@ -110,6 +110,18 @@ describe('the just-in-time grant routes', () => {
     should(await read(call)).have.length(0);
   });
 
+  it('should answer no-card, and grant nothing more, to a yes for a card that was already answered', async () => {
+    const { grants, call } = world();
+    await grants.need('f1', chain(GOOGLE));
+    const [card] = await read(call);
+    should((await call('POST', '/v1/sign-in-grants/:ask/answer', yes(card as never))).body).match({ kind: 'granted' });
+
+    const again = await call('POST', '/v1/sign-in-grants/:ask/answer', yes(card as never));
+
+    should(again.body).eql({ kind: 'no-card' });
+    should(await read(call)).have.length(0);
+  });
+
   it('should answer changed, and grant nothing, when the card moved after the owner read it', async () => {
     const { grants, call, store } = world();
     await grants.need('f1', chain(GOOGLE));
