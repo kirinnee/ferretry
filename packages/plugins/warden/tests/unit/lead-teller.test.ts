@@ -202,6 +202,24 @@ describe('who is told', () => {
     should(h.notes).have.length(1);
   });
 
+  it('should tell a silent ferret as a plain notice that is not tracked to resolution, and carry no sender', async () => {
+    // Arrange
+    const h = harness([view({ id: 'child', status: 'running' })]);
+    const silent: LeadCause = { kind: 'unanswered', stopped: false };
+
+    // Act
+    const outcome = await h.tell(request({ cause: silent, causeKey: 'child@silent' }));
+
+    // Assert
+    should(outcome).equal('owner');
+    should(h.notes).have.length(1);
+    should(h.notes[0]?.sourceRef).startWith('warden-lead-report.unanswered.');
+    const record = Object.values(h.stored())[0]?.payload;
+    should(record?.anomalyKind).equal('lead_unanswered');
+    should(record?.unresolved).equal(false);
+    should(record).not.have.property('from');
+  });
+
   it('should tell the next lead up the line when the nearest one has finished', async () => {
     // Arrange
     const h = harness([
