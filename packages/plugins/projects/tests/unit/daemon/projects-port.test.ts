@@ -1,0 +1,64 @@
+import { describe, expect, test } from 'bun:test';
+import type { KernelPorts } from '@ferretry/kernel/contract';
+import { ok } from '@ferretry/std';
+import { PROJECT_SETTINGS_CONFIG, type ProjectId, type ProjectSettings } from '../../../contract/index.ts';
+import type { ProjectRegistry } from '../../../daemon/lib/registry.ts';
+import { projectsPort } from '../../../daemon/projects-port.ts';
+
+const WORK = '11111111-1111-4111-8111-111111111111' as ProjectId;
+const BARE = '22222222-2222-4222-8222-222222222222' as ProjectId;
+
+const settings = { browser: { homeProfile: 'work' } } as unknown as ProjectSettings;
+
+/** Records which registry member the port called, and with what. */
+const harness = () => {
+  const calls: unknown[][] = [];
+  const stub =
+    (name: string) =>
+    (...args: unknown[]) => {
+      calls.push([name, ...args]);
+      return Promise.resolve(ok(name));
+    };
+  const registry = {
+    list: stub('list'),
+    find: stub('find'),
+    register: stub('register'),
+    remove: stub('remove'),
+    setAccounts: stub('setAccounts'),
+  } as unknown as ProjectRegistry;
+  const config = {
+    collection: (name: unknown) => {
+      expect(name).toBe(PROJECT_SETTINGS_CONFIG);
+      return new Map<string, ProjectSettings>([[WORK, settings]]);
+    },
+  } as unknown as KernelPorts['config'];
+  return { calls, port: projectsPort(registry, config) };
+};
+
+describe('projectsPort', () => {
+  test('list, find, register, remove and setAccounts go to the registry', async () => {
+    const { calls, port } = harness();
+    await port.list();
+    await port.find(WORK);
+    await port.register({ path: '/work' } as never);
+    await port.remove(WORK);
+    await port.setAccounts(WORK, ['a', 'b']);
+    expect(calls).toEqual([
+      ['list'],
+      ['find', WORK],
+      ['register', { path: '/work' }],
+      ['remove', WORK],
+      ['setAccounts', WORK, ['a', 'b']],
+    ]);
+  });
+
+  test('settings, mergeConsent and homeProfileOf read the project file through the kernel config', async () => {
+    const { port } = harness();
+    expect(await port.settings(WORK)).toBe(settings);
+    expect(await port.settings(BARE)).toBeUndefined();
+    expect(await port.mergeConsent(WORK)).toBe('ask');
+    expect(await port.mergeConsent(BARE)).toBe('ask');
+    expect(await port.homeProfileOf(WORK)).toBe('work');
+    expect(await port.homeProfileOf(BARE)).toBeUndefined();
+  });
+});

@@ -110,6 +110,7 @@ const wanted = (settings: ProjectSettings): readonly { section: string; key: str
   { section: 'defaults', key: 'runtime', value: settings.defaults?.runtime },
   { section: 'setup', key: 'completedAt', value: settings.setup?.completedAt },
   { section: 'consent', key: 'merge', value: settings.consent?.merge },
+  { section: 'browser', key: 'homeProfile', value: settings.browser?.homeProfile },
 ];
 
 /** Where a line's value ends and its trailing `# …` comment begins (the whole text when there is none). */
@@ -263,3 +264,20 @@ export const saveMergeSetting = async (
   merge: MergeConsentSetting,
 ): Promise<SettingsWrite> =>
   await saveProjectSettings(client, projectId, settings => ({ ...settings, consent: { ...settings.consent, merge } }));
+
+/**
+ * Names the browser profile a ferret started from this project signs in from, or (`''`) takes the name away so the machine's
+ * default profile applies. One write. It names a profile that already exists and grants nothing, so it is never held.
+ */
+export const saveHomeProfile = async (
+  client: ProjectsClient,
+  projectId: string,
+  profile: string,
+): Promise<SettingsWrite> =>
+  await saveProjectSettings(client, projectId, ({ browser, ...rest }) => {
+    const name = profile.trim();
+    const kept = { ...browser };
+    delete kept.homeProfile;
+    const next = name === '' ? kept : { ...kept, homeProfile: name };
+    return Object.keys(next).length === 0 ? rest : { ...rest, browser: next };
+  });

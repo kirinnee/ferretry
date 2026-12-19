@@ -16,7 +16,7 @@ import { ProjectIdSchema } from './wire.ts';
  * nothing: its owner reads a diff and applies through the ordinary config-file write, where a loosening is held as ever.
  *
  * WHAT TRAVELS: the two files a project owns on a machine, by the name they have on the sender: `projects/<id>.yaml`
- * (defaults, setup, merge consent, merge order) and `loop-projects/<id>.yaml` (the loop and review rules). WHAT NEVER DOES:
+ * (defaults, setup, merge consent, merge order, home profile) and `loop-projects/<id>.yaml` (the loop and review rules). WHAT NEVER DOES:
  * the GitHub account choice (it lives in the registry, and accounts are per machine), the board, and any secret value —
  * a `${secret:NAME}` pointer travels as the pointer it is, and the name is looked up on the other machine.
  */

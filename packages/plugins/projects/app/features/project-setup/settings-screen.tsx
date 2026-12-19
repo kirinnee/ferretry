@@ -24,7 +24,7 @@ import type { ProjectsClient } from '../../lib/client.ts';
 import { projectPath, projectSettingsScreenPath, projectsPath } from '../../lib/paths.ts';
 import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
 import { readRemovalPreview, removeProject, renameProject } from '../../lib/projects-api.ts';
-import { saveDefaultRuntime, saveMergeSetting } from '../../lib/settings-api.ts';
+import { saveDefaultRuntime, saveHomeProfile, saveMergeSetting } from '../../lib/settings-api.ts';
 import { COPY_SECTION_SUMMARY, CopySettingsSection } from '../settings-copy/copy-section.tsx';
 import { ProposalCard } from '../settings-copy/proposal-card.tsx';
 import { ExtraReposSection } from '../extra-repos/extra-repos-section.tsx';
@@ -33,6 +33,8 @@ import { listedRepos } from './repo-order-model.ts';
 import { GithubPanel } from './github-panel.tsx';
 import { SectionPanel, SaveBar, useSave } from './section-panel.tsx';
 import { DefaultsSection } from './sections/defaults-section.tsx';
+import { HomeProfileSection } from './sections/home-profile-section.tsx';
+import { homeProfileSummary, profileProblem } from './home-profile-model.ts';
 import { MergingSection } from './sections/merging-section.tsx';
 import { HELD_WORDS, mergeSummary } from './merging-model.ts';
 import { NameSection } from './sections/name-section.tsx';
@@ -141,6 +143,22 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
       setSavedRuntime(runtime);
       saved.reload();
     });
+
+  // HOME PROFILE. The browser profile picked ('' is the machine's) against the one the file names; saved by this section alone.
+  const fileProfile = saved.reading.phase === 'ready' ? (saved.reading.settings.browser?.homeProfile ?? '') : undefined;
+  const [profile, setProfile] = useState('');
+  const profileSave = useSave();
+  // The file's own value is the starting point once it has been read, and again after a save lands.
+  useEffect(() => {
+    if (fileProfile !== undefined) setProfile(fileProfile);
+  }, [fileProfile]);
+  const profileFault = profileProblem(profile);
+  const saveProfile = (): void => {
+    profileSave.run(async () => {
+      await saveHomeProfile(client, project.id, profile);
+      saved.reload();
+    });
+  };
 
   // MERGING (owner, Q4). The choice is the screen's own; `always` is held for the owner's confirm, and the screen says so.
   const fileMerge = saved.reading.phase === 'ready' ? (saved.reading.settings.consent?.merge ?? 'ask') : undefined;
@@ -295,6 +313,25 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
                 changed={runtime !== savedRuntime}
                 blocked={adopting}
                 onSave={saveRuntime}
+              />
+            </>,
+          )}
+          {panel(
+            'browser',
+            SECTION_TITLES.browser,
+            homeProfileSummary(fileProfile),
+            <>
+              <HomeProfileSection
+                client={client}
+                value={profile}
+                onChange={setProfile}
+                disabled={fileProfile === undefined || profileSave.state.phase === 'saving'}
+              />
+              <SaveBar
+                section="browser"
+                state={profileSave.state}
+                changed={fileProfile !== undefined && profile.trim() !== fileProfile && profileFault === null}
+                onSave={saveProfile}
               />
             </>,
           )}
