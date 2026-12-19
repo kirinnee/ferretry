@@ -35,6 +35,8 @@ export const AUDIT_EVENT_WORDS: Readonly<Record<AuditEvent, string>> = {
   'host.linked': 'A paired Tail host opened its link',
   'host.revoked': 'A paired Tail host was revoked, and its link ended',
   'device.expired': 'A device’s access expired',
+  'worker.registered': 'A worker machine was registered',
+  'worker.revoked': 'A worker machine was removed',
   'device.key-rotated': 'A device’s key was replaced',
   'pairing.code-minted': 'A pairing code was made',
   'pairing.code-revoked': 'A pairing code was withdrawn',
@@ -192,6 +194,7 @@ const CAPABILITY_WORDS = {
   pairing: 'device pairing',
   secrets: 'secrets',
   sharing: 'sharing',
+  device: 'phone screens',
 } as const;
 
 /** `fleet.use,terminal.configure` → "agent fleet (use), session terminals (configure)". */

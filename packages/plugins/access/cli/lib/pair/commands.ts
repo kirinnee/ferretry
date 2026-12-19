@@ -36,6 +36,7 @@ export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
   ['--no-wait', 'print the code and exit instead of staying to report the scan'],
   ['--limited', 'give the new device read-and-chat only, instead of full access behind its unlock'],
   ['--host', 'pair a Tail host on another machine (it may link and nothing else) with a code to type there'],
+  ['--worker', 'register a worker machine — refused here: it is done from the app, with your passkey'],
   ['--open', "open the pairing link in this host's browser — for when the daemon and the browser are the same machine"],
 ];
 
@@ -43,12 +44,23 @@ export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
  * What `fy pair` accepts, and nothing else: no `--name` (the device names itself when it redeems), no `--json`
  * (the only secret here is the code) and no `--full` (full is the default, P46).
  */
-const PAIR_SHAPE: VerbShape = { command: 'pair', args: [], switches: ['large', 'no-wait', 'limited', 'open', 'host'] };
+const PAIR_SHAPE: VerbShape = {
+  command: 'pair',
+  args: [],
+  switches: ['large', 'no-wait', 'limited', 'open', 'host', 'worker'],
+};
 
 /** The flags as `PairController` reads them: `wait` is `false` only for `--no-wait`. */
 function pairOptions(switches: Readonly<Record<string, boolean>>): PairOptions {
-  const options: { wait?: boolean; large?: boolean; open?: boolean; limited?: boolean; host?: boolean } = {};
-  for (const name of ['wait', 'large', 'open', 'limited', 'host'] as const) {
+  const options: {
+    wait?: boolean;
+    large?: boolean;
+    open?: boolean;
+    limited?: boolean;
+    host?: boolean;
+    worker?: boolean;
+  } = {};
+  for (const name of ['wait', 'large', 'open', 'limited', 'host', 'worker'] as const) {
     const value = switches[name];
     if (value !== undefined) options[name] = value;
   }

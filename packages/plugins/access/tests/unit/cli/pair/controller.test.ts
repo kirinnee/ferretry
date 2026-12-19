@@ -449,6 +449,21 @@ describe('fy pair --host', () => {
   });
 });
 
+describe('fy pair --host --worker', () => {
+  it('should ask for a WORKER code and never draw a host invitation, whatever the daemon answered', async () => {
+    // Arrange: a daemon that (wrongly) answered a host mint, to prove the host path is closed by the flag and not the answer.
+    const gateway = new ScriptedPairGateway([redeemed('build box')], HOST_MINT);
+    const h = harness({}, gateway);
+
+    // Act
+    await h.subject.pair({ host: true, worker: true, wait: false });
+
+    // Assert
+    should(gateway.mintedKinds).eql(['worker']);
+    should(h.screen.writes.join('\n')).not.containEql('Pair a Tail host');
+  });
+});
+
 describe('fy pair --limited', () => {
   it('should ask the daemon for the limited set and say so before the QR when it is echoed', async () => {
     // Arrange

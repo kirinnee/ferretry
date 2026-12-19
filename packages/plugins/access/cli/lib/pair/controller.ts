@@ -66,6 +66,12 @@ export interface PairOptions {
   readonly limited?: boolean;
   /** Mint a code that pairs a Tail host, not a device — `fy pair --host`. */
   readonly host?: boolean;
+  /**
+   * Register a worker machine — `fy pair --worker`. The daemon REFUSES it from the host's admin token, with the sentence
+   * that names the app; the flag exists so the refusal is that sentence and not "unknown flag". It wins over `--host`: a
+   * worker code is never a host code.
+   */
+  readonly worker?: boolean;
 }
 
 export interface PairDeps {
@@ -107,9 +113,9 @@ export class PairController {
     // First, before anything can fail: a pairing that cannot reach its daemon should still leave the host clean.
     await this.deps.redirectSweeper.sweep();
     const requestedGrants = options.host === true ? 'host' : options.limited === true ? 'limited' : 'full';
-    const mint = await this.deps.gateway.mint(requestedGrants);
+    const mint = await this.deps.gateway.mint(requestedGrants, options.worker === true ? 'worker' : 'device');
     const remainingMs = this.#lifespan(mint);
-    if (options.host === true) return await this.#pairHost(mint, remainingMs, options);
+    if (options.host === true && options.worker !== true) return await this.#pairHost(mint, remainingMs, options);
     const outcome = pairingMintOutcome(mint);
     const offer = await this.#offer(outcome, options);
     this.deps.screen.write(
