@@ -24,6 +24,8 @@ export function signInApprovalKey(ref: Exclude<SignInApprovalRef, { kind: 'ident
       return `${NAMESPACE}${ref.kind}:${ref.signIn}:${ref.proposal}`;
     case 'two-factor-seed':
       return `${NAMESPACE}${ref.kind}:${ref.stage}`;
+    case 'sign-in-chain':
+      return `${NAMESPACE}${ref.kind}:${ref.profile}:${ref.root}`;
   }
 }
 
@@ -69,6 +71,8 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
         return { kind, signIn: first, proposal: ids[1] ?? '' };
       case 'two-factor-seed':
         return { kind, stage: first };
+      case 'sign-in-chain':
+        return { kind, profile: first, root: ids[1] ?? '' };
       case 'identity-relink':
         return { kind, signIn: first, identity: ids[1] ?? '' };
       default:

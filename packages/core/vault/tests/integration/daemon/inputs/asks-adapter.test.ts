@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
 import { oneOffHash, oneOffTopicKey } from '@ferretry/core-asks/contract/v2';
 import { oneOffAsksRig } from '../../../../../../../scripts/test-support/one-off-asks.ts';
-import { HoldsFile, InputRequestFiles } from '../../../../contract/index.ts';
+import { InputRequestFiles } from '../../../../contract/index.ts';
 import { InputAsksAdapter, inputRaiseKey, openInputCard } from '../../../../daemon/adapters/inputs/asks.ts';
 import { InputStateJournal } from '../../../../daemon/adapters/inputs/journal.ts';
 import type { InputCard } from '../../../../daemon/lib/inputs/ports.ts';
@@ -26,7 +26,7 @@ async function fixture() {
   const connect = () => {
     const { asks, topics } = system.connect();
     const records = new InputStateJournal(
-      folder.port([HoldsFile, InputRequestFiles]),
+      folder.port([InputRequestFiles]),
       async () => undefined,
       () => AT,
       async request => await adapter.reconcile(request),

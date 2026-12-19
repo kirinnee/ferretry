@@ -64,6 +64,7 @@ const VIEWS: Readonly<Record<string, { ready: string; says: string }>> = {
   list: { ready: '[data-projects-filter-archived]', says: 'Archived (1)' },
   archived: { ready: '[data-project-archived-chip]', says: 'old-docs' },
   ask: { ready: '[data-archive-cleanup]', says: 'merged pull request' },
+  'ask-pending': { ready: '[data-archive-count-pending]', says: 'Checking running ferrets' },
   'archived-section': { ready: '[data-unarchive]', says: 'is archived' },
   banner: { ready: '[data-project-archived]', says: 'read-only' },
   offer: { ready: '[data-bring-back]', says: 'old-board' },

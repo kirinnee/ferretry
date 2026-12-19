@@ -2,10 +2,9 @@ import { describe, expect, test } from 'bun:test';
 import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import type { JobSpec } from '@ferretry/kernel/contract';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { HoldsFile, InputAnswersCursorFile, InputRequestFiles } from '../../../../contract/index.ts';
+import { InputAnswersCursorFile, InputRequestFiles } from '../../../../contract/index.ts';
 import { buildInputs, type InputsContext } from '../../../../daemon/inputs.ts';
 import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
-import { QuarantineRegistry } from '../../../../daemon/lib/inputs/quarantine.ts';
 
 /**
  * The owner's dismissals of an input card are read once the requests they end are back. One failed sweep (a full disk, a read that
@@ -16,7 +15,7 @@ const clock = { now: () => 1_000_000, nowMs: () => 1_000_000, sleep: async () =>
 
 function world(options: { failRestore?: boolean } = {}) {
   const folder = new MemoryStateFolder();
-  const real = folder.port([HoldsFile, InputRequestFiles, InputAnswersCursorFile]);
+  const real = folder.port([InputRequestFiles, InputAnswersCursorFile]);
   const store = new StubAsksV2Store();
   const view = store.view('vault');
   const reads = { answers: 0 };
@@ -42,10 +41,10 @@ function world(options: { failRestore?: boolean } = {}) {
   })(clock);
   const port = {
     ...real,
-    lines: ((...args: Parameters<typeof real.lines>) => {
-      if (options.failRestore === true) throw new Error('the hold log is unreadable');
-      return real.lines(...args);
-    }) as typeof real.lines,
+    list: ((...args: Parameters<typeof real.list>) => {
+      if (options.failRestore === true) throw new Error('the request files are unreadable');
+      return real.list(...args);
+    }) as typeof real.list,
   };
   const ctx = {
     kernel: {
@@ -60,7 +59,6 @@ function world(options: { failRestore?: boolean } = {}) {
   } as unknown as InputsContext;
   const inputs = buildInputs(ctx, {
     values,
-    quarantine: new QuarantineRegistry(clock),
     redact: async text => text,
   });
   const run = async (id: string) => await (jobs.get(id) as JobSpec).run(new AbortController().signal);
@@ -91,7 +89,7 @@ describe('the answers feed opens once the requests are back', () => {
 
   test('a restore that never brought the requests back keeps it shut, whatever the sweeps do', async () => {
     const w = world({ failRestore: true });
-    await expect(w.run('inputs-restore')).rejects.toThrow('the hold log is unreadable');
+    await expect(w.run('inputs-restore')).rejects.toThrow('the request files are unreadable');
     await w.run('inputs-sweep');
     await w.inputs.drainAnswers();
     expect(w.reads.answers).toBe(0);
