@@ -64,10 +64,9 @@ import {
   PhoneApprovalAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
-  SignInRuleSuggestionAsksAdapter,
   TaskPlanAsksAdapter,
 } from './lib/sign-in-approval/asks.ts';
-import { SignInRuleService, SignInRuleSuggestions } from './lib/sign-in-rules/index.ts';
+import { SignInRuleService } from './lib/sign-in-rules/index.ts';
 import { connectSignInRules, SignInRuleDevicePurge, TERMINAL_RULES_OFFERED } from './lib/sign-in-rules/wiring.ts';
 import { TaskPlanService } from './lib/task-plans/index.ts';
 import { maskedText } from './lib/masked-text.ts';
@@ -75,7 +74,7 @@ import type { RecipeMasking } from './routes/accounts.ts';
 
 type AccountsContext = DaemonContext<typeof manifest>;
 
-/** How often RAM-only stages, suggestions and plans are swept (today's `INPUT_REQUEST_SWEEP_MS`). */
+/** How often RAM-only stages and plans are swept (today's `INPUT_REQUEST_SWEEP_MS`). */
 const SWEEP_EVERY = seconds(15);
 
 export interface RulesHalf extends HalfB {
@@ -172,14 +171,6 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     warn: message => kernel.log.warn(`sign-in rules: ${message}`),
     terminalRules,
     switchProven: core.settleAuto,
-  });
-  const suggestions = new SignInRuleSuggestions({
-    accounts: { listing: async () => await accounts.keyedList() },
-    agenda: new SignInRuleSuggestionAsksAdapter(asks),
-    redact,
-    audit,
-    clock,
-    terminalRules,
   });
   connectSignInRules(rules, {
     accounts,
@@ -281,7 +272,6 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     run: async () => {
       plans.sweep();
       copies.purge();
-      suggestions.sweep();
       rules.sweep();
       justInTime.sweep();
       await rules.sweepRules().catch(() => undefined);
@@ -298,13 +288,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   const half = halfB({
     rules,
     prepareAuto: core.prepareAuto,
-    suggestions,
     plans,
     phone,
     copies,
     secureCopyHook,
     secureCopyTools: tools,
-    proposalTools: proposalTools({ recipes, suggestions, plans, redact, links: core.links }),
+    proposalTools: proposalTools({ recipes, plans, redact, links: core.links }),
     sessionEnded: ferret => {
       copies.drop(ferret);
       pageRecords.drop(ferret);

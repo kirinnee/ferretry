@@ -10,12 +10,11 @@ import { LoginEntryError } from './accounts.ts';
 import { type IdentityLinkFiled, IdentityLinkError } from './identity-links.ts';
 import { RecipeValueError } from './secrets/login-recipes.ts';
 import { SecureCopyError } from './secure-copy/errors.ts';
-import { SignInRuleSuggestionError } from './sign-in-rules/suggestions.ts';
 import { TaskPlanError, type TaskPlanService } from './task-plans/service.ts';
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 
 /**
- * THE AGENT'S TWO ASKING TOOLS: `account_propose` (a recipe for a sign-in and/or a standing-rule suggestion) and
+ * THE AGENT'S TWO ASKING TOOLS: `account_propose` (a recipe for a sign-in and/or the browser identity it lives in) and
  * `task_plan` (sign-ins and pastes to pre-approve, on one card). Both only ASK: each raises a card for the owner and
  * changes nothing the owner has not allowed, so a ferret can widen nothing through either. The services behind them own
  * the caps, the value checks and the audit lines; this file is the call's door.
@@ -35,13 +34,6 @@ export interface ProposalToolDeps {
       why: string,
     ): Promise<LoginRecipeProposed & { readonly signIn: SignInId }>;
   };
-  /** Raises the owner's card for a suggested standing rule: a card and a line in memory, nothing more. */
-  readonly suggestions: {
-    suggest(
-      sessionId: string,
-      ask: { readonly signIn: SignInId; readonly why: string },
-    ): Promise<{ readonly signIn: SignInId; readonly host: string; readonly agenda: string }>;
-  };
   /** Holds "S lives in I" for the owner's decision: a pending proposal, never an edge of the graph. */
   readonly links?: {
     propose(ask: {
@@ -58,7 +50,6 @@ export interface ProposalToolDeps {
 const NOT_AN_AGENT = 'Only an agent asks the owner this way: a person can make the change themselves.';
 const FAILED = 'The owner could not be asked right now; nothing was changed.';
 const RECIPE_FAILED = 'The recipe could not be filed right now; try again later.';
-const SUGGESTION_FAILED = 'The suggestion could not be raised right now; try again later.';
 
 const IDENTITY_FAILED = 'The browser identity could not be proposed right now; try again later.';
 
@@ -83,7 +74,6 @@ const refusalWords = (error: unknown, fallback: string): string => {
   if (
     error instanceof LoginEntryError ||
     error instanceof RecipeValueError ||
-    error instanceof SignInRuleSuggestionError ||
     error instanceof IdentityLinkError ||
     error instanceof SecureCopyError ||
     error instanceof TaskPlanError
@@ -157,22 +147,7 @@ export function proposalTools(deps: ProposalToolDeps): {
       }
       words = [words, identityWords(call.signIn, call.identity, kept)].filter(word => word !== '').join(' ');
     }
-    if (call.preapprove !== true) return await say(words, false, { recipe: filed });
-    // A refusal of the suggestion is said in the summary when a recipe was filed in the same call, so the filed recipe
-    // is not reported as failed; on its own it is the call's refusal.
-    try {
-      const made = await deps.suggestions.suggest(ferret, { signIn: call.signIn, why: call.why });
-      const said = `Suggested a standing rule for ${made.host} (${ASK_REFERENCE_SIGIL}${made.agenda}); the owner decides, and you will not hear back. Do not ask again.`;
-      return await say([words, said].filter(word => word !== '').join(' '), false, { recipe: filed });
-    } catch (error) {
-      const said = refusalWords(error, SUGGESTION_FAILED);
-      if (filed === undefined) return await say(said, true);
-      return await say(
-        `${words} ${error instanceof SignInRuleSuggestionError ? `No rule was suggested: ${said}` : 'The suggestion could not be raised right now.'}`,
-        false,
-        { recipe: filed },
-      );
-    }
+    return await say(words, false, { recipe: filed });
   });
 
   const signin_plan = guarded(async (ferret, input) => {

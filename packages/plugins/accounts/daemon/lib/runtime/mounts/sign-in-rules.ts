@@ -2,6 +2,8 @@ import {
   type AccountId,
   AccountIdSchema,
   SIGN_IN_RULE_ERROR_CODES,
+  SIGN_IN_RULE_INELIGIBLE_CODES,
+  SIGN_IN_RULE_INELIGIBLE_WORDS,
   SIGN_IN_RULE_REFUSAL_WORDS,
   type SignInId,
   SignInIdSchema,
@@ -18,9 +20,6 @@ import {
   type SignInRuleStageId,
   SignInRuleStageIdSchema,
   SignInRuleStageViewSchema,
-  SignInRuleSuggestionDismissedSchema,
-  SignInRuleSuggestionIdSchema,
-  SignInRuleSuggestionListSchema,
   SignInRuleViewSchema,
 } from '../../../../contract/routes/index.ts';
 import { parseBody } from '../../http/body.ts';
@@ -30,7 +29,6 @@ import type { MountedRoute } from '../../http/routes.ts';
 import type { PasteRuleCaller } from '../../secure-copy/rules.ts';
 import { AccountSwitchIsNever } from '../../account-defaults.ts';
 import { SignInRuleError, SignInRuleProofMissing, type SignInRuleService } from '../../sign-in-rules/service.ts';
-import { SignInRuleSuggestionError, type SignInRuleSuggestions } from '../../sign-in-rules/suggestions.ts';
 import { ownerActorOf } from '../../http/grants.ts';
 import { refusedAccountNames, refusedPageInput } from '../../http/grants.ts';
 import {
@@ -43,7 +41,9 @@ import type { StoredStepUpProof } from '../../../../contract/routes/index.ts';
 
 /**
  * THE OWNER'S STANDING SIGN-IN RULE ROUTES (docs/secrets.md, "Standing sign-in rules"): read the rules, stage one,
- * approve it with a passkey, narrow it, revoke it.
+ * approve it with a passkey, narrow it, revoke it. Since W1-12b a website sign-in's only rule is the account switch's:
+ * these routes make, narrow and revoke sudo, su and doas rules (see {@link USE_THE_SWITCH}); the switch's own stage, bind and
+ * commit ride the same stage routes.
  *
  * ## A FERRET NEVER MAKES, WIDENS OR READS A RULE: THREE WALLS
  *
@@ -61,19 +61,9 @@ import type { StoredStepUpProof } from '../../../../contract/routes/index.ts';
  * narrowing and revoking only take away and need `secrets.use`.
  */
 
-/** Each suggestion refusal's status: a suggestion error is a refusal the person can act on, never a 500. */
-const SUGGESTION_STATUS = {
-  bad_request: 400,
-  not_found: 404,
-  capacity: 429,
-  unavailable: 503,
-} as const satisfies Record<SignInRuleSuggestionError['code'], number>;
-
 /** A refusal of the service, in the person's words and a code to branch on. */
 function answered(error: unknown): never {
   if (error instanceof SignInRuleError) throw new ApiError(error.status, error.message, error.code);
-  if (error instanceof SignInRuleSuggestionError)
-    throw new ApiError(SUGGESTION_STATUS[error.code], error.message, error.code);
   throw error;
 }
 
@@ -128,6 +118,28 @@ const refusedLoosening = (context: RouteContext): ApiResponse | undefined =>
   refusedPageInput(context, 'approve a sign-in into a page in advance');
 
 /**
+ * A PAGE SIGN-IN HAS NO RULE OF ITS OWN (W1-12b): its one automatic fill is the account switch, which the daemon builds
+ * itself on `POST /v1/accounts/:id/switch/stage`. So no route here makes, lists as eligible, narrows or revokes one;
+ * only sudo, su and doas rules (7 days at most, root) are made and changed by hand. Fails closed: a sign-in the daemon
+ * cannot place is the engine's own refusal, never a page rule.
+ */
+const USE_THE_SWITCH = new ApiError(
+  409,
+  SIGN_IN_RULE_INELIGIBLE_WORDS['use-switch'],
+  SIGN_IN_RULE_INELIGIBLE_CODES['use-switch'],
+);
+
+/** Refuses a page sign-in: the engine answers an unknown one itself (`404`). */
+async function refusePageSignIn(rules: SignInRuleService, signIn: SignInId): Promise<void> {
+  if ((await rules.surfaceOfSignIn(signIn).catch(answered)) === 'page') throw USE_THE_SWITCH;
+}
+
+/** A page rule is the switch's: by id it is not found here, as one that was never made. */
+function refusePageRule(rules: SignInRuleService, id: SignInRuleId): void {
+  if (rules.surfaceOfRule(id) === 'page') throw new ApiError(404, `there is no standing rule ${id}`, 'not_found');
+}
+
+/**
  * The commit's refusal without a proof: the ordinary step-up demand, naming `approve-sign-in-rule`, so the app runs the
  * ceremony for this stage and sends the commit again. The machine's own token gets it too: it proves nothing.
  */
@@ -143,12 +155,10 @@ const proofDemand = (): ApiResponse =>
 
 export function signInRuleRoutes(
   rules: SignInRuleService,
-  suggestions: SignInRuleSuggestions,
   /** Before an account's rule is staged: refuses Never, changes nothing (the Ask first entry goes at the commit, after the proof, W1-12). */
   prepareAuto: (account: AccountId) => Promise<void>,
 ): readonly MountedRoute[] {
   return [
-    ...suggestionRoutes(suggestions),
     {
       // THE ACCOUNT SWITCH, TURNED ON (W1-12): the daemon builds the account's one page rule itself (nothing ticked by the
       // caller) and holds it for its one passkey, then the ordinary bind/commit below take it. Approves nothing here.
@@ -186,6 +196,9 @@ export function signInRuleRoutes(
         const names = refusedAccountNames(context, 'ask whether a sign-in can have a standing rule');
         if (names !== undefined) return names;
         const signIn = signInQuery(context, true);
+        // A page sign-in is not eligible for a rule of its own: the switch is its one automatic fill.
+        if ((await rules.surfaceOfSignIn(signIn).catch(answered)) === 'page')
+          return jsonResponse(SignInRuleEligibilitySchema.parse({ signIn, eligible: false, because: 'use-switch' }));
         return jsonResponse(
           SignInRuleEligibilitySchema.parse(await rules.eligibility(owner(context), signIn).catch(answered)),
         );
@@ -200,6 +213,7 @@ export function signInRuleRoutes(
         const refused = refusedLoosening(context);
         if (refused !== undefined) return refused;
         const draft = await parseBody(context.request, SignInRuleDraftSchema);
+        await refusePageSignIn(rules, draft.signIn);
         return jsonResponse(SignInRuleStagedSchema.parse(await rules.stage(caller, draft).catch(answered)), 201);
       },
     },
@@ -254,8 +268,6 @@ export function signInRuleRoutes(
           const made = await rules.commit(caller, stage, challenge =>
             storedProofOf(context.claimStoredProof?.(STEP_UP_ACTS.approveSignInRule, stage, challenge)),
           );
-          // Answered on the owner's side only: a ferret's suggestion of it leaves the owner's list, its card unchanged.
-          suggestions.approved(made.signIn);
           return jsonResponse(SignInRuleViewSchema.parse(made), 201);
         } catch (error) {
           if (error instanceof SignInRuleProofMissing) return proofDemand();
@@ -282,6 +294,7 @@ export function signInRuleRoutes(
         const id = ruleOf(context);
         const names = refusedAccountNames(context, 'narrow a standing sign-in rule');
         if (names !== undefined) return names;
+        refusePageRule(rules, id);
         const narrow = await parseBody(context.request, SignInRuleNarrowSchema);
         return jsonResponse(SignInRuleViewSchema.parse(await rules.narrow(caller, id, narrow).catch(answered)));
       },
@@ -293,6 +306,7 @@ export function signInRuleRoutes(
       handle: async context => {
         const caller = owner(context);
         const id = ruleOf(context);
+        refusePageRule(rules, id);
         await rules.revoke(caller, id).catch(answered);
         return jsonResponse(SignInRuleRevokedSchema.parse({ id, revoked: true }));
       },
@@ -304,35 +318,8 @@ export function signInRuleRoutes(
       handle: async context => {
         const caller = owner(context);
         const account = accountOf(context);
-        const { revoked } = await rules.revokeAccount(caller, account).catch(answered);
+        const { revoked } = await rules.revokeAccount(caller, account, 'terminal').catch(answered);
         return jsonResponse(SignInRuleAccountRevokedSchema.parse({ account, revoked }));
-      },
-    },
-  ];
-}
-
-/** The ferret suggestions waiting on the owner: read them for the sheet, or dismiss one. Neither makes or widens a rule. */
-function suggestionRoutes(suggestions: SignInRuleSuggestions): readonly MountedRoute[] {
-  return [
-    {
-      method: 'GET',
-      path: '/v1/sign-in-rules/suggestions',
-      handle: async context => {
-        const names = refusedAccountNames(context, 'read the standing rules ferrets suggested');
-        if (names !== undefined) return names;
-        const caller = owner(context);
-        return jsonResponse(SignInRuleSuggestionListSchema.parse(owned(() => suggestions.list(caller))));
-      },
-    },
-    {
-      method: 'DELETE',
-      path: '/v1/sign-in-rules/suggestions/:sid',
-      handle: async context => {
-        const caller = owner(context);
-        const parsed = SignInRuleSuggestionIdSchema.safeParse(context.params.get('sid') ?? '');
-        if (!parsed.success) throw new ApiError(400, 'the suggestion in the path is not usable', 'bad_request');
-        const dismissed = owned(() => suggestions.dismiss(caller, parsed.data));
-        return jsonResponse(SignInRuleSuggestionDismissedSchema.parse({ id: parsed.data, dismissed }));
       },
     },
   ];

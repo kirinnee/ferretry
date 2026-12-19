@@ -14,7 +14,7 @@ import { taskPlanRoutes } from './lib/runtime/mounts/task-plans.ts';
 import { PhoneApprovalHook } from './lib/phone-approval/provider.ts';
 import type { PhoneApprovalService } from './lib/phone-approval/service.ts';
 import type { PasteRuleService, PasteRuleStages, SecureCopyHook } from './lib/secure-copy/index.ts';
-import type { SignInRuleService, SignInRuleSuggestions } from './lib/sign-in-rules/index.ts';
+import type { SignInRuleService } from './lib/sign-in-rules/index.ts';
 import { type DevicesChangedPayload, onDevicesChanged } from './lib/sign-in-rules/wiring.ts';
 import type { StagedStepUp } from '@ferretry/plugin-access/contract';
 import { type AccountsStagedAct, stepUpStages } from './lib/step-up-stages.ts';
@@ -33,7 +33,6 @@ export interface HalfBServices {
   readonly rules: SignInRuleService;
   /** `AccountsCore.prepareAuto`: what the switch's stage route does before it stages an account's rule. */
   readonly prepareAuto: (account: AccountId) => Promise<void>;
-  readonly suggestions: SignInRuleSuggestions;
   readonly plans: TaskPlanService;
   /** Approve on your phone (docs/input-requests.md): the RAM store, its watch and its owner routes. */
   readonly phone: PhoneApprovalService;
@@ -84,7 +83,7 @@ export interface HalfB {
 export function halfB(services: HalfBServices): HalfB {
   return {
     routes: routeHandlers([
-      ...signInRuleRoutes(services.rules, services.suggestions, services.prepareAuto),
+      ...signInRuleRoutes(services.rules, services.prepareAuto),
       ...taskPlanRoutes(services.plans),
       ...phoneApprovalRoutes(services.phone),
       ...secureCopyRoutes(
