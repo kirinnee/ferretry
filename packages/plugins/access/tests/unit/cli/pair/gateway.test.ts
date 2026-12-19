@@ -154,6 +154,14 @@ describe('protocol pairing gateway, grant sets', () => {
     should(calls[0]?.init?.body).eql({});
   });
 
+  it('should name the form in the body when the host said one, with the grant set only when it is limited', async () => {
+    const calls: Call[] = [];
+    await new ProtocolPairingGateway(fakeClient({ ...MINT, form: 'phone' }, calls)).mint('full', 'phone');
+    await new ProtocolPairingGateway(fakeClient(MINT, calls)).mint('limited', 'laptop');
+    should(calls[0]?.init?.body).eql({ form: 'phone' });
+    should(calls[1]?.init?.body).eql({ grants: 'limited', form: 'laptop' });
+  });
+
   it('P39 should name the limited set in the body, and nothing else', async () => {
     // Arrange
     const calls: Call[] = [];
@@ -173,10 +181,22 @@ describe('protocol pairing gateway (worker)', () => {
 
     const actual = await new ProtocolPairingGateway(
       fakeClient({ ...MINT, kind: 'worker', grants: 'none' }, calls),
-    ).mint('full', 'worker');
+    ).mint('full', undefined, 'worker');
 
     should(calls[0]?.init?.body).eql({ kind: 'worker' });
     should(actual.kind).equal('worker');
     should(actual.grants).equal('none');
+  });
+
+  it('should send a form named beside a worker as written, so the daemon refuses the contradiction', async () => {
+    const calls: Call[] = [];
+
+    await new ProtocolPairingGateway(fakeClient({ ...MINT, kind: 'worker', grants: 'none' }, calls)).mint(
+      'full',
+      'phone',
+      'worker',
+    );
+
+    should(calls[0]?.init?.body).eql({ kind: 'worker', form: 'phone' });
   });
 });
