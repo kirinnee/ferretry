@@ -133,6 +133,7 @@ export function secretVerbs(
   readonly 'secret rm': VerbHandler;
   readonly 'secret keep': VerbHandler;
   readonly 'secret use': VerbHandler;
+  readonly 'secret limits': VerbHandler;
 } {
   const list = verbHandler(io, exit, { command: 'ls', args: [], options: [JSON_OPTION] }, async invocation => {
     await controller.list({ json: on(invocation, 'json') });
@@ -198,6 +199,33 @@ export function secretVerbs(
       { command: 'keep', args: ['name'], options: [{ names: ['ferret'], takesValue: true }] },
       async invocation => {
         await controller.keep(invocation.args[0] ?? '', text(invocation, 'ferret') ?? '');
+      },
+    ),
+    'secret limits': verbHandler(
+      io,
+      exit,
+      {
+        command: 'limits',
+        args: ['name'],
+        options: [
+          { names: ['host'], takesValue: true },
+          { names: ['program'], takesValue: true },
+          { names: ['any-host'], takesValue: false },
+          { names: ['any-program'], takesValue: false },
+          JSON_OPTION,
+          ...SCOPE_OPTIONS,
+        ],
+      },
+      async invocation => {
+        const scope = scopeOf(invocation);
+        await controller.limits(invocation.args[0] ?? '', {
+          ...(scope === undefined ? {} : { scope }),
+          ...(all(invocation, ['host']).length === 0 ? {} : { host: all(invocation, ['host']) }),
+          ...(all(invocation, ['program']).length === 0 ? {} : { program: all(invocation, ['program']) }),
+          anyHost: on(invocation, 'any-host'),
+          anyProgram: on(invocation, 'any-program'),
+          json: on(invocation, 'json'),
+        });
       },
     ),
     'secret use': invocation => (invocation.words === undefined ? runParsed(invocation) : runWords(invocation)),

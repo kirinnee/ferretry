@@ -30,7 +30,13 @@ export interface SecretCaller {
 
 /** What a name resolved to, and from which scope; or why nothing did. The value stays inside the Vault's holders. */
 export type Resolution =
-  | { readonly kind: 'resolved'; readonly scope: SecretScope; readonly value: string }
+  | {
+      readonly kind: 'resolved';
+      readonly scope: SecretScope;
+      /** The stored key of the secret that won (the plain name for the machine): what its own limits are filed under. */
+      readonly key: string;
+      readonly value: string;
+    }
   | { readonly kind: 'refused' };
 
 /** What the policy functions look a name up in: a plain map, or {@link lookupFor}'s caller-scoped view of one. */
@@ -60,7 +66,7 @@ export function resolveSecret(name: string, caller: SecretCaller, values: Readon
   if (name.includes(':')) return { kind: 'refused' };
   for (const target of reach(caller)) {
     const value = values.get(scopedKey(target, name));
-    if (value !== undefined) return { kind: 'resolved', scope: target.scope, value };
+    if (value !== undefined) return { kind: 'resolved', scope: target.scope, key: scopedKey(target, name), value };
   }
   return { kind: 'refused' };
 }

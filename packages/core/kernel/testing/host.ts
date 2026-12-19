@@ -2910,7 +2910,10 @@ async function start(world: World): Promise<TestHost> {
       secrets: ownSecretsPort(
         declaredSecrets(manifest.permissions),
         () => ownedReferences(manifest),
-        () => (options.vault === undefined ? undefined : { resolve: async name => options.vault?.[name] }),
+        () =>
+          options.vault === undefined
+            ? undefined
+            : { resolve: async name => options.vault?.[name], mayGoTo: () => undefined },
         {
           hosts: exactNetworkHosts(declaredNetwork),
           mayReach,

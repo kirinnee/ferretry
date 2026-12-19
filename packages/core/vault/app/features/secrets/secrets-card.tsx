@@ -20,14 +20,17 @@ import './vault.css';
 import { ActionButton, Button, Dialog } from '@ferretry/app/ui';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
 import {
+  keyOfRow,
   MACHINE_TARGET,
   MIN_SECRET_VALUE_LENGTH,
+  type PutSecretLimitsBody,
   scopedKey,
   type SecretList,
   SecretNameSchema,
   type SecretSummary,
 } from '../../../contract/index.ts';
-import { AlertTriangle, KeyRound, Plus, RefreshCw, Trash2 } from '../../shell.tsx';
+import { AlertTriangle, KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from '../../shell.tsx';
+import { limitsSummary, SecretLimitsDialog } from './secret-limits.tsx';
 import { SECRET_LIMIT, SECRET_MASK, SECRET_PROMISE } from './secrets-api.ts';
 
 export interface SecretsCardProps {
@@ -38,6 +41,8 @@ export interface SecretsCardProps {
   /** `key` is the machine name or a scoped key: the row's own, so a project's value is never mistaken for the machine's. */
   readonly onRemove: (key: string) => void | Promise<void>;
   readonly onKeep: (key: string) => void | Promise<void>;
+  /** Saves the limits of the ONE secret a row is, by its stored key; absent where there is nothing to edit them with. */
+  readonly onLimits?: (key: string, body: PutSecretLimitsBody) => Promise<void>;
 }
 
 /** The row's own key: the plain name for the machine, `project:<id>:NAME` or `ferret:<id>:NAME` for the others. */
@@ -83,7 +88,7 @@ function WriteFailure({ error }: { readonly error: string | null }) {
   );
 }
 
-export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, onKeep }: SecretsCardProps) {
+export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, onKeep, onLimits }: SecretsCardProps) {
   const nameId = useId();
   const valueId = useId();
   const [name, setName] = useState('');
@@ -102,6 +107,9 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
   // Delete asks first: this is the name being asked about, never its value (there is no value here to show).
   const [asking, setAsking] = useState<SecretSummary | null>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
+  const [limiting, setLimiting] = useState<SecretSummary | null>(null);
+  // A row's limits are its OWN: found by the stored key, so a project's value never shows the machine value's limits.
+  const limitsOf = (secret: SecretSummary) => list.limits?.find(entry => keyOfRow(entry) === rowKey(secret));
   const usesWords = `\${secret:${asking?.name ?? ''}}`;
   const usedBy =
     asking === null || asking.scope !== undefined
@@ -194,7 +202,24 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
               <span className="text-meta text-faint">
                 {secret.updatedAt === secret.createdAt ? 'set' : 'changed'} {secret.updatedAt.slice(0, 10)}
               </span>
+              {limitsSummary(limitsOf(secret)) !== undefined && (
+                <span className="basis-full text-meta text-muted" data-secret-limits-summary="">
+                  {limitsSummary(limitsOf(secret))}
+                  {(limitsOf(secret)?.held ?? []).length > 0 && ' (a widening waits for the owner)'}
+                </span>
+              )}
               <span className="ml-auto flex flex-wrap gap-2">
+                {onLimits !== undefined && (
+                  <button
+                    type="button"
+                    className="kt-btn min-h-[44px]"
+                    disabled={busy !== null}
+                    onClick={() => setLimiting(secret)}
+                    aria-label={`Limits for ${secret.name}${secret.scope === undefined ? '' : ` (${layerLabel(secret)})`}`}
+                  >
+                    <ShieldCheck size={14} aria-hidden="true" /> Limits
+                  </button>
+                )}
                 {secret.scope === undefined && (
                   <button
                     type="button"
@@ -253,6 +278,19 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
             Anything that uses one of these is refused rather than run with a blank value.
           </p>
         </div>
+      )}
+
+      {onLimits !== undefined && (
+        <SecretLimitsDialog
+          name={
+            limiting === null
+              ? null
+              : `${limiting.name}${limiting.scope === undefined ? '' : ` (${layerLabel(limiting)})`}`
+          }
+          limits={limiting === null ? undefined : limitsOf(limiting)}
+          onClose={() => setLimiting(null)}
+          onSave={body => (limiting === null ? Promise.resolve() : onLimits(rowKey(limiting), body))}
+        />
       )}
 
       <Dialog
