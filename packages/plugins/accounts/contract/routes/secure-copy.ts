@@ -9,6 +9,7 @@ import {
   INPUT_PROMPT_MAX_LENGTH,
   InputSubmitModeSchema,
   SecretNameSchema,
+  SecretScopeSchema,
   SurfaceKeySchema,
 } from '@ferretry/core-vault/contract';
 
@@ -690,7 +691,13 @@ export const SecurePasteInputSchema = z.strictObject({
         if ((to.ref === undefined) === (to.selector === undefined))
           context.addIssue({ code: 'custom', message: 'name the field by ref or by selector, exactly one' });
       }),
-    z.strictObject({ kind: z.literal('secret'), name: SecretNameSchema }),
+    z.strictObject({
+      kind: z.literal('secret'),
+      /** Absent: the name suggested from where the copy came from (`suggestedSecretName`); a command copy has none. */
+      name: SecretNameSchema.optional(),
+      /** Absent: the ferret's project if it has one, else the machine. Which project is never the ferret's word. */
+      scope: SecretScopeSchema.optional(),
+    }),
   ]),
   /** What the paste is for, shown to the owner as the agent's words. */
   prompt: z.string().trim().min(1).max(INPUT_PROMPT_MAX_LENGTH),

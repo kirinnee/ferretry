@@ -86,6 +86,22 @@ describe('the paste card’s words', () => {
     expect(pasteRoute(terminalRequest())).toBeUndefined();
   });
 
+  it("should say a project or ferret secret's scope on the card, and say nothing for the machine's", () => {
+    const into = (observed: object) =>
+      pasteRoute(pasteRequest({ target: { kind: 'secret', key: 'OPENAI_API_KEY' }, observed } as never))?.to;
+
+    expect(into({ kind: 'secret', name: 'OPENAI_API_KEY', exists: false, scope: 'project', scopeId: 'shop' })).toBe(
+      'the secret OPENAI_API_KEY in project shop (new)',
+    );
+    expect(into({ kind: 'secret', name: 'OPENAI_API_KEY', exists: true, scope: 'project', scopeId: 'shop' })).toBe(
+      'the secret OPENAI_API_KEY in project shop (replacing its value)',
+    );
+    expect(into({ kind: 'secret', name: 'OPENAI_API_KEY', exists: false, scope: 'ferret', scopeId: 'f1' })).toBe(
+      'the secret OPENAI_API_KEY for this ferret only (new)',
+    );
+    expect(into({ kind: 'secret', name: 'OPENAI_API_KEY', exists: false })).toBe('the secret OPENAI_API_KEY (new)');
+  });
+
   it('should send only that the owner allows it: no copy named, no value, the digest the owner saw', () => {
     const built = sealedBody(pasteRequest(), false, 'delivery-1');
 

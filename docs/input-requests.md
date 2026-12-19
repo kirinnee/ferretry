@@ -118,7 +118,10 @@ The dialog is one call site (`requests-host.tsx`); the full-screen variant is a 
   or `entry` (a saved login's handle). An input of several sends `fields` (`[{ field, padded }]`, each
   value padded on its own) and may add `entry` for the fields it did not type.
   A paste of a [secure copy](secure-copy.md) sends `sealed: true` and no value: the daemon pastes the copy the
-  request names.
+  request names. Into the secret store the request names the secret, its scope ("in project shop", "for this ferret
+  only"; nothing for the machine's), the host the copy came from and its length, and is amber "replaces the value the
+  secret holds now" only when the SCOPED key already holds one. The observed facts carry `scope` and `scopeId`, and a
+  change of either since the owner was asked refuses the write as `target_changed`.
 - **`InputAgentViewSchema`**: what the agent learns: state, whether Enter was pressed, `source`
   (`typed` or `saved`) and a redacted screen. **Never** the value, its length or a saved login's
   name.

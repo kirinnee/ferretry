@@ -61,6 +61,8 @@ export interface InputsDeps {
   readonly redact: (text: string) => Promise<string>;
   /** Where a paste "as the secret NAME" is kept; absent: such a paste is unsupported. */
   readonly secretStore?: SecretStoreDirectory;
+  /** The project a ferret was started in, asked of Ferrets: where a paste "into the project" lands. Absent: none. */
+  readonly projectOf?: (ferret: string) => Promise<string | undefined>;
   /**
    * A test seam over the saved logins, the card order, sign-in facts, paste rules and approved sign-ins, which are
    * Accounts' (`input.saved`, `input.secure-copy`); what is passed here wins over the hook. Absent, the hook answers.
@@ -191,7 +193,7 @@ export function buildInputs(ctx: InputsContext, deps: InputsDeps): Inputs {
       new PageTargetThroughHook(provider),
       // A secure copy pasted "as the secret NAME": the vault's management surface, which replaces a value and lists
       // names, never returns one.
-      deps.secretStore === undefined ? undefined : new SecretStoreTarget(deps.secretStore),
+      deps.secretStore === undefined ? undefined : new SecretStoreTarget(deps.secretStore, deps.projectOf),
     ),
     agenda: new InputAsksAdapter(ctx.needs.asks, journal),
     notifier: new InputAgentNotifierAdapter(ctx.needs.asks),

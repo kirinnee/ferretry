@@ -50,6 +50,7 @@ import {
   pasteSize,
   plainFlagWords,
   replacesSecret,
+  secretScopeWords,
   revealable,
   sealedBody,
   sendBlock,
@@ -120,7 +121,11 @@ function factsOf(
     }
     return { program: host, verb: 'is asking', echo: seen.secure ? 'https' : 'not https' };
   }
-  return { program: seen.name, verb: 'in the secret store', echo: seen.exists ? 'exists' : 'new' };
+  return {
+    program: seen.name,
+    verb: `in the secret store${secretScopeWords(seen)}`,
+    echo: seen.exists ? 'exists' : 'new',
+  };
 }
 
 type Nodes = Map<string, HTMLInputElement>;

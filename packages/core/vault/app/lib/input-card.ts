@@ -60,10 +60,18 @@ export const titleWords = (request: InputRequest, agentName: string): string =>
     ? `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} needs ${needsWords(request)}`
     : `${ASK_REFERENCE_SIGIL}${request.agendaItemId} · ${agentName} wants to paste a sealed value`;
 
+/** Where a secret applies, as the card says it: the machine's is said by saying nothing. */
+export const secretScopeWords = (facts: { readonly scope?: string; readonly scopeId?: string } | undefined): string =>
+  facts?.scope === 'project'
+    ? ` in project ${facts.scopeId ?? ''}`
+    : facts?.scope === 'ferret'
+      ? ' for this ferret only'
+      : '';
+
 /** Where a value goes, as the owner writes it: `%terminal:dev`, `%browser:app`, or "the secret NAME". */
 export const targetRef = (request: InputRequest): string =>
   request.target.kind === 'secret'
-    ? `the secret ${request.target.key}`
+    ? `the secret ${request.target.key}${secretScopeWords(request.observed?.kind === 'secret' ? request.observed : undefined)}`
     : `%${request.target.kind === 'page' ? 'browser' : 'terminal'}:${request.target.key}`;
 
 const REOBSERVING = 'Ferretry is looking at the target again';
@@ -439,7 +447,7 @@ export function pasteRoute(request: InputRequest): { readonly from: string; read
       : facts.kind === 'terminal'
         ? `${facts.foreground.comm} in %terminal:${request.target.key}`
         : facts.kind === 'secret'
-          ? `the secret ${facts.name}${facts.exists ? ' (replacing its value)' : ' (new)'}`
+          ? `the secret ${facts.name}${secretScopeWords(facts)}${facts.exists ? ' (replacing its value)' : ' (new)'}`
           : `a field on ${facts.origin}`;
   return { from, to };
 }

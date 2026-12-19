@@ -83,6 +83,11 @@ fy secret rm STRIPE_KEY --project <project-id>
   the machine's secrets only; `authorizeFetch` and the kernel's resolver serve plugins, not ferrets, so they resolve the
   machine's. The per-secret hosts and programs of the design (W2-3) are not built yet: the one place they attach is the
   `Resolution` `resolveSecret` returns for each resolved secret.
+- **A secure copy can be saved at a scope.** `secure.paste` with `to: { kind: "secret", scope }` asks the owner to save
+  the copy into the ferret's own project or the ferret itself (`docs/secure-copy.md` › Into the secret store); the ferret never
+  sees the value and never names the project. Only the owner's Allow writes it, and it is filed under the scoped key.
+  **A key saved from a page starts with its source host as its only host** is designed with the per-secret limits (W2-3) and is
+  not built until those are in this branch.
 - **Audit.** A value that applied from a narrower scope than the machine is written to the security log by name and scope
   (`secrets.used` with `detail.scope`; `secrets.changed` for a scoped put and Keep, `detail.action` `put` / `keep`); a scoped
   delete's subject is the scoped key. Never a value.

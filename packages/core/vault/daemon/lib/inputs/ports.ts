@@ -53,7 +53,12 @@ export type ObserveResult =
        */
       readonly profileProgram?: ProfileProgram;
     }
-  | { readonly ok: false; readonly reason: 'target_gone' | 'unsupported' };
+  | {
+      readonly ok: false;
+      readonly reason: 'target_gone' | 'unsupported';
+      /** A fixed sentence the ferret is told when the target refuses it in words (a secret's scope it may not use). */
+      readonly sentence?: string;
+    };
 
 /**
  * What came of the one write. `target_gone` and `target_changed` mean NOTHING was written. `uncertain` means the
@@ -280,6 +285,10 @@ export interface InputStoreAuditEntry {
   readonly name: string;
   /** The name held a value before: the paste replaced it. */
   readonly replaced: boolean;
+  /** Where it was filed when that is not the machine (never a value), and the site the copy came from (a host, never a URL). */
+  readonly scope?: 'project' | 'ferret';
+  readonly scopeId?: string;
+  readonly from?: string;
   /** The write was cut off: the store may or may not hold the copy now. */
   readonly uncertain?: true;
 }
