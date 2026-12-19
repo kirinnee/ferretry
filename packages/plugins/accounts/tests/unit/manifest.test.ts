@@ -9,7 +9,7 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
 
 describe('accounts manifest', () => {
   test("declares today's account, rule, secure-copy, task-plan and phone-approval routes", () => {
-    expect(routes).toHaveLength(65);
+    expect(routes).toHaveLength(66);
   });
   test('the removed saved-login routes and secret entry verbs are not declared (S84)', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);

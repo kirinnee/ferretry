@@ -606,3 +606,30 @@ describe('where each account lives, on a daemon that keeps no graph', () => {
     await should(refused).be.rejectedWith({ status: 503, code: 'unavailable' });
   });
 });
+
+describe('the sign-in trees route (W1-7)', () => {
+  it('should answer 503 on a daemon that keeps no graph, and an empty list when the graph holds nothing', async () => {
+    const w = await seedWorld();
+    const call = () =>
+      ({ request: request('GET', '/v1/accounts/sign-in-trees'), params: new Map(), ...ownerStanding() }) as CallContext;
+    await should(accountRoutes({ accounts: w.directory })['GET /v1/accounts/sign-in-trees'](call())).be.rejectedWith({
+      status: 503,
+      code: 'unavailable',
+    });
+    const answer = await accountRoutes({ accounts: w.directory, links: { links: async () => [] } })[
+      'GET /v1/accounts/sign-in-trees'
+    ](call());
+    should(JSON.parse(String(answer.body))).eql({ v: 1, trees: [] });
+  });
+
+  it('should refuse a ferret', async () => {
+    const w = await seedWorld();
+    const routes = accountRoutes({ accounts: w.directory, links: { links: async () => [] } });
+    const refused = routes['GET /v1/accounts/sign-in-trees']({
+      request: request('GET', '/v1/accounts/sign-in-trees'),
+      params: new Map(),
+      ...ferretStanding(F1),
+    } as CallContext);
+    await should(refused).be.rejected();
+  });
+});
