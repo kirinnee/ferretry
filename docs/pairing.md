@@ -434,7 +434,7 @@ above, unchanged, so a worker registers its own key and the daemon keeps only th
 - **It reaches one route.** Gate admits a worker session only on a route that declares `principal: 'worker'` and refuses it on every
   other (`403 worker_not_admitted`), the pairing mint and the passkey routes included; see [grants.md](grants.md#a-worker-machine-reaches-only-its-own-route).
 
-The worker program that dials in, and what the daemon then asks of it, are other pieces
+The worker program that registers is [`fyw register`](remotes.md#the-worker-program-registering); staying connected, and what the daemon then asks of it, are other pieces
 ([surfaces design](https://ferretry-surfaces.pages.dev/workers/)); this section is the registration.
 
 ### What bounds how many devices

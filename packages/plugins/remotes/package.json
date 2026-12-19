@@ -20,7 +20,12 @@
     "@ferretry/kernel": "workspace:*",
     "@ferretry/plugin-access": "workspace:*",
     "@ferretry/std": "workspace:*",
-    "zod": "4.4.3"
+    "zod": "4.4.3",
+    "@ferretry/app": "workspace:*",
+    "@ferretry/plugin-connections": "workspace:*"
   },
-  "sideEffects": false
+  "sideEffects": false,
+  "bin": {
+    "fyw": "./agent/main.ts"
+  }
 }

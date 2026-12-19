@@ -50,10 +50,38 @@ drops a binary frame it is backed up on, so the link takes no more while more th
 says `onWritable` when there is room. The registry hands each new worker's `bytes` to its listeners synchronously, before the link
 reads another frame, so a listener sees the worker's first bytes.
 
+## The worker program: registering
+
+`fyw register <link>` (`packages/plugins/remotes/agent`, compiled per target beside `fyd`; its name is the `bin` key of the
+package, never typed twice) is how a machine becomes a worker. It takes the **whole pairing link** that Add machine shows, not the bare
+code: the link carries the daemon's fingerprint, and the worker proves the daemon against it before the code leaves the machine
+([relay-protocol.md](relay-protocol.md) §14, pair mode). A bare code is refused with a sentence saying so.
+
+1. It reads the hosted relay's advertisement (the same read the browser makes) and opens a sealed `pair` session through the
+   rendezvous, using the app's own client (`/app/pair-client`, a leaf entry over `pairOnLeg`, not a copy). **It dials out
+   only**: it never listens, and it never tries the daemon's own address, which from another machine may be a private address that is
+   someone else's. A relay switched off or unreadable is a sentence and a non-zero exit.
+2. It generates an Ed25519 key, redeems the worker code with the public half, and checks the daemon's sealed answer names the daemon the
+   link named.
+3. It saves the key **once**: `identity.json` at `0600` in a `0700` directory (``, else `/fyw`, else
+`~/.config/fyw`), written under a temporary name and hard-linked into place, so a second register can never replace the first (that
+   would orphan the daemon's record of this machine). The private key is non-extractable in memory after that export, and is never
+   printed, logged or put in an error.
+
+**It refuses to start on an exposed key file.** Any command first reads the key file and refuses, with a sentence naming the path
+and the mode, a file or directory another user can read, one owned by someone else, or a link: tightening the mode afterwards would not
+un-read a key somebody may already have, so the person is told to remove the machine in the app and register again. A damaged file is
+refused without quoting it.
+
+A wrong, spent or expired code is one sentence and exit 1; nothing is saved. A session that ends after the code was sent says the
+machine may be registered without a key here, and to remove it in the app.
+
 ## Declared gaps
 
-- **No program speaks this yet.** The worker program (`fyw`) and the Machines list arrive in later pieces; today a test is the
-  only worker.
+- **`fyw` only registers.** Staying connected (backoff, reboot, key rotation, `4403` stop) and the install line are the next piece. It is
+  compiled by `scripts/release/compile.sh` but not yet carried by the release archives, the Homebrew cask or the Nix package.
+- **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
+  (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
 - **Nothing runs over the bus yet.** The registry exposes the bytes; the engine, grants and methods for a worker are the
   pieces that need them (FT-4).
 - **Link activity is not an audit line.** A worker has `worker.registered` and `worker.revoked`; a reconnect is not an event, and a
