@@ -21,6 +21,9 @@ export const SWITCH_OPTIONS: readonly SwitchOption[] = [
 /** Turning it to Use automatically is the only choice that takes your passkey; the others only narrow. */
 export const SWITCH_PASSKEY_NOTE = 'Use automatically asks for your passkey once. Ask first and Never never do.';
 
+/** The switch is stored now and read by the matcher only: no real fill follows it yet (W1-12a / W1-13), and the screen says so. */
+export const SWITCH_SAVED_NOTE = 'Saved now; ferrets start following it in a coming update.';
+
 /** A refused or failed write, in fixed words: a grant refusal says so, anything else says nothing changed. Never an echo. */
 export const switchFailureWords = (error: unknown): string =>
   grantRefusalNotice(error)?.guidance.explanation ?? 'Could not change that. Nothing changed.';

@@ -5,9 +5,12 @@ import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/te
 import { ferret, testHost } from '@ferretry/kernel/testing';
 import should from 'should';
 import {
+  accountsToUpgrade,
   accountSwitchDifferences,
   accountSwitchOf,
+  announceUpgradedSwitches,
   repointAccountSwitches,
+  upgradedSwitches,
   withAccountSwitch,
 } from '../../../contract/account-switch.ts';
 import { withAccountDefault } from '../../../contract/routes/index.ts';
@@ -20,14 +23,31 @@ import accounts from '../../../daemon/index.ts';
  */
 
 describe('the account switch rules', () => {
-  it('should read an account with no entry as Ask first, and one a default line names as Use automatically (the upgrade)', () => {
+  it('should read an account with no entry as Ask first, even when a default line names it', () => {
     const file = withAccountDefault({}, { scope: 'sites', key: 'github.com' }, 'GITHUB');
-    should(accountSwitchOf(file, 'GITHUB')).equal('auto');
+    should(accountSwitchOf(file, 'GITHUB')).equal('ask-first');
     should(accountSwitchOf(file, 'GITLAB')).equal('ask-first');
     should(accountSwitchOf(undefined, 'GITHUB')).equal('ask-first');
   });
 
-  it('should let the owner’s own entry beat the upgrade reading, in either direction', () => {
+  it('should carry an account a default line names to an explicit Use automatically, once, and leave the rest alone', () => {
+    const file = withAccountSwitch(
+      withAccountDefault(
+        withAccountDefault({}, { scope: 'sites', key: 'github.com' }, 'GITHUB'),
+        { scope: 'sites', key: 'gitlab.com' },
+        'GITLAB',
+      ),
+      'GITLAB',
+      'never',
+    );
+    should(accountsToUpgrade(file)).eql(['GITHUB']);
+    const upgraded = upgradedSwitches(file);
+    should(upgraded.switches).eql({ GITLAB: 'never', GITHUB: 'auto' });
+    should(accountSwitchOf(upgraded, 'GITHUB')).equal('auto');
+    should(upgradedSwitches(upgraded)).equal(upgraded);
+  });
+
+  it('should let the owner’s own entry decide, in either direction', () => {
     const file = withAccountDefault({}, { scope: 'sites', key: 'github.com' }, 'GITHUB');
     should(accountSwitchOf(withAccountSwitch(file, 'GITHUB', 'never'), 'GITHUB')).equal('never');
     should(accountSwitchOf(withAccountSwitch(file, 'GITHUB', 'ask-first'), 'GITHUB')).equal('ask-first');
@@ -41,7 +61,7 @@ describe('the account switch rules', () => {
     should(withAccountDefault(edited, { scope: 'sites', key: 'github.com' }, null).switches).eql({ GITLAB: 'never' });
   });
 
-  it('should count only a turn TO Use automatically as a loosening, never a turn down or the upgrade reading', () => {
+  it('should count only a turn TO Use automatically as a loosening', () => {
     should(accountSwitchDifferences({}, { switches: { GITHUB: 'auto' } })).eql(['lets ferrets use GITHUB with no ask']);
     should(accountSwitchDifferences({ switches: { GITHUB: 'never' } }, { switches: { GITHUB: 'auto' } })).have.length(
       1,
@@ -51,7 +71,34 @@ describe('the account switch rules', () => {
     should(accountSwitchDifferences({ switches: { GITHUB: 'auto' } }, {})).eql([]);
   });
 
-  it('should move Never and Ask first with a rename, pause Use automatically, and hand nothing to a new handle', () => {
+  it('should not let a ferret flip an account to Use automatically by removing its entry or rewriting the lines', () => {
+    const sites = { 'github.com': 'HOME' };
+    const before = { sites, switches: { HOME: 'never' } } as const;
+    // The review's probe: the same lines, no switches.
+    const after = { sites };
+    should(accountSwitchOf(after, 'HOME')).equal('ask-first');
+    should(accountSwitchDifferences(before, after)).eql([]);
+    should(accountSwitchDifferences({ sites, switches: { HOME: 'ask-first' } }, after)).eql([]);
+    // A held suggestion that brings a line and no entry grants nothing either.
+    should(accountSwitchDifferences({}, { sites })).eql([]);
+  });
+
+  it('should hold any loosening judged by the switch in effect, and skip only the announced upgrade', () => {
+    should(
+      accountSwitchDifferences({ switches: { A: 'ask-first', B: 'never' } }, { switches: { A: 'auto', B: 'auto' } }),
+    ).have.length(2);
+    const release = announceUpgradedSwitches(['A']);
+    try {
+      should(accountSwitchDifferences({}, { switches: { A: 'auto', B: 'auto' } })).eql([
+        'lets ferrets use B with no ask',
+      ]);
+    } finally {
+      release();
+    }
+    should(accountSwitchDifferences({}, { switches: { A: 'auto' } })).have.length(1);
+  });
+
+  it('should keep the explicit state through a rename, write a Use automatically down, and hand nothing to a new handle', () => {
     const file = { switches: { A: 'never', B: 'auto', C: 'ask-first' } } as const;
     should(repointAccountSwitches(file, [{ kind: 'rename', from: 'A', to: 'A2' }]).switches).eql({
       A2: 'never',
@@ -60,6 +107,7 @@ describe('the account switch rules', () => {
     });
     should(repointAccountSwitches(file, [{ kind: 'rename', from: 'B', to: 'B2' }]).switches).eql({
       A: 'never',
+      B2: 'ask-first',
       C: 'ask-first',
     });
     should(repointAccountSwitches(file, [{ kind: 'fresh', handle: 'A' }]).switches).eql({ B: 'auto', C: 'ask-first' });
@@ -69,13 +117,21 @@ describe('the account switch rules', () => {
     ).be.undefined();
   });
 
-  it('should keep Never on a merge and pause a kept Use automatically', () => {
-    const file = { switches: { KEEP: 'auto', FROM: 'never' } } as const;
-    should(repointAccountSwitches(file, [{ kind: 'merge', keep: 'KEEP', from: 'FROM' }]).switches).eql({
+  it('should leave the kept account Ask first after a merge, whatever auto the other side held, and keep Never', () => {
+    const merge = { kind: 'merge', keep: 'KEEP', from: 'OLD' } as const;
+    // OLD(auto) -> KEEP with no entry: KEEP reads Ask first and no entry says otherwise.
+    const old = repointAccountSwitches({ sites: { 'a.com': 'OLD' }, switches: { OLD: 'auto' } }, [merge]);
+    should(accountSwitchOf(old, 'KEEP')).equal('ask-first');
+    should(old.switches).be.undefined();
+    should(repointAccountSwitches({ switches: { KEEP: 'auto', OLD: 'ask-first' } }, [merge]).switches).eql({
+      KEEP: 'ask-first',
+    });
+    should(repointAccountSwitches({ switches: { KEEP: 'auto', OLD: 'never' } }, [merge]).switches).eql({
       KEEP: 'never',
     });
-    const both = { switches: { KEEP: 'auto', FROM: 'auto' } } as const;
-    should(repointAccountSwitches(both, [{ kind: 'merge', keep: 'KEEP', from: 'FROM' }]).switches).be.undefined();
+    should(repointAccountSwitches({ switches: { KEEP: 'never', OLD: 'auto' } }, [merge]).switches).eql({
+      KEEP: 'never',
+    });
   });
 });
 
@@ -174,25 +230,47 @@ describe('the account switch routes', () => {
     should((await put('GITHUB', 'auto')).status).equal(403);
   });
 
-  it('should upgrade an account the owner already marked always-use to Use automatically with no new passkey', async () => {
+  it('should upgrade an account the owner already marked always-use ONCE, with no new passkey, and never read a later line as auto', async () => {
     const { h, put, read, state } = await world();
-    should(
-      (
-        await h.request('PUT', '/v1/accounts/defaults', {
-          body: { scope: 'sites', key: 'github.com', account: 'GITHUB' },
-        })
-      ).status,
-    ).equal(200);
+    const line = async (key: string, account: string) =>
+      await h.request('PUT', '/v1/accounts/defaults', { body: { scope: 'sites', key, account } });
+    should((await line('github.com', 'GITHUB')).status).equal(200);
+    // A line grants nothing by itself: until the upgrade runs the account reads Ask first.
+    should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
     state.passkey = false;
-    // The reading is the owner's earlier proof: nothing is written and nothing asks again.
+    await h.runJob('accounts.switch-upgrade');
+    // The upgrade wrote the owner's earlier proof as an entry of its own: nothing is asked and nothing is held.
     should(await read()).eql({ GITHUB: 'auto', GITLAB: 'ask-first' });
-    should((await put('GITHUB', 'auto')).status).equal(200);
-    // Turning it down is free and is an entry of its own: it stays down even though the line still names it.
+    state.passkey = true;
+    // It is one-time: a line added later is never turned into auto, even after another boot step.
+    should((await line('gitlab.com', 'GITLAB')).status).equal(200);
+    await h.runJob('accounts.switch-upgrade');
+    should(await read()).eql({ GITHUB: 'auto', GITLAB: 'ask-first' });
+    // Turning it down is free and stays down although the line still names it.
+    state.passkey = false;
     should((await put('GITHUB', 'ask-first')).status).equal(200);
     should(await read()).eql({ GITHUB: 'ask-first', GITLAB: 'ask-first' });
   });
 
-  it('should keep Never through a rename, pause Use automatically on one, and refuse an account that is not there', async () => {
+  it('should keep the explicit state through a rename, and never give auto to a renamed account by a moved line', async () => {
+    const { h, put, read } = await world();
+    await put('GITHUB', 'never');
+    await put('GITLAB', 'auto');
+    await h.request('PUT', '/v1/accounts/defaults', { body: { scope: 'sites', key: 'gitlab.com', account: 'GITLAB' } });
+    should((await h.request('POST', '/v1/accounts/GITHUB/rename', { body: { to: 'GITHUB_HOME' } })).status).equal(200);
+    should((await h.request('POST', '/v1/accounts/GITLAB/rename', { body: { to: 'GITLAB_HOME' } })).status).equal(200);
+    should(await read()).eql({ GITHUB_HOME: 'never', GITLAB_HOME: 'ask-first' });
+  });
+
+  it('should leave the kept account Ask first after a merge of an account that was Use automatically', async () => {
+    const { h, put, read } = await world();
+    await put('GITLAB', 'auto');
+    const merged = await h.request('POST', '/v1/accounts/GITHUB/merge', { body: { from: 'GITLAB' } });
+    should(merged.status).equal(200);
+    should((await read()).GITHUB).equal('ask-first');
+  });
+
+  it('should pause Use automatically on a rename and refuse an account that is not there', async () => {
     const { h, put, read } = await world();
     await put('GITHUB', 'never');
     await put('GITLAB', 'auto');

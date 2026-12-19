@@ -9,7 +9,12 @@
 import { ChoiceList } from '@ferretry/app';
 import { type ReactNode, useEffect, useState } from 'react';
 import type { AccountId, AccountSwitch } from '../../../contract/wire.ts';
-import { SWITCH_OPTIONS, SWITCH_PASSKEY_NOTE, switchFailureWords } from '../../lib/account-switch.ts';
+import {
+  SWITCH_OPTIONS,
+  SWITCH_PASSKEY_NOTE,
+  SWITCH_SAVED_NOTE,
+  switchFailureWords,
+} from '../../lib/account-switch.ts';
 import { type AccountsClient, putAccountSwitch, readAccountSwitches } from './accounts-api.ts';
 
 export interface AccountSwitchPanelProps {
@@ -79,7 +84,7 @@ export function AccountSwitchPanel({ account, client }: AccountSwitchPanelProps)
         value={current}
       />
       <p className="m-0 text-meta text-muted" data-accounts-switch-note="">
-        {SWITCH_PASSKEY_NOTE}
+        {SWITCH_PASSKEY_NOTE} {SWITCH_SAVED_NOTE}
       </p>
       {failure === null ? null : (
         <p className="m-0 text-meta text-err" data-accounts-switch-failure="" role="alert">
