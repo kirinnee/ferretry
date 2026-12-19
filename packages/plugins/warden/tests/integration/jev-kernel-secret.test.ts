@@ -65,6 +65,14 @@ describe('the Jev key is the kernel’s to place, named only by the owner’s wa
     await host.stop();
   });
 
+  test('a decisionApi block that is switched on does not name the key for the triage guard: not_set, nothing sent', async () => {
+    const { host, guard, sent } = await wardenSecrets({ decisionApi: { enabled: true } }, { JEV_API_KEY: VALUE });
+
+    expect((await guard.decide(snapshot)).failure).toEqual({ code: 'not_set' });
+    expect(sent).toEqual([]);
+    await host.stop();
+  });
+
   test('with jev.key the kernel puts the key on the request to api.typesafe.ai; the Warden sees only the reply', async () => {
     const { host, guard, sent } = await wardenSecrets(
       { jev: { key: WARDEN_JEV_KEY_REFERENCE } },

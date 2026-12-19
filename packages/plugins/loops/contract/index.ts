@@ -1,5 +1,6 @@
 /** @ferretry/plugin-loops/contract — ids, the make-card round rules, the loop file, the limits, the config defs, the wire rows, the request bodies and the port (PLAN §1, §2.3, §5). */
 export * from './config.ts';
+export * from './decisions.ts';
 export * from './ids.ts';
 export * from './effective.ts';
 export * from './limits.ts';

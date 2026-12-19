@@ -1134,7 +1134,7 @@ const MACHINE_VIEW = {
 // ─── devices (Settings › Devices: the paired-device list; `Liftoff Browser` is the one this phone is) ───────────
 const capabilityGrants = (narrow: (capability: string) => { use: boolean; configure: boolean }) =>
   Object.fromEntries(
-    ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice'].map(
+    ['fleet', 'terminal', 'browser', 'filesystem', 'warden', 'pairing', 'secrets', 'sharing', 'voice', 'device'].map(
       capability => [capability, narrow(capability)],
     ),
   );
@@ -1690,7 +1690,15 @@ const WARDEN_CONFIG = {
   layers: { jev: false, llm: true },
   guard: { threshold: 0.7, model: 'jev-latest', usdPerMillionInputTokens: 0.042 },
   caps: { jevUsdPerDay: 0.5, investigationUsdPerDay: 2, maxInvestigationsPerHour: 6 },
-  mayActAlone: { nudge: true, resume: true, restart: true, failover: true, stop: false, closeLeftovers: true },
+  mayActAlone: {
+    nudge: true,
+    resume: true,
+    restart: true,
+    failover: true,
+    stop: false,
+    closeLeftovers: true,
+    kill: true,
+  },
   jevActs: { nudge: 0.7, resume: 0.7, restart: 0.7, stop: 0.8 },
   events: { turnEnd: true, question: true, paneDied: true },
   investigation: { effort: 'low' },

@@ -10,7 +10,8 @@ import { seconds } from '@ferretry/std';
 import { ok } from '@ferretry/std';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PlacementApi } from '@ferretry/plugin-terminals/contract';
-import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG } from '../../../contract/index.ts';
+import { DEFAULT_WATCH_SETTINGS, WATCH_CONFIG, type WatchDecisionApi } from '../../../contract/index.ts';
+import { WatchFilters } from './filters.ts';
 import { ProbeRunner } from './probes.ts';
 import { WatchService } from './service.ts';
 import { WatchStore } from './store.ts';
@@ -35,6 +36,7 @@ export function buildWatches(input: {
   readonly placement: () => PlacementApi | undefined;
   /** A watch was stored as started on this task (published as `loops.v1.watch-started`). */
   readonly started: (task: string) => void;
+  readonly decisions: () => WatchDecisionApi | undefined;
 }): WatchWiring {
   const { kernel, ferrets } = input;
   const store = new WatchStore(input.db);
@@ -63,6 +65,7 @@ export function buildWatches(input: {
     wake,
     leadExists: async lead => (await ferrets.get(lead as FerretId)) !== undefined,
     settings,
+    filters: new WatchFilters(input.decisions, (what, detail) => kernel.log.warn(`loops: ${what}`, detail)),
     warn: (what, detail) => kernel.log.warn(`loops: ${what}`, detail),
   });
   const service = new WatchService({

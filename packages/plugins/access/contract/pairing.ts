@@ -314,10 +314,42 @@ export const PAIRING_GRANT_SETS = ['full', 'limited'] as const;
 export type PairingGrantSet = (typeof PAIRING_GRANT_SETS)[number];
 export const PairingGrantSetSchema = z.enum(PAIRING_GRANT_SETS);
 
-/** Minting names no device — the redeeming device supplies its own bounded name — only what it will hold. */
-export const PairingCodeMintRequestSchema = z.strictObject({
-  grants: PairingGrantSetSchema.optional(),
-});
+/**
+ * WHAT KIND OF THING a code registers (`docs/pairing.md`, "Workers"): a `device` — a browser a person uses — or a `worker`,
+ * another machine that dials this daemon to be driven. One redemption path, two records: a worker holds NO grant at all
+ * (`NO_DEVICE_GRANTS`), so a registered worker can ask this daemon for nothing.
+ */
+export const PAIRING_KINDS = ['device', 'worker'] as const;
+export type PairingKind = (typeof PAIRING_KINDS)[number];
+export const PairingKindSchema = z.enum(PAIRING_KINDS);
+
+/** What a grant record's `platform` says it is: a browser, or a worker machine. One list, so the two records cannot drift. */
+export const DEVICE_PLATFORMS = ['browser', 'worker'] as const;
+export type DevicePlatform = (typeof DEVICE_PLATFORMS)[number];
+export const DevicePlatformSchema = z.enum(DEVICE_PLATFORMS);
+
+/**
+ * What a mint ANSWERS with: the two sets a request may name, and `none` — the worker's, which no request can ask for.
+ * A request that said `none` is refused by {@link PairingGrantSetSchema}; only a worker kind produces it.
+ */
+export const PairingMintGrantsSchema = z.enum([...PAIRING_GRANT_SETS, 'none']);
+export type PairingMintGrants = z.infer<typeof PairingMintGrantsSchema>;
+
+/**
+ * Minting names no device — the redeeming device supplies its own bounded name — only what it will hold.
+ *
+ * A `worker` code carries no `grants`: a worker holds none, so a request that names a set beside that kind is refused
+ * rather than ignored (a code that says one thing and does another is how a grant gets widened by accident).
+ */
+export const PairingCodeMintRequestSchema = z
+  .strictObject({
+    kind: PairingKindSchema.optional(),
+    grants: PairingGrantSetSchema.optional(),
+  })
+  .refine(
+    request => request.kind !== 'worker' || request.grants === undefined,
+    'a worker code holds no grants, so it cannot name a set',
+  );
 export type PairingCodeMintRequest = z.infer<typeof PairingCodeMintRequestSchema>;
 
 /**
@@ -398,8 +430,11 @@ const mintedFields = z.strictObject({
   /**
    * What the device that redeems this code will hold. Host-facing, like the field above, so a screen
    * can say "this code gives a limited device" beside it. Always present (P45): the daemon echoes what it applied.
+   * `none` for a worker code.
    */
-  grants: PairingGrantSetSchema,
+  grants: PairingMintGrantsSchema,
+  /** What redeeming registers. Absent from a daemon that predates workers, which minted devices only: absent reads as `device`. The daemon always sends it. */
+  kind: PairingKindSchema.optional(),
 });
 
 export const PairingCodeMintResponseSchema = mintedFields.superRefine((value, context) => {
@@ -551,7 +586,7 @@ export const PairedDeviceSchema = z.strictObject({
   id: PairedDeviceIdSchema,
   /** Untrusted text: render as text content only. */
   name: PairingDeviceNameSchema,
-  platform: z.literal('browser'),
+  platform: DevicePlatformSchema,
   createdAt: InstantSchema,
   lastSeenAt: InstantSchema,
   idleExpiresAt: InstantSchema,
