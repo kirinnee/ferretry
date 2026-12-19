@@ -123,11 +123,14 @@ export interface LoginDelivery {
   readonly by?: LoginObserverBy;
 }
 
-/** A one-time code the DAEMON made from a saved 2FA key and typed, then submitted: did it go through? */
+/**
+ * A one-time code typed and submitted, whether the DAEMON made it from a saved 2FA key or the owner typed it: did it go
+ * through? `account` and `factor` are present only for a code made from a saved key (they are what a verdict is kept on).
+ */
 export interface CodeDelivery {
   readonly sessionId: string;
-  readonly account: AccountId;
-  readonly factor: TwoFactorId;
+  readonly account?: AccountId;
+  readonly factor?: TwoFactorId;
   readonly target: InputTarget;
   /** The facts the code was typed on: the page's document, or the terminal's prompt line. */
   readonly facts: InputTargetFacts;
@@ -486,7 +489,7 @@ export class LoginObserver {
   }
 
   /**
-   * CHECKED BY USE: whether a code Ferretry made went through, from the daemon's own looks and nothing the ferret
+   * CHECKED BY USE: whether a submitted code (one Ferretry made, or one the owner typed) went through, from the daemon's own looks and nothing the ferret
    * said. A page: a new document within {@link NAVIGATION_WINDOW_MS} is `true`, none is `false`. A terminal: at the end
    * of that window, the same prompt line again is `false`, any other line is `true`. Kept on the key and answered;
    * `undefined`, with nothing kept, when it cannot tell or the ferret acted on that kind of surface since the write.
@@ -501,7 +504,8 @@ export class LoginObserver {
           ? await this.promptLeft(typed, typed.facts.promptLine)
           : undefined;
     if (worked === undefined || this.tainted(typed.sessionId, kind, typed.deliveredAt)) return undefined;
-    await this.ports.sink.checkedByUse?.(typed.account, typed.factor, worked).catch(() => undefined);
+    if (typed.account !== undefined && typed.factor !== undefined)
+      await this.ports.sink.checkedByUse?.(typed.account, typed.factor, worked).catch(() => undefined);
     return worked;
   }
 

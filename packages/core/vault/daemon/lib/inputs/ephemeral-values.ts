@@ -161,6 +161,16 @@ export class EphemeralValues {
     };
   }
 
+  /**
+   * Lets go NOW of every typed value of `sessionId` held under `label` (a card's id): a code the site rejected is not kept
+   * to be masked or typed again. A secure copy's mask (it carries a `marker`) is never let go here.
+   */
+  release(sessionId: string, label: string): void {
+    const kept = (this.held.get(sessionId) ?? []).filter(entry => entry.marker !== undefined || entry.label !== label);
+    if (kept.length === 0) this.held.delete(sessionId);
+    else this.held.set(sessionId, kept);
+  }
+
   /** Lets go of every value whose window has ended, in every session. */
   purge(): void {
     const now = this.clock.now();

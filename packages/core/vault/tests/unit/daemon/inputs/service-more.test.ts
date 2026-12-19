@@ -538,7 +538,7 @@ describe('a grant that is revoked, a store that fails, and a card that is kept',
     should(ended.message).equal('no picture for that input request');
   });
 
-  it('should take a picture of the page again when a card is opened again for a code', async () => {
+  it('should take a picture of the page again when a fresh card is raised for a rejected code', async () => {
     const w = world({
       facts: page({}, [pageField('code')]),
       accounts: { accounts: [account({ factors: [SEEDED] })], signIns: [site()] },
@@ -559,7 +559,7 @@ describe('a grant that is revoked, a store that fails, and a card that is kept',
     const [again] = await w.service.list(OWNER, SESSION);
 
     should(again?.pictured).be.true();
-    should(w.service.shot(OWNER, SESSION, request.id)).eql({
+    should(w.service.shot(OWNER, SESSION, again?.id as string)).eql({
       pngBase64: 'c2hvdA',
       clip: { x: 0, y: 0, w: 400, h: 200 },
     });

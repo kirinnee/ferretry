@@ -2,15 +2,17 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import type { InputRaise, InputTargetFacts } from '../../../../contract/index.ts';
 import { account, page, pageField, SESSION, SIGN_IN, site, terminal } from './grant-fixtures.ts';
+import { padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
 import { OWNER, refusal, world, type WorldOptions } from './world.ts';
 
 /**
  * A one-time code Ferretry makes from a saved 2FA key and types into a code card ("Use code from Ferretry"): who may
- * ask for it, where it may go, what is done when the code did not go through, and how a card is opened again for the
- * owner to type it. The accounts, the page and the observer are fakes; the service is the real one.
+ * ask for it, where it may go, what is done when the site did not accept the code (W1-18: never sent again, a fresh
+ * request on a new id, a stop after three in ten minutes), and how that fresh card is raised for the owner. The accounts, the page and the observer are fakes; the service is the real one.
  */
 
 const AT = '2026-10-01T00:00:00.000Z';
+const MADE = 'MADE-CODE-7731-NEVER-LEAKS';
 const SEEDED = {
   id: 'tf_0000000000a1',
   kind: 'totp',
@@ -66,7 +68,7 @@ describe('typing a code Ferretry makes', () => {
     should(view.state).equal('pending');
   });
 
-  const MADE = 'MADE-CODE-7731-NEVER-LEAKS';
+  // MADE: file scope below
 
   it('I34 should type a code it made only into the sign-in’s code field, and return it to no result, event or note', async () => {
     const w = world(withKey());
@@ -359,7 +361,7 @@ describe('use it now, right after the owner saved a key', () => {
   });
 });
 
-describe('a code that did not go through', () => {
+describe('a code the site did not accept', () => {
   const typedCode = async (w: ReturnType<typeof world>) => {
     await w.service.raise(SESSION, CODE_RAISE);
     const request = await w.pending();
@@ -368,19 +370,101 @@ describe('a code that did not go through', () => {
     return request;
   };
 
-  it('I172 should open the card again for the owner to type the code, and tell the agent which card to wait on', async () => {
+  it('W1-18 should raise ONE fresh request on a new id for the owner, and tell the agent which card to wait on', async () => {
     const w = world(withKey());
     w.state.codeWorked = false;
 
     const first = await typedCode(w);
-    const [again] = await w.service.list(OWNER, SESSION);
+    const pending = await w.service.list(OWNER, SESSION);
 
     should(w.codesChecked).have.length(1);
-    should(again?.id).equal(first.id);
-    should(again?.state).equal('pending');
-    should(again?.agendaItemId).equal('A2');
-    should(w.cards[1]?.ask).startWith("The saved key's code didn't go through: type the code.");
-    should(w.told.at(-1)).containEql('so the owner is asked to type it on A2. Wait on A2.');
+    should(pending).have.length(1);
+    should(pending[0]?.id).not.equal(first.id);
+    should(pending[0]?.state).equal('pending');
+    should(pending[0]?.agendaItemId).equal('A2');
+    should(w.cards).have.length(2);
+    should(w.cards[1]?.ask).startWith('The last code was not accepted: send a new one.');
+    should(w.cards[1]?.title).equal(w.cards[0]?.title);
+    should(w.told.at(-1)).containEql('is not sent again, so the owner is asked for a new one on A2. Wait on A2.');
+  });
+
+  it('W1-18 should never send the old code again: one write, and the old request answers its first outcome', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+    w.state.fillValue = () => MADE;
+
+    const first = await typedCode(w);
+    const again = await w.service
+      .deliver(SESSION, first.id, w.send(first, useCode({ deliveryId: 'one' })), OWNER)
+      .catch(error => error);
+
+    should(w.writes.map(write => write.values)).eql([[MADE]]);
+    should(again).not.match({ state: 'delivered' });
+  });
+
+  it('W1-18 should let go of the old code at once, so nothing keeps it to mask or type again', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+    w.state.fillValue = () => MADE;
+
+    await typedCode(w);
+
+    should(w.values.heldCount(SESSION)).equal(0);
+    should(w.values.scrubAll(`the page shows ${MADE}`)).containEql(MADE);
+    should(JSON.stringify([w.events, w.audits, w.notes, w.told, w.cards])).not.containEql(MADE);
+  });
+
+  it('W1-18 should stop at the third rejection in ten minutes for one account, asking for nothing more', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+
+    await typedCode(w);
+    const second = await w.pending();
+    await w.service.deliver(SESSION, second.id, w.send(second, useCode()), OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const third = await w.pending();
+    await w.service.deliver(SESSION, third.id, w.send(third, useCode()), OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    should(w.cards).have.length(3);
+    should(await w.service.list(OWNER, SESSION)).eql([]);
+    should(w.told.at(-1)).containEql('three codes were not accepted in ten minutes');
+    should(w.told.at(-1)).containEql('Do not raise another code request');
+  });
+
+  it('W1-18 should count only the last ten minutes, so slow rejections keep asking', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+
+    await typedCode(w);
+    w.clock.ms += 6 * 60_000;
+    const second = await w.pending();
+    await w.service.deliver(SESSION, second.id, w.send(second, useCode()), OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    w.clock.ms += 6 * 60_000;
+    const third = await w.pending();
+    await w.service.deliver(SESSION, third.id, w.send(third, useCode()), OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    should(w.cards).have.length(4);
+    should(await w.service.list(OWNER, SESSION)).have.length(1);
+  });
+
+  it('W1-18 should treat a code the owner typed the same way: checked, and a fresh request when refused', async () => {
+    const w = world(withKey());
+    w.state.codeWorked = false;
+    await w.service.raise(SESSION, CODE_RAISE);
+    const request = await w.pending();
+
+    await w.service.deliver(SESSION, request.id, w.send(request, { padded: padInputValue('654321') }), OWNER);
+    await new Promise(resolve => setTimeout(resolve, 0));
+    const [fresh] = await w.service.list(OWNER, SESSION);
+
+    should(w.codesChecked).have.length(1);
+    should(w.codesChecked[0]).not.have.property('factor');
+    should(fresh?.id).not.equal(request.id);
+    should(w.values.heldCount(SESSION)).equal(0);
+    should(w.cards[1]?.ask).startWith('The last code was not accepted');
   });
 
   it('should leave a code that worked, or could not be told, alone', async () => {
@@ -434,7 +518,7 @@ describe('a code that did not go through', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
 
     should(w.cards).have.length(2);
-    should(w.told.at(-1)).containEql('the code Ferretry made did not go through on %browser:app');
+    should(w.told.at(-1)).containEql('the code was not accepted on %browser:app');
   });
 
   it('I172 should only tell the agent when the target is gone, or when the agenda takes no new card', async () => {
@@ -452,8 +536,8 @@ describe('a code that did not go through', () => {
     await typedCode(gone);
     await typedCode(full);
 
-    should(gone.told.at(-1)).containEql('did not go through on %browser:app');
-    should(full.told.at(-1)).containEql('did not go through on %browser:app');
+    should(gone.told.at(-1)).containEql('was not accepted on %browser:app');
+    should(full.told.at(-1)).containEql('was not accepted on %browser:app');
     should(gone.cards).have.length(1);
     should(full.cards).have.length(1);
   });
@@ -471,8 +555,8 @@ describe('a code that did not go through', () => {
   });
 });
 
-describe('a code that did not go through on a terminal', () => {
-  it('should open the terminal card again without a picture: only a page is pictured', async () => {
+describe('a code the site did not accept on a terminal', () => {
+  it('should raise a fresh terminal card without a picture: only a page is pictured', async () => {
     const w = world({
       facts: terminal({
         foreground: { pid: 11, pgid: 11, comm: 'ssh', argv: 'ssh bastion' },
@@ -495,6 +579,7 @@ describe('a code that did not go through on a terminal', () => {
     await new Promise(resolve => setTimeout(resolve, 0));
     const [again] = await w.service.list(OWNER, SESSION);
 
+    should(again?.id).not.equal(request.id);
     should(again?.state).equal('pending');
     should(again?.agendaItemId).equal('A2');
     should(again?.pictured).be.undefined();
