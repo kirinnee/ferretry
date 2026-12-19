@@ -43,6 +43,12 @@ export const DIALOG_CLEAR_REF = 'warden:dialog-clear';
 /** The second member of a keyed episode that has already been reported failed, so it is journalled once. */
 const FAILED = 'failed';
 
+/**
+ * The second member of a screen of an interactive ferret that was TOLD (the owner heard of it because its state could not be
+ * read). While that episode lasts, a look that finds it held or typing keeps it told, so the notice is not closed and raised again.
+ */
+const TOLD = 'told';
+
 /** How long the pane gets to redraw after the cursor moved, before it is read again. */
 const CURSOR_SETTLE_MS = 200;
 
@@ -66,6 +72,11 @@ const blocksAs = (rule: DialogRule, dialog: ClearableDialogWords, frame: ClearFr
 export interface DialogClearPorts {
   /** The rules in effect right now: the built-in ones the harness plugins provide and the ones the owner taught. */
   rules(): Promise<readonly DialogRule[]>;
+  /**
+   * Whether a rule `rules` returned is a BUILT-IN one (a harness plugin's), not one the owner wrote in `warden-dialogs.yaml`.
+   * The owner's list for an interactive ferret is a list of built-in rules: absent, no rule counts, so none is pressed there.
+   */
+  builtIn?(rule: DialogRule): boolean;
   /** What the ferret is told after `ruleId` declined its prompt (the harness plugin's fixed words), or `undefined`: nothing. */
   nudgeOf?(ruleId: string): string | undefined;
   /** The words of the ferret's dialog, read for this press only (pane text: never logged, stored or told). */
@@ -130,11 +141,12 @@ export class WardenDialogClear {
         }
         // A ferret the owner drives: only the screens on the owner's list (`interactive-gate.ts`), and only while idle.
         const driven = isDriven(watched.mode);
-        if (driven && !interactiveMayPress(rule.id)) {
+        if (driven && !interactiveMayPress(rule.id, this.ports.builtIn?.(rule) === true)) {
           toTell.push(watched);
           continue;
         }
-        if (memory[sessionId]?.[0] === dialog.id) {
+        const toldBefore = memory[sessionId]?.[0] === dialog.id && memory[sessionId]?.[1] === TOLD;
+        if (memory[sessionId]?.[0] === dialog.id && !toldBefore) {
           // Keyed already. Still on screen: the keys failed, and the owner is told once. Gone from it: they worked.
           const frame = await this.ports.frame(sessionId);
           const reported = memory[sessionId]?.[1] === FAILED;
@@ -155,12 +167,23 @@ export class WardenDialogClear {
         }
         if (driven) {
           const verdict = stateAllows(await this.screenStateOf(sessionId));
-          // Held or typing: a person has the screen, so nothing is pressed and nothing is said. Unknown: told, never pressed.
-          if (verdict === 'tell') toTell.push(watched);
+          // Held or typing: a person has the screen, so nothing is pressed and nothing is said, unless the owner was already
+          // told of this very screen: then it stays told (no close and raise again). Unknown: told, never pressed.
+          if (verdict === 'tell' || (verdict === 'wait' && toldBefore)) {
+            toTell.push(watched);
+            next[sessionId] = [dialog.id, TOLD];
+          }
           if (verdict !== 'press') continue;
         }
         const pressed = await this.press(sessionId, dialog, rule, driven);
-        if (pressed === 'stale') continue;
+        if (pressed === 'stale') {
+          // A person took the screen between the look and the key: the told stays told.
+          if (toldBefore) {
+            toTell.push(watched);
+            next[sessionId] = [dialog.id, TOLD];
+          }
+          continue;
+        }
         if (pressed === 'failed') {
           next[sessionId] = [dialog.id, FAILED];
           toTell.push(watched);

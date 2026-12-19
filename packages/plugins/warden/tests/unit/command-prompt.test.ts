@@ -612,8 +612,8 @@ describe('a ferret the owner drives is never typed into', () => {
       should(run.nudges).eql([]);
       should(run.acts).eql([]);
       should(run.events).eql([]);
-      should(run.memory()).eql({});
-      should(run.writes()).equal(0);
+      // With no gate wired the screen is unknown: told, and kept told for its episode (never pressed).
+      should(Object.values(run.memory()).map(entry => entry[1])).eql(['told']);
     });
 });
 
@@ -691,6 +691,34 @@ describe('a ferret the owner drives gets a Yes on a safe command while idle, and
       if ('provenance' in setup) should(last.toTell).eql([dialog]);
       else should(last).eql({ toTell: [dialog], pressed: 0 });
     });
+
+  it('keeps a prompt the owner was told of told while it is held or typing, so its notice is not closed and raised again', async () => {
+    const run = stand({}, { screenState: gate('unknown', 'held', 'typing', 'held').screenState });
+    const dialog = owner();
+    const looks = [];
+    for (let look = 0; look < 4; look += 1) looks.push(await run.prompts.handle([dialog]));
+    should(looks).eql([1, 2, 3, 4].map(() => ({ toTell: [dialog], pressed: 0 })));
+    should(run.pressed).eql([]);
+    should(Object.values(run.memory()).map(entry => entry[1])).eql(['told']);
+  });
+
+  it('says nothing on a held prompt it never told of, and answers a told one once it is idle', async () => {
+    const run = stand({}, { screenState: gate('held', 'unknown', 'idle').screenState });
+    const dialog = owner();
+    should(await run.prompts.handle([dialog])).eql({ toTell: [], pressed: 0 });
+    should(await run.prompts.handle([dialog])).eql({ toTell: [dialog], pressed: 0 });
+    should(await run.prompts.handle([dialog])).eql({ toTell: [], pressed: 1 });
+    should(run.pressed).eql(['Enter']);
+  });
+
+  it('keeps a told prompt told when a person takes the screen between the look and the key', async () => {
+    const run = stand({}, { screenState: gate('unknown', 'idle', 'typing').screenState });
+    const dialog = owner();
+    await run.prompts.handle([dialog]);
+    should(await run.prompts.handle([dialog])).eql({ toTell: [dialog], pressed: 0 });
+    should(run.pressed).eql([]);
+    should(Object.values(run.memory()).map(entry => entry[1])).eql(['told']);
+  });
 
   it('stops before the key when a person starts typing between the look and the key', async () => {
     const run = stand({}, { screenState: gate('idle', 'typing').screenState });

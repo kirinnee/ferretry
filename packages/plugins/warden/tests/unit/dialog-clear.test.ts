@@ -250,6 +250,8 @@ function stand(
   const nudges: { sessionId: string; text: string }[] = [];
   const clear = new WardenDialogClear({
     rules: async () => rules,
+    // Provenance is the rule object: a copy a person wrote by hand is not the built-in one, whatever its id.
+    builtIn: rule => BUILT_IN.includes(rule),
     nudgeOf: ruleId => DIALOG_NUDGES[ruleId],
     ...pane,
     nudge: (sessionId, text) => {
@@ -1086,6 +1088,94 @@ describe('a ferret the owner drives: only the owner’s list, only while idle', 
     // Assert
     should(state.pressed).eql([]);
     should(result.toTell).eql([dialog]);
+  });
+
+  it('should never press a hand-written rule that reuses a listed built-in id (provenance, not the id)', async () => {
+    // Arrange: the same id, the same rows, written in warden-dialogs.yaml: a different rule.
+    const screen = screenOf('claude-settings-error');
+    const imposter = { ...(BUILT_IN.find(rule => rule.id === screen.rule) as DialogRule) };
+    const { state, ports } = fakePane(screen);
+    const gate = states('idle');
+    const { clear } = stand(ports, [imposter], { screenState: gate.port });
+    const dialog = watched(screen, undefined, 'interactive');
+
+    // Act
+    const result = await clear.clear([dialog]);
+
+    // Assert
+    should(state.pressed).eql([]);
+    should(result).eql({ toTell: [dialog], cleared: 0 });
+    should(gate.asked).eql([]);
+  });
+
+  it('should never press in an interactive ferret when the provenance of a rule is not known', async () => {
+    // Arrange
+    const screen = screenOf('claude-settings-error');
+    const { state, ports } = fakePane(screen);
+    const { clear } = stand(ports, BUILT_IN, { screenState: states('idle').port, builtIn: undefined });
+    const dialog = watched(screen, undefined, 'interactive');
+
+    // Act
+    const result = await clear.clear([dialog]);
+
+    // Assert
+    should(state.pressed).eql([]);
+    should(result.toTell).eql([dialog]);
+  });
+
+  it('should keep a screen the owner was told of told while it is held or typing, so its notice is not closed and raised again', async () => {
+    // Arrange
+    const screen = screenOf('claude-settings-error');
+    const { state, ports } = fakePane(screen);
+    const { clear, memory } = stand(ports, BUILT_IN, { screenState: states('unknown', 'held', 'typing', 'held').port });
+    const dialog = watched(screen, undefined, 'interactive');
+
+    // Act
+    const looks = [await clear.clear([dialog])];
+    const afterTold = memory();
+    for (let look = 0; look < 3; look += 1) looks.push(await clear.clear([dialog]));
+
+    // Assert
+    should(looks.map(each => each.toTell)).eql([[dialog], [dialog], [dialog], [dialog]]);
+    should(afterTold).eql({ f1: ['aaaaaaaaaaaaaaaa', 'told'] });
+    should(memory()).eql({ f1: ['aaaaaaaaaaaaaaaa', 'told'] });
+    should(state.pressed).eql([]);
+  });
+
+  it('should say nothing on a held screen the owner was never told of, and answer a told one once it is idle', async () => {
+    // Arrange
+    const screen = screenOf('claude-settings-error');
+    const { state, ports } = fakePane(screen);
+    const { clear, memory } = stand(ports, BUILT_IN, { screenState: states('held', 'unknown', 'idle').port });
+    const dialog = watched(screen, undefined, 'interactive');
+
+    // Act
+    const silent = await clear.clear([dialog]);
+    const told = await clear.clear([dialog]);
+    const answered = await clear.clear([dialog]);
+
+    // Assert
+    should(silent.toTell).eql([]);
+    should(told.toTell).eql([dialog]);
+    should(answered).eql({ toTell: [], cleared: 1 });
+    should(state.pressed).eql(screen.keys);
+    should(memory()).eql({ f1: ['aaaaaaaaaaaaaaaa'] });
+  });
+
+  it('should keep a told screen told when a person takes it between the look and the key', async () => {
+    // Arrange: told on the first look; idle at the look, then typing when the first key is about to go.
+    const screen = screenOf('claude-settings-error');
+    const { state, ports } = fakePane(screen);
+    const { clear } = stand(ports, BUILT_IN, { screenState: states('unknown', 'idle', 'typing').port });
+    const dialog = watched(screen, undefined, 'interactive');
+
+    // Act
+    await clear.clear([dialog]);
+    const second = await clear.clear([dialog]);
+
+    // Assert
+    should(state.pressed).eql([]);
+    should(second.toTell).eql([dialog]);
   });
 
   it('should stop at the next key when a person starts typing mid-answer, and press nothing more', async () => {

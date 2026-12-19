@@ -54,7 +54,7 @@ import { conversationStuckInbox, conversationStuckInput } from './stuck-ports.ts
 import { agendaDialogNotices } from './dialogs.ts';
 import { ownerFacingDialog, watchableDialogs } from './login-ended-dialog.ts';
 import { ferretCommandPrompt } from './command-prompt.ts';
-import { dialogRulesInEffect, ferretClearPane } from './dialog-clear.ts';
+import { dialogRuleSource, ferretClearPane } from './dialog-clear.ts';
 import { ferretScreenState } from './screen-state.ts';
 import { dialogLearnService, dialogRulesView } from './dialog-learn.ts';
 import { builtInDialogRules, type DialogRuleProvision } from './dialog-rules-source.ts';
@@ -742,15 +742,24 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
   const screenStateOf = ferretScreenState(ferrets, {
     accountsHold: id => host.accounts?.()?.ownerHold?.(id),
+    // SIDE terminals only (shells the ferret opened). GAP: Terminals' `of` swallows a failed read to `[]`, so an unreadable
+    // list counts as no side terminal; the ferret's own pane below is the read that fails closed.
     viewers: async id => {
       const open = await terminals()?.of(id as FerretId);
       return open?.reduce((sum, terminal) => sum + terminal.viewers, 0);
     },
+    // The ferret's OWN pane: the app's Console polling it, or a `tmux attach` client. Unreadable (or no Terminals): undefined, held.
+    ownPane: async id => {
+      const read = await terminals()?.paneWatchers(id as FerretId);
+      return read?.kind === 'read' ? read.watchers : undefined;
+    },
     // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
     pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
   });
+  const dialogRules = dialogRuleSource(kernel.config, builtInRules);
   const dialogClear = new WardenDialogClear({
-    rules: dialogRulesInEffect(kernel.config, builtInRules),
+    rules: dialogRules.rules,
+    builtIn: dialogRules.isBuiltIn,
     screenState: screenStateOf,
     nudgeOf: ruleId => builtInRules.nudgeOf(ruleId),
     ...ferretClearPane(ferrets),

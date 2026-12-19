@@ -3,6 +3,7 @@ import should from 'should';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { fakeRuntimes } from '@ferretry/plugin-runtimes/contract/testing';
+import type { PaneWatchers } from '@ferretry/plugin-terminals/contract';
 import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import { findAll } from '../../daemon/ask-reads.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
@@ -47,7 +48,11 @@ const PLAN = {
 function world(options: {
   readonly mode: 'auto' | 'interactive';
   readonly screen: typeof SETTINGS;
-  readonly person?: 'viewing' | 'typing';
+  /**
+   * Who is at the ferret: a SIDE terminal open on a shell it opened, a person's keys in its pane, the app's Console open on
+   * its own pane (no key pressed), a raw `tmux attach` client, or the own-pane read failing (an unreadable answer, or a throw).
+   */
+  readonly person?: 'side-terminal' | 'typing' | 'console' | 'tmux-client' | 'unreadable' | 'throws';
 }) {
   const fake = fakeKernel({ config: wardenConfig({ enabled: true }), start: '2026-12-19T18:00:00.000Z' });
   const ferrets = new FakeFerrets();
@@ -100,7 +105,20 @@ function world(options: {
     createdAt: '2026-12-19T17:00:00.000Z' as never,
     lastActivityAt: '2026-12-19T17:00:00.000Z' as never,
   };
-  const terminals = fakeTerminals(options.person === 'viewing' ? [view] : [], {});
+  // What Terminals says of the ferret's OWN pane: the Console's polling lease plus every person's tmux client.
+  const own: Record<string, PaneWatchers> = {};
+  if (options.person === 'console' || options.person === 'tmux-client') own.f1 = { kind: 'read', watchers: 1 };
+  if (options.person === 'unreadable') own.f1 = { kind: 'unreadable', reason: 'tmux did not answer' };
+  const base = fakeTerminals(options.person === 'side-terminal' ? [view] : [], { watchers: own });
+  const terminals =
+    options.person === 'throws'
+      ? {
+          ...base,
+          paneWatchers: async (): Promise<PaneWatchers> => {
+            throw new Error('terminals is gone');
+          },
+        }
+      : base;
   const { asks } = wardenAsks();
   const subsystem = createWardenSubsystem({
     kernel: fake.kernel,
@@ -118,6 +136,8 @@ function world(options: {
   const disarm = subsystem.arm();
   return {
     pane,
+    /** Who is looking at the ferret's own pane now (the Console closes, a client detaches). */
+    own,
     /** Lets `looks` dialog looks pass, each one settled before the next. */
     look: async (looks = 1): Promise<void> => {
       for (let at = 0; at < looks; at += 1) {
@@ -162,8 +182,15 @@ describe('an interactive ferret, through the real Warden', () => {
     w.stop();
   });
 
-  for (const person of ['viewing', 'typing'] as const)
-    it(`should type nothing, ever, and say nothing while a person is ${person}`, async () => {
+  for (const [person, what] of [
+    ['side-terminal', 'has a side terminal of the ferret open'],
+    ['typing', 'is typing in the ferret’s pane'],
+    ['console', 'has the ferret’s own Console open and is only reading (no key)'],
+    ['tmux-client', 'has a raw tmux client attached to the ferret’s session'],
+    ['unreadable', 'might have the ferret’s own pane open (the read answered it could not tell)'],
+    ['throws', 'might have the ferret’s own pane open (the read threw)'],
+  ] as const)
+    it(`should type nothing, ever, and say nothing while a person ${what}`, async () => {
       // Arrange
       const w = world({ mode: 'interactive', screen: SETTINGS, person });
 
@@ -176,9 +203,26 @@ describe('an interactive ferret, through the real Warden', () => {
       w.stop();
     });
 
+  it('should answer the screen the look after the person leaves the Console, and not before', async () => {
+    // Arrange
+    const w = world({ mode: 'interactive', screen: SETTINGS, person: 'console' });
+
+    // Act
+    await w.look(3);
+    const whileOpen = [...w.pane.pressed];
+    w.own.f1 = { kind: 'read', watchers: 0 };
+    await w.look(3);
+
+    // Assert
+    should(whileOpen).eql([]);
+    should(w.pane.pressed).eql(['Down', 'Down', 'Enter']);
+    should(await w.notices()).eql([]);
+    w.stop();
+  });
+
   it('should answer the same screen in an autonomous ferret as before, held or not', async () => {
     // Arrange
-    const w = world({ mode: 'auto', screen: SETTINGS, person: 'viewing' });
+    const w = world({ mode: 'auto', screen: SETTINGS, person: 'console' });
 
     // Act
     await w.look(3);

@@ -14,7 +14,7 @@ import { CLAUDE_DIALOG_RULES, CODEX_DIALOG_RULES } from '../support/dialog-rules
 
 /** The owner's list of what Warden answers in a ferret the owner drives (design 16 Dec 2026), read as data. */
 
-const CLEAR: ScreenFacts = { accountsHold: false, viewers: 0, pages: 0, typing: false };
+const CLEAR: ScreenFacts = { accountsHold: false, viewers: 0, watchers: 0, pages: 0, typing: false };
 
 describe('the list', () => {
   it('should hold the design’s seven items, in order, each named once', () => {
@@ -45,7 +45,7 @@ describe('the list', () => {
         for (const id of answer.reader.ruleIds) should(provided.has(id)).equal(true);
   });
 
-  it('should press a listed rule and never an unlisted one, a hook-trust rule, the owner’s own list or a taught id', () => {
+  it('should press a listed BUILT-IN rule and never an unlisted one, a hook-trust rule, a taught id or a taught rule that reuses a listed id', () => {
     // Assert
     for (const id of [
       'claude-mcp-servers',
@@ -55,9 +55,12 @@ describe('the list', () => {
       'codex-update',
       'codex-model-successor',
     ])
-      should(interactiveMayPress(id)).equal(true);
+      should(interactiveMayPress(id, true)).equal(true);
     for (const id of ['claude-dangerous-rm', 'codex-hooks-review', 'codex-hooks-list', 'taught-anything', ''])
-      should(interactiveMayPress(id)).equal(false);
+      should(interactiveMayPress(id, true)).equal(false);
+    // The same ids written by hand in the owner's `warden-dialogs.yaml` are not the built-in rules the list is about.
+    for (const id of ['claude-mcp-servers', 'codex-update', 'codex-model-successor'])
+      should(interactiveMayPress(id, false)).equal(false);
   });
 
   it('should read a ferret as the owner’s unless it is known to be autonomous', () => {
@@ -79,8 +82,18 @@ describe('the screen state', () => {
     should(screenState({ ...CLEAR, accountsHold: true })).equal('held');
     should(screenState({ ...CLEAR, viewers: 1 })).equal('held');
     should(screenState({ ...CLEAR, pages: 2 })).equal('held');
-    should(screenState({ accountsHold: true, viewers: undefined, pages: undefined, typing: undefined })).equal('held');
+    should(screenState({ ...CLEAR, watchers: 1 })).equal('held');
+    should(
+      screenState({ accountsHold: true, viewers: undefined, watchers: 0, pages: undefined, typing: undefined }),
+    ).equal('held');
     should(screenState({ ...CLEAR, viewers: 1, typing: true })).equal('held');
+  });
+
+  it('should be held, not unknown, when the ferret’s own pane could not be read for who is looking at it', () => {
+    // Assert
+    should(screenState({ ...CLEAR, watchers: undefined })).equal('held');
+    should(screenState({ ...CLEAR, watchers: undefined, typing: true })).equal('held');
+    should(stateAllows(screenState({ ...CLEAR, watchers: undefined }))).equal('wait');
   });
 
   it('should be typing when only a person’s keys were seen', () => {
@@ -112,6 +125,7 @@ describe('the screen state of a real ferret', () => {
   const readers = (over: Partial<Parameters<typeof ferretScreenState>[1]> = {}) => ({
     accountsHold: () => false as boolean | undefined,
     viewers: async () => 0 as number | undefined,
+    ownPane: async () => 0 as number | undefined,
     pages: async () => 0 as number | undefined,
     ...over,
   });
@@ -129,6 +143,29 @@ describe('the screen state of a real ferret', () => {
     should(await ferretScreenState(ferretsWith(seen(false)), readers({ accountsHold: () => true }))('f1')).equal(
       'held',
     );
+  });
+
+  it('should be held when the Console is open or a tmux client is attached on the ferret’s own pane, typing or not', async () => {
+    // Assert
+    should(await ferretScreenState(ferretsWith(seen(false)), readers({ ownPane: async () => 1 }))('f1')).equal('held');
+    should(await ferretScreenState(ferretsWith(seen(false)), readers({ ownPane: async () => 2 }))('f1')).equal('held');
+  });
+
+  it('should be held, never idle, when the read of the ferret’s own pane failed or threw', async () => {
+    // Assert
+    should(await ferretScreenState(ferretsWith(seen(false)), readers({ ownPane: async () => undefined }))('f1')).equal(
+      'held',
+    );
+    should(
+      await ferretScreenState(
+        ferretsWith(seen(false)),
+        readers({
+          ownPane: async () => {
+            throw new Error('tmux gone');
+          },
+        }),
+      )('f1'),
+    ).equal('held');
   });
 
   it('should be unknown when the pane, the terminals, the pages or Accounts could not be read', async () => {

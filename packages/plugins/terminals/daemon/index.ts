@@ -86,7 +86,7 @@ import { KernelTmuxProcess, TMUX_PROGRAM } from './adapters/tmux/kernel-tmux-pro
 import { ServerScopedTmuxProcess } from './adapters/tmux/server-scoped-tmux-process.ts';
 import { TmuxServerScopeSlot } from './lib/cgroups/tmux-server.ts';
 import { TmuxRunner, ferretTmuxSession } from './adapters/tmux/tmux-runner.ts';
-import { TypingHold } from './lib/session/console/index.ts';
+import { ConsoleWatch, TypingHold } from './lib/session/console/index.ts';
 import { paneProcessHost } from './adapters/tmux/pane-process-host.ts';
 import { tmuxAvailabilityDoctor } from './adapters/tmux/tmux-availability-check.ts';
 import { RealHarnessLaunchGuard } from './adapters/tmux/harness-launch-guard.ts';
@@ -381,6 +381,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     : ferrets.effectiveLimits?.bind(ferrets);
   // ONE hold for the daemon: the Console's keys stamp it, the runner's pane look reads it (the draft guard's `typing`).
   const typing = new TypingHold(nowMs);
+  // ...and the Console's polling lease: a live read of a ferret's pane is the only trace an open Console leaves.
+  const consoleWatch = new ConsoleWatch(nowMs);
   const processes = buildProcesses({
     kernel,
     tmux,
@@ -388,6 +390,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     serverScope,
     socketPath,
     typing,
+    watch: consoleWatch,
     ferrets,
     ...(effectiveLimits === undefined ? {} : { limits: effectiveLimits }),
     paneOf: async ferret => await panes.of(ferret),
@@ -900,6 +903,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     // The Warden's looks at a ferret's own pane: read only, through the attach proof (`lib/session/pane-look.ts`).
     liveness: async ferret => await processes.look.liveness(ferret).catch(() => ({})),
     paneBrowsers: async ferret => await processes.look.browsers(ferret),
+    // Who has the ferret's OWN pane open: the Console's polling lease and any person's tmux client (read only).
+    paneWatchers: async ferret => await processes.look.watchers(ferret),
     // Re-proved fresh just before Browsers signals one: anything it cannot prove is not that browser.
     paneBrowserStill: async (ferret, browser) =>
       await processes.look.still(ferret, browser).catch(() => ({ still: false as const, why: 'not-proved' as const })),
@@ -918,6 +923,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       'GET /v1/ferrets/:ferretId/snapshot': async (call: CallContext) =>
         await snapshotRoute(call, ferrets, {
           capture: async (ferret, extent, ink) => {
+            // An open Console polls this every 3 s: the lease the Warden's "held" reads (a hold refusing the read still counts).
+            consoleWatch.read(ferret);
             const pane = await panes.of(ferret as FerretId);
             if (pane === undefined) return undefined;
             const answer = await kernel.act(targetRef('terminal', pane.paneId), 'read', async () => {

@@ -69,6 +69,9 @@ export const COMMAND_PROMPT_REF = 'warden:command-prompt';
 /** The second member of an episode that is the owner's to answer: kept so a look never re-judges it or waits it out again. */
 const OWNERS = 'owners';
 
+/** The second member of an owner's-ferret prompt the owner was TOLD of (its state could not be read): kept told while it is held or typing, so the notice is not closed and raised again. */
+const TOLD = 'told';
+
 /** How long the pane gets to redraw after our key before it is read again. */
 const SETTLE_MS = 300;
 
@@ -318,6 +321,7 @@ export class WardenCommandPrompts {
     if (read === undefined || read.tool !== 'Bash') return { ...mine, tell: true };
     if (read.id !== watched.dialog.id) return mine;
     const episode = await episodeOf(read, this.ports.fingerprint);
+    const toldBefore = kept?.[0] === episode && kept[1] === TOLD;
     const frame = await this.ports.frame(sessionId);
     if (frame === undefined) return mine;
     // A Bash record the frame does not show (a title or rule in the command, a changed pane) is never parked on in silence:
@@ -343,13 +347,30 @@ export class WardenCommandPrompts {
     if (driven) {
       // Held or typing: a person has the screen, nothing pressed, nothing said. Unknown: told, never pressed.
       const verdict = stateAllows(await this.screenStateOf(sessionId));
-      if (verdict === 'tell') return { ...mine, tell: true };
-      if (verdict === 'wait') return mine;
+      if (verdict === 'tell') {
+        next[sessionId] = [episode, TOLD];
+        return { ...mine, tell: true };
+      }
+      if (verdict === 'wait') return toldBefore ? this.stillTold(sessionId, episode, next) : mine;
     }
     const judged = await this.judge(sessionId, read, await this.ports.task?.(sessionId));
     // The owner's prompt that is not judged safe is theirs: never an Esc, never a hint.
     if (driven && !judged.safe) return this.theOwners(sessionId, episode, next);
-    return await this.answer(watched, read, judged, episode, next, driven);
+    const answered = await this.answer(watched, read, judged, episode, next, driven);
+    // A person took the screen between the look and the key: what was told stays told.
+    return driven && toldBefore && !answered.tell && answered.pressed === 0
+      ? this.stillTold(sessionId, episode, next)
+      : answered;
+  }
+
+  /** A screen the owner was told of, now held or typing: stays told for its episode. */
+  private stillTold(
+    sessionId: string,
+    episode: string,
+    next: Record<string, readonly string[]>,
+  ): { readonly tell: boolean; readonly pressed: number } {
+    next[sessionId] = [episode, TOLD];
+    return { tell: true, pressed: 0 };
   }
 
   /** A prompt of the owner's ferret that Warden may not answer: kept as the owner's for its episode, and told (once, by the notice path). */
