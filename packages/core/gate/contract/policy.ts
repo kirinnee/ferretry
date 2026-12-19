@@ -21,6 +21,7 @@ export const CAPABILITY_NAMES = [
   'secrets',
   'sharing',
   'voice',
+  'device',
 ] as const;
 export type CapabilityName = (typeof CAPABILITY_NAMES)[number];
 
@@ -41,6 +42,7 @@ export const CAPABILITIES = {
   secrets: capability('secrets'),
   sharing: capability('sharing'),
   voice: capability('voice'),
+  device: capability('device'),
 } as const satisfies { readonly [K in CapabilityName]: CapabilityRef<K> };
 
 export const CapabilityNameSchema = z.enum(CAPABILITY_NAMES);
@@ -70,6 +72,8 @@ const grantsWhere = (grant: (name: CapabilityName) => CapabilityGrant): Capabili
 
 /** Today's daemon-wide default: everything granted; the owner narrows (docs/grants.md, permissive by default). */
 export const DEFAULT_CAPABILITY_GRANTS: CapabilityGrants = grantsWhere(() => ({ use: true, configure: true }));
+/** A worker machine: nothing at all. It dials in to be driven and holds no authority over this daemon (docs/pairing.md). */
+export const NO_DEVICE_GRANTS: CapabilityGrants = grantsWhere(() => ({ use: false, configure: false }));
 /** A limited device: the fleet to use, nothing else (today's `LIMITED_DEVICE_GRANTS`). */
 export const LIMITED_DEVICE_GRANTS: CapabilityGrants = grantsWhere(name => ({
   use: name === 'fleet',
@@ -105,6 +109,7 @@ export const CAPABILITY_NOUNS: Readonly<Record<CapabilityName, string>> = {
   secrets: 'the secret store',
   sharing: 'catalog sharing',
   voice: 'speech and voice',
+  device: 'phone screens on workers',
 };
 
 /** The `use` capabilities that ask a step-up when governed (today's `STEP_UP_USE_CAPABILITIES`). */
@@ -114,6 +119,7 @@ export const STEP_UP_USE_CAPABILITIES: readonly CapabilityName[] = [
   'pairing',
   'secrets',
   'sharing',
+  'device',
 ];
 
 // ─── remedies and audit kinds ─────────────────────────────────────────────────────────────────────────────────────
@@ -129,6 +135,8 @@ export const AUDIT_KIND_NAMES = [
   'device.paired',
   'device.revoked',
   'device.expired',
+  'worker.registered',
+  'worker.revoked',
   'pairing.code-minted',
   'pairing.refused',
   'session.opened',
@@ -211,6 +219,8 @@ export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switch
   'device.paired',
   'device.revoked',
   'device.expired',
+  'worker.registered',
+  'worker.revoked',
   'device.key-rotated',
   'passkey.registered',
   'grants.changed',
@@ -243,6 +253,7 @@ export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switch
 
 export const STEP_UP_ACT_NAMES = [
   'add-device',
+  'register-worker',
   'widen-device',
   'enable-agent-control',
   'loosen-config',
@@ -261,6 +272,9 @@ export const STEP_UP_ACT_NAMES = [
   'test-browser-proxy',
   'show-sign-in-plans',
   'approve-connector',
+  'approve-plugin',
+  'approve-account-default',
+  'relocate-ferret',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -276,6 +290,7 @@ const act = <const N extends StepUpActName>(name: N): StepUpActRef<N> =>
  */
 export const STEP_UP_ACTS = {
   addDevice: act('add-device'),
+  registerWorker: act('register-worker'),
   widenDevice: act('widen-device'),
   enableAgentControl: act('enable-agent-control'),
   loosenConfig: act('loosen-config'),
@@ -294,6 +309,9 @@ export const STEP_UP_ACTS = {
   testBrowserProxy: act('test-browser-proxy'),
   showSignInPlans: act('show-sign-in-plans'),
   approveConnector: act('approve-connector'),
+  approvePlugin: act('approve-plugin'),
+  approveAccountDefault: act('approve-account-default'),
+  relocateFerret: act('relocate-ferret'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -309,6 +327,8 @@ export const STEP_UP_ACTS_EVERY_CALLER = [
   STEP_UP_ACTS.approveSignInRule,
   STEP_UP_ACTS.approvePasteRule,
   STEP_UP_ACTS.allowProfileTargets,
+  STEP_UP_ACTS.approvePlugin,
+  STEP_UP_ACTS.approveAccountDefault,
 ] as const;
 export type EveryCallerStepUpAct = (typeof STEP_UP_ACTS_EVERY_CALLER)[number];
 /** An act the machine itself (its admin token, local) is never asked to prove. */
@@ -334,6 +354,21 @@ export const TwoFactorStageIdSchema = stage('st', '2FA key');
 export const TaskPlanStageIdSchema = stage('tps', 'task-plan approval');
 export const SignInRuleStageIdSchema = stage('srs', 'standing rule');
 export const PasteRuleStageIdSchema = stage('prs', 'paste rule');
+/**
+ * What an `approve-account-default` proof is bound to: `ad_` and 24 hex digits of the SHA-256 of the one default being put
+ * in effect (its scope, place, key and account). Nothing is staged: the daemon derives it from the request and names it in
+ * the 403, so a proof for one default sets that default only.
+ */
+export const AccountDefaultSubjectSchema = stage('ad', 'account default');
+/**
+ * What an `approve-plugin` proof is bound to: the plugin's id and the SHA-256 of the folder the owner read, `<id>@<hash>`.
+ * Nothing is staged: the hash IS the thing approved, so a proof for one version approves that version of that plugin only.
+ */
+export const PluginApprovalSubjectSchema = z.custom<`${string}@${string}`>(
+  value =>
+    typeof value === 'string' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*@[0-9a-f]{64}$/u.test(value) && value.length <= 105,
+  'a plugin approval is <plugin id>@<64 hex digits of its hash>',
+);
 
 /** Today's `STEP_UP_SUBJECTS`: one kind of stage per every-caller act. */
 export const STEP_UP_SUBJECTS = {
@@ -342,6 +377,8 @@ export const STEP_UP_SUBJECTS = {
   'approve-sign-in-rule': SignInRuleStageIdSchema,
   'approve-paste-rule': PasteRuleStageIdSchema,
   'allow-profile-targets': PasteRuleStageIdSchema,
+  'approve-plugin': PluginApprovalSubjectSchema,
+  'approve-account-default': AccountDefaultSubjectSchema,
 } as const;
 type SubjectSchemas = typeof STEP_UP_SUBJECTS;
 /** The stage id an every-caller act's proof is bound to. */
@@ -352,6 +389,10 @@ export type StepUpSubjectOf<A extends EveryCallerStepUpAct> =
 export const STEP_UP_REQUIRED_CODE = 'grant_step_up_required' as const;
 /** The error code when the unlock is on and this holder has not unlocked. */
 export const UNLOCK_REQUIRED_CODE = 'unlock_required' as const;
+/** A worker machine called a route that is not a worker route (`403 worker_not_admitted`). */
+export const WORKER_NOT_ADMITTED_CODE = 'worker_not_admitted' as const;
+/** Anyone but a worker machine called a worker route (`403 worker_only`). */
+export const WORKER_ONLY_CODE = 'worker_only' as const;
 /** A person route refused to a ferret (`403 owner_only`). */
 export const OWNER_ONLY_CODE = 'owner_only' as const;
 /** Today's `ownerOnlyWords`. */

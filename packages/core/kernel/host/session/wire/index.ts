@@ -17,5 +17,6 @@ export * from './tunnel-request.ts';
 export * from './catalog-signature.ts';
 export * from './secret-offer.ts';
 export * from './link-store.ts';
+export * from './link.ts';
 export * from './relocate-offer.ts';
 export * from './sync-frames.ts';

@@ -1,17 +1,10 @@
-/**
- * THE SIDE PANEL'S TWO ROWS READ AS TWO LEVELS, in a real browser over the real ferret page: the GROUPS (Live, Work, Setup,
- * Stats) are one quiet segmented control whose active segment is raised, with no outline; the TABS under them are plain text with
- * a 2px accent underline on the active one and no pill; the "+" sits on the groups' own centre line; and the row's own paint is
- * one flat surface. Light and dark, at 390 and 1280. A phone (390) keeps its own chip row (`phone-tab-row.tsx`), which this change does not touch: there the test only keeps the shot and checks the column's group control is absent. 768 is the narrowest width that still draws the column's own two rows, so it stands in for "narrow".
- *
- * Set `FY_SIDE_TABS_SHOTS_DIR` (and `FY_SIDE_TABS_SHOT_LABEL`, e.g. `before` / `after`) to keep `<label>-<viewport>-<mode>.png`.
- */
+/** One thin instance row with one neutral selection cue, plus Info/Runtime reach in both layouts. */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { COMPACT_LAYOUT } from '@ferretry/plugin-layouts/contract';
-import type { Browser } from 'playwright-core';
+import type { Browser, Page } from 'playwright-core';
 import { sceneBuilder, sharedChromium } from '../support/browser/index.ts';
 
 setDefaultTimeout(60_000);
@@ -73,29 +66,16 @@ const VIEWPORTS = [
 const MODES = ['light', 'dark'] as const;
 const ASIDE = '[data-ferret-side]';
 
-interface Look {
-  readonly groupOutline: string;
-  readonly groupBorder: string;
-  readonly groupShadow: string;
-  readonly groupFill: string;
-  readonly trackFill: string;
-  readonly idleGroupShadow: string;
-  readonly tabUnderline: string;
-  readonly tabUnderlineColour: string;
-  readonly accent: string;
-  readonly tabBorderTop: string;
-  readonly tabFill: string;
-  readonly idleTabUnderline: string;
-  readonly groupSize: string;
-  readonly tabSize: string;
-  readonly plusMid: number;
-  readonly trackMid: number;
-}
+const openMorePanel = async (tab: Page, label: string): Promise<void> => {
+  await tab.locator('[data-phone-new-tab]').click();
+  await tab.getByRole('menuitem', { name: 'More panels…', exact: true }).click();
+  await tab.getByRole('menuitem', { name: label, exact: true }).click();
+};
 
-for (const viewport of VIEWPORTS) {
+for (const viewport of VIEWPORTS)
   for (const mode of MODES) {
-    describe(`the side panel's tab rows, ${viewport.name} ${mode}`, () => {
-      it('draws the groups as a quiet segmented control and the tabs as underlined text', async () => {
+    describe(`the instance row, ${viewport.name} ${mode}`, () => {
+      it('uses one neutral fill, a thin single row and a visible close inside the selected pill', async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           colorScheme: mode,
@@ -110,86 +90,64 @@ for (const viewport of VIEWPORTS) {
         const tab = await context.newPage();
         tab.setDefaultTimeout(15_000);
         try {
-          await tab.goto(`${origin}/d/ws/ferrets/zoe/chat?theme=studio-${mode}&agenda=off&asks=0`);
-          if (viewport.phone) {
-            await tab.waitForSelector('[data-phone-chip]', { timeout: 20_000 });
-            await tab.waitForTimeout(250);
-            if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${label}-${viewport.name}-${mode}.png`) });
-            expect(await tab.locator('[data-tab-groups]').count(), 'a phone draws no group control').toBe(0);
-            return;
+          await tab.goto(`${origin}/d/ws/ferrets/zoe/chat?theme=studio-${mode}&agenda=off&asks=0&instances=1`);
+          if (!viewport.phone) {
+            await tab.waitForSelector('[data-side-toggle]:visible', { timeout: 20_000 });
+            await tab.locator('[data-side-toggle]:visible').click();
           }
-          await tab.waitForSelector('[data-side-toggle]:visible', { timeout: 20_000 });
-          await tab.locator('[data-side-toggle]:visible').click();
-          await tab.waitForSelector(`${ASIDE} [role="tab"]`);
+          await tab.locator('[data-phone-new-tab]').click();
+          await tab.getByRole('menuitem', { name: 'Queue', exact: true }).click();
           await tab.waitForFunction(() => document.querySelector('[data-loading]') === null);
-          await tab.waitForTimeout(250);
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${label}-${viewport.name}-${mode}.png`) });
-          const look = await tab.evaluate((aside): Look => {
-            const box = (element: Element): DOMRect => element.getBoundingClientRect();
-            const group = document.querySelector(`${aside} [data-tab-group][aria-pressed="true"]`) as HTMLElement;
-            const idleGroup = document.querySelector(`${aside} [data-tab-group][aria-pressed="false"]`) as HTMLElement;
-            const track = group.parentElement as HTMLElement;
-            const active = document.querySelector(`${aside} [role="tab"][aria-selected="true"]`) as HTMLElement;
-            const idle = document.querySelector(`${aside} [role="tab"][aria-selected="false"]`) as HTMLElement;
-            const plus = document.querySelector(`${aside} [data-phone-new-tab]`) as HTMLElement;
-            const g = getComputedStyle(group);
+          const look = await tab.evaluate(() => {
+            const row = document.querySelector('[data-side-tab-row]') as HTMLElement;
+            const active = row.querySelector('[role="tab"][aria-selected="true"]') as HTMLElement;
+            const idle = row.querySelector('[role="tab"][aria-selected="false"]') as HTMLElement;
+            const pill = active.closest('[data-instance-pill]') as HTMLElement;
+            const close = pill.querySelector('[data-close-instance]') as HTMLElement;
+            const list = row.querySelector('[data-tab-list]') as HTMLElement;
+            const plus = row.querySelector('[data-phone-new-tab]') as HTMLElement;
             const t = getComputedStyle(active);
-            const probe = document.createElement('i');
-            probe.style.color = 'var(--accent)';
-            document.body.append(probe);
-            const accent = getComputedStyle(probe).color;
-            probe.remove();
+            const bounds = (node: HTMLElement) => node.getBoundingClientRect();
             return {
-              groupOutline: `${g.outlineStyle} ${g.outlineWidth}`,
-              groupBorder: g.borderTopWidth,
-              groupShadow: g.boxShadow,
-              groupFill: g.backgroundColor,
-              trackFill: getComputedStyle(track).backgroundColor,
-              idleGroupShadow: getComputedStyle(idleGroup).boxShadow,
-              tabUnderline: t.borderBottomWidth,
-              tabUnderlineColour: t.borderBottomColor,
-              accent,
-              tabBorderTop: t.borderTopWidth,
-              tabFill: t.backgroundColor,
-              idleTabUnderline: getComputedStyle(idle).borderBottomColor,
-              groupSize: getComputedStyle(group).fontSize,
-              tabSize: t.fontSize,
-              plusMid: box(plus).top + box(plus).height / 2,
-              trackMid: box(track).top + box(track).height / 2,
+              fill: t.backgroundColor,
+              idleFill: getComputedStyle(idle).backgroundColor,
+              border: t.borderBottomColor,
+              shadow: t.boxShadow,
+              ink: t.color,
+              idleInk: getComputedStyle(idle).color,
+              height: bounds(row).height,
+              controlHeight: bounds(active).height,
+              plusMid: bounds(plus).top + bounds(plus).height / 2,
+              pillMid: bounds(pill).top + bounds(pill).height / 2,
+              closeRight: bounds(close).right,
+              listRight: bounds(list).right,
+              gap: bounds(plus).left - bounds(list).right,
+              overflow: getComputedStyle(list).overflowX,
             };
-          }, ASIDE);
-          // GROUPS: no outline of any kind on the active segment (no border, no inset ring), raised and filled apart from the track.
-          expect(look.groupBorder, 'no border on the active group').toBe('0px');
-          expect(look.groupOutline, 'no outline on the active group').toMatch(/^none /);
-          expect(look.groupShadow, 'no 1px ring: the segment is raised, not outlined').not.toMatch(/inset/);
-          expect(look.groupShadow, 'the active segment is raised').not.toBe('none');
-          expect(look.groupFill, 'raised on the surface, apart from the track').not.toBe(look.trackFill);
-          expect(look.trackFill, 'the track is a filled one').not.toBe('rgba(0, 0, 0, 0)');
-          expect(look.idleGroupShadow, 'an idle segment is flat').toBe('none');
-          // TABS: no pill, a 2px accent underline on the active one only, smaller type than the groups.
-          expect(look.tabUnderline, 'the active tab has a 2px underline').toBe('2px');
-          expect(look.tabUnderlineColour, 'in the accent').toBe(look.accent);
-          expect(look.tabBorderTop, 'only an underline, no box').toBe('0px');
-          expect(look.tabFill, 'no pill fill').toBe('rgba(0, 0, 0, 0)');
-          expect(look.idleTabUnderline, 'an idle tab has no underline colour').toBe('rgba(0, 0, 0, 0)');
-          expect(Number.parseFloat(look.tabSize), 'tabs are smaller than groups').toBeLessThan(
-            Number.parseFloat(look.groupSize),
-          );
-          // "+" is on the segments' centre line.
-          expect(Math.abs(look.plusMid - look.trackMid), 'the + is centred on the groups').toBeLessThanOrEqual(1);
+          });
+          expect(await tab.locator('[data-tab-groups]').count()).toBe(0);
+          expect(look.fill, 'selection uses the neutral fill').not.toBe(look.idleFill);
+          expect(look.border, 'no accent underline').toBe('rgba(0, 0, 0, 0)');
+          expect(look.shadow, 'no extra selection ring').toBe('none');
+          expect(look.ink, 'no second selection cue in the ink').toBe(look.idleInk);
+          expect(look.height).toBeLessThanOrEqual(look.controlHeight + 6);
+          expect(look.closeRight).toBeLessThanOrEqual(look.listRight + 0.5);
+          expect(look.gap).toBeGreaterThanOrEqual(4);
+          expect(look.gap).toBeLessThanOrEqual(6.5);
+          expect(look.overflow).toBe('auto');
+          expect(Math.abs(look.plusMid - look.pillMid)).toBeLessThanOrEqual(1);
+          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${label}-${viewport.name}-${mode}.png`) });
         } finally {
           await context.close();
         }
       });
     });
   }
-}
 
 for (const viewport of [VIEWPORTS[0], VIEWPORTS[2]]) {
   for (const mode of MODES) {
     describe(`Info lives in the side panel, ${viewport.name} ${mode}`, () => {
-      it('Options › Info opens the side panel on Setup › Info, and no overlay is drawn', async () => {
+      it('Options › Info opens its own instance, and no overlay is drawn', async () => {
         const context = await browser.newContext({
           viewport: { width: viewport.width, height: viewport.height },
           colorScheme: mode,
@@ -215,12 +173,9 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS[2]]) {
               'true',
             );
           } else {
-            expect(
-              await tab.locator(`${ASIDE} [data-tab-group][aria-pressed="true"]`).innerText(),
-              'the Setup group',
-            ).toBe('Setup');
+            expect(await tab.locator('[data-tab-groups]').count()).toBe(0);
             expect(await tab.locator(`${ASIDE} [role="tab"][aria-selected="true"]`).innerText()).toBe('Info');
-            expect(await tab.locator(`${ASIDE} [role="tab"]`).allInnerTexts()).toContain('Runtime');
+            expect(await tab.getByRole('tab', { name: 'Runtime', exact: true }).count()).toBe(0);
           }
           expect(await tab.locator('[data-info-row="Name"]').count(), 'the rows are drawn').toBe(1);
           expect(await tab.locator('[data-info-frame], [data-info-close], .fy-info-frame').count(), 'no overlay').toBe(
@@ -231,7 +186,7 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS[2]]) {
           if (shotsDir !== '')
             await tab.screenshot({ path: join(shotsDir, `${label}-info-${viewport.name}-${mode}.png`) });
           if (!viewport.phone) {
-            await tab.locator(`${ASIDE} [role="tab"]`, { hasText: 'Runtime' }).click();
+            await openMorePanel(tab, 'Runtime');
             await tab.waitForSelector('[data-info-panel][data-info-tab="runtime"]', { state: 'visible' });
             if (shotsDir !== '')
               await tab.screenshot({ path: join(shotsDir, `${label}-info-runtime-${viewport.name}-${mode}.png`) });
@@ -274,15 +229,15 @@ for (const viewport of [VIEWPORTS[0], VIEWPORTS[2]]) {
           expect(await tab.locator('[data-info-toggle]').count(), 'the Options › Info row is offered').toBe(1);
           await tab.locator('[data-info-toggle]').click();
           await tab.waitForSelector('[data-info-panel][data-info-tab="info"]', { state: 'visible' });
-          if (viewport.phone) {
-            expect(await tab.locator('[data-phone-chip="ferrets.ferret-info"]').getAttribute('aria-selected')).toBe(
-              'true',
-            );
-            expect(await tab.locator('[data-phone-chip="ferrets.ferret-runtime"]').count(), 'Runtime chip').toBe(1);
-          } else {
-            expect(await tab.locator(`${ASIDE} [role="tab"][aria-selected="true"]`).innerText()).toBe('Info');
-            expect(await tab.locator(`${ASIDE} [role="tab"]`).allInnerTexts()).toContain('Runtime');
-          }
+          expect(await tab.locator('[data-phone-chip="ferrets.ferret-info"]').getAttribute('aria-selected')).toBe(
+            'true',
+          );
+          expect(await tab.getByRole('tab', { name: 'Runtime', exact: true }).count()).toBe(0);
+          await openMorePanel(tab, 'Runtime');
+          await tab.waitForSelector('[data-info-panel][data-info-tab="runtime"]', { state: 'visible' });
+          expect(await tab.getByRole('tab', { name: 'Runtime', exact: true }).count()).toBe(1);
+          await tab.getByRole('tab', { name: 'Info', exact: true }).click();
+          await tab.waitForSelector('[data-info-panel][data-info-tab="info"]', { state: 'visible' });
           await tab.waitForFunction(() => document.querySelector('[data-loading]') === null);
           await tab.waitForTimeout(250);
           if (shotsDir !== '')

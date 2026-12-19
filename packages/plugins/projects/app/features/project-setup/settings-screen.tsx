@@ -21,9 +21,10 @@ import {
 } from '../../../contract/index.ts';
 import { projectsStoreFor } from '../../views/context.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { projectPath, projectsPath } from '../../lib/paths.ts';
+import { projectPath, projectSettingsScreenPath, projectsPath } from '../../lib/paths.ts';
+import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
 import { readRemovalPreview, removeProject, renameProject } from '../../lib/projects-api.ts';
-import { saveDefaultRuntime, saveMergeSetting } from '../../lib/settings-api.ts';
+import { saveDefaultRuntime, saveHomeProfile, saveMergeSetting } from '../../lib/settings-api.ts';
 import { COPY_SECTION_SUMMARY, CopySettingsSection } from '../settings-copy/copy-section.tsx';
 import { ProposalCard } from '../settings-copy/proposal-card.tsx';
 import { ExtraReposSection } from '../extra-repos/extra-repos-section.tsx';
@@ -32,6 +33,8 @@ import { listedRepos } from './repo-order-model.ts';
 import { GithubPanel } from './github-panel.tsx';
 import { SectionPanel, SaveBar, useSave } from './section-panel.tsx';
 import { DefaultsSection } from './sections/defaults-section.tsx';
+import { HomeProfileSection } from './sections/home-profile-section.tsx';
+import { homeProfileSummary, profileProblem } from './home-profile-model.ts';
 import { MergingSection } from './sections/merging-section.tsx';
 import { HELD_WORDS, mergeSummary } from './merging-model.ts';
 import { NameSection } from './sections/name-section.tsx';
@@ -42,6 +45,7 @@ import {
   cleanWorktrees,
   type CleanableWorktree,
   readCleanable,
+  readRunning,
   unarchiveProject,
 } from '../archive/archive-api.ts';
 import { type ReposState, ReposSection } from './sections/repos-section.tsx';
@@ -140,6 +144,22 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
       saved.reload();
     });
 
+  // HOME PROFILE. The browser profile picked ('' is the machine's) against the one the file names; saved by this section alone.
+  const fileProfile = saved.reading.phase === 'ready' ? (saved.reading.settings.browser?.homeProfile ?? '') : undefined;
+  const [profile, setProfile] = useState('');
+  const profileSave = useSave();
+  // The file's own value is the starting point once it has been read, and again after a save lands.
+  useEffect(() => {
+    if (fileProfile !== undefined) setProfile(fileProfile);
+  }, [fileProfile]);
+  const profileFault = profileProblem(profile);
+  const saveProfile = (): void => {
+    profileSave.run(async () => {
+      await saveHomeProfile(client, project.id, profile);
+      saved.reload();
+    });
+  };
+
   // MERGING (owner, Q4). The choice is the screen's own; `always` is held for the owner's confirm, and the screen says so.
   const fileMerge = saved.reading.phase === 'ready' ? (saved.reading.settings.consent?.merge ?? 'ask') : undefined;
   const [merge, setMerge] = useState<MergeConsentSetting>('ask');
@@ -172,6 +192,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
       await refresh();
     });
   const loadCleanable = useCallback(() => readCleanable(client, project.id), [client, project.id]);
+  const loadRunning = useCallback(() => readRunning(client, project.id), [client, project.id]);
 
   // REMOVE.
   const removal = useSave();
@@ -199,7 +220,15 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
           <ArrowLeft size={14} aria-hidden="true" /> Back to {project.name}
         </button>
         <h1 className="m-0 font-display text-display font-bold tracking-display">Settings</h1>
-        <p className="m-0 text-ui text-muted">{project.name}</p>
+        <ProjectSwitchHeading
+          as="p"
+          client={client}
+          daemon={daemon}
+          project={project}
+          target={id => projectSettingsScreenPath(daemon, id)}
+          onNavigate={onNavigate}
+          className="m-0 text-ui text-muted"
+        />
       </div>
       <ProposalCard client={client} projectId={project.id} onApplied={saved.reload} />
       <div className="grid min-w-0 content-start gap-panel lg:grid-cols-2" data-settings-sections="">
@@ -288,6 +317,25 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
             </>,
           )}
           {panel(
+            'browser',
+            SECTION_TITLES.browser,
+            homeProfileSummary(fileProfile),
+            <>
+              <HomeProfileSection
+                client={client}
+                value={profile}
+                onChange={setProfile}
+                disabled={fileProfile === undefined || profileSave.state.phase === 'saving'}
+              />
+              <SaveBar
+                section="browser"
+                state={profileSave.state}
+                changed={fileProfile !== undefined && profile.trim() !== fileProfile && profileFault === null}
+                onSave={saveProfile}
+              />
+            </>,
+          )}
+          {panel(
             'merging',
             SECTION_TITLES.merging,
             mergeSummary(fileMerge),
@@ -331,6 +379,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               archivedAt={project.archivedAt}
               state={archiving.state}
               loadCleanable={loadCleanable}
+              loadRunning={loadRunning}
               onArchive={archive}
               onUnarchive={unarchive}
             />,

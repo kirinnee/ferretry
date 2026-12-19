@@ -439,7 +439,13 @@ export class FakeWorld {
 
   /** The main frame's elements a `css=tag[attr="value"]…` selector matches, in document order (open shadow roots too). */
   private matching(selector: string): FakeElement[] {
-    const css = selector.slice('css='.length);
+    const raw = selector.slice('css='.length);
+    // `:not([name="value"])` clauses: an element carrying that attribute value is left out.
+    const nots = [...raw.matchAll(/:not\(\[([a-z]+)="((?:[^"\\]|\\.)*)"\]\)/gu)].map(match => ({
+      name: match[1] as string,
+      value: (match[2] as string).replace(/\\(.)/gu, '$1'),
+    }));
+    const css = raw.replace(/:not\(\[[^\]]*\]\)/gu, '');
     const tag = /^([a-z*][a-z0-9-]*)/u.exec(css)?.[1] ?? '';
     const parts = [...css.slice(tag.length).matchAll(/\[([a-z]+)(\^?=)"((?:[^"\\]|\\.)*)"\]/gu)].map(match => ({
       name: match[1] as string,
@@ -449,6 +455,11 @@ export class FakeWorld {
     return this.elements.filter(element => {
       if (element.frame !== this.main) return false;
       if (tag !== '*' && element.nodeName.toLowerCase() !== tag) return false;
+      const excluded = nots.some(not => {
+        const at = element.attributes.findIndex((name, index) => index % 2 === 0 && name === not.name);
+        return at >= 0 && element.attributes[at + 1] === not.value;
+      });
+      if (excluded) return false;
       return parts.every(part => {
         const at = element.attributes.findIndex((name, index) => index % 2 === 0 && name === part.name);
         const value = at < 0 ? undefined : element.attributes[at + 1];

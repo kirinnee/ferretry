@@ -104,12 +104,10 @@ const open = async (viewport: Viewport, mode: 'light' | 'dark') => {
 
 /** The real controls, as a person uses them: the desk's toggle, or the phone's Processes chip. */
 const reachProcesses = async (tab: Page, viewport: Viewport): Promise<void> => {
-  if (viewport.phone) await tab.locator('[data-phone-chip]', { hasText: 'Processes' }).tap();
-  else {
-    await tab.getByRole('button', { name: 'Show side panels' }).click();
-    await tab.locator('[data-ferret-side] [data-tab-group="Live"]').click();
-    await tab.locator('[data-ferret-side] [role="tab"]', { hasText: 'Processes' }).click();
-  }
+  if (!viewport.phone) await tab.getByRole('button', { name: 'Show side panels' }).click();
+  await tab.locator('[data-phone-new-tab]').click();
+  await tab.getByRole('menuitem', { name: 'More panels…', exact: true }).click();
+  await tab.getByRole('menuitem', { name: 'Processes', exact: true }).click();
   await tab.waitForSelector(FIRST_ROW);
 };
 

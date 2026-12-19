@@ -716,6 +716,53 @@ export class RoundStore {
     return rows[0] === undefined ? undefined : findingOf(rows[0]);
   }
 
+  /** The issue a finding is about, or `undefined` when it is not this task's. */
+  async findingIssue(task: string, id: string): Promise<string | undefined> {
+    return unwrap(
+      await this.db.read<{ readonly issue: string }>('SELECT issue FROM findings WHERE id = ? AND task = ? LIMIT 1', [
+        id,
+        task,
+      ]),
+    )[0]?.issue;
+  }
+
+  /**
+   * The OPEN findings raised under an issue of this task other than `except`, in the order raised: what a ruling on the issue
+   * weighs. A closed (fixed or addressed) finding is not one: a regression of it must open again. Read by bytes (the drain the
+   * other long lists use), so an issue holding the most findings of the largest size still reads.
+   */
+  async siblingsOfIssue(task: string, issue: string, except: string): Promise<readonly Finding[]> {
+    const open = `task = ? AND issue = ? AND id <> ? AND id NOT IN (SELECT finding_id FROM need_closures WHERE task = ?)`;
+    const rows = await this.drainByBytes<FindingRow>(
+      async (after, limit) =>
+        unwrap(
+          await this.db.page<Sized>(
+            `SELECT seq, octet_length(json) + octet_length(json_quote(reviewer)) + octet_length(json_quote(issue)) AS bytes FROM findings
+               WHERE ${open} AND seq > ? ORDER BY seq LIMIT ?`,
+            [task, issue, except, task, after, limit],
+          ),
+        ),
+      async (after, upTo, limit) =>
+        unwrap(
+          await this.db.page<FindingRow>(
+            `SELECT ${FINDING_COLUMNS} FROM findings WHERE ${open} AND seq > ? AND seq <= ? ORDER BY seq LIMIT ?`,
+            [task, issue, except, task, after, upTo, limit],
+          ),
+        ),
+    );
+    return rows.map(findingOf);
+  }
+
+  /** The latest finding raised under an issue of this task (what a ruling on the issue is built from), or `undefined`. */
+  async latestFindingOf(task: string, issue: string): Promise<string | undefined> {
+    return unwrap(
+      await this.db.read<{ readonly id: string }>(
+        'SELECT id FROM findings WHERE task = ? AND issue = ? ORDER BY seq DESC LIMIT 1',
+        [task, issue],
+      ),
+    )[0]?.id;
+  }
+
   // ── verdicts ────────────────────────────────────────────────────────────────────────────────────────────────────
 
   /**
@@ -870,7 +917,7 @@ export class RoundStore {
 
   /**
    * Locks a ruling. It is built from the CANONICAL stored finding of this task (never from a copy the caller holds), by the rule
-   * (`buildRuling`: the proof it weighed is the finding's own evidence plus the evidence given). Stale when the finding is not
+   * (`buildRuling`: the proof it weighed is the finding's own evidence, the evidence given and the open siblings' proof up to a byte budget). Stale when the finding is not
    * this task's. Answers the ruling as stored.
    */
   async addRuling(
@@ -893,7 +940,8 @@ export class RoundStore {
       );
     const finding = await this.finding(task, request.findingId);
     if (finding === undefined) return err('stale');
-    const ruling = buildRuling({ finding, ...request });
+    const siblings = await this.siblingsOfIssue(task, finding.issue, finding.id);
+    const ruling = buildRuling({ finding, siblings, ...request });
     const written = await this.store.write(
       { caller, requestId, payload: { op: 'ruling', task, ruling } },
       [
