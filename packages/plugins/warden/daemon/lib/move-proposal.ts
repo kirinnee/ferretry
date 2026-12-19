@@ -78,7 +78,7 @@ export function proposalWords(
 ): MoveProposalWords {
   return {
     title: `Move ${ferret} to ${proposal.to}?`,
-    why: `${because}. ${readyWords(proposal.to, reading)} The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.`,
+    why: `${because}. ${readyWords(proposal.to, reading)} ${proposal.trigger === 'verdict' ? 'Investigation moves always need your approval, even between logins marked allowed.' : reading !== undefined ? 'The target has no fresh usage reading, so the Warden needs your approval.' : 'The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.'}`,
     recommendation: `Approve, so ${ferret} carries on from where it stopped on ${proposal.to}.`,
     howToResolve: `Approve to move it now. Reject to leave it on ${proposal.from}. You can also move it yourself: fy ferret move ${proposal.sessionId} -a <runtime>.`,
   };

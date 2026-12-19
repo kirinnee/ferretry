@@ -26,6 +26,7 @@ import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { topicRoutes } from './routes/topics.ts';
+import { workRoutes } from './routes/work.ts';
 import { findRoutes } from './routes/find.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
 import { reraiseBoardError } from './routes/http.ts';
@@ -141,6 +142,15 @@ export default implementDaemon(manifest, {
         await world.sweepTick(signal);
       },
     });
+    // The marks left from before a restart (a crash, the last writes before a stop) are taken with no write and no search.
+    kernel.lifecycle.onStop(async () => await world.closeSearchIndex());
+    kernel.jobs.add({
+      id: 'board-search-index',
+      schedule: { onceAfterStart: true },
+      run: async () => {
+        world.kickSearchIndex();
+      },
+    });
     kernel.jobs.add({
       id: 'board-gates',
       schedule: { onceAfterStart: true },
@@ -184,6 +194,7 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
+        ...workRoutes(world.work),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),

@@ -329,6 +329,14 @@ export interface Permissions extends PublicDoorPermission {
   readonly writePins?: readonly WritePinPermission[];
   /** Vault secret names it may use by name (never read). */
   readonly secrets?: readonly string[];
+  /**
+   * Whole-name PREFIXES for secrets it may use by name through `kernel.secrets` ONLY (Proxies: `PROXY_`, so each proxy
+   * of a pool has its own pair). A prefix is `A-Z`, `0-9` and `_`, starts with a letter, ends in `_` and is at least
+   * 3 characters; a name must be longer than it. It widens nothing but the NAME check: the plugin's own configuration
+   * must still name the secret as `${secret:NAME}` and the owner must have confirmed that reference. The Vault's
+   * reach (`allowedSecretNames`) does NOT read it.
+   */
+  readonly secretPrefixes?: readonly string[];
   /** Whole-name patterns (no anchors) for secrets this plugin mints, e.g. OAuth tokens.
    * Vault put/remove/list stays limited to these, explicit `secrets`, or its own credential records.
    */
@@ -517,6 +525,13 @@ export interface Manifest extends ManifestKernelFields {
    * chat-set plugins (`scripts/validate/chat-set-closed.ts`). Absent is false.
    */
   readonly chatSet?: boolean;
+  /**
+   * A chat-set plugin whose own UI is hidden while simple mode is on (docs/simple-mode.md "What stays on"): the app
+   * skips every `ui` contribution of it (screens, panels, settings tabs, renderers, layouts, themes) on a machine that says it runs
+   * in simple mode. Its daemon half, its routes and its app half's shell parts (the carriers, the pairing walk) are untouched. Only
+   * meaningful with `chatSet: true`. Absent shows the plugin's UI as usual.
+   */
+  readonly simpleModeUi?: 'hidden';
   readonly kinds: readonly PluginKind[];
   readonly words?: readonly Word[];
 

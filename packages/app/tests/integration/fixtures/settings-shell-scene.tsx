@@ -6,6 +6,7 @@
  *   /d/ws/settings[/<plugin>/<tab>]   Settings, grouped, with the Setup, Warden … tabs one click away
  *   /settings                         Settings › This device, with its way back to the daemon's settings
  *   ?theme=<family>-<mode>
+ *   ?simple=on                        the fake machine runs in simple mode: only the chat set is on, and Terminals and Connections draw no UI
  *   ?real=agenda                      the Agenda surface is the plugin's REAL app half (its real Settings tab body), in the real shell
  *   ?real=runtimes                    the Runtimes surface is REAL too, over the fake reads in runtimes-reads.json (r10 S11)
  */
@@ -68,6 +69,9 @@ const surfaces: SurfaceEntry[] = [
         version: '5.0.0',
         api: 5,
         core: false,
+        // simple mode reads these two: which plugins stay on, and which of them leave their UI out
+        ...(entry.manifest.chatSet === true ? { chatSet: true } : {}),
+        ...(entry.manifest.simpleModeUi === undefined ? {} : { simpleModeUi: entry.manifest.simpleModeUi }),
         kinds: ['view'],
         ui: { settings },
       } as unknown as Manifest;
@@ -97,4 +101,5 @@ renderSettingsShellOf(surfaces, {
     return scripted !== undefined && params.get('real') === 'runtimes' ? json(scripted) : undefined;
   },
   deviceId: registration.deviceId,
+  simple: params.get('simple') === 'on',
 });
