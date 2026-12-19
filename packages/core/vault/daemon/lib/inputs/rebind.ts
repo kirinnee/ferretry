@@ -1,4 +1,4 @@
-import type { InputTargetFacts } from '../../../contract/index.ts';
+import { codeBoxScore, type InputTargetFacts, isCodeBox } from '../../../contract/index.ts';
 import { digestValue } from './digest.ts';
 
 /**
@@ -147,6 +147,62 @@ export function replacedAsShown(binding: string, shown: InputTargetFacts | undef
       near(next.box.y, field.box.y) &&
       near(next.box.w, field.box.w) &&
       near(next.box.h, field.box.h)
+    );
+  });
+}
+
+/** Where a field's form sends what is typed, as an origin as written (`''` for none). */
+function formOriginOf(field: FieldAttributes | undefined): string {
+  try {
+    return field?.formAction === undefined ? '' : new URL(field.formAction).origin;
+  } catch {
+    return field?.formAction ?? '';
+  }
+}
+
+/** What the Vault knows about how the page a code card waits on got to where it is now. */
+export interface SignInProof {
+  /** Who moved the page since the card was raised (`InputRequestService.pageMovedBy`); `undefined` while it has not moved. */
+  readonly movedBy: 'site' | 'ferret' | undefined;
+}
+
+/**
+ * Whether a code box found on a redrawn page is the box of THE SAME SIGN-IN the owner was asked about, so the code is
+ * typed at once on the same approval (docs/input-requests.md, "When the target changes"). It replaces "the same document,
+ * within 32 px" for a code card: where the box is, and which document it is in, no longer matter; what it is FOR does.
+ *
+ * - the SAME sign-in: the same tab, the exact same origin (a look-alike host is another site), https, and a form that sends
+ *   what is typed to the same origin as before (a code typed into a form re-pointed elsewhere would be spent elsewhere);
+ * - the SAME step: every field is, by what it is for (`codeBoxScore`), a code box, not a password or a plain field, in the
+ *   page's own frame (the same DevTools frame as shown), visible, uncovered and fully read, and no challenge came up;
+ * - only the SITE moved the page: a move the ferret made, or that cannot be told apart from one, is never re-found. The
+ *   ferret cannot move the tab while the card waits (the tab is frozen), so this refuses what it did before the card.
+ *
+ * `now` is ONE candidate per field: the browser's re-find marks several equally good boxes `ambiguous` and the caller never
+ * gets here. Anything refused is redrawn or stopped by the caller, so a wrong guess costs a second send, never a wrong box.
+ */
+export function sameSignIn(shown: InputTargetFacts | undefined, now: InputTargetFacts, proof: SignInProof): boolean {
+  if (shown?.kind !== 'page' || now.kind !== 'page' || proof.movedBy === 'ferret') return false;
+  if (!shown.secure || !now.secure || shown.origin !== now.origin || shown.pageId !== now.pageId) return false;
+  if (JSON.stringify(shown.challenge ?? null) !== JSON.stringify(now.challenge ?? null)) return false;
+  if (actionOriginsOf(shown) !== actionOriginsOf(now) || shown.fields.length !== now.fields.length) return false;
+  // The destination is also compared as written, so a fingerprint that cannot tell two origins apart never lets one pass.
+  if (shown.fields.some((field, at) => formOriginOf(field.field) !== formOriginOf(now.fields[at]?.field))) return false;
+  return shown.fields.every((field, index) => {
+    const next = now.fields[index];
+    return (
+      next !== undefined &&
+      next.fieldId === field.fieldId &&
+      isCodeBox(field.field) &&
+      codeBoxScore(field.field, next.field) !== undefined &&
+      next.frameOrigin === now.origin &&
+      field.frameId === next.frameId &&
+      field.ownerFrame !== undefined &&
+      next.ownerFrame === field.ownerFrame &&
+      field.unread !== true &&
+      next.unread !== true &&
+      next.visible &&
+      next.covered !== true
     );
   });
 }

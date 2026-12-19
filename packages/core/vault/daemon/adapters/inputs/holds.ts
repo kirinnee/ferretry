@@ -69,7 +69,7 @@ export interface BoundInputHolds extends InputHolds {
  * `InputHolds` (§4.7) over the pending cards: the one rule of the decide table that is left.
  *
  * - A pending card with any non-`code` field refuses every op that writes, whoever asks but the owner's own input
- *   (the ferret, the warden and the owner's tools alike, I119); a card of only codes lets `keys` and `type` through (I32).
+ *   (the ferret, the warden and the owner's tools alike, I119); a card of only codes lets `keys` and `type` through (I32) on a TERMINAL; a PAGE is frozen whole while any card waits on it.
  *
  * **Nothing here refuses a read.** A delivered value takes no hold: no terminal is quarantined, no page is held and no
  * reader is closed while the daemon boots (owner decisions !A607, 2026-11-23, and 2026-12-17: "the 2-minute screen lock
@@ -92,7 +92,9 @@ export class InputHoldsOverService implements BoundInputHolds {
     if (!Object.hasOwn(OP_EFFECTS, op)) return { refused: 'unknown_op' };
     const effects: readonly string[] = OP_EFFECTS[op];
     if (!effects.includes('writes')) return 'allow';
-    const typing = op === 'keys' || op === 'type';
+    // Only a TERMINAL lets a ferret type under a code-only card (it may type a code it read). A PAGE tab is frozen
+    // whole while a card waits on it: typing too, so no code goes into another box.
+    const typing = target.kind === 'terminal' && (op === 'keys' || op === 'type');
     // Every caller but the owner's own input: the card is the owner's to answer, so no tool writes under it, the
     // owner's tools (v4's tool guard asked every caller) and the warden included (I119).
     for (const session of this.service.openSessions())
