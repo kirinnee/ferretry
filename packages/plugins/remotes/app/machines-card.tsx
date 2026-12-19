@@ -154,7 +154,7 @@ function LocalQr({ link }: { readonly link: string }) {
   );
 }
 
-export interface AddMachineDialogProps {
+interface AddMachineDialogProps {
   readonly invite: PairingCodeMintResponse | null;
   readonly nowMs: number;
   readonly onDone: () => void;
@@ -165,7 +165,7 @@ export interface AddMachineDialogProps {
  * tree) and are copied with a button whose name says what it copies; the countdown is a `timer` that never speaks. The page holds the
  * pairing-screen marker for exactly as long as the code is shown.
  */
-export function AddMachineDialog({ invite, nowMs, onDone }: AddMachineDialogProps) {
+function AddMachineDialog({ invite, nowMs, onDone }: AddMachineDialogProps) {
   const secondsLeft =
     invite === null ? 0 : Math.max(0, Math.floor((Date.parse(invite.expiresAt) - nowMs) / 1_000)) || 0;
   const live = invite !== null && secondsLeft > 0;

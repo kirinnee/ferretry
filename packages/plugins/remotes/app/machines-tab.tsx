@@ -12,10 +12,10 @@ import { MachinesCard } from './machines-card.tsx';
 export type MachinesClient = Pick<PluginClient, 'call'>;
 
 /** How often the list re-reads, so an online dot is not a screenshot of a minute ago. */
-export const MACHINES_REFRESH_MS = 10_000;
+const MACHINES_REFRESH_MS = 10_000;
 
 /** The list, joined from the two reads. A call is by route key: the carrier asks for the passkey itself when a route wants one. */
-export async function readMachines(client: MachinesClient, quiet: boolean): Promise<readonly Machine[]> {
+async function readMachines(client: MachinesClient, quiet: boolean): Promise<readonly Machine[]> {
   const init = quiet ? { quiet: true } : undefined;
   const registered = PairedDevicesViewSchema.parse(await client.call(MACHINE_ROUTES.registered, init));
   const linked = RemotesAnswerSchema.parse(await client.call(MACHINE_ROUTES.linked, init));
@@ -23,11 +23,11 @@ export async function readMachines(client: MachinesClient, quiet: boolean): Prom
 }
 
 /** A worker code: only from the app, behind a passkey step-up the carrier raises on its own. The answer is returned and never kept here. */
-export async function mintWorkerCode(client: MachinesClient): Promise<PairingCodeMintResponse> {
+async function mintWorkerCode(client: MachinesClient): Promise<PairingCodeMintResponse> {
   return PairingCodeMintResponseSchema.parse(await client.call(MACHINE_ROUTES.mint, { body: { kind: 'worker' } }));
 }
 
-export async function revokeMachine(client: MachinesClient, id: string): Promise<void> {
+async function revokeMachine(client: MachinesClient, id: string): Promise<void> {
   await client.call(MACHINE_ROUTES.revoke, { params: { deviceId: id } });
 }
 
