@@ -17,6 +17,7 @@ import { ProjectSettingsPage } from '../../../../app/views/project-settings-page
 import { answerFor, FILES, summaryOf } from '../../../unit/app/support/finder-fixtures.ts';
 import { PROJECT, scripted } from '../../../unit/app/support/client.ts';
 import { ANSWERS, LIST, listAnswer } from '../../../unit/app/support/worktree-fixtures.ts';
+import { projectPageRoutes } from './project-page-routes.ts';
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
@@ -73,6 +74,8 @@ const catalog = RuntimeCatalogSchema.parse({
 });
 
 const client = scripted({
+  // Merging and Remove read routes of their own: answered, so no section says it could not read.
+  ...projectPageRoutes(PROJECT),
   'GET /v1/projects': () => [held],
   'PATCH /v1/projects/:id': (call: { body?: unknown }) => {
     if (refuseRename) throw Object.assign(new Error('This device may not rename projects.'), { status: 403 });
