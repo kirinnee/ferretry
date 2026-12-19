@@ -136,6 +136,8 @@ export interface World {
   devicesOff: boolean;
   /** No `step-up:device` provider (Access off), or one that throws. */
   stepUpsOff: boolean | 'throwing';
+  /** Devices whose own unlock setting is OFF (a phone, owner ruling 2026-12-17); every other device is asked. */
+  readonly unlockOff: Set<string>;
   /** Enrols a device, unlocked for an hour unless told otherwise. */
   enrol(id: string, grants?: CapabilityGrants, unlocked?: boolean): void;
 }
@@ -161,6 +163,7 @@ export function world(
     devicesOff: false,
     stepUpsOff: false,
     stepUps: undefined as never,
+    unlockOff: new Set<string>(),
     gate: undefined as never,
     enrol(id, grants = FULL_DEVICE_GRANTS, unlocked = true) {
       devices.enrol(holder(id), grants, unlocked ? addDuration(state.now, minutes(60)) : undefined);
@@ -169,6 +172,7 @@ export function world(
   const stepUps = new FakeStepUpWitness({
     nowMs: () => epochMs(state.now),
     settings: () => state.policy?.security,
+    unlockOn: deviceId => !state.unlockOff.has(deviceId),
     unlockedUntil: deviceId => {
       const standing = devices.standing(holder(deviceId));
       return typeof standing === 'object' && standing.unlockedUntil !== undefined

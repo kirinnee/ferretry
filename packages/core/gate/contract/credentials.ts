@@ -135,7 +135,11 @@ export interface StepUpWitness {
   held(subject: StepUpSubject): boolean;
   /** Whether it proved a passkey for the act at hand and has not spent it. */
   freshlyHeld(subject: StepUpSubject): boolean;
-  /** Whether this device must confirm a person is present before it is served at all (`unlockOnOpen`, G74). */
+  /**
+   * Whether this device must confirm a person is present before it is served at all (G74). PER DEVICE (owner ruling
+   * 2026-12-17): Access answers it from the device's own setting (off for a phone, on for a laptop; a record without
+   * one asks) beneath the machine-wide `unlockOnOpen` master switch. Gate reads neither setting itself.
+   */
   unlockRequired(subject: StepUpSubject): boolean;
   /**
    * Takes that proof atomically: of concurrent acts on one proof, exactly one is answered `true`. An act every caller

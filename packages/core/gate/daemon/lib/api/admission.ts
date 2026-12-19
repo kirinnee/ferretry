@@ -328,11 +328,7 @@ export class GateAdmission implements Admission {
     const unlocked =
       this.deps.stepUps.skipsPasskey ||
       (answer.standing.unlockedUntil !== undefined && answer.standing.unlockedUntil > this.deps.now());
-    if (
-      ((policy === undefined || policy.security.unlockOnOpen) && !unlocked) ||
-      this.deps.stepUps.unlockRequired(subject)
-    )
-      return undefined;
+    if (this.#unlockRequired(policy, subject, unlocked)) return undefined;
     const live: CapabilityPresentation = {
       ...presentation,
       // A zero-minute window is spent at admission. The proof claimed for THIS open act still covers its write;
@@ -343,6 +339,16 @@ export class GateAdmission implements Admission {
       deviceGrants: answer.standing.grants,
     };
     return { ...standing, presentation: live, governance: this.#guard.governance(live) };
+  }
+
+  /**
+   * Whether this device must unlock the machine before it is served. PER DEVICE (owner ruling 2026-12-17): Access
+   * answers it (`StepUpWitness.unlockRequired`), knowing the device's own setting, the machine-wide `unlockOnOpen`
+   * master switch and the device's last unlock, so this reads NEITHER setting itself. The one thing it keeps is the
+   * stricter reading of an UNDETERMINED policy: with no `gate.yaml` in effect a device that has not unlocked is not served.
+   */
+  #unlockRequired(policy: GateConfig | undefined, subject: StepUpSubject, unlocked: boolean): boolean {
+    return (policy === undefined && !unlocked) || this.deps.stepUps.unlockRequired(subject);
   }
 
   admitMember(input: AdmissionInput & { readonly table: 'member' }): AdmissionDecision<MemberStanding> {
@@ -602,8 +608,7 @@ export class GateAdmission implements Admission {
       !onHost &&
       descriptor.unlockExempt !== true &&
       subject !== undefined &&
-      (((policy === undefined || policy.security.unlockOnOpen) && !unlocked) ||
-        this.deps.stepUps.unlockRequired(subject))
+      this.#unlockRequired(policy, subject, unlocked)
     )
       return refused(
         errorResponse(
