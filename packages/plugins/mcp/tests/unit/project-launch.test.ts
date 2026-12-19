@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { FerretId, FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import {
@@ -274,10 +275,11 @@ async function setup(
   const handle = <Api>(api: Api | undefined) => ({ current: () => api });
   const half = daemon.build?.({
     manifest,
-    needs: { ferrets, vault, sealed },
+    needs: { asks: new StubAsksV2(), ferrets, vault, sealed },
     uses: { claudeCode: handle(undefined), projects: handle(uses.projects), runtimes: handle(undefined) },
     hooks: {} as never,
     kernel: {
+      jobs: { add: () => undefined },
       identity: { binaries: { client: 'fy' } },
       config: { collection: () => new Map(), file: () => undefined, fileState: () => ({ state: 'absent' }) },
       clock: { nowMs: () => w.clock.at + 60_000 },

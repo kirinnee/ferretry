@@ -26,6 +26,7 @@ api\\ *)
   for a in "\${args[@]:1}"; do [[ $a == --* ]] && continue; url=$a; break; done
   case "$url" in
   */actions/jobs/*/logs) job=\${url%/logs}; cat "$FAKE_DIR/log-\${job##*/}.txt" ;exit ;;
+  */actions/runs/9) cat "$FAKE_DIR/proofrun.json" ;exit ;;
   */commits/*/pulls*) jq -r "$jq_expr" "$FAKE_DIR/pulls.json" ;exit ;;
   */commits/*/check-runs*) jq -r "$jq_expr" "$FAKE_DIR/checks.json" ;exit ;;
   */commits/*) jq -r "$jq_expr" "$FAKE_DIR/commit.json" ;exit ;;
@@ -465,7 +466,8 @@ test('the workflow has no Full-CI cover left: the gate sets the 2 h window and r
   const workflow = readFileSync(join(import.meta.dir, '..', '..', '.github', 'workflows', 'int-after.yaml'), 'utf8');
   expect(workflow).toContain('FY_NIGHTLY_GATE_HOURS: 2');
   expect(workflow).not.toContain('covered_kind');
-  expect(workflow).not.toMatch(/checks: read|pull-requests: read/u);
+  // the 2 h window reads no checks; `pull-requests: read` and `statuses: read` belong to the gate's train-proof step alone
+  expect(workflow).not.toMatch(/checks: read/u);
   expect(readFileSync(SCRIPT, 'utf8')).not.toMatch(/full_ci_cover|covered_kind|check-runs/u);
 });
 
@@ -658,4 +660,94 @@ test('gate: a shard that ended red, or a red judge, does not cover the day, even
   }
   // a judge skipped by the workflow is not green either
   expect(gateOverParts(['success', 'success'], 'skipped')).toBe('runs');
+});
+
+// A skip under a TRAIN PROOF (scripts/ci/int-after-reuse.sh): the gate cites the green ci.yaml pull_request run that proved
+// this tree; the verdict names it and the Guard re-reads it. Run 9 is the fixture's proof run.
+const proofUrl = 'https://github.com/o/r/actions/runs/9';
+const guardProof = (run: unknown | null, url = proofUrl, env: Record<string, string> = {}) => {
+  const t = setup();
+  if (run !== null) writeFileSync(join(t.dir, 'proofrun.json'), JSON.stringify(run));
+  return {
+    t,
+    result: t.run(['guard', 'success', 'skipped', 'false', '', '', url], { GITHUB_EVENT_NAME: 'push', ...env }),
+  };
+};
+const proofRun = { path: '.github/workflows/ci.yaml', event: 'pull_request', conclusion: 'success' };
+
+test('verdict: a push skipped under a train proof says "proved by train run URL", exit 0, no issue, nothing read', () => {
+  const t = setup();
+  const verdict = t.run(['verdict', t.parts, 'skipped', 'skipped', '', '', proofUrl], { GITHUB_EVENT_NAME: 'push' });
+  expect(verdict.status).toBe(0);
+  expect(readFileSync(join(t.dir, 'summary'), 'utf8')).toContain(`proved by train run ${proofUrl}`);
+  expect(t.calls()).toHaveLength(0);
+  // no proof and no covering run is still red, and a proof does not excuse a job that RAN red
+  expect(
+    setup().run(['verdict', t.parts, 'skipped', 'skipped', '', '', ''], { GITHUB_EVENT_NAME: 'push' }).status,
+  ).toBe(1);
+  expect(
+    setup().run(['verdict', t.parts, 'failure', 'failure', '', '', proofUrl], { GITHUB_EVENT_NAME: 'push' }).status,
+  ).toBe(1);
+});
+
+test("guard: a skip under a train proof passes only when the cited run is this repository's successful ci.yaml pull_request run", () => {
+  const ok = guardProof(proofRun);
+  expect(ok.result.status).toBe(0);
+  expect(readFileSync(join(ok.t.dir, 'summary'), 'utf8')).toContain(`proved by train run ${proofUrl}`);
+  // the run is READ, never trusted from the output alone
+  expect(ok.t.calls().filter(call => call.includes('/actions/runs/9'))).toHaveLength(1);
+  for (const wrong of [
+    { ...proofRun, conclusion: 'failure' },
+    { ...proofRun, conclusion: null },
+    { ...proofRun, conclusion: 'cancelled' },
+    { ...proofRun, event: 'push' },
+    { ...proofRun, event: 'workflow_dispatch' },
+    { ...proofRun, path: '.github/workflows/int-after.yaml' },
+    { path: '.github/workflows/ci.yaml' },
+    {},
+  ])
+    expect(guardProof(wrong).result.status).toBe(1);
+});
+
+test('guard: a train proof that is not a run of this repository, not a plain run URL, or cannot be read is red', () => {
+  for (const url of [
+    'https://github.com/other/repo/actions/runs/9',
+    'https://github.com/o/r/actions/runs/9/attempts/2',
+    'https://github.com/o/r/actions/runs/abc',
+    'https://evil.example/o/r/actions/runs/9',
+    'run-9',
+  ])
+    expect(guardProof(proofRun, url).result.status).toBe(1);
+  // a failed read of the run is red, never assumed green
+  expect(guardProof(proofRun, proofUrl, { FAKE_GH_FAIL: '1' }).result.status).toBe(1);
+  // an unreadable document is red too
+  const t = setup();
+  writeFileSync(join(t.dir, 'proofrun.json'), 'not json');
+  expect(t.run(['guard', 'success', 'skipped', 'false', '', '', proofUrl], { GITHUB_EVENT_NAME: 'push' }).status).toBe(
+    1,
+  );
+});
+
+test('guard: a train proof never rescues a gate that failed, said run=true, or a job that is not skipped', () => {
+  const t = setup();
+  writeFileSync(join(t.dir, 'proofrun.json'), JSON.stringify(proofRun));
+  for (const [gate, gateRun] of [
+    ['failure', ''],
+    ['cancelled', ''],
+    ['success', 'true'],
+    ['success', ''],
+  ] as [string, string][])
+    expect(t.run(['guard', gate, 'skipped', gateRun, '', '', proofUrl], { GITHUB_EVENT_NAME: 'push' }).status).toBe(1);
+  // a covering run still wins when both are named: the stricter wait applies
+  const both = setup();
+  writeFileSync(join(both.dir, 'proofrun.json'), JSON.stringify(proofRun));
+  writeFileSync(
+    join(both.dir, 'jobs.json'),
+    JSON.stringify({ jobs: [{ name: 'Integration Tests', conclusion: 'cancelled' }] }),
+  );
+  expect(
+    both.run(['guard', 'success', 'skipped', 'false', '5', '2026-12-11T13:00:00Z', proofUrl], {
+      GITHUB_EVENT_NAME: 'push',
+    }).status,
+  ).toBe(1);
 });
