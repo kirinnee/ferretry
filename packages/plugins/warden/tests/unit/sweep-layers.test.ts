@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { WardenRequestError } from '../../daemon/lib/index.ts';
+import { WardenRequestError, WardenStuckLadder } from '../../daemon/lib/index.ts';
 import {
   at,
   enabled,
@@ -562,8 +562,8 @@ describe('the liveness reflex', () => {
     // Act
     const actual = await subject.service.reflex([{ sessionId: 's1', kind: 'nudge', assessment }]);
 
-    // Assert
-    should(actual).deepEqual({ frozen: false });
+    // Assert: and Mailbox's receipt for it is handed back, for the monitor to follow
+    should(actual).deepEqual({ frozen: false, nudges: [{ sessionId: 's1', delivered: true, sendId: 'send-1' }] });
     should(subject.remedies).match([{ action: 'nudge', sessionId: 's1' }]);
     should(subject.state().actions?.[0]).match({
       action: 'nudge',
@@ -579,7 +579,15 @@ describe('the liveness reflex', () => {
     const off = harness({ config: enabled({ enabled: false }), fleet: [session({ id: 's1' })] });
     const held = harness({
       config: enabled({
-        mayActAlone: { nudge: false, resume: true, restart: true, failover: true, stop: false, closeLeftovers: true },
+        mayActAlone: {
+          nudge: false,
+          resume: true,
+          restart: true,
+          failover: true,
+          stop: false,
+          closeLeftovers: true,
+          kill: true,
+        },
       }),
       fleet: [session({ id: 's1' })],
     });
@@ -592,7 +600,19 @@ describe('the liveness reflex', () => {
     // Assert
     should(off.remedies).deepEqual([]);
     should(held.remedies).deepEqual([]);
-    should(nothing).deepEqual({ frozen: false });
+    should(nothing).deepEqual({ frozen: false, nudges: [] });
+  });
+
+  it('should nudge without a receipt when the remedy gives none, and say none was delivered', async () => {
+    // Arrange
+    const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })], receipt: false });
+
+    // Act
+    const actual = await subject.service.reflex([{ sessionId: 's1', kind: 'nudge', assessment }]);
+
+    // Assert
+    should(actual).deepEqual({ frozen: false, nudges: [] });
+    should(subject.remedies).match([{ action: 'nudge', sessionId: 's1' }]);
   });
 
   it('should record a nudge that did not take', async () => {
@@ -606,6 +626,105 @@ describe('the liveness reflex', () => {
     should(subject.state().actions?.[0]).match({ outcome: 'failed', detail: 'The nudge did not take: nudge refused.' });
   });
 
+  it('should hand the stuck ladder events to it, keep the state it writes and list its acts', async () => {
+    // Arrange
+    const done: string[] = [];
+    const ladder = new WardenStuckLadder({
+      remedies: {
+        interrupt: async id => {
+          done.push(`interrupt ${id}`);
+          return { pressed: true };
+        },
+        nudgeReceipt: async (id, words) => {
+          done.push(`say ${id} ${words}`);
+          return { delivered: true };
+        },
+        stop: async () => undefined,
+      },
+      gate: async () => undefined,
+      launch: async () => 'L0',
+      ended: async () => 'live',
+      lead: async () => 'lead',
+      journal: { record: () => undefined },
+      nowMs: () => Date.parse('2026-12-18T18:00:00.000Z'),
+    });
+    const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })], ladder });
+
+    // Act
+    const actual = await subject.service.reflex([{ sessionId: 's1', kind: 'interrupt' }]);
+    const interrupted = await subject.service.interrupted();
+
+    // Assert
+    should(actual).deepEqual({ frozen: false, nudges: [] });
+    should(done).deepEqual(['interrupt s1', 'say s1 You looked stuck. Resume, or retry the last step.']);
+    should([...interrupted]).deepEqual([
+      ['s1', { phase: 'pressed', pressedAt: '2026-12-18T18:00:00.000Z', messaged: 'delivered' }],
+    ]);
+    should(subject.state().actions?.[0]).match({ action: 'interrupt', outcome: 'done', by: 'warden', actor: 'auto' });
+  });
+
+  it('should settle what the ladder owes even on a tick with no news, and do nothing when nothing is owed', async () => {
+    // Arrange: an episode whose stop was asked for, and a ladder that finds the ferret ended
+    const told: string[] = [];
+    const ladder = new WardenStuckLadder({
+      remedies: {
+        interrupt: async () => ({ pressed: true }),
+        nudgeReceipt: async () => ({ delivered: true }),
+        stop: async () => undefined,
+      },
+      gate: async () => undefined,
+      launch: async () => 'L0',
+      ended: async () => 'ended',
+      lead: async request => {
+        told.push(request.sessionId);
+        return 'lead';
+      },
+      journal: { record: () => undefined },
+      nowMs: () => Date.parse('2026-12-18T18:00:00.000Z'),
+    });
+    const owing = harness({
+      config: enabled(),
+      fleet: [session({ id: 's1' })],
+      ladder,
+      state: { interrupted: { s1: { at: '2026-12-18T17:00:00.000Z', launch: 'L0', phase: 'stop-requested' } } },
+    });
+    const nothing = harness({ config: enabled(), fleet: [session({ id: 's1' })], ladder });
+
+    // Act
+    await owing.service.reflex([]);
+    const quiet = await nothing.service.reflex([]);
+
+    // Assert
+    should(told).deepEqual(['s1']);
+    should(quiet).deepEqual({ frozen: false, nudges: [] });
+  });
+
+  it('should count each launch of a ferret, so an episode begun before one is another ferret’s', async () => {
+    // Arrange
+    const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })] });
+
+    // Act
+    await subject.service.noteLaunch('s1');
+    await subject.service.noteLaunch('s1');
+    await subject.service.noteLaunch('s2');
+
+    // Assert
+    should(subject.state().launches).deepEqual({ s1: 2, s2: 1 });
+  });
+
+  it('should leave the stuck ladder events alone when it has no ladder', async () => {
+    // Arrange
+    const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })] });
+
+    // Act
+    const actual = await subject.service.reflex([{ sessionId: 's1', kind: 'unanswered' }]);
+
+    // Assert
+    should(actual).deepEqual({ frozen: false, nudges: [] });
+    should(subject.remedies).deepEqual([]);
+    should((await subject.service.interrupted()).size).equal(0);
+  });
+
   it('should only journal a frozen ferret and say so, leaving the flag to the next sweep', async () => {
     // Arrange
     const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })] });
@@ -616,7 +735,7 @@ describe('the liveness reflex', () => {
     ]);
 
     // Assert
-    should(actual).deepEqual({ frozen: true });
+    should(actual).deepEqual({ frozen: true, nudges: [] });
     should(subject.remedies).deepEqual([]);
     should(journalTypes(subject)).containEql('fleet.warden_frozen');
   });

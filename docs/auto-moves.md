@@ -54,6 +54,17 @@ itself for another reason, any approval still open on it is closed.
 
 An investigation's verdict that names a login (`MOVE`) is not a trigger and stays a proposal.
 
+## Who hears when a move does not happen
+
+When a ferret is only proposed a move, the owner says No, a move is refused, or nothing can take the ferret, its **lead** is told
+once, with the real reason and the commands it can run (`fy ferret move <id> -a <runtime>`, `fy resume <id>`, `fy stop <id>`).
+Reports are recorded in a durable outbox; a bounded drain runs after remedies. Delivery is a passive inbox receipt,
+read with the lead's next independently requested turn; it never starts one. An owner's No is read from the committed
+Asks answer feed, supersedes the proposal report, and excludes the rejected move from the advice. An unreachable lead gets a quiet owner fallback unless an
+existing item for that incident is verified; a lead finishing hands unresolved incidents to the next lead once.
+The rule, the dedupe and the other causes are in
+[the Warden port brief](rebuild/ports/warden.md#telling-the-lead-owner-decision-17-dec-2026).
+
 ## Where it is recorded
 
 Recent actions says, for each move: _"Moved it from claude-a-wrapper to claude-b-wrapper because … Logins claude-a and

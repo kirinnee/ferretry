@@ -20,7 +20,7 @@ describe('the jobs instruction', () => {
   test('is the one short paragraph: it names each verb a ferret needs and stays under 700 characters', () => {
     expect(TEXT.length).toBeLessThan(700);
     expect(TEXT).not.toContain('\n');
-    for (const verb of ['job run', 'job logs', 'job wait', 'job attach', 'job ls', 'job stop'])
+    for (const verb of ['job run', 'job logs', 'job wait', 'job attach', 'job ls', 'job stop', 'signal working --for'])
       expect(TEXT).toContain(`fy ${verb}`);
   });
 

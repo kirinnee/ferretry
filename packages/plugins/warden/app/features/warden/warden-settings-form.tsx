@@ -71,6 +71,11 @@ const ACT_ALONE: readonly {
     label: 'Close leftover browsers',
     detail: 'Closes a browser a finished ferret left running — by rule, no AI. The ferret is not touched.',
   },
+  {
+    id: 'kill',
+    label: 'Stop a ferret that goes silent',
+    detail: 'Last step of the stuck ladder: no answer to a nudge and an interrupt for 5 minutes. Its lead is told.',
+  },
 ];
 
 export function WardenSettingsForm({

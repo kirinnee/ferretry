@@ -87,6 +87,7 @@ export default {
       | 'resubmitStuck'
       | 'retractedDraft'
       | 'deliveryLook'
+      | 'passiveRead'
     > = {
       send: async (ferret, caller, request) => await mailbox.send(ferret, caller, request),
       ownerWords: async (ferret, options) => {
@@ -110,6 +111,7 @@ export default {
         err({ code: 'unavailable', message: 'the Mailbox cannot re-submit a stuck send' }),
       retractedDraft: async ferret => await mailbox.retractedDraft?.(ferret),
       deliveryLook: async ferret => await mailbox.deliveryLook?.(ferret),
+      passiveRead: async (ferret, sendId) => (await mailbox.passiveRead?.(ferret, sendId)) ?? 'absent',
       composer: async (ferret, action, draft) => await mailbox.composer(ferret, action, draft),
     };
 

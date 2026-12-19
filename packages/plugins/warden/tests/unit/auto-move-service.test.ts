@@ -12,6 +12,7 @@ import {
 } from '../../daemon/lib/auto-move.ts';
 import { moveNote, type StoppedAgentJobs, WardenAutoMoveService } from '../../daemon/lib/auto-move-service.ts';
 import { type MoveProposal, proposalKey } from '../../daemon/lib/move-proposal.ts';
+import type { LeadRequest } from '../../daemon/lib/lead-teller.ts';
 import { FactsUnavailableError } from '../../daemon/lib/facts-unavailable.ts';
 import type { WardenSessionView } from '../../daemon/lib/types.ts';
 import { credential, facts, runtime, tool } from '../support/pack.ts';
@@ -48,6 +49,50 @@ const fleetFacts = facts({
 
 const job: AgentJob = { pid: 4242, command: 'bun run dev' };
 
+describe('investigation refusal wording', () => {
+  it('should retain the investigation trigger for approved job, survivor and preflight refusals', async () => {
+    for (const refusal of ['jobs', 'survivors', 'preflight']) {
+      const { service, recorded } = subject({
+        // The owner holds the open approval this approve answers.
+        approvals: () => ({
+          open: 1,
+          rejected: false,
+          approval: {
+            askId: 'A1',
+            at: new Date(NOW - 60_000).toISOString(),
+            from: 'claude-a-wrapper',
+            trigger: 'verdict',
+          },
+        }),
+        jobs: () => (refusal === 'preflight' ? [] : [job]),
+        stop: () => ({ stopped: [], survivors: [job] }),
+        move: () => {
+          throw new Error('preflight refused');
+        },
+      });
+      await service.approve(
+        { sessionId: 's1', from: 'claude-a-wrapper', to: 'claude-b-wrapper', trigger: 'verdict', episode: 'v1' },
+        config({ forceStopBackground: refusal === 'survivors' }),
+        NOW,
+        'A1',
+      );
+      should(recorded.leads).have.length(1);
+      const cause = recorded.leads[0]!.cause;
+      should(cause.kind).not.equal('died');
+      should(JSON.stringify(cause)).containEql('investigation found it stuck');
+      should(JSON.stringify(cause)).not.containEql('hit its usage limit');
+      should(recorded.moves).have.length(0);
+    }
+  });
+
+  it('should distinguish a refused proposal raise from an approved move that failed', async () => {
+    const { service, recorded } = subject({ propose: () => ({ refused: 'Asks unavailable' }) });
+    await service.run({ fleet: [limited()], config: config(), nowMs: NOW });
+    should(recorded.leads).have.length(1);
+    should(recorded.leads[0]?.cause).containEql({ why: { code: 'proposal_refused', reason: 'Asks unavailable' } });
+  });
+});
+
 const overBudget: AutoMoveSubject = {
   id: 's1',
   agent: 'claude-a-wrapper',
@@ -57,6 +102,7 @@ const overBudget: AutoMoveSubject = {
 };
 
 interface Recorded {
+  readonly leads: LeadRequest[];
   readonly moves: Record<string, unknown>[];
   /** The approvals the Warden asked the owner for, with the sentence each was raised for. */
   readonly proposed: (MoveProposal & { readonly because: string; readonly reading?: string })[];
@@ -106,6 +152,7 @@ function subject(
   const { approvals } = options;
   const raised: NonNullable<AutoMoveSessionMemory['proposed']>[] = [];
   const recorded: Recorded = {
+    leads: [],
     moves: [],
     proposed: [],
     resumed: [],
@@ -118,6 +165,10 @@ function subject(
     agents: new Map([['s1', 'claude-a-wrapper']]),
   };
   const service = new WardenAutoMoveService({
+    lead: async request => {
+      recorded.leads.push(request);
+      return 'pending';
+    },
     facts: options.facts ?? (async () => fleetFacts),
     ownerHold: async () => options.holdNow?.() ?? options.hold,
     blockingJobs: async () => options.jobs?.() ?? [],

@@ -56,6 +56,41 @@ import type { WardenCostAverage, WardenGuardHealth, WardenInvestigationRecord, W
 const Instant = z.string().min(1);
 
 /**
+ * One ferret's stuck-ladder episode, durable so no restart can make a step happen twice or be forgotten.
+ *
+ *   intended        the interrupt is INTENDED (written before anything is pressed). Never enough to stop: a crash between this and the key,
+ *                   or a Mailbox answer that pressed nothing, leaves exactly this.
+ *   pressed         Escape was CONFIRMED pressed for this launch (the runner said so). Only this phase can lead to a stop.
+ *   stop-requested  written before the stop is asked for; a crash after it leaves it, and the next pass reads the ferret to settle it.
+ *   stopped         the stop was asked for and answered; the lead is told until `told`.
+ */
+export type InterruptPhase = 'intended' | 'pressed' | 'stop-requested' | 'stopped';
+
+const InterruptEpisodeSchema = z.object({
+  /** When the interrupt was intended. */
+  at: Instant,
+  /** The launch this episode belongs to (`L<n>`). A record with none (older) is never acted on. */
+  launch: z.string().min(1).optional(),
+  phase: z.enum(['intended', 'pressed', 'stop-requested', 'stopped']).optional(),
+  pressedAt: Instant.optional(),
+  /**
+   * What became of the resume words typed after the key: `delivered` only when Mailbox's receipt says they reached the ferret. The
+   * five quiet minutes before a stop start only from that; any other answer (refused by the gate, failed, only queued, a crash
+   * before it was written) is `undelivered` or nothing, and such an episode is told to the lead and NEVER stopped.
+   */
+  messaged: z.enum(['delivered', 'undelivered']).optional(),
+  /** Interrupt attempts made; a second unconfirmed one is told to the lead, never a third. */
+  attempts: z.number().int().nonnegative().optional(),
+  /** Stops asked for that did not land. */
+  stopAttempts: z.number().int().nonnegative().optional(),
+  /** The stop's result, as listed under Recent actions. */
+  stopResult: z.string().optional(),
+  /** The lead (or the owner) has been told for this episode: never again, whatever the receipt retention. */
+  told: z.boolean().optional(),
+});
+export type InterruptEpisode = z.infer<typeof InterruptEpisodeSchema>;
+
+/**
  * The anomaly kinds this daemon's detector produces.
  *
  * Declared here rather than imported as a zod enum because `detect.ts` is the
@@ -359,6 +394,10 @@ export interface WardenRuntimeState {
    */
   readonly lastAnomalies?: readonly WardenAnomaly[];
   readonly blessings?: BlessingStore;
+  /** The stuck ladder's durable episodes (`stuck-ladder.ts`), one per ferret. Forgotten when it answers or is launched again. */
+  readonly interrupted?: Readonly<Record<string, InterruptEpisode>>;
+  /** How many times each ferret was launched, as this Warden heard it: an episode belongs to ONE launch (`launch` in the record). */
+  readonly launches?: Readonly<Record<string, number>>;
   /** How many times in a row each flag on a ferret was cleared, so the next clear lasts longer. */
   readonly clearStreaks?: ClearStreakStore;
   /** The flags Jev passed on that still stand (`passedOnKey` in `triage.ts`), so it is not asked about them again. */
@@ -487,6 +526,8 @@ const RuntimeStateSchema = z.object({
   backoff: z.record(z.string(), BackoffSchema).optional(),
   assignedQueue: z.array(AnomalySchema).optional(),
   failover: FailoverStateSchema.optional(),
+  interrupted: z.record(z.string(), InterruptEpisodeSchema).optional(),
+  launches: z.record(z.string(), z.number().int().nonnegative()).optional(),
   triageDay: TriageDaySchema.optional(),
   investigations: z.array(InvestigationRecordSchema).optional(),
   costAverage: CostAverageSchema.optional(),

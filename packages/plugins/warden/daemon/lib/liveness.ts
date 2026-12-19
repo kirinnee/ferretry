@@ -23,7 +23,7 @@
 import type { LivenessSample as PaneLivenessSample } from '@ferretry/plugin-terminals/contract';
 import { paneShowsActiveWork } from './pane-text.ts';
 import { ledgerAges } from './sus.ts';
-import { isoFromMs } from './time.ts';
+import { instantMs, isoFromMs } from './time.ts';
 import type { WardenLivenessLedger, WardenSessionState } from './types.ts';
 
 /** The counters a harness paints while it works. Undefined fields were not on screen. */
@@ -117,6 +117,13 @@ export function textFingerprint(text: string): string {
 export interface LivenessSample extends PaneLivenessSample {
   /** A digest of the transcript's tail: it changes when the conversation grows. */
   readonly transcriptHash?: string;
+  /**
+   * What the MODEL has written, read from the transcript's structured events by who authored them: when its newest
+   * assistant message or tool call was written. Present only when the tail was read, was not empty and its newest
+   * model event is dated. Absent: this sample proved nothing about the model, and is no evidence of silence either.
+   * The Warden's own words and the harness's echo of an interrupt are user-role events and never move it.
+   */
+  readonly model?: { readonly at?: string };
 }
 
 /** What the liveness layer remembers of one ferret between ticks. */
@@ -130,11 +137,17 @@ export interface LivenessTrack {
   /** {@link textFingerprint} of {@link meaningfulPaneText}: moves only when the work on screen does. */
   readonly meaningfulPaneKey?: string;
   readonly transcriptHash?: string;
+  /** When the model last wrote anything, as the transcript dated it: the answer an interrupt waits for. */
+  readonly modelAt?: string;
   readonly counters?: PaneWorkCounters;
   /** Since when a browser the agent launched has been running under the pane, this turn. */
   readonly leftoverBrowserSince?: string;
   /** When the reflex nudged it, this episode. Cleared when a strong life-sign returns. */
   readonly nudgedAt?: string;
+  /** When a model last judged the quiet of this episode (S2): it is not asked again until a nudge interval passes. */
+  readonly judgedAt?: string;
+  /** The last answer was `unsure` (or the call failed): the frozen backstop keeps counting inside the re-ask window. */
+  readonly judgedUnsure?: boolean;
   /** When it was judged frozen. Cleared when any strong life-sign returns. */
   readonly frozenAt?: string;
   /** Consecutive ticks whose verdict was frozen: two are needed before it is believed. */
@@ -208,6 +221,7 @@ export function foldLivenessSample(
     ...(sample.paneHash === undefined ? {} : { paneHash: sample.paneHash }),
     ...(meaningfulPaneKey === undefined ? {} : { meaningfulPaneKey }),
     ...(sample.transcriptHash === undefined ? {} : { transcriptHash: sample.transcriptHash }),
+    ...(sample.model?.at === undefined ? {} : { modelAt: sample.model.at }),
     ...(counters === undefined ? {} : { counters }),
     ...(leftoverNow ? { leftoverBrowserSince: base.leftoverBrowserSince ?? at } : {}),
   };
@@ -291,7 +305,7 @@ export function reflexStep(
   const verdict = options.suspended ? 'alive' : assessment.verdict;
   if (verdict === 'alive') {
     const revived = assessment.strongQuietSeconds < settings.nudgeAfterSeconds;
-    const { nudgedAt: _nudged, frozenAt: _frozen, ...rest } = track;
+    const { nudgedAt: _nudged, frozenAt: _frozen, judgedAt: _judged, judgedUnsure: _unsure, ...rest } = track;
     return {
       track: revived ? { ...rest, frozenTicks: 0 } : { ...track, frozenTicks: 0 },
       nudge: false,
@@ -299,8 +313,11 @@ export function reflexStep(
       assessment,
     };
   }
-  if (verdict === 'nudge')
-    return { track: { ...track, nudgedAt: isoFromMs(nowMs), frozenTicks: 0 }, nudge: true, frozen: false, assessment };
+  if (verdict === 'nudge') {
+    // A frozen mark made before the nudge (nudging was off) is not the verdict on a ferret that has now been nudged.
+    const { frozenAt: _earlier, ...fresh } = track;
+    return { track: { ...fresh, nudgedAt: isoFromMs(nowMs), frozenTicks: 0 }, nudge: true, frozen: false, assessment };
+  }
   const frozenTicks = track.frozenTicks + 1;
   const confirmed = frozenTicks >= 2 && track.frozenAt === undefined;
   return {
@@ -374,4 +391,53 @@ export function withLivenessLedger(
     ...rest,
     ...Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined)),
   };
+}
+
+/**
+ * Whether the signals are MIXED: some work counter (the harness's clock, its token count, a tool command running under
+ * the pane) moved this turn, although none has for the whole nudge interval. A ferret that never showed any work is
+ * plainly silent and the reflex nudges it as before; one that worked and then went quiet may be mid-thought or wedged,
+ * which the cheap signals cannot tell apart — that is the one question a model is asked (`stuck-judge.ts`).
+ */
+export function workCountersMoved(ledger: WardenLivenessLedger): boolean {
+  return (
+    ledger.lastCounterAdvanceAt !== undefined ||
+    ledger.lastTokenAdvanceAt !== undefined ||
+    ledger.lastSubprocessAt !== undefined
+  );
+}
+
+/** What step 3 of the stuck ladder types after it presses Escape. */
+export const INTERRUPT_MESSAGE = 'You looked stuck. Resume, or retry the last step.';
+
+/** How much valid observation of silence a ferret gets after Escape was pressed before step 4 stops it. */
+const INTERRUPT_ANSWER_MS = 5 * 60_000;
+
+export type InterruptLook = 'waiting' | 'answered' | 'unanswered';
+
+/**
+ * Where a ferret whose Escape was CONFIRMED pressed stands. An answer is any activity of the ferret itself after the
+ * press: the model wrote something (dated by the transcript, so a delayed read still sees it), or a work counter, the
+ * token count or a command moved after it. Nothing the Warden or the harness wrote counts — those are user-role events —
+ * and no time is discounted blind: whatever the ferret did after the press is an answer, however soon.
+ *
+ * Silence is {@link INTERRUPT_ANSWER_MS} of VALID observation (`silentMs`, kept by the monitor on a monotonic clock): a look
+ * that could not read the screen or the transcript adds none, a restart or a starved tick starts it again.
+ */
+export function lookAfterInterrupt(
+  pressedAt: string,
+  track: LivenessTrack,
+  sample: LivenessSample,
+  silentMs: number,
+): InterruptLook {
+  const pressedMs = Date.parse(pressedAt);
+  if (!Number.isFinite(pressedMs)) return 'waiting';
+  const modelMs = instantMs(sample.model?.at ?? track.modelAt);
+  const answered =
+    (modelMs !== undefined && modelMs > pressedMs) ||
+    [track.ledger.lastTokenAdvanceAt, track.ledger.lastCounterAdvanceAt, track.ledger.lastSubprocessAt].some(
+      stamp => (instantMs(stamp) ?? Number.NEGATIVE_INFINITY) >= pressedMs,
+    );
+  if (answered) return 'answered';
+  return silentMs >= INTERRUPT_ANSWER_MS ? 'unanswered' : 'waiting';
 }

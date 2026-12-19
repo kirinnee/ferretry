@@ -192,6 +192,16 @@ describe('harness-refusals: interrupt presses the HARNESS’s stop key, only und
     expect(f.runner.signals).toEqual([]);
   });
 
+  test('an unattended caller’s refuseOverPrompt reaches the runner’s stop, and the person’s own does not', async () => {
+    const f = await running();
+    f.runner.working = true;
+
+    await f.seam.interrupt({ refuseOverPrompt: true });
+    await f.seam.interrupt();
+
+    expect(f.runner.stops.map(entry => entry.stop.refuseOverPrompt)).toEqual([true, undefined]);
+  });
+
   test('harness-refusals shouldPressStopKey: an idle Codex pane is never pressed, interactive or not', async () => {
     for (const mode of ['auto', 'interactive'] as const) {
       const f = await running({}, mode);

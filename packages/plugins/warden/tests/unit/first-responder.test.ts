@@ -61,6 +61,7 @@ const allowing = (allowed: boolean): WardenMayActAlone => ({
   failover: allowed,
   stop: allowed,
   closeLeftovers: true,
+  kill: true,
 });
 
 /** The bar an answer is held to: the leave bar for `leave`, the act's own for an act, none otherwise. */

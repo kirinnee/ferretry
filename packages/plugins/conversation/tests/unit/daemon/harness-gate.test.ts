@@ -58,7 +58,7 @@ describe('the harness gate is OPEN, and the mapping it opened on cannot drift fr
       ].join('\n'),
       '  deliver(delivery: RunnerDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>>;',
       '  queue(text: string, options?: HarnessQueueOptions): Promise<Result<QueueOutcome, HarnessDeliveryFailure>>;',
-      '  interrupt(): Promise<Result<HarnessInterrupted, HarnessRefusal>>;',
+      '  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessRefusal>>;',
     ])
       expect(port).toContain(line);
     expect(kinds).toContain("export type DeliveryOutcome = 'turn-started' | 'handled-local';");

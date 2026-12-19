@@ -78,7 +78,15 @@ const nudgedBefore: WardenAction = {
 
 const allAlone = enabled({
   layers: { jev: true, llm: false },
-  mayActAlone: { nudge: true, resume: true, restart: true, failover: true, stop: true, closeLeftovers: true },
+  mayActAlone: {
+    nudge: true,
+    resume: true,
+    restart: true,
+    failover: true,
+    stop: true,
+    closeLeftovers: true,
+    kill: true,
+  },
 });
 
 const scenarios: readonly {
