@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { FORWARD_NAME_MAX_CHARS, splitId, validForwardName } from '../../contract/bus/forward-id.ts';
 import { PluginIdSchema } from '../../contract/ids.ts';
 import {
   BUS_ERROR_SENTENCES,
@@ -23,9 +24,16 @@ import {
  * a megabyte. The brands on the frame types are compile-time only, so the parsed value is cast to them once, here.
  */
 const word = (max: number) => z.string().min(1).max(max);
-const requestId = word(128);
+/** One namespace is separate from the full raw id budget, bounded and unambiguous on the first slash. */
+const exchangeId = (rawMax: number) =>
+  word(rawMax + FORWARD_NAME_MAX_CHARS + 1).refine(id => {
+    if (id.length <= rawMax) return true;
+    const split = splitId(id);
+    return split !== undefined && validForwardName(split.name) && split.id.length <= rawMax;
+  });
+const requestId = exchangeId(128);
 const methodName = word(128);
-const streamId = word(64);
+const streamId = exchangeId(64);
 const payload = z.custom<unknown>(value => value !== undefined);
 const count = z.number().int().min(0).max(Number.MAX_SAFE_INTEGER);
 
