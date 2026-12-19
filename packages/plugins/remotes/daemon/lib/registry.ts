@@ -14,6 +14,7 @@ export interface LiveWorker {
   readonly id: string;
   readonly name: string;
   readonly capabilities: Hello['capabilities'];
+  readonly counts?: Hello['counts'];
   readonly linkedAt: string;
   /** The bytes of this worker's process bus, as a byte link over the stream's `data` frames. */
   readonly bytes: ByteLink;
@@ -72,6 +73,7 @@ export class WorkerRegistry {
       id: worker.id,
       name: worker.name,
       capabilities: [...worker.capabilities],
+      ...(worker.counts === undefined ? {} : { counts: { ...worker.counts } }),
       linkedAt: worker.linkedAt,
     }));
   }

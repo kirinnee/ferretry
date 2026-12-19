@@ -77,6 +77,7 @@ export class WorkerLink implements SocketHandler {
         id: this.deps.workerId,
         name: parsed.hello.name,
         capabilities: parsed.hello.capabilities,
+        ...(parsed.hello.counts === undefined ? {} : { counts: parsed.hello.counts }),
         linkedAt: String(this.deps.clock.now()),
         bytes: this.#stream,
         end: close => this.#end(close),

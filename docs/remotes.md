@@ -127,6 +127,30 @@ identity (`identity.pending.json`, `0600`, written under a temporary name and re
 tries the pending key once when the old one is refused (the browser's own recovery), promoting it when that opens. The NEW key signs
 `deviceRotateMessage` over the session that carries it, so it can never be replayed in another session or for another device.
 
+## The Android driver (the worker's half)
+
+`packages/plugins/remotes/agent/drivers/android` shows and drives phones that **already exist** on the worker's machine: the emulators
+(AVDs) defined there and USB phones that are plugged in. It never creates or deletes an AVD, and it installs an app only into an
+emulator (a size-capped file the daemon sent, written to a private temporary file and removed after).
+
+- **What it does:** list phones and AVDs, start and stop an AVD, a screen picture (`screencap`), tap, swipe, text and key input, the
+  screen's text tree (`uiautomator dump`), install.
+- **No shell on this machine.** `adb` and `emulator` run with an argv array. A phone id is a checked shape that cannot start with `-`;
+  an emulator name must match one the machine lists; positions are bounded whole numbers; keys are names from a table.
+- **The one shell is the phone's.** `adb shell` hands the joined words to the phone's own `sh`, so typed text is plain keyboard
+  characters only (a newline, a non-ASCII character or a `%s` is a sentence, not a guess), turned into `%s` for spaces and wrapped in
+  single quotes. Nothing typed is ever shell syntax.
+- **Every failure is one sentence** (`{ ok: false, sentence }`): a missing `adb`, a timeout, an adb error with control characters
+  stripped. Nothing throws for a bad request.
+- **The hello says how many.** `fyw run --offer android` offers `android` with `counts: { android: N }` (AVDs defined plus USB phones
+  that are ready), worked out at **every dial**; with none it leaves `android` out and says why. `counts` is optional, holds only names
+  the hello also offered, and is listed by `GET /v1/remotes`.
+- **Where the tools are:** `ANDROID_HOME` (or `ANDROID_SDK_ROOT`) when set, otherwise `adb` and `emulator` on PATH.
+
+Not yet: nothing asks the driver to do anything, because nothing runs over the bus yet (see the gaps). The phone-screen surface that
+calls it, and the VM runbook, are their own pieces. **Not exercised against a real adb**: the unit tests use a fake that records argv;
+a check on the EC2 Android VM is still to do.
+
 ## Declared gaps
 
 - **Nothing asks a worker to rotate yet.** Rotation rides a passkey ceremony (`POST /v1/unlock`, `/v1/step-up`) and Gate refuses a worker
