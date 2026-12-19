@@ -10,7 +10,14 @@ import { DaemonCallError } from '@ferretry/app';
 import { TERMINAL_REOPEN_BASE_MS } from '../../../app/lib/terminal-co-control.ts';
 import { TerminalStreamRefused } from '../../../app/lib/web-terminals.ts';
 import '@ferretry/app/testing';
-import { ensureDom, render, run, runAsync } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  render,
+  run,
+  runAsync,
+  WorkspaceInstances,
+  WorkspaceInstancesProvider,
+} from '@ferretry/app/testing';
 import { fakeDeck, terminalListing, terminalView, xtermSpy } from '../../support/app/terminal-deck.ts';
 
 // `useDocumentVisible` and the theme watcher read the document, which the test renderer does not provide.
@@ -431,6 +438,52 @@ describe('SessionTerminalDeck', () => {
 
     expect(deck.closed).toEqual([]);
     run(() => page.unmount());
+  });
+
+  describe('a terminal tab × inside the ferret workspace', () => {
+    const key = `terminals.terminals:${FIRST}`;
+    const open = async (confirm: boolean) => {
+      const asked: string[] = [];
+      const deck = fakeDeck(async () => terminalListing([terminalView(FIRST, { title: 'build' })]));
+      deck.confirm = confirm;
+      deck.dependencies.confirmClose = title => {
+        asked.push(title);
+        return confirm;
+      };
+      const store = new WorkspaceInstances();
+      const page = mount(
+        <WorkspaceInstancesProvider store={store}>
+          <SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />
+        </WorkspaceInstancesProvider>,
+      );
+      await settle();
+      return { asked, deck, store, page };
+    };
+
+    test('asks before it ends the shell, naming it, as the toolbar close always did', async () => {
+      const { asked, deck, store, page } = await open(true);
+
+      await runAsync(() => store.close(key));
+
+      expect(asked).toEqual(['build']);
+      expect(deck.closed).toEqual([FIRST]);
+      expect(store.list()).toEqual([]);
+      run(() => page.unmount());
+    });
+
+    test('keeps the tab and the shell when the reader declines', async () => {
+      const { asked, deck, store, page } = await open(false);
+
+      await runAsync(() => store.close(key));
+
+      expect(asked).toEqual(['build']);
+      expect(deck.closed, 'the shell is not killed').toEqual([]);
+      expect(
+        store.list().map(tab => tab.key),
+        'the tab stays',
+      ).toEqual([key]);
+      run(() => page.unmount());
+    });
   });
 
   test('expands to fill the viewport and comes back, for handover #41', async () => {

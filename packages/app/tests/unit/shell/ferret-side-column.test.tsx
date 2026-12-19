@@ -226,11 +226,16 @@ const tab = (page: HTMLElement, key: string): HTMLButtonElement => {
   if (chip === null) throw new Error(`no tab ${key}`);
   return chip;
 };
-/** The group button a person taps to see that group's tabs. */
-const group = (page: HTMLElement, label: string): HTMLButtonElement => {
-  const button = page.querySelector<HTMLButtonElement>(`[data-ferret-side] [data-tab-group="${label}"]`);
-  if (button === null) throw new Error(`no tab group ${label}`);
-  return button;
+/** Open a panel through the shared + menu, then use its instance tab. */
+const openPanel = async (page: HTMLElement, label: string): Promise<void> => {
+  await interact(() => page.querySelector<HTMLButtonElement>('[data-phone-new-tab]')?.click());
+  const item = (name: string) =>
+    [...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(
+      node => node.textContent?.trim() === name,
+    );
+  if (label === 'Note') await interact(() => item('More panels…')?.click());
+  await interact(() => item(label)?.click());
+  await settle();
 };
 const onShow = (page: HTMLElement): string[] =>
   [...page.querySelectorAll('[data-ferret-side] [data-panel][data-phone-shown]')].map(
@@ -248,51 +253,49 @@ const press = async (node: HTMLElement, key: string): Promise<void> => {
 };
 
 describe('the open side column is a row of tabs over ONE panel, with a draggable edge', () => {
-  test('it opens on the first tab and draws only that panel; the others stay mounted behind it', async () => {
+  test('it opens with only Chat until a panel is opened; available panels stay mounted behind it', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
     const tabs = [...page.querySelectorAll('[data-ferret-side] [role="tab"]')].map(node =>
       node.getAttribute('data-phone-chip'),
     );
-    // Only the group on show draws its tabs (Files is Live); Note is one tap away under Other.
-    expect(tabs).toEqual(['ferretpage.files']);
-    expect(onShow(page)).toEqual(['ferretpage.files']);
+    expect(tabs).toEqual(['chat']);
+    expect(onShow(page)).toEqual([]);
     expect(page.querySelector('[data-testid="side-note"]')).not.toBeNull();
   });
 
-  test('a tab switches the panel on show', async () => {
+  test('a tab switches the opened instance on show', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
-    await interact(() => group(page, 'Other').click());
+    await openPanel(page, 'Note');
     expect(onShow(page)).toEqual(['ferretpage.note']);
-    expect(tab(page, 'ferretpage.note').getAttribute('aria-selected')).toBe('true');
-    expect(group(page, 'Other').getAttribute('aria-pressed')).toBe('true');
-    expect(group(page, 'Live').getAttribute('aria-pressed')).toBe('false');
-    await interact(() => group(page, 'Live').click());
+    await openPanel(page, 'Files');
     expect(onShow(page)).toEqual(['ferretpage.files']);
-    expect(tab(page, 'ferretpage.files').getAttribute('aria-selected')).toBe('true');
+    await interact(() => tab(page, 'ferretpage.note').click());
+    expect(tab(page, 'ferretpage.note').getAttribute('aria-selected')).toBe('true');
+    await interact(() => tab(page, 'ferretpage.files').click());
+    expect(onShow(page)).toEqual(['ferretpage.files']);
+    expect(tab(page, 'ferretpage.note').getAttribute('aria-selected')).toBe('false');
   });
 
-  test('a running session keeps its stream across tab switches: nothing remounts or reconnects', async () => {
+  test('a running session keeps its stream across instance switches', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
-    await interact(() => group(page, 'Other').click());
-    expect(stream.opened, 'the stream connected once, when its panel first mounted').toBe(1);
+    await openPanel(page, 'Note');
+    expect(stream.opened).toBe(1);
     const node = page.querySelector('[data-testid="side-note"]');
     expect(node).not.toBeNull();
+    await openPanel(page, 'Files');
     for (let round = 0; round < 3; round += 1) {
-      await interact(() => group(page, 'Live').click());
-      await interact(() => group(page, 'Other').click());
+      await interact(() => tab(page, 'ferretpage.files').click());
+      await interact(() => tab(page, 'ferretpage.note').click());
     }
-    await settle();
-    expect(page.querySelector('[data-testid="side-note"]'), 'the very same element, never a remount').toBe(node);
-    expect(stream.opened, 'no reconnect').toBe(1);
-    expect(stream.closed, 'no disconnect').toBe(0);
+    expect(page.querySelector('[data-testid="side-note"]')).toBe(node);
+    expect([stream.opened, stream.closed]).toEqual([1, 0]);
     expect(mounts).toEqual(['zoe']);
-    // Hiding the column keeps it too.
     await interact(() => toggle(page).click());
     await settle();
     expect([stream.opened, stream.closed]).toEqual([1, 0]);
@@ -305,36 +308,31 @@ describe('the open side column is a row of tabs over ONE panel, with a draggable
     expect(onShow(page)).toEqual(['ferretpage.note']);
   });
 
-  test('the side column’s groups are a first row and the open group’s tabs a second: no long scroller, no More menu', async () => {
+  test('one scrollable row holds only opened instances and + stays outside it', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
     const strip = page.querySelector('[data-side-tab-row] [role="tablist"]');
-    expect(strip).not.toBeNull();
-    expect(strip?.className).toContain('flex-wrap');
-    expect(strip?.className, 'the tabs wrap before they scroll').not.toContain('overflow-x');
-    expect(
-      page.querySelector('[data-side-tab-row] .overflow-x-auto'),
-      'nothing in the rows scrolls sideways',
-    ).toBeNull();
-    expect(page.querySelector('[data-phone-more]'), 'no tab hides behind a menu').toBeNull();
-    // The first row names the groups (Files is Live; an unfiled panel is Other, last), the second holds the open group's tabs.
-    expect([...page.querySelectorAll('[data-tab-groups] [data-tab-group]')].map(node => node.textContent)).toEqual([
-      'Live',
-      'Other',
-    ]);
-    expect(page.querySelectorAll('[data-side-tab-row] [role="tab"]').length).toBe(1);
-    expect(page.querySelector('[data-tab-groups] [data-phone-new-tab]'), '"+" ends the first row').not.toBeNull();
+    expect(strip?.className).toContain('overflow-x-auto');
+    expect(strip?.className).not.toContain('flex-wrap');
+    expect(page.querySelector('[data-tab-groups], [data-phone-more]')).toBeNull();
+    expect(page.querySelectorAll('[data-side-tab-row] [role="tab"]')).toHaveLength(1);
+    expect(page.querySelector('[data-side-tab-row] [data-phone-new-tab]')).not.toBeNull();
+    expect(page.querySelector('[data-workspace-empty]')?.textContent).toContain('Nothing open. Press +');
   });
 
-  test('a group remembers the tab last chosen in it', async () => {
+  test('another ferret starts with its own open instances', async () => {
     const page = await open();
     await interact(() => toggle(page).click());
     await settle();
-    await interact(() => group(page, 'Other').click());
-    await interact(() => group(page, 'Live').click());
-    await interact(() => group(page, 'Other').click());
-    expect(onShow(page), 'back in Other, on the tab chosen there').toEqual(['ferretpage.note']);
+    await openPanel(page, 'Note');
+    expect(onShow(page)).toEqual(['ferretpage.note']);
+    await interact(() => page.querySelector<HTMLAnchorElement>('a[href="/d/d1/other"]')?.click());
+    await settle();
+    expect(onShow(page)).toEqual([]);
+    expect([...page.querySelectorAll('[data-side-tab-row] [role="tab"]')].map(node => node.textContent)).toEqual([
+      'Chat',
+    ]);
   });
 
   test('the toggle is in the chat’s top bar, open or closed: a closed column draws no rail and takes no room', async () => {
