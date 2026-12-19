@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { identityOf } from '../../../../daemon/lib/inputs/login-observer.ts';
+import { HeardActs } from '../../../../daemon/adapters/inputs/holds.ts';
+import { identityOf, LoginObserver } from '../../../../daemon/lib/inputs/login-observer.ts';
 import { MachineScripts } from '../../../../daemon/lib/inputs/machine-scripts.ts';
 import { account, NOW, page, pageField, ruleGrant, SESSION, site } from './grant-fixtures.ts';
 import { OWNER, PAGE_LOGIN, PASSWORD, planLine, USERNAME, world } from './world.ts';
@@ -487,6 +488,50 @@ describe('a standing rule asks once, on a picture, before it fills a form it has
     should(second.state).equal('delivered');
     should(w.writes.map(write => write.values)).eql([[USERNAME, PASSWORD]]);
     should(w.shownLog).have.length(1);
+  });
+
+  it('should record the yes through the production observer view, so the next fill goes through without asking', async () => {
+    const { accounts } = store();
+    const sink = {
+      // What Accounts does with a form the owner said yes to: it keeps it in the sign-in's facts as `shown`.
+      observeSignIn: async (_id: string, seen: { at?: string; identity?: string; shown?: boolean }) => {
+        if (seen.shown !== true || seen.identity === undefined || seen.at === undefined) return;
+        accounts.signIns = [
+          site({
+            observed: [
+              {
+                at: seen.at,
+                surface: 'page',
+                identity: seen.identity,
+                since: '2026-12-01T00:00:00.000Z',
+                shown: [seen.identity],
+              },
+            ],
+          }),
+        ];
+      },
+    };
+    const observer = new LoginObserver({
+      sink,
+      probe: { where: async () => undefined, shows: async () => undefined },
+      now: () => NOW,
+      sleep: async () => undefined,
+    });
+    const view = new HeardActs(observer, () => []).view(observer);
+    const w = world({ facts: page(), grants: [noHistory()], accounts, observerPort: view });
+    w.state.shot = SHOT;
+
+    const first = await w.service.raise(SESSION, PAGE_LOGIN);
+    should(first.state).equal('pending');
+    should(w.writes).eql([]);
+    await w.service.approveForm(SESSION, (await w.pending()).id, OWNER);
+    should(w.writes.map(write => write.values)).eql([[USERNAME, PASSWORD]]);
+    w.writes.length = 0;
+
+    const second = await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(second.state).equal('delivered');
+    should(w.writes.map(write => write.values)).eql([[USERNAME, PASSWORD]]);
   });
 
   it('should record nothing when the page is no longer the form the owner was shown', async () => {

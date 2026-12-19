@@ -149,6 +149,7 @@ export function inputRequestService(
         : {
             observer: {
               delivered: async () => undefined,
+              shown: async () => undefined,
               tainted: (_session: string, _kind: string, since: number) =>
                 (options.steered as NonNullable<typeof options.steered>)(since),
             },

@@ -105,6 +105,8 @@ export interface WorldOptions {
   readonly history?: readonly InputEvent[];
   readonly sessions?: readonly string[];
   readonly withObserver?: boolean;
+  /** The observer the service is built with, in place of the recording fake (the production `HeardActs.view`). */
+  readonly observerPort?: NonNullable<InputRequestServiceDependencies['observer']>;
   readonly withSealed?: boolean;
   readonly withRules?: boolean;
   readonly withLogins?: boolean;
@@ -373,27 +375,29 @@ export function world(options: WorldOptions = {}) {
           },
         }
       : {}),
-    ...(options.withObserver === false
-      ? {}
-      : {
-          observer: {
-            delivered: async (delivery: unknown) => {
-              if (state.observerFails) throw new Error('the observer fell over');
-              delivered.push(delivery);
+    ...(options.observerPort !== undefined
+      ? { observer: options.observerPort }
+      : options.withObserver === false
+        ? {}
+        : {
+            observer: {
+              delivered: async (delivery: unknown) => {
+                if (state.observerFails) throw new Error('the observer fell over');
+                delivered.push(delivery);
+              },
+              tainted: () => state.tainted,
+              shown: async (signIn: string, _facts: unknown, matchKey: string | undefined) => {
+                shownLog.push({ signIn, matchKey });
+                state.onShown?.();
+              },
+              codeTyped: async (typed: unknown) => {
+                codesChecked.push(typed);
+                await state.codeGate;
+                if (state.codeWorked instanceof Error) throw state.codeWorked;
+                return state.codeWorked;
+              },
             },
-            tainted: () => state.tainted,
-            shown: async (signIn: string, _facts: unknown, matchKey: string | undefined) => {
-              shownLog.push({ signIn, matchKey });
-              state.onShown?.();
-            },
-            codeTyped: async (typed: unknown) => {
-              codesChecked.push(typed);
-              await state.codeGate;
-              if (state.codeWorked instanceof Error) throw state.codeWorked;
-              return state.codeWorked;
-            },
-          },
-        }),
+          }),
     rebuzz: async sessionId => void rebuzzed.push(sessionId),
   });
 

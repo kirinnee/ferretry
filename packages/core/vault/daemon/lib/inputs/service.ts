@@ -296,8 +296,8 @@ export interface InputRequestServiceDependencies {
    * (docs/input-requests.md, "Login recipes") come only from here, and so does whether a code Ferretry made went
    * through (`codeTyped`). Absent: no facts are kept.
    */
-  readonly observer?: Pick<LoginObserver, 'delivered' | 'tainted'> &
-    Partial<Pick<LoginObserver, 'codeTyped' | 'pageSteer' | 'shown'>>;
+  readonly observer?: Pick<LoginObserver, 'delivered' | 'tainted' | 'shown'> &
+    Partial<Pick<LoginObserver, 'codeTyped' | 'pageSteer'>>;
 }
 
 const instant = (ms: number): string => new Date(ms).toISOString();
@@ -1115,7 +1115,7 @@ export class InputRequestService {
         identityOf(looked.facts, place) !== formAsk.identity
       )
         throw new InputRequestError('conflict', 'the page is not the form you were shown, so nothing was recorded');
-      await this.deps.observer?.shown?.(formAsk.signIn, looked.facts, held.matchKey);
+      await this.deps.observer?.shown(formAsk.signIn, looked.facts, held.matchKey);
       delete held.formAsk;
       const { preapproval: _asked, ...rest } = held.request;
       held.request = rest;
