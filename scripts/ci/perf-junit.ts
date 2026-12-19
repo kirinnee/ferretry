@@ -6,11 +6,16 @@
  *   slowest <n> <junit>...        milliseconds <TAB> file <TAB> test name        the n slowest tests, slowest first
  *   reported <junit>...           file                                           each file that reported at least one test
  *   times   <file> <junit>...     milliseconds <TAB> pass|FAIL|skip <TAB> name   every test of one file
+ *   merge   <out> <exits.tsv>     writes <out>: every file's report in one, from `exit-status <TAB> junit <TAB> file` lines
+ *
+ * `merge` is how a share that ran one process per file (scripts/ci/perf-run-files.sh) reads as one report. A file whose
+ * process exited non-zero and whose report names no failed test (a crash, a stall kill, a leak the sweep found, a file
+ * that did not load) gets ONE synthetic failed case, so the caller names it instead of letting it pass by omission.
  *
  * A report that does not exist or does not parse contributes nothing: the caller treats "the process failed and
  * no failed test was named" as "the whole share failed", so a crash can never read as a pass.
  */
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 type Verdict = 'pass' | 'FAIL' | 'skip';
 interface Case {
@@ -56,6 +61,21 @@ export const parseCases = (xml: string): Case[] => {
 const load = (paths: readonly string[]): Case[] =>
   paths.flatMap(path => (existsSync(path) ? parseCases(readFileSync(path, 'utf8')) : []));
 
+const escape = (text: string): string =>
+  text.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** One report from many: each report's body, plus a synthetic failure for a process that failed with none named. */
+export const mergeReports = (entries: readonly { status: number; xml: string | undefined; file: string }[]): string => {
+  const bodies = entries.map(({ status, xml, file }) => {
+    const body = (xml ?? '').replace(/<\?xml[^>]*\?>/g, '').replace(/<\/?testsuites\b[^>]*>/g, '');
+    const named = xml !== undefined && parseCases(xml).some(c => c.verdict === 'FAIL');
+    if (status === 0 || named) return body;
+    const why = xml === undefined ? 'no report' : 'a report with no failed test';
+    return `${body}\n<testsuite name="${escape(file)}" tests="1" failures="1"><testcase name="the process exited ${status} (${why})" classname="perf-run-files" time="0" file="${escape(file)}" line="0"><failure type="ProcessFailed" /></testcase></testsuite>`;
+  });
+  return `<?xml version="1.0" encoding="UTF-8"?>\n<testsuites>\n${bodies.join('\n')}\n</testsuites>\n`;
+};
+
 const [command, ...rest] = process.argv.slice(2);
 const line = (...cells: (string | number)[]): void => {
   console.log(cells.map(cell => String(cell).replace(/[\t\r\n]+/g, ' ')).join('\t'));
@@ -71,12 +91,27 @@ if (import.meta.main) {
     for (const c of [...load(paths)].sort((a, b) => b.ms - a.ms).slice(0, limit)) line(c.ms, c.file, c.name);
   } else if (command === 'reported') {
     for (const file of new Set(load(rest).map(c => c.file))) line(file);
+  } else if (command === 'merge') {
+    const [out, list] = rest;
+    if (out === undefined || list === undefined) throw new Error('merge needs <out> <exits.tsv>');
+    const entries = readFileSync(list, 'utf8')
+      .split('\n')
+      .filter(row => row !== '')
+      .map(row => {
+        const [status, path, file] = row.split('\t');
+        return {
+          status: Number(status),
+          xml: existsSync(path as string) ? readFileSync(path as string, 'utf8') : undefined,
+          file: file as string,
+        };
+      });
+    writeFileSync(out, mergeReports(entries));
   } else if (command === 'times') {
     const [file, ...paths] = rest;
     for (const c of load(paths).filter(c => c.file === file)) line(c.ms, c.verdict, c.name);
   } else {
     console.error(
-      'usage: perf-junit.ts failed <junit>... | slowest <n> <junit>... | reported <junit>... | times <file> <junit>...',
+      'usage: perf-junit.ts failed <junit>... | slowest <n> <junit>... | reported <junit>... | times <file> <junit>... | merge <out> <exits.tsv>',
     );
     process.exit(2);
   }

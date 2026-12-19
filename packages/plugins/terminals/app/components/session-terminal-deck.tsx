@@ -51,6 +51,7 @@ import {
   useDocumentVisible,
   useFullscreen,
   usePanelIntent,
+  useWorkspaceInstanceList,
 } from '@ferretry/app';
 import type { PanelIntent } from '@ferretry/kernel/manifest';
 import {
@@ -668,8 +669,8 @@ export function SessionTerminalDeck({
   scope,
   cwd,
   dependencies,
-  focusTerminalId,
-  solo = false,
+  focusTerminalId: requestedTerminalId,
+  solo: single = false,
   surfaceStatus,
   active: onScreen = true,
   interceptInput = passInput,
@@ -731,6 +732,23 @@ export function SessionTerminalDeck({
 
   const live = list?.terminals ?? [];
   const listed = [...live, ...Object.values(endedTerminals).filter(gone => !live.some(item => item.id === gone.id))];
+  const workspace = useWorkspaceInstanceList(
+    'terminals.terminals',
+    listed.map(item => ({ id: item.id, label: item.title })),
+    {
+      select: setActiveId,
+      // The tab's × goes through the SAME close as the toolbar: one ask, only when a ferret or a job is using the shell.
+      // A declined ask (or a refused DELETE) returns false, so the tab and the shell both stay.
+      close: async id => {
+        const target = listed.find(item => item.id === id);
+        if (target === undefined) return;
+        return await closeOne(target);
+      },
+    },
+    list !== null,
+  );
+  const solo = single || workspace !== null;
+  const focusTerminalId = requestedTerminalId ?? (workspace === null ? undefined : (activeId ?? undefined));
   // A solo body shows its one shell or nothing; it never falls back to whichever shell is first.
   const terminals = solo ? listed.filter(terminal => terminal.id === focusTerminalId) : listed;
 
@@ -822,39 +840,49 @@ export function SessionTerminalDeck({
     setRenaming(false);
   };
 
-  const closeTerminal = async (): Promise<void> => {
-    if (active === null || busy) return;
-    if (isEnded(active.id)) return clearEnded(active.id);
-    if (!(await requestClose(active))) return;
-    const wasInUse = active.inUse !== undefined;
-    const index = terminals.findIndex(item => item.id === active.id);
-    const fallbackId = terminals[index + 1]?.id ?? terminals[index - 1]?.id ?? null;
+  /** Closes one terminal (toolbar or workspace tab). Resolves false when it stayed open: declined ask or refused DELETE. */
+  const closeOne = async (target: TerminalView): Promise<boolean> => {
+    if (isEnded(target.id)) {
+      clearEnded(target.id);
+      return true;
+    }
+    if (!(await requestClose(target))) return false;
+    const wasInUse = target.inUse !== undefined;
+    const index = listed.findIndex(item => item.id === target.id);
+    const fallbackId = listed[index + 1]?.id ?? listed[index - 1]?.id ?? null;
     setBusy(true);
-    closingRef.current = new Set(closingRef.current).add(active.id);
+    closingRef.current = new Set(closingRef.current).add(target.id);
     try {
-      await dependencies.close(connection, scope, active.id);
-      setEndedTerminals(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== active.id)));
-      setLink(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== active.id)));
+      await dependencies.close(connection, scope, target.id);
+      setEndedTerminals(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== target.id)));
+      setLink(current => Object.fromEntries(Object.entries(current).filter(([key]) => key !== target.id)));
       // Best effort: the shell is already closed, so a notice that fails changes nothing the person did.
-      if (wasInUse) void Promise.resolve(dependencies.closedByYou?.(connection, scope, active)).catch(() => undefined);
+      if (wasInUse) void Promise.resolve(dependencies.closedByYou?.(connection, scope, target)).catch(() => undefined);
       setList(
         current =>
           current && {
             ...current,
-            terminals: current.terminals.filter(item => item.id !== active.id),
+            terminals: current.terminals.filter(item => item.id !== target.id),
             limits: { ...current.limits, runningGlobal: Math.max(0, current.limits.runningGlobal - 1) },
           },
       );
-      setActiveId(current => (current === active.id ? fallbackId : current));
+      setActiveId(current => (current === target.id ? fallbackId : current));
       setRenaming(false);
       setError(null);
+      return true;
     } catch (caught) {
       // The DELETE failed: the terminal stays, live, and the error says why.
-      closingRef.current = new Set([...closingRef.current].filter(id => id !== active.id));
+      closingRef.current = new Set([...closingRef.current].filter(id => id !== target.id));
       setError(failure(caught));
+      return false;
     } finally {
       setBusy(false);
     }
+  };
+
+  const closeTerminal = async (): Promise<void> => {
+    if (active === null || busy) return;
+    await closeOne(active);
   };
 
   const copySelection = async (): Promise<void> => {
