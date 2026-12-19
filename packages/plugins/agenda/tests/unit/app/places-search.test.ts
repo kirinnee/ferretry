@@ -172,7 +172,7 @@ describe('the places’ search', () => {
     const search = new PlacesSearch(client, clock.timers);
     search.set('spec', { kind: 'any', state: 'all' });
     clock.fire();
-    calls[0]?.reject(Object.assign(new Error('bad'), { status: 400 }));
+    calls[0]?.reject(Object.assign(new Error('the search is not usable: v is not a known field'), { status: 404 }));
     await settle();
     expect(phase(search)).toBe('unavailable');
     search.set('specs', { kind: 'any', state: 'all' });
@@ -184,6 +184,35 @@ describe('the places’ search', () => {
     clock.fire();
     calls[2]?.resolve({ hits: [{ nonsense: true }] });
     await settle();
+    expect(phase(search)).toBe('failed');
+  });
+
+  it('shows a 400 about the words as the daemon said it, and says the machine cannot search only for a missing route or a refused `v`', async () => {
+    const clock = manualTimers();
+    const { client, calls } = fakeClient();
+    const search = new PlacesSearch(client, clock.timers);
+    const refuse = async (index: number, failure: unknown) => {
+      search.set(`spec${'s'.repeat(index)}`, { kind: 'any', state: 'all' });
+      clock.fire();
+      calls[index]?.reject(failure);
+      await settle();
+    };
+    await refuse(
+      0,
+      Object.assign(new Error('the search is not usable: q must be 1 to 200 characters'), { status: 400 }),
+    );
+    expect(search.getSnapshot()).toEqual({
+      phase: 'failed',
+      hits: [],
+      says: 'the search is not usable: q must be 1 to 200 characters',
+    });
+    await refuse(1, Object.assign(new Error('the search is not usable: v is not a known field'), { status: 400 }));
+    expect(phase(search)).toBe('unavailable');
+    await refuse(2, Object.assign(new Error('   '), { status: 400 }));
+    expect(search.getSnapshot()).toEqual({ phase: 'failed', hits: [] });
+    await refuse(3, 'not an error at all');
+    expect(search.getSnapshot()).toEqual({ phase: 'failed', hits: [] });
+    await refuse(4, null);
     expect(phase(search)).toBe('failed');
   });
 

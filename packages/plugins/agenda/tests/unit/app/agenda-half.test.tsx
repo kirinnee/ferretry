@@ -59,6 +59,13 @@ describe('the half’s surfaces', () => {
     const half = app.build?.({ manifest, client });
     const container = await draw(half?.screens.agenda as AppComponent<never>, { params: {} } satisfies ScreenProps);
     await settleUntil(() => container.textContent?.includes('Ask 1') === true, 'the ask is drawn', interact);
+    // The topics are read only once the open list has its first page and has stopped reading, so their request is the proof that
+    // no further open-list read is coming: waiting for it, not for a time, is what makes the count below exact under any load.
+    await settleUntil(
+      () => world.daemon.asked.some(each => each.route === 'GET /v1/agenda/asks' && each.query?.type === 'topic'),
+      'the topics are read',
+      interact,
+    );
     expect(
       world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks' && each.query?.type === undefined),
     ).toHaveLength(1);

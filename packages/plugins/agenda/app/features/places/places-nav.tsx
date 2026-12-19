@@ -2,7 +2,7 @@
 
 import { BellRing, Inbox, Layers, ScrollText } from 'lucide-react';
 import type { ReactNode } from 'react';
-import { PLACE_LABELS, PLACES, type Place } from '../../lib/places.ts';
+import { countLabel, PLACE_LABELS, PLACES, type Place } from '../../lib/places.ts';
 
 const ICONS: Readonly<Record<Place, ReactNode>> = {
   requests: <BellRing aria-hidden="true" size={16} />,
@@ -14,11 +14,14 @@ const ICONS: Readonly<Record<Place, ReactNode>> = {
 export function PlacesNav({
   place,
   counts,
+  cut,
   onPlace,
 }: {
   readonly place: Place;
   /** The number on a place's tab, from the list the page already holds: a place with none shows no badge. */
   readonly counts: Readonly<Partial<Record<Place, number>>>;
+  /** The read behind the counts did not reach its end: each count is a floor and says so (`3+`, `99+`). */
+  readonly cut: boolean;
   readonly onPlace: (place: Place) => void;
 }) {
   return (
@@ -38,7 +41,7 @@ export function PlacesNav({
               {ICONS[each]}
               {count > 0 ? (
                 <span className="kt-badge fy-places__count" data-place-count="">
-                  {count}
+                  {countLabel(count, cut)}
                 </span>
               ) : null}
             </span>

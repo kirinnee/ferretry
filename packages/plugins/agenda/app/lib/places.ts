@@ -104,6 +104,17 @@ export const doneOf = (rows: readonly AskRow[]): readonly AskRow[] =>
     .slice()
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
 
+/** The most a badge counts exactly: a tab past it says `99+`. */
+const BADGE_CEILING = 99;
+
+/**
+ * The words on a count badge. The counts come from the page's one read of the open asks (never a second counter); when that read
+ * was CUT (more pages wait behind it) a count is only what was read, so it says `n+`, and `99+` past the ceiling, never an
+ * exact-looking number it cannot stand behind.
+ */
+export const countLabel = (count: number, cut: boolean): string =>
+  count > BADGE_CEILING ? `${BADGE_CEILING}+` : cut ? `${count}+` : String(count);
+
 export type InboxCounts = Readonly<Record<Exclude<InboxFilter, 'done'>, number>>;
 
 export const inboxCounts = (rows: readonly AskRow[]): InboxCounts => ({

@@ -12,7 +12,10 @@ import { TopicSeen } from '../lib/topic-seen.ts';
 /** How many security-log records the Log asks for (the daemon's default page). */
 const AUDIT_PAGE = '50';
 
-/** Each followed topic's open-agenda count and the topic of each agenda, re-read when the topics or the open list changed. */
+/**
+ * Each followed topic's open-agenda count, the topic of each agenda and the round each answer button stands for, re-read when the
+ * topics or the open list changed. `drop` takes one row's button away (its round changed under it).
+ */
 export function useTopicFacts(client: AgendaCall, topics: readonly AskRow[], open: readonly AskRow[]) {
   const index = useMemo(() => new TopicIndex(), []);
   const snapshot = useSyncExternalStore(index.subscribe, index.getSnapshot, index.getSnapshot);
@@ -26,7 +29,7 @@ export function useTopicFacts(client: AgendaCall, topics: readonly AskRow[], ope
       signature,
     );
   }, [index, client, signature]);
-  return snapshot;
+  return { snapshot, drop: index.drop };
 }
 
 /** This device's seen marks for one machine's topics, in browser storage when there is some. */

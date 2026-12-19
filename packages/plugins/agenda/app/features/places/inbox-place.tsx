@@ -7,11 +7,12 @@
 import { useCallback, useRef, useState } from 'react';
 import type { AskRow } from '../../../contract/index.ts';
 import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
-import { agendaInPlace, replyToAgenda } from '../../lib/agenda-reply.ts';
+import { agendaInPlace, replyToAgenda, ROUND_CHANGED } from '../../lib/agenda-reply.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import { ferretLabel } from '../../lib/ferret-names.ts';
 import {
   CLOSED_QUERY,
+  countLabel,
   doneOf,
   INBOX_FILTER_LABELS,
   INBOX_FILTERS,
@@ -36,20 +37,26 @@ export function InboxPlace({
   open,
   filter,
   onFilter,
+  cut,
   topics,
   topicRows,
   onOpen,
   onOpenTopic,
+  onStale,
 }: {
   readonly runtime: AgendaRuntime;
   readonly open: ShownAskList;
   readonly filter: InboxFilter;
   readonly onFilter: (filter: InboxFilter) => void;
+  /** The open read was cut (more pages wait behind it): the counts on the filters are floors. */
+  readonly cut: boolean;
   readonly topics: TopicsSnapshot;
   /** The topics on the page by id: a chip names one, and a tap opens it. */
   readonly topicRows: ReadonlyMap<string, AskRow>;
   readonly onOpen: (row: AskRow) => void;
   readonly onOpenTopic: (topic: AskRow) => void;
+  /** An answer was refused because the round changed: the row's button no longer stands for anything. */
+  readonly onStale: (id: string) => void;
 }) {
   // Done is the only filter that reads the closed list: the others draw from the page's one open read.
   const closed = useAskList(runtime, CLOSED_QUERY, { names: false, enabled: filter === 'done' });
@@ -65,7 +72,7 @@ export function InboxPlace({
   const offered = (row: AskRow): { readonly key: string; readonly label: string } | undefined => {
     const ask = inPlaceAnswer(row);
     if (ask !== undefined) return { key: ask.key, label: ask.label };
-    const agenda = agendaInPlace(row, topics.actionOf.get(row.id));
+    const agenda = agendaInPlace(row, topics.shown.get(row.id));
     return agenda === undefined ? undefined : { key: 'agenda', label: agenda.label };
   };
 
@@ -82,12 +89,14 @@ export function InboxPlace({
               // The agenda answer route is not the outbox's: the row is hidden while it goes, and put back if it is refused.
               runtime.store.settle(daemon, row.id);
               try {
-                await replyToAgenda(runtime.client, row.id);
+                // An agenda is answered with the round its button was drawn for, never the one it is at when the tap lands.
+                await replyToAgenda(runtime.client, row.id, topics.shown.get(row.id));
                 runtime.store.confirm(daemon, row.id);
                 await runtime.store.refresh(daemon, runtime.client);
               } catch (failure) {
                 runtime.store.confirm(daemon, row.id);
                 runtime.store.restore(daemon, row.id, row);
+                if (failure instanceof Error && failure.message === ROUND_CHANGED) onStale(row.id);
                 throw failure;
               }
             })();
@@ -99,7 +108,7 @@ export function InboxPlace({
         )
         .finally(() => sending.current.delete(row.id));
     },
-    [runtime, daemon],
+    [runtime, daemon, topics, onStale],
   );
 
   return (
@@ -116,7 +125,7 @@ export function InboxPlace({
             type="button"
           >
             {INBOX_FILTER_LABELS[each]}
-            {each !== 'done' && counts[each] > 0 ? ` ${counts[each]}` : ''}
+            {each !== 'done' && counts[each] > 0 ? ` ${countLabel(counts[each], cut)}` : ''}
           </button>
         ))}
       </fieldset>

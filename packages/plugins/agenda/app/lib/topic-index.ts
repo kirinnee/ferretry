@@ -3,18 +3,27 @@
  * on. An ask row does not carry its topic, so each followed topic is read once (`GET /v1/topics/:id`, its agendas open first),
  * a few at a time, and only when the open list or the topics changed since the last read. It is a read model over what the
  * daemon already stores: nothing here is written back, and a topic that cannot be read simply has no count and no chips.
+ *
+ * It also holds what each answer button was DRAWN for: every agenda on the owner's turn whose round is a got-it or a choice with a
+ * default is read once more (`GET /v1/agendas/:id`), and its etag, action type and default are kept as the {@link ShownRound}
+ * its row's button stands for. A tap answers that round and nothing else (`agenda-reply.ts`).
  */
 
 import { z } from 'zod';
 import { type AgendaCall, agendaCall } from './agenda-call.ts';
+import { readShown, type ShownRound } from './agenda-reply.ts';
 import { TOPIC_ONE } from './agenda-wire.ts';
 
 /** The most topics read for their counts, and how many are read at once: a big follow list never fans out. */
 export const MAX_TOPICS_READ = 50;
 export const TOPIC_READ_CONCURRENCY = 4;
+/** The most agendas read for the round their button stands for. A row past it simply opens its own page. */
+export const MAX_ROUNDS_READ = 100;
 
 const TopicFactsSchema = z.object({
-  agendas: z.array(z.object({ id: z.string(), state: z.string(), action: z.string().optional() })),
+  agendas: z.array(
+    z.object({ id: z.string(), state: z.string(), waiting: z.string().optional(), action: z.string().optional() }),
+  ),
 });
 
 interface TopicFacts {
@@ -25,11 +34,15 @@ export interface TopicsSnapshot {
   readonly facts: ReadonlyMap<string, TopicFacts>;
   /** An agenda id to the topic it is on, for the chip an Inbox row shows. */
   readonly topicOfAgenda: ReadonlyMap<string, string>;
-  /** An agenda id to the type of its current action (`got-it`, `choice`, `form`, `later`), for the answer its row can give. */
-  readonly actionOf: ReadonlyMap<string, string>;
+  /** An agenda id to the round its answer button was drawn for; an agenda with none opens its own page. */
+  readonly shown: ReadonlyMap<string, ShownRound>;
 }
 
-const NONE: TopicsSnapshot = { facts: new Map(), topicOfAgenda: new Map(), actionOf: new Map() };
+const NONE: TopicsSnapshot = { facts: new Map(), topicOfAgenda: new Map(), shown: new Map() };
+
+/** Whether an agenda row can offer an answer at all: it is open, on the owner's turn, and its round is one a tap can answer. */
+const answerable = (agenda: { readonly state: string; readonly waiting?: string; readonly action?: string }): boolean =>
+  agenda.state === 'open' && agenda.waiting === 'owner' && (agenda.action === 'got-it' || agenda.action === 'choice');
 
 export class TopicIndex {
   #snapshot: TopicsSnapshot = NONE;
@@ -52,7 +65,7 @@ export class TopicIndex {
     const wanted = ids.slice(0, MAX_TOPICS_READ);
     const facts = new Map<string, TopicFacts>();
     const topicOfAgenda = new Map<string, string>();
-    const actionOf = new Map<string, string>();
+    const answerables: string[] = [];
     let next = 0;
     const worker = async (): Promise<void> => {
       for (let index = next++; index < wanted.length; index = next++) {
@@ -64,14 +77,40 @@ export class TopicIndex {
         facts.set(id, { openAgendas: read.data.agendas.filter(agenda => agenda.state === 'open').length });
         for (const agenda of read.data.agendas) {
           topicOfAgenda.set(agenda.id, id);
-          if (agenda.action !== undefined) actionOf.set(agenda.id, agenda.action);
+          if (answerable(agenda)) answerables.push(agenda.id);
         }
       }
     };
     await Promise.all(Array.from({ length: Math.min(TOPIC_READ_CONCURRENCY, wanted.length) }, worker));
     // A newer refresh began while this one read: its answer is the one that counts.
     if (generation !== this.#generation) return;
-    this.#snapshot = { facts, topicOfAgenda, actionOf };
+    // The chips and counts draw now (the buttons keep what they stood for, each guarded at its tap); each round is read next.
+    this.#publish({ facts, topicOfAgenda, shown: this.#snapshot.shown });
+    const shown = new Map<string, ShownRound>();
+    const rounds = answerables.slice(0, MAX_ROUNDS_READ);
+    let step = 0;
+    const reader = async (): Promise<void> => {
+      for (let index = step++; index < rounds.length; index = step++) {
+        const id = rounds[index] as string;
+        const round = await readShown(client, id);
+        if (round !== undefined) shown.set(id, round);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(TOPIC_READ_CONCURRENCY, rounds.length) }, reader));
+    if (generation !== this.#generation) return;
+    this.#publish({ facts, topicOfAgenda, shown });
+  }
+
+  /** An answer was refused because its round changed: that row's button goes (it opens its own page) until the next read. */
+  drop = (id: string): void => {
+    if (!this.#snapshot.shown.has(id)) return;
+    const shown = new Map(this.#snapshot.shown);
+    shown.delete(id);
+    this.#publish({ ...this.#snapshot, shown });
+  };
+
+  #publish(snapshot: TopicsSnapshot): void {
+    this.#snapshot = snapshot;
     for (const listener of [...this.#listeners]) listener();
   }
 }

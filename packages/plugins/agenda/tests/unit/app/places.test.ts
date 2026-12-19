@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from 'bun:test';
 import {
+  countLabel,
   doneOf,
   inboxCounts,
   inboxRows,
@@ -60,6 +61,16 @@ describe('Requests', () => {
   it('open the shared modal for a secure entry and the ask’s own page for the rest', () => {
     expect(opensRequestModal(row(1, { type: 'input' }))).toBe(true);
     expect(opensRequestModal(row(2, { urgency: 3 }))).toBe(false);
+  });
+});
+
+describe('the words on a count badge', () => {
+  it('is the exact number for a read that reached its end, a floor “n+” for a cut one, and “99+” past 99 either way', () => {
+    expect(countLabel(3, false)).toBe('3');
+    expect(countLabel(99, false)).toBe('99');
+    expect(countLabel(3, true)).toBe('3+');
+    expect(countLabel(100, false)).toBe('99+');
+    expect(countLabel(120, true)).toBe('99+');
   });
 });
 

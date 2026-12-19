@@ -43,9 +43,19 @@ Nothing is stored twice: every place reads what the daemon already holds.
   no button of its own. A Request the modal does not take (anything but a secure entry) opens its own page. A row is a Request
   when it is open, on your turn, and either a secure entry or interrupt-now (urgency 3). The fields that will say so outright
   (expiry, default, place) are not stored yet: `lib/places.ts` is the one file that changes when they are.
+  **Declared gap:** the modal lists only the kinds registered with it (today the vault input), and no agenda Request kind exists
+  yet, so a non-input Request opens its page, not the modal. A journey step "approve in the modal" therefore cannot be met for
+  an agenda Request until the modal lists them. When E24's `place` field lands, `isRequest` becomes `place === 'request'`.
 - **Inbox.** A row acts in place: the answer it can give with one tap and no words (Approve for a permission, Got it for a notice,
-  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. A row shows its topic as a chip
-  that opens the topic. Rows that need your words open their own page. An empty list says "All done".
+  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. An agenda row offers Got it
+  (a got-it round) or Use default (a choice whose writer named a default). A form, or a choice with no default, opens its own page.
+  **A tap answers the round the button showed.** The row is drawn from one read of the agenda (its etag, its action type and, for
+  a choice, the option "Use default" stands for). The tap reads the agenda again and, when it no longer says what was shown (the
+  writer rewrote the round, changed the default or moved the etag), sends nothing and says "This changed. Open it to answer."
+  The etag sent is the one of the draw, never one read in the tap, so the daemon also refuses a round rewritten in between.
+  A row shows its topic as a chip that opens the topic. Rows that need your words open their own page. An empty list says
+  "All done". The counts on the tabs and filters come from the page's one open read; while more of it waits behind a cut they
+  say `n+` (and `99+` past 99), never an exact-looking number.
 - **Topics.** The dot is per device: a topic you never opened, or that changed since you did, shows it. The device keeps that in its
   own browser storage and sends it nowhere. A topic has no stored health yet, so none is drawn.
 - **Log.** A VIEW. Sources are merged newest first; an entry a source with more behind it could still be hiding something newer than
@@ -53,7 +63,9 @@ Nothing is stored twice: every place reads what the daemon already holds.
   a source yet (the board has no cross-task history read).
 - **Search.** One box above the Inbox, Topics and Log, calling `GET /v1/search` ([work-search.md](work-search.md)) with kind,
   open or closed, and a topic. One request per 200 ms pause in typing; a new keystroke abandons the one in flight; the daemon's
-  `more` is a "Show more" you press. Nothing is searched on the device. A machine without the search says so.
+  `more` is a "Show more" you press. The box holds at most 200 characters (the daemon's bound). Nothing is searched on the device.
+  A machine without the search (a 404, or an older search refusing `v`) says "Update its daemon"; any other refusal shows the
+  daemon's own sentence.
 
 ## One channel per topic
 

@@ -2,7 +2,7 @@
 
 import { describe, expect, it } from 'bun:test';
 import type { AgendaCall } from '../../../app/lib/agenda-call.ts';
-import { MAX_TOPICS_READ, TOPIC_READ_CONCURRENCY, TopicIndex } from '../../../app/lib/topic-index.ts';
+import { MAX_ROUNDS_READ, MAX_TOPICS_READ, TOPIC_READ_CONCURRENCY, TopicIndex } from '../../../app/lib/topic-index.ts';
 import { TopicSeen } from '../../../app/lib/topic-seen.ts';
 
 const clientOf = (answer: (id: string) => unknown | Promise<unknown>, seen: string[] = []): AgendaCall =>
@@ -35,7 +35,8 @@ describe('the topic index', () => {
     expect(snapshot.facts.get('A20')).toEqual({ openAgendas: 1 });
     expect(snapshot.topicOfAgenda.get('A101')).toBe('A10');
     expect(snapshot.topicOfAgenda.get('A202')).toBe('A20');
-    expect(heard).toBe(1);
+    // The chips and counts draw once; the answer buttons, once their rounds are read.
+    expect(heard).toBe(2);
   });
 
   it('reads again only when what it saw changed', async () => {
@@ -105,6 +106,172 @@ describe('the topic index', () => {
     release();
     await first;
     expect(index.getSnapshot().facts.get('A9')).toEqual({ openAgendas: 0 });
+  });
+});
+
+/** A daemon with topics and agendas: each agenda read answers `rounds[id]`. */
+const worldOf = (
+  agendas: readonly { id: string; action: string; waiting?: string; state?: string }[],
+  rounds: Record<string, unknown>,
+  log: string[] = [],
+): AgendaCall =>
+  ({
+    call: async (route: string, init?: { params?: { id?: string } }) => {
+      const id = init?.params?.id ?? '';
+      log.push(`${route} ${id}`);
+      if (route === 'GET /v1/topics/:id')
+        return { id, agendas: agendas.map(each => ({ state: 'open', waiting: 'owner', ...each })) };
+      if (id in rounds) return rounds[id];
+      throw new Error('gone');
+    },
+  }) as unknown as AgendaCall;
+
+describe('the round each answer button stands for', () => {
+  it('reads each agenda on the owner’s turn that a tap can answer, once, and keeps its etag, type and default', async () => {
+    const index = new TopicIndex();
+    const log: string[] = [];
+    await index.refresh(
+      worldOf(
+        [
+          { id: 'A1', action: 'got-it' },
+          { id: 'A2', action: 'choice' },
+          { id: 'A3', action: 'form' },
+          { id: 'A4', action: 'got-it', waiting: 'ferret' },
+          { id: 'A5', action: 'got-it', state: 'answered' },
+          { id: 'A6', action: 'choice' },
+          { id: 'A7', action: 'got-it' },
+        ],
+        {
+          A1: { etag: 'A1.v1', action: { type: 'got-it' } },
+          A2: { etag: 'A2.v4', action: { type: 'choice', recommended: 'first' } },
+          // A6 has no default now: no button. A7 cannot be read: no button.
+          A6: { etag: 'A6.v1', action: { type: 'choice' } },
+        },
+        log,
+      ),
+      ['A40'],
+      'one',
+    );
+    const { shown } = index.getSnapshot();
+    expect([...shown.entries()]).toEqual([
+      ['A1', { type: 'got-it', etag: 'A1.v1' }],
+      ['A2', { type: 'choice', etag: 'A2.v4', recommended: 'first' }],
+    ]);
+    expect(log.filter(line => line.startsWith('GET /v1/agendas/:id')).sort()).toEqual([
+      'GET /v1/agendas/:id A1',
+      'GET /v1/agendas/:id A2',
+      'GET /v1/agendas/:id A6',
+      'GET /v1/agendas/:id A7',
+    ]);
+  });
+
+  it('draws the chips and counts first, then the buttons, and keeps the old buttons between the two', async () => {
+    const index = new TopicIndex();
+    const rounds = { A1: { etag: 'A1.v1', action: { type: 'got-it' } } };
+    await index.refresh(worldOf([{ id: 'A1', action: 'got-it' }], rounds), ['A40'], 'one');
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>(resolve => (release = resolve));
+    const seen: (readonly string[])[] = [];
+    index.subscribe(() => seen.push([...index.getSnapshot().shown.keys()]));
+    const second = index.refresh(
+      {
+        call: async (route: string) => {
+          if (route === 'GET /v1/topics/:id')
+            return { id: 'A40', agendas: [{ id: 'A1', state: 'open', waiting: 'owner', action: 'got-it' }] };
+          await slow;
+          return { etag: 'A1.v2', action: { type: 'got-it' } };
+        },
+      } as unknown as AgendaCall,
+      ['A40'],
+      'two',
+    );
+    await Promise.resolve();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    // The first publish kept the button the owner already had; the second carries the fresh round.
+    expect(seen).toEqual([['A1']]);
+    release();
+    await second;
+    expect(seen).toEqual([['A1'], ['A1']]);
+    expect(index.getSnapshot().shown.get('A1')).toEqual({ type: 'got-it', etag: 'A1.v2' });
+  });
+
+  it('reads a bounded number of rounds, a few at a time', async () => {
+    const index = new TopicIndex();
+    const agendas = Array.from({ length: MAX_ROUNDS_READ + 10 }, (_, n) => ({ id: `A${n + 1000}`, action: 'got-it' }));
+    let running = 0;
+    let most = 0;
+    const read: string[] = [];
+    await index.refresh(
+      {
+        call: async (route: string, init?: { params?: { id?: string } }) => {
+          if (route === 'GET /v1/topics/:id')
+            return { id: 'A40', agendas: agendas.map(each => ({ state: 'open', waiting: 'owner', ...each })) };
+          read.push(init?.params?.id ?? '');
+          running += 1;
+          most = Math.max(most, running);
+          await Promise.resolve();
+          running -= 1;
+          return { etag: 'x.v1', action: { type: 'got-it' } };
+        },
+      } as unknown as AgendaCall,
+      ['A40'],
+      'one',
+    );
+    expect(read).toHaveLength(MAX_ROUNDS_READ);
+    expect(most).toBeLessThanOrEqual(TOPIC_READ_CONCURRENCY);
+  });
+
+  it('shows only the newest read when one began while an older one was still reading its rounds', async () => {
+    const index = new TopicIndex();
+    let release: () => void = () => undefined;
+    const slow = new Promise<void>(resolve => (release = resolve));
+    const first = index.refresh(
+      {
+        call: async (route: string) => {
+          if (route === 'GET /v1/topics/:id')
+            return { id: 'A9', agendas: [{ id: 'A1', state: 'open', waiting: 'owner', action: 'got-it' }] };
+          await slow;
+          return { etag: 'old.v1', action: { type: 'got-it' } };
+        },
+      } as unknown as AgendaCall,
+      ['A9'],
+      'old',
+    );
+    await new Promise(resolve => setTimeout(resolve, 0));
+    await index.refresh(
+      worldOf([{ id: 'A1', action: 'got-it' }], { A1: { etag: 'new.v1', action: { type: 'got-it' } } }),
+      ['A9'],
+      'new',
+    );
+    release();
+    await first;
+    expect(index.getSnapshot().shown.get('A1')).toEqual({ type: 'got-it', etag: 'new.v1' });
+  });
+
+  it('takes one row’s button away when its round changed, and tells its listeners once', async () => {
+    const index = new TopicIndex();
+    await index.refresh(
+      worldOf(
+        [
+          { id: 'A1', action: 'got-it' },
+          { id: 'A2', action: 'got-it' },
+        ],
+        {
+          A1: { etag: 'A1.v1', action: { type: 'got-it' } },
+          A2: { etag: 'A2.v1', action: { type: 'got-it' } },
+        },
+      ),
+      ['A40'],
+      'one',
+    );
+    let heard = 0;
+    index.subscribe(() => (heard += 1));
+    index.drop('A1');
+    expect([...index.getSnapshot().shown.keys()]).toEqual(['A2']);
+    expect(heard).toBe(1);
+    // A row with no button is nothing to take away.
+    index.drop('A1');
+    expect(heard).toBe(1);
   });
 });
 

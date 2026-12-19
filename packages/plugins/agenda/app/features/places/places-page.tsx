@@ -47,11 +47,13 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
   // The topics only add chips and counts: they are read once the first screen has its rows (or at once when they ARE the screen).
   const firstScreenDrawn = open.list.next !== undefined && !open.list.held;
   const topics = useAskList(runtime, TOPICS_QUERY, { names: false, enabled: place === 'topics' || firstScreenDrawn });
-  const facts = useTopicFacts(runtime.client, topics.list.rows, open.list.rows);
+  const { snapshot: facts, drop } = useTopicFacts(runtime.client, topics.list.rows, open.list.rows);
   const seen = useTopicSeen(daemon);
   const [filter, setFilter] = useState<InboxFilter>('needs');
   const topicRows = new Map<string, AskRow>(topics.list.rows.map(row => [row.id, row]));
   const target = { daemonId: daemon, name: runtime.name, connection: runtime.connection };
+  // The counts are the page's one read of the open asks: past its walk (more pages behind it) they are floors, and say so.
+  const cut = typeof open.list.next === 'string';
   const counts = { requests: requestsOf(open.list.rows).length, inbox: inboxCounts(open.list.rows).needs };
 
   const openAsk = (row: AskRow): void => onOpen(row, boardOf(row));
@@ -80,15 +82,17 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
         <ClearAgentsControl port={runtime.clearPort} targets={[target]} />
       </header>
       {banner}
-      <PlacesNav counts={counts} onPlace={onPlace} place={place} />
+      <PlacesNav counts={counts} cut={cut} onPlace={onPlace} place={place} />
       {place === 'requests' ? <RequestsPlace onRequest={openRequestRow} open={open} /> : null}
       {place === 'inbox'
         ? searchable(
             <InboxPlace
               filter={filter}
               onFilter={setFilter}
+              cut={cut}
               onOpen={openAsk}
               onOpenTopic={openTopic}
+              onStale={drop}
               open={open}
               runtime={runtime}
               topicRows={topicRows}

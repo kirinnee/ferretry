@@ -16,6 +16,8 @@ const PLACES_SEARCH_DEBOUNCE_MS = 200;
 /** The fewest characters worth asking the daemon about. */
 const PLACES_SEARCH_MIN_LENGTH = 2;
 const PLACES_SEARCH_PAGE = 20;
+/** The longest words the daemon's search takes (E22 bounds `q` at 200): the box holds no more, so a long paste is never a refusal. */
+export const PLACES_SEARCH_MAX_LENGTH = 200;
 
 /** `ask` is an agenda or a topic (both are asks), `card` a task. */
 export type SearchKind = 'any' | 'ask' | 'card';
@@ -62,10 +64,15 @@ export type SearchView =
       readonly incomplete: boolean;
     }
   | { readonly phase: 'unavailable' }
-  | { readonly phase: 'failed'; readonly hits: readonly SearchHit[] };
+  | {
+      readonly phase: 'failed';
+      readonly hits: readonly SearchHit[];
+      /** The daemon's own sentence, when it refused the search itself (a 400): shown as it was said. */
+      readonly says?: string;
+    };
 
 const queryOf = (text: string, filters: SearchFilters, cursor: string | undefined): Record<string, string> => ({
-  q: text.trim(),
+  q: text.trim().slice(0, PLACES_SEARCH_MAX_LENGTH),
   v: '2',
   limit: String(PLACES_SEARCH_PAGE),
   ...(filters.kind === 'any' ? {} : { kind: filters.kind }),
@@ -74,10 +81,19 @@ const queryOf = (text: string, filters: SearchFilters, cursor: string | undefine
   ...(cursor === undefined ? {} : { cursor }),
 });
 
-/** A refusal that means "this machine has no such search" rather than "it broke": the route or its newer query is unknown. */
+/**
+ * A refusal that means "this machine has no such search" rather than "it broke": the route is unknown (404), or an older search
+ * refused the newer query by naming its `v` (400). Any other 400 is the daemon refusing THESE words, and says so itself.
+ */
 const unsupported = (failure: unknown): boolean => {
-  const status = (failure as { readonly status?: unknown } | null)?.status;
-  return status === 400 || status === 404;
+  const { status, message } = (failure ?? {}) as { readonly status?: unknown; readonly message?: unknown };
+  return status === 404 || (status === 400 && typeof message === 'string' && /(^|\W)v(\W|$)/u.test(message));
+};
+
+/** The daemon's own sentence for a 400 that is about the search itself; `undefined` for any other failure. */
+const saidBy = (failure: unknown): string | undefined => {
+  const { status, message } = (failure ?? {}) as { readonly status?: unknown; readonly message?: unknown };
+  return status === 400 && typeof message === 'string' && message.trim() !== '' ? message : undefined;
 };
 
 export interface SearchTimers {
@@ -180,7 +196,12 @@ export class PlacesSearch {
       });
     } catch (failure) {
       if (abort.signal.aborted) return;
-      this.#show(unsupported(failure) ? { phase: 'unavailable' } : { phase: 'failed', hits: this.#hits });
+      const says = saidBy(failure);
+      this.#show(
+        unsupported(failure)
+          ? { phase: 'unavailable' }
+          : { phase: 'failed', hits: this.#hits, ...(says === undefined ? {} : { says }) },
+      );
     }
   }
 

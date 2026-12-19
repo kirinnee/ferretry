@@ -8,7 +8,13 @@ import { SelectBox } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useState } from 'react';
 import { usePlacesSearch } from '../../hooks/use-places.ts';
 import type { AgendaCall } from '../../lib/agenda-call.ts';
-import type { SearchFilters, SearchHit, SearchKind, SearchState } from '../../lib/places-search.ts';
+import {
+  PLACES_SEARCH_MAX_LENGTH,
+  type SearchFilters,
+  type SearchHit,
+  type SearchKind,
+  type SearchState,
+} from '../../lib/places-search.ts';
 
 const KINDS: readonly { readonly id: SearchKind; readonly label: string }[] = [
   { id: 'any', label: 'All' },
@@ -57,6 +63,7 @@ export function PlaceSearch({
         <input
           aria-label="Search"
           className="fy-places__input"
+          maxLength={PLACES_SEARCH_MAX_LENGTH}
           onChange={event => setText(event.target.value)}
           placeholder="Search agendas, topics and tasks"
           type="search"
@@ -142,7 +149,7 @@ function Results({
       ) : null}
       {view.phase === 'failed' ? (
         <p className="fy-asks__status" data-search-failed="" role="alert">
-          The search didn’t go through. Try again.
+          {view.says ?? 'The search didn’t go through. Try again.'}
         </p>
       ) : null}
       {view.phase === 'done' && hits.length === 0 ? (
