@@ -60,7 +60,7 @@ async function world(projects?: FerretProjects) {
   return { host, api, owner, env };
 }
 
-// Sub-ferrets, terminals and jobs carry their lead's project on their own record (Ferrets stamps it at start), so the
+// Sub-ferrets carry their lead's project on their own record (Ferrets stamps it at start, and answers the ROOT's), so the
 // answer for them is the same project whatever folder they later move to.
 const RECORDS: Record<string, string | undefined> = {
   lead: SHOP,
@@ -79,7 +79,7 @@ describe('a ferret resolves in its own scopes', () => {
     await owner('API_KEY', 'lead-value-0003', { scope: 'ferret', id: 'lead' });
 
     expect(await env('lead')).toBe('lead-value-0003');
-    // A sub-ferret (and its terminals and jobs, which launch under it) inherits the project, not the lead's own value.
+    // A sub-ferret inherits its root lead's project, not the lead's own value.
     expect(await env('helper')).toBe('shop-value-0002');
     expect(await env('helper-moved')).toBe('shop-value-0002');
     // Another project's ferret and one outside any project reach the machine's only.
@@ -127,9 +127,10 @@ describe('a ferret resolves in its own scopes', () => {
   });
 });
 
-describe('a ferret secret ends with the ferret, unless the owner keeps it', () => {
-  test('stopping removes it once; Keep survives; the project and machine values stay', async () => {
-    const { host, owner, env } = await world(projects);
+describe('a ferret secret ends with the ferret for good, unless the owner keeps it', () => {
+  const setup = async () => {
+    const world_ = await world(projects);
+    const { host, owner } = world_;
     await owner('API_KEY', 'machine-value-0001');
     await owner('API_KEY', 'shop-value-0002', { scope: 'project', id: SHOP });
     await owner('API_KEY', 'lead-value-0003', { scope: 'ferret', id: 'lead' });
@@ -137,24 +138,39 @@ describe('a ferret secret ends with the ferret, unless the owner keeps it', () =
     const keep = await host.request('POST', '/v1/secrets/ferret:lead:KEPT_KEY/keep');
     expect(keep.status).toBe(200);
     const listed = async () =>
-      (await host.request('GET', '/v1/secrets')).json<{ secrets: { name: string; scope?: string; kept?: boolean }[] }>()
-        .secrets;
-    expect(
-      (await listed())
-        .filter(secret => secret.scope === 'ferret')
+      (await host.request('GET', '/v1/secrets'))
+        .json<{ secrets: { name: string; scope?: string; kept?: boolean }[] }>()
+        .secrets.filter(secret => secret.scope === 'ferret')
         .map(secret => secret.name)
-        .sort(),
-    ).toEqual(['API_KEY', 'KEPT_KEY']);
+        .sort();
+    const settle = async () => await new Promise(resolve => setTimeout(resolve, 50));
+    return { ...world_, listed, settle };
+  };
 
+  test('stopping, resuming and a daemon restart keep it', async () => {
+    const { host, env, listed, settle } = await setup();
     host.emit(FerretsChanged, { ferret: 'lead', generation: 1, state: 'stopped' });
-    await new Promise(resolve => setTimeout(resolve, 50));
+    await settle();
+    expect(await listed()).toEqual(['API_KEY', 'KEPT_KEY']);
+    host.emit(FerretsChanged, { ferret: 'lead', generation: 2, state: 'working' });
+    await settle();
+    // A stop again (the daemon restarted: its memory of states is empty, and every ferret reports stopped first).
+    host.emit(FerretsChanged, { ferret: 'lead', generation: 3, state: 'stopped' });
+    await settle();
+    expect(await listed()).toEqual(['API_KEY', 'KEPT_KEY']);
+    expect(await env('lead')).toBe('lead-value-0003');
+  });
 
-    const left = await listed();
-    expect(left.filter(secret => secret.scope === 'ferret')).toEqual([
-      expect.objectContaining({ name: 'KEPT_KEY', kept: true }),
-    ]);
+  test('going away removes it once; Keep survives; the project and machine values stay', async () => {
+    const { host, env, listed, settle } = await setup();
+    host.emit(FerretsChanged, { ferret: 'lead', generation: 1, state: 'stopped', gone: true });
+    await settle();
+    expect(await listed()).toEqual(['KEPT_KEY']);
     expect(await env('lead')).toBe('shop-value-0002');
-    expect(left.some(secret => secret.scope === 'project')).toBe(true);
-    expect(left.some(secret => secret.scope === undefined)).toBe(true);
+    const all = (await host.request('GET', '/v1/secrets')).json<{ secrets: { scope?: string; kept?: boolean }[] }>()
+      .secrets;
+    expect(all.find(secret => secret.kept === true)).toBeDefined();
+    expect(all.some(secret => secret.scope === 'project')).toBe(true);
+    expect(all.some(secret => secret.scope === undefined)).toBe(true);
   });
 });

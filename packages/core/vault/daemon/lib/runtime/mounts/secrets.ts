@@ -152,6 +152,7 @@ export interface SecretSubsystem {
   readonly scopeNoted: (
     action: string,
     event: 'secrets.used' | 'secrets.changed',
+    ferret?: string,
   ) => (name: string, scope: SecretScope) => void;
 }
 
@@ -203,7 +204,7 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
       const request = await parseBody(call.request, SecretUseRequestSchema);
       try {
         return jsonResponse(
-          await uses.run(request, await callerFor(ferretOf(call)), scopeNoted('use', 'secrets.used')),
+          await uses.run(request, await callerFor(ferretOf(call)), scopeNoted('use', 'secrets.used', ferretOf(call))),
         );
       } catch (error) {
         return reraise(error);

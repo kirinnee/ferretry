@@ -201,7 +201,7 @@ export default implementDaemon(manifest, {
     const callerFor = async (ferret: string | undefined): Promise<SecretCaller> => await callerOf(ferret, projectOf);
     // A name that resolved from a narrower scope than the machine is written to the security log by NAME and SCOPE, never a value.
     const auditScope =
-      (action: string, event: 'secrets.used' | 'secrets.changed') =>
+      (action: string, event: 'secrets.used' | 'secrets.changed', ferret?: string) =>
       (name: string, scope: SecretScope): void => {
         void ctx.needs.gate
           .audit({
@@ -209,7 +209,7 @@ export default implementDaemon(manifest, {
             actor: { kind: 'host' },
             subject: name,
             outcome: 'succeeded',
-            detail: { action, scope },
+            detail: ferret === undefined ? { action, scope } : { action, scope, ferret },
           })
           .catch(() => undefined);
       };
@@ -219,7 +219,7 @@ export default implementDaemon(manifest, {
       ferret?: FerretId,
     ): Promise<Result<SecretUseResult, SecretUseRefusal>> => {
       try {
-        return ok(await uses.run(command, await callerFor(ferret), auditScope('use', 'secrets.used')));
+        return ok(await uses.run(command, await callerFor(ferret), auditScope('use', 'secrets.used', ferret)));
       } catch (error) {
         if (error instanceof SecretUseError) return err(error.refusal);
         if (error instanceof UnknownSecretError) return err('unknown_secret');
@@ -239,7 +239,9 @@ export default implementDaemon(manifest, {
       // ONE reading of the caller's object: the PATH judged for a secret reference is the PATH that is resolved.
       const asked: Readonly<Record<string, string>> = Object.freeze({ ...env });
       // The ferret's own view: its ferret scope, its project's and the machine's, the narrowest winning.
-      const values = lookupFor(await vault.values(), await callerFor(ferret), auditScope('launch', 'secrets.used'));
+      const caller = await callerFor(ferret);
+      const noted = auditScope('launch', 'secrets.used', ferret);
+      const values = lookupFor(await vault.values(), caller, noted);
       const resolved = launchEnvironment(asked, values);
       if (!resolved.ok) return err({ unknown: resolved.unknown });
       // Classify only inside the sealed Vault -> child path, regardless of variable or provider.
@@ -640,13 +642,14 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         'ferrets.changed': async ({ ferret, state, gone }) => {
-          const wasEnded = await ferretEnded(ferret as FerretId);
+          const wasGone = ferretStates.get(ferret) === 'gone';
           if (gone === true) ferretStates.set(ferret, 'gone');
           else if (state !== undefined) ferretStates.set(ferret, state);
           if (await ferretEnded(ferret as FerretId)) {
             await inputs.service.sessionEnded(ferret);
-            // A ferret's own secrets end with it, except the ones the owner kept. Once, on the change that ends it.
-            if (!wasEnded && (await directory.dropFerret(ferret)) > 0) changed();
+            // A ferret's own secrets end with it, except the ones the owner kept: only on a FINAL end (it left Ferrets' live
+            // list), once. A `stopped` ferret can resume, and a restart stops every ferret before it revives, so a stop keeps them.
+            if (!wasGone && gone === true && (await directory.dropFerret(ferret)) > 0) changed();
           }
         },
         // The owner's dismissal of an input card ends its request: a wake-up only, the truth is the answers feed.

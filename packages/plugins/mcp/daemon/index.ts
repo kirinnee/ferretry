@@ -408,7 +408,7 @@ export default implementDaemon(manifest, {
         const sealed =
           runtime !== undefined && vault.childEnvironmentForRuntime !== undefined
             ? await vault.childEnvironmentForRuntime(runtime, env)
-            : await vault.childEnvironment('mcp-check' as FerretId, env);
+            : await vault.childEnvironment('' as FerretId, env);
         return sealed.ok ? { ok: true, env: sealed.value } : { ok: false, unknown: sealed.error.unknown };
       },
       credential: heldSignIn,

@@ -58,17 +58,22 @@ fy secret rm STRIPE_KEY --project <project-id>
   environment, the kernel's own-secret resolver and the outbound send — is `resolveSecret` (`core/vault/daemon/lib/secrets/resolve.ts`),
   and a grep test (`scopes.test.ts`) fails when a path reads the vault without it.
 - **Which project: Ferrets' word, fixed at start.** The Vault asks Ferrets through the `secrets.ferret-projects` hook; Ferrets
-  answers from the ferret's record, whose `projectId` is stamped once when the ferret is born from who started it (a
-  sub-ferret carries its lead's; its terminals and jobs run under that ferret). A later folder change rewrites nothing.
+  answers from the ferret's record, whose `projectId` is stamped once when the ferret is born from who started it. A
+  sub-ferret answers its ROOT lead's project, never its own folder's: Ferrets walks the parent chain to the root and answers
+  nothing (the machine only) when the helper's own stamp differs from the root's or the chain cannot be read. A later folder
+  change rewrites nothing. A terminal does not yet launch with its ferret named, so a `${secret:NAME}` in a terminal's environment reaches
+  the machine's secrets only (it fails closed; GAP).
   The caller never supplies its own project. A ferret outside any project (`unfiled`), one Ferrets does not hold (an
   archived record has left memory), an unreadable answer or no Ferrets at all reaches **the machine's secrets only** —
   never another project's.
 - **Who may write: the owner.** `POST /v1/secrets` (with a `target`), `DELETE /v1/secrets/:name` (the scoped key) and
   `POST /v1/secrets/:name/keep` are `secrets.configure` and refuse a ferret at every scope (`ownerOnly`); a ferret can only ask
   (an input request). A ferret uses a secret by name in its OWN scopes only: its own, its project's and the machine's.
-- **A ferret secret ends with the ferret** (the change that moves it to `stopped` or `gone`, once), unless the owner tapped
-  **Keep** (`kept: true` on the entry beside its seal; nothing is opened to keep one, and replacing a kept value keeps it kept).
-  GAP: a ferret secret set for a ferret that has already ended stays until it is deleted; a stop the Vault did not see (a
+- **A ferret secret ends with the ferret** — when it ENDS FOR GOOD (the change that says it is `gone`: archived or purged,
+  once), not when it stops: a stopped ferret can resume, and a daemon restart stops every ferret before it revives, so a
+  stop or a restart keeps its secrets. The owner can tap **Keep** to survive even that end (`kept: true` on the entry
+  beside its seal; nothing is opened to keep one, and replacing a kept value keeps it kept).
+  GAP: a ferret secret set for a ferret that has already ended stays until it is deleted; an end the Vault did not see (a
   daemon down at the time) is not swept until the ferret's next change.
 - **Running programs keep the value they started with**: a child gets its environment once, at exec; a rotation reaches the
   next program only.
