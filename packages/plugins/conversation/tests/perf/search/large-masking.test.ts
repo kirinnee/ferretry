@@ -40,7 +40,7 @@ function slicedRedaction(): Redaction {
 }
 
 describe('the work search masks a large field without holding the main thread', () => {
-  test('the adapter masks 2 MiB with a p99 gap under 60 ms, where the synchronous door held the thread far longer', async () => {
+  test('the adapter masks 2 MiB with a p90 gap under 60 ms, where the synchronous door held the thread far longer', async () => {
     const big = bigText(2 * 1024 * 1024);
     // The control: the synchronous door is ONE burn of ~100 ms by construction, so its worst gap is a floor, not a budget.
     const before = await gapsOf(async () => await slicedRedaction().read(scope => scope.text(big)));

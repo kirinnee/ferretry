@@ -103,12 +103,12 @@ async function launch(options: { readonly pinned: boolean; readonly folder: stri
     );
     overlay.env.ANTHROPIC_BASE_URL = fake.url;
     await writeFile(join(home, HOME_FILES.overlay), JSON.stringify(overlay));
+    await writeFile(join(home, HOME_FILES.mcp), JSON.stringify({ mcpServers: {} }));
     const [program, ...args] = launchCommand({
       binary: CLAUDE as string,
       tokenLogin: true,
       home,
       permissionMode: 'auto',
-      hasMcp: false,
       conversation: { kind: 'new', id: crypto.randomUUID() },
       pin: projectPinOf(parts),
     }) as [string, ...string[]];
@@ -211,12 +211,12 @@ describe.skipIf(CLAUDE === null)('a pinned Claude launch reads no live project s
         );
         overlay.env.ANTHROPIC_BASE_URL = fake.url;
         await writeFile(join(home, HOME_FILES.overlay), JSON.stringify(overlay));
+        await writeFile(join(home, HOME_FILES.mcp), JSON.stringify({ mcpServers: {} }));
         const [program, ...args] = launchCommand({
           binary: CLAUDE as string,
           tokenLogin: true,
           home,
           permissionMode: 'auto',
-          hasMcp: false,
           conversation: { kind: 'new', id: crypto.randomUUID() },
           pin: projectPinOf(parts),
         }) as [string, ...string[]];
@@ -318,12 +318,12 @@ async function launchPinned(options: { readonly folder: string; readonly marker:
     );
     overlay.env.ANTHROPIC_BASE_URL = fake.url;
     await writeFile(join(homePath, HOME_FILES.overlay), JSON.stringify(overlay));
+    await writeFile(join(homePath, HOME_FILES.mcp), JSON.stringify({ mcpServers: {} }));
     const [program, ...args] = launchCommand({
       binary: CLAUDE as string,
       tokenLogin: true,
       home: homePath,
       permissionMode: 'auto',
-      hasMcp: false,
       conversation: { kind: 'new', id: crypto.randomUUID() },
       pin: projectPinOf(parts),
     }) as [string, ...string[]];

@@ -117,8 +117,9 @@ What trusted means for the copy:
   and to `.claude/skills`, `agents` or `commands` is looked at as itself, and a link, a file or a missing name in that chain (a
   `.claude` or `.claude/skills` that is a link to another folder of the same checkout included) leaves the folder out. Below
   them each folder is verified again just before it is listed and before each file is read; a link (file or folder), a pipe, a device, a
-  socket and a file with a second name are skipped, and a link put in place while the copy runs ends the copy of that folder. A file
-  keeps its owner bits. So what loads is what the folder held at the start. A folder of more than 2 000 entries or
+  socket and a file with a second name are skipped: a link already present when the copy checks it is refused. A file
+  keeps its owner bits. A link swapped in between the last check and the read can still copy a file from INSIDE the checkout (never from
+  outside it: the work fence stops that); that is a declared residual below. A folder of more than 2 000 entries or
   holding a file over 1 MiB is left out whole and said in the daemon log, and the ferret still starts. The folder is removed at every launch first, so a repository that is no longer
   trusted leaves nothing behind.
 - **Not digest-gated.** A file written into those folders after the owner trusted the repository loads at the next start. Hooks of the
@@ -159,6 +160,9 @@ ferret that waited on it started. Approving one branch never starts, or closes t
 
 ## Declared gaps
 
+- **A link swapped in during the copy.** The copy checks each folder and file just before it lists or reads it, not atomically with the
+  read: a link put in place between the last check and the read can still copy a file from inside the checkout. It cannot copy one from
+  outside it, because the work fence stops that.
 - **Codex's window.** The second read is the last act the daemon can make before the launch goes on, but Codex reads `.codex/rules`
   itself, later: a rule file written between that read and Codex reading it, or written while a ferret runs, is not caught.
   Closing it needs Codex to be handed its rules (or a flag that turns the project's off), which it does not offer today.

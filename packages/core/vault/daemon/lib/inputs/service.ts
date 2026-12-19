@@ -40,7 +40,6 @@ import {
 import {
   INPUT_ERROR_CODES,
   INPUT_JOURNAL_EVENT_TYPES,
-  INPUT_QUARANTINE_EVENT_TYPES,
   INPUT_CODE_VISIBLE_NOTICE,
   INPUT_PLAIN_VALUE_NOTICE,
   INPUT_SINGLE_FIELD_ID,
@@ -51,8 +50,6 @@ import {
   type InputDeliverBody,
   type InputDeliverResult,
   type InputEvent,
-  type InputQuarantine,
-  type InputQuarantineEvent,
   type InputReason,
   type InputRequest,
   type InputRequestField,
@@ -98,7 +95,6 @@ import type {
   ProfileProgram,
   TypeResult,
 } from './ports.ts';
-import type { QuarantineHold, QuarantineRegistry } from './quarantine.ts';
 import { actionOriginsOf, bindingOf, mayRebind, replacedAsShown } from './rebind.ts';
 import {
   codeCardKeys,
@@ -147,8 +143,8 @@ const WAIT_CEILING_MS = 600_000;
 const FACT_TEXT_LIMIT = 200;
 const COMM_TEXT_LIMIT = 64;
 const HIDDEN_PROMPT = '[hidden: part of a value typed here is on this line]';
-const QUARANTINE_NOTICE = '[hidden: a secret was just typed in this terminal]';
-const QUARANTINE_MS = INPUT_QUARANTINE_SECONDS * 1000;
+/** How long an unsubmitted page password may sit in its field before the clear: its own fact, never a read barrier. */
+const CLEAR_UNSUBMITTED_MS = INPUT_QUARANTINE_SECONDS * 1000;
 /** How long after it would have expired a restart still brings an ended request back for `input_wait` (an hour). */
 const FINISHED_KEPT_MS = HOUR_MS;
 
@@ -176,7 +172,7 @@ interface Held {
    * and may still be refused at its last check, so until the request really ends the ferret reads the card as it was.
    */
   agentSees?: InputRequest;
-  /** Every name the terminal was seen under (its key and its id), so a quarantine on any of them seals it. */
+  /** Every name the terminal was seen under (its key and its id). */
   names: readonly string[];
   checkFailures: number;
   /** Times the target changed under the card and was found again, so the card was redrawn instead of failing. */
@@ -221,15 +217,13 @@ interface Held {
 }
 
 /**
- * A page's names in the quarantine registry. Terminals and pages share the registry, so a page's names carry a
- * mark no surface key can start with: a hold on page "app" never seals terminal "app". Page holds are not
- * journalled: a page does not outlive the daemon that drove it.
+ * A page's names in a grant's clear job. Terminals and pages share one namespace there, so a page's names carry a
+ * mark no surface key can start with: a clear on page "app" never touches terminal "app".
  */
 const PAGE_MARK = '~page:';
 const pageName = (name: string): string => `${PAGE_MARK}${name}`;
-const isPageHold = (hold: QuarantineHold): boolean => hold.names.every(name => name.startsWith(PAGE_MARK));
 
-/** The names a hold on a request's target takes: its key and up to three more it was seen under, a page's marked. */
+/** The names a grant's clear job on a request's target takes: its key and up to three more it was seen under, a page's marked. */
 function holdNames(request: InputRequest, seenNames: readonly string[] | undefined): readonly string[] {
   const surfaceNames = [...new Set([request.target.key, ...(seenNames ?? [])])].slice(0, 4);
   return request.target.kind === 'page' ? surfaceNames.map(pageName) : surfaceNames;
@@ -249,8 +243,6 @@ export interface InputRequestServiceDependencies {
   readonly timers: InputTimers;
   readonly sessions: InputSessionDirectory;
   readonly values: EphemeralValues;
-  /** The terminals a secret was just typed into, which an agent may not read until the window ends. */
-  readonly quarantine: QuarantineRegistry;
   /** Masks every known secret and every just-typed value in text shown to the owner; rejects when it cannot. */
   readonly redact: (text: string) => Promise<string>;
   /** Saved logins: offered on the card, typed by name, and kept by "Save as". Absent: none are offered. */
@@ -411,7 +403,7 @@ export class InputRequestService {
           : 'that target cannot take an input request',
       );
     }
-    const shown = await this.project(sessionId, seen.facts, [target.key, ...(seen.names ?? [])]);
+    const shown = await this.project(sessionId, seen.facts);
     const expiresAt = instant(now + (raise.expiresInSeconds ?? INPUT_DEFAULT_EXPIRY_SECONDS) * 1000);
     const requestId = this.deps.ids.requestId();
     // A code aimed at a password is a secret (observedAs): what the card, the lock, the mask and the journal all use.
@@ -1070,8 +1062,7 @@ export class InputRequestService {
     const open = [...this.held.values()]
       .filter(held => !isFinal(held.request) && (sessionId === undefined || held.request.sessionId === sessionId))
       .sort((a, b) => (a.request.raisedAt < b.request.raisedAt ? -1 : a.request.raisedAt > b.request.raisedAt ? 1 : 0));
-    const shown = await Promise.all(open.map(async held => await this.exposed(held)));
-    return shown.map((request, index) => this.sealed(open[index] as Held, request));
+    return await Promise.all(open.map(async held => await this.exposed(held)));
   }
 
   /**
@@ -1105,7 +1096,7 @@ export class InputRequestService {
       await this.rebind(held, again);
       held.rebinds -= 1;
     });
-    return this.sealed(held, await this.exposed(held));
+    return await this.exposed(held);
   }
 
   /**
@@ -1132,7 +1123,7 @@ export class InputRequestService {
       ...(saved === undefined ? {} : { saved }),
     };
     if (facts === undefined) return withSaved;
-    return { ...withSaved, observed: await this.project(request.sessionId, facts, held.names) };
+    return { ...withSaved, observed: await this.project(request.sessionId, facts) };
   }
 
   /** The session's project, folder and defaults; none when nothing is wired or the daemon cannot read them. */
@@ -1184,46 +1175,18 @@ export class InputRequestService {
   }
 
   /**
-   * A request spelled again at publication, after the service answered: sealed when a hold now covers ANY of its
-   * terminal's names (the target key, the pane's name and its id), the same names the service's own seal reads, as the
-   * agent-tools publication checks both the name and the id. A request the service no longer holds is checked by its
-   * key alone; a page's or a secret's facts pass through.
-   */
-  resealed(request: InputRequest): InputRequest {
-    const held = this.held.get(request.id);
-    const names = held?.request.sessionId === request.sessionId ? held.names : [request.target.key];
-    if (request.observed?.kind !== 'terminal' || this.quarantinedUntil(request.sessionId, names) === undefined)
-      return request;
-    return { ...request, observed: maskedFacts(request.observed) };
-  }
-
-  /** The last word before a request leaves the service: a hold taken while it was being redacted still seals it. */
-  private sealed(held: Held, shown: InputRequest): InputRequest {
-    if (shown.observed?.kind !== 'terminal' || !this.quarantined(shown.sessionId, held.names)) return shown;
-    return { ...shown, observed: maskedFacts(shown.observed) };
-  }
-
-  /**
    * What the daemon saw, as it may be shown, stored and audited. The raw text (a prompt line, an argv, a
    * program name) is masked WHOLE and only then cut to its limit, so a clipped echo cannot leave a prefix
    * of a value. A prompt line is one physical row, so a value that wrapped leaves only a piece of itself
    * there that no exact match can find: such a line is replaced outright.
    * The raw facts are the binding material; they are digested and handed to the write, never kept.
    */
-  private quarantined(sessionId: string, names: readonly string[]): boolean {
-    return this.deps.quarantine.until(sessionId, names) !== undefined;
-  }
-
   /** The audit detail: ids, kinds and flags, never a program the pane named. */
   private auditOf(request: InputRequest): InputAuditDetail {
     return auditDetail(request);
   }
 
-  private async project(
-    sessionId: string,
-    facts: InputTargetFacts,
-    names: readonly string[],
-  ): Promise<InputTargetFacts> {
+  private async project(sessionId: string, facts: InputTargetFacts): Promise<InputTargetFacts> {
     if (facts.kind === 'page')
       return {
         ...facts,
@@ -1236,10 +1199,9 @@ export class InputRequestService {
         })),
       };
     if (facts.kind !== 'terminal') return facts;
-    if (this.quarantined(sessionId, names)) return maskedFacts(facts);
     const clip = async (text: string, limit: number): Promise<string> =>
       (await this.deps.redact(text)).slice(0, limit).trimEnd();
-    const shown: InputTargetFacts = {
+    return {
       ...facts,
       promptLine: this.deps.values.fragments(sessionId, facts.promptLine)
         ? HIDDEN_PROMPT
@@ -1250,7 +1212,6 @@ export class InputRequestService {
         argv: await clip(facts.foreground.argv, FACT_TEXT_LIMIT),
       },
     };
-    return this.quarantined(sessionId, names) ? maskedFacts(facts) : shown;
   }
 
   /** `text` with any value delivered to this session in the redaction window masked, for an agent's terminal reads. */
@@ -1451,7 +1412,7 @@ export class InputRequestService {
       const expiresAt = instant(now + INPUT_DEFAULT_EXPIRY_SECONDS * 1000);
       const names = [...new Set([...held.names, request.target.key, ...(seen.names ?? [])])];
       const fields = observedAs(request.fields, seen.facts, held.upgraded, request.prompt, seen.codeProgram === true);
-      const shown = await this.project(sessionId, seen.facts, names);
+      const shown = await this.project(sessionId, seen.facts);
       const shot =
         seen.facts.kind === 'page'
           ? await this.deps.target.shoot?.(sessionId, request.target, seen.facts).catch(() => undefined)
@@ -1521,7 +1482,7 @@ export class InputRequestService {
     if (held.request.state === 'delivering')
       throw new InputRequestError('conflict', 'the value is being typed now', INPUT_ERROR_CODES.alreadyDelivered);
     await this.finish(held, 'cancelled', 'owner_declined', owner, { closeCard: true, tellAgent: true });
-    return this.sealed(held, await this.exposed(held));
+    return await this.exposed(held);
   }
 
   /** The owner dismissed the card without answering: the request ends, and the card is already closed. */
@@ -1564,7 +1525,6 @@ export class InputRequestService {
    */
   async sessionEnded(sessionId: string): Promise<void> {
     this.deps.values.drop(sessionId);
-    this.deps.quarantine.drop(sessionId);
     for (const held of [...this.held.values()]) {
       if (held.request.sessionId === sessionId && held.request.state === 'pending')
         await this.finish(held, 'cancelled', 'interrupted', undefined, { closeCard: true, tellAgent: false });
@@ -1591,38 +1551,8 @@ export class InputRequestService {
    */
   async restore(): Promise<void> {
     const now = this.deps.clock.now();
-    const durable = await (this.deps.journal.quarantineSessions?.() ?? Promise.resolve([])).catch((error: unknown) => {
-      this.deps.quarantine.lock(now + QUARANTINE_MS);
-      throw error;
-    });
-    let damaged: { readonly error: unknown } | undefined;
-    const requested = await this.deps.sessions.all().catch((error: unknown) => {
-      damaged = { error };
-      return [];
-    });
-    const sessionIds = [...new Set([...durable, ...requested])];
-    // Every quarantine comes back before any request does, and before any reader is let in: a slow
-    // observation of one request must not leave a held terminal open, and a journal that cannot be read
-    // holds that session's terminals instead.
-    const unresolved: QuarantineHold[] = [];
-    // The hold log is read once for every session; a log that cannot be read holds every session's terminals.
-    const heldBySession = groupBySession(
-      await this.deps.journal.quarantines().catch(() => {
-        for (const sessionId of sessionIds) this.deps.quarantine.lockSession(sessionId);
-        return [];
-      }),
-    );
-    for (const sessionId of sessionIds) {
-      unresolved.push(...this.restoreQuarantines(sessionId, heldBySession.get(sessionId) ?? [], now));
-    }
-    // A hold that was unresolved when the daemon stopped (a write may have landed) runs a full window from now.
-    // Only the holds THIS replay brought back: a delivery admitted while it ran owns its hold and settles it itself.
-    const settled = unresolved.map(hold => ({ hold, until: this.deps.quarantine.settle(hold) }));
-    if (damaged === undefined) this.deps.quarantine.unlock();
-    else this.deps.quarantine.lock(now + QUARANTINE_MS);
-    for (const { hold, until } of settled)
-      await this.journalHold(hold, INPUT_QUARANTINE_EVENT_TYPES.started, until).catch(() => undefined);
-    if (damaged !== undefined) throw damaged.error;
+    const requested = await this.deps.sessions.all();
+    const sessionIds = [...new Set(requested)];
     // One read of every request; `revive` ignores what `replay` refuses, so those are not even looked up.
     const replay = (state: InputEvent['state'], expiresAt: string): boolean =>
       state === 'delivering' || Date.parse(expiresAt) > (FINAL.has(state) ? now - FINISHED_KEPT_MS : now);
@@ -1634,59 +1564,6 @@ export class InputRequestService {
     }
   }
 
-  /**
-   * Every hold the journal still has comes back with all of its names: a hold's last word decides it, so a
-   * finished request can never erase one. Holds that were unresolved come back unresolved.
-   */
-  private restoreQuarantines(
-    sessionId: string,
-    events: readonly InputQuarantineEvent[],
-    now: number,
-  ): readonly QuarantineHold[] {
-    const holds = new Map<string, { readonly names: readonly string[]; readonly until: number | 'in-flight' }>();
-    for (const event of events) {
-      if (event.type === INPUT_QUARANTINE_EVENT_TYPES.started)
-        holds.set(event.hold, {
-          names: event.names,
-          until: event.unresolved === true ? 'in-flight' : Date.parse(event.until),
-        });
-      else holds.delete(event.hold);
-    }
-    const unresolved: QuarantineHold[] = [];
-    for (const [id, { names, until }] of holds) {
-      if (until !== 'in-flight' && until <= now) continue;
-      const hold = this.deps.quarantine.restore(sessionId, names, until, id);
-      if (hold !== undefined && until === 'in-flight') unresolved.push(hold);
-    }
-    return unresolved;
-  }
-
-  /** The terminals of a session kept from an agent's eyes now, for the owner's viewer. Owner only. */
-  quarantines(caller: InputCaller, sessionId: string): readonly InputQuarantine[] {
-    requireOwner(caller);
-    return this.deps.quarantine
-      .list(sessionId)
-      .filter(({ key }) => !key.startsWith(PAGE_MARK))
-      .map(({ key, until }) => ({ key, until: instant(until) }));
-  }
-
-  /** A page the owner holds from the agent's reads (a hold an older daemon left): when the hold ends, and no document. */
-  pageHeld(
-    sessionId: string,
-    names: readonly (string | undefined)[],
-  ): { readonly until: number; readonly documents: readonly string[]; readonly documentsOnly?: true } | undefined {
-    const marked = names.filter((name): name is string => name !== undefined).map(pageName);
-    const until = this.deps.quarantine.until(sessionId, marked);
-    if (until === undefined) return undefined;
-    // Nothing takes a page hold after an answer any more, so no document is held: only a hold an older daemon left.
-    return { until, documents: [] };
-  }
-
-  /** The document a session's page shows now, so a held page can be read again once it has moved on. */
-  async pageDocument(sessionId: string, key: string): Promise<string | undefined> {
-    return await this.deps.target.document?.(sessionId, key).catch(() => undefined);
-  }
-
   /** The picture of a page request's fields for the owner's card, while it waits. Owner only; never the agent's. */
   shot(caller: InputCaller, sessionId: string, requestId: string): InputShot {
     requireOwner(caller);
@@ -1695,46 +1572,6 @@ export class InputRequestService {
       throw new InputRequestError('not_found', 'no picture for that input request');
     if (held.shot === undefined) throw new InputRequestError('not_found', 'Ferretry has no picture of this target');
     return held.shot;
-  }
-
-  /** When a terminal's quarantine ends, for a reader that must refuse until then. */
-  quarantinedUntil(sessionId: string, names: readonly (string | undefined)[]): number | undefined {
-    return this.deps.quarantine.until(sessionId, names);
-  }
-
-  /** The owner opens a quarantined terminal to the agent again. Owner only; it is recorded and journalled. */
-  async endQuarantine(caller: InputCaller, sessionId: string, key: string): Promise<void> {
-    const owner = requireOwner(caller);
-    const released = this.deps.quarantine.end(sessionId, key);
-    if (released === undefined) throw new InputRequestError('not_found', `${key} is not quarantined`);
-    for (const hold of released)
-      await this.journalHold(hold, INPUT_QUARANTINE_EVENT_TYPES.ended, this.deps.clock.now()).catch(() => undefined);
-    await this.deps.audit
-      .record({
-        event: 'input.quarantine_ended',
-        sessionId,
-        actor: owner,
-        detail: { targetKind: 'terminal', sensitivity: 'secret', surface: key },
-      })
-      .catch(() => undefined);
-  }
-
-  /** The owner's viewer chose to see a quarantined terminal anyway: recorded as that one viewer's act. */
-  async revealed(caller: InputCaller, sessionId: string, key: string): Promise<void> {
-    const owner = requireOwner(caller);
-    await this.deps.audit
-      .record({
-        event: 'input.quarantine_revealed',
-        sessionId,
-        actor: owner,
-        detail: { targetKind: 'terminal', sensitivity: 'secret', surface: key },
-      })
-      .catch(() => {
-        throw new InputRequestError(
-          'unavailable',
-          'Ferretry could not record that you chose to see this terminal, so it did not show it',
-        );
-      });
   }
 
   private async revive(event: InputEvent, now: number): Promise<void> {
@@ -1794,7 +1631,7 @@ export class InputRequestService {
       ...request,
       fields,
       sensitivity: strongestSensitivity(fields),
-      observed: await this.project(request.sessionId, seen.facts, held.names),
+      observed: await this.project(request.sessionId, seen.facts),
       risk: worstRisk(fields.map(field => field.risk)),
       observedDigest: digestFacts(seen.facts),
     };
@@ -1989,7 +1826,7 @@ export class InputRequestService {
             );
       // How long the typed password may stay in its field before the clear (and the grant's did-not-move-on check): the
       // browser-only window. It holds nothing from the ferret (no lock after an answer).
-      const clearMs = clear === undefined || !submitted ? QUARANTINE_MS : INPUT_BROWSER_HOLD_SECONDS * 1000;
+      const clearMs = clear === undefined || !submitted ? CLEAR_UNSUBMITTED_MS : INPUT_BROWSER_HOLD_SECONDS * 1000;
       // Every value that is masked is held before it is typed, so a read racing the write already hides it.
       for (const [index, field] of fields.entries())
         if (maskedFromReads(field, typed))
@@ -2571,25 +2408,6 @@ export class InputRequestService {
     return { entry: save.entry, ok: true };
   }
 
-  /** Journals a hold by its id; an unresolved one has no end time that can be trusted until it is settled. */
-  private async journalHold(
-    hold: QuarantineHold,
-    type: InputQuarantineEvent['type'],
-    until: number,
-    unresolved?: true,
-  ): Promise<void> {
-    if (isPageHold(hold)) return;
-    await this.deps.journal.quarantine(hold.sessionId, {
-      type,
-      sessionId: hold.sessionId,
-      names: [...hold.names],
-      hold: hold.id,
-      ...(unresolved === undefined ? {} : { unresolved }),
-      until: instant(until),
-      at: instant(this.deps.clock.now()),
-    });
-  }
-
   /**
    * The look before the write found the target not as the card showed it (`looked`). It is looked for AGAIN
    * ({@link refound}); found exactly as the card showed it (a stale ref that still finds the same node), those facts
@@ -2708,7 +2526,7 @@ export class InputRequestService {
       state: 'pending',
       fields,
       sensitivity: strongestSensitivity(fields),
-      observed: await this.project(request.sessionId, seen.facts, held.names),
+      observed: await this.project(request.sessionId, seen.facts),
       risk: pasteRisk(worstRisk(fields.map(field => field.risk)), copy),
       risks: [...flags, ...classified.flatMap(field => (field.risk === undefined ? [] : [field.risk]))],
       observedDigest: digestFacts(seen.facts),
@@ -2852,12 +2670,8 @@ export class InputRequestService {
   }
 
   private view(held: Held): InputAgentView {
-    const { names } = held;
-    const shown = held.agentSees ?? held.request;
-    const request = shown;
-    const quarantined = this.quarantined(request.sessionId, names);
-    const facts =
-      request.observed?.kind === 'terminal' && quarantined ? maskedFacts(request.observed) : request.observed;
+    const request = held.agentSees ?? held.request;
+    const facts = request.observed;
     const terminal = facts?.kind === 'terminal' ? facts : undefined;
     const page = facts?.kind === 'page' ? facts : undefined;
     const pending = request.state === 'pending';
@@ -3419,18 +3233,6 @@ function displayAction(action: string): string {
   } catch {
     return '[unreadable destination]';
   }
-}
-
-/** What a terminal's facts read as while it is quarantined: what a secret may have left on the screen is gone. */
-function maskedFacts(facts: InputTargetFacts): InputTargetFacts {
-  if (facts.kind !== 'terminal') return facts;
-  // `program` stays: it is a root-controlled folder's entry or a setuid-root process's own name, never something the
-  // reading program could write a typed value into, unlike `comm`.
-  return {
-    ...facts,
-    promptLine: QUARANTINE_NOTICE,
-    foreground: { ...facts.foreground, comm: QUARANTINE_NOTICE, argv: '' },
-  };
 }
 
 /**

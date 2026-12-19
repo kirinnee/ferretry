@@ -72,7 +72,6 @@ describe('a launch pinned to the approved project settings', () => {
       binary: '/bin/claude',
       home: '/h',
       permissionMode: 'auto',
-      hasMcp: false,
       conversation: { kind: 'new', id: 'c' },
     });
     expect(argv.join(' ')).not.toContain('--setting-sources');
@@ -85,7 +84,6 @@ describe('a launch pinned to the approved project settings', () => {
       binary: '/bin/claude',
       home: '/h',
       permissionMode: 'auto',
-      hasMcp: false,
       conversation: { kind: 'new', id: 'c' },
       pin: projectPinOf(parts),
     });
@@ -100,7 +98,6 @@ describe('a launch pinned to the approved project settings', () => {
       flags: ['--setting-sources', 'project'],
       home: '/h',
       permissionMode: 'auto',
-      hasMcp: false,
       conversation: { kind: 'new', id: 'c' },
       pin: projectPinOf(parts),
     });
@@ -124,7 +121,6 @@ describe('a launch pinned to the approved project settings', () => {
         binary: '/bin/claude',
         home: '/h',
         permissionMode: 'auto',
-        hasMcp: false,
         conversation: { kind: 'new', id: 'c' },
         pin: projectPinOf([pinPart([{}], ['/work/repo'], content)]),
       });

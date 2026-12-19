@@ -66,7 +66,6 @@ export const lifecyclePart = (
       home: spec.home,
       permissionMode: inputs.permissionMode,
       model: spec.model,
-      hasMcp: spec.parts.some(part => part.kind === 'mcp'),
       channels,
       dangerousRmWaiver: inputs.dangerousRmWaiver,
       conversation,
