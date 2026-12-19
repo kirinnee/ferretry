@@ -12,6 +12,7 @@ import {
   type TwoFactorStageId,
   TwoFactorStageIdSchema,
 } from './account-ids.ts';
+import { AccountSwitchSchema, AccountSwitchesSchema } from '../wire.ts';
 import { AgendaIdSchema, InstantSchema, PASSKEY_CHALLENGE_TTL_SECONDS, SecretStoreHealthSchema } from './foreign.ts';
 import { type IdentityAnswer, IdentityAnswerSchema, IdentityKeySchema } from './identity-links.ts';
 import {
@@ -50,6 +51,7 @@ import {
   LoginRecipeProposeRequestSchema,
   LoginRecipeSchema,
   observedWords,
+  RecipeHostsSchema,
   RECIPE_FENCE_CLOSE,
   RECIPE_FENCE_OPEN,
   recipeReferences,
@@ -406,6 +408,8 @@ const SignInRecordSchema = z.strictObject({
   recipeVersion: z.number().int().min(1).optional(),
   recipeBy: z.literal('ferret').optional(),
   autoApplyRecipe: z.literal(true).optional(),
+  /** The exact origins the recipe's steps may run on, as the owner approved them. Absent: read off the place (recipe-hosts.ts). */
+  recipeHosts: RecipeHostsSchema.optional(),
   /** What the daemon saw while typing this sign-in. Written only by the input service. */
   observed: z.array(LoginObservedSchema).max(LOGIN_OBSERVED_MAX).optional(),
   proposals: z.array(LoginRecipeProposalSchema).max(LOGIN_RECIPE_PROPOSALS_MAX).optional(),
@@ -620,6 +624,10 @@ export const SignInSummarySchema = z.strictObject({
   recipeVersion: z.number().int().min(1).optional(),
   recipeBy: LoginRecipeAuthorSchema.optional(),
   autoApplyRecipe: z.boolean().optional(),
+  /** The exact origins the recipe may run on: approved, or read off the place of a recipe that predates them. */
+  recipeHosts: RecipeHostsSchema.optional(),
+  /** No hosts can be told for this recipe: its steps stop until the owner binds it to hosts. Never widened to fit. */
+  recipeNeedsApproval: z.literal(true).optional(),
   observed: z.array(LoginObservedSchema).max(LOGIN_OBSERVED_MAX).readonly().optional(),
   proposals: z.array(LoginRecipeProposalSchema).max(LOGIN_RECIPE_PROPOSALS_MAX).readonly().optional(),
   createdAt: InstantSchema,
@@ -667,6 +675,8 @@ export const AddSignInRequestSchema = z.strictObject({
   method: LoginMethodChangeSchema.optional(),
   recipe: LoginRecipeSchema.optional(),
   autoApplyRecipe: z.boolean().optional(),
+  /** The hosts the recipe is bound to; left out, the place's own. The owner's own write is their approval. */
+  recipeHosts: RecipeHostsSchema.optional(),
 });
 export type AddSignInRequest = z.infer<typeof AddSignInRequestSchema>;
 
@@ -676,6 +686,8 @@ export const PutSignInRequestSchema = z.strictObject({
   method: LoginMethodChangeSchema.optional(),
   recipe: LoginRecipeSchema.nullable().optional(),
   autoApplyRecipe: z.boolean().optional(),
+  /** Binds the recipe to exactly these hosts. The owner's own write is their approval. */
+  recipeHosts: RecipeHostsSchema.optional(),
 });
 export type PutSignInRequest = z.infer<typeof PutSignInRequestSchema>;
 
@@ -895,6 +907,8 @@ const DefaultsMapSchema = z
  * is key → account handle, the key a login domain, a site's `match` host or a `tool@host`.
  */
 export const AccountDefaultsFileSchema = z.strictObject({
+  /** Each account's ferret switch (W1-10): see {@link AccountSwitchesSchema}. Kept through every defaults edit. */
+  switches: AccountSwitchesSchema.optional(),
   /** Machine-wide: the starred account per key. */
   sites: DefaultsMapSchema.optional(),
   /** Per board project, by its id or its exact name. */
@@ -954,7 +968,7 @@ export function accountDefaultScopeWords(line: Pick<AccountDefaultLine, 'scope' 
   return `${line.scope === 'projects' ? 'project' : 'folder'} ${line.within ?? ''}`;
 }
 
-/** The file after exactly these lines, with no empty map left behind. */
+/** The file after exactly these lines, with no empty map left behind. `switches` is not a line: the caller carries it over. */
 function fileOfLines(lines: readonly AccountDefaultLine[]): AccountDefaultsFile {
   const sites: Record<string, AccountId> = {};
   const projects: Record<string, Record<string, AccountId>> = {};
@@ -991,8 +1005,12 @@ export function withAccountDefault(
 ): AccountDefaultsFile {
   const address = lineAddress(at);
   const others = accountDefaultLines(file).filter(line => lineAddress(line) !== address);
-  return fileOfLines(account === null ? others : [...others, { ...at, account }]);
+  return withSwitchesOf(file, fileOfLines(account === null ? others : [...others, { ...at, account }]));
 }
+
+/** `edited` is a file rebuilt from the lines: it keeps the switches `file` held. */
+const withSwitchesOf = (file: AccountDefaultsFile, edited: AccountDefaultsFile): AccountDefaultsFile =>
+  file.switches === undefined ? edited : { ...edited, switches: file.switches };
 
 /** What happened to an account that its defaults lines must follow. */
 export type AccountDefaultsRepoint =
@@ -1031,7 +1049,7 @@ export function repointAccountDefaults(
       }
     }
   }
-  return fileOfLines(lines);
+  return withSwitchesOf(file, fileOfLines(lines));
 }
 
 /** `PUT /v1/accounts/defaults`: the owner writes ONE line, or removes it with `account: null`. */
@@ -1072,6 +1090,13 @@ export type PutAccountDefaultRequest = z.infer<typeof PutAccountDefaultRequestSc
 /** What the owner route answers: the file's lines in effect after the write. */
 export const PutAccountDefaultResultSchema = z.strictObject({ defaults: AccountDefaultsFileSchema });
 export type PutAccountDefaultResult = z.infer<typeof PutAccountDefaultResultSchema>;
+
+/** `PUT /v1/accounts/:id/switch`: the owner sets what ferrets may do with this account (W1-10). */
+export const PutAccountSwitchRequestSchema = z.strictObject({ switch: AccountSwitchSchema });
+
+/** What both switch routes answer: every account's switch in effect (the upgrade reading included), by handle. */
+export const AccountSwitchesViewSchema = z.strictObject({ switches: AccountSwitchesSchema });
+export type AccountSwitchesView = z.infer<typeof AccountSwitchesViewSchema>;
 
 // ── Which sign-in a card offers first ────────────────────────────────────────────────────────────
 
@@ -1435,6 +1460,8 @@ export const AccountProposeCallSchema = z
     signIn: SignInIdSchema,
     /** The recipe to suggest. Optional only when the call suggests a standing rule instead (`preapprove`). */
     recipe: LoginRecipeSchema.optional(),
+    /** The exact origins the recipe would be bound to. Held for the owner like the recipe: a host not bound now is never auto-applied. */
+    hosts: RecipeHostsSchema.optional(),
     /**
      * Also suggest a STANDING RULE for this sign-in (sign-in-rules.ts): the daemon raises a card whose only action
      * opens the owner's create sheet with nothing ticked. It creates, stages and widens nothing by itself.
