@@ -573,7 +573,7 @@ describe('speaker lock: stage 2, the turn as one stretch against the current pri
 
   test('a lookalike that passes window by window (0.45 as a whole) is dropped when it spoke for 3 s or more', async () => {
     const { r, fake } = await lockedOnCaller();
-    fake.stretchVoice = lookalike(63); // cosine 0.454: under the 0.47 bar of a long stretch
+    fake.stretchVoice = lookalike(63); // cosine 0.454: under the 0.46 bar of a long stretch
     await turn(r, fake, CALLER, 4_000);
     expect(r.sent).toHaveLength(1);
     expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'other_speaker' });

@@ -38,8 +38,8 @@ const unit = (degrees: number): Float32Array =>
 export const CALLER = unit(0);
 export const OTHER = unit(90);
 export const THIRD = unit(180);
-/** Not the caller, not clearly another voice either: cosine 0.34 to the caller. */
-export const NEAR = unit(70);
+/** Not the caller, not clearly another voice either: cosine 0.375 to the caller (over the 0.36 other bar). */
+export const NEAR = unit(68);
 
 export class FakeEmbedder implements SpeakerEmbedder {
   voice: Float32Array = CALLER;
