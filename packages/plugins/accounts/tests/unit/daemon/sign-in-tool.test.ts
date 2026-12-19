@@ -10,7 +10,7 @@ import { JustInTimeGrants } from '../../../daemon/lib/just-in-time/service.ts';
 import { JustInTimeGrantAsksAdapter, SignInApprovalAsks } from '../../../daemon/lib/sign-in-approval/asks.ts';
 import { CallCap } from '../../../daemon/lib/sign-in-tool/cap.ts';
 import { pickSignIn, wordsOf } from '../../../daemon/lib/sign-in-tool/pick.ts';
-import { SignInTool } from '../../../daemon/lib/sign-in-tool/service.ts';
+import { type MachineSignInAnswer, SignInTool } from '../../../daemon/lib/sign-in-tool/service.ts';
 import { signInToolHandler, signInWords } from '../../../daemon/lib/sign-in-tool/tool.ts';
 
 /**
@@ -74,6 +74,8 @@ interface Options {
   readonly profile?: string;
   readonly strength?: 'app' | 'off' | 'passkey';
   readonly listing?: AccountList;
+  /** What the machine's own window answers; by default it signs in. */
+  readonly machine?: (ask: { ferret: string; profile: string; host: string }) => Promise<MachineSignInAnswer>;
 }
 
 function world(options: Options = {}) {
@@ -88,7 +90,11 @@ function world(options: Options = {}) {
     switchOf: handle => switches[handle] ?? 'ask-first',
     nowMs: () => state.now,
   });
-  const seen = { profiles: [] as string[], choices: [] as (string | undefined)[] };
+  const seen = {
+    profiles: [] as string[],
+    choices: [] as (string | undefined)[],
+    machine: [] as { ferret: string; profile: string; host: string }[],
+  };
   const tool = new SignInTool({
     accounts: { listing: async () => options.listing ?? LISTING },
     links: { links: async () => options.links ?? [] },
@@ -105,6 +111,10 @@ function world(options: Options = {}) {
     },
     need: async (ferret, chain) => await grants.need(ferret, chain),
     cap: new CallCap(SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => state.now),
+    machine: async ask => {
+      seen.machine.push(ask);
+      return await (options.machine ?? (async () => ({ status: 'signed-in' as const })))(ask);
+    },
   });
   const open = () => [...store.asks.values()].filter(ask => ask.full.state === 'open');
   return { tool, state, seen, open, grants };
@@ -142,17 +152,64 @@ describe('sign_in: the answer is one of three', () => {
     should(open()).have.length(0);
   });
 
-  it('should say STOPPED at run (never "signed in") when Use automatically clears it: the machine cannot run it yet (W1-14)', async () => {
-    const { tool, open } = world({ switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' } });
+  it("should run the sign-in in the MACHINE'S window, in the ferret's profile, when Use automatically clears it, and say SIGNED IN only because it proved it", async () => {
+    const { tool, seen, open } = world({
+      profile: 'work',
+      switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' },
+    });
     const answer = await tool.run('f1', { site: 'vercel.example' });
-    should(answer).match({ status: 'stopped', step: 'run' });
-    should((answer as { why: string }).why).containEql('browser_open');
+    should(answer).eql({ status: 'signed-in', account: { id: VERCEL, label: 'Vercel' }, profile: 'work' });
+    should(SignInResultSchema.safeParse(answer).success).be.true();
+    should(seen.machine).eql([{ ferret: 'f1', profile: 'work', host: 'vercel.example' }]);
     should(open()).have.length(0);
   });
 
-  it('should stop at run, not ask, when the owner turned asks off (strength off)', async () => {
-    const { tool, open } = world({ strength: 'off' });
-    should(await tool.run('f1', { site: 'vercel.example' })).match({ status: 'stopped', step: 'run' });
+  it('should NEVER say signed in because the grant cleared: a machine that stopped is a stop at run, with its sentence', async () => {
+    const { tool } = world({
+      switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' },
+      machine: async () => ({ status: 'stopped', why: 'The page asks for a passkey; it was handed to the owner.' }),
+    });
+    const answer = await tool.run('f1', { site: 'vercel.example' });
+    should(answer).match({ status: 'stopped', step: 'run', login: 'vercel.example' });
+    should((answer as { why: string }).why).containEql('passkey');
+    should(SignInResultSchema.safeParse(answer).success).be.true();
+  });
+
+  it('should say WAITING with the owner request the machine run opened (never signed in, never a second ask)', async () => {
+    const { tool, open } = world({
+      switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' },
+      machine: async () => ({ status: 'waiting', request: 'in_123' }),
+    });
+    should(await tool.run('f1', { site: 'vercel.example' })).eql({ status: 'waiting', request: 'in_123' });
+    should(open()).have.length(0);
+  });
+
+  it('should stop at run with a fixed sentence when the machine run throws, and leak none of what it said', async () => {
+    const { tool } = world({
+      switches: { [WORK]: 'auto', [VERCEL]: 'auto', [HOME]: 'auto' },
+      machine: async () => {
+        throw new Error(`the page said ${SENTINEL_PASSWORD}`);
+      },
+    });
+    const answer = await tool.run('f1', { site: 'vercel.example' });
+    should(answer).match({ status: 'stopped', step: 'run' });
+    should(JSON.stringify(answer)).not.containEql(SENTINEL_PASSWORD);
+  });
+
+  it('should not open the machine window when the profile already holds the sign-in, nor when the owner said Never or must be asked', async () => {
+    const live1 = world({ links: [live(1)] });
+    await live1.tool.run('f1', { site: 'github.example', words: 'work' });
+    const never = world({ switches: { [WORK]: 'never' } });
+    await never.tool.run('f1', { site: 'vercel.example' });
+    const asked = world({ profile: 'work' });
+    await asked.tool.run('f1', { site: 'vercel.example' });
+    should([live1.seen.machine, never.seen.machine, asked.seen.machine]).eql([[], [], []]);
+  });
+
+  it('should run the machine when the owner turned asks off (strength off)', async () => {
+    const { tool, open, seen } = world({ strength: 'off' });
+    should(await tool.run('f1', { site: 'vercel.example' })).match({ status: 'signed-in' });
+    should(seen.machine).have.length(1);
     should(open()).have.length(0);
   });
 
@@ -169,11 +226,13 @@ describe('sign_in: the answer is one of three', () => {
   });
 
   it('should answer a tool (sudo) at its own prompt: stopped at run, and never through the just-in-time grant', async () => {
-    const { tool, open } = world();
+    const { tool, open, seen } = world({ switches: { [SUDO]: 'auto' } });
     const answer = await tool.run('f1', { tool: 'sudo' });
     should(answer).match({ status: 'stopped', step: 'run', login: 'sudo' });
     should((answer as { why: string }).why).containEql('terminal_request_input');
+    should((answer as { why: string }).why).containEql('Nothing was run');
     should(open()).have.length(0);
+    should(seen.machine).eql([]);
   });
 
   it('should stop a tool whose account is Never', async () => {
@@ -195,6 +254,7 @@ describe('sign_in: the answer is one of three', () => {
       profileOf: async () => 'agent',
       need: async () => ({ kind: 'unavailable', message: 'x' }),
       cap: new CallCap(10, 1000, () => 0),
+      machine: async () => ({ status: 'stopped', why: 'x' }),
     });
     const answer = await broken.run('f1', { site: 'github.example' });
     should(answer).match({ status: 'stopped', step: 'account' });

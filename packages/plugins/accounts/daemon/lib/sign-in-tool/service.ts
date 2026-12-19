@@ -25,8 +25,10 @@ import { pickSignIn } from './pick.ts';
  * The order is fixed: the per-ferret cap; the call; which account ({@link pickSignIn}: the owner's remembered pick, then the
  * switch, then the words among the accounts that are on); the profile (the project's home profile, else the default);
  * the chain that profile needs; and last the account switch's verdict from the just-in-time grant (Use automatically goes,
- * Ask first asks once for the chain, Never stops). THE MACHINE'S OWN WINDOW IS NOT HERE (W1-14): a cleared sign-in is
- * stopped with the words that send the ferret down the existing path, never reported as signed in.
+ * Ask first asks once for the chain, Never stops). A CLEARED SIGN-IN IS RUN BY THE MACHINE (W1-14): {@link SignInToolDeps.machine}
+ * opens the machine's OWN window in the profile and runs the existing sign-in there; the call answers `signed-in` only on what that
+ * run proved (never on the clearance alone), `waiting` while the owner has a request open, and `stopped` otherwise. A TERMINAL
+ * sign-in is not built: it stays `stopped` at `run` before anything runs, and so never reaches `JustInTimeGrants.need`.
  */
 
 /** The reads and calls the service needs; every one is a port the composition root fills. */
@@ -41,16 +43,31 @@ export interface SignInToolDeps {
   /** The just-in-time grant's verdict for a chain (`JustInTimeGrants.need`). */
   readonly need: (ferret: string, chain: SignInChain) => Promise<JustInTimeVerdict>;
   readonly cap: Pick<CallCap, 'take'>;
+  /**
+   * The machine's own window (W1-14): Browsers opens ITS page in `profile` (never one the ferret holds), takes the profile's login
+   * turn, runs the sign-in, confirms it with fresh proof and closes the window. Names only, both ways.
+   */
+  readonly machine: (ask: {
+    readonly ferret: string;
+    readonly profile: string;
+    readonly host: string;
+  }) => Promise<MachineSignInAnswer>;
 }
+
+/** What the machine's own window came to (the Browsers port's answer, restated here so Accounts' lib holds no Browsers type). */
+export type MachineSignInAnswer =
+  | { readonly status: 'signed-in' }
+  | { readonly status: 'waiting'; readonly request: string }
+  | { readonly status: 'stopped'; readonly why: string };
 
 const CALL_WORDS =
   'Name a site (a host like github.com, or a URL) or a tool (like sudo), and optionally a word or two like "work" to choose an account. Never a username or a password.';
 const LIMIT_WORDS = 'You have called sign_in 10 times in the last hour. Wait, or ask the owner to sign in for you.';
 const READ_WORDS = 'The accounts cannot be read right now; ask the owner to check Settings.';
 const RUN_WORDS =
-  'The owner has allowed this sign-in, but the machine does not run it for you yet. Open the site with browser_open and sign in on the page: the saved sign-in is offered there, and you never see its value.';
+  'The owner has allowed this sign-in, but the machine could not run it in its own window. Read the site with browser_open and ask the owner if it is still signed out.';
 const TERMINAL_WORDS =
-  "A terminal signs in at the program's own password prompt: call terminal_request_input with sensitivity secret when it asks. The machine does not run this one for you yet.";
+  "The machine does not sign in to a program for you: a terminal signs in at the program's own password prompt, so call terminal_request_input with sensitivity secret when it asks. Nothing was run.";
 const NEED_WORDS = 'The owner could not be asked right now; try again later.';
 
 const stopped = (
@@ -154,7 +171,14 @@ export class SignInTool {
       case 'unavailable':
         return stopped(host, 'request', verdict.message);
       case 'clear': {
-        if (verdict.because !== 'signed-in') return stopped(host, 'run', RUN_WORDS);
+        // Cleared by a grant (not already signed in): the machine runs it in its own window and the answer is what it proved.
+        if (verdict.because !== 'signed-in') {
+          const ran = await this.deps
+            .machine({ ferret, profile: chain.profile, host })
+            .catch((): MachineSignInAnswer => ({ status: 'stopped', why: RUN_WORDS }));
+          if (ran.status === 'waiting') return { status: 'waiting', request: ran.request };
+          if (ran.status === 'stopped') return stopped(host, 'run', ran.why.slice(0, 600) || RUN_WORDS);
+        }
         const node = chain.nodes.find(each => each.signIn === chain.target) ?? chain.nodes[chain.nodes.length - 1];
         const account = node?.account ?? { id: chosen.account, label: chosen.account };
         return { status: 'signed-in', account, profile: chain.profile };

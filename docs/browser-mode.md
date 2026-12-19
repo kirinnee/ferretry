@@ -266,6 +266,23 @@ sign-in the owner completes with no saved login from Ferretry (a passkey, a code
 logged; a refused recovery can be started again by a later act once it has ended; a recovery that waits on the owner is bounded by
 their request or hand-over settling and by the turn's hold limit.
 
+### The machine's own window (`sign_in`)
+
+When [`sign_in`](input-requests.md#the-sign_in-tool) clears a sign-in (Use automatically, a yes already given, strength off), Ferretry
+signs in **in a window of its own** in the ferret's profile; it never reads, presses or fills a page the ferret holds. Accounts hands
+Browsers (`BrowsersApi.signIn`, Accounts alone) the ferret, the profile and the host. Browsers opens a page named `machine-sign-in`
+in that profile's Chrome under the ferret's session (so the Vault's request names the ferret and "What agents may control › Browsers"
+is the ferret's own, asked live: off, nothing opens), opened `local` and not by the agent, so the ferret's page list does not show it
+and its tools cannot drive it. It then runs **the same recovery** as a healed page (the profile's one-login turn taken and released,
+the graph's provider press only under an approved chain, a saved login typed only through the Vault's own request) and closes the page
+when the whole recovery is over: at once, or after the owner's request settles. The answer is `signed-in` **only on the identity
+observer's proof made since the run began**; a page that showed no login proves nothing and is `stopped`; the owner's open request is
+`waiting` (its id, never a value); a passkey, a verification page, a refused or expired request, a turn that ran out or any error is
+`stopped` with a fixed sentence, the page handed to the owner where one is asked. The ferret's own window then sees the site signed
+in through the shared profile. **Declared gaps:** a profile the graph already knows is signed in is answered `signed-in` without a
+window; a second `sign_in` for the same ferret while its window is open finds the name taken and stops; the window is a page of the
+ferret's session (so it counts against its page cap and the machine's), not a separate browser.
+
 ## Stealth
 
 `config/browsers.yaml` has **one** stealth switch:
