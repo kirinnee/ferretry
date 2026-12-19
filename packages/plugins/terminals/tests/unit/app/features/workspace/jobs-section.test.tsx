@@ -44,7 +44,7 @@ describe('job words', () => {
     expect(jobStoppedText(job({ stoppedBy: { by: 'ferret', sessionId: 'agent-session' } }))).toBe(
       'stopped by its ferret',
     );
-    expect(jobStoppedText(job({ stoppedBy: { by: 'warden' } }))).toBe('stopped by Warden');
+    expect(jobStoppedText(job({ stoppedBy: { by: 'warden' } }))).toBe('stopped by the Warden');
   });
 });
 

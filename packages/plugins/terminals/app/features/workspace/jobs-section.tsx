@@ -49,11 +49,11 @@ export function jobStateText(job: JobView): string {
     : `exit ${String(job.exitCode ?? '?')} (${job.signal})`;
 }
 
-/** Who stopped an ended job, in the owner's words: "stopped by you", "stopped by its ferret", "stopped by Warden". */
+/** Who stopped an ended job, in the owner's words: "stopped by you", "stopped by its ferret", "stopped by the Warden". */
 export function jobStoppedText(job: JobView): string | undefined {
   if (job.stoppedBy === undefined) return undefined;
   if (job.stoppedBy.by === 'owner') return 'stopped by you';
-  return job.stoppedBy.by === 'warden' ? 'stopped by Warden' : 'stopped by its ferret';
+  return job.stoppedBy.by === 'warden' ? 'stopped by the Warden' : 'stopped by its ferret';
 }
 
 /** The job's age in the coarsest sensible unit. */
@@ -239,7 +239,13 @@ export function JobsSection({ client, scope, now = Date.now, pollMs = JOBS_POLL_
       )}
       <ul className="fy-proc-list">
         {list.jobs.map(job => (
-          <li className="fy-proc-job" data-job={job.id} data-state={job.state} key={job.id}>
+          <li
+            className="fy-proc-job"
+            data-job={job.id}
+            data-state={job.state}
+            data-stopped-by={job.stoppedBy?.by}
+            key={job.id}
+          >
             <div className="fy-proc-job__head">
               <button
                 aria-expanded={openId === job.id}

@@ -683,6 +683,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         },
         // A monitor that has stopped seeing is ONE fault of this daemon, never one per ferret.
         monitorStalled: () => monitorOn() && liveness.stalled(),
+        ladderStep: id => (monitorOn() ? liveness.ladderStep(id) : undefined),
       },
       ladder: stuckLadder,
       spawner,
