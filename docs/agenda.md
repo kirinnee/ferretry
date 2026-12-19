@@ -60,8 +60,10 @@ Nothing is stored twice: every place reads what the daemon already holds.
 - **Topics.** The dot is per device: a topic you never opened, or that changed since you did, shows it. The device keeps that in its
   own browser storage and sends it nowhere. A topic has no stored health yet, so none is drawn.
 - **Log.** A VIEW. Sources are merged newest first; an entry a source with more behind it could still be hiding something newer than
-  is held back until that source's next page is read, so a page never shows entries out of order. Never pushed. Task history is not
-  a source yet (the board has no cross-task history read).
+  is held back until that source's next page is read, so a page never shows entries out of order. Never pushed. Task history is a
+  source too: what happened to tasks, newest first, read through the board's project-wide history read (`GET /v1/board/history`).
+- **What changed.** A topic's or an agenda's page offers a "What changed" control ONLY when the daemon has a previous stored version
+  of it. It opens the current words against that version, block by block, through the app's one Work prose renderer ([topics.md](topics.md#what-changed)).
 - **Search.** One box above the Inbox, Topics and Log, calling `GET /v1/search` ([work-search.md](work-search.md)) with kind,
   open or closed, and a topic. One request per 200 ms pause in typing; a new keystroke abandons the one in flight; the daemon's
   `more` is a "Show more" you press. The box holds at most 200 characters (the daemon's bound). Nothing is searched on the device.

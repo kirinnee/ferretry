@@ -295,9 +295,21 @@ export const oneOffHash = (key: string): string => sha256Hex(key).slice(0, 32);
 
 export const TOPIC_STATES = ['open', 'archived'] as const;
 
+/**
+ * The version a whole write replaced, announced by a read WITHOUT its body (E20b): the etag it had and when it was written. It exists
+ * only when the object has been written more than once; `GET …/previous` returns the body. It is the stored version just before the
+ * current one, not what any device last read.
+ */
+export interface PreviousVersion {
+  readonly etag: string;
+  readonly at: string;
+}
+
 export interface TopicRead {
   readonly id: AskId;
   readonly etag: string;
+  /** The version this one replaced; absent until the topic has been rewritten. */
+  readonly previous?: PreviousVersion;
   readonly state: 'open' | 'archived';
   readonly lead?: string;
   readonly topic: TopicBody;
@@ -323,6 +335,8 @@ export interface AgendaSummary {
 export interface AgendaRead {
   readonly id: AskId;
   readonly etag: string;
+  /** The version this one replaced; absent until the agenda has been rewritten. */
+  readonly previous?: PreviousVersion;
   readonly state: string;
   readonly waiting: string;
   /** Set while the raiser is applying the owner's reply to the current round: no whole write of the agenda is taken until it is recorded. */
@@ -335,6 +349,20 @@ export interface AgendaRead {
   readonly action: AgendaAction;
   /** Once it is closed (answered, dismissed or archived afterwards): a real answer, or a dismissal that carries none. */
   readonly closedAs?: AgendaClosedAs;
+}
+
+/** The body of the version a topic's last whole write replaced. `of` is the etag of the version it precedes (the one the reader holds). */
+export interface TopicPreviousRead extends PreviousVersion {
+  readonly id: AskId;
+  readonly of: string;
+  readonly topic: TopicBody;
+}
+
+/** The body of the version an agenda's last whole write replaced (its rounds as they stood, replies stamped). */
+export interface AgendaPreviousRead extends PreviousVersion {
+  readonly id: AskId;
+  readonly of: string;
+  readonly agenda: Omit<AgendaBody, 'rounds'> & { readonly rounds: readonly AgendaRound[] };
 }
 
 // ─── rules (pure) ─────────────────────────────────────────────────────────────────────────────────────────────

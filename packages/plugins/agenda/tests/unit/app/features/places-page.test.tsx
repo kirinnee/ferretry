@@ -320,6 +320,66 @@ describe('the Log', () => {
     expect(root.querySelector('[data-log="audit"] button')).toBeNull();
   });
 
+  describe('task history', () => {
+    const entry = (n: number, text: string, at: string) => ({ task: `F${n}`, title: `Task ${n}`, at, text });
+
+    it('is one more source: a line says what happened to a task, in order with the rest, and opens the task', async () => {
+      const closed = [row(11, { state: 'answered', title: 'Spec approved', at: '2026-12-09T10:30:00.000Z' })];
+      const { root, opened, world } = await draw({ closed }, 'log', setup => {
+        setup.daemon.routes = {
+          'GET /v1/board/history': () => ({
+            v: 1,
+            entries: [
+              entry(7, 'moved review → done', '2026-12-09T10:40:00.000Z'),
+              entry(8, 'created in inbox', '2026-12-09T10:20:00.000Z'),
+            ],
+            next: null,
+          }),
+        };
+      });
+      expect(titles(root, 'log')).toEqual(['Task 7', 'Spec approved', 'Task 8']);
+      expect(root.querySelector('[data-log="task"] .fy-ask-row__meta span')?.textContent).toBe('moved review → done');
+      await click(root, '[data-log="task"] button');
+      expect(opened.cards).toEqual(['F7']);
+      expect(calledOn(world, 'GET /v1/board/history')[0]?.query).toEqual({});
+    });
+
+    it('reads the next page on “Show more” and shows it after the first', async () => {
+      const { root } = await draw({}, 'log', setup => {
+        setup.daemon.routes = {
+          'GET /v1/board/history': init =>
+            init.query?.before === undefined
+              ? { v: 1, entries: [entry(1, 'first', '2026-12-09T10:40:00.000Z')], next: 'cursor-2' }
+              : { v: 1, entries: [entry(2, 'second', '2026-12-09T10:30:00.000Z')], next: null },
+        };
+      });
+      expect(titles(root, 'log')).toEqual(['Task 1']);
+      await click(root, '[data-asks-more]');
+      expect(titles(root, 'log')).toEqual(['Task 1', 'Task 2']);
+      expect(root.querySelector('[data-asks-more]')).toBeNull();
+    });
+
+    it('is absent, silently, on a machine without Board or one that refuses; “Show more” on a failed page ends the list', async () => {
+      const { root } = await draw({ closed: [row(11, { state: 'answered', title: 'Spec approved' })] }, 'log');
+      expect(titles(root, 'log')).toEqual(['Spec approved']);
+      await mounted?.unmount();
+      let reads = 0;
+      const later = await draw({}, 'log', setup => {
+        setup.daemon.routes = {
+          'GET /v1/board/history': () => {
+            reads += 1;
+            return reads === 1
+              ? { v: 1, entries: [entry(1, 'first', '2026-12-09T10:40:00.000Z')], next: 'cursor-2' }
+              : Object.assign(new Error('refused'), { status: 500 });
+          },
+        };
+      });
+      await click(later.root, '[data-asks-more]');
+      expect(titles(later.root, 'log')).toEqual(['Task 1']);
+      expect(later.root.querySelector('[data-asks-more]')).toBeNull();
+    });
+  });
+
   it('shows the rest when the security log is refused, and says nothing is there when nothing is', async () => {
     const { root } = await draw({ closed: [row(11, { state: 'answered', title: 'Spec approved' })] }, 'log', world => {
       world.daemon.routes = { 'GET /v1/audit': () => Object.assign(new Error('locked'), { status: 403 }) };

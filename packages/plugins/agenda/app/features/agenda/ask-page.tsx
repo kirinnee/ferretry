@@ -23,6 +23,7 @@ import {
   useReferenceSurface,
   useRouter,
 } from '../../shell.ts';
+import { WhatChanged } from '../changes/what-changed.tsx';
 import { askFormFor, askFromOf } from './ask-renderers.tsx';
 
 /** Where an answer stands on this page. */
@@ -231,6 +232,10 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
           </section>
         </AskReferences>
       )}
+      {/* After everything above it, so its arrival moves nothing. */}
+      {subject.type === 'topic' || subject.type === 'agenda' ? (
+        <WhatChanged id={id} kind={subject.type} runtime={runtime} version={subject.at} />
+      ) : null}
     </main>
   );
 }

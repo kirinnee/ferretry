@@ -7,6 +7,7 @@ import { CliInputError } from './lib/errors.ts';
 import { ClientBoardGateway, ClientLaneGateway } from './lib/gateway.ts';
 import { list, listOrUndefined, on, text, wantsJson } from './lib/invocation.ts';
 import { LaneController } from './lib/lane-controller.ts';
+import { ClientProjectHistoryGateway, ProjectHistoryCommand } from './lib/project-history.ts';
 import type { BoardOutput } from './lib/ports.ts';
 import { RelatedCheck } from './lib/related.ts';
 import { ClientWorkGateway, WorkController } from './lib/work-commands.ts';
@@ -51,6 +52,7 @@ export default implementCli(manifest, {
     const output = outputOf(io);
     const gateway = new ClientBoardGateway(client);
     const lanes = new LaneController(new ClientLaneGateway(client), output, BINARY);
+    const history = new ProjectHistoryCommand(new ClientProjectHistoryGateway(client), output, BINARY);
     const own = ownFerretOf(extras);
     const board = new BoardController({
       gateway,
@@ -90,6 +92,15 @@ export default implementCli(manifest, {
             query: text(invocation, 'query'),
             json: json(invocation),
             md: on(invocation, 'md'),
+          });
+        }),
+        'board history': verb(async invocation => {
+          await history.run({
+            project: text(invocation, 'project'),
+            topic: text(invocation, 'topic'),
+            before: text(invocation, 'before'),
+            limit: text(invocation, 'limit'),
+            json: json(invocation),
           });
         }),
         'board status': verb(async invocation => {

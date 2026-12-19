@@ -28,3 +28,5 @@ route	GET /v1/agendas	added	Work wiring E7a: new in 5.0, list the agendas of a t
 route	GET /v1/agendas/:id	added	Work wiring E7a: new in 5.0, read an agenda (topics and agendas are asks written whole; no 4.x counterpart)
 route	PUT /v1/agendas/:id	added	Work wiring E7a: new in 5.0, replace a whole agenda (topics and agendas are asks written whole; no 4.x counterpart)
 route	POST /v1/agendas/:id/answer	added	Work wiring E7a: new in 5.0, answer the current round of an agenda (topics and agendas are asks written whole; no 4.x counterpart)
+route	GET /v1/topics/:id/previous	added	Work wiring E20b: new in 5.0, the version a topic's last whole write replaced (what changed); no 4.x counterpart
+route	GET /v1/agendas/:id/previous	added	Work wiring E20b: new in 5.0, the version an agenda's last whole write replaced (what changed); no 4.x counterpart

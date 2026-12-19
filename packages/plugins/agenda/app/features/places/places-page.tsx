@@ -104,7 +104,13 @@ export function PlacesPage({ runtime, place, onPlace, banner, onOpen, onOpenCard
         ? searchable(<TopicsPlace facts={facts} onOpen={openAsk} seen={seen} topics={topics} />)
         : null}
       {place === 'log'
-        ? searchable(<LogPlace onOpen={(ask, ferret) => onOpen({ id: ask }, ferret)} runtime={runtime} />)
+        ? searchable(
+            <LogPlace
+              onOpen={(ask, ferret) => onOpen({ id: ask }, ferret)}
+              onOpenCard={onOpenCard}
+              runtime={runtime}
+            />,
+          )
         : null}
     </main>
   );

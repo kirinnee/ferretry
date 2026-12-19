@@ -1,0 +1,230 @@
+/**
+ * WHAT CHANGED (Work wiring E20b): the one rule that says how a topic or an agenda differs from the version it replaced.
+ *
+ * Both objects are written WHOLE, so "what changed" is never a log of edits: it is the current document compared with the
+ * PREVIOUS STORED version of the same object (no per-device "last read", no read receipts). This file is the one place that
+ * rule lives; the CLI prints its result as text and the app draws the same result as rendered prose, so the two can never disagree
+ * about which parts differ.
+ *
+ * PURE: no clock, no I/O. A part is a labelled piece of text (a premise, one tab, one round); a part that did not change is not
+ * listed. A part that exists only on one side is listed with the other side `undefined` (an added or a removed tab).
+ */
+import type { AgendaAction, AgendaBody, AgendaRound, TopicBody } from './topics.ts';
+
+/** Which part of a document a change is of; `id` names the tab, or the round number, within it. */
+export type ChangePart = 'title' | 'premise' | 'context' | 'tab' | 'where-we-are' | 'round' | 'links';
+
+export interface Change {
+  readonly part: ChangePart;
+  /** Stable within a document: `title`, `premise`, `tab:<id>`, `round:<n>` …: what a list is keyed by. */
+  readonly key: string;
+  /** What the reader sees as the part's name. */
+  readonly label: string;
+  /** The text before; `undefined` when the part did not exist (it was added). */
+  readonly before?: string;
+  /** The text after; `undefined` when the part no longer exists (it was removed). */
+  readonly after?: string;
+}
+
+/** One block of a text, and what the diff says of it. */
+export interface DiffBlock {
+  readonly kind: 'same' | 'removed' | 'added';
+  readonly text: string;
+}
+
+/** Past this many block pairs the diff does not pair blocks up: the whole old text is removed and the whole new one added. */
+export const MAX_DIFF_CELLS = 250_000;
+
+/**
+ * A text cut into blocks at its blank lines (a fenced code block holds its blank lines and is one block). The cut is the unit a
+ * reader sees as a paragraph, a list or a table, so a diff of blocks reads like a diff of the rendered page.
+ */
+export const blocksOf = (text: string): readonly string[] => {
+  const blocks: string[] = [];
+  let current: string[] = [];
+  let fence: string | undefined;
+  const flush = (): void => {
+    if (current.length > 0) blocks.push(current.join('\n'));
+    current = [];
+  };
+  for (const line of text.split('\n')) {
+    const marker = /^ {0,3}(`{3,}|~{3,})/u.exec(line)?.[1];
+    if (fence === undefined && marker !== undefined) fence = marker.slice(0, 1);
+    else if (fence !== undefined && marker !== undefined && marker.startsWith(fence)) fence = undefined;
+    if (fence === undefined && line.trim() === '') flush();
+    else current.push(line);
+  }
+  flush();
+  return blocks;
+};
+
+/** The blocks of `before` and `after` in reading order, each marked `same`, `removed` or `added` (a longest common subsequence). */
+export const diffBlocks = (before: string, after: string): readonly DiffBlock[] => {
+  const old = blocksOf(before);
+  const next = blocksOf(after);
+  if (old.length * next.length > MAX_DIFF_CELLS)
+    return [
+      ...old.map((text): DiffBlock => ({ kind: 'removed', text })),
+      ...next.map((text): DiffBlock => ({ kind: 'added', text })),
+    ];
+  // lengths[i][j]: the longest common run of old[i..] and next[j..].
+  const lengths: number[][] = Array.from({ length: old.length + 1 }, () => new Array<number>(next.length + 1).fill(0));
+  for (let i = old.length - 1; i >= 0; i--)
+    for (let j = next.length - 1; j >= 0; j--)
+      (lengths[i] as number[])[j] =
+        old[i] === next[j]
+          ? ((lengths[i + 1] as number[])[j + 1] as number) + 1
+          : Math.max((lengths[i + 1] as number[])[j] as number, (lengths[i] as number[])[j + 1] as number);
+  const out: DiffBlock[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < old.length || j < next.length) {
+    if (i < old.length && j < next.length && old[i] === next[j]) {
+      out.push({ kind: 'same', text: old[i] as string });
+      i++;
+      j++;
+    } else if (
+      j >= next.length ||
+      (i < old.length && ((lengths[i + 1] as number[])[j] as number) >= ((lengths[i] as number[])[j + 1] as number))
+    ) {
+      out.push({ kind: 'removed', text: old[i] as string });
+      i++;
+    } else {
+      out.push({ kind: 'added', text: next[j] as string });
+      j++;
+    }
+  }
+  return out;
+};
+
+/** A change when the two texts differ (`undefined` on a side means that side has no such part). */
+const textChange = (
+  part: ChangePart,
+  key: string,
+  label: string,
+  before: string | undefined,
+  after: string | undefined,
+): Change[] => (before === after ? [] : [{ part, key, label, ...opt('before', before), ...opt('after', after) }]);
+
+const opt = <K extends string>(key: K, value: string | undefined): { readonly [P in K]?: string } =>
+  (value === undefined ? {} : { [key]: value }) as { readonly [P in K]?: string };
+
+// ─── topic ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** What changed in a topic: its title, premise, context and each tab (by its id, in the current order, then the removed ones). */
+export const topicChanges = (before: TopicBody, after: TopicBody): readonly Change[] => {
+  const was = new Map(before.tabs.map(tab => [tab.id, tab] as const));
+  const now = new Map(after.tabs.map(tab => [tab.id, tab] as const));
+  const tabs = [
+    ...after.tabs.map(tab => tabChange(was.get(tab.id), tab)),
+    ...before.tabs.filter(tab => !now.has(tab.id)).map(tab => tabChange(tab, undefined)),
+  ].flat();
+  return [
+    ...textChange('title', 'title', 'Title', before.title, after.title),
+    ...textChange('premise', 'premise', 'Premise', before.premise, after.premise),
+    ...textChange('context', 'context', 'Context', before.context, after.context),
+    ...tabs,
+  ];
+};
+
+type Tab = TopicBody['tabs'][number];
+
+/** One tab: its body, and a title or type that moved is said in the label (the body may be the same). */
+const tabChange = (before: Tab | undefined, after: Tab | undefined): Change[] => {
+  const shown = after ?? (before as Tab);
+  const moved =
+    before !== undefined && after !== undefined && (before.title !== after.title || before.type !== after.type);
+  const label =
+    before === undefined || after === undefined
+      ? `Tab: ${shown.title}`
+      : before.title === after.title
+        ? `Tab: ${shown.title}`
+        : `Tab: ${before.title} → ${after.title}`;
+  const body = before?.body === after?.body && !moved ? [] : [before?.body, after?.body];
+  if (body.length === 0) return [];
+  // A tab whose only change is its title or type has the same body on both sides: the label carries it.
+  return [{ part: 'tab', key: `tab:${shown.id}`, label, ...opt('before', before?.body), ...opt('after', after?.body) }];
+};
+
+// ─── agenda ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+type AgendaDoc = Omit<AgendaBody, 'rounds'> & { readonly rounds: readonly AgendaRound[] };
+
+/** An action in words, the way a round's text shows it. */
+export const actionText = (action: AgendaAction): string => {
+  switch (action.type) {
+    case 'got-it':
+      return 'Action: got it';
+    case 'later':
+      return 'Action: later';
+    case 'choice':
+      return [
+        `Action: choose one of ${action.options.map(option => option.label).join(', ')}`,
+        `Recommended: ${action.options.find(option => option.id === action.recommended)?.label ?? action.recommended}. ${action.why}`,
+      ].join('\n\n');
+    case 'form':
+      return `Action: fill in ${action.fields.map(field => field.label).join(', ')}`;
+  }
+};
+
+/** One round as text: what happens after the reply, and what the owner is asked to do. */
+export const roundText = (round: AgendaRound): string => `${round.after}\n\n${actionText(round.action)}`;
+
+const linksText = (links: AgendaDoc['links']): string =>
+  [
+    ...(links.tasks.length === 0 ? [] : [`Tasks: ${links.tasks.join(', ')}`]),
+    ...links.artifacts.map(artifact => `${artifact.kind}: ${artifact.title} (${artifact.ref})`),
+  ].join('\n\n');
+
+/** What changed in an agenda: title, premise, context, where we are, each round (by its place in the thread) and its links. */
+export const agendaChanges = (before: AgendaDoc, after: AgendaDoc): readonly Change[] => {
+  const rounds = Math.max(before.rounds.length, after.rounds.length);
+  return [
+    ...textChange('title', 'title', 'Title', before.title, after.title),
+    ...textChange('premise', 'premise', 'Premise', before.premise, after.premise),
+    ...textChange('context', 'context', 'Context', before.context, after.context),
+    ...textChange('where-we-are', 'where-we-are', 'Where we are', before.whereWeAre, after.whereWeAre),
+    ...Array.from({ length: rounds }, (_, index) =>
+      textChange(
+        'round',
+        `round:${index + 1}`,
+        `Round ${index + 1}`,
+        before.rounds[index] === undefined ? undefined : roundText(before.rounds[index] as AgendaRound),
+        after.rounds[index] === undefined ? undefined : roundText(after.rounds[index] as AgendaRound),
+      ),
+    ).flat(),
+    ...textChange('links', 'links', 'Links', linksText(before.links) || undefined, linksText(after.links) || undefined),
+  ];
+};
+
+// ─── the plain text the CLI prints ───────────────────────────────────────────────────────────────────────────
+
+/** `- ` before each line of a removed block, `+ ` before each line of an added one. */
+const prefixed = (mark: string, text: string): string =>
+  text
+    .split('\n')
+    .map(line => (line === '' ? mark.trimEnd() : `${mark}${line}`))
+    .join('\n');
+
+/**
+ * The changes as plain text: a heading per part, then only the blocks that changed (`- ` removed, `+ ` added) and one line that
+ * counts the blocks left out. Nothing changed (it cannot be, once a previous version exists, unless only the etag moved) says so.
+ */
+export const changesText = (changes: readonly Change[]): string => {
+  if (changes.length === 0) return 'nothing changed';
+  return changes
+    .map(change => {
+      const blocks = diffBlocks(change.before ?? '', change.after ?? '');
+      const kept = blocks.filter(block => block.kind === 'same').length;
+      const shown = blocks
+        .filter(block => block.kind !== 'same')
+        .map(block => prefixed(block.kind === 'added' ? '+ ' : '- ', block.text));
+      const note = change.before === undefined ? ' (new)' : change.after === undefined ? ' (removed)' : '';
+      return [
+        `## ${change.label}${note}`,
+        ...shown,
+        ...(kept === 0 ? [] : [`  (${kept} unchanged ${kept === 1 ? 'block' : 'blocks'})`]),
+      ].join('\n\n');
+    })
+    .join('\n\n');
+};

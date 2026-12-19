@@ -1,10 +1,15 @@
 import {
+  type AgendaPreviousRead,
   AgendaCreateSchema,
   AgendaReplaceSchema,
   AgendaReplyInputSchema,
   MAX_OBJECT_FILE_BYTES,
   TopicCreateSchema,
+  type TopicPreviousRead,
   TopicReplaceSchema,
+  agendaChanges,
+  changesText,
+  topicChanges,
 } from '@ferretry/core-asks/contract/v2';
 import { documentYaml, readConfigText } from '@ferretry/std/yaml';
 import type { z } from 'zod';
@@ -44,7 +49,8 @@ export class TopicsController {
     this.#made('topic', await this.#send('POST /v1/topics', this.#parse(TopicCreateSchema, wrapped, file)));
   }
 
-  async showTopic(id: string, yaml: boolean): Promise<void> {
+  async showTopic(id: string, yaml: boolean, changes = false): Promise<void> {
+    if (changes) return await this.#changes(id, 'topic');
     const read = (await this.client.call('GET /v1/topics/:id', { params: { id } })) as { etag: string; topic: unknown };
     this.io.success(
       yaml
@@ -54,6 +60,25 @@ export class TopicsController {
           ])
         : JSON.stringify(read, null, 2),
     );
+  }
+
+  /** `show <id> --changes`: this version against the one it replaced (the daemon's previous stored version), as plain text. */
+  async #changes(id: string, kind: 'topic' | 'agenda'): Promise<void> {
+    const route = kind === 'topic' ? 'GET /v1/topics/:id' : 'GET /v1/agendas/:id';
+    const current = (await this.client.call(route, { params: { id } })) as Record<string, unknown> & {
+      previous?: { at: string };
+    };
+    if (current.previous === undefined) {
+      this.io.success(`${id} has no earlier version: it has been written once`);
+      return;
+    }
+    const previous = (await this.client.call(`${route}/previous`, { params: { id } })) as TopicPreviousRead &
+      AgendaPreviousRead;
+    const changes =
+      kind === 'topic'
+        ? topicChanges(previous.topic, current.topic as TopicPreviousRead['topic'])
+        : agendaChanges(previous.agenda, current.agenda as AgendaPreviousRead['agenda']);
+    this.io.success([`${id}: changed since ${previous.at}`, changesText(changes)].join('\n\n'));
   }
 
   async putTopic(id: string, file: string | undefined): Promise<void> {
@@ -74,7 +99,8 @@ export class TopicsController {
     this.#made('agenda', await this.#send('POST /v1/agendas', this.#parse(AgendaCreateSchema, wrapped, file)));
   }
 
-  async showAgenda(id: string, yaml: boolean): Promise<void> {
+  async showAgenda(id: string, yaml: boolean, changes = false): Promise<void> {
+    if (changes) return await this.#changes(id, 'agenda');
     const read = (await this.client.call('GET /v1/agendas/:id', { params: { id } })) as {
       etag: string;
       agenda: unknown;

@@ -1,11 +1,12 @@
 /** The small stores the four places draw from, each kept for as long as the page shows them (`lib/places*.ts`, `lib/topic-*.ts`). */
 
-import { useEffect, useMemo, useState, useSyncExternalStore } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import type { AskRow } from '../../contract/index.ts';
 import { type AgendaCall, agendaCall } from '../lib/agenda-call.ts';
 import { AUDIT_LIST } from '../lib/agenda-wire.ts';
 import { AuditPageSchema, auditEntry, type LogEntry } from '../lib/places-log.ts';
 import { PlacesSearch } from '../lib/places-search.ts';
+import { readTaskHistory, taskEntry } from '../lib/task-history.ts';
 import { TopicIndex } from '../lib/topic-index.ts';
 import { TopicSeen } from '../lib/topic-seen.ts';
 
@@ -71,4 +72,59 @@ export function useAuditEntries(client: AgendaCall): readonly LogEntry[] {
     };
   }, [client]);
   return entries;
+}
+
+/**
+ * The task history the Log shows (Board's `GET /v1/board/history`), newest first, a page at a time: the first page when the Log opens
+ * (or the topic changes) and the next on `more`. A machine without Board, or one that refuses, has none and says nothing: the Log is a view.
+ */
+export function useTaskHistory(client: AgendaCall, topic?: string) {
+  const [state, setState] = useState<{
+    readonly entries: readonly LogEntry[];
+    readonly next: string | null;
+    readonly reading: boolean;
+  }>({ entries: [], next: null, reading: true });
+  const generation = useRef(0);
+  const reading = useRef(false);
+  const read = useCallback(
+    (before: string | undefined) => {
+      const mine = before === undefined ? ++generation.current : generation.current;
+      reading.current = true;
+      setState(was => ({ ...was, reading: true }));
+      readTaskHistory(client, {
+        ...(topic === undefined ? {} : { topic }),
+        ...(before === undefined ? {} : { before }),
+      }).then(
+        page => {
+          if (generation.current !== mine) return;
+          reading.current = false;
+          setState(was => {
+            const kept = before === undefined ? [] : was.entries;
+            return {
+              entries: [...kept, ...page.entries.map((entry, index) => taskEntry(entry, kept.length + index))],
+              next: page.next,
+              reading: false,
+            };
+          });
+        },
+        () => {
+          if (generation.current !== mine) return;
+          reading.current = false;
+          setState(was => ({ ...was, next: null, reading: false }));
+        },
+      );
+    },
+    [client, topic],
+  );
+  useEffect(() => {
+    read(undefined);
+    return () => {
+      generation.current += 1;
+    };
+  }, [read]);
+  const next = state.next;
+  const more = useCallback(() => {
+    if (next !== null && !reading.current) read(next);
+  }, [next, read]);
+  return { entries: state.entries, more: next !== null, loadMore: more, reading: state.reading };
 }

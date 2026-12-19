@@ -9,6 +9,7 @@ export * from './lanes.ts';
 export * from './patch.ts';
 export * from './policy.ts';
 export * from './port.ts';
+export * from './project-history.ts';
 export * from './refs.ts';
 export * from './steps.ts';
 export * from './track-ask.ts';

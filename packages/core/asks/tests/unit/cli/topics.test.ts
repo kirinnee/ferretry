@@ -275,3 +275,55 @@ describe('fy topic agenda', () => {
     expect(r.err.at(-1)).toContain('not a valid document');
   });
 });
+
+describe('fy topic show --changes', () => {
+  const PREVIOUS = {
+    id: 'A1',
+    etag: 'A1.v1',
+    of: 'A1.v2',
+    at: '2026-12-18T10:00:00.000Z',
+    topic: { title: 'T', premise: 'Old premise', context: '', tabs: [] },
+  };
+
+  test('says a topic written once has no earlier version, and reads nothing more', async () => {
+    const r = run();
+    expect(await r.verb('topic show <id>', ['A1'], { changes: true })).toBe(0);
+    expect(r.out.join('\n')).toBe('A1 has no earlier version: it has been written once');
+    expect(r.calls.map(call => call.route)).toEqual(['GET /v1/topics/:id']);
+  });
+
+  test('prints what the last rewrite changed, as text', async () => {
+    const r = run(
+      {},
+      {
+        'GET /v1/topics/:id': { ...TOPIC_READ, previous: { etag: 'A1.v1', at: PREVIOUS.at } },
+        'GET /v1/topics/:id/previous': PREVIOUS,
+      },
+    );
+    expect(await r.verb('topic show <id>', ['A1'], { changes: true })).toBe(0);
+    expect(r.out.join('\n')).toContain('A1: changed since 2026-12-18T10:00:00.000Z');
+    expect(r.out.join('\n')).toContain('## Premise\n\n- Old premise\n\n+ P');
+  });
+
+  test('does the same for an agenda', async () => {
+    const previous = {
+      id: 'A2',
+      etag: 'A2.v1',
+      of: 'A2.v2',
+      at: PREVIOUS.at,
+      agenda: { ...AGENDA_READ.agenda, whereWeAre: 'Before' },
+    };
+    const r = run(
+      {},
+      {
+        'GET /v1/agendas/:id': { ...AGENDA_READ, previous: { etag: 'A2.v1', at: PREVIOUS.at } },
+        'GET /v1/agendas/:id/previous': previous,
+      },
+    );
+    expect(await r.verb('topic agenda show <id>', ['A2'], { changes: true })).toBe(0);
+    expect(r.out.join('\n')).toContain('## Where we are\n\n- Before\n\n+ W');
+    const none = run();
+    expect(await none.verb('topic agenda show <id>', ['A2'], { changes: true })).toBe(0);
+    expect(none.out.join('\n')).toContain('has no earlier version');
+  });
+});

@@ -225,6 +225,16 @@ export default definePlugin({
         audit: read,
         guard: taskText,
       }),
+      // What happened to tasks across a project (or one topic), newest first, a page at a time: the agenda's Log and a topic's Log tab.
+      // Public tasks and structural events only (never a private step, never the pile of notes). Live only: its tail moves with every write.
+      route('GET /v1/board/history', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
       ...taskRoute('POST /v1/board/tasks/:taskId', {
         minimum: 'operator',
         caller: 'any',
@@ -361,6 +371,17 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--md', help: 'render the board as markdown' },
+        ],
+      }),
+      verb('board history', {
+        summary: 'what happened to tasks across a project, newest first',
+        args: [],
+        options: [
+          { flag: '--project <id>', help: 'only this project (its id, or unfiled); default: every project' },
+          { flag: '--topic <ask>', help: 'only the tasks of this topic (an ask: A12 or ^A12)' },
+          { flag: '--before <cursor>', help: 'the page after the one that named this cursor' },
+          { flag: '--limit <n>', help: 'entries a page holds, 1 to 50 (default 25)' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
         ],
       }),
       verb('board status', {
