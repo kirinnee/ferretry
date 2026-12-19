@@ -820,7 +820,12 @@ export class ShellRuntime {
       onListChanged: listener => client.forPackage('plugin-host').subscribe(PluginListChanged, () => listener()),
     });
     client.onChange(() => {
-      if (!saidNothing(client.inventory) && !blockedWhole()) void this.loading.loaderOf(paired.daemon)?.refresh();
+      if (blockedWhole()) {
+        // A daemon blocked whole is asked nothing more, and no fetched half may send a frame through it.
+        client.setFetched([]);
+      } else if (!saidNothing(client.inventory)) {
+        void this.loading.loaderOf(paired.daemon)?.refresh();
+      }
       const live = standingsKey(this.surfaces, id => client.standing(id));
       // A read that got no answer (a daemon restarting) says nothing about any plugin: what is held stays, and the next
       // real answer is compared with the last one.
