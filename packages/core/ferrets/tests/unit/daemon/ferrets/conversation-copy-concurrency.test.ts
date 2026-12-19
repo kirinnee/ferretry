@@ -10,7 +10,12 @@ for (const window of [0, 15]) {
     const subject = { deviceId: 'phone', appSession: 'app' };
     const proofs = new FakeStepUpWitness({
       nowMs: () => 0,
-      settings: () => ({ ...DEFAULT_GATE_SECURITY, unlockOnOpen: false, stepUpWindowMinutes: window }),
+      settings: () => ({
+        ...DEFAULT_GATE_SECURITY,
+        unlockOnOpen: false,
+        stepUpOnActions: true,
+        stepUpWindowMinutes: window,
+      }),
     });
     proofs.grant(subject);
     const bothEntered = Promise.withResolvers<void>();
