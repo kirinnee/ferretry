@@ -19,7 +19,7 @@ again that the session proved a device; the worker's id is **the device id the s
 | either way, binary, after it   | the [process bus](process-bus.md): length-prefixed frames, in `data` frames; the bus parses and bounds every frame |
 | a text frame after the welcome | a protocol error: the link closes                                                                                  |
 
-**Capabilities** are `android`, `ios`, `watchos`, `browser` and `proxy` (`REMOTE_CAPABILITIES`). A hello that offers any other
+**Capabilities** are `android`, `ios`, `ipados`, `watchos`, `browser` and `proxy` (`REMOTE_CAPABILITIES`). A hello that offers any other
 name, repeats one, is malformed, names another protocol or carries a field it does not know is refused **with one sentence**:
 the link closes `4400` and the close reason is the sentence (a close discards what is still queued, so a separate message
 would never arrive). A binary frame before the hello and no hello inside the deadline (`4408`) close it too. Nothing about a
@@ -79,7 +79,7 @@ machine may be registered without a key here, and to remove it in the app.
 ## The worker program: staying connected
 
 `fyw run --offer <what this machine can run>` opens the link with the key `register` saved and stays. `--offer` is a comma list of
-`android`, `ios`, `watchos`, `browser`, `proxy` (or `FYW_OFFERS`): a worker with nothing to offer has no hello to send, so it says
+`android`, `ios`, `ipados`, `watchos`, `browser`, `proxy` (or `FYW_OFFERS`): a worker with nothing to offer has no hello to send, so it says
 `Say what this machine can run: fyw run --offer <…>` instead of guessing.
 
 - **Every dial starts from the file.** It reads the key (and refuses an exposed one, as above), reads the relay's advertisement
@@ -150,6 +150,27 @@ emulator (a size-capped file the daemon sent, written to a private temporary fil
 Not yet: nothing asks the driver to do anything, because nothing runs over the bus yet (see the gaps). The phone-screen surface that
 calls it, and the VM runbook, are their own pieces. **Not exercised against a real adb**: the unit tests use a fake that records argv;
 a check on the EC2 Android VM is still to do.
+
+## The Apple driver (the worker's half)
+
+`packages/plugins/remotes/agent/drivers/apple` shows and drives iOS, iPadOS and watchOS **simulators that already exist** on a Mac worker
+(`xcrun simctl list devices available`). It never creates, erases, deletes or clones one, and installs nothing.
+
+- **What it does:** list, boot and shut down a simulator, a screen picture (`simctl io … screenshot --type=png -`), tap, swipe, text and
+  button input (`idb ui …`), and the screen's text tree (`idb ui describe-all --json`). An **Apple Watch** simulator gets pictures and
+  taps only. An iPad is told from an iPhone by its name; tvOS and visionOS are not offered.
+- **No shell, on either side.** `xcrun` and `idb` run with an argv array. A simulator id must be a UUID and must also appear in what
+  `simctl` just listed, and it is the listed spelling that reaches the command. Positions are bounded whole numbers, buttons come from a
+  table (`home`, `lock`, `siri`, `side`), and typed text (plain keyboard characters, at most 200) follows `--`, so text that looks like a
+  flag is still text. The text tree is parsed as data with a schema, capped at 500 nodes and 1 MiB.
+- **Every failure is one sentence**, control characters stripped; nothing throws for a bad request, a missing tool or a timeout.
+- **The hello says how many.** `fyw run --offer ios,ipados,watchos` offers each with `counts` (the simulators defined here, held to the
+  64 a hello may say), worked out at every dial. A family with none is left out with one line; a machine without `xcrun` (any Linux
+  worker) offers none of the three. `idb` is needed only to tap and read the tree: without it those calls are a sentence naming what to
+  install, while pictures and boot still work.
+
+Not yet: nothing asks the driver to do anything over the bus. **No hardware check — the Mac mini is not here yet**: the unit tests use
+fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all` shape are still to be confirmed on a Mac.
 
 ## Declared gaps
 

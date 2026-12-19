@@ -9,6 +9,8 @@ import { readHostedRelayFallback } from '@ferretry/plugin-connections/discovery'
 import { advertise } from './advertise.ts';
 import { createAndroidDriver } from './drivers/android/driver.ts';
 import { androidSystem } from './drivers/android/system.ts';
+import { createAppleDriver } from './drivers/apple/driver.ts';
+import { appleSystem } from './drivers/apple/system.ts';
 import { generateDeviceKey, toBase64Url } from './device-key.ts';
 import { EXIT_FINAL, install, InstallRefusal, parseOffers, uninstall, type InstallPorts } from './install.ts';
 import {
@@ -28,7 +30,7 @@ import { register, RegisterRefusal } from './register.ts';
 
 const USAGE = [
   `Usage: ${WORKER_BIN} register <pairing link>       register this machine with a daemon, once`,
-  `       ${WORKER_BIN} run --offer <what it can run>  stay connected to that daemon (browser, proxy, android, ios, watchos)`,
+  `       ${WORKER_BIN} run --offer <what it can run>  stay connected to that daemon (browser, proxy, android, ios, ipados, watchos)`,
   `       ${WORKER_BIN} install --offer <…>            keep \`run\` going across logins and reboots, as you`,
   `       ${WORKER_BIN} uninstall                      undo install`,
 ].join('\n');
@@ -89,6 +91,7 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
   }
   const offers = parseOffers(flag(args, '--offer') ?? env.FYW_OFFERS);
   const android = createAndroidDriver(androidSystem(env));
+  const apple = createAppleDriver(appleSystem());
   const stop = new AbortController();
   for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, () => stop.abort());
   const ended = await stayConnected({
@@ -109,7 +112,12 @@ async function runCommand(args: readonly string[], env: Env): Promise<number> {
       name: env.FYW_NAME ?? hostname(),
       offers,
       advertise: () =>
-        advertise({ requested: offers, androidCount: () => android.count(), say: line => console.log(line) }),
+        advertise({
+          requested: offers,
+          androidCount: () => android.count(),
+          appleCounts: () => apple.count(),
+          say: line => console.log(line),
+        }),
       now: Date.now,
       onLinked: daemonName => console.log(`Connected to ${daemonName}.`),
     }),

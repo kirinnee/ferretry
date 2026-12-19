@@ -11,7 +11,7 @@ import { z } from 'zod';
 export const REMOTES_PROTOCOL = 'ferretry-remotes/1';
 
 /** What a worker may offer to run. A name not in this list is refused at the hello, never stored. */
-export const REMOTE_CAPABILITIES = ['android', 'ios', 'watchos', 'browser', 'proxy'] as const;
+export const REMOTE_CAPABILITIES = ['android', 'ios', 'ipados', 'watchos', 'browser', 'proxy'] as const;
 export type RemoteCapability = (typeof REMOTE_CAPABILITIES)[number];
 
 /** A hello is a name and a short list; anything bigger is not a hello. */

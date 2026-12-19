@@ -21,7 +21,7 @@ describe('a worker hello', () => {
     expect(parsed).toMatchObject({ ok: false });
     if (parsed.ok) return;
     expect(parsed.sentence).toContain('"toaster"');
-    expect(parsed.sentence).toContain('android, ios, watchos, browser, proxy');
+    expect(parsed.sentence).toContain('android, ios, ipados, watchos, browser, proxy');
   });
 
   test('a repeated capability is refused', () => {
