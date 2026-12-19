@@ -5,6 +5,7 @@
  */
 import type { BoardApi, TaskView } from '@ferretry/plugin-board/contract';
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
@@ -28,6 +29,7 @@ import type {
   RoundCommands,
   RoundFerrets,
   RoundGit,
+  RoundInbox,
   RoundLimits,
   RoundMakers,
   RoundWake,
@@ -78,11 +80,38 @@ export function boardAdapter(board: () => BoardApi | undefined): RoundBoard {
     },
     // The stage move is the Board's E2. Until it is there the runner says so and the lead makes the move.
     built: async () => ({ moved: false, reason: 'the Board has no stage move yet' }),
+    stage: async () => ({ moved: false, reason: 'the Board has no stage move yet' }),
     note: async (task, by, text) => {
       await board()?.act(by as FerretId, task as never, { action: 'note', text: text.slice(0, 2000) });
     },
   };
 }
+
+// ── the owner's Inbox ───────────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * ONE choice ask per breaker trip, raised by the daemon (`raisedBy: 'daemon'`), about the task, under the trip's own key: a retry or
+ * a restart is the same ask. The options are the owner's four choices. A refusal or a missing Asks throws, so the outbox row stays
+ * owed and is tried again.
+ */
+export const inboxAdapter = (asks: () => AsksApiV2 | undefined): RoundInbox => ({
+  raise: async ask => {
+    const requestId = `loops.raise:${createHash('sha256').update(ask.key).digest('hex').slice(0, 24)}`;
+    await present('Asks', asks()).raise(
+      {
+        kind: 'choice',
+        title: ask.title,
+        why: ask.why,
+        context: ask.context,
+        options: ask.options.map(({ label, description }) => ({ label, description })),
+        urgency: 2,
+        about: { kind: 'task', ref: ask.task },
+        raisedBy: 'daemon',
+      },
+      { requestId, raiseKey: ask.key },
+    );
+  },
+});
 
 // ── ferrets ─────────────────────────────────────────────────────────────────────────────────────────────────────────────
 

@@ -31,7 +31,7 @@ export interface RepositoryPoll {
 
 const PR_FIELDS =
   'number url state isDraft createdAt mergedAt mergeCommit { oid } headRefName headRefOid ' +
-  'commits(last: 1) { nodes { commit { statusCheckRollup { state } } } } ' +
+  'commits(last: 1) { nodes { commit { oid statusCheckRollup { state } } } } ' +
   `files(first: ${PR_FILES_READ}) { totalCount nodes { path } }`;
 
 /** The `gh` arguments of one repository's poll, or `null` for a repository name that is not `owner/name`. */
@@ -124,7 +124,19 @@ const PrNodeSchema = z.object({
   commits: z
     .object({
       nodes: z.array(
-        z.object({ commit: z.object({ statusCheckRollup: z.object({ state: z.string() }).nullable() }) }).nullable(),
+        z
+          .object({
+            commit: z.object({
+              oid: z
+                .string()
+                .regex(/^[0-9a-f]{40}$/u)
+                .nullable()
+                .optional()
+                .catch(undefined),
+              statusCheckRollup: z.object({ state: z.string() }).nullable(),
+            }),
+          })
+          .nullable(),
       ),
     })
     .nullable(),
@@ -165,7 +177,13 @@ const polledPr = (node: unknown, repo: string): PolledPr | null => {
   if (merged && (pr.mergedAt === null || pr.mergeCommit === null)) return null;
   const paths = pr.files?.nodes.flatMap(node => (node === null ? [] : [node.path])) ?? [];
   const changes = pr.files === null || pr.files === undefined ? undefined : classifyPrFiles(pr.files.totalCount, paths);
-  const rollup = pr.commits?.nodes.at(-1)?.commit.statusCheckRollup?.state ?? null;
+  const last = pr.commits?.nodes.at(-1)?.commit;
+  const rollup = last?.statusCheckRollup?.state ?? null;
+  // Green counts only for the PR's HEAD: a rollup of another commit (or one that names none, or a PR whose head is unknown)
+  // is not evidence the head passed, so it reads as pending and carries no revision.
+  const head = pr.headRefOid ?? undefined;
+  const checksSha = head !== undefined && last?.oid === head ? head : undefined;
+  const checks = rollup === 'SUCCESS' && checksSha === undefined ? 'pending' : checksOf(rollup);
   return {
     number: pr.number,
     headRefName: pr.headRefName,
@@ -173,10 +191,11 @@ const polledPr = (node: unknown, repo: string): PolledPr | null => {
       url: pr.url,
       state: merged ? 'merged' : pr.state === 'OPEN' ? 'open' : 'closed',
       draft: pr.isDraft,
-      checks: checksOf(rollup),
+      checks,
+      ...(checksSha === undefined ? {} : { checksSha }),
       createdAt: pr.createdAt ?? null,
       ...(changes === undefined ? {} : { changes }),
-      ...(pr.headRefOid === null || pr.headRefOid === undefined ? {} : { headSha: pr.headRefOid }),
+      ...(head === undefined ? {} : { headSha: head }),
       mergedAt: merged ? pr.mergedAt : null,
       mergeSha: merged ? (pr.mergeCommit?.oid ?? null) : null,
     },
