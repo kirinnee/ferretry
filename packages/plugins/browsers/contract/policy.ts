@@ -25,6 +25,8 @@ export const AUDIT = {
   captchaCapReached: auditKind('browser.captcha.cap-reached'),
   captchaSolve: auditKind('browser.captcha.solve'),
   stealthSession: auditKind('browser.stealth.session'),
+  /** A proxy's sign-in was sent to a worker machine for a remote identity's browser: identity and worker id only, never a value. */
+  proxyCredentialSent: auditKind('browser.proxy-credential.sent'),
   stealthSwitched: auditKind('browser.stealth.switched'),
   linkOpened: auditKind('link.opened'),
   surfaceControl: auditKind('surface.control'),
