@@ -1818,8 +1818,52 @@ sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words
   so it is in effect at once only for somebody at the machine or a device that proved a passkey for the act, and held for the owner
   otherwise ([config-files.md](config-files.md)). The acts that **outlast one login** (Use automatically, a code seed, In every
   terminal, reveal or export, a plugin install) always take a passkey, whatever this says.
+- **The account switch comes first**: see [The account switch](#the-account-switch).
 - **Asks approves nothing.** The owner's yes or no reaches `JustInTimeGrants.answer`, never Asks' generic answer; the route that calls
   it (and checks the passkey proof at `passkey` strength) comes with the modal request.
+
+### The account switch
+
+Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#switch) and [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/)
+(owner rulings 17 Dec 2026). Every account has **one switch** that says what a ferret may do with it. It replaces the standing
+sign-in rules and task plans (their removal is the next two pieces; until then their checks stay).
+
+| Switch                    | What happens                                                                                                                          | Words in the app                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `auto`                    | the just-in-time grant asks **nothing** for this account's sign-in                                                                    | Use automatically: "Ferrets sign in with this account and never ask you." |
+| `ask-first` (the default) | the grant asks one yes in the modal, as above                                                                                         | Ask first: "A ferret asks for one yes from you before it signs in."       |
+| `never`                   | the matcher **refuses** the whole chain before any request is raised, whatever the strength says; the owner can still use the account | Never: "Ferrets never use this account. You still can."                   |
+
+- **Stored** as `switches: { <ACCOUNT>: auto | ask-first | never }` in `accounts.yaml` (the account's handle, one line each), read
+  by `GET /v1/accounts/switches` and set by `PUT /v1/accounts/:id/switch`. It is the owner's: a ferret is refused before the body.
+- **The matcher** (`JustInTimeGrants.need`) reads each account on the chain that must sign in, at the moment of the need (so a change
+  applies at once): any `never` → verdict `refused` (the words name the site, never an account); an `auto` account is left off
+  the request and, when every account on the chain is `auto`, the verdict is `clear` because `automatic`; the rest ask as before.
+  A grant the owner already gave does not outlive a later `never`.
+- **Use automatically always takes the owner's passkey; turning it down never does.** It is the SAME lasting act as a default
+  account line, the `approve-account-default` proof, bound to that one account (`ad_` + the digest of `switch`, the handle and
+  `auto`) and claimed by the route before it writes: asked of EVERY caller, so the machine's admin token is refused in words that say
+  to use the app. Ask first and Never only narrow, and are in effect at once for the owner. Setting an account to what it already is
+  changes nothing and asks nothing. `accountSwitchDifferences` is the file's loosening check: a direct edit of `accounts.yaml`
+  to `auto` is HELD like any default line. It compares the switch **in effect** before and after for every handle either side names,
+  so removing an entry (a ferret's `config_write` with no `switches`) or moving a default line can never reach Use automatically
+  unseen: an account that was not `auto` and now reads `auto` is held, whatever way it got there.
+- **A default line grants nothing by itself.** The switch in effect is the owner's entry and nothing else: no entry reads **Ask first**.
+- **Upgrade step (one-time write, nothing is asked again).** An account the owner had already marked "always use" (a default line names
+  it) was passed with its own `approve-account-default` passkey. At the first boot after this change the daemon writes an explicit
+  `auto` entry for each such account that has none (`accounts.switch-upgrade`, a boot job), guarded by a marker in
+  `state/accounts/switch-upgrade.json` — outside `accounts.yaml`, so no edit of the file can run it again. The marker is set only after the
+  write went in (a broken or held file tries again at the next start). Until it has run, every account reads Ask first. The write is
+  announced to the judge for its own accounts only, so it is not held and anything else in the same write still is.
+- **A rename, merge or removal never hands a switch to a different account.** A rename keeps the explicit state (Never, Ask first) and writes
+  a Use automatically down to an explicit Ask first; a merge keeps Never if either side had it and writes the kept account's Use
+  automatically down to an explicit Ask first (a moved default line can no longer make it `auto`); a removed or newly made handle starts clean.
+- **GAP: the switch is stored, and read by the matcher only.** `JustInTimeGrants.need` has no production caller yet, so **Use automatically does
+  not fill and Never does not refuse a real fill** until W1-12a / W1-13 wire it. The app says so under the list ("Saved now; ferrets start
+  following it in a coming update"). The passkey for `auto` stays. Never is checked on the sign-ins the chain must ask for (`ask.covers`),
+  so a chain whose Never account is already signed in clears as signed-in.
+- **Not here:** "this host only" matching, the 60-day pause and "Lock all" (later pieces), and the other fill paths (an input request's saved
+  login) that do not go through the just-in-time grant: they still ask the owner's tap and do not yet read `never`.
 
 ## Who reads the terminal
 

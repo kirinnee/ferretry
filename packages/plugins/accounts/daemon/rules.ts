@@ -272,6 +272,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     ledger: new JustInTimeLedger(),
     asks: new JustInTimeGrantAsksAdapter(asks, ctx.needs.asks),
     strength: core.signInApproval,
+    switchOf: core.switchOf,
     nowMs: () => kernel.clock.nowMs(),
   });
   const half = halfB({
