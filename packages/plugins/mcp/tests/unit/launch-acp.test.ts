@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import type {
   HarnessFacts,
@@ -91,8 +92,9 @@ describe('the production wiring: the MCP daemon half asks the harness what it ta
     runtimes.setProfiles([], [{ runtime: RUNTIME, profile: 'work', mcp: ['plain'], skills: [] }]);
     const half = daemon.build?.({
       manifest,
-      needs: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+      needs: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
       uses: {
+        usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
         logins: { current: () => undefined },
@@ -101,6 +103,7 @@ describe('the production wiring: the MCP daemon half asks the harness what it ta
       },
       hooks: {} as never,
       kernel: {
+        jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },
         clock: { nowMs: () => 0 },

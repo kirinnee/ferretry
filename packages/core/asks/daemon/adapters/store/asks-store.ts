@@ -86,7 +86,13 @@ export class AsksStore implements AsksStorePort {
   }
 
   async rows<Row>(plan: Plan): Promise<readonly Row[]> {
-    return unwrap(await this.db.page<Row>(plan.sql, plan.params));
+    return unwrap(
+      await this.db.page<Row>(
+        plan.sql,
+        plan.params,
+        plan.deadlineMs === undefined ? undefined : { deadlineMs: plan.deadlineMs },
+      ),
+    );
   }
 
   async one<Row>(plan: Plan): Promise<Row | undefined> {
@@ -95,6 +101,19 @@ export class AsksStore implements AsksStorePort {
 
   async together(plans: readonly Plan[]): Promise<readonly (readonly unknown[])[]> {
     return unwrap(await this.db.readTx(plans.map(plan => ({ sql: plan.sql, params: plan.params, shape: 'point' }))));
+  }
+
+  /** One short transaction of the search index's job: the store's own write, stamped as such, whose failure is `unavailable`. */
+  async writeIndex(
+    statements: readonly { readonly sql: string; readonly params: readonly unknown[] }[],
+  ): Promise<void> {
+    const key = `ask-index:${crypto.randomUUID()}`;
+    unwrap(
+      await this.db.mutate({
+        request: { caller: SELF_CALLER, requestId: key, digest: requestDigest({ key }), result: 'null' },
+        statements,
+      }),
+    );
   }
 
   /** One transaction. The caller handles `stale` (a guard that missed); every other failure is `unwrap`'s. */

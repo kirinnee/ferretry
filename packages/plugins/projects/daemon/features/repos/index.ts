@@ -18,7 +18,11 @@ export function reposRoutes(
   kernel: Pick<KernelPorts, 'roots' | 'paths' | 'spawn'>,
   registry: ProjectRegistry,
   folders: ProjectFolders,
-  scan: ScanDeps = { browser: kernelBrowser(kernel), hostOf: sshHostOf(kernel.spawn) },
+  scan: ScanDeps = {
+    browser: kernelBrowser(kernel),
+    hostOf: sshHostOf(kernel.spawn),
+    rootCommits: folders.gitRootCommits,
+  },
   listChanged: ((id: ProjectId) => void) | undefined,
   jobs: ProjectJobs,
 ): Readonly<
@@ -40,6 +44,6 @@ export function reposRoutes(
     'PUT /v1/projects/:id/accounts': accountsRoute(registry),
     'POST /v1/projects/:id/repos/extra': addExtraRoute(registry, listChanged),
     'DELETE /v1/projects/:id/repos/extra': removeExtraRoute(registry, listChanged),
-    'POST /v1/projects/:id/move': moveRoute(registry, scan, listChanged),
+    'POST /v1/projects/:id/move': moveRoute(registry, scan, folders, listChanged),
   };
 }

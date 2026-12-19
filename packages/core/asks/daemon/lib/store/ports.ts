@@ -43,4 +43,6 @@ export interface AsksStorePort {
   /** Several point reads in ONE transaction on the worker: the rows of one moment, in the order asked (see {@link AsksStorePort.ask}). */
   together(plans: readonly Plan[]): Promise<readonly (readonly unknown[])[]>;
   commit(mutation: Mutation): Promise<DbResult<MutationAnswer>>;
+  /** One short transaction of the search index's job (statements only, no request ledger entry worth keeping); a failure throws `unavailable`. */
+  writeIndex(statements: readonly { readonly sql: string; readonly params: readonly unknown[] }[]): Promise<void>;
 }
