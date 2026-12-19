@@ -154,7 +154,13 @@ const sequence =
     looks.length > 1 ? looks.shift() : looks[0];
 const BLANK = '$ aws sso login\n';
 
-function world(options: { switches?: Record<string, AccountSwitch>; looks?: () => TerminalLook | undefined } = {}) {
+function world(
+  options: {
+    switches?: Record<string, AccountSwitch>;
+    looks?: () => TerminalLook | undefined;
+    need?: ConstructorParameters<typeof SignInTool>[0]['need'];
+  } = {},
+) {
   const store = new StubAsksV2Store();
   const view = store.view('accounts');
   const state = { now: 1_000_000, looks: [] as string[], current: options.looks };
@@ -194,7 +200,7 @@ function world(options: { switches?: Record<string, AccountSwitch>; looks?: () =
     switchOf: handle => switches[handle] ?? 'ask-first',
     profileOf: async () => 'agent',
     machine: async () => ({ status: 'stopped', why: 'The machine does not sign in to a terminal tool.' }),
-    need: async (ferret, chain) => await grants.need(ferret, chain),
+    need: options.need ?? (async (ferret, chain) => await grants.need(ferret, chain)),
     cap: new CallCap(SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => state.now),
     deviceCodes: codes,
   });
@@ -211,6 +217,21 @@ describe('device codes: sign_in { tool, terminal }', () => {
     should(answer.status).equal('waiting');
     should(state.looks).eql([]);
     should(open()).have.length(1);
+  });
+
+  it('should stop at the switch when the grant refuses, and at the request when the grant cannot answer, reading no terminal', async () => {
+    const looks = () => ({ program: 'aws', screen: AWS });
+    const refused = world({ looks, need: async () => ({ kind: 'refused', message: 'The owner said no.' }) });
+    should(await refused.tool.run('f1', { tool: 'aws', terminal: 'dev' })).match({ status: 'stopped', step: 'switch' });
+    should(refused.state.looks).eql([]);
+    const broken = world({
+      looks,
+      need: async () => {
+        throw new Error('the asks store is gone');
+      },
+    });
+    should(await broken.tool.run('f1', { tool: 'aws', terminal: 'dev' })).match({ status: 'stopped', step: 'request' });
+    should(broken.state.looks).eql([]);
   });
 
   it('should stop at the switch for Never, and read no terminal', async () => {

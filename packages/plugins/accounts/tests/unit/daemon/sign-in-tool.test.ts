@@ -80,6 +80,8 @@ interface Options {
   readonly profile?: string;
   readonly strength?: 'app' | 'off' | 'passkey';
   readonly listing?: AccountList;
+  /** The just-in-time verdict; by default the real grants decide. */
+  readonly need?: ConstructorParameters<typeof SignInTool>[0]['need'];
   /** What the machine's own window answers; by default it signs in. */
   readonly machine?: (ask: {
     ferret: string;
@@ -120,7 +122,7 @@ function world(options: Options = {}) {
       seen.profiles.push(options.profile ?? 'agent');
       return options.profile ?? 'agent';
     },
-    need: async (ferret, chain) => await grants.need(ferret, chain),
+    need: options.need ?? (async (ferret, chain) => await grants.need(ferret, chain)),
     cap: new CallCap(SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => state.now),
     machine: async ask => {
       seen.machine.push(ask);
@@ -304,6 +306,31 @@ describe('sign_in: the answer is one of three', () => {
     should(seen.machine).eql([]);
   });
 
+  it('should stop, opening no window, when the grant refuses a site (at the switch) or cannot answer (at the request)', async () => {
+    const { tool, seen } = world({
+      switches: { [HOME]: 'auto' },
+      links: [out(2)],
+      need: async () => ({ kind: 'refused', message: 'The owner said no.' }),
+    });
+    should(await tool.run('f1', { site: 'github.example', words: 'personal' })).match({
+      status: 'stopped',
+      step: 'switch',
+    });
+    should(seen.machine).eql([]);
+    const broken = world({
+      switches: { [HOME]: 'auto' },
+      links: [out(2)],
+      need: async () => {
+        throw new Error('the asks store is gone');
+      },
+    });
+    should(await broken.tool.run('f1', { site: 'github.example', words: 'personal' })).match({
+      status: 'stopped',
+      step: 'request',
+    });
+    should(broken.seen.machine).eql([]);
+  });
+
   it('should stop a tool whose account is Never', async () => {
     const { tool } = world({ switches: { [SUDO]: 'never' } });
     should(await tool.run('f1', { tool: 'sudo' })).match({ status: 'stopped', step: 'switch' });
@@ -421,6 +448,10 @@ describe('sign_in: words choose only among the accounts that are on', () => {
         place: 'github.example',
       });
     should(pick('gh_home')).match({ ok: true });
+    // Words both accounts carry leave two: the ferret is told to add a word that tells them apart.
+    const both = pick('github');
+    should(both).match({ ok: false, step: 'account' });
+    should((both as { why: string }).why).containEql('Add a word');
     should(pick('SENTINEL.USER')).match({ ok: false, step: 'account' });
     should(wordsOf('My Work account, please')).eql(['work']);
   });
