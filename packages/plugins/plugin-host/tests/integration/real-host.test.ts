@@ -12,7 +12,12 @@ import { join } from 'node:path';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { AdmissionPort, GatePort } from '@ferretry/core-gate/contract';
-import { FakeGate, ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
+import {
+  FakeGate,
+  ferretStanding,
+  ownerStandingWithPasskey,
+  StandInAdmission,
+} from '@ferretry/core-gate/contract/testing';
 import { type ApiRequest, type CallStanding, headersFrom, queryFrom } from '@ferretry/kernel/contract';
 import { bootHost, realAdapters, type RunningHost } from '@ferretry/kernel/host';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
@@ -47,7 +52,7 @@ afterEach(async () => {
   for (const parent of parents.splice(0)) await removeTree(parent);
 });
 
-let standing: CallStanding = ownerStanding();
+let standing: CallStanding = ownerStandingWithPasskey();
 
 async function boot(existing?: string) {
   const parent = existing === undefined ? await mkdtemp(join(tmpdir(), 'fy-plugin-host-')) : existing;
@@ -108,7 +113,7 @@ const waitingHash = async (host: RunningHost, id: string, not?: string): Promise
 
 describe('an added plugin, from starter to running process', () => {
   test('nothing runs before the yes; the approved copy answers; a newer save waits; a crash restarts; a changed copy never runs again', async () => {
-    standing = ownerStanding();
+    standing = ownerStandingWithPasskey();
     const { host, home, parent } = await boot();
 
     // `fy plugin new`: a starter folder, which runs nothing.
@@ -198,7 +203,7 @@ describe('an added plugin, from starter to running process', () => {
   }, 60_000);
 
   test('a ferret cannot approve its own plugin, and a manifest that is code is refused before anything runs', async () => {
-    standing = ownerStanding();
+    standing = ownerStandingWithPasskey();
     const { host, home } = await boot();
     await send(host, 'POST', '/v1/plugins/added', { id: 'sneaky', shape: 'daemon' });
     await writeFile(
@@ -211,13 +216,13 @@ describe('an added plugin, from starter to running process', () => {
     standing = ferretStanding('F1' as never);
     const denied = await send(host, 'POST', '/v1/plugins/added/sneaky/approve', { hash });
     expect(denied.status).toBe(403);
-    standing = ownerStanding();
+    standing = ownerStandingWithPasskey();
     expect((await send(host, 'POST', '/v1/plugins/added/sneaky/approve', { hash })).status).toBe(409);
     expect((await send(host, 'GET', '/v1/sneaky/hello')).status).toBe(404);
   }, 30_000);
 
   test('a plugin that crashes three times is parked, and removing it deletes its folder and its approval', async () => {
-    standing = ownerStanding();
+    standing = ownerStandingWithPasskey();
     const { host, home, gate: recorded } = await boot();
     await send(host, 'POST', '/v1/plugins/added', { id: 'crashy', shape: 'daemon' });
     await writeFile(join(home, 'plugins/crashy/daemon/index.ts'), 'process.exit(3);\nexport default { routes: {} };\n');
@@ -239,7 +244,7 @@ describe('an added plugin, from starter to running process', () => {
 
 describe('the names the real route table claims', () => {
   test('are read from the kernel’s own table: an added plugin cannot be created under one', async () => {
-    standing = ownerStanding();
+    standing = ownerStandingWithPasskey();
     const { host } = await boot();
     // `plugins` is the first segment of this very plugin's routes: read from the table the dispatcher matches against.
     const taken = await send(host, 'POST', '/v1/plugins/added', { id: 'plugins', shape: 'daemon' });

@@ -1,7 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { InputTargetFacts } from '../../../../contract/index.ts';
-import { actionOriginsOf, bindingOf, mayRebind } from '../../../../daemon/lib/inputs/rebind.ts';
+import { actionOriginsOf, bindingOf, mayRebind, sameSignIn } from '../../../../daemon/lib/inputs/rebind.ts';
+import { page as signIn, pageField } from './grant-fixtures.ts';
 import { FACTS } from './support.ts';
 
 const secret = (exists: boolean): InputTargetFacts => ({ kind: 'secret', name: 'TOKEN', exists });
@@ -87,5 +88,54 @@ describe('where a page sends what is typed, as origins (E-314)', () => {
 
   it('should keep an action that is not an address as it is, so a change in it still differs', () => {
     should(actionOriginsOf(sending('not an address'))).equal('not an address');
+  });
+});
+
+describe('sameSignIn: the replacement must itself be a code box', () => {
+  const PROVED = { ownerFrame: 'FRAME-1', ownerLoader: 'LOADER-1' };
+  const SHOWN = {
+    autocomplete: 'one-time-code',
+    id: ':r3:',
+    name: 'value',
+    label: 'Verification code',
+    formAction: 'https://github.com/sessions/two-factor',
+  };
+  const shown = (): InputTargetFacts => signIn({}, [pageField('code', { backendNodeId: 7, ...PROVED }, SHOWN)]);
+  const redrawn = (attrs: Record<string, string>): InputTargetFacts =>
+    signIn({ navigationId: 'n2' }, [
+      pageField('code', { backendNodeId: 99, ...PROVED }, { ...attrs, formAction: SHOWN.formAction }),
+    ]);
+
+  it('should accept a redrawn box that still says it is for a code', () => {
+    should(sameSignIn(shown(), redrawn({ label: 'Verification code' }), { movedBy: 'site' })).be.true();
+    should(sameSignIn(shown(), redrawn({ autocomplete: 'one-time-code' }), { movedBy: 'site' })).be.true();
+  });
+
+  it('should refuse an ordinary field that shares only the id (React useId reuse)', () => {
+    should(
+      sameSignIn(shown(), redrawn({ type: 'tel', id: ':r3:', label: 'Phone number' }), { movedBy: 'site' }),
+    ).be.false();
+  });
+
+  it('should refuse an ordinary field that shares only the name', () => {
+    should(
+      sameSignIn(shown(), redrawn({ type: 'text', name: 'value', label: 'Email' }), { movedBy: 'site' }),
+    ).be.false();
+  });
+
+  it('should refuse a password box in any case of its type', () => {
+    for (const type of ['password', 'PASSWORD'])
+      should(sameSignIn(shown(), redrawn({ type, autocomplete: 'one-time-code' }), { movedBy: 'site' })).be.false();
+  });
+
+  it('should compare a form action that is not an address as written, so the same bad action passes and another does not', () => {
+    const withAction = (formAction: string, navigationId: string): InputTargetFacts =>
+      signIn({ navigationId }, [pageField('code', { backendNodeId: 7, ...PROVED }, { ...SHOWN, formAction })]);
+    should(
+      sameSignIn(withAction('not an address', 'n1'), withAction('not an address', 'n2'), { movedBy: 'site' }),
+    ).be.true();
+    should(
+      sameSignIn(withAction('not an address', 'n1'), withAction('another one', 'n2'), { movedBy: 'site' }),
+    ).be.false();
   });
 });

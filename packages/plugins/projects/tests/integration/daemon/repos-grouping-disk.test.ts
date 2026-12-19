@@ -107,6 +107,7 @@ describe('nicknames and grouped checkouts over the real imports root', () => {
         provider: 'github',
         via: 'github-durian',
         checkouts: 3,
+        checkoutPaths: ['durian', 'durian-2', 'durian-wt'],
       },
       { path: 'misc/tool', remote: 'https://work-git/team/tool' },
       {
@@ -115,6 +116,7 @@ describe('nicknames and grouped checkouts over the real imports root', () => {
         provider: 'github',
         via: 'github-atomi',
         checkouts: 2,
+        checkoutPaths: ['zinc', 'zinc-2'],
       },
     ]);
     expect(found.checkoutPaths).toHaveLength(6);

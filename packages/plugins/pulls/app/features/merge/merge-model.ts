@@ -79,6 +79,14 @@ export const queueSpotWords = (entry: { readonly position: number; readonly stat
 const needsAnotherReviewer = (state: Pick<MergeState, 'approval'>): boolean =>
   state.approval.decision === 'review_required' && state.approval.viewerIsAuthor && !state.approval.canBypass;
 
+export const ORDER_ANYWAY_WORDS = 'Merge anyway';
+export const ORDER_ANYWAY_QUEUE_WORDS = 'Join the queue anyway';
+export const ORDER_CANCEL_WORDS = 'Not now';
+export const ORDER_ASK_WORDS = 'You can still merge it. Merge it anyway?';
+
+/** What holds this pull request back (the project's repo order), or `undefined` when nothing does or the state is unread. */
+export const orderOf = (state: Pick<MergeState, 'order'> | null | undefined): MergeState['order'] => state?.order;
+
 /** What the merge bar does with what GitHub said about the branch: one answer, so the screen only draws it. */
 export type MergeMode =
   /** The state could not be read (or is not read yet): the plain merge, as before. */
