@@ -3,12 +3,12 @@ import { mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { directDial, type SocketLike } from '@ferretry/app';
-import { connector, fakeDeviceClaims, pairOnLeg, WebCryptoRelayCrypto } from '@ferretry/app/testing';
-import { formatPairingFragment } from '@ferretry/plugin-access/contract';
-import { fromBase64Url, generateDeviceKey, toBase64Url } from '../../agent/device-key.ts';
-import { identityPath, loadIdentity, saveIdentity } from '../../agent/key-file.ts';
-import { register, RegisterRefusal, type RegisterPorts } from '../../agent/register.ts';
+import { connector, fakeDeviceClaims, WebCryptoRelayCrypto } from '@ferretry/app/testing';
+import { fromBase64Url } from '../../agent/device-key.ts';
+import { identityPath, loadIdentity } from '../../agent/key-file.ts';
+import { RegisterRefusal } from '../../agent/register.ts';
 import { REMOTES_PROTOCOL } from '../../contract/index.ts';
+import { registerWorker } from '../support/register-worker.ts';
 import { RELAY_ORIGIN, workerMachine } from '../support/worker-machine.ts';
 
 /**
@@ -16,38 +16,8 @@ import { RELAY_ORIGIN, workerMachine } from '../support/worker-machine.ts';
  * lands in a 0600 file, and that stored key — read back from the file and nothing else — opens the W3 link and says hello.
  */
 
-const crypto = new WebCryptoRelayCrypto();
 /** Timers that never fire: a pairing attempt that settles has no use for its deadline. */
 const after = (_delayMs: number, _run: () => void): void => undefined;
-
-async function attempt(machine: Awaited<ReturnType<typeof workerMachine>>, code: string, directory: string) {
-  const ports: RegisterPorts = {
-    discoverRelay: async () => ({ kind: 'available', relayUrl: RELAY_ORIGIN }),
-    dial: (address, daemonId) =>
-      directDial({
-        address,
-        daemonId,
-        openSocket: url => machine.bridge.openSocket(url) as unknown as SocketLike,
-        after,
-      }),
-    pair: pairOnLeg(crypto, after),
-    newKey: async () => await generateDeviceKey(globalThis.crypto.subtle, crypto),
-    appSession: () => toBase64Url(globalThis.crypto.getRandomValues(new Uint8Array(16))),
-    identity: {
-      exists: () => loadIdentity(directory) !== undefined,
-      path: identityPath(directory),
-      save: identity => saveIdentity(directory, identity),
-    },
-    machineName: 'build box',
-    now: () => new Date('2026-12-19T09:00:00.000Z'),
-  };
-  const link = `https://app.example.test/#${formatPairingFragment({
-    daemonUrl: 'https://workstation.example.test',
-    code: code as never,
-    daemonId: machine.daemonId,
-  })}`;
-  return await register(link, ports);
-}
 
 describe('fyw register against a real daemon', () => {
   test('redeems a worker code, keeps its key at 0600, and the stored key opens the link and says hello', async () => {
@@ -55,7 +25,7 @@ describe('fyw register against a real daemon', () => {
     const directory = join(mkdtempSync(join(tmpdir(), 'fyw-')), 'worker');
     try {
       const minted = machine.service.mint('full', 'worker');
-      const said = await attempt(machine, minted.code, directory);
+      const said = await registerWorker(machine, minted.code, directory);
       expect(said).toContain('Registered with workstation');
 
       expect(statSync(directory).mode & 0o777).toBe(0o700);
@@ -135,7 +105,7 @@ describe('fyw register against a real daemon', () => {
     const directory = join(mkdtempSync(join(tmpdir(), 'fyw-')), 'worker');
     try {
       machine.service.mint('full', 'worker');
-      await expect(attempt(machine, '2222-2222', directory)).rejects.toThrow(
+      await expect(registerWorker(machine, '2222-2222', directory)).rejects.toThrow(
         /^That code is wrong, expired or already used\./u,
       );
       expect(loadIdentity(directory)).toBeUndefined();
@@ -143,7 +113,7 @@ describe('fyw register against a real daemon', () => {
 
       const again = machine.service.mint('full', 'worker');
       machine.now.ms += 3 * 60 * 1_000;
-      await expect(attempt(machine, again.code, directory)).rejects.toBeInstanceOf(RegisterRefusal);
+      await expect(registerWorker(machine, again.code, directory)).rejects.toBeInstanceOf(RegisterRefusal);
       expect(loadIdentity(directory)).toBeUndefined();
     } finally {
       rmSync(join(directory, '..'), { recursive: true, force: true });

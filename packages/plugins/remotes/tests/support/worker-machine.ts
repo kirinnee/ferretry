@@ -16,6 +16,7 @@ import { StatePairingRepository } from '../../../access/daemon/adapters/pairing/
 import { AuditedPairingService, PairingDeviceRegistry } from '../../../access/daemon/lib/pairing/index.ts';
 import { type DaemonId, DevicesFile } from '../../../access/daemon/lib/wire.ts';
 import { RELAY_ORIGIN, RendezvousBridge } from '../../../connections/tests/support/rendezvous-bridge.ts';
+import { LINK_CLOSES } from '../../contract/index.ts';
 import { acceptLink } from '../../daemon/lib/accept.ts';
 import { WorkerRegistry } from '../../daemon/lib/registry.ts';
 import { daemonIdentity, sessionCrypto } from './session-client.ts';
@@ -105,15 +106,36 @@ export async function workerMachine() {
     clock,
   });
   const bridge = new RendezvousBridge();
-  await bridge.admitDaemon({
+  const admission = {
     daemonId,
     clock: clock as never,
     layer,
     signer: { daemonId, sign: createIdentitySigner(identity).sign },
-  } as unknown as Parameters<RendezvousBridge['admitDaemon']>[0]);
+  } as unknown as Parameters<RendezvousBridge['admitDaemon']>[0];
+  await bridge.admitDaemon(admission);
   onTestFinished(() => {
     layer.close();
     bridge.dispose();
   });
-  return { identity, daemonId, service, registry, bridge, lines, now, link: LINK, carrier: 'relay' as CarrierKey };
+  return {
+    identity,
+    daemonId,
+    service,
+    registry,
+    bridge,
+    lines,
+    now,
+    link: LINK,
+    carrier: 'relay' as CarrierKey,
+    /** The rendezvous goes away under every session (they hear `4404`), and comes back: the same daemon admitted again. */
+    rendezvous: {
+      goesAway: async () => await bridge.daemonLeaves(),
+      returns: async () => void (await bridge.admitDaemon(admission)),
+    },
+    /** The owner removes the machine in the app: the record is revoked and the registry ends its link with the real close. */
+    revoke: async (deviceId: string) => {
+      await service.revokeDevice(deviceId);
+      registry.end(deviceId, LINK_CLOSES.revoked);
+    },
+  };
 }

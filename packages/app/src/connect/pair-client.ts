@@ -11,3 +11,11 @@ export { WebCryptoRelayCrypto } from '../session/webcrypto.ts';
 export type { PairDirectInput, PairingKey, PairingLeg } from './provides.ts';
 export type { PrivateKeyHandle } from '../session/wire/index.ts';
 export type { CarrierDial } from '../session/session-transport.ts';
+
+/**
+ * The same seam also carries what a registered worker needs to STAY connected: the app's own session transport (stream
+ * sessions, the key-rotation port and its pending-key recovery), so `fyw run` opens its link with the code the browser's
+ * streams run, not a second reading of the protocol.
+ */
+export { SessionTransport, type SessionKeyRotation } from '../session/session-transport.ts';
+export type { SocketListeners, TransportSocket } from '../client/transport.ts';

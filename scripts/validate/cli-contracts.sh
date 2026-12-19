@@ -44,11 +44,11 @@ daemon_name="$(jq -r '.bin | to_entries[0].key' "${daemon_pkg}/package.json")"
 [ -z "${daemon_name}" ] || [ "${daemon_name}" = "null" ] && echo "❌ no .bin entry in ${daemon_pkg}/package.json" >&2 && exit 1
 # The daemon's browser worker is the Browsers package's bin (the kernel never points into a plugin).
 browsers_pkg="packages/plugins/browsers"
-# The worker program ships beside the daemon too, for the machines that dial it (it is compiled, not yet released: W5 owns install).
+# The worker program ships beside the daemon too, for the machines that dial it (`fyw`: register, run, install).
 remotes_pkg="packages/plugins/remotes"
-# EVERY executable the daemon ships with — its own, any helper its package declares beside it, and the
-# Browsers package's worker. Each one must reach every release channel, or the daemon ships without it.
-daemon_bins="$(jq -sc 'map(.bin | keys_unsorted) | add' "${daemon_pkg}/package.json" "${browsers_pkg}/package.json")"
+# EVERY executable the daemon ships with — its own, any helper its package declares beside it, the
+# Browsers package's worker and the Remotes package's worker program. Each one must reach every release channel, or the daemon ships without it.
+daemon_bins="$(jq -sc 'map(.bin | keys_unsorted) | add' "${daemon_pkg}/package.json" "${browsers_pkg}/package.json" "${remotes_pkg}/package.json")"
 product="$(jq -r '.name' package.json)"
 [ -z "${product}" ] || [ "${product}" = "null" ] && echo "❌ no name in root package.json" >&2 && exit 1
 # Every workspace package, from the root manifest's own `workspaces` globs (a new package is in scope the
@@ -371,6 +371,10 @@ release-helpers)
   # The Nix daemon package compiles every Browsers bin entry beside fyd.
   rg -qF "(lib.importJSON \"\${src}/${browsers_pkg}/package.json\").bin" nix/ferretry.nix || {
     echo "❌ nix/ferretry.nix does not compile the ${browsers_pkg} bin entries beside the daemon" >&2
+    exit 1
+  }
+  rg -qF "(lib.importJSON \"\${src}/${remotes_pkg}/package.json\").bin" nix/ferretry.nix || {
+    echo "❌ nix/ferretry.nix does not compile the ${remotes_pkg} bin entries beside the daemon" >&2
     exit 1
   }
   ;;

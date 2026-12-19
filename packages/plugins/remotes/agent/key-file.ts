@@ -6,7 +6,8 @@ import {
   mkdirSync,
   openSync,
   readFileSync,
-  unlinkSync,
+  renameSync,
+  rmSync,
   writeSync,
 } from 'node:fs';
 import { join } from 'node:path';
@@ -73,7 +74,11 @@ function modeText(mode: number): string {
 }
 
 /** Refuses a directory or file another user could reach. `undefined` means it does not exist. */
-function inspect(path: string, kind: 'directory' | 'file'): { readonly mode: number } | undefined {
+function inspect(
+  path: string,
+  kind: 'directory' | 'file',
+  uid: number | undefined = owner(),
+): { readonly mode: number } | undefined {
   let stat: ReturnType<typeof lstatSync>;
   try {
     stat = lstatSync(path);
@@ -84,7 +89,6 @@ function inspect(path: string, kind: 'directory' | 'file'): { readonly mode: num
   if (kind === 'directory' ? !stat.isDirectory() : !stat.isFile()) {
     throw new KeyFileError(`${path} is not a plain ${kind} (a link or something else), so it is not used.`);
   }
-  const uid = owner();
   if (uid !== undefined && stat.uid !== uid) {
     throw new KeyFileError(`${path} belongs to another user, so it is not used.`);
   }
@@ -100,10 +104,10 @@ function inspect(path: string, kind: 'directory' | 'file'): { readonly mode: num
 }
 
 /** The identity on disk, `undefined` when this machine has not registered; a sentence-bearing {@link KeyFileError} when it cannot be used. */
-export function loadIdentity(directory: string): WorkerIdentity | undefined {
-  if (inspect(directory, 'directory') === undefined) return undefined;
+export function loadIdentity(directory: string, uid: number | undefined = owner()): WorkerIdentity | undefined {
+  if (inspect(directory, 'directory', uid) === undefined) return undefined;
   const path = identityPath(directory);
-  if (inspect(path, 'file') === undefined) return undefined;
+  if (inspect(path, 'file', uid) === undefined) return undefined;
   let text: string;
   try {
     text = readFileSync(path, 'utf8');
@@ -123,31 +127,77 @@ export function loadIdentity(directory: string): WorkerIdentity | undefined {
   return parsed.data;
 }
 
-/**
- * Writes the identity ONCE. The directory is created `0700` and the file `0600` from its first byte (no moment where it is wider);
- * an existing identity is never replaced, because replacing it would orphan the daemon's record of this machine.
- */
-export function saveIdentity(directory: string, identity: WorkerIdentity): void {
-  mkdirSync(directory, { recursive: true, mode: DIR_MODE });
-  inspect(directory, 'directory');
-  const path = identityPath(directory);
-  const temporary = join(directory, `${FILE_NAME}.${process.pid}.tmp`);
-  const handle = openSync(temporary, 'wx', FILE_MODE);
+/** Creates the key directory `0700` and checks it, BEFORE a pairing code is spent: a directory that cannot hold the key must not cost one. */
+export function prepareDirectory(directory: string): void {
   try {
-    writeSync(handle, `${JSON.stringify(identity, null, 2)}\n`);
-    fsyncSync(handle);
-  } finally {
-    closeSync(handle);
-  }
-  try {
-    // A hard link fails when the name exists, so a second register can never overwrite the first.
-    linkSync(temporary, path);
+    mkdirSync(directory, { recursive: true, mode: DIR_MODE });
   } catch (reason) {
-    if ((reason as NodeJS.ErrnoException).code === 'EEXIST') throw new KeyFileError(alreadyRegistered(path));
-    throw new KeyFileError(`Cannot save the key to ${path}: ${(reason as Error).message}`);
-  } finally {
-    unlinkSync(temporary);
+    throw new KeyFileError(`Cannot create ${directory} to keep the key in: ${(reason as Error).message}`);
   }
+  inspect(directory, 'directory');
+}
+
+/**
+ * Writes one identity file at `0600` under a temporary name, then puts it in place: `exclusive` hard-links it (a name that exists is
+ * never replaced), otherwise it is renamed over the old one (atomic: a reader sees the whole old file or the whole new one).
+ * The temporary file holds a key, so it is removed on EVERY exit, a failed write included.
+ */
+function writeIdentity(directory: string, name: string, identity: WorkerIdentity, exclusive: boolean): void {
+  prepareDirectory(directory);
+  const path = join(directory, name);
+  const temporary = join(directory, `${name}.${process.pid}.tmp`);
+  // A leftover of an earlier crash under the same pid (a container's pid is always the same) is ours to clear.
+  rmSync(temporary, { force: true });
+  try {
+    const handle = openSync(temporary, 'wx', FILE_MODE);
+    try {
+      writeSync(handle, `${JSON.stringify(identity, null, 2)}\n`);
+      fsyncSync(handle);
+    } finally {
+      closeSync(handle);
+    }
+    try {
+      if (exclusive) linkSync(temporary, path);
+      else renameSync(temporary, path);
+    } catch (reason) {
+      if (exclusive && (reason as NodeJS.ErrnoException).code === 'EEXIST')
+        throw new KeyFileError(alreadyRegistered(path));
+      throw new KeyFileError(`Cannot save the key to ${path}: ${(reason as Error).message}`);
+    }
+  } finally {
+    rmSync(temporary, { force: true });
+  }
+}
+
+/** Writes the identity ONCE: an existing identity is never replaced, because replacing it would orphan the daemon's record of this machine. */
+export function saveIdentity(directory: string, identity: WorkerIdentity): void {
+  writeIdentity(directory, FILE_NAME, identity, true);
+}
+
+const PENDING_NAME = 'identity.pending.json';
+
+/** A replacement key a rotation has begun and not settled (the daemon may or may not have taken it). */
+export function loadPendingIdentity(directory: string): WorkerIdentity | undefined {
+  const path = join(directory, PENDING_NAME);
+  if (inspect(path, 'file') === undefined) return undefined;
+  const parsed = WorkerIdentitySchema.safeParse(JSON.parse(readFileSync(path, 'utf8')));
+  return parsed.success ? parsed.data : undefined;
+}
+
+/** Keeps the replacement beside the current identity until the daemon's answer settles which key is the machine's. */
+export function stagePendingIdentity(directory: string, identity: WorkerIdentity): void {
+  writeIdentity(directory, PENDING_NAME, identity, false);
+}
+
+/** The daemon took the new key: it becomes THE identity in one atomic rename. Nothing to promote is a no-op. */
+export function promotePendingIdentity(directory: string): void {
+  if (loadPendingIdentity(directory) === undefined) return;
+  renameSync(join(directory, PENDING_NAME), identityPath(directory));
+}
+
+/** The daemon never took the new key: forget it. */
+export function discardPendingIdentity(directory: string): void {
+  rmSync(join(directory, PENDING_NAME), { force: true });
 }
 
 export const alreadyRegistered = (path: string): string =>

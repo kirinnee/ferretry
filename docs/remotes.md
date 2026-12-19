@@ -57,14 +57,14 @@ package, never typed twice) is how a machine becomes a worker. It takes the **wh
 code: the link carries the daemon's fingerprint, and the worker proves the daemon against it before the code leaves the machine
 ([relay-protocol.md](relay-protocol.md) §14, pair mode). A bare code is refused with a sentence saying so.
 
-1. It reads the hosted relay's advertisement (the same read the browser makes) and opens a sealed `pair` session through the
+1. It creates and checks the key directory (`0700`, yours) **before anything leaves the machine**, so a directory that cannot hold the
+   key never spends the code. Then it reads the hosted relay's advertisement (the same read the browser makes) and opens a sealed `pair` session through the
    rendezvous, using the app's own client (`/app/pair-client`, a leaf entry over `pairOnLeg`, not a copy). **It dials out
    only**: it never listens, and it never tries the daemon's own address, which from another machine may be a private address that is
    someone else's. A relay switched off or unreadable is a sentence and a non-zero exit.
 2. It generates an Ed25519 key, redeems the worker code with the public half, and checks the daemon's sealed answer names the daemon the
    link named.
-3. It saves the key **once**: `identity.json` at `0600` in a `0700` directory (``, else `/fyw`, else
-`~/.config/fyw`), written under a temporary name and hard-linked into place, so a second register can never replace the first (that
+3. It saves the key **once**: `identity.json` at `0600` in a `0700` directory (`$FYW_HOME`, else `$XDG_CONFIG_HOME/fyw`, else `~/.config/fyw`), written under a temporary name (removed on any failure) and hard-linked into place, so a second register can never replace the first (that
    would orphan the daemon's record of this machine). The private key is non-extractable in memory after that export, and is never
    printed, logged or put in an error.
 
@@ -76,13 +76,70 @@ refused without quoting it.
 A wrong, spent or expired code is one sentence and exit 1; nothing is saved. A session that ends after the code was sent says the
 machine may be registered without a key here, and to remove it in the app.
 
+## The worker program: staying connected
+
+`fyw run --offer <what this machine can run>` opens the link with the key `register` saved and stays. `--offer` is a comma list of
+`android`, `ios`, `watchos`, `browser`, `proxy` (or `FYW_OFFERS`): a worker with nothing to offer has no hello to send, so it says
+`Say what this machine can run: fyw run --offer <…>` instead of guessing.
+
+- **Every dial starts from the file.** It reads the key (and refuses an exposed one, as above), reads the relay's advertisement
+  again (it may have moved while this machine was off), opens the app's own stream session
+  (`SessionTransport`, through `/app/pair-client`) to `GET /v1/remotes/link`, says hello and waits for the welcome (15 s).
+- **A drop dials again**, after a drop of the link, a restart of the daemon or the rendezvous (`4404`), no network, or a reboot (the
+  service below starts it again). The wait is `min(60 s, 1 s · 2ⁿ)` with jitter in its upper half, so many workers that lost one
+  rendezvous together do not come back in the same second. A link that stayed up **30 s** starts the schedule over; one that came
+  up and dropped at once does not, so a flapping daemon is dialled less often, not more.
+- **It stops for good, says why in one sentence, and never dials again** on exactly these:
+  - `4403` — the machine was removed in the app (heard on an open link, or as the refusal of the first dial after a reboot). Another dial
+    would be a refused proof against the daemon that removed it. Register again with a new code to use the machine again.
+  - `4409` — another copy of this worker linked in this one's place. Dialling back would replace that copy, which would dial back:
+    two copies fight for ever. One copy per machine.
+  - an unusable key file (exposed, damaged, gone). Waiting does not fix it; the sentence says what does.
+- Anything else (`4429` the daemon is full, `4408`, `4400`, a refused hello) is retried on the same schedule, and the log line names the reason.
+- **Exit status.** `0` after a stop by signal; `78` (`EXIT_FINAL`) after any of the three stops above and after a refused setting; `1` for a bug.
+  The service definitions below stop restarting on `78`.
+
+## The worker program: running as a service
+
+`fyw install --offer …` keeps `fyw run` going across logins and reboots; `fyw uninstall` undoes it. It runs **as you**: Linux gets a
+systemd **user** unit (`~/.config/systemd/user/fyw.service`), macOS a **LaunchAgent**
+(`~/Library/LaunchAgents/com.ferretry.fyw.plist`, a login item). A run as root is refused with a sentence; nothing here writes outside your home,
+asks for `sudo` or a password.
+
+- **Both names are derived** — the unit from the package's `bin` key, the label from the product name and that key — never typed.
+- **Install is idempotent**: the same definition is the same file, and enabling it twice changes nothing. It needs a registered
+  machine (`fyw register` first) and carries `FYW_HOME` / `FYW_NAME` from the shell that installed it, so the service finds the same key.
+- **Restart policy.** Linux: `Restart=on-failure` with `RestartPreventExitStatus=78`, so a crash returns and a final stop does not.
+  macOS: `KeepAlive` on `Crashed` only (launchd cannot prevent by status), so a final stop stays stopped, and so does a plain bug exit.
+- **Uninstall removes only what install wrote.** Each file starts with a marker line; a file at that path without it is left alone and
+  said so. The key file and the machine's registration are untouched: remove the machine in the app to forget it.
+- **Linux and logging out.** A user unit runs while you are logged in, or while lingering is on; `fyw install` tells you the one command
+  for that (`loginctl enable-linger $USER`) and does not run it, since it may ask for a password.
+
+`fyw` ships with the daemon: the release archives, the Linux packages, the Homebrew cask and the Nix package carry it (named from the
+Remotes package's `bin`, like `fyd-browser-worker`).
+
+## Key rotation (the worker's half)
+
+A key a daemon wants replaced is replaced without a moment where the worker has no key or two. The replacement is **kept beside** the
+identity (`identity.pending.json`, `0600`, written under a temporary name and renamed) until the daemon's answer settles it:
+`rotated` renames it over `identity.json` in one atomic step; `refused` deletes it; **no answer** keeps both, and the session transport
+tries the pending key once when the old one is refused (the browser's own recovery), promoting it when that opens. The NEW key signs
+`deviceRotateMessage` over the session that carries it, so it can never be replayed in another session or for another device.
+
 ## Declared gaps
 
-- **`fyw` only registers.** Staying connected (backoff, reboot, key rotation, `4403` stop) and the install line are the next piece. It is
-  compiled by `scripts/release/compile.sh` but not yet carried by the release archives, the Homebrew cask or the Nix package.
+- **Nothing asks a worker to rotate yet.** Rotation rides a passkey ceremony (`POST /v1/unlock`, `/v1/step-up`) and Gate refuses a worker
+  on every route but its link, so there is no route a worker could carry a rotation on. The worker's half above is built and tested
+  (`agent/rotate.ts`); the worker-principal route that accepts a rotation (an Access change) is its own security-reviewed piece. Until
+  then the daemon never forces a worker to rotate, so a worker's key lives until it is removed.
+- **A standalone `fy` update does not replace `fyw`.** The updater swaps `fy` and `fyd` today; a worker is updated by installing the new
+  release (its service picks up the new binary on its next start).
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
   (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
-- **Nothing runs over the bus yet.** The registry exposes the bytes; the engine, grants and methods for a worker are the
-  pieces that need them (FT-4).
+- **Nothing runs over the bus yet.** The registry exposes the bytes; `fyw run` ignores binary frames. The engine, grants and methods for a worker are
+  the pieces that need them (FT-4).
 - **Link activity is not an audit line.** A worker has `worker.registered` and `worker.revoked`; a reconnect is not an event, and a
   flapping worker would flood the bounded log.
+- **Not exercised on a real service manager.** The unit and the LaunchAgent are rendered and driven through ports in tests; `systemctl --user`
+  and `launchctl` themselves were not run in CI.
