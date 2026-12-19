@@ -53,15 +53,41 @@ mapfile -t listed <"${work}/list"
 [[ ${#listed[@]} -gt 0 ]] ||
   { echo "❌ scope.ts --list printed no test file; refusing to record a proof of nothing" >&2 && exit 1; }
 echo "📝 unit: ${#listed[@]} test files (the set CI scopes for this branch)"
-files=()
-for file in "${listed[@]}"; do files+=("./${file}"); done
-./scripts/test/swept.sh bun test --config=bunfig.unit.toml "${files[@]}" 2>&1 | tee "${work}/unit.log" ||
-  { echo "❌ a unit test failed; fix it, commit, and run task ci:prove again" >&2 && exit 1; }
-# `bun test` prints "Ran N tests across M files"; a log that does not say so is not a pass.
-ran="$(grep -E '^Ran [0-9]+ tests? across [0-9]+ files?' "${work}/unit.log" | tail -n 1 || true)"
-[[ -n ${ran} ]] || { echo "❌ the unit run printed no 'Ran N tests across M files' line; no proof recorded" >&2 && exit 1; }
-tests="$(sed -E 's/^Ran ([0-9]+) tests? across .*/\1/' <<<"${ran}")"
-nfiles="$(sed -E 's/^Ran [0-9]+ tests? across ([0-9]+) files?.*/\1/' <<<"${ran}")"
+# 2c. ONE bun process PER UNIT GROUP, as CI's Quick runs them (config/test-groups.json; the owner is the first group whose
+# prefix matches: scripts/ci/test-group-owners.ts, the rule group-files.sh uses). One process for the whole list was not
+# what CI proves: a file that leaves a global behind (a registered DOM, its fetch or WebSocket) broke files in OTHER
+# groups that CI never runs beside it, so a full-scope proof failed here on a tree CI passes.
+printf '%s\n' "${listed[@]}" | bun scripts/ci/test-group-owners.ts unit >"${work}/owners" ||
+  { echo "❌ test-group-owners.ts failed; no proof can be recorded without the groups" >&2 && exit 1; }
+orphans="$(awk -F'\t' '$2 == "" { print $1 }' "${work}/owners")"
+[[ -z ${orphans} ]] || { echo "❌ no unit test group owns: ${orphans//$'\n'/, } (config/test-groups.json)" >&2 && exit 1; }
+mapfile -t groups < <(jq -r '.unit[].name' config/test-groups.json)
+tests=0
+nfiles=0
+grouped=0
+for group in "${groups[@]}"; do
+  files=()
+  while IFS=$'\t' read -r file owners; do
+    [[ ${owners%%,*} == "${group}" ]] && files+=("./${file}")
+  done <"${work}/owners"
+  [[ ${#files[@]} -eq 0 ]] && continue
+  grouped=$((grouped + ${#files[@]}))
+  echo "📝 unit group ${group}: ${#files[@]} files, one process"
+  ./scripts/test/swept.sh bun test --config=bunfig.unit.toml "${files[@]}" 2>&1 | tee "${work}/unit-${group}.log" ||
+    { echo "❌ a unit test failed in group ${group}; fix it, commit, and run task ci:prove again" >&2 && exit 1; }
+  # `bun test` prints "Ran N tests across M files"; a log that does not say so is not a pass.
+  ran="$(grep -E '^Ran [0-9]+ tests? across [0-9]+ files?' "${work}/unit-${group}.log" | tail -n 1 || true)"
+  [[ -n ${ran} ]] ||
+    { echo "❌ unit group ${group} printed no 'Ran N tests across M files' line; no proof recorded" >&2 && exit 1; }
+  ran_files="$(sed -E 's/^Ran [0-9]+ tests? across ([0-9]+) files?.*/\1/' <<<"${ran}")"
+  # Bun exits 0 and reports fewer files when it was handed a path it ignored or could not find: that is not a proof.
+  [[ ${ran_files} -eq ${#files[@]} ]] ||
+    { echo "❌ unit group ${group} was given ${#files[@]} files but bun ran ${ran_files}; no proof recorded" >&2 && exit 1; }
+  tests=$((tests + $(sed -E 's/^Ran ([0-9]+) tests? across .*/\1/' <<<"${ran}")))
+  nfiles=$((nfiles + ran_files))
+done
+[[ ${grouped} -eq ${#listed[@]} ]] ||
+  { echo "❌ the unit groups ran ${grouped} of ${#listed[@]} listed files; no proof recorded" >&2 && exit 1; }
 
 # 3. Record. The trailer is built from the head as it is NOW (the tree does not change in either form).
 by="${FY_SESSION_ID:-$(id -un)@$(hostname -s)}"
