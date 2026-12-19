@@ -41,6 +41,7 @@ import {
   TASK_ACTED_AUDIT,
   TASK_CREATED_AUDIT,
   TASK_STARTED_AUDIT,
+  TOPIC_SPLIT_AUDIT,
   CardProgressToolInputSchema,
   TaskProgressToolInputSchema,
   CardMoved,
@@ -244,6 +245,33 @@ export default definePlugin({
         guard: taskText,
         naturallyIdempotent: KEYED,
       }),
+      // Work wiring E7b: a topic's tree and live to-do list, a split that moves its top tasks, and the owner's decisions ranked by what they free.
+      route('GET /v1/board/topics/:ask', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      route('POST /v1/board/topics/:ask/move', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TOPIC_SPLIT_AUDIT },
+        guard: taskText,
+        naturallyIdempotent:
+          'names the tasks and the topic they go to: a task already there is left as it is, so a repeat moves nothing twice',
+      }),
+      route('GET /v1/board/work/decisions', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
       route('POST /v1/board/skip', {
         minimum: 'operator',
         caller: 'any',
@@ -342,6 +370,46 @@ export default definePlugin({
           { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
           { flag: '--json', help: 'print the daemon response as JSON' },
           { flag: '--md', help: 'render the board as markdown' },
+        ],
+      }),
+      verb('board decisions', {
+        summary: 'the owner’s open decisions, ranked by how much work each frees',
+        args: [],
+        options: [
+          { flag: '--topic <ask>', help: 'only decisions on this topic (A12)' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
+      verb('topic tasks', {
+        summary: 'a topic’s tasks: lanes, counts and the live to-do list',
+        args: [{ name: 'topic', help: 'the topic’s ask id: A12' }],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('topic split', {
+        summary: 'suggest splitting a topic: raises ONE agenda for the owner (Split / Not now)',
+        args: [
+          { name: 'topic', help: 'the topic’s ask id: A12' },
+          { name: 'tasks', help: 'the top tasks that would move: &F21 &F22', variadic: true },
+        ],
+        options: [
+          { flag: '--title <text>', help: 'what the new topic is called' },
+          { flag: '--why <text>', help: 'why it should split: one or two sentences the owner reads' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+        ],
+      }),
+      verb('topic move', {
+        summary: 'move top tasks onto another topic: the owner, or the lead with the owner’s yes',
+        args: [
+          { name: 'topic', help: 'the topic they leave: A12' },
+          { name: 'tasks', help: 'the top tasks to move: &F21 &F22', variadic: true },
+        ],
+        options: [
+          { flag: '--to <ask>', help: 'the topic they go to (make it first with fy topic new)' },
+          {
+            flag: '--agenda <ask>',
+            help: 'the agenda the owner answered Split (a ferret needs it; the owner does not)',
+          },
+          { flag: '--json', help: 'print the daemon response as JSON' },
         ],
       }),
       verb('board status', {

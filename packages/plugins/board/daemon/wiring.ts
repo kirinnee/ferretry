@@ -50,6 +50,8 @@ import {
 } from './adapters/asks.ts';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
 import { boardTopicActivity } from './adapters/topic-activity.ts';
+import { assembleTopics } from './topics-wiring.ts';
+import type { TopicsService } from './lib/work/topics-service.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
@@ -153,6 +155,8 @@ export interface BoardWiringNeeds {
 export interface BoardWorld {
   /** What still runs on a topic, for Asks' pruning (`topic.activity:board`). */
   readonly topicActivity: TopicActivitySource;
+  /** The board's topics: a topic's tree and to-do list, a split's move and the ranked decisions (Work wiring E7b). */
+  readonly topics: TopicsService;
   readonly service: BoardService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
@@ -805,6 +809,17 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   return {
     topicActivity: boardTopicActivity(cardsDb),
+    topics: assembleTopics({
+      asks,
+      db: cardsDb,
+      store,
+      lanes,
+      names: new FerretsNames(ferrets),
+      changed: event => kernel.events.publish(BoardChanged, event),
+      clock,
+      machineId,
+      diagnostics,
+    }),
     service,
     find,
     counts,

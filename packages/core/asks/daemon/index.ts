@@ -148,6 +148,8 @@ export default implementDaemon(manifest, {
           ...v2.view(needer.id),
           oneOff: input => topics.oneOff(needer.id, input),
           touchTopic: topic => topics.touch(topic),
+          readTopic: topic => topics.readTopic(topic, { existing: false }),
+          readAgenda: agenda => topics.readAgenda(agenda, { existing: false }),
         })),
       },
     };

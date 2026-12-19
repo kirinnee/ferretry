@@ -454,6 +454,8 @@ export interface AskThread {
   readonly notice: boolean;
   /** The task it is already linked to, when it is. */
   readonly card: TaskRef | null;
+  /** The thread is a TOPIC: it carries many top-level tasks, so it is never "already linked" (Work wiring E7b). */
+  readonly topic?: boolean;
 }
 
 /** The asks a task may be made to carry out (`fy task new --thread`): linked to the task, nothing more. */
