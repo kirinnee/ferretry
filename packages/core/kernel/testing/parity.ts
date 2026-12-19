@@ -26,6 +26,7 @@ export const COMPARED = [
   'ferretDoor',
   'privilegedOnly',
   'unlockExempt',
+  'principal',
   'capability',
   'consultsGrants',
   'wardenRemedy',
