@@ -1,6 +1,7 @@
 import { LaunchParts } from '@ferretry/core-ferrets/contract';
 import { cap } from '@ferretry/core-gate/contract';
-import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
+import { VaultPort } from '@ferretry/core-vault/contract';
+import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { PROXIES_CONFIG_DEF, PROXIES_FORWARDER, PROXY_SECRET_PREFIX, ProxiesPort } from './contract/index.ts';
 
 /**
@@ -40,6 +41,9 @@ export default definePlugin({
       }),
     ],
   },
+  // Settings › Proxy files a proxy's sign-in through the Vault's own secret route (`POST /v1/secrets`), so the Vault is a need.
+  needs: { vault: VaultPort },
+  ui: { settings: [settingsTab('proxy', { icon: 'globe', group: 'tools', label: 'Proxies', order: 56 })] },
   data: { config: [PROXIES_CONFIG_DEF], state: [PROXIES_FORWARDER] },
   /** What a launch says about the machine proxy: the forwarder as every ferret's proxy while the switch routes `ferrets`. */
   hooks: { takes: [{ hook: LaunchParts }] },
