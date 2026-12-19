@@ -305,6 +305,8 @@
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",
+        "mdast-util-from-markdown": "2.1.0",
+        "mdast-util-to-string": "4.0.0",
         "react": "^19.0.0",
         "react-dom": "^19.0.0",
         "yaml": "2.9.0",
@@ -334,6 +336,7 @@
         "@ferretry/plugin-catalogs": "workspace:*",
         "@ferretry/plugin-connections": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
+        "@ferretry/plugin-proxies": "workspace:*",
         "@ferretry/plugin-terminals": "workspace:*",
         "@ferretry/std": "workspace:*",
         "lucide-react": "^0.468.0",
@@ -706,6 +709,7 @@
       "name": "@ferretry/plugin-loops",
       "version": "5.0.0",
       "dependencies": {
+        "@ferretry/core-asks": "workspace:*",
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
@@ -782,7 +786,9 @@
       "dependencies": {
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-acp": "workspace:*",
         "@ferretry/plugin-logins": "workspace:*",
+        "@ferretry/plugin-runtimes": "workspace:*",
         "@ferretry/std": "workspace:*",
         "zod": "4.4.3",
       },
@@ -913,6 +919,31 @@
         "@types/react": "^19.0.0",
         "@types/react-dom": "^19.0.0",
         "react-dom": "^19.0.0",
+      },
+    },
+    "packages/plugins/remotes": {
+      "name": "@ferretry/plugin-remotes",
+      "version": "5.0.0",
+      "bin": {
+        "fyw": "./agent/main.ts",
+      },
+      "dependencies": {
+        "@ferretry/app": "workspace:*",
+        "@ferretry/core-gate": "workspace:*",
+        "@ferretry/kernel": "workspace:*",
+        "@ferretry/plugin-access": "workspace:*",
+        "@ferretry/plugin-connections": "workspace:*",
+        "@ferretry/std": "workspace:*",
+        "react": "^19.0.0",
+        "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@happy-dom/global-registrator": "^20.11.1",
+        "@types/react": "^19.0.0",
+        "@types/react-dom": "^19.0.0",
+        "@types/react-test-renderer": "^19.0.0",
+        "react-dom": "^19.0.0",
+        "react-test-renderer": "^19.0.0",
       },
     },
     "packages/plugins/runtimes": {
@@ -1349,6 +1380,8 @@
     "@ferretry/plugin-pulls": ["@ferretry/plugin-pulls@workspace:packages/plugins/pulls"],
 
     "@ferretry/plugin-relocate": ["@ferretry/plugin-relocate@workspace:packages/plugins/relocate"],
+
+    "@ferretry/plugin-remotes": ["@ferretry/plugin-remotes@workspace:packages/plugins/remotes"],
 
     "@ferretry/plugin-runtimes": ["@ferretry/plugin-runtimes@workspace:packages/plugins/runtimes"],
 
