@@ -76,6 +76,13 @@ export type RecoveryCodesSummary = z.infer<typeof RecoveryCodesSummarySchema>;
 export const NoteSummarySchema = z.strictObject({ sealed: z.boolean(), text: z.string().optional() });
 export type NoteSummary = z.infer<typeof NoteSummarySchema>;
 
+/**
+ * The keys of an account summary that are the OWNER'S view of how an account is kept, not what a reader of saved logins (the
+ * Vault, through its own strict copy of the shape) needs. The hook that lists saved accounts for the Vault leaves them behind; a test fails when the
+ * Vault's copy and this summary drift apart without a key being named here.
+ */
+export const OWNER_ONLY_SUMMARY_KEYS: readonly string[] = ['kind', 'extras', 'recoveryCodes', 'note'];
+
 /** The owner's view of the kind-specific parts of an account. The one projection: nothing else can leak in. */
 export function kindPartsOf(account: {
   readonly kind?: AccountKind | undefined;
