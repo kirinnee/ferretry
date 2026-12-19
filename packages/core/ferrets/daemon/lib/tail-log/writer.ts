@@ -22,7 +22,7 @@ import {
   requestDigest,
 } from '@ferretry/kernel/worker-db';
 import { err, milliseconds, ok } from '@ferretry/std';
-import type { FerretId, TailRecordKind, TailVersion } from '../../../contract/index.ts';
+import type { FerretId, RecordSourceKind, TailRecordKind, TailVersion } from '../../../contract/index.ts';
 import { MAX_BODY_BYTES } from './schema.ts';
 
 /** When a batch is written: the first of these reached. */
@@ -64,9 +64,20 @@ export type TailAppended =
   | { readonly outcome: 'appended' | 'duplicate'; readonly head: TailVersion }
   | { readonly outcome: 'replayed' };
 
+/** Only accepted after every row of an input is durable. Source offsets are transcript bytes; other units live in cursors. */
+export interface TailCheckpoint {
+  readonly ferret: FerretId;
+  readonly sourceOffset: number;
+  readonly registers: string;
+  readonly cursors: string;
+  readonly records: readonly { readonly recordId: string; readonly seenVia?: readonly RecordSourceKind[] }[];
+}
+
 export interface TailLogWriter {
   /** Queues one entry; answers when its batch is committed (or failed: the whole batch fails together). */
   append(entry: TailEntry): Promise<DbResult<TailAppended>>;
+  /** Atomically saves contiguous source progress, registers and later sightings on existing rows. Adds no row. */
+  checkpoint(checkpoint: TailCheckpoint): Promise<DbResult<void>>;
   /** Writes what is queued now and answers when it is done. */
   flush(): Promise<void>;
   /** Flushes, then refuses every later `append`. */
@@ -103,6 +114,39 @@ const ADVANCE = `UPDATE tail_view SET v = v + 1, bytes = bytes + ? WHERE ferret 
   AND EXISTS (SELECT 1 FROM tail_log WHERE ferret = ? AND epoch = tail_view.epoch AND v = tail_view.v + 1)`;
 const SAVE_VIEW = `UPDATE tail_view SET registers = coalesce(?, registers), cursors = coalesce(?, cursors)
   WHERE ferret = ? RETURNING epoch, v`;
+
+/** The union retains the first source order and leaves every other body field alone. */
+const MERGED_BODY = `json_set(CAST(body AS TEXT), '$.seenVia', json((SELECT json_group_array(value) FROM
+  (SELECT DISTINCT value FROM (SELECT value FROM json_each(CAST(body AS TEXT), '$.seenVia')
+    UNION ALL SELECT value FROM json_each(?))))))`;
+
+function checkpointOf(saved: TailCheckpoint): Mutation {
+  const { ferret } = saved;
+  const statements: Statement[] = [{ sql: OPEN_VIEW, params: [ferret] }];
+  for (const record of saved.records) {
+    const params = [JSON.stringify(record.seenVia ?? []), ferret, record.recordId];
+    statements.push({
+      sql: `UPDATE tail_view SET bytes = bytes + coalesce((SELECT length(CAST(${MERGED_BODY} AS BLOB)) - size
+        FROM tail_log WHERE ferret = ? AND record_id = ?), 0) WHERE ferret = ?`,
+      params: [...params, ferret],
+    });
+    statements.push({
+      sql: `UPDATE tail_log SET body = CAST(${MERGED_BODY} AS BLOB), size = length(CAST(${MERGED_BODY} AS BLOB))
+        WHERE ferret = ? AND record_id = ?`,
+      params: [params[0], ...params],
+    });
+  }
+  statements.push({
+    sql: 'UPDATE tail_log SET src_offset = ? WHERE g = (SELECT max(g) FROM tail_log WHERE ferret = ?)',
+    params: [saved.sourceOffset, ferret],
+  });
+  statements.push({ sql: SAVE_VIEW, params: [saved.registers, saved.cursors, ferret], returning: true });
+  const digest = requestDigest(saved);
+  return {
+    request: { caller: SELF_CALLER, requestId: `tail-checkpoint-${digest.slice(0, 32)}`, digest, result: '{}' },
+    statements,
+  };
+}
 
 /** A batch as one mutation, and where in its answer each entry's insert and each ferret's head are. */
 export function batchOf(entries: readonly TailEntry[]): {
@@ -230,6 +274,16 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
         if (queue.length >= limits.events || queued >= limits.bytes) void flushNow();
         else timer ??= deps.clock.after(milliseconds(limits.delayMs), () => void flushNow());
       });
+    },
+    checkpoint: saved => {
+      if (stopped) return Promise.resolve(err(failed('the tail log is stopped')));
+      const prior = flushNow();
+      let answer!: DbResult<void>;
+      writing = prior.then(async () => {
+        const result = await mutate(checkpointOf(saved));
+        answer = result.ok ? ok(undefined) : err(result.error);
+      });
+      return writing.then(() => answer);
     },
     flush: flushNow,
     stop: async () => {

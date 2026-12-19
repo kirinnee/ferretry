@@ -15,3 +15,6 @@ export function createSurfaces(client: PluginClient) {
       subject === undefined ? null : <FerretAsksPanel client={client} daemon={daemon} ferret={subject} />,
   };
 }
+
+/** The Requests modal's host, mounted once per paired machine by the shell (`shell.background`). */
+export { RequestsHost } from '../features/requests/requests-host.tsx';

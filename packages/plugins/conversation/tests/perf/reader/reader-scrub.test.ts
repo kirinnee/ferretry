@@ -49,7 +49,7 @@ const serviceOf = (events: readonly TranscriptEvent[]) =>
   );
 
 describe('the reader`s scrub never holds the main thread for long', () => {
-  it('one 64 MiB message (the largest record) as a tail event: p99 gap under 60 ms', async () => {
+  it('one 64 MiB message (the largest record) as a tail event: p90 gap under 60 ms', async () => {
     const events = [
       { ...stamped, kind: 'message', role: 'user', text: `${words(64 * 1024 * 1024)} ${KEY}` },
     ] as unknown as readonly TranscriptEvent[];
@@ -69,7 +69,7 @@ describe('the reader`s scrub never holds the main thread for long', () => {
     expect(holdProblems(gaps, 60)).toEqual([]);
   }, 120_000);
 
-  it('a page of 2,000 tool-call events with 30 small strings each (the page bound): p99 gap under 60 ms', async () => {
+  it('a page of 2,000 tool-call events with 30 small strings each (the page bound): p90 gap under 60 ms', async () => {
     const events = Array.from({ length: 2000 }, (_, index) => ({
       ...stamped,
       kind: 'tool-call',

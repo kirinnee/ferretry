@@ -58,12 +58,13 @@ test('anything but the documented shape is unreadable: no panel, a question, a c
   ).toEqual(unreadable);
 });
 
-/** The exact sentences agy 1.5.24 carries for a sign-in that is gone (read from the binary; how they render is not captured). */
+/** The exact sentences agy carries for a sign-in that is gone (1.5.24's binary; the last one is 1.5.32's first-run screen, seen live). */
 const ENDED = [
   'authentication expired; please sign in again',
   'OAuth session expired or revoked',
   'Welcome back! You are currently not signed in.',
   'You are not logged into Antigravity.',
+  'Welcome to the Antigravity CLI. You are currently not signed in.',
 ];
 
 test('each exact login-ended sentence on a line of its own is a hint, with or without the prompt box', () => {

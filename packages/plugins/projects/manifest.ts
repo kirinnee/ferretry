@@ -19,6 +19,8 @@ import {
   PROJECT_MOVED_AUDIT,
   PROJECT_REGISTERED_AUDIT,
   PROJECT_REPO_ORDER_AUDIT,
+  PROJECT_SETTINGS_PROPOSAL_CLEARED_AUDIT,
+  PROJECT_SETTINGS_PROPOSED_AUDIT,
   PROJECT_REPO_CLONED_AUDIT,
   PROJECT_REMOVED_AUDIT,
   PROJECT_RENAMED_AUDIT,
@@ -29,6 +31,7 @@ import {
   ProjectsFileSchema,
   PROJECT_SETTINGS_CONFIG,
   ProjectsPort,
+  SETTINGS_PROPOSALS_STATE,
   SUGGESTIONS_STATE,
 } from './contract/index.ts';
 import { defineState, TREE_GIT_READS } from '@ferretry/kernel/contract';
@@ -297,6 +300,36 @@ export default definePlugin({
           none: 'answers repository folder names and remote addresses (never with a password); no pane, page or vault text',
         },
       }),
+      // NEW in P8 ("Copy settings to…"): another machine's settings for this project, HELD for the owner. Nothing is applied here:
+      // the owner applies through the ordinary config-file write, where a loosening is held as ever. Person only, behind the unlock.
+      route('GET /v1/projects/:id/settings-proposal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        audit: { skip: 'a read of the settings another machine proposed (a file never holds a secret value)' },
+        guard: {
+          none: 'the held settings files, secret-free by the check made when they were received; no pane, page or vault text',
+        },
+      }),
+      route('PUT /v1/projects/:id/settings-proposal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'a proposal replaces the one held for the project, so a repeat leaves the same proposal',
+        audit: { record: PROJECT_SETTINGS_PROPOSED_AUDIT },
+        guard: { none: 'answers the held proposal: settings files with no secret value; no pane, page or vault text' },
+      }),
+      route('DELETE /v1/projects/:id/settings-proposal', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: filesystemConfigure,
+        noStore: true,
+        naturallyIdempotent: 'discarding a proposal that is not held answers the same empty answer',
+        audit: { record: PROJECT_SETTINGS_PROPOSAL_CLEARED_AUDIT },
+        guard: { none: 'answers that nothing is held; no pane, page or vault text' },
+      }),
       // NEW in &F6061 U5: the project's file finder, names only. A person's read of a registered folder, like the repos scan:
       // `filesystem.use` (a rescan reads and changes nothing on the host, so it is `use` too).
       route('GET /v1/projects/:id/files', {
@@ -419,7 +452,7 @@ export default definePlugin({
   ],
 
   data: {
-    state: [PROJECTS_STATE, SUGGESTIONS_STATE],
+    state: [PROJECTS_STATE, SUGGESTIONS_STATE, SETTINGS_PROPOSALS_STATE],
     // `config/projects/<project-id>.yaml`: a project's own settings (B5-19 S5). Removed with the project.
     config: [PROJECT_SETTINGS_CONFIG],
     readModels: ['projects'],

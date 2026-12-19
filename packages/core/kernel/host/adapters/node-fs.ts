@@ -15,6 +15,7 @@ import {
   rename,
   rm,
   rmdir,
+  statfs,
   symlink,
   unlink,
 } from 'node:fs/promises';
@@ -201,6 +202,12 @@ export interface HostFs {
    * `bracket` (the working-directory bracket a listing and a remove go through, loaded). Only the real disk answers.
    */
   descriptorReach?(): Promise<{ readonly path: boolean; readonly calls: boolean; readonly bracket: boolean }>;
+  /**
+   * The filesystem type NUMBER of the disk `path` is on (`statfs` `f_type`; `0x794c7630` is overlayfs), or a rejection
+   * where it cannot be read. Read only. Absent on a disk that has no such number (a fake): callers treat that as "not an
+   * overlay". The overlay fence rule (`fence-overlay.ts`) is the one caller.
+   */
+  filesystemType?(path: string): Promise<bigint>;
 }
 
 const codeOf = (error: unknown): string | undefined => (error as { code?: string }).code;
@@ -570,6 +577,7 @@ export function nodeFs(
   return {
     realpath: path => realpath(path),
     descriptorLimit,
+    filesystemType: async path => (await statfs(path, { bigint: true })).type,
     lstat: async path => {
       try {
         const info = await lstat(path);
