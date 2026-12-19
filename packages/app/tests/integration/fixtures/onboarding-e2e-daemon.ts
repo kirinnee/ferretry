@@ -159,6 +159,10 @@ export class FakeDaemon {
     extra: (request: TransportRequest) => TransportAnswer | undefined,
   ): TransportAnswer {
     this.requests.push(`${request.method} ${request.path}`);
+    // The usage plugin's device time zone is a background report the app sends on the first touch, not a person's act:
+    // answer it and keep it out of the mutations a journey counts.
+    if (request.method === 'POST' && request.path === '/v1/usage/time-zone')
+      return { status: 204, headers: {}, body: undefined };
     if (request.method !== 'GET')
       this.mutations.push({ route: `${request.method} ${request.path}`, body: request.body });
     const own = this.own(request);

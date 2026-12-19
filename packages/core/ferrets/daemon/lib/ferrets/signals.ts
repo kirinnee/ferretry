@@ -40,6 +40,12 @@ export class FerretSignals implements SessionSignalSubsystem {
         id,
         kind: request.kind,
         ...(request.message === undefined ? {} : { message: request.message }),
+        ...(request.kind === 'working'
+          ? {
+              ...(request.for === undefined ? {} : { for: request.for }),
+              ...(request.why === undefined ? {} : { why: request.why }),
+            }
+          : {}),
         ...(request.kind === 'waiting'
           ? {
               ...(request.until === undefined ? {} : { until: request.until }),

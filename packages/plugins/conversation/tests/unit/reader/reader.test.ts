@@ -8,6 +8,7 @@ import {
   type TranscriptDigestJournal,
   type TranscriptFileResolver,
   tailTranscriptEvents,
+  readTranscriptTail,
 } from '../../../daemon/reader/lib/session/reader.ts';
 import type {
   TranscriptBatch,
@@ -399,6 +400,38 @@ const stepOf = (events: readonly TranscriptEvent[], more: boolean, reset = false
 });
 
 describe('reading a transcript from its end', () => {
+  it('should retain issues from earlier batches and the final pending bytes, resetting both with the file', async () => {
+    const issue = { harness: 'claude', code: 'invalid-json', message: 'bad', recoverable: true } as const;
+    const damaged = {
+      ...batch('/t', [event('first')]),
+      issues: [issue],
+      cursor: { byteOffset: 10, pendingBytes: 2, nextLine: 2 },
+    };
+    const partial = { ...batch('/t', [event('last')]), cursor: { byteOffset: 20, pendingBytes: 7 } };
+    for (const reset of [false, true]) {
+      const steps = [{ batch: damaged, more: true }, { batch: { ...partial, reset }, more: true }, { more: false }];
+      const readSource = source('claude', async () => batch('/t', []));
+      readSource.window = file => ({ file, next: async () => steps.shift() ?? { more: false } });
+      const read = await readTranscriptTail(readSource, '/t', 's1', 10);
+      should(read.integrity).eql({ issues: reset ? 0 : 1, pendingBytes: 7, complete: true });
+      should(read.events.map(e => (e.kind === 'tool-call' ? e.call.id : ''))).eql(reset ? ['last'] : ['first', 'last']);
+    }
+  });
+
+  it('should mark a growing window that hits its step limit as incomplete', async () => {
+    const growing = source('claude', async () => batch('/t', []));
+    growing.window = file => ({ file, next: async () => ({ batch: batch(file, [event('call')]), more: true }) });
+    const read = await readTranscriptTail(growing, '/t', 's1', 1);
+    should(read.integrity).eql({ issues: 0, pendingBytes: 0, complete: false });
+  });
+  it('should not call a window complete when it never answered with a batch', async () => {
+    const silent = source('claude', async () => batch('/t', []));
+    silent.window = file => ({ file, next: async () => ({ more: false }) });
+    const read = await readTranscriptTail(silent, '/t', 's1', 10);
+    should(read.events).eql([]);
+    should(read.integrity).eql({ issues: 0, pendingBytes: 0, complete: false });
+  });
+
   it('should ask for the tail of the file, not a read from its first byte', async () => {
     // Arrange
     const starts: TranscriptWindowStart[] = [];

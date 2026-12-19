@@ -425,6 +425,12 @@ whole. A ferret's board `updatedAt` is the store's version of its board.
 Declared limit: the sentences are Asks' own copy of the Warden's no-class wording (a core package cannot import the plugin),
 held equal to it by a committed test.
 
+**Work search reads through the same projection.** `GET /v1/search` and the `search_work` tool pass the calling ferret to Asks' own
+search ([work-search.md](work-search.md)), which applies the visibility and the projection BEFORE it matches, counts, ranks or quotes
+a word: a ferret finds an ask only on a board it may read, reads a Warden notice it may know of as the three sentences (the
+investigator's words find nothing), and for every other Warden ask the answer, its count and its continuation are those of a word
+nobody wrote. The owner and a device read every ask whole. The related check offers a ferret only the asks it reads whole.
+
 **Updating the daemon is `fleet`.** Reading `GET /v1/daemon/update` is `use`; starting an update and
 changing automatic install are `configure`, and a governed device also gives a passkey step-up for that
 act alone (turning automatic install off never needs one). See [updating.md](updating.md).
@@ -1669,3 +1675,15 @@ already owns that place. A route declares exactly one capability, so each scope 
   naming the session and the server, never its command, address or environment. The previews are not.
 - No secret value crosses either route: a project file may reference `${NAME}`, a login may reference
   `${secret:NAME}`, and a value that looks like a raw key is refused by both ends.
+
+## Owner device time-zone report
+
+`POST /v1/usage/time-zone` is a person-only `fleet.use` route. The normal device grant and machine unlock apply;
+there is no configure gate or extra passkey act. The handler also requires the kernel-stamped `device` principal,
+so a member, connector, ferret or host/admin API call cannot claim an owner device’s location. Its strictly parsed
+body contains only an IANA `timeZone`, kept in Usage's own runtime state (`state/usage/reminder-zone.json`): the route
+holds no config writer, so it never writes `usage.yaml` and can never be a background path to removing a budget key
+through Gate's loosening hold. The app reports only on foreground use (page visible and focused, or an input), never on a
+reconnect, from its background client, so a locked machine never prompts merely to save a reminder fact and an idle
+device does not move the prompt. A limited (`fleet.use`-only) device may report: only the prompt time moves. No
+budget reads this fact; the budget's separate `timeZone` keeps its loosening hold for every set, change or removal.
