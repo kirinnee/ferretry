@@ -9,7 +9,9 @@ export function deliveryText(ref: string, title: string, answer: AnswerInput, by
   const body = [
     answer.choice,
     answer.text,
-    ...Object.entries(answer.values ?? {}).map(([key, value]) => `${key}: ${value}`),
+    ...Object.entries(answer.values ?? {}).map(
+      ([key, value]) => `${key}: ${typeof value === 'string' ? value : value.join(', ')}`,
+    ),
   ]
     .filter((part): part is string => part !== undefined && part !== '')
     .join('\n');

@@ -34,7 +34,21 @@ const SELF_VALIDATING: ReadonlyMap<string, ReadonlySet<string>> = new Map([
     new Set(['rules ls', 'rules add', 'rules resume', 'rules renew', 'rules widen', 'rules narrow', 'rules rm']), // … but `rules` reads by name
   ],
   ['agenda', new Set<string>()], // `readVerb` re-reads the raw words against each verb's grammar
-  ['asks', new Set(['notify'])], // the raise verbs (`agenda add|show|ls|done|dismiss`) read the same way; `notify` reads by name
+  [
+    'asks', // the item verbs (`agenda add|show|ls|done|dismiss`) read the same way …
+    new Set([
+      'notify', // … but `notify` reads by name, and so do the nine verbs of the two objects:
+      'topic new',
+      'topic show <id>',
+      'topic put <id>',
+      'topic ls',
+      'topic agenda new',
+      'topic agenda show <id>',
+      'topic agenda put <id>',
+      'topic agenda ls',
+      'topic agenda answer <id>',
+    ]),
+  ],
   ['browsers', new Set<string>()], // `parseVerb` against each verb's flag table
   ['vault', new Set<string>()], // `secret …` reads its options against each verb's shape
 ]);

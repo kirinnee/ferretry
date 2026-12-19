@@ -1,3 +1,4 @@
+import { clipText } from './text.ts';
 import { z } from 'zod';
 import { AskQueryError } from './api.ts';
 import { type AnswerId, type AskAnswerV2, answerCursor, compareAnswers, parseAnswerCursor } from './answers.ts';
@@ -41,12 +42,12 @@ export function parseFindQuery(query: AskFindQuery): AskFindParsed {
 export function fitRow(row: AskRow): AskRow {
   let fitted = row;
   while (bytes(fitted) > ASK_ROW_MAX_BYTES && fitted.summary !== undefined) {
-    const next = fitted.summary.slice(0, Math.max(0, fitted.summary.length - 40));
+    const next = clipText(fitted.summary, Math.max(0, fitted.summary.length - 40));
     const { summary: _drop, ...rest } = fitted;
     fitted = next === '' ? rest : { ...rest, summary: next };
   }
   while (bytes(fitted) > ASK_ROW_MAX_BYTES && fitted.title.length > 20)
-    fitted = { ...fitted, title: `${fitted.title.slice(0, fitted.title.length - 20)}…` };
+    fitted = { ...fitted, title: `${clipText(fitted.title, fitted.title.length - 20)}…` };
   return fitted;
 }
 

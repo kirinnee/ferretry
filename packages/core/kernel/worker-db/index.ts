@@ -11,6 +11,7 @@ export {
   type MainSlice,
   type OpenWorkerDbOptions,
   type SettlingWorkerDb,
+  type SnapshotWorkerDb,
   type WorkerDb,
   openWorkerDb,
 } from './client.ts';
@@ -29,6 +30,7 @@ export {
   type Mutation,
   type MutationAnswer,
   type OutboxEffect,
+  type ReadStep,
   type ReleaseAnswer,
   type RequestStamp,
   SELF_CALLER,

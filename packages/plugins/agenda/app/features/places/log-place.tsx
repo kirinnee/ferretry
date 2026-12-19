@@ -1,0 +1,69 @@
+/**
+ * LOG: a VIEW over what already exists (closed agendas, archived topics, the security log), newest first, never stored twice and
+ * never pushed. "Show more" reads one more page of each source that has one; entries a source could still be hiding something
+ * newer than are held back until then (`mergeLog`).
+ */
+
+import { useAskList } from '../../hooks/use-ask-list.ts';
+import { useAuditEntries } from '../../hooks/use-places.ts';
+import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { ARCHIVED_QUERY, CLOSED_QUERY } from '../../lib/places.ts';
+import { archivedEntry, closedEntry, logHasMore, mergeLog } from '../../lib/places-log.ts';
+import { LogRow } from './log-row.tsx';
+import { PlaceStatus } from './place-status.tsx';
+
+export function LogPlace({
+  runtime,
+  onOpen,
+}: {
+  readonly runtime: AgendaRuntime;
+  readonly onOpen: (ask: string, ferret: string) => void;
+}) {
+  const closed = useAskList(runtime, CLOSED_QUERY, { names: false });
+  const archived = useAskList(runtime, ARCHIVED_QUERY, { names: false });
+  const audit = useAuditEntries(runtime.client);
+  const sources = [
+    {
+      entries: closed.list.rows.filter(row => row.type !== 'topic').map(closedEntry),
+      more: typeof closed.list.next === 'string',
+    },
+    { entries: archived.list.rows.map(archivedEntry), more: typeof archived.list.next === 'string' },
+    { entries: audit, more: false },
+  ];
+  const entries = mergeLog(sources);
+  const more = logHasMore(sources) && !closed.list.held;
+  const reading = closed.list.reading || archived.list.reading;
+  return (
+    <section aria-label="Log" className="fy-places__section" data-place-body="log">
+      <PlaceStatus
+        empty="Nothing in the Log yet."
+        list={{
+          ...closed.list,
+          complete: closed.list.complete && archived.list.complete,
+          failed: closed.list.failed || archived.list.failed,
+          reading,
+        }}
+        none={entries.length === 0}
+      />
+      <ul className="fy-asks__rows">
+        {entries.map(entry => (
+          <LogRow entry={entry} key={entry.key} onOpen={onOpen} />
+        ))}
+      </ul>
+      {more ? (
+        <button
+          className="fy-asks__more"
+          data-asks-more=""
+          disabled={reading}
+          onClick={() => {
+            if (typeof closed.list.next === 'string') closed.more();
+            if (typeof archived.list.next === 'string') archived.more();
+          }}
+          type="button"
+        >
+          Show more
+        </button>
+      ) : null}
+    </section>
+  );
+}

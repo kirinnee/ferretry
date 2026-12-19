@@ -2,6 +2,7 @@ import {
   AgendaActionRequestSchema,
   AgendaListSnapshotSchema,
   AgendaReadItemSchema,
+  AskDocumentReadSchema,
   AskDocumentSchema,
   callOnce,
   isMachineAgendaId,
@@ -75,7 +76,7 @@ export class RouteAgendaGateway implements IAgendaGateway {
     const answer = await this.client.call('GET /v1/ferrets/:ferretId/agenda/:id/document', {
       params: { ferretId, id },
     });
-    return z.strictObject({ document: AskDocumentSchema, etag: z.string() }).parse(answer);
+    return z.strictObject({ document: AskDocumentReadSchema, etag: z.string() }).parse(answer);
   }
 
   async putDocument(ferretId: string, id: string, document: AskDocument): Promise<DocumentPutResult> {

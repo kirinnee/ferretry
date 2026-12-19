@@ -36,6 +36,13 @@ export const SNOOZED_FILTER_SQL = `${SNOOZED_UNTIL_SQL} IS NOT NULL AND visibili
 /** The cards `tasks_dropped` holds: public, live, dropped. A dropped card reads as Done wherever it is stored (written once; the read repeats it). */
 export const DROPPED_FILTER_SQL = "visibility = 'public' AND archived_at IS NULL AND dropped = 1";
 
+/**
+ * The ask id inside a task's `topic` key (`<ferret>/<ask id>`): the text after the LAST `/`. Ask ids are unique on a machine, so the
+ * id alone names the topic whichever ferret wrote it. Frozen text like any statement of the schema; the read in `topic-activity.ts`
+ * repeats it so SQLite can prove the index serves it.
+ */
+export const TOPIC_ASK_SQL = "replace(topic, rtrim(topic, replace(topic, '/', '')), '')";
+
 export const BOARD_DB_SCHEMA: readonly string[] = [
   `CREATE TABLE tasks (
      id TEXT PRIMARY KEY, idk TEXT NOT NULL, project TEXT NOT NULL, category TEXT, lane TEXT NOT NULL,
@@ -101,4 +108,6 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   // filtered columns as trailing keys so the read is covering (as at `tasks_lane_count`). No backfill, nothing written.
   `CREATE INDEX tasks_dropped ON tasks (project, lane, visibility, dropped, archived_at)
      WHERE ${DROPPED_FILTER_SQL}`,
+  // Asks' topic pruning (appended): the tasks that name a topic, found by the ask id alone (the ferret in the key is whoever wrote it).
+  `CREATE INDEX tasks_topic_ask ON tasks (${TOPIC_ASK_SQL}) WHERE topic IS NOT NULL`,
 ];

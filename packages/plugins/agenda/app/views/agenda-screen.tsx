@@ -1,20 +1,22 @@
 /**
- * The `agenda` screen: this machine's asks in one list of three groups (G1). The page itself is this half's; the runtime (the
- * client, the ask store, the answers) is the half's one, shared with every view; the open ask's conversation is Conversation's
- * panel in the `agenda.conversation` slot. A push that opens `/agenda?ask=A3` shows that ask's own page.
+ * The `agenda` screen: this machine's four places (Requests, Inbox, Topics, Log), the place in the address (`?place=`). The page
+ * itself is this half's; the runtime (the client, the ask store, the answers) is the half's one, shared with every view; the open
+ * ask's conversation is Conversation's panel in the `agenda.conversation` slot. A push that opens `/agenda?ask=A3` shows that
+ * ask's own page.
  */
 
 import type { ScreenProps } from '@ferretry/kernel/manifest';
 import { useCallback } from 'react';
 import { AgendaBannerSlot } from '../features/agenda/agenda-banner-slot.tsx';
-import { AskListPage } from '../features/agenda/ask-list-page.tsx';
 import { AskPage } from '../features/agenda/ask-page.tsx';
+import { PlacesPage } from '../features/places/places-page.tsx';
 import { useItemOpened } from '../hooks/use-item-opened.tsx';
 import { AgendaClientContext } from '../lib/agenda-client-context.tsx';
 import type { AgendaFleet } from '../lib/agenda-fleet.ts';
 import { useAgendaLinks } from '../lib/agenda-links.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import { askFromSearch } from '../lib/ask-link.ts';
+import { type Place, placeFromSearch, placeHref } from '../lib/places.ts';
 import { useRouter } from '../shell.ts';
 
 export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) {
@@ -23,7 +25,9 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
     const { navigate } = useRouter();
     const links = useAgendaLinks();
     const itemOpened = useItemOpened({ daemon, client: runtime.client }, fleet);
-    const asked = askFromSearch(typeof window === 'undefined' ? '' : window.location.search);
+    const search = typeof window === 'undefined' ? '' : window.location.search;
+    const asked = askFromSearch(search);
+    const place = placeFromSearch(search);
     const back = useCallback(() => navigate(links.agenda(daemon), { replace: true }), [navigate, links]);
     const open = useCallback(
       (row: { readonly id: string }, ferret: string) => {
@@ -32,11 +36,29 @@ export function createAgendaScreen(runtime: AgendaRuntime, fleet?: AgendaFleet) 
       },
       [navigate, links, itemOpened],
     );
+    const openCard = useCallback(
+      (id: string) => {
+        const card = links.card(daemon, id);
+        if (card !== undefined) navigate(card);
+      },
+      [navigate, links],
+    );
+    const choose = useCallback(
+      (next: Place) => navigate(placeHref(links.agenda(daemon), next), { replace: true }),
+      [navigate, links],
+    );
     return (
       <AgendaClientContext.Provider value={runtime.client}>
         {itemOpened.host}
         {asked === null ? (
-          <AskListPage banner={<AgendaBannerSlot daemon={daemon} />} onOpen={open} runtime={runtime} />
+          <PlacesPage
+            banner={<AgendaBannerSlot daemon={daemon} />}
+            onOpen={open}
+            onOpenCard={openCard}
+            onPlace={choose}
+            place={place}
+            runtime={runtime}
+          />
         ) : (
           <AskPage ask={asked} onBack={back} runtime={runtime} />
         )}

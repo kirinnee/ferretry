@@ -1,0 +1,122 @@
+/* THE FOUR PLACES: tab strip, filters, search and the few row parts the shared ask row does not have. Tokens and kt- classes only. */
+.fy-places__nav {
+  display: flex;
+  gap: var(--gap-xs);
+  overflow-x: auto;
+}
+.fy-places__tab {
+  flex: 1 1 0;
+  justify-content: center;
+  min-height: 2.75rem;
+}
+.fy-places__count {
+  min-width: 1.25rem;
+  justify-content: center;
+}
+.fy-places__section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-sm);
+}
+.fy-places__filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-xs);
+}
+.fy-places__search {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs);
+}
+.fy-places__input,
+.fy-places__select {
+  min-height: 2.75rem;
+  padding-inline: var(--pad-control-x);
+  border: var(--stroke-control) solid var(--border-strong);
+  border-radius: var(--radius-input);
+  background: var(--surface);
+  color: var(--fg);
+  font-family: var(--font-ui);
+  font-size: var(--text-base);
+}
+.fy-inbox-row__foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--gap-sm);
+  padding: 0 var(--gap-md) var(--gap-sm);
+}
+.kt-badge.fy-topic-chip {
+  cursor: pointer;
+  text-transform: none;
+  letter-spacing: normal;
+  max-width: 60%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.fy-topic-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  margin-inline-end: var(--gap-xs);
+  border-radius: 50%;
+  background: var(--accent);
+  vertical-align: middle;
+}
+.fy-inbox-row > .fy-asks__status {
+  padding: 0 var(--gap-md) var(--gap-sm);
+}
+.fy-places__filters,
+.fy-places__group {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  min-width: 0;
+}
+.fy-places__group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-xs);
+}
+.fy-places__legend {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+/* Phone: the icon (with its count beside it) over the label, so four tabs fit 360 px and keep their icons. */
+.fy-places__tab {
+  flex-direction: column;
+  gap: 2px;
+  height: auto;
+  min-width: 0;
+  padding-inline: var(--gap-xs);
+}
+.fy-places__glyph {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
+}
+@media (min-width: 40rem) {
+  .fy-places__tab {
+    flex-direction: row;
+    gap: var(--gap-xs);
+    padding-inline: var(--pad-control-x);
+  }
+}
+.fy-places__filters .kt-tab {
+  padding-inline: var(--gap-sm);
+}
+/* The picked place and filter say so by weight and colour as well as by fill (the fill alone is faint in dark). */
+.fy-places__tab[aria-pressed='true'],
+.fy-places__filters .kt-tab[aria-pressed='true'],
+.fy-places__search .kt-tab[aria-pressed='true'] {
+  color: var(--fg);
+  font-weight: 600;
+}
+.fy-places__select {
+  min-height: 2.5rem;
+  font-size: var(--text-sm);
+}

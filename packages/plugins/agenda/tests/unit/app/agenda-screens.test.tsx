@@ -4,7 +4,7 @@
  */
 
 import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
-import { ensureDom, type Mounted, mount, WithAppHooks } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, WithAppHooks } from '@ferretry/app/testing';
 import type { PluginClient, ScreenProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { AGENDA_ITEM_OPENED_HOOK } from '../../../contract/app-hooks.ts';
@@ -14,7 +14,7 @@ import { createSurfaces, deviceSettingsPanels } from '../../../app/views/surface
 import { AgendaFleet, fleetIn } from '../../../app/lib/agenda-fleet.ts';
 import { NotificationMutePanel } from '../../../app/views/notification-mute-panel.tsx';
 import { askWorld, full, page, row } from '../../support/app/ask-world.ts';
-import { AGENDA_SCREENS, click, goTo, Shell, here, spin, tableOf } from '../../support/app/agenda-mount.tsx';
+import { AGENDA_SCREENS, click, goTo, Shell, here, spin, tableOf, typeInto } from '../../support/app/agenda-mount.tsx';
 
 ensureDom();
 
@@ -169,5 +169,49 @@ describe('the surfaces', () => {
 
   it('keeps the notification mute panel for the device’s own settings', () => {
     expect(deviceSettingsPanels['notification-mute']).toBe(NotificationMutePanel);
+  });
+});
+
+describe('the Agenda screen’s places', () => {
+  it('names the place in the address: a tab is a replace of ?place=, and the Inbox is the bare page', async () => {
+    const table = tableOf(world(), DAEMON);
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(<Screen {...screenProps()} />);
+    await click(root, '[data-places-nav] [data-place="log"]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda?place=log`);
+    expect(root.querySelector('[data-current-place="log"]')).not.toBeNull();
+    await click(root, '[data-places-nav] [data-place="inbox"]');
+    expect(here()).toBe(`/d/${DAEMON}/agenda`);
+  });
+
+  it('opens a task a search found only when Board is installed', async () => {
+    const w = world();
+    w.daemon.routes = {
+      'GET /v1/search': () => ({
+        hits: [
+          {
+            kind: 'card',
+            id: 'F3',
+            ferret: null,
+            title: 'A task',
+            state: 'open',
+            standing: 'Doing',
+            match: { line: '' },
+          },
+        ],
+        total: 1,
+        indexed: { cards: 1, asks: 0 },
+      }),
+    };
+    const table = tableOf(w, DAEMON);
+    const Screen = createAgendaScreen(table.runtime);
+    const root = await draw(<Screen {...screenProps()} />);
+    await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'task');
+    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await spin();
+    const before = here();
+    await click(root, '[data-hit="card:F3"] button');
+    // No Board screen is declared in this shell: the link is nothing and the address does not move.
+    expect(here()).toBe(before);
   });
 });

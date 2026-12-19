@@ -108,7 +108,8 @@ export async function phoneWorld(options: WorldOptions = {}) {
     page: { pageId: 'p1', read: oktaRead() } as { pageId: string; read: PushNumberRead } | undefined,
     terminal: terminalSeen() as ObserveResult,
     steered: options.steered ?? (() => false),
-    openCards: [] as { ferret: string; id: string }[],
+    /** The cards the fake Asks has open: `approval` is the approval id its key names (the card's own id when none). */
+    openCards: [] as { ferret: string; id: string; approval?: string }[],
     cardFails: undefined as string | undefined,
     pushFails: false,
     clearFails: false,
@@ -148,7 +149,10 @@ export async function phoneWorld(options: WorldOptions = {}) {
       close: async (ferret, id, reason) => {
         closed.push({ ferret, id, reason });
       },
-      open: async () => state.openCards,
+      sweep: async held => {
+        for (const card of state.openCards)
+          if (!held(card.approval ?? card.id)) closed.push({ ferret: card.ferret, id: card.id, reason: 'source-gone' });
+      },
     },
     push: {
       push: async (ferret, askId, approval) => {

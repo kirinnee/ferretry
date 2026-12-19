@@ -1,0 +1,51 @@
+/** The four places as one tab strip. Requests and Inbox wear different icons (two groups you tell apart by eye). */
+
+import { BellRing, Inbox, Layers, ScrollText } from 'lucide-react';
+import type { ReactNode } from 'react';
+import { PLACE_LABELS, PLACES, type Place } from '../../lib/places.ts';
+
+const ICONS: Readonly<Record<Place, ReactNode>> = {
+  requests: <BellRing aria-hidden="true" size={16} />,
+  inbox: <Inbox aria-hidden="true" size={16} />,
+  topics: <Layers aria-hidden="true" size={16} />,
+  log: <ScrollText aria-hidden="true" size={16} />,
+};
+
+export function PlacesNav({
+  place,
+  counts,
+  onPlace,
+}: {
+  readonly place: Place;
+  /** The number on a place's tab, from the list the page already holds: a place with none shows no badge. */
+  readonly counts: Readonly<Partial<Record<Place, number>>>;
+  readonly onPlace: (place: Place) => void;
+}) {
+  return (
+    <nav aria-label="Places" className="fy-places__nav" data-places-nav="">
+      {PLACES.map(each => {
+        const count = counts[each] ?? 0;
+        return (
+          <button
+            aria-pressed={each === place}
+            className="kt-tab fy-places__tab"
+            data-place={each}
+            key={each}
+            onClick={() => onPlace(each)}
+            type="button"
+          >
+            <span className="fy-places__glyph">
+              {ICONS[each]}
+              {count > 0 ? (
+                <span className="kt-badge fy-places__count" data-place-count="">
+                  {count}
+                </span>
+              ) : null}
+            </span>
+            <span>{PLACE_LABELS[each]}</span>
+          </button>
+        );
+      })}
+    </nav>
+  );
+}

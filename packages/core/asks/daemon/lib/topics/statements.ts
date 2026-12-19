@@ -1,0 +1,329 @@
+import { createHash } from 'node:crypto';
+import type { Statement } from '@ferretry/kernel/worker-db';
+import type { RaiseParsed } from '../../../contract/v2/index.ts';
+import type { Plan } from '../store/queries.ts';
+import { MAX_VERSIONS, insertAsk, insertKey } from '../store/statements.ts';
+import { summaryOf } from '../store/rows.ts';
+
+/** What the two objects write: the ask row's own columns, and the document the row has no column for. */
+export interface ObjectWrite {
+  readonly kind: 'topic' | 'agenda';
+  readonly title: string;
+  readonly premise: string;
+  readonly context: string;
+  /** The part with no column: a topic's tabs, an agenda's whereWeAre, rounds and links (JSON). */
+  readonly document: unknown;
+  readonly topicId: number | null;
+  readonly urgency: number;
+}
+
+/**
+ * The most one topic or agenda may weigh once stored: 768 KiB, three quarters of the 1 MiB a point read may carry back (the worker
+ * refuses a larger answer with `too-large`). It is measured on what the store would read back, JSON inside JSON, so quotes and
+ * control characters count at their escaped size, and a write that does not fit is refused before it is committed: nothing is ever
+ * stored that cannot be read again. A list never reads a document (see {@link planAgendasOf}), so the 256 KiB page cap never meets one.
+ */
+export const MAX_OBJECT_BYTES = 768 * 1024;
+
+/** The JSON bytes the store's reads of this write would carry: the object row and the version row, each as a one-row answer. */
+const storedBytes = (write: ObjectWrite, at: string): number => {
+  const body = JSON.stringify(write.document);
+  const version = JSON.stringify({
+    title: write.title,
+    why: write.premise,
+    context: write.context,
+    document: write.document,
+  });
+  const object = JSON.stringify([
+    { ask_id: 999_999_999_999, topic_id: 999_999_999_999, body_json: body, updated_at: at },
+  ]);
+  const versioned = JSON.stringify([{ v: MAX_VERSIONS, at, summary: summaryOf(write.premise), content_json: version }]);
+  return Math.max(Buffer.byteLength(object), Buffer.byteLength(versioned));
+};
+
+/** The sentence a write too large to read back is refused with, or `undefined`. */
+export const sizeProblem = (write: ObjectWrite, at: string): string | undefined => {
+  const bytes = storedBytes(write, at);
+  return bytes <= MAX_OBJECT_BYTES
+    ? undefined
+    : `this ${write.kind} would weigh ${Math.ceil(bytes / 1024)} KiB once stored and one may weigh at most ${MAX_OBJECT_BYTES / 1024} KiB: shorten it`;
+};
+
+/** The type of an agenda's current action (the last round's), kept in a column so a list never reads a document. */
+const actionOf = (write: ObjectWrite): string | null =>
+  write.kind === 'agenda'
+    ? ((write.document as { rounds: readonly { action: { type: string } }[] }).rounds.at(-1)?.action.type ?? null)
+    : null;
+
+/** The hash a whole write is compared by: an identical document is a no-op (no version, whatever its etag). */
+export const wordingOfObject = (write: ObjectWrite): string =>
+  createHash('sha256')
+    .update(JSON.stringify([write.kind, write.title, write.premise, write.context, write.document, write.topicId]))
+    .digest('hex');
+
+const asRaise = (
+  write: ObjectWrite,
+  who: { readonly from?: string; readonly raisedBy: 'human' | 'agent' | 'daemon' },
+): RaiseParsed => ({
+  kind: write.kind,
+  title: write.title,
+  why: write.premise,
+  ...(write.context === '' ? {} : { context: write.context }),
+  urgency: write.urgency,
+  about: { kind: 'machine' },
+  ...(who.from === undefined ? {} : { from: who.from }),
+  raisedBy: who.raisedBy,
+});
+
+/**
+ * A new topic or agenda: the ask row (the one INSERT every ask has, so the per-ferret cap of open asks applies to an agenda and
+ * never to a topic), the wording the whole-write compares, the topic's resting turn (a topic is nobody's to answer) and the document.
+ */
+export function insertObject(input: {
+  readonly id: number;
+  readonly write: ObjectWrite;
+  readonly raiser: string;
+  readonly from?: string;
+  readonly raisedBy: 'human' | 'agent' | 'daemon';
+  readonly at: string;
+  /** The raise key this object is found by (a one-off request's), unique per raiser. */
+  readonly raiseKey?: string;
+}): Statement[] {
+  const { id, write, at } = input;
+  return [
+    insertAsk({ id, input: asRaise(write, input), raiser: input.raiser, raiseKey: input.raiseKey ?? null, at }),
+    {
+      sql: 'UPDATE asks SET wording = ?, waiting = ? WHERE id = ?',
+      params: [wordingOfObject(write), write.kind === 'topic' ? 'ferret' : 'owner', id],
+      expectChanges: 1,
+    },
+    {
+      sql: 'INSERT INTO ask_objects (ask_id, topic_id, body_json, updated_at, action) VALUES (?, ?, ?, ?, ?)',
+      params: [id, write.topicId, JSON.stringify(write.document), at, actionOf(write)],
+      expectChanges: 1,
+    },
+    ...versionOf(id, 1, at, write),
+    ...(input.raiseKey === undefined ? [] : [insertKey(input.raiser, input.raiseKey, id)]),
+  ];
+}
+
+/** The words of one version (what the Log reads: an old premise moves there when the topic is rewritten). */
+function versionOf(id: number, version: number, at: string, write: ObjectWrite): Statement[] {
+  return [
+    {
+      sql: 'INSERT INTO ask_versions (ask_id, v, at, summary, content_json) VALUES (?, ?, ?, ?, ?)',
+      params: [
+        id,
+        version,
+        at,
+        summaryOf(write.premise),
+        JSON.stringify({ title: write.title, why: write.premise, context: write.context, document: write.document }),
+      ],
+    },
+    { sql: 'DELETE FROM ask_versions WHERE ask_id = ? AND v <= ?', params: [id, version - MAX_VERSIONS] },
+  ];
+}
+
+/**
+ * The whole write of an existing object: the row, the document and a new version, only when nobody moved it first. `reopen` brings
+ * back what was parked: an archived topic is open again, and an answered agenda whose thread moved on waits for its owner again.
+ */
+export function rewriteObject(input: {
+  readonly id: number;
+  readonly version: number;
+  readonly write: ObjectWrite;
+  readonly reopen: boolean;
+  readonly at: string;
+}): Statement[] {
+  const { id, version, write, at } = input;
+  // A topic written again after it was archived is back as of now (`closed_at` then says when, so the pruning's clock restarts); an
+  // agenda whose thread moves on is open and waits for its owner again.
+  const reopening = input.reopen
+    ? ", state = 'open', waiting = " +
+      (write.kind === 'topic' ? "'ferret', closed_at = ?" : "'owner', closed_at = NULL") +
+      ', close_reason = NULL, answer_json = NULL, answered_by = NULL, snoozed_until = NULL'
+    : '';
+  return [
+    {
+      sql: `UPDATE asks SET title = ?, why = ?, context = ?, urgency = ?, summary = ?, wording = ?, version = version + 1${reopening}
+            WHERE id = ? AND version = ? AND kind = ?`,
+      params: [
+        write.title,
+        write.premise,
+        write.context === '' ? null : write.context,
+        write.urgency,
+        summaryOf(write.premise),
+        wordingOfObject(write),
+        ...(input.reopen && write.kind === 'topic' ? [at] : []),
+        id,
+        version,
+        write.kind,
+      ],
+      expectChanges: 1,
+    },
+    {
+      // An answer that is being applied holds the round: a rewrite that raced it changes nothing and the whole write is refused.
+      sql: 'UPDATE ask_objects SET body_json = ?, updated_at = ?, action = ? WHERE ask_id = ? AND answering IS NULL',
+      params: [JSON.stringify(write.document), at, actionOf(write), id],
+      expectChanges: 1,
+    },
+    ...versionOf(id, version + 1, at, write),
+  ];
+}
+
+/**
+ * The round's answer is being applied: written under the ask's queue BEFORE the raiser's `apply` starts, only while the agenda is still open
+ * at the version the answer was read at. Changes no row (and so refuses the act) when it is not.
+ */
+export const markAnswering = (id: number, version: number, mark: string): Statement => ({
+  sql: `UPDATE ask_objects SET answering = ? WHERE ask_id = ?
+        AND EXISTS (SELECT 1 FROM asks WHERE id = ? AND state = 'open' AND version = ?)`,
+  params: [mark, id, id, version],
+  expectChanges: 1,
+});
+
+/** The answer was recorded or refused: the round is not answering any more. `attempt` limits it to the attempt that set it. */
+export const clearAnswering = (id: number, attempt?: string): Statement => ({
+  sql:
+    attempt === undefined
+      ? 'UPDATE ask_objects SET answering = NULL WHERE ask_id = ?'
+      : "UPDATE ask_objects SET answering = NULL WHERE ask_id = ? AND json_extract(answering, '$.attempt') = ?",
+  params: attempt === undefined ? [id] : [id, attempt],
+});
+
+/** The last time anything happened on a topic: its last agenda to close (else its own last write), or when it was last brought back. */
+const LAST_ACTIVITY_SQL = `max(
+    COALESCE((SELECT max(a.closed_at) FROM ask_objects c INDEXED BY ask_objects_topic JOIN asks a ON a.id = c.ask_id WHERE c.topic_id = t.id), o.updated_at),
+    COALESCE(t.closed_at, ''))`;
+
+/**
+ * Parks a topic nothing runs on: it leaves the open list and stays readable and searchable (nothing is deleted). The write
+ * decides AGAIN, inside its own transaction, with what it holds then: a topic that was written after the job listed it (its `version`
+ * is not the one the list saw), an agenda opened meanwhile, and a topic whose last activity is newer than `cutoff` (an agenda answered
+ * after the listing) each refuse it, so a stale list never archives.
+ */
+export const archiveTopic = (id: number, at: string, cutoff: string, version: number): Statement => ({
+  sql: `UPDATE asks AS t SET state = 'archived', closed_at = ?, version = version + 1
+        WHERE t.id = ? AND t.kind = 'topic' AND t.state = 'open' AND t.version = ?
+        AND NOT EXISTS (SELECT 1 FROM ask_objects c INDEXED BY ask_objects_topic JOIN asks a ON a.id = c.ask_id WHERE c.topic_id = t.id AND a.state = 'open')
+        AND (SELECT ${LAST_ACTIVITY_SQL} FROM ask_objects o WHERE o.ask_id = t.id) <= ?`,
+  params: [at, id, version, cutoff],
+  expectChanges: 1,
+});
+
+/**
+ * An agenda written on a topic brings the topic back in the same transaction: an archived topic is open again (its version moves, so
+ * a reader's etag is refused), an open one is left as it is. Changes no row when the topic is gone or is no topic, which refuses the write.
+ */
+export const wakeTopic = (id: number, at: string): Statement => ({
+  sql: `UPDATE asks SET closed_at = CASE WHEN state = 'archived' THEN ? ELSE closed_at END,
+          version = version + CASE WHEN state = 'archived' THEN 1 ELSE 0 END, state = 'open'
+        WHERE id = ? AND kind = 'topic' AND state IN ('open', 'archived')`,
+  params: [at, id],
+  expectChanges: 1,
+});
+
+// ─── reads ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface ObjectDb {
+  readonly ask_id: number;
+  readonly topic_id: number | null;
+  readonly body_json: string;
+  readonly updated_at: string;
+  /** The answer being applied to the current round (JSON), or null: see {@link markAnswering}. */
+  readonly answering: string | null;
+}
+
+/**
+ * What a whole write gave the tabs of an OLD item (it holds only a tab's name and body): the id, title and type each tab was written
+ * with, kept in the item's own `ask_objects` row (no topic, no action: it is no agenda and no topic, only the projection), so the
+ * next read of the item as a topic gives the accepted document back.
+ */
+export interface ProjectedTab {
+  readonly id: string;
+  readonly title: string;
+  readonly type: string;
+}
+
+/** The projection an object row holds (none when the item was never written whole as a topic). */
+export const projectionOf = (object: Pick<ObjectDb, 'body_json'> | undefined): readonly ProjectedTab[] =>
+  object === undefined ? [] : (JSON.parse(object.body_json) as { tabs: readonly ProjectedTab[] }).tabs;
+
+/** Records the projection of an old item, replacing the one before. */
+export const writeProjection = (id: number, tabs: readonly ProjectedTab[], at: string): Statement => ({
+  sql: `INSERT INTO ask_objects (ask_id, topic_id, body_json, updated_at) VALUES (?, NULL, ?, ?)
+        ON CONFLICT (ask_id) DO UPDATE SET body_json = excluded.body_json, updated_at = excluded.updated_at`,
+  params: [id, JSON.stringify({ tabs }), at],
+  expectChanges: 1,
+});
+
+/** An object's document, by primary key. */
+export const planObject = (id: number): Plan => ({
+  sql: 'SELECT ask_id, topic_id, body_json, updated_at, answering FROM ask_objects WHERE ask_id = ? LIMIT 1',
+  params: [id],
+});
+
+/**
+ * The agendas on a topic, newest first, one page (`ask_objects_topic`, each joined to its ask by primary key). A LIST ROW is summary
+ * columns and the current action's type (a column of its own): never a document, so a page weighs rows, not what they hold.
+ * `state` is one state, or `closed` for every state but `open`; `before` is the id the page goes on from (keyset).
+ */
+export const planAgendasOf = (topicId: number, state: string | undefined, limit: number, before?: number): Plan => ({
+  sql: `SELECT a.id, a.title, a.state, a.waiting, a.urgency, a.raised_at, a.snoozed_until, o.action
+        FROM ask_objects o INDEXED BY ask_objects_topic JOIN asks a ON a.id = o.ask_id
+        WHERE o.topic_id = ?${state === undefined ? '' : state === 'closed' ? " AND a.state <> 'open'" : ' AND a.state = ?'}${before === undefined ? '' : ' AND o.ask_id < ?'}
+        ORDER BY o.ask_id DESC LIMIT ?`,
+  params: [
+    topicId,
+    ...(state === undefined || state === 'closed' ? [] : [state]),
+    ...(before === undefined ? [] : [before]),
+    limit,
+  ],
+});
+
+/**
+ * The topics nothing keeps open, oldest first: open, with no open agenda, whose last agenda closed (or, with none
+ * ever, which was last written) at or before the cutoff. `asks_topics` bounds the walk to the topics, never to every ask.
+ */
+export const planDueTopics = (cutoff: string, limit: number): Plan => ({
+  sql: `SELECT id, due, version FROM (
+          SELECT t.id AS id, t.version AS version, ${LAST_ACTIVITY_SQL} AS due
+          FROM asks t INDEXED BY asks_topics JOIN ask_objects o ON o.ask_id = t.id
+          WHERE t.state = 'open' AND t.kind = 'topic'
+            AND NOT EXISTS (SELECT 1 FROM ask_objects c INDEXED BY ask_objects_topic JOIN asks a ON a.id = c.ask_id WHERE c.topic_id = t.id AND a.state = 'open')
+        ) WHERE due <= ? ORDER BY due, id LIMIT ?`,
+  params: [cutoff, limit],
+});
+
+/**
+ * The archive's second activity read is still owed: written in the archive's own transaction (no row changed refuses it). `mark` is a
+ * value no earlier mark has (the instant plus a random suffix), so the reader of THIS mark is the only one that can clear it.
+ */
+export const markVerifyPending = (id: number, mark: string): Statement => ({
+  sql: 'UPDATE ask_objects SET verify_pending = ? WHERE ask_id = ?',
+  params: [mark, id],
+  expectChanges: 1,
+});
+
+/** The topic came back: nothing is owed, whatever mark was there (a reopen is the one writer that may clear another reader's mark). */
+export const clearVerifyPending = (id: number): Statement => ({
+  sql: 'UPDATE ask_objects SET verify_pending = NULL WHERE ask_id = ?',
+  params: [id],
+});
+
+/**
+ * The second activity read of THIS mark finished idle: clears it only if it is still the mark that read was given. A mark a later touch wrote
+ * (work attached while the read was in flight) is another reader's and stays, so the next reconcile pass reads it again. No row changed is no error.
+ */
+export const clearVerifyMark = (id: number, mark: string): Statement => ({
+  sql: 'UPDATE ask_objects SET verify_pending = NULL WHERE ask_id = ? AND verify_pending = ?',
+  params: [id, mark],
+});
+
+/** The archived topics whose second activity read was interrupted, by id: an indexed range over the marked rows only. */
+export const planVerifyPending = (after: number): Plan => ({
+  sql: `SELECT o.ask_id AS id, o.verify_pending AS mark FROM ask_objects o INDEXED BY ask_objects_verify JOIN asks t ON t.id = o.ask_id
+        WHERE o.verify_pending IS NOT NULL AND o.ask_id > ? AND t.kind = 'topic' AND t.state = 'archived'
+        ORDER BY o.ask_id LIMIT 200`,
+  params: [after],
+});

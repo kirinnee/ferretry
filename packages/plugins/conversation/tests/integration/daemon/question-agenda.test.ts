@@ -434,7 +434,7 @@ const ferretsOf = (panes: Record<string, Pane | undefined>) => ({
   harness: async (id: string) => panes[id]?.harness,
 });
 
-const answerOn = (entry: string, values: Record<string, string>, text?: string): ApplyingAnswer => ({
+const answerOn = (entry: string, values: Record<string, string | string[]>, text?: string): ApplyingAnswer => ({
   answerId: 'an_0123456789abcdef01234567' as ApplyingAnswer['answerId'],
   ask: 'A1' as AskId,
   by: 'host',
@@ -459,6 +459,26 @@ describe("an answer on the Agenda is typed into the ferret's own question form",
     expect(d.stored()).toBeUndefined();
     // The drive did not close the card: the Agenda records the answer and resolves it.
     expect(w.asks.open()).toHaveLength(1);
+  });
+
+  test('a pick-many answer that arrives as a list is typed as its picks joined, at this edge only', async () => {
+    const pane = new Pane();
+    const w = world();
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    w.files.set('cody/question.json', FORM);
+
+    expect(await d.half.applyQuestionAnswer(answerOn('cody:t1', { '1': ['No'] }))).toBe('applied');
+    expect(pane.keys).toEqual(['Down', 'Enter']);
+  });
+
+  test('a typed reply with no values at all is still the words of the form', async () => {
+    const pane = new Pane();
+    const w = world();
+    const d = daemon({ ...w, ferrets: ferretsOf({ cody: pane }) });
+    w.files.set('cody/question.json', FORM);
+    const { values: _none, ...bare } = answerOn('cody:t1', {}, 'No').answer;
+
+    expect(await d.half.applyQuestionAnswer({ ...answerOn('cody:t1', {}, 'No'), answer: bare })).toBe('applied');
   });
 
   test("an answer to another ferret's question with the same tool id reaches that ferret only", async () => {

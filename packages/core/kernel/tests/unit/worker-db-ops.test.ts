@@ -14,6 +14,7 @@ import {
   changesSince,
   mutate,
   readRows,
+  readTx,
   releaseOutbox,
   settleRequest,
   schemaHash,
@@ -262,6 +263,69 @@ describe('worker-db reads: caps and the LIMIT lint', () => {
 
   test('a page read without a LIMIT is refused', () => {
     expect(failure(() => readRows(fresh(), 'SELECT * FROM cards', [], 'page'))).toMatchObject({ kind: 'failed' });
+  });
+});
+
+describe('worker-db read transactions: several reads, one moment', () => {
+  const step = (sql: string, params: unknown[] = [], shape: 'point' | 'page' = 'point') => ({ sql, params, shape });
+
+  test('the reads come back in the order asked, in one transaction', () => {
+    const db = fresh();
+    db.run('INSERT INTO cards VALUES (?, ?)', ['a', 'one']);
+    let open = 0;
+    const seen: number[] = [];
+    const spy: SqliteHandle = {
+      ...db,
+      query: (sql, params) => {
+        seen.push(open);
+        return db.query(sql, params);
+      },
+      transaction: fn => {
+        open += 1;
+        try {
+          return db.transaction(fn);
+        } finally {
+          open -= 1;
+        }
+      },
+    };
+    expect(
+      readTx(spy, [
+        step('SELECT title FROM cards WHERE id = ?', ['a']),
+        step('SELECT id FROM cards LIMIT 5', [], 'page'),
+      ]),
+    ).toEqual([[{ title: 'one' }], [{ id: 'a' }]]);
+    expect(seen).toEqual([1, 1]);
+  });
+
+  test('a step that fails fails the call, and so does too many steps', () => {
+    const db = fresh();
+    expect(failure(() => readTx(db, [step('SELECT 1 AS one'), step('SELECT * FROM cards', [], 'page')]))).toMatchObject(
+      {
+        kind: 'failed',
+      },
+    );
+    expect(
+      failure(() =>
+        readTx(
+          db,
+          Array.from({ length: DB_LIMITS.readTxSteps + 1 }, () => step('SELECT 1')),
+        ),
+      ),
+    ).toMatchObject({
+      kind: 'failed',
+      message: expect.stringContaining(String(DB_LIMITS.readTxSteps)),
+    });
+  });
+
+  test('the worker answers a readTx without the whole-answer cap: each read has its own', () => {
+    const db = fresh();
+    db.run('INSERT INTO cards VALUES (?, ?)', ['a', 'x'.repeat(600_000)]);
+    const steps = [step('SELECT title FROM cards'), step('SELECT title FROM cards')];
+    const request = { id: 1, at: T0, startedAt: 10_000, deadlineMs: 2_000, op: 'readTx', steps } as WireRequest;
+    const answered = answerRequest(db, request, 12_000);
+    expect(answered).toMatchObject({ ok: true });
+    expect(JSON.stringify(answered).length).toBeGreaterThan(DB_LIMITS.answerCapBytes);
   });
 });
 

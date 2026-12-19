@@ -5,7 +5,7 @@
  */
 
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
-import { type AskQuery } from '../lib/ask-find.ts';
+import type { AskQuery } from '../lib/ask-find.ts';
 import type { AskList } from '../lib/ask-store.ts';
 import type { AgendaRuntime } from '../lib/agenda-runtime.ts';
 import type { FerretName } from '../lib/ferret-names.ts';
@@ -23,7 +23,10 @@ export interface ShownAskList {
 export function useAskList(
   runtime: AgendaRuntime,
   query: AskQuery,
-  options: { readonly names?: boolean } = {},
+  options: {
+    readonly names?: boolean /** `false`: not read yet (a list the page needs only after its first screen has drawn). */;
+    readonly enabled?: boolean;
+  } = {},
 ): ShownAskList {
   const { store, names, client, connection } = runtime;
   const daemon = connection.daemonId;
@@ -36,6 +39,7 @@ export function useAskList(
   const queryText = JSON.stringify(query);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the query is compared by value (`queryText`)
   useEffect(() => {
+    if (options.enabled === false) return;
     let live = true;
     // The screen shows this list: it is re-read after every change for as long as it is mounted, then held and forgotten.
     const release = store.retain(daemon, query);
@@ -50,7 +54,7 @@ export function useAskList(
       release();
     };
     // The query is compared by value: a new object of the same query is not a new read.
-  }, [store, daemon, client, queryText, names, options.names]);
+  }, [store, daemon, client, queryText, names, options.names, options.enabled]);
   // biome-ignore lint/correctness/useExhaustiveDependencies: the query is compared by value (`queryText`)
   const more = useCallback(() => void store.more(daemon, client, query), [store, daemon, client, queryText]);
   return { list, names: known, more };
