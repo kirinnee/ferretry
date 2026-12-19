@@ -87,6 +87,17 @@ export interface UseLimits {
 const NO_USE_LIMITS: UseLimits = { limits: NO_LIMITS, proof: NO_PROOF, refusals: IGNORE_REFUSALS };
 
 /**
+ * Variables that make a PROVEN program load code the caller chose (the dynamic loader's preload and search path, the
+ * C library's converter, locale and message-catalog paths). Proving which file runs says nothing once the caller can
+ * inject a library into it, so a secret limited to programs refuses a run that sets one.
+ */
+const LOADER_VARIABLE = /^(?:LD_.*|DYLD_.*|GCONV_PATH|LOCPATH|NLSPATH|GLIBC_TUNABLES)$/u;
+
+/** The first variable of `env` that the loader reads, if any. Its NAME only, never a value. */
+const loaderVariableIn = (env: Readonly<Record<string, string>>): string | undefined =>
+  Object.keys(env).find(name => LOADER_VARIABLE.test(name));
+
+/**
  * Runs one command with secrets in its environment and returns its scrubbed output.
  *
  * Every string that leaves here has been through `redactOutput`, INCLUDING the case where the
@@ -135,11 +146,21 @@ export class SecretUseService {
       admission.proven === undefined ? request.command : [admission.proven.path, ...request.command.slice(1)];
     const values = await this.vault.values();
     const named: readonly SecretName[] = request.secrets;
-    const environment = resolveChildEnvironment(
-      named,
-      { ...earnedRecipes(await this.recipes.read(), named), ...request.env },
-      values,
-    );
+    const asked = { ...earnedRecipes(await this.recipes.read(), named), ...request.env };
+    // A PROVEN program is only the program the owner listed while the caller cannot make it load other code: the
+    // recipes' variables are merged in first, so a recipe cannot smuggle one in either.
+    const loader = admission.proven === undefined ? undefined : loaderVariableIn(asked);
+    if (loader !== undefined) {
+      const why = `${loader} cannot be set for a program-limited secret: it makes the program load code the caller chose, so nothing was run`;
+      this.limited.refusals.refused({
+        secret: secretsNamedBy(request)[0] ?? ('' as SecretName),
+        kind: 'program',
+        target: loader,
+        why,
+      });
+      throw new SecretUseError('secret_limited', why);
+    }
+    const environment = resolveChildEnvironment(named, asked, values);
     // Keep the injected snapshot even if the vault rotates during the child. It joins current,
     // contributed and typed values BEFORE any of them can rewrite the original output.
     const injected = namedMasks(values);

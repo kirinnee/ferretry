@@ -100,6 +100,32 @@ export function refuseHost(
   return refusal.why;
 }
 
+/**
+ * The outbound half for a use that names NO destination (`kernel.secrets.resolve` hands the value to plugin code, which
+ * may send it anywhere): a secret with a host list is refused; one with no list, or no limits, proceeds. Fail closed.
+ */
+export function refuseUnnamedHost(
+  limits: SecretLimitsSource,
+  refusals: LimitRefusals,
+  name: SecretName,
+): string | undefined {
+  const answer = limits.of(name);
+  const refusal: LimitRefusal | undefined =
+    answer.kind === 'unreadable'
+      ? { secret: name, kind: 'unreadable', target: '(no host named)', why: limitsUnreadable(name) }
+      : answer.limits.hosts.length === 0
+        ? undefined
+        : {
+            secret: name,
+            kind: 'host',
+            target: '(no host named)',
+            why: `${name} may only be sent to ${answer.limits.hosts.join(', ')}, and this use names no host (the secret's host limit)`,
+          };
+  if (refusal === undefined) return undefined;
+  refusals.refused(refusal);
+  return refusal.why;
+}
+
 /** What admitting one run answered: go ahead (running `path` when a program was proven), or the sentence that refuses. */
 export type UseAdmission =
   | { readonly kind: 'admitted'; readonly proven?: ProvenProgram }

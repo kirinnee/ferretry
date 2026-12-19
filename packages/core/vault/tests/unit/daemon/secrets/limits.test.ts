@@ -16,12 +16,14 @@ import { ConfigSecretLimits } from '../../../../daemon/adapters/secrets/config-s
 import { KernelProgramProof } from '../../../../daemon/adapters/secrets/kernel-program-proof.ts';
 import { OutboundProviderAuthorizer } from '../../../../daemon/lib/secrets/authorizer.ts';
 import { ChildEnvironments } from '../../../../daemon/lib/secrets/child-environments.ts';
-import type {
-  LimitRefusal,
-  LimitsAnswer,
-  ProgramProof,
-  ProvenProgram,
-  SecretLimitsSource,
+import {
+  type LimitRefusal,
+  type LimitsAnswer,
+  type ProgramProof,
+  type ProvenProgram,
+  refuseHost,
+  refuseUnnamedHost,
+  type SecretLimitsSource,
 } from '../../../../daemon/lib/secrets/limits.ts';
 import { NO_RECIPES, SecretUseError, SecretUseService } from '../../../../daemon/lib/secrets/use.ts';
 import { SecretDirectory, SecretVault } from '../../../../daemon/lib/secrets/vault.ts';
@@ -205,6 +207,64 @@ describe('a secret limited to programs', () => {
     should(runner.spec).be.undefined();
   });
 
+  it('refuses a loader variable in the request env for a proven program, by variable name, before anything runs', async () => {
+    for (const variable of [
+      'LD_PRELOAD',
+      'LD_LIBRARY_PATH',
+      'DYLD_INSERT_LIBRARIES',
+      'GCONV_PATH',
+      'LOCPATH',
+      'NLSPATH',
+    ]) {
+      const { events, refusals } = sink();
+      const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl'), refusals);
+
+      const failure = await uses.run(run(['curl', '-s'], { [variable]: '/home/u/evil.so' })).then(
+        () => undefined,
+        error => error,
+      );
+
+      should((failure as SecretUseError).refusal).equal('secret_limited');
+      should((failure as SecretUseError).message)
+        .containEql(variable)
+        .and.not.containEql('evil.so');
+      should(runner.spec).be.undefined();
+      should(events.map(event => [event.secret, event.kind, event.target])).deepEqual([[NAME, 'program', variable]]);
+      should(JSON.stringify(events) + (failure as Error).message).not.containEql(VALUE);
+    }
+  });
+
+  it('also refuses a loader variable that an operator recipe merges in', async () => {
+    const documents = new MemorySecretDocuments();
+    const cipher = new FakeSecretCipher();
+    await new SecretDirectory(documents, cipher, CLOCK).put(NAME, VALUE);
+    const runner = new EchoSecretChildRunner(environments, () => 'ok');
+    const uses = new SecretUseService(
+      new SecretVault(documents, cipher),
+      runner,
+      environments,
+      { read: async () => ({ LD_PRELOAD: '${secret:' + NAME + '}' }) },
+      undefined,
+      { limits: curlOnly, proof: proving('/usr/bin/curl'), refusals: sink().refusals },
+    );
+
+    const failure = await uses.run(run(['curl'])).then(
+      () => undefined,
+      error => error,
+    );
+
+    should((failure as SecretUseError).refusal).equal('secret_limited');
+    should(runner.spec).be.undefined();
+  });
+
+  it('leaves a loader variable alone for a secret with no program limit (empty = any)', async () => {
+    const { uses, runner } = await service(limitsOf({}), proving('/usr/bin/curl'));
+
+    await uses.run(run(['curl'], { LD_LIBRARY_PATH: '/opt/lib' }));
+
+    should(runner.spec?.command).deepEqual(['curl']);
+  });
+
   it('refuses when the program cannot be proven (fail closed)', async () => {
     const { uses, runner } = await service(curlOnly, { prove: async () => undefined });
 
@@ -269,6 +329,29 @@ describe('a secret limited to programs', () => {
     should((failure as SecretUseError).refusal).equal('secret_limited');
     should((failure as SecretUseError).message).containEql('limits file cannot be read');
     should(runner.spec).be.undefined();
+  });
+});
+
+describe("a secret's host limit on the kernel's own send path (mayGoTo)", () => {
+  const listed = limitsOf({ [NAME]: { hosts: ['api.groq.com'], programs: [] }, BROKEN_KEY: 'unreadable' });
+
+  it('names the sentence for a host off the list, and lets a listed host and an unlimited secret go', () => {
+    const { events, refusals } = sink();
+
+    should(refuseHost(listed, refusals, NAME, 'api.groq.com')).be.undefined();
+    should(refuseHost(listed, refusals, 'OTHER_KEY' as SecretName, 'anywhere.test')).be.undefined();
+    should(refuseHost(listed, refusals, NAME, 'api.exa.ai')).containEql('api.exa.ai');
+    should(events.map(event => [event.secret, event.kind, event.target])).deepEqual([[NAME, 'host', 'api.exa.ai']]);
+  });
+
+  it('refuses a host-limited secret when the use names no host, and a secret whose limits cannot be read', () => {
+    const { events, refusals } = sink();
+
+    should(refuseUnnamedHost(listed, refusals, NAME)).containEql('names no host');
+    should(refuseUnnamedHost(listed, refusals, 'BROKEN_KEY' as SecretName)).be.a.String();
+    should(refuseUnnamedHost(listed, refusals, 'OTHER_KEY' as SecretName)).be.undefined();
+    should(events.map(event => event.kind)).deepEqual(['host', 'unreadable']);
+    should(JSON.stringify(events)).not.containEql(VALUE);
   });
 });
 

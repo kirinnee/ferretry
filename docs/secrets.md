@@ -1541,8 +1541,12 @@ hosts: [api.groq.com]
 programs: [curl]
 ```
 
-- **Hosts — through the machine.** The guarded outbound path (`authorizeFetch`, and a plugin's minted exchange) refuses
-  a request to any host NOT on the secret's own list, on top of the hosts the caller names. Plain `http:` and the other
+- **Hosts — through the machine.** Three paths place a key on a web call, and each refuses a host NOT on the secret's own
+  list, on top of the hosts the caller names: the guarded outbound path (`authorizeFetch`), a plugin's minted exchange,
+  and the kernel's own `kernel.secrets.send` (Search, Warden, Create; the kernel asks the Vault's `mayGoTo` after the
+  manifest's host check and before the value is read, and answers `refused: 'destination'`). `kernel.secrets.resolve`
+  names no destination and hands the value to plugin code, so a secret WITH a host list is not resolved at all
+  (`refused: 'unknown'`): it can still be _sent_, to its listed hosts. A limit that cannot be read refuses on all of them. Plain `http:` and the other
   destination rules are unchanged. Hosts are lowercase, with the port when written (`localhost:8080`).
 - **Programs — in one program.** `fy secret use --with NAME -- curl …` (and `POST /v1/secrets/use`) asks every secret the
   run names, whether listed or referenced as `${secret:NAME}` in its environment. When one names programs, the command
@@ -1575,7 +1579,13 @@ programs: [curl]
 
 - A program on the list that can reach any host can still send the value anywhere. A program limit decides who is
   _given_ the value, not where it then goes; pair it with a host limit and a program that is itself limited.
-- A host limit covers the machine's own web calls (the guarded outbound path), not a child program's own network use.
+- A host limit covers the machine's own web calls (the three paths above), not a child program's own network use.
+- **A program limit does not stop what the config can do.** A run of a proven program is refused when it sets a loader
+  variable (`LD_*`, `DYLD_*`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`, `GLIBC_TUNABLES`), whether the caller or an operator
+  recipe set it, because the caller could otherwise inject a library into the listed program. Config files and `HOME`
+  still reach the program (a `.curlrc`, a `.npmrc`): proving WHICH file runs does not prove WHAT it reads.
+- A limits file that cannot be read refuses its secret (fail closed), so a ferret that writes a broken file for a
+  secret can stop that secret from being used until the file is fixed. It cannot widen one.
 - **GAP:** a ferret's launch environment and an MCP server's variables (`childEnvironment`) are not program-checked: the
   program there is the harness the machine launches under the owner's own configuration, not a command an agent named.
   A secret limited to programs is still handed to such a launch if the owner's configuration names it.

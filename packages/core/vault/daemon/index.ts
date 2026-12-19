@@ -44,7 +44,7 @@ import { InputRequestError } from './lib/inputs/errors.ts';
 import { secretRouteHandlers } from './lib/runtime/mounts/secrets.ts';
 import { OutboundProviderAuthorizer } from './lib/secrets/authorizer.ts';
 import { echoMask, maskReplyHeaders, maskText, sanitizeBody } from '../contract/echo-mask.ts';
-import { type LimitRefusals, refuseHost } from './lib/secrets/limits.ts';
+import { type LimitRefusals, refuseHost, refuseUnnamedHost } from './lib/secrets/limits.ts';
 import { MintLedger } from './lib/secrets/mint-ledger.ts';
 import { sameText } from './lib/secrets/same-text.ts';
 import {
@@ -259,6 +259,11 @@ export default implementDaemon(manifest, {
     // No route, tool or other plugin receives this resolver.
     const secretResolver: SecretResolver = {
       resolve: async name => (await vault.values()).get(name as SecretName),
+      // The secret's own host limit on the kernel's own send path (and `resolve`, which names no host).
+      mayGoTo: (name, host) =>
+        host === undefined
+          ? refuseUnnamedHost(limits, limitRefusals, name as SecretName)
+          : refuseHost(limits, limitRefusals, name as SecretName, host.toLowerCase()),
     };
 
     // Its OWN sealed child path (secure-clip-1 fix1, P1-2): the sealed allowlist only, never the git/gh tool overlay.
