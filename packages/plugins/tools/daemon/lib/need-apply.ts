@@ -1,4 +1,4 @@
-import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
 import { isToolHeld, type ToolAddAnswer, type ToolAddRequest, type ToolHeldAnswer } from '../../contract/index.ts';
 import { parseNeedKey } from './need-key.ts';
 import { type InstallFiles, type PackageFiles, ToolsRefused } from './ports.ts';
@@ -11,8 +11,6 @@ export interface NeedApplyDeps {
 }
 
 type Applied = 'applied' | { readonly refused: string };
-
-const isOwner = (by: string): boolean => by === 'host' || by.startsWith('device:');
 
 /**
  * The owner's answer to a tool request, applied BEFORE Asks marks it answered (so a refusal leaves the ask open and is the sentence

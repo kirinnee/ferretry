@@ -1,8 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
 import type { ProjectToolsFile } from '../../contract/index.ts';
+import { AsksNeeds } from '../../daemon/adapters/asks-needs.ts';
 import { NeedApply } from '../../daemon/lib/need-apply.ts';
-import { MAX_NEED_ROUNDS, needKey, parseNeedKey } from '../../daemon/lib/need-key.ts';
+import { needKey, parseNeedKey } from '../../daemon/lib/need-key.ts';
 import { ToolNeedService } from '../../daemon/lib/need-service.ts';
 import { type NeedRaised, type NeedRequest, ToolsRefused } from '../../daemon/lib/ports.ts';
 import { addRequest, ID_A, manifest, world } from './support.ts';
@@ -14,7 +15,7 @@ describe('the raise key', () => {
     expect(parseNeedKey(key)).toEqual({ project: ID_A, tool: 'jq' });
     for (const other of [undefined, '', 'mcp.repo-files:abc', `tools.need:not-a-uuid:jq:1`, `tools.need:${ID_A}:jq:0`])
       expect(parseNeedKey(other)).toBeUndefined();
-    expect(MAX_NEED_ROUNDS).toBeGreaterThan(1);
+    expect(parseNeedKey(needKey(ID_A, 'jq', 250))).toEqual({ project: ID_A, tool: 'jq' });
   });
 });
 
@@ -170,5 +171,36 @@ describe('the owner answers a tool request', () => {
       add: async () => Promise.reject(new Error('disk gone')),
     });
     await expect(broken.apply(answerOf())).rejects.toThrow('disk gone');
+  });
+});
+
+describe('rounds of one tool and project', () => {
+  test('25 closed asks do not stop a new one: the next free round is raised, and a repeat finds it', async () => {
+    const closed = new Set(Array.from({ length: 25 }, (_, n) => needKey(ID_A, 'jq', n + 1)));
+    const raisedKeys: string[] = [];
+    const asks = {
+      find: async ({ key }: { key: string }) => ({
+        rows: closed.has(key)
+          ? [{ id: `closed-${key}`, state: 'answered' }]
+          : raisedKeys.includes(key)
+            ? [{ id: 'new-ask', state: 'open' }]
+            : [],
+      }),
+      raise: async (_ask: unknown, { raiseKey }: { raiseKey: string }) => {
+        raisedKeys.push(raiseKey);
+        return 'new-ask';
+      },
+    } as unknown as ConstructorParameters<typeof AsksNeeds>[0];
+    const request: NeedRequest = {
+      project: { id: ID_A, name: 'ferretry', path: '/work/ferretry' },
+      tool: 'jq',
+      ferret: 'f1',
+      why: 'parse',
+      about: [],
+    };
+    const needs = new AsksNeeds(asks);
+    expect(await needs.raise(request)).toEqual({ ask: 'new-ask', repeat: false });
+    expect(raisedKeys).toEqual([needKey(ID_A, 'jq', 26)]);
+    expect(await needs.raise(request)).toEqual({ ask: 'new-ask', repeat: true });
   });
 });

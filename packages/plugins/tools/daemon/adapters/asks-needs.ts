@@ -4,7 +4,7 @@
  * raised: the owner's answer reaches {@link import('../lib/need-apply.ts').NeedApply} before Asks marks it answered.
  */
 import { AskRefusedError, type AsksApiV2, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
-import { MAX_NEED_ROUNDS, needKey } from '../lib/need-key.ts';
+import { needKey } from '../lib/need-key.ts';
 import type { NeedAsks, NeedRaised, NeedRequest } from '../lib/ports.ts';
 
 const ALL_STATES = ['open', 'answered', 'dismissed', 'archived'] as const;
@@ -13,7 +13,9 @@ export class AsksNeeds implements NeedAsks {
   constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'find'>) {}
 
   async raise(request: NeedRequest): Promise<NeedRaised> {
-    for (let round = 1; round <= MAX_NEED_ROUNDS; round += 1) {
+    // A closed ask keeps its key for good, so the next free round is found by walking past the closed ones: only OPEN asks are
+    // limited (by Asks, per ferret), never how many a tool and project have had in all.
+    for (let round = 1; ; round += 1) {
       const key = RaiseKeySchema.parse(needKey(request.project.id, request.tool, round));
       const held = await this.asks.find({ key, state: [...ALL_STATES], limit: 1 });
       const found = held.rows[0];
@@ -26,7 +28,6 @@ export class AsksNeeds implements NeedAsks {
         throw error;
       }
     }
-    return { refused: `this tool was asked for ${String(MAX_NEED_ROUNDS)} times already: ask the owner in person` };
   }
 
   async #raise(request: NeedRequest, key: string): Promise<string> {

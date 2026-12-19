@@ -457,7 +457,26 @@ describe('the agenda half of a tool request', () => {
     expect(new Set([first.ask, second.ask, other.ask]).size).toBe(3);
   });
 
-  test('a ferret with too many open asks is told in the agenda’s own sentence; too many rounds say to ask in person', async () => {
+  test('a pair that has had 25 closed asks can still raise a new one: only OPEN asks are limited', async () => {
+    const store = new StubAsksV2Store();
+    const needs = new AsksNeeds(store.view('tools'));
+    let last = '';
+    for (let n = 1; n <= 25; n += 1) {
+      const raised = (await needs.raise(request)) as { ask: string; repeat: boolean };
+      expect(raised.repeat).toBe(false);
+      await store
+        .view('tools')
+        .close(raised.ask as never, { reason: 'withdrawn' }, { requestId: `close-${String(n)}` });
+      last = raised.ask;
+    }
+    const next = (await needs.raise(request)) as { ask: string; repeat: boolean };
+    expect(next).toMatchObject({ repeat: false });
+    expect(next.ask).not.toBe(last);
+    expect((await store.view('tools').show(next.ask as never))?.raiseKey).toBe(`tools.need:${project.id}:jq:26`);
+    expect(await needs.raise(request)).toEqual({ ask: next.ask, repeat: true });
+  });
+
+  test('a ferret with too many open asks is told in the agenda’s own sentence; a failure that is not a refusal is thrown', async () => {
     const store = new StubAsksV2Store();
     const needs = new AsksNeeds(store.view('tools'));
     for (let n = 0; n < 20; n += 1)
@@ -465,11 +484,6 @@ describe('the agenda half of a tool request', () => {
         .view('tools')
         .raise(sampleRaise(n + 1, { from: 'f1', raisedBy: 'daemon' }), { requestId: `fill-${String(n)}` });
     expect(await needs.raise(request)).toMatchObject({ refused: expect.stringContaining('most open asks') });
-    const crowded = {
-      find: async () => ({ rows: [{ id: 'A1', state: 'answered' }] }),
-      raise: async () => 'A2',
-    } as unknown as ConstructorParameters<typeof AsksNeeds>[0];
-    expect(await new AsksNeeds(crowded).raise(request)).toMatchObject({ refused: expect.stringContaining('20 times') });
     const broken = {
       find: async () => ({ rows: [] }),
       raise: async () => Promise.reject(new Error('down')),
