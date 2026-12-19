@@ -23,7 +23,9 @@ export function RendererView({
 }) {
   const shell = useOptionalShell();
   if (shell === null) return <>{fallback}</>;
-  const owner = rendererOwners(shell.runtime.surfaces).get(rendererKey);
+  const owner = rendererOwners(shell.runtime.surfaces.filter(entry => !shell.runtime.uiHidden(daemon, entry.id))).get(
+    rendererKey,
+  );
   if (owner === undefined) return <>{fallback}</>;
   return <PluginView daemon={daemon} plugin={owner} section="renderers" id={rendererKey} props={{ value }} />;
 }

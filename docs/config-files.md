@@ -30,6 +30,7 @@ files' state), each plugin's `contract/` (its file's schema and what a loosening
 | `accounts.yaml`                                                                                                                                                                                                                                                                                                                                                         | which account a sign-in input offers first (4.x: `account-defaults.yaml`) — see [Default accounts](#default-accounts); and `switches` (what a ferret may do with each account, by handle: `auto`, `ask-first` or `never`; turning one to `auto` is a loosening, held unless the route proved the owner's `approve-account-default` passkey, [input-requests.md](input-requests.md#the-account-switch)); and `signInApproval` (`app` by default, `passkey`, `off`): how strong a ferret's just-in-time sign-in grant is ([input-requests.md](input-requests.md#the-just-in-time-grant)). Lowering it is a loosening, held unless somebody at the machine or a passkey proved it |
 | `voice.yaml`                                                                                                                                                                                                                                                                                                                                                            | who cleans up dictated text (provider, style, your own prompts, conversation context), and `defaultEngine` — the speech engine (`parakeet` or `browser`) a device uses until it picks its own ([voice.md](voice.md)); transcription always runs on the device                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `search.yaml`                                                                                                                                                                                                                                                                                                                                                           | web search for ferrets whose runtime has none: `providers` (an ordered list, tried first to last, each `provider` (one of serper, firecrawl, brave, perplexity, exa, tavily) with its own `key`, only that provider's `${secret:NAME}` reference; there is no default provider, an agent's write that adds a key is held for the owner, and without it nothing is sent) and `dailyCap` (searches a day over all the providers, a fall-through to the next provider counting as a search; default 200; its own cap, outside the creative-tools spend cap; a raise is held for the owner)                                                                                        |
+| `vault-limits/<NAME>.yaml`                                                                                                                                                                                                                                                                                                                                              | one secret's limits: `hosts` it may be sent to and `programs` that may receive it, empty = any, never a value ([secrets.md](secrets.md#per-secret-limits)); adding a host or program, clearing a list or deleting the file is a loosening, held for the owner                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `agenda.yaml`, `board.yaml`, `browsers.yaml`, `usage.yaml`, `conversation.yaml`, `retention.yaml` (what leaves memory and disk, and when: [docs/retention.md](retention.md)), `terminals.yaml`, `layout.yaml`, `pulls.yaml`, `git-accounts.yaml`, `connections.yaml`, `connector.yaml`, `create.yaml`, `tidy.yaml`, `updates.yaml`, `vault.yaml`, `warden-dialogs.yaml` | one file per plugin that has settings, each named for the plugin; the agent-reachable ones and what they replaced are in the table under [Agents](#agents)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Every file Ferretry writes starts with `# yaml-language-server: $schema=…`, pointing at
@@ -93,7 +94,7 @@ that is not there). Three rules, in order:
 2. **Loosening waits for the owner.** An edit that loosens what the machine may spend or what agents may do
    is HELD and the tighter version stays in effect: a Warden layer that spends switched on (Jev, LLM),
    a cap raised, something it may now do alone, its concurrency raised or its cadence shortened; lesson mining turned on or its caps raised; Pack mode switched on, Jev choosing sub-ferret models, a sub-ferret limit or depth raised; an agent control turned on (Ferretry
-   settings and Page scripts included); Agent permissions set to `skip`; the public usage feed switched on; dictated text sent to a provider; a login's budget limit raised or removed, a budgeted login deleted or a runtime moved off one, or `timeZone` set or changed ([budgets.md](budgets.md)); a login marked `allowAutoMove: true` ([auto-moves.md](auto-moves.md)); a model's own context window (`ownContext` in `config/models/<name>.yaml`) raised above what the model list allows (its usable part: Codex 95 %), because it overrides the window the harness measured and lets a too-large compact-at or a move onto a smaller real window pass — lowering it applies at once, and the harness's per-turn report is a runtime fact the file judge cannot read, so the list stands in for it (declared gap) ([model-catalog.md](model-catalog.md)). Tightening always
+   settings and Page scripts included); Agent permissions set to `skip`; the public usage feed switched on; dictated text sent to a provider; a login's budget limit raised or removed, a budgeted login deleted or a runtime moved off one, or `timeZone` set or changed ([budgets.md](budgets.md)); a login marked `allowAutoMove: true` ([auto-moves.md](auto-moves.md)); a secret's limits widened — a host or program added, a list cleared to any, or the file deleted ([secrets.md](secrets.md#per-secret-limits)); a model's own context window (`ownContext` in `config/models/<name>.yaml`) raised above what the model list allows (its usable part: Codex 95 %), because it overrides the window the harness measured and lets a too-large compact-at or a move onto a smaller real window pass — lowering it applies at once, and the harness's per-turn report is a runtime fact the file judge cannot read, so the list stands in for it (declared gap) ([model-catalog.md](model-catalog.md)). Tightening always
    applies at once. A plugin's own write holds every `${secret:NAME}` reference it adds; its one exception is
    `ConfigPort.writeAsCaller`, judged exactly as `write` except that the reference goes into effect when the
    ambient call (read by the kernel, never passed by the plugin, and judged from the standing as it is when the write
@@ -419,6 +420,29 @@ waiting for you is not paid for every sweep.
 layers off, `llm` is `layers.llm` alone, and `jev` is both on (Jev in front of an investigation). An explicit
 `layers:` wins over it field by field, and the next write leaves `triage` out.
 
+### The decision API
+
+`decisionApi` in `warden.yaml` is the one hosted yes/no model the Warden shares with Work's watches. Like `jev`, it is a
+file key and not a setting: a settings save never writes it. **Which line turns on what:** `jev.key` names the key (and lets the
+triage guard spend it); `decisionApi.enabled: true` lets the decision port spend it. The port needs both, and the block has no
+key of its own, so naming the key alone never switches the port on and switching the port on alone never names the key.
+
+| Key                 | Default                                | Meaning                                                               |
+| ------------------- | -------------------------------------- | --------------------------------------------------------------------- |
+| `enabled`           | `false`                                | the port may spend the key `jev.key` names; off: no asks              |
+| `provider`          | `jev`                                  | the only provider today                                               |
+| `endpoint`          | `https://api.typesafe.ai/v1/systemone` | `https:` only, and the kernel sends only to a host the manifest names |
+| `model`             | `jev-latest`                           | what `decide` asks                                                    |
+| `cheapModel`        | none                                   | what `decideCheap` asks; unset: the cheap model gives no answer       |
+| `handoffConfidence` | `0.8`                                  | `decide` answers below this are handed on (no answer); 0.8 to 1       |
+| `timeoutMs`         | `3000`                                 | one ask, 500 to 10000                                                 |
+| `callsPerHour`      | `60`                                   | every caller together; over it, no answer                             |
+
+The decision port answers a verdict (`wake` or `quiet`) with its confidence, or **no answer** (`null`) when it is not
+switched on or `jev.key` is not named, the key is not held, the hour's allowance is spent, the call failed, the reply was unreadable or the
+confidence was below the handoff. A caller reads no answer as doubt: a watch wakes its lead. Switching it on, a new
+address or model, a lower handoff and more asks an hour are each held for the owner.
+
 **Jev is the first responder, and it answers yes/no questions.** Instead of picking one act from seven
 with one confidence — which spread its confidence so thin it was rarely sure of any — Jev walks a short
 **decision tree** (`packages/daemon/src/lib/warden/jev-tree.ts`). The daemon answers every **fact**
@@ -715,6 +739,17 @@ ended, gets that browser closed — the browser only, never the ferret, and the 
 of closing. No Jev, no investigation, nothing spent. It is `mayActAlone.closeLeftovers` (default **on**);
 with it off the Warden lists the recommendation once under Recent triggers instead. Every close is listed
 there too, and journalled as `fleet.warden_leftover_closed`.
+
+**A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
+life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses
+Escape through Mailbox and types "You looked stuck. Resume, or retry the last step.", writing `interruptedAt` to its
+state first, so a restart never presses it twice. Five minutes after that with still no strong life sign (the first minute
+is the interrupt's own echo and does not count; a restarted daemon counts five minutes it watched itself) the ferret is
+stopped as the Warden, with the reason "no answer after a nudge and an interrupt", and its lead is told once (the owner
+gets a quiet notice when it has none). A strong life sign at any point ends the ladder. It never enters a ferret the owner
+stopped, one waiting on its owner or on a declared wait, an interactive one, or one with something of the owner's open (an
+input, a prompt, a dialog): there Escape would be typing into their screen. The stop is `mayActAlone.kill` (default **on**;
+turning it back on from off is held for the owner); with it off the lead is only told, and the ferret keeps running.
 
 ### Moving a ferret that hit a limit
 

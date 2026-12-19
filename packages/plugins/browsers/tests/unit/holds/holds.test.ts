@@ -80,7 +80,7 @@ describe('acts on a held page, by effect', () => {
     expect(await actOnPage(ports.act, PAGE, 'script', 'agent', async () => TEXT)).toEqual(TEXT);
   });
 
-  test('I118 a pending non-code card refuses a key press and a script on the page; code-only lets neither through', async () => {
+  test('I118 a pending card, code-only included, refuses a key press and a script on the page', async () => {
     for (const codeOnly of [false, true]) {
       for (const op of ['press', 'script'] as const) {
         const { holds, ports } = kernel();
@@ -92,11 +92,35 @@ describe('acts on a held page, by effect', () => {
     }
   });
 
+  test('a pending code card freezes the tab to every write, and lets go the moment the request ends', async () => {
+    const ops = ['type', 'keys', 'press', 'fill', 'navigate', 'open', 'close', 'script'] as const;
+    for (const op of ops) {
+      const { holds, ports } = kernel();
+      holds.pendingCard(pageHoldTarget(PAGE.id), { codeOnly: true });
+      let ran = false;
+      const frozen = actOnPage(ports.act, PAGE, op, 'agent', async () => {
+        ran = true;
+        return (op === 'script' ? TEXT : { status: 'done' }) as never;
+      });
+      await expect(frozen).rejects.toBeInstanceOf(PageHeld);
+      expect(ran).toBe(false);
+      // The request ended (answered, cancelled or expired): the same act runs.
+      holds.clear(pageHoldTarget(PAGE.id));
+      await actOnPage(ports.act, PAGE, op, 'agent', async () => (op === 'script' ? TEXT : { status: 'done' }) as never);
+    }
+  });
+
+  test('a pending code card on a page still lets the tab be read', async () => {
+    const { holds, ports } = kernel();
+    holds.pendingCard(pageHoldTarget(PAGE.id), { codeOnly: true });
+    expect(await actOnPage(ports.act, PAGE, 'read', 'agent', async () => TEXT)).toEqual(TEXT);
+  });
+
   test('a refusal is worded for who asked', () => {
     expect(holdSentence('held', '%browser:app', 'person')).toBe(
       '%browser:app is held: a secret was just typed there. Look at it in the browser view, or try again shortly.',
     );
-    expect(holdSentence('input_pending', '%browser:app', 'agent')).toContain('do not type there yourself');
+    expect(holdSentence('input_pending', '%browser:app', 'agent')).toContain('this tab is frozen to you until it ends');
     expect(holdSentence('target_gone', '%browser:app', 'agent')).toBe('That target is no longer open.');
   });
 });

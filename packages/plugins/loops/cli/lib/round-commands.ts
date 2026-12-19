@@ -6,14 +6,15 @@ import {
   type FindingSubmission,
   type RoundsAnswer,
   RoundsAnswerSchema,
+  RulingSchema,
   VerdictAnswerSchema,
 } from '../../contract/index.ts';
-import { renderFindings, renderRound, renderVerdict } from './round-render.ts';
+import { renderFindings, renderRound, renderRuling, renderVerdict } from './round-render.ts';
 
 const OK = 0;
 const USAGE = 2;
 
-type RoundVerb = 'round show' | 'round finding' | 'round verdict';
+type RoundVerb = 'round show' | 'round finding' | 'round verdict' | 'round rule';
 
 /** A sentence for a person: how they asked is wrong. Thrown by the readers below, answered as usage before anything is sent. */
 class Usage extends Error {}
@@ -216,6 +217,30 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
       }
     };
   const verbs: Record<RoundVerb, VerbHandler> = {
+    'round rule': async invocation => {
+      const task = taskOf(invocation);
+      const issue = invocation.args[1];
+      if (task === undefined || issue === undefined || issue === '')
+        return usage('name the task and the issue (for example: fy round rule F12 iss-4 --reason "...")');
+      const reason = textOf(invocation, 'reason');
+      if (reason === undefined) return usage('--reason is required: why it does not block');
+      const given = [];
+      for (const pair of listOf(invocation, 'evidence')) {
+        const piece = evidenceOf(pair);
+        if (piece === undefined)
+          return usage(`--evidence wants kind:detail with a kind of ${EVIDENCE_KINDS.join(', ')}, not "${pair}"`);
+        given.push(piece);
+      }
+      const ruling = RulingSchema.parse(
+        await client.call('POST /v1/rounds/:task/rule', {
+          params: { task },
+          body: { issue, reason, ...(given.length === 0 ? {} : { given }) },
+          headers: headers(),
+        }),
+      );
+      io.out(has(invocation, 'json') ? JSON.stringify(ruling) : renderRuling(ruling));
+      return OK;
+    },
     'round show': async invocation => {
       const task = taskOf(invocation);
       if (task === undefined) return usage('name the task (for example F12)');
@@ -263,6 +288,7 @@ export function buildRoundVerbs(client: PluginClient, io: TerminalIo): Record<Ro
     },
   };
   return {
+    'round rule': guarded(verbs['round rule']),
     'round show': guarded(verbs['round show']),
     'round finding': guarded(verbs['round finding']),
     'round verdict': guarded(verbs['round verdict']),

@@ -20,7 +20,7 @@ import {
   GitProjectKeySchema,
   projectKeyName,
 } from '../../contract/index.ts';
-import { ProjectAccountsChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
+import { ProjectAccountsChanged, ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { gitAccountsDaemon } from '../../daemon/index.ts';
 import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { titleFor } from '../../daemon/features/project-keys/service.ts';
@@ -319,6 +319,22 @@ describe('a project that changes account', () => {
     expect(lastDelete).toBeLessThan(firstPost);
     expect(await world.sealed.keys?.names()).toEqual([projectKeyName(P1, B)]);
     expect(github.keys).toHaveLength(1);
+  });
+});
+
+describe('a scan that drops a repository’s own account', () => {
+  test('ProjectChanged retires the key of the account only that repository named, and keeps the project’s own', async () => {
+    const github = new KeyGithub();
+    const pinned = { path: 'zinc', provider: 'github' as const, account: B };
+    const world = await boot(github, [app({ accounts: [A], repos: [pinned] })]);
+    await world.connect({ id: 4242, login: 'octo-fake' });
+    await world.connect({ id: 77, login: 'hubot' });
+    await world.until(each => each.keys.length === 2);
+    world.projects.list = [app({ accounts: [A], repos: [{ path: 'zinc', provider: 'github' as const }] })];
+    world.host.emit(ProjectChanged, { id: P1 as never });
+    const answer = await world.until(each => each.keys.length === 1);
+    expect(answer.keys[0]?.accountId).toBe(A);
+    expect(await world.sealed.keys?.names()).toEqual([projectKeyName(P1, A)]);
   });
 });
 

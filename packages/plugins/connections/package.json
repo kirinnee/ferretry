@@ -14,7 +14,8 @@
     "./manifest": "./manifest.ts",
     "./daemon": "./daemon/index.ts",
     "./app": "./app/index.ts",
-    "./cli": "./cli/index.ts"
+    "./cli": "./cli/index.ts",
+    "./discovery": "./app/discovery/hosted-relay.ts"
   },
   "dependencies": {
     "@ferretry/core-gate": "workspace:*",
