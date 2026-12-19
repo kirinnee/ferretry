@@ -127,6 +127,8 @@ export class TopicsController {
       /** An instant, or `true` for a bare `--later`: 14 days. */
       readonly later?: string | true;
       readonly text?: string;
+      /** What a risky yes needs typed in full (a Request's match, like a branch name). */
+      readonly match?: string;
     },
   ): Promise<void> {
     const named = [
@@ -147,7 +149,12 @@ export class TopicsController {
         : flags.later !== undefined
           ? { type: 'later', ...(flags.later === true ? {} : { until: flags.later }) }
           : flags.choice !== undefined
-            ? { type: 'choice', choice: flags.choice, ...(flags.text === undefined ? {} : { text: flags.text }) }
+            ? {
+                type: 'choice',
+                choice: flags.choice,
+                ...(flags.text === undefined ? {} : { text: flags.text }),
+                ...(flags.match === undefined ? {} : { match: flags.match }),
+              }
             : { type: 'form', values: await this.#document(flags.values, 'topic agenda answer --values <path | ->') };
     const sent = await this.#send(
       'POST /v1/agendas/:id/answer',

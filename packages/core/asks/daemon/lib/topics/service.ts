@@ -10,6 +10,7 @@ import {
   AgendaReplyInputSchema,
   type AgendaRound,
   type AgendaSummary,
+  type AgendaAction,
   type AgendaClosedAs,
   type AskId,
   AskForbiddenError,
@@ -40,9 +41,15 @@ import {
   digestOf,
   etagOf,
   isOwner,
+  matchProblem,
   nextThread,
+  raiserProblem,
+  readOfRequest,
   replyProblem,
+  requestProblem,
   requireOwnerOrRaiser,
+  type StoredRequest,
+  StoredRequestSchema,
   threadProblem,
 } from '../../../contract/v2/index.ts';
 import { readDocument } from '../document.ts';
@@ -134,7 +141,7 @@ const numberOf = (ref: string): number => {
 
 type Who = { readonly raisedBy: 'human' | 'agent' | 'daemon'; readonly from?: string };
 /** Who a write is by: the owner, a ferret a transport carried (its own agenda), or a plugin as itself. */
-const whoOf = (by: string, caller: string): Who =>
+export const whoOf = (by: string, caller: string): Who =>
   isOwner(by) ? { raisedBy: 'human' } : by !== caller ? { raisedBy: 'agent', from: by } : { raisedBy: 'daemon' };
 
 /** How a closed agenda ended: with the owner's reply, or without one (dismissed by the owner, or withdrawn by its writer). */
@@ -193,6 +200,8 @@ export class TopicsService {
     input: AgendaCreate,
     meta: RequestMeta,
     raiseKey?: string,
+    /** Who waits on it, when that is not the writer (a daemon part raising for a ferret). */
+    waiter?: string,
   ): Promise<{ readonly id: AskId; readonly etag: string }> {
     const parsed = AgendaCreateSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
@@ -211,6 +220,17 @@ export class TopicsService {
       document: { whereWeAre: agenda.whereWeAre, rounds: agenda.rounds, links: agenda.links },
       topicId: topic.id,
       urgency: parsed.urgency,
+      ...(parsed.request === undefined
+        ? {}
+        : {
+            request: this.#requestOf(
+              parsed.request,
+              who,
+              caller,
+              waiter ?? by,
+              agenda.rounds[0]?.action as AgendaAction,
+            ),
+          }),
     };
     this.#fits(write);
     // An agenda written on an ARCHIVED topic brings the topic back, in the same transaction as the agenda.
@@ -411,6 +431,13 @@ export class TopicsService {
       const stored = JSON.parse(object.body_json) as StoredAgenda;
       const problem = replyProblem((stored.rounds.at(-1) as AgendaRound).action, parsed.reply);
       if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
+      // A risky yes carries its match, checked on the round the answer applies to, before the raiser's `apply`.
+      const unmatched = matchProblem(
+        object.request_json === null ? undefined : (JSON.parse(object.request_json) as StoredRequest),
+        parsed.reply.type === 'choice' ? parsed.reply.choice : undefined,
+        parsed.reply.type === 'choice' ? parsed.reply.match : undefined,
+      );
+      if (unmatched !== undefined) throw new AskRefusedError(unmatched, 'invalid');
     };
     if (parsed.reply.type !== 'later') {
       await this.deps.asks.answerAgenda(caller, ref, answerOfReply(parsed.reply, version), parsed.etag, meta, check);
@@ -517,6 +544,9 @@ export class TopicsService {
         links: stored.links,
       },
       action: (rounds.at(-1) as AgendaRound).action,
+      ...(object.request_json === null
+        ? {}
+        : { request: readOfRequest(StoredRequestSchema.parse(JSON.parse(object.request_json))) }),
       ...(closedAs === undefined ? {} : { closedAs }),
     };
   }
@@ -827,6 +857,21 @@ export class TopicsService {
     const object = objects[0];
     if ((row.kind === 'topic' || row.kind === 'agenda') && object === undefined) throw noDocument(id);
     return { row, object, listing: listing ? pages : undefined };
+  }
+
+  /** The stored Request of a create: who may set the place, and that its expiry, default and match fit the round (the pure rules are the contract's). */
+  #requestOf(
+    fields: NonNullable<AgendaCreate['request']>,
+    who: Who,
+    caller: string,
+    waiting: string,
+    action: AgendaAction,
+  ): StoredRequest {
+    const refused = raiserProblem(fields.place, who, caller);
+    if (refused !== undefined) throw new AskForbiddenError(refused);
+    const problem = requestProblem(fields, action, this.deps.clock.now());
+    if (problem !== undefined) throw new AskRefusedError(problem, 'invalid');
+    return { ...fields, waiting: [waiting] };
   }
 
   async #object(id: number): Promise<ObjectDb> {

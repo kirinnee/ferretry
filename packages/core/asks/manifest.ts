@@ -112,6 +112,16 @@ export default definePlugin({
         ...read,
         idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
       }),
+      // Requests (Work wiring E24): the stack (the owner's), a lead's one-time promotion of a ferret's raise, and the end of a Request whose cause ended.
+      route('GET /v1/requests', read),
+      route('POST /v1/agendas/:id/promote', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
+      }),
+      route('POST /v1/requests/:id/end', {
+        ...read,
+        idempotent: { via: 'kernel', windowHours: 168, reconcile: 'GET /v1/agendas/:id' },
+      }),
       ...generated.routes,
     ],
   },

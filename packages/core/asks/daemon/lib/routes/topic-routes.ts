@@ -8,7 +8,9 @@ import {
   type RouteHandler,
 } from '@ferretry/kernel/contract';
 import {
+  type AgendaCreate,
   AgendaCreateSchema,
+  type RequestMeta,
   AgendaReplaceSchema,
   AgendaReplyInputSchema,
   AskIdSchema,
@@ -39,7 +41,12 @@ const pathId = (call: Call): string => {
  * lead, the raiser) are the last word. Existing items read through the same routes as the objects they imply; only the owner
  * and a paired device read those (an old ask carries what a ferret's board is allowed to show, and this route has no board).
  */
-export function topicRoutes(service: TopicsService) {
+export function topicRoutes(
+  service: TopicsService,
+  /** What makes an agenda: the topics service itself, or the Requests service that joins a Request to the one already raised for its problem. */
+  create: (caller: string, body: AgendaCreate, meta: RequestMeta) => Promise<object> = (caller, body, meta) =>
+    service.createAgenda(caller, body, meta),
+) {
   const guarded =
     (handle: (call: Call) => Promise<ApiResponse>): RouteHandler =>
     async call => {
@@ -84,9 +91,7 @@ export function topicRoutes(service: TopicsService) {
     }),
     'POST /v1/agendas': guarded(async call => {
       const body = await parseBody(call.request, AgendaCreateSchema);
-      return jsonResponse(
-        await service.createAgenda('asks', body, { requestId: requestIdOf(call), by: actorId(call) }),
-      );
+      return jsonResponse(await create('asks', body, { requestId: requestIdOf(call), by: actorId(call) }));
     }),
     'GET /v1/agendas': guarded(async call => {
       const topic = queryValue(call.request, 'topic');

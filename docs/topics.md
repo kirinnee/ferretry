@@ -74,6 +74,14 @@ applied again by a queued act: that act is refused 409 and the landing commits f
   round with the reply stamped on it, and `closedAs` says `answered` (a real reply) or `dismissed` (a dismissal or a withdrawal, which
   carries no reply). An archived agenda takes no further round (`closed`): write a new agenda on the topic.
 
+## A Request is an agenda with fields
+
+An agenda that blocks work carries the **request fields** (`place`, `expiresAt`, `default`, `problemKey`, `login`, `cause`, `match`, `unlocks`, `undo`) beside its
+rounds: they are stored apart from the document (columns and `request_json` of `ask_objects`, appended schema), so a whole write of the agenda never
+touches them and an agenda written before them reads with none. `POST /v1/agendas` takes them as `request`; `GET /v1/agendas/:id` reads them back as
+`request` (with `pushUntil` = `expiresAt`, `waiting` and, once it expired, `expired`). The lifecycle, who may raise, one-per-problem and the push cap are
+[agenda.md#requests](agenda.md#requests).
+
 ## Text is lossless
 
 No stored text may hold U+0000 or a lone surrogate (an ill-formed string, which SQLite would store as the replacement character): the
@@ -178,7 +186,7 @@ cannot be made never fails the ask.
 
 ## Routes and verbs
 
-`POST|GET /v1/topics`, `GET|PUT /v1/topics/:id`, `POST|GET /v1/agendas`, `GET|PUT /v1/agendas/:id`, `POST /v1/agendas/:id/answer`.
+`POST|GET /v1/topics`, `GET|PUT /v1/topics/:id`, `POST|GET /v1/agendas`, `GET|PUT /v1/agendas/:id`, `POST /v1/agendas/:id/answer`; Requests: `GET /v1/requests`, `POST /v1/agendas/:id/promote`, `POST /v1/requests/:id/end`.
 `fy topic new|show|put|ls` and `fy topic agenda new|show|put|ls|answer` (a file, YAML or JSON; `show --yaml` prints the file `put` takes back).
 
 ## Declared gaps

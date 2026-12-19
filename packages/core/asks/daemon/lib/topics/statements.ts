@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Statement } from '@ferretry/kernel/worker-db';
-import type { RaiseParsed } from '../../../contract/v2/index.ts';
+import type { RaiseParsed, StoredRequest } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 import { MAX_VERSIONS, insertAsk, insertKey } from '../store/statements.ts';
 import { summaryOf } from '../store/rows.ts';
@@ -15,6 +15,8 @@ export interface ObjectWrite {
   readonly document: unknown;
   readonly topicId: number | null;
   readonly urgency: number;
+  /** The Request fields of an agenda written as one (E24); none for a topic or an ordinary agenda. */
+  readonly request?: StoredRequest;
 }
 
 /**
@@ -98,8 +100,19 @@ export function insertObject(input: {
       expectChanges: 1,
     },
     {
-      sql: 'INSERT INTO ask_objects (ask_id, topic_id, body_json, updated_at, action) VALUES (?, ?, ?, ?, ?)',
-      params: [id, write.topicId, JSON.stringify(write.document), at, actionOf(write)],
+      sql: `INSERT INTO ask_objects (ask_id, topic_id, body_json, updated_at, action, request_json, place, expires_at, problem_key)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      params: [
+        id,
+        write.topicId,
+        JSON.stringify(write.document),
+        at,
+        actionOf(write),
+        write.request === undefined ? null : JSON.stringify(write.request),
+        write.request?.place ?? null,
+        write.request?.expiresAt ?? null,
+        write.request?.problemKey ?? null,
+      ],
       expectChanges: 1,
     },
     ...versionOf(id, 1, at, write),
@@ -232,6 +245,10 @@ export interface ObjectDb {
   readonly updated_at: string;
   /** The answer being applied to the current round (JSON), or null: see {@link markAnswering}. */
   readonly answering: string | null;
+  /** The Request fields (JSON) and the columns the sweeps read, or null on an agenda that carries none. */
+  readonly request_json: string | null;
+  readonly expired_at: string | null;
+  readonly pushed_at: string | null;
 }
 
 /**
@@ -259,7 +276,7 @@ export const writeProjection = (id: number, tabs: readonly ProjectedTab[], at: s
 
 /** An object's document, by primary key. */
 export const planObject = (id: number): Plan => ({
-  sql: 'SELECT ask_id, topic_id, body_json, updated_at, answering FROM ask_objects WHERE ask_id = ? LIMIT 1',
+  sql: 'SELECT ask_id, topic_id, body_json, updated_at, answering, request_json, expired_at, pushed_at FROM ask_objects WHERE ask_id = ? LIMIT 1',
   params: [id],
 });
 

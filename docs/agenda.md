@@ -26,6 +26,45 @@ gets one `--kind info` item holding the answer (premise = the question, ask or b
 open); a follow-up edits that item rather than adding another. `fy agenda done` on a question the owner has not
 answered asks for `--reason`, and the item reads as **withdrawn**, never as answered.
 
+## Requests
+
+**A Request is an agenda that blocks work: only the owner can unblock it, so it carries a clock and a default.** It is not a third object.
+It is an agenda with the request fields (below), so an agenda written before them reads with none and is never a Request. The Work
+model's page is [ferretry-work.pages.dev/asks](https://ferretry-work.pages.dev/asks/#requests); the object model is [topics.md](topics.md).
+
+| Field             | What it holds                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------- |
+| `place`           | `request` (the modal), `inbox` or `log`. Only a fixed daemon part may write `request`.                                                |
+| `expiresAt`       | When it ends. **Required**; a Request with no expiry or no default is refused.                                                        |
+| `default`         | What happens then: `deny`, `park`, `wait-for-reset`, `fail` or `use-option:<id>`. **There is no yes**: the contract cannot spell one. |
+| `problemKey`      | One per problem. A sign-in is keyed by place and account (`signInProblemKey`).                                                        |
+| `pushUntil`       | A read-only restatement of `expiresAt`: a push lives exactly as long as the Request, so a dead prompt never arrives late.             |
+| `topic`, `login`  | The agenda's own topic; the login it is about, when it is about one.                                                                  |
+| `cause`           | `code`, `daemon-down`, `disk-full`, `unknown-device` (the loudest kinds, which skip the push cap) or `other`.                         |
+| `match`           | `{yes, text}`: a risky yes (a force-push) is accepted only when the owner types `text` exactly (`fy topic agenda answer --match`).    |
+| `unlocks`, `undo` | One line each, for the modal: what a yes unlocks, and what Undo does after it.                                                        |
+
+The rules are pure and live in `packages/core/asks/contract/v2/requests.ts`; the daemon half (`daemon/lib/requests/`) only calls them.
+
+- **Who raises.** Only a fixed daemon part (`REQUEST_RAISERS`: Warden, the board, logins, detected prompts, held changes, health checks) sets
+  `place: request`, through its view: `asksV2.raiseRequest(…)`. A ferret's raise (`POST /v1/agendas` with the fields) lands in the Inbox; its lead may
+  **promote it once** (`POST /v1/agendas/:id/promote`, the lead's own session credential). The owner raises none.
+- **One per problem.** A raise with the key an open Request holds **joins** it: the waiting ferret is added and the same id comes back
+  (`joined`). Everything that makes or joins a Request runs in one queue per key. A yes already given covers a late joiner (`covered`) only until the
+  Request expires. A fixed part joining a ferret's Inbox raise lifts it to the Requests.
+- **Expiry.** The sweep is the job that already wakes snoozes (`asks-wake`, every 30 s); there is no second timer. In the ask's own queue and ONE
+  transaction it records the default as an act in the answers feed (`by: asks`, `expired: <default> was used`; never an `approve`), moves the
+  agenda to the Inbox (`place: inbox`, `expired` on the read) and marks it applied, so a crash leaves all of it or none and a second sweep does
+  nothing. The agenda stays open: **the owner can still answer it in the Inbox.**
+- **Ends with its cause.** `endRequest(ref, reason)` (`POST /v1/requests/:id/end`) closes it with `ended: reset | signed-in-elsewhere | resolved | cleared`.
+- **The stack.** `GET /v1/requests` (the owner's) lists the open Requests, soonest expiry first, with the clock, default, what it unlocks and how many wait.
+- **No storms.** `requestPush(ref)` is the one question a pusher asks: at most one urgent push per cause (`problemKey`) per 10 minutes. Codes and
+  the four loudest causes skip the cap; an ended Request is never pushed; a push the cap holds back is written on the agenda (the Log), never dropped.
+- **A risky yes needs a match.** The answer path refuses the guarded option without the typed text, before the raiser's `apply`.
+
+Declared gaps: the push itself and the two notification groups are the Surfaces lane's; the modal is Secrets' (`app/features/requests`); no `fy` verb
+lists or ends Requests yet (the routes are the surface); `place: log` is stored but nothing writes a Log row from it yet.
+
 ## One channel per topic
 
 **An agenda is one channel of the owner's attention: one context they switch into.** Everything in it is something
