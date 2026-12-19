@@ -299,6 +299,9 @@ describe('the status ports', () => {
           stat: async path => await f.root.stat(path),
           lstat: async path => await f.root.lstat(path),
           ensurePrivateDirectory: async path => await f.root.ensurePrivateDirectory(path),
+          list: async path => await f.root.list(path),
+          entries: async (path, options) => await f.root.entries(path, options),
+          remove: async (path, options) => await f.root.remove(path, options),
         },
         () => NOW,
       );

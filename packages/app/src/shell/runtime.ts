@@ -35,6 +35,7 @@ import {
   type DaemonlessScreenProps,
   type DevicePanelSlot,
   type NavBadge,
+  type NavShortcutsSource,
   type RegisteredBackgroundView,
   type RegisteredDeviceView,
   type RegisteredDevicePanel,
@@ -44,6 +45,7 @@ import {
   registeredLinkProvider,
   registeredDevicePanels,
   registeredNavBadges,
+  registeredNavShortcuts,
   registeredDeviceViews,
   registeredIndicators,
   registeredForgets,
@@ -560,6 +562,25 @@ export class ShellRuntime {
     return badges;
   }
 
+  /** Bottom-bar sources on every allowed, unlocked machine; a failed factory adds no links. */
+  navShortcuts(): readonly { readonly key: string; readonly source: NavShortcutsSource }[] {
+    const sources: { readonly key: string; readonly source: NavShortcutsSource }[] = [];
+    for (const { plugin, provide } of registeredNavShortcuts(this.surfaces)) {
+      for (const { daemon } of this.daemons.snapshot().daemons) {
+        if (this.#grants.isLocked(daemon)) continue;
+        const client = this.#halves.client(daemon, plugin, 'background');
+        if (client === undefined) continue;
+        const source = this.#hooks.get(daemon, plugin, 'nav-shortcuts', client, provide) as
+          | Partial<NavShortcutsSource>
+          | undefined;
+        if (typeof source?.subscribe === 'function' && typeof source.snapshot === 'function') {
+          sources.push({ key: `${daemon}/${plugin}`, source: source as NavShortcutsSource });
+        }
+      }
+    }
+    return sources;
+  }
+
   /**
    * What Browsers provides for one machine (`shell.links`, S7), built over Browsers' own client there once it is allowed
    * on that machine: where a link opens, and the sheet. `undefined` when no one provides it, Browsers is not allowed
@@ -784,7 +805,14 @@ export class ShellRuntime {
         : standingsKey(this.surfaces, id => rememberedStandings.get(id) ?? { state: 'blocked', reason: 'missing' });
     // THE DAEMON'S SIGNED PLUGIN LIST (`loading/`): read after every inventory answer (the first included, so no plugin
     // code starts before the bootstrap read), and again when the daemon says it changed.
+    // A daemon blocked whole (a core contract this app cannot use) is asked nothing but its inventory and version: no list.
+    // Read LIVE at the loader's read boundary too, so a refresh queued before the block was learned never asks it.
+    const blockedWhole = (): boolean => {
+      const kernel = client.standing('kernel');
+      return kernel.state === 'blocked' && kernel.reason === 'core';
+    };
     this.loading.attach(paired.daemon, {
+      mayReadList: () => !blockedWhole(),
       readList: () => client.readPluginList(),
       readHalf: url => client.readClientHalf(url),
       running: ids => client.setFetched(ids),
@@ -792,10 +820,7 @@ export class ShellRuntime {
       onListChanged: listener => client.forPackage('plugin-host').subscribe(PluginListChanged, () => listener()),
     });
     client.onChange(() => {
-      // A daemon blocked whole (a core contract this app cannot use) is asked nothing but its inventory and version: no list.
-      const kernel = client.standing('kernel');
-      const blockedWhole = kernel.state === 'blocked' && kernel.reason === 'core';
-      if (!saidNothing(client.inventory) && !blockedWhole) void this.loading.loaderOf(paired.daemon)?.refresh();
+      if (!saidNothing(client.inventory) && !blockedWhole()) void this.loading.loaderOf(paired.daemon)?.refresh();
       const live = standingsKey(this.surfaces, id => client.standing(id));
       // A read that got no answer (a daemon restarting) says nothing about any plugin: what is held stays, and the next
       // real answer is compared with the last one.

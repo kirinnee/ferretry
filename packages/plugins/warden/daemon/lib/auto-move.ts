@@ -25,7 +25,8 @@
  * - At most `maxMovesPerHour` moves of one ferret an hour ({@link movesInLastHour}).
  *
  * A verdict the LLM Warden wrote that NAMES a login is held to the same rules ({@link chooseFailoverTarget}): a named
- * login that is refused falls back to the best candidate, or is refused with the reason.
+ * login that is refused falls back to the best candidate, or is refused with the reason. A named login with no fresh usage
+ * reading gives way to a measured one with room, and is taken only when no measured login can take the ferret.
  *
  * A login with no FRESH usage reading (older than `staleAfterMs`, or never read) is UNKNOWN, and unknown is never guessed:
  * it is not "100% left" and not "0%". It ranks below every login with a measured reading ({@link headroomOrder},
@@ -277,6 +278,19 @@ export function chooseFailoverTarget(input: MoveTargetInput & { readonly named: 
           });
   if (why === undefined) {
     const reading = noFreshReading(runtime as FleetRuntimeView, rest.facts);
+    // A login with no fresh reading is not known to have room, so a measured one with room goes ahead of it — as it does
+    // for every other move ({@link headroomOrder}). The named one is taken only when nothing measured can take the ferret.
+    if (reading !== undefined && fallback.kind === 'chosen' && fallback.reading === undefined) {
+      const turnedDown = {
+        runtime: (runtime as FleetRuntimeView).name,
+        why: `${reading}, and a measured login with room was preferred`,
+      };
+      return {
+        ...fallback,
+        tried: [turnedDown, ...fallback.tried.filter(entry => entry.runtime !== turnedDown.runtime)],
+        refusedNamed: turnedDown,
+      };
+    }
     return {
       kind: 'chosen',
       runtime: runtime as FleetRuntimeView,
@@ -435,18 +449,30 @@ export interface AutoMoveSessionMemory {
     readonly trigger: WardenAutoMoveTrigger;
     readonly from: string;
   };
+  /** The current live-confirmed stay; an approval must belong to it before it can authorize a move. */
+  readonly stay?: { readonly from: string; readonly since: string };
+  /** The limit episode whose permanent No was last explained in Activity. */
+  readonly vetoTold?: string;
   /** The last reason it was held for the owner ({@link autoMoveHoldKey}): a standing reason is told once. */
   readonly held?: string;
   /**
    * The owner was asked to approve moving it off `from` (an open or rejected proposal): "respect the No". Its OWN field,
-   * because `held` is overwritten by any later hold and dropped when the trigger changes. Only the ferret leaving that
-   * login, or its limit episode ending, clears it; until then the Warden never moves it by itself, marks or no marks.
+   * because `held` is overwritten by later holds. This cache follows the live source; Asks remains authoritative across stays and never expires a No.
    */
   readonly proposed?: {
     readonly at: string;
+    /** The exact durable Asks row, and its original raise time (at), recovered after a lost ledger write. */
+    readonly askId?: string;
+    /** The exact idempotent raise, persisted before Asks is called. */
+    readonly raiseKey?: string;
+    readonly because?: string;
+    readonly reading?: string;
+    readonly rejectedAt?: string;
     /** What asked: a trigger, or `verdict` (an investigation's MOVE, which is not tied to a limit). */
     readonly trigger: WardenAutoMoveTrigger | 'verdict';
     readonly from: string;
+    /** An owner Reject or Clear, read from Asks with its actor. */
+    readonly rejected?: true;
   };
   /** The limit reset (an ISO instant) this ferret was already resumed at: one automatic resume per reset. */
   readonly resumed?: string;
@@ -535,6 +561,7 @@ export function pruneAutoMoveMemory(memory: AutoMoveMemory, live: ReadonlySet<st
     const moves = recent(session.moves, nowMs);
     if (
       moves.length === 0 &&
+      session.stay === undefined &&
       session.asked === undefined &&
       session.held === undefined &&
       session.proposed === undefined &&
@@ -576,6 +603,8 @@ const AutoMoveMemorySchema = z.object({
     z.string(),
     z.object({
       moves: z.array(Instant).default([]),
+      stay: z.object({ from: z.string().min(1), since: Instant }).optional(),
+      vetoTold: z.string().min(1).optional(),
       asked: z.object({ at: Instant, trigger: WardenAutoMoveTriggerSchema, from: z.string().min(1) }).optional(),
       held: z.string().min(1).optional(),
       proposed: z
@@ -583,6 +612,12 @@ const AutoMoveMemorySchema = z.object({
           at: Instant,
           trigger: z.union([WardenAutoMoveTriggerSchema, z.literal('verdict')]),
           from: z.string().min(1),
+          rejected: z.literal(true).optional(),
+          askId: z.string().min(1).optional(),
+          raiseKey: z.string().min(1).optional(),
+          because: z.string().min(1).optional(),
+          reading: z.string().min(1).optional(),
+          rejectedAt: Instant.optional(),
         })
         .optional(),
       resumed: z.string().min(1).optional(),

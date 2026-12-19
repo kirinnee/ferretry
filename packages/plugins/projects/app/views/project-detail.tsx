@@ -41,6 +41,7 @@ import { useFolderPresence } from '../features/move-folder/use-folder-present.ts
 import { ProjectRepos } from '../features/clone-repo/project-repos.tsx';
 import { ProjectWorktrees } from '../features/worktrees/project-worktrees.tsx';
 import { ProjectBoardSwitch } from './project-board-switch.tsx';
+import { ProjectSwitchHeading } from '../features/project-switch/project-switch-heading.tsx';
 import { ArchivedBanner } from '../features/archive/archived-banner.tsx';
 import { ProjectGone } from '../features/archive/project-gone.tsx';
 import { isArchived } from '../features/archive/archive-model.ts';
@@ -137,7 +138,14 @@ function ProjectDetailView({
           >
             <ArrowLeft size={14} aria-hidden="true" /> Back to Projects
           </button>
-          <h1 className="m-0 font-display text-display font-bold tracking-display">{project.name}</h1>
+          <ProjectSwitchHeading
+            client={client}
+            daemon={daemon}
+            project={project}
+            target={id => projectPath(daemon, id)}
+            onNavigate={onNavigate}
+            className="m-0 font-display text-display font-bold tracking-display"
+          />
         </div>
         <div className="flex flex-wrap items-start gap-md">
           <button

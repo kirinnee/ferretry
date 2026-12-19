@@ -5,7 +5,9 @@ import {
   buzzBody,
   buzzTitle,
   clipAtWord,
+  isRequestAsk,
   oneLine,
+  REQUEST_PUSH_BODY,
 } from '@ferretry/core-asks/contract/v2';
 import { agendaStopBuzzTag } from '../../contract/index.ts';
 import { isCardAsk } from './card-ask.ts';
@@ -48,8 +50,9 @@ export function stopBuzzWords(
   return {
     tag: agendaStopBuzzTag(ferret),
     title: `${shown} is stopped · ${count === 1 ? '1 needs you' : `${count} need you`}`,
-    body: buzzBody(first.title),
-    url: askBuzzPath(ferret, first.id),
+    // A Request's own words never reach a lock screen (owner ruling 17 Dec 2026).
+    body: isRequestAsk(first) ? REQUEST_PUSH_BODY : buzzBody(first.title),
+    url: askBuzzPath(ferret, first.id, first.type),
     eventKey: stopBuzzKey(ferret, stoppedAt),
   };
 }

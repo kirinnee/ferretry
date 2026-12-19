@@ -73,6 +73,22 @@ const RowsSchema = z.number().int().min(TERMINAL_MIN_ROWS).max(TERMINAL_MAX_ROWS
 export const TerminalSizeSchema = z.strictObject({ cols: ColumnsSchema, rows: RowsSchema });
 export type TerminalSize = z.infer<typeof TerminalSizeSchema>;
 
+/**
+ * The WebSocket close code a terminal stream ends with when the shell is gone (it exited or was closed). It is in the
+ * application range, apart from every failure code, so a viewer reads it as "this terminal is over" and never retries it.
+ */
+export const TERMINAL_ENDED_CLOSE_CODE = 4001;
+
+/**
+ * Who is using a terminal right now, when somebody is: a ferret typing into it (its `surface.driving` marker is up), or a
+ * job the shell is running (the pane's foreground program is not the shell). Absent means nothing is in it.
+ */
+export const TerminalInUseSchema = z.strictObject({
+  by: z.enum(['ferret', 'job']),
+  name: z.string().min(1).max(TERMINAL_MAX_TITLE_LENGTH),
+});
+export type TerminalInUse = z.infer<typeof TerminalInUseSchema>;
+
 /** One terminal, as a viewer lists it. `title` is set by programs in the pane, so the route guard is `secrets`. */
 export const TerminalViewSchema = z
   .strictObject({
@@ -84,6 +100,7 @@ export const TerminalViewSchema = z
     cols: ColumnsSchema,
     rows: RowsSchema,
     viewers: NonNegativeIntegerSchema,
+    inUse: TerminalInUseSchema.optional(),
     openedBy: SurfaceOpenerSchema.optional(),
     createdAt: InstantSchema,
     lastActivityAt: InstantSchema,

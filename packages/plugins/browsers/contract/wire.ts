@@ -263,6 +263,11 @@ export function stealthOn(config: Pick<BrowsersConfig, 'stealth' | 'identities'>
 
 /** The one secret the captcha solver's key is kept under: the manifest declares it, `browsers.yaml` names it, the Vault holds it. */
 export const CAPTCHA_SECRET_NAME = 'CAPSOLVER_API_KEY';
+/**
+ * The two secrets a browser proxy's sign-in is read from: the names Settings › Browser stores what is typed under, and the
+ * only ones the manifest declares, because `kernel.secrets` serves a plugin only names its manifest lists exactly.
+ */
+export const PROXY_SECRET_NAMES = ['PROXY_USER', 'PROXY_PASSWORD'] as const;
 /** The most the solver may spend in one calendar month, in millionths of a dollar (owner decision D-3: $5). */
 export const CAPTCHA_MONTHLY_CAP_MICROS = 5_000_000;
 

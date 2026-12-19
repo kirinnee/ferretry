@@ -15,6 +15,7 @@ import {
   BrowsersConfigSchema,
   BrowsersPort,
   CAPTCHA_SECRET_NAME,
+  PROXY_SECRET_NAMES,
   CAPTCHA_SPEND_FILE,
   CONFIGURE,
   GUARD_ACK,
@@ -836,7 +837,7 @@ export default definePlugin({
     roots: ['work'],
     /** Chrome's own DevTools endpoint on loopback, which the launcher waits for; and the captcha solver's API (D7), the one host a solve may reach. */
     network: ['127.0.0.1', CAPSOLVER_HOST],
-    /** The solver's key: named by `browsers.yaml`, resolved in the daemon at the moment of a solve, never handed to the worker. */
-    secrets: [CAPTCHA_SECRET_NAME],
+    /** The solver's key, and the proxy's sign-in (`PROXY_SECRET_NAMES`): named by `browsers.yaml`, resolved in the daemon at the moment they are used, never handed to the worker. */
+    secrets: [CAPTCHA_SECRET_NAME, ...PROXY_SECRET_NAMES],
   },
 });

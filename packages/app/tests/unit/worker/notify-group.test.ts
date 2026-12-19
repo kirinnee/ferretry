@@ -4,7 +4,7 @@ import {
   FILTERED_PUSH_TAG_PREFIX,
   filteredPushNotification,
   groupedNotificationBody,
-  isPhoneApprovalTag,
+  isRequestKind,
   machineShow,
   planNotificationPresentation,
   showGroupedNotification,
@@ -73,12 +73,10 @@ describe('S6 grouping', () => {
     expect(groupedNotificationBody('Latest', 4)).toBe('Latest\n+3 more');
   });
 
-  test('a phone approval tag is recognised in any namespace, and nothing else is', () => {
-    expect(isPhoneApprovalTag(PA)).toBe(true);
-    expect(isPhoneApprovalTag(`fy-push:abc:${PA}`)).toBe(true);
-    expect(isPhoneApprovalTag('pa-pa_short')).toBe(false);
-    expect(isPhoneApprovalTag(`xpa-pa_0123456789abcdef01234567`)).toBe(false);
-    expect(isPhoneApprovalTag('agenda-A3')).toBe(false);
+  test('a Request is recognised by its kind alone, never by a tag’s spelling', () => {
+    expect(isRequestKind('request')).toBe(true);
+    expect(isRequestKind('agenda')).toBe(false);
+    expect(isRequestKind(undefined)).toBe(false);
   });
 
   const shown = (over: Record<string, unknown> = {}) =>
@@ -156,25 +154,25 @@ describe('S6 grouping', () => {
     expect(plan.data).toEqual({ url: 'u', count: 1, latestBody: 'Latest', tag: 'agenda-A3', eventKey: 'k1' });
   });
 
-  test('an approval is never merged or hidden under "+N more"; the same words are a twin, a re-read number is not', () => {
-    const approval = shown({ tag: `fy-push:abc:${PA}`, kind: 'agenda', body: 'Code 123456', count: 5 });
-    expect(planNotificationPresentation(approval, [{ latestBody: 'Code 123456', count: 1 }])).toEqual({
-      action: 'skip',
-    });
-    const plan = planNotificationPresentation(approval, [{ latestBody: 'Code 654321', count: 1 }]) as {
-      body: string;
-      count: number;
-    };
-    expect(plan.body).toBe('Code 123456');
-    expect(plan.count).toBe(1);
+  test('a Request is never merged or hidden under "+N more", and a second push under a line already showing is skipped', () => {
+    const request = shown({ tag: `fy-push:abc:${PA}`, kind: 'request', body: 'Tap to open it', count: 5 });
+    const first = planNotificationPresentation(request, []) as { body: string; count: number };
+    expect(first.body).toBe('Tap to open it');
+    expect(first.count).toBe(1);
+    // even a line with a different body, or a bigger count, is answered by the one showing: no re-buzz
+    expect(planNotificationPresentation(request, [{ latestBody: 'anything', count: 7 }])).toEqual({ action: 'skip' });
   });
 });
 
 describe('S6 urgentNotificationOptions', () => {
-  test('a high push and every phone approval stay on screen and sound again; an ordinary push asks for nothing', () => {
+  test('a high push stays on screen and sounds again; a Request stays on screen and never sounds again; an ordinary push asks for nothing', () => {
     const loud = { requireInteraction: true, renotify: true, silent: false, vibrate: [200, 100, 200] };
     expect(urgentNotificationOptions({ urgency: 'high', tag: 'fy-push:abc:agenda-A3' })).toEqual(loud as never);
-    expect(urgentNotificationOptions({ tag: `fy-push:abc:${PA}` })).toEqual(loud as never);
+    const request = urgentNotificationOptions({ kind: 'request', tag: `fy-push:abc:${PA}` });
+    expect(request).toEqual({ requireInteraction: true, silent: false, vibrate: [200, 100, 200] });
+    expect('renotify' in request).toBe(false);
+    // the tag's spelling no longer makes a push loud: only the kind does
+    expect(urgentNotificationOptions({ tag: `fy-push:abc:${PA}` })).toEqual({});
     expect(urgentNotificationOptions({ tag: 'agenda-A3' })).toEqual({});
     expect(urgentNotificationOptions({})).toEqual({});
   });
@@ -256,14 +254,15 @@ describe('S6 showGroupedNotification', () => {
     expect(fake.shownLines[0]?.options.body).toBe('Ship it?');
   });
 
-  test('a twin of an approval already showing is skipped; a new number sounds again', async () => {
+  test('a Request shows once, stays on screen with no action buttons, and a second under its line is skipped', async () => {
     const tag = PA;
-    const twin = registration([{ data: { latestBody: 'Ship it?', count: 1 } }]);
-    expect(await showGroupedNotification(twin.registration, pushed({ tag, kind: 'agenda' }))).toBe('duplicate');
-    expect(twin.shownLines).toEqual([]);
-    const changed = registration([{ data: { latestBody: 'Other', count: 1 } }]);
-    expect(await showGroupedNotification(changed.registration, pushed({ tag, kind: 'agenda' }))).toBe('shown');
-    expect(changed.shownLines[0]?.options).toMatchObject({ requireInteraction: true, renotify: true });
+    const first = registration([]);
+    expect(await showGroupedNotification(first.registration, pushed({ tag, kind: 'request' }))).toBe('shown');
+    expect(first.shownLines[0]?.options).toMatchObject({ requireInteraction: true, renotify: false, silent: false });
+    expect(first.shownLines[0]?.options).not.toHaveProperty('actions');
+    const again = registration([{ data: { latestBody: 'Other', count: 1 } }]);
+    expect(await showGroupedNotification(again.registration, pushed({ tag, kind: 'request' }))).toBe('duplicate');
+    expect(again.shownLines).toEqual([]);
   });
 });
 
