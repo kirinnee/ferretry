@@ -15,7 +15,7 @@
  * - the passkeys-changed signal and pairing's purge: Access's `DevicesChanged` subscriber is the one live path.
  */
 import { gateAuditSink } from './adapters/gate-audit.ts';
-import { stampedProjectOfFerret, workFolderOf } from './adapters/pending-reads.ts';
+import { homeProfileOfFerret, stampedProjectOfFerret, workFolderOf } from './adapters/pending-reads.ts';
 import { machineName } from './adapters/host.ts';
 import { PhoneApprovalAuditAdapter } from './adapters/phone-approval/audit.ts';
 import { AsksPhoneApprovalNotifier } from './adapters/phone-approval/notifier.ts';
@@ -27,6 +27,7 @@ import type { FerretId, StateFileDef } from '@ferretry/kernel/contract';
 import { milliseconds, seconds } from '@ferretry/std';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import { type AccountId, type AccountKey, AccountKeySchema } from '../contract/routes/index.ts';
+import { SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS } from '../contract/sign-in-tool.ts';
 import type manifest from '../manifest.ts';
 import { FilePasteRuleStore, FileSignInRuleStore, kernelStateDocument } from './adapters/index.ts';
 import type { AccountsCore } from './accounts.ts';
@@ -67,6 +68,9 @@ import {
   SignInRuleSuggestionAsksAdapter,
   TaskPlanAsksAdapter,
 } from './lib/sign-in-approval/asks.ts';
+import { CallCap } from './lib/sign-in-tool/cap.ts';
+import { SignInTool } from './lib/sign-in-tool/service.ts';
+import { signInToolHandler } from './lib/sign-in-tool/tool.ts';
 import { SignInRuleService, SignInRuleSuggestions } from './lib/sign-in-rules/index.ts';
 import { connectSignInRules, SignInRuleDevicePurge, TERMINAL_RULES_OFFERED } from './lib/sign-in-rules/wiring.ts';
 import { TaskPlanService } from './lib/task-plans/index.ts';
@@ -275,6 +279,17 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     switchOf: core.switchOf,
     nowMs: () => kernel.clock.nowMs(),
   });
+  // THE sign_in TOOL (W1-13): the first caller of the just-in-time grant's `need`. A ferret's cap is memory only.
+  const signInCap = new CallCap(SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => kernel.clock.nowMs());
+  const signIn = new SignInTool({
+    accounts: { listing: async () => await accounts.list() },
+    links: core.links,
+    choice: core.choice,
+    switchOf: core.switchOf,
+    profileOf: async ferret => await homeProfileOfFerret(ctx.uses.board, ctx.uses.projects, ferret),
+    need: async (ferret, chain) => await justInTime.need(ferret, chain),
+    cap: signInCap,
+  });
   const half = halfB({
     rules,
     suggestions,
@@ -284,7 +299,9 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     secureCopyHook,
     secureCopyTools: tools,
     proposalTools: proposalTools({ recipes, suggestions, plans, redact, links: core.links }),
+    signInTools: { sign_in: signInToolHandler(signIn, redact) },
     sessionEnded: ferret => {
+      signInCap.drop(ferret);
       copies.drop(ferret);
       pageRecords.drop(ferret);
       // Its just-in-time grants end with it (W1-8); a card that cannot be closed now is swept as source-gone later.
