@@ -641,6 +641,18 @@ export function harnessHomeCases(): void {
       expect(await readFile(canonical, 'utf8')).toBe(FAKE);
     });
 
+    test('R2 compatibility: prepare and revive retain the Codex auth link without descriptor paths', async () => {
+      const { harness } = build(new Map(), {
+        fs: nodeFs(() => crypto.randomUUID(), { descriptorFolder: '/nonexistent-descriptor-folder' }),
+      });
+      const home = await harness.homeFor('f2' as FerretId);
+      for (let launch = 0; launch < 2; launch++) {
+        const { credential, canonical } = await mintedCredential();
+        await harness.prepareHome({ ...spec('f2', home), credential } as LaunchSpec);
+        expect(await readlink(join(home, 'auth.json'))).toBe(canonical);
+      }
+    });
+
     test('the credential of an earlier launch links nothing a second time', async () => {
       const { harness } = build();
       const home = await harness.homeFor('f2' as FerretId);

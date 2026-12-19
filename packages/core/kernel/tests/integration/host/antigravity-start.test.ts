@@ -60,11 +60,13 @@ test('the real Ferrets + Runtimes start an Antigravity runtime on the machine si
       terminals,
       noParts,
     ],
+    // The owner's own agy sign-in, a fake file in the test world: the runtime shares it in place (no login record).
+    hostAntigravityHome: '/harness-home/agy',
     gate: new StandInAdmission(() => ownerStanding()),
     fakes: { gate: new FakeGate(), asks: new StubAsksV2() },
     config: {
       'harness-antigravity.yaml': { binary: FAKE_AGY },
-      runtimes: { agy: { harness: 'antigravity', login: 'antigravity', profile: 'plain' } },
+      runtimes: { agy: { harness: 'antigravity', login: 'antigravity', profile: 'plain', channel: 'typed' } },
       profiles: { plain: { contents: [] } },
     },
     spawn: program => {
@@ -73,6 +75,7 @@ test('the real Ferrets + Runtimes start an Antigravity runtime on the machine si
       return { exitCode: ran.status ?? 1, signal: null, stdout: ran.stdout, stderr: ran.stderr };
     },
   });
+  host.putRoot('harness-home', 'agy/antigravity-oauth-token-unified', 'fake agy');
   try {
     const start = (body: Record<string, unknown>) =>
       host.request('POST', '/v1/ferrets', {

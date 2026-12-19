@@ -22,21 +22,14 @@ export default implementDaemon(manifest, {
       liveOn: () => true,
     };
     const harness = antigravityHarness(ctx.kernel, config, () => ctx.uses.acp.current(), undefined, channel);
-    // ONE machine-level home that agy's own sign-in runs in. Ferrets keep their private homes; how a sign-in made here
-    // reaches them is not built yet (README: Known gaps).
-    const signInHome = async (): Promise<string> => {
-      const root = ctx.kernel.roots.root('agent-homes');
-      const at = root.resolve('antigravity-sign-in');
-      if (!at.ok) throw new Error('The Antigravity sign-in home could not be placed');
-      await root.ensurePrivateDirectory(at.value);
-      return `${at.value}`;
-    };
+    // Sign in where the owner's terminal signs in (store: host). The kernel shares only the two allowed files into
+    // ferrets' private homes; the plugin never reads or copies either file.
     const signIn = new AntigravitySignInFlow({
       program: async () => {
         const found = await harness.discover();
         return found.found ? { binary: found.binary, version: found.version } : undefined;
       },
-      spawn: async (binary, onOutput) => spawnSignInChild(ctx.kernel, await signInHome())(binary, onOutput),
+      spawn: async (binary, onOutput) => spawnSignInChild(ctx.kernel, ctx.kernel.paths.home())(binary, onOutput),
       nowMs: () => ctx.kernel.clock.nowMs(),
       after: (ms, run) => ctx.kernel.clock.after(milliseconds(ms), run),
     });

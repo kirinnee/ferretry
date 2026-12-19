@@ -310,6 +310,8 @@ export interface RootHandle {
    * (`exclusive`: by `link(2)`, losing reports `exists`; otherwise by rename); and the folder is synced last. The temp
    * name is never left behind, and a name this call did not create is never removed. Every step goes through the
    * fenced, descriptor-reached folder: no link is followed.
+   * On `agent-homes`, an exclusive publish also refuses links in every parent below its scoped base: the literal
+   * placement is reached by a no-follow descriptor descent (today's Antigravity unified-session marker).
    */
   publish(path: FencedPath, bytes: Uint8Array, options?: RootPublishOptions): Promise<RootPublished>;
   /**
@@ -355,9 +357,12 @@ export interface RootHandle {
   copyShared(tree: SharedTree, to: FencedPath, options?: TreeCopyOptions): Promise<SharedTreeCopied>;
   /**
    * Makes ONE symlink at `to` to a {@link SharedCredential}'s file. Only on `agent-homes`, only by the plugin the credential
-   * was minted for, only on a handle scoped to one subfolder (a ferret's home; the kernel does not know which ferret, so
-   * the credential is bound to the receiver, not to a ferret), only at `<that folder>/<file>` (the
-   * credential's own name, one level) and only when nothing is at `to`. The file must still be the very one minted (same
+   * was minted for, only on a handle scoped to one direct ferret folder (a supplied ferret identity must match its name;
+   * Antigravity requires that identity), only at the kernel's placement for this file. The capability is bound to the
+   * receiver, not to a particular ferret. Owned and
+   * Codex files go at `<that folder>/<file>`; Antigravity's token and optional onboarding record go under
+   * `<that folder>/home/.gemini/antigravity-cli/` (onboarding at `cache/onboarding.json`). Normally nothing may be at `to`;
+   * a fresh host Antigravity mint may reuse the exact existing symlink to its host file. The file must still be the very one minted (same
    * device and inode, one name): otherwise `changed`. Never a copy. This is the ONE call that does not ask the private-place
    * fence about the TARGET (the sign-in file is pinned by inode); the link's PLACE is fenced as usual. The credential is
    * SINGLE-USE: the first link that stays spends it, and any later link with it (after an unlink, or into another
@@ -365,6 +370,11 @@ export interface RootHandle {
    * it placed (by the link itself, not its name): `rename` on `agent-homes` refuses (`link_escape`, nothing written) to
    * move it, or a folder holding it, out of the home it was linked into; removing it (`unlink`, `remove`) stays allowed.
    * A link made stays until its holder removes it: revoking the credential stops new links only (a declared GAP).
+   * Antigravity creation and cleanup require descriptor paths; hosts without them fail closed `no_descriptor_reach`.
+   * Codex retains its checked-path fallback. A failed proof first quarantines the leaf under a unique private name,
+   * then removes only the matching symlink. A captured replacement stays quarantined, never deleted.
+   * These are placement proofs: later host-side pathname changes, including replacing a source with a symlink, can
+   * redirect a running child's existing link. New mints recheck; an already running child is not confined by them.
    */
   linkCredential(credential: SharedCredential, to: FencedPath): Promise<void>;
   /**
@@ -644,14 +654,15 @@ export type SharedCredentialSource =
     }
   | {
       /**
-       * The person's OWN sign-in (`store: host`): `auth.json` in their own Codex home, which the KERNEL names (`CODEX_HOME`, else
-       * `~/.codex`; never a path the caller gives). Only `auth.json`, only to the `codex` receiver, only a regular file with one
+       * The person's OWN sign-in (`store: host`), in a home the KERNEL names, never a path the caller gives. Codex:
+       * `auth.json` in `CODEX_HOME` (absolute), else `~/.codex`, only to `codex`. Antigravity: the unified token or
+       * `cache/onboarding.json` in `~/.gemini/antigravity-cli`, only to `antigravity`. Only a regular file with one
        * name and no link on the way; it is linked, never opened for its contents, so a refresh by the ferret writes through the
-       * link into the person's own file (shared in place). The refusals are the same as for an owned one; no Codex home named is `absent`.
+       * link into the person's own file (shared in place). The refusals are the same as for an owned one; a missing host file is `absent`.
        */
-      readonly host: 'codex';
-      /** `auth.json`, a basename listed in the minter's `permissions.shareCredentials`. */
+      readonly host: 'codex' | 'antigravity';
+      /** `auth.json`, `antigravity-oauth-token-unified` or `onboarding.json`, listed in `permissions.shareCredentials`. */
       readonly file: string;
-      /** Only `'codex'`. */
+      /** Only the host's matching plugin id. */
       readonly receiver: string;
     };

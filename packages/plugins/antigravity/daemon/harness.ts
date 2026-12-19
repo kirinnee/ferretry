@@ -37,11 +37,11 @@ export interface AntigravityChannelSource {
 const RUNNER_FOR_DEADLINE = milliseconds(1_500);
 
 /**
- * The one sign-in remedy for both routes: an ACP launch refuses before starting; a pane showing the sign-in screen
- * reports it through startFailure instead of the generic typing error. The host link is the follow-up in the README.
+ * THE one sentence for "this Antigravity ferret is not signed in", whichever route it runs on: an ACP start is refused with it
+ * (it never hangs waiting for a sign-in it has no terminal for), and a pane reports it through startFailure. It names the host remedy.
  */
 export const ANTIGRAVITY_NOT_SIGNED_IN =
-  'Antigravity is not signed in for this ferret; sign in to agy on the host once (sharing that sign-in with private ferret homes is not built yet).';
+  'Antigravity is not signed in on this machine; run agy in your terminal to sign in, then start the ferret again.';
 
 /** What agy answers to `--version` that this plugin can name: the first dotted number. */
 const VERSION = /(\d+\.\d+\.\d+(?:-[A-Za-z0-9.-]+)?)/u;
@@ -119,7 +119,7 @@ export function antigravityHarness(
     const installed = await probe();
     if (installed === undefined) return err('unavailable' as const);
     discovered = installed;
-    await homes.prepareHome(spec);
+    // Ferrets prepared the home before calling start/resume; the credential capability is single-use.
     if (!(await homes.hasToken(spec.ferret))) throw new LaunchRefusal(ANTIGRAVITY_NOT_SIGNED_IN);
     // The runner starts only programs and variables a harness named: these, exactly.
     port.trust([installed.binary]);
@@ -168,7 +168,6 @@ export function antigravityHarness(
     const installed = await probe();
     if (installed === undefined) return err('unavailable' as const);
     discovered = installed;
-    await homes.prepareHome(spec);
     const args = [
       ...(config().permissionMode === 'skip' ? ['--dangerously-skip-permissions'] : []),
       ...(spec.model === undefined ? [] : ['--model', modelSlug(spec.model, spec.effort)]),

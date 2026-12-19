@@ -1030,6 +1030,7 @@ async function bootLocked(
           : { shareCredentials: manifest.permissions.shareCredentials }),
         // The person's own Codex home for a host sign-in: `CODEX_HOME` (absolute) else `~/.codex`, named here and nowhere else.
         hostCodexHome: () => hostCodexHomeOf(process.env.CODEX_HOME, ownerPaths.home()),
+        hostAntigravityHome: () => join(ownerPaths.home(), '.gemini', 'antigravity-cli'),
         // The history-pool door (`RootHandle.linkHistory`): only a manifest that declares it links, and only to its own pool.
         ...(manifest.permissions?.historyPool === undefined ? {} : { historyPool: manifest.permissions.historyPool }),
         setMode: manifest.permissions?.setMode === true,

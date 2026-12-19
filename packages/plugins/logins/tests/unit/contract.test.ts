@@ -18,7 +18,7 @@ describe('logins contract', () => {
     expect((await loginsConformance(() => fakeLogins([sampleLogin('work')]))).ok).toBe(true);
   });
 
-  test('the manifest declares eighteen routes (thirteen reads and sign-ins, three reviewed change routes, the two token-login routes) under /v1/logins or /v1/models and the five login keys', () => {
+  test('the manifest declares eighteen routes (thirteen reads and sign-ins, three reviewed change routes, the two token-login routes) under /v1/logins or /v1/models, the five login keys and the one machine.credentials key (antigravity)', () => {
     expect(manifest.actions.routes).toHaveLength(18);
     expect(
       manifest.actions.routes.every(
@@ -26,8 +26,8 @@ describe('logins contract', () => {
       ),
     ).toBe(true);
     expect(manifest.hooks.takes.map(take => `${take.hook.name}:${'key' in take ? take.key : undefined}`)).toEqual(
-      // the five login keys, then the doctor row for the login folders (`logins-store`)
-      [...LOGIN_KINDS.map(kind => `logins:${kind}`), 'doctor.checks:undefined'],
+      // the five login keys, the doctor row for the login folders (`logins-store`), then the machine credential (Antigravity)
+      [...LOGIN_KINDS.map(kind => `logins:${kind}`), 'doctor.checks:undefined', 'machine.credentials:antigravity'],
     );
   });
 

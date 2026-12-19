@@ -6,11 +6,10 @@ export const ANTIGRAVITY_PROTOCOL_EVIDENCE = 'agy 1.5.32: 10 chunks ~0.12 s apar
 
 /**
  * Whether an ACP ferret can sign in: the host's agy login linked IN PLACE into each ferret's private home (never a copy).
- * Not built yet (the kernel shares a host login for Codex only; README "Sharing the host login: the spec"), so a protocol
- * ferret would start signed out. While it is `false` the protocol is not offered, and every Antigravity runtime runs in a
- * pane. The ONE line to flip once the link exists and a ferret is proven signed in through it.
+ * Proved with agy 1.5.32: a private HOME prepared through the real kernel credential port completed an ACP OK turn
+ * with the host token symlink still intact. The optional onboarding record is linked, never generated (README).
  */
-export const HOST_LOGIN_LINKED = false;
+export const HOST_LOGIN_LINKED = true;
 
 /** What the harness declares of its own protocol as data (`HarnessFacts.protocol`). */
 export function antigravityProtocolFact(hostLoginLinked: boolean): HarnessProtocolFact {

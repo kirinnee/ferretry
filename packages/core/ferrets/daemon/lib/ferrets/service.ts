@@ -3,7 +3,7 @@ import { canonicalFolder, canonicalHome } from './folder-spelling.ts';
 import { FerretFolderGuard } from '../worktrees/ferret-folders.ts';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { secretReferencesIn, type ChildEnvironment, type VaultApi } from '@ferretry/core-vault/contract';
-import type { FencedPath, HookDecision, InstructionEntry, SharedCredential } from '@ferretry/kernel/contract';
+import type { FencedPath, HookDecision, InstructionEntry } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { applicableInstructions, sectionDigests } from './launch-sections.ts';
 import { err, type Instant, ok, type Result } from '@ferretry/std';
@@ -18,6 +18,7 @@ import {
   movedLaunchOptions,
 } from './launch-options.ts';
 import { collectLaunchParts, prepareLaunchHome, type PreparedLaunch } from './launch-preparation.ts';
+import { launchCredentials } from './launch-credentials.ts';
 import type { FerretsCore } from './core.ts';
 import { compactAt, setCompactAt } from './compact-at.ts';
 import { agentControl, effectiveLimits, revokeToken, turnUsage } from './insights.ts';
@@ -83,6 +84,7 @@ import type {
   ConversationStageSource,
   LaunchSpec,
   LoginCredentialAnswer,
+  MachineCredentialAnswer,
   FerretWorkBranch,
   ManagedWorktreeSummary,
   PackId,
@@ -364,6 +366,8 @@ export interface FerretsPorts {
    * credential and is never quoted). Unbound: no credential.
    */
   loginCredential?(login: string, harness: HarnessKey): Promise<LoginCredentialAnswer>;
+  /** A no-login harness's machine sign-in (`MachineCredentials`), under the same launch-only guarantees as {@link loginCredential}. */
+  machineCredential?(harness: HarnessKey): Promise<MachineCredentialAnswer>;
   /** Passes a harness's `login-ended` hint to the kind that holds the login (`LoginKind.hintEnded`). Never throws, never awaited. */
   loginHint?(login: string): void;
   vault: Pick<VaultApi, 'childEnvironment'>;
@@ -1940,7 +1944,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     for (const read of [
       async () => await this.loginEnvironment(record),
       async () => await this.loginLaunchEnvironment(record),
-      async () => await this.loginCredential(record),
+      async () => await launchCredentials(record, this.ports),
     ]) {
       const answer = await read();
       if (!answer.ok) return failed('login_unavailable', answer.error);
@@ -2317,7 +2321,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     if (!login.ok) return failed('login_unavailable', login.error);
     const signedIn = await this.loginLaunchEnvironment(record);
     if (!signedIn.ok) return failed('login_unavailable', signedIn.error);
-    const credential = await this.loginCredential(record);
+    const credential = await launchCredentials(record, this.ports);
     if (!credential.ok) return failed('login_unavailable', credential.error);
     const issued = issueToken(record.id, this.ports.now());
     if (!staged) {
@@ -2345,8 +2349,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       harness: record.harness,
       ...(record.runtime === undefined ? {} : { runtime: record.runtime }),
       ...(record.login === undefined ? {} : { login: record.login }),
-      // Set from the login only, never by a launch part: the spec field has no other writer.
-      ...(credential.value === undefined ? {} : { credential: credential.value }),
+      // Set from the login or machine sign-in only, never by a launch part.
+      ...credential.value,
       ...launchOptions(options ?? this.registry.detailsOf(record.id)?.options, launchFastOf(decidedFast, liveFast)),
       ...(mode === undefined ? {} : { mode }),
       ...(ownCompactAt === undefined ? {} : { compactAt: ownCompactAt }),
@@ -2357,8 +2361,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       ...(conversation === undefined ? {} : { harnessConversation: conversation }),
       ...(readable.length === 0 ? {} : { readable }),
     };
-    // A `launch.parts` taker is handed the spec WITHOUT the sign-in credential: only the harness asks the kernel to link it.
-    const { credential: _kept, ...forTakers } = base;
+    // A `launch.parts` taker receives no sign-in files: only the harness asks the kernel to link them.
+    const { credential: _kept, credentialFiles: _keptFiles, ...forTakers } = base;
     const collected = await collectLaunchParts(this.ports.launchParts(), forTakers);
     if (!collected.ok) return collected;
     const spec: LaunchSpec = { ...base, parts: collected.value };
@@ -2879,19 +2883,6 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       .catch(() => err(`the login ${record.login} could not be read, so the ferret was not started`));
     if (!found.ok) return found;
     return ok(Object.fromEntries(Object.entries(found.value).filter(([name]) => loginEnvAllowed(name))));
-  }
-
-  /** The login's sign-in file for the ferret's harness, shared by the kernel, or why none can be used. None with no login. */
-  private async loginCredential(record: FerretRecord): Promise<Result<SharedCredential | undefined, string>> {
-    if (record.login === undefined || this.ports.loginCredential === undefined) return ok(undefined);
-    const answer = await this.ports.loginCredential(record.login, record.harness).catch(
-      (): LoginCredentialAnswer => ({
-        kind: 'unavailable',
-        sentence: `the login ${record.login} could not be checked, so the ferret was not started`,
-      }),
-    );
-    if (answer.kind === 'unavailable') return err(answer.sentence);
-    return ok(answer.kind === 'file' ? answer.credential : undefined);
   }
 
   /** What Ferretry sets so the ferret is signed in on its login (the Claude store variable), minus the reserved names. */

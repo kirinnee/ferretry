@@ -3,9 +3,9 @@
  * receiver, which links it into its own agent home. It is built the way shared trees are (`./shared-trees.ts`: mint ->
  * carry -> materialize through a kernel table), with these differences:
  *
- * - it is a FILE, never a folder, and it is only ever the minter's own `credentials/<folder>/<file>`;
+ * - it is a FILE, never a folder: the minter's own `credentials/<folder>/<file>`, or an explicitly allowed host file;
  * - it is bound to one receiving plugin: any other holder of the object can do nothing with it;
- * - the receiver cannot choose where it lands: `<its scoped home>/<file>`, under the same name, and nowhere else;
+ * - the receiver cannot choose where it lands: the kernel's fixed placement within its scoped ferret home;
  * - it is SINGLE-USE: the first successful link spends it, so a second link, a link after the first was removed and a link
  *   into another ferret's home are refused (`not_shared`); a fresh mint is the only way to place one again;
  * - it is the ONE exemption to the private-place fence's "a pinned inode is never a link target" rule, and only for the
@@ -42,6 +42,18 @@ export function credentialPlacement(scopedBase: string, file: string, to: string
 }
 
 /**
+ * Whether a handle's scope may receive a credential link. Antigravity: exactly one direct ferret folder whose name is the
+ * ferret's own identity. Every other receiver is exactly as base: any scoped (non-empty) subfolder, judged by the placement.
+ */
+export function credentialScope(plugin: string, subfolder: string | undefined, ferret: string | undefined): boolean {
+  if (plugin !== 'antigravity') return typeof subfolder === 'string' && subfolder !== '';
+  return typeof subfolder === 'string' && /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(subfolder) && ferret === subfolder;
+}
+
+export const CREDENTIAL_DESCRIPTOR_REQUIRED =
+  'Credential links require descriptor paths; this host is unsupported, including macOS without them';
+
+/**
  * The person's OWN Codex home, as the kernel names it (never a path a plugin, a config file or a login supplies): `CODEX_HOME`
  * when it is an absolute path, else `<owner's home>/.codex`. A RELATIVE `CODEX_HOME` names nothing (Codex would read it against
  * a directory the daemon cannot know), so no host sign-in can be shared then. Total: no throw.
@@ -52,21 +64,40 @@ export function hostCodexHomeOf(codexHomeVariable: string | undefined, ownerHome
   return posix.isAbsolute(named) ? posix.normalize(named).replace(/(.)\/+$/u, '$1') : undefined;
 }
 
-/** The only receiver a HOST sign-in is ever shared with, and the only file of it (`{ host: 'codex' }` in `SharedCredentialSource`). */
+/** The Codex host sign-in's receiver and file (`{ host: 'codex' }` in `SharedCredentialSource`). */
 const HOST_CREDENTIAL_RECEIVER = 'codex';
 const HOST_CREDENTIAL_FILE = 'auth.json';
+const ANTIGRAVITY_CREDENTIAL_FILE = 'antigravity-oauth-token-unified';
+const ANTIGRAVITY_ONBOARDING_FILE = 'onboarding.json';
+
+/** The only nested host source: agy's own onboarding record. Callers still name a listed basename only. */
+export function credentialSourcePath(source: SharedCredentialSource): string {
+  return 'host' in source && source.host === 'antigravity' && source.file === ANTIGRAVITY_ONBOARDING_FILE
+    ? `cache/${ANTIGRAVITY_ONBOARDING_FILE}`
+    : source.file;
+}
+
+/** Kernel-owned placement: a host Antigravity sign-in goes into agy's private HOME, never a caller-supplied path. */
+export function credentialDestination(source: SharedCredentialSource): string {
+  return 'host' in source && source.host === 'antigravity'
+    ? `home/.gemini/antigravity-cli/${credentialSourcePath(source)}`
+    : source.file;
+}
 
 /**
  * `not_own` when a source is not the shape a mint takes: an owned one is a plain login folder and a plain receiver id; a HOST
- * one (`host` is only ever `codex`) is `auth.json` for the `codex` receiver and nothing else. One rule for both hosts.
+ * one is Codex's auth.json for codex, or Antigravity's unified token/onboarding record for antigravity. One rule for both hosts.
  */
 export function credentialSourceRefusal(source: SharedCredentialSource): 'not_own' | undefined {
   if (!('host' in source))
     return isCredentialFolder(source.folder) && isCredentialReceiver(source.receiver) ? undefined : 'not_own';
   const own =
-    (source.host as string) === 'codex' &&
-    source.file === HOST_CREDENTIAL_FILE &&
-    source.receiver === HOST_CREDENTIAL_RECEIVER;
+    ((source.host as string) === 'codex' &&
+      source.file === HOST_CREDENTIAL_FILE &&
+      source.receiver === HOST_CREDENTIAL_RECEIVER) ||
+    ((source.host as string) === 'antigravity' &&
+      (source.file === ANTIGRAVITY_CREDENTIAL_FILE || source.file === ANTIGRAVITY_ONBOARDING_FILE) &&
+      source.receiver === 'antigravity');
   return own ? undefined : 'not_own';
 }
 

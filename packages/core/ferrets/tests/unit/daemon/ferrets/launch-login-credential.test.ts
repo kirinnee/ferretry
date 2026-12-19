@@ -26,11 +26,14 @@ const CREDENTIAL = Object.freeze(Object.create(null)) as SharedCredential;
 
 function fixture(options: {
   readonly loginCredential?: FerretsPorts['loginCredential'];
+  readonly machineCredential?: FerretsPorts['machineCredential'];
+  readonly machine?: boolean;
   readonly parts?: readonly LaunchPart[];
 }) {
   const registry = new FerretRegistry([]);
   const tokens = new FerretTokenDirectory();
   const harness = new FakeHarness('codex');
+  if (options.machine) Object.assign(harness, { accepts: [], runtime: { signIn: 'machine' } });
   const runner = new FakeRunner();
   let tokenSaves = 0;
   let next = 0;
@@ -65,6 +68,7 @@ function fixture(options: {
     folder: path => ok(fenced(path)),
     changed: () => {},
     ...(options.loginCredential === undefined ? {} : { loginCredential: options.loginCredential }),
+    ...(options.machineCredential === undefined ? {} : { machineCredential: options.machineCredential }),
     vault: { childEnvironment: async () => ok(emptyChildEnvironment()) },
     asks: NO_ASKS,
   };
@@ -232,6 +236,90 @@ describe('a ferret on a login with a sign-in file', () => {
 
     await f.service.start({ folder: '/work', harness: 'codex', by: 'owner' }, PERSON_ORIGIN);
 
+    expect('credential' in (f.harness.launched[0] ?? {})).toBe(false);
+  });
+});
+
+describe('a ferret on the machine’s own sign-in', () => {
+  test('a no-login launch receives the shared credential and asks again on resume', async () => {
+    const asked: string[] = [];
+    const onboarding = Object.freeze(Object.create(null)) as SharedCredential;
+    const f = fixture({
+      machine: true,
+      machineCredential: async harness => {
+        asked.push(harness);
+        return { kind: 'file', credential: CREDENTIAL, files: { 'onboarding.json': onboarding } };
+      },
+    });
+    const started = await f.service.start({ folder: '/work', harness: 'codex', by: 'owner' }, PERSON_ORIGIN);
+    expect(started.ok).toBe(true);
+    if (!started.ok) return;
+    await f.service.stop(started.value, 'now');
+    expect((await f.service.resume(started.value, undefined, { origin: PERSON_ORIGIN })).ok).toBe(true);
+    expect(asked).toEqual(['codex', 'codex']);
+    expect(f.harness.prepared.map(spec => spec.credential)).toEqual([CREDENTIAL, CREDENTIAL]);
+    expect(f.harness.launched.map(spec => spec.credential)).toEqual([CREDENTIAL, CREDENTIAL]);
+    expect(f.harness.prepared.map(spec => spec.credentialFiles)).toEqual([
+      { 'onboarding.json': onboarding },
+      { 'onboarding.json': onboarding },
+    ]);
+    expect(f.harness.launched.map(spec => spec.credentialFiles)).toEqual([
+      { 'onboarding.json': onboarding },
+      { 'onboarding.json': onboarding },
+    ]);
+    for (const spec of f.takerSaw) {
+      expect('credential' in spec).toBe(false);
+      expect('credentialFiles' in spec).toBe(false);
+    }
+  });
+
+  test('a signed-out machine refuses before a token or pane and preserves the plain sentence', async () => {
+    const sentence = 'The tool is not signed in on this machine; sign in and start the ferret again';
+    const f = fixture({ machine: true, machineCredential: async () => ({ kind: 'unavailable', sentence }) });
+    const started = await f.service.start({ folder: '/work', harness: 'codex', by: 'owner' }, PERSON_ORIGIN);
+    expect(started.ok).toBe(false);
+    if (started.ok) return;
+    expect(started.error.code).toBe('login_unavailable');
+    expect(started.error.reason).toBe(sentence);
+    expect(f.tokenSaves()).toBe(0);
+    expect(f.runner.starts).toBe(0);
+    expect(f.harness.prepared).toHaveLength(0);
+  });
+
+  test('a missing or throwing source fails closed without quoting its error', async () => {
+    for (const machineCredential of [
+      undefined,
+      async () => {
+        throw new Error('/private/token fixture-secret');
+      },
+    ]) {
+      const f = fixture({ machine: true, machineCredential });
+      const started = await f.service.start({ folder: '/work', harness: 'codex', by: 'owner' }, PERSON_ORIGIN);
+      expect(started.ok).toBe(false);
+      if (started.ok) return;
+      expect(started.error.reason).toBe(
+        'the machine sign-in for codex could not be checked, so the ferret was not started',
+      );
+      expect(f.runner.starts).toBe(0);
+    }
+  });
+
+  test('a harness without a machine sign-in never asks the machine source', async () => {
+    const asked: string[] = [];
+    const f = fixture({
+      machineCredential: async harness => {
+        asked.push(harness);
+        return { kind: 'none' };
+      },
+    });
+    expect((await f.service.start({ folder: '/work', harness: 'codex', by: 'owner' }, PERSON_ORIGIN)).ok).toBe(true);
+    expect(asked).toEqual([]);
+    expect('credential' in (f.harness.launched[0] ?? {})).toBe(false);
+  });
+
+  test('a machine source with no file adds no credential', async () => {
+    const f = fixture({ machine: true, machineCredential: async () => ({ kind: 'none' }) });
+    expect((await f.service.start({ folder: '/work', harness: 'codex', by: 'owner' }, PERSON_ORIGIN)).ok).toBe(true);
     expect('credential' in (f.harness.launched[0] ?? {})).toBe(false);
   });
 });
