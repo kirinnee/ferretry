@@ -36,6 +36,7 @@ import {
 } from '../../contract/wire/target.ts';
 import type { BrowserInputEvent } from '../../contract/wire/browser.ts';
 import { BrowserPageLifecycleRequestSchema } from '../../contract/wire/page-lifecycle.ts';
+import { signOutBlockPatterns, signOutRefusal, signOutSiteOf } from '../pages/sign-out-urls.ts';
 import {
   type Browser,
   type BrowserContext,
@@ -507,6 +508,15 @@ function registerPage(page: Page): void {
     if (pageStates.get(page)?.state !== 'error') setPageState(page, 'ready');
   });
   page.on('crash', () => setPageState(page, 'error', 'the page crashed'));
+  // Every page, popups included, refuses the known sign-out addresses: the profile is shared, so no ferret may sign out.
+  void pageSession(page)
+    .then(async session => {
+      await session.send('Network.enable');
+      await session.send('Network.setBlockedURLs', {
+        urlPatterns: signOutBlockPatterns().map(urlPattern => ({ urlPattern, block: true })),
+      });
+    })
+    .catch(() => undefined);
   // Every page, popups included, finds no passkey: the owner's card supplies a password instead.
   void pageSession(page)
     .then(async session => await disablePasskeys(session as unknown as InputCdpSession))
@@ -1110,6 +1120,8 @@ async function act(request: Request): Promise<Record<string, unknown>> {
   switch (request.method) {
     case 'navigate': {
       const page = targetPage(params.pageId);
+      const refused = signOutSiteOf(text(params.url, 'url'));
+      if (refused !== undefined) throw new Error(signOutRefusal(refused));
       setPageState(page, 'loading');
       try {
         await page.goto(text(params.url, 'url'), { waitUntil: 'domcontentloaded', timeout: 45_000 });

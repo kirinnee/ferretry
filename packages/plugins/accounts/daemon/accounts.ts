@@ -5,7 +5,8 @@
  * `./rules.ts`, built after this one and handed {@link AccountsCore}.
  */
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
-import { ApiError, type ConfigFileDef, type StateFileDef } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
+import { ApiError, type ConfigFileDef, type FerretId, type StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext, ToolHandler } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import {
@@ -41,7 +42,9 @@ import { IdentityRelink } from './lib/identity-relink.ts';
 import { type SignInApprovalStrength, signInApprovalStrength } from '../contract/sign-in-strength.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
+import { ProfileLoginLock } from './lib/profile-login-lock.ts';
 import { IdentityRecovery } from './lib/recovery.ts';
+import { ChainAuthority } from './lib/sign-in-grants/chain.ts';
 import { AUDIT } from '../contract/policy.ts';
 import { LoginDirectory } from './lib/logins.ts';
 import type { AccountSealedStore } from './lib/seal.ts';
@@ -72,6 +75,8 @@ export interface AccountsCore {
   readonly signInApproval: () => SignInApprovalStrength;
   /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
   readonly switchOf: (account: AccountId) => AccountSwitch;
+  /** What already approved authority covers a provider press in recovery; the grants attach once they are built. */
+  readonly chain: ChainAuthority;
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -263,17 +268,37 @@ export function buildAccounts(
     nowMs: () => kernel.clock.nowMs(),
   });
   // Told to Browsers once everything is up (W-124 U7): which identity a site lives in, and the next step of a login page.
+  const chain = new ChainAuthority();
   const recovery = new IdentityRecovery({
     links,
     accounts,
+    chainCovered: async ask => await chain.covers(ask),
+    signedIn: async ask => identities.signedIn(ask),
+    walled: async ask => identities.walled(ask),
     providerHosts: PROVIDER_LOGIN_HOSTS,
+    loginLock: new ProfileLoginLock({
+      profileOf: async (ferret, page) =>
+        await ctx.uses.browsers.current()?.profiles?.profileOf(ferret as FerretId, page),
+      after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+      waitMs: 120_000,
+      holdMs: 600_000,
+      dropped: profile =>
+        kernel.log.warn('accounts: a sign-in held its browser profile for over 10 minutes and was dropped', {
+          profile,
+        }),
+    }),
     audit: async press =>
       await ctx.needs.gate.audit({
         event: AUDIT.signInRecovered,
         actor: { kind: 'host' },
         outcome: 'succeeded',
         subject: press.ferret,
-        detail: { identity: press.identity, host: press.host, step: press.step, signIn: press.signIn },
+        detail: {
+          identity: press.identity,
+          host: press.host,
+          step: press.step,
+          ...(press.signIn === undefined ? {} : { signIn: press.signIn }),
+        },
       }),
   });
   kernel.jobs.add({
@@ -290,6 +315,7 @@ export function buildAccounts(
     identities,
     signInApproval: () => signInApprovalStrength(inEffect()),
     switchOf: account => defaults.switchOf(account),
+    chain,
     ...(vault === undefined ? {} : { vault }),
   };
   return {
