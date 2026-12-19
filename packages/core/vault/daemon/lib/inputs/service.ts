@@ -402,6 +402,12 @@ export class InputRequestService {
           : 'that target cannot take an input request',
       );
     }
+    // A place that took three refused codes in ten minutes is asked for NOTHING until the window ends: every raise at it
+    // is refused, whatever sensitivity the ferret names (a code box it calls a secret is still the same place), before
+    // any picture, projection or card.
+    const matchKey = targetMatchKey(seen.facts, this.deps.hostName ?? '');
+    const place = this.placeOf(target.kind, matchKey);
+    if (this.rejections.stopped(place, now)) throw new InputRequestError('conflict', codeStopSentence(place, false));
     const shown = await this.project(sessionId, seen.facts);
     const expiresAt = instant(now + (raise.expiresInSeconds ?? INPUT_DEFAULT_EXPIRY_SECONDS) * 1000);
     const requestId = this.deps.ids.requestId();
@@ -415,11 +421,6 @@ export class InputRequestService {
         ? await this.deps.target.shoot?.(sessionId, target, seen.facts).catch(() => undefined)
         : undefined;
     const step = raise.chain === undefined ? undefined : this.stepAfter(sessionId, raise.chain);
-    const matchKey = targetMatchKey(seen.facts, this.deps.hostName ?? '');
-    // A place that took three refused codes in ten minutes is asked for none until the window ends: no card is raised.
-    const place = this.placeOf(target.kind, matchKey);
-    if (fields.every(field => fillRoleFor(field.sensitivity) === 'totp') && this.rejections.stopped(place, now))
-      throw new InputRequestError('conflict', codeStopSentence(place, false));
     const title =
       copy === undefined
         ? ((await this.codeTitle(sessionId, fields, matchKey, raise.secretHint, raise.factor)) ?? titleOf(fields))

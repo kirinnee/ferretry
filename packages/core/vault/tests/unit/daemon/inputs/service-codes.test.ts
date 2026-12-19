@@ -524,6 +524,59 @@ describe('a code the site did not accept', () => {
     should((await w.service.raise(SESSION, CODE_RAISE)).state).equal('pending');
   });
 
+  describe('W1-18 round 2: a stopped place refuses EVERY raise, whatever sensitivity the ferret names', () => {
+    const STOP_SENTENCE =
+      'Ferretry stopped asking for codes for github.com after 3 rejected codes in 10 minutes. Do not raise another code request for it; the owner takes the page to finish signing in.';
+    const stoppedWorld = async (saved: ReturnType<typeof useCode>) => {
+      const w = world(withKey());
+      w.state.codeWorked = false;
+      await typedCode(w);
+      for (let round = 0; round < 2; round += 1) {
+        const next = await w.pending();
+        await w.service.deliver(SESSION, next.id, w.send(next, saved), OWNER);
+        await new Promise(resolve => setTimeout(resolve, 0));
+      }
+      return w;
+    };
+    const asField = (raise: InputRaise, over: Record<string, unknown>): InputRaise =>
+      ({ ...raise, ...over, fields: [{ ...raise.fields?.[0], ...(over.field as object) }] }) as InputRaise;
+
+    it('should refuse a re-raise at the code box that calls it a secret, with no card', async () => {
+      const w = await stoppedWorld(useCode());
+      const cards = w.cards.length;
+
+      const refused = await w.service
+        .raise(SESSION, asField(CODE_RAISE, { field: { sensitivity: 'secret' } }))
+        .catch(error => error as Error);
+
+      should((refused as Error).message).equal(STOP_SENTENCE);
+      should(w.cards).have.length(cards);
+      should(await w.service.list(OWNER, SESSION)).eql([]);
+    });
+
+    it('should refuse a re-raise as a code whose prompt carries a password word, with no card', async () => {
+      const w = await stoppedWorld(useCode());
+      const cards = w.cards.length;
+
+      const refused = await w.service
+        .raise(SESSION, asField(CODE_RAISE, { prompt: 'the password-reset code' }))
+        .catch(error => error as Error);
+
+      should((refused as Error).message).equal(STOP_SENTENCE);
+      should(w.cards).have.length(cards);
+      should(await w.service.list(OWNER, SESSION)).eql([]);
+    });
+
+    it('should still raise at a different place while this one is stopped', async () => {
+      const w = await stoppedWorld(useCode());
+      w.state.facts = page({ origin: 'https://gitlab.com' }, [pageField('code')]);
+
+      const view = await w.service.raise(SESSION, CODE_RAISE);
+
+      should(view.state).equal('pending');
+    });
+  });
+
   it('W1-18 should not let a renamed target start a new count: a page counts under its host, not the ferret key', async () => {
     const w = world(withKey());
     w.state.codeWorked = false;

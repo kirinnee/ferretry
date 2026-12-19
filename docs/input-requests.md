@@ -1068,7 +1068,12 @@ machine holds. The tap is the permission, as for a password; what follows is whe
   counted rejection have passed. The count holds times only, in memory (a daemon restart clears it). Not yet: the stop's
   picture for the owner (W1-17), and reading an error message on the page (only "the page stayed" is seen). **Declared
   limit:** a single-page sign-in that accepts a code without loading a new document within 10 s reads as "not
-  accepted": it raises one spurious fresh input and counts toward the stop.
+  accepted": it raises one spurious fresh input and counts toward the stop. **While a place is stopped, EVERY raise at it
+  is refused** with the stop sentence, whatever sensitivity the ferret names (a code box it calls a `secret`, or a `code`
+  whose prompt says "password", is the same place), and the refusal comes straight after the look at the target: no
+  projection, no picture, no input raised. A raise at a different place still works. **Declared limit:** the place is the exact
+  host (a page) or `program@argv-host` (a terminal), so `www.example.com` and `example.com`, or `ssh alias` and
+  `ssh user@ip`, count and stop separately for the same account.
 - **Use it now.** A seed saved with a passkey from an open code input (the stage's `request`, from a paired device)
   types the new key's first code into that input at once, through the same deliver and every check above, as that
   device, against the input as it was when the seed was staged (an input redrawn since types nothing, as a tap on it
