@@ -1,6 +1,6 @@
 import type { CallStanding, ConfigWriteJudgement } from '@ferretry/kernel/contract';
 import { actCovers, proofClaimed } from '../../../contract/claimed-standings.ts';
-import { CAPABILITIES, isFerretCall } from '../../../contract/index.ts';
+import { CAPABILITIES, isFerretCall, STEP_UP_ACTS } from '../../../contract/index.ts';
 
 /** The file whose own capability is `warden`; every other config file is the fleet's (today's `configFileCapability`). */
 const WARDEN_FILE = 'warden.yaml';
@@ -46,7 +46,12 @@ export function claimLooseningProof(standing: CallStanding): boolean {
   if (actCovers(standing.claimFreshStepUp)) return true;
   if (spent.has(standing) || (standing.claimFreshStepUp !== undefined && spent.has(standing.claimFreshStepUp)))
     return false;
-  if (!proofClaimed(standing.claimFreshStepUp) && standing.claimFreshStepUp?.() !== true) return false;
+  // The proof is claimed by the act it is STAMPED with: `POST /v1/config/confirm` refuses naming `loosen-config`, so the
+  // app proves that act and an act-less claim would never take it (Access takes a stamped proof only for the act it
+  // names). An UNSTAMPED proof (the unlock's) still loosens a write directly, as before; a proof stamped for any other
+  // act (`register-worker`, …) is taken by neither.
+  const claim = standing.claimFreshStepUp;
+  if (!proofClaimed(claim) && claim?.(STEP_UP_ACTS.loosenConfig) !== true && claim?.() !== true) return false;
   spent.add(standing);
   if (standing.claimFreshStepUp !== undefined) spent.add(standing.claimFreshStepUp);
   return true;

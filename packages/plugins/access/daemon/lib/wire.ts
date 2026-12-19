@@ -26,6 +26,7 @@ export {
   DEVICE_ACTOR_PREFIX,
   type EveryCallerStepUpAct,
   FULL_DEVICE_GRANTS,
+  NO_DEVICE_GRANTS,
   decideCapability,
   demandNeedsStepUp,
   type GrantDecision,
