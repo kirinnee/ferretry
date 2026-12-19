@@ -66,6 +66,7 @@ export * from './command-judge.ts';
 export * from './run-allowlist.ts';
 export * from './command-prompt.ts';
 export * from './dialog-clear.ts';
+export * from './interactive-gate.ts';
 export * from './dialog-rules.ts';
 export * from './dialog-learn.ts';
 export * from './dialog-teach.ts';
