@@ -37,7 +37,18 @@ export async function rescanSetUpProjects(deps: {
     const started = deps.now();
     const bounded: ScanDeps = { ...deps.scan, expired: () => deps.aborted() || deps.now() - started >= BOOT_RESCAN_MS };
     try {
-      await keepScan(deps.registry, bounded, deps.listChanged, project, nobodyAsked);
+      // A walk cut short by the clock is dropped whole: a partial view of a big project would replace a saved row with a
+      // smaller one (fewer clones in its identity), and boot is when the machine is busiest.
+      await keepScan(
+        deps.registry,
+        bounded,
+        deps.listChanged,
+        project,
+        nobodyAsked,
+        undefined,
+        undefined,
+        result => result.truncatedBy === 'time' || bounded.expired?.() === true,
+      );
       walked++;
     } catch {
       // A project that cannot be read now keeps its record; the next boot (or opening its list) tries again.

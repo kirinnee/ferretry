@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { ProjectId } from '../../../contract/index.ts';
-import { afterMove } from '../../../daemon/features/folders/moved.ts';
+import { afterMove, MoveConfirmations, type MovedHow } from '../../../daemon/features/folders/moved.ts';
 
 const ID = '00000000-0000-4000-8000-0000000000aa' as ProjectId;
 
@@ -12,7 +12,9 @@ const world = (
 ) => {
   const said: string[] = [];
   const errors: string[] = [];
-  const follow = afterMove({
+  const confirmations = new MoveConfirmations();
+  const after = afterMove({
+    confirmations,
     refresh: () => ({ registered: id => void said.push(`index ${id}`) }),
     kernel: {
       jobs: { kick: (job: string) => void said.push(`kick ${job}`) },
@@ -21,7 +23,12 @@ const world = (
     ferrets: () => (relocate === undefined ? undefined : { relocateWorktrees: relocate }),
     isFolder,
   });
-  return { follow, said, errors };
+  // The route notes how the move was confirmed before the registry moves; what follows reads it.
+  const follow = async (id: ProjectId, from: string, to: string, how: MovedHow) => {
+    confirmations.note(id, how);
+    await after(id, from, to);
+  };
+  return { follow, said, errors, confirmations };
 };
 
 describe('what follows a project’s folder when it moves', () => {

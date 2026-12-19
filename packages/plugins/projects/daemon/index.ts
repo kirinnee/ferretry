@@ -14,7 +14,7 @@ import { kernelFolders } from './adapters/folders.ts';
 import { kernelStore } from './adapters/store.ts';
 import { type FileIndexDeps, filesRoutes } from './features/files/index.ts';
 import type { FerretChange } from './features/files/refresh.ts';
-import { afterMove } from './features/folders/moved.ts';
+import { afterMove, MoveConfirmations } from './features/folders/moved.ts';
 import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
@@ -52,6 +52,7 @@ export const implementProjects = (
   implementDaemon(manifest, {
     build: ({ kernel, uses }) => {
       const machine = folders ?? kernelFolders(kernel);
+      const confirmations = new MoveConfirmations();
       const registry = new ProjectRegistry({
         store: kernelStore(kernel.state),
         folders: machine,
@@ -71,6 +72,7 @@ export const implementProjects = (
         reregistered: id => files.refresh.registered(id),
         // A moved project: the held index and the suggestion scan are refreshed, and Ferrets' worktree records follow the folder.
         moved: afterMove({
+          confirmations,
           refresh: () => files.refresh,
           kernel,
           ferrets: () => uses.ferrets.current(),
@@ -121,7 +123,7 @@ export const implementProjects = (
           'GET /v1/projects/:id/removal': removalPreviewRoute(removal),
           'DELETE /v1/projects/:id': removeRoute(removal, audited),
           ...foldersRoutes(kernel, machine),
-          ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),
+          ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs, confirmations),
           'PUT /v1/projects/:id/repo-order': repoOrderRoute(registry, (id, repos) =>
             kernel.config.write(PROJECT_SETTINGS_CONFIG, id, { patch: { repos } }),
           ),

@@ -2,16 +2,22 @@
  * WHICH BOARD A FERRET WORKS ON (`board-design.md` §2.2). The first rule that answers wins:
  *
  *   1. the PARENT's board, when the folder is inside that project, a worktree of it, or a temp/scratch folder;
- *   2. the registered project that owns the folder's git common directory (its own repository, a repository found inside it,
- *      every clone and work tree of one, or a repository from elsewhere);
- *   3. the registered project that holds the folder (its folder or a repository from elsewhere, the deepest wins);
- *   4. `unfiled`.
+ *   2. the registered project the ONE resolver names (`projectOwningFolder`, the order Pulls and Tools run): the project that
+ *      holds the folder (its folder or a repository from elsewhere, the deepest wins), else the one that owns the folder's
+ *      git common directory (its own repository, a repository found inside it, every clone and work tree of one, or a
+ *      repository from elsewhere);
+ *   3. `unfiled`.
  *
  * Pure: every fact it needs (the registered projects, the folder's repository, the temp roots) is handed in,
  * so each branch is a plain input. A deleted project is never inherited — its id would name a board that
  * can no longer be opened.
  */
-import { type ProjectInfo, projectHoldingFolder, projectOwningCommon } from '@ferretry/plugin-projects/contract';
+import {
+  type ProjectInfo,
+  projectHoldingFolder,
+  projectOwningCommon,
+  projectOwningFolder,
+} from '@ferretry/plugin-projects/contract';
 import { type BoardProjectId, UNFILED_PROJECT_ID } from '../../../contract/index.ts';
 import { projectRootFor } from './paths.ts';
 
@@ -51,9 +57,11 @@ const inheritedProject = (input: ProjectResolutionInput): BoardProjectId | undef
 export const resolveFerretProject = (input: ProjectResolutionInput): ProjectResolution => {
   const inherited = inheritedProject(input);
   if (inherited !== undefined) return { projectId: inherited, via: 'parent' };
-  const repository = projectOwningCommon(input.projects, input.commonDirectory);
-  if (repository !== undefined) return { projectId: repository.id, via: 'repository' };
-  const byPath = projectHoldingFolder(input.projects, input.folder);
-  if (byPath !== undefined) return { projectId: byPath.id, via: 'path' };
+  const owner = projectOwningFolder(input.projects, input.folder, input.commonDirectory);
+  if (owner !== undefined)
+    return {
+      projectId: owner.id,
+      via: projectHoldingFolder([owner], input.folder) === undefined ? 'repository' : 'path',
+    };
   return { projectId: UNFILED_PROJECT_ID, via: 'unfiled' };
 };

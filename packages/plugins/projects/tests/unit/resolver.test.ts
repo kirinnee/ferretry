@@ -103,3 +103,38 @@ describe('which project a folder is in, the same way on every surface', () => {
     expect(projectOwningCommon([], '/work/nitroso/.git')).toBeUndefined();
   });
 });
+
+describe('one answer when a project encloses another', () => {
+  const home = make('44444444-4444-4444-8444-444444444444', '/home/k', {
+    repos: [{ path: 'Workspace/x' }],
+  });
+  const inner = make('55555555-5555-4555-8555-555555555555', '/home/k/Workspace/x', {
+    git: { commonDirectory: '/home/k/Workspace/x/.git' },
+  });
+
+  test('the project whose own repository it is owns the common directory, whatever the list order', () => {
+    expect(projectOwningCommon([home, inner], '/home/k/Workspace/x/.git')).toBe(inner);
+    expect(projectOwningCommon([inner, home], '/home/k/Workspace/x/.git')).toBe(inner);
+  });
+
+  test('without an own repository the deepest folder owns it, and the first listed only breaks an exact tie', () => {
+    const shallow = make('66666666-6666-4666-8666-666666666666', '/home/k', { repos: [{ path: 'Workspace/y' }] });
+    const deeper = make('77777777-7777-4777-8777-777777777777', '/home/k/Workspace', { repos: [{ path: 'y' }] });
+    expect(projectOwningCommon([shallow, deeper], '/home/k/Workspace/y/.git')).toBe(deeper);
+    expect(projectOwningCommon([deeper, shallow], '/home/k/Workspace/y/.git')).toBe(deeper);
+    const twin = make('88888888-8888-4888-8888-888888888888', '/home/k', { repos: [{ path: 'Workspace/y' }] });
+    expect(projectOwningCommon([shallow, twin], '/home/k/Workspace/y/.git')).toBe(shallow);
+  });
+
+  test('a folder in the inner project is the inner project’s, found by its folder or by its repository', () => {
+    expect(projectOwningFolder([home, inner], '/home/k/Workspace/x/src', '/home/k/Workspace/x/.git')).toBe(inner);
+    expect(projectOwningFolder([inner, home], '/srv/x-fix', '/home/k/Workspace/x/.git')).toBe(inner);
+  });
+
+  test('a work tree of B’s repository inside A’s folder is A’s: the folder that holds it answers first', () => {
+    const a = make('99999999-9999-4999-8999-999999999999', '/w/a');
+    const b = make('aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', '/w/b', { git: { commonDirectory: '/w/b/.git' } });
+    expect(projectOwningFolder([a, b], '/w/a/wt', '/w/b/.git')).toBe(a);
+    expect(projectOwningFolder([b, a], '/w/a/wt', '/w/b/.git')).toBe(a);
+  });
+});

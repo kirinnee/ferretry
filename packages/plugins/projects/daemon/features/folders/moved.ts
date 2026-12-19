@@ -1,11 +1,33 @@
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { ProjectId } from '../../../contract/index.ts';
-import type { MovedHow } from '../../lib/registry.ts';
 import type { FilesRefresh } from '../files/refresh.ts';
 import { SUGGESTIONS_SCAN_JOB } from '../suggestions/index.ts';
 
+/** How a move was confirmed: a folder the person said holds a DIFFERENT repository is not the old checkouts moved. */
+export interface MovedHow {
+  readonly confirmedDifferent: boolean;
+}
+
+/**
+ * What the move route was told about each move it is running, read by what follows the move. The route writes it BEFORE the
+ * registry moves the folder and takes it back after, so a move that wrote nothing leaves nothing behind.
+ */
+export class MoveConfirmations {
+  readonly #asked = new Map<ProjectId, MovedHow>();
+  note(id: ProjectId, how: MovedHow): void {
+    this.#asked.set(id, how);
+  }
+  take(id: ProjectId): MovedHow {
+    const how = this.#asked.get(id) ?? { confirmedDifferent: false };
+    this.#asked.delete(id);
+    return how;
+  }
+}
+
 export interface MovedFolderDeps {
+  /** What the move route recorded about how each move was confirmed. */
+  readonly confirmations: MoveConfirmations;
   /** The file finder's held index: it points at the old folder. Read at use, as it is built after the registry. */
   readonly refresh: () => Pick<FilesRefresh, 'registered'>;
   readonly kernel: Pick<KernelPorts, 'jobs' | 'log'>;
@@ -26,10 +48,9 @@ export interface MovedFolderDeps {
  * there its checkouts are still the project's records, so they are left naming it (rewriting them would point records at
  * checkouts that are not at the new folder).
  */
-export function afterMove(
-  deps: MovedFolderDeps,
-): (id: ProjectId, from: string, to: string, how: MovedHow) => Promise<void> {
-  return async (id, from, to, how) => {
+export function afterMove(deps: MovedFolderDeps): (id: ProjectId, from: string, to: string) => Promise<void> {
+  return async (id, from, to) => {
+    const how = deps.confirmations.take(id);
     deps.refresh().registered(id);
     deps.kernel.jobs.kick(SUGGESTIONS_SCAN_JOB);
     if (how.confirmedDifferent && (await deps.isFolder(from).catch(() => true))) return;

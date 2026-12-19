@@ -155,3 +155,37 @@ describe('resolveFerretProject: a folder belongs to its project the same way on 
     });
   });
 });
+
+describe('resolveFerretProject: a project that encloses another does not take its ferrets', () => {
+  const HOME_ID = '44444444-4444-4444-8444-444444444444';
+  const home = { ...project(HOME_ID, '/home/k'), repos: [{ path: 'Workspace/x' }] };
+  const inner = project(DOCS_ID, '/home/k/Workspace/x', '/home/k/Workspace/x/.git');
+
+  it('a ferret in the inner project files under it whichever was registered first', () => {
+    for (const projects of [
+      [home, inner],
+      [inner, home],
+    ] as never[])
+      should(
+        resolve({ folder: '/home/k/Workspace/x/src', commonDirectory: '/home/k/Workspace/x/.git', projects }),
+      ).deepEqual({ projectId: DOCS_ID, via: 'path' });
+  });
+  it('a work tree of the inner repository, made outside both folders, files under the inner project', () => {
+    for (const projects of [
+      [home, inner],
+      [inner, home],
+    ] as never[])
+      should(resolve({ folder: '/srv/x-fix', commonDirectory: '/home/k/Workspace/x/.git', projects })).deepEqual({
+        projectId: DOCS_ID,
+        via: 'repository',
+      });
+  });
+  it('a work tree of B’s repository inside A’s folder files under A, the answer Pulls and Tools give', () => {
+    const a = project(FERRETRY_ID, '/w/a');
+    const b = project(DOCS_ID, '/w/b', '/w/b/.git');
+    should(resolve({ folder: '/w/a/wt', commonDirectory: '/w/b/.git', projects: [a, b] })).deepEqual({
+      projectId: FERRETRY_ID,
+      via: 'path',
+    });
+  });
+});

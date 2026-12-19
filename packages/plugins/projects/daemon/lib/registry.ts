@@ -1,4 +1,4 @@
-import { basename, resolve } from 'node:path';
+import { basename, join, resolve } from 'node:path';
 import { isAtOrUnder, isHomeOrAbove } from '../features/folders/fence.ts';
 import { err, ok, type Result } from '@ferretry/std';
 import {
@@ -23,7 +23,6 @@ import {
   type ProjectTombstone,
   type TombstoneRef,
   ProjectPathSchema,
-  projectCommonDirectories,
   type ProjectRefusal,
   type RegisterProjectRequest,
 } from '../../contract/index.ts';
@@ -75,11 +74,15 @@ const projectsInside = (projects: readonly ProjectInfo[], root: string): Project
 const overlaps = (a: string, b: string): boolean => isAtOrUnder(a, b) || isAtOrUnder(b, a);
 
 /**
- * The Git common directories a project is known to hold: its folder's, the ones its scan recorded for every checkout of every
- * repository it found (a clone's own `.git`, or the one a work tree points at), and the ones it was given from elsewhere. A repository has ONE owner however many checkouts it has (a main
+ * The Git common directories a project is known to hold: its folder's, the repositories its scan found (a main checkout keeps
+ * its own `.git`), and the ones it was given from elsewhere. A repository has ONE owner however many checkouts it has (a main
  * checkout and its linked work trees share one common directory), so a clash is judged on these, not on checkout paths alone.
  */
-const commonDirectoriesOf = (project: ProjectInfo): string[] => [...projectCommonDirectories(project)];
+const commonDirectoriesOf = (project: ProjectInfo): string[] => [
+  ...(project.git === undefined ? [] : [project.git.commonDirectory]),
+  ...(project.repos ?? []).map(repo => join(project.path, repo.path, '.git')),
+  ...(project.extraRepos ?? []).map(extra => extra.commonDirectory),
+];
 
 const clashRefusal = (message: string, owner: ProjectInfo): ProjectRefusal => ({
   code: REPO_CLASH_CODE,
@@ -143,19 +146,12 @@ export interface RegisterOptions {
 
 /** What a person's move may add: the home-folder yes, and a look at the folder before the project is pointed at it. */
 export interface MoveOptions extends RegisterOptions {
-  /** The person confirmed the folder holds a DIFFERENT (or unverifiable) repository: it is not the old one carried over. */
-  readonly confirmedDifferent?: boolean;
   /**
    * Asked once the folder is known to be a usable folder and is not the project's own, before anything is written: the project as
    * it is now, the folder's resolved root and the Git attachment that will be written. A refusal it answers is the move's
    * answer; it may throw (the route's own errors).
    */
   readonly vet?: (project: ProjectInfo, root: string, git: ProjectInfo['git']) => Promise<ProjectRefusal | undefined>;
-}
-
-/** How a move was confirmed: a folder the person said holds a different repository is not the old checkouts moved. */
-export interface MovedHow {
-  readonly confirmedDifferent: boolean;
 }
 
 export interface RegistryDeps {
@@ -183,7 +179,7 @@ export interface RegistryDeps {
    * old folder is stale). Awaited, so what follows the folder is settled before `move` answers; a failure there never
    * undoes the move, so the caller catches its own.
    */
-  readonly moved?: (id: ProjectId, from: string, to: string, how: MovedHow) => void | Promise<void>;
+  readonly moved?: (id: ProjectId, from: string, to: string) => void | Promise<void>;
 }
 
 /**
@@ -446,7 +442,7 @@ export class ProjectRegistry {
     if (answer === undefined) return err({ code: 'not_found', message: `no project ${id}` });
     if (wrote) {
       this.deps.changed?.(id);
-      await this.deps.moved?.(id, left, root, { confirmedDifferent: options.confirmedDifferent === true });
+      await this.deps.moved?.(id, left, root);
     }
     return ok(answer);
   }

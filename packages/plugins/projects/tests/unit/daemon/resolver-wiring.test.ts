@@ -3,6 +3,9 @@ import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { Instant } from '@ferretry/std';
 import { type ProjectId, type ProjectInfo } from '../../../contract/index.ts';
 import { rescanJob, rescanSetUpProjects, REPO_RESCAN_JOB } from '../../../daemon/features/repos/boot-rescan.ts';
+import { commonClash, folderClash } from '../../../daemon/features/repos/common-clash.ts';
+import { moveRoute } from '../../../daemon/features/repos/move.ts';
+import { addExtraRoute } from '../../../daemon/features/repos/routes.ts';
 import { launchRepository } from '../../../daemon/features/repos/launch-repository.ts';
 import { heldRepositories, registeredCommons } from '../../../daemon/features/suggestions/suggestible.ts';
 import { fakeMachine, registryOver } from './support.ts';
@@ -93,14 +96,25 @@ describe('suggestions and the clash check read the real common directories', () 
       '/srv/zinc': '/main/zinc/.git',
     });
     const { registry } = registryOver(machine);
+    const add = (id: string, path: string) =>
+      addExtraRoute(
+        registry,
+        undefined,
+        machine,
+      )({
+        params: new Map([['id', id]]),
+        request: { text: async () => JSON.stringify({ path }) },
+      } as never);
     const a = await registry.register({ kind: 'existing-folder', path: '/work/a' });
     const b = await registry.register({ kind: 'existing-folder', path: '/work/b' });
     if (!a.ok || !b.ok) throw new Error('setup');
     // The first project's row is a linked work tree whose main checkout is /main/zinc: only the recorded directory says so.
     await registry.recordRepos(a.value.id, [{ path: 'zinc', commonDirectories: ['/main/zinc/.git'] }], true);
-    const clash = await registry.addExtraRepo(b.value.id, '/srv/zinc');
-    expect(clash.ok).toBe(false);
-    expect(!clash.ok && clash.error.message).toContain(a.value.name);
+    const refused = await add(b.value.id, '/srv/zinc').catch((error: unknown) => error);
+    expect(refused).toMatchObject({ status: 422, code: 'repo_clash' });
+    expect((refused as Error).message).toContain(a.value.name);
+    // A folder of its own, or one the machine cannot read, is the registry's to judge: the pre-check says nothing.
+    expect((await registry.find(b.value.id))?.extraRepos).toBeUndefined();
   });
 });
 
@@ -212,5 +226,60 @@ describe('a project set up before the records held every clone', () => {
     );
     await added[1]?.run(new AbortController().signal);
     expect(warned).toHaveLength(1);
+  });
+});
+
+describe('one owner for a repository, whatever its checkouts', () => {
+  const owner = project();
+  const other = {
+    ...project(),
+    id: '22222222-2222-4222-8222-222222222222' as ProjectId,
+    name: 'zeta',
+    path: '/work/zeta',
+  };
+
+  test('a directory a scan recorded for another project clashes, naming that project; the project’s own does not', () => {
+    const clash = commonClash([owner, other], other.id, '/main/zinc/.git/', '/srv/zinc');
+    expect(clash).toMatchObject({ code: 'repo_clash', project: { id: owner.id, name: 'nitroso' } });
+    expect(clash?.message).toContain('zinc already belongs to the project nitroso');
+    expect(commonClash([owner], owner.id, '/main/zinc/.git', '/srv/zinc')).toBeUndefined();
+    expect(commonClash([owner], other.id, '/nobody/.git', '/srv/x')).toBeUndefined();
+  });
+
+  test('a folder is read through the machine, and one that cannot be read or is no repository says nothing', async () => {
+    const folders = {
+      canonical: async (path: string) => path,
+      gitCommonDirectory: async (root: string) => (root === '/srv/zinc' ? '/main/zinc/.git' : undefined),
+    };
+    expect(await folderClash([owner], other.id, folders, '/srv/zinc')).toMatchObject({ code: 'repo_clash' });
+    expect(await folderClash([owner], other.id, folders, '/srv/plain')).toBeUndefined();
+    const broken = {
+      canonical: async (): Promise<string> => {
+        throw new Error('gone');
+      },
+      gitCommonDirectory: folders.gitCommonDirectory,
+    };
+    expect(await folderClash([owner], other.id, broken, '/srv/zinc')).toBeUndefined();
+  });
+
+  test('a move into a folder whose repository another project owns is refused, even when the person confirmed a different one', async () => {
+    const machine = fakeMachine(['/work/a', '/work/b', '/srv/zinc'], {
+      '/work/a': '/work/a/.git',
+      '/work/b': '/work/b/.git',
+      '/srv/zinc': '/main/zinc/.git',
+    });
+    const { registry } = registryOver(machine);
+    const a = await registry.register({ kind: 'existing-folder', path: '/work/a' });
+    const b = await registry.register({ kind: 'existing-folder', path: '/work/b' });
+    if (!a.ok || !b.ok) throw new Error('setup');
+    await registry.recordRepos(a.value.id, [{ path: 'zinc', commonDirectories: ['/main/zinc/.git'] }], true);
+    const asked = moveRoute(registry, { browser: { home: async () => '/home/owner' } } as never, {
+      repairWorktrees: async () => ({ repaired: 0, left: 0 }),
+    })({
+      request: { text: async () => JSON.stringify({ folder: '/srv/zinc', confirmDifferent: true }) },
+      params: new Map([['id', b.value.id]]),
+    } as never);
+    expect(await asked.catch((error: unknown) => error)).toMatchObject({ status: 422, code: 'repo_clash' });
+    expect((await registry.find(b.value.id))?.path).toBe('/work/b');
   });
 });

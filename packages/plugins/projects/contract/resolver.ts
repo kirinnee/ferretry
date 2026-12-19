@@ -55,14 +55,30 @@ export const projectCommonDirectories = (project: OwningProject): ReadonlySet<st
     ...(project.extraRepos ?? []).flatMap(extra => [plain(extra.commonDirectory), gitOf(extra.path, '.')]),
   ]);
 
-/** The project that owns a Git common directory (the first, oldest, when the list holds several), or `undefined`. */
+/**
+ * The project that owns a Git common directory, or `undefined`. When several own it (a project that ENCLOSES another also lists
+ * the inner one's repository in its scan), the one whose own repository it is wins, then the deepest folder; list order only
+ * breaks a tie, so the answer never depends on which project was registered first.
+ */
 export const projectOwningCommon = <T extends OwningProject>(
   projects: readonly T[],
   commonDirectory: string | null | undefined,
 ): T | undefined => {
   if (commonDirectory === null || commonDirectory === undefined || commonDirectory === '') return undefined;
   const target = plain(commonDirectory);
-  return projects.find(project => projectCommonDirectories(project).has(target));
+  let best: T | undefined;
+  let rank = -1;
+  for (const project of projects) {
+    if (!projectCommonDirectories(project).has(target)) continue;
+    const own = project.git !== undefined && plain(project.git.commonDirectory) === target;
+    // Own repository outranks any depth: the folder lengths are far below 2^20.
+    const score = (own ? 2 ** 20 : 0) + plain(project.path).length;
+    if (score > rank) {
+      best = project;
+      rank = score;
+    }
+  }
+  return best;
 };
 
 /**
