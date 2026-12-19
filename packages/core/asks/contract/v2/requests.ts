@@ -52,11 +52,16 @@ const line = (max: number) =>
  * A risky yes needs a match: the owner types `text` (the branch name of a force-push) and only then is the option `yes` accepted. The
  * option must belong to the round's choice, and a match-gated yes can never be a default.
  */
+const OptionIdSchema = z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u);
+
 export const RequestMatchSchema = z.strictObject({
-  yes: z.string().regex(/^[a-z][a-z0-9-]{0,39}$/u),
+  yes: OptionIdSchema,
   text: line(200),
 });
 export type RequestMatch = z.infer<typeof RequestMatchSchema>;
+
+/** The most options one Request may name as a yes. */
+export const MAX_YES = 8;
 
 /** One problem has ONE key: a sign-in is keyed by place and account (see {@link signInProblemKey}). */
 export const ProblemKeySchema = z
@@ -72,6 +77,12 @@ export const RequestInputSchema = z.strictObject({
   /** The login the Request is about (a harness, tool, site or command-line login), when it is about one. */
   login: line(120).optional(),
   cause: RequestCauseSchema.default('other'),
+  /**
+   * WHICH options of a choice round are a yes. A choice has no built-in yes, so the contract names them: a Request never defaults to one
+   * (see {@link requestProblem}) and a late joiner is only `covered` by the owner choosing one. Required for a choice round (it defaults
+   * to the option the `match` guards); a round that is not a choice has none.
+   */
+  yes: z.array(OptionIdSchema).min(1).max(MAX_YES).optional(),
   match: RequestMatchSchema.optional(),
   /** What a yes unlocks, in one line (the modal shows it). */
   unlocks: line(MAX_TITLE).optional(),
@@ -81,7 +92,7 @@ export const RequestInputSchema = z.strictObject({
 export type RequestInput = z.input<typeof RequestInputSchema>;
 export type RequestFields = z.output<typeof RequestInputSchema>;
 
-/** What is stored in `ask_objects.request_json` (the fields, plus what the daemon adds). */
+/** What is stored in `ask_requests.request_json` (the fields, plus what the daemon adds). */
 export const StoredRequestSchema = RequestInputSchema.extend({
   /** The ferrets (or daemon parts) waiting on this problem, the first being the one that raised it. */
   waiting: z.array(z.string().min(1).max(256)).min(1).max(MAX_WAITING),
@@ -102,6 +113,8 @@ export interface RequestRead {
   readonly problemKey: string;
   readonly cause: RequestCause;
   readonly login?: string;
+  /** The options of the round that are a yes (none on a round that is not a choice). */
+  readonly yes: readonly string[];
   readonly match?: RequestMatch;
   readonly unlocks?: string;
   readonly undo?: string;
@@ -120,9 +133,21 @@ export interface RequestSummary {
   readonly cause: RequestCause;
   readonly login?: string;
   readonly unlocks?: string;
+  /** What Undo does after a yes, when undo is possible (E21's list draws it). */
+  readonly undo?: string;
   readonly waiting: number;
   readonly urgency: number;
 }
+
+/** The options of a Request that are a yes: the ones it names, else the one its match guards, else none. */
+export const yesOf = (request: Pick<RequestFields, 'yes' | 'match'>): readonly string[] =>
+  request.yes ?? (request.match === undefined ? [] : [request.match.yes]);
+
+/** Whether an answer is a yes: the owner CHOSE one of the Request's yes options. A got-it, a form, a refusal, a dismissal and any other option never are. */
+export const isYes = (
+  request: Pick<RequestFields, 'yes' | 'match'>,
+  answer: { readonly effect: string; readonly choice?: string | undefined } | undefined,
+): boolean => answer?.effect === 'choose' && answer.choice !== undefined && yesOf(request).includes(answer.choice);
 
 export const readOfRequest = (stored: StoredRequest): RequestRead => ({
   place: stored.place,
@@ -131,6 +156,7 @@ export const readOfRequest = (stored: StoredRequest): RequestRead => ({
   default: stored.default,
   problemKey: stored.problemKey,
   cause: stored.cause,
+  yes: yesOf(stored),
   ...(stored.login === undefined ? {} : { login: stored.login }),
   ...(stored.match === undefined ? {} : { match: stored.match }),
   ...(stored.unlocks === undefined ? {} : { unlocks: stored.unlocks }),
@@ -167,21 +193,49 @@ export function raiserProblem(
     : 'only a fixed daemon part (Warden, the board, logins, detected prompts, held changes, health checks) raises a Request';
 }
 
-/** Why the fields do not fit the round they are written with, or `undefined`: a future expiry, a default and a match that belong to the choice. */
+/** Why the fields do not fit the round they are written with, or `undefined`: a future expiry, then {@link roundProblem}. */
 export function requestProblem(request: RequestFields, action: AgendaAction, now: string): string | undefined {
   if (request.expiresAt <= now) return 'a Request expires in the future';
+  return roundProblem(request, action);
+}
+
+/**
+ * Whether the default, the yes options and the match belong to the round, or why not. It is the rule of EVERY write of the round (the
+ * first, a promotion, a whole write by the raiser, the round after a reply), never only the first one: a round that drops an option
+ * the Request names is refused. A choice names which of its options are a yes, and a Request NEVER defaults to one, so an expiry
+ * cannot answer yes for the owner.
+ */
+export function roundProblem(request: RequestFields, action: AgendaAction): string | undefined {
   const options = action.type === 'choice' ? action.options.map(option => option.id) : [];
+  const yes = yesOf(request);
   if (request.default.startsWith('use-option:')) {
     const option = request.default.slice('use-option:'.length);
     if (!options.includes(option))
       return `the default ${request.default} is not an option of this round (${options.join(', ') || 'none'})`;
     if (request.match !== undefined) return 'a Request that needs a match cannot have an option as its default';
+    if (yes.includes(option)) return `the default ${request.default} is a yes: a Request never says yes for the owner`;
   }
   if (request.match !== undefined && !options.includes(request.match.yes))
     return `the match guards the option ${request.match.yes}, which this round does not offer`;
+  if (action.type !== 'choice')
+    return yes.length === 0 ? undefined : 'yes names options of a choice, and this round is not one';
+  if (yes.length === 0) return 'a choice Request names which options are a yes (yes: [...])';
+  const missing = yes.find(option => !options.includes(option));
+  if (missing !== undefined) return `the yes option ${missing} is not an option of this round (${options.join(', ')})`;
+  if (request.match !== undefined && !yes.includes(request.match.yes))
+    return `the match guards ${request.match.yes}, which is not in yes`;
   return undefined;
 }
 
+/** A Request only the owner answers: one in the Requests, or one whose default already ran (its waiting ferrets act on any answer). */
+export const ownerOnly = (request: Pick<StoredRequest, 'place'>, expiredAt: string | null): boolean =>
+  request.place === 'request' || expiredAt !== null;
+
+/** What every other caller is told when it answers a Request. */
+export const LEAD_CANNOT_ANSWER = 'A lead cannot answer a Request: only the owner can';
+
+/** The problem keys several ferrets raise for one cause by design (a sign-in is one per place and account): any ferret may join them. */
+export const sharedProblemKey = (key: string): boolean => key.startsWith('signin:');
 /** Why a reply is refused for want of the match, or `undefined`. The match is typed in full, never approximated. */
 export function matchProblem(
   request: StoredRequest | undefined,
@@ -224,3 +278,6 @@ export type EndReason = z.infer<typeof EndReasonSchema>;
 /** What a lead sends to promote a ferret's raise to a Request: the fields, once per agenda. */
 export const PromoteSchema = z.strictObject({ request: RequestInputSchema.omit({ place: true }) });
 export type Promote = z.input<typeof PromoteSchema>;
+
+/** What ending a Request answers: that it ended, or why nothing was (it was already answered or closed). */
+export type RequestEnded = { readonly ended: true } | { readonly ended: false; readonly reason: string };

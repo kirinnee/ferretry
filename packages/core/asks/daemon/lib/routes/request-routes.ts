@@ -50,11 +50,12 @@ export function requestRoutes(service: RequestsService) {
     }),
     'POST /v1/requests/:id/end': guarded(async call => {
       const body = await parseBody(call.request, EndSchema);
-      await service.end('asks', pathId(call) as never, body.reason, {
-        requestId: requestIdOf(call),
-        by: actorId(call),
-      });
-      return jsonResponse({ ended: true });
+      return jsonResponse(
+        await service.end('asks', pathId(call) as never, body.reason, {
+          requestId: requestIdOf(call),
+          by: actorId(call),
+        }),
+      );
     }),
   } as const;
 }

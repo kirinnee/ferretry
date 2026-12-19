@@ -8,8 +8,14 @@ import {
   REQUEST_RAISERS,
   RequestInputSchema,
   type StoredRequest,
+  LEAD_CANNOT_ANSWER,
   expiryAnswer,
+  isYes,
   matchProblem,
+  ownerOnly,
+  roundProblem,
+  sharedProblemKey,
+  yesOf,
   pushVerdict,
   raiserProblem,
   readOfRequest,
@@ -29,7 +35,7 @@ const choice: AgendaAction = {
   why: 'Safer.',
 };
 const fields = (over: object = {}) =>
-  RequestInputSchema.parse({ expiresAt: LATER, default: 'deny', problemKey: 'k', ...over });
+  RequestInputSchema.parse({ expiresAt: LATER, default: 'deny', problemKey: 'k', yes: ['allow'], ...over });
 
 describe('the request fields', () => {
   test('need an expiry, a default and a problem key; the place is the Inbox unless said, the cause is "other"', () => {
@@ -76,7 +82,7 @@ describe('who may raise', () => {
 describe('what the fields must fit', () => {
   test('an expiry in the future, an option that exists, a match on an option, and no match on a default', () => {
     expect(requestProblem(fields(), choice, NOW)).toBeUndefined();
-    expect(requestProblem(fields(), { type: 'got-it' }, NOW)).toBeUndefined();
+    expect(requestProblem(fields({ yes: undefined }), { type: 'got-it' }, NOW)).toBeUndefined();
     expect(requestProblem(fields({ expiresAt: NOW }), choice, NOW)).toContain('future');
     expect(requestProblem(fields({ default: 'use-option:deny' }), choice, NOW)).toBeUndefined();
     expect(requestProblem(fields({ default: 'use-option:maybe' }), choice, NOW)).toContain('not an option');
@@ -86,6 +92,58 @@ describe('what the fields must fit', () => {
     expect(
       requestProblem(fields({ default: 'use-option:deny', match: { yes: 'allow', text: 'main' } }), choice, NOW),
     ).toContain('needs a match');
+  });
+
+  test('a choice names its yes options; a default is never one, whatever else is set', () => {
+    expect(requestProblem(fields({ yes: undefined }), choice, NOW)).toContain('names which options are a yes');
+    expect(requestProblem(fields({ yes: undefined, match: { yes: 'allow', text: 'm' } }), choice, NOW)).toBeUndefined();
+    expect(requestProblem(fields({ yes: ['maybe'] }), choice, NOW)).toContain('yes option maybe');
+    expect(requestProblem(fields({ yes: ['deny'], match: { yes: 'allow', text: 'm' } }), choice, NOW)).toContain(
+      'not in yes',
+    );
+    expect(requestProblem(fields({ yes: ['allow'] }), { type: 'got-it' }, NOW)).toContain('is not one');
+    expect(requestProblem(fields({ default: 'use-option:allow' }), choice, NOW)).toContain('never says yes');
+    expect(requestProblem(fields({ default: 'use-option:allow', yes: ['allow', 'deny'] }), choice, NOW)).toContain(
+      'never says yes',
+    );
+    expect(roundProblem(fields({ default: 'use-option:allow' }), choice)).toContain('never says yes');
+    // a round written later that drops an option the Request names is refused
+    const only: AgendaAction = {
+      type: 'choice',
+      options: [{ id: 'deny', label: 'Deny' }],
+      recommended: 'deny',
+      why: 'W.',
+    };
+    expect(roundProblem(fields(), only)).toContain('yes option allow');
+    expect(roundProblem(fields({ default: 'use-option:deny', yes: ['deny'] }), only)).toContain('never says yes');
+  });
+
+  test('the yes options are the named ones, else the one a match guards; only a chosen yes option is a yes', () => {
+    expect(yesOf(fields())).toEqual(['allow']);
+    expect(yesOf(fields({ yes: undefined, match: { yes: 'deny', text: 'm' } }))).toEqual(['deny']);
+    expect(yesOf(fields({ yes: undefined }))).toEqual([]);
+    const request = fields();
+    expect(isYes(request, { effect: 'choose', choice: 'allow' })).toBe(true);
+    for (const answer of [
+      { effect: 'choose', choice: 'deny' },
+      { effect: 'choose' },
+      { effect: 'done' },
+      { effect: 'reject', choice: 'allow' },
+      { effect: 'approve', choice: 'allow' },
+      { effect: 'dismiss' },
+      { effect: 'ask-again' },
+      undefined,
+    ])
+      expect(isYes(request, answer)).toBe(false);
+  });
+
+  test('only the owner answers a Request in the Requests or one whose default already ran; a join key is shared by design for sign-ins', () => {
+    expect(ownerOnly({ place: 'request' }, null)).toBe(true);
+    expect(ownerOnly({ place: 'inbox' }, '2026-12-18T12:00:00.000Z')).toBe(true);
+    expect(ownerOnly({ place: 'inbox' }, null)).toBe(false);
+    expect(LEAD_CANNOT_ANSWER).toContain('A lead cannot answer a Request');
+    expect(sharedProblemKey('signin:github.com:ana')).toBe(true);
+    expect(sharedProblemKey('disk:/')).toBe(false);
   });
 });
 

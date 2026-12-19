@@ -71,18 +71,16 @@ export const ASKS_SCHEMA: readonly string[] = [
   // An archive whose second activity read has not finished (a mark: the instant it was archived or last touched, then a random suffix; NULL once the reader of that mark finished): only these rows are re-checked after a crash.
   'ALTER TABLE ask_objects ADD COLUMN verify_pending TEXT',
   'CREATE INDEX ask_objects_verify ON ask_objects (ask_id) WHERE verify_pending IS NOT NULL',
-  // Work wiring E24 (appended): the REQUEST fields of an agenda. `request_json` is the document (place, expiry, default, problem key, who waits…);
-  // the four columns beside it are what the sweeps and the one-per-problem join read WITHOUT parsing it. All NULL on a row written before them.
-  'ALTER TABLE ask_objects ADD COLUMN request_json TEXT',
-  'ALTER TABLE ask_objects ADD COLUMN place TEXT',
-  'ALTER TABLE ask_objects ADD COLUMN expires_at TEXT',
-  'ALTER TABLE ask_objects ADD COLUMN expired_at TEXT',
-  'ALTER TABLE ask_objects ADD COLUMN problem_key TEXT',
-  'ALTER TABLE ask_objects ADD COLUMN pushed_at TEXT',
+  // Work wiring E24 (appended): the REQUEST fields of an agenda, in a TABLE OF THEIR OWN (`ask_objects` is released: an existing file only ever gets
+  // CREATE statements appended, never an ALTER). One row per agenda that carries them, none for any other. `request_json` is the document (place, expiry,
+  // default, yes, problem key, who waits…); the columns beside it are what the sweeps and the one-per-problem join read WITHOUT parsing it.
+  `CREATE TABLE ask_requests (
+     ask_id INTEGER PRIMARY KEY, request_json TEXT NOT NULL, place TEXT NOT NULL,
+     expires_at TEXT NOT NULL, expired_at TEXT, problem_key TEXT NOT NULL, pushed_at TEXT)`,
   // The expiry sweep: the Requests still waiting for their time, soonest first.
-  'CREATE INDEX ask_objects_expiry ON ask_objects (expires_at, ask_id) WHERE expires_at IS NOT NULL AND expired_at IS NULL',
+  'CREATE INDEX ask_requests_expiry ON ask_requests (expires_at, ask_id) WHERE expired_at IS NULL',
   // The stack of Requests (place request), soonest expiry first.
-  "CREATE INDEX ask_objects_requests ON ask_objects (expires_at, ask_id) WHERE place = 'request'",
+  "CREATE INDEX ask_requests_stack ON ask_requests (expires_at, ask_id) WHERE place = 'request'",
   // One per problem: the agendas that carry a key, by key.
-  'CREATE INDEX ask_objects_problem ON ask_objects (problem_key, ask_id) WHERE problem_key IS NOT NULL',
+  'CREATE INDEX ask_requests_problem ON ask_requests (problem_key, ask_id)',
 ];

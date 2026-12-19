@@ -866,6 +866,11 @@ export class AsksService {
         changes: [mark(row.id)],
         outbox: this.#deliver(row, by, act.answerId, answer),
       };
+    // A late allow to an expired Request (the topics service decides that): recorded for its raiser, who raises it again. The raiser's `apply` never runs.
+    if (answer.effect === 'ask-again') {
+      if (!options.durable) throw new AskRefusedError('ask-again answers an expired Request only', 'invalid');
+      return this.#answered(row, by, answer, act, talk, options.durable);
+    }
     if (answer.effect === 'needs-info')
       return {
         statements: [moveAsk(row.id, row.version, { waiting: 'ferret' }), ...insertAct(act), ...talk],

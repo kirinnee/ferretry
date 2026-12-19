@@ -76,8 +76,8 @@ applied again by a queued act: that act is refused 409 and the landing commits f
 
 ## A Request is an agenda with fields
 
-An agenda that blocks work carries the **request fields** (`place`, `expiresAt`, `default`, `problemKey`, `login`, `cause`, `match`, `unlocks`, `undo`) beside its
-rounds: they are stored apart from the document (columns and `request_json` of `ask_objects`, appended schema), so a whole write of the agenda never
+An agenda that blocks work carries the **request fields** (`place`, `expiresAt`, `default`, `problemKey`, `login`, `cause`, `yes`, `match`, `unlocks`, `undo`) beside its
+rounds: they are stored apart from the document (one row of its own table, `ask_requests`, appended after the released `ask_objects`), so a whole write of the agenda never
 touches them and an agenda written before them reads with none. `POST /v1/agendas` takes them as `request`; `GET /v1/agendas/:id` reads them back as
 `request` (with `pushUntil` = `expiresAt`, `waiting` and, once it expired, `expired`). The lifecycle, who may raise, one-per-problem and the push cap are
 [agenda.md#requests](agenda.md#requests).

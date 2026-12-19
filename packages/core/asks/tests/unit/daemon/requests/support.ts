@@ -23,10 +23,10 @@ export interface RequestsRig {
   dispose(): Promise<void>;
 }
 
-export async function requestsRig(): Promise<RequestsRig> {
+export async function requestsRig(options: { readonly applyDeadlineMs?: number } = {}): Promise<RequestsRig> {
   const state = { at: START };
   const now = (): string => new Date(state.at).toISOString();
-  const rig = await asksRig({ now });
+  const rig = await asksRig({ now, ...options });
   const wire = () => {
     const topics = new TopicsService({
       store: rig.store(),

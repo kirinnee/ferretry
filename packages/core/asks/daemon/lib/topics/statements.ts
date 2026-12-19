@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto';
 import type { Statement } from '@ferretry/kernel/worker-db';
 import type { RaiseParsed, StoredRequest } from '../../../contract/v2/index.ts';
+import { insertRequest } from '../requests/statements.ts';
 import type { Plan } from '../store/queries.ts';
 import { MAX_VERSIONS, insertAsk, insertKey } from '../store/statements.ts';
 import { summaryOf } from '../store/rows.ts';
@@ -100,21 +101,11 @@ export function insertObject(input: {
       expectChanges: 1,
     },
     {
-      sql: `INSERT INTO ask_objects (ask_id, topic_id, body_json, updated_at, action, request_json, place, expires_at, problem_key)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-      params: [
-        id,
-        write.topicId,
-        JSON.stringify(write.document),
-        at,
-        actionOf(write),
-        write.request === undefined ? null : JSON.stringify(write.request),
-        write.request?.place ?? null,
-        write.request?.expiresAt ?? null,
-        write.request?.problemKey ?? null,
-      ],
+      sql: 'INSERT INTO ask_objects (ask_id, topic_id, body_json, updated_at, action) VALUES (?, ?, ?, ?, ?)',
+      params: [id, write.topicId, JSON.stringify(write.document), at, actionOf(write)],
       expectChanges: 1,
     },
+    ...(write.request === undefined ? [] : [insertRequest(id, write.request)]),
     ...versionOf(id, 1, at, write),
     ...(input.raiseKey === undefined ? [] : [insertKey(input.raiser, input.raiseKey, id)]),
   ];
@@ -276,7 +267,9 @@ export const writeProjection = (id: number, tabs: readonly ProjectedTab[], at: s
 
 /** An object's document, by primary key. */
 export const planObject = (id: number): Plan => ({
-  sql: 'SELECT ask_id, topic_id, body_json, updated_at, answering, request_json, expired_at, pushed_at FROM ask_objects WHERE ask_id = ? LIMIT 1',
+  // The Request fields (a row of `ask_requests`, when the agenda carries any) are read with the document; NULL for every other object.
+  sql: `SELECT o.ask_id, o.topic_id, o.body_json, o.updated_at, o.answering, r.request_json, r.expired_at, r.pushed_at
+        FROM ask_objects o LEFT JOIN ask_requests r ON r.ask_id = o.ask_id WHERE o.ask_id = ? LIMIT 1`,
   params: [id],
 });
 

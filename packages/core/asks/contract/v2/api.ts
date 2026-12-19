@@ -14,7 +14,7 @@ import type { AnswersScope, AskAnswerV2 } from './answers.ts';
 import type { AskRef, RaiseMeta, RequestMeta } from './ids.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
-import type { EndReason } from './requests.ts';
+import type { EndReason, RequestEnded } from './requests.ts';
 import type { OneOffInput, OneOffRef, RequestRaiseInput, RequestRaised } from './topics.ts';
 
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */
@@ -110,7 +110,7 @@ export interface AsksApiV2 {
    */
   raiseRequest?(input: RequestRaiseInput, meta: RequestMeta): Promise<RequestRaised>;
   /** A Request ends because its cause did (a reset, a signed-in-elsewhere): closed by its raiser with the reason written on it. */
-  endRequest?(ref: AskRef, reason: EndReason, meta: RequestMeta): Promise<void>;
+  endRequest?(ref: AskRef, reason: EndReason, meta: RequestMeta): Promise<RequestEnded>;
   /**
    * May an urgent push about this Request go out now? At most one per cause per 10 minutes; codes and the four loudest kinds skip the cap;
    * an ended Request is never pushed. A push the cap holds back is written on the agenda (the Log), never dropped silently.

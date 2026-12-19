@@ -23,15 +23,15 @@ const scans = (plan: readonly string[]): string[] =>
 
 test('the Requests’ reads and the sweep walk only their indexes', async () => {
   const shapes = [
-    planKeyed('k'),
+    planKeyed('k', '2999-01-01T00:00:00.000Z'),
     planOpenRequests(200),
     planDueRequests('2999-01-01T00:00:00.000Z', 200),
     planLastPush('k'),
   ];
   for (const shape of shapes) expect(scans(await planOf(shape.sql, shape.params as unknown[]))).toEqual([]);
-  expect((await planOf(planKeyed('k').sql, ['k'])).join('\n')).toContain('ask_objects_problem');
-  expect((await planOf(planOpenRequests(1).sql, [1])).join('\n')).toContain('ask_objects_requests');
-  expect((await planOf(planDueRequests('x', 1).sql, ['x', 1])).join('\n')).toContain('ask_objects_expiry');
+  expect((await planOf(planKeyed('k', 'x').sql, ['k', 'x'])).join('\n')).toContain('ask_requests_problem');
+  expect((await planOf(planOpenRequests(1).sql, [1])).join('\n')).toContain('ask_requests_stack');
+  expect((await planOf(planDueRequests('x', 1).sql, ['x', 1])).join('\n')).toContain('ask_requests_expiry');
 });
 
 test('a Request, its expiry and an agenda written before the fields all read back through the routes, and survive a restart', async () => {
@@ -49,7 +49,13 @@ test('a Request, its expiry and an agenda written before the fields all read bac
       title: 'Disk full',
       premise: 'Ferrets are paused.',
       round: CHOICE,
-      request: { expiresAt: r.iso(minutes(20)), default: 'deny', problemKey: 'disk:/', cause: 'disk-full' },
+      request: {
+        expiresAt: r.iso(minutes(20)),
+        default: 'deny',
+        problemKey: 'disk:/',
+        cause: 'disk-full',
+        yes: ['allow'],
+      },
     },
     { requestId: 'store-1' },
   );

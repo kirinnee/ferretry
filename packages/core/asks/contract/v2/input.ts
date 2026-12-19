@@ -164,6 +164,8 @@ export const ANSWER_EFFECTS = [
   'done',
   'needs-info',
   'dismiss',
+  // A late allow to a Request whose default already ran: recorded for its raiser, who must raise it again (never a second act after the default).
+  'ask-again',
 ] as const;
 export const AnswerEffectSchema = z.enum(ANSWER_EFFECTS);
 export type AnswerEffect = z.infer<typeof AnswerEffectSchema>;

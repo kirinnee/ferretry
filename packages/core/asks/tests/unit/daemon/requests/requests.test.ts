@@ -27,7 +27,13 @@ const raise = (
       title: 'Allow npm publish?',
       premise: 'api-fix wants to run npm publish.',
       round: CHOICE,
-      request: { expiresAt: r.iso(minutes(10)), default: 'deny', problemKey: key ?? `k-${rid()}`, ...request },
+      request: {
+        expiresAt: r.iso(minutes(10)),
+        default: 'deny',
+        problemKey: key ?? `k-${rid()}`,
+        yes: ['allow'],
+        ...request,
+      },
       ...rest,
     } as RequestRaiseInput,
     { requestId: rid() },
@@ -102,7 +108,13 @@ describe('raising a Request', () => {
     ) as { id: string };
     const agendaBody = {
       agenda: { title: 'Code?', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
-      request: { place: 'request', expiresAt: r.iso(minutes(5)), default: 'deny', problemKey: 'k-ferret' },
+      request: {
+        place: 'request',
+        expiresAt: r.iso(minutes(5)),
+        default: 'deny',
+        problemKey: 'k-ferret',
+        yes: ['allow'],
+      },
     };
     const ferret = await r.send('POST', '/v1/agendas', agentIn('f-1'), agendaBody);
     expect([ferret.status, ferret.body]).toEqual([403, expect.stringContaining('a ferret cannot raise a Request')]);
@@ -120,7 +132,7 @@ describe('raising a Request', () => {
     const made = bodyOf(
       await r.send('POST', '/v1/agendas', agentIn('f-2'), {
         agenda: { title: 'Login full', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
-        request: { expiresAt: r.iso(minutes(30)), default: 'park', problemKey: 'k-inbox' },
+        request: { expiresAt: r.iso(minutes(30)), default: 'park', problemKey: 'k-inbox', yes: ['allow'] },
       }),
     ) as { id: string };
     expect((await agenda(made.id)).request).toMatchObject({ place: 'inbox', waiting: ['f-2'] });
@@ -168,7 +180,7 @@ describe('one per problem', () => {
       title: 'T',
       premise: 'P',
       round: CHOICE,
-      request: { expiresAt: r.iso(minutes(10)), default: 'deny' as const, problemKey: 'k-retry' },
+      request: { expiresAt: r.iso(minutes(10)), default: 'deny' as const, problemKey: 'k-retry', yes: ['allow'] },
     };
     const first = await r.requests.raise('warden', input, meta);
     expect(await r.requests.raise('warden', input, meta)).toEqual(first);
@@ -200,7 +212,7 @@ describe('one per problem', () => {
     const inbox = bodyOf(
       await r.send('POST', '/v1/agendas', agentIn('f-3'), {
         agenda: { title: 'Same login', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
-        request: { expiresAt: r.iso(minutes(30)), default: 'park', problemKey: 'k-lift' },
+        request: { expiresAt: r.iso(minutes(30)), default: 'park', problemKey: 'k-lift', yes: ['allow'] },
       }),
     ) as { id: string; etag: string };
     const lifted = await raise({ key: 'k-lift' });
@@ -317,7 +329,7 @@ describe('the stack, ending and promotion', () => {
         agenda: { title: 'Prod login fails', topic: topic.id, premise: 'P', whereWeAre: 'W', rounds: [CHOICE] },
       }),
     ) as { id: string };
-    const fields = { expiresAt: r.iso(minutes(60)), default: 'park', problemKey: 'k-promote' };
+    const fields = { expiresAt: r.iso(minutes(60)), default: 'park', problemKey: 'k-promote', yes: ['allow'] };
     const promote = (who: object, request: object = fields, id = made.id) =>
       r.send('POST', `/v1/agendas/${id}/promote`, who, { request });
     expect((await promote(agentIn('f-stranger'))).status).toBe(403);
@@ -439,7 +451,9 @@ describe('what a race or a retry leaves alone', () => {
   const moved = (id: number) =>
     r.rig.db().mutate({
       request: { caller: 'test', requestId: `moved-${id}-${rid()}`, digest: 'x', result: '{}' },
-      statements: [{ sql: "UPDATE ask_objects SET request_json = request_json || ' ' WHERE ask_id = ?", params: [id] }],
+      statements: [
+        { sql: "UPDATE ask_requests SET request_json = request_json || ' ' WHERE ask_id = ?", params: [id] },
+      ],
     });
 
   test('a join that somebody else moved first is refused, not lost', async () => {
@@ -470,7 +484,12 @@ describe('what a race or a retry leaves alone', () => {
           }),
         ) as { id: string }
       ).id;
-    const fields = (key: string) => ({ expiresAt: r.iso(minutes(60)), default: 'park' as const, problemKey: key });
+    const fields = (key: string) => ({
+      expiresAt: r.iso(minutes(60)),
+      default: 'park' as const,
+      problemKey: key,
+      yes: ['allow'],
+    });
     const racer = await racing(async id => {
       await r.rig.db().mutate({
         request: { caller: 'test', requestId: `bump-${id}-${rid()}`, digest: 'x', result: '{}' },
