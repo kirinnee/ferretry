@@ -290,6 +290,21 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
     inputSchema: object({ name: NAME, site: { type: 'string', description: 'Or a host or URL.' } }),
   },
   {
+    name: 'sign_in',
+    description:
+      'Sign in to a site or a tool by name. You never name or see a username or password. Answers: signed in (account, profile), waiting on the owner (request id), or stopped (login, step, why). 10 calls an hour.',
+    inputSchema: object({
+      site: { type: 'string', description: 'A host like github.com, or a URL.' },
+      tool: { type: 'string', description: 'Or the program at a prompt, like sudo or gh.' },
+      words: {
+        type: 'string',
+        maxLength: 80,
+        description:
+          'Optional: a word or two like "work" to choose among accounts that are on. The owner\'s own default always wins.',
+      },
+    }),
+  },
+  {
     name: 'account_propose',
     description:
       'After a sign-in, propose its recipe (Markdown steps, no values; [[ID]] names another account), preapprove: suggest a standing rule, and/or name the browser identity it lives in (saved for the owner to decide later). The owner decides.',

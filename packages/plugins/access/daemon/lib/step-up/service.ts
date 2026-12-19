@@ -275,8 +275,10 @@ export class StepUpService {
    *
    * THE UNLOCK IS THE STEP-UP (owner decision 2026-10-14, `docs/design/zero-trust.md` B6): on a machine
    * that unlocks on opening and does not ask again per act, a device holding a current unlock may do
-   * every act its grants allow, with no further prompt. Otherwise — the owner asked per act too, or
-   * there is no unlock — a per-act step-up for this copy of the app is what counts.
+   * every act its grants allow, with no further prompt. With the unlock OFF and no per-act step-up there
+   * is nothing to ask either (owner ruling 2026-12-17: turning the unlock off is not "a passkey on every
+   * act"; the lasting acts still ask their own fresh passkey, which this never answers). Only when the
+   * owner asked per act, or the settings are damaged, a per-act step-up for this copy of the app counts.
    */
   held(subject: StepUpSubject): boolean {
     const now = this.deps.clock.nowMs();
@@ -284,7 +286,7 @@ export class StepUpService {
     if (
       settings !== undefined &&
       !asksStepUpPerAction(settings) &&
-      this.#unlockedUntil(subject.deviceId, settings) > now
+      (!settings.unlockOnOpen || this.#unlockedUntil(subject.deviceId, settings) > now)
     )
       return true;
     return this.deps.registry.held(subject, now);
