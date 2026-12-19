@@ -73,13 +73,18 @@ export interface IdentityObserverDeps {
 export class IdentityObserver {
   #fills: Fill[] = [];
   /** Pages the Vault typed a saved login into that then moved on to a site: the proof a page is signed in there. */
-  #signedIn = new Map<string, { readonly identity: string; readonly host: string; readonly at: number }>();
+  #signedIn = new Map<
+    string,
+    { readonly lifetime: string; readonly identity: string; readonly hosts: readonly string[]; readonly at: number }
+  >();
 
   constructor(private readonly deps: IdentityObserverDeps) {}
 
   /**
-   * Whether this page was seen SIGNED IN at `host`: a saved login was delivered into it and the page then moved on there,
-   * recently, in this identity. A page that merely shows no login control is not proof. Hosts and keys only.
+   * Whether this page was seen SIGNED IN at `host`: a saved login was delivered into it and the page then moved on,
+   * recently, in this identity, and `host` is where it moved on to or where it landed after that (a sign-in through a
+   * provider is typed at the provider and ends back at the site). A page that merely shows no login control is not proof.
+   * Hosts and keys only.
    */
   signedIn(ask: {
     readonly page: string;
@@ -92,7 +97,7 @@ export class IdentityObserver {
     return (
       seen !== undefined &&
       seen.identity === ask.identity &&
-      seen.host === ask.host &&
+      seen.hosts.includes(ask.host) &&
       seen.at >= ask.since &&
       this.deps.nowMs() - seen.at <= NOTICE_WINDOW_MS
     );
@@ -101,7 +106,28 @@ export class IdentityObserver {
   /** A login wall showed on this page at this site: it is signed out, so an earlier "signed in" mark is forgotten. */
   walled(ask: { readonly page: string; readonly identity: string; readonly host: string }): void {
     const seen = this.#signedIn.get(ask.page);
-    if (seen?.identity === ask.identity && seen.host === ask.host) this.#signedIn.delete(ask.page);
+    if (seen?.identity === ask.identity && seen.hosts.includes(ask.host)) this.#signedIn.delete(ask.page);
+  }
+
+  /**
+   * A delivery spent by this notice marks the page. A LATER move of the same page (same lifetime, same identity) adds the host
+   * it landed on to that mark, so the site a provider sign-in ends at is covered; it never makes a mark of its own.
+   */
+  #markSignedIn(notice: PageNotice, spent: boolean, now: number): void {
+    const seen = this.#signedIn.get(notice.page);
+    if (spent) {
+      const hosts = seen?.lifetime === notice.lifetime && seen.identity === notice.identity ? seen.hosts : [];
+      this.#signedIn.set(notice.page, {
+        lifetime: notice.lifetime,
+        identity: notice.identity,
+        hosts: hosts.includes(notice.host) ? hosts : [...hosts, notice.host],
+        at: now,
+      });
+      return;
+    }
+    if (!notice.moved || seen?.lifetime !== notice.lifetime || seen.identity !== notice.identity) return;
+    if (seen.hosts.includes(notice.host)) return;
+    this.#signedIn.set(notice.page, { ...seen, hosts: [...seen.hosts, notice.host].slice(-8) });
   }
 
   async noticed(report: unknown): Promise<void> {
@@ -137,8 +163,7 @@ export class IdentityObserver {
       list,
     });
     this.#fills = this.#fills.filter(fill => !spent.includes(fill));
-    if (spent.length > 0)
-      this.#signedIn.set(parsed.data.page, { identity: parsed.data.identity, host: parsed.data.host, at: now });
+    this.#markSignedIn(parsed.data, spent.length > 0, now);
     const held = await this.deps.links.record(edges);
     if (held.length > 0)
       await this.deps.relink?.ask(held, signIn => {

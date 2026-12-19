@@ -192,6 +192,33 @@ describe('the recovery loop of a page that opened on a login', () => {
     });
   });
 
+  it('should tell where the page is after each of its own reads, so a trail through the provider is seen', async () => {
+    const { ports, control } = world(
+      [
+        facts('site.example', { buttons: [{ selector: 'a', label: 'Sign in', host: 'idp.example' }] }),
+        facts('idp.example', { url: 'https://idp.example/login', login: true, passwordForm: true }),
+        facts('site.example'),
+      ],
+      [
+        { do: 'click', selector: 'a', origins: ['https://idp.example'], provider: true },
+        { do: 'none' },
+        { do: 'none' },
+      ],
+    );
+    const landed: string[] = [];
+    const wired: LoginRecoveryPorts = {
+      ...ports(async () => 'filled'),
+      landed: (page, url, lifetime) =>
+        void landed.push(`${page} ${new URL(url).host} ${lifetime === control.lifetime?.id}`),
+    };
+
+    await new LoginRecovery(wired).recover(asked, control);
+
+    should(landed[0]).equal('site site.example true');
+    should(landed.some(each => each.startsWith('site idp.example'))).equal(true);
+    should(landed.every(each => each.endsWith('true'))).equal(true);
+  });
+
   it('should stop at the owner’s card when no standing rule covers the login, and type nothing', async () => {
     const { ports, control } = world(
       [facts('idp.example', { passwordForm: true, fields: [{ selector: 'input', role: 'password' }] })],

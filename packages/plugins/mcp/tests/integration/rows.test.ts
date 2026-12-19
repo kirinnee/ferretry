@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
@@ -19,7 +20,7 @@ async function host() {
   ferrets.add({ id: ferretId('f1'), folder: '/work/app' });
   return await testHost({
     plugins: [mcp],
-    fakes: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+    fakes: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
   });
 }
 
@@ -241,7 +242,7 @@ describe('the MCP half as the host runs it', () => {
     ferrets.add({ id: ferretId('f1'), folder: '/work/app' });
     const h = await testHost({
       plugins: [mcp],
-      fakes: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+      fakes: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
       config: {
         mcp: {
           docs: { url: 'https://docs.example.com/mcp' },
@@ -275,7 +276,7 @@ describe('adding an MCP server for every ferret: the preview looks outward, so i
     ferrets.add({ id: ferretId('f1'), folder: '/work/app' });
     const h = await testHost({
       plugins: [mcp],
-      fakes: { ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+      fakes: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new FakeSealedDocuments() },
       fetch: url => {
         looked.push(url.href);
         return new Response('', { status: 401 });
