@@ -82,6 +82,31 @@ describe('readStep: one box at a time', () => {
     should(readStep(page({ inputs: [box('#pw', { type: 'password', name: 'password' })] })).kind).equal('password');
   });
 
+  it('should read a masked PIN, token or numeric box as unclear, and leave look-alike words as the password', () => {
+    // Arrange: the round-2 table.
+    const other = [
+      box('#n1', { type: 'password', label: 'PIN' }),
+      box('#n2', { type: 'password', label: 'Enter your PIN' }),
+      box('#n3', { type: 'password', name: 'pin' }),
+      box('#n4', { type: 'password', name: 'pin_code' }),
+      box('#n5', { type: 'password', label: 'Security token' }),
+      box('#n6', { type: 'password', name: 'token' }),
+      box('#n7', { type: 'password', id: 'sec-token' }),
+      box('#n8', { type: 'password', label: 'Enter it', inputmode: 'numeric', maxlength: '6' }),
+      box('#n9', { type: 'password', label: 'Amount', inputmode: 'decimal' }),
+      box('#n10', { type: 'password', autocomplete: 'current-password', name: 'tan' }),
+    ];
+    const password = [
+      box('#w1', { type: 'password', label: 'Password' }),
+      box('#w2', { type: 'password', name: 'spinner' }),
+      box('#w3', { type: 'password', label: 'Pinterest password' }),
+    ];
+    // Act + Assert
+    for (const each of other)
+      should(readStep(page({ inputs: [each] }))).deepEqual({ kind: 'unknown', why: 'unclear-box' });
+    for (const each of password) should(readStep(page({ inputs: [each] })).kind).equal('password');
+  });
+
   it('should skip a search box, by type, role or word, and never read it as the username', () => {
     // Arrange
     const searches = [

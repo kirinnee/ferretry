@@ -25,6 +25,15 @@ const SEARCH_WORD = /(?:^|[^a-z])search/iu;
 const USER_WORD = /user|e-?mail|log-?in|account|identifier|phone/iu;
 const USER_PURPOSE = new Set(['username', 'email', 'tel', 'webauthn']);
 
+/** A masked box that names a PIN, token, OTP, passcode or TAN: not the account password (`spinner` and `pinterest` do not match). */
+const OTHER_SECRET_WORD = /(?:^|[^a-z])(?:pin|token|otp|passcode|tan)(?:[^a-z]|$)/iu;
+const NUMERIC_MODES = new Set(['numeric', 'decimal']);
+
+/** A password-type box that is really a PIN, token or numeric-only code: by its words, or by a numeric keyboard. */
+const maskedSecretOther = (input: BrowserStepInput): boolean =>
+  NUMERIC_MODES.has((input.inputmode ?? '').toLowerCase()) ||
+  [input.label, input.name, input.id].some(word => word !== undefined && OTHER_SECRET_WORD.test(word));
+
 type Role = BrowserStepField['role'];
 type Boxed = { readonly selector: string; readonly role: Role } | 'signup' | 'unclear';
 
@@ -48,8 +57,11 @@ function boxed(input: BrowserStepInput): Boxed | undefined {
   const at = (role: Role): Boxed => ({ selector: input.selector, role });
   if (purpose.includes('new-password')) return 'signup';
   if (purpose.includes('current-password') || type === 'password') {
-    // A code box drawn as a password box (masked digits) is not the password box: it says two things, so it is unclear.
-    return purpose.includes('one-time-code') || saysCode(attributesOf(input)) ? 'unclear' : at('password');
+    // A code, PIN or token box drawn as a password box (masked digits) is not the password box: it says two things, so it is
+    // unclear. Fail closed: a site whose real secret is a PIN stops and hands over.
+    return purpose.includes('one-time-code') || saysCode(attributesOf(input)) || maskedSecretOther(input)
+      ? 'unclear'
+      : at('password');
   }
   const words = [input.label, input.name, input.id].filter((word): word is string => word !== undefined);
   if (input.role?.toLowerCase() === 'searchbox' || words.some(word => SEARCH_WORD.test(word))) return undefined;
