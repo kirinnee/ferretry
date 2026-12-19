@@ -6,7 +6,6 @@ import {
   type StagedPasteRuleBinding,
   type StagedSeedBinding,
   type StagedSignInRuleBinding,
-  type StagedTaskPlanBinding,
   stepUpRoutes,
 } from '../../../../daemon/lib/routes/step-up.ts';
 import {
@@ -79,7 +78,6 @@ interface StagedBindings {
   /** Stands in for the authenticator check on a registration; absent, every registration is refused. */
   readonly registers?: PasskeyVerifierPort['verifyRegistration'];
   readonly seeds?: StagedSeedBinding;
-  readonly plans?: StagedTaskPlanBinding;
   readonly pasteRules?: StagedPasteRuleBinding;
 }
 
@@ -129,7 +127,7 @@ function machine(bindings: StagedBindings = {}) {
       return stage === STAGE && deviceId === phoneId ? DERIVED : undefined;
     },
   };
-  const routes = stepUpRoutes(service, bindings.seeds, bindings.plans, rules, bindings.pasteRules);
+  const routes = stepUpRoutes(service, bindings.seeds, rules, bindings.pasteRules);
   const ask = (key: string, body: unknown, overrides: CallOverrides) =>
     respond(routes, key, { body: JSON.stringify(body), ...overrides });
   return { clock, registry, service, routes, ask, audited, draws, asked };
@@ -185,7 +183,6 @@ describe('the staged-subject step-up options', () => {
   });
 
   const SEED_STAGE = `st_${'a'.repeat(24)}` as const;
-  const PLAN_STAGE = `tps_${'a'.repeat(24)}` as const;
   const PASTE_STAGE = `prs_${'a'.repeat(24)}` as const;
   const options = (act: string, subject: string) => ({ origin: ORIGIN, act, subject });
 
@@ -217,27 +214,6 @@ describe('the staged-subject step-up options', () => {
     }
     should(asked).deepEqual([SEED_STAGE, `st_${'b'.repeat(24)}`]);
     should(none.draws).deepEqual([]);
-  });
-
-  it('G86 should bind a task plan approval to the one staged selection that is waiting, and issue no challenge otherwise', async () => {
-    // Arrange
-    const staged = machine({
-      plans: { boundSubjectOf: stage => (stage === PLAN_STAGE ? 'plan-1/lines' : undefined) },
-    });
-    const none = machine();
-    const body = (stage: string) => options(STEP_UP_ACTS.approveTaskPlan, stage);
-
-    // Act
-    const waiting = await staged.ask('POST /v1/step-up/options', body(PLAN_STAGE), { device: phone });
-    const elsewhere = await staged.ask('POST /v1/step-up/options', body(`tps_${'b'.repeat(24)}`), { device: phone });
-    const unstaged = await none.ask('POST /v1/step-up/options', body(PLAN_STAGE), { device: phone });
-
-    // Assert
-    should(waiting.status).equal(200);
-    for (const refused of [elsewhere, unstaged]) {
-      refusedAs(refused, 404, 'stage_not_found');
-      should(jsonBody(refused)).not.have.property('challenge');
-    }
   });
 
   it('G86 should ask the paste rule binding for this device and this kind of change, and refuse a stage not waiting for it', async () => {
@@ -428,7 +404,6 @@ describe('adding a passkey', () => {
       undefined,
       undefined,
       undefined,
-      undefined,
       note => refused.push(note),
       note => said.push(note),
     );
@@ -465,7 +440,7 @@ describe('A555 r7: every registration a device sends is said, whatever its outco
       }),
     });
     const sent: unknown[] = [];
-    const routes = stepUpRoutes(world.service, undefined, undefined, undefined, undefined, undefined, undefined, note =>
+    const routes = stepUpRoutes(world.service, undefined, undefined, undefined, undefined, undefined, note =>
       sent.push(note),
     );
     const ask = (body: unknown) =>

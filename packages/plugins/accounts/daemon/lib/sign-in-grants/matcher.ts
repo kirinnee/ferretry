@@ -12,7 +12,7 @@ import {
   type SignInId,
   type SignInRuleId,
   type SignInRuleScope,
-  TASK_PLAN_TERMINAL_TOOLS,
+  GRANT_TERMINAL_TOOLS,
   type TwoFactorId,
 } from '../../../contract/routes/index.ts';
 import { terminalHides } from '../vault-inputs.ts';
@@ -22,8 +22,8 @@ import type { InputRequestField } from '../vault-inputs.ts';
 import { codeTargetProblem, type InputTargetFacts } from '@ferretry/core-vault/contract';
 
 /**
- * THE SHARED MATCHER (docs/input-requests.md, "Task plan fills"): whether ONE permission to fill a sign-in without a tap
- * (a task-plan line or a standing rule) covers ONE card, on what the DAEMON saw. Pure: no clock, no I/O, no
+ * THE SHARED MATCHER (docs/input-requests.md, "Standing rule fills"): whether ONE permission to fill a sign-in without a tap
+ * (a standing rule) covers ONE card, on what the DAEMON saw. Pure: no clock, no I/O, no
  * state. Every check holds or nothing is typed, and a miss names the first check that failed.
  *
  * Nothing the ferret said is an input except its `secretHint`, and that can only PREVENT a fill (check 7). Where a value
@@ -36,7 +36,7 @@ interface GrantPins {
   /** Login domains, or `tool@host`; never a site's `match` hosts. */
   readonly placeKeys: readonly PlaceKey[];
   readonly recipeVersion: number | undefined;
-  /** The field identities the sign-in had history with, or `undefined`: a plan line's first fill of each field set pins it. */
+  /** The field identities the sign-in had history with, or `undefined`. */
   readonly identities: readonly string[] | undefined;
 }
 
@@ -47,13 +47,11 @@ interface GrantAccountPins {
   readonly factors: string;
 }
 
-/** One permission to fill one sign-in without a tap: a task-plan line (R3a) or a standing rule (R3c). */
+/** One permission to fill one sign-in without a tap: a standing rule (R3c). */
 export interface SignInGrant {
-  /** `plan:<planId>:<line>`, or `rule:<sr_…>:<revision>`. */
+  /** `rule:<sr_…>:<revision>`. */
   readonly id: string;
-  readonly source: 'plan' | 'rule';
-  /** A plan line: the plan and its 0-based line. */
-  readonly plan?: { readonly id: string; readonly line: number };
+  readonly source: 'rule';
   /** A standing rule: its id and the revision the owner's passkey approved. */
   readonly rule?: { readonly id: SignInRuleId; readonly revision: number };
   /** A standing rule: which sessions it fills for (check 1b). A rule without one fills for none. */
@@ -64,7 +62,7 @@ export interface SignInGrant {
   readonly accountPins?: GrantAccountPins;
   /** A standing rule: when the body the passkey approved was made. A page script on its places since taints it. */
   readonly approvedAt?: number;
-  /** The session a plan line belongs to; a plan line always has one. */
+  /** The session a grant belongs to, when it names one. */
   readonly sessionId?: string;
   /** A page sign-in or a terminal one (sudo, su, doas). */
   readonly surface: 'page' | 'terminal';
@@ -244,7 +242,7 @@ function terminalProblem(
     facts.recognisedConsumer !== true
   )
     return 'not-proved';
-  if (!terminalHides(facts) || !(TASK_PLAN_TERMINAL_TOOLS as readonly string[]).includes(facts.program))
+  if (!terminalHides(facts) || !(GRANT_TERMINAL_TOOLS as readonly string[]).includes(facts.program))
     return 'not-system';
   if (roles.length !== 1 || roles[0] !== 'password') return 'field-not-covered';
   return undefined;
@@ -271,7 +269,6 @@ export function matchSignInGrant(
   //    step of an open attempt continues on the use it spent, even when none is left.
   if (grant.state === 'stopped') return miss(rule ? 'suspended' : 'stopped');
   if (grant.expiresAt <= seen.now) return miss('expired');
-  if (grant.source === 'plan' && grant.sessionId !== seen.sessionId) return miss('other-session');
   if (grant.sessionId !== undefined && grant.sessionId !== seen.sessionId) return miss('other-session');
   // 1b. A rule's scope: any ferret, exactly one session, or the sessions stamped with one project. Not a suspension.
   if (rule && (grant.scope === undefined || !scopeCovers(grant.scope, seen.sessionId, seen.project)))
@@ -342,8 +339,8 @@ export function matchSignInGrant(
   // 15b. A rule on a page: no page script ran on its login domains since it was approved, in ANY session.
   if (rule && facts.kind === 'page' && scriptedSince(seen.scriptedOrigins, grant.pins.placeKeys, grant.approvedAt))
     return miss('scripted-origin');
-  // 17 / 13t. The form is one the sign-in has history with, and the one first filled for this field set. A plan line
-  //    with no history pins the first password form it fills; a rule NEVER pins a new form: every field set it fills
+  // 17 / 13t. The form is one the sign-in has history with, and the one first filled for this field set. A rule
+  //    NEVER pins a new form: every field set it fills
   //    must be a form the owner's own taps have history with. A password form outside that is a changed form (it
   //    suspends); a username-only step outside it only asks. ONE exception: a code-only step (exactly one code box)
   //    outside the history may fill as a JOIN to this same rule's open password attempt, in this session at this same
@@ -368,12 +365,7 @@ export function matchSignInGrant(
         };
       return miss(roles.includes('password') ? 'form-changed' : 'no-history');
     }
-  } else if (
-    roles.includes('password') &&
-    grant.pins.identities !== undefined &&
-    !grant.pins.identities.includes(identity)
-  )
-    return miss('form-changed');
+  }
   const pin = pinned.get(fieldSet);
   if (pin !== undefined && pin !== identity) return miss('form-changed');
   return {

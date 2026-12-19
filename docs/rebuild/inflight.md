@@ -154,8 +154,7 @@ Instruction:
   it is a refuse-to-start check for homes that still hold `attention.json`; under the clean slate such a home cannot
   exist (a home is born at 5.0 or not at all).
 - The SQLite versions file keeps one rule from this PR that is **not** compat: setup in an `IMMEDIATE` transaction,
-  and a non-empty archive with an unexpected `user_version` is refused by name. Port that, with the single number
-  1.
+  and a non-empty archive with an unexpected `user_version` is refused by name. Port that, with the single number 1.
 - Every current agenda push carries a tag: notification clearing has no "untagged" branch.
 - Wait gates on migrations before the warden arms go away entirely: the Warden plugin arms when its dependencies
   report ready, not behind a migration gate (boot-trace expectations drop these steps).
@@ -211,7 +210,7 @@ Instruction:
 - **Do not port** the saved-logins surface, `/v1/secrets/logins*`, the `{ login }` target or aliases, `secure.preapprove`.
 - Appendix D rows that say "only on a machine reporting `sign-in-rules.1`" or "when the daemon lists
   `session.credential.1`" name a feature test (P125, S53): check each row in Appendix D; the feature test goes, the behaviour stays unconditional.
-- `CopyPlanHost` and the paste-plan helpers stay (they are live code, kept by the PR).
+- `CopyPlanHost` and the paste-plan helpers are not ported either: task plans are dropped (owner ruling 2026-12-17).
 - Cuts a round trip: each removed gate also drops a `/v1/health` read. The app port must not add one back for a
   version probe.
 

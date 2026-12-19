@@ -851,7 +851,7 @@ answer moves a task. So the grammars the daemon writes `sourceRef` in — `lanes
   the daemon's `task` source too — so a question naming either moves no item, routes no words to a ferret, and, raised
   and closed first, suppresses no real item. The harness settles only its own `question:` and `prompt:` items (and a
   question raised before the namespace that carries no other producer's mark): an input or secret item, a phone
-  approval, a 2FA seed, a login recipe or a task plan — all `question` items too — is never closed by a console
+  approval, a 2FA seed, or a login recipe — all `question` items too — is never closed by a console
   prompt coming and going.
 - **A carried `question:<tool id>` item is answered like the ferret's own item.** A v4 home brings the daemon's question
   form item along; 5.0's questions are `ask:question:…` obligations, so nothing acts on a carried one's answer. The
@@ -1002,7 +1002,7 @@ a standing escalation is never cleared as "recovered" for sitting on a board tha
 about a ferret whose own board could not be read is neither judged nor cleared.
 
 **Hands-on items stay on the sub-ferret** because only that session can consume the answer: a request with `input`,
-`phoneApproval`, `copyPlan`, `taskPlan`, `signInRuleSuggestion`, `signInRuleSuspended` (on an existing item), `twoFactorSeed` or `confirms`, and any raise with
+`phoneApproval`, `signInRuleSuggestion`, `signInRuleSuspended` (on an existing item), `twoFactorSeed` or `confirms`, and any raise with
 the cause `harness-prompt`, `input-request`, `phone-approval`, `secure-copy` or `login-recipe`. A password, a code or an
 approval the daemon asks for is the only thing that reaches the owner from a sub-ferret.
 

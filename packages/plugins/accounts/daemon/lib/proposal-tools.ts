@@ -1,23 +1,16 @@
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import type { ToolHandler, ToolResult } from '@ferretry/kernel/manifest';
-import {
-  AccountProposeCallSchema,
-  type LoginRecipeProposed,
-  type SignInId,
-  taskPlanAgentView,
-} from '../../contract/routes/index.ts';
+import { AccountProposeCallSchema, type LoginRecipeProposed, type SignInId } from '../../contract/routes/index.ts';
 import { LoginEntryError } from './accounts.ts';
 import { type IdentityLinkFiled, IdentityLinkError } from './identity-links.ts';
 import { RecipeValueError } from './secrets/login-recipes.ts';
 import { SecureCopyError } from './secure-copy/errors.ts';
 import { SignInRuleSuggestionError } from './sign-in-rules/suggestions.ts';
-import { TaskPlanError, type TaskPlanService } from './task-plans/service.ts';
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 
 /**
- * THE AGENT'S TWO ASKING TOOLS: `account_propose` (a recipe for a sign-in and/or a standing-rule suggestion) and
- * `task_plan` (sign-ins and pastes to pre-approve, on one card). Both only ASK: each raises a card for the owner and
- * changes nothing the owner has not allowed, so a ferret can widen nothing through either. The services behind them own
+ * THE AGENT'S ASKING TOOL: `account_propose` (a recipe for a sign-in and/or a standing-rule suggestion). It only ASKS: it
+ * raises a card for the owner and changes nothing the owner has not allowed, so a ferret can widen nothing through it. The services behind them own
  * the caps, the value checks and the audit lines; this file is the call's door.
  *
  * A call is a FERRET's own: a call with no ferret behind it (a person's route) is refused, because a card is raised on a
@@ -50,7 +43,6 @@ export interface ProposalToolDeps {
       readonly why: string;
     }): Promise<IdentityLinkFiled>;
   };
-  readonly plans: Pick<TaskPlanService, 'propose'>;
   /** The vault redactor, over every sentence on its way out. */
   readonly redact: (text: string) => Promise<string>;
 }
@@ -68,8 +60,6 @@ const identityWords = (signIn: SignInId, identity: string, kept: IdentityLinkFil
     ? `[${signIn}] is already known to live in browser identity '${identity}'.`
     : `Proposed that [${signIn}] lives in browser identity '${identity}'; saved for the owner to decide later. You do not need to wait.`;
 
-const plural = (count: number, word: string): string => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
-
 /** What a recipe proposal says it did, in words: updated at once (the owner's own switch for that sign-in) or waiting. */
 const recipeWords = (proposed: LoginRecipeProposed & { readonly signIn: SignInId }): string => {
   const where = `${proposed.login} [${proposed.signIn}]`;
@@ -85,8 +75,7 @@ const refusalWords = (error: unknown, fallback: string): string => {
     error instanceof RecipeValueError ||
     error instanceof SignInRuleSuggestionError ||
     error instanceof IdentityLinkError ||
-    error instanceof SecureCopyError ||
-    error instanceof TaskPlanError
+    error instanceof SecureCopyError
   )
     return error.message;
   return fallback;
@@ -94,9 +83,6 @@ const refusalWords = (error: unknown, fallback: string): string => {
 
 export function proposalTools(deps: ProposalToolDeps): {
   readonly account_propose: ToolHandler;
-  readonly signin_plan: ToolHandler;
-  /** The old name of `signin_plan`, on the same handler: an old instruction still works. */
-  readonly task_plan: ToolHandler;
 } {
   const say = async (text: string, isError: boolean, data?: unknown): Promise<ToolResult> => {
     let words: string;
@@ -175,14 +161,5 @@ export function proposalTools(deps: ProposalToolDeps): {
     }
   });
 
-  const signin_plan = guarded(async (ferret, input) => {
-    const plan = await deps.plans.propose(ferret, input as Parameters<TaskPlanService['propose']>[1]);
-    return await say(
-      `Asked the owner to approve ${plural(plan.lines.length, 'line')} in advance (${ASK_REFERENCE_SIGIL}${plan.agendaItemId}). Keep raising browser_request_input / terminal_request_input as usual: covered sign-ins and pastes are filled for you once the owner approves; anything else still asks.`,
-      false,
-      { taskPlan: taskPlanAgentView(plan) },
-    );
-  });
-
-  return { account_propose, signin_plan, task_plan: signin_plan };
+  return { account_propose };
 }

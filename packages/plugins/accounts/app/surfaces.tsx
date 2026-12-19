@@ -8,8 +8,6 @@ import { CopyRulesSurface } from './features/secure-copy/copy-rules-surface.tsx'
 import { SignInRuleOffer } from './features/secure-copy/sign-in-rule-offer.tsx';
 import { SignInRuleSuggestionHost } from './features/secure-copy/sign-in-rule-suggestion-host.tsx';
 import { SignInRulesSurface } from './features/secure-copy/sign-in-rules-surface.tsx';
-import { TaskPlanHost } from './features/secure-copy/task-plan-host.tsx';
-import { TaskPlansSurface } from './features/secure-copy/task-plans-surface.tsx';
 import { PhoneApprovalHost } from './features/sign-in-approval/phone-approval-host.tsx';
 import { RecipeProposalHost } from './features/sign-in-approval/recipe-proposal-host.tsx';
 import { InputCodesPanel } from './features/two-factor/input-codes-panel.tsx';
@@ -32,8 +30,7 @@ export function accountsTab(client: AccountsClient) {
 }
 
 /**
- * Settings › ‹machine› › Secure copy: the pastes approved in advance, the task plans live on this machine and the
- * standing sign-in rules (today's Secure copy panel). What only narrows needs no passkey; what would widen asks the
+ * Settings › ‹machine› › Secure copy: the pastes approved in advance and the standing sign-in rules (today's Secure copy panel). What only narrows needs no passkey; what would widen asks the
  * app's one prompt (Access's), bound to this machine and the staged change. Where nothing can ask, it is refused with
  * today's no-passkey words and the stage is dropped.
  */
@@ -43,7 +40,6 @@ export function secureCopyTab(client: AccountsClient, ruleLink?: RuleLinkHold) {
     return (
       <div className="flex min-w-0 flex-col gap-4">
         <CopyRulesSurface client={client} {...(asks === undefined ? {} : { askPasskey: asks.pasteRule })} />
-        <TaskPlansSurface client={client} />
         <SignInRulesSurface
           client={client}
           {...(asks === undefined ? {} : { askPasskey: asks.signInRule })}
@@ -120,7 +116,7 @@ const PLAIN_FALLBACK = 'Answer it with fy.';
 
 /**
  * `ask:sign-in-approval`: the daemon's own approval cards, drawn only from the daemon-set ref. A staged 2FA seed is the
- * owner's seed card; a task plan, a ferret's rule suggestion, an approve-on-phone push and a ferret's recipe proposal
+ * owner's seed card; a ferret's rule suggestion, an approve-on-phone push and a ferret's recipe proposal
  * (Approve / Decline, pinned to the text drawn) each have their card, read from the daemon by id (never from the ask's text).
  * A suspended rule is shown as the daemon's words and where to act, as today's agenda showed it. A ref this half does not know draws plain.
  */
@@ -143,16 +139,6 @@ export function signInApprovalCard(client: AccountsClient, value: unknown, asks:
           client={client}
           item={{ twoFactorSeed: { stage: card.stage }, subject, why, context }}
           {...(asks === undefined ? {} : { addKey: asks.addKey })}
-        />
-      );
-    if (card.kind === 'task-plan')
-      return (
-        <TaskPlanHost
-          client={client}
-          ferret={ferret}
-          planId={card.planId}
-          agentName={ferret}
-          {...(asks === undefined ? {} : { askPasskey: asks.taskPlan })}
         />
       );
     if (card.kind === 'rule-suggestion')

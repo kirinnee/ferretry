@@ -6,7 +6,6 @@ import {
   copyHandle,
   factorAskWords,
   fillRoleFor,
-  grantFilledLineFor,
   type GrantMissReason,
   LOGIN_PASSWORD_MIN_LENGTH,
   LOGIN_USERNAME_MAX_LENGTH,
@@ -15,7 +14,6 @@ import {
   placeKeys,
   type SignInChoiceContext,
   type SignInId,
-  TASK_PLAN_MISS_AGENT_NOTE,
   type TwoFactorId,
 } from './borrowed.ts';
 import { type AgendaId, MAX_AGENDA_TITLE_LENGTH } from './wire.ts';
@@ -70,7 +68,7 @@ import { clearJobOf } from './borrowed-grants.ts';
 import type { GrantReservation } from './borrowed-grants.ts';
 import { type GrantMatch, type GrantSighting, matchSignInGrant, type SignInGrant } from './borrowed-grants.ts';
 import type { ScriptedOriginsView, SignInGrantSource } from './borrowed-grants.ts';
-import { GRANT_MISS_CONTEXT_LINE, grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
+import { grantStops, mergeScriptedOrigins, scriptedSince } from './borrowed-grants.ts';
 import { digestFacts } from './digest.ts';
 import type { EphemeralValues } from './ephemeral-values.ts';
 import { InputRequestError } from './errors.ts';
@@ -270,8 +268,8 @@ export interface InputRequestServiceDependencies {
   /** The owner's pre-approval rules. Absent: every paste waits for the owner. */
   readonly rules?: InputPasteRules;
   /**
-   * Sign-ins the owner approved in advance on a task plan (`sign-in-grants`): a card a line covers is filled under it
-   * after every check holds again. Absent, or not `enabled()`: every sign-in waits for the owner.
+   * Sign-ins the owner approved in advance with a standing rule (`sign-in-grants`): a card a rule covers is filled under
+   * it after every check holds again. Absent, or not `enabled()`: every sign-in waits for the owner.
    */
   readonly grants?: SignInGrantSource;
   /**
@@ -327,8 +325,6 @@ export class InputRequestService {
   private readonly raises = new Map<string, number[]>();
   /** Requests being filled under a grant or a rule right now: their cards do not buzz (`quietCard`). */
   private readonly quiet = new Set<string>();
-  /** Quiet requests a PLAN line was likely to fill: only those may say so on the card if it vanishes before the fill. */
-  private readonly quietForPlan = new Set<string>();
   private readonly lock = new SessionLock();
 
   constructor(private readonly deps: InputRequestServiceDependencies) {}
@@ -435,7 +431,6 @@ export class InputRequestService {
       copy === undefined ? undefined : this.ruleFor(sessionId, copy, seen.facts, fields, seen.profileProgram);
     const likely = copy === undefined ? this.likelyGrants(sessionId, target, matchKey, now) : [];
     if (ruleId !== undefined || likely.length > 0) this.quiet.add(requestId);
-    if (likely.some(grant => grant.source === 'plan')) this.quietForPlan.add(requestId);
     try {
       return await this.present(sessionId, raise, target, {
         requestId,
@@ -455,7 +450,6 @@ export class InputRequestService {
       });
     } finally {
       this.quiet.delete(requestId);
-      this.quietForPlan.delete(requestId);
     }
   }
 
@@ -622,7 +616,7 @@ export class InputRequestService {
   }
 
   /**
-   * While a request is being filled under a task-plan line or a pre-approval rule, its card is QUIET: it is raised and
+   * While a request is being filled under a pre-approval rule, its card is QUIET: it is raised and
    * closed at once, so the push its raise would make (an input card's deadline push fires the moment it is raised) must
    * not buzz the owner's phone. A fill that does not happen clears it, and the card then pushes as any raise does.
    * Daemon-side only: the card on the wire is unchanged.
@@ -666,14 +660,14 @@ export class InputRequestService {
   }
 
   /**
-   * A SIGN-IN THE OWNER APPROVED IN ADVANCE, on a task plan or with a standing rule (docs/input-requests.md, "Task plan
-   * fills", "Standing rule fills"): filled now, under the grant, as one guarded write with the card raised, audited and
+   * A SIGN-IN THE OWNER APPROVED IN ADVANCE, with a standing rule (docs/input-requests.md, "Standing rule
+   * fills"): filled now, under the grant, as one guarded write with the card raised, audited and
    * closed so it shows in the history. Runs inside the raise's turn of the session lock, after the card is held.
    *
    * The shared matcher runs here on the raise's facts and again in {@link attempt} on the facts looked at before the
    * write (a standing rule's stored proof and pinned facts are checked again first); every check holds or nothing is
    * typed. A miss leaves the card for the owner with `preapproval` saying which grant did not apply and why (the owner's
-   * view only), and stops a plan line or suspends a rule when the miss says so. A use is spent synchronously by the one
+   * view only), and suspends a rule when the miss says so. A use is spent synchronously by the one
    * ledger; it is given back only when nothing may have been typed. Total: a fill that cannot be tried is a normal card.
    */
   private async underGrant(held: Held, facts: InputTargetFacts, raise: InputRaise): Promise<void> {
@@ -681,18 +675,17 @@ export class InputRequestService {
     const grants = this.deps.grants?.bound?.() ?? this.deps.grants;
     const { sessionId } = held.request;
     const here = this.grantsAt(sessionId, held.matchKey, grants);
-    // A card raised quiet whose grant ended (revoked, expired) while it was raised is the owner's again, at once. Only
-    // a card a PLAN line was about says so: a ferret reads its agenda, and must learn nothing about a rule.
-    if (grants === undefined || here.length === 0)
-      return await this.unquiet(held, this.quietForPlan.has(held.request.id) ? GRANT_MISS_CONTEXT_LINE : undefined);
+    // A card raised quiet whose grant ended (revoked, expired) while it was raised is the owner's again, at once. A
+    // ferret reads its agenda, and must learn nothing about a rule.
+    if (grants === undefined || here.length === 0) return await this.unquiet(held, undefined);
     let chosen: SignInGrant | undefined;
     try {
       const decided = await this.decideGrant(held, facts, here, grants);
       chosen = decided.grant;
       if (!decided.ok) return await this.grantMissed(held, decided.grant, decided.reason, decided.misses);
       const { grant, match, reservation, project } = decided;
-      // The grants tried before this one (a plan line that missed, say) are carried to whatever this one comes to (R3,
-      // C24): a later miss still reports the plan's words, and a fill still stops a line its own miss stops.
+      // The grants tried before this one are carried to whatever this one comes to (R3, C24): a fill still suspends a
+      // rule its own miss suspends.
       const before = decided.misses;
       const actor = actorOf(grant);
       if (actor === undefined) {
@@ -772,7 +765,7 @@ export class InputRequestService {
     } catch {
       // A fill that could not be tried leaves the owner's card as it is.
       if (chosen !== undefined) await this.grantMissed(held, chosen, undefined).catch(() => undefined);
-      else await this.unquiet(held, this.quietForPlan.has(held.request.id) ? GRANT_MISS_CONTEXT_LINE : undefined);
+      else await this.unquiet(held, undefined);
     }
   }
 
@@ -780,7 +773,7 @@ export class InputRequestService {
    * Whether the Vault's own record of page scripts bars a standing rule on a page right now: an agent script is running
    * anywhere, or one ran on the rule's login domains (or somewhere unreadable) since the rule was approved. The last
    * check before the write, whatever the source says: Accounts' own record is RAM, and is empty after it was off or a
-   * plugin restart. A plan line and a terminal rule are not about page scripts.
+   * plugin restart. A terminal rule is not about page scripts.
    */
   private scriptedUnderRule(grant: SignInGrant): boolean {
     if (grant.source !== 'rule' || grant.surface !== 'page') return false;
@@ -793,9 +786,7 @@ export class InputRequestService {
 
   /**
    * Which grant fills this card: the first in force (soonest to expire) that the matcher passes and the ledger has a use
-   * and room for; else the misses, in that order, so a grant spent, stopped or suspended still says why. The one the
-   * owner reads is the first PLAN line's when there is one: a ferret that knows its plan sees the plan's words whether
-   * or not a rule was also tried, and learns nothing about the rule.
+   * and room for; else the misses, in that order, so a grant spent, stopped or suspended still says why.
    */
   private async decideGrant(
     held: Held,
@@ -821,14 +812,8 @@ export class InputRequestService {
   > {
     const first = here[0] as SignInGrant;
     const seen = await this.sightingOf(held, facts, held.request.fields, here, grants);
-    // Accounts that can't be read: a plan line says the sign-in is gone (as it always has); a rule says nothing, and
-    // is not suspended for it.
-    if (seen === undefined) {
-      const plan = here.find(grant => grant.source === 'plan');
-      return plan === undefined
-        ? { ok: false, grant: first, reason: undefined, misses: [] }
-        : { ok: false, grant: plan, reason: 'sign-in-gone', misses: [] };
-    }
+    // Accounts that can't be read: a rule says nothing, and is not suspended for it.
+    if (seen === undefined) return { ok: false, grant: first, reason: undefined, misses: [] };
     const misses: GrantMiss[] = [];
     for (const grant of here) {
       const match = matchSignInGrant(grant, seen, grants.ledger.pinned(grant.id));
@@ -859,7 +844,7 @@ export class InputRequestService {
       misses.push({ grant, reason: reservation });
     }
     // `here` is never empty, so every grant that did not fill left its miss.
-    const reported = misses.find(each => each.grant.source === 'plan') ?? (misses[0] as GrantMiss);
+    const reported = misses[0] as GrantMiss;
     return { ok: false, ...reported, misses };
   }
 
@@ -932,12 +917,10 @@ export class InputRequestService {
 
   /**
    * A grant did not fill this card: it stays for the owner, who reads which grant did not apply and why (their view
-   * only), and the card is no longer quiet. Every grant tried whose miss stops it (a plan line) or suspends it (a rule)
-   * is stopped. Audited, never a value. A request that already ended (an uncertain write) says nothing more.
+   * only), and the card is no longer quiet. Every grant tried whose miss suspends it (a rule) is stopped. Audited, never a value. A request that already ended (an uncertain write) says nothing more.
    *
-   * What the FERRET reads stays as it would be without the grant: a plan line's miss adds the one fixed context line to
-   * the card; a rule's adds nothing at all, so its agenda is byte-identical to a sign-in no rule was ever about, and the
-   * card is only made to buzz again.
+   * What the FERRET reads stays as it would be without the grant: a rule's miss adds nothing at all, so its agenda is
+   * byte-identical to a sign-in no rule was ever about, and the card is only made to buzz again.
    */
   private async grantMissed(
     held: Held,
@@ -950,11 +933,8 @@ export class InputRequestService {
       await this.stopMisses(misses);
       return;
     }
-    // The miss the owner reads, and the ferret's card is worded by, is a PLAN line's whenever one was tried, as it would
-    // be with no rule: a ferret that knows its plan learns nothing from a rule tried after it (C24).
-    const reported = misses.find(each => each.grant.source === 'plan') ?? { grant, reason };
-    const shown = reported.grant;
-    held.request = { ...held.request, preapproval: preapprovalOf(shown, 'did-not-apply', reported.reason) };
+    const shown = grant;
+    held.request = { ...held.request, preapproval: preapprovalOf(shown, 'did-not-apply', reason) };
     await this.stopMisses([...misses, { grant, reason }]);
     await this.record(
       held.request,
@@ -963,17 +943,16 @@ export class InputRequestService {
       {
         ...this.auditOf(held.request),
         preapproval: 'did-not-apply',
-        ...(shown.plan === undefined ? {} : { plan: shown.plan.id, line: shown.plan.line }),
         ...(shown.rule === undefined
           ? {}
           : { by: 'rule' as const, signInRule: shown.rule.id, revision: shown.rule.revision }),
-        ...(reported.reason === undefined ? {} : { because: reported.reason }),
+        ...(reason === undefined ? {} : { because: reason }),
       },
     );
-    await this.unquiet(held, shown.source === 'plan' ? GRANT_MISS_CONTEXT_LINE : undefined);
+    await this.unquiet(held, undefined);
   }
 
-  /** Stops every grant whose miss stops it (a plan line) or suspends it (a rule), each once. */
+  /** Suspends every grant whose miss suspends it (a rule), each once. */
   private async stopMisses(
     misses: readonly { readonly grant: SignInGrant; readonly reason: GrantMissReason | undefined }[],
   ): Promise<void> {
@@ -1912,7 +1891,7 @@ export class InputRequestService {
     by: InputActor,
     /** Told what the one write came to, the moment it returns: a caller that must know whether a value may be in the target. */
     wrote?: (typed: TypeResult) => void,
-    /** A fill under a task-plan line: the grant is matched again on the facts looked at, and a page password is cleared later. */
+    /** A fill under a standing rule: the grant is matched again on the facts looked at, and a page password is cleared later. */
     grant?: GrantWrite,
   ): Promise<InputDeliverResult> {
     const { request } = held;
@@ -2178,9 +2157,7 @@ export class InputRequestService {
         ...(body.entry === undefined ? {} : { entry: body.entry }),
         ...(saved === undefined ? {} : { saved: saved.ok }),
         ...(made === undefined ? {} : { factor: made }),
-        ...((by.kind === 'plan' || by.kind === 'sign-in-rule') && body.signIn !== undefined
-          ? { signIn: body.signIn }
-          : {}),
+        ...(by.kind === 'sign-in-rule' && body.signIn !== undefined ? { signIn: body.signIn } : {}),
       });
       // Not awaited either: whether a code Ferretry made went through is seen after the submit, by the observer.
       if (made !== undefined && submitted)
@@ -2747,7 +2724,7 @@ export class InputRequestService {
       unsettled?: boolean;
       /** The 2FA key a code the daemon made and typed came from. */
       factor?: TwoFactorId;
-      /** The sign-in a task-plan line filled. */
+      /** The sign-in a standing rule filled. */
       signIn?: SignInId;
     },
   ): Promise<void> {
@@ -2822,9 +2799,7 @@ export class InputRequestService {
         request.agendaItemId,
         // A rule fill closes in a tap fill's words: every ferret reads every agenda, so naming the rule there would let
         // ferrets list which places have one (C26). The owner's input card says it, from `preapproval`.
-        state === 'delivered' && by?.kind === 'plan'
-          ? grantFilledLineFor({ by: 'plan', line: by.line }, held.matchKey)
-          : noteOf(state, reason, request.target.kind, options.unsettled === true),
+        noteOf(state, reason, request.target.kind, options.unsettled === true),
       );
     if (options.tellAgent)
       await this.deps.notifier.tell(
@@ -2884,20 +2859,14 @@ export class InputRequestService {
           }
         : pending
           ? {
-              // One sentence for every reason a plan line did not apply: a reason could say which secret fields exist. A
-              // standing rule's miss says NOTHING: the view is byte-identical to a sign-in no rule was ever about.
-              note:
-                request.preapproval?.by === 'plan' && request.preapproval.outcome === 'did-not-apply'
-                  ? `${TASK_PLAN_MISS_AGENT_NOTE} Waiting for the owner on ${request.agendaItemId}.`
-                  : `Waiting for the owner on ${request.agendaItemId}.`,
+              // A standing rule's miss says NOTHING: the view is byte-identical to a sign-in no rule was ever about.
+              note: `Waiting for the owner on ${request.agendaItemId}.`,
             }
           : request.outcome?.by.kind === 'rule'
             ? { note: 'Pasted under a rule the owner approved in advance.' }
-            : request.outcome?.by.kind === 'plan'
-              ? { note: PLAN_FILLED_AGENT_NOTE }
-              : request.outcome?.by.kind === 'sign-in-rule'
-                ? { note: RULE_FILLED_AGENT_NOTE }
-                : {}),
+            : request.outcome?.by.kind === 'sign-in-rule'
+              ? { note: RULE_FILLED_AGENT_NOTE }
+              : {}),
     };
   }
 
@@ -3472,8 +3441,6 @@ function tellOf(
   if (kind === 'secret') return storeTellOf(request, state, reason, uncertain, unsettled);
   if (uncertain)
     return `${request.agendaItemId} was interrupted while the owner's value was going into %${named}:${key}; it may be partly or fully typed there. Read the ${surface} before you act at once; if you still need a value, raise a fresh ${tool}, or ask the owner to take over the ${surface}.`;
-  if (state === 'delivered' && request.outcome?.by.kind === 'plan')
-    return `${request.agendaItemId}: Ferretry filled the sign-in on %${named}:${key} under your task plan. Read the ${surface} to continue.`;
   if (state === 'delivered' && request.outcome?.by.kind === 'sign-in-rule')
     return `${request.agendaItemId}: Ferretry filled the sign-in on %${named}:${key} under a rule the owner approved in advance. Read the ${surface} to continue.`;
   if (state === 'delivered' && request.source !== undefined)
@@ -3500,9 +3467,6 @@ function storeTellOf(
   return `${request.agendaItemId} ended without saving ${handle} (${state}${reason === undefined ? '' : `: ${reasonWords(reason, request.target.kind, unsettled)}`}). If you still need it saved, ask the owner.`;
 }
 
-/** What the ferret's view says once a task-plan line filled its card. */
-const PLAN_FILLED_AGENT_NOTE = 'Filled under your task plan.';
-
 /** What the ferret's view says once a standing rule filled its card: never which rule, never the account. */
 const RULE_FILLED_AGENT_NOTE = 'Filled under a rule the owner approved in advance.';
 
@@ -3510,8 +3474,8 @@ const RULE_FILLED_AGENT_NOTE = 'Filled under a rule the owner approved in advanc
 const RULE_MISS_CONTEXT_LINE = "A paste rule you approved didn't apply here, so you're asked as usual.";
 
 /**
- * The owner's note on a card about the grant tried on it, by its source: filled, or did not apply (and why, when
- * known). `undefined` for a grant that names neither a plan line nor a rule (it fills nothing either: `actorOf`).
+ * The owner's note on a card about the grant tried on it: filled, or did not apply (and why, when
+ * known). `undefined` for a grant that names no rule (it fills nothing either: `actorOf`).
  */
 function preapprovalOf(
   grant: SignInGrant,
@@ -3519,20 +3483,16 @@ function preapprovalOf(
   reason?: GrantMissReason,
 ): InputRequest['preapproval'] {
   const why = outcome === 'did-not-apply' && reason !== undefined ? { reason } : {};
-  if (grant.source === 'rule')
-    return grant.rule === undefined
-      ? undefined
-      : { by: 'rule', rule: grant.rule.id, revision: grant.rule.revision, outcome, ...why };
-  return { by: 'plan', plan: grant.plan?.id ?? '', line: grant.plan?.line ?? 0, outcome, ...why };
+  return grant.rule === undefined
+    ? undefined
+    : { by: 'rule', rule: grant.rule.id, revision: grant.rule.revision, outcome, ...why };
 }
 
-/** Who a grant fill is recorded as: the plan line, or the standing rule at the revision the passkey approved. */
+/** Who a grant fill is recorded as: the standing rule at the revision the passkey approved. */
 function actorOf(grant: SignInGrant): InputActor | undefined {
-  if (grant.source === 'rule')
-    return grant.rule === undefined
-      ? undefined
-      : { kind: 'sign-in-rule', rule: grant.rule.id, revision: grant.rule.revision };
-  return grant.plan === undefined ? undefined : { kind: 'plan', planId: grant.plan.id, line: grant.plan.line };
+  return grant.rule === undefined
+    ? undefined
+    : { kind: 'sign-in-rule', rule: grant.rule.id, revision: grant.rule.revision };
 }
 
 /** One grant that was tried on a card and did not fill it, and why. */

@@ -167,8 +167,6 @@ const thread = {
   gate: undefined,
   kind: 'reply' as const,
   confirms: undefined,
-  copyPlan: undefined,
-  taskPlan: undefined,
   twoFactorSeed: undefined,
   phoneApproval: undefined,
   signInRuleSuggestion: undefined,
@@ -196,8 +194,6 @@ describe('which agendas can carry a card ask', () => {
     ).be.false();
     for (const field of [
       'confirms',
-      'copyPlan',
-      'taskPlan',
       'twoFactorSeed',
       'phoneApproval',
       'signInRuleSuggestion',

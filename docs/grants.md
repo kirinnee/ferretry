@@ -937,26 +937,21 @@ right after an unlock. **A fresh proof is stamped with the act it was proved for
 it asks for the passkey), and a claim for one act takes only a proof stamped for that act, so a leftover proof
 for another act (loosening a configuration file, say) never buys an install. The proof is claimed atomically
 at admission, so one passkey buys one install. At the machine, nothing is asked — **except saving a 2FA seed**
-(act `add-2fa-key`), **approving any line of a task plan** (act `approve-task-plan`, a paste line too by owner
-ruling on !A244), **approving a standing sign-in rule** (act `approve-sign-in-rule`), **making or widening a paste
+(act `add-2fa-key`), **approving a standing sign-in rule** (act `approve-sign-in-rule`), **making or widening a paste
 rule** (act `approve-paste-rule`, owner decision !A244) **and letting paste rules use programs in your own profile**
 (act `allow-profile-targets`, secrev-1334 M2) **and approving a plugin** (act `approve-plugin`, owner ruling
 2026-12-17, [code-plugins.md](code-plugins.md#approval)) **and choosing "Use automatically" for an account** (act
-`approve-account-default`, owner ruling 2026-12-17): those seven are asked of EVERY caller, the admin token on loopback
+`approve-account-default`, owner ruling 2026-12-17): those six are asked of EVERY caller, the admin token on loopback
 included, and each proof is bound to the one thing it commits (`subject`: the staged save `st_…`, the staged
-selection `tps_…`, the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
+the staged rule `srs_…`, the staged paste change `prs_…`, which only the device it is bound to
 gets a challenge for; never another's, or a plugin's `<id>@<hash of the folder the owner read>`, or an account
 default's `ad_<24 hex of the SHA-256 of that one line>`, nothing being staged for those two), opens no step-up window, and is never the fresh proof another act takes; a
 held window is never enough ([secrets.md](secrets.md#2fa-keys),
-[secure-copy.md](secure-copy.md#sign-in-plans), [secure-copy.md](secure-copy.md#approving-in-advance)). Only an ADDED or CHANGED default is that act: removing a line, or a rename, merge or delete moving it to follow an account, asks nothing and is never held. The bound `ad_…` proof is the route's (`PUT /v1/accounts/defaults`); a paired device that writes the same line through the generic `PUT /v1/config/file` gives its ordinary fresh `loosen-config` passkey instead, and the machine's admin token is held there. A standing rule's
+[secure-copy.md](secure-copy.md#approving-in-advance)). Only an ADDED or CHANGED default is that act: removing a line, or a rename, merge or delete moving it to follow an account, asks nothing and is never held. The bound `ad_…` proof is the route's (`PUT /v1/accounts/defaults`); a paired device that writes the same line through the generic `PUT /v1/config/file` gives its ordinary fresh `loosen-config` passkey instead, and the machine's admin token is held there. A standing rule's
 proof is also a **stored proof** (`STEP_UP_ACTS_STORED_PROOF`): its challenge is derived from the rule's signed bytes
 and the daemon keeps the assertion, claimed only through `ClaimStoredProof`, never as a fresh proof. Its options
 answer only the paired device the stage waits on; any other caller, or a stage that is not waiting, gets
-`404 stage_not_found` and no challenge ([secrets.md](secrets.md#standing-sign-in-rules)). A task plan's routes are `caller: 'person'`: staging, committing and
-confirming a selection demand `terminal.configure` (plus `browser.use` for a page sign-in or a paste into a page, and
-`secrets.configure` for a paste into the store), while reading plans, dropping a stage and revoking only narrow and
-demand `terminal.use`; revoking never asks for a passkey. Every one that answers a plan or a stage's summary also
-needs `secrets.use`, as `GET /v1/accounts` does, because a plan names the owner's accounts.
+`404 stage_not_found` and no challenge ([secrets.md](secrets.md#standing-sign-in-rules)).
 
 **The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
 [ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
@@ -1233,7 +1228,7 @@ A route that only **takes away** declares it (`narrowing: true` on its capabilit
 the boundary still asks its grant and a proven device, and an unlock still stands in front of it, but it never asks a
 per-act passkey
 — whatever "ask again for each act" (`stepUpOnActions`) says, and on a machine with the unlock off too. Those
-routes are: revoking a task plan (`POST …/task-plans/:planId/revoke`); narrowing or revoking a standing sign-in
+routes are: narrowing or revoking a standing sign-in
 rule, one or an account's; removing a paste rule (`DELETE /v1/copy-rules/:ruleId`) and dropping a staged one
 (`DELETE /v1/copy-rules/stages/:stage`); choosing a default account (`PUT /v1/accounts/defaults`), where only
 removing a line (`account: null`) skips the passkey (owner decision !A243) and setting or changing one is judged

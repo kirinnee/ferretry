@@ -327,7 +327,7 @@ describe('route shapes Gate decides', () => {
     expect(admit(w, list, adminNamingFerret).outcome).toBe('admitted');
   });
 
-  test('G87 task plans are person-only; staging and committing demand terminal.configure', () => {
+  test('a person-only terminal.configure route is refused to a ferret and demands the grant', () => {
     const w = world({ policy: offFor('terminal') });
     w.enrol('phone');
     const stage = person({ method: 'POST', capability: cap('terminal', 'configure') });
@@ -339,7 +339,7 @@ describe('route shapes Gate decides', () => {
     expect(admit(w, stage, { device: 'phone' }).outcome).toBe('admitted');
   });
 
-  test('G88 task plans: reading needs terminal.use, and revoking (a narrowing) never asks a passkey', () => {
+  test('reading needs terminal.use, and a narrowing terminal route (a narrowing) never asks a passkey', () => {
     const w = world({ policy: perAct });
     w.enrol('phone');
     expect(admit(w, terminalUse, { device: 'phone' }).outcome).toBe('403 grant_step_up_required');

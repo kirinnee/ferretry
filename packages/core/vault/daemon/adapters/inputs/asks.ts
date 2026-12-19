@@ -31,7 +31,7 @@ export function requestOfInputKey(key: string | undefined): string | undefined {
 }
 
 /**
- * A card's context: the daemon's own line first when it has one (why a task plan did not fill it), then the login it
+ * A card's context: the daemon's own line first when it has one (a one-line context for the card), then the login it
  * follows, then the agent's prompt, always last, after {@link INPUT_PROMPT_MARKER} (today's `agenda-adapter.ts`).
  */
 const contextOf = (card: Pick<InputCard, 'prompt' | 'chain'>, line?: string): string =>

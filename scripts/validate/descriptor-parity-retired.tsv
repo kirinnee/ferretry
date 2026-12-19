@@ -10,7 +10,7 @@ route	POST /v1/recommend	removed	fy recommend is Packs' verb (D2 #14, served by 
 route	POST /v1/secrets/logins/:id/recipe/proposals/:proposalId	removed	today's one-release shim over the account store; 5.0 counterpart POST /v1/accounts/sign-ins/:signIn/recipe/proposals/:proposalId; zero backward compatibility, S84, ruling #33
 route	POST /v1/secrets/logins/:id/rename	removed	today's one-release shim over the account store; 5.0 counterpart POST /v1/accounts/:id/rename; zero backward compatibility, S84, ruling #33
 route	PUT /v1/secrets/logins/:id	removed	today's one-release shim over the account store; 5.0 counterpart PUT /v1/accounts/:id; zero backward compatibility, S84, ruling #33
-route	GET /v1/task-plans	removed	Accounts owns task plans: moved under its own prefix as /v1/accounts/plans (the replaced word `task`); lead decision 2026-11-07 (DECISIONS-1 item 16); descriptor fields unchanged
+route	GET /v1/task-plans	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
 route	POST /v1/sessions/:sessionId/migrate	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… and migrate to move (design §1.4; migrat* is refused); descriptor fields unchanged
 route	POST /v1/sessions/:sessionId/migrate/ask-to-stop-jobs	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… and migrate to move (design §1.4; migrat* is refused); descriptor fields unchanged
 route	POST /v1/board/import	removed	compatibility importer deleted (clean slate, owner decision A452)
@@ -26,3 +26,13 @@ route	POST /v1/skill-installs/local/project	removed	owner decision !A466 (2026-1
 route	POST /v1/skill-installs/local/project/preview	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
 route	POST /v1/skill-installs/local/runtime	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
 route	POST /v1/skill-installs/local/runtime/preview	removed	owner decision !A466 (2026-11-08): the local skill copy is gone from 5.0
+route	DELETE /v1/sessions/:sessionId/task-plans/:planId/approval/:stage	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
+route	GET /v1/copy-plans	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
+route	GET /v1/sessions/:sessionId/task-plans/:planId	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
+route	GET /v1/sessions/:sessionId/task-plans/:planId/approval/:stage	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
+route	POST /v1/sessions/:sessionId/copy-plans/:planId/approve	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
+route	POST /v1/sessions/:sessionId/task-plans/:planId/approval	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
+route	POST /v1/sessions/:sessionId/task-plans/:planId/approval/:stage/commit	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
+route	POST /v1/sessions/:sessionId/task-plans/:planId/approval/:stage/confirm-in-app	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
+route	POST /v1/sessions/:sessionId/task-plans/:planId/revoke	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them
+tool	task_plan	removed	task plans are dropped (owner ruling 17 Dec 2026, W1-11: a grant covers what a plan pre-approved); nothing replaces them

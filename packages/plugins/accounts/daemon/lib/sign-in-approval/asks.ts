@@ -2,13 +2,12 @@
  * THE `accounts` ASKS (AsksApi v2): every question Accounts puts to the owner is an ask raised by the DAEMON only, under a
  * raise key `accounts.<kind>:<ids>` (contract/sign-in-approval-keys.ts) that names an id and never an account or a value.
  *
- * Today these were agenda cards with a daemon-only ref (`taskPlan`, `signInRuleSuggestion`, a recipe proposal's
- * `task`); `packages/daemon/src/lib/{task-plans,sign-in-rules}/agenda-adapter.ts` and `RecipeAgendaAdapter` raised them.
- * Here the same three ports are answered through `AsksApiV2`, so:
+ * Today these were agenda cards with a daemon-only ref (`signInRuleSuggestion`, a recipe proposal's `task`);
+ * `packages/daemon/src/lib/sign-in-rules/agenda-adapter.ts` and `RecipeAgendaAdapter` raised them.
+ * Here the same ports are answered through `AsksApiV2`, so:
  *
  * - a ferret can never raise one: every raise here is `raisedBy: 'daemon'`, and the key namespace is this plugin's;
- * - THE ASK APPROVES NOTHING. Asks' generic answer is owner-only and is never read as an approval here: a plan is
- *   approved on its own routes (ticks and a passkey), a rule suggestion only opens the create sheet with nothing ticked,
+ * - THE ASK APPROVES NOTHING. Asks' generic answer is owner-only and is never read as an approval here: a rule suggestion only opens the create sheet with nothing ticked,
  *   and a recipe proposal is approved only by the owner-only proposal route (I140).
  */
 import { createHash } from 'node:crypto';
@@ -25,7 +24,6 @@ import type { JustInTimeAsksPort, JustInTimeCard } from '../just-in-time/service
 import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } from '../phone-approval/ports.ts';
 import type { RecipeAgendaPort } from '../secrets/login-recipes.ts';
 import type { SignInRuleSuggestionAgendaPort, SignInRuleSuggestionCard } from '../sign-in-rules/suggestions.ts';
-import type { TaskPlanAgendaPort, TaskPlanCard } from '../task-plans/service.ts';
 
 /** One raise: the daemon's words only; the ferret this ask is about, so its sitrep shows it. */
 interface Raise {
@@ -178,26 +176,6 @@ export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
   }
 }
 
-/** A task plan's ask: the daemon words the ask and every line; the ferret's reason rides in the context. */
-export class TaskPlanAsksAdapter implements TaskPlanAgendaPort {
-  constructor(private readonly asks: SignInApprovalAsks) {}
-
-  async raise(sessionId: string, card: TaskPlanCard): Promise<Raised> {
-    // One ask per plan, under the plan's own key: its paste lines are answered on the plan, never a second ask.
-    return await this.asks.raise(sessionId, {
-      key: signInApprovalKey({ kind: 'task-plan', planId: card.planId }),
-      kind: 'permission',
-      subject: card.ask,
-      context: card.context,
-      howToResolve: card.howToResolve,
-    });
-  }
-
-  async close(_sessionId: string, id: string, note: string): Promise<void> {
-    await this.asks.close(id, note === 'The sign-in plan expired.' ? 'expired' : 'withdrawn', note);
-  }
-}
-
 /** A ferret's standing-rule suggestion: opens the owner's create sheet with nothing ticked; the daemon closes it. */
 export class SignInRuleSuggestionAsksAdapter implements SignInRuleSuggestionAgendaPort {
   constructor(private readonly asks: SignInApprovalAsks) {}
@@ -318,5 +296,47 @@ export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
       cursor = page.next;
     }
     return found;
+  }
+}
+
+/** The raise-key prefixes a task plan's ask (and an old paste plan's) was raised under. */
+const LEFTOVER_PLAN_KEY_PREFIXES = ['accounts.task-plan:', 'accounts.copy-plan:'] as const;
+
+/**
+ * TASK PLANS ARE GONE (owner ruling 17 Dec: a grant covers what a plan pre-approved). An ask a plan raised before that,
+ * still open in Asks, can never be answered: it is closed as source-gone, and the count is returned so the daemon can
+ * name it once. Nothing is migrated and nothing is approved by closing it.
+ */
+export class LeftoverPlanAsks {
+  constructor(
+    private readonly asks: SignInApprovalAsks,
+    private readonly reads: Pick<AsksApiV2, 'find' | 'show'>,
+  ) {}
+
+  async closeAll(): Promise<number> {
+    let closed = 0;
+    let cursor: string | undefined;
+    for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
+      const page = await this.reads.find({
+        type: ['permission'],
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.rows) {
+        const full = await this.reads.show(row.id);
+        if (LEFTOVER_PLAN_KEY_PREFIXES.some(prefix => full?.raiseKey?.startsWith(prefix) === true)) {
+          await this.asks.close(
+            row.id,
+            'source-gone',
+            'Task plans were dropped: a grant covers what a plan pre-approved.',
+          );
+          closed += 1;
+        }
+      }
+      if (page.next === null) break;
+      cursor = page.next;
+    }
+    return closed;
   }
 }

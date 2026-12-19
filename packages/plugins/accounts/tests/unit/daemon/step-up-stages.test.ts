@@ -10,7 +10,6 @@ import { stepUpStages } from '../../../daemon/lib/step-up-stages.ts';
 function rig() {
   const asked: unknown[][] = [];
   const stages = stepUpStages({
-    plans: { boundSubjectOf: stage => (asked.push(['plan', stage]), stage === 'tps_1' ? 'plan-subject' : undefined) },
     pasteRules: {
       boundSubjectOf: (stage, kind, device) => (
         asked.push(['paste', stage, kind, device]), stage === 'prs_1' && device === 'd1' ? `paste-${kind}` : undefined
@@ -27,16 +26,6 @@ function rig() {
 }
 
 describe('step-up.stages providers', () => {
-  it('G84 should bind an approve-task-plan challenge to the one waiting stage, and nothing else', () => {
-    const { asked, stages } = rig();
-    should(stages['approve-task-plan'].subjectOf?.('tps_1', 'd1')).equal('plan-subject');
-    should(stages['approve-task-plan'].subjectOf?.('tps_2', 'd1')).be.undefined();
-    should(asked).eql([
-      ['plan', 'tps_1'],
-      ['plan', 'tps_2'],
-    ]);
-  });
-
   it('G84 should answer an approve-paste-rule stage only to the device it waits on, for its own kind', () => {
     const { asked, stages } = rig();
     should(stages['approve-paste-rule'].subjectOf?.('prs_1', 'd1')).equal('paste-rule');
@@ -52,16 +41,16 @@ describe('step-up.stages providers', () => {
     should(stages['approve-sign-in-rule'].subjectOf).be.undefined();
   });
 
-  it('G83 should provide exactly the three acts Accounts stages', () => {
-    should(Object.keys(rig().stages).sort()).eql(['approve-paste-rule', 'approve-sign-in-rule', 'approve-task-plan']);
+  it('G83 should provide exactly the two acts half b stages', () => {
+    should(Object.keys(rig().stages).sort()).eql(['approve-paste-rule', 'approve-sign-in-rule']);
   });
 });
 
 describe('G83 S90 Accounts takes and provides every step-up stage Access offers', () => {
-  it('G83 should take step-up.stages for all four staged acts, and nothing else of that hook', async () => {
+  it('G83 should take step-up.stages for all three staged acts, and nothing else of that hook', async () => {
     const { default: manifest } = await import('../../../manifest.ts');
     const keys = manifest.hooks.takes.filter(take => take.hook.name === 'step-up.stages').map(take => take.key);
-    should([...keys].sort()).eql(['add-2fa-key', 'approve-paste-rule', 'approve-sign-in-rule', 'approve-task-plan']);
+    should([...keys].sort()).eql(['add-2fa-key', 'approve-paste-rule', 'approve-sign-in-rule']);
   });
 
   it('S90 should answer an add-2fa-key subject only for a waiting stage, and nothing without a seed store', async () => {

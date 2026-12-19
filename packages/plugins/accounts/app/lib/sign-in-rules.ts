@@ -181,7 +181,7 @@ export const RULE_DAMAGED_WORDS =
   'The standing rules file could not be read, so no rule fills until you approve one again. Every sign-in asks you.';
 
 /** What a rule can't cover, listed on every sheet under "You’ll still be asked": the protocol's one list. */
-export const RULE_STILL_ASKED = stillAskedFor('rule');
+export const RULE_STILL_ASKED = stillAskedFor();
 
 export const INELIGIBLE_WORDS = SIGN_IN_RULE_INELIGIBLE_WORDS;
 

@@ -299,12 +299,8 @@ describe('the account routes through the kernel', () => {
     should(seed.status).equal(409);
     should(seed.json<{ code: string }>().code).equal('passkey_required');
     should((await h.request('GET', '/v1/accounts/look-alike')).json()).match({ v: 1, groups: [] });
-    // The secure-copy tools are built (a ferret with no copies is told so), and so are the two asking tools.
+    // The secure-copy tools are built (a ferret with no copies is told so), and so is the asking tool.
     should(await h.tool('secure_list', {}, { as: ferret('F1') })).match({ text: 'This session holds no copies.' });
-    should(await h.tool('signin_plan', {}, { as: ferret('F1') })).match({
-      isError: true,
-      text: 'the plan is not usable: Invalid input: expected array, received undefined',
-    });
   });
 
   it('S99 should add, relabel and remove a 2FA key with no value and no passkey', async () => {

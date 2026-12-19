@@ -197,7 +197,7 @@ An agent's own eval can re-encode or probe a value beyond that scrub's declared 
   text reads for the redaction window, as defence in depth; that covers text only, so the ferret may still see it on
   screen (a screenshot, a scripted read). The owner allowed that: TOTP codes are fine to see (design §11.1).
 - **A login password is never offered to a code or code or payment field, whatever the input shows.** A saved login's password is
-  not offered, not kept by "Save as", not matched by a task-plan line or standing rule (at the raise or at the last look
+  not offered, not kept by "Save as", not matched by a standing rule (at the raise or at the last look
   before the write) and not typed at delivery into a page field the page says is a payment field (card number, expiry, security code) or a one-time code. That
   check does not follow the input's masking: a `type=password` box with `autocomplete="one-time-code"` (or a name, id or
   label that says otp, totp, 2fa, mfa or one-time, with no password word beside it) stays masked as asked **and** gets no
@@ -443,7 +443,7 @@ of blindness after every password, on every sign-in).
   `terminal.wait`, the viewer stream, and a page's text, script, console, network and picture reads.
   `GET .../input-quarantines` lists none. Only a hold an older daemon left in its journal is still restored on start
   and can still be ended or revealed by the owner (`POST .../input-quarantines/:key/end`, "Show anyway", both audited).
-- **A sign-in plan or rule fill** that types a password into a page still has that field emptied shortly before a
+- **A standing rule fill** that types a password into a page still has that field emptied shortly before a
   deadline (the browser's own cleanup, armed before the write). That cleanup holds nothing from the ferret, and its
   deadline is its own fact, **never shortened or lengthened by what the ferret reads**: five seconds after a submitted
   browser fill, or 120 seconds when `submit=agent` leaves the agent to click Sign in. The clear runs two seconds
@@ -728,8 +728,8 @@ facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
     the sign-in hosts, then left them with no code typed), or `none` (it left at once). Watched for 3 minutes.
   - `tapped`: the fill was the OWNER's own tap from a paired device that went through, on a page that moved on
     unsteered (written beside `navigatedAway`; `false` for one that did not move on). It is never shown to a ferret. Who filled an input maps to
-    the observer through one exhaustive table (`observerByOf`: `device`, `host`, `plan` or `rule`, with no default),
-    and only `device` writes this fact, so plan fills, rule fills and the admin token never count toward a standing
+    the observer through one exhaustive table (`observerByOf`: `device`, `host` or `rule`, with no default),
+    and only `device` writes this fact, so rule fills and the admin token never count toward a standing
     rule's history.
   - Each fact keeps when it was last seen and how often in a row; one seen the other way starts again at 1. Each
     place keeps the field's **identity** (a digest of its origin, frame, tag, type, name, id and autocomplete; or the
@@ -911,7 +911,7 @@ It is the **ferret's word (or the page's), never proof**, and it may only take t
 
 Honest limits: an input restored after a daemon restart has no typed username (it was in memory), so its one-tap is
 decided as before. A navigation the page makes by itself on the same host (no ferret act) does not clear the record;
-the delivered password, the next ferret act and the 15 minutes do. A typed username does not stop a task-plan or
+the delivered password, the next ferret act and the 15 minutes do. A typed username does not stop a
 standing-rule fill; those are already pinned to the sign-in the owner approved.
 
 ### The next time: one tap
@@ -1033,7 +1033,7 @@ explicit confirmation of this sentence (`LOGIN_TOTP_WARNING`), shown in the app 
 > Keeping the password and the 2FA key in the same place means one compromise of this machine's vault
 > defeats both factors.
 
-That sentence is about **keeping** the key. A code ticked on a task-plan line or a standing rule says
+That sentence is about **keeping** the key. A code ticked on a standing rule says
 `AUTOMATED_CODE_WARNING` instead, the same sentence on both: "Ferretry types the password and the 2FA code, so a ferret
 it fills for has both factors."
 
@@ -1227,8 +1227,7 @@ part is the username. If either differs, the owner sees: "This key says it is fo
 saving it to GitHub · kirinnee." The daemon refuses the save unless the owner ticked "save it here anyway".
 
 **The passkey is asked every time, even at the machine.** `add-2fa-key` is a step-up act that **every**
-caller must prove, the admin token on loopback included (the others are `approve-task-plan`,
-[secure-copy.md](secure-copy.md#sign-in-plans), and `approve-sign-in-rule` for a standing sign-in rule). Its proof is bound to the one staged save:
+caller must prove, the admin token on loopback included (the others are `approve-paste-rule` and `approve-sign-in-rule` for a standing sign-in rule). Its proof is bound to the one staged save:
 `StepUpOptionsRequest.subject` is the stage (`st_…`), and the challenge carries
 `addTwoFactorKeySubject(accountKey, stage)`. A proof for one save can never commit another.
 
@@ -1395,15 +1394,17 @@ tag `pa-<id>` ([notifications](notifications.md#high-priority)).
 While it waits, the ferret is told only the state and, once the sign-in moved on, `secondFactor: 'push'`
 (`PhoneApprovalAgentView`). It is **never told the number**.
 
-<a id="task-plan-fills-a-sign-in-the-owner-approved-in-advance"></a>
+<a id="pre-approved-fills-the-shared-matcher"></a>
 
-### Sign-in plan fills: a sign-in the owner approved in advance
+### Pre-approved fills: the shared matcher
 
-> **Needs `task-plan.1`.** The daemon fills under a plan line only while it reports `task-plan.1`, which it does now
-> that the app draws the sign-in plan (R3a-5). The plan itself (lines, ticks, the passkey, revoke) is
-> [secure copy › Sign-in plans](secure-copy.md#sign-in-plans).
+> **Task plans are gone** (owner ruling 17 Dec 2026: "A grant covers what a plan pre-approved"). A ferret asks to sign in
+> with the [just-in-time grant](#the-just-in-time-grant) and the [account switch](#the-account-switch); the only source
+> of a fill in advance left in this section is the [standing rule](#standing-rule-fills-a-sign-in-the-owner-approved-for-any-ferret),
+> which goes with W1-12. Any plan a machine still held is ignored (a leftover ask is closed, a leftover paste rule is
+> dropped when the rules file is read) and named once in the log.
 
-A ferret's [sign-in plan](secure-copy.md#sign-in-plans) line that the owner ticked, with a passkey, is a **grant**: a
+A standing rule the owner approved, with a passkey, is a **grant**: a
 permission to fill ONE sign-in without a tap. The ferret still raises `browser_request_input` or
 `terminal_request_input` as usual; when a grant covers the input, Ferretry fills it itself and closes the input.
 
@@ -1413,7 +1414,7 @@ or nothing is typed:
 
 | #       | Check                                                                                                                                                                                                                                                                                         | Miss                                                                                                 |
 | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
-| 1       | The line is in force: not expired, this very session (a sub-ferret is another), not stopped (uses are row 9)                                                                                                                                                                                  | `expired` · `other-session` · `stopped` · `used-up`                                                  |
+| 1       | The grant is in force: not expired, not stopped (uses are row 9)                                                                                                                                                                                                                              | `expired` · `other-session` · `stopped` · `used-up`                                                  |
 | 2       | The sign-in still exists, is still a password sign-in of its own, and still belongs to the account (its immutable key)                                                                                                                                                                        | `sign-in-gone`                                                                                       |
 | 3       | Its login domains (or `tool@host`) are those pinned at approval                                                                                                                                                                                                                               | `place-changed` (stops the line)                                                                     |
 | 4       | Its recipe version is the one pinned                                                                                                                                                                                                                                                          | `recipe-changed` (stops the line)                                                                    |
@@ -1427,51 +1428,41 @@ or nothing is typed:
 | 17      | The form's identity is one the sign-in has history with (for a password), and the one the first fill of this field set pinned                                                                                                                                                                 | `form-changed` (stops the line)                                                                      |
 
 - **The form is pinned per field set** (`username`, `password`, `password+username`, `totp`): a two-step sign-in
-  shows a different form at each step. A sign-in with no history passes every check above on its first fill and
-  pins what it filled; every later fill of that field set must match it.
+  shows a different form at each step. A rule fills only forms the owner's own taps have history with (row 17 below).
 - **What is typed** is what a tap types: the account's username and password, opened inside the use boundary after
-  every check that can refuse, and a code Ferretry makes only when the line's code tick was approved. Enter is
+  every check that can refuse, and a code Ferretry makes only when the rule's code tick was approved. Enter is
   pressed unless the ferret raised the input with `submit: 'agent'`. Nothing is held from the ferret after the write,
   as for a tap ([no lock after an answer](#no-lock-after-an-answer)); only the field's cleanup deadline applies.
 - **Uses are spent synchronously** (`SignInGrantLedger`), inside the session lock, counting fills still in flight,
-  so two raises can't both spend a line's last use. **One use is one sign-in attempt, and each role is typed once per
+  so two raises can't both spend a grant's last use. **One use is one sign-in attempt, and each role is typed once per
   use.** An attempt records the roles it typed; a later step within three minutes that types only roles it has not
   typed continues on the same use. So a username page, a password page and a code page are ONE use, and a two-step
   sign-in works with the default of 1. A role already typed needs a new use: a second password (a "confirm your
   password" form) is never typed on the use the sign-in spent. A write that typed nothing gives the use back; an
-  uncertain one spends it. With several lines for one sign-in, the one that expires first is used first.
-- **A revoke stops a fill in flight.** The write re-reads the line after its last look, and asks whether it is still
+  uncertain one spends it. With several grants for one sign-in, the one that expires first is used first.
+- **A revoke stops a fill in flight.** The write re-reads the grant after its last look, and asks whether it is still
   held synchronously, again inside the target's own turn (the page's queue, right before arming and right before the
-  first key; the terminal's guarded write): a line revoked, expired or stopped while the fill looked or waited its turn
+  first key; the terminal's guarded write): a grant revoked, expired or stopped while the fill looked or waited its turn
   types nothing. What is left is the worker's own round trip between that check and the keystroke.
 - **A miss is the usual input.** Nothing is typed, the input stays for the owner, and the owner's view of the request
-  carries `preapproval: { by: 'plan', plan, line, outcome: 'did-not-apply', reason }`; the app draws one line from
-  `grantMissLine` ("Sign-in plan line 2 didn't apply: the sign-in form changed since you approved it"). The ferret is
-  told one sentence for every reason (`TASK_PLAN_MISS_AGENT_NOTE`), and the agenda item's context gets one line in
-  the same words whatever the reason, because a ferret can read its own session's agenda: a reason like
+  carries `preapproval: { by: 'rule', rule, revision, outcome: 'did-not-apply', reason }`; the app draws one line from
+  `grantMissLineFor`. The ferret is told nothing: a ferret can read its own session's agenda, and a reason like
   `account-lacks-field` would say which secret fields an account holds.
-- **The input says so.** The owner's input carries the miss line above its fields (`data-input-plan-miss`), and
-  `not-here` has none. An input a line filled shows "Filled under your sign-in plan (line 2) on github.com." from the same
-  `preapproval` note, in the words `grantFilledLineFor` gives the agenda history.
-- **A filled input closes at once**, so the agenda history shows "Filled under your sign-in plan (line 2) on
-  github.com." It is raised **quiet**: it does not buzz the owner's phone ([notifications](notifications.md)).
-- **A password left in a field is emptied, and the line stops.** Before a grant types a password into a page, the
+- **The input says so.** The owner's input carries the miss line above its fields, and `not-here` has none.
+- **A filled input closes at once**, in a tap fill's words. It is raised **quiet**: it does not buzz the owner's phone ([notifications](notifications.md)).
+- **A password left in a field is emptied, and the grant stops.** Before a grant types a password into a page, the
   browser arms (its own `inputArm` call) a `pagehide` listener in an isolated world that empties every password
   input when the page is hidden (the back/forward cache would otherwise keep the value). A worker that refuses the
   call (one from before it) types nothing. The write takes no hold on the page: shortly before the field's cleanup
   deadline (five seconds submitted, 120 seconds unsubmitted; see [no lock after an answer](#no-lock-after-an-answer)) the daemon
   asks the browser whether a typed field still holds ANY value (same document, node still connected). It sends only which nodes, never a value. A field that holds one is emptied,
-  whatever it holds (a character added during the hold changes nothing), and the line stops (`did-not-move-on`). A
+  whatever it holds (a character added during the hold changes nothing), and the grant stops (`did-not-move-on`). A
   node DevTools says is gone, an empty field or another document is `moved`; any other failure is `unknown`, which
-  stops the line too (nothing is held from the ferret either way). The agent
+  stops the grant too (nothing is held from the ferret either way). The agent
   browser runs with the back/forward cache off, so a page never comes back with its old heap; the `pagehide` arm is
   defence in depth. A single-page app that swapped the form has moved on once the node is gone. Terminals need
   none: a line-mode prompt consumes the line. A write that could not say whether it typed (`uncertain`: the
-  password may have landed) gets the same submitted/unsubmitted cleanup deadline, and stops the line at once (`did-not-move-on`).
-- **Audited, never a value.** `input.delivered` carries `by: 'plan'`, the plan, the line and the sign-in beside the
-  usual names and flags. A miss is recorded as `input.requested` with `preapproval: 'did-not-apply'`, the plan, the
-  line and `because`. A stopped line is recorded as `task-plan-line-stopped`; a write back the plan record refuses
-  fails closed (the line is matched no more) and is recorded as `task-plan-line-failed`.
+  password may have landed) gets the same submitted/unsubmitted cleanup deadline, and stops the grant at once (`did-not-move-on`).
 
 ### Standing rule fills: a sign-in the owner approved for any ferret
 
@@ -1481,10 +1472,8 @@ or nothing is typed:
 
 A **standing rule** is one owner-signed permission for Ferretry to fill ONE sign-in, for any ferret unless the owner
 narrowed its scope, until it expires: a page sign-in for at most 90 days, or sudo, su or doas in a terminal for at most 7
-(below). It is the second source of grants beside plan lines,
-through the same matcher, the same write and ONE ledger (`sign-in-grants/rules.ts`, `sources.ts`): the hourly rate
-counts plan and rule fills of a sign-in together, and neither source forgets the other's attempts or pins. Every check
-in the table above holds for a rule too, plus these:
+(below). It is read through the matcher above, the same write and ONE
+ledger (`sign-in-grants/rules.ts`, `source.ts`). Every check in the table above holds for a rule, plus these:
 
 | #   | Check (a standing rule only)                                                                                                                                                                                                                                                                                                                      | Miss                                             |
 | --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
@@ -1522,15 +1511,13 @@ in the table above holds for a rule too, plus these:
   terminal rule is no page's: its key is never a host, and no page script reaches the tmux pane it types into. Only
   `browser_eval` is seen: a ferret editing the browser profile on disk, or an extension, is outside it.
 - **The clear suspends.** A password left in its field at the cleanup deadline (`cleared`), or a clear that can't tell
-  (`unknown`), suspends the rule (`did-not-move-on`), exactly as it stops a plan line. A write that could not say whether it
+  (`unknown`), suspends the rule (`did-not-move-on`), exactly as it stops any grant. A write that could not say whether it
   typed (`uncertain`) gets the same submitted/unsubmitted cleanup deadline, and suspends the rule at once.
 - **What the ferret is told.** On a fill: "Filled under a rule the owner approved in advance." and `source: saved`,
   never the rule or the account. On a miss: **nothing at all**. Its view, its words and its agenda item are
   byte-identical to a sign-in no rule was ever about (no "didn't apply" note, no context line), and so are the states
   it can read while the rule is tried: until the request really ends it reads the input as it stood when the fill began
-  (never `delivering`), so a late refusal looks the same as an input nobody answered yet. An input a
-  plan line was also tried on says the plan's words, as it would without the rule, even when the rule missed only at
-  the write. **Timing is not equal:** a raise a
+  (never `delivering`), so a late refusal looks the same as an input nobody answered yet. **Timing is not equal:** a raise a
   rule was tried on, and missed, does more work before it answers (the accounts are read, the miss is audited, the input
   is made to buzz), so a ferret that measures how long its raises take could tell that some rule is about that sign-in.
   It learns nothing more (not which account, not why), and it is accepted. A grant fill that finds the target changed
@@ -1551,7 +1538,7 @@ in the table above holds for a rule too, plus these:
 - **Terminal rules: sudo, su or doas only** (owner decision !A197). A rule's signed `surface` is `page` or `terminal`.
   A terminal rule is pinned to exactly one `sudo@host`, `su@host` or `doas@host`, types the password alone, lasts a
   day unless the owner says otherwise and a week at most, and is drawn red as root. It fills only where every terminal
-  check of the table above holds, the same rows a plan line's terminal fill passes (10t–12t): the program PROVED by the
+  check of the table above holds, the same rows a pre-approved terminal fill passes (10t–12t): the program PROVED by the
   kernel ([who reads the terminal](#who-reads-the-terminal)), every process of the foreground group setuid root, line
   mode, echo off, a known secret reader, the proved tool and this machine exactly the pinned key, one password field;
   and row 17, the prompt the owner's own taps have history with. Then the guarded write: `proceed()` is asked right
@@ -1740,7 +1727,7 @@ sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words
 
 Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#switch) and [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/)
 (owner rulings 17 Dec 2026). Every account has **one switch** that says what a ferret may do with it. It replaces the standing
-sign-in rules and task plans (their removal is the next two pieces; until then their checks stay).
+sign-in rules and the task plans. **Task plans are gone** (W1-11); the standing rules go in W1-12, and until then their checks stay. The checks a plan carried that are not already on the switch or grant path live in the shared matcher and the rule sheet: the sudo, su and doas tool list (`GRANT_TERMINAL_TOOLS`), the closed list of miss reasons and their words (`grant-words.ts`), and the "You'll still be asked" list.
 
 | Switch                    | What happens                                                                                                                          | Words in the app                                                          |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -1858,12 +1845,12 @@ makes the input stricter.
 - **The audit trail is best effort.** The reveal and end acts are recorded through the common audit log,
   which reports a persistence failure instead of propagating it. A reveal is refused if the call to record
   it is rejected, but a record the log silently loses is lost.
-- **A sign-in plan is for honest-client ferrets** (RF-5 is no-go: nobody can be walled on this machine). Ferrets
+- **A pre-approved fill is for honest-client ferrets** (RF-5 is no-go: nobody can be walled on this machine). Ferrets
   here can read Ferretry's own files, so this stops misuse through their tools and page text, not a ferret that goes
   around Ferretry. A ferret that reads the admin token or `secrets.key` through its shell can already do everything a
-  plan grants, and more: against it a plan is moot, not weakened. What the plan machinery still holds against is a
-  ferret using its tools normally (it can only ask; the owner ticks, a passkey confirms, the daemon matches) and page
-  text or terminal output steering where a value goes: it can't add a line, approve one, or move a fill to another
+  grant allows, and more: against it a grant is moot, not weakened. What the matcher still holds against is a
+  ferret using its tools normally (it can only ask; the owner decides, a passkey confirms, the daemon matches) and page
+  text or terminal output steering where a value goes: it can't approve a grant, or move a fill to another
   origin, a frame, a hidden or text field, or a renamed program.
 - **The field is emptied; a page's own script state may still hold the value.** A framework (React, Vue, a form
   library) keeps a copy of what was typed in its own state, which the clear does not touch and which a page script
@@ -1879,7 +1866,7 @@ makes the input stricter.
   painted over; a canvas or generated image elsewhere is outside that mask.
 - **A slow submitted login can lose its field before it changes documents.** Submitted browser fills clear at about
   three seconds. If the page has not moved on, cleanup reports `did-not-move-on` and suspends the owner's
-  pre-approved rule or plan line. A login needing longer must be retried with that limitation in mind.
+  pre-approved rule. A login needing longer must be retried with that limitation in mind.
 - **A one-time `code` is weaker than `private` on purpose** (the owner's decision, see [one-time codes](#one-time-codes-code)).
 - **Not zeroed, not locked.** Strings are immutable in the runtime. "Dropped" means unreachable. Swap
   and core dumps are out of scope.

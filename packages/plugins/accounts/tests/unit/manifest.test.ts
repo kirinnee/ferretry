@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { AUDIT, CONFIGURE, NARROW_CONFIGURE, SKIP_READ, USE } from '../../contract/index.ts';
-import { STEP_UP_ACTS } from '@ferretry/core-gate/contract';
 import manifest from '../../manifest.ts';
 
 const routes = manifest.actions.routes;
@@ -8,8 +7,8 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy, task-plan and phone-approval routes", () => {
-    expect(routes).toHaveLength(67);
+  test("declares today's account, rule, secure-copy and phone-approval routes", () => {
+    expect(routes).toHaveLength(57);
   });
   test('the removed saved-login routes and secret entry verbs are not declared (S84)', () => {
     expect(routes.some(entry => entry.key.includes('/v1/secrets/logins'))).toBe(false);
@@ -21,12 +20,7 @@ describe('accounts manifest', () => {
     for (const entry of routes) expect(entry.minimum).toBe('operator');
   });
   test('I178 login routes need secrets use to list and secrets configure to change, and each change is a kept secrets.changed', () => {
-    const login = routes.filter(
-      entry =>
-        entry.key.includes(' /v1/accounts') &&
-        !entry.key.includes('/v1/accounts/plans') &&
-        !entry.key.includes('/sign-in-rules/'),
-    );
+    const login = routes.filter(entry => entry.key.includes(' /v1/accounts') && !entry.key.includes('/sign-in-rules/'));
     expect(login.length).toBeGreaterThan(20);
     const list = login.find(entry => entry.key === 'GET /v1/accounts');
     expect(list?.capability).toEqual(USE.secrets);
@@ -42,7 +36,7 @@ describe('accounts manifest', () => {
       }
     }
   });
-  test('lists the agent tools (account_hint, the four secure-copy tools and the asking tools, signin_plan with its old name task_plan), none showing a value', () => {
+  test('lists the agent tools (account_hint, the four secure-copy tools and the asking tool), none showing a value', () => {
     expect(manifest.actions.agentTools.map(entry => entry.name)).toEqual([
       'account_hint',
       'secure_copy',
@@ -50,12 +44,10 @@ describe('accounts manifest', () => {
       'secure_discard',
       'secure_paste',
       'account_propose',
-      'signin_plan',
-      'task_plan',
     ]);
     for (const entry of manifest.actions.agentTools) expect(entry.guard).not.toBe('secrets');
   });
-  test('needs the Vault, its sealed documents and Asks, and takes the phone-approval, secure-copy, saved-login and four step-up stage hooks (no ask source: v2 asks have none)', () => {
+  test('needs the Vault, its sealed documents and Asks, and takes the phone-approval, secure-copy, saved-login and three step-up stage hooks (no ask source: v2 asks have none)', () => {
     expect(Object.keys(manifest.needs ?? {}).sort()).toEqual(['asks', 'gate', 'sealed', 'vault']);
     expect(manifest.hooks.takes.map(take => `${take.hook.name}:${take.key}`)).toEqual([
       'redaction.sources:source',
@@ -63,14 +55,9 @@ describe('accounts manifest', () => {
       'input.secure-copy:copy',
       'input.saved:saved',
       'step-up.stages:add-2fa-key',
-      'step-up.stages:approve-task-plan',
       'step-up.stages:approve-sign-in-rule',
       'step-up.stages:approve-paste-rule',
     ]);
-  });
-  test('viewing sign-in plans asks to show them, never to open a terminal', () => {
-    const claim = routes.find(route => route.key === 'GET /v1/accounts/plans')?.capability;
-    expect(claim?.act).toBe(STEP_UP_ACTS.showSignInPlans);
   });
 });
 

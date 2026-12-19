@@ -51,9 +51,9 @@ export {
 
 /**
  * THE NEIGHBOURS' WIRE THE INPUT SERVICE READS (copied, not owned). Today's input requests read the saved logins,
- * sign-ins, secure copies and task-plan lines of other subsystems straight out of `@ferretry/protocol`. In 5.0 those
+ * sign-ins and secure copies of other subsystems straight out of `@ferretry/protocol`. In 5.0 those
  * belong to Accounts (`account-ids`, `accounts`, `login-entries`, `login-recipes`, `secure-copy`, `sign-in-rules`,
- * `two-factor`), Board (`task-plan`, `board`), Browsers (`browser-target`), Access (`push`) and Connections
+ * `two-factor`), Board (`board`), Browsers (`browser-target`), Access (`push`) and Connections
  * (`mcp-oauth`), and a core contract may import no plugin's. Only the declarations the input service, its card and its
  * tests use are copied here, byte for byte from rebuild-ref (bb89d054d); each section names its source file.
  *
@@ -178,7 +178,7 @@ const SignInRuleSuspensionSchema = z.enum(SIGN_IN_RULE_SUSPENSIONS);
 
 export type SignInRuleSuspension = z.infer<typeof SignInRuleSuspensionSchema>;
 
-// ─── from task-plan.ts ───
+// ─── from grant-words.ts ───
 
 // ─── from sign-in-rules.ts ───
 
@@ -333,7 +333,7 @@ export type SurfaceKind = z.infer<typeof SurfaceKindSchema>;
  * - An ACCOUNT's id is the handle people and recipes read (`GITHUB_KIRINNEE`, `[[GITHUB_KIRINNEE]]`): today's saved
  *   login handle, the same shape, and renameable. Behind it sits an immutable KEY (`L…`) that never changes, so a
  *   rename moves nothing that is sealed and nothing that points at the account.
- * - A SIGN-IN's id (`si_` and 16 hex digits) is immutable and never renamed, because it is what a plan line or a
+ * - A SIGN-IN's id (`si_` and 16 hex digits) is immutable and never renamed, because it is what a
  *   standing rule pins.
  */
 
@@ -358,21 +358,21 @@ export type SignInRuleId = z.infer<typeof SignInRuleIdSchema>;
 
 // ─── from secure-copy.ts ───
 
-// ─── from task-plan.ts ───
+// ─── from grant-words.ts ───
 
 /**
- * The terminal tools a terminal sign-in line may be for: setuid-root programs that read the password with getpass.
+ * The terminal tools a pre-approved terminal sign-in may be for: setuid-root programs that read the password with getpass.
  * Any other program runs in an environment and with config files the ferret controls (`LD_PRELOAD`, a registry in
  * `~/.npmrc`, `ProxyCommand` in `~/.ssh/config`), so proving WHICH file runs says nothing about where the password
- * goes. A line for another tool is `unavailable` (`tool-not-covered`).
+ * goes.
  */
-export const TASK_PLAN_TERMINAL_TOOLS = ['sudo', 'su', 'doas'] as const;
+export const GRANT_TERMINAL_TOOLS = ['sudo', 'su', 'doas'] as const;
 
 /**
- * The misses that STOP a line (or SUSPEND a standing rule): every later fill under it asks. There is no resume; a new
- * plan, or a rule approved again, is a new passkey. The last five come only from a rule's own checks.
+ * The misses that STOP a line (or SUSPEND a standing rule): every later fill under it asks. There is no resume; a
+ * rule approved again is a new passkey. The last five come only from a rule's own checks.
  */
-export const GRANT_STOPPING_REASONS = [
+const GRANT_STOPPING_REASONS = [
   'place-changed',
   'recipe-changed',
   'form-changed',
@@ -390,23 +390,9 @@ export const ruleMissSuspends = (reason: GrantMissReason): boolean =>
   reason === 'sign-in-gone' ||
   (GRANT_STOPPING_REASONS as readonly GrantMissReason[]).includes(reason);
 
-/**
- * THE OWNER'S LINE for a card a pre-approval filled, by its source, with the place when it is known (`github.com`,
- * `sudo@kirin-box`): one sentence for a plan fill's agenda history and for the owner's input card (C9). A rule fill's
- * agenda card closes in the words a tap fill closes with, because every ferret can read every agenda (C26): this line
- * is drawn on the owner's input card only.
- */
-export function grantFilledLineFor(note: { readonly by: 'plan'; readonly line: number }, place?: string): string {
-  const at = place === undefined || place === '' ? '' : ` on ${place}`;
-  return `Filled under your task plan (line ${String(note.line + 1)})${at}.`;
-}
-
-/** What the FERRET is told when a plan did not fill a card: the same sentence for every reason. */
-export const TASK_PLAN_MISS_AGENT_NOTE = "Your task plan didn't cover this, so the owner was asked.";
-
 // ─── from login-entries.ts ───
 
-// ─── from task-plan.ts ───
+// ─── from grant-words.ts ───
 
 /** A field a sign-in line fills: the account's username, its password, or a code Ferretry makes from its 2FA key. */
 const SignInFieldSchema = LoginFieldRoleSchema;
@@ -627,7 +613,7 @@ const LoginObservedSchema = z.strictObject({
   /**
    * Whether the fill was the OWNER's own tap from a paired device that went through: on a page, a device tap that
    * moved on unsteered (`false`: one that did not, which starts the count again); on a terminal, a device tap typed
-   * hidden into a proved sudo, su or doas. Plan fills, rule fills and the admin token's deliveries never write it, so
+   * hidden into a proved sudo, su or doas. Rule fills and the admin token's deliveries never write it, so
    * only this fact counts toward a standing rule's history (sign-in-rules.ts).
    */
   tapped: LoginObservedFlagSchema.optional(),

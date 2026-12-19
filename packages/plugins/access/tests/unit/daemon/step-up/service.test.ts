@@ -1958,7 +1958,7 @@ describe('StepUpService key rotation (B6)', () => {
 describe('StepUpService stored proofs (approve-sign-in-rule: a derived challenge, a kept assertion)', () => {
   /** The staged rule the proof is kept for: its id names the proof; the derived challenge binds its bytes. */
   const STAGE = `srs_${'e'.repeat(24)}` as const;
-  /** A task-plan selection's bound digest, for the proofs that must never count as a rule's. */
+  /** A paste rule's bound digest, for the proofs that must never count as a rule's. */
   const BOUND = 'e'.repeat(64);
   /**
    * The challenge DERIVED from the staged body (`signInRuleChallenge(nonce, subject)`). The software authenticator signs
@@ -2013,13 +2013,13 @@ describe('StepUpService stored proofs (approve-sign-in-rule: a derived challenge
     const outcomes = [
       await ask(remote(), ORIGIN, STEP_UP_ACTS.approveSignInRule, STAGE),
       await ask(remote(), ORIGIN, STEP_UP_ACTS.approveSignInRule, '', DERIVED),
-      // Bound to anything but a well-formed stage of its own kind: a digest, a task plan's stage.
+      // Bound to anything but a well-formed stage of its own kind: a digest, a retired kind of stage.
       await ask(remote(), ORIGIN, STEP_UP_ACTS.approveSignInRule, BOUND, DERIVED),
       await ask(remote(), ORIGIN, STEP_UP_ACTS.approveSignInRule, `tps_${'e'.repeat(24)}`, DERIVED),
       await ask(remote(), ORIGIN, STEP_UP_ACTS.approveSignInRule, STAGE, DERIVED.subarray(1)),
       await ask(remote(), ORIGIN, STEP_UP_ACTS.approveSignInRule, STAGE, new Uint8Array(33)),
       await ask(remote(), ORIGIN, STEP_UP_ACTS.addTwoFactorKey, BOUND, DERIVED),
-      await ask(remote(), ORIGIN, STEP_UP_ACTS.approveTaskPlan, BOUND, DERIVED),
+      await ask(remote(), ORIGIN, STEP_UP_ACTS.approvePasteRule, BOUND, DERIVED),
       await ask(remote(), ORIGIN, STEP_UP_ACTS.catalogInstall, undefined, DERIVED),
       await ask(remote(), ORIGIN, undefined, undefined, DERIVED),
     ];
@@ -2061,29 +2061,29 @@ describe('StepUpService stored proofs (approve-sign-in-rule: a derived challenge
     should(service.held(phone)).be.false();
     should(service.freshlyHeld(phone)).be.false();
     should(service.claimFresh(phone)).be.false();
-    should(service.claimFresh(phone, STEP_UP_ACTS.approveTaskPlan, BOUND)).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.approvePasteRule, BOUND)).be.false();
     should(service.claimFresh(phone, STEP_UP_ACTS.addTwoFactorKey, BOUND)).be.false();
-    should(service.claimFresh(phone, STEP_UP_ACTS.approveTaskPlan, STAGE)).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.approvePasteRule, STAGE)).be.false();
     // @ts-expect-error — a stored-proof act is claimed only as a stored proof
     should(service.claimFresh(phone, STEP_UP_ACTS.approveSignInRule, STAGE)).be.false();
     should(service.claimStoredProof(phone, STEP_UP_ACTS.approveSignInRule, STAGE, DERIVED)).not.be.undefined();
   });
 
   it("should never store an ordinary bound proof as a rule's", async () => {
-    // Arrange — a task-plan selection's proof
+    // Arrange — a paste rule's proof
     const { service, registry } = fixture();
     const authenticator = await es256Authenticator();
     await enrol(service, authenticator);
     registry.forgetDevice(phone.deviceId);
 
     // Act
-    await service.stepUpOptions(remote(), ORIGIN, STEP_UP_ACTS.approveTaskPlan, BOUND);
+    await service.stepUpOptions(remote(), ORIGIN, STEP_UP_ACTS.approvePasteRule, BOUND);
     const stepped = await service.stepUp(remote(), await assertionBody(authenticator, { auth: { signCount: 5 } }));
 
     // Assert
     should(stepped.ok).be.true();
     should(service.claimStoredProof(phone, STEP_UP_ACTS.approveSignInRule, STAGE, DERIVED)).be.undefined();
-    should(service.claimFresh(phone, STEP_UP_ACTS.approveTaskPlan, BOUND)).be.true();
+    should(service.claimFresh(phone, STEP_UP_ACTS.approvePasteRule, BOUND)).be.true();
   });
 
   it('should take a plugin approval only from a passkey proved for that plugin and hash, with the unlock off (owner ruling 2026-12-17)', async () => {
@@ -2104,7 +2104,7 @@ describe('StepUpService stored proofs (approve-sign-in-rule: a derived challenge
     should(stepped.ok).be.true();
     should(service.claimFresh(phone, STEP_UP_ACTS.approvePlugin, `other@${hash}`)).be.false();
     should(service.claimFresh(phone, STEP_UP_ACTS.approvePlugin, `standup@${'c'.repeat(64)}`)).be.false();
-    should(service.claimFresh(phone, STEP_UP_ACTS.approveTaskPlan, BOUND)).be.false();
+    should(service.claimFresh(phone, STEP_UP_ACTS.approvePasteRule, BOUND)).be.false();
     should(service.claimFresh(phone, STEP_UP_ACTS.approvePlugin, `standup@${hash}`)).be.true();
     should(service.claimFresh(phone, STEP_UP_ACTS.approvePlugin, `standup@${hash}`)).be.false();
   });

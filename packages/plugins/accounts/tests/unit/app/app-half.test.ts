@@ -2,7 +2,6 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import * as api from '../../../app/features/accounts/accounts-api.ts';
 import { SignInRuleSuggestionHost } from '../../../app/features/secure-copy/sign-in-rule-suggestion-host.tsx';
-import { TaskPlanHost } from '../../../app/features/secure-copy/task-plan-host.tsx';
 import { PhoneApprovalHost } from '../../../app/features/sign-in-approval/phone-approval-host.tsx';
 import { RecipeProposalHost } from '../../../app/features/sign-in-approval/recipe-proposal-host.tsx';
 import { TwoFactorSeedHost } from '../../../app/features/two-factor/two-factor-seed-host.tsx';
@@ -104,10 +103,8 @@ describe('the app half', () => {
         type: unknown;
         props: Record<string, unknown>;
       };
-    const task = drawn({ kind: 'task-plan', planId: PLAN });
-    should(task.type).equal(TaskPlanHost);
-    should(task.props).match({ ferret: 'sess-1', planId: PLAN });
-    // A paste plan has no card of its own: the one-step approve was a widening outside any stage.
+    // A task plan or a paste plan is gone: a leftover ask that names one has no card of its own.
+    should(drawn({ kind: 'task-plan', planId: PLAN }).type).equal('section');
     should(drawn({ kind: 'copy-plan', planId: PLAN }).type).equal('section');
     const suggestion = drawn({ kind: 'rule-suggestion', suggestion: 'srg_dddddddddddddddd' });
     should(suggestion.type).equal(SignInRuleSuggestionHost);
@@ -133,7 +130,9 @@ describe('the app half', () => {
     should(plain({ kind: 'sign-in-rule' }).type).equal('section');
     // An ask that names no ferret is not an ask (Asks' contract requires one): nothing is drawn from a guess.
     should(
-      Renderer({ value: { raiseKey: keyOf({ kind: 'task-plan', planId: 'a'.repeat(32) }), subject: 's', why: 'w' } }),
+      Renderer({
+        value: { raiseKey: keyOf({ kind: 'phone-approval', id: `pa_${'0'.repeat(23)}1` }), subject: 's', why: 'w' },
+      }),
     ).be.null();
     const text = (node: unknown): string => JSON.stringify(node);
     should(text(plain({ kind: 'rule-suspended', rule: RULE_ID }))).containEql('Standing sign-in rules');

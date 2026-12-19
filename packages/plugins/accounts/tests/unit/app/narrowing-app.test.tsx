@@ -1,5 +1,5 @@
 /**
- * G128a–G128f, S110 and S104/S125 on the app half: what only TAKES AWAY (revoke, narrow, delete, drop) goes out as its
+ * G128b–G128f, S110 and S104/S125 on the app half: what only TAKES AWAY (revoke, narrow, delete, drop) goes out as its
  * one route and never asks for a passkey, and a warning is drawn from the daemon's structured flag, never from words.
  * The daemon side is `narrowing.test.ts`; these drive the real screens against a client that records every route.
  */
@@ -15,10 +15,9 @@ import { PASTE_RULE_NO_PASSKEY_WORDS } from '../../../app/lib/secure-copy.ts';
 import { AccountRulesRevoke } from '../../../app/features/accounts/account-rules.tsx';
 import { CopyRulesSurface } from '../../../app/features/secure-copy/copy-rules-surface.tsx';
 import { SignInRulesSurface } from '../../../app/features/secure-copy/sign-in-rules-surface.tsx';
-import { TaskPlanHost } from '../../../app/features/secure-copy/task-plan-host.tsx';
-import { type Mounted, mount, must } from '../../support/app/dom.ts';
+import { type Mounted, mount } from '../../support/app/dom.ts';
 import { click, settle, typeInto } from '../../support/app/dom-form.ts';
-import { answeredClient, fakeClient } from '../../support/app/fake-client.ts';
+import { fakeClient } from '../../support/app/fake-client.ts';
 import { ruleClient } from '../../support/app/sign-in-rule-client.ts';
 import {
   codeRule,
@@ -29,7 +28,6 @@ import {
   STAGE_ID,
   terminalRule,
 } from '../../support/app/sign-in-rule-fixtures.ts';
-import { approvedPlan, PLAN_ID, SESSION } from '../../support/app/task-plan-fixtures.ts';
 
 const mounted: Mounted[] = [];
 afterEach(async () => {
@@ -56,23 +54,6 @@ const view = async (element: React.ReactElement) => {
 };
 
 describe('what only takes away asks no passkey', () => {
-  it('G128a revoking a task-plan line is one POST to the plan’s revoke route and never asks a passkey', async () => {
-    const { ask, asked } = passkeys();
-    const fake = answeredClient({
-      'GET /v1/accounts/plans': { plans: [approvedPlan()] },
-      [`POST /v1/ferrets/${SESSION}/task-plans/${PLAN_ID}/revoke`]: { ...approvedPlan(), state: 'revoked' },
-    });
-    const screen = await view(<TaskPlanHost askPasskey={ask} client={fake.client} ferret={SESSION} planId={PLAN_ID} />);
-
-    await click(must(screen.q('[data-task-plan-revoke]') ?? screen.q('[data-task-plan-revoke-all]'), 'a revoke'));
-    await settle();
-
-    expect(fake.calls.filter(call => call.method === 'POST').map(call => call.route)).toEqual([
-      'POST /v1/ferrets/:ferretId/task-plans/:planId/revoke',
-    ]);
-    expect(asked).toEqual([]);
-  });
-
   it('G128b and S110 narrowing a sign-in rule is one POST to its narrow route, with only what was taken away, and no passkey', async () => {
     const { ask, asked } = passkeys();
     const fake = ruleClient({ list: ruleList({ rules: [codeRule()] }) });

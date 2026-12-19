@@ -443,8 +443,8 @@ export function world(options: WorldOptions = {}) {
 
 const terminalSudo = (): InputTargetFacts => terminal();
 
-/** A sign-in grant for the page login above: a plan line in force that covers username and password. */
-export const planLine = (over: Partial<SignInGrant> = {}): SignInGrant =>
+/** A sign-in grant for the page login above: a standing rule in force that covers username and password. */
+export const ruleLine = (over: Partial<SignInGrant> = {}): SignInGrant =>
   grant({ signIn: SIGN_IN as SignInId, ...over });
 
 /** The refusal an operation threw, or a failure. */

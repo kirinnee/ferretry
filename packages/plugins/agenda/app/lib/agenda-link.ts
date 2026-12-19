@@ -1,5 +1,5 @@
 /**
- * THE ASK A LINK OPENS: `#agenda/A3?session=<ferret>&machine=<daemon id>` (printed by `fy plan approve` and
+ * THE ASK A LINK OPENS: `#agenda/A3?session=<ferret>&machine=<daemon id>` (printed by
  * `fy account factor add`). The session is optional only because an id alone names no machine; the machine is optional
  * because a link from an older `fy` names none.
  */

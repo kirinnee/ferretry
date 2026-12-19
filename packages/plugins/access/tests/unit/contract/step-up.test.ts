@@ -286,7 +286,6 @@ describe('the passkey step-up wire', () => {
     should(stepUp.STEP_UP_ACTS.addTwoFactorKey).equal('add-2fa-key');
     should(stepUp.STEP_UP_ACTS_EVERY_CALLER).deepEqual([
       'add-2fa-key',
-      'approve-task-plan',
       'approve-sign-in-rule',
       'approve-paste-rule',
       'allow-profile-targets',
@@ -297,7 +296,6 @@ describe('the passkey step-up wire', () => {
     should(Object.values(stepUp.STEP_UP_ACTS).filter(act => !stepUp.stepUpSkippableAtMachine(act))).deepEqual([
       'add-2fa-key',
       'allow-profile-targets',
-      'approve-task-plan',
       'approve-sign-in-rule',
       'approve-paste-rule',
       'approve-plugin',
@@ -358,70 +356,16 @@ describe('the passkey step-up wire', () => {
         value: { origin: ORIGIN, act: 'approve-paste-rule' },
       },
       {
-        name: "a task plan's stage for a paste rule",
+        name: 'a retired kind of stage for a paste rule',
         schema: stepUp.StepUpOptionsRequestSchema,
         value: { origin: ORIGIN, act: 'approve-paste-rule', subject: `tps_${'a'.repeat(24)}` },
       },
-      {
-        name: "a paste rule's stage for a task plan",
-        schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'approve-task-plan', subject: stage },
-      },
     ]);
-  });
-
-  it('should bind an approve-task-plan step-up to one staged selection, never to a 2FA stage', () => {
-    // Arrange
-    const planStage = `tps_${'b'.repeat(24)}`;
-    const seedStage = `st_${'a'.repeat(24)}`;
-
-    // Act / Assert — asked of every caller, the machine included, like saving a 2FA key
-    should(stepUp.STEP_UP_ACTS.approveTaskPlan).equal('approve-task-plan');
-    should(stepUp.stepUpSkippableAtMachine(stepUp.STEP_UP_ACTS.approveTaskPlan)).be.false();
-    should(
-      stepUp.StepUpOptionsRequestSchema.safeParse({ origin: ORIGIN, act: 'approve-task-plan', subject: planStage })
-        .success,
-    ).be.true();
-    assertRejects([
-      {
-        name: 'approving a plan with no stage',
-        schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'approve-task-plan' },
-      },
-      {
-        name: "a 2FA seed's stage on a plan approval",
-        schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'approve-task-plan', subject: seedStage },
-      },
-      {
-        name: "a plan's stage on a 2FA save",
-        schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'add-2fa-key', subject: planStage },
-      },
-      {
-        name: "a plan's stage on an act the machine may skip",
-        schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'add-device', subject: planStage },
-      },
-      {
-        name: "a plan's stage with no act",
-        schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, subject: planStage },
-      },
-      {
-        name: 'a plan stage that is not one',
-        schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'approve-task-plan', subject: `tps_${'b'.repeat(23)}` },
-      },
-    ]);
-    // Each bound act names the one kind of stage it is bound to.
-    should(Object.keys(stepUp.STEP_UP_SUBJECTS).sort()).deepEqual([...stepUp.STEP_UP_ACTS_EVERY_CALLER].sort());
   });
 
   it('should bind an approve-sign-in-rule step-up to one staged rule, and to no other kind of stage', () => {
     // Arrange
     const ruleStage = `srs_${'c'.repeat(24)}`;
-    const planStage = `tps_${'b'.repeat(24)}`;
     const seedStage = `st_${'a'.repeat(24)}`;
 
     // Act / Assert — asked of every caller, the machine included, and bound to exactly an srs_ stage
@@ -438,19 +382,9 @@ describe('the passkey step-up wire', () => {
         value: { origin: ORIGIN, act: 'approve-sign-in-rule' },
       },
       {
-        name: "a plan's stage on a rule approval",
-        schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'approve-sign-in-rule', subject: planStage },
-      },
-      {
         name: "a 2FA seed's stage on a rule approval",
         schema: stepUp.StepUpOptionsRequestSchema,
         value: { origin: ORIGIN, act: 'approve-sign-in-rule', subject: seedStage },
-      },
-      {
-        name: "a rule's stage on a plan approval",
-        schema: stepUp.StepUpOptionsRequestSchema,
-        value: { origin: ORIGIN, act: 'approve-task-plan', subject: ruleStage },
       },
       {
         name: "a rule's stage on a 2FA save",
@@ -517,9 +451,9 @@ describe('the passkey step-up wire', () => {
     // string, and the claim re-derives its challenge from the bytes it is handed.
     const claim: gate.ClaimStoredProof = () => undefined;
     const ruleStage = gate.SignInRuleStageIdSchema.parse(`srs_${'c'.repeat(24)}`);
-    const planStage: string = `tps_${'b'.repeat(24)}`;
+    const unparsed: string = `tps_${'b'.repeat(24)}`;
     const challenge = new Uint8Array();
-    const { approveSignInRule, approveTaskPlan, addTwoFactorKey, catalogInstall } = stepUp.STEP_UP_ACTS;
+    const { approveSignInRule, addTwoFactorKey, catalogInstall } = stepUp.STEP_UP_ACTS;
 
     // Act / Assert
     should(claim(approveSignInRule, ruleStage, challenge)).be.undefined();
@@ -527,9 +461,7 @@ describe('the passkey step-up wire', () => {
     // @ts-expect-error — the subject is typed as a rule's stage: another act's stage does not compile
     should(claim(approveSignInRule, 'tps_bbbbbbbbbbbbbbbbbbbbbbbb', challenge)).be.undefined();
     // @ts-expect-error — nor does a string nobody parsed as one
-    should(claim(approveSignInRule, planStage, challenge)).be.undefined();
-    // @ts-expect-error — a task plan's proof is never stored, so it can't be claimed as one
-    should(claim(approveTaskPlan, `tps_${'b'.repeat(24)}`, challenge)).be.undefined();
+    should(claim(approveSignInRule, unparsed, challenge)).be.undefined();
     // @ts-expect-error — nor a 2FA seed's
     should(claim(addTwoFactorKey, `st_${'a'.repeat(24)}`, challenge)).be.undefined();
     // @ts-expect-error — nor an ordinary act's
@@ -546,6 +478,16 @@ describe('the passkey step-up wire', () => {
         name: 'an unknown act',
         schema: stepUp.StepUpOptionsRequestSchema,
         value: { origin: ORIGIN, act: 'loosen-everything' },
+      },
+      {
+        name: 'the retired task-plan approval act',
+        schema: stepUp.StepUpOptionsRequestSchema,
+        value: { origin: ORIGIN, act: 'approve-task-plan', subject: `tps_${'b'.repeat(24)}` },
+      },
+      {
+        name: 'the retired sign-in plans read',
+        schema: stepUp.StepUpOptionsRequestSchema,
+        value: { origin: ORIGIN, act: 'show-sign-in-plans' },
       },
     ]);
   });

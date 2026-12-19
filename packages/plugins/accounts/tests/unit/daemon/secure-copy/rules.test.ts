@@ -1,13 +1,7 @@
 import { describe, it } from 'bun:test';
-import {
-  COPY_MAX_RULES,
-  type PasteRule,
-  PasteRuleListSchema,
-  type PasteRuleSettings,
-} from '../../../../contract/routes/index.ts';
+import { COPY_MAX_RULES, type PasteRule, type PasteRuleSettings } from '../../../../contract/routes/index.ts';
 import should from 'should';
 import { type PasteRuleCaller, PasteRuleService } from '../../../../daemon/lib/secure-copy/rules.ts';
-import { routeOf } from '../../../../daemon/lib/task-plans/words.ts';
 import { SecureCopyError } from '../../../../daemon/lib/secure-copy/errors.ts';
 import { FACTS } from '../support/facts.ts';
 import type { InputTargetFacts } from '@ferretry/core-vault/contract';
@@ -320,15 +314,6 @@ describe('PasteRuleService: the rest of the routes', () => {
     service.release(rule.id);
     should(service.reserve('s1', GH_COPY, AT_VERCEL)).equal(rule.id);
   });
-
-  it('should word every kind of route', () => {
-    should(
-      routeOf({ kind: 'browser', origin: 'https://github.com' }, { kind: 'browser', origin: 'https://vercel.com' }),
-    ).equal('text from https://github.com → a field on https://vercel.com');
-    should(routeOf({ kind: 'clipboard', origin: 'https://github.com' }, { kind: 'secret', name: 'GH_TOKEN' })).equal(
-      'the clipboard of https://github.com → the secret GH_TOKEN',
-    );
-  });
 });
 
 describe('PasteRuleService: what the security review found', () => {
@@ -459,176 +444,47 @@ describe('PasteRuleService: the owner settings (profile targets)', () => {
   });
 });
 
-describe('PasteRuleService: a task plan’s pastes live in memory, the owner’s rules on disk', () => {
-  const PLAN = 'b'.repeat(32);
-  const FLY_TERMINAL = { kind: 'terminal', program: 'fly' } as const;
-  const AT_FLY: InputTargetFacts = { ...AT_VERCEL, foreground: { ...FACTS.foreground, comm: 'fly' }, program: 'fly' };
-
-  /** A store whose every write is counted, kept across a "restart" (a second service on the same store). */
-  function counted() {
-    const made = rules();
-    const writes: { rules: readonly PasteRule[]; settings: PasteRuleSettings }[] = [];
-    let id = 100;
-    const restart = () =>
-      new PasteRuleService({
-        store: {
-          read: async () =>
-            made.stored.rules === undefined
-              ? undefined
-              : { rules: made.stored.rules, settings: made.stored.settings ?? { allowProfileTargets: false } },
-          write: async next => {
-            writes.push(next);
-            made.stored.rules = next.rules;
-            made.stored.settings = next.settings;
-          },
-        },
-        clock: { now: () => made.ms.now },
-        ids: { ruleId: () => (++id).toString(16).padStart(32, '0') },
-        warn: () => undefined,
-      });
-    return { ...made, writes, restart };
-  }
-
-  it('should write nothing for a plan’s pastes, honour their uses, and forget them on a restart', async () => {
-    const { writes, restart, ms } = counted();
-    const first = restart();
-    await first.load();
-
-    first.fromPlan(OWNER, 's1', PLAN, [{ line: 2, from: GH, to: VERCEL_TERMINAL, uses: 2 }], ms.now + 3_600_000);
-    const one = first.reserve('s1', GH_COPY, AT_VERCEL);
-    first.spent(one as string);
-    const two = first.reserve('s1', GH_COPY, AT_VERCEL);
-    first.spent(two as string);
-    await settle();
-    const second = restart();
-    await second.load();
-
-    should(writes).eql([]);
-    should([one, two]).eql([one, one]);
-    should(first.reserve('s1', GH_COPY, AT_VERCEL)).be.undefined();
-    should(first.planUses(PLAN)).eql(new Map([[2, 0]]));
-    should(second.list(OWNER)).eql([]);
-    should(second.reserve('s1', GH_COPY, AT_VERCEL)).be.undefined();
-  });
-
-  it('should keep the owner’s standing rules and the profile setting on disk across a restart', async () => {
-    const { writes, restart, ms } = counted();
-    const first = restart();
-    await first.load();
-
-    const standing = await first.create(OWNER, { from: GH, to: VERCEL_TERMINAL });
-    await first.changeSettings(OWNER, { allowProfileTargets: true });
-    first.fromPlan(OWNER, 's1', PLAN, [{ line: 0, from: GH, to: FLY_TERMINAL, uses: 1 }], ms.now + 3_600_000);
-    const second = restart();
-    await second.load();
-
-    should(writes).have.length(2);
-    should(writes.flatMap(write => write.rules.map(rule => rule.id))).eql([standing.id, standing.id]);
-    should(second.list(OWNER).map(rule => rule.id)).eql([standing.id]);
-    should(second.currentSettings(OWNER)).eql({ allowProfileTargets: true });
-    should(second.reserve('s1', GH_COPY, AT_VERCEL)).equal(standing.id);
-    should(second.reserve('s1', GH_COPY, AT_FLY)).be.undefined();
-  });
-
-  it('should drop the plan rules a store from before still holds, and never honour them', async () => {
-    const { stored, restart } = counted();
-    stored.rules = [
-      {
-        id: 'a'.repeat(32),
-        from: GH,
-        to: VERCEL_TERMINAL,
-        sessionId: 's1',
-        remaining: 1,
-        used: 0,
-        createdAt: '2026-10-31T00:00:00.000Z',
-        createdBy: { kind: 'host' },
-        plan: PLAN,
-      },
-    ];
-    const service = restart();
-    await service.load();
-
-    should(service.list(OWNER)).eql([]);
-    should(service.reserve('s1', GH_COPY, AT_VERCEL)).be.undefined();
-  });
-
-  it('should end a plan’s pastes by line or whole, and spend a plan rule only in its own session', async () => {
-    const { service, ms, stored } = rules();
-    await service.load();
-    service.fromPlan(
-      OWNER,
-      's1',
-      PLAN,
-      [
-        { line: 0, from: GH, to: VERCEL_TERMINAL, uses: 1 },
-        { line: 1, from: GH, to: FLY_TERMINAL, uses: 1 },
-      ],
-      ms.now + 3_600_000,
-    );
-
-    should(service.reserve('s2', GH_COPY, AT_VERCEL)).be.undefined();
-    service.endPlan(PLAN, [0]);
-    should(service.reserve('s1', GH_COPY, AT_VERCEL)).be.undefined();
-    should(service.planUses(PLAN)).eql(new Map([[1, 1]]));
-    service.endPlan(PLAN);
-    should(service.reserve('s1', GH_COPY, AT_FLY)).be.undefined();
-    should(stored.rules).be.undefined();
-  });
-
-  it('should refuse a plan’s pastes for an agent, and a set that would not fit, making none', async () => {
-    const { service, ms } = rules();
-    await service.load();
-    const many = Array.from({ length: COPY_MAX_RULES + 1 }, (_, line) => ({
-      line,
+describe('PasteRuleService: task plans are gone, a leftover plan rule is named once and never honoured', () => {
+  it('should load the owner’s rules, say once that plan rules were ignored, and match nothing for them', async () => {
+    const warned: string[] = [];
+    const mine: PasteRule = {
+      id: 'a'.repeat(32),
       from: GH,
       to: VERCEL_TERMINAL,
-      uses: 1,
-    }));
+      used: 0,
+      createdAt: '2026-10-31T00:00:00.000Z',
+      createdBy: { kind: 'host' },
+    };
+    const service = new PasteRuleService({
+      store: {
+        read: async () => ({ rules: [mine], settings: { allowProfileTargets: false }, leftoverPlanRules: 2 }),
+        write: async () => undefined,
+      },
+      clock: { now: () => Date.parse('2026-10-31T12:00:00.000Z') },
+      ids: { ruleId: () => 'f'.repeat(32) },
+      warn: message => void warned.push(message),
+    });
 
-    should((await refused(() => service.fromPlan(AGENT, 's1', PLAN, many.slice(0, 1), ms.now + 1))).code).equal(
-      'forbidden',
-    );
-    should((await refused(() => service.fromPlan(OWNER, 's1', PLAN, many, ms.now + 1))).code).equal('capacity');
-    should(service.list(OWNER)).eql([]);
-  });
-});
-
-describe('PasteRuleService: taking back one of a plan’s pastes', () => {
-  it('should remove a plan rule by its id from memory, writing nothing', async () => {
-    const { service, ms, stored } = rules();
     await service.load();
-    const [made] = service.fromPlan(
-      OWNER,
-      's1',
-      'b'.repeat(32),
-      [{ line: 0, from: GH, to: VERCEL_TERMINAL, uses: 2 }],
-      ms.now + 3_600_000,
-    );
 
-    await service.revoke(PHONE, made?.id ?? '');
-
-    should(service.list(OWNER)).eql([]);
-    should(service.reserve('s1', GH_COPY, AT_VERCEL)).be.undefined();
-    should(stored.rules).be.undefined();
+    should(service.list(OWNER)).eql([mine]);
+    should(warned).have.length(1);
+    should(warned[0]).containEql('ignored 2 paste rule(s) left by a task plan');
   });
-});
 
-describe('PasteRuleService: one cap for the owner’s rules and the plans’ pastes (secrev-1261 L2)', () => {
-  it('should keep the listing within its schema: no plan or rule past the combined cap of 50', async () => {
-    const { service, ms } = rules();
+  it('should say nothing when no plan rule was left', async () => {
+    const { service, warned } = rules();
+
     await service.load();
-    for (let index = 0; index < COPY_MAX_RULES - 1; index += 1)
-      await service.create(OWNER, { from: GH, to: VERCEL_TERMINAL });
-    const plan = (line: number) => ({ line, from: GH, to: VERCEL_TERMINAL, uses: 1 });
 
-    const tooMany = await refused(() =>
-      service.fromPlan(OWNER, 's1', 'b'.repeat(32), [plan(0), plan(1)], ms.now + 1e6),
-    );
-    service.fromPlan(OWNER, 's1', 'b'.repeat(32), [plan(0)], ms.now + 1e6);
-    const oneMore = await refused(service.create(OWNER, { from: GH, to: VERCEL_TERMINAL }));
+    should(warned).eql([]);
+  });
 
-    should([tooMany.code, oneMore.code]).eql(['capacity', 'capacity']);
-    should(PasteRuleListSchema.safeParse({ rules: service.list(OWNER) }).success).be.true();
-    should(service.list(OWNER)).have.length(COPY_MAX_RULES);
+  it('should hold no plan entry points any more: the service has no fromPlan, endPlan or planUses', () => {
+    const { service } = rules();
+
+    should((service as unknown as Record<string, unknown>).fromPlan).be.undefined();
+    should((service as unknown as Record<string, unknown>).endPlan).be.undefined();
+    should((service as unknown as Record<string, unknown>).planUses).be.undefined();
   });
 });

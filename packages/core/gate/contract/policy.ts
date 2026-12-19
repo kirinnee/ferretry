@@ -253,13 +253,11 @@ export const STEP_UP_ACT_NAMES = [
   'share-link',
   'add-2fa-key',
   'allow-profile-targets',
-  'approve-task-plan',
   'approve-sign-in-rule',
   'resume-cut-off',
   'approve-paste-rule',
   'show-terminals',
   'test-browser-proxy',
-  'show-sign-in-plans',
   'approve-connector',
   'approve-plugin',
   'approve-account-default',
@@ -289,13 +287,11 @@ export const STEP_UP_ACTS = {
   shareLink: act('share-link'),
   addTwoFactorKey: act('add-2fa-key'),
   allowProfileTargets: act('allow-profile-targets'),
-  approveTaskPlan: act('approve-task-plan'),
   approveSignInRule: act('approve-sign-in-rule'),
   resumeCutOff: act('resume-cut-off'),
   approvePasteRule: act('approve-paste-rule'),
   showTerminals: act('show-terminals'),
   testBrowserProxy: act('test-browser-proxy'),
-  showSignInPlans: act('show-sign-in-plans'),
   approveConnector: act('approve-connector'),
   approvePlugin: act('approve-plugin'),
   approveAccountDefault: act('approve-account-default'),
@@ -311,7 +307,6 @@ export const StepUpActSchema = z.enum(STEP_UP_ACT_NAMES).transform(name => polic
  */
 export const STEP_UP_ACTS_EVERY_CALLER = [
   STEP_UP_ACTS.addTwoFactorKey,
-  STEP_UP_ACTS.approveTaskPlan,
   STEP_UP_ACTS.approveSignInRule,
   STEP_UP_ACTS.approvePasteRule,
   STEP_UP_ACTS.allowProfileTargets,
@@ -339,7 +334,6 @@ const stage = <const P extends string>(prefix: P, words: string) =>
 
 /** The staged subjects every-caller acts are bound to (today's stage id schemas, same prefixes). */
 export const TwoFactorStageIdSchema = stage('st', '2FA key');
-export const TaskPlanStageIdSchema = stage('tps', 'task-plan approval');
 export const SignInRuleStageIdSchema = stage('srs', 'standing rule');
 export const PasteRuleStageIdSchema = stage('prs', 'paste rule');
 /**
@@ -361,7 +355,6 @@ export const PluginApprovalSubjectSchema = z.custom<`${string}@${string}`>(
 /** Today's `STEP_UP_SUBJECTS`: one kind of stage per every-caller act. */
 export const STEP_UP_SUBJECTS = {
   'add-2fa-key': TwoFactorStageIdSchema,
-  'approve-task-plan': TaskPlanStageIdSchema,
   'approve-sign-in-rule': SignInRuleStageIdSchema,
   'approve-paste-rule': PasteRuleStageIdSchema,
   'allow-profile-targets': PasteRuleStageIdSchema,

@@ -1231,7 +1231,7 @@ const ARM_PAGEHIDE =
   'function () { const doc = this.ownerDocument; const view = doc && doc.defaultView; if (!view) return false; const set = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, "value")?.set; if (!set) return false; const node = this; const empty = () => { for (const input of doc.querySelectorAll("input")) if (String(input.type).toLowerCase() === "password") set.call(input, ""); if (node instanceof HTMLInputElement) set.call(node, ""); }; view.addEventListener("pagehide", empty, { capture: true }); return true; }';
 
 /**
- * A GRANT FILL ARMS ITS `pagehide` CLEAR before its write, as a call of its own (docs/input-requests.md, "Task plan
+ * A GRANT FILL ARMS ITS `pagehide` CLEAR before its write, as a call of its own (docs/input-requests.md, "Standing rule
  * fills"). The page is checked against `expected` exactly as a write is; then each named field that is a password input
  * gets the listener from the trusted world. Anything off (another document, a node that changed, a field that is not a
  * password input, a world that won't hold it) is `refused`, and the daemon then types nothing. No value is involved.
@@ -1448,7 +1448,7 @@ const nodeGone = (error: unknown): boolean =>
   error instanceof Error && /no node (with given id )?found/iu.test(error.message);
 
 /**
- * A GRANT FILL'S CHECK BEFORE ITS PAGE HOLD ENDS (docs/input-requests.md, "Task plan fills"): is a password it typed still
+ * A GRANT FILL'S CHECK BEFORE ITS PAGE HOLD ENDS (docs/input-requests.md, "Standing rule fills"): is a password it typed still
  * sitting in a field? A closed page, another document, or a node DevTools says is gone holds nothing (`moved`). A field
  * that still holds a value is emptied (`cleared`). Every other failure on the same document (a frame whose session is
  * missing, any other DevTools error) is `unknown`, which the daemon reads as a stop. The job names nodes only.

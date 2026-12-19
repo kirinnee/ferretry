@@ -117,6 +117,8 @@ export const REMOVED_OWNER: Record<string, string> = {
   G174: 'skills',
   G168: 'access',
   P67: 'gate',
+  G87: 'gate',
+  G88: 'gate',
   P129: 'access',
   I181: 'accounts',
   I189: 'accounts',
@@ -391,16 +393,10 @@ export const OPEN_CLAUSES: Record<string, string> = {
 /**
  * Appendix D rows the ledger splits into one row per ROUTE (lead ruling guarantees-reown: each route is owned by the
  * plugin that serves it, and each has its own test named with its id). The appendix keeps its one row; the ledger
- * (`guarantees.tsv`) carries these instead, so the appendix totals (1,215 = 1,155 + 26 + 34) still hold.
+ * (`guarantees.tsv`) carries these instead, so the appendix totals (1,215 = 1,153 + 26 + 36) still hold.
  */
 export const ROW_SPLITS: Record<string, readonly { id: string; owner: string; route: string; what: string }[]> = {
   G128: [
-    {
-      id: 'G128a',
-      owner: 'accounts',
-      route: 'POST /v1/ferrets/:ferretId/task-plans/:planId/revoke',
-      what: 'plan revoke',
-    },
     { id: 'G128b', owner: 'accounts', route: 'POST /v1/sign-in-rules/:id/narrow', what: 'sign-in rule narrow' },
     { id: 'G128c', owner: 'accounts', route: 'DELETE /v1/sign-in-rules/:id', what: 'sign-in rule revoke' },
     {
@@ -446,7 +442,7 @@ export function parseAppendixD(markdown: string): { rows: Row[]; gaps: number; s
   const start = markdown.indexOf('## Appendix D.');
   const d2 = markdown.indexOf('#### D.2');
   const body = markdown.slice(start, d2);
-  const stated = { total: 1215, kept: 1155, split: 26, removed: 34 };
+  const stated = { total: 1215, kept: 1153, split: 26, removed: 36 };
   let doc = '';
   const rows: Row[] = [];
   for (const line of body.split('\n')) {
@@ -554,7 +550,7 @@ if (import.meta.main) {
   const st = { kept: 0, split: 0, removed: 0 };
   for (const r of parsed.rows) st[r.status]++;
   console.log(
-    `appendix rows ${parsed.rows.length} (stated 1215); kept ${st.kept}/1155 split ${st.split}/26 removed ${st.removed}/34; declared gaps ${gaps} (stated 161); ledger rows ${rows.length} (${rows.length - parsed.rows.length} more from ROW_SPLITS)`,
+    `appendix rows ${parsed.rows.length} (stated 1215); kept ${st.kept}/1153 split ${st.split}/26 removed ${st.removed}/36; declared gaps ${gaps} (stated 161); ledger rows ${rows.length} (${rows.length - parsed.rows.length} more from ROW_SPLITS)`,
   );
   console.log('ids unique:', new Set(rows.map(r => r.id)).size === rows.length);
   console.log(

@@ -1073,21 +1073,6 @@ export type AgendaInputRef = z.infer<typeof AgendaInputRefSchema>;
 export const AgendaAskRefSchema = z.looseObject({ kind: z.string() });
 
 /**
- * The paste plan a card presents (docs/secure-copy.md): a ferret's planned pastes, answered with the plan's own
- * Allow and Decline, which only the owner's plan route carries. Only the daemon raises one.
- */
-const AgendaCopyPlanRefSchema = z.strictObject({ planId: z.string().regex(/^[0-9a-f]{32}$/u) });
-export type AgendaCopyPlanRef = z.infer<typeof AgendaCopyPlanRefSchema>;
-
-/**
- * The task plan a card presents (task-plan.ts, docs/secure-copy.md): a ferret's planned sign-ins and pastes, answered
- * by the plan's own ticks, picks and passkey, which only the owner's plan routes carry. Only the daemon raises one. An
- * app from before task plans drops the ref and reads the task's `copyPlan`, or the daemon's words, instead.
- */
-const AgendaTaskPlanRefSchema = z.strictObject({ planId: z.string().regex(/^[0-9a-f]{32}$/u) });
-export type AgendaTaskPlanRef = z.infer<typeof AgendaTaskPlanRefSchema>;
-
-/**
  * The approve-on-phone card an `info` item presents (phone-approval.ts): nothing typed, nothing of the ferret's shown,
  * answered by the owner's phone and settled only by what the daemon sees. Only the daemon raises one. An app from
  * before these tasks drops the ref and shows a plain info task with the daemon's subject, which holds no number.
@@ -1364,10 +1349,6 @@ const AgendaItemBaseShape = {
   offerClose: z.literal(true).optional(),
   /** The input request an `input` card presents; present exactly on that kind (`agendaInputProblems`). */
   input: AgendaInputRefSchema.optional(),
-  /** The paste plan a card presents: the plan's own form answers it, never the generic answer. */
-  copyPlan: AgendaCopyPlanRefSchema.optional(),
-  /** The task plan a card presents: the plan's own form and passkey answer it, never the generic answer. */
-  taskPlan: AgendaTaskPlanRefSchema.optional(),
   /** The approve-on-phone card an `info` item presents; only an `info` item carries one. */
   phoneApproval: AgendaPhoneApprovalRefSchema.optional(),
   /** The board tasks a machine notice lists, each with Open, Start and Close (`AgendaTaskRow`); only the daemon raises them. */

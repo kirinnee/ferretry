@@ -294,8 +294,8 @@ without ever reading it. It is the same input request, with the store as the des
   The live-copy check is asked in that same turn, after those checks and immediately before the commit: a copy
   discarded, expired or captured again after it was opened, even while the write waited behind another writer, ends
   the request as `copy_gone` and changes nothing under NAME.
-- **It needs the secrets grant too.** Allowing a store paste, adding a `secret:` rule and approving a plan
-  item into the store are `terminal` routes, but they change the store, so a governed device also needs
+- **It needs the secrets grant too.** Allowing a store paste and adding a `secret:` rule
+  are `terminal` routes, but they change the store, so a governed device also needs
   `secrets.configure` (or its passkey confirmation), exactly as `POST /v1/secrets` does
   ([grants](grants.md)). A device paired without it cannot overwrite a secret by allowing a paste instead.
 - **Nothing is shown**, so there is no quarantine, and a rule naming the exact NAME pastes unasked, but only
@@ -320,7 +320,7 @@ On screen: Settings › Secure copy › Pastes approved in advance.
 - **A paste rule** allows pastes from a source (`command:<program>`, `browser:<origin>`, `clipboard:<origin>`) to
   a destination (`terminal:<program>`, `browser:<origin>`, `secret:<NAME>`), for one session or any, with an
   optional expiry and count. Only the owner adds or removes one (`fy copy rules add|rm`): every route refuses an
-  agent before it reads a body and the service refuses again. Each add, removal and plan answer is kept in the
+  agent before it reads a body and the service refuses again. Each add and removal is kept in the
   security log as `security.changed`.
 - **Making or widening one needs a passkey for that one rule** (owner decision !A244), from every caller, the
   machine included, like a standing sign-in rule. A rule is **staged** first (`POST /v1/copy-rules/stages`,
@@ -387,169 +387,9 @@ profile on`) is listed for every paired device under Settings › Secure copy �
   anything, and a rule for one matches whatever arguments the ferret gives it.
 - **The secret store is never written by a rule** unless that rule names the exact secret NAME: `secret:<NAME>`
   has no pattern and no wildcard, so a rule for `VERCEL_TOKEN` never writes `VERCEL_TOKEN_2`.
-- **A plan**: `secure.preapprove` raises ONE input listing the pastes the agent plans, each with its route and
-  the agent's reason (shown as its words). The owner allows some or all with `fy plan approve <id> 1 3`
-  (`fy copy plan approve` is the same command; none declines; it stages and waits for the passkey in the app like any
-  plan), or ticks them on the input, a permission input whose own Allow and Decline answer it (the
-  generic agenda answer is refused). Each allowed item becomes a rule for that session allowing one paste until
-  the plan's expiry, which the input states (two hours by default, a day at most: a longer route is the owner's to add as a
-  rule). Two answers arriving together make the rules once. Closing the input approves nothing. A paste plan is now a
-  [sign-in plan](#sign-in-plans) of paste lines only, answered the same way: allowing any line needs the plan's bound
-  passkey (owner ruling on !A244), and the old one-step `POST …/copy-plans/:pid/approve` only declines now (a tick is
-  `409 needs_passkey`).
-- **A plan's rules live in memory only.** They are kept apart from the owner's own rules, never written to the rules
-  file, and end with their plan: at its expiry, when it is revoked, and when its session ends. A restart forgets them,
-  so those pastes ask again. Plan rules a store from before this change still holds are dropped when the daemon reads it.
-  The owner's rules and the plans' pastes share one cap of 50, so the rules listing always fits.
 - **The rules file** (`<state>/secure-copy/rules.json`) holds the owner's own rules (made in Settings or with
   `fy copy rules`) and the profile-targets setting: routes, counts and one switch, never a value. These stay on disk
   across a restart. One that cannot be read is NO rules: every paste then asks the owner.
-
-<a id="task-plans"></a>
-
-### Sign-in plans
-
-> **The app draws the sign-in plan, and the daemon reports `task-plan.1`.** The daemon raises, resolves, stages,
-> approves and revokes plans (`packages/daemon/src/lib/task-plans/`); the app shows the input
-> (in the Accounts app, `packages/plugins/accounts/app/features/secure-copy/`) and the shared matcher fills under an approved line
-> ([input requests › Sign-in plan fills](input-requests.md#sign-in-plan-fills-a-sign-in-the-owner-approved-in-advance)).
-> The agent tool `signin_plan` is NOT listed in MCP on 5.0 yet (it returns after merge, M2); once it is, the owner answers with `fy plan` (R3a-3) or on the input.
-> `secure.preapprove` still raises paste-only sign-in plans. An app that doesn't know `task-plan.1` draws a plan with
-> paste lines as the old copy-plan input; on a daemon of this build its Allow is refused (`409 needs_passkey`), and its
-> Decline still works.
-
-A sign-in plan widens the paste plan. One input holds up to 10 lines, each with 1–5 uses (1 by default), for 2 hours
-by default (5 minutes to 1 day). A line is one of three kinds:
-
-- a **sign-in** (`kind: sign-in`): Ferretry types an account's username and password on a page, and a code only
-  with its own tick;
-- a **terminal sign-in** (`kind: terminal-sign-in`): the account's password typed into `sudo`, `su` or `doas`.
-  Other programs read their environment and config files, which the ferret controls, so Ferretry can't prove where
-  they send the password. A line for one is `unavailable` (`tool-not-covered`);
-- a **paste** (`kind: paste`): today's planned paste.
-
-The rules the contract fixes:
-
-- **A line names only what the owner saved.** That is a sign-in id (`si_…`), or a host or `tool@host` the owner
-  already saved, as a lookup key. A line never carries an origin, a URL, a program path or a value. Two lines for
-  one sign-in are refused. The daemon resolves each line against Accounts and draws the input from what it found.
-- **The owner only narrows.** They tick lines and pick one of the daemon's candidate accounts (needed when there
-  are two or more). They tick codes only where the ferret asked for them and the account can make them. They can't
-  raise uses, lengthen the plan or add a field (`taskPlanSelection`). One account can be ticked on only one line, even when one
-  line named it and another reached it through a site picker; otherwise their uses would add up.
-- **Any ticked sign-in line needs a passkey, at the machine too.** The act is `approve-task-plan`, asked of every
-  caller. Its proof is bound to `taskPlanApprovalSubject(stage, canonical)`:
-  `sha256("ferretry.task-plan.v1\0" + stage + "\0" + sha256(canonical))`. `canonical` is the RFC 8785 JSON of the
-  plan id, its session, its expiry and every ticked line with its pins: the account's immutable key, the login
-  domains (or `tool@host`), the recipe version and the field identities with history. A change to any one of them
-  changes the subject. A plan record with an approved sign-in line and no passkey answer, or a passkey answer from
-  the machine itself, doesn't parse. Whatever the daemon resolved, the bytes bind a page line only to web hosts and a
-  terminal line only to `sudo`, `su` or `doas`. A selection of paste lines only needs the same passkey (owner ruling
-  on !A244): any ticked line, paste or sign-in, is staged and bound.
-- **The ferret learns nothing about secret fields.** Its view (`taskPlanAgentView`) has each line's state, the
-  picked account's name and uses left. It has no `can`, `history`, flags, reasons or code tick. When a plan doesn't
-  fill an input, the ferret gets one sentence for every reason. The owner's input gets the reason as a fixed sentence
-  (`grantMissLine`).
-- **The old tool keeps working.** `secure.preapprove { items }` reads as a sign-in plan of one-use paste lines
-  (`taskPlanCallOf`). Its answer is projected back to the old plan shape (`copyPlanOf`). An old item number is
-  never a line number: `taskPlanLineOfCopyItem` maps it back, so "approve item 0" can't land on a sign-in line.
-- **The app ships first.** An input a plan fills carries a `plan` actor and a `preapproval` note, and an
-  older app's strict parse refuses them. So the daemon reports `task-plan.1` only because the app draws the plan
-  input; a machine whose daemon doesn't report it gets today's copy-plan input and no fills.
-
-#### The sign-in plan in the app
-
-The input is drawn only from the `taskPlan` ref the daemon sets on the agenda item (`AgendaItem.taskPlan`), never from
-a ferret's words: a plain item with the same text is a plain item.
-
-- **Lines, grouped by account.** Each line says what it does and for how many uses, with the ferret's reason small
-  beneath. **No line starts ticked**, and a line with several accounts can't be ticked until one is picked.
-- **Colour means a risk.** A `sudo`, `su` or `doas` line is red ("root on <host>"); an account with no history here is
-  amber. Ticking the automatic 2FA code is red with the login-code warning; the tick is hidden when the ferret didn't
-  ask for a code, hidden until an account is picked on a picker line, and disabled ("No automatic codes for this
-  account") when the picked account can't make them. A disabled Allow says why ("Tick at least one line…").
-- **"You'll still be asked."** Every sign-in plan lists what a plan never covers, from the one protocol list a rule sheet
-  shares (`stillAskedFor('plan')`): push approvals, security keys and passkeys, captchas, sign-ins not in Accounts or
-  through another account, a paste that would replace a secret the store already holds, ssh, scp, npm or docker login,
-  gh and any program but `sudo`, `su` and `doas`, SMS and email codes, and anything after a line stopped.
-- **The honest-client line**, on every sign-in plan: "This stops misuse through a ferret's tools and page text; it can't
-  stop a ferret that reads Ferretry's own files."
-- **The passkey.** A sign-in tick asks the daemon to stage the selection, then runs the `approve-task-plan` passkey bound
-  to that stage. The dialog lists the DAEMON's `summary` lines under "This approves exactly:", never text a ferret
-  wrote. Dismissing the passkey drops the stage (`DELETE …/approval/:stage`); nothing is approved.
-- **Staged at the machine.** A selection `fy plan approve` made shows on the same input as "Asked at the machine by
-  `fy` at HH:MM: lines 1, 3. If you didn't just run this, Deny." with _Confirm with passkey_ and _Deny_, and every warning the
-  ticked lines would carry (root, no history, a code). The list is the daemon's own summary of that stage. Only a stage
-  the machine made is shown this way. A merged passkey prompt (several acts at once) never claims to cover "exactly
-  what is listed, once": only a prompt bound to one act says so.
-- **Approved, settled, stopped.** An approved line shows its uses left and when it ends, with _Revoke_ per line and
-  for the plan. A plan that is declined, expired, revoked or ended says so in one line. The approved input and Settings name the account
-  each line was approved for and flag a ticked code; every settled input keeps the honest-client line, and "Answered at"
-  is the time the owner answered.
-- **A device without `secrets.use`** can't read the plan: the input says so once, stops retrying, and keeps the paste-plan
-  input for the item's `copyPlan`.
-- **At the machine, `fy plan ls`** prints each line with the same flags under it, in the protocol's words: a terminal
-  line's root (`taskPlanRootWords`, "this gives the ferret root on kirin-box"), a code the ferret asked for
-  (`AUTOMATED_CODE_WARNING`, said as "with --totp N: …" while the line waits) and a first fill
-  (`TASK_PLAN_FIRST_FILL_WORDS`), then the honest-client line. `fy plan approve <id> <lines> --totp N` ticks a code
-  only with `--i-understand-one-factor`, the same rule and words as `fy rules` (`AUTOMATED_CODE_ACK_WORDS` is its
-  help); either flag without the other is refused before anything is read.
-- **Settings › Secure copy › Sign-in plans** lists the live plans with the same revoke. **A link opens an input:**
-  `<app>/#agenda/<id>?session=<sid>` (printed by `fy plan approve`, and opened by `--open`) goes to that agenda item on
-  the machine that runs the session. The fragment never reaches a daemon; it only picks the input.
-- **Names come from the secrets-gated routes only.** Account labels and usernames reach the app through the plan
-  routes, which also need `secrets.use`; a device denied the accounts sees none of them.
-
-#### How a plan is raised and answered
-
-- **Raised by the ferret, drawn by the daemon.** `TaskPlanService.propose` takes the call's lines and expiry and
-  nothing else: no page, no terminal, no facts. Each line is resolved against Accounts: a named sign-in is that one
-  account ("Ferret chose this"); a site or `tool@host` lists every password sign-in saved for it (at most 8), with
-  the owner's own default for the project, folder or site preselected (never the ferret's hint) or nothing. A line is
-  `unavailable` when it is not in Accounts, signs in through a provider ("ClickUp via Google"), or is a terminal tool
-  other than `sudo`, `su` or `doas`. Two lines that resolve to one sign-in, or a sign-in of the other kind, are
-  refused with no input. The ferret's reason is masked by the vault redactor before it is kept, shown or audited.
-  At most 3 plans wait and 3 are in force per session, and a session raises at most 6 an hour. A proposal takes its
-  place against these caps before it awaits anything, so proposals sent together can't all pass; a refused one gives
-  its place back.
-- **One input, raised only by the daemon.** The input carries the `taskPlan` ref (and the paste-plan ref when the plan
-  has paste lines, so an older app answers those as it always did). A ferret's agenda add has no field for either,
-  and the agenda refuses a plain answer to the input (`use_input_form`): only the plan routes answer it. Every input
-  says: "This stops misuse through a ferret's tools and page text; it can't stop a ferret
-  that reads Ferretry's own files."
-- **Stage, passkey, commit.** `POST /v1/ferrets/:ferretId/task-plans/:planId/approval` with the ticks and picks. Nothing
-  ticked declines the plan, at once and with no passkey. Any ticked line, a paste line included (owner ruling on
-  !A244), is STAGED (`201`, `{ stage: "tps_…", summary, expiresAt }`): the daemon snapshots its pins from Accounts now (a
-  sign-in removed, moved to another account or with other login domains than the input showed is refused) and holds
-  the canonical bytes for 2 minutes. One stage per plan: a new one drops the old. The app runs the passkey for
-  `approve-task-plan` with the stage as its subject (`POST /v1/step-up/options` binds the challenge to that
-  stage's subject; an unknown or finished stage is `404 stage_not_found`), then sends
-  `POST …/approval/:stage/commit`. The commit takes only a fresh proof for that act bound to THAT stage's subject,
-  once; without one it answers the ordinary step-up demand. It never reads the grants, an unlock or
-  `stepUpOnActions`, so the machine's token can never commit a sign-in line. All or nothing: the plan's paste rules
-  and its sign-in grants are made together, or the plan stays pending. No device with a passkey: `409
-passkey_required` ("Add a passkey in Settings › Security first"); only declining works without one.
-- **At the machine.** `fy` stages the same way, then `POST …/approval/:stage/confirm-in-app` shows the selection on
-  the plan's OWN input (`machineStage`) for the passkey in the app; no second input is raised. Only a stage the machine
-  made can be shown this way, so "Asked at the machine" is always true; a paired device commits its own stage directly. `GET …/approval/:stage`
-  answers `waiting`, `approved`, `denied` or `expired`, and carries `codes`: the staged lines that also type the
-  6-digit code, so the app's red code warning never depends on the (clipped) summary text. The machine reads and drops only the stages it made; a
-  paired device, where the passkey lives, answers any. `DELETE …/approval/:stage` drops one, approving nothing.
-- **Revoke, one tap, no passkey.** `POST …/task-plans/:pid/revoke` with `{ lines }` ends those lines, or every line
-  with none; a plan still waiting is declined whole. Its pastes and grants go at once. A plan also ends at its
-  expiry and when its session ends, its input closed. Plans live in RAM: a restart forgets them, their pastes and
-  their grants. No route edits a plan; more lines are a new plan.
-- **Owner only, twice.** Every plan route is `caller: 'person'`, so a ferret's session credential is refused
-  `owner_only` before a body is read; the service refuses an agent caller again. `GET /v1/task-plans` and
-  `GET …/task-plans/:pid` are the owner's reads. A plan names your accounts (labels, usernames, places), so every
-  route that answers a plan or a stage's summary also needs `secrets.use`, as `GET /v1/accounts` does.
-- **The kept paste-plan routes** answer from sign-in plans: `GET /v1/copy-plans` lists the waiting plans with paste
-  lines, as paste plans of those lines only, and `POST …/copy-plans/:pid/approve { items }` reads each item through
-  `taskPlanLineOfCopyItem`. An item a plan doesn't have is `400`; a sign-in line can never be ticked this way.
-- **Audit, never a value.** The service writes `security.changed` itself: `task-plan-raised` (one record per line:
-  its kind, uses, sign-in or route and the masked reason), `task-plan-answered` (who, the proof, the expiry, the lines
-  allowed and declined), `task-plan-line-approved` (one per allowed line: the sign-in, account, fields and uses) and
-  `task-plan-ended` (`revoked`, `expired` or `session-ended`). A restart writes nothing.
 
 ### Standing sign-in rules
 
@@ -560,8 +400,7 @@ That is `SIGN_IN_RULE_HONEST_LIMIT`, verbatim, the honest-client line of every r
 are described in [secrets › Standing sign-in rules](secrets.md#standing-sign-in-rules). On this screen: the sheet
 starts with nothing ticked when a ferret suggested it, the code needs its own red acknowledgement and is never carried
 over on resume or renew, a terminal rule is password-only with the root warning, and approving always asks for the
-passkey. The owner's input a rule filled says "Filled under your standing sign-in rule on <site>." (the same
-`grantFilledLineFor` sentence a plan fill's history uses); its agenda item closes in a tap fill's words, because every
+passkey. The owner's input a rule filled says "Filled under your standing sign-in rule on <site>." ; its agenda item closes in a tap fill's words, because every
 ferret can read every agenda. A rule that did not apply shows one plain line on the owner's input and none on the
 ferret's.
 
@@ -614,7 +453,7 @@ Settings › Secure copy › "Paste rules may target programs in my own profile"
   kept as `security.changed` (`copy-rule-settings`).
 - **A rule into a shell or an interpreter** (bash, sh, zsh, fish, csh, tcsh, busybox, nu, pwsh, python, pypy, node,
   bun, perl, ruby, php, lua, …) is warned about when you add it (Settings, `fy copy rules add`), on the rule's row,
-  in `fy copy rules ls`, and on a ferret's paste plan input: such a program runs whatever it reads.
+  in `fy copy rules ls`, and on the rule sheet: such a program runs whatever it reads.
 - **GAP: Linux only.** No reading of a macOS process's executable is wired, so nothing is proved through a profile
   there.
 
@@ -626,7 +465,7 @@ Settings › Secure copy › "Paste rules may target programs in my own profile"
 - **Masking is best effort.** A value printed differently (cut, wrapped, encoded) is not recognised. A
   fragment of the value in a failed command's stderr is not masked.
 - **`clean` is not a proof.** The transcript check reads the file's end and matches the value whole.
-- **Owner-only is an honest-client rule.** Allowing a paste, adding a rule and answering a plan refuse a caller
+- **Owner-only is an honest-client rule.** Allowing a paste and adding a rule refuse a caller
   that says it is a ferret, as every route under the admin token does ([input requests](input-requests.md)). A
   ferret that clears its own session variables and reads the admin token is taken for the owner, and since
   allowing a paste needs no value and no terminal, that is one command. It gains no more than the

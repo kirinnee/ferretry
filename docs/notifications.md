@@ -59,16 +59,15 @@ counts toward a stop or a deadline while it sleeps.
 ### Quiet inputs: filled in advance, never buzzed
 
 An input that is filled the moment it is raised, under a paste rule the owner approved in advance
-([secure copy](secure-copy.md)), a sign-in plan line ([input requests](input-requests.md#sign-in-plan-fills-a-sign-in-the-owner-approved-in-advance))
+([secure copy](secure-copy.md)),
 or a standing sign-in rule ([input requests](input-requests.md#standing-rule-fills-a-sign-in-the-owner-approved-for-any-ferret)),
 is raised and closed at once: it was never the owner's to answer, so it must not buzz. While the daemon fills it, the
 input is QUIET (`InputRequestService.quietCard`): `AgendaBuzz` leaves it out of the owner's items, so it makes neither
 its deadline push nor a stop. The input on the wire is unchanged; the agenda history shows it closed ("Filled under
-your task plan (line 2) on github.com." for a plan; a rule fill closes in a tap fill's words, and the owner's input
-input says "Filled under your standing sign-in rule on github.com.").
+your standing sign-in rule on github.com."; a rule fill closes in a tap fill's words).
 
 When the fill does not happen after all (a check missed, the write typed nothing), the input stops being quiet and the
-daemon adds one line to its context ("A task plan line didn't apply here, so you're asked as usual."). That edit is a
+daemon adds one line to its context ("A paste rule you approved didn't apply here, so you're asked as usual."). That edit is a
 daemon move, so the board settles at once and the input makes its one push, as any input does. The line is the
 same whatever went wrong: the reason is on the owner's input only.
 
@@ -549,21 +548,21 @@ recorded push errored or reached no device, plus a `notification log` note for s
 
 ## Every automatic push, and why it stays or goes
 
-| Path                                                 | Where                                       | Decision                                                                                                                      |
-| ---------------------------------------------------- | ------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| A ferret stops on the owner                          | daemon `AgendaBuzz` → `NotificationService` | **The** push. One per stop, grouped. See above.                                                                               |
-| An item's `neededBy` comes near                      | daemon `AgendaBuzz`                         | **One push** per item. Never for a quiet input (filled under a paste rule, a task plan line or a standing rule at its raise). |
-| A notice with `--ping`                               | `fy notify --ping`                          | **One push** per notice.                                                                                                      |
-| A sign-in to approve on the phone                    | daemon `PhoneApprovalService`               | **One push** at the raise and one per new number read (at most four), high inside the caps.                                   |
-| An item is created, edited, surfaced or answered     | daemon                                      | **Never pushed.** Inbox badge only. (The per-turn grouped push, the surfaced push and the more-info push are retired.)        |
-| A pushed item is handled, rests, sleeps or is opened | daemon `AgendaAlertClearer`                 | **One clear** per push: its line comes down on every device, content-free (see When an alert is cleared).                     |
-| A notice without `--ping`                            | `fy notify`                                 | **Never pushed.** Inbox badge only.                                                                                           |
-| Enrolment confirmation                               | daemon `PushService.register`               | Kept. One push, only to the browser that just enrolled.                                                                       |
-| A new device was paired                              | daemon audit log                            | Kept. This is a security alert.                                                                                               |
-| A harness parks on its own prompt                    | daemon `HarnessPromptAgenda`                | **An item** like any other: it buzzes through a stop, not by itself.                                                          |
-| A session starts, finishes or idles                  | daemon                                      | Never pushed on its own (a stop is idle **with** an item waiting).                                                            |
-| `failed` / `stalled` / `kill_failed`                 | PWA page watcher                            | Kept. A dead ferret cannot raise an item.                                                                                     |
-| Notifications a device's own filter hides            | push worker                                 | Kept as one quiet, silent line per machine (a push that shows nothing gets a subscription revoked). Carries the mark.         |
+| Path                                                 | Where                                       | Decision                                                                                                               |
+| ---------------------------------------------------- | ------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| A ferret stops on the owner                          | daemon `AgendaBuzz` → `NotificationService` | **The** push. One per stop, grouped. See above.                                                                        |
+| An item's `neededBy` comes near                      | daemon `AgendaBuzz`                         | **One push** per item. Never for a quiet input (filled under a paste rule or a standing rule at its raise).            |
+| A notice with `--ping`                               | `fy notify --ping`                          | **One push** per notice.                                                                                               |
+| A sign-in to approve on the phone                    | daemon `PhoneApprovalService`               | **One push** at the raise and one per new number read (at most four), high inside the caps.                            |
+| An item is created, edited, surfaced or answered     | daemon                                      | **Never pushed.** Inbox badge only. (The per-turn grouped push, the surfaced push and the more-info push are retired.) |
+| A pushed item is handled, rests, sleeps or is opened | daemon `AgendaAlertClearer`                 | **One clear** per push: its line comes down on every device, content-free (see When an alert is cleared).              |
+| A notice without `--ping`                            | `fy notify`                                 | **Never pushed.** Inbox badge only.                                                                                    |
+| Enrolment confirmation                               | daemon `PushService.register`               | Kept. One push, only to the browser that just enrolled.                                                                |
+| A new device was paired                              | daemon audit log                            | Kept. This is a security alert.                                                                                        |
+| A harness parks on its own prompt                    | daemon `HarnessPromptAgenda`                | **An item** like any other: it buzzes through a stop, not by itself.                                                   |
+| A session starts, finishes or idles                  | daemon                                      | Never pushed on its own (a stop is idle **with** an item waiting).                                                     |
+| `failed` / `stalled` / `kill_failed`                 | PWA page watcher                            | Kept. A dead ferret cannot raise an item.                                                                              |
+| Notifications a device's own filter hides            | push worker                                 | Kept as one quiet, silent line per machine (a push that shows nothing gets a subscription revoked). Carries the mark.  |
 
 ## GAPs
 

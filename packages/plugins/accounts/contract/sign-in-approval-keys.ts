@@ -11,9 +11,6 @@ const NAMESPACE = 'accounts.';
 /** The ask a ref's card is raised under. `identity-relink` carries WHEN it was forgotten too (see {@link identityRelinkKey}). */
 export function signInApprovalKey(ref: Exclude<SignInApprovalRef, { kind: 'identity-relink' }>): string {
   switch (ref.kind) {
-    case 'task-plan':
-    case 'copy-plan':
-      return `${NAMESPACE}${ref.kind}:${ref.planId}`;
     case 'rule-suggestion':
       return `${NAMESPACE}${ref.kind}:${ref.suggestion}`;
     case 'rule-suspended':
@@ -60,9 +57,6 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
   const first = ids[0] ?? '';
   const candidate: unknown = (() => {
     switch (kind) {
-      case 'task-plan':
-      case 'copy-plan':
-        return { kind, planId: first };
       case 'rule-suggestion':
         return { kind, suggestion: first };
       case 'rule-suspended':

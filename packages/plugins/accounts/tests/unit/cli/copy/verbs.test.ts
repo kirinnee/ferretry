@@ -20,7 +20,7 @@ afterEach(() => {
   }
 });
 
-/** Every copy and plan verb, driven through the real CLI half over a client that records each call it is asked for. */
+/** Every copy verb, driven through the real CLI half over a client that records each call it is asked for. */
 
 const RULE_ID = 'a1b2c3d4'.padEnd(32, '0');
 const RULE = {
@@ -40,28 +40,6 @@ const STAGED = {
   runsAnything: false,
   expiresAt: '2026-10-31T12:02:00.000Z',
 };
-const PLAN_ID = 'feedbeef'.padEnd(32, '0');
-const PLAN = {
-  v: 1,
-  id: PLAN_ID,
-  sessionId: 's1',
-  agendaItemId: 'A9',
-  lines: [
-    {
-      kind: 'paste',
-      line: 0,
-      uses: 1,
-      why: 'the deploy token',
-      state: 'waiting',
-      from: { kind: 'command', program: 'gh' },
-      to: { kind: 'terminal', program: 'vercel' },
-    },
-  ],
-  state: 'pending',
-  raisedAt: '2026-11-01T12:00:00.000Z',
-  expiresAt: '2026-11-01T14:00:00.000Z',
-};
-const PLAN_STAGE = `tps_${'a'.repeat(24)}`;
 
 function world(options: { fail?: { status: number; code: string } } = {}) {
   const calls: { route: string; init?: { params?: unknown; query?: unknown; body?: unknown } }[] = [];
@@ -88,34 +66,6 @@ function world(options: { fail?: { status: number; code: string } } = {}) {
           return { ...STAGED, state: 'approved', rule: RULE_ID };
         case 'DELETE /v1/copy-rules/:ruleId':
           return { removed: true };
-        case 'GET /v1/accounts/plans':
-          return { plans: [PLAN] };
-        case 'POST /v1/ferrets/:ferretId/task-plans/:planId/approval':
-          return {
-            outcome: 'staged',
-            staged: {
-              stage: PLAN_STAGE,
-              plan: PLAN_ID,
-              lines: [0],
-              codes: [],
-              summary: ['Paste what gh prints into vercel'],
-              expiresAt: '2026-11-01T12:02:00.000Z',
-            },
-          };
-        case 'POST /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage/confirm-in-app':
-          return { stage: PLAN_STAGE, plan: PLAN_ID, agendaItemId: 'A9' };
-        case 'GET /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage':
-          return {
-            stage: PLAN_STAGE,
-            plan: PLAN_ID,
-            lines: [0],
-            codes: [],
-            summary: ['Paste'],
-            expiresAt: '2026-11-01T12:02:00.000Z',
-            state: 'approved',
-          };
-        case 'POST /v1/ferrets/:ferretId/task-plans/:planId/revoke':
-          return { ...PLAN, state: 'revoked' };
         default:
           throw new Error(`unexpected route ${route}`);
       }
@@ -130,7 +80,7 @@ function world(options: { fail?: { status: number; code: string } } = {}) {
   });
   const run = async (verb: string, invocation: VerbInvocation) =>
     await (half.verbs as Record<string, (invocation: VerbInvocation) => Promise<number>>)[verb]!(invocation);
-  return { calls, out, err, run };
+  return { calls, out, err, run, verbs: half.verbs as Record<string, unknown> };
 }
 
 const VERBS: readonly [string, VerbInvocation, readonly string[]][] = [
@@ -143,28 +93,6 @@ const VERBS: readonly [string, VerbInvocation, readonly string[]][] = [
   ],
   ['copy rules profile', { args: ['off'], options: {} }, ['PUT /v1/copy-rules/settings']],
   ['copy rules rm', { args: ['a1b2'], options: {} }, ['GET /v1/copy-rules', 'DELETE /v1/copy-rules/:ruleId']],
-  ['copy plan ls', { args: [], options: {} }, ['GET /v1/accounts/plans']],
-  [
-    'copy plan approve',
-    { args: ['feed', '1'], options: {} },
-    ['GET /v1/accounts/plans', 'POST /v1/ferrets/:ferretId/task-plans/:planId/approval'],
-  ],
-  [
-    'copy plan revoke',
-    { args: ['feed', '1'], options: {} },
-    ['GET /v1/accounts/plans', 'POST /v1/ferrets/:ferretId/task-plans/:planId/revoke'],
-  ],
-  ['plan ls', { args: [], options: { session: 's1' } }, ['GET /v1/accounts/plans']],
-  [
-    'plan approve',
-    { args: ['feed', '1'], options: {} },
-    ['GET /v1/accounts/plans', 'POST /v1/ferrets/:ferretId/task-plans/:planId/approval'],
-  ],
-  [
-    'plan revoke',
-    { args: ['feed'], options: {} },
-    ['GET /v1/accounts/plans', 'POST /v1/ferrets/:ferretId/task-plans/:planId/revoke'],
-  ],
 ];
 
 for (const [verb, invocation, routes] of VERBS) {
@@ -176,16 +104,6 @@ for (const [verb, invocation, routes] of VERBS) {
     expect(w.calls.map(call => call.route)).toEqual(expect.arrayContaining([...routes]));
   });
 }
-
-it('V-0199 plan ls asks only for the named session, and plan approve names the ferret in the path', async () => {
-  const w = world();
-  await w.run('plan ls', { args: [], options: { session: 's1' } });
-  expect(w.calls[0]).toEqual({ route: 'GET /v1/accounts/plans', init: { query: { session: 's1' } } });
-  await w.run('plan approve', { args: ['feed', '1'], options: {} });
-  const staged = w.calls.find(call => call.route === 'POST /v1/ferrets/:ferretId/task-plans/:planId/approval');
-  expect(staged?.init?.params).toEqual({ ferretId: 's1', planId: PLAN_ID });
-  expect(JSON.stringify(staged?.init?.body)).not.toContain('commit');
-});
 
 it('V-0199 the owner refusal and a refused call are printed as sentences with exit 1, and no other credential is tried', async () => {
   const w = world({ fail: { status: 403, code: 'owner_only' } });
@@ -205,13 +123,12 @@ it('V-0199 a flag a verb does not take is refused before anything is asked of th
 it('V-0199 a ferret pane cannot run the owner commands, and nothing is asked of the daemon', async () => {
   process.env.FY_SESSION_ID = 's-in-a-pane';
   const w = world();
-  expect(await w.run('plan ls', { args: [], options: {} })).toBe(1);
+  expect(await w.run('copy rules ls', { args: [], options: {} })).toBe(1);
   expect(w.err.join('')).toContain(OWNER_COMMAND_REFUSAL);
   expect(w.calls).toEqual([]);
 });
 
-it('V-0351 plan approve staging never commits: the CLI has no commit route to call', async () => {
+it('V-0199 the plan verbs are gone: the half answers none of them', () => {
   const w = world();
-  await w.run('plan approve', { args: ['feed', '1'], options: {} });
-  expect(w.calls.map(call => call.route).some(route => route.endsWith('/commit'))).toBe(false);
+  expect(Object.keys(w.verbs).filter(name => /(^|\s)plan(\s|$)/u.test(name))).toEqual([]);
 });

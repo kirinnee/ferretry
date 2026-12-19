@@ -49,5 +49,5 @@ test('G95 carries its unmounted clause as OPEN, and a G128 row no longer claims 
   expect(g95?.notes).toContain('OPEN');
   expect(g95?.notes).toContain('StepUpDialog');
   expect(g95?.notes).toContain('integration fixture');
-  expect(rows.find(row => row.id === 'G128a')?.guarantee).not.toContain('never held');
+  expect(rows.find(row => row.id === 'G128b')?.guarantee).not.toContain('never held');
 });

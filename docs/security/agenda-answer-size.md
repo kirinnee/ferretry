@@ -13,17 +13,16 @@ source) — in the words it has now and in every wording its edit history kept (
 behind when you reword an open input; the one-item read keeps them) — and no pairing code, token, secret value or pane, page or vault text has a field in them. These stay in, each
 accepted on purpose:
 
-- **Opaque ids** (an input, plan, 2FA-stage or phone-approval id): they authorise nothing, since acting on one needs your
+- **Opaque ids** (an input, 2FA-stage or phone-approval id): they authorise nothing, since acting on one needs your
   own unlocked credential, and every ferret can already read them.
-- **Names a ferret supplied in a sign-in or paste plan** (a program, a site, the secret a paste goes into): the ferret chose
+- **Names a ferret supplied in a paste or sign-in ask** (a program, a site, the secret a paste goes into): the ferret chose
   them, so the list tells an observer nothing the ferret does not already hold.
 - **The digest of a held configuration change** (`confirms.etag`): a digest of a settings file that cannot hold a raw
   secret, and Allow still needs you; the same class as the hashes in the ferret list.
-- **Account and place metadata on an ask** (a paste plan's route names, taken from the line you submitted; a task plan's
-  candidate count, place and fixed reasons a candidate is unavailable; an approve-on-phone ask's place and whether the
+- **Account and place metadata on an ask** (a paste ask's route names, which the ferret itself put in the ask; an approve-on-phone ask's place and whether the
   account is known): the daemon's words about where, and for which account, a sign-in happens, never a credential. Accepted
   because guessing one of them tells an observer a site or an account name, which opens nothing, and the route names are
-  the ones the ferret itself put in the line you submitted.
+  the ones the ferret itself put in the ask.
 - **Your own answers, notes, held replies and form values** on an ask: words you chose to send a ferret, not credentials.
   Nothing asks you to type a password, code or secret there (those go through the input form), so **don't paste one into
   an answer or a reply**.

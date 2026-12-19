@@ -11,9 +11,6 @@ import {
   CopyMetaSchema,
   CopyNameSchema,
   CopyOriginSchema,
-  CopyPlanApproveSchema,
-  CopyPlanItemSchema,
-  CopyPlanSchema,
   CopyRouteFromSchema,
   CopyRouteToSchema,
   CopySourceSchema,
@@ -152,7 +149,7 @@ describe('the secure copy schemas never hold a value', () => {
   });
 });
 
-describe('pasting, rules and plans', () => {
+describe('pasting and rules', () => {
   it("should name a rule's ends by program, origin or exact secret name, and nothing looser", () => {
     should(CopyRouteFromSchema.safeParse({ kind: 'command', program: '/usr/bin/gh' }).success).be.false();
     should(
@@ -170,19 +167,11 @@ describe('pasting, rules and plans', () => {
     ).be.false();
   });
 
-  it('should hold a plan to its item cap and its words to one bounded line', () => {
-    const item = {
-      from: { kind: 'command', program: 'gh' },
-      to: { kind: 'terminal', program: 'vercel' },
-      why: 'token',
-    };
-
-    should(CopyPlanItemSchema.safeParse({ ...item, why: 'two\nlines' }).success).be.false();
-    should(CopyPlanItemSchema.safeParse({ ...item, why: 'x'.repeat(141) }).success).be.false();
-    should(CopyPlanApproveSchema.safeParse({ items: [10] }).success).be.false();
+  it('should refuse a paste rule that still carries a plan key: the rule shape has no plan field', () => {
+    should(Object.keys(PasteRuleSchema.shape)).not.containEql('plan');
   });
 
-  it("should give a rule, a plan and an input request's source no field for a value", () => {
+  it("should give a rule and an input request's source no field for a value", () => {
     const VALUE_LIKE = /^(value|values|token|secret|text|content|data|raw|padded|stdout|digest)$/iu;
     const names = (schema: z.ZodType): string[] => {
       const found: string[] = [];
@@ -196,7 +185,7 @@ describe('pasting, rules and plans', () => {
       return found;
     };
 
-    for (const schema of [PasteRuleSchema, CopyPlanSchema, PasteRuleCreateSchema])
+    for (const schema of [PasteRuleSchema, PasteRuleCreateSchema])
       should(names(schema).filter(name => VALUE_LIKE.test(name))).eql([]);
   });
 });

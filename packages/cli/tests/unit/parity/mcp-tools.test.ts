@@ -31,8 +31,6 @@ const NO_MANIFEST_INPUT = [
   'input_wait',
   'account_hint',
   'account_propose',
-  'signin_plan',
-  'task_plan',
   'secure_copy',
   'secure_list',
   'secure_discard',
@@ -88,12 +86,14 @@ describe('the MCP tool rows against the manifests’ agent tools', async () => {
     }
   });
 
-  it('should declare and list the asking tools Accounts answers (account_propose, signin_plan and its old name task_plan)', () => {
+  it('should declare and list the asking tools Accounts answers (account_propose), and no sign-in plan tool any more', () => {
     const names = declared.map(tool => tool.name);
     const listed = rows.map(row => row.name);
-    for (const name of ['account_propose', 'signin_plan', 'task_plan']) {
-      should(names).containEql(name);
-      should(listed).containEql(name);
+    should(names).containEql('account_propose');
+    should(listed).containEql('account_propose');
+    for (const gone of ['signin_plan', 'task_plan']) {
+      should(names).not.containEql(gone);
+      should(listed).not.containEql(gone);
     }
   });
 
