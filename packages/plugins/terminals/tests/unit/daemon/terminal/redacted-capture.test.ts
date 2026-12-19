@@ -285,6 +285,27 @@ describe('redactCapture pacing and maskedText', () => {
     }
   });
 
+  it('masks a value split over three rows at every slice length, and emits no fragment of it unmasked', async () => {
+    const secret = 'correct-horse-battery-staple';
+    const rows = Array.from({ length: 90 }, (_, at) => ['pw: correct-ho', 'rse-battery-', 'staple done'][at % 3] ?? '');
+    const redaction = redactorOf(secret);
+    const fast = await redaction.read(async scope => await redactWithScope(captureOf(rows), scope));
+    // A clock that moves 1, 3, 9 and 20 ms a call: a yield after every row, every third, or almost never.
+    for (const step of [1, 3, 9, 20]) {
+      let now = 0;
+      const clock = spyOn(performance, 'now').mockImplementation(() => (now += step));
+      try {
+        const slow = await redaction.read(async scope => await redactWithScope(captureOf(rows), scope));
+        should(slow.lines).eql(fast.lines);
+      } finally {
+        clock.mockRestore();
+      }
+    }
+    should(fast.lines.slice(0, 3).map(visible)).eql(['pw: **********', '************', '****** done']);
+    const shown = fast.lines.map(visible).join('');
+    for (const part of ['correct-ho', 'rse-battery-', 'staple']) should(shown).not.containEql(part);
+  });
+
   it('maskedText asks textAsync when the scope has it, and text when it has not', async () => {
     const plain = {
       text: (s: string) => s.replaceAll('hunter2', '[x]'),

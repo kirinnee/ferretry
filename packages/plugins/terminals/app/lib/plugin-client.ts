@@ -16,8 +16,6 @@ import type { TerminalSlotsClient } from '../features/settings/terminal-slots-ap
 import {
   closeSessionTerminal,
   createSessionTerminal,
-  endSessionQuarantine,
-  listSessionQuarantines,
   listSessionTerminals,
   renameSessionTerminal,
   TERMINAL_ROUTES,
@@ -55,8 +53,6 @@ export const pluginTerminalDeckDependencies = (
   attach: async (_daemon, scope, terminalId, handlers) =>
     openPluginStream(client, scope.sessionId, TerminalIdSchema.parse(terminalId), handlers),
   ...(client.feed === undefined ? {} : { onRecovered: recoveredOn(client.feed) }),
-  quarantines: (daemon, scope) => listSessionQuarantines(client, daemon, scope),
-  endQuarantine: (daemon, scope, key) => endSessionQuarantine(client, daemon, scope, key),
   ...host,
 });
 
