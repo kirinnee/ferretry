@@ -21,6 +21,7 @@ import {
 } from './wire.ts';
 
 export * from './catalog-state.ts';
+export * from './evening.ts';
 export * from './oauth-state.ts';
 export * from './repo-files.ts';
 export * from './rules.ts';

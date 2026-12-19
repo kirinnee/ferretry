@@ -45,7 +45,9 @@ import { logSearchOf, type ChatSearchPort } from '../search/chat-search.tsx';
 import { chatReadApi, readQuestion } from './chat-reads.ts';
 import { ChatTurnContext } from './chat-turn-context.ts';
 import { useLiveFerretStream } from './live-ferret-stream.ts';
-import { DRAFT_LINGER_MS, type DraftMemory, type DraftNote, type HeldDraft, withDraft } from './reply-draft.ts';
+import { DRAFT_LINGER_MS, type HeldDraft } from './reply-draft.ts';
+import { type ConversationDrawMemory, drawConversation, emptyDrawMemory } from './conversation-draw.ts';
+import { readSendAnchors, writeSendAnchors } from './send-anchors.ts';
 import { type ChatSession, unreadChatSession } from './chat-session.ts';
 import {
   type ChatRefreshControl,
@@ -58,7 +60,6 @@ import {
   startChatRefresh,
 } from './chat-refresh.ts';
 import type { SendCancel, SendRetry, SendSubmit } from './ledger-message.tsx';
-import { placeLedgerRows } from './ledger-placement.ts';
 import { landedIdsShown, machineShownIds } from './waiting-fold.ts';
 import { type LedgerSendRecord, ledgerFeed, markLedgerUnread, parseLedgerSendsResponse } from './send-ledger.ts';
 import { type AskReply, SessionChatPage } from './session-chat-page.tsx';
@@ -325,28 +326,26 @@ function ChatRoute({ ask, client, daemonId, embedded, ferretId }: ChatRouteProps
     dismiss: dismissSends,
     setExpanded: expandSend,
   } = useSendView(joinedSends);
-  // biome-ignore lint/correctness/useExhaustiveDependencies: `settledTick` re-places the rows when one folds on its own.
-  const placedEntries = useMemo(
-    () => placeLedgerRows(heldEntries ?? entries, joinedSends, Date.now(), sendViewState),
-    [heldEntries, entries, joinedSends, sendViewState, settledTick],
-  );
   /**
    * THE GROWING REPLY: the transcript's rows with the reply draft as the last assistant row while the transcript does not
    * cover it, and the message that covered it stamped with the draft's row id (`reply-draft.ts`). One call decides both, so the
    * draft is gone in the very render its message appears. What covered which draft is remembered per ferret, so the stamp
    * survives every re-read.
    */
-  const draftMemory = useRef<{ readonly ferret: string; readonly memory: DraftMemory }>({
-    ferret: ferretId,
-    memory: new Map<string, DraftNote>(),
-  });
-  // biome-ignore lint/correctness/useExhaustiveDependencies: the clock only says when an ended draft's linger is over.
-  const drawnEntries = useMemo(() => {
-    const known = draftMemory.current.ferret === ferretId ? draftMemory.current.memory : new Map<string, DraftNote>();
-    const drawn = withDraft(placedEntries, draft, known, Date.now());
-    draftMemory.current = { ferret: ferretId, memory: drawn.memory };
-    return drawn.entries;
-  }, [placedEntries, draft, draftClock, ferretId]);
+  const drawMemory = useRef<{ readonly scope: string; readonly memory: ConversationDrawMemory } | null>(null);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: ticks only fold settled notes and expire ended drafts.
+  const conversationRows = useMemo(() => {
+    const scope = `${daemonId}:${ferretId}`;
+    const known =
+      drawMemory.current?.scope === scope ? drawMemory.current.memory : emptyDrawMemory(readSendAnchors(scope));
+    const drawn = drawConversation(heldEntries ?? entries, joinedSends, draft, known, Date.now(), sendViewState);
+    drawMemory.current = { scope, memory: drawn.memory };
+    return drawn;
+  }, [heldEntries, entries, joinedSends, sendViewState, settledTick, draft, draftClock, daemonId, ferretId]);
+  useEffect(() => {
+    writeSendAnchors(`${daemonId}:${ferretId}`, conversationRows.memory.anchors);
+  }, [daemonId, ferretId, conversationRows.memory.anchors]);
+  const drawnEntries = conversationRows.entries;
   /** A row's × — puts one undelivered send away on this device; the daemon's ledger is never told. */
   const dismissSend = useCallback<SendDismiss>(record => dismissSends([record.sendId]), [dismissSends]);
   const toggleSend = useCallback<SendExpand>((record, open) => expandSend(record.sendId, open), [expandSend]);

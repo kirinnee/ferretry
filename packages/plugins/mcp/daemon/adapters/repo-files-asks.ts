@@ -12,7 +12,7 @@ const requestIdOf = (key: string): string =>
   `mcp.repo-files:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
 
 export class AsksRepoFiles implements RepoFilesAsks {
-  /** `asks()` is the agenda's port now, or `undefined` when Asks is off (nothing is raised and nothing breaks). */
+  /** `asks()` is the agenda's port (Asks is a required need of this plugin; `undefined` stays a safe no-op). */
   constructor(private readonly asks: () => Pick<AsksApiV2, 'raise' | 'close' | 'find'> | undefined) {}
 
   async raise(request: Parameters<RepoFilesAsks['raise']>[0]): Promise<string | undefined> {

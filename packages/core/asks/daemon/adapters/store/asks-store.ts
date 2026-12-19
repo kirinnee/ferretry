@@ -86,11 +86,30 @@ export class AsksStore implements AsksStorePort {
   }
 
   async rows<Row>(plan: Plan): Promise<readonly Row[]> {
-    return unwrap(await this.db.page<Row>(plan.sql, plan.params));
+    return unwrap(
+      await this.db.page<Row>(
+        plan.sql,
+        plan.params,
+        plan.deadlineMs === undefined ? undefined : { deadlineMs: plan.deadlineMs },
+      ),
+    );
   }
 
   async one<Row>(plan: Plan): Promise<Row | undefined> {
     return unwrap(await this.db.read<Row>(plan.sql, plan.params))[0];
+  }
+
+  /** One short transaction of the search index's job: the store's own write, stamped as such, whose failure is `unavailable`. */
+  async writeIndex(
+    statements: readonly { readonly sql: string; readonly params: readonly unknown[] }[],
+  ): Promise<void> {
+    const key = `ask-index:${crypto.randomUUID()}`;
+    unwrap(
+      await this.db.mutate({
+        request: { caller: SELF_CALLER, requestId: key, digest: requestDigest({ key }), result: 'null' },
+        statements,
+      }),
+    );
   }
 
   /** One transaction. The caller handles `stale` (a guard that missed); every other failure is `unwrap`'s. */
