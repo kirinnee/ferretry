@@ -497,7 +497,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
     ended: async (ferret: string, terminalId: string) => await service.ended(ferret, terminalId),
   };
 
-  /** "Closed by you": the one notice a ferret gets when the owner closes a terminal it opened (never revives a stopped one). */
+  /** "The owner closed your terminal": the one notice a ferret gets when the owner closes a terminal it opened (never revives a stopped one). */
   const closedNotices = new ClosedNotices({
     terminal: async (ferret, terminalId) => await service.get(ferret, terminalId),
     live: async ferret => (await ferrets.get(ferret as FerretId))?.state !== 'stopped',

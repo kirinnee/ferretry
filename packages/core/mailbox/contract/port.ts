@@ -31,7 +31,7 @@ export interface MailboxRefusal {
  * `loops` is the same for the loops runner (a wake or nudge built inside the loops plugin from fixed text): accepted only
  * from the loops plugin, typed bare and recorded as the DAEMON's (`senderKind: 'daemon'`, by Ferretry's Loops). Like
  * Agenda's words, it never revives a stopped ferret.
- * `terminals` is the terminals plugin's one notice to a ferret ("Closed by you: terminal …", fixed text built inside
+ * `terminals` is the terminals plugin's one notice to a ferret ("The owner closed your terminal …", fixed text built inside
  * Terminals): accepted only from the terminals plugin, sent on the daemon-notice path
  * (the failed-send notice's) and recorded as the DAEMON's (`senderKind: 'daemon'`; its chip reads Delivery, as that path's
  * do). Unlike `agenda` and `loops` it does NOT refuse a stopped ferret itself, so it would revive one: the terminals plugin

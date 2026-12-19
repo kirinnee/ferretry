@@ -21,7 +21,7 @@ function world() {
   const kernel = { clock: { nowMs: () => 0 }, ids: { mint: () => 'minted' }, log: { info: () => undefined } };
   const api = sendApi({ kernel, send, queue: {}, ledger: {} } as never);
   const go = async (caller: MailboxCaller) =>
-    await api.send(ID as never, caller, { sendId: 's-1', message: 'Closed by you: terminal dev.' } as never);
+    await api.send(ID as never, caller, { sendId: 's-1', message: 'The owner closed your terminal dev.' } as never);
   return { go, submitted };
 }
 

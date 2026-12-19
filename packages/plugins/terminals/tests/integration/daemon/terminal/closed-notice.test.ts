@@ -70,7 +70,7 @@ async function start(state: 'working' | 'stopped' = 'working') {
 }
 
 describe('closing a terminal a ferret opened (the real route, the Mailbox beside it)', () => {
-  it('should leave exactly one "Closed by you" entry in the ferret\'s mailbox when the owner closes it', async () => {
+  it('should leave exactly one "The owner closed your terminal" entry in the ferret\'s mailbox when the owner closes it', async () => {
     const { call, open, inbox } = await start();
     const id = await open('ferret', 'dev');
 
@@ -78,7 +78,7 @@ describe('closing a terminal a ferret opened (the real route, the Mailbox beside
 
     should(closed.status).equal(200);
     const sent = await inbox();
-    should(sent.map(entry => entry.message)).deepEqual(['Closed by you: terminal dev.']);
+    should(sent.map(entry => entry.message)).deepEqual(['The owner closed your terminal dev.']);
     should(sent[0]?.senderKind).equal('daemon');
   });
 

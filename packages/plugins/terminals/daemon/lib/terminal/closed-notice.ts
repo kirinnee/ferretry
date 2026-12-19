@@ -26,7 +26,7 @@ export function terminalClosedBy(caller: {
 }
 
 /** The one sentence a ferret is told when the owner closes a terminal it opened: a name, never a command or output. */
-export const closedNoticeText = (name: string): string => `Closed by you: terminal ${name}.`;
+export const closedNoticeText = (name: string): string => `The owner closed your terminal ${name}.`;
 
 /** The terminal as it stands before the close: what the notice needs and nothing else. */
 export interface ClosingTerminal {
@@ -45,7 +45,7 @@ export interface ClosedNoticePorts {
 }
 
 /**
- * THE "CLOSED BY YOU" NOTICE. When the OWNER closes a terminal a ferret opened, that ferret hears it ONCE, so it does not retry
+ * THE OWNER-CLOSED NOTICE. When the OWNER closes a terminal a ferret opened, that ferret hears it ONCE, so it does not retry
  * blindly. Never for the ferret's own close, the Warden's, or a terminal the owner opened (or nobody recorded).
  *
  * Told at most once, three ways: the notice goes only after a close that happened (a repeat finds no terminal and says

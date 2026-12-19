@@ -26,7 +26,7 @@ describe('who closed a terminal', () => {
   });
 
   it('should word the notice as one plain sentence naming the terminal', () => {
-    should(closedNoticeText('dev')).equal('Closed by you: terminal dev.');
+    should(closedNoticeText('dev')).equal('The owner closed your terminal dev.');
   });
 });
 
@@ -63,7 +63,7 @@ function world(
   return { notices: new ClosedNotices(ports), told, closed, close };
 }
 
-describe('the "Closed by you" notice', () => {
+describe('the "The owner closed your terminal" notice', () => {
   it('should tell the ferret once when the owner closes a terminal that ferret opened', async () => {
     const { notices, told, closed, close } = world();
 
@@ -71,7 +71,7 @@ describe('the "Closed by you" notice', () => {
 
     should(closed).deepEqual(['t1']);
     should(told).deepEqual([
-      { ferret: 'f-hadi', sendId: 'terminal-closed-f-hadi-t1', message: 'Closed by you: terminal dev.' },
+      { ferret: 'f-hadi', sendId: 'terminal-closed-f-hadi-t1', message: 'The owner closed your terminal dev.' },
     ]);
   });
 
@@ -80,7 +80,7 @@ describe('the "Closed by you" notice', () => {
 
     await notices.closing('f-hadi', 't1', OWNER, close('t1'));
 
-    should(told.map(one => one.message)).deepEqual(['Closed by you: terminal bash.']);
+    should(told.map(one => one.message)).deepEqual(['The owner closed your terminal bash.']);
   });
 
   it('should say nothing when the ferret closes its own terminal, or the Warden does', async () => {
