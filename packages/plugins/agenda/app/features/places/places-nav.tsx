@@ -34,13 +34,15 @@ export function PlacesNav({
             onClick={() => onPlace(each)}
             type="button"
           >
-            {ICONS[each]}
+            <span className="fy-places__glyph">
+              {ICONS[each]}
+              {count > 0 ? (
+                <span className="kt-badge fy-places__count" data-place-count="">
+                  {count}
+                </span>
+              ) : null}
+            </span>
             <span>{PLACE_LABELS[each]}</span>
-            {count > 0 ? (
-              <span className="kt-badge fy-places__count" data-place-count="">
-                {count}
-              </span>
-            ) : null}
           </button>
         );
       })}

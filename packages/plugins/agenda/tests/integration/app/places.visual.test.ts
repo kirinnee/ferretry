@@ -102,7 +102,12 @@ describe('the four places', () => {
               };
             });
             expect(read.scrollWidth, 'nothing scrolls sideways').toBeLessThanOrEqual(read.innerWidth);
-            expect(read.tabs.map(tab => tab.replace(/\d+$/u, ''))).toEqual(['Requests', 'Inbox', 'Topics', 'Log']);
+            expect(read.tabs.map(tab => tab.replace(/^\d+|\d+$/gu, ''))).toEqual([
+              'Requests',
+              'Inbox',
+              'Topics',
+              'Log',
+            ]);
             for (const target of read.targets) {
               expect(target.left, `"${target.text}" starts on the screen`).toBeGreaterThanOrEqual(0);
               expect(target.right, `"${target.text}" stays inside the screen`).toBeLessThanOrEqual(read.innerWidth);

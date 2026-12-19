@@ -86,29 +86,24 @@
   clip-path: inset(50%);
   white-space: nowrap;
 }
-/* Phone: icon over label with the count tucked on the corner, so four tabs fit 360 px and keep their icons. */
+/* Phone: the icon (with its count beside it) over the label, so four tabs fit 360 px and keep their icons. */
 .fy-places__tab {
-  position: relative;
   flex-direction: column;
   gap: 2px;
   height: auto;
   min-width: 0;
   padding-inline: var(--gap-xs);
 }
-.fy-places__tab .fy-places__count {
-  position: absolute;
-  top: 0;
-  right: 0;
-  transform: translate(25%, -25%);
+.fy-places__glyph {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--gap-xs);
 }
 @media (min-width: 40rem) {
   .fy-places__tab {
     flex-direction: row;
     gap: var(--gap-xs);
     padding-inline: var(--pad-control-x);
-  }
-  .fy-places__tab .fy-places__count {
-    position: static;
   }
 }
 .fy-places__filters .kt-tab {
