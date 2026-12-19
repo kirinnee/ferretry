@@ -10,6 +10,7 @@ import {
 } from '../../../contract/routes/index.ts';
 import { SignInCallSchema, type SignInResult } from '../../../contract/sign-in-tool.ts';
 import type { AccountSwitch } from '../../../contract/wire.ts';
+import type { SignInTreeNode } from '../../../contract/routes/index.ts';
 import { isSignInLive, signInChain } from '../identity-graph.ts';
 import type { JustInTimeVerdict } from '../just-in-time/service.ts';
 import type { SignInChoicePort } from '../sign-in-context.ts';
@@ -41,6 +42,13 @@ export interface SignInToolDeps {
   /** The just-in-time grant's verdict for a chain (`JustInTimeGrants.need`). */
   readonly need: (ferret: string, chain: SignInChain) => Promise<JustInTimeVerdict>;
   readonly cap: Pick<CallCap, 'take'>;
+  /** Reads a ferret's terminal for the device code a program prints and raises the owner's request (W3-2). Absent: not offered. */
+  readonly deviceCodes?: {
+    watch(
+      ferret: string,
+      call: { readonly tool: string; readonly terminal: string; readonly account: { id: AccountId; label: string } },
+    ): Promise<SignInResult>;
+  };
 }
 
 const CALL_WORDS =
@@ -50,7 +58,7 @@ const READ_WORDS = 'The accounts cannot be read right now; ask the owner to chec
 const RUN_WORDS =
   'The owner has allowed this sign-in, but the machine does not run it for you yet. Open the site with browser_open and sign in on the page: the saved sign-in is offered there, and you never see its value.';
 const TERMINAL_WORDS =
-  "A terminal signs in at the program's own password prompt: call terminal_request_input with sensitivity secret when it asks. The machine does not run this one for you yet.";
+  "A terminal signs in at the program's own password prompt: call terminal_request_input with sensitivity secret when it asks. The machine does not run this one for you yet. A program that signs in with a device code (aws sso login, az login --use-device-code, gcloud): run it in a terminal, then call sign_in again with terminal set to that terminal's name; its code goes to the owner, never to you.";
 const NEED_WORDS = 'The owner could not be asked right now; try again later.';
 
 const stopped = (
@@ -87,7 +95,12 @@ export class SignInTool {
 
   async #run(
     ferret: string,
-    call: { site?: string | undefined; tool?: string | undefined; words?: string | undefined },
+    call: {
+      site?: string | undefined;
+      tool?: string | undefined;
+      words?: string | undefined;
+      terminal?: string | undefined;
+    },
   ) {
     const host = call.site === undefined ? undefined : loginHintSite(call.site);
     if (call.site !== undefined && host === undefined) return stopped(call.site, 'call', CALL_WORDS);
@@ -108,8 +121,47 @@ export class SignInTool {
       place,
     });
     if (!picked.ok) return stopped(place, picked.step, picked.why);
-    if (host === undefined) return stopped(place, 'run', TERMINAL_WORDS);
+    if (host === undefined)
+      return await this.#terminal(ferret, call.tool as string, call.terminal, picked.signIn, list);
     return await this.#site(ferret, host, picked.signIn, list);
+  }
+
+  /**
+   * A tool in a terminal (W3-2). With a `terminal` and the device-code reader bound, the account switch's verdict comes first (a
+   * one-node chain: a device code is approved afresh every time, so the sign-in is never "already signed in"), and only a clear
+   * verdict lets the daemon read the terminal. Otherwise the program's own prompt is the way, as before.
+   */
+  async #terminal(
+    ferret: string,
+    tool: string,
+    terminal: string | undefined,
+    chosen: SignInSummary,
+    list: Pick<AccountList, 'accounts' | 'signIns'>,
+  ): Promise<SignInResult> {
+    const watcher = this.deps.deviceCodes;
+    if (watcher === undefined) return stopped(tool, 'run', TERMINAL_WORDS);
+    if (terminal === undefined) return stopped(tool, 'run', TERMINAL_WORDS);
+    const label = list.accounts.find(each => each.id === chosen.account)?.label ?? chosen.account;
+    const node: SignInTreeNode = {
+      signIn: chosen.id,
+      account: { id: chosen.account, label },
+      place: chosen.place,
+      signedIn: false,
+    };
+    const profile = await this.deps.profileOf(ferret);
+    const verdict = await this.deps
+      .need(ferret, { profile, root: chosen.id, target: chosen.id, nodes: [node], needs: [chosen.id] })
+      .catch((): JustInTimeVerdict => ({ kind: 'unavailable', message: NEED_WORDS }));
+    switch (verdict.kind) {
+      case 'refused':
+        return stopped(tool, 'switch', verdict.message);
+      case 'asked':
+        return { status: 'waiting', request: verdict.ask };
+      case 'unavailable':
+        return stopped(tool, 'request', verdict.message);
+      case 'clear':
+        return await watcher.watch(ferret, { tool, terminal, account: node.account });
+    }
   }
 
   async #site(

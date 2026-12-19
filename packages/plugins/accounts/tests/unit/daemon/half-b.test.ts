@@ -11,6 +11,7 @@ const built = halfB({
   suggestions: {} as never,
   plans: {} as never,
   phone: {} as never,
+  deviceCodes: {} as never,
   copies: {} as never,
   pasteRules: {} as never,
   pasteRuleStages: {} as never,

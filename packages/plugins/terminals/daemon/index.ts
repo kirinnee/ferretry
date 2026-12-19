@@ -594,6 +594,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const inputTarget: InputTargetAdapter = {
     masking: 'cells',
     observe: async (ferret, at: InputTarget, _fields: readonly InputTargetField[]) => await target.observe(ferret, at),
+    screen: async (ferret, key, surfaces) => await target.screen(ferret, key, surfaces),
     type: async (
       ferret,
       at: InputTarget,

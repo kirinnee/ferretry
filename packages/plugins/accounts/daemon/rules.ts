@@ -58,9 +58,12 @@ import {
   VaultCopyMasking,
   VaultCopyRunner,
 } from './adapters/secure-copy/index.ts';
+import { VaultTerminalLooks } from './adapters/device-codes/terminal-looks.ts';
+import { DeviceCodeService } from './lib/device-codes/service.ts';
 import { JustInTimeGrants } from './lib/just-in-time/service.ts';
 import { JustInTimeLedger } from './lib/just-in-time/ledger.ts';
 import {
+  DeviceCodeAsksAdapter,
   JustInTimeGrantAsksAdapter,
   PhoneApprovalAsksAdapter,
   RecipeAsksAdapter,
@@ -281,7 +284,22 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   });
   // THE sign_in TOOL (W1-13): the first caller of the just-in-time grant's `need`. A ferret's cap is memory only.
   const signInCap = new CallCap(SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => kernel.clock.nowMs());
+  // DEVICE CODES (W3-2): RAM only; reads a ferret's terminal through the Vault's look, raises one ask a code.
+  const deviceCodes = new DeviceCodeService({
+    looks: new VaultTerminalLooks(() => ctx.needs.vault),
+    asks: new DeviceCodeAsksAdapter(ctx.needs.asks),
+    now: () => kernel.clock.nowMs(),
+    pause: async ms => await kernel.clock.sleep(milliseconds(ms)),
+    ids: () => randomUUID().replaceAll('-', '').slice(0, 24),
+    nameOf: async ferret => (await ctx.uses.ferrets.current()?.get(ferret as FerretId))?.name,
+  });
+  kernel.jobs.add({
+    id: 'accounts.device-codes-restore',
+    schedule: { onceAfterStart: true },
+    run: async () => deviceCodes.restore(),
+  });
   const signIn = new SignInTool({
+    deviceCodes,
     accounts: { listing: async () => await accounts.list() },
     links: core.links,
     choice: core.choice,
@@ -295,6 +313,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     suggestions,
     plans,
     phone,
+    deviceCodes,
     copies,
     secureCopyHook,
     secureCopyTools: tools,

@@ -29,9 +29,18 @@ export const SignInCallSchema = z
       .regex(/^[a-z0-9][a-z0-9._+-]{0,63}$/u, 'a program name, lowercase, like sudo or gh')
       .optional(),
     words: z.string().trim().min(1).max(SIGN_IN_WORDS_MAX).optional(),
+    /** The ferret's terminal the program runs in (W3-2): where a device code is read. Only with a tool. */
+    terminal: z
+      .string()
+      .trim()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$/u, 'a terminal name or id')
+      .optional(),
   })
   .refine(call => (call.site === undefined) !== (call.tool === undefined), {
     message: 'name exactly one of a site or a tool',
+  })
+  .refine(call => call.terminal === undefined || call.tool !== undefined, {
+    message: 'a terminal goes with a tool, not a site',
   });
 export type SignInCall = z.infer<typeof SignInCallSchema>;
 

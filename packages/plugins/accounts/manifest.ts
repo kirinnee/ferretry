@@ -464,6 +464,24 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      // DEVICE CODES (W3-2): the owner's card reads the request (the code lives nowhere else) and says "Not me".
+      route('GET /v1/device-codes', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.terminal,
+        noStore: true,
+        audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'a dismissed request stays dismissed; a repeat answers the same final request',
+      }),
       route('GET /v1/ferrets/:ferretId/copies', {
         minimum: 'operator',
         caller: 'person',
