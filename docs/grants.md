@@ -101,6 +101,19 @@ private session is moved into its work folder. The existing `fence: 'none'` spel
 hardlinks; it does not disable this fence. Normal project files, diffs, workspaces and explicitly scoped session
 media/attachments remain available through their declared roots. See [the precise openings and limits](design/kernel-fence.md).
 
+**The fence fails closed where folder inode numbers are not persistent.** It pins a folder by device and inode. An
+overlay filesystem whose layers are on different filesystems with `xino` off gives a folder the overlay's own device and
+an inode number the kernel makes up, and gives the folder a new number when it drops and reloads it, so a pin can stop
+naming the folder and a bind mount of it is served. At boot the daemon checks the folders it pins (the home, its `state`
+and `config`, and every `-before-` folder): when one is on an overlay (`statfs`) and answers a different device from a
+regular file inside it, or the check cannot prove otherwise, the fence refuses any walk through a folder of that
+overlay. Every folder grant and file read **outside the home** that walks through a folder of that overlay (judged at every folder at or below the root's base) is refused as fenced; a workspace on another disk, including the disk under the overlay's upper layer, keeps working; the daemon's own
+internal roots inside the home keep working; a disk with persistent inode numbers (`xino=on`, one filesystem, any other
+filesystem) is never closed. The daemon starts, `fyd --check` prints a `fence` line starting with `!` and exits 1, and
+Settings › doctor shows one `kernel` fail line. The fix is to mount the overlay with `xino=on` or to set `FY_HOME` to a
+folder on another filesystem. The residuals are declared in [the kernel fence design](design/kernel-fence.md#folders-that-change-their-inode-number)
+and listed in [known gaps](security/known-gaps.md).
+
 Departed history has an integrity-checked checkpoint (`state/kernel/fence-departed.json`) and identity-bucket
 shards (`state/kernel/fence-departed/<device>-<inode-divided-by-64>.json`). Each shard has a SHA-256 checksum over
 its identities, relative paths and removal overrides. A malformed shard or checksum mismatch refuses
@@ -410,6 +423,12 @@ whole. A ferret's board `updatedAt` is the store's version of its board.
 (A1, A3) where another ferret's ask is not on it; it can never see that ask's source, target, words, cost or time.
 Declared limit: the sentences are Asks' own copy of the Warden's no-class wording (a core package cannot import the plugin),
 held equal to it by a committed test.
+
+**Work search reads through the same projection.** `GET /v1/search` and the `search_work` tool pass the calling ferret to Asks' own
+search ([work-search.md](work-search.md)), which applies the visibility and the projection BEFORE it matches, counts, ranks or quotes
+a word: a ferret finds an ask only on a board it may read, reads a Warden notice it may know of as the three sentences (the
+investigator's words find nothing), and for every other Warden ask the answer, its count and its continuation are those of a word
+nobody wrote. The owner and a device read every ask whole. The related check offers a ferret only the asks it reads whole.
 
 **Updating the daemon is `fleet`.** Reading `GET /v1/daemon/update` is `use`; starting an update and
 changing automatic install are `configure`, and a governed device also gives a passkey step-up for that

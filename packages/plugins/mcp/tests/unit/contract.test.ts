@@ -17,8 +17,8 @@ describe('mcp contract', () => {
     expect((await mcpConformance(fakeMcp)).ok).toBe(true);
   });
 
-  test('the manifest declares 20 routes, 8 verbs and takes launch.parts and catalog.items for the mcp kind', () => {
-    expect(manifest.actions.routes.length).toBe(20);
+  test('the manifest declares 23 routes, 8 verbs and takes launch.parts and catalog.items for the mcp kind', () => {
+    expect(manifest.actions.routes.length).toBe(23);
     expect(manifest.actions.cli.length).toBe(8);
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'launch.parts',

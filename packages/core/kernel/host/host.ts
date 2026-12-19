@@ -8,6 +8,16 @@ import type {
   FileEventsPort,
   SelfCountersPort,
   UpdateHostPort,
+  Clock,
+  ConfigFilesWriter,
+  ConfigPort,
+  FetchPort,
+  KernelPorts,
+  SpawnPort,
+  StateDamage,
+  StatePort,
+  WebSocketPort,
+  WorkersPort,
 } from '../contract/ports.ts';
 import { type Instant, milliseconds } from '@ferretry/std';
 import { notBuiltSummary } from '../contract/doctor.ts';
@@ -53,18 +63,6 @@ import {
   PluginsChanged,
   SessionModes,
 } from '../contract/kernel.ts';
-import type {
-  Clock,
-  ConfigFilesWriter,
-  ConfigPort,
-  FetchPort,
-  KernelPorts,
-  SpawnPort,
-  StateDamage,
-  StatePort,
-  WebSocketPort,
-  WorkersPort,
-} from '../contract/ports.ts';
 import { KERNEL_REFUSALS } from '../contract/refusals.ts';
 import { delegateFor } from './delegate.ts';
 import type { PostBuildSnapshot } from '../contract/snapshot.ts';
@@ -78,6 +76,7 @@ import type {
 } from '../manifest/implement.ts';
 import type { Manifest, Needer, ToolDecl } from '../manifest/types.ts';
 import { RetentionConfigFile } from '../contract/retention-config.ts';
+import { savedView } from './saved-view.ts';
 import kernelManifest, {
   HostConfigFile,
   PluginsConfig,
@@ -151,6 +150,7 @@ import { type UpdateHostFiles, undeclaredUpdateHost } from './adapters/update-ho
 import { PRODUCT_BINARIES } from './binaries.ts';
 import { hostProgramLines } from './doctor-programs.ts';
 import { descriptorReachNote } from './descriptor-reach.ts';
+import { overlayFenceNotes } from './fence-overlay.ts';
 import { doctorReport, StoreWatch } from './doctor-report.ts';
 import { createIdentitySigner, signerFor } from './session/signer.ts';
 import { relayDirectoryFrom } from './relay-directory.ts';
@@ -720,6 +720,11 @@ async function bootLocked(
   // Said once here, never per call: a host that cannot hold every folder it reads by descriptor.
   const reachNote = await descriptorReachNote(adapters.fs);
   if (reachNote !== undefined) bootNotes.push(reachNote);
+  // Said once here: a home on an overlay whose folder inodes are not persistent (the fence closes that disk; fence-overlay.ts).
+  for (const note of await overlayFenceNotes(adapters.fs, home).catch(() => [])) {
+    bootNotes.push(note);
+    log.warn(note.detail);
+  }
   /**
    * The private places that are past their budget now (§7.7). Each one makes every other root on that device refuse
    * everything, so it is never silent: one log line per change, and a standing doctor line until it fits again.
@@ -897,6 +902,7 @@ async function bootLocked(
         throw new ApiError(503, 'Masking is unavailable, so nothing is shown.', 'redaction_unavailable');
       return await bound.redaction.read(fn);
     },
+    saved: savedView(() => bound.redaction),
   };
   let frozen: PostBuildSnapshot | undefined;
   let phase: 'building' | 'bound' | 'started' = 'building';

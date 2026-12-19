@@ -50,8 +50,9 @@ describe('docs/input-requests.md says what the bridge does and does not promise'
     should(DOC).containEql('terminal_request_input');
   });
 
-  it('should say what stays after an answer: value masking, the pending-input rules and the restart replay lock', () => {
+  it('should say what stays after an answer: value masking, the pending-input rules and no restart replay lock', () => {
     should(DOC).containEql('_Value masking_');
-    should(DOC).containEql('_The restart replay lock_');
+    should(DOC).containEql('_No restart replay lock_');
+    should(DOC).not.containEql('input-quarantines/:key/end');
   });
 });

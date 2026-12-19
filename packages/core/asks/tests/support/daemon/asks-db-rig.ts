@@ -7,7 +7,7 @@ import type { WorkerHandle, WorkersPort } from '@ferretry/kernel/contract';
 import { type WorkerDb, openWorkerDb } from '@ferretry/kernel/worker-db';
 import { AsksDbFile } from '../../../contract/v2/state.ts';
 import type { AskLineage } from '../../../contract/v2/index.ts';
-import { AsksService } from '../../../daemon/lib/service.ts';
+import { AsksService, type AsksServiceDeps } from '../../../daemon/lib/service.ts';
 import { AsksStore } from '../../../daemon/adapters/store/asks-store.ts';
 import { vaultLikeRedaction } from './vault-like-scope.ts';
 
@@ -20,6 +20,12 @@ export interface AsksRig {
   readonly handles: WorkerHandle[];
   readonly published: { answered: { ask: string; answerId: string; raiser: string }[]; changed: { ask: string }[] };
   readonly leads: Map<string, string>;
+  /**
+   * The values the rig's vault masks, READ AT EVERY USE: push one and what is masked, and the vault's saved-secrets version, change from then on.
+   * Every redaction a test builds over the rig should read THIS list (`vaultLikeRedaction(rig.secrets)`), or the service's own index job
+   * and the test's would make the index again, each under its own idea of the vault's values.
+   */
+  readonly secrets: string[];
   db(): WorkerDb;
   store(): AsksStore;
   service(): AsksService;
@@ -38,6 +44,9 @@ export interface RigOptions {
   readonly warn?: (message: string) => void;
   /** Milliseconds the database's clock runs ahead of the real one: a lease taken by a killed process has run out by then. */
   readonly clockSkewMs?: number;
+  /** The values the rig's vault masks to begin with (see {@link AsksRig.secrets}). */
+  readonly secrets?: readonly string[];
+  readonly reach?: AsksServiceDeps['reach'];
 }
 
 export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
@@ -63,6 +72,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
   const now = options.now ?? next;
   const published: AsksRig['published'] = { answered: [], changed: [] };
   const leads = new Map<string, string>();
+  const secrets: string[] = [...(options.secrets ?? [])];
   const lineage: AskLineage = { isLeadOf: async (lead, ferret) => leads.get(ferret) === lead };
   let db: WorkerDb | undefined;
   let store: AsksStore | undefined;
@@ -72,8 +82,8 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
     store = new AsksStore(db);
     service = new AsksService({
       store,
-      // No secrets in the rig: nothing is masked, but the scope keeps the real Vault's 64 KiB rule on a synchronous text.
-      redaction: vaultLikeRedaction(),
+      // The scope keeps the real Vault's 64 KiB rule on a synchronous text, and masks what `secrets` holds now.
+      redaction: vaultLikeRedaction(secrets),
       lineage,
       clock: { now, nowMs: () => clock.nowMs(), after: (ms, fn) => clock.after(milliseconds(ms), fn) },
       publish: {
@@ -81,6 +91,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
         changed: payload => void published.changed.push(payload),
       },
       tellers: options.tellers ?? new Set(['vault', 'accounts']),
+      ...(options.reach === undefined ? {} : { reach: options.reach }),
       ...(options.applyDeadlineMs === undefined ? {} : { applyDeadlineMs: options.applyDeadlineMs }),
       ...(options.warn === undefined ? {} : { warn: options.warn }),
     });
@@ -92,6 +103,7 @@ export async function asksRig(options: RigOptions = {}): Promise<AsksRig> {
     handles,
     published,
     leads,
+    secrets,
     db: () => db as WorkerDb,
     store: () => store as AsksStore,
     service: () => service as AsksService,
