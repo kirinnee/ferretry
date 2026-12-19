@@ -3,6 +3,7 @@ import type {
   PairingCodeMintResponse,
   PairingCodeStatusResponse,
   PairingGrantSet,
+  PairingKind,
   PairingId,
 } from '../../../contract/index.ts';
 import type { DaemonCaller } from '../../shell.ts';
@@ -84,7 +85,7 @@ export interface IBrowserOpener {
  */
 export interface IPairGateway {
   /** Ask the daemon to mint a single-use code whose device will hold `grants`. */
-  mint(grants: PairingGrantSet, form?: DeviceForm): Promise<PairingCodeMintResponse>;
+  mint(grants: PairingGrantSet, form?: DeviceForm, kind?: PairingKind): Promise<PairingCodeMintResponse>;
   /** Whether that code is still waiting, was redeemed, or has died. */
   status(pairingId: PairingId): Promise<PairingCodeStatusResponse>;
 }

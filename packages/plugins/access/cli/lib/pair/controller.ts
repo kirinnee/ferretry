@@ -66,6 +66,12 @@ export interface PairOptions {
   readonly limited?: boolean;
   /** What the device is — `fy pair --phone|--laptop`. Absent says nothing, and the daemon reads a laptop (unlock on). */
   readonly form?: DeviceForm;
+  /**
+   * Register a worker machine — `fy pair --worker`. The daemon REFUSES it from the host's admin token, with the sentence
+   * that names the app; the flag exists so the refusal is that sentence and not "unknown flag". A worker has no form, so
+   * `--worker` beside `--phone`/`--laptop` is sent as written and the daemon refuses the pair.
+   */
+  readonly worker?: boolean;
 }
 
 export interface PairDeps {
@@ -107,7 +113,11 @@ export class PairController {
     // First, before anything can fail: a pairing that cannot reach its daemon should still leave the host clean.
     await this.deps.redirectSweeper.sweep();
     const requestedGrants = options.limited === true ? 'limited' : 'full';
-    const mint = await this.deps.gateway.mint(requestedGrants, options.form);
+    const mint = await this.deps.gateway.mint(
+      requestedGrants,
+      options.form,
+      options.worker === true ? 'worker' : 'device',
+    );
     const remainingMs = this.#lifespan(mint);
     const outcome = pairingMintOutcome(mint);
     const offer = await this.#offer(outcome, options);

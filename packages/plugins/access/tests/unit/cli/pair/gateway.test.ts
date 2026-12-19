@@ -174,3 +174,29 @@ describe('protocol pairing gateway, grant sets', () => {
     should(actual.grants).equal('limited');
   });
 });
+
+describe('protocol pairing gateway (worker)', () => {
+  it('W23 names only the kind in the body of a worker mint, never a grant set', async () => {
+    const calls: Call[] = [];
+
+    const actual = await new ProtocolPairingGateway(
+      fakeClient({ ...MINT, kind: 'worker', grants: 'none' }, calls),
+    ).mint('full', undefined, 'worker');
+
+    should(calls[0]?.init?.body).eql({ kind: 'worker' });
+    should(actual.kind).equal('worker');
+    should(actual.grants).equal('none');
+  });
+
+  it('should send a form named beside a worker as written, so the daemon refuses the contradiction', async () => {
+    const calls: Call[] = [];
+
+    await new ProtocolPairingGateway(fakeClient({ ...MINT, kind: 'worker', grants: 'none' }, calls)).mint(
+      'full',
+      'phone',
+      'worker',
+    );
+
+    should(calls[0]?.init?.body).eql({ kind: 'worker', form: 'phone' });
+  });
+});

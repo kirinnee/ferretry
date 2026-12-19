@@ -40,6 +40,7 @@ export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
   ['--limited', 'give the new device read-and-chat only, instead of full access behind its unlock'],
   ['--phone', 'the device is a phone: it is asked for no machine unlock, its own screen lock is the check'],
   ['--laptop', 'the device is a laptop: it unlocks with a passkey first (the default)'],
+  ['--worker', 'register a worker machine — refused here: it is done from the app, with your passkey'],
   ['--open', "open the pairing link in this host's browser — for when the daemon and the browser are the same machine"],
 ];
 
@@ -50,13 +51,20 @@ export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
 const PAIR_SHAPE: VerbShape = {
   command: 'pair',
   args: [],
-  switches: ['large', 'no-wait', 'limited', 'open', 'phone', 'laptop'],
+  switches: ['large', 'no-wait', 'limited', 'open', 'phone', 'laptop', 'worker'],
 };
 
 /** The flags as `PairController` reads them: `wait` is `false` only for `--no-wait`. */
 function pairOptions(switches: Readonly<Record<string, boolean>>): PairOptions {
-  const options: { wait?: boolean; large?: boolean; open?: boolean; limited?: boolean; form?: DeviceForm } = {};
-  for (const name of ['wait', 'large', 'open', 'limited'] as const) {
+  const options: {
+    wait?: boolean;
+    large?: boolean;
+    open?: boolean;
+    limited?: boolean;
+    worker?: boolean;
+    form?: DeviceForm;
+  } = {};
+  for (const name of ['wait', 'large', 'open', 'limited', 'worker'] as const) {
     const value = switches[name];
     if (value !== undefined) options[name] = value;
   }

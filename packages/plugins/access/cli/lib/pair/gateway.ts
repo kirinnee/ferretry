@@ -5,6 +5,7 @@ import {
   type PairingCodeStatusResponse,
   PairingCodeStatusResponseSchema,
   type PairingGrantSet,
+  type PairingKind,
   type PairingId,
   PairingRedirectResponseSchema,
 } from '../../../contract/index.ts';
@@ -61,8 +62,17 @@ export class ProtocolPairingGateway implements IPairGateway {
    * request schema is strict, so inventing a field here would be refused rather than ignored. The
    * default sends `{}`.
    */
-  async mint(grants: PairingGrantSet, form?: DeviceForm): Promise<PairingCodeMintResponse> {
-    const body = { ...(grants === 'full' ? {} : { grants }), ...(form === undefined ? {} : { form }) };
+  async mint(
+    grants: PairingGrantSet,
+    form?: DeviceForm,
+    kind: PairingKind = 'device',
+  ): Promise<PairingCodeMintResponse> {
+    // A worker names no set (the request refuses one): the daemon decides, and from a host it refuses with the sentence.
+    // A form beside a worker is sent too, so the daemon refuses the contradiction instead of the CLI dropping a word.
+    const body = {
+      ...(kind === 'worker' ? { kind } : grants === 'full' ? {} : { grants }),
+      ...(form === undefined ? {} : { form }),
+    };
     return PairingCodeMintResponseSchema.parse(await callDaemon(this.client, PAIRING_ROUTES.mint, { body }));
   }
 

@@ -8,7 +8,13 @@ import { defineState } from '@ferretry/kernel/contract';
 import { InstantSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { StoredCapabilityGrantsSchema } from '@ferretry/core-gate/contract';
-import { DaemonIdSchema, DeviceFormSchema, PairedDeviceIdSchema, PairingDeviceNameSchema } from './pairing.ts';
+import {
+  DaemonIdSchema,
+  DeviceFormSchema,
+  DevicePlatformSchema,
+  PairedDeviceIdSchema,
+  PairingDeviceNameSchema,
+} from './pairing.ts';
 import { AppOriginSchema } from './step-up.ts';
 import { BrowserPushSubscriptionSchema, PushDeviceViewSchema, RegisterPushDeviceRequestSchema } from './push.ts';
 
@@ -25,7 +31,7 @@ export const DeviceRecordSchema = z.strictObject({
   id: PairedDeviceIdSchema,
   daemonId: DaemonIdSchema,
   name: PairingDeviceNameSchema,
-  platform: z.literal('browser'),
+  platform: DevicePlatformSchema,
   createdAt: InstantSchema,
   lastSeenAt: InstantSchema,
   pairedOver: z.enum(['direct', 'relay']).optional(),
