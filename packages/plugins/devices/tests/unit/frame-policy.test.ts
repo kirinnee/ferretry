@@ -109,4 +109,18 @@ describe('the newest picture wins', () => {
     feed.offer(picture(2));
     expect(feed.waiting).toBe(0);
   });
+
+  test('a picture that can never be chunked is dropped once, not retried for ever, and the next picture is still sent', async () => {
+    const clock = fixedClock();
+    const sink = new Sink();
+    const feed = new NewestPicture(sink, clock);
+    feed.offer({ width: 1080, height: 2400, jpeg: new Uint8Array(0) });
+    await clock.advance(0);
+    expect(sink.sent).toEqual([]);
+    expect(feed.waiting).toBe(0);
+    expect(clock.pending()).toBe(0);
+    feed.offer(picture(9));
+    await clock.advance(MIN_PICTURE_INTERVAL_MS);
+    expect(marks(sink.sent)).toEqual(new Set([9]));
+  });
 });

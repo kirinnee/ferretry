@@ -1,109 +1,7 @@
 import { describe, expect, test } from 'bun:test';
-import type { Log } from '@ferretry/kernel/contract';
-import { fixedClock } from '@ferretry/kernel/testing';
-import {
-  ChannelReader,
-  type DaemonMessage,
-  DaemonMessageSchema,
-  type LinkedWorker,
-  type RemotesApi,
-  type WorkerMessage,
-  encodeMessage,
-} from '@ferretry/plugin-remotes/contract';
-import { must } from '../support/must.ts';
 import { MAX_OPEN_PHONES, PHONE_REFUSALS, PhoneRefused } from '../../contract/index.ts';
-import { PhoneService } from '../../daemon/lib/phones.ts';
 import { actorOf } from '../../daemon/lib/routes.ts';
-
-const log: Log = { debug() {}, info() {}, warn() {}, error() {}, child: () => log };
-const phone = (id: string) => ({ id, kind: 'android', name: id, width: 100, height: 200 }) as const;
-
-/** A worker whose bytes are in memory: what the daemon writes is read back as messages, and answers are pushed in. */
-function fakeWorker(id = 'w1') {
-  const data = new Set<(chunk: Uint8Array) => void>();
-  const closed = new Set<() => void>();
-  const reader = new ChannelReader<DaemonMessage>(DaemonMessageSchema);
-  const heard: DaemonMessage[] = [];
-  let ended: string | undefined;
-  const bytes = {
-    write(chunk: Uint8Array) {
-      const step = reader.feed(chunk);
-      if (step.ok) for (const f of step.frames) if (f.kind === 'message') heard.push(f.message);
-      return chunk.length;
-    },
-    onData: (l: (c: Uint8Array) => void) => {
-      data.add(l);
-      return () => data.delete(l);
-    },
-    onWritable: () => () => undefined,
-    onClose: (l: () => void) => {
-      closed.add(l);
-      return () => closed.delete(l);
-    },
-    close: () => undefined,
-  };
-  const worker: LinkedWorker = {
-    id,
-    name: 'vm',
-    capabilities: ['android'],
-    linkedAt: 'now',
-    bytes,
-    endBadChannel: () => {
-      ended = 'bad';
-      for (const l of [...closed]) l();
-    },
-  };
-  const say = (message: WorkerMessage) => {
-    for (const l of [...data]) l(must(encodeMessage(message)));
-  };
-  /** Answers every ask with ok. */
-  const autoYes = () => {
-    const drain = () => {
-      for (const m of heard.splice(0)) if ('req' in m) say({ t: 'result', req: m.req, ok: true });
-    };
-    return drain;
-  };
-  return {
-    worker,
-    say,
-    heard,
-    drop: () => {
-      for (const l of [...closed]) l();
-    },
-    autoYes,
-    ended: () => ended,
-  };
-}
-
-function setup() {
-  const clock = fixedClock();
-  const fakes = new Map<string, ReturnType<typeof fakeWorker>>();
-  const listeners = new Set<(w: LinkedWorker) => void>();
-  const remotes: RemotesApi = {
-    linked: () => [...fakes.values()].map(f => f.worker),
-    onLinked: l => {
-      listeners.add(l);
-      return () => listeners.delete(l);
-    },
-    offers: id => fakes.get(id)?.worker.capabilities,
-  };
-  const service = new PhoneService(remotes, clock, log);
-  service.start();
-  const link = (id: string, phones: number) => {
-    const fake = fakeWorker(id);
-    fakes.set(id, fake);
-    for (const l of listeners) l(fake.worker);
-    fake.say({ t: 'phones', phones: Array.from({ length: phones }, (_, i) => phone(`p${i}`)) });
-    return fake;
-  };
-  /** Opens a phone: the fake worker says yes once it has heard the open. */
-  const open = async (fake: ReturnType<typeof fakeWorker>, id: string, worker = fake.worker.id) => {
-    const opening = service.open(worker, id);
-    fake.autoYes()();
-    return await opening;
-  };
-  return { service, link, open, clock };
-}
+import { phone, phoneService as setup, recordingLog } from '../support/phone-fixture.ts';
 
 describe('the phone service', () => {
   test('an agent may drive only while nobody has taken the phone over; a person always may', async () => {
@@ -183,5 +81,128 @@ describe('the phone service', () => {
     );
     expect(actorOf({ credential: { tokenClass: 'admin' } } as never)).toEqual({ kind: 'host' });
     expect(actorOf({} as never)).toEqual({ kind: 'anonymous' });
+  });
+});
+
+/** A JPEG-looking picture the worker can send. */
+const shot = (name: string, mark: number) => ({
+  phone: name,
+  serial: mark,
+  width: 100,
+  height: 200,
+  jpeg: Uint8Array.from([0xff, 0xd8, 0xff, mark, ...new Array(200).fill(mark)]),
+});
+const recordingSink = () => {
+  const chunks: Uint8Array[] = [];
+  return {
+    chunks,
+    sink: { send: (chunk: string | Uint8Array) => (chunks.push(chunk as Uint8Array), 1), buffered: () => 0 },
+  };
+};
+
+describe('the phone service: the life of a link', () => {
+  test('stopping the service ends every worker channel, and a worker that links afterwards is not taken up', async () => {
+    const { service, link, open, stop, listeners } = setup();
+    const w = link('w1', 1);
+    await open(w, 'p0');
+    const ended: string[] = [];
+    service.attach('w1', 'p0', { sink: recordingSink().sink, ended: s => ended.push(s) });
+    stop();
+    expect(ended).toEqual(['The worker disconnected.']);
+    expect(service.list()).toEqual([]);
+    expect(listeners.size).toBe(0);
+  });
+
+  test('a phone that left the list while the worker was answering "open" is refused as gone, and is not left open', async () => {
+    const { service, link } = setup();
+    const w = link('w1', 1);
+    const opening = service.open('w1', 'p0');
+    w.say({ t: 'phones', phones: [] });
+    w.autoYes()();
+    await expect(opening).rejects.toThrow(PHONE_REFUSALS.gone.sentence);
+    expect(service.list()).toEqual([]);
+  });
+
+  test('the text tree is what the worker sent, and nothing when the worker answered with a plain result', async () => {
+    const { service, link, open } = setup();
+    const w = link('w1', 1);
+    await open(w, 'p0');
+    const node = {
+      ref: 'n1',
+      role: 'button',
+      label: 'Send',
+      bounds: [0, 0, 10, 10] as [number, number, number, number],
+    };
+    const first = service.tree('w1', 'p0', 'person');
+    const asked = w.heard.splice(0).find(m => m.t === 'tree');
+    w.say({ t: 'tree', req: asked && 'req' in asked ? asked.req : -1, nodes: [node] });
+    expect(await first).toEqual([node]);
+    const second = service.tree('w1', 'p0', 'person');
+    const askedAgain = w.heard.splice(0).find(m => m.t === 'tree');
+    w.say({ t: 'result', req: askedAgain && 'req' in askedAgain ? askedAgain.req : -1, ok: true });
+    expect(await second).toEqual([]);
+  });
+
+  test('a phone of a kind the worker did not offer is left out of the list, and the operator is told', async () => {
+    const log = recordingLog();
+    const { service, link } = setup(log);
+    const w = link('w1', 0);
+    w.say({ t: 'phones', phones: [phone('p0'), phone('i0', 'ios')] });
+    expect(service.list().map(p => p.id)).toEqual(['p0']);
+    expect(log.warned).toEqual(['a worker listed phones it did not offer']);
+  });
+});
+
+describe('the phone service: pictures', () => {
+  test('a picture of an open phone reaches every attached screen, newest first, and a screen that attaches late is handed the newest at once', async () => {
+    const { service, link, open, clock } = setup();
+    const w = link('w1', 1);
+    await open(w, 'p0');
+    const early = recordingSink();
+    service.attach('w1', 'p0', { sink: early.sink, ended: () => undefined });
+    w.sayPicture(shot('p0', 1));
+    await clock.advance(1_000);
+    expect(early.chunks.length).toBeGreaterThan(0);
+    const late = recordingSink();
+    service.attach('w1', 'p0', { sink: late.sink, ended: () => undefined });
+    await clock.advance(1_000);
+    expect(late.chunks.length).toBeGreaterThan(0);
+  });
+
+  test('a worker cannot push a picture of a phone nobody opened: it reaches no screen and is not kept for one that opens it later', async () => {
+    const { service, link, open, clock } = setup();
+    const w = link('w1', 2);
+    await open(w, 'p0');
+    const watching = recordingSink();
+    service.attach('w1', 'p0', { sink: watching.sink, ended: () => undefined });
+    w.sayPicture(shot('p1', 7));
+    await clock.advance(1_000);
+    expect(watching.chunks).toEqual([]);
+    await open(w, 'p1');
+    const later = recordingSink();
+    service.attach('w1', 'p1', { sink: later.sink, ended: () => undefined });
+    await clock.advance(1_000);
+    expect(later.chunks).toEqual([]);
+    // A picture of the phone that IS open goes to its own screens only.
+    w.sayPicture(shot('p1', 8));
+    await clock.advance(1_000);
+    expect(later.chunks.length).toBeGreaterThan(0);
+    expect(watching.chunks).toEqual([]);
+  });
+
+  test('a detached screen is sent nothing more and gives its place back', async () => {
+    const { service, link, open, clock } = setup();
+    const w = link('w1', 1);
+    await open(w, 'p0');
+    const sink = recordingSink();
+    const ends = { sink: sink.sink, ended: () => undefined };
+    const handles = [1, 2, 3, 4].map(() => service.attach('w1', 'p0', ends));
+    expect(() => service.attach('w1', 'p0', ends)).toThrow(PHONE_REFUSALS.watched.sentence);
+    for (const handle of handles) handle.detach();
+    service.attach('w1', 'p0', ends);
+    w.sayPicture(shot('p0', 3));
+    await clock.advance(1_000);
+    // Only the one screen still attached was sent the picture (the four detached ones were not).
+    expect(sink.chunks.length).toBe(1);
   });
 });
