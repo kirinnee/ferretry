@@ -166,6 +166,15 @@ describe('a reflex step', () => {
   });
   const options = { nudgeAllowed: true, suspended: false };
 
+  it('should not carry a frozen mark made before the nudge (nudging was off) into the nudged episode', () => {
+    // Act
+    const actual = reflexStep(quiet(300, { frozenAt: at(-400) }), NOW, SETTINGS, options);
+
+    // Assert
+    should(actual.nudge).be.true();
+    should(actual.track.frozenAt).be.undefined();
+  });
+
   it('should nudge once and remember it', () => {
     // Act
     const actual = reflexStep(quiet(300), NOW, SETTINGS, options);
