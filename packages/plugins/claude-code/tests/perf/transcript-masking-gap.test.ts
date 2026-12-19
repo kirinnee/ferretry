@@ -19,7 +19,7 @@ afterEach(async () => {
   for (const folder of folders.splice(0)) await rm(folder, { recursive: true, force: true });
 });
 
-test('a transcript window with one 7 MiB text: p99 gap under 60 ms, and the sync text is never asked for it', async () => {
+test('a transcript window with one 7 MiB text: p90 gap under 60 ms, and the sync text is never asked for it', async () => {
   const parent = await mkdtemp(join(tmpdir(), 'claude-transcript-gap-'));
   folders.push(parent);
   const home = join(parent, 'fy-home');

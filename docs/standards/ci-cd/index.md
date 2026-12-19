@@ -45,14 +45,50 @@ sections below still describe the 4.x pipeline in places; on the 5.0 tree the di
   session journey.
 - Gates that still name a not-yet-ported Worker or app file report it as **PENDING** by name
   (`relay-config.sh`, `pages-config.sh`, `build-checks.sh`) rather than passing it silently.
+- **Landing is moving to the merge train** (owner decision 2026-12-18): no CI while a PR is in progress, one cheap
+  `Ready CI` run once it is reviewed, and the full set on a `train/<n>` PR (a manual `full-ci` override stays), cut by a timer
+  on the owner's machine. The rules, the cutter's `config/train.yaml`, what is built so far and the runbook are
+  [Merge Train](./merge-train.md); until its status table says a part is built, this page describes what runs.
+
+## Ready CI and no CI while in progress
+
+On a pull request whose base is exactly `rebuild/5.0-after` a push starts **no Namespace job**; a reviewed pull request gets
+**one cheap run**; the full set belongs to a merge-train head. `main` and every other base keep the rows above untouched.
+The merge-train doctrine (why, the cutter, the ruleset) is `docs/standards/ci-cd/merge-train.md`; this section owns what
+`ci.yaml` does about it, and `scripts/test/ci-sets.ts` pins every row.
+
+| Event (base `rebuild/5.0-after`)                            | Runs                                                                                          | Status                                                                      |
+| ----------------------------------------------------------- | --------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------- |
+| opened / reopened / pushed, no `ready`, head not `train/*`  | nothing (no `Full CI Pending` either)                                                         | none                                                                        |
+| pushed while `ready` is on                                  | `ready-drop` (GitHub): removes `ready`                                                        | `Ready CI` pending: "pushed after ready: re-review, then re-add ready"      |
+| `ready` labeled (or a retarget while `ready`)               | `local-proof` -> scoped `quick` + `static` + `counters`                                       | `Ready CI` pending, then success or failure                                 |
+| head `train/*`: opened, pushed, `full-ci` labeled           | the full set, always unscoped, with or without its labels yet                                 | `Full CI` with `; tree <hex>`, and `Train CI` once the head is the cutter's |
+| `full-ci` labeled by hand on a member                       | the full set (manual override, kept); `ready` on top of it starts nothing and cancels nothing | `Full CI` only, never `Train CI`                                            |
+| `reviewing`, `train-ejected`, `train-now`, `hotfix` labeled | nothing; own run-id group, cancels nothing                                                    | none                                                                        |
+| `train` labeled on a train head                             | `train-verdict` (GitHub) reads the original completed full run; no second suite               | `Train CI` copies that run’s success/failure and evidence URL               |
+| `ready` labeled on a pull request into any other base       | nothing                                                                                       | none                                                                        |
+
+- **`Train CI`** is posted beside `Full CI` by the verdict (`full-status.sh`) only on a train head: head ref `train/*` into
+  `rebuild/5.0-after`, label `train`, and a last commit that is the cutter's `chore(train): manifest` (labels and commit are read
+  from GitHub at verdict time). It is the status the ruleset on the base requires; no member can carry it. A red train head
+  **keeps** `full-ci` only into this exact base (the cutter's fix pushes must rerun the full set); a red member still loses it.
+- **Late train labels** recover the original full run’s verdict on GitHub’s runner. The source must be from `github-actions[bot]`, link to the canonical run URL, belong to this train PR and its head/base refs, and name the same tested merge tree. Another PR’s manual Full CI on a shared head SHA cannot supply that evidence. If the verdict is still running, recovery waits for its Full CI job; lookup errors fail as infrastructure. The opening triggers the suite once.
+- **Delayed ready drops** check the current head and newer ready-label events before removing the label or posting pending. If a re-review overlaps the label deletion, the drop restores `ready` and preserves the newer Ready CI run’s verdict. Drop-only pushes use a separate concurrency group, so a late drop cannot cancel a manual full run.
+- **Perf on a train head** always runs the whole tier (Perf Scope receives the full override even before labels arrive). It is report-only until the workflow env switch `FY_TRAIN_PERF_BLOCKING` is flipped to `'true'` (after the
+  perf PRs 1a/1b/1c merge); then it blocks with the main rule, one automatic re-run of just the failing files.
+- **The local proof** is checked on GitHub's runner (about 30-60 s: a Bun install, then `local-proof-check.ts`; no Namespace
+  minute). It is accountability and a cost guard, not a security boundary.
+- **Cost** (units of vCPU-minutes, modelled 2026-12-17, `docs/standards/ci-cd/merge-train.md`): a push into this base now costs
+  0 (it used to start Quick, Static, the counters and perf); the Ready run is about 135 (about 100 after the
+  hub scope PRs); the full set is about 690 and now runs once per train, not once per pull request.
+- **Labels** (created once by hand, not by CI): `ready`, `reviewing`, `train`, `train-ejected`, `train-now`, `hotfix`.
 
 ## Runners
 
-**Quick Checks runs on every PR push; the full set runs before merge.** Both run on
+**Quick Checks runs on every PR push; the full set runs before merge** (into `rebuild/5.0-after` that reads differently: [Ready CI](#ready-ci-and-no-ci-while-in-progress)). Both run on
 `main` and manual dispatch. A PR opts into the full set with the `full-ci` label;
 every subsequent push with that label runs it again, proving the exact head SHA.
-Adding any other label is a no-op and uses its own concurrency group, so it cannot
-cancel a running set.
+Adding any other label uses its own concurrency group, so it cannot cancel a running set. On a train head the `train` label recovers the existing verdict without starting another suite.
 
 | Set / job                                                | PR runner           | Other events                           | Work                                                        |
 | -------------------------------------------------------- | ------------------- | -------------------------------------- | ----------------------------------------------------------- |
@@ -517,7 +553,7 @@ vars.MACOS_SMOKE=skip (owner); darwin binary released unproven`.
 
 | Workflow                      | Trigger                                                                                                                                   | Responsibility                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| CI                            | PR opened/pushed/reopened; `full-ci` labeled; base changed; `main`; dispatch                                                              | Quick every push; Full on labeled PRs and every non-PR run; exact-head Full CI status                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| CI                            | PR opened/pushed/reopened; `full-ci` or `ready` labeled; base changed; `main`; dispatch                                                   | Quick every push (into `rebuild/5.0-after`: only Ready CI, a `train/*` head or `full-ci`, see [Ready CI](#ready-ci-and-no-ci-while-in-progress)); Full on labeled PRs and every non-PR run; exact-head Full CI status                                                                                                                                                                                                                                                                                                                             |
 | Integration (5.0-after)       | dispatch (the lane lead sends one on the base head each morning; no `schedule`), and every push to `rebuild/5.0-after` (`int-after.yaml`) | the full integration set on the rebuild branch, 60 min; red includes a timeout, and a red night opens the `nightly-red` issue "Nightly full CI red" (closed when green). A push or a `gate: true` dispatch runs the set only when no run of this workflow on the branch started its integration part in the last 2 h and is green or still running (otherwise "covered by run N (started <time>)", green only if that run ends green; at most 12 runs a day); a plain dispatch always runs, and `Verdict` and `Guard` fail any other skipped push |
 | E2E Slow                      | nightly, dispatch, relevant PRs with `full-ci`                                                                                            | slow journeys, existing advisory summary                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | Realworld                     | nightly, dispatch (timing tests); `main` and relevant PRs with `full-ci` (macOS and tmux 3.8 proofs only)                                 | machine budgets (nightly), macOS proofs and pinned harness contract; advisory                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
@@ -534,25 +570,28 @@ main](#proof-reuse-on-main)).
 
 ## CI jobs
 
-| Job              | Check name                           | Work                                                                                                                                                                                                                                           |
-| ---------------- | ------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `proof`          | Proof Reuse                          | every event that runs anything: `proof-reuse.sh` answers `proved=true\|false` (always `false` off `main`); GitHub, no Nix; [Proof reuse on main](#proof-reuse-on-main)                                                                         |
-| `quick`          | Quick Checks                         | `quick.sh`: six unit groups and the scripts tests side by side, then the unit ledger and the guarantee/tick proofs                                                                                                                             |
-| `static`         | Static Checks                        | `quick.sh --static`: format, gates, Nix install bundle, four Worker dry-runs, PWA build, whole-tree guards                                                                                                                                     |
-| `perf-scope`     | Perf Scope                           | does this push reach any perf test? GitHub, before the perf runner is requested; a push to `main` answers "all" in seconds with no Nix ([below](#performance-tests-report-only-on-prs-blocking-on-main))                                       |
-| `perf`           | Performance Tests                    | `test.sh perf`: the speed/size budgets on their own runner; report-only on a PR, blocking on `main`; `needs` `perf-scope` and skips a pull request that reaches no perf test ([below](#performance-tests-report-only-on-prs-blocking-on-main)) |
-| `full-pending`   | Full CI Pending                      | immediately posts pending `Full CI` on `github.event.pull_request.head.sha`                                                                                                                                                                    |
-| `int`            | Integration Tests                    | `integration.sh`: six groups in parallel and their 100% ledger                                                                                                                                                                                 |
-| `full-gates`     | Full Gates                           | both Knip checks and route agreement, serially (format runs in Quick only)                                                                                                                                                                     |
-| `compile`        | Compile Binaries + SIT               | compile, list and upload the binaries, then check `dist/bin` against its manifest and run SIT against those very files                                                                                                                         |
-| `smoke`          | Smoke linux-\*                       | both Linux targets                                                                                                                                                                                                                             |
-| `smoke-darwin`   | Smoke darwin-arm64                   | reusable smoke and existing owner skip/advisory policy                                                                                                                                                                                         |
-| `pwa-relevance`  | PWA Relevance                        | does this pull request change anything the PWA browser gate reads (`pwa-relevance.sh`); GitHub, no Nix                                                                                                                                         |
-| `pwa-screenshot` | PWA Settings Geometry / Full Gallery | `needs: pwa-relevance`; skipped (and accepted by the verdict) only when it succeeded with `run == false`; existing geometry assertions and evidence                                                                                            |
-| `relevance`      | E2E Relevance                        | decide whether journeys have anything to prove                                                                                                                                                                                                 |
-| `journeys`       | E2E Shard (1..3)                     | existing three fast shards                                                                                                                                                                                                                     |
-| `summary`        | E2E Journeys                         | existing relevance/advisory verdict                                                                                                                                                                                                            |
-| `full`           | Full CI                              | always judges all needed jobs when this is a full-set event; posts head-SHA status                                                                                                                                                             |
+| Job                                    | Check name                             | Work                                                                                                                                                                                                                                                                                              |
+| -------------------------------------- | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `proof`                                | Proof Reuse                            | every event that runs anything: `proof-reuse.sh` answers `proved=true\|false` (always `false` off `main`); GitHub, no Nix; [Proof reuse on main](#proof-reuse-on-main)                                                                                                                            |
+| `quick`                                | Quick Checks                           | `quick.sh`: six unit groups and the scripts tests side by side, then the unit ledger and the guarantee/tick proofs                                                                                                                                                                                |
+| `static`                               | Static Checks                          | `quick.sh --static`: format, gates, Nix install bundle, four Worker dry-runs, PWA build, whole-tree guards                                                                                                                                                                                        |
+| `perf-scope`                           | Perf Scope                             | does this push reach any perf test? GitHub, before the perf runner is requested; a push to `main` answers "all" in seconds with no Nix ([below](#performance-tests-report-only-on-prs-blocking-on-main))                                                                                          |
+| `perf`                                 | Performance Tests                      | `test.sh perf`: the speed/size budgets on their own runner; report-only on a PR, blocking on `main`; `needs` `perf-scope` and skips a pull request that reaches no perf test ([below](#performance-tests-report-only-on-prs-blocking-on-main))                                                    |
+| `local-proof`                          | Local Proof                            | Ready CI's first job (GitHub, Bun, no Nix): `local-proof-check.ts` finds the `Local-Proof:` trailer for THIS tree; a miss fails with `no local proof for tree <T>: run task ci:prove and push` and Quick, Static and the counters never start ([Ready CI](#ready-ci-and-no-ci-while-in-progress)) |
+| `ready-pending`, `ready-drop`, `ready` | Ready CI Pending, Drop Ready, Ready CI | the `Ready CI` status: pending on `ready`, pending again after a push removes `ready`, and the verdict; GitHub, no Nix                                                                                                                                                                            |
+| `train-verdict`                        | Recover Train CI                       | a late train label copies the original full run’s verdict, after validating the exact head and cutter identity; GitHub, no second suite                                                                                                                                                           |
+| `full-pending`                         | Full CI Pending                        | immediately posts pending `Full CI` on `github.event.pull_request.head.sha`                                                                                                                                                                                                                       |
+| `int`                                  | Integration Tests                      | `integration.sh`: six groups in parallel and their 100% ledger                                                                                                                                                                                                                                    |
+| `full-gates`                           | Full Gates                             | both Knip checks and route agreement, serially (format runs in Quick only)                                                                                                                                                                                                                        |
+| `compile`                              | Compile Binaries + SIT                 | compile, list and upload the binaries, then check `dist/bin` against its manifest and run SIT against those very files                                                                                                                                                                            |
+| `smoke`                                | Smoke linux-\*                         | both Linux targets                                                                                                                                                                                                                                                                                |
+| `smoke-darwin`                         | Smoke darwin-arm64                     | reusable smoke and existing owner skip/advisory policy                                                                                                                                                                                                                                            |
+| `pwa-relevance`                        | PWA Relevance                          | does this pull request change anything the PWA browser gate reads (`pwa-relevance.sh`); GitHub, no Nix                                                                                                                                                                                            |
+| `pwa-screenshot`                       | PWA Settings Geometry / Full Gallery   | `needs: pwa-relevance`; skipped (and accepted by the verdict) only when it succeeded with `run == false`; existing geometry assertions and evidence                                                                                                                                               |
+| `relevance`                            | E2E Relevance                          | decide whether journeys have anything to prove                                                                                                                                                                                                                                                    |
+| `journeys`                             | E2E Shard (1..3)                       | existing three fast shards                                                                                                                                                                                                                                                                        |
+| `summary`                              | E2E Journeys                           | existing relevance/advisory verdict                                                                                                                                                                                                                                                               |
+| `full`                                 | Full CI                                | always judges all needed jobs when this is a full-set event; posts head-SHA status                                                                                                                                                                                                                |
 
 ### Performance Tests: report-only on PRs, blocking on `main`; a PR runs only what it reaches
 
@@ -572,21 +611,16 @@ Lead ruling 2026-11-16. Runner load swings the same perf tests 618-2273 ms on id
   - Tests: `scripts/ci/perf-scope.test.ts` (the decision, the gate script, `test.sh perf`'s skip handling, the file reader on real fixtures and the real workspace) and `scripts/test/ci-sets.ts` (the `perf-scope` job's events, environment and `needs` wiring, and that a failed or empty scope starts `perf`; `perf` still starts on exactly Quick's events and still never reads `proof`).
 - **A reused proof never covers perf.** A pull request's perf result is advisory, so it is no evidence about `main`'s: the `perf` job does not `need` `proof` and runs on EVERY push to `main`, even when [proof reuse](#proof-reuse-on-main) skips every other job, and the reused verdict in `full-status.sh` requires `perf` to have `success`ed (a skipped, failed or cancelled perf job fails `main`). A file that also fails to load in a process where another file named its failure is retried with it, not passed by omission. `scripts/test/ci-sets.ts` pins the case: advisory PR perf failure, identical-tree push with proof reuse, perf runs and its failure fails `main`.
 
-**A perf test asserts a percentile, never a max** (owner rule 2026-12-17). One interruption (a neighbouring process, a GC slice, the runner losing the CPU) is not a regression; four `receipts-caps` reds were one 224-545 ms slice out of ~28k. The rule for a time held on the event loop (the "longest hold" tests, e.g. the `*-masking-gap` family):
+**What blocks is owned by the testing standard**: [What blocks, on a train](../testing/index.md) (the bullet "What blocks, on a train (owner, 2026-12-18): p90, never a max"). A perf test fails only when its **p90 is over the budget or one sample reaches 10x the budget**; a p99 over the budget is a `perf-warn:` line, never a failure. This page does not restate that rule; it says where the arithmetic lives and what the perf job does with it.
 
-- **Measure every gap, not the longest**: `gapsOfRepeated` from `@ferretry/std/testing/gaps` keeps each gap between two 1 ms ticks and repeats the work until it has **at least 101 gaps**. The repo's percentile is `sorted[floor(n × 0.99)]`, which IS the max at n ≤ 100 and drops one slow gap only from n = 101, so fewer than 101 gaps is not a p99 (`holdProblems` says so).
-- **Assert with `holdProblems(gaps, budgetMs)`**, all three parts at once: the **p99 gap is under the budget**, **at most 2 gaps are over it**, and **none is over 10× it**. The p99 tolerates an interruption; the ceiling still fails a real stall (one ~1 s slice among ~270 is the bug these tests exist for, and a bare p99 would hide it once n > 100).
-- **The budget does not move.** A test keeps its own number; only the statistic changes.
-- A slow RUN (the whole process starved) is not fixed by a percentile inside the run; that is what the blocking re-run on `main` is for.
+- **One place computes it**: `@ferretry/std/testing/gaps` (`packages/std/testing/gaps.ts`). Every entry point - `holdProblems` (gaps between 1 ms ticks, from `gapsOfRepeated`), `GapTally.problems` (millions of samples, counted), `callProblems` (calls timed by `timeCalls` / `timeCallsSync`) - applies the same verdict, so a test never computes its own percentile. A test asserts `expect(holdProblems(gaps, budgetMs)).toEqual([])` (or `callProblems`) and keeps its own budget; **the budget does not move**.
+- **Samples**: a p90 is real from 11 samples (`sorted[floor(n × 0.9)]` is the max at n ≤ 10), and the reported p99 is real from 101 (below that it is the max, and the `perf-warn:` line says so with its `n=`). A call under about 30 ms runs 101 times, a slower one 11 to 31 (`P90_CALLS`); `gapsOfRepeated` repeats until 101 gaps. The helper blocks below 11 samples and says so.
+- **The report**: when a p99 is over its budget the helper prints one line, `perf-warn: <test file>:<line>: p99 X ms over budget Y ms (n=N; p90 Z ms, K calls over)` (the file and line are the assertion's; bun gives a helper no test name). `perf-tier.sh` collects them under `perf-warn: N p99 over budget (reported, not blocking)` in the job summary, so a trend is one grep. The old "at most 2 over budget" is not a blocker; the count rides on that line.
+- **What stays as it was:** a ratio / linear-time check (it compares two runs of the same machine), a test that waits on a real timer deadline (a 2 s deadline is not a sample), and a best-of-N test (already a stricter statistic than a max). A slow RUN (the whole process starved) is not fixed by a percentile inside the run; that is what the blocking re-run on `main` is for.
+- **No run-queue subtraction exists yet**: the testing standard says a test of main-thread slices subtracts the scheduler's run-queue wait (`/proc/<pid>/schedstat`). Nothing in `packages` or `scripts` reads `schedstat` today, and this change does not build it; the slice tests (`*-masking-gap`, `receipts-caps`, `watcher-slices`) rest on the p90 and the 10x ceiling.
 
-**A test that times one call is a max of one sample, so it times many** (owner rule 2026-12-17, auto train PR 1b). Where there is no tick stream to read gaps from, run the call again and judge the durations:
-
-- **`timeCalls` / `timeCallsSync` run it 101 times, `callProblems(durations, budgetMs)` judges them**: the **p99 is under the budget**, **at most 2 calls are over it**, **none is over 10× it** (the same verdict as the gaps, so a call that really got slow still fails). 101 is the smallest n where the repo's `sorted[floor(n × 0.99)]` drops one slow call (at n ≤ 100 it is the max).
-- **Where one call is slow, 11 calls and a p90** (`P90_CALLS`): `sorted[floor(11 × 0.9)]` drops the worst one. The rule of thumb used: a call under about 30 ms runs 101 times, a slower one 11 times, so no file costs more than a few seconds more. The caller names the count; `callProblems` reads a p99 from 101 or more calls, a p90 from 11 to 100 and says so below 11.
-- **The budget does not move**, and the answer of the call is still asserted once (`timeCalls` returns the last one).
-- **What stays as it was:** a ratio / linear-time check (it compares two runs of the same machine), a test that waits on a real timer deadline (a 2 s deadline is not a sample), and a best-of-N or percentile test already (a stricter statistic than a max).
 - **The 7 files that cost minutes a call (auto train PR 1c): a smaller fixture and a p90 of 11, the budget scaled by the measured ratio** (owner's pick via lizzette, 2026-12-17; the other pick was best-of-3). 101 calls of these was ~37, 33 and ~70 minutes (the two `config-*-boot` files and `adversarial-bound`), 7-10 minutes (`service-hidden`, `repo-walk`) and 6-8 minutes (`stream-speaker`, `voice-chat-speakable`). The rule used per file:
-  - **Cheap call (under 30 ms): the same fixture and budget, p99 of 101 calls** (`voice-chat-speakable`'s cheap cases, `adversarial-bound`'s refused-before-read text).
+  - **Cheap call (under 30 ms): the same fixture and budget, 101 calls** (`voice-chat-speakable`'s cheap cases, `adversarial-bound`'s refused-before-read text).
   - **Slow call: 11 calls and a p90, on a fixture of HALF the size under HALF the budget** (`config-real-schema-boot`, `config-alias-boot`, `adversarial-bound`'s word shapes, `service-hidden`). The budget is the old one times the **measured** cost ratio (each file's header and the pull request give the numbers: 0.44-0.55 for a half-size text, so linear), never a guessed number.
   - **Half is the smallest fixture that still catches what the file guards.** A quadratic path costing C at the old size costs C/4 at half against half the budget, so it fails from C > 2x the old budget (3 s for the 1500 ms files); at a quarter it would need 4x (6 s) and the shapes the files name (4-16 s, "minutes") would start to pass. A fixture is shrunk no further, and a file that cannot be shrunk keeps its fixture and runs 11 calls (`stream-speaker`: its embed and decode delays ARE the scenario, and halving them would halve 15 ms and 60 ms against the same timer jitter).
   - **`repo-walk`'s disk walk is off the clock: it counts file calls** (the lead's pick, 2026-12-18, after CI read its p90 at 5.4-6.0 s against 4.0 s locally, 1.35-1.58x, because the other perf process shares the runner, so any budget near the cost flaked and shrinking the fixture keeps the ratio). The old bug did not make the walk slower per call, it made MORE calls per folder (the wide project folder was listed, and every ancestor's sign-in markers looked up, again for each child). The test wraps the kernel's roots port, counts every call that touches the disk (all but `root` and `resolve`) and asserts at most 24 per folder + 100 fixed. Measured: exactly 24 per folder + 39 fixed at 50, 100 and 200 folders, and about 85 per folder with the scan's look memory off (`{ remember: true }` -> `{}` fails the test: 16,869 calls against 4,900) or one extra `lstat` per folder (5,039). A count does not grow with the fixture, so 200 folders are enough (one extra call per folder needs more than 61), and the walk runs once. The memory walk keeps its p90 of 11 under 2 s: that clock guards the algorithm.
@@ -792,8 +826,9 @@ on proving, never on ruling out.
 `Full CI` status description: `quick checks and the full set passed on this commit; tree <40-hex>`
 (`scripts/ci/full-status.sh`). That tree is `git rev-parse HEAD^{tree}` of the `full` job's checkout, which
 for a pull request is GitHub's merge commit `github.sha` — exactly the tree every job tested, **not** the PR
-head's own tree. Failure and pending descriptions are unchanged; a tree that cannot be read leaves a
-success without one, which `main` will never reuse.
+head's own tree. Failure verdicts also append `; tree <40-hex>` so late train-label recovery can bind
+either result to the tested merge; pending descriptions are unchanged. A tree that cannot be read
+leaves a verdict without one, which neither `main` nor train recovery will reuse.
 
 **What `main` checks.** The `proof` job (`Proof Reuse`, `ubuntu-latest`, 5 minutes, read-only
 `contents`/`statuses`/`pull-requests`/`actions`) runs on every event that runs anything and `scripts/ci/proof-reuse.sh` sets
@@ -833,6 +868,45 @@ fires on CI `completed` + `success`, which a reused proof produces.
 **Known cost.** A reused push does not run `quick`, the job that refreshes the Namespace Nix/tsc cache from
 `main`. Those caches change only when inputs do (`flake.lock`, dependencies), and the next push whose tree
 was not proved by a PR (a conflict-resolved merge, a direct commit, the darwin switch off) refreshes them.
+
+## Local proof
+
+**`task ci:prove` proves the head commit on the author's machine and records it as a trailer.** It is the first half of
+the merge train's "no CI while in progress" rule ([Merge Train](./merge-train.md), which owns why); this section owns
+what is built. **Built, not wired:** nothing in `ci.yaml` reads the trailer yet (a later change adds the `local-proof` job
+to Ready CI), so a pull request today is gated exactly as before.
+
+| Piece                                                | What it does                                                                                                                                   |
+| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task ci:prove` (`scripts/ci/local-proof.sh`)        | Refuses a dirty tree. Runs every hook on the files changed since `origin/rebuild/5.0-after`, then the scoped unit set. Then adds the trailer.  |
+| `scripts/ci/scope.ts --list`                         | The unit test files CI would run for this base and head, sorted, one per line (FULL lists every unit file). Same allowlist; any doubt is FULL. |
+| `scripts/ci/local-proof-check.ts`                    | Pure parse and compare (zod) of the trailer, then the git reads. `check`, `trailer` (builds the value) and `digest` are its commands.          |
+| `task pr:ready -- <n>` (`scripts/local/pr-label.sh`) | Checks the head carries a proof of its own tree (printing the fix if not), removes `reviewing`, adds `ready`.                                  |
+| `task pr:reviewing -- <n>`                           | Adds `reviewing` and removes `ready`: a PR in a review round is not eligible for a train.                                                      |
+
+The trailer is one line on the head commit:
+
+```text
+Local-Proof: v1 tree=<tree> base=<merge-base sha> scope=<sha256 of the selected list> hooks=pass unit=pass:<files>/<tests> by=<session> at=<UTC time>
+```
+
+**Two forms, so history is never rewritten.** An unpushed head is amended (`git commit --amend --no-edit --trailer …`, the
+tree stays). A head already on the remote branch gets an empty `chore(proof): local proof` commit that carries the trailer.
+
+**The check** reads the trailer from the head, or from the newest commit in `base..head` whose tree equals the head's, and
+requires: `tree` equals the head's tree; `base` is an ancestor of the current base; `scope` equals the sha256 of
+`scope.ts --list` for this head (an error or a mismatch fails). Every failure prints the same sentence, with the reason on
+the next line:
+
+```text
+no local proof for tree <T>: run task ci:prove and push
+```
+
+`task pr:ready` runs the same check with the scope digest left uncompared (it has no checkout of the head to list in); Ready
+CI compares it.
+
+**Accountability and a cost guard, not a security boundary.** An agent can type a trailer by hand. What a false proof hides is
+caught by the Ready run (unit, lint, typecheck) or by the train.
 
 ## Release gating
 
@@ -981,7 +1055,7 @@ hung inside a test and held its runner for two hours, three runs in a row, befor
   that hangs is a red realworld job, never a held runner.
 - Every other job, sized at two to three times its p95 over the week to 2026-10-29: `CI` —
   `quick` 20, `pwa-screenshot` 20, `pwa-relevance` 5, `full-gates` 15, `compile` (with SIT) 20,
-  `smoke` 10, `full-pending` and `full` 5; E2E relevance and summary 5; `Harness Contract (latest)`
+  `smoke` 10, `full-pending`, `full`, `local-proof`, `ready-pending`, `ready-drop` and `ready` 5; E2E relevance and summary 5; `Harness Contract (latest)`
   20 and its report 10; `CD` `compile` 15, `goreleaser` 30, `fury` 15 and `sign` 15; the darwin smoke
   (`smoke-darwin.yaml`) attempts 10 each, backoffs 5 and 8, verdict 5; `macOS Advisory` 5; `Deploy PWA to Pages` build 15, sign 10,
   verify 10, deploy 10 (the 5.0 preview's `Deploy 5.0 preview PWA to Pages` adds `project` 10); `Deploy Hosted Relay` jobs 20; `Release` 20.
@@ -1240,7 +1314,8 @@ Actions are still classified in `config/action-trust.json` (`schemaVersion: 1`, 
 `non-trusted`) so a new action has to be named by someone, but the classification no longer changes the pin style: both
 classes need the SHA. Currently trusted: `actions/checkout`, `actions/upload-artifact`,
 `actions/download-artifact`, `namespacelabs/nscloud-cache-action`; `non-trusted`:
-`DeterminateSystems/nix-installer-action`, `actions/create-github-app-token`.
+`DeterminateSystems/nix-installer-action`, `actions/create-github-app-token`, `oven-sh/setup-bun` (Ready CI's free
+`local-proof` job; its Bun version is read from `nix/bun.nix`, the one owner, never named a second time).
 
 `scripts/validate/action-pins.sh trusted|non-trusted` enforces this from pre-commit over every `.yml`/`.yaml` under `.github`
 and fails on three separate mistakes: an action used but never classified, an action not pinned to a 40-hex SHA with its

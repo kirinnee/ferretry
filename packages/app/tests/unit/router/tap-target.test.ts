@@ -21,6 +21,11 @@ describe('notificationTapTarget', () => {
     });
   });
 
+  test('a Request’s tap opens the paired machine’s home AT the ask, and an unpaired machine’s opens the app', () => {
+    expect(tap(`${ORIGIN}/d/laptop?ask=A3`)).toBe(`${ORIGIN}/d/laptop?ask=A3`);
+    expect(tap(`${ORIGIN}/d/nobody?ask=A3`)).toBe(`${ORIGIN}/app/`);
+  });
+
   test('the shell’s own pages open as named', () => {
     expect(tap(`${ORIGIN}/d/laptop`)).toBe(`${ORIGIN}/d/laptop`);
     expect(tap(`${ORIGIN}/app/`)).toBe(`${ORIGIN}/app/`);

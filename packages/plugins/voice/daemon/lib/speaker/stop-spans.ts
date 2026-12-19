@@ -1,0 +1,56 @@
+import { type HeardWord, hasStopWord, wordsOf } from '../../../contract/index.ts';
+import type { ScoredWindow } from './reading.ts';
+
+/**
+ * WHERE A STOP WORD WAS SAID, AND WHETHER THE CALLER WAS SPEAKING THERE. Pure. A continuous TV keeps one turn open over the reply, and
+ * the caller's "Stop." can fall anywhere in it; only the daemon holds both clocks (the engine's words and the voice windows, both in
+ * ms from the start of the turn's audio), so it is the daemon that ties a stop word to the caller BY TIME.
+ */
+
+/** A stretch of the turn's audio (ms from its start) in which a stop word was said. */
+export interface StopSpan {
+  readonly startMs: number;
+  readonly endMs: number;
+}
+
+/** How much of a stop word a window of the caller must cover (or all of it, when it is shorter): a word she said, not a brush with its edge. */
+const TIE_OVERLAP_MS = 200;
+
+/** The runs of `words` (inclusive index pairs) that stop the reply: a stop word, or a stop phrase ("hold on", "shut up") as one. */
+function stopRuns(words: readonly string[]): readonly (readonly [number, number])[] {
+  const runs: [number, number][] = [];
+  for (let at = 0; at < words.length; at += 1) {
+    const word = words[at] ?? '';
+    const next = words[at + 1];
+    if (hasStopWord(word)) runs.push([at, at]);
+    // a phrase is two words that stop only together ("hold on", "shut up"), never a word beside a stop word of its own
+    else if (next !== undefined && !hasStopWord(next) && hasStopWord(`${word} ${next}`)) {
+      runs.push([at, at + 1]);
+      at += 1;
+    }
+  }
+  return runs;
+}
+
+/** How many stop words (or phrases) a text holds. */
+export const stopCount = (text: string): number => stopRuns(wordsOf(text)).length;
+
+/** The stop words of a decode, with the engine's own times for them. */
+export function stopSpansOf(words: readonly HeardWord[]): readonly StopSpan[] {
+  return stopRuns(words.map(word => word.text)).map(([first, last]) => ({
+    startMs: words[first]?.startMs ?? 0,
+    endMs: words[last]?.endMs ?? 0,
+  }));
+}
+
+/** Whether a window the lock labelled as the caller (`me`: at least the bare-stop bar) covers a stop word's time. */
+export function tiedToCaller(windows: readonly ScoredWindow[], stops: readonly StopSpan[]): boolean {
+  return windows.some(
+    window =>
+      window.label === 'me' &&
+      stops.some(stop => {
+        const shared = Math.min(window.endMs, stop.endMs) - Math.max(window.startMs, stop.startMs);
+        return shared >= Math.min(TIE_OVERLAP_MS, stop.endMs - stop.startMs);
+      }),
+  );
+}

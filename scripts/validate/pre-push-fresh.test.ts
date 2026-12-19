@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { cleanGitEnv } from '../test/git-env';
 
 const GATE = join(import.meta.dir, 'pre-push-fresh.sh');
 const temporary: string[] = [];
@@ -35,7 +36,7 @@ function sandbox(): Sandbox {
     '[user]\n\tname = t\n\temail = t@example.com\n[init]\n\tdefaultBranch = main\n',
   );
   const env = {
-    ...process.env,
+    ...cleanGitEnv(),
     HOME: home,
     GIT_CONFIG_GLOBAL: join(home, '.gitconfig'),
     GIT_CONFIG_SYSTEM: '/dev/null',
