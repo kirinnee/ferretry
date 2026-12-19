@@ -443,8 +443,11 @@ export async function describeInputDocument(subject: InputSubject): Promise<Brow
   const navigationId =
     (await unlessFrozen(subject, async () => await navigationIdOf(await subject.cdp.page()))) ?? FROZEN_NAVIGATION_ID;
   let host: string | undefined;
+  let origin: string | undefined;
   try {
-    host = new URL(subject.page.url()).host.toLowerCase() || undefined;
+    const url = new URL(subject.page.url());
+    host = url.host.toLowerCase() || undefined;
+    origin = url.protocol === 'https:' || url.protocol === 'http:' ? url.origin : undefined;
   } catch {
     host = undefined;
   }
@@ -458,6 +461,7 @@ export async function describeInputDocument(subject: InputSubject): Promise<Brow
   return {
     navigationId,
     ...(host === undefined ? {} : { host }),
+    ...(origin === undefined ? {} : { origin }),
     ...(frameHosts.length === 0 ? {} : { frameHosts }),
     ...(unreadable ? { framesUnreadable: true as const } : {}),
     ...(pairing.marked ? { pairingScreen: true } : {}),

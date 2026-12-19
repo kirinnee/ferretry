@@ -87,6 +87,61 @@ describe('the account routes through the kernel', () => {
     should(body.signIns).have.length(1);
   });
 
+  it('W3-1 should store a kind with its fields over the wire, list them without a sealed value, and keep them out of a hint', async () => {
+    const h = await host();
+    const put = await h.request('PUT', '/v1/accounts/OPENAI', {
+      body: {
+        label: 'OpenAI work',
+        username: 'me',
+        extras: [
+          { label: 'Org', value: 'acme-org', sealed: false },
+          { label: 'API key', value: 'sk-secret-wire-value', sealed: true },
+        ],
+        recoveryCodes: ['wire-code-1', 'wire-code-2'],
+      },
+    });
+    should(put.status).equal(200);
+    await h.request('POST', '/v1/accounts/OPENAI/sign-ins', {
+      body: { place: { kind: 'site', domains: ['openai.com'], match: ['openai.com'] } },
+    });
+    const listed = await h.request('GET', '/v1/accounts');
+    should(listed.body).not.containEql('sk-secret-wire-value');
+    should(listed.body).not.containEql('wire-code-1');
+    const [account] = listed.json<{ accounts: { kind: string; recoveryCodes: unknown; extras: unknown[] }[] }>()
+      .accounts;
+    should(account?.kind).equal('login');
+    should(account?.recoveryCodes).eql({ total: 2, left: 2 });
+    should(account?.extras).have.length(2);
+    should(h.state('accounts').files.size).be.above(0);
+    const hint = await h.request('GET', '/v1/accounts/hint', { query: { site: 'openai.com' }, as: ferret('F1') });
+    should(hint.status).equal(200);
+    should(hint.body).not.match(/acme-org|extras|recoveryCodes|"kind":"login"|note/u);
+    // A body that says a field is both plain and sealed, or a code twice, never reaches the store.
+    should(
+      (await h.request('PUT', '/v1/accounts/OPENAI', { body: { extras: [{ label: 'x', sealed: true }] } })).status,
+    ).equal(400);
+  });
+
+  it('W3-1 should give every account a kind at the one-time upgrade job, and run it once', async () => {
+    const h = await host();
+    await h.request('PUT', '/v1/accounts/LEGACY', { body: { label: 'Legacy', password: 'a-lone-token-value' } });
+    const file = accounts.manifest.data.state.find(each => each.name === 'accounts');
+    if (file === undefined) throw new Error('no accounts state file');
+    const stored = JSON.parse(h.state('accounts').files.get(file.path) ?? '{}') as {
+      accounts: Record<string, Record<string, unknown>>;
+    };
+    delete stored.accounts.LEGACY?.kind;
+    h.state('accounts').plant(file, JSON.stringify(stored));
+    await h.runJob('accounts.kinds-upgrade');
+    const kindOf = async () =>
+      (await h.request('GET', '/v1/accounts')).json<{ accounts: { kind: string }[] }>().accounts[0]?.kind;
+    should(await kindOf()).equal('api-key');
+    // Marked: the owner turns it back to a login and a second boot step leaves it alone.
+    await h.request('PUT', '/v1/accounts/LEGACY', { body: { kind: 'login' } });
+    await h.runJob('accounts.kinds-upgrade');
+    should(await kindOf()).equal('login');
+  });
+
   it('S70 S134 should answer a damaged store as damaged, never as an empty list', async () => {
     const h = await host();
     const file = accounts.manifest.data.state.find(each => each.name === 'accounts');

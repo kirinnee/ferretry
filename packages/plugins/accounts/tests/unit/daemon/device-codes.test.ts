@@ -182,6 +182,7 @@ function world(options: { switches?: Record<string, AccountSwitch>; looks?: () =
     choice: { of: async () => ({ defaults: {} }) as never },
     switchOf: handle => switches[handle] ?? 'ask-first',
     profileOf: async () => 'agent',
+    machine: async () => ({ status: 'stopped', why: 'The machine does not sign in to a terminal tool.' }),
     need: async (ferret, chain) => await grants.need(ferret, chain),
     cap: new CallCap(SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => state.now),
     deviceCodes: codes,
