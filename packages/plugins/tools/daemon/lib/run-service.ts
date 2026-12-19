@@ -1,0 +1,76 @@
+import type { SpawnOptions } from '@ferretry/kernel/contract';
+import {
+  binOf,
+  type ToolCommand,
+  type ToolCommandResult,
+  type ToolRunAnswer,
+  type ToolRunRequest,
+} from '../../contract/index.ts';
+import type { PackageFiles, ProjectDirectory } from './ports.ts';
+import { projectOfFolder } from './projects.ts';
+
+export interface ToolRunServiceDeps {
+  readonly projects: ProjectDirectory;
+  readonly packages: Pick<PackageFiles, 'read'>;
+  /** A ferret's own work folder; `undefined` when it cannot be placed. */
+  readonly workFolder: (ferret: string) => Promise<string | undefined>;
+  /** `cwd` as a folder the kernel will start a child in, held inside the ferret's own work folder; `undefined` when it is not one. */
+  readonly fence: (ferret: string, workFolder: string, cwd: string) => SpawnOptions['cwd'] | undefined;
+  /** The shared piece: {@link import('./run-command.ts').runToolCommand}. */
+  readonly run: (command: ToolCommand) => Promise<ToolCommandResult>;
+}
+
+/** Who is calling: a ferret (on its own credential) or a person. */
+export interface ToolRunCaller {
+  readonly ferret?: string;
+}
+
+const plain = (path: string): string => (path.length > 1 ? path.replace(/\/+$/u, '') : path);
+const inside = (root: string, folder: string): boolean =>
+  root === '/' || folder === root || folder.startsWith(`${root}/`);
+const clean = (path: string): boolean => !path.split('/').some(part => part === '..' || part === '.');
+
+/**
+ * `fy tool run` (REG-W4b): which project, which install, then the shared run. The project comes from the folder the caller works
+ * in, and for a ferret only from its OWN work folder, so a ferret cannot use a neighbouring project's tools by naming its path.
+ * A person's run starts in the daemon's folder, not theirs (a declared gap): a folder is only ever fenced for a ferret.
+ */
+export class ToolRunService {
+  constructor(private readonly deps: ToolRunServiceDeps) {}
+
+  async run(caller: ToolRunCaller, request: ToolRunRequest): Promise<ToolRunAnswer> {
+    const cwd = plain(request.cwd);
+    if (!clean(cwd)) return { refused: 'the folder must be a plain absolute path' };
+    let folder = cwd;
+    let fenced: SpawnOptions['cwd'];
+    if (caller.ferret !== undefined) {
+      const own = await this.deps.workFolder(caller.ferret);
+      if (own === undefined || !inside(plain(own), cwd))
+        return { refused: 'a tool runs only for the folder this ferret works in' };
+      folder = plain(own);
+      fenced = this.deps.fence(caller.ferret, folder, cwd);
+      if (fenced === undefined) return { refused: 'this folder cannot be used to run a tool in' };
+    }
+    const project = await projectOfFolder(this.deps.projects, folder);
+    if (project === undefined)
+      return { refused: 'this folder is in no registered project, and tools are installed per project' };
+    const found = await this.deps.packages.read(request.tool);
+    if (found === undefined)
+      return { refused: `no tool ${request.tool} has been added; \`fy tool ls\` lists the tools added` };
+    const answer = await this.deps.run({
+      project: project.id,
+      tool: request.tool,
+      ...(request.install === undefined ? {} : { install: request.install }),
+      argv: [binOf(found.package), ...request.argv],
+      ...(fenced === undefined ? {} : { cwd: fenced }),
+      ...(caller.ferret === undefined ? {} : { ferret: caller.ferret }),
+    });
+    if (!answer.ran) return { refused: answer.refused.slice(0, 1000) };
+    return {
+      exitCode: answer.exitCode,
+      stdout: answer.stdout,
+      stderr: answer.stderr,
+      ...(answer.truncated ? { truncated: true } : {}),
+    };
+  }
+}

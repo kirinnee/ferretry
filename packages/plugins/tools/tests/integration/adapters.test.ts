@@ -7,6 +7,8 @@ import type { ConfigWriteOutcome, StateFileDef } from '@ferretry/kernel/contract
 import { DiskPackageFolder } from '../../cli/adapters/disk-package-folder.ts';
 import { TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE } from '../../contract/index.ts';
 import { ConfigInstallFiles } from '../../daemon/adapters/config-install-files.ts';
+import { lockedReference, NixPrograms } from '../../daemon/adapters/nix-programs.ts';
+import { RootShimFolders } from '../../daemon/adapters/root-shims.ts';
 import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts';
 import { ToolsRefused } from '../../daemon/lib/ports.ts';
 import { manifest, skill } from '../unit/support.ts';
@@ -243,5 +245,83 @@ describe('a folder entry that is neither a file nor a folder', () => {
     const root = await scratch();
     await Bun.spawn(['mkfifo', join(root, 'pipe')]).exited;
     expect(await new DiskPackageFolder().files(root)).toEqual({ refused: 'pipe is not a plain file' });
+  });
+});
+
+describe('the nix programs: a pinned build, remembered, never a search', () => {
+  const FLAKE = { ref: 'github:example/aws-login', lock: `sha256-${'B'.repeat(43)}=` };
+  const spawnOf = (answers: Array<{ exitCode: number; stdout: string; stderr: string } | 'throw'>) => {
+    const calls: { program: string; args: readonly string[] }[] = [];
+    return {
+      calls,
+      spawn: {
+        run: async (program: string, args: readonly string[]) => {
+          calls.push({ program, args });
+          const next = answers.shift() ?? { exitCode: 1, stdout: '', stderr: '' };
+          if (next === 'throw') throw new Error('ENOENT');
+          return { ...next, signal: null };
+        },
+      },
+    };
+  };
+
+  test('the reference carries the hash, with its characters spelled for a reference; an existing query gets &', () => {
+    expect(lockedReference('github:o/r', FLAKE.lock)).toBe(`github:o/r?narHash=sha256-${'B'.repeat(43)}%3D`);
+    expect(lockedReference('git+https://h/r?ref=main', FLAKE.lock)).toContain('?ref=main&narHash=');
+  });
+
+  test('a build answers the program in the built folder, and a second ask for the same flake does not build again', async () => {
+    const { calls, spawn } = spawnOf([{ exitCode: 0, stdout: 'warning\n/nix/store/abc-aws\n', stderr: '' }]);
+    const programs = new NixPrograms(spawn as never);
+    expect(await programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/abc-aws/bin/aws' });
+    expect(await programs.locate(FLAKE, 'aws-time-left')).toEqual({
+      ok: true,
+      path: '/nix/store/abc-aws/bin/aws-time-left',
+    });
+    expect(calls).toHaveLength(1);
+    expect(calls[0]?.program).toBe('nix');
+    expect(calls[0]?.args.slice(0, 3)).toEqual(['build', '--no-link', '--print-out-paths']);
+    expect(calls[0]?.args.join(' ')).not.toContain('search');
+  });
+
+  test('a build that fails says what nix said (cut short), is not remembered, and is tried again; no nix at all says so', async () => {
+    const { calls, spawn } = spawnOf([
+      { exitCode: 1, stdout: '', stderr: `first line\n${'e'.repeat(500)}` },
+      { exitCode: 0, stdout: '', stderr: '' },
+      { exitCode: 1, stdout: '', stderr: '' },
+      'throw',
+      { exitCode: 0, stdout: '/nix/store/ok\n', stderr: '' },
+    ]);
+    const programs = new NixPrograms(spawn as never);
+    const said = await programs.locate(FLAKE, 'aws');
+    const text = said.ok ? '' : said.sentence;
+    expect(text.startsWith("the tool's flake did not build (nix said: eeee")).toBe(true);
+    expect(text.length < 400).toBe(true);
+    // Exit 0 with no path printed is a failure too.
+    expect(await programs.locate(FLAKE, 'aws')).toMatchObject({
+      ok: false,
+      sentence: "the tool's flake did not build",
+    });
+    expect(await programs.locate(FLAKE, 'aws')).toMatchObject({
+      ok: false,
+      sentence: "the tool's flake did not build",
+    });
+    expect(await programs.locate(FLAKE, 'aws')).toMatchObject({
+      ok: false,
+      sentence: expect.stringContaining('Tools need Nix'),
+    });
+    expect(await programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/ok/bin/aws' });
+    expect(calls).toHaveLength(5);
+  });
+});
+
+describe('the wrapper folder: a refused place is a thrown sentence, never a write elsewhere', () => {
+  test('a folder the roots will not resolve refuses the publish before anything is written', async () => {
+    const roots = {
+      root: () => ({ resolve: () => ({ ok: false as const, error: 'outside' }) }),
+    };
+    await expect(new RootShimFolders(roots as never).publish('p', [{ name: 'aws', tool: 'aws' }])).rejects.toThrow(
+      'the wrapper folder cannot be used (outside)',
+    );
   });
 });

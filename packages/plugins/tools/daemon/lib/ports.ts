@@ -1,4 +1,4 @@
-import type { SharedTree } from '@ferretry/kernel/contract';
+import type { ChildEnvironment, SharedTree } from '@ferretry/kernel/contract';
 import type { ProjectToolsFile, SkillFile, ToolPackage } from '../../contract/index.ts';
 
 /** Why the service said no: a status the route turns into the response, and a sentence a person reads (never a value). */
@@ -50,3 +50,17 @@ export type ProjectDirectory = () => Promise<readonly KnownProject[] | undefined
 
 /** What a write to an install file came to: in effect, or kept for the owner to confirm (with the sentence to say so). */
 export type InstallWrite = { readonly kind: 'written' } | { readonly kind: 'held'; readonly sentence: string };
+
+/** The tool's own program, found in its pinned flake (built there if it is not yet). Never a search of any package list. */
+export interface ToolPrograms {
+  /** The absolute path of `bin/<name>` in what the flake builds, or the sentence that says why there is none. */
+  locate(
+    flake: { readonly ref: string; readonly lock: string },
+    name: string,
+  ): Promise<{ readonly ok: true; readonly path: string } | { readonly ok: false; readonly sentence: string }>;
+}
+
+/** What opening an install's secret pointers for one child came to: a handle the kernel opens at exec, or the names the store does not hold. */
+export type EnvironmentOpened =
+  | { readonly ok: true; readonly env: ChildEnvironment }
+  | { readonly ok: false; readonly unknown: readonly string[] };
