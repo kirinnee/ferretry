@@ -175,6 +175,7 @@ import {
 import { JEV_JUDGEMENT_QUESTIONS, jevFactScalars, jevFactsOf, reachableJudgements, treeResponse } from './jev-tree.ts';
 import { leftoverBrowserCandidates } from './leftovers.ts';
 import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
+import { sendToLead } from './lead-teller.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
 import type { ReflexEvent } from './liveness-monitor.ts';
 import { type OrphanItem, orphanItem } from './orphan-item.ts';
@@ -3170,23 +3171,17 @@ export class WardenSweepService {
   }): Promise<{ readonly state: WardenRuntimeState; readonly told: boolean; readonly lead?: string }> {
     const lead = leadOf(input.sessionId, new Map(input.fleet.map(session => [session.config.id, session])));
     if (lead === undefined) return { state: input.state, told: false };
-    const typed = await this.ports.remedies.nudge(lead, input.message).then(
-      () => true,
-      () => false,
+    // The one send path (`lead-teller.ts`): the same one the revive and the mover tell a lead through.
+    const typed = await sendToLead(
+      {
+        nudge: async (to, message) => {
+          await this.ports.remedies.nudge(to, message, 'live-lead');
+        },
+        journal: this.ports.journal,
+      },
+      { sessionId: input.sessionId, lead, message: input.message, anomalyKind: input.anomalyKind },
     );
-    if (!typed) {
-      this.ports.journal.record('fleet.warden_lead_unreached', {
-        sessionId: input.sessionId,
-        lead,
-        anomalyKind: input.anomalyKind,
-      });
-      return { state: input.state, told: false };
-    }
-    this.ports.journal.record('fleet.warden_lead_told', {
-      sessionId: input.sessionId,
-      lead,
-      anomalyKind: input.anomalyKind,
-    });
+    if (!typed) return { state: input.state, told: false };
     return {
       state: this.recordAction(input.state, {
         at: input.at,

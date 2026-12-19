@@ -341,6 +341,24 @@ class World {
 }
 
 describe('proving a send delivered', () => {
+  it('never watches, retypes or resubmits a passive courtesy, even a stranded row left accepted', async () => {
+    for (const fate of ['accepted', 'unaccounted', 'delivered'] as const) {
+      const world = new World(
+        record({
+          passive: true,
+          fate,
+          path: 'turn-file',
+          matchText: 'Read the file /state/turns/turn-004.md now, then follow it.',
+          typedNotSent: true,
+        }),
+      );
+      world.inPane = 'composer';
+      await world.checkAt(60_000);
+      should(world.resubmitted).be.empty();
+      should(world.retyped).be.empty();
+      should(world.scheduled).be.empty();
+    }
+  });
   it('cites the Claude user record that carries it, and never claims a record twice', async () => {
     const world = new World(record(), record({ sendId: 'send-2', acceptedAt: at(500), attemptAt: at(500) }));
     world.evidence(new ClaudeObservedInputObserver(), [

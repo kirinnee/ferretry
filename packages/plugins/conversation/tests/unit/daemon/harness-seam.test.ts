@@ -2952,6 +2952,20 @@ describe('a send to a box that cannot be read is kept and delivered once it read
 });
 
 describe('the mailbox is armed at boot, told when a ferret changes, and stopped with the daemon', () => {
+  test('a stuck peer send remains kept when its frame and sender notice are both unavailable', async () => {
+    const { host, ferrets, api, clock } = await conversation();
+    const harness = ferrets.harness.bind(ferrets);
+    ferrets.harness = async (id, caller) => (id === CALLER ? undefined : await harness(id, caller));
+    ferrets.script.deliver = async () => err({ refused: 'composer_unreadable' });
+    ferrets.script.formCapture = async () => err({ refused: 'plugin_unavailable' });
+    await api().send(F1, { kind: 'ferret', ferret: CALLER }, { message: 'kept message', sendId: 'stuck-unreachable' });
+    for (let n = 0; n < 190; n++) {
+      await clock.advance(1_000);
+      await settled();
+    }
+    expect((await api().sends(F1)).sends.find(row => row.sendId === 'stuck-unreachable')?.stuckAt).toBeDefined();
+    await host.stop();
+  }, 30_000);
   const settled = async (): Promise<void> => {
     for (let index = 0; index < 20; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
   };

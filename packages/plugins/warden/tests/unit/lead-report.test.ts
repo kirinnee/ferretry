@@ -1,0 +1,411 @@
+import { describe, it } from 'bun:test';
+import { readdirSync, readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import should from 'should';
+import {
+  buildLeadReport,
+  LEAD_COMMAND_VERBS,
+  leadMessage,
+  leadOwnerNotice,
+  leadReportKey,
+  pacificOf,
+  type LeadCause,
+  type LeftWhy,
+} from '../../daemon/lib/index.ts';
+
+const WREN = { id: 'wren-1', name: 'wren' };
+const RESET = Date.parse('2026-12-18T20:15:00.000Z'); // 12:15 PM PST
+
+const died = (why: LeftWhy): LeadCause => ({
+  kind: 'died',
+  dying: 'died because the agent crashed (exit 2)',
+  diedAt: '2026-12-18T10:00:00.000Z',
+  outcome: { status: 'left', why },
+});
+
+describe('what a lead is told about a ferret that died', () => {
+  it('should say it was revived, and why, with options that all have a command', () => {
+    // Arrange
+    const cause: LeadCause = {
+      kind: 'died',
+      dying: 'died because it was killed by a signal (SIGKILL)',
+      diedAt: '2026-12-18T10:00:00.000Z',
+      outcome: { status: 'revived' },
+    };
+
+    // Act
+    const report = buildLeadReport(WREN, cause);
+    const message = leadMessage(report);
+
+    // Assert
+    should(report.kind).equal('died');
+    should(message).containEql('wren (wren-1)');
+    should(message).containEql('died because it was killed by a signal (SIGKILL) at Dec 18, 2:00 AM PST');
+    should(message).containEql('started it again');
+    should(message).containEql('`fy stop wren-1`');
+    should(message).containEql('Respect any owner decision');
+  });
+
+  const CASES: readonly (readonly [string, LeftWhy, string])[] = [
+    ['stopped', { code: 'stopped' }, 'stopped on purpose'],
+    ['hourly_cap', { code: 'hourly_cap', times: 3, cap: 3 }, 'started again 3 times in the last hour'],
+    ['breaker_open', { code: 'breaker_open', until: '2026-12-18T21:00:00.000Z' }, 'paused'],
+    ['cooldown', { code: 'cooldown' }, 'waits before it starts the same ferret twice'],
+    ['too_old', { code: 'too_old' }, 'too long ago'],
+    ['parent_stopped', { code: 'parent_stopped' }, 'above it was stopped'],
+    ['crash_repeat', { code: 'crash_repeat' }, 'crashed by itself'],
+    ['lease_held', { code: 'lease_held' }, 'Another writer holds its conversation'],
+    ['switched_off', { code: 'switched_off' }, 'Auto-resume after restart is switched off'],
+    ['revive_off', { code: 'revive_off' }, 'revive.enabled'],
+    ['resume_not_allowed', { code: 'resume_not_allowed' }, 'mayActAlone.resume'],
+    ['refused', { code: 'refused', reason: 'its folder is gone' }, 'refused: its folder is gone'],
+  ];
+
+  for (const [name, why, sentence] of CASES) {
+    it(`should say why it was not revived (${name}) in the real sentence, with 2 to 4 options`, () => {
+      // Act
+      const report = buildLeadReport(WREN, died(why));
+      const message = leadMessage(report);
+
+      // Assert
+      should(report.why).containEql(sentence);
+      should(message).containEql('did not start it again');
+      should(report.options.length).be.within(2, 4);
+      should(message).containEql('`fy resume wren-1`');
+      should(message).containEql('fy ferret move wren-1 -a <runtime>');
+    });
+  }
+
+  it('should give the pause end in Pacific time only when the breaker has one', () => {
+    // Act
+    const withEnd = buildLeadReport(WREN, died({ code: 'breaker_open', until: '2026-12-18T21:00:00.000Z' }));
+    const without = buildLeadReport(WREN, {
+      kind: 'died',
+      dying: 'died because the agent crashed (exit 2)',
+      outcome: { status: 'left', why: { code: 'breaker_open' } },
+    });
+
+    // Assert
+    should(withEnd.why).containEql('until Dec 18, 1:00 PM PST');
+    should(leadMessage(withEnd)).containEql('after Dec 18, 1:00 PM PST');
+    should(without.why).not.containEql('until');
+    should(leadMessage(without)).not.containEql('PST');
+  });
+
+  it('should offer a fresh conversation, and the wait, when another writer holds the conversation', () => {
+    // Act
+    const message = leadMessage(buildLeadReport(WREN, died({ code: 'lease_held' })));
+
+    // Assert
+    should(message).containEql('`fy ferret move wren-1 -a <runtime> --conversation fresh`');
+    should(message).containEql('until that writer is done');
+  });
+
+  it('should say a stopped ferret was stopped, never that it crashed', () => {
+    // Act
+    const report = buildLeadReport(WREN, {
+      kind: 'died',
+      dying: 'was stopped and is not running',
+      outcome: { status: 'left', why: { code: 'stopped' } },
+    });
+
+    // Assert
+    should(report.happened).containEql('wren was stopped and is not running.');
+    should(report.happened).not.containEql(' at ');
+  });
+});
+
+describe('what a lead is told about a move that was refused', () => {
+  const base = {
+    kind: 'move_rejected',
+    from: 'claude-a',
+    to: 'claude-b',
+    because: 'claude-a hit its usage limit',
+  } as const;
+
+  it('should say the owner said No, and exclude the rejected move', () => {
+    // Act
+    const report = buildLeadReport(WREN, { ...base, why: { code: 'owner_declined' } });
+    const message = leadMessage(report);
+
+    // Assert
+    should(report.happened).containEql('not moved from claude-a to claude-b');
+    should(report.happened).containEql('although claude-a hit its usage limit');
+    should(report.why).containEql('owner said No');
+    should(message).not.containEql('`fy ferret move wren-1 -a claude-b`');
+    should(message).containEql('`fy stop wren-1`');
+    should(message).not.containEql('Wait for the owner');
+  });
+
+  it('should say the target is not marked, and that the owner was asked instead', () => {
+    // Act
+    const report = buildLeadReport(WREN, { ...base, why: { code: 'not_allowed' } });
+
+    // Assert
+    should(report.why).containEql('"Allow automatic moves"');
+    should(leadMessage(report)).containEql('Wait for the owner');
+  });
+
+  it('should say the target has no fresh reading, with the reading in the owner’s words', () => {
+    // Act
+    const report = buildLeadReport(WREN, {
+      ...base,
+      why: { code: 'no_fresh_reading', reading: 'no fresh reading: unknown (last read 4 min ago)' },
+    });
+
+    // Assert
+    should(report.why).containEql('claude-b has no fresh reading: unknown (last read 4 min ago)');
+    should(report.why).containEql('not known to have room');
+  });
+
+  it('should say the hourly cap was reached', () => {
+    // Act
+    const report = buildLeadReport(WREN, { ...base, why: { code: 'cap', moves: 2, max: 2 } });
+
+    // Assert
+    should(report.why).containEql('already moved 2 times in the last hour, the most the Warden settings allow');
+  });
+
+  it('should say the move was refused before any login was chosen, and offer to pick one', () => {
+    // Act
+    const report = buildLeadReport(WREN, {
+      kind: 'move_rejected',
+      from: 'claude-a',
+      because: 'claude-a hit its usage limit',
+      why: { code: 'cap', moves: 1, max: 1 },
+    });
+
+    // Assert
+    should(report.happened).equal('wren was not moved off claude-a, although claude-a hit its usage limit.');
+    should(report.why).containEql('already moved once in the last hour');
+    should(leadMessage(report)).containEql('`fy recommend`, then `fy ferret move wren-1 -a <runtime>`');
+  });
+
+  it('should name the background jobs that stand in the way', () => {
+    // Act
+    const jobs = buildLeadReport(WREN, { ...base, why: { code: 'jobs', jobs: 'pid 41 (bun)' } });
+    const survivors = buildLeadReport(WREN, { ...base, why: { code: 'survivors', jobs: 'pid 41 (bun)' } });
+
+    // Assert
+    should(jobs.why).containEql('still running (pid 41 (bun)), and the Warden may not stop them');
+    should(survivors.why).containEql('still running after the Warden stopped them: pid 41 (bun)');
+  });
+
+  it('should carry the sentence of an approved move that was refused', () => {
+    // Act
+    const report = buildLeadReport(WREN, { ...base, why: { code: 'refused', reason: 'claude-b cannot take it now' } });
+
+    // Assert
+    should(report.why).containEql('claude-b cannot take it now');
+  });
+
+  it('should identify a proposal-raise refusal without implying approval was given', () => {
+    const report = buildLeadReport(WREN, { ...base, why: { code: 'proposal_refused', reason: 'Asks is unavailable' } });
+    should(report.why).containEql('could not ask the owner');
+    should(report.why).not.containEql('Approving');
+    should(leadMessage(report)).containEql('Asks is unavailable');
+  });
+
+  it('should offer the reset time in Pacific, and say the Warden resumes it, only when a reading has one', () => {
+    // Act
+    const resumes = leadMessage(
+      buildLeadReport(WREN, { ...base, why: { code: 'not_allowed' }, resetAt: RESET, resumesItself: true }),
+    );
+    const byHand = leadMessage(buildLeadReport(WREN, { ...base, why: { code: 'not_allowed' }, resetAt: RESET }));
+    const unknown = leadMessage(buildLeadReport(WREN, { ...base, why: { code: 'not_allowed' } }));
+
+    // Assert
+    should(resumes).containEql(`until ${pacificOf(RESET)}`);
+    should(resumes).containEql('Dec 18, 12:15 PM PST');
+    should(resumes).containEql('the Warden resumes it by itself');
+    should(byHand).containEql('`fy resume wren-1`');
+    should(unknown).not.containEql('PST');
+    should(unknown).not.containEql('limit resets');
+  });
+});
+
+describe('what a lead is told about a ferret that cannot be moved', () => {
+  it('should say no login could take it, with every login tried and its own reset time', () => {
+    // Act
+    const report = buildLeadReport(WREN, {
+      kind: 'cannot_move',
+      from: 'claude-a',
+      because: 'claude-a hit its usage limit',
+      why: { code: 'no_login', tried: 'Tried: claude-b (no quota left), codex-a (another provider).' },
+      resetAt: RESET,
+      resumesItself: true,
+    });
+    const message = leadMessage(report);
+
+    // Assert
+    should(report.happened).containEql('cannot be moved off claude-a');
+    should(report.why).containEql(
+      'no login could take it. Tried: claude-b (no quota left), codex-a (another provider).',
+    );
+    should(message).containEql('`fy recommend`');
+    should(message).containEql('fy ferret move wren-1 -a <runtime>');
+    should(message).containEql('until Dec 18, 12:15 PM PST');
+  });
+
+  it('should offer no time when no reading gave one', () => {
+    // Act
+    const message = leadMessage(
+      buildLeadReport(WREN, {
+        kind: 'cannot_move',
+        from: 'claude-a',
+        because: 'claude-a hit its usage limit',
+        why: { code: 'no_login', tried: 'Tried: claude-b (no quota left).' },
+      }),
+    );
+
+    // Assert
+    should(message).not.containEql('PST');
+    should(message).not.containEql('PDT');
+    should(message).containEql('`fy stop wren-1`');
+  });
+
+  it('should say the login ended and where to sign it in again', () => {
+    // Act
+    const named = buildLeadReport(WREN, {
+      kind: 'cannot_move',
+      from: 'claude-a',
+      because: 'claude-a ended and needs signing in again',
+      why: { code: 'parked', words: 'no login could take it. Tried: none.', login: 'login-a', resumesItself: true },
+    });
+    const unnamed = buildLeadReport(WREN, {
+      kind: 'cannot_move',
+      from: 'claude-a',
+      because: 'claude-a ended and needs signing in again',
+      why: { code: 'parked', words: 'no login could take it.' },
+    });
+
+    // Assert
+    should(leadMessage(named)).containEql('`fy login signin login-a`');
+    should(leadMessage(named)).containEql('resumes it by itself');
+    should(leadMessage(unnamed)).containEql('`fy login ls`');
+    should(leadMessage(unnamed)).not.containEql('resumes it by itself');
+  });
+
+  it('should carry the sentence Ferrets refused a resume with, and offer to resume by hand', () => {
+    // Act
+    const report = buildLeadReport(WREN, {
+      kind: 'cannot_move',
+      from: 'claude-a',
+      because: 'the claude-a limit reset',
+      why: { code: 'resume_refused', reason: 'resume refused: its folder is gone' },
+    });
+
+    // Assert
+    should(report.happened).containEql('did not start again');
+    should(report.why).containEql('resume refused: its folder is gone');
+    should(leadMessage(report)).containEql('`fy resume wren-1`');
+  });
+
+  it('should carry the sentence a move was refused with, and offer to try it again', () => {
+    // Act
+    const report = buildLeadReport(WREN, {
+      kind: 'cannot_move',
+      from: 'claude-a',
+      because: 'claude-a hit its usage limit',
+      why: { code: 'move_refused', to: 'claude-b', reason: 'a job is still running' },
+    });
+
+    // Assert
+    should(report.happened).containEql('could not be moved from claude-a to claude-b');
+    should(report.why).containEql('a job is still running');
+    should(leadMessage(report)).containEql('`fy ferret move wren-1 -a claude-b`');
+  });
+
+  it('should carry the sentence of an unexpected failure', () => {
+    // Act
+    const report = buildLeadReport(WREN, {
+      kind: 'cannot_move',
+      from: 'claude-a',
+      because: 'claude-a hit its usage limit',
+      why: { code: 'unexpected', reason: 'the ledger could not be written' },
+    });
+
+    // Assert
+    should(report.why).containEql('the ledger could not be written');
+    should(report.options.length).be.within(2, 4);
+  });
+});
+
+describe('what the owner reads when there is no lead', () => {
+  it('should say investigations need approval even when both logins are allowed', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'move_rejected',
+      from: 'a',
+      to: 'b',
+      because: 'investigation',
+      why: { code: 'investigation' },
+    });
+    should(report.why).containEql('Investigation moves always need');
+    should(leadMessage(report)).containEql('Wait for the owner');
+    should(leadMessage(report)).not.containEql('not both marked');
+  });
+  it('should respect an owner rejection and never suggest that rejected move', () => {
+    const report = buildLeadReport(WREN, {
+      kind: 'move_rejected',
+      from: 'a',
+      to: 'b',
+      because: 'a is full',
+      why: { code: 'owner_declined' },
+    });
+    should(leadMessage(report)).not.containEql('fy ferret move wren-1 -a b');
+    should(leadMessage(report)).not.containEql('The Warden did not raise this with the owner');
+    should(leadMessage(report)).containEql('different login');
+  });
+  it('should fit one subject line and a reason that lists the options', () => {
+    // Act
+    const notice = leadOwnerNotice(buildLeadReport(WREN, died({ code: 'hourly_cap', times: 3, cap: 3 })));
+
+    // Assert
+    should(notice.subject).containEql('wren');
+    should(notice.subject).not.containEql('\n');
+    should(notice.why).containEql('`fy resume wren-1`');
+    should(notice.why).containEql('Nothing to answer');
+  });
+});
+
+describe('the key one message is told under', () => {
+  it('should be the ferret, the kind and the cause, so the same cause is the same key', () => {
+    should(leadReportKey('wren-1', 'died', 'wren-1@2026-12-18T10:00:00.000Z')).equal(
+      'wren-1:died:wren-1@2026-12-18T10:00:00.000Z',
+    );
+    should(leadReportKey('wren-1', 'died', 'a')).not.equal(leadReportKey('wren-1', 'died', 'b'));
+    should(leadReportKey('wren-1', 'died', 'a')).not.equal(leadReportKey('wren-1', 'cannot_move', 'a'));
+  });
+});
+
+describe('the commands a lead is offered', () => {
+  // Every verb offered is read back from where the CLI declares it: a verb that does not exist there fails here.
+  const packages = join(import.meta.dir, '../../../..');
+  const declared = (...folders: readonly string[]): string => {
+    const files = folders.flatMap(folder => {
+      const path = join(packages, folder);
+      return path.endsWith('.ts')
+        ? [path]
+        : readdirSync(path)
+            .filter(name => name.endsWith('.ts'))
+            .map(name => join(path, name));
+    });
+    return files.map(file => readFileSync(file, 'utf8')).join('\n');
+  };
+  const source = declared(
+    'core/ferrets/manifest/actions',
+    'plugins/logins/manifest/actions',
+    'plugins/packs/manifest.ts',
+  );
+
+  for (const verb of LEAD_COMMAND_VERBS) {
+    it(`should only offer \`fy ${verb}\` while the CLI declares it`, () => {
+      should(source).containEql(`verb('${verb}`);
+    });
+  }
+
+  it('should only offer flags that the move verb declares', () => {
+    should(source).containEql("flag: '-a, --agent <agent>'");
+    should(source).containEql("flag: '--conversation <choice>'");
+  });
+});
