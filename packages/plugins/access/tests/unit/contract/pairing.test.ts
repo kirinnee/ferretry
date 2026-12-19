@@ -508,6 +508,16 @@ describe('worker kind on the wire (W1)', () => {
     should(PairingCodeMintRequestSchema.parse({ form: 'phone' })).deepEqual({ form: 'phone' });
   });
 
+  it('W26c refuses a form beside a host code (a host is not a device) and still takes a host code alone', () => {
+    should(PairingCodeMintRequestSchema.safeParse({ grants: 'host', form: 'phone' }).success).be.false();
+    should(PairingCodeMintRequestSchema.safeParse({ grants: 'host', form: 'laptop' }).success).be.false();
+    should(PairingCodeMintRequestSchema.parse({ grants: 'host' })).deepEqual({ grants: 'host' });
+    should(PairingCodeMintRequestSchema.parse({ grants: 'limited', form: 'phone' })).deepEqual({
+      grants: 'limited',
+      form: 'phone',
+    });
+  });
+
   it('W27 can answer a worker mint with grants none, which no REQUEST may ask for', () => {
     should(PairingCodeMintRequestSchema.safeParse({ grants: 'none' }).success).be.false();
     const answer = PairingCodeMintResponseSchema.parse({
