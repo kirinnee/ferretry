@@ -59,7 +59,6 @@ describe('#42 SF1 an owner Send on a page card while "What agents may control â€
     should(refused.message).not.equal(AGENTS_SENTENCE);
     should(refused.message).not.containEql('Ask the person');
     should(w.writes).eql([]);
-    should(w.quarantine.until(SESSION, ['~page:app', 'app', 'page-1'])).be.undefined();
     const after = await w.pending();
     should(after.id).equal(request.id);
     should(after.state).equal('pending');
@@ -109,7 +108,6 @@ describe('#42 SF1 an owner Send on a page card while "What agents may control â€
     should(refused.code).equal('forbidden');
     should(refused.message).equal(OWNER_SENTENCE);
     should((await w.pending()).state).equal('pending');
-    should(w.quarantine.until(SESSION, ['~page:app', 'app', 'page-1'])).be.undefined();
   });
 
   it('should pass any other refusal through as it came: only the Browsers refusal is re-worded', async () => {

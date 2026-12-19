@@ -310,8 +310,8 @@ describe('the tools that need a terminal', () => {
 
 describe('when a hold refuses the act', () => {
   const cases: [string, string, string][] = [
-    ['quarantined', 'conflict', "is quarantined: the owner's secret was just typed there"],
-    ['held', 'conflict', "is quarantined: the owner's secret was just typed there"],
+    ['quarantined', 'conflict', 'is held back right now, so you cannot read it'],
+    ['held', 'conflict', 'is held back right now, so you cannot read it'],
     ['input_pending', 'conflict', 'an input request is pending on %terminal:dev'],
     ['target_gone', 'not_found', 'There is no %terminal:dev in this session any more.'],
     ['hold_unavailable', 'unavailable', '%terminal:dev cannot be acted on right now (hold_unavailable).'],
@@ -324,12 +324,10 @@ describe('when a hold refuses the act', () => {
       expect(error.message).toContain(sentence);
     });
 
-  it('tells a person about a quarantine in their own words', async () => {
+  it('tells a person about a held read in their own words, with no control to end it', async () => {
     const w = world({ rows: [mine], refuse: 'quarantined' });
     const error = await refusalOf(w.service.call(person, { tool: 'terminal.read', name: 'dev' }));
-    expect(error.message).toBe(
-      '%terminal:dev is quarantined: a secret was just typed there. End the quarantine from its input, or try again shortly.',
-    );
+    expect(error.message).toBe('%terminal:dev is held back right now. Try again shortly.');
   });
 });
 

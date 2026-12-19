@@ -30,6 +30,28 @@ describe('resolveChannel', () => {
     expect(resolveChannel('default', CODEX, false)).toEqual({ channel: 'typed' });
   });
 
+  test('a protocol that defaults typed is offered but only an explicit protocol runs it, Live replies on or off', () => {
+    const OFFERED: HarnessProtocolFact = { ...CODEX, defaultsTyped: true };
+    for (const live of [true, false]) {
+      expect(resolveChannel('default', OFFERED, live)).toEqual({ channel: 'typed' });
+      expect(resolveChannel(undefined, OFFERED, live)).toEqual({ channel: 'typed' });
+      expect(resolveChannel('typed', OFFERED, live)).toEqual({ channel: 'typed' });
+      expect(resolveChannel('protocol', OFFERED, live)).toEqual({ channel: 'protocol' });
+    }
+    const view = channelViewOf({
+      asked: undefined,
+      harnessKey: 'copilot',
+      displayName: 'GitHub Copilot',
+      protocol: OFFERED,
+      liveRepliesOn: true,
+    });
+    expect(view).toMatchObject({
+      asked: 'default',
+      resolved: 'typed',
+      replies: { control: 'choice', protocol: 'app-server', defaultsTo: 'typed', liveRepliesOn: true },
+    });
+  });
+
   test('an explicit protocol beats the Live replies switch', () => {
     expect(resolveChannel('protocol', CODEX, false)).toEqual({ channel: 'protocol' });
     expect(resolveChannel('protocol', CODEX, true)).toEqual({ channel: 'protocol' });

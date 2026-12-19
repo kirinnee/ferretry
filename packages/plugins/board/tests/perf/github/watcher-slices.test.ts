@@ -106,7 +106,7 @@ describe('GitHubWatcher: one tick on a very large board', () => {
     Bun.gc(true);
 
     // Every wait for a turn while the tick ran, kept: each is one stretch of synchronous work in it. The verdict is the
-    // p99 under the budget, at most 2 over it and none over 10x it (holdProblems), never the one longest.
+    // p90 within the budget and none over 10x it (holdProblems; the p99 is only reported), never the one longest.
     let running = true;
     const slices = new GapTally(1); // millions of turns: only the 1 ms+ ones are kept, the rest are counted
     const watching = (async () => {

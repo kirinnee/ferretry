@@ -113,6 +113,9 @@ jobs:
         with:
           persist-credentials: false
       - uses: ./.github/actions/install-nix
+      # Where the test homes live: a tmpfs when /tmp is an overlay whose folder inodes are not persistent (scripts/ci/test-tmp-base.sh).
+      - name: Choose where the test homes live
+        run: ./scripts/ci/test-tmp-base.sh
       - name: Run this part's integration groups
         run: ./scripts/ci/in-devshell.sh ./scripts/ci/integration.sh shards ${{ matrix.part }}
       - name: Upload integration coverage

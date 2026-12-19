@@ -779,6 +779,30 @@ blocking everything else. The seam is otherwise unchanged and the stepper was no
 
 ---
 
+## A login folder holds only the sign-in
+
+The harness's own CLI runs with its home set to the login folder (`state/logins/credentials/<id>`) for a Codex sign-in, a
+Codex sign-out and a Codex renewal (`codex app-server`), and a Claude sign-in uses the folder's `sign-in/` as its config
+directory. A harness writes its caches into its home. **Measured** (codex-cli 0.170.0, a fresh `CODEX_HOME`, no login, 12
+seconds of `codex app-server`): 8,467 entries — a plugin clone under `.tmp/plugins`, `skills/.system`, four SQLite databases
+with `-wal` and `-shm`, and `installation_id`. In 4.x that filled one credentials tree to 18,527 entries and a stat loop over it
+stalled the daemon.
+
+What 5.0 does about it, and what it does not:
+
+- **The scan is bounded.** The kernel's private-place index indexes at most 4,096 places a tree to a depth of 3, so a deep cache
+  is not a walk (`packages/core/kernel/host/fence-index.ts`). The risk left is disk growth and any new unbounded walk.
+- **The folder is swept after every child Logins starts in it, and before the next one** (`credential-folder.ts`,
+  `OwnedLoginStore`): by an explicit allow-list of cache names, never by "everything except". `auth.json`, `usage.json`,
+  `sign-in/`, `config.toml` and any name nobody has seen stay. It never runs while another child Logins started for that folder
+  is still running (the last one out sweeps), removes at most 64 entries and runs at most 5 seconds a pass, never follows a link,
+  and runs off the request path (a child's exit, never a read).
+- **The doctor says so** (`logins-store`): a login folder holding more than 500 entries is a warning naming the folder, the count
+  and what to delete.
+- **GAP: the harness's home is still the login folder.** Moving it needs a rename between two roots, or `credentials` in the
+  kernel's rename roots with an overwrite-safe swap of `auth.json` (a harness may write it by temp file and rename, which replaces
+  a link). That is a kernel change, not made here.
+
 ## Appendix A: what this document does not propose
 
 - **No change to the credential store.** No new reader, no getter, no cache. `material` stays

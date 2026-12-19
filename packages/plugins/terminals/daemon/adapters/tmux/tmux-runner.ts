@@ -133,7 +133,7 @@ const BLOCKED_SENTENCES: Readonly<Record<BindingBlock, string>> = {
 };
 
 /**
- * A write the runner's own act was refused (a Vault hold, a quarantine, an input card, or no hold check at all), with
+ * A write the runner's own act was refused (a Vault hold, an input card, or no hold check at all), with
  * NOTHING of the payload typed: the kernel's closed code, carried as the runner contract's `held` failure and said in
  * the kernel's fixed sentence.
  */

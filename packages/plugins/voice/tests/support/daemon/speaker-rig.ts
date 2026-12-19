@@ -5,6 +5,7 @@ import {
   type SpeakerEmbedder,
   type StreamSnapshot,
   type VoiceSpan,
+  type VoiceTranscription,
   decodeDownlinkUnit,
 } from '../../../contract/index.ts';
 import { spansFromProbabilities, VAD_CHUNK } from '../../../daemon/lib/engine/spans.ts';
@@ -50,6 +51,8 @@ export class FakeEmbedder implements SpeakerEmbedder {
   /** Called as each embed begins. */
   onEmbed: () => void = () => undefined;
   delayMs = 0;
+  /** Which voice an embed hears, by its number (counted in `calls`, this one included); `undefined` keeps `voice`. */
+  pick: ((call: number) => Float32Array | undefined) | undefined;
   fail = false;
   /** Embeds from this call number on (counted in `calls`) never come back: a stuck model, so the budget of the end of a turn runs out. */
   hangFrom: number | undefined;
@@ -67,7 +70,8 @@ export class FakeEmbedder implements SpeakerEmbedder {
     if (this.fail) throw new Error('embedder broke');
     if (this.failStretch && samples.length > 24_000) throw new Error('stretch broke');
     // A window is 1.5 s (24 000 samples) at the longest; anything longer is stage 2's stretch.
-    return samples.length > 24_000 && this.stretchVoice !== undefined ? this.stretchVoice : this.voice;
+    if (samples.length > 24_000 && this.stretchVoice !== undefined) return this.stretchVoice;
+    return this.pick?.(this.calls.length) ?? this.voice;
   }
 }
 
@@ -84,6 +88,10 @@ export async function rig(
     words?: (voice: Float32Array) => string;
     /** The words the engine heard WITH their times (ms from the turn's start): the text is then these words. */
     timed?: readonly [text: string, startMs: number][];
+    /** The whole take decoded from the samples it is given (their length says how far the turn has gone); replaces `words` and `timed`. */
+    transcribe?: (samples: Float32Array) => VoiceTranscription;
+    /** Which engine decodes: `native` keeps interim words the whole turn (default WebAssembly: 5 s). */
+    runtime?: 'native' | 'wasm';
     reply?: StreamParts['reply'];
     /** The keyword spotter of a playing reply. */
     spotter?: StreamParts['spotter'];
@@ -119,19 +127,24 @@ export async function rig(
     codecs: fakeCodecs(),
     engine: {
       detectSpeech: async samples => fakeSpans(samples),
-      openTurn: turnsOver(async () => {
-        await options.decode?.();
-        const text =
-          options.words?.((options.speaker as FakeEmbedder | undefined)?.voice ?? CALLER) ?? 'please check the build';
-        if (options.timed === undefined) return { text, decodeMs: 1, realTimeFactor: 0 };
-        const words = options.timed.map(([word, startMs]) => ({
-          text: word,
-          startMs,
-          lastMs: startMs,
-          endMs: startMs + 300,
-        }));
-        return { text: words.map(word => word.text).join(' '), decodeMs: 1, realTimeFactor: 0, words };
-      }),
+      openTurn: turnsOver(
+        async samples => {
+          await options.decode?.();
+          if (options.transcribe !== undefined) return options.transcribe(samples);
+          const text =
+            options.words?.((options.speaker as FakeEmbedder | undefined)?.voice ?? CALLER) ?? 'please check the build';
+          if (options.timed === undefined) return { text, decodeMs: 1, realTimeFactor: 0 };
+          const words = options.timed.map(([word, startMs]) => ({
+            text: word,
+            startMs,
+            lastMs: startMs,
+            endMs: startMs + 300,
+          }));
+          return { text: words.map(word => word.text).join(' '), decodeMs: 1, realTimeFactor: 0, words };
+        },
+        undefined,
+        options.runtime,
+      ),
     },
     ...(options.reply === undefined ? {} : { reply: options.reply }),
     ...(options.spotter === undefined ? {} : { spotter: options.spotter }),

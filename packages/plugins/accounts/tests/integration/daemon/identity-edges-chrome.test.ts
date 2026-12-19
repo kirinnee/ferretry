@@ -7,7 +7,6 @@ import { padInputValue } from '@ferretry/core-vault/contract';
 import { InputRequestService } from '../../../../../core/vault/daemon/lib/inputs/service.ts';
 import { SavedLoginsThroughHook } from '../../../../../core/vault/daemon/adapters/inputs/saved-logins.ts';
 import { EphemeralValues } from '../../../../../core/vault/daemon/lib/inputs/ephemeral-values.ts';
-import { QuarantineRegistry } from '../../../../../core/vault/daemon/lib/inputs/quarantine.ts';
 import { type AccountList, AccountListSchema, type IdentityLinksDocument } from '../../../contract/routes/index.ts';
 import { resolveIdentity } from '../../../daemon/lib/identity-graph.ts';
 import { IdentityLinks } from '../../../daemon/lib/identity-links.ts';
@@ -294,8 +293,6 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
           transcript.push(JSON.stringify(event));
         },
         history: async () => [],
-        quarantine: async () => undefined,
-        quarantines: async () => [],
       },
       audit: {
         record: async entry => {
@@ -309,7 +306,6 @@ describe.if(process.platform === 'linux')('which identity a sign-in lives in, in
       timers: { after: async () => await new Promise<void>(() => undefined) },
       sessions: { ended: async session => session !== SESSION, all: async () => [SESSION] },
       values,
-      quarantine: new QuarantineRegistry(clock),
       redact: async text => values.scrubAll(text),
       logins: saved,
       choice: saved,

@@ -137,6 +137,7 @@ function service(
         environment: { FAKE_CALLBACK_PORT: toBind(callback), FAKE_PORT_FILE: callback.file },
         arguments: [],
         prepare: async () => undefined,
+        around: async run => await run(),
         check: async () => ({ signedIn: false as const, finding: 'Checked nothing.' }),
       }),
     },

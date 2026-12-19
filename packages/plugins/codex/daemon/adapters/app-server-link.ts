@@ -1,0 +1,538 @@
+import { randomBytes } from 'node:crypto';
+import type { ChildHandle, Clock, FencedPath, FerretId, SpawnPort } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
+import type { CodexLink, CodexLinkState, CodexRequestOptions, CodexRequestResult } from '../../contract/link.ts';
+import { type CodexEvent, parseServerMessage, parseThreadReply } from '../lib/app-server/events.ts';
+import { CodexRpc, notification, RPC_DEFAULT_TIMEOUT_MS } from '../lib/app-server/rpc.ts';
+import {
+  encodeClose,
+  encodePong,
+  encodeText,
+  readUpgradeResponse,
+  upgradeRequest,
+  WsReader,
+} from '../lib/app-server/ws-frame.ts';
+
+/**
+ * The daemon's one connection to a ferret's own `codex app-server`: a second client of the server the ferret's TUI
+ * already shares (docs/reply-streaming.md; the route is `codex app-server proxy --sock <path>`, a byte pipe to the
+ * server's unix socket, with WebSocket framing done here over its stdin and stdout).
+ *
+ * Life of one connection: spawn the proxy → HTTP upgrade → `initialize` (with `experimentalApi`, which `thread/queue/*`
+ * needs) → `initialized` → `thread/resume` of THE thread the launch named → `ready`. Nothing is asked of the server
+ * before that, and the link says `ready` only after the resume answered, so a caller never acts on a thread the server
+ * has not shown it.
+ *
+ * What it promises (the port's words, `contract/link.ts`):
+ * - THE LAUNCH'S THREAD, NEVER "THE FIRST LOADED ONE". It resumes the id it was given and drops every event of any
+ *   other thread: the server writes every thread's notifications to every client (measured on 0.174.0), and the TUI
+ *   opens side threads beside the ferret's own. `thread/loaded/list` is never asked.
+ * - IT NEVER ANSWERS A SERVER REQUEST. The TUI shares the server and the FIRST answer wins, so even `-32601` for a
+ *   request this client does not read would pre-empt the TUI's approval. Requests become events (approvals) or are
+ *   ignored; the one write this file makes in reply to the server is a pong or a close frame.
+ * - ONE REQUEST'S DEADLINE FAILS THAT REQUEST ONLY. The id is then dead, so a late reply can never answer another.
+ * - STOP ENDS OUR END. It closes the WebSocket and kills the proxy child; the server and the TUI are not touched.
+ * - THE LOG HAS NAMES AND IDS ONLY: method names, ids, attempt counts, close codes and field PATHS. Never a delta, a
+ *   thread's words, a command, a reason or a message the server wrote.
+ *
+ * A connection that is lost — the proxy died, the socket closed, a bad frame, an upgrade or handshake that did not
+ * finish in time, a resume the server refused (a thread with no turn yet has no rollout to resume) — is replaced after a
+ * capped, doubling wait. Every request that was waiting fails with `link-down`; on the new connection the stream says
+ * `reconnected` (deltas in between are gone) and then re-states the thread with a snapshot.
+ */
+
+/** What the link may say about itself. Every member is a fixed word, a method name or an id. */
+export interface CodexLinkLogEntry {
+  readonly event:
+    | 'connecting'
+    | 'ready'
+    | 'lost'
+    | 'retry'
+    | 'stopped'
+    | 'ignored'
+    | 'wire-error'
+    | 'late-reply'
+    | 'binary-frame'
+    | 'overflow';
+  readonly method?: string;
+  readonly id?: string | number;
+  readonly attempt?: number;
+  readonly delayMs?: number;
+  /** A fixed phrase naming why a connection was lost. */
+  readonly why?: string;
+  /** Field paths of a message that was not understood (never values). */
+  readonly fields?: string;
+  /** Only for `ignored`: the message was a server request, left unanswered. */
+  readonly request?: true;
+}
+
+export interface CodexLinkOptions {
+  readonly spawn: SpawnPort;
+  readonly clock: Clock;
+  /** The account's own `codex` wrapper, absolute (a bare name is looked up on a PATH the daemon may not share). */
+  readonly binary: string;
+  /** The server's socket: `<home>/fy/app.sock`. */
+  readonly socketPath: string;
+  /** THE thread: the one the launch named. */
+  readonly threadId: string;
+  readonly clientName: string;
+  readonly clientVersion: string;
+  readonly cwd?: FencedPath;
+  /** The proxy needs `CODEX_HOME` to find the same server the ferret's pane runs. */
+  readonly env?: Readonly<Record<string, string>>;
+  readonly forFerret?: FerretId;
+  readonly log?: (entry: CodexLinkLogEntry) => void;
+  /** Fresh unpredictable bytes (masking keys, the upgrade key). Tests inject a counter. */
+  readonly random?: (bytes: number) => Uint8Array;
+  /** How long a request waits for its reply unless it says otherwise. */
+  readonly requestTimeoutMs?: number;
+  /** How long upgrade + handshake + resume get, together. */
+  readonly connectTimeoutMs?: number;
+  /** The wait before the n-th reconnect is `baseMs * 2^(n-1)`, never more than `capMs`. */
+  readonly backoff?: { readonly baseMs: number; readonly capMs: number };
+  /** Events a reader may fall behind by before it is told it lost some. */
+  readonly maxQueuedEvents?: number;
+}
+
+const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
+const DEFAULT_BACKOFF = { baseMs: 250, capMs: 15_000 } as const;
+const DEFAULT_MAX_QUEUED = 5_000;
+/** How long a signalled proxy gets to die before the next signal (it is a byte pipe; it dies at once). */
+const REAP_GRACE_MS = 250;
+const CLOSE_NORMAL = 1000;
+
+type Phase = 'upgrading' | 'handshaking' | 'ready' | 'over';
+
+interface Waiter {
+  readonly method: string;
+  readonly settle: (result: CodexRequestResult) => void;
+  readonly cancel: () => void;
+}
+
+/** One connection's own state: nothing on it survives a reconnect, so a late reply can never reach the next one. */
+interface Connection {
+  readonly child: ChildHandle;
+  readonly key: string;
+  readonly reader: WsReader;
+  readonly rpc: CodexRpc;
+  readonly waiters: Map<number, Waiter>;
+  readonly cancelDeadline: () => void;
+  phase: Phase;
+  head: Uint8Array;
+  /** Events heard before the resume answered: they come AFTER the snapshot that re-states the thread, in order. */
+  readonly held: CodexEvent[];
+}
+
+interface Subscription {
+  readonly queue: CodexEvent[];
+  wake: (() => void) | undefined;
+  closed: boolean;
+}
+
+const concat = (a: Uint8Array, b: Uint8Array): Uint8Array => {
+  const out = new Uint8Array(a.length + b.length);
+  out.set(a);
+  out.set(b, a.length);
+  return out;
+};
+
+export class CodexAppServerLink implements CodexLink<CodexEvent> {
+  readonly #options: CodexLinkOptions;
+  readonly #subscriptions = new Set<Subscription>();
+  readonly #random: (bytes: number) => Uint8Array;
+  #state: CodexLinkState = 'down';
+  #connection: Connection | undefined;
+  #attempts = 0;
+  #everReady = false;
+  #cancelRetry: (() => void) | undefined;
+  #stopped = false;
+
+  constructor(options: CodexLinkOptions) {
+    this.#options = options;
+    this.#random = options.random ?? (bytes => new Uint8Array(randomBytes(bytes)));
+  }
+
+  get state(): CodexLinkState {
+    return this.#state;
+  }
+
+  /** Begin connecting. The link keeps itself connected until {@link stop}. */
+  start(): void {
+    if (this.#stopped || this.#connection !== undefined || this.#cancelRetry !== undefined) return;
+    this.#connect();
+  }
+
+  // ── the port ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+  request(method: string, params: unknown, options?: CodexRequestOptions): Promise<CodexRequestResult> {
+    const connection = this.#connection;
+    if (this.#stopped) return Promise.resolve({ ok: false, reason: 'stopped', method });
+    if (connection === undefined || connection.phase !== 'ready')
+      return Promise.resolve({ ok: false, reason: 'link-down', method });
+    return this.#call(connection, method, params, options?.timeoutMs ?? this.#options.requestTimeoutMs);
+  }
+
+  events(): AsyncIterable<CodexEvent> {
+    const subscription: Subscription = { queue: [], wake: undefined, closed: this.#stopped };
+    this.#subscriptions.add(subscription);
+    const end = (): void => {
+      subscription.closed = true;
+      this.#subscriptions.delete(subscription);
+      subscription.wake?.();
+    };
+    return {
+      [Symbol.asyncIterator]: () => ({
+        next: async (): Promise<IteratorResult<CodexEvent>> => {
+          for (;;) {
+            const event = subscription.queue.shift();
+            if (event !== undefined) return { done: false, value: event };
+            if (subscription.closed) return { done: true, value: undefined };
+            await new Promise<void>(resolve => (subscription.wake = resolve));
+            subscription.wake = undefined;
+          }
+        },
+        return: async (): Promise<IteratorResult<CodexEvent>> => {
+          end();
+          return { done: true, value: undefined };
+        },
+      }),
+    };
+  }
+
+  async stop(): Promise<void> {
+    if (this.#stopped) return;
+    this.#stopped = true;
+    this.#state = 'stopped';
+    this.#cancelRetry?.();
+    this.#cancelRetry = undefined;
+    const connection = this.#connection;
+    this.#connection = undefined;
+    for (const subscription of this.#subscriptions) {
+      subscription.closed = true;
+      subscription.wake?.();
+    }
+    this.#subscriptions.clear();
+    this.#log({ event: 'stopped' });
+    if (connection === undefined) return;
+    if (connection.phase !== 'over') this.#write(connection, encodeClose(CLOSE_NORMAL, 'stop', this.#random(4)));
+    this.#finish(connection);
+    await this.#reap(connection.child);
+  }
+
+  // ── one connection ─────────────────────────────────────────────────────────────────────────────────────────────
+
+  #connect(): void {
+    this.#cancelRetry = undefined;
+    this.#state = 'connecting';
+    this.#log({ event: 'connecting', attempt: this.#attempts + 1 });
+    const { spawn, binary, socketPath, cwd, env, forFerret } = this.#options;
+    const child = spawn.start(binary, ['app-server', 'proxy', '--sock', socketPath], {
+      ...(cwd === undefined ? {} : { cwd }),
+      ...(env === undefined ? {} : { env }),
+      ...(forFerret === undefined ? {} : { forFerret }),
+    });
+    const key = Buffer.from(this.#random(16)).toString('base64');
+    const connection: Connection = {
+      child,
+      key,
+      reader: new WsReader(),
+      rpc: new CodexRpc(),
+      waiters: new Map(),
+      cancelDeadline: this.#options.clock.after(
+        milliseconds(this.#options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS),
+        () => this.#lost(connection, 'the connection did not finish opening in time'),
+      ),
+      phase: 'upgrading',
+      head: new Uint8Array(0),
+      held: [],
+    };
+    this.#connection = connection;
+    // The proxy's own words are not read: it is a byte pipe, and what it says on stderr may name a path.
+    void this.#discard(child.stderr);
+    const gone = (): void => this.#lost(connection, 'the proxy exited');
+    child.exited.then(gone, gone);
+    void this.#pump(connection);
+    this.#write(
+      connection,
+      new TextEncoder().encode(upgradeRequest({ host: 'localhost', path: '/', key: connection.key })),
+    );
+  }
+
+  /** Let go of a stream nobody reads; a stream that cannot be cancelled is already finished. */
+  async #discard(stream: ReadableStream<Uint8Array>): Promise<void> {
+    try {
+      await stream.cancel();
+    } catch {
+      // Nothing to release.
+    }
+  }
+
+  async #pump(connection: Connection): Promise<void> {
+    const reader = connection.child.stdout.getReader();
+    try {
+      for (;;) {
+        const next = await reader.read();
+        if (next.done) break;
+        this.#bytes(connection, next.value);
+      }
+    } catch {
+      // A killed child's pipe errors mid-read; the connection is over either way.
+    }
+    this.#lost(connection, 'the proxy closed its output');
+  }
+
+  #bytes(connection: Connection, chunk: Uint8Array): void {
+    if (connection.phase === 'over') return;
+    if (connection.phase !== 'upgrading') {
+      this.#frames(connection, chunk);
+      return;
+    }
+    connection.head = concat(connection.head, chunk);
+    const answer = readUpgradeResponse(connection.head, connection.key);
+    if (answer.type === 'need-more') return;
+    if (answer.type === 'refused') {
+      this.#lost(connection, 'the upgrade was refused');
+      return;
+    }
+    connection.phase = 'handshaking';
+    void this.#handshake(connection);
+    this.#frames(connection, answer.rest);
+  }
+
+  /** initialize → initialized → resume the launch's thread → ready. */
+  async #handshake(connection: Connection): Promise<void> {
+    const { clientName, clientVersion, threadId } = this.#options;
+    const hello = await this.#call(connection, 'initialize', {
+      clientInfo: { name: clientName, title: clientName, version: clientVersion },
+      capabilities: { experimentalApi: true, requestAttestation: false },
+    });
+    if (!hello.ok) return this.#lost(connection, 'the handshake failed');
+    this.#write(connection, this.#text(notification('initialized', {})));
+    const resumed = await this.#call(connection, 'thread/resume', { threadId });
+    if (!resumed.ok) return this.#lost(connection, 'the thread could not be resumed');
+    const snapshot = parseThreadReply(resumed.result);
+    if (snapshot.type === 'wire-error') {
+      this.#log({ event: 'wire-error', method: 'thread/resume', fields: snapshot.reason });
+      return this.#lost(connection, 'the resume reply was not understood');
+    }
+    if (connection.phase === 'over') return;
+    connection.phase = 'ready';
+    connection.cancelDeadline();
+    this.#attempts = 0;
+    this.#state = 'ready';
+    this.#log({ event: 'ready' });
+    // The stream's gap marker comes BEFORE the snapshot: the view ends its open drafts on the first and re-states the
+    // thread on the second.
+    if (this.#everReady) this.#emit({ type: 'reconnected', threadId });
+    this.#everReady = true;
+    this.#emit(snapshot);
+    for (const event of connection.held.splice(0)) this.#emit(event);
+  }
+
+  #frames(connection: Connection, bytes: Uint8Array): void {
+    for (const message of connection.reader.push(bytes)) {
+      if (connection.phase === 'over') return;
+      switch (message.type) {
+        case 'text':
+          this.#serverMessage(connection, message.text);
+          break;
+        case 'ping':
+          this.#write(connection, encodePong(message.payload, this.#random(4)));
+          break;
+        case 'pong':
+          break;
+        case 'binary':
+          this.#log({ event: 'binary-frame' });
+          break;
+        case 'close':
+          this.#write(connection, encodeClose(message.code ?? CLOSE_NORMAL, '', this.#random(4)));
+          this.#lost(
+            connection,
+            `the server closed the socket${message.code === undefined ? '' : ` (${message.code})`}`,
+          );
+          break;
+        case 'protocol-error':
+          this.#write(connection, encodeClose(message.code, '', this.#random(4)));
+          this.#lost(connection, `the server broke the WebSocket protocol (${message.code})`);
+          break;
+      }
+    }
+  }
+
+  #serverMessage(connection: Connection, text: string): void {
+    const message = parseServerMessage(text);
+    switch (message.type) {
+      case 'reply':
+      case 'rpc-error': {
+        const outcome = connection.rpc.receive(message);
+        if (outcome.type === 'late') {
+          this.#log({ event: 'late-reply', id: outcome.id });
+          return;
+        }
+        this.#settle(
+          connection,
+          outcome.id,
+          outcome.type === 'reply'
+            ? { ok: true, result: outcome.result }
+            : {
+                ok: false,
+                reason: 'refused',
+                method: outcome.method,
+                message: outcome.message,
+                ...(outcome.code === undefined ? {} : { code: outcome.code }),
+              },
+        );
+        return;
+      }
+      case 'ignored':
+        // NEVER ANSWERED, whether or not it is a request: the TUI shares the server and the first answer wins.
+        this.#log({
+          event: 'ignored',
+          method: message.method,
+          ...(message.rpcId === undefined ? {} : { id: message.rpcId }),
+          ...(message.request ? { request: true as const } : {}),
+        });
+        return;
+      case 'wire-error':
+        this.#log({
+          event: 'wire-error',
+          fields: message.reason,
+          ...(message.method === undefined ? {} : { method: message.method }),
+          ...(message.rpcId === undefined ? {} : { id: message.rpcId }),
+        });
+        return;
+      default:
+        // An event. The server writes every thread's notifications to every client, so only this ferret's thread (and
+        // the account's own `threadId: null` events) go on.
+        if (message.threadId !== null && message.threadId !== this.#options.threadId) return;
+        // Behind the resume reply in the same read, an event can arrive before the handshake has finished: it waits for
+        // the snapshot (bounded by the connect deadline), so the stream always reads snapshot first.
+        if (connection.phase === 'ready') this.#emit(message);
+        else connection.held.push(message);
+    }
+  }
+
+  // ── requests ───────────────────────────────────────────────────────────────────────────────────────────────────
+
+  #call(connection: Connection, method: string, params: unknown, timeoutMs?: number): Promise<CodexRequestResult> {
+    const wait = timeoutMs ?? this.#options.requestTimeoutMs ?? RPC_DEFAULT_TIMEOUT_MS;
+    const { clock } = this.#options;
+    let frame: Uint8Array;
+    const asked = connection.rpc.request(method, params, clock.nowMs(), wait);
+    try {
+      frame = this.#text(asked);
+    } catch {
+      // Take only THIS request back out of flight; the others are waiting for real replies.
+      connection.rpc.receive({ type: 'rpc-error', rpcId: asked.id, message: 'unwritable' });
+      return Promise.resolve({
+        ok: false,
+        reason: 'refused',
+        method,
+        message: 'the request cannot be written as JSON',
+      });
+    }
+    return new Promise<CodexRequestResult>(resolve => {
+      connection.waiters.set(asked.id, {
+        method,
+        settle: resolve,
+        cancel: clock.after(milliseconds(wait), () => this.#expire(connection)),
+      });
+      this.#write(connection, frame);
+    });
+  }
+
+  /** A deadline passed: fail the requests that are overdue, and no others. */
+  #expire(connection: Connection): void {
+    for (const overdue of connection.rpc.expire(this.#options.clock.nowMs()))
+      this.#settle(connection, overdue.id, { ok: false, reason: 'timeout', method: overdue.method });
+  }
+
+  #settle(connection: Connection, id: number, result: CodexRequestResult): void {
+    const waiter = connection.waiters.get(id);
+    if (waiter === undefined) return;
+    connection.waiters.delete(id);
+    waiter.cancel();
+    waiter.settle(result);
+  }
+
+  // ── writing ────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  #text(message: unknown): Uint8Array {
+    return encodeText(JSON.stringify(message), this.#random(4));
+  }
+
+  #write(connection: Connection, bytes: Uint8Array): void {
+    if (connection.phase === 'over') return;
+    try {
+      connection.child.write(bytes);
+    } catch {
+      this.#lost(connection, 'the proxy could not be written to');
+    }
+  }
+
+  // ── ending a connection ────────────────────────────────────────────────────────────────────────────────────────
+
+  /** The connection is over, whatever the cause: every request waiting fails, and the proxy is let go. Idempotent. */
+  #finish(connection: Connection): void {
+    if (connection.phase === 'over') return;
+    connection.phase = 'over';
+    connection.cancelDeadline();
+    const reason = this.#stopped ? 'stopped' : 'link-down';
+    connection.rpc.failAll();
+    for (const [id, waiter] of [...connection.waiters])
+      this.#settle(connection, id, { ok: false, reason, method: waiter.method });
+  }
+
+  #lost(connection: Connection, why: string): void {
+    if (connection.phase === 'over') return;
+    this.#finish(connection);
+    void this.#reap(connection.child);
+    if (this.#stopped || this.#connection !== connection) return;
+    this.#connection = undefined;
+    this.#state = 'down';
+    this.#attempts += 1;
+    const { baseMs, capMs } = this.#options.backoff ?? DEFAULT_BACKOFF;
+    const delayMs = Math.min(capMs, baseMs * 2 ** (this.#attempts - 1));
+    this.#log({ event: 'lost', why });
+    this.#log({ event: 'retry', attempt: this.#attempts, delayMs });
+    this.#cancelRetry = this.#options.clock.after(milliseconds(delayMs), () => this.#connect());
+  }
+
+  /** Signal the PROXY (never anything else), escalate, and never wait longer than the grace for either. */
+  async #reap(child: ChildHandle): Promise<void> {
+    const gone = (): true => true;
+    const exited = async (): Promise<boolean> =>
+      await Promise.race([
+        child.exited.then(gone, gone),
+        this.#options.clock.sleep(milliseconds(REAP_GRACE_MS)).then(() => false),
+      ]);
+    try {
+      child.kill();
+      if (await exited()) return;
+      child.kill('SIGKILL');
+      await exited();
+    } catch {
+      // Already gone.
+    }
+  }
+
+  // ── events ─────────────────────────────────────────────────────────────────────────────────────────────────────
+
+  #emit(event: CodexEvent): void {
+    const limit = this.#options.maxQueuedEvents ?? DEFAULT_MAX_QUEUED;
+    for (const subscription of this.#subscriptions) {
+      if (subscription.queue.length >= limit) {
+        // A reader this far behind has lost events; say so the one way the view understands.
+        subscription.queue.length = 0;
+        subscription.queue.push({ type: 'reconnected', threadId: this.#options.threadId });
+        this.#log({ event: 'overflow' });
+      }
+      subscription.queue.push(event);
+      subscription.wake?.();
+    }
+  }
+
+  #log(entry: CodexLinkLogEntry): void {
+    this.#options.log?.(entry);
+  }
+}
