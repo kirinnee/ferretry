@@ -519,12 +519,15 @@ export class SpeakerGate {
   }
 
   /** The person's answer to the open question (a stale id changes nothing). */
-  answer(frame: SpeakerFrame): void {
-    if (this.mode !== 'active' || this.lock === undefined) return;
+  answer(frame: SpeakerFrame): boolean {
+    if (this.mode !== 'active' || this.lock === undefined) return false;
     const applied = this.lock.answer(frame.ask, frame.answer, this.parts.clock.nowMs());
     this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, answer: frame.answer, applied });
     // The voiceprint is gone: the machine says to give it a sentence (the page shows it, and speaks it when the voice is the phone's).
-    if (applied && frame.answer === 'me' && this.speaks) this.say(SPEAKER_RELEARN_SENTENCE);
+    const relearn = applied && frame.answer === 'me';
+    if (relearn) this.short.clear(); // a short turn held against the print just thrown away joins nothing said after
+    if (relearn && this.speaks) this.say(SPEAKER_RELEARN_SENTENCE);
+    return relearn; // true: learning again, so the stream drops its held short words too
   }
 
   /** `snapshot` as the key of a snapshot: nothing for a stream whose page did not ask for it. */
