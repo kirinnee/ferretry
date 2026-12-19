@@ -359,6 +359,16 @@ describe('what a lead is told when Escape could not be confirmed', () => {
   });
 });
 
+describe('what a lead is told when the words after Escape never arrived', () => {
+  it('should say it was interrupted, was never told to resume, and was not stopped', () => {
+    const report = buildLeadReport(WREN, { kind: 'unanswered', stopped: false, wordsUndelivered: true });
+    should(report.happened).containEql('words to resume never reached it');
+    should(report.happened).containEql('The Warden did not stop it.');
+    should(report.why).containEql('could not be confirmed delivered');
+    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+  });
+});
+
 describe('what the owner reads when there is no lead', () => {
   it('should say investigations need approval even when both logins are allowed', () => {
     const report = buildLeadReport(WREN, {

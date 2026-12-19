@@ -73,6 +73,12 @@ const InterruptEpisodeSchema = z.object({
   launch: z.string().min(1).optional(),
   phase: z.enum(['intended', 'pressed', 'stop-requested', 'stopped']).optional(),
   pressedAt: Instant.optional(),
+  /**
+   * What became of the resume words typed after the key: `delivered` only when Mailbox's receipt says they reached the ferret. The
+   * five quiet minutes before a stop start only from that; any other answer (refused by the gate, failed, only queued, a crash
+   * before it was written) is `undelivered` or nothing, and such an episode is told to the lead and NEVER stopped.
+   */
+  messaged: z.enum(['delivered', 'undelivered']).optional(),
   /** Interrupt attempts made; a second unconfirmed one is told to the lead, never a third. */
   attempts: z.number().int().nonnegative().optional(),
   /** Stops asked for that did not land. */

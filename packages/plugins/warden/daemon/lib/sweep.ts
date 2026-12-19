@@ -1494,6 +1494,7 @@ export class WardenSweepService {
         {
           phase: record.phase ?? 'intended',
           ...(record.pressedAt === undefined ? {} : { pressedAt: record.pressedAt }),
+          ...(record.messaged === undefined ? {} : { messaged: record.messaged }),
         },
       ]),
     );

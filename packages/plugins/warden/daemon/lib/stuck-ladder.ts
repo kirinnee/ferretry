@@ -9,8 +9,10 @@
  *
  *   `interrupt`   confirmed frozen after a delivered nudge → press Escape, then type "You looked stuck. Resume, or retry the last
  *                 step."
- *   `unanswered`  five minutes of VALID observation after a CONFIRMED Escape with nothing from the ferret → stop it as the Warden
- *                 and tell its lead, once. `mayActAlone.kill` off: only the telling, never the stop.
+ *   `unanswered`  five minutes of VALID observation, counted from the moment the resume words were DELIVERED after a CONFIRMED
+ *                 Escape, with nothing from the ferret → stop it as the Warden and tell its lead, once. `mayActAlone.kill` off:
+ *                 only the telling, never the stop. Words that were not delivered (gated, failed, only queued) → the lead is told
+ *                 once and the ferret is NEVER stopped for that episode: it was never given the chance to answer.
  *   `answered`    the ferret did something after the press, was stopped or finished, declared a wait or was handed to the owner →
  *                 the episode is forgotten, so a later one starts at step 1 again.
  *
@@ -24,7 +26,8 @@
  *
  *   intended → pressed → stop-requested → stopped
  *
- * `intended` is written BEFORE the key; `pressed` only when the runner said the key WAS pressed for this launch. A crash between
+ * `intended` is written BEFORE the key; `pressed` only when the runner said the key WAS pressed for this launch, and `messaged`
+ * (`delivered` / `undelivered`) only once the words after it have a receipt or a refusal. A crash between
  * the two, a Mailbox answer that pressed nothing or any other ambiguity is `intended`, which can never lead to a stop: it is
  * retried once on a later tick through the gate, then told to the lead. `stop-requested` is written before the stop and
  * `stopped` (with the result) after it, so a crash in between is settled by reading the ferret, and the lead is told exactly once
@@ -55,7 +58,7 @@ const MAX_ATTEMPTS = 2;
 export type LadderAct = 'interrupt' | 'message' | 'stop';
 
 export interface StuckLadderPorts {
-  readonly remedies: Pick<WardenRemedyPort, 'interrupt' | 'nudge' | 'stop'>;
+  readonly remedies: Pick<WardenRemedyPort, 'interrupt' | 'nudgeReceipt' | 'stop'>;
   /**
    * The final live check before one side effect, given the episode it belongs to when it has one. Answers why the act must NOT
    * happen, or `undefined`. A check that cannot be made answers a reason (fails closed); a throw is read the same way.
@@ -150,7 +153,9 @@ export class WardenStuckLadder {
   private async reconcile(start: WardenRuntimeState, write: Write): Promise<WardenRuntimeState> {
     let state = start;
     for (const [id, record] of Object.entries(start.interrupted ?? {})) {
-      if (record.phase === 'stop-requested' || record.phase === 'stopped') continue;
+      if (record.phase === 'stop-requested') continue;
+      // A stopped episode stays until the lead has been told; after that a ferret launched again (revived) is a new ferret's, and may be laddered again.
+      if (record.phase === 'stopped' && record.told !== true) continue;
       const launch = await this.ports.launch(id).catch(() => undefined);
       if (record.launch === undefined || (launch !== undefined && launch !== record.launch))
         state = await this.forget(state, id, write);
@@ -175,7 +180,10 @@ export class WardenStuckLadder {
         if (ended === 'ended') acts.push(this.act(id, 'stop', 'done', current.stopResult ?? 'Stopped.'));
       }
       if (current.phase === 'stopped' && current.told !== true)
-        next = await this.tell(next, id, current, true, false, write);
+        next = await this.tell(next, id, current, 'stopped', write);
+      // Escape was pressed but the words were never confirmed delivered (a crash, a refusal, a queue): the lead is owed a word, never a stop.
+      else if (current.phase === 'pressed' && current.messaged !== 'delivered' && current.told !== true)
+        next = await this.tell(next, id, current, 'words', write);
     }
     return next;
   }
@@ -191,7 +199,7 @@ export class WardenStuckLadder {
     if (before?.told === true) return { state };
     const attempts = before?.attempts ?? 0;
     if (before !== undefined) {
-      if (attempts >= MAX_ATTEMPTS) return { state: await this.tell(state, id, before, false, true, write) };
+      if (attempts >= MAX_ATTEMPTS) return { state: await this.tell(state, id, before, 'unconfirmed', write) };
       if (this.ports.nowMs() - Date.parse(before.at) < RETRY_MS) return { state };
     }
     const early = await this.guard(id, 'interrupt');
@@ -224,16 +232,13 @@ export class WardenStuckLadder {
     const confirmed: InterruptEpisode = { ...intent, phase: 'pressed', pressedAt: isoFromMs(this.ports.nowMs()) };
     const state2 = await this.put(recorded, id, confirmed, write);
     const gated = await this.guard(id, 'message', confirmed);
-    const typed =
-      gated !== undefined
-        ? gated
-        : await this.ports.remedies.nudge(id, INTERRUPT_MESSAGE).then(
-            () => undefined,
-            (error: unknown) => reasonOf(error),
-          );
+    const typed = gated !== undefined ? gated : await this.words(id);
+    // The receipt (or its absence) is durable: only delivered words start the quiet minutes, and the others are told, never stopped for.
+    const messaged: InterruptEpisode = { ...confirmed, messaged: typed === undefined ? 'delivered' : 'undelivered' };
+    const state3 = await this.put(state2, id, messaged, write);
     this.ports.journal.record('fleet.warden_interrupted', { sessionId: id });
     return {
-      state: state2,
+      state: typed === undefined ? state3 : await this.tell(state3, id, messaged, 'words', write),
       act: this.act(
         id,
         'interrupt',
@@ -241,6 +246,18 @@ export class WardenStuckLadder {
         `Interrupted: no answer to the nudge${typed === undefined ? '' : `; its message was not typed (${typed})`}.`,
       ),
     };
+  }
+
+  /** Types the resume words; answers why they were not DELIVERED (a failure, or Mailbox only queued them), or nothing. */
+  private async words(id: string): Promise<string | undefined> {
+    const send = this.ports.remedies.nudgeReceipt;
+    if (send === undefined) return 'delivery of the words cannot be confirmed';
+    try {
+      const receipt = await send.call(this.ports.remedies, id, INTERRUPT_MESSAGE);
+      return receipt.delivered ? undefined : 'Mailbox has not confirmed they were delivered';
+    } catch (error) {
+      return reasonOf(error);
+    }
   }
 
   /** Step 4: five valid quiet minutes after a CONFIRMED Escape. The lead is told once whatever happens; the stop needs `mayActAlone.kill`. */
@@ -251,9 +268,10 @@ export class WardenStuckLadder {
     config: WardenConfig,
     write: Write,
   ): Promise<{ state: WardenRuntimeState; act?: WardenAction }> {
-    if (!config.mayActAlone.kill) return { state: await this.tell(state, id, record, false, false, write) };
-    if ((record.stopAttempts ?? 0) >= MAX_ATTEMPTS)
-      return { state: await this.tell(state, id, record, false, false, write) };
+    // Never stop a ferret that was not given the words: it had no chance to answer.
+    if (record.messaged !== 'delivered') return { state: await this.tell(state, id, record, 'words', write) };
+    if (!config.mayActAlone.kill) return { state: await this.tell(state, id, record, 'kept', write) };
+    if ((record.stopAttempts ?? 0) >= MAX_ATTEMPTS) return { state: await this.tell(state, id, record, 'kept', write) };
     const early = await this.guard(id, 'stop', record);
     if (early !== undefined) return this.refused(state, id, 'stop', `Not stopped: ${early}.`);
     const requested = await this.put(state, id, { ...record, phase: 'stop-requested' }, write);
@@ -277,7 +295,7 @@ export class WardenStuckLadder {
     const stopped: InterruptEpisode = { ...record, phase: 'stopped', stopResult: `Stopped: ${LADDER_STOP_REASON}.` };
     const done = await this.put(requested, id, stopped, write);
     return {
-      state: await this.tell(done, id, stopped, true, false, write),
+      state: await this.tell(done, id, stopped, 'stopped', write),
       act: this.act(id, 'stop', 'done', stopped.stopResult ?? 'Stopped.'),
     };
   }
@@ -295,16 +313,20 @@ export class WardenStuckLadder {
     state: WardenRuntimeState,
     id: string,
     record: InterruptEpisode,
-    stopped: boolean,
-    unconfirmed: boolean,
+    why: 'stopped' | 'kept' | 'unconfirmed' | 'words',
     write: Write,
   ): Promise<WardenRuntimeState> {
     if (record.told === true) return state;
     const outcome = await this.ports
       .lead({
         sessionId: id,
-        causeKey: `unanswered:${record.launch ?? ''}:${record.at}:${stopped}`,
-        cause: { kind: 'unanswered', stopped, ...(unconfirmed ? { unconfirmed: true as const } : {}) },
+        causeKey: `unanswered:${record.launch ?? ''}:${record.at}:${why === 'stopped'}`,
+        cause: {
+          kind: 'unanswered',
+          stopped: why === 'stopped',
+          ...(why === 'unconfirmed' ? { unconfirmed: true as const } : {}),
+          ...(why === 'words' ? { wordsUndelivered: true as const } : {}),
+        },
       })
       .catch((): LeadOutcome => 'unsent');
     if (outcome === 'unsent') return state;

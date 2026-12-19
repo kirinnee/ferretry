@@ -38,6 +38,8 @@ interface World {
   key: 'pressed' | 'withheld' | 'refused';
   failStop: boolean;
   failSay: boolean;
+  /** What Mailbox said of the words: delivered, only queued, or that it has no receipt to give. */
+  receipt: 'delivered' | 'queued' | 'none';
   lead: LeadOutcome;
 }
 
@@ -56,19 +58,25 @@ function world(): World {
     key: 'pressed',
     failStop: false,
     failSay: false,
+    receipt: 'delivered',
     lead: 'lead',
     ladder: () =>
       new WardenStuckLadder({
         remedies: {
+          ...(w.receipt === 'none'
+            ? {}
+            : {
+                nudgeReceipt: async (_id: string, words: string) => {
+                  if (w.failSay) throw new Error('unreachable');
+                  w.done.push(`say:${words}`);
+                  return { delivered: w.receipt === 'delivered' };
+                },
+              }),
           interrupt: async () => {
             w.duringAct.interrupt = w.state.interrupted?.f1;
             w.done.push('interrupt');
             if (w.key === 'refused') throw new Error('the interrupt was refused');
             return { pressed: w.key === 'pressed' };
-          },
-          nudge: async (_id, words) => {
-            if (w.failSay) throw new Error('unreachable');
-            w.done.push(`say:${words}`);
           },
           stop: async (_id, reason) => {
             w.duringAct.stop = w.state.interrupted?.f1;
@@ -120,9 +128,15 @@ const episode = (overrides: Partial<InterruptEpisode> = {}): InterruptEpisode =>
   launch: 'L1',
   phase: 'pressed',
   pressedAt: AT,
+  messaged: 'delivered',
   attempts: 1,
   ...overrides,
 });
+/** A pressed episode whose words have no receipt written (a crash between the key and it, or an older record). */
+const unwritten = (): InterruptEpisode => {
+  const { messaged: _none, ...rest } = episode();
+  return rest;
+};
 const withEpisode = (w: World, record: InterruptEpisode): void => {
   w.state = { interrupted: { f1: record } };
 };
@@ -137,7 +151,10 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
 
     // Assert
     should(w.done).eql(['interrupt', `say:${INTERRUPT_MESSAGE}`]);
-    should(w.state.interrupted).eql({ f1: { at: AT, launch: 'L1', phase: 'pressed', pressedAt: AT, attempts: 1 } });
+    should(w.state.interrupted).eql({
+      f1: { at: AT, launch: 'L1', phase: 'pressed', pressedAt: AT, messaged: 'delivered', attempts: 1 },
+    });
+    should(w.told).eql([]);
     should(acts).eql(['interrupt:done']);
     should(INTERRUPT_MESSAGE).equal('You looked stuck. Resume, or retry the last step.');
   });
@@ -217,6 +234,105 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     // Assert
     should(w.state.interrupted?.f1?.phase).equal('pressed');
     should(acts).eql(['interrupt:done']);
+  });
+
+  it('should tell the lead once, and NEVER stop, when the words were refused by the gate after the key', async () => {
+    // Arrange: the owner opened its terminal between the key and the words
+    const w = world();
+    w.refuse = act => (act === 'message' ? 'someone has a terminal of it open' : undefined);
+    const ladder = w.ladder();
+
+    // Act: the key goes, then the monitor (which would count silence) says it is unanswered, again and again
+    await pass(w, ladder, [event('interrupt')]);
+    w.now += 6 * MINUTE;
+    const later = [await pass(w, ladder, [event('unanswered')]), await pass(w, ladder, [event('unanswered')])];
+
+    // Assert
+    should(w.state.interrupted?.f1).containDeep({ phase: 'pressed', messaged: 'undelivered', told: true });
+    should(w.done).eql(['interrupt']);
+    should(later).eql([[], []]);
+    should(w.told).have.length(1);
+    should(w.told[0]?.cause).eql({ kind: 'unanswered', stopped: false, wordsUndelivered: true });
+  });
+
+  it('should tell the lead once, and NEVER stop, when the words failed, were only queued, or have no receipt', async () => {
+    for (const how of ['failed', 'queued', 'none'] as const) {
+      // Arrange
+      const w = world();
+      w.failSay = how === 'failed';
+      w.receipt = how === 'queued' ? 'queued' : how === 'none' ? 'none' : 'delivered';
+      const ladder = w.ladder();
+
+      // Act
+      await pass(w, ladder, [event('interrupt')]);
+      w.now += 6 * MINUTE;
+      await pass(w, ladder, [event('unanswered')]);
+
+      // Assert
+      should(w.state.interrupted?.f1).containDeep({ phase: 'pressed', messaged: 'undelivered', told: true });
+      should(w.done.filter(done => done.startsWith('stop'))).eql([]);
+      should(w.told).have.length(1);
+    }
+  });
+
+  it('should never stop a pressed episode whose words have no delivered receipt, and tell the lead once', async () => {
+    // Arrange: a record whose words were never confirmed (older, or a crash between the key and the receipt) — and kill is on
+    for (const messaged of [undefined, 'undelivered' as const]) {
+      const w = world();
+      withEpisode(w, episode(messaged === undefined ? { messaged: undefined } : { messaged }));
+      const record = w.state.interrupted?.f1;
+      if (record !== undefined && messaged === undefined) delete (record as { messaged?: string }).messaged;
+      const ladder = w.ladder();
+
+      // Act
+      const first = await pass(w, ladder, [event('unanswered')]);
+      const second = await pass(w, ladder, [event('unanswered')]);
+
+      // Assert
+      should([first, second]).eql([[], []]);
+      should(w.done).eql([]);
+      should(w.told).have.length(1);
+      should(w.told[0]?.cause).eql({ kind: 'unanswered', stopped: false, wordsUndelivered: true });
+    }
+  });
+
+  it('should not stop on an unanswered event even while the lead cannot yet be told that the words never arrived', async () => {
+    // Arrange: nobody could be told, so the episode is still owing a notice when the monitor's event arrives
+    const w = world();
+    withEpisode(w, unwritten());
+    w.lead = 'unsent';
+
+    // Act
+    const acts = await pass(w, w.ladder(), [event('unanswered')]);
+
+    // Assert
+    should(acts).eql([]);
+    should(w.done).eql([]);
+    should(w.told.length).be.above(0);
+  });
+
+  it('should tell the lead of words that were never confirmed after a crash, retry an unsent notice, and wait while the Warden is off', async () => {
+    // Arrange: pressed, no receipt written, nobody told
+    const w = world();
+    withEpisode(w, unwritten());
+    w.lead = 'unsent';
+    const ladder = w.ladder();
+
+    // Act
+    await pass(w, ladder, [], config(true, true, false));
+    const off = w.told.length;
+    await pass(w, ladder, []);
+    const unsent = w.state.interrupted?.f1?.told;
+    w.lead = 'lead';
+    await pass(w, ladder, []);
+    await pass(w, ladder, []);
+
+    // Assert
+    should(off).equal(0);
+    should(unsent).be.undefined();
+    should(w.state.interrupted?.f1?.told).be.true();
+    should(w.told).have.length(2);
+    should(w.done).eql([]);
   });
 
   it('should refuse the whole step when its launch cannot be told', async () => {
@@ -603,6 +719,39 @@ describe('step 4: stop a ferret that did not answer a CONFIRMED interrupt', () =
     should(w.state.interrupted?.f1).containDeep({ phase: 'pressed', stopAttempts: 2, told: true });
     should(w.told[0]?.cause).eql({ kind: 'unanswered', stopped: false });
     should(w.told).have.length(1);
+  });
+
+  it('should let a ferret revived on a new launch be laddered again once its stopped episode was told', async () => {
+    // Arrange: stopped on L1 and the lead was told; the owner revived it, so it is on L2 now
+    const w = world();
+    withEpisode(w, episode({ phase: 'stopped', told: true, stopResult: 'Stopped.' }));
+    w.launch = 'L2';
+
+    // Act
+    const acts = await pass(w, w.ladder(), [event('interrupt')]);
+
+    // Assert
+    should(acts).eql(['interrupt:done']);
+    should(w.state.interrupted?.f1).containDeep({ launch: 'L2', phase: 'pressed', messaged: 'delivered' });
+    should(w.state.interrupted?.f1?.told).be.undefined();
+  });
+
+  it('should keep a stopped episode on the SAME launch, or one the lead was not yet told of, or one whose launch cannot be told', async () => {
+    // Arrange / Act / Assert
+    const cases: [InterruptEpisode, string | undefined][] = [
+      [episode({ phase: 'stopped', told: true }), 'L1'],
+      [episode({ phase: 'stopped' }), 'L2'],
+      [episode({ phase: 'stopped', told: true }), undefined],
+    ];
+    for (const [record, launch] of cases) {
+      const w = world();
+      withEpisode(w, record);
+      w.launch = launch;
+      w.lead = 'unsent';
+      await pass(w, w.ladder(), [event('interrupt')]);
+      should(w.state.interrupted?.f1?.phase).equal('stopped');
+      should(w.done).eql([]);
+    }
   });
 
   it('should do nothing at all where the Warden is off', async () => {

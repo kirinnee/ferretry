@@ -262,6 +262,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       receipt: async (ferret, sendId) =>
         (await conversation.sendRecord(ferret as FerretId, sendId).catch(() => undefined))?.fate === 'delivered',
       monotonicMs: () => (host.monotonicMs ?? stopwatch.monotonicMs)(),
+      // Time the owner holds a ferret (any surface) is never counted as its silence after an interrupt.
+      ownerHold: async ferret => await ladderHeld(ferret),
       // The model step (Surfaces S2): one question about a quiet ferret whose signals are mixed, before it is nudged.
       // The call is made outside the sweep's exclusive section; only counting it in is done inside.
       judge: async (target, look) => {

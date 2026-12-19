@@ -635,7 +635,10 @@ describe('the liveness reflex', () => {
           done.push(`interrupt ${id}`);
           return { pressed: true };
         },
-        nudge: async (id, words) => void done.push(`say ${id} ${words}`),
+        nudgeReceipt: async (id, words) => {
+          done.push(`say ${id} ${words}`);
+          return { delivered: true };
+        },
         stop: async () => undefined,
       },
       gate: async () => undefined,
@@ -654,7 +657,9 @@ describe('the liveness reflex', () => {
     // Assert
     should(actual).deepEqual({ frozen: false, nudges: [] });
     should(done).deepEqual(['interrupt s1', 'say s1 You looked stuck. Resume, or retry the last step.']);
-    should([...interrupted]).deepEqual([['s1', { phase: 'pressed', pressedAt: '2026-12-18T18:00:00.000Z' }]]);
+    should([...interrupted]).deepEqual([
+      ['s1', { phase: 'pressed', pressedAt: '2026-12-18T18:00:00.000Z', messaged: 'delivered' }],
+    ]);
     should(subject.state().actions?.[0]).match({ action: 'interrupt', outcome: 'done', by: 'warden', actor: 'auto' });
   });
 
@@ -664,7 +669,7 @@ describe('the liveness reflex', () => {
     const ladder = new WardenStuckLadder({
       remedies: {
         interrupt: async () => ({ pressed: true }),
-        nudge: async () => undefined,
+        nudgeReceipt: async () => ({ delivered: true }),
         stop: async () => undefined,
       },
       gate: async () => undefined,

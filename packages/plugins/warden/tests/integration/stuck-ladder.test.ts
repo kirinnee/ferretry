@@ -28,6 +28,8 @@ function world(
     readonly lead?: boolean;
     /** Mailbox answers `ok` but the harness withheld the key (a dialog on screen): nothing was pressed. */
     readonly withheld?: boolean;
+    /** Mailbox refuses the words typed after Escape (the key itself goes). */
+    readonly refuseWords?: boolean;
     /** Long work the ferret declared, until this instant. */
     readonly workingUntil?: string;
     /** How Terminals and Browsers answer for the ferret: a person watching one of its terminals, browser pages it holds, or a read that fails. */
@@ -66,6 +68,13 @@ function world(
     pressed.push(ferret);
     return { ok: true, value: { pressed: true } };
   };
+  if (options.refuseWords === true) {
+    const send = conversation.send.bind(conversation);
+    conversation.send = (async (ferret: never, caller: never, request: { message: string }) =>
+      request.message === INTERRUPT_MESSAGE
+        ? { ok: false, error: { kind: 'unavailable' } }
+        : await send(ferret, caller, request as never)) as never;
+  }
   // The lead is busy running a command the whole time; only f1 is silent.
   const panes = {
     samples: {
@@ -188,6 +197,44 @@ describe('a ferret that ignores Escape', () => {
       phase: 'stopped',
       told: true,
     });
+  });
+
+  it('should tell the lead once and NEVER stop a ferret whose resume words were refused', async () => {
+    // Arrange: Escape goes, the words never do
+    const w = world({ refuseWords: true });
+
+    // Act
+    await w.pass(40 * 60);
+    await w.sweep();
+
+    // Assert
+    should(w.pressed).eql(['f1']);
+    should(w.ferrets.stops).eql([]);
+    should((await w.typedTo('f1')).filter(text => text === INTERRUPT_MESSAGE)).eql([]);
+    const told = (await w.typedTo('boss')).filter(text => text.includes('words to resume never reached it'));
+    should(told).have.length(1);
+    should(told[0]).containEql('The Warden did not stop it');
+  });
+
+  it('should start the five quiet minutes again when the owner held it mid-window, and not stop on the tick after they let go', async () => {
+    // Arrange: Escape is pressed and the words delivered
+    const w = world();
+    await w.pass(17 * 60);
+    should(w.pressed).eql(['f1']);
+
+    // Act: the owner holds it past the five minutes, lets go, and one more minute passes
+    w.hold.held = true;
+    await w.pass(10 * 60);
+    w.hold.held = false;
+    await w.pass(60);
+    await w.sweep();
+    const early = [...w.ferrets.stops];
+    await w.pass(6 * 60);
+    await w.sweep();
+
+    // Assert: only five unheld quiet minutes after the release stop it
+    should(early).eql([]);
+    should(w.ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: LADDER_STOP_REASON }]);
   });
 
   it('should not interrupt or stop while the owner has something open on it', async () => {

@@ -48,6 +48,9 @@ function world(
     /** What the model wrote last: undefined = the transcript could not be read. */
     model: { at: iso(NOW - 3_600_000) } as { at?: string } | undefined,
     subprocess: false,
+    /** Why the owner holds it now; `throw`: the hold cannot be read; undefined: not held. */
+    hold: undefined as string | undefined,
+    holdPort: true,
     /** Whether Mailbox's ledger now says the queued nudge landed. */
     landed: false,
     delivery: options.delivery ?? 'delivered',
@@ -63,6 +66,14 @@ function world(
             ...(w.model === undefined ? {} : { model: w.model }),
           }),
           receipt: async () => w.landed,
+          ...(w.holdPort
+            ? {
+                ownerHold: async () => {
+                  if (w.hold === 'throw') throw new Error('terminals did not answer');
+                  return w.hold;
+                },
+              }
+            : {}),
           nowMs: () => w.now,
           monotonicMs: () => w.mono,
         },
@@ -102,8 +113,18 @@ const kindsOf = (seen: readonly string[]): string[] => seen.map(entry => entry.s
 /** Only what the ladder is told: the reflex's own nudge and frozen are another story. */
 const ladderOf = (seen: readonly string[]): string[] =>
   kindsOf(seen).filter(kind => kind === 'interrupt' || kind === 'unanswered' || kind === 'answered');
-const pressed = (at = NOW): ReadonlyMap<string, InterruptWatch> =>
-  new Map([['s1', { phase: 'pressed', pressedAt: iso(at) }]]);
+const pressed = (
+  at = NOW,
+  messaged: InterruptWatch['messaged'] | 'never-written' = 'delivered',
+): ReadonlyMap<string, InterruptWatch> =>
+  new Map([
+    [
+      's1',
+      { phase: 'pressed', pressedAt: iso(at), ...(messaged === 'never-written' ? {} : { messaged }) } as InterruptWatch,
+    ],
+  ]);
+const ladderKinds = (events: Events): string[] =>
+  events.map(event => event.kind).filter(kind => kind === 'interrupt' || kind === 'unanswered' || kind === 'answered');
 
 describe('the monitor tells the ladder to interrupt', () => {
   it('should ask for the interrupt once a ferret is confirmed frozen after a DELIVERED nudge, and not before', async () => {
@@ -395,6 +416,122 @@ describe('the monitor tells the ladder what became of a confirmed Escape', () =>
 
     // Assert
     should(seen.filter(entry => entry.endsWith(':unanswered'))[0]).equal('10:unanswered');
+  });
+
+  it('should not carry the silence of one episode into the next: press, answer, a long busy stretch, press again', async () => {
+    // Arrange: the first episode is pressed and watched for 4.5 minutes, the ferret then answers and the ladder forgets it
+    let watch: ReadonlyMap<string, InterruptWatch> | undefined = pressed();
+    const w = world({ interrupted: () => watch });
+    await w.run(9);
+    w.model = { at: iso(NOW + 5 * 60_000) };
+    const answered = await w.tick();
+    watch = undefined;
+
+    // Act: 240 busy ticks (two hours), then the ferret freezes and a second Escape is confirmed
+    for (let index = 0; index < 240; index += 1) {
+      w.model = { at: iso(w.now) };
+      await w.tick();
+    }
+    watch = pressed(w.now);
+    w.model = { at: iso(w.now - 3_600_000) };
+    const first = await w.tick();
+    const second = await w.tick();
+
+    // Assert: the first tick of the new episode starts a fresh count
+    should(answered.map(event => event.kind)).eql(['answered']);
+    should(ladderKinds(first)).eql([]);
+    should(ladderKinds(second)).eql([]);
+  });
+
+  it('should reset the window when the episode changes between two ticks (a different pressedAt)', async () => {
+    // Arrange: 4.5 minutes of silence counted for the first press
+    let watch = pressed();
+    const w = world({ interrupted: () => watch });
+    await w.run(9);
+
+    // Act: another Escape is confirmed, and the very next tick looks
+    watch = pressed(w.now - 1_000);
+    const first = await w.tick();
+
+    // Assert: it is not read as unanswered on the old press's count
+    should(ladderKinds(first)).eql([]);
+  });
+
+  it('should drop the window whenever the episode is not in the counting phase', async () => {
+    // Arrange: counted for 4.5 minutes, then the episode is seen as merely intended (the same press time reappears later)
+    let watch: ReadonlyMap<string, InterruptWatch> = pressed();
+    const w = world({ interrupted: () => watch });
+    await w.run(9);
+    watch = new Map([['s1', { phase: 'intended' as const }]]);
+    await w.tick();
+
+    // Act
+    watch = pressed();
+    const first = await w.tick();
+
+    // Assert
+    should(ladderKinds(first)).eql([]);
+  });
+
+  it('should never call a ferret unanswered when the resume words were not delivered, however long it is silent', async () => {
+    for (const messaged of ['undelivered', 'never-written'] as const) {
+      // Arrange
+      const w = world({ interrupted: () => pressed(NOW, messaged) });
+
+      // Act
+      const seen = await w.run(80);
+
+      // Assert
+      should(ladderOf(seen)).eql([]);
+    }
+  });
+
+  it('should still see an answer from a ferret whose words were not delivered', async () => {
+    // Arrange
+    const w = world({ interrupted: () => pressed(NOW, 'undelivered') });
+    await w.run(2);
+
+    // Act
+    w.model = { at: iso(NOW + 5_000) };
+    const events = await w.tick();
+
+    // Assert
+    should(events.map(event => event.kind)).eql(['answered']);
+  });
+
+  it('should count only unheld time: a hold mid-window restarts it, and the next tick after release is no stop', async () => {
+    // Arrange: five clean ticks
+    const w = world({ interrupted: () => pressed() });
+    await w.run(5);
+
+    // Act: the owner opens its terminal for a tick, then closes it
+    w.hold = 'someone has a terminal of it open';
+    const held = await w.tick();
+    w.hold = undefined;
+    const released = await w.tick();
+    const seen = await w.run(20);
+
+    // Assert: five minutes are counted again from the release, not from before the hold
+    should(ladderKinds(held)).eql([]);
+    should(ladderKinds(released)).eql([]);
+    should(seen.filter(entry => entry.endsWith(':unanswered'))[0]).equal('15:unanswered');
+  });
+
+  it('should treat a hold it cannot read as a hold, and know nothing of holds when it has no port for them', async () => {
+    // Arrange
+    const blind = world({ interrupted: () => pressed() });
+    blind.hold = 'throw';
+    const unwired = world({ interrupted: () => pressed() });
+    unwired.holdPort = false;
+    unwired.make();
+
+    // Act
+    const unread = await blind.run(40);
+    const unheld = await unwired.run(12);
+
+    // Assert
+    should(ladderOf(unread)).eql([]);
+    should(unheld.filter(entry => entry.endsWith(':unanswered'))[0]).equal('10:unanswered');
   });
 
   it('should release a ferret that declared a wait, went interactive, or needs input', async () => {

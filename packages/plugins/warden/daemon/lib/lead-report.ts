@@ -103,6 +103,8 @@ export type LeadCause =
       readonly stopped: boolean;
       /** Escape could not be confirmed pressed (twice), so the ladder went no further: the Warden did NOT stop it. */
       readonly unconfirmed?: true;
+      /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
+      readonly wordsUndelivered?: true;
     };
 
 export type LeadCauseKind = LeadCause['kind'];
@@ -366,6 +368,17 @@ function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
       ferret,
       happened: `${ferret.name} did not answer a nudge, and the Warden could not interrupt it. The Warden did not stop it.`,
       why: 'It showed no output, token or command progress after a nudge, but Escape could not be confirmed pressed, so nothing further was done to it.',
+      options: [
+        { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
+        { label: 'Leave it running if it is doing slow work you know about', commands: [] },
+      ],
+    };
+  if (cause.wordsUndelivered === true)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened: `${ferret.name} did not answer a nudge, and the Warden interrupted it, but its words to resume never reached it. The Warden did not stop it.`,
+      why: 'It showed no output, token or command progress after a nudge. Escape was pressed, but the message that tells it to resume could not be confirmed delivered, so it was given no fair chance to answer and nothing further was done to it.',
       options: [
         { label: 'Look at it, and stop it if it is stuck', commands: [stop(ferret)] },
         { label: 'Leave it running if it is doing slow work you know about', commands: [] },

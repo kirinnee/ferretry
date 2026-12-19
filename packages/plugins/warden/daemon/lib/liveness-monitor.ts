@@ -74,6 +74,11 @@ export interface WardenLivenessPorts {
   /** A clock that only goes forward and is never set (`performance.now()`): how long a ferret was really watched. Absent: `nowMs`. */
   monotonicMs?(): number;
   /**
+   * Why the owner's hands are on a ferret right now (any surface), or `undefined`. A check that cannot be made answers a reason. Absent:
+   * nothing is known of holds. Time while it holds is never counted as the ferret's silence.
+   */
+  ownerHold?(sessionId: string): Promise<string | undefined>;
+  /**
    * The model step (S2): one question about a ferret whose signals are mixed, asked before it is nudged. Absent: nothing
    * is asked, and a mixed ferret is judged as today. The answer is {@link StuckVerdict}; it must never throw.
    */
@@ -99,6 +104,8 @@ export interface ReflexEvent {
 export interface InterruptWatch {
   readonly phase: InterruptPhase;
   readonly pressedAt?: string;
+  /** Whether the resume words after Escape were DELIVERED: the five quiet minutes are counted only after they were. */
+  readonly messaged?: 'delivered' | 'undelivered';
 }
 
 /** What the stuck ladder (`stuck-ladder.ts`, steps 3 and 4) is told: a ferret to interrupt, one that did not answer, one that did. */
@@ -145,8 +152,11 @@ export class WardenLivenessMonitor {
   private readonly receipts = new Map<string, string>();
   /** The last launch announced for each ferret, ever this run: a gate refuses an act planned before it. */
   private readonly lastLaunch = new Map<string, number>();
-  /** Valid observation of silence since Escape was pressed, per ferret: milliseconds on the monotonic clock. */
-  private readonly silent = new Map<string, { readonly ms: number; readonly lastMono: number }>();
+  /**
+   * Valid observation of silence since the resume words were delivered, per ferret: milliseconds on the monotonic clock, KEYED to
+   * the episode (`pressedAt`) — a window of one episode is never another's.
+   */
+  private readonly silent = new Map<string, { readonly key: string; readonly ms: number; readonly lastMono: number }>();
   private lastMono: number | undefined;
   private armedAtMs: number | undefined;
   private lastTickMs: number | undefined;
@@ -315,6 +325,8 @@ export class WardenLivenessMonitor {
           deliveredAt !== undefined &&
           frozenMs !== undefined &&
           frozenMs >= deliveredAt;
+        // The window belongs to a confirmed Escape that is being counted; in any other state there is none.
+        if (watch?.phase !== 'pressed' || watch.pressedAt === undefined) this.silent.delete(target.id);
         if (watch === undefined || watch.phase === 'intended') {
           if (due) events.push({ sessionId: target.id, kind: 'interrupt' });
           // An intended Escape that was never confirmed is not a step the ferret took: once it shows life it is forgotten.
@@ -328,9 +340,13 @@ export class WardenLivenessMonitor {
         const pressedMs = Date.parse(watch.pressedAt);
         const left = handedBack || target.turnState === 'needs-input' || this.launchedSince(target.id, pressedMs);
         // Silence is observed time only: an unreadable look, a late tick or a first look adds none (and starts the count again).
+        // Only time after the resume words were DELIVERED, and never time the owner held it (a hold, or one that cannot be read, restarts it).
         const before = this.silent.get(target.id);
-        const counted = read && !late && before !== undefined ? before.ms + Math.max(0, mono - before.lastMono) : 0;
-        this.silent.set(target.id, { ms: counted, lastMono: mono });
+        const held = watch.messaged === 'delivered' && (await this.held(target.id));
+        const counting = watch.messaged === 'delivered' && read && !late && !held;
+        const same = before !== undefined && before.key === watch.pressedAt;
+        const counted = counting && same ? before.ms + Math.max(0, mono - before.lastMono) : 0;
+        this.silent.set(target.id, { key: watch.pressedAt, ms: counted, lastMono: mono });
         const look = left ? 'answered' : lookAfterInterrupt(watch.pressedAt, settled.track, sample, counted);
         if (look !== 'waiting') events.push({ sessionId: target.id, kind: look });
       }
@@ -351,6 +367,12 @@ export class WardenLivenessMonitor {
     if (!blindToAll && !late && endMs - nowMs < LIVENESS_LAG_MS)
       for (const id of blind) this.missedLooks.set(id, (this.missedLooks.get(id) ?? 0) + 1);
     return events;
+  }
+
+  /** Whether the owner holds the ferret now; a port that is missing holds nothing, one that fails holds everything. */
+  private async held(sessionId: string): Promise<boolean> {
+    if (this.ports.ownerHold === undefined) return false;
+    return (await this.ports.ownerHold(sessionId).catch(() => 'the hold could not be read')) !== undefined;
   }
 
   /**
