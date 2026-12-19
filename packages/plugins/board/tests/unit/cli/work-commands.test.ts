@@ -1,0 +1,351 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import type { WorkMoveResponse, WorkStageRequestInput, WorkTriageRequestInput } from '../../../contract/index.ts';
+import { ClientWorkGateway, type TriageFlags, WorkController } from '../../../cli/lib/work-commands.ts';
+import { CliInputError } from '../../../cli/lib/errors.ts';
+import { boardTask, taskResponse } from './fixtures.ts';
+import { CapturingOutput } from './related-fixtures.ts';
+
+const NO_FLAGS: TriageFlags = {
+  tag: [],
+  no: [],
+  assume: [],
+  assumeBlocking: [],
+  discovery: [],
+  perf: [],
+};
+const FLAGS: TriageFlags = { ...NO_FLAGS, kind: 'make', size: 'small', risk: 'low' };
+const STAGE_FLAGS = { settle: [] as readonly string[] };
+
+const moveOf = (work: unknown, extra: Partial<WorkMoveResponse> = {}): WorkMoveResponse => ({
+  ...taskResponse(boardTask({ id: 'F7', ...(work === undefined ? {} : { work: work as never }) })),
+  made: [],
+  ...extra,
+});
+
+class FakeWork {
+  readonly triages: { id: string; request: WorkTriageRequestInput }[] = [];
+  readonly stages: { id: string; request: WorkStageRequestInput }[] = [];
+  answer: WorkMoveResponse = moveOf({ kind: 'make', stage: 'triage' }, { route: 'spec' });
+  failure: Error | undefined;
+
+  async triage(id: string, request: WorkTriageRequestInput) {
+    this.triages.push({ id, request });
+    if (this.failure !== undefined) throw this.failure;
+    return this.answer;
+  }
+
+  async stage(id: string, request: WorkStageRequestInput) {
+    this.stages.push({ id, request });
+    if (this.failure !== undefined) throw this.failure;
+    return this.answer;
+  }
+}
+
+const controller = (files: Record<string, string> = {}) => {
+  const gateway = new FakeWork();
+  const output = new CapturingOutput();
+  const work = new WorkController({
+    gateway,
+    output,
+    binary: 'fy',
+    files: {
+      readText: async path => {
+        const text = files[path];
+        if (text === undefined) throw new CliInputError(`no such file ${path}`);
+        return text;
+      },
+    },
+  });
+  return { gateway, output, work };
+};
+
+const refusal = async (work: Promise<unknown>): Promise<string> => {
+  try {
+    await work;
+  } catch (error) {
+    if (error instanceof CliInputError) return error.message;
+    throw error;
+  }
+  throw new Error('expected a refusal');
+};
+
+describe('WorkController.triage', () => {
+  it('should build every flag into the record and say where the task goes next', async () => {
+    // Arrange
+    const { gateway, output, work } = controller();
+    gateway.answer = moveOf({ kind: 'make', stage: 'triage' }, { route: 'discovery', made: [{ id: 'F8' }] });
+
+    // Act
+    await work.triage('&f7', {
+      ...FLAGS,
+      risk: 'high',
+      tag: ['data'],
+      no: ['easyToUndo'],
+      goalUnclear: true,
+      assume: ['a'],
+      assumeBlocking: ['b'],
+      discovery: ['scoping'],
+      emergency: true,
+      perf: ['latency'],
+      perfMode: 'felt',
+    });
+
+    // Assert
+    should(gateway.triages[0]?.id).equal('F7');
+    should(gateway.triages[0]?.request).eql({
+      triage: {
+        kind: 'make',
+        size: 'small',
+        clarity: {
+          answers: {
+            doneCheckable: true,
+            placeKnown: true,
+            approachKnown: true,
+            inputsReachable: true,
+            noBlockingUnknowns: true,
+            easyToUndo: false,
+          },
+          goalUnclear: true,
+        },
+        assumptions: [
+          { text: 'a', blocking: false },
+          { text: 'b', blocking: true },
+        ],
+        discovery: ['scoping'],
+        risk: { level: 'high', tags: ['data'] },
+        emergency: true,
+        performance: { params: ['latency'], mode: 'felt' },
+      },
+    });
+    should(output.lines[0]).match(
+      /&F7 triaged — next: discovery; made &F8\. Move it with `fy task stage &F7 <stage>`/u,
+    );
+  });
+
+  it('should default what the flags leave out: no performance, absolute mode, no discovery, not an emergency', async () => {
+    // Arrange
+    const { gateway, work } = controller();
+
+    // Act
+    await work.triage('F7', { ...FLAGS, perf: ['cost'] });
+    await work.triage('F7', FLAGS);
+
+    // Assert
+    const [withPerf, without] = gateway.triages.map(
+      call => (call.request as { triage: Record<string, unknown> }).triage,
+    );
+    should(withPerf?.performance).eql({ params: ['cost'], mode: 'absolute' });
+    should(without).not.have.property('performance');
+    should(without?.discovery).equal(null);
+    should(without?.emergency).equal(false);
+  });
+
+  it('should fall back to the spec route in its words when the daemon names none', async () => {
+    // Arrange
+    const { gateway, output, work } = controller();
+    gateway.answer = moveOf({ kind: 'make', stage: 'triage' });
+
+    // Act
+    await work.triage('F7', FLAGS);
+
+    // Assert
+    should(output.lines[0]).match(/next: spec\./u);
+  });
+
+  it('should read the record from a file, the triage key or not, and print JSON when asked', async () => {
+    // Arrange
+    const record = [
+      'kind: act',
+      'size: tiny',
+      'clarity:',
+      '  answers: { doneCheckable: true, placeKnown: true, approachKnown: true, inputsReachable: true, noBlockingUnknowns: true, easyToUndo: true }',
+      '  goalUnclear: false',
+      'assumptions: []',
+      'discovery: null',
+      'risk: { level: low, tags: [] }',
+      'emergency: false',
+    ].join('\n');
+    const { gateway, output, work } = controller({
+      'bare.yaml': record,
+      'keyed.yaml': `triage:\n${record.replace(/^/gmu, '  ')}`,
+    });
+
+    // Act
+    await work.triage('F7', { ...NO_FLAGS, file: 'bare.yaml' });
+    await work.triage('F7', { ...NO_FLAGS, file: 'keyed.yaml', json: true });
+
+    // Assert
+    should(gateway.triages.map(call => (call.request as { triage: { kind: string } }).triage.kind)).eql(['act', 'act']);
+    const printed = JSON.parse(output.lines[1] ?? '{}') as Record<string, unknown>;
+    should(printed).have.property('task').and.not.have.property('card');
+  });
+
+  it('should refuse a file that is empty, not a mapping, or not a record, naming what is wrong', async () => {
+    // Arrange
+    const { gateway, work } = controller({ 'empty.yaml': '  ', 'list.yaml': '- a', 'bad.yaml': 'kind: nope' });
+
+    // Act
+    const empty = await refusal(work.triage('F7', { ...NO_FLAGS, file: 'empty.yaml' }));
+    const list = await refusal(work.triage('F7', { ...NO_FLAGS, file: 'list.yaml' }));
+    const bad = await refusal(work.triage('F7', { ...NO_FLAGS, file: 'bad.yaml' }));
+
+    // Assert
+    should(empty).match(/empty/u);
+    should(list).match(/mapping/u);
+    should(bad).match(/kind/u);
+    should(gateway.triages).eql([]);
+  });
+
+  it('should refuse a typo in --no and a missing kind, size or risk before any call', async () => {
+    // Arrange
+    const { gateway, work } = controller();
+
+    // Act
+    const typo = await refusal(work.triage('F7', { ...FLAGS, no: ['placeknown'] }));
+    const kind = await refusal(work.triage('F7', { ...FLAGS, kind: undefined }));
+    const size = await refusal(work.triage('F7', { ...FLAGS, size: undefined }));
+    const risk = await refusal(work.triage('F7', { ...FLAGS, risk: undefined }));
+    const id = await refusal(work.triage('nonsense', FLAGS));
+
+    // Assert
+    should(typo).match(/"placeknown" is not a clarity question; --no takes one of doneCheckable \|/u);
+    should([kind, size, risk].map(text => /--(kind|size|risk)/u.exec(text)?.[1])).eql(['kind', 'size', 'risk']);
+    should(id).match(/F\d|task/u);
+    should(gateway.triages).eql([]);
+  });
+
+  it('should print a refusal of the daemon with its code and who may do it', async () => {
+    // Arrange
+    const { gateway, work } = controller();
+    gateway.failure = Object.assign(new Error('only the owner may triage &F7'), { code: 'forbidden' });
+
+    // Act
+    const said = await refusal(work.triage('F7', FLAGS));
+
+    // Assert
+    should(said).match(/only the owner may triage &F7 \(forbidden\)/u);
+  });
+
+  it('should let a failure that is not a board refusal through', async () => {
+    // Arrange
+    const { gateway, work } = controller();
+    gateway.failure = new Error('socket closed');
+
+    // Act
+    const error = await work.triage('F7', FLAGS).then(
+      () => undefined,
+      (caught: unknown) => caught,
+    );
+
+    // Assert
+    should((error as Error).message).equal('socket closed');
+  });
+});
+
+describe('WorkController.stage', () => {
+  it('should send the stage, trimmed, with why, and say where the task is and in which lane', async () => {
+    // Arrange
+    const { gateway, output, work } = controller();
+    gateway.answer = moveOf({ kind: 'make', stage: 'spec' });
+
+    // Act
+    await work.stage('F7', ' spec ', { ...STAGE_FLAGS, reason: 'clear' });
+
+    // Assert
+    should(gateway.stages[0]).eql({ id: 'F7', request: { stage: 'spec', reason: 'clear' } });
+    should(output.lines[0]).match(/&F7 is at spec/u);
+  });
+
+  it('should say the stage it asked for when the answer carries none, and the lane when it does', async () => {
+    // Arrange
+    const { gateway, output, work } = controller();
+    gateway.answer = { ...moveOf(undefined), card: { ...moveOf(undefined).card, lane: 'ready' } };
+
+    // Act
+    await work.stage('F7', 'work', STAGE_FLAGS);
+
+    // Assert
+    should(output.lines[0]).eql('&F7 is at work (lane ready)');
+  });
+
+  it('should record a clear discovery from --clear and --settle, and settle alone', async () => {
+    // Arrange
+    const { gateway, work } = controller();
+
+    // Act
+    await work.stage('F7', 'discovery', { settle: ['a'], clear: true });
+    await work.stage('F7', 'discovery', { settle: ['b'] });
+
+    // Assert
+    should(gateway.stages.map(call => call.request)).eql([
+      { stage: 'discovery', discovery: { outcome: { outcome: 'clear' }, settle: ['a'] } },
+      { stage: 'discovery', discovery: { settle: ['b'] } },
+    ]);
+  });
+
+  it('should read what discovery found from a file, and refuse a file together with flags, or an unreadable one', async () => {
+    // Arrange
+    const { gateway, work } = controller({
+      'd.yaml': 'outcome:\n  outcome: fanned-out\n  children: [F8]\n',
+      'blank.yaml': ' ',
+    });
+
+    // Act
+    await work.stage('F7', 'discovery', { ...STAGE_FLAGS, discoveryFile: 'd.yaml', json: true });
+    const both = await refusal(work.stage('F7', 'discovery', { settle: [], discoveryFile: 'd.yaml', clear: true }));
+    const blank = await refusal(work.stage('F7', 'discovery', { ...STAGE_FLAGS, discoveryFile: 'blank.yaml' }));
+
+    // Assert
+    should(gateway.stages[0]?.request).eql({
+      stage: 'discovery',
+      discovery: { outcome: { outcome: 'fanned-out', children: ['F8'] } },
+    });
+    should(both).match(/either as --discovery-file or as --clear/u);
+    should(blank).match(/empty/u);
+  });
+
+  it('should refuse a stage that is not one and an empty stage before any call', async () => {
+    // Arrange
+    const { gateway, work } = controller();
+
+    // Act
+    const wrong = await refusal(work.stage('F7', 'sideways', STAGE_FLAGS));
+    const empty = await refusal(work.stage('F7', '  ', STAGE_FLAGS));
+
+    // Assert
+    should(wrong).match(/stage/u);
+    should(empty).match(/name the stage to move to: fy task stage F7 <stage>/u);
+    should(gateway.stages).eql([]);
+  });
+});
+
+describe('ClientWorkGateway', () => {
+  it('should call the two routes with the task in the path and read the task back from either spelling', async () => {
+    // Arrange
+    const calls: { route: string; init: unknown }[] = [];
+    const answered = moveOf({ kind: 'make', stage: 'spec' }, { route: 'spec' });
+    const { card, ...rest } = answered;
+    const client = {
+      call: async (route: string, init: unknown) => {
+        calls.push({ route, init });
+        return route.endsWith('/triage') ? { ...rest, task: card } : answered;
+      },
+    } as unknown as PluginClient;
+    const gateway = new ClientWorkGateway(client);
+
+    // Act
+    const triaged = await gateway.triage('F7', { triage: {} as never });
+    const staged = await gateway.stage('F7', { stage: 'spec' });
+
+    // Assert
+    should(calls.map(call => call.route)).eql([
+      'POST /v1/board/tasks/:taskId/triage',
+      'POST /v1/board/tasks/:taskId/stage',
+    ]);
+    should(calls[1]?.init).eql({ params: { taskId: 'F7' }, body: { stage: 'spec' } });
+    should(triaged.card.id).equal('F7');
+    should(staged.card.id).equal('F7');
+  });
+});
