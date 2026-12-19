@@ -44,6 +44,7 @@ import { ActionButton, Button, SecretInput, SelectBox, useSecretField } from '@f
 import { AutomaticCodesPanel } from '../two-factor/automatic-codes.tsx';
 import { type AccountOps, INPUT, Refusal, SelectField, Tabs, useSubmitAction } from './accounts-parts.tsx';
 import { AccountLivesIn } from './account-lives-in.tsx';
+import { AccountSwitchPanel } from './account-switch.tsx';
 import { AccountRulesRevoke } from './account-rules.tsx';
 import { MethodFields } from './method-fields.tsx';
 import type { RulesBinding } from './use-sign-in-rules.ts';
@@ -211,6 +212,7 @@ function DetailsTab({ account, signIns, ops, busy, error, onClosed, rules, clien
           )}
         </div>
       </form>
+      <AccountSwitchPanel account={account.id} client={client} />
       <AccountLivesIn account={account} client={client} signIns={signIns} />
       {rules === undefined ? null : <AccountRulesRevoke account={account} rules={rules} />}
     </div>

@@ -8,13 +8,21 @@ import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import { ApiError, type ConfigFileDef, type StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext, ToolHandler } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
-import { type AccountsApi, type AccountsConfig, AccountsConfigSchema, type PlaceKey } from '../contract/index.ts';
+import {
+  type AccountId,
+  type AccountSwitch,
+  type AccountsApi,
+  type AccountsConfig,
+  AccountsConfigSchema,
+  type PlaceKey,
+} from '../contract/index.ts';
 import type manifest from '../manifest.ts';
 import { accountHintSummary, placeHosts } from '../contract/routes/index.ts';
 import { machineName } from './adapters/host.ts';
 import { KernelAccountDefaultsWriter } from './adapters/kernel-defaults-writer.ts';
 import { StateAccountIndexStore } from './adapters/state-account-index-store.ts';
 import { StateIdentityLinksStore } from './adapters/state-identity-links-store.ts';
+import { StateSwitchUpgradeMarker } from './adapters/state-switch-upgrade-marker.ts';
 import {
   boardProjectOf,
   ownerFerretOf,
@@ -62,6 +70,8 @@ export interface AccountsCore {
   readonly choice: SessionSignInContext;
   /** How strong a just-in-time grant's yes is now (`accounts.yaml`, W1-8): read on each use, so a change applies at once. */
   readonly signInApproval: () => SignInApprovalStrength;
+  /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
+  readonly switchOf: (account: AccountId) => AccountSwitch;
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -166,6 +176,21 @@ export function buildAccounts(
     },
   });
 
+  // The switch upgrade runs once (a marker in state/, out of a ferret's reach); until it has, every account reads Ask first.
+  kernel.jobs.add({
+    id: 'accounts.switch-upgrade',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      try {
+        await defaults.upgradeSwitches(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'switch-upgrade')));
+      } catch (error) {
+        kernel.log.warn('accounts: the switch upgrade did not run; it tries again at the next start', {
+          why: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  });
+
   const routes = accountRoutes({
     accounts,
     get recipes() {
@@ -264,6 +289,7 @@ export function buildAccounts(
     relink,
     identities,
     signInApproval: () => signInApprovalStrength(inEffect()),
+    switchOf: account => defaults.switchOf(account),
     ...(vault === undefined ? {} : { vault }),
   };
   return {
@@ -274,6 +300,8 @@ export function buildAccounts(
     // The add-2fa-key stage store, for the `step-up.stages:add-2fa-key` provider (S90).
     seeds,
     masks: {
+      identity: async () => await store.identity(),
+      durableValues: async () => await vault.values(),
       values: async () =>
         new Map([
           ...(await vault.values()),

@@ -16,6 +16,7 @@ import { isNewFerretProjectSlotProps } from '@ferretry/core-ferrets/contract';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { useEffect, useRef, useState } from 'react';
 import { isProjectsConnectAccount, type ProjectInfo, PROJECTS_CONNECT_ACCOUNT_HOOK } from '../../contract/index.ts';
+import { isArchived } from '../features/archive/archive-model.ts';
 import { useProjectsSlice } from '../hooks/use-projects.ts';
 import type { ProjectsClient } from '../lib/client.ts';
 import type { ProjectsStore } from '../lib/projects-store.ts';
@@ -61,7 +62,8 @@ function NewFerretWhere({
   const connectAccount = isProjectsConnectAccount(provided) ? provided : undefined;
   const [chosen, setChosen] = useState<Kind | null>(null);
   const unread = projects === null && (status === 'idle' || status === 'loading');
-  const known = projects ?? [];
+  // An archived project takes no new ferret, so it is not offered here (its folder is then just a folder).
+  const known = (projects ?? []).filter(project => !isArchived(project));
   // The registry's first read is what the default view is chosen from; the page waits for this before it draws anything.
   const told = useRef(onSettled);
   told.current = onSettled;

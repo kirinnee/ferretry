@@ -79,8 +79,9 @@ An input is the first **Request** the app shows in the one **Requests modal**, a
 - **One modal at a time, app-wide.** Every open dialog makes the page inert, so two machines' modals would lock each other
   out: a machine with a Request joins one queue and shows when it holds the seat. The dialog stays mounted while it waits and
   after it closes, so the focus goes back to where it was.
-- **A tap names a Request.** `?ask=A3` on a notification's routed address (`notificationOpened`), an app opened cold by that
-  address, and `openRequest({ daemon, ask })` all open exactly that Request. `openRequest` is on the shell's public
+- **A tap names a Request.** A Request's push names the machine's home at the ask (`/d/<machine>?ask=A3`; an agenda ask's
+  push still names the ferret's chat), so the tap lands on the machine's home, not the chat. `?ask=A3` on a notification's
+  routed address (`notificationOpened`), an app opened cold by that address, and `openRequest({ daemon, ask })` all open exactly that Request. `openRequest` is on the shell's public
   API (`@ferretry/app`, beside `useRegisterRequestKind`), so any plugin's app half can call it; the modal consumes the same
   dispatch. The tap stays pending until a kind lists that Request and nothing else is opened meanwhile. A tap the app was
   opened with (cold, or made before the modal mounted) cannot know every kind has registered (Vault registers a moment after
@@ -460,8 +461,11 @@ of blindness after every password, on every sign-in).
   "Hidden from the ferret" line or timer.
 - **Reads are allowed at once**, for the ferret and for the owner's tools and viewer: `terminal.read`,
   `terminal.wait`, the viewer stream, and a page's text, script, console, network and picture reads.
-  `GET .../input-quarantines` lists none. Only a hold an older daemon left in its journal is still restored on start
-  and can still be ended or revealed by the owner (`POST .../input-quarantines/:key/end`, "Show anyway", both audited).
+  **There is no quarantine to list, end or "Show anyway"**: the registry, its journal replay and the routes
+  `GET|POST .../input-quarantines` are deleted. A `holds.jsonl` an older daemon left is never read.
+  Owner decisions: !A607 (2026-11-23, no lock after typing; the value stays out of tool results by masking, not by
+  hiding the surface) and 2026-12-17 ("Currently there's a 2-minute screen lock that blocks everything, which makes
+  everything very slow. You're gonna remove that").
 - **A sign-in plan or rule fill** that types a password into a page still has that field emptied shortly before a
   deadline (the browser's own cleanup, armed before the write). That cleanup holds nothing from the ferret, and its
   deadline is its own fact, **never shortened or lengthened by what the ferret reads**: five seconds after a submitted
@@ -476,13 +480,18 @@ of blindness after every password, on every sign-in).
     [browser captures](secrets.md#browser-captures), including the lifetime binary-export refusal after protected input.
   - _The pending-input rules_: while an input waits, the ferret's `terminal_send` / `browser_type` and the like are still
     refused (those values are the owner's to type); a code-only input lets typing through.
-  - _The restart replay lock_: from boot until the input half has restored, reads of every terminal and page
-    are refused. It is not tied to any answer and ends when the restore finishes.
+  - _No restart replay lock_: there is none. A read is never refused at boot or after one, and no hold can stay
+    unsettled with a deadline always two minutes away. A restart drops the redaction window with the rest of RAM, which
+    is the declared GAP below (masking after a restart).
 - **Declared GAP: a page or program that echoes a password is now readable by the ferret.** Masking recognises a
   value as it was typed; a page that shows it back in another form (reformatted, split, in an image), or a program
   that prints it differently, is shown. Before this change the quarantine was the boundary behind the mask; there is
   none now. A literal browser text echo is masked at capture; pixels outside the sensitive fields, such as a
   canvas a page draws, remain a gap. The owner accepted the bounded guarantee to remove the post-answer wait.
+- **Declared GAP: masking after a restart.** The redaction window is RAM only, so a daemon restart forgets which values
+  were just typed and stops masking them in terminal reads. Before, every terminal was closed from boot until the hold
+  journal replayed (and a hold that never settled blocked a terminal for good); that guard is gone with the quarantine.
+  A value the owner saved to the vault is still matched by digest, restart or not.
 - **Gone:** the old adaptive lock (10 s / 120 s by what the daemon proved), its reasons, the raise-time dummy probe, the
   page hold that followed its document, and the live-lock estimate on a pending input. The wire still has an optional
   `lock` field and `lockSeconds`; they are never set.
@@ -1289,9 +1298,10 @@ the agenda subject and the push from the approval's own fields, and from nothing
 
 - **Input:** "Approve on your phone" · "ClickUp · a@gmail.com" · "ClickUp via Okta on company.okta.com" · "Tap 42
   on your phone" (Duo: "Enter 123456 in Duo Mobile").
-- **Push** (owner decision !A171): the daemon-read number comes first, as in "Tap 42 on your phone: your account on
-  company.okta.com". It names the place, never the account: a push reaches every subscribed device, one without
-  `secrets.use` included (secrev-1329a L7). With no number, it ends "— open for the number".
+- **Push** (owner ruling 17 Dec 2026, which reverses !A171): one plain line, "A ferret needs your approval", the same
+  for every Request. No ferret, account, site or number is on the lock screen, and there are no action buttons: a push
+  reaches every subscribed device, one without `secrets.use` included (secrev-1329a L7), and the owner can only tap it.
+  The number, the place and the account are on the page the tap opens ([notifications](notifications.md#what-a-push-says)).
 - **Agenda subject and why:** never the number, and never the account's label, its provider or the username: the
   place alone ("Approve on your phone: your account on company.okta.com"), because agenda text is every ferret's to
   read. The input names the account from the approval, read on a person's route. It is a plain `info` item with a
@@ -1393,8 +1403,9 @@ and ferret are the daemon's facts. With no number (`numberMissing`) it says so, 
 and a terminal each have their own state, and "Not me — stop" calls the refuse route. A settled approval says how it
 ended (moved on, timed out, refused, gone) and stops asking.
 
-**The push** is high priority inside the code inputs' caps. It is held no longer than the input has left, under the
-tag `pa-<id>` ([notifications](notifications.md#high-priority)).
+**The push** is high priority inside the code inputs' caps. It goes out once, at the raise (a new number sends no
+second one), is held no longer than the input has left, and is of kind `request`, under the tag `pa-<id>`
+([notifications](notifications.md#high-priority)).
 
 **Declared GAPs.**
 
@@ -1752,6 +1763,7 @@ sign-in>` (ref `sign-in-grant`; ids only, never an account or a value; the words
   so it is in effect at once only for somebody at the machine or a device that proved a passkey for the act, and held for the owner
   otherwise ([config-files.md](config-files.md)). The acts that **outlast one login** (Use automatically, a code seed, In every
   terminal, reveal or export, a plugin install) always take a passkey, whatever this says.
+- **The account switch comes first**: see [The account switch](#the-account-switch).
 - **Asks approves nothing.** The owner's yes or no reaches `JustInTimeGrants.answer`, never Asks' generic answer; the route that calls
   it is below.
 
@@ -1777,6 +1789,49 @@ queue and Accounts draws and answers it). Design: [The modal](https://ferretry-s
   picture (`forms`: the sign-in it belongs to and a PNG) as soon as the daemon lists one. **Declared GAP:** nothing lists one yet. The daemon
   half that SEES a form (the recipe that reads each page, W1-16) and keeps which forms were approved ("never again") comes with it, so
   today `forms` is always empty and the screen shows no picture.
+
+### The account switch
+
+Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#switch) and [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/)
+(owner rulings 17 Dec 2026). Every account has **one switch** that says what a ferret may do with it. It replaces the standing
+sign-in rules and task plans (their removal is the next two pieces; until then their checks stay).
+
+| Switch                    | What happens                                                                                                                          | Words in the app                                                          |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
+| `auto`                    | the just-in-time grant asks **nothing** for this account's sign-in                                                                    | Use automatically: "Ferrets sign in with this account and never ask you." |
+| `ask-first` (the default) | the grant asks one yes in the modal, as above                                                                                         | Ask first: "A ferret asks for one yes from you before it signs in."       |
+| `never`                   | the matcher **refuses** the whole chain before any request is raised, whatever the strength says; the owner can still use the account | Never: "Ferrets never use this account. You still can."                   |
+
+- **Stored** as `switches: { <ACCOUNT>: auto | ask-first | never }` in `accounts.yaml` (the account's handle, one line each), read
+  by `GET /v1/accounts/switches` and set by `PUT /v1/accounts/:id/switch`. It is the owner's: a ferret is refused before the body.
+- **The matcher** (`JustInTimeGrants.need`) reads each account on the chain that must sign in, at the moment of the need (so a change
+  applies at once): any `never` → verdict `refused` (the words name the site, never an account); an `auto` account is left off
+  the request and, when every account on the chain is `auto`, the verdict is `clear` because `automatic`; the rest ask as before.
+  A grant the owner already gave does not outlive a later `never`.
+- **Use automatically always takes the owner's passkey; turning it down never does.** It is the SAME lasting act as a default
+  account line, the `approve-account-default` proof, bound to that one account (`ad_` + the digest of `switch`, the handle and
+  `auto`) and claimed by the route before it writes: asked of EVERY caller, so the machine's admin token is refused in words that say
+  to use the app. Ask first and Never only narrow, and are in effect at once for the owner. Setting an account to what it already is
+  changes nothing and asks nothing. `accountSwitchDifferences` is the file's loosening check: a direct edit of `accounts.yaml`
+  to `auto` is HELD like any default line. It compares the switch **in effect** before and after for every handle either side names,
+  so removing an entry (a ferret's `config_write` with no `switches`) or moving a default line can never reach Use automatically
+  unseen: an account that was not `auto` and now reads `auto` is held, whatever way it got there.
+- **A default line grants nothing by itself.** The switch in effect is the owner's entry and nothing else: no entry reads **Ask first**.
+- **Upgrade step (one-time write, nothing is asked again).** An account the owner had already marked "always use" (a default line names
+  it) was passed with its own `approve-account-default` passkey. At the first boot after this change the daemon writes an explicit
+  `auto` entry for each such account that has none (`accounts.switch-upgrade`, a boot job), guarded by a marker in
+  `state/accounts/switch-upgrade.json` — outside `accounts.yaml`, so no edit of the file can run it again. The marker is set only after the
+  write went in (a broken or held file tries again at the next start). Until it has run, every account reads Ask first. The write is
+  announced to the judge for its own accounts only, so it is not held and anything else in the same write still is.
+- **A rename, merge or removal never hands a switch to a different account.** A rename keeps the explicit state (Never, Ask first) and writes
+  a Use automatically down to an explicit Ask first; a merge keeps Never if either side had it and writes the kept account's Use
+  automatically down to an explicit Ask first (a moved default line can no longer make it `auto`); a removed or newly made handle starts clean.
+- **GAP: the switch is stored, and read by the matcher only.** `JustInTimeGrants.need` has no production caller yet, so **Use automatically does
+  not fill and Never does not refuse a real fill** until W1-12a / W1-13 wire it. The app says so under the list ("Saved now; ferrets start
+  following it in a coming update"). The passkey for `auto` stays. Never is checked on the sign-ins the chain must ask for (`ask.covers`),
+  so a chain whose Never account is already signed in clears as signed-in.
+- **Not here:** "this host only" matching, the 60-day pause and "Lock all" (later pieces), and the other fill paths (an input request's saved
+  login) that do not go through the just-in-time grant: they still ask the owner's tap and do not yet read `never`.
 
 ## Who reads the terminal
 
@@ -1862,10 +1917,10 @@ makes the input stricter.
 - **Declared GAP: nothing is held from the ferret after an answer.** A page or program that echoes a password in the
   clear, in a form masking does not recognise, is readable by the ferret at once. This is the owner's explicit call
   ([no lock after an answer](#no-lock-after-an-answer)): the old quarantine and page hold were the boundary behind the
-  mask, and they are gone.
-- **The audit trail is best effort.** The reveal and end acts are recorded through the common audit log,
-  which reports a persistence failure instead of propagating it. A reveal is refused if the call to record
-  it is rejected, but a record the log silently loses is lost.
+  mask, and they are gone, with their restart replay lock, their journal and the owner's end / "Show anyway" routes.
+- **The audit trail is best effort.** Each input's acts are recorded through the common audit log, which
+  reports a persistence failure instead of propagating it: a record the log silently loses is lost. (The owner's
+  "end quarantine" and "Show anyway" acts are gone with the quarantine, so nothing is audited for them.)
 - **A sign-in plan is for honest-client ferrets** (RF-5 is no-go: nobody can be walled on this machine). Ferrets
   here can read Ferretry's own files, so this stops misuse through their tools and page text, not a ferret that goes
   around Ferretry. A ferret that reads the admin token or `secrets.key` through its shell can already do everything a
@@ -1940,7 +1995,7 @@ makes the input stricter.
 | Phase | What                                                                                                                                    | State       |
 | ----- | --------------------------------------------------------------------------------------------------------------------------------------- | ----------- |
 | P0    | This contract and the schemas                                                                                                           | done        |
-| P1    | Terminal secret and plain: service, agent tools, deliver and cancel, quarantine, `fy input`                                             | done        |
+| P1    | Terminal secret and plain: service, agent tools, deliver and cancel, `fy input`                                                         | done        |
 | P2    | The app input, inputs of several fields, `chain` steps                                                                                  | done        |
 | P3    | Saved logins (one tap), "Save as", 2FA codes, `fy account` (alias `fy secret entry`), Settings › Saved logins (now Settings › Accounts) | done        |
 | P4    | Pages: browser fields, field shot, page holds, passkeys off, captcha handover                                                           | done        |

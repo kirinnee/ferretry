@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { PROTOCOL, type PluginInventory, type FerretId } from '@ferretry/kernel/contract';
 import {
+  asksStepUpPerAction,
   AUDIT_KINDS,
   AuditRecordSchema,
   CAPABILITIES,
@@ -99,6 +100,37 @@ describe('policy vocabulary', () => {
     expect(StepUpActSchema.parse('share-link')).toBe(STEP_UP_ACTS.shareLink);
     expect(STEP_UP_SUBJECTS['add-2fa-key'].safeParse('st_0123456789abcdef01234567').success).toBe(true);
     expect(STEP_UP_SUBJECTS['add-2fa-key'].safeParse('tps_0123456789abcdef01234567').success).toBe(false);
+  });
+  test('G83 a plugin approval is an every-caller act, bound to <id>@<64 hex digits> (owner ruling 2026-12-17)', () => {
+    expect(stepUpSkippableAtMachine(STEP_UP_ACTS.approvePlugin)).toBe(false);
+    expect(stepUpKeepsProof(STEP_UP_ACTS.approvePlugin)).toBe(false);
+    expect(StepUpActSchema.parse('approve-plugin')).toBe(STEP_UP_ACTS.approvePlugin);
+    const subject = STEP_UP_SUBJECTS['approve-plugin'];
+    expect(subject.safeParse(`standup@${'a'.repeat(64)}`).success).toBe(true);
+    expect(subject.safeParse(`standup@${'a'.repeat(63)}`).success).toBe(false);
+    expect(subject.safeParse(`Standup@${'a'.repeat(64)}`).success).toBe(false);
+    expect(subject.safeParse('a'.repeat(64)).success).toBe(false);
+    expect(subject.safeParse('st_0123456789abcdef01234567').success).toBe(false);
+  });
+  test('G83 an account default is an every-caller act, bound to ad_ and 24 hex digits (owner ruling 2026-12-17)', () => {
+    expect(stepUpSkippableAtMachine(STEP_UP_ACTS.approveAccountDefault)).toBe(false);
+    expect(StepUpActSchema.parse('approve-account-default')).toBe(STEP_UP_ACTS.approveAccountDefault);
+    const subject = STEP_UP_SUBJECTS['approve-account-default'];
+    expect(subject.safeParse('ad_0123456789abcdef01234567').success).toBe(true);
+    expect(subject.safeParse('ad_0123456789abcdef0123456').success).toBe(false);
+    expect(subject.safeParse('st_0123456789abcdef01234567').success).toBe(false);
+  });
+  test('ferret relocation is a named act the machine itself is never asked for, stamped per machine (lead ruling 2026-12-18)', () => {
+    expect(StepUpActSchema.parse('relocate-ferret')).toBe(STEP_UP_ACTS.relocateFerret);
+    expect(stepUpSkippableAtMachine(STEP_UP_ACTS.relocateFerret)).toBe(true);
+    expect(stepUpKeepsProof(STEP_UP_ACTS.relocateFerret)).toBe(false);
+  });
+  test('G79 only the owner’s per-act switch asks every act: turning the unlock off does not (owner ruling 2026-12-17)', () => {
+    const settings = DEFAULT_SECURITY_SETTINGS;
+    expect(asksStepUpPerAction(settings)).toBe(false);
+    expect(asksStepUpPerAction({ ...settings, unlockOnOpen: false })).toBe(false);
+    expect(asksStepUpPerAction({ ...settings, stepUpOnActions: true })).toBe(true);
+    expect(asksStepUpPerAction({ ...settings, unlockOnOpen: false, stepUpOnActions: true })).toBe(true);
   });
   test('audit kinds are refs with their names', () => {
     expect(String(AUDIT_KINDS['device.paired'])).toBe('device.paired');

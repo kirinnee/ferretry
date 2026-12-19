@@ -105,6 +105,15 @@ describe('the project verbs', () => {
     should(text().out).startWith('moved: ferretry');
   });
 
+  it('should send the person’s yes to a different repository with --confirm-different', async () => {
+    const { calls, run } = harness([PROJECT]);
+    should(await run('project move', ['ferretry', '/work/moved'], { 'confirm-different': true })).equal(0);
+    should(calls.at(-1)).eql({
+      route: 'POST /v1/projects/:id/move',
+      init: { params: { id: PROJECT.id }, body: { folder: '/work/moved', confirmDifferent: true } },
+    });
+  });
+
   it('should exit 1 with the refusal on stderr for a blank folder or an unknown project', async () => {
     const blank = harness();
     should(await blank.run('project add', ['  '])).equal(1);

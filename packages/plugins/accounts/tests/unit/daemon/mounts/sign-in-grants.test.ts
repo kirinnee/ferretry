@@ -52,6 +52,7 @@ function world(strength: SignInApprovalStrength = 'app') {
     asks: new JustInTimeGrantAsksAdapter(asks, view),
     strength: () => state.strength,
     nowMs: () => state.now,
+    switchOf: () => 'ask-first',
   });
   const call = driverOf(signInGrantRoutes(grants, () => state.strength));
   return { store, grants, state, call };

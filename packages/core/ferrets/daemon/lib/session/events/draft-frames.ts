@@ -11,6 +11,7 @@ import {
  */
 export interface DraftReading {
   readonly id: string;
+  readonly turn?: string;
   readonly text: string;
   readonly tooLong?: boolean;
 }
@@ -50,6 +51,7 @@ const isHighSurrogate = (code: number): boolean => code >= 0xd800 && code <= 0xd
 function draftPieces(
   sessionId: string,
   id: string,
+  turn: string | undefined,
   at: string,
   from: number,
   text: string,
@@ -59,7 +61,14 @@ function draftPieces(
   do {
     let end = Math.min(text.length, start + SESSION_DRAFT_PIECE_MAX_CHARS);
     if (end < text.length && isHighSurrogate(text.charCodeAt(end - 1))) end -= 1;
-    pieces.push({ sessionId, id, at, from: from + start, text: text.slice(start, end) });
+    pieces.push({
+      sessionId,
+      id,
+      ...(turn === undefined ? {} : { turn }),
+      at,
+      from: from + start,
+      text: text.slice(start, end),
+    });
     start = end;
   } while (start < text.length);
   return pieces;
@@ -94,12 +103,12 @@ export function planDraftFrames(
     if (memory.over || memory.text === reading.text) return { frames: [], memory };
     const from = commonPrefixLength(memory.text, reading.text);
     return {
-      frames: draftPieces(sessionId, reading.id, at, from, reading.text.slice(from)),
+      frames: draftPieces(sessionId, reading.id, reading.turn, at, from, reading.text.slice(from)),
       memory: { id: reading.id, text: reading.text, over: false },
     };
   }
   return {
-    frames: [...endOld(), ...draftPieces(sessionId, reading.id, at, 0, reading.text)],
+    frames: [...endOld(), ...draftPieces(sessionId, reading.id, reading.turn, at, 0, reading.text)],
     memory: { id: reading.id, text: reading.text, over: false },
   };
 }
