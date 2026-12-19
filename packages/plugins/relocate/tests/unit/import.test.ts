@@ -55,6 +55,23 @@ describe('importing a bundle on the target', () => {
     expect(done.movedFrom).toEqual({ daemonId: w.sourceIdentity.daemonId, ferretId: FERRET });
   });
 
+  test('a secure source imports as secure, and a plain one does not ask for it', async () => {
+    const secure = await world({ secureBrowser: true });
+    const target = await targetWorld({}, secure.fixture.remote);
+    const sent = await target.carry(secure);
+    await target.importer.import(sent.offerId, { header: sent.header, sourceDaemonId: sent.header.sourceDaemonId });
+    expect(target.started[0]?.options?.secureBrowser).toBe(true);
+
+    const plain = await world();
+    const other = await targetWorld({}, plain.fixture.remote);
+    const carried = await other.carry(plain);
+    await other.importer.import(carried.offerId, {
+      header: carried.header,
+      sourceDaemonId: carried.header.sourceDaemonId,
+    });
+    expect(other.started[0]?.options).not.toHaveProperty('secureBrowser');
+  });
+
   test('no secret value and no ignored file reaches the target', async () => {
     const known = new Map<string, string>();
     const w = await world({ knownSecrets: known });

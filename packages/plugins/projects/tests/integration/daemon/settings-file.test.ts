@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { owner, testHost } from '@ferretry/kernel/testing';
 import {
+  homeProfileOf,
   PROJECT_SETTINGS_CONFIG,
   PROJECT_SETTINGS_NAME,
   type ProjectId,
@@ -95,6 +96,24 @@ describe('config/projects/<project-id>.yaml', () => {
   });
 });
 
+describe('browser.secure (secure browsing by default)', () => {
+  test('turning it on widens nothing; turning it off, or removing it, is held for the owner', () => {
+    const loosens = PROJECT_SETTINGS_CONFIG.loosens;
+    expect(loosens(undefined, { browser: { secure: true } })).toEqual([]);
+    expect(loosens({ browser: { secure: false } }, { browser: { secure: true } })).toEqual([]);
+    expect(loosens({ browser: { secure: true } }, { browser: { secure: true }, setup: {} })).toEqual([]);
+    expect(loosens({ browser: { secure: true } }, { browser: { secure: false } })).toHaveLength(1);
+    expect(loosens({ browser: { secure: true } }, { browser: {} })).toHaveLength(1);
+    expect(loosens({ browser: { secure: true } }, undefined)).toHaveLength(1);
+    expect(loosens(undefined, { browser: { secure: false } })).toEqual([]);
+  });
+  test('the schema takes a boolean and nothing else', () => {
+    expect(ProjectSettingsSchema.safeParse({ browser: { secure: true } }).success).toBe(true);
+    for (const bad of [{ browser: { secure: 'yes' } }, { browser: { secure: true, x: 1 } }, { browser: true }])
+      expect(ProjectSettingsSchema.safeParse(bad).success).toBe(false);
+  });
+});
+
 describe('consent.merge (owner, Q4: may a ferret merge here)', () => {
   test('every rise in merge permission is held for the owner, including removing never', () => {
     const loosens = PROJECT_SETTINGS_CONFIG.loosens;
@@ -113,6 +132,25 @@ describe('consent.merge (owner, Q4: may a ferret merge here)', () => {
     expect(loosens({ consent: { merge: 'always' } }, undefined)).toEqual([]);
     expect(loosens(undefined, { consent: { merge: 'never' } })).toEqual([]);
     expect(loosens(undefined, { consent: {} })).toEqual([]);
+  });
+  test('the home profile is read through the port, is not a loosening, and is a plain name', async () => {
+    const host = await start({ [ALPHA]: { browser: { homeProfile: 'work' } }, [BETA]: { defaults: { runtime: 'x' } } });
+    const projects = host.provided(ProjectsPort);
+    expect(await projects.homeProfileOf(ALPHA as ProjectId)).toBe('work');
+    expect(await projects.homeProfileOf(BETA as ProjectId)).toBeUndefined();
+    expect(await projects.homeProfileOf('33333333-3333-4333-8333-333333333333' as ProjectId)).toBeUndefined();
+    expect(PROJECT_SETTINGS_CONFIG.loosens(undefined, { browser: { homeProfile: 'work' } })).toEqual([]);
+    expect(PROJECT_SETTINGS_CONFIG.loosens({ browser: { homeProfile: 'work' } }, {})).toEqual([]);
+    for (const bad of [
+      { homeProfile: '' },
+      { homeProfile: ' work' },
+      { homeProfile: 'a\nb' },
+      { homeProfile: 'x'.repeat(129) },
+      { x: 1 },
+    ])
+      expect(ProjectSettingsSchema.safeParse({ browser: bad }).success).toBe(false);
+    expect(homeProfileOf({ browser: { homeProfile: 'work' } })).toBe('work');
+    expect(homeProfileOf(undefined)).toBeUndefined();
   });
   test('the schema takes ask, always and never and nothing else', () => {
     for (const merge of ['ask', 'always', 'never'])
