@@ -9,6 +9,7 @@ import type { SocketDescriptor } from '../contract/socket.ts';
 import type { InstructionWhen, Word } from '../contract/snapshot.ts';
 import type { SettingsGroupId } from './settings-groups.ts';
 import type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
+import type { TailHalfDecl } from './tail.ts';
 export type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
 import type { WritePinPermission } from '../contract/root-write.ts';
 
@@ -596,4 +597,7 @@ export interface Manifest extends ManifestKernelFields {
 
   /** The state files a ferret must never reach, and the secret-named ones that are safe (`PrivacyDecl`). */
   readonly privacy?: PrivacyDecl;
+
+  /** The half the Tail host runs for this plugin. */
+  readonly tail?: TailHalfDecl;
 }

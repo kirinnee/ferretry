@@ -1,8 +1,9 @@
 {
-  "entry": ["bus/index.ts", "host/link/index.ts"],
+  "entry": ["bus/index.ts", "host/hosted/index.ts", "host/link/index.ts"],
   "project": ["**/*.{ts,tsx}", "!tests/**", "!testing/**"],
   "allowed": {
-    "entry:bus/index.ts": "the process bus engine (FT-2) is library code that no boot step calls yet: FT-3 (hosted processes) and FT-4 (host link) import it, and until they land bus/index.ts is its only door. Delete this entry when FT-3 merges.",
+    "entry:bus/index.ts": "the process bus engine (FT-2) is library code; FT-3 (hosted processes) and FT-4 (the host link) each import only part of it, and bus/index.ts is the door for the rest. Delete this entry when nothing is left that only it reaches.",
+    "entry:host/hosted/index.ts": "the hosted-process supervisor (FT-3) is library code that no boot step starts yet: the Tail host's own PR wires it into the composition root, and until then host/hosted/index.ts is its only door. Delete this entry when that PR merges.",
     "entry:host/link/index.ts": "the host link (FT-4) is library code that no boot step calls yet: the Tail host (FT-7b) and the gate's host identity (FT-5) import it, and until they land host/link/index.ts is its only door. Delete this entry when FT-7b merges."
   }
 }
