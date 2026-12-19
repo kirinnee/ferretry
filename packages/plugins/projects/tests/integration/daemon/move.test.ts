@@ -6,14 +6,17 @@ import { fakeMachine } from '../../unit/daemon/support.ts';
 
 const HOME = '/home/me';
 
-const start = async () => {
+const start = async (relocate?: (from: string, to: string) => Promise<void>) => {
   const machine = fakeMachine(
     [HOME, `${HOME}/work`, `${HOME}/work/old`, `${HOME}/work/new`, `${HOME}/work/other`, `${HOME}/work/other/deep`],
     { [`${HOME}/work/old`]: `${HOME}/work/old/.git`, [`${HOME}/work/new`]: `${HOME}/work/new/.git` },
     [],
     { home: HOME },
   );
-  const host = await testHost({ plugins: [implementProjects(machine)] });
+  const host = await testHost({
+    plugins: [implementProjects(machine)],
+    ...(relocate === undefined ? {} : { uses: { ferrets: { relocateWorktrees: relocate } } }),
+  });
   const register = async (path: string, name: string) =>
     (
       await host.request('POST', '/v1/projects', {
@@ -45,6 +48,20 @@ describe('POST /v1/projects/:id/move', () => {
     expect(await listed()).toMatchObject([{ id: old.id, path: `${HOME}/work/new` }]);
     // Not a new project and not a gone one: a changed one.
     expect(host.published.slice(before).map(event => event.event)).toEqual(['projects.changed']);
+  });
+
+  test('Ferretry’s own worktree records follow the folder, and a failure there never undoes the move', async () => {
+    const asked: string[][] = [];
+    const { register, move, listed } = await start(async (from, to) => void asked.push([from, to]));
+    const old = await register(`${HOME}/work/old`, 'Old');
+    expect((await move(old.id, { folder: `${HOME}/work/new`, confirmDifferent: true })).status).toBe(200);
+    expect(asked).toEqual([[`${HOME}/work/old`, `${HOME}/work/new`]]);
+
+    const failing = await start(async () => Promise.reject(new Error('registry unreadable')));
+    const other = await failing.register(`${HOME}/work/old`, 'Old');
+    expect((await failing.move(other.id, { folder: `${HOME}/work/new`, confirmDifferent: true })).status).toBe(200);
+    expect((await failing.listed())[0]?.path).toBe(`${HOME}/work/new`);
+    expect((await listed())[0]?.path).toBe(`${HOME}/work/new`);
   });
 
   test('a refusal names the project involved and moves nothing', async () => {

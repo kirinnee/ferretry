@@ -1,6 +1,11 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, mount, must } from '@ferretry/app/testing';
-import { JobsSection, jobAgeText, jobStateText } from '../../../../../app/features/workspace/jobs-section.tsx';
+import {
+  JobsSection,
+  jobAgeText,
+  jobStateText,
+  jobStoppedText,
+} from '../../../../../app/features/workspace/jobs-section.tsx';
 import { daemonConnection, daemonSessionScope } from '../../../../../app/shell.ts';
 import type { JobView } from '../../../../../contract/index.ts';
 
@@ -27,6 +32,15 @@ describe('job words', () => {
     expect(jobStateText(job({ state: 'exited', exitCode: 143, signal: 'TERM' }))).toBe('exit 143 (TERM)');
     expect(jobStateText(job({ state: 'lost' }))).toBe('lost');
     expect(jobAgeText(job({}), NOW)).toBe('5m');
+  });
+
+  it('should name who stopped a job, in plain words, only when someone did', () => {
+    expect(jobStoppedText(job({}))).toBeUndefined();
+    expect(jobStoppedText(job({ stoppedBy: { by: 'owner' } }))).toBe('stopped by you');
+    expect(jobStoppedText(job({ stoppedBy: { by: 'ferret', sessionId: 'agent-session' } }))).toBe(
+      'stopped by its ferret',
+    );
+    expect(jobStoppedText(job({ stoppedBy: { by: 'warden' } }))).toBe('stopped by Warden');
   });
 });
 
@@ -82,6 +96,74 @@ describe('the background jobs section', () => {
     mounted.push(view);
     await settle();
     expect(view.container.innerHTML).toBe('');
+  });
+
+  it('should stop a running job from its Stop button and then show "stopped by you"; an ended job has no Stop', async () => {
+    const calls: { route: string; params?: unknown }[] = [];
+    let jobs = [job({}), job({ id: 'bbbbbbbbbbb2', name: 'old', state: 'exited', exitCode: 1 })];
+    const stopping = {
+      call: async <Answer,>(route: string, options?: { params?: unknown }): Promise<Answer> => {
+        calls.push({ route, params: options?.params });
+        if (route.includes('/stop')) {
+          const stopped = job({ state: 'exited', exitCode: 143, signal: 'TERM', stoppedBy: { by: 'owner' } });
+          jobs = [stopped, jobs[1] as JobView];
+          return stopped as Answer;
+        }
+        return {
+          sessionId: 'agent-session',
+          jobs,
+          limits: {
+            runningPerFerret: 8,
+            runningGlobal: 48,
+            running: 1,
+            retentionDays: 7,
+            retainedFinishedPerFerret: 50,
+          },
+        } as Answer;
+      },
+    };
+    const view = await mount(<JobsSection client={stopping} now={() => NOW} pollMs={60_000} scope={scope} />);
+    mounted.push(view);
+    await settle();
+
+    const buttons = [...view.container.querySelectorAll<HTMLButtonElement>('.fy-proc-job__stop')];
+    expect(buttons.map(button => button.getAttribute('aria-label'))).toEqual(['Stop job build']);
+
+    await interact(() => must(buttons[0], 'the Stop button').click());
+    await settle();
+
+    const stop = calls.find(call => call.route.includes('/stop'));
+    expect(stop?.params).toEqual({ ferretId: 'agent-session', jobId: 'aaaaaaaaaaa1' });
+    expect(view.container.textContent).toContain('exit 143 (TERM) · stopped by you');
+    expect(view.container.querySelector('.fy-proc-job__stop')).toBeNull();
+  });
+
+  it('should say so when a stop is refused, and keep the job on screen', async () => {
+    const refusing = {
+      call: async <Answer,>(route: string): Promise<Answer> => {
+        if (route.includes('/stop')) throw new Error('could not stop job build: 401 still running after SIGKILL');
+        return {
+          sessionId: 'agent-session',
+          jobs: [job({})],
+          limits: {
+            runningPerFerret: 8,
+            runningGlobal: 48,
+            running: 1,
+            retentionDays: 7,
+            retainedFinishedPerFerret: 50,
+          },
+        } as Answer;
+      },
+    };
+    const view = await mount(<JobsSection client={refusing} now={() => NOW} pollMs={60_000} scope={scope} />);
+    mounted.push(view);
+    await settle();
+
+    await interact(() => must(view.container.querySelector<HTMLButtonElement>('.fy-proc-job__stop'), 'Stop').click());
+    await settle();
+
+    expect(view.container.textContent).toContain('Could not stop the job — could not stop job build');
+    expect(view.container.querySelector('[data-job]')?.getAttribute('data-state')).toBe('running');
   });
 });
 

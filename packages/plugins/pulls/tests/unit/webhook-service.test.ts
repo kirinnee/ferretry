@@ -46,6 +46,7 @@ function world(
   const calls: Call[] = [];
   let n = 0;
   let origin = 'origin' in over ? over.origin : 'https://t1.example.net';
+  let listed: readonly ProjectInfo[] | undefined;
   const service = new WebhookService({
     state,
     sealed,
@@ -62,11 +63,12 @@ function world(
         );
       },
     } as never,
-    projects: async () => [
-      over.remote === undefined
-        ? project
-        : { ...project, repos: [{ path: '.', provider: 'github' as const, remote: over.remote }] },
-    ],
+    projects: async () =>
+      listed ?? [
+        over.remote === undefined
+          ? project
+          : { ...project, repos: [{ path: '.', provider: 'github' as const, remote: over.remote }] },
+      ],
     accounts: async () => [account(over.scopes ?? ['repo', 'admin:repo_hook'])],
     tunnelOrigin: () => origin,
     randomHex: bytes => {
@@ -80,6 +82,9 @@ function world(
     calls,
     secrets,
     file: () => file,
+    list: (next: readonly ProjectInfo[]) => {
+      listed = next;
+    },
     setOrigin: (next: string | undefined) => {
       origin = next;
     },
@@ -193,6 +198,27 @@ describe('webhook registration', () => {
     await w.service.drain();
     await w.service.drain();
     expect(w.file()?.retiring).toEqual([]);
+  });
+
+  test('a repository that left its project takes its hook down, and a repository still there keeps it', async () => {
+    const w = world();
+    await w.service.enable(P1, 'octo', 'widgets');
+    await w.service.retireUnlisted();
+    expect(w.file()?.hooks).toHaveLength(1);
+    expect(w.calls.some(call => call.method === 'DELETE')).toBe(false);
+    w.list([{ ...project, repos: [{ path: 'other', provider: 'github', remote: 'https://github.com/octo/other' }] }]);
+    await w.service.retireUnlisted();
+    expect(w.file()?.hooks).toEqual([]);
+    expect(w.calls.at(-1)).toEqual({ method: 'DELETE', path: '/repos/octo/widgets/hooks/777' });
+    expect(w.secrets.size).toBe(0);
+  });
+
+  test('a project the list no longer names is left to its removal event, not read as a dropped repository', async () => {
+    const w = world();
+    await w.service.enable(P1, 'octo', 'widgets');
+    w.list([]);
+    await w.service.retireUnlisted();
+    expect(w.file()?.hooks).toHaveLength(1);
   });
 
   test('disconnect: retireAccount deletes the hook on GitHub while the token exists and names nothing', async () => {

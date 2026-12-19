@@ -1,4 +1,5 @@
 import { describe, it } from 'bun:test';
+import type { DeviceForm } from '../../../../contract/index.ts';
 import should from 'should';
 import type { GrantAuditEntry } from '../../../../daemon/lib/grants/types.ts';
 import {
@@ -198,6 +199,13 @@ class RecordingDevices implements PairingDeviceStore {
     return true;
   }
 
+  async setUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean> {
+    if (this.failure !== undefined) throw this.failure;
+    if (!this.records.some(record => record.id === id)) return false;
+    this.records = this.records.map(record => (record.id === id ? { ...record, form, unlock } : record));
+    return true;
+  }
+
   /** Held so a case can make the write wait, and race it against a sighting. */
   grantWrite: Promise<void> = Promise.resolve();
 
@@ -317,6 +325,8 @@ describe('PairingService minting and status', () => {
       reach: 'any-device',
       // What a device redeeming it will hold: full access behind the unlock, unless minted `--limited`.
       grants: 'full',
+      // What the device is, said by the minter; none said is a laptop (unlock on). Owner ruling 2026-12-17.
+      form: 'laptop',
       kind: 'device',
     });
     should(service.status(PAIRING_ID)).deepEqual({
@@ -536,6 +546,9 @@ describe('PairingService redemption', () => {
         publicKey: DEVICE_KEY,
         // Full access behind the unlock (owner decision 2026-10-14): the default for a newly paired device.
         grants: FULL_DEVICE_GRANTS,
+        // Said by the minter, never by the device: none said is a laptop, with the unlock on (owner ruling 2026-12-17).
+        form: 'laptop',
+        unlock: true,
       },
     ]);
     should(JSON.stringify(result.response)).not.containEql(DEVICE_KEY);
@@ -697,6 +710,7 @@ describe('PairingService redemption', () => {
       touch: async () => undefined,
       rotateKey: async () => false,
       setGrants: async () => false,
+      setUnlock: async () => false,
     };
     const service = new PairingService({
       daemonId: DAEMON_ID,
@@ -875,6 +889,57 @@ describe('PairingService redemption', () => {
   });
 });
 
+describe('PairingService phone or laptop (owner ruling 2026-12-17)', () => {
+  const redeem = async (form?: DeviceForm) => {
+    const made = fixture();
+    // The MINTER says what the device is; the redeeming device's own name says nothing of it.
+    made.service.mint('full', form);
+    await redeemDirect(made.service, { code: CODE, deviceName: 'Definitely a phone' }, 'peer-one');
+    return made;
+  };
+
+  it('should start a phone with the unlock OFF and a laptop with it ON, and a mint that says nothing is a laptop', async () => {
+    const phone = await redeem('phone');
+    const laptop = await redeem('laptop');
+    const unsaid = await redeem();
+
+    should(phone.service.deviceUnlock(FIRST_DEVICE_ID)).equal(false);
+    should(phone.service.deviceForm(FIRST_DEVICE_ID)).equal('phone');
+    should(laptop.service.deviceUnlock(FIRST_DEVICE_ID)).equal(true);
+    should(unsaid.service.deviceUnlock(FIRST_DEVICE_ID)).equal(true);
+    should(unsaid.service.deviceForm(FIRST_DEVICE_ID)).equal('laptop');
+  });
+
+  it('should echo the form it applied on the mint and list it on the device', async () => {
+    const { service, devices } = await redeem('phone');
+
+    should(devices.records[0]).containEql({ form: 'phone', unlock: false });
+    should((await service.devices())[0]).containEql({ form: 'phone', unlock: false });
+  });
+
+  it('should read a record from before the fields were kept as a laptop with the unlock ON', async () => {
+    const { credentials, service } = await redeem('phone');
+    const stored = credentials.get(FIRST_DEVICE_ID);
+    if (stored === undefined) throw new Error('expected a device');
+    const { form: _form, unlock: _unlock, ...older } = stored;
+    credentials.refresh(older);
+
+    should(service.deviceUnlock(FIRST_DEVICE_ID)).equal(true);
+    should(service.deviceForm(FIRST_DEVICE_ID)).equal('laptop');
+    should((await service.devices())[0]).containEql({ form: 'laptop', unlock: true });
+  });
+
+  it('should write a changed form and unlock to the document first, then the live registry', async () => {
+    const { devices, service } = await redeem('laptop');
+
+    should(await service.setDeviceUnlock(FIRST_DEVICE_ID, 'phone', false)).equal(true);
+
+    should(devices.records[0]).containEql({ form: 'phone', unlock: false });
+    should(service.deviceUnlock(FIRST_DEVICE_ID)).equal(false);
+    should(await service.setDeviceUnlock('fy_device_id_gone', 'phone', false)).equal(false);
+  });
+});
+
 describe('PairingService revocation', () => {
   it('should end a live code early, leaving nothing to redeem', async () => {
     // Arrange
@@ -944,6 +1009,8 @@ describe('PairingService revocation', () => {
         lastSeenAt: '2026-08-03T12:00:00.000Z',
         idleExpiresAt: '2026-09-02T12:00:00.000Z',
         grants: FULL_DEVICE_GRANTS,
+        form: 'laptop',
+        unlock: true,
         pairedOver: 'direct',
       },
     ]);
@@ -2380,7 +2447,7 @@ describe('PairingService workers (W1: a machine that dials in, holding nothing)'
   const DAY_MS = 24 * 60 * 60 * 1_000;
   const worker = async (options: Parameters<typeof fixture>[0] = {}) => {
     const built = fixture(options);
-    const minted = built.service.mint('full', 'worker');
+    const minted = built.service.mint('full', 'laptop', 'worker');
     const redemption = await redeemDirect(built.service, { code: CODE, deviceName: 'build box' }, 'peer-one');
     return { ...built, minted, redemption };
   };
@@ -2388,7 +2455,7 @@ describe('PairingService workers (W1: a machine that dials in, holding nothing)'
   it('W7 mints a worker code that echoes the kind and says it grants nothing, whatever set was named', () => {
     const { service } = fixture();
 
-    const minted = service.mint('full', 'worker');
+    const minted = service.mint('full', 'laptop', 'worker');
 
     should(minted.kind).equal('worker');
     should(minted.grants).equal('none');
@@ -2494,7 +2561,7 @@ describe('PairingService workers (W1: a machine that dials in, holding nothing)'
         publicKey: DEVICE_KEY,
         grants: FULL_DEVICE_GRANTS,
       });
-    built.service.mint('full', 'worker');
+    built.service.mint('full', 'laptop', 'worker');
 
     should((await redeemDirect(built.service, { code: CODE, deviceName: 'build box' }, 'peer-one')).kind).equal(
       'refused',
@@ -2532,7 +2599,7 @@ describe('AuditedPairingService workers (worker.registered / worker.revoked)', (
 
   it('W16 writes worker.registered, with the worker id and never device.paired, when a worker is let in', async () => {
     const { service, drafts } = build();
-    service.mint('full', 'worker');
+    service.mint('full', 'laptop', 'worker');
 
     await redeemDirect(service, { code: CODE, deviceName: 'build box' }, 'peer-one');
 
@@ -2542,7 +2609,7 @@ describe('AuditedPairingService workers (worker.registered / worker.revoked)', (
 
   it('W17 writes worker.revoked when an owner removes a worker, and device.revoked is not written for a worker by the service', async () => {
     const { service, drafts } = build();
-    service.mint('full', 'worker');
+    service.mint('full', 'laptop', 'worker');
     await redeemDirect(service, { code: CODE, deviceName: 'build box' }, 'peer-one');
     drafts.length = 0;
 
@@ -2555,7 +2622,7 @@ describe('AuditedPairingService workers (worker.registered / worker.revoked)', (
 
   it('W18 writes worker.revoked for an idle expiry too, and a browser is still device.paired then device.expired', async () => {
     const { service, drafts, clock } = build();
-    service.mint('full', 'worker');
+    service.mint('full', 'laptop', 'worker');
     await redeemDirect(service, { code: CODE, deviceName: 'build box' }, 'peer-one');
     clock.nowMs += 31 * 24 * 60 * 60 * 1_000;
     await service.expireIdleDevices();

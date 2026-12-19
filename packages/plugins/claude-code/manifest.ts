@@ -267,7 +267,8 @@ export default definePlugin({
   permissions: {
     // Every ferret home links these entries to one pool of this plugin's own (`RootHandle.linkHistory`).
     historyPool: { state: CLAUDE_CODE_HISTORY_POOL.name, entries: CLAUDE_CODE_HISTORY_ENTRIES },
-    roots: ['agent-homes', 'harness-history', 'project-files', 'downloads'],
+    // `work`: a trusted repository's own .claude/skills, agents and commands are copied from the ferret's folder into its home (`daemon/harness/parts/home.ts`).
+    roots: ['agent-homes', 'harness-history', 'project-files', 'downloads', 'work'],
     // A project's own local Claude settings: read for the servers it approves, and ONE key written when a person approves a `.mcp.json` server (`daemon/lib/project-settings.ts`).
     projectFiles: ['.claude/settings.local.json'],
     // The registry answers the newest-version question AND serves the one pinned tarball (`downloads`); `tar` unpacks its verified bytes.

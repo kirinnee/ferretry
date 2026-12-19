@@ -137,9 +137,10 @@ export class FakeInputHolds implements InputHolds, HoldsSubject {
     const state = this.#targets.get(keyOf(target)) ?? {};
     const answers: HoldDecision[] = ['allow'];
 
-    // rows 1, 2 and 5: a pending card refuses writes; a code-only card lets `keys` and `type` through (I32).
+    // rows 1, 2 and 5: a pending card refuses writes; on a TERMINAL a code-only card lets `keys` and `type` through
+    // (I32). A PAGE is frozen whole while any card waits on it.
     if (state.pending !== undefined && writes) {
-      const codeTypes = state.pending.codeOnly && (op === 'keys' || op === 'type');
+      const codeTypes = target.kind === 'terminal' && state.pending.codeOnly && (op === 'keys' || op === 'type');
       if (!codeTypes) answers.push({ refused: 'input_pending' });
     }
     // row 3: a held terminal refuses every read for the ferret and owner-tools; a viewer needs a reveal.
@@ -198,13 +199,22 @@ export function inputHoldsConformance(name: string, make: () => HoldsSubject): v
       for (const op of ['keys', 'type', 'press', 'fill', 'script', 'navigate', 'open', 'close'] as const)
         expect(ask(subject.holds, page, op, 'owner-input')).toBe('allow');
     });
-    test('a code-only card lets terminal_send and browser_type through, and only those (I32)', () => {
+    test('a code-only card on a terminal lets terminal_send through, and only that (I32)', () => {
+      const subject = make();
+      subject.pendingCard(pane, { codeOnly: true });
+      expect(ask(subject.holds, pane, 'type', 'ferret')).toBe('allow');
+      expect(ask(subject.holds, pane, 'keys', 'ferret')).toBe('allow');
+      for (const op of ['press', 'fill', 'script', 'navigate', 'open', 'close'] as const)
+        expect(refused(ask(subject.holds, pane, op, 'ferret'))).toBe(true);
+    });
+    test('a code-only card freezes the PAGE whole: no typing, clicking, key press, fill, script or navigation, for every caller but the owner’s input', () => {
       const subject = make();
       subject.pendingCard(page, { codeOnly: true });
-      expect(ask(subject.holds, page, 'type', 'ferret')).toBe('allow');
-      expect(ask(subject.holds, page, 'keys', 'ferret')).toBe('allow');
-      for (const op of ['press', 'fill', 'script', 'navigate', 'open', 'close'] as const)
-        expect(refused(ask(subject.holds, page, op, 'ferret'))).toBe(true);
+      for (const actor of ['ferret', 'owner-tools', 'warden', 'owner-viewer'] as const)
+        for (const op of ['keys', 'type', 'press', 'fill', 'script', 'navigate', 'open', 'close'] as const)
+          expect(ask(subject.holds, page, op, actor)).toEqual({ refused: 'input_pending' });
+      expect(ask(subject.holds, page, 'read', 'ferret')).toBe('allow');
+      expect(ask(subject.holds, page, 'type', 'owner-input')).toBe('allow');
     });
     test('nothing is quarantined: a terminal with no card refuses no read, wait or stream to anyone (I72, owner 2026-12-17)', () => {
       const subject = make();
@@ -252,7 +262,7 @@ export function inputHoldsConformance(name: string, make: () => HoldsSubject): v
       const a = make();
       a.pendingCard(page, { codeOnly: true });
       a.pageHold?.(page, { onHeldDocument: true });
-      expect(ask(a.holds, page, 'type', 'ferret')).toBe('allow'); // rows 2 and 3: type has no reads
+      expect(refused(ask(a.holds, page, 'type', 'ferret'))).toBe(true); // a page is frozen whole under a card
       expect(refused(ask(a.holds, page, 'read', 'ferret'))).toBe(a.pageHold !== undefined); // rows 2 and 3
       const b = make();
       b.pendingCard(pane, { codeOnly: true });
