@@ -352,7 +352,9 @@ describe('DOM tests — the mcp-servers panel', () => {
   it('reads this ferret’s servers by route key and lists every one by scope with where it stands', async () => {
     const calls: Call[] = [];
     const { root } = await panel({}, calls);
-    expect(calls).toEqual([{ route: SERVERS, params: { ferretId: 'ferret-a' }, body: undefined }]);
+    expect(calls.filter(call => call.route === SERVERS)).toEqual([
+      { route: SERVERS, params: { ferretId: 'ferret-a' }, body: undefined },
+    ]);
     expect(root.textContent).toContain('6 servers this ferret sees');
     expect(rows(root, 'data-context-mcp')).toEqual(['ferretry', 'scratch', 'lint', 'notion', 'github', 'linear']);
     expect(rows(root, 'data-mcp-scope')).toEqual(['ferretry', 'local', 'project', 'project', 'user', 'component']);

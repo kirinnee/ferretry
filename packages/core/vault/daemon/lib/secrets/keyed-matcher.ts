@@ -41,8 +41,9 @@
  * hashed by an HMAC weighted x4), then the scan resumes at the same position. So a file flooded with a key's public
  * prefix, whose every copy costs an HMAC of the whole value, still holds the thread for about one budget at a time. The
  * synchronous {@link KeyedMatcher.matches} cannot yield, so a caller with a large text uses {@link KeyedMatcher.matchesAsync}
- * (`read-scope.ts` bounds the synchronous `lines` at 64 KiB and throws above it). A build yields between secrets once it has held
- * the thread for a few milliseconds.
+ * (`read-scope.ts` bounds the synchronous `lines` at 64 KiB and throws above it). A build yields once it has held the
+ * thread for a few milliseconds, between two STEPS (a secret, or one other spelling of it), so a single very large
+ * multi-line value is not one long run either.
  */
 
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
@@ -172,9 +173,13 @@ function above(text: string, limit: number): boolean {
   return false;
 }
 
-/** The other texts a multi-line value may rest as in a file: LF-only, CRLF-only, each with and without its last break. */
-function formsOf(value: string): string[] {
-  if (!hasBreak(value)) return [];
+/**
+ * The other texts a multi-line value may rest as in a file: LF-only, CRLF-only, each with and without its last break.
+ * Made ONE AT A TIME, in the order a set of them would hold them (each once, never the value itself or an empty text),
+ * so the build can hand the event loop a turn between two of them: each is a split and join of the whole value.
+ */
+function* formsOf(value: string): Generator<string> {
+  if (!hasBreak(value)) return;
   const content = value.endsWith('\r\n')
     ? value.slice(0, -2)
     : value.endsWith('\n') || value.endsWith('\r')
@@ -182,11 +187,20 @@ function formsOf(value: string): string[] {
       : value;
   const lf = (text: string): string => text.split('\r\n').join('\n');
   const crlf = (text: string): string => lf(text).split('\n').join('\r\n');
-  const forms = new Set<string>([lf(value), crlf(value)]);
-  if (content !== '' && content !== value) for (const text of [content, lf(content), crlf(content)]) forms.add(text);
-  forms.delete(value);
-  forms.delete('');
-  return [...forms];
+  const made = new Set<string>([value, '']);
+  const candidates: (() => string)[] = [() => lf(value), () => crlf(value)];
+  if (content !== '' && content !== value)
+    candidates.push(
+      () => content,
+      () => lf(content),
+      () => crlf(content),
+    );
+  for (const make of candidates) {
+    const form = make();
+    if (made.has(form)) continue;
+    made.add(form);
+    yield form;
+  }
 }
 
 /** Whether `bytes` read as latin1 are `entry`'s text: one HMAC, spent only on an anchor hit. */
@@ -211,7 +225,7 @@ const HMAC_SETUP = 512;
 /** Positions a hot loop scans before it reports back to its driver (which then decides whether to hand the loop a turn). */
 const CHUNK = 1 << 14;
 
-/** Milliseconds a build holds the thread before it hands it back (between two secrets). */
+/** Milliseconds a build holds the thread before it hands it back (between two steps). */
 const BUILD_SLICE_MS = 16;
 
 /** The work done since the event loop last had a turn. One per scan, shared by every pass of it. */
@@ -472,7 +486,7 @@ export class KeyedMatcher {
    * Builds from the values it is handed and keeps NONE of them. The caller owns the map and drops it on return.
    * Names that share a value share its match; the earlier name in iteration order is the one a cut reports.
    * Cooperative: once the build has held the thread for {@link BUILD_SLICE_MS} it hands the event loop a turn between
-   * two secrets.
+   * two steps (a secret, or one other spelling of a secret).
    */
   static async build(values: ReadonlyMap<string, string>): Promise<KeyedMatcher> {
     const text = new Domain();
@@ -532,14 +546,20 @@ export class KeyedMatcher {
       }
     };
     let turnStart = performance.now();
+    /** After each step (a digest, a form of a value): once the build has held the thread for a slice, hand it back. */
+    const slice = async (): Promise<void> => {
+      if (performance.now() - turnStart < BUILD_SLICE_MS) return;
+      await yieldToLoop();
+      turnStart = performance.now();
+    };
     for (const [name, value] of values) {
       if (value === '') continue;
       longest = Math.max(longest, value.length);
       add(name, value, false, value);
-      for (const form of formsOf(value)) add(name, form, true, value);
-      if (performance.now() - turnStart >= BUILD_SLICE_MS) {
-        await yieldToLoop();
-        turnStart = performance.now();
+      await slice();
+      for (const form of formsOf(value)) {
+        add(name, form, true, value);
+        await slice();
       }
     }
     // The engine keeps the input of the last successful match in its legacy statics; a match on nothing resets them, so
