@@ -85,7 +85,10 @@ export default definePlugin({
         caller: 'any',
         capability: spend,
         consultsGrants: true,
-        idempotent: { via: 'kernel', reconcile: 'GET /v1/tools' },
+        // Not `idempotent`: the kernel's receipt keeps the answer (masked output) on disk for its window, which this route's audit line denies.
+        // The service keeps the ids of the runs going in memory instead and refuses a resend of one that is still running.
+        naturallyIdempotent:
+          'a request id that is still running is refused and runs nothing a second time (an in-memory guard in the run service); a finished run is never replayed, so no output is kept',
         noStore: true,
         audit: {
           skip: 'the daemon logs the tool and install names and the ferret that ran it; no argument, output or value is recorded',

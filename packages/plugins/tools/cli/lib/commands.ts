@@ -4,6 +4,7 @@ import {
   SECRET_NAME,
   SecretNameSchema,
   isToolHeld,
+  MAX_RUN_MS,
   ToolAddAnswerSchema,
   type ToolAddRequest,
   ToolHeldAnswerSchema,
@@ -26,8 +27,8 @@ const FAILED = 1;
 const USAGE = 2;
 /** The tool was ended by a signal (its time ran out): the code a shell reports for a timeout. */
 const TIMED_OUT = 124;
-/** How long `fy tool run` waits: a first run builds the tool's flake (up to 20 minutes) and then runs it (up to 10), plus a margin. */
-const RUN_REQUEST_MS = 31 * 60_000;
+/** How long `fy tool run` waits: a run never builds (that is done ahead, in the background) and lasts at most {@link MAX_RUN_MS}; the daemon's listener resets a request idle for 255 s. */
+const RUN_REQUEST_MS = MAX_RUN_MS + 10_000;
 type ToolVerb = 'tool add' | 'tool ls' | 'tool show' | 'tool rm' | 'tool use' | 'tool run';
 
 /**
@@ -148,7 +149,7 @@ export function buildToolVerbs(
       const answer = ToolRunAnswerSchema.parse(
         await client.call('POST /v1/tools/run', {
           body: { ...typed, cwd: folder },
-          // A run has effects: the kernel answers a resent request from its receipt instead of running the tool twice.
+          // A run has effects: the daemon refuses a resend of this id while the run is still going, instead of running the tool twice.
           headers: { 'x-fy-request-id': crypto.randomUUID() },
           timeoutMs: RUN_REQUEST_MS,
         }),

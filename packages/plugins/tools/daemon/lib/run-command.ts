@@ -59,7 +59,7 @@ export async function runToolCommand(deps: ToolRunDeps, command: ToolCommand): P
   const pkg = (await deps.packages.read(command.tool))?.package;
   if (pkg === undefined) return refused(`no tool ${command.tool} is stored: remove ${label} and add it again`);
 
-  const why = runRefusal(label, program ?? '', install.secrets);
+  const why = runRefusal(label, program ?? '', args, install.secrets);
   if (why !== undefined) return refused(why);
   if (install.signIn === 'needed')
     return refused(`${label} waits for sign-in: sign in on the sign-in list, or install it again with --skip-sign-in`);
@@ -73,8 +73,14 @@ export async function runToolCommand(deps: ToolRunDeps, command: ToolCommand): P
     );
   }
 
-  const located = await deps.programs.locate(pkg.flake, program as string);
-  if (!located.ok) return refused(located.sentence);
+  // A build runs in the background (at the install, at boot); a run never waits for one, so its request is never held past the listener's idle limit.
+  const located = deps.programs.locate(pkg.flake, program as string);
+  if (!located.ok)
+    return refused(
+      located.state === 'building'
+        ? `${label} is still building (${command.tool} is built once, in the background): try again shortly`
+        : `${label} could not be built: ${located.sentence}; it is being built again, so try again shortly`,
+    );
 
   const timeout = Math.min(Math.max(command.timeoutMs ?? DEFAULT_RUN_MS, 1_000), MAX_RUN_MS);
   const release = deps.permit(located.path);
@@ -89,7 +95,11 @@ export async function runToolCommand(deps: ToolRunDeps, command: ToolCommand): P
       ...(command.cwd === undefined ? {} : { cwd: command.cwd }),
     });
   } catch {
-    return refused(`${label} could not be started: ${program ?? 'its program'} did not run from the tool's flake`);
+    // Its built path may be gone (a nix garbage collection): forget it, so the next run builds the flake again.
+    deps.programs.forget(pkg.flake);
+    return refused(
+      `${label} could not be started: ${program ?? 'its program'} did not run from the tool's flake; it will be built again on the next run`,
+    );
   } finally {
     release();
   }

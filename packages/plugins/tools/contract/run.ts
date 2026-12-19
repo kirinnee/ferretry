@@ -11,9 +11,13 @@ import { InstallNameSchema, runsCode, ToolNameSchema } from './package.ts';
 
 export const MAX_RUN_ARGS = 64;
 export const MAX_RUN_ARG_LENGTH = 8 * 1024;
-/** A run's own time when its caller names none, and the most a caller may ask for. */
+/**
+ * A run's own time when its caller names none, and the most a caller may ask for. The most stays UNDER the daemon's loopback
+ * listener idle timeout (255 s, `packages/core/kernel/host/listener.ts`): a run answers inside one HTTP request, and a request
+ * held longer than that comes back to the caller as a connection reset with its output lost.
+ */
 export const DEFAULT_RUN_MS = 120_000;
-export const MAX_RUN_MS = 600_000;
+export const MAX_RUN_MS = 240_000;
 /** The most of each stream a run keeps. */
 export const MAX_RUN_OUTPUT_BYTES = 4 * 1024 * 1024;
 /** The longest secret the store keeps: a cut stream loses this much of its end so a value cut in half is never shown. */
@@ -134,16 +138,50 @@ export const isRunner = (program: string): boolean => {
 };
 
 /**
+ * Commands that print a credential the tool derived (an STS or SSO session, an access token): the Vault masks only values it
+ * holds, so these would reach the ferret's output unmasked. Argv words, in order and next to each other, anywhere in the
+ * arguments (so a global option before them does not hide them); `also` is an argument that must be there too. BEST EFFORT: a
+ * wrapper script, an alias or another spelling is not caught (design: "Known print commands are blocked").
+ */
+const PRINTS: Readonly<Record<string, readonly { readonly words: readonly string[]; readonly also?: string }[]>> = {
+  aws: [
+    { words: ['configure', 'export-credentials'] },
+    { words: ['sts', 'get-session-token'] },
+    { words: ['ecr', 'get-login-password'] },
+  ],
+  gcloud: [{ words: ['auth', 'print-access-token'] }, { words: ['auth', 'print-identity-token'] }],
+  gh: [{ words: ['auth', 'token'] }],
+  az: [{ words: ['account', 'get-access-token'] }],
+  kubectl: [{ words: ['config', 'view'], also: '--raw' }],
+};
+
+/** The known print command these arguments make, spelled as a person would type it, or `undefined`. */
+export function printCommand(program: string, args: readonly string[]): string | undefined {
+  const name = program.slice(program.lastIndexOf('/') + 1).toLowerCase();
+  for (const known of PRINTS[name] ?? []) {
+    const at = args.findIndex((_, index) => known.words.every((word, step) => args[index + step] === word));
+    const flagged =
+      known.also === undefined || args.some(arg => arg === known.also || arg.startsWith(`${known.also}=`));
+    if (at >= 0 && flagged) return [name, ...known.words, ...(known.also === undefined ? [] : [known.also])].join(' ');
+  }
+  return undefined;
+}
+
+/**
  * The sentence that refuses a run before anything starts, or `undefined`. `slots` are the install's secret slots and `pointers`
  * what they point at; a runner is refused only when the install has secrets to hand over.
  */
 export function runRefusal(
   label: string,
   program: string,
+  args: readonly string[],
   slots: Readonly<Record<string, string>>,
 ): string | undefined {
   if (!PROGRAM_NAME.test(program))
     return `${program === '' ? 'no program' : 'that program name'} is not a plain program name`;
+  const prints = printCommand(program, args);
+  if (prints !== undefined)
+    return `${label}: \`${prints}\` prints a credential, and the Vault can mask only the secrets it holds, so Ferretry will not run it`;
   const names = Object.keys(slots);
   if (names.length === 0) return undefined;
   if (isRunner(program))

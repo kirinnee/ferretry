@@ -36,9 +36,26 @@ const clean = (path: string): boolean => !path.split('/').some(part => part === 
  * A person's run starts in the daemon's folder, not theirs (a declared gap): a folder is only ever fenced for a ferret.
  */
 export class ToolRunService {
+  /** The requests running now, by caller and request id: a resend of one that is still running is refused, never run a second time. */
+  readonly #running = new Set<string>();
+
   constructor(private readonly deps: ToolRunServiceDeps) {}
 
-  async run(caller: ToolRunCaller, request: ToolRunRequest): Promise<ToolRunAnswer> {
+  /** `requestId` is the caller's own `x-fy-request-id`, when it sent one. */
+  async run(caller: ToolRunCaller, request: ToolRunRequest, requestId?: string): Promise<ToolRunAnswer> {
+    if (requestId === undefined) return await this.#run(caller, request);
+    const key = `${caller.ferret ?? ''}\0${requestId}`;
+    if (this.#running.has(key))
+      return { refused: 'this run is already going: wait for it to finish, and do not send it again' };
+    this.#running.add(key);
+    try {
+      return await this.#run(caller, request);
+    } finally {
+      this.#running.delete(key);
+    }
+  }
+
+  async #run(caller: ToolRunCaller, request: ToolRunRequest): Promise<ToolRunAnswer> {
     const cwd = plain(request.cwd);
     if (!clean(cwd)) return { refused: 'the folder must be a plain absolute path' };
     let folder = cwd;

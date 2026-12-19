@@ -12,6 +12,7 @@ import {
   type ToolCommand,
   type ToolPackage,
 } from '../../contract/index.ts';
+import type { ProgramLocated } from '../../daemon/lib/ports.ts';
 import { ProgramReach } from '../../daemon/lib/program-reach.ts';
 import { runToolCommand, type ToolRunDeps } from '../../daemon/lib/run-command.ts';
 import { ToolRunService, type ToolRunServiceDeps } from '../../daemon/lib/run-service.ts';
@@ -36,6 +37,7 @@ interface Probe {
   readonly released: string[];
   readonly asked: Record<string, string>[];
   readonly located: string[];
+  readonly forgotten: string[];
 }
 
 function probe(
@@ -43,7 +45,7 @@ function probe(
     tools?: Record<string, { default?: string; installs: Record<string, ReturnType<typeof install>> }>;
     pkg?: ToolPackage | undefined;
     unknown?: readonly string[];
-    locate?: { ok: true; path: string } | { ok: false; sentence: string };
+    locate?: ProgramLocated;
     spawn?: () => Promise<{
       exitCode: number | null;
       signal: string | null;
@@ -60,6 +62,7 @@ function probe(
   const released: string[] = [];
   const asked: Record<string, string>[] = [];
   const located: string[] = [];
+  const forgotten: string[] = [];
   const tools = over.tools ?? {
     aws: { default: 'work', installs: { work: install({ AWS_PROFILE: '${secret:AWS_WORK_PROFILE}' }) } },
   };
@@ -70,10 +73,12 @@ function probe(
     },
     installs: { all: () => new Map([[ID_A, { tools }]]) },
     programs: {
-      locate: async (_flake, name) => {
+      prepare: () => undefined,
+      locate: (_flake, name) => {
         located.push(name);
         return over.locate ?? { ok: true, path: `/nix/store/abc-aws/bin/${name}` };
       },
+      forget: flake => void forgotten.push(flake.ref),
     },
     environment: async env => {
       asked.push({ ...env });
@@ -96,7 +101,7 @@ function probe(
     mask: over.mask ?? (async text => text.replaceAll(FAKE, '[redacted]')),
     log: line => void logs.push(line),
   };
-  return { deps, spawned, logs, permitted, released, asked, located };
+  return { deps, spawned, logs, permitted, released, asked, located, forgotten };
 }
 
 const command = (over: Partial<ToolCommand> = {}): ToolCommand => ({
@@ -240,8 +245,11 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
   });
 
   test('a flake that will not build, a program that will not start and output that cannot be checked are each a sentence; the program is always released', async () => {
-    const unbuilt = probe({ locate: { ok: false, sentence: 'the tool’s flake did not build' } });
-    expect(refusedWith(await runToolCommand(unbuilt.deps, command()))).toBe('the tool’s flake did not build');
+    const unbuilt = probe({ locate: { ok: false, state: 'failed', sentence: 'its flake did not build' } });
+    expect(refusedWith(await runToolCommand(unbuilt.deps, command()))).toBe(
+      'aws · work could not be built: its flake did not build; it is being built again, so try again shortly',
+    );
+    expect(unbuilt.spawned).toEqual([]);
     const broken = probe({
       spawn: async () => {
         throw new Error('ENOENT');
@@ -249,6 +257,8 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
     });
     expect(refusedWith(await runToolCommand(broken.deps, command()))).toContain('could not be started');
     expect(broken.released).toEqual(broken.permitted);
+    // The built path may be gone (a nix garbage collection): it is forgotten so the next run builds again.
+    expect(broken.forgotten).toEqual(['github:example/aws-login']);
     const blind = probe({
       mask: async () => {
         throw new Error('vault closed');
@@ -261,14 +271,74 @@ describe('the shared run: one install, argv only, the kernel opens the values', 
   });
 });
 
+describe('a run during a build', () => {
+  test('a flake still building refuses at once, in a sentence that names the tool, and nothing is opened or started', async () => {
+    const world = probe({ locate: { ok: false, state: 'building' } });
+    expect(refusedWith(await runToolCommand(world.deps, command()))).toBe(
+      'aws · work is still building (aws is built once, in the background): try again shortly',
+    );
+    expect(world.spawned).toEqual([]);
+    expect(world.permitted).toEqual([]);
+  });
+});
+
+describe('known print commands', () => {
+  const PRINTING: readonly (readonly [string, readonly string[]])[] = [
+    ['aws', ['configure', 'export-credentials']],
+    ['aws', ['sts', 'get-session-token']],
+    ['aws', ['ecr', 'get-login-password']],
+    ['gcloud', ['auth', 'print-access-token']],
+    ['gcloud', ['auth', 'print-identity-token']],
+    ['gh', ['auth', 'token']],
+    ['az', ['account', 'get-access-token']],
+    ['kubectl', ['config', 'view', '--raw']],
+  ];
+
+  test.each(PRINTING)('%s %p is refused before anything starts, with or without secrets', (program, words) => {
+    const said = `${program} ${words.join(' ')}`;
+    for (const slots of [{}, { A: '${secret:A}' }] as Record<string, string>[])
+      expect(runRefusal('x · y', program, words, slots)).toBe(
+        `x · y: \`${said}\` prints a credential, and the Vault can mask only the secrets it holds, so Ferretry will not run it`,
+      );
+  });
+
+  test('a global option before the words, a capitalised program and an = flag do not hide them; other commands of the same programs run', () => {
+    expect(
+      runRefusal('l', 'aws', ['--profile', 'p', 'configure', 'export-credentials', '--format', 'env'], {}),
+    ).toContain('aws configure export-credentials');
+    expect(runRefusal('l', 'GH', ['auth', 'token', '--hostname', 'h'], {})).toContain('gh auth token');
+    expect(runRefusal('l', 'kubectl', ['config', 'view', '-o', 'yaml', '--raw=true'], {})).toContain('--raw');
+    for (const [program, args] of [
+      ['aws', ['s3', 'ls']],
+      ['aws', ['configure', 'list']],
+      ['gh', ['auth', 'status']],
+      ['kubectl', ['config', 'view']],
+      ['kubectl', ['get', 'pods']],
+      ['jq', ['.']],
+    ] as const)
+      expect(runRefusal('l', program, args, {})).toBeUndefined();
+  });
+
+  test('the shared run refuses one before it opens a secret, builds or starts anything', async () => {
+    const world = probe();
+    const said = refusedWith(
+      await runToolCommand(world.deps, command({ argv: ['aws', 'configure', 'export-credentials'] })),
+    );
+    expect(said).toContain('aws configure export-credentials');
+    expect(world.asked).toEqual([]);
+    expect(world.located).toEqual([]);
+    expect(world.spawned).toEqual([]);
+  });
+});
+
 describe('what refuses a run', () => {
   test('runners are found by name, by path and by family; a tool with no secrets may be one', () => {
     for (const name of ['bash', '/bin/sh', 'python3.12', 'node', 'bun', 'perl5', 'ssh'])
       expect(isRunner(name)).toBe(true);
     for (const name of ['aws', 'jq', 'terraform']) expect(isRunner(name)).toBe(false);
-    expect(runRefusal('x · y', 'bash', {})).toBeUndefined();
-    expect(runRefusal('x · y', '../aws', { A: '${secret:A}' })).toContain('not a plain program name');
-    expect(runRefusal('x · y', '', {})).toContain('no program');
+    expect(runRefusal('x · y', 'bash', [], {})).toBeUndefined();
+    expect(runRefusal('x · y', '../aws', [], { A: '${secret:A}' })).toContain('not a plain program name');
+    expect(runRefusal('x · y', '', [], {})).toContain('no program');
     expect(binOf({ name: 'aws', bin: 'aws2' })).toBe('aws2');
     expect(binOf({ name: 'aws' })).toBe('aws');
   });
@@ -338,6 +408,35 @@ describe('the run service: which project, which folder', () => {
     const { deps, ran } = answers();
     await new ToolRunService(deps).run({}, request());
     expect(ran[0]).toEqual({ project: ID_A, tool: 'aws', argv: ['aws2', 's3'] });
+  });
+
+  test('a request id that is still running is refused and runs nothing a second time; once it ends, the id is free', async () => {
+    const { deps, ran } = answers();
+    const release: { current: () => void } = { current: () => undefined };
+    const gate = new Promise<void>(resolve => (release.current = resolve));
+    const slow = new ToolRunService({
+      ...deps,
+      run: async command => {
+        ran.push(command);
+        await gate;
+        return { ran: true, exitCode: 0, signal: null, stdout: '', stderr: '', truncated: false };
+      },
+    });
+    const first = slow.run({ ferret: 'f1' }, request(), 'id-1');
+    expect(await slow.run({ ferret: 'f1' }, request(), 'id-1')).toEqual({
+      refused: 'this run is already going: wait for it to finish, and do not send it again',
+    });
+    // Another caller's id, another id, and a call with no id are not that run.
+    const others = [
+      slow.run({}, request(), 'id-1'),
+      slow.run({ ferret: 'f1' }, request(), 'id-2'),
+      slow.run({ ferret: 'f1' }, request()),
+    ];
+    release.current();
+    expect(await first).toMatchObject({ exitCode: 0 });
+    await Promise.all(others);
+    expect(ran).toHaveLength(4);
+    expect(await slow.run({ ferret: 'f1' }, request(), 'id-1')).toMatchObject({ exitCode: 0 });
   });
 
   test('a ferret cannot use a folder that is not its own, a path that climbs, or a folder that cannot be fenced', async () => {

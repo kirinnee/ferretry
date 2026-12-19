@@ -13,6 +13,7 @@ import { StatePackageFiles } from '../../daemon/adapters/state-package-files.ts'
 import { ToolsRefused } from '../../daemon/lib/ports.ts';
 import { manifest, skill } from '../unit/support.ts';
 
+const watchers: (() => void)[] = [];
 const configWith = (outcome: ConfigWriteOutcome) =>
   new ConfigInstallFiles({
     collection: () => new Map(),
@@ -23,6 +24,10 @@ const configWith = (outcome: ConfigWriteOutcome) =>
         : { state: 'valid' as const, inEffect: true, sentences: [] },
     writeAsCaller: async () => outcome,
     remove: async () => outcome,
+    watch: (_def: unknown, listener: () => void) => {
+      watchers.push(listener);
+      return () => void watchers.splice(watchers.indexOf(listener), 1);
+    },
   });
 
 describe('the install files through the config writer', () => {
@@ -53,6 +58,13 @@ describe('the install files through the config writer', () => {
     expect(written.held('p')).toBe(false);
     expect(written.held('held-one')).toBe(true);
     expect(await configWith({ kind: 'conflict' }).etag('p')).toBe('absent');
+    // A change of a project's file reaches a listener until it is cancelled.
+    const heard: number[] = [];
+    const stop = written.onChange(() => void heard.push(1));
+    for (const listener of [...watchers]) listener();
+    stop();
+    for (const listener of [...watchers]) listener();
+    expect(heard).toHaveLength(1);
   });
 
   test('a write the kernel holds for the owner is an answer that says so, for a write and for a removal', async () => {
@@ -248,15 +260,20 @@ describe('a folder entry that is neither a file nor a folder', () => {
   });
 });
 
-describe('the nix programs: a pinned build, remembered, never a search', () => {
+describe('the nix programs: a pinned build in the background, remembered, never a search', () => {
   const FLAKE = { ref: 'github:example/aws-login', lock: `sha256-${'B'.repeat(43)}=` };
-  const spawnOf = (answers: Array<{ exitCode: number; stdout: string; stderr: string } | 'throw'>) => {
+  type Answer = { exitCode: number; stdout: string; stderr: string } | 'throw';
+  /** A fake spawn: each build takes the next answer, and waits for `release()` of its own when `slow`. */
+  const spawnOf = (answers: Answer[], slow = false) => {
     const calls: { program: string; args: readonly string[] }[] = [];
+    const gates: (() => void)[] = [];
     return {
       calls,
+      release: () => gates.shift()?.(),
       spawn: {
         run: async (program: string, args: readonly string[]) => {
           calls.push({ program, args });
+          if (slow) await new Promise<void>(resolve => gates.push(resolve));
           const next = answers.shift() ?? { exitCode: 1, stdout: '', stderr: '' };
           if (next === 'throw') throw new Error('ENOENT');
           return { ...next, signal: null };
@@ -264,27 +281,52 @@ describe('the nix programs: a pinned build, remembered, never a search', () => {
       },
     };
   };
+  const settle = async () => await new Promise(resolve => setTimeout(resolve, 5));
 
-  test('the reference carries the hash, with its characters spelled for a reference; an existing query gets &', () => {
-    expect(lockedReference('github:o/r', FLAKE.lock)).toBe(`github:o/r?narHash=sha256-${'B'.repeat(43)}%3D`);
+  test('the hash goes in the query BEFORE the #attribute (after it nix reads it as part of the attribute name); an existing query gets &', () => {
+    const hash = `sha256-${'B'.repeat(43)}%3D`;
+    expect(lockedReference('github:o/r', FLAKE.lock)).toBe(`github:o/r?narHash=${hash}`);
     expect(lockedReference('git+https://h/r?ref=main', FLAKE.lock)).toContain('?ref=main&narHash=');
+    expect(lockedReference('github:NixOS/nixpkgs/0123abcd#awscli2', FLAKE.lock)).toBe(
+      `github:NixOS/nixpkgs/0123abcd?narHash=${hash}#awscli2`,
+    );
+    expect(lockedReference('git+https://h/r?ref=main#pkgs.jq', FLAKE.lock)).toBe(
+      `git+https://h/r?ref=main&narHash=${hash}#pkgs.jq`,
+    );
   });
 
-  test('a build answers the program in the built folder, and a second ask for the same flake does not build again', async () => {
-    const { calls, spawn } = spawnOf([{ exitCode: 0, stdout: 'warning\n/nix/store/abc-aws\n', stderr: '' }]);
+  test('a run asked for before the build ends is told it is building; once it ends the program is in the built folder, and nothing builds twice', async () => {
+    const { calls, spawn, release } = spawnOf(
+      [{ exitCode: 0, stdout: 'warning\n/nix/store/abc-aws\n', stderr: '' }],
+      true,
+    );
     const programs = new NixPrograms(spawn as never);
-    expect(await programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/abc-aws/bin/aws' });
-    expect(await programs.locate(FLAKE, 'aws-time-left')).toEqual({
-      ok: true,
-      path: '/nix/store/abc-aws/bin/aws-time-left',
-    });
+    programs.prepare(FLAKE);
+    programs.prepare(FLAKE);
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+    await settle();
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+    release();
+    await settle();
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/abc-aws/bin/aws' });
+    expect(programs.locate(FLAKE, 'aws-time-left')).toEqual({ ok: true, path: '/nix/store/abc-aws/bin/aws-time-left' });
+    programs.prepare(FLAKE);
     expect(calls).toHaveLength(1);
     expect(calls[0]?.program).toBe('nix');
     expect(calls[0]?.args.slice(0, 3)).toEqual(['build', '--no-link', '--print-out-paths']);
     expect(calls[0]?.args.join(' ')).not.toContain('search');
   });
 
-  test('a build that fails says what nix said (cut short), is not remembered, and is tried again; no nix at all says so', async () => {
+  test('a flake nobody prepared starts building at the first ask, and the ask is answered at once', async () => {
+    const { calls, spawn } = spawnOf([{ exitCode: 0, stdout: '/nix/store/late\n', stderr: '' }]);
+    const programs = new NixPrograms(spawn as never);
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+    await settle();
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/late/bin/aws' });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('a build that fails says what nix said (cut short) once, is started again, and no nix at all says so', async () => {
     const { calls, spawn } = spawnOf([
       { exitCode: 1, stdout: '', stderr: `first line\n${'e'.repeat(500)}` },
       { exitCode: 0, stdout: '', stderr: '' },
@@ -293,25 +335,49 @@ describe('the nix programs: a pinned build, remembered, never a search', () => {
       { exitCode: 0, stdout: '/nix/store/ok\n', stderr: '' },
     ]);
     const programs = new NixPrograms(spawn as never);
-    const said = await programs.locate(FLAKE, 'aws');
-    const text = said.ok ? '' : said.sentence;
-    expect(text.startsWith("the tool's flake did not build (nix said: eeee")).toBe(true);
-    expect(text.length < 400).toBe(true);
-    // Exit 0 with no path printed is a failure too.
-    expect(await programs.locate(FLAKE, 'aws')).toMatchObject({
-      ok: false,
-      sentence: "the tool's flake did not build",
-    });
-    expect(await programs.locate(FLAKE, 'aws')).toMatchObject({
-      ok: false,
-      sentence: "the tool's flake did not build",
-    });
-    expect(await programs.locate(FLAKE, 'aws')).toMatchObject({
-      ok: false,
-      sentence: expect.stringContaining('Tools need Nix'),
-    });
-    expect(await programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/ok/bin/aws' });
+    const said = async () => {
+      await settle();
+      const found = programs.locate(FLAKE, 'aws');
+      return found.ok || found.state === 'building' ? '' : found.sentence;
+    };
+    programs.prepare(FLAKE);
+    const first = await said();
+    expect(first.startsWith('its flake did not build (nix said: eeee')).toBe(true);
+    expect(first.length < 400).toBe(true);
+    // Told once; the retry is already running, so the next ask is "building", then the next failure (exit 0, no path printed).
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+    expect(await said()).toBe('its flake did not build');
+    expect(await said()).toBe('its flake did not build');
+    expect(await said()).toContain('Tools need Nix');
+    // A prepare of a failed flake starts it again too.
+    programs.prepare(FLAKE);
+    await settle();
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/ok/bin/aws' });
     expect(calls).toHaveLength(5);
+  });
+
+  test('a forgotten path is built again, and a build that ends after its flake was forgotten and started again changes nothing', async () => {
+    const { calls, spawn, release } = spawnOf(
+      [
+        { exitCode: 0, stdout: '/nix/store/old\n', stderr: '' },
+        { exitCode: 0, stdout: '/nix/store/new\n', stderr: '' },
+      ],
+      true,
+    );
+    const programs = new NixPrograms(spawn as never);
+    programs.prepare(FLAKE);
+    programs.forget(FLAKE);
+    programs.prepare(FLAKE);
+    expect(calls).toHaveLength(2);
+    release();
+    await settle();
+    // The first build's answer belongs to a flake nobody holds any more: still building the second.
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
+    release();
+    await settle();
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: true, path: '/nix/store/new/bin/aws' });
+    programs.forget(FLAKE);
+    expect(programs.locate(FLAKE, 'aws')).toEqual({ ok: false, state: 'building' });
   });
 });
 

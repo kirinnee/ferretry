@@ -10,6 +10,7 @@ import {
   decodeParameter,
   jsonResponse,
   queryValue,
+  REQUEST_ID_HEADER,
 } from '@ferretry/kernel/contract';
 import type { ZodType } from 'zod';
 import {
@@ -82,7 +83,10 @@ export function toolRoutes(service: ToolsService, runs: Pick<ToolRunService, 'ru
     'POST /v1/tools/run': async (call: CallContext) => {
       const ferret = ferretOf(call);
       const request = await body(call, ToolRunRequestSchema);
-      return jsonResponse(ToolRunAnswerSchema.parse(await runs.run(ferret === undefined ? {} : { ferret }, request)));
+      const id = call.request.headers.get(REQUEST_ID_HEADER);
+      return jsonResponse(
+        ToolRunAnswerSchema.parse(await runs.run(ferret === undefined ? {} : { ferret }, request, id ?? undefined)),
+      );
     },
     'POST /v1/tools/use': async (call: CallContext) =>
       await answer(async () => await service.use(await body(call, ToolUseRequestSchema))),

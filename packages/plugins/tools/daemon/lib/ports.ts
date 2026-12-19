@@ -38,6 +38,8 @@ export interface InstallFiles {
    * the edit is kept and waits. Throws {@link ToolsRefused} when the writer refuses it or the file moved.
    */
   write(project: string, file: ProjectToolsFile | undefined, ifMatch: string): Promise<InstallWrite>;
+  /** Calls `listener` whenever a project's file in effect changes (an install added, removed, confirmed or edited by hand). */
+  onChange(listener: () => void): () => void;
 }
 
 export interface KnownProject {
@@ -51,13 +53,29 @@ export type ProjectDirectory = () => Promise<readonly KnownProject[] | undefined
 /** What a write to an install file came to: in effect, or kept for the owner to confirm (with the sentence to say so). */
 export type InstallWrite = { readonly kind: 'written' } | { readonly kind: 'held'; readonly sentence: string };
 
-/** The tool's own program, found in its pinned flake (built there if it is not yet). Never a search of any package list. */
+/** A tool's flake, locked by the hash of its content. */
+export interface ToolFlake {
+  readonly ref: string;
+  readonly lock: string;
+}
+
+/** What a program of a flake is now: its path, still being built, or why the last build failed. */
+export type ProgramLocated =
+  | { readonly ok: true; readonly path: string }
+  | { readonly ok: false; readonly state: 'building' }
+  | { readonly ok: false; readonly state: 'failed'; readonly sentence: string };
+
+/**
+ * The tool's own program, found in its pinned flake. Never a search of any package list, and NEVER a wait: a build takes minutes and a
+ * run is one HTTP request that the listener resets when it idles too long, so builds run in the background.
+ */
 export interface ToolPrograms {
-  /** The absolute path of `bin/<name>` in what the flake builds, or the sentence that says why there is none. */
-  locate(
-    flake: { readonly ref: string; readonly lock: string },
-    name: string,
-  ): Promise<{ readonly ok: true; readonly path: string } | { readonly ok: false; readonly sentence: string }>;
+  /** Starts building the flake unless it is built or building (one build per locked flake); a failed one is started again. Never waits. */
+  prepare(flake: ToolFlake): void;
+  /** What `bin/<name>` of the flake is now. A flake not yet asked for starts building; a failure is told once and the build is started again. */
+  locate(flake: ToolFlake, name: string): ProgramLocated;
+  /** Drops what is remembered of the flake (its built path is gone), so the next ask builds it again. */
+  forget(flake: ToolFlake): void;
 }
 
 /** What opening an install's secret pointers for one child came to: a handle the kernel opens at exec, or the names the store does not hold. */

@@ -7,6 +7,7 @@ import { ConfigInstallFiles } from './adapters/config-install-files.ts';
 import { NixPrograms } from './adapters/nix-programs.ts';
 import { RootShimFolders } from './adapters/root-shims.ts';
 import { StatePackageFiles } from './adapters/state-package-files.ts';
+import { buildAhead } from './lib/build-ahead.ts';
 import { toolLaunchSource } from './lib/launch-parts.ts';
 import { ProgramReach } from './lib/program-reach.ts';
 import { runToolCommand } from './lib/run-command.ts';
@@ -31,8 +32,15 @@ export default implementDaemon(manifest, {
       now: () => instantFromEpochMs(kernel.clock.nowMs()),
     });
     const reach = new ProgramReach();
-    // One instance: it remembers what it built, so a tool is built once however many runs follow.
+    // One instance: it remembers what it built, so a tool is built once (in the background) however many runs follow.
     const programs = new NixPrograms(kernel.spawn);
+    // Build ahead (design): the flakes of the installs that exist at boot, and of every install added or changed after.
+    const ahead = (): void =>
+      void buildAhead({ installs, packages, programs, warn: line => kernel.log.warn(line) }).catch(() =>
+        kernel.log.warn('Tools: could not start building the installed tools ahead'),
+      );
+    ahead();
+    kernel.lifecycle.onStop(installs.onChange(ahead));
     const runCommand: ToolsApi['runCommand'] = async command =>
       await runToolCommand(
         {

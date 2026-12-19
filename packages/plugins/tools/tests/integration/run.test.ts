@@ -46,6 +46,8 @@ const projects = definePlugin({
 
 let root: string;
 let nixLog: string;
+/** While this file exists the fake `nix` has not finished building. */
+let nixGate: string;
 
 const hosts: RunningHost[] = [];
 const vault = new FakeVault();
@@ -53,6 +55,7 @@ const vault = new FakeVault();
 beforeEach(async () => {
   root = await mkdtemp(join(tmpdir(), 'fy-tool-run-'));
   nixLog = join(root, 'nix.log');
+  nixGate = join(root, 'nix.gate');
   const bin = join(root, 'bin');
   const out = join(root, 'store', 'abc-aws');
   await mkdir(bin, { recursive: true });
@@ -63,7 +66,10 @@ beforeEach(async () => {
     '#!/bin/sh\necho "profile=$AWS_PROFILE args=$*"\necho "problem=$AWS_PROFILE" >&2\nexit 3\n',
   );
   await chmod(join(out, 'bin', 'aws2'), 0o755);
-  await writeFile(join(bin, 'nix'), `#!/bin/sh\necho "$@" >> ${nixLog}\necho ${out}\n`);
+  await writeFile(
+    join(bin, 'nix'),
+    `#!/bin/sh\necho "$@" >> ${nixLog}\nwhile [ -e ${nixGate} ]; do sleep 0.05; done\necho ${out}\n`,
+  );
   await chmod(join(bin, 'nix'), 0o755);
 
   launchHooks.current = undefined;
@@ -138,11 +144,21 @@ async function addAws(host: RunningHost, over: Record<string, unknown> = {}) {
 const run = async (host: RunningHost, over: Record<string, unknown> = {}) =>
   await call(host, 'POST', '/v1/tools/run', { tool: 'aws', argv: ['sts', 'whoami'], cwd: '/work/ferretry', ...over });
 
+/** The first run that is not refused for a build still going: the build is ahead of the run, in the background. */
+async function whenBuilt(host: RunningHost, over: Record<string, unknown> = {}) {
+  for (let tries = 0; tries < 200; tries += 1) {
+    const answer = await run(host, over);
+    if (!String(answer.json.refused ?? '').includes('still building')) return answer;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  }
+  throw new Error('the build never finished');
+}
+
 describe('fy tool run on a real host', () => {
   test('the program is built from the pinned flake once, started with the slots as its own environment, and its output comes back masked with its own exit code', async () => {
     const host = await boot();
     await addAws(host);
-    const first = await run(host);
+    const first = await whenBuilt(host);
     expect(first.status, JSON.stringify(first.json)).toBe(200);
     // The child HAD the value (it printed it) and what came back does not.
     expect(first.json).toEqual({
@@ -188,9 +204,54 @@ describe('fy tool run on a real host', () => {
     expect((await run(host, { tool: 'shelly', argv: ['-c', 'env'] })).json.refused).toContain(
       'a shell or language runner',
     );
-    expect(await readFile(nixLog, 'utf8').catch(() => '')).toBe('');
     // A body that is not a run is a 400, not a crash.
     expect((await call(host, 'POST', '/v1/tools/run', { tool: 'aws' })).status).toBe(400);
+  }, 60_000);
+
+  test('a slow build is started by the install, not the run: a run during it is refused at once and names the tool, and the next run after it finishes succeeds', async () => {
+    await writeFile(nixGate, '');
+    const host = await boot();
+    await addAws(host);
+    // Built AHEAD: nix was started by the add, before any run asked.
+    for (let tries = 0; tries < 100 && !(await readFile(nixLog, 'utf8').catch(() => '')).includes('build'); tries += 1)
+      await new Promise(resolve => setTimeout(resolve, 20));
+    expect((await readFile(nixLog, 'utf8')).trim().split('\n')).toHaveLength(1);
+    const during = await run(host);
+    expect(during.status).toBe(200);
+    expect(during.json.refused).toBe(
+      'aws · work is still building (aws is built once, in the background): try again shortly',
+    );
+    // A second run is also refused and does not start a second build.
+    expect((await run(host)).json.refused).toContain('still building');
+    await rm(nixGate);
+    const after = await whenBuilt(host);
+    expect(after.json).toMatchObject({ exitCode: 3, stdout: expect.stringContaining('args=sts whoami') });
+    expect((await readFile(nixLog, 'utf8')).trim().split('\n')).toHaveLength(1);
+  }, 60_000);
+
+  test('a flake with a package attribute is built with the hash before the #, and a daemon that boots with installs builds them ahead without a run', async () => {
+    const host = await boot();
+    await addAws(host, {
+      package: awsPackage({ flake: { ref: 'github:NixOS/nixpkgs/0123abcd#awscli2', lock: manifest().flake.lock } }),
+    });
+    expect((await whenBuilt(host)).json.exitCode).toBe(3);
+    const first = (await readFile(nixLog, 'utf8')).trim().split('\n');
+    expect(first).toHaveLength(1);
+    expect(first[0]).toMatch(/github:NixOS\/nixpkgs\/0123abcd\?narHash=sha256-[A-Za-z0-9%]+#awscli2$/u);
+    await hosts.pop()?.stop();
+    await boot();
+    // No run was made: the boot alone started the build of the install that was already there.
+    for (let tries = 0; tries < 100 && (await readFile(nixLog, 'utf8')).trim().split('\n').length < 2; tries += 1)
+      await new Promise(resolve => setTimeout(resolve, 20));
+    expect((await readFile(nixLog, 'utf8')).trim().split('\n')).toHaveLength(2);
+  }, 60_000);
+
+  test('a known print command is refused in a sentence before anything is opened or run', async () => {
+    const host = await boot();
+    await addAws(host, { package: awsPackage({ bin: 'aws' }) });
+    const refused = (await run(host, { argv: ['configure', 'export-credentials', '--format', 'env'] })).json.refused;
+    expect(refused).toContain('aws configure export-credentials');
+    expect(refused).toContain('prints a credential');
   }, 60_000);
 
   test('a waiting sign-in refuses until it is skipped or done', async () => {
