@@ -23,6 +23,12 @@ describe('the sentence a split is asked in', () => {
     expect(title.endsWith('…?')).toBe(true);
   });
 
+  test('clips by code point: a name cut at an emoji stays a well-formed title Asks takes', () => {
+    const title = splitAgendaTitle(`${'a'.repeat(78)}😀 and more words here`, 'New');
+    expect(title.isWellFormed()).toBe(true);
+    expect(title).toBe(`Split ${'a'.repeat(78)}😀… into New?`);
+  });
+
   test('is the same words every time: the CLI that asks and the route that checks agree', () => {
     expect(splitAgendaTitle('A', 'B')).toBe(splitAgendaTitle('A', 'B'));
   });

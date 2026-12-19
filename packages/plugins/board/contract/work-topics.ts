@@ -28,7 +28,14 @@ const TITLE_PART = 80;
 export const splitAgendaTitle = (topicTitle: string, newTitle: string): string => {
   const clip = (text: string): string => {
     const one = text.replace(/\s+/gu, ' ').trim();
-    return one.length <= TITLE_PART ? one : `${one.slice(0, TITLE_PART - 1).trimEnd()}…`;
+    // By code point, never by UTF-16 unit: a cut inside a surrogate pair is no well-formed title, and Asks refuses it.
+    const points = [...one];
+    return points.length <= TITLE_PART
+      ? one
+      : `${points
+          .slice(0, TITLE_PART - 1)
+          .join('')
+          .trimEnd()}…`;
   };
   return `Split ${clip(topicTitle)} into ${clip(newTitle)}?`;
 };

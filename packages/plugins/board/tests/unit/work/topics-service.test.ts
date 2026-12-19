@@ -47,7 +47,7 @@ const yes = (title: string, tasks: string[], topicId = 'A1', over: Partial<Agend
         {
           action: { type: 'got-it' },
           after: 'a',
-          reply: { at: NOW, by: 'device:phone', answer: { effect: 'choose', choice: SPLIT_YES } },
+          reply: { at: NOW, by: 'device:phone', answer: { effect: 'choose', choice: SPLIT_YES, version: 1 } },
         },
       ],
       links: { tasks, artifacts: [] },

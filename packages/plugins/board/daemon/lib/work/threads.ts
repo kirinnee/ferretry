@@ -3,8 +3,9 @@
  * the service only calls it.
  *
  * "One thread, one task" holds for an ordinary thread: an open item on the caller's own agenda, raised by the caller, neither a gate nor a
- * notice, linked to no task yet, and it becomes the new task's own. A TOPIC is one thread of MANY top-level tasks: it is never "already
- * linked", and nothing is linked on it at all, because a task belongs to a topic by its own `work.topic`, not by a link kept on the ask.
+ * notice, linked to no task yet, and it becomes the new task's own. A TOPIC is one thread of MANY top-level tasks and nothing is linked on
+ * it at all, because a task belongs to a topic by its own `work.topic`, not by a link kept on the ask: a new task does not carry that
+ * Work block yet, so naming a topic is refused BEFORE the task is made (it would otherwise be made and then fail to link, every time).
  */
 import { ASK_REFERENCE_SIGIL } from '@ferretry/core-asks/contract/v2';
 import { type AskRef, type TaskRef, formatTaskRef } from '../../../contract/index.ts';
@@ -12,10 +13,9 @@ import type { BoardCaller } from '../board/authority.ts';
 import { BoardError } from '../board/errors.ts';
 import type { BoardThreads } from '../board/ports.ts';
 
-/** The thread a create names, once it is judged: whose ask it is, and whether it is a topic (many tasks) or an ordinary thread (one). */
+/** The thread a create names, once it is judged: whose ask it is. */
 export interface ThreadClaim {
   readonly ref: AskRef;
-  readonly topic: boolean;
 }
 
 /** The thread a new task is made to carry out, when it names one. Throws the refusal. */
@@ -37,16 +37,20 @@ export const requireThread = async (
   if (item.gate || item.notice) {
     throw new BoardError('invalid', `${ref} is not a thread: a gate ask or a notice carries no task`);
   }
-  const topic = item.topic === true;
-  if (!topic && item.card !== null) {
+  if (item.topic === true) {
+    throw new BoardError(
+      'invalid',
+      `${ref} is a topic: a task joins a topic through its Work block, which a new task does not carry yet, so none is made. Make the task, then put it on the topic once it is a Work task`,
+    );
+  }
+  if (item.card !== null) {
     throw new BoardError('invalid', `${ref} is already linked to ${formatTaskRef(item.card)}: one thread, one task`);
   }
-  return { ref: { ferret: caller.ferret, id: named }, topic };
+  return { ref: { ferret: caller.ferret, id: named } };
 };
 
 /**
- * The thread becomes the new task's own: linked, nothing else (the task stays as external as any other). A topic links nothing: the
- * task would have to be made ON it (`work.topic`), which a new task gets only as a Work task, so it says so, as a link that fails does.
+ * The thread becomes the new task's own: linked, nothing else (the task stays as external as any other).
  */
 export const linkThread = async (
   threads: BoardThreads | undefined,
@@ -55,12 +59,10 @@ export const linkThread = async (
 ): Promise<void> => {
   if (claim === undefined || threads === undefined) return;
   const { ref } = claim;
-  const why = claim.topic
-    ? 'a task joins a topic through its Work block, which a new task does not carry yet: put it on the topic once it is a Work task'
-    : await threads.link(ref.ferret, ref.id, task).then(
-        linked => (linked.ok ? undefined : linked.message),
-        () => 'its asks could not be read',
-      );
+  const why = await threads.link(ref.ferret, ref.id, task).then(
+    linked => (linked.ok ? undefined : linked.message),
+    () => 'its asks could not be read',
+  );
   if (why === undefined) return;
   throw new BoardError(
     'invalid',

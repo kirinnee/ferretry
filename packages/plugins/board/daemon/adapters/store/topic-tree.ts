@@ -1,8 +1,8 @@
 /**
  * Which tasks hang on a topic (Work wiring E7b): the top tasks that name it (found by the ask id alone, as Asks' pruning finds them, the
  * ferret in the key being whoever wrote the topic) and every task below them, whatever its lane. An archived task is out of every live
- * read, so it is out of the tree too. Bounded: the walk goes down the tree's own depth, and the answer is cut one past `limit`, which
- * is how a read knows it was cut.
+ * read, and the walk stops at it: what hangs under an archived task is out too, never read as a top task of its own. Bounded: the walk
+ * goes down the tree's own depth, and the answer is cut one past `limit`, which is how a read knows it was cut.
  */
 import type { TaskId } from '../../../contract/index.ts';
 import { BoardUnavailableError } from '../../lib/board/index.ts';
@@ -11,10 +11,11 @@ import { TOPIC_ASK_SQL } from './board-db-schema.ts';
 import type { BoardDb } from './lazy-db.ts';
 
 const TOPIC_TREE_SQL = `WITH RECURSIVE under(id, n) AS (
-    SELECT id, 1 FROM tasks INDEXED BY tasks_topic_ask WHERE ${TOPIC_ASK_SQL} = ?1 AND topic IS NOT NULL
-    UNION ALL SELECT t.id, under.n + 1 FROM tasks t JOIN under ON t.parent = under.id WHERE under.n < ${WALK}
+    SELECT id, 1 FROM tasks INDEXED BY tasks_topic_ask WHERE ${TOPIC_ASK_SQL} = ?1 AND topic IS NOT NULL AND archived_at IS NULL
+    UNION ALL SELECT t.id, under.n + 1 FROM tasks t JOIN under ON t.parent = under.id
+      WHERE under.n < ${WALK} AND t.archived_at IS NULL
   )
-  SELECT DISTINCT k.id AS id FROM under JOIN tasks k ON k.id = under.id WHERE k.archived_at IS NULL ORDER BY k.id LIMIT ?2`;
+  SELECT DISTINCT id FROM under ORDER BY id LIMIT ?2`;
 
 export class TopicTreeRows {
   constructor(private readonly db: Pick<BoardDb, 'read'>) {}

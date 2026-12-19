@@ -20,7 +20,7 @@ const task = (
 
 const agenda = (
   over: Partial<AgendaRead['agenda']> = {},
-  reply: unknown | null = { by: 'device:phone', answer: { effect: 'choose', choice: SPLIT_YES } },
+  reply: unknown | null = { by: 'device:phone', answer: { effect: 'choose', choice: SPLIT_YES, version: 1 } },
   closedAs: AgendaRead['closedAs'] | null = 'answered',
   topic = 'A1',
 ): AgendaRead =>
@@ -104,6 +104,22 @@ describe('when a split may move tasks', () => {
       'did not ask to split',
     );
     expect(splitRefusal(facts({ named: [task('F1'), task('F3')] }))?.message).toContain('&F3 was not among');
+  });
+
+  test('the yes holds only for the agenda as it was answered: a write since, or no proof of the version, is no yes', () => {
+    const at = (etag: string, state = 'answered') => ({ ...agenda(), etag, state }) as AgendaRead;
+    // answered at v1: the answer made v2; any other write after it makes v3 and more
+    expect(splitRefusal(facts({ agenda: at('A5.v2') }))).toBeNull();
+    for (const etag of ['A5.v3', 'A5.v9', 'A5.v1'])
+      expect(splitRefusal(facts({ agenda: at(etag) }))?.message).toContain('changed after the owner said yes');
+    // retention archives an answered agenda (one more version): that is still the answered agenda
+    expect(splitRefusal(facts({ agenda: at('A5.v3', 'archived') }))).toBeNull();
+    expect(splitRefusal(facts({ agenda: at('A5.v2', 'archived') }))?.message).toContain('changed after');
+    expect(splitRefusal(facts({ agenda: at('A5.v4', 'archived') }))?.message).toContain('changed after');
+    // an etag with no version, or an answer that names none, proves nothing
+    expect(splitRefusal(facts({ agenda: at('A5') }))?.message).toContain('changed after');
+    const unversioned = agenda({}, { by: 'device:phone', answer: { effect: 'choose', choice: SPLIT_YES } });
+    expect(splitRefusal(facts({ agenda: unversioned }))?.message).toContain('changed after');
   });
 
   test('another ferret, a helper or the daemon may not, even with a yes', () => {

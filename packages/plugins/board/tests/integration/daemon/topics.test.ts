@@ -24,7 +24,7 @@ const topic = (id: string, title: string, over: Partial<TopicRead> = {}): TopicR
 const agendaRead = (id: string, title: string, tasks: string[], reply?: unknown): AgendaRead =>
   ({
     id,
-    etag: `${id}.v1`,
+    etag: reply === undefined ? `${id}.v1` : `${id}.v2`,
     state: reply === undefined ? 'open' : 'answered',
     waiting: 'owner',
     topic: 'A1',
@@ -139,6 +139,22 @@ describe('GET /v1/board/topics/:ask', () => {
     ]);
   });
 
+  test('an archived top task takes what hangs under it out of the tree: a child is never read as a top task of its own', async () => {
+    const w = await world();
+    await w.put(work('F1', {}, { topic: A1 }));
+    await w.put(work('F2', { parent: { id: 'F1' } }, { stage: 'work' }));
+    await w.put(work('F3', { parent: { id: 'F2' } }, { stage: 'work' }));
+    await w.put(work('F4', {}, { topic: A1 }));
+    const archived = await w.db.mutate({
+      request: { caller: 'test', requestId: 'archive-f1', digest: 'x', result: '{}' },
+      statements: [{ sql: 'UPDATE tasks SET archived_at = ? WHERE id = ?', params: [NOW, 'F1'] }],
+    });
+    expect(archived.ok).toBe(true);
+    const tree = (await w.get('/v1/board/topics/A1')).json<{ top: string[]; tasks: { id: string }[] }>();
+    expect(tree.top).toEqual(['F4']);
+    expect(tree.tasks.map(task => task.id)).toEqual(['F4']);
+  });
+
   test('an unknown topic is 404, a bad id 400, and a daemon whose Asks has no topics says so', async () => {
     const w = await world();
     expect((await w.get('/v1/board/topics/A99')).status).toBe(404);
@@ -184,12 +200,18 @@ describe('POST /v1/board/topics/:ask/move', () => {
     expect((await w.post('/v1/board/topics/A1/move', ask, 'ferret:lead')).status).toBe(403);
     w.agendas.set(
       'A5',
-      agendaRead('A5', title, ['F1'], { by: 'device:phone', answer: { effect: 'choose', choice: 'not-now' } }),
+      agendaRead('A5', title, ['F1'], {
+        by: 'device:phone',
+        answer: { effect: 'choose', choice: 'not-now', version: 1 },
+      }),
     );
     expect((await w.post('/v1/board/topics/A1/move', ask, 'ferret:lead')).status).toBe(403);
     w.agendas.set(
       'A5',
-      agendaRead('A5', title, ['F1'], { by: 'device:phone', answer: { effect: 'choose', choice: SPLIT_YES } }),
+      agendaRead('A5', title, ['F1'], {
+        by: 'device:phone',
+        answer: { effect: 'choose', choice: SPLIT_YES, version: 1 },
+      }),
     );
     expect((await w.post('/v1/board/topics/A1/move', ask, 'ferret:other')).status).toBe(403);
     const yes = await w.post('/v1/board/topics/A1/move', ask, 'ferret:lead');

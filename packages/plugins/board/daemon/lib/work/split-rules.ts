@@ -54,6 +54,26 @@ const ownerSaidSplit = (agenda: AgendaRead): boolean => {
   );
 };
 
+/** The version an etag names (`A5.v3` is 3), or `undefined` for one that names none. */
+const versionOf = (etag: string): number | undefined => {
+  const digits = /\.v(\d+)$/u.exec(etag)?.[1];
+  return digits === undefined ? undefined : Number(digits);
+};
+
+/**
+ * Whether the agenda is still as it was when the owner answered it. The reply carries the version it was given at; the answer is the
+ * ONE write after it (and archiving the answered agenda, when retention did, one more). Any other write since moved the words, the
+ * links or the rounds the yes was about, so it is no yes to them. An answer that names no version, or an etag that names none, is
+ * no proof either.
+ */
+const unchangedSinceReply = (agenda: AgendaRead): boolean => {
+  const answer = agenda.agenda.rounds.at(-1)?.reply?.answer;
+  const given = answer?.version;
+  const now = versionOf(agenda.etag);
+  if (given === undefined || now === undefined) return false;
+  return now === given + 1 + (agenda.state === 'archived' ? 1 : 0);
+};
+
 /** Why this split may not run, or `null` when it may. */
 export const splitRefusal = (facts: SplitFacts): SplitRefusal | null => {
   const { caller, from, to, named, onTo, agenda } = facts;
@@ -95,6 +115,11 @@ export const splitRefusal = (facts: SplitFacts): SplitRefusal | null => {
     );
   if (!ownerSaidSplit(agenda))
     return refuse('forbidden', `the owner has not said yes to ${ask(agenda.id)} (it must be answered “Split”)`);
+  if (!unchangedSinceReply(agenda))
+    return refuse(
+      'forbidden',
+      `${ask(agenda.id)} was changed after the owner said yes to it: the yes covers the agenda as it was answered, so ask again`,
+    );
   const shown = new Set(agenda.agenda.links.tasks);
   const unasked = named.find(task => !shown.has(task.id));
   return unasked === undefined

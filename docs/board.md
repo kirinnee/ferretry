@@ -1686,8 +1686,8 @@ on every read, so they cannot drift from them.
   (`truncated`).
 - **One thread, one task; one topic, many.** `fy task new --thread <ask>` still carries ONE task for an ordinary thread. A topic is
   never "already linked", and links nothing: a task belongs to a topic by its own `work.topic`, which a new task gets only once it
-  is a Work task, so a task made on a topic is refused its link with that sentence until then. The rule lives in
-  `daemon/lib/work/threads.ts`.
+  is a Work task, so `--thread <topic>` is refused BEFORE the task is made (it would be made and then fail to link, every time).
+  The rule lives in `daemon/lib/work/threads.ts`.
 - **Split on a gated suggestion.** A ferret that judges a topic too complex SUGGESTS a split and never moves anything itself:
   `fy topic split` names the topic, the top tasks that would move, `--title` (the new topic) and `--why`. It raises ONE agenda on
   the topic, titled "Split (the topic) into (the new title)?", with the tasks that would move, the options Split and Not now, and a
@@ -1696,7 +1696,10 @@ on every read, so they cannot drift from them.
   `--agenda`) moves the named TOP tasks onto the topic `to`, and their children follow. **The new topic is made first, by the
   caller** (`fy topic new`, E7a's whole write); the route does not write into Asks. It refuses unless the caller is the owner, or the
   lead of both topics with an agenda that (a) was asked on this topic, (b) is titled exactly as the split's words say
-  (`splitAgendaTitle`, so it asked about THIS split), (c) the OWNER answered `split`, and (d) showed these tasks. A split makes a
+  (`splitAgendaTitle`, so it asked about THIS split), (c) the OWNER answered `split`, (d) showed these tasks, and (e) was not
+  written after that answer: the reply names the version it was given at, and the agenda must still be at the version the answer made
+  (one more when retention archived it). Asks closes the same hole at its source: an answered agenda's title, premise, context and
+  links change only by a write that ADDS the next round, which reopens it, so a yes is always to the words the owner saw. A split makes a
   topic for the tasks it moves: a target that holds a task the request does not name is refused. A repeat of a half-done split
   moves the rest and nothing twice (`already`). Dependencies between topics stay: they link tasks, and a move rewrites only the topic.
 - **Ranked decisions.** `GET /v1/board/work/decisions[?topic=]` (`fy board decisions [--topic <ask>]`): the owner's open decisions
@@ -1704,8 +1707,9 @@ on every read, so they cannot drift from them.
   that wait behind them included), each joined to the open agenda that names its task (`links.tasks`): one agenda gating several
   tasks is one decision. A block no agenda names stands alone, asked nowhere yet. Computed on every read; with `?topic=` it keeps
   the decisions that block a task of that topic or are asked on it.
-- **Declared gaps.** A task made with `--thread <topic>` is not put on the topic until Work triage gives new tasks their `work`
-  block (E2). The ranking maps a task to the few facts it reads (finished, priority, blocks); E5's scheduler mapping will share it.
+- **Declared gaps.** A task cannot be made on a topic with `--thread <topic>` until Work triage gives new tasks their `work`
+  block (E2); it is refused up front. The topic is chosen by title, not id: the lead makes the target first and the owner's yes names
+  it by the title the split's words carry. The ranking maps a task to the few facts it reads (finished, priority, blocks); E5's scheduler mapping will share it.
 
 ## Dependencies
 

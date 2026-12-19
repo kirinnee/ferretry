@@ -37,10 +37,7 @@ describe('the thread a new task carries out', () => {
   });
 
   test('an ordinary thread is one the caller raised and no task carries yet', async () => {
-    expect(await requireThread(threads(thread()), ferret, 'A4')).toEqual({
-      ref: { ferret: 'lead', id: 'A4' },
-      topic: false,
-    });
+    expect(await requireThread(threads(thread()), ferret, 'A4')).toEqual({ ref: { ferret: 'lead', id: 'A4' } });
     expect(await refusal(requireThread(threads(thread()), { kind: 'owner' }, 'A4'))).toContain('not yours to name');
     expect(await refusal(requireThread(threads(undefined), ferret, 'A4'))).toContain('not an open ask of yours');
     expect(await refusal(requireThread(undefined, ferret, 'A4'))).toContain('not an open ask of yours');
@@ -69,42 +66,38 @@ describe('the thread a new task carries out', () => {
     );
   });
 
-  test('a topic is one thread of MANY tasks: it is never already linked', async () => {
-    const claim = await requireThread(threads(thread({ topic: true, card: { id: 'F9' } })), ferret, 'A4');
-    expect(claim).toEqual({ ref: { ferret: 'lead', id: 'A4' }, topic: true });
+  test('a topic is refused BEFORE the task is made: a new task could never be linked to it', async () => {
+    for (const card of [null, { id: 'F9' }]) {
+      const said = await refusal(requireThread(threads(thread({ topic: true, card })), ferret, 'A4'));
+      expect(said).toContain('is a topic');
+      expect(said).toContain('Work block');
+      expect(said).toContain('none is made');
+    }
   });
 });
 
 describe('linking the thread to the task made for it', () => {
   test('an ordinary thread is linked, and a thread that cannot be linked says so', async () => {
     const world = threads(thread());
-    await linkThread(world, { ref: { ferret: 'lead', id: 'A4' }, topic: false }, { id: 'F1' });
+    await linkThread(world, { ref: { ferret: 'lead', id: 'A4' } }, { id: 'F1' });
     expect(world.links).toEqual(['A4']);
     expect(
       await refusal(
         linkThread(
           threads(thread(), { ok: false, message: 'taken' }),
-          { ref: { ferret: 'lead', id: 'A4' }, topic: false },
+          { ref: { ferret: 'lead', id: 'A4' } },
           { id: 'F1' },
         ),
       ),
     ).toContain('created without it: taken');
     const broken: BoardThreads = { open: async () => undefined, link: async () => Promise.reject(new Error('down')) };
-    expect(
-      await refusal(linkThread(broken, { ref: { ferret: 'lead', id: 'A4' }, topic: false }, { id: 'F1' })),
-    ).toContain('could not be read');
+    expect(await refusal(linkThread(broken, { ref: { ferret: 'lead', id: 'A4' } }, { id: 'F1' }))).toContain(
+      'could not be read',
+    );
   });
 
   test('nothing to link, or no asks: nothing happens', async () => {
     await linkThread(threads(thread()), undefined, { id: 'F1' });
-    await linkThread(undefined, { ref: { ferret: 'lead', id: 'A4' }, topic: false }, { id: 'F1' });
-  });
-
-  test('a topic links nothing, and says why the task was made without it', async () => {
-    const world = threads(thread({ topic: true }));
-    expect(
-      await refusal(linkThread(world, { ref: { ferret: 'lead', id: 'A4' }, topic: true }, { id: 'F1' })),
-    ).toContain('Work block');
-    expect(world.links).toEqual([]);
+    await linkThread(undefined, { ref: { ferret: 'lead', id: 'A4' } }, { id: 'F1' });
   });
 });
