@@ -42,21 +42,32 @@ async function burstProblems(burst: () => Promise<{ slices: number[]; lags: numb
   return [...holdProblems(slices, 1), ...holdProblems(lags, 20)];
 }
 
-/** Event-loop lag: how much later than asked a 1 ms timer fires, sampled until stopped. */
+/**
+ * Event-loop lag: how much later than asked a 1 ms timer fires, sampled until stopped. `stop()` keeps the tick still
+ * pending as a final sample (how late it already is), because on a fast runner a whole burst can settle before any
+ * tick fires, and that late tick is the one sample that shows whether the burst blocked the loop.
+ */
 function lagProbe(): { stop(): number[] } {
   const lags: number[] = [];
   let last = performance.now();
   let live = true;
-  const tick = (): void => {
+  const sample = (): void => {
     const now = performance.now();
     lags.push(Math.max(0, now - last - 1));
     last = now;
-    if (live) setTimeout(tick, 1);
+  };
+  const tick = (): void => {
+    if (!live) return;
+    sample();
+    setTimeout(tick, 1);
   };
   setTimeout(tick, 1);
   return {
     stop: () => {
-      live = false;
+      if (live) {
+        live = false;
+        sample();
+      }
       return [...lags];
     },
   };
@@ -139,9 +150,6 @@ describe('worker-db on a real worker thread: never blocks the main thread', () =
       );
       expect(db.inflight()).toBe(64);
       const settled = await Promise.all(answers);
-      // Let the tick that was due during the burst fire before stopping: it is the sample that shows whether the
-      // burst blocked the loop, and a fast runner settles all 10k answers before any 1 ms timer runs.
-      await new Promise(resolve => setTimeout(resolve, 2));
       const lags = probe.stop();
       expect(settled.filter(a => a.ok)).toHaveLength(64);
       expect(settled.filter(a => !a.ok && a.error.kind === 'busy')).toHaveLength(9_936);

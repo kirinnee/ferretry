@@ -333,3 +333,10 @@ export function chainAsk(chain: SignInChain): ChainAsk | undefined {
     covers: chain.needs,
   };
 }
+
+/** Every profile's tree (W1-7): one per profile that holds a sign-in, in profile key order. */
+export function signInTrees(links: readonly IdentityLink[], list: Listing): readonly SignInTree[] {
+  const known = new Set(list.signIns.map(each => each.id));
+  const profiles = [...new Set(links.filter(link => known.has(link.signIn)).map(link => link.identity))].sort();
+  return profiles.map(profile => signInTree(links, list, profile));
+}

@@ -11,6 +11,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ConfigAccessJudgement, CallStanding } from '@ferretry/kernel/contract';
 import { fixture, passkeyStepUp, phone } from '../../../../../plugins/access/tests/support/daemon/step-up-fixture.ts';
 import {
+  claimEveryCallerProof,
   claimOwnerOnly,
   type ClaimFreshStepUp,
   type MachineSkippableStepUpAct,
@@ -26,8 +27,14 @@ async function enrolled() {
   const prove = await passkeyStepUp(access);
   access.registry.forgetDevice(phone.deviceId);
   // Exactly what admission hands a route for a machine-skippable act: the registry's claim on this device's one proof.
-  const claimFreshStepUp = ((act?: MachineSkippableStepUpAct) =>
-    access.service.claimFresh(phone, act)) as ClaimFreshStepUp;
+  const claimFreshStepUp = ((act?: MachineSkippableStepUpAct, subject?: string) =>
+    subject === undefined
+      ? access.service.claimFresh(phone, act)
+      : (access.service.claimFresh as (s: unknown, a: unknown, b: string) => boolean)(
+          phone,
+          act,
+          subject,
+        )) as ClaimFreshStepUp;
   const governance = { governed: true, watch: () => undefined, decide: () => ({ allowed: true, refusal: 'granted' }) };
   const standing = { claimFreshStepUp, governance } as unknown as CallStanding;
   const ownerCall: OwnerOnlyCall = {
@@ -83,7 +90,6 @@ describe('config confirm (POST /v1/config/confirm) claims loosen-config', () => 
 
 describe('claimOwnerOnly with the act its refusal names', () => {
   test.each([
-    ['the default account (loosen-config)', STEP_UP_ACTS.loosenConfig, STEP_UP_ACTS.registerWorker],
     ['the browser proxy test (test-browser-proxy)', STEP_UP_ACTS.testBrowserProxy, STEP_UP_ACTS.loosenConfig],
   ] as const)('should accept %s’s own proof once and refuse another act’s', async (_name, own, other) => {
     const accepted = await enrolled();
@@ -98,6 +104,26 @@ describe('claimOwnerOnly with the act its refusal names', () => {
     expect(claimOwnerOnly(refused.ownerCall, 'do it', own)?.status).toBe(403);
     // the other act's proof was not spent by the refused claim
     expect(refused.claimFreshStepUp(other)).toBe(true);
+  });
+
+  test('should accept the default account’s own approve-account-default proof for its one default, once, and refuse another act’s', async () => {
+    const subject = `ad_${'0123456789abcdef01234567'}` as const;
+    const accepted = await enrolled();
+    await accepted.prove(STEP_UP_ACTS.approveAccountDefault as never, subject);
+    expect(claimEveryCallerProof(accepted.ownerCall, STEP_UP_ACTS.approveAccountDefault, subject)).toBe(true);
+    expect(claimEveryCallerProof(accepted.ownerCall, STEP_UP_ACTS.approveAccountDefault, subject)).toBe(false);
+
+    const otherAct = await enrolled();
+    await otherAct.prove(STEP_UP_ACTS.loosenConfig);
+    expect(claimEveryCallerProof(otherAct.ownerCall, STEP_UP_ACTS.approveAccountDefault, subject)).toBe(false);
+    // the other act's proof was not spent by the refused claim
+    expect(otherAct.claimFreshStepUp(STEP_UP_ACTS.loosenConfig)).toBe(true);
+
+    const otherDefault = await enrolled();
+    await otherDefault.prove(STEP_UP_ACTS.approveAccountDefault as never, subject);
+    expect(
+      claimEveryCallerProof(otherDefault.ownerCall, STEP_UP_ACTS.approveAccountDefault, `ad_${'f'.repeat(24)}`),
+    ).toBe(false);
   });
 
   test('should keep an act-less owner-only act on an unstamped proof, and name no act', async () => {

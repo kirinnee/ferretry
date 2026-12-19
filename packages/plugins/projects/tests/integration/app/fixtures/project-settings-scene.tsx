@@ -99,10 +99,20 @@ const client = scripted({
       ? {
           path: call.query?.path,
           exists: done,
-          text: done ? 'setup:\n  completedAt: "2026-12-12T10:00:00.000Z"\ndefaults:\n  runtime: "claude-opus"\n' : '',
+          text: done
+            ? 'setup:\n  completedAt: "2026-12-12T10:00:00.000Z"\ndefaults:\n  runtime: "claude-opus"\nbrowser:\n  homeProfile: "work"\n'
+            : '',
           etag: 'e1',
         }
       : { path: call.query?.path, exists: false, text: '', etag: 'absent' },
+  'GET /v1/browser/identities': {
+    identities: [
+      { identity: 'agent', builtIn: true },
+      { identity: 'work', builtIn: false },
+      { identity: 'client-a', builtIn: false },
+    ],
+    maxRunning: 4,
+  },
   'GET /v1/runtimes': catalog,
   'GET /v1/runtimes/machine': { defaultRuntime: 'claude-opus' },
   'GET /v1/worktrees': { worktrees: [], managedRoot: '/home/fake/.ferretry-worktrees' },
