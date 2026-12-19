@@ -1624,6 +1624,21 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   out of the watch so its repositories stop being polled). The clash settler, a lane relocation and a return to the lead say `maintain`: they keep the queue
   and the roster consistent on any board, so a write on one project never answers 403 about another and the queue is never wedged at an
   archived task. A recorded Work hold whose holder is at a terminal stage holds nothing.
+- **A quiet watch window proves a make task (Work wiring E14).** A watch is a `watch` task, usually a child of the `make` task it
+  guards. When its window ends (the window passes, or somebody stops it) the loops daemon tells the board HOW it ended
+  (`BoardApi.work.windowEnded`: the state, Part D's `canProve`, the checks made and the checks the schedule held), and the BOARD decides
+  (`daemon/lib/work/prove-service.ts`; a watch never moves a task itself). It does at most two things: the watch task goes `work → done`,
+  and, only when the window **passed quiet and covered** (not one wake, and at least 80% of the grid's checks: `windowState`), the watch's
+  parent is a make task at `built` (or `proven`, a call that stopped half way) whose **approved** spec's `Proven check` names the watch as
+  `&F12`, the parent goes `built → proven → done` through the same stage table as any move (`stagedWork`), so a wait it still holds on another
+  task refuses it. The watch is finished first, so a wait the parent holds on its own watch is already freed. Every other end (a stop, a
+  wake, short coverage, a spec that names another watch, a parent not at `built`) proves nothing and the lead is told why in a sentence.
+  Each move is idempotent by the task's own stage, so a repeated call moves nothing twice. The end is written with the watch's own end
+  (loops table `window_ends`) and delivered until the board has answered, then the lead is messaged once (an hour of a board out of reach
+  is the limit; the lead is then told it could not be). `hasProvenCheck` for the stage table is read from the spec's `Proven check`
+  (a section that says only `none` has none). **One probe error voids the proof**: a failed or timed-out check always wakes (`probe-error`,
+  or `probe-broken` after `brokenAfter` in a row), and one wake makes the window `passed-with-wakes`, so a transient failure means no
+  proof even when the fix held. The lead can still move the task by hand.
 
 ## Block kinds (Work wiring E4)
 

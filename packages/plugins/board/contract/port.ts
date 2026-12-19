@@ -12,6 +12,7 @@ import type {
   Progress,
 } from './wire.ts';
 import type { LaneSet } from './lanes.ts';
+import type { WindowEnd, WindowEnded } from './work-window.ts';
 
 export interface BoardRefusal {
   readonly code: 'invalid' | 'not-found' | 'forbidden' | 'board-off' | 'owner-only' | 'refused';
@@ -79,5 +80,15 @@ export interface BoardApi {
    * `unfiled` when it has none): a project's id, never a path. Accounts orders a sign-in task by it (I184). Additive.
    */
   projectOf?(ferret: FerretId): Promise<string>;
+  /**
+   * Work (E14): what a watch window's end does to tasks. The loops plugin tells the board HOW a window ended (its counter's facts);
+   * the board decides: the watch task is done, and a quiet, covered window proves its parent make task when that task's approved
+   * spec names the watch in its `Proven check`. Idempotent by the tasks' own stages. A refusal is a permanent answer (the lead
+   * moves the task by hand); a throw means the board is not available, and the caller asks again. Optional and additive, like
+   * `projectOf`: a board without it leaves the lead to move the tasks.
+   */
+  readonly work?: {
+    windowEnded(watch: TaskId, end: WindowEnd): Promise<Result<WindowEnded, BoardRefusal>>;
+  };
 }
 export const BoardPort = definePort<BoardApi>('board');

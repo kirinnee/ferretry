@@ -109,6 +109,7 @@ export const loopsDaemon = (openDb: (kernel: KernelPorts) => Promise<WorkerDb>) 
         conversation: () => uses.conversation.current(),
         placement: () => uses.placement.current(),
         decisions: () => uses.decisions.current(),
+        board: () => uses.board.current(),
       });
 
       const api = createLoopsApi(service, store, nowMs);
