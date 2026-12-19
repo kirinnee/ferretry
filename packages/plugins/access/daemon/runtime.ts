@@ -383,7 +383,6 @@ export class AccessRuntime {
     return stepUpRoutes(
       stepUp,
       { boundSubjectOf: id => stage('add-2fa-key')?.subjectOf?.(id, '') },
-      { boundSubjectOf: id => stage('approve-task-plan')?.subjectOf?.(id, '') },
       { challengeOf: (id, deviceId) => stage('approve-sign-in-rule')?.challengeOf?.(id, deviceId) },
       { boundSubjectOf: (id, kind, deviceId) => stage('approve-paste-rule')?.subjectOf?.(id, deviceId, kind) },
       async note => {

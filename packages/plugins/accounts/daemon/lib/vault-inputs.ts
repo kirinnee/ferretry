@@ -13,14 +13,12 @@ import type { InputSensitivity, InputTargetFacts } from '@ferretry/core-vault/co
 import { z } from 'zod';
 import {
   type AccountList,
-  CopyPlanIdSchema,
   type CopyMeta,
   type CopyName,
   type CopyOrigin,
   type InputFieldElement,
   SignInRuleIdSchema,
   SignInRuleRevisionSchema,
-  TaskPlanLineNumberSchema,
 } from '../../contract/routes/index.ts';
 
 /** How long the daemon watches a page for the second factor after a submit (`login-observer.ts`). */
@@ -93,8 +91,8 @@ export function terminalHides(facts: InputTargetFacts): boolean {
 export type SavedListing = Pick<AccountList, 'accounts' | 'signIns'>;
 
 /**
- * WHO DELIVERED A VALUE (`protocol/src/lib/input-request.ts`): the machine, a paired device's tap, a paste rule, a
- * task-plan line or a standing sign-in rule.
+ * WHO DELIVERED A VALUE (`protocol/src/lib/input-request.ts`): the machine, a paired device's tap, a paste rule or
+ * a standing sign-in rule.
  */
 const InputActorSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('host') }),
@@ -108,8 +106,6 @@ const InputActorSchema = z.discriminatedUnion('kind', [
   }),
   /** A paste the owner approved IN ADVANCE: the daemon delivered it under this pre-approval rule (docs/secure-copy.md). */
   z.strictObject({ kind: z.literal('rule'), ruleId: z.string().regex(/^[0-9a-f]{32}$/u) }),
-  /** A sign-in the owner approved IN ADVANCE on a task plan: the daemon filled it under this plan line (task-plan.ts). */
-  z.strictObject({ kind: z.literal('plan'), planId: CopyPlanIdSchema, line: TaskPlanLineNumberSchema }),
   /**
    * A sign-in the owner approved IN ADVANCE with a standing rule: the daemon filled it under this rule, at this revision
    * (sign-in-rules.ts). Not `rule`: that is a paste rule, with its own 32-hex id.

@@ -5,7 +5,7 @@ import {
   type LoginObservation,
   type SignInId,
   type SurfaceKind,
-  TASK_PLAN_TERMINAL_TOOLS,
+  GRANT_TERMINAL_TOOLS,
   type TwoFactorId,
 } from './borrowed.ts';
 import { type InputRequestField, type LoginObserverBy, ownerTapped } from './wire.ts';
@@ -27,7 +27,7 @@ import type { InputTarget, InputTargetFacts } from '../../../contract/index.ts';
  *   (which starts the count again) when it did not. In a terminal, written AT THE WRITE when the ferret had not acted
  *   on a terminal since the card was raised: `true` only into sudo, su or doas the kernel proved setuid root, echo
  *   off, in line mode ({@link rootPromptProved}), `false` into anything else. A terminal "moving on" is not asked: the
- *   ferret can steer the screen, and the setuid proof is the gate. A plan fill, a rule fill or the admin token's
+ *   ferret can steer the screen, and the setuid proof is the gate. A rule fill or the admin token's
  *   delivery never writes it, so only this fact counts toward a standing rule's history (sign-in-rules/eligibility.ts).
  *
  * THE FERRET CAN STEER WHAT A PAGE OR SCREEN SHOWS (it can navigate, clear the screen, click "Continue"), so a fact
@@ -118,7 +118,7 @@ export interface LoginDelivery {
   readonly deliveredAt: number;
   /**
    * Who filled it (`observerByOf`): the owner's tap from a paired `device`, the machine's admin token (`host`), a
-   * task-plan line or a rule. Only a `device` tap writes `tapped`; absent is never one.
+   * rule. Only a `device` tap writes `tapped`; absent is never one.
    */
   readonly by?: LoginObserverBy;
 }
@@ -270,7 +270,7 @@ function rootPromptProved(facts: InputTargetFacts): boolean {
     facts.echo === 'off' &&
     facts.recognisedConsumer &&
     facts.trustedProgram === true &&
-    (TASK_PLAN_TERMINAL_TOOLS as readonly string[]).includes(facts.program)
+    (GRANT_TERMINAL_TOOLS as readonly string[]).includes(facts.program)
   );
 }
 
@@ -476,7 +476,7 @@ export class LoginObserver {
 
   /**
    * Whether this terminal write is one of the owner's own taps toward a standing rule's history, or `undefined` when it
-   * says nothing: not a terminal, not the owner's device (a plan, a rule, the admin token), no password typed, or the
+   * says nothing: not a terminal, not the owner's device (a rule, the admin token), no password typed, or the
    * ferret acted on a terminal since the card was raised. Decided from the facts of the write itself.
    */
   private terminalTap(delivery: LoginDelivery, masked: boolean | undefined, password: boolean): boolean | undefined {

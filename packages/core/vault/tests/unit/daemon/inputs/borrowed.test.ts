@@ -6,16 +6,17 @@ import {
   automaticKeysInOfferOrder,
   chosenSignIn,
   factorAskWords,
-  grantFilledLineFor,
   InputSavedSchema,
   oneLine,
+  GRANT_TERMINAL_TOOLS,
   type SignInCandidate,
   type TwoFactorKeySummary,
 } from '../../../../daemon/lib/inputs/borrowed.ts';
+import { GRANT_MISS_REASONS } from '../../../../contract/inputs-wire.ts';
 
 /**
  * What the input service borrows from Accounts, said through its own exports: the order a code card offers its keys
- * in, the account a sign-in card offers first, the words of a code card and of a filled line, and the rules the wire
+ * in, the account a sign-in card offers first, the words of a code card, and the rules the wire
  * schemas keep for what an owner's card may carry.
  */
 
@@ -163,14 +164,6 @@ describe('the words a card is given', () => {
     should(factorAskWords([sms], { place: 'github.com' })).not.containEql('42');
   });
 
-  it('should say which plan line filled a card, numbered from 1, and where when it is known', () => {
-    should(grantFilledLineFor({ by: 'plan', line: 0 })).equal('Filled under your task plan (line 1).');
-    should(grantFilledLineFor({ by: 'plan', line: 2 }, 'github.com')).equal(
-      'Filled under your task plan (line 3) on github.com.',
-    );
-    should(grantFilledLineFor({ by: 'plan', line: 2 }, '')).equal('Filled under your task plan (line 3).');
-  });
-
   it('should keep a single line of plain text from oneLine: no line break, tab or hidden character', () => {
     const line = oneLine(10);
 
@@ -264,5 +257,17 @@ describe('what the saved-logins listing keeps of a recipe and a ferret’s propo
     should(AccountListSchema.safeParse(listing({ proposals: [proposal()] })).success).be.true();
     for (const bad of ['two\nlines', 'a\ttab', 'zero\u200bwidth'])
       should(AccountListSchema.safeParse(listing({ proposals: [proposal({ why: bad })] })).success).be.false();
+  });
+});
+
+describe('what a pre-approval may be for', () => {
+  it('should cover a terminal sign-in only for the setuid-root programs that read a password with getpass', () => {
+    should([...GRANT_TERMINAL_TOOLS]).eql(['sudo', 'su', 'doas']);
+  });
+
+  it('should name no reason that only a proposal could have, now that a standing rule is the one source', () => {
+    for (const gone of ['not-in-accounts', 'via-provider', 'tool-not-covered'])
+      should(GRANT_MISS_REASONS as readonly string[]).not.containEql(gone);
+    should(GRANT_MISS_REASONS as readonly string[]).containEql('scripted-origin');
   });
 });

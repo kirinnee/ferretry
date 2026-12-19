@@ -35,8 +35,8 @@ the page and end with it. The reference grammar is unchanged — see
 
 > **Not available on 5.0 yet — these come AFTER MERGE (M2, tracked in
 > [`rebuild/after-merge.json`](rebuild/after-merge.json)).** The Accounts plugin declares only `account_hint`. These
-> six are NOT declared, so the CLI builds no MCP tool for them and an agent cannot call them until each is built and
-> declared again: `account_propose`, `signin_plan`, `secure_copy`, `secure_list`, `secure_discard` and
+> five are NOT declared, so the CLI builds no MCP tool for them and an agent cannot call them until each is built and
+> declared again: `account_propose`, `secure_copy`, `secure_list`, `secure_discard` and
 > `secure_paste`. Every section below that describes one of them is the design it will be built to, not a thing a
 > ferret can use today.
 
@@ -308,58 +308,13 @@ Chrome prints only when headless; in **Real window** mode it is refused with one
 daemon hands the worker an already-confined absolute path (`BrowserFileAction`, daemon-only), and a download comes back as
 a staged path the daemon alone saves.
 
-## Sign-in plan: ask once before the work
+## Signing in
 
-> **Not available on 5.0 yet: after merge (M2, [`rebuild/after-merge.json`](rebuild/after-merge.json)).** `signin_plan`
-> is not declared by the Accounts plugin, so no ferret has this tool today; this section is the design it will be built
-> to. Until then a sign-in or paste simply asks the owner each time.
-
-`signin_plan(lines, expiresInSeconds?)` is how a ferret asks the owner, once, to pre-approve the
-sign-ins and pastes its work will need. `task_plan` is the hidden old name of the same tool: it still works, on the
-same handler, so an old instruction keeps running. One call raises ONE input on the owner's agenda, up to 10 lines, for
-`expiresInSeconds` (300 to 86,400: five minutes to a day; two hours when it is left out):
-
-- `{ kind: "sign-in", signIn | site, fields: [username, password, totp], uses, why }`: a sign-in on a page;
-- `{ kind: "terminal-sign-in", signIn | place, uses, why }`: the password typed into `sudo`, `su` or `doas` only;
-- `{ kind: "paste", from, to, uses, why }`: a planned secure-copy paste ([secure-copy.md](secure-copy.md)).
-
-A line names only what the owner already saved (a `si_…` id, a host, or `tool@host`), never an origin, URL, program
-path or value. The answer is `taskPlan`: each line's state, the account picked and the uses left, and nothing about
-which secret fields an account holds. Until the owner answers, each sign-in or paste asks them as it always did.
-
-A ferret keeps raising `browser_request_input` / `terminal_request_input` as usual: once the owner approves a line, a
-sign-in or paste it covers is filled for the ferret, and anything no line covers still asks the owner
-([secure-copy.md](secure-copy.md), "Sign-in plans").
-
-The old `secure.preapprove { items }` still works for an older pane: it is read as one-use paste lines through the
-same call, and answers the old `plan` shape. It is no longer listed in MCP.
-
-**The owner answers at the machine with `fy plan`** (`fy copy plan` is the same command), or on the plan's input:
-
-| Command                                                                                              | Does                                                        |
-| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------- |
-| `fy plan ls [--session <id>] [--json]`                                                               | lists the waiting plans, line by line (1-based), with flags |
-| `fy plan approve <id> [lines…] [--pick 3=GITHUB_WORK] [--totp 1 --i-understand-one-factor] [--open]` | allows those lines; none declines the plan                  |
-| `fy plan revoke <id> [lines…]`                                                                       | ends those lines, or every line                             |
-
-Every selection, a paste-only one too (owner ruling on !A244), is only **staged**: the command asks the
-daemon to show the stage on the plan's input, and waits up to 125 seconds for the owner's passkey in the app. It then
-reads the plan back and prints what is really in force: Approved (also when the owner ticked other lines in the app
-meanwhile), Denied or Timed out. With `--json` the output is one JSON document and the prose goes to stderr. The CLI
-has no commit call: the machine's token cannot make the passkey proof, so no sign-in line is ever approved from the
-terminal alone. A daemon that doesn't report `task-plan.1` (an older one) is refused up front for a sign-in line and nothing is staged. The command prints a link to the plan's input (`<app>/#agenda/<id>?session=<sid>`, the app at `FY_APP_URL` or the hosted default; `FY_APP_URL` must be an absolute `https` address (`http` only on this machine), with no user name or password, or it is refused out loud and the hosted default stands), and `--open` hands it to this machine's browser.
-`--pick` takes an account handle or a `si_…` id and must be one of the line's candidates, or nothing is staged;
-a line with several candidates needs one. `--totp` ticks a code only where the ferret asked for it and the account
-can make them, and only with `--i-understand-one-factor` (the same rule and words as `fy rules`); either one without
-the other is refused before anything is read. `fy plan ls` prints each sign-in line's flags under it in the
-protocol's words (root, the one-factor code, a first fill) and ends with the honest-client line. The command asks you
-to confirm on the plan's input in the app's Inbox. A ferret's pane (and any command carrying an agent credential) is
-refused, whatever `--as-owner` says: these routes are the owner's.
-
-**An honest-client limit.** Every sign-in plan, `fy plan ls` and `fy plan --help` say it in these words
-(`TASK_PLAN_HONEST_LIMIT`): "This stops misuse through a ferret's tools and page text; it can't stop a ferret that
-reads Ferretry's own files." Every ferret can read Ferretry's own state-home files. Design and rules:
-[secure-copy.md](secure-copy.md#sign-in-plans).
+A ferret asks to sign in the usual way: `browser_request_input` / `terminal_request_input`, with `account_hint` to
+name the account (and `account_propose` for the recipe, once built). What lets it go without a tap is the owner's own setting: the
+account switch (Use automatically / Ask first / Never) and the just-in-time grant (one yes per ferret, profile and
+chain root). See [input requests](input-requests.md#the-just-in-time-grant). **Task plans are gone**: there is no
+`signin_plan`, `task_plan` or `secure.preapprove` tool and no `fy plan`. A call to one of them is an unknown tool.
 
 ## Suggesting a standing rule
 
@@ -577,7 +532,7 @@ its own).
 
 - **`person` routes refuse an agent with `403 owner_only`** at the authorization boundary — before any
   handler runs and before the body is read. They are: answering or declining an input,
-  approving a copy plan, every secure-copy rule (the profile-target setting included),
+  every secure-copy rule (the profile-target setting included),
   writing a secret, a saved login, an account or a sign-in (merge, apart, recipe answers, 2FA keys and
   their staged seeds), the default account for a place (`PUT /v1/accounts/defaults`), the owner's account
   list and its look-alike check, pairing and devices, passkeys,

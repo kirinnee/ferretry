@@ -7,7 +7,6 @@
 import { describe, expect, it } from 'bun:test';
 import { PhoneApprovalSchema } from '../../../contract/routes/index.ts';
 import { SignInRuleSuggestionHost } from '../../../app/features/secure-copy/sign-in-rule-suggestion-host.tsx';
-import { TaskPlanHost } from '../../../app/features/secure-copy/task-plan-host.tsx';
 import { PhoneApprovalHost } from '../../../app/features/sign-in-approval/phone-approval-host.tsx';
 import { TwoFactorSeedHost } from '../../../app/features/two-factor/two-factor-seed-host.tsx';
 import { CONFIRM_TO_SEE_WORDS } from '../../../app/lib/step-up-refusal.ts';
@@ -15,7 +14,6 @@ import { mount, must } from '../../support/app/dom.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
 import { list as accountList, SI_GITHUB } from '../../support/app/accounts-fixtures.ts';
 import { suggestion } from '../../support/app/sign-in-rule-fixtures.ts';
-import { mixedPlan, PLAN_ID, SESSION } from '../../support/app/task-plan-fixtures.ts';
 
 interface Seen {
   readonly route: string;
@@ -45,6 +43,7 @@ const stepUpDaemon = (answers: Readonly<Record<string, unknown>>) => {
 const CONFIRM = '[data-confirm-to-see] button';
 const confirm = (container: ParentNode): HTMLElement => must(container.querySelector<HTMLElement>(CONFIRM), CONFIRM);
 
+const SESSION = 'sess-1';
 const APPROVAL_ID = `pa_${'0'.repeat(23)}1`;
 const phoneApproval = PhoneApprovalSchema.parse({
   id: APPROVAL_ID,
@@ -65,23 +64,6 @@ const STAGE = 'st_0123456789abcdef01234567';
 const ACCOUNT = accountList().accounts[0]?.id ?? 'GITHUB';
 
 describe('the quiet ask-card hosts', () => {
-  it('task plan: the on-load read is quiet, and the owner’s press reads again for real', async () => {
-    const { client, seen } = stepUpDaemon({ 'GET /v1/accounts/plans': { plans: [mixedPlan()] } });
-    const mounted = await mount(<TaskPlanHost client={client} ferret={SESSION} planId={PLAN_ID} />);
-    try {
-      await settle();
-      expect(seen).toEqual([{ route: 'GET /v1/accounts/plans', quiet: true }]);
-      expect(mounted.container.textContent).toContain(CONFIRM_TO_SEE_WORDS);
-      expect(mounted.container.querySelector(`[data-task-plan="${PLAN_ID}"]`)).toBeNull();
-      await click(confirm(mounted.container));
-      await settle();
-      expect(seen.at(-1)).toEqual({ route: 'GET /v1/accounts/plans', quiet: false });
-      expect(mounted.container.querySelector(`[data-task-plan="${PLAN_ID}"]`)).not.toBeNull();
-    } finally {
-      await mounted.unmount();
-    }
-  });
-
   it('phone approval: the on-load read is quiet, and the owner’s press reads again for real', async () => {
     const { client, seen } = stepUpDaemon({ 'GET /v1/phone-approvals': { approvals: [phoneApproval] } });
     const mounted = await mount(<PhoneApprovalHost approvalId={APPROVAL_ID} client={client} ferret={SESSION} />);

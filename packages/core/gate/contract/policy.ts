@@ -253,14 +253,15 @@ export const STEP_UP_ACT_NAMES = [
   'share-link',
   'add-2fa-key',
   'allow-profile-targets',
-  'approve-task-plan',
   'approve-sign-in-rule',
   'resume-cut-off',
   'approve-paste-rule',
   'show-terminals',
   'test-browser-proxy',
-  'show-sign-in-plans',
   'approve-connector',
+  'approve-plugin',
+  'approve-account-default',
+  'relocate-ferret',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -286,14 +287,15 @@ export const STEP_UP_ACTS = {
   shareLink: act('share-link'),
   addTwoFactorKey: act('add-2fa-key'),
   allowProfileTargets: act('allow-profile-targets'),
-  approveTaskPlan: act('approve-task-plan'),
   approveSignInRule: act('approve-sign-in-rule'),
   resumeCutOff: act('resume-cut-off'),
   approvePasteRule: act('approve-paste-rule'),
   showTerminals: act('show-terminals'),
   testBrowserProxy: act('test-browser-proxy'),
-  showSignInPlans: act('show-sign-in-plans'),
   approveConnector: act('approve-connector'),
+  approvePlugin: act('approve-plugin'),
+  approveAccountDefault: act('approve-account-default'),
+  relocateFerret: act('relocate-ferret'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -305,10 +307,11 @@ export const StepUpActSchema = z.enum(STEP_UP_ACT_NAMES).transform(name => polic
  */
 export const STEP_UP_ACTS_EVERY_CALLER = [
   STEP_UP_ACTS.addTwoFactorKey,
-  STEP_UP_ACTS.approveTaskPlan,
   STEP_UP_ACTS.approveSignInRule,
   STEP_UP_ACTS.approvePasteRule,
   STEP_UP_ACTS.allowProfileTargets,
+  STEP_UP_ACTS.approvePlugin,
+  STEP_UP_ACTS.approveAccountDefault,
 ] as const;
 export type EveryCallerStepUpAct = (typeof STEP_UP_ACTS_EVERY_CALLER)[number];
 /** An act the machine itself (its admin token, local) is never asked to prove. */
@@ -331,17 +334,32 @@ const stage = <const P extends string>(prefix: P, words: string) =>
 
 /** The staged subjects every-caller acts are bound to (today's stage id schemas, same prefixes). */
 export const TwoFactorStageIdSchema = stage('st', '2FA key');
-export const TaskPlanStageIdSchema = stage('tps', 'task-plan approval');
 export const SignInRuleStageIdSchema = stage('srs', 'standing rule');
 export const PasteRuleStageIdSchema = stage('prs', 'paste rule');
+/**
+ * What an `approve-account-default` proof is bound to: `ad_` and 24 hex digits of the SHA-256 of the one default being put
+ * in effect (its scope, place, key and account). Nothing is staged: the daemon derives it from the request and names it in
+ * the 403, so a proof for one default sets that default only.
+ */
+export const AccountDefaultSubjectSchema = stage('ad', 'account default');
+/**
+ * What an `approve-plugin` proof is bound to: the plugin's id and the SHA-256 of the folder the owner read, `<id>@<hash>`.
+ * Nothing is staged: the hash IS the thing approved, so a proof for one version approves that version of that plugin only.
+ */
+export const PluginApprovalSubjectSchema = z.custom<`${string}@${string}`>(
+  value =>
+    typeof value === 'string' && /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*@[0-9a-f]{64}$/u.test(value) && value.length <= 105,
+  'a plugin approval is <plugin id>@<64 hex digits of its hash>',
+);
 
 /** Today's `STEP_UP_SUBJECTS`: one kind of stage per every-caller act. */
 export const STEP_UP_SUBJECTS = {
   'add-2fa-key': TwoFactorStageIdSchema,
-  'approve-task-plan': TaskPlanStageIdSchema,
   'approve-sign-in-rule': SignInRuleStageIdSchema,
   'approve-paste-rule': PasteRuleStageIdSchema,
   'allow-profile-targets': PasteRuleStageIdSchema,
+  'approve-plugin': PluginApprovalSubjectSchema,
+  'approve-account-default': AccountDefaultSubjectSchema,
 } as const;
 type SubjectSchemas = typeof STEP_UP_SUBJECTS;
 /** The stage id an every-caller act's proof is bound to. */

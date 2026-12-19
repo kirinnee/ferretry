@@ -3,7 +3,7 @@ import should from 'should';
 import type { InputRaise, InputTargetFacts } from '../../../../contract/index.ts';
 import { account, page, pageField, SESSION, site } from './grant-fixtures.ts';
 import { padInputValue } from '../../../../daemon/lib/inputs/wire.ts';
-import { OWNER, PAGE_LOGIN, planLine, world } from './world.ts';
+import { OWNER, PAGE_LOGIN, ruleLine, world } from './world.ts';
 
 /**
  * What the daemon makes of the agent's pick for a page field, from what the page says the field is: it may only RAISE it.
@@ -247,9 +247,9 @@ describe('a masked one-time-code field', () => {
     should(w.fills).eql([]);
   });
 
-  it('should be passed over by a task-plan line (the match and the recheck read the same sighting): nothing typed, no use spent', async () => {
+  it('should be passed over by a standing rule (the match and the recheck read the same sighting): nothing typed, no use spent', async () => {
     const facts = page({}, [pageField('user'), pageField('pass', {}, MASKED)]);
-    const w = world({ facts, grants: [planLine()], accounts: { accounts: [account()], signIns: [site()] } });
+    const w = world({ facts, grants: [ruleLine()], accounts: { accounts: [account()], signIns: [site()] } });
 
     const view = await w.service.raise(SESSION, PAGE_LOGIN);
 

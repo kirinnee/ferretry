@@ -14,22 +14,9 @@ import {
   PasteRuleStagedSchema,
   type PasteRuleStageView,
   PasteRuleStageViewSchema,
-  type TaskPlan,
-  type TaskPlanApproval,
-  type TaskPlanApprovalAnswer,
-  TaskPlanApprovalAnswerSchema,
-  TaskPlanApprovalSchema,
-  type TaskPlanConfirming,
-  TaskPlanConfirmingSchema,
-  type TaskPlanList,
-  TaskPlanListSchema,
-  TaskPlanRevokeSchema,
-  TaskPlanSchema,
-  type TaskPlanStageView,
-  TaskPlanStageViewSchema,
 } from '../../../contract/routes/index.ts';
 import { callDaemon } from '../../shell.ts';
-import type { CopyApiClient, ICopyGateway, IPlanGateway } from './ports.ts';
+import type { CopyApiClient, ICopyGateway } from './ports.ts';
 
 const CopiesSchema = z.strictObject({ copies: z.array(CopyMetaSchema) });
 const RemovedSchema = z.strictObject({ removed: z.literal(true) });
@@ -81,53 +68,5 @@ export class ProtocolCopyGateway implements ICopyGateway {
 
   async removeRule(id: string): Promise<void> {
     RemovedSchema.parse(await callDaemon(this.client, 'DELETE /v1/copy-rules/:ruleId', { params: { ruleId: id } }));
-  }
-}
-
-/**
- * Speaks the task-plan routes as the person at this machine. It has a stage, a confirm-in-app and a view, and NO
- * commit: the commit route needs a passkey proof the machine's token cannot make, so it is the app's alone.
- */
-export class ProtocolPlanGateway implements IPlanGateway {
-  constructor(private readonly client: CopyApiClient) {}
-
-  async plans(session?: string): Promise<TaskPlanList> {
-    return TaskPlanListSchema.parse(
-      await callDaemon(this.client, 'GET /v1/accounts/plans', session === undefined ? {} : { query: { session } }),
-    );
-  }
-
-  async stage(sessionId: string, planId: string, approval: TaskPlanApproval): Promise<TaskPlanApprovalAnswer> {
-    return TaskPlanApprovalAnswerSchema.parse(
-      await callDaemon(this.client, 'POST /v1/ferrets/:ferretId/task-plans/:planId/approval', {
-        params: { ferretId: sessionId, planId },
-        body: TaskPlanApprovalSchema.parse(approval),
-      }),
-    );
-  }
-
-  async confirmInApp(sessionId: string, planId: string, stage: string): Promise<TaskPlanConfirming> {
-    return TaskPlanConfirmingSchema.parse(
-      await callDaemon(this.client, 'POST /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage/confirm-in-app', {
-        params: { ferretId: sessionId, planId, stage },
-      }),
-    );
-  }
-
-  async view(sessionId: string, planId: string, stage: string): Promise<TaskPlanStageView> {
-    return TaskPlanStageViewSchema.parse(
-      await callDaemon(this.client, 'GET /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage', {
-        params: { ferretId: sessionId, planId, stage },
-      }),
-    );
-  }
-
-  async revoke(sessionId: string, planId: string, lines?: readonly number[]): Promise<TaskPlan> {
-    return TaskPlanSchema.parse(
-      await callDaemon(this.client, 'POST /v1/ferrets/:ferretId/task-plans/:planId/revoke', {
-        params: { ferretId: sessionId, planId },
-        body: TaskPlanRevokeSchema.parse(lines === undefined ? {} : { lines }),
-      }),
-    );
   }
 }

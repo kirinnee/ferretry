@@ -46,19 +46,17 @@ import type { StepUpCaller, StepUpOutcome, StepUpService } from '../step-up/inde
 
 /** The staged subjects every-caller acts bind to (Gate's stage id schemas). */
 type TwoFactorStageId = `st_${string}`;
-type TaskPlanStageId = `tps_${string}`;
 type SignInRuleStageId = `srs_${string}`;
 type PasteRuleStageId = `prs_${string}`;
 
 /**
  * The refusal a stage that is not waiting gets, per staging owner (today's `STAGE_REFUSALS.twoFactor.code`,
- * `STAGE_REFUSALS.taskPlan.code`, `STAGE_REFUSALS.signInRule.code` with its words, and
+ * `STAGE_REFUSALS.signInRule.code` with its words, and
  * `STAGE_REFUSALS.pasteRule.code` with its words), verbatim. Accounts, Ferrets and Vault own them; a plugin
  * contract may not import theirs, so the four codes and two sentences are copied here.
  */
 const STAGE_REFUSALS = {
   twoFactor: { code: 'stage_not_found' },
-  taskPlan: { code: 'stage_not_found' },
   signInRule: { code: 'stage_not_found', words: 'That approval timed out or was already answered. Start it again.' },
   pasteRule: {
     code: 'paste_rule_stage_not_found',
@@ -159,14 +157,6 @@ export interface StagedSeedBinding {
 }
 
 /**
- * What the step-up options need of the staged task-plan selections: what a proof for one is bound to, or nothing when
- * it is not waiting. Absent: this daemon stages none, so it issues no challenge for `approve-task-plan`.
- */
-export interface StagedTaskPlanBinding {
-  boundSubjectOf(stage: TaskPlanStageId): string | undefined;
-}
-
-/**
  * What the step-up options need of the staged standing sign-in rules: the challenge DERIVED from one's body
  * (`signInRuleChallenge(nonce, signInRuleSubject(stage, canonical))`, the nonce the rule service drew at stage time), or
  * nothing when it is not waiting FOR THIS DEVICE (`deviceId`, the session's proven device — never a body field). A
@@ -189,7 +179,6 @@ export interface StagedPasteRuleBinding {
 export function stepUpRoutes(
   service: StepUpService,
   seeds?: StagedSeedBinding,
-  plans?: StagedTaskPlanBinding,
   rules?: StagedSignInRuleBinding,
   pasteRules?: StagedPasteRuleBinding,
   /** Told every refusal a passkey route answers; the daemon logs it. Absent: nothing is said (a test, a bare embed). */
@@ -315,20 +304,6 @@ export function stepUpRoutes(
               404,
               'that 2FA key is not waiting to be saved: it was saved, dropped or timed out; stage it again',
               STAGE_REFUSALS.twoFactor.code,
-            );
-          return answer(context, await service.stepUpOptions(caller(context), body.origin, body.act, bound), value =>
-            StepUpOptionsSchema.parse(value),
-          );
-        }
-        // Approving a task plan's sign-in lines binds its challenge, and so its proof, to the ONE staged selection it
-        // names (`taskPlanApprovalSubject(stage, canonical)`): only that stage's commit can spend it.
-        if (body.act === STEP_UP_ACTS.approveTaskPlan) {
-          const bound = body.subject === undefined ? undefined : plans?.boundSubjectOf(body.subject as TaskPlanStageId);
-          if (bound === undefined)
-            return errorResponse(
-              404,
-              'that task plan selection is not waiting for a passkey: stage it again from the plan',
-              STAGE_REFUSALS.taskPlan.code,
             );
           return answer(context, await service.stepUpOptions(caller(context), body.origin, body.act, bound), value =>
             StepUpOptionsSchema.parse(value),

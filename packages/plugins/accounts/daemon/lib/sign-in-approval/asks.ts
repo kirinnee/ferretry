@@ -2,13 +2,12 @@
  * THE `accounts` ASKS (AsksApi v2): every question Accounts puts to the owner is an ask raised by the DAEMON only, under a
  * raise key `accounts.<kind>:<ids>` (contract/sign-in-approval-keys.ts) that names an id and never an account or a value.
  *
- * Today these were agenda cards with a daemon-only ref (`taskPlan`, `signInRuleSuggestion`, a recipe proposal's
- * `task`); `packages/daemon/src/lib/{task-plans,sign-in-rules}/agenda-adapter.ts` and `RecipeAgendaAdapter` raised them.
- * Here the same three ports are answered through `AsksApiV2`, so:
+ * Today these were agenda cards with a daemon-only ref (`signInRuleSuggestion`, a recipe proposal's `task`);
+ * `packages/daemon/src/lib/sign-in-rules/agenda-adapter.ts` and `RecipeAgendaAdapter` raised them.
+ * Here the same ports are answered through `AsksApiV2`, so:
  *
  * - a ferret can never raise one: every raise here is `raisedBy: 'daemon'`, and the key namespace is this plugin's;
- * - THE ASK APPROVES NOTHING. Asks' generic answer is owner-only and is never read as an approval here: a plan is
- *   approved on its own routes (ticks and a passkey), a rule suggestion only opens the create sheet with nothing ticked,
+ * - THE ASK APPROVES NOTHING. Asks' generic answer is owner-only and is never read as an approval here: a rule suggestion only opens the create sheet with nothing ticked,
  *   and a recipe proposal is approved only by the owner-only proposal route (I140).
  */
 import { createHash } from 'node:crypto';
@@ -21,10 +20,10 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { signInApprovalKey } from '../../../contract/index.ts';
 import { LoginRecipeProposalIdSchema, PhoneApprovalIdSchema, SignInIdSchema } from '../../../contract/routes/index.ts';
+import type { JustInTimeAsksPort, JustInTimeCard } from '../just-in-time/service.ts';
 import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } from '../phone-approval/ports.ts';
 import type { RecipeAgendaPort } from '../secrets/login-recipes.ts';
 import type { SignInRuleSuggestionAgendaPort, SignInRuleSuggestionCard } from '../sign-in-rules/suggestions.ts';
-import type { TaskPlanAgendaPort, TaskPlanCard } from '../task-plans/service.ts';
 
 /** One raise: the daemon's words only; the ferret this ask is about, so its sitrep shows it. */
 interface Raise {
@@ -35,14 +34,21 @@ interface Raise {
   readonly why?: string;
   readonly context: string;
   readonly howToResolve: string;
+  /**
+   * Keep ONE ask current under the key: while it is open a raise re-words it in place, and once it closed a raise makes a
+   * NEW ask (a task, as Asks allows only a notice or a task to stand). Without it the key names its ask for life.
+   */
+  readonly standing?: true;
+  /** When the standing ask was first opened, so a card raised after its predecessor closed is a NEW request, never a replay. */
+  readonly episode?: string;
 }
 
 /** Asks' refusals come back as words, never thrown into the service. `ferret` is the one the ask is about (ids are machine-wide, so closing never needs it). */
 type Raised = { ok: true; id: string; ferret: string } | { ok: false; message: string };
 
 /** The id of one raise: a retry (a restart, a second look) is the same request, however long its key. */
-const raiseRequestId = (key: string): string =>
-  `accounts.raise:${createHash('sha256').update(key).digest('hex').slice(0, 24)}`;
+const raiseRequestId = (key: string, wording = ''): string =>
+  `accounts.raise:${createHash('sha256').update(key).update('\0').update(wording).digest('hex').slice(0, 24)}`;
 
 /** The raise and close every adapter below shares. */
 export class SignInApprovalAsks {
@@ -63,7 +69,15 @@ export class SignInApprovalAsks {
           from: ferret,
           raisedBy: 'daemon',
         },
-        { requestId: raiseRequestId(key.data), raiseKey: key.data },
+        {
+          // A standing re-raise IS a new request when its words changed, so the wording rides in the id.
+          requestId: raiseRequestId(
+            key.data,
+            raise.standing === true ? `${raise.episode ?? ''}\0${raise.subject}\0${raise.context}` : '',
+          ),
+          raiseKey: key.data,
+          ...(raise.standing === true ? { mode: 'standing' as const } : {}),
+        },
       );
       return { ok: true, id, ferret };
     } catch (error) {
@@ -93,23 +107,72 @@ export class SignInApprovalAsks {
   }
 }
 
-/** A task plan's ask: the daemon words the ask and every line; the ferret's reason rides in the context. */
-export class TaskPlanAsksAdapter implements TaskPlanAgendaPort {
-  constructor(private readonly asks: SignInApprovalAsks) {}
+/** A just-in-time grant's card (W1-8): the daemon words it from ids and labels, and answering it is the owner route's. */
+export class JustInTimeGrantAsksAdapter implements JustInTimeAsksPort {
+  constructor(
+    private readonly asks: SignInApprovalAsks,
+    private readonly reads: Pick<AsksApiV2, 'find' | 'show' | 'closeIfRevision'>,
+  ) {}
 
-  async raise(sessionId: string, card: TaskPlanCard): Promise<Raised> {
-    // One ask per plan, under the plan's own key: its paste lines are answered on the plan, never a second ask.
-    return await this.asks.raise(sessionId, {
-      key: signInApprovalKey({ kind: 'task-plan', planId: card.planId }),
-      kind: 'permission',
-      subject: card.ask,
+  async raise(ferret: string, card: JustInTimeCard): Promise<Raised> {
+    return await this.asks.raise(ferret, {
+      // The generation closes the card's key to the record a stop or a revoke voided: a new generation is a NEW ask.
+      key: `${signInApprovalKey({ kind: 'sign-in-grant', ferret, profile: card.profile, root: card.root })}:${String(card.generation)}`,
+      kind: 'task',
+      standing: true,
+      episode: card.episode,
+      subject: card.subject,
       context: card.context,
       howToResolve: card.howToResolve,
     });
   }
 
-  async close(_sessionId: string, id: string, note: string): Promise<void> {
-    await this.asks.close(id, note === 'The sign-in plan expired.' ? 'expired' : 'withdrawn', note);
+  async close(id: string, reason: CloseReason, note: string): Promise<void> {
+    await this.asks.close(id, reason, note);
+  }
+
+  async closeIfRevision(id: string, revision: number, reason: CloseReason, note: string): Promise<boolean> {
+    const parsed = AskIdSchema.safeParse(id);
+    if (!parsed.success) return false;
+    // Asks decides, atomically, whether THIS call closed the open ask at that revision; any failure is "not consumed".
+    return await this.reads
+      .closeIfRevision(
+        parsed.data,
+        revision,
+        { reason, note },
+        { requestId: `accounts.close-if:${parsed.data}:${String(revision)}:${reason}` },
+      )
+      .then(
+        result => result.consumed,
+        () => false,
+      );
+  }
+
+  async isOpen(id: string): Promise<boolean> {
+    const parsed = AskIdSchema.safeParse(id);
+    if (!parsed.success) return false;
+    return (await this.reads.show(parsed.data).catch(() => undefined))?.state === 'open';
+  }
+
+  /** The open grant cards (tasks under this namespace's key), paged like the phone cards: only this key prefix is read. */
+  async openCards(): Promise<readonly { readonly id: string }[]> {
+    const found: { id: string }[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
+      const page = await this.reads.find({
+        type: ['task'],
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.rows) {
+        const full = await this.reads.show(row.id);
+        if (full?.raiseKey?.startsWith(JUST_IN_TIME_KEY_PREFIX) === true) found.push({ id: full.id });
+      }
+      if (page.next === null) break;
+      cursor = page.next;
+    }
+    return found;
   }
 }
 
@@ -175,6 +238,8 @@ const PHONE_CLOSE: Readonly<Record<PhoneApprovalClose, { readonly reason: CloseR
 const PHONE_APPROVAL_KEY_PREFIX = 'accounts.phone-approval:';
 /** A restart sweep reads at most this many pages of open notices (≤ 200 each): the owner's open notices are far fewer. */
 const MAX_OPEN_NOTICE_PAGES = 25;
+/** Where the just-in-time grant cards raised under this plugin's key namespace are found again. */
+const JUST_IN_TIME_KEY_PREFIX = 'accounts.sign-in-grant:';
 
 /**
  * An approve-on-phone card (docs/input-requests.md, "Approve on your phone"): a notice carrying the approval's key,
@@ -231,5 +296,47 @@ export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
       cursor = page.next;
     }
     return found;
+  }
+}
+
+/** The raise-key prefixes a task plan's ask (and an old paste plan's) was raised under. */
+const LEFTOVER_PLAN_KEY_PREFIXES = ['accounts.task-plan:', 'accounts.copy-plan:'] as const;
+
+/**
+ * TASK PLANS ARE GONE (owner ruling 17 Dec: a grant covers what a plan pre-approved). An ask a plan raised before that,
+ * still open in Asks, can never be answered: it is closed as source-gone, and the count is returned so the daemon can
+ * name it once. Nothing is migrated and nothing is approved by closing it.
+ */
+export class LeftoverPlanAsks {
+  constructor(
+    private readonly asks: SignInApprovalAsks,
+    private readonly reads: Pick<AsksApiV2, 'find' | 'show'>,
+  ) {}
+
+  async closeAll(): Promise<number> {
+    let closed = 0;
+    let cursor: string | undefined;
+    for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
+      const page = await this.reads.find({
+        type: ['permission'],
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.rows) {
+        const full = await this.reads.show(row.id);
+        if (LEFTOVER_PLAN_KEY_PREFIXES.some(prefix => full?.raiseKey?.startsWith(prefix) === true)) {
+          await this.asks.close(
+            row.id,
+            'source-gone',
+            'Task plans were dropped: a grant covers what a plan pre-approved.',
+          );
+          closed += 1;
+        }
+      }
+      if (page.next === null) break;
+      cursor = page.next;
+    }
+    return closed;
   }
 }

@@ -39,9 +39,9 @@ import {
   grantMissWords,
   type SignInField,
   SignInFieldSchema,
-  TASK_PLAN_SUMMARY_LINE_MAX_CHARS,
-  taskPlanKeysFitLine,
-} from './task-plan.ts';
+  RULE_SUMMARY_LINE_MAX_CHARS,
+  grantKeysFitLine,
+} from './grant-words.ts';
 
 export {
   type SignInRuleId,
@@ -139,7 +139,7 @@ export const SIGN_IN_RULE_ROOT_WARNING = 'Any ferret on this machine gets root w
 
 /**
  * The one red line on a rule that also types the 2FA code, verbatim: with it the password and the code both come from
- * this machine. The same sentence a task-plan line's code tick says ({@link AUTOMATED_CODE_WARNING}), never the
+ * this machine. The sentence a ticked code says ({@link AUTOMATED_CODE_WARNING}), never the
  * key-saving {@link LOGIN_TOTP_WARNING}, which is about a vault and is longer than a rule's single red block holds.
  */
 export const SIGN_IN_RULE_TOTP_WARNING = AUTOMATED_CODE_WARNING;
@@ -236,8 +236,8 @@ export const signInRuleSurfaceOf = (place: Pick<Place, 'kind'>): SignInRuleSurfa
  */
 export const signInRuleKeysFit = (surface: SignInRuleSurface, keys: readonly string[]): boolean =>
   surface === 'terminal'
-    ? keys.length === 1 && taskPlanKeysFitLine('terminal-sign-in', keys)
-    : taskPlanKeysFitLine('sign-in', keys);
+    ? keys.length === 1 && grantKeysFitLine('terminal-sign-in', keys)
+    : grantKeysFitLine('sign-in', keys);
 
 // ── The signed body ──────────────────────────────────────────────────────────────────────────────────
 
@@ -593,7 +593,7 @@ export const SignInRuleViewSchema = z
     fields: z.array(SignInFieldSchema).min(1).max(3),
     totp: z.boolean(),
     /** The label of the 2FA key this rule's code comes from, when it types the code: the daemon's, never a value. */
-    codeKey: oneLine(TASK_PLAN_SUMMARY_LINE_MAX_CHARS).optional(),
+    codeKey: oneLine(RULE_SUMMARY_LINE_MAX_CHARS).optional(),
     scope: SignInRuleScopeSchema,
     createdAt: InstantSchema,
     expiresAt: InstantSchema,
@@ -708,7 +708,7 @@ type SignInRuleRowLabel = z.infer<typeof SignInRuleRowLabelSchema>;
 /** One fact of a rule as the owner reads it: a label and one line. */
 export const SignInRuleRowSchema = z.strictObject({
   label: SignInRuleRowLabelSchema,
-  value: oneLine(TASK_PLAN_SUMMARY_LINE_MAX_CHARS),
+  value: oneLine(RULE_SUMMARY_LINE_MAX_CHARS),
 });
 export type SignInRuleRow = z.infer<typeof SignInRuleRowSchema>;
 
@@ -759,9 +759,7 @@ const rowLine = (text: string): string => {
     .replaceAll(/[\p{Cc}\p{Cf}]+/gu, ' ')
     .replaceAll(/\s+/gu, ' ')
     .trim();
-  return flat.length <= TASK_PLAN_SUMMARY_LINE_MAX_CHARS
-    ? flat
-    : `${flat.slice(0, TASK_PLAN_SUMMARY_LINE_MAX_CHARS - 1)}…`;
+  return flat.length <= RULE_SUMMARY_LINE_MAX_CHARS ? flat : `${flat.slice(0, RULE_SUMMARY_LINE_MAX_CHARS - 1)}…`;
 };
 
 /**
@@ -874,7 +872,7 @@ export const SignInRuleStagedSchema = z
     account: AccountRefSchema,
     place: PlaceSchema,
     /** What the passkey does, in one plain line: the daemon's {@link signInRuleWords}, shown as it is. */
-    does: oneLine(TASK_PLAN_SUMMARY_LINE_MAX_CHARS),
+    does: oneLine(RULE_SUMMARY_LINE_MAX_CHARS),
     /** The facts it binds, label by label: the same words, shown as they are (the dialog's approved rows). */
     rows: z.array(SignInRuleRowSchema).min(5).max(9),
     fields: z.array(SignInFieldSchema).min(1).max(3),
@@ -1085,7 +1083,7 @@ const SIGN_IN_RULE_FACTORS_DOMAIN = 'ferretry.sign-in-rule.factors.v1';
 
 /**
  * What an `approve-sign-in-rule` proof is bound to: `sha256("ferretry.sign-in-rule.v1\0" + stage + "\0" +
- * sha256(canonical))`. The domain keeps it apart from every other bound act's subject (a task plan's, a 2FA seed's),
+ * sha256(canonical))`. The domain keeps it apart from every other bound act's subject (a 2FA seed's),
  * and the stage keeps one proof from committing another staging of the same body. Throws `RangeError` for a stage that
  * is not an `srs_` id or empty canonical text: nothing is ever bound to a malformed stage or to no bytes.
  */

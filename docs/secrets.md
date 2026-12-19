@@ -208,7 +208,7 @@ not make an opaque file safe. Restart that identity's browser to reset the in-me
 unaffected. Downloads generated in a protected context are cancelled and permanently unclaimable, and staging paths
 never contain page-provided names. An isolated new context has its own guard.
 There is no terminal quarantine (removed 2026-12-17 on top of !A607): an answered input request adds **zero seconds** of read delay, for a terminal and for a page.
-Five seconds is the submitted-fill cleanup deadline, never permission to export unsafe bytes. A submitted plan/rule
+Five seconds is the submitted-fill cleanup deadline, never permission to export unsafe bytes. A submitted rule
 password fill clears two seconds before it, after about three seconds (previously about eight or 118). An unsubmitted
 fill (`submit=agent`) keeps the 120-second deadline and clears after about 118 seconds, so the agent can still submit.
 
@@ -547,8 +547,7 @@ admin token. In order:
   notify, session, work-search and `--session` terminal and browser commands still send `x-ferretry-session-id`
   under it, so those acts stay the ferret's (`peer:<id>`) and are still refused on person routes; only
   commands that send no session header (config, secrets, the daemon group, …) act as the owner.
-- **The owner-only verbs refuse in a pane whatever `--as-owner` says.** `fy rules`, `fy plan` (and its alias
-  `fy copy plan`), `fy copy` and `fy input` refuse inside a ferret's pane before they ask the daemon anything,
+- **The owner-only verbs refuse in a pane whatever `--as-owner` says.** `fy rules`, `fy copy` and `fy input` refuse inside a ferret's pane before they ask the daemon anything,
   read or change alike, on the environment alone (`FY_SESSION_ID`, or an agent credential in the pane): "this is
   the owner's command; a ferret's pane can't run it". `--as-owner` changes which credential is presented, not
   where the command runs, so it does not lift this; run them from your own shell. The daemon refuses a ferret on
@@ -1143,7 +1142,7 @@ the item under the most recently active live session, so the item still reaches 
 is not needed (it still works, and names the session when you want a particular one). Where no session is running at
 all the daemon answers `409 no_session` and says so. A ferret's pane is refused as before. When
 the app's address is known (`FY_APP_URL`, or the hosted default) it prints the item's link,
-`<app>/#agenda/<id>?session=<sid>&machine=<this daemon's id>`, as `fy plan approve` does. The CLI has no way to save a seed itself.
+`<app>/#agenda/<id>?session=<sid>&machine=<this daemon's id>`. The CLI has no way to save a seed itself.
 
 The rest of `fy account` is in [input requests](input-requests.md#managing-them): accounts, sign-ins (`site`), recipes,
 defaults, and 2FA keys that hold no value (`factor add --authenticator|--sms|--email|--push|--security-key`). Each write
@@ -1185,7 +1184,7 @@ Each is a kept `secrets.changed` record by account and key id (`factor-added`, `
 A standing rule is **one owner-signed permission for Ferretry to fill one sign-in, for any ferret** (unless the
 owner narrowed its scope to one board project or one session): **a page sign-in for up to 90 days, or sudo, su or doas
 in a terminal for up to 7** ([below](#terminal-rules-sudo-su-or-doas)). Rules are owner state on disk,
-`<state>/accounts/sign-in-rules.json` (directory 0700, file 0600, written atomically). Task-plan grants stay in memory.
+`<state>/accounts/sign-in-rules.json` (directory 0700, file 0600, written atomically).
 
 > This stops a ferret putting the password anywhere else, or granting itself a rule, through Ferretry. It can't stop
 > a ferret that reads Ferretry's own files, and any ferret may use this sign-in while the rule lasts.
@@ -1198,7 +1197,7 @@ ferret's suggestion, and Settings › Secure copy › Standing sign-in rules, wh
 `fy rules add` waits for this device's passkey. Every warning (root, one factor, the automatic recipe) is drawn from the
 rule's structured flags, never from its words. Each is one protocol constant, said the same in the app and `fy rules`:
 
-- One factor (`SIGN_IN_RULE_TOTP_WARNING`, the same `AUTOMATED_CODE_WARNING` a plan line's code tick says): "Ferretry
+- One factor (`SIGN_IN_RULE_TOTP_WARNING`, the same sentence as `AUTOMATED_CODE_WARNING`): "Ferretry
   types the password and the 2FA code, so a ferret it fills for has both factors." Its tick needs
   `AUTOMATED_CODE_ACK_WORDS`: "I understand this makes the sign-in one factor, with no one to approve a code."
 - The automatic recipe (`SIGN_IN_RULE_AUTO_RECIPE_WARNING`, amber): "This sign-in applies its recipe by itself, so the
@@ -1300,7 +1299,6 @@ echo off in line mode, into sudo, su or doas the KERNEL proved every process of 
 (`rootPromptProved`), and `false` (the count starts again) into anything else. A terminal is not asked to "move on":
 the ferret can steer what the screen shows, and the setuid proof is the gate. These never count:
 
-- task-plan fills;
 - rule fills;
 - the admin token's deliveries (`host`: the owner at the machine, or a ferret that read `api-token`).
 
@@ -1359,7 +1357,7 @@ the `root` flag. The summary carries no warnings at all: the red block (`SIGN_IN
 `SIGN_IN_RULE_TERMINAL_RESIDUAL`) is drawn from the structured `root` flag, on the sheet, the machine view, the
 passkey dialog, Settings and `fy rules`, never from the summary's words.
 
-It fills only where every check of a terminal plan line holds ([input requests › Standing rule
+It fills only where every check of a terminal sign-in holds ([input requests › Standing rule
 fills](input-requests.md#standing-rule-fills-a-sign-in-the-owner-approved-for-any-ferret)): the program **proved by
 the kernel**, never by its name (a shell that renamed itself `sudo` has no key, so no rule is even tried and the input is
 a plain one); every process of its foreground group setuid root; echo off; line mode; the proved tool and this machine

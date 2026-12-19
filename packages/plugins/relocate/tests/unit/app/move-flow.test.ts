@@ -140,7 +140,10 @@ describe('the review', () => {
       'POST /v1/relocate/offers',
       'POST /v1/relocate/offers/:offerId/preflight',
     ]);
-    expect(w.source.calls[0]).toMatchObject({ params: { ferretId: FERRET }, body: { to: w.to.machine.daemon } });
+    expect(w.source.calls[0]).toMatchObject({
+      params: { ferretId: FERRET },
+      body: { offer: expect.objectContaining({ daemonId: w.to.machine.daemon }) },
+    });
     // the target is asked what the SOURCE said the ferret needs
     expect(w.to.calls[1]?.body).toMatchObject({ needs });
     expect(w.source.pressed.count).toBe(1);

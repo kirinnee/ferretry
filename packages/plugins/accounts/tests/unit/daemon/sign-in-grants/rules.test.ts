@@ -447,7 +447,7 @@ describe('RuleSignInGrants: every answer of the rule service, refused as it shou
     should(source.of(SESSION)).deepEqual([]);
   });
 
-  it('should say so when a page script’s taint could not be saved, and still refuse in memory', async () => {
+  it('I218 should say so when a page script’s taint could not be saved, and still refuse in memory (fail closed)', async () => {
     const warnings: string[] = [];
     const source = faked(async () => 'ok', { warn: message => void warnings.push(message) });
     source.scriptedOn('github.com');

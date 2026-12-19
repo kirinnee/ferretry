@@ -11,9 +11,6 @@ const NAMESPACE = 'accounts.';
 /** The ask a ref's card is raised under. `identity-relink` carries WHEN it was forgotten too (see {@link identityRelinkKey}). */
 export function signInApprovalKey(ref: Exclude<SignInApprovalRef, { kind: 'identity-relink' }>): string {
   switch (ref.kind) {
-    case 'task-plan':
-    case 'copy-plan':
-      return `${NAMESPACE}${ref.kind}:${ref.planId}`;
     case 'rule-suggestion':
       return `${NAMESPACE}${ref.kind}:${ref.suggestion}`;
     case 'rule-suspended':
@@ -26,6 +23,8 @@ export function signInApprovalKey(ref: Exclude<SignInApprovalRef, { kind: 'ident
       return `${NAMESPACE}${ref.kind}:${ref.stage}`;
     case 'sign-in-chain':
       return `${NAMESPACE}${ref.kind}:${ref.profile}:${ref.root}`;
+    case 'sign-in-grant':
+      return `${NAMESPACE}${ref.kind}:${ref.ferret}:${ref.profile}:${ref.root}`;
   }
 }
 
@@ -58,9 +57,6 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
   const first = ids[0] ?? '';
   const candidate: unknown = (() => {
     switch (kind) {
-      case 'task-plan':
-      case 'copy-plan':
-        return { kind, planId: first };
       case 'rule-suggestion':
         return { kind, suggestion: first };
       case 'rule-suspended':
@@ -73,6 +69,8 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
         return { kind, stage: first };
       case 'sign-in-chain':
         return { kind, profile: first, root: ids[1] ?? '' };
+      case 'sign-in-grant':
+        return { kind, ferret: first, profile: ids[1] ?? '', root: ids[2] ?? '' };
       case 'identity-relink':
         return { kind, signIn: first, identity: ids[1] ?? '' };
       default:

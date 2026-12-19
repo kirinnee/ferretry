@@ -18,7 +18,7 @@ import {
 } from '../../contract/routes/index.ts';
 import type { AccountVault } from './accounts.ts';
 import type { LoginDirectory } from './logins.ts';
-import type { SignInGrantSource } from './sign-in-grants/plans.ts';
+import type { SignInGrantSource } from './sign-in-grants/source.ts';
 import type { SignInChoicePort } from './sign-in-context.ts';
 import type { IdentityObserver } from './identity-observer.ts';
 

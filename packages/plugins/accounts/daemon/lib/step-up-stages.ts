@@ -1,26 +1,25 @@
 /**
  * WHAT ACCESS ASKS ACCOUNTS WHEN A DEVICE WANTS A PASSKEY CHALLENGE FOR A STAGED ACT (G83/G84; lead decision, Access
  * `step-up.stages:<act>`). Today the step-up options route read each stage's binding directly
- * (`runtime/mounts/step-up.ts`: `plans.boundSubjectOf`, `pasteRules.boundSubjectOf`, `rules.challengeOf`); here each is
+ * (`runtime/mounts/step-up.ts`: `pasteRules.boundSubjectOf`, `rules.challengeOf`); here each is
  * provided under its act, so Access issues a challenge only for a stage that is waiting, and only stamped with the
  * subject (or, for a rule, the challenge derived from its body) the commit will check. Answering `undefined` makes
  * Access refuse with `stage_not_found` and issue nothing.
  *
  * Access declares `StepUpStages` (`@ferretry/plugin-access/contract`); Accounts takes all four acts and `../index.ts` provides
- * them (this file: the three half b stages; `add-2fa-key` is half a's). `STAGED_STEP_UP_ACTS` has no
+ * them (this file: the two half b stages; `add-2fa-key` is half a's). `STAGED_STEP_UP_ACTS` has no
  * `allow-profile-targets`, which stages through the paste rules too (`kind: 'profile-targets'`): only the `kind`
  * Access passes selects it.
  */
 import type { StagedStepUp } from '@ferretry/plugin-access/contract';
-import type { PasteRuleStageId, SignInRuleStageId, TaskPlanStageId } from '../../contract/routes/index.ts';
+import type { PasteRuleStageId, SignInRuleStageId } from '../../contract/routes/index.ts';
 import type { PasteRuleStageKind } from '../../contract/routes/index.ts';
 
 /** The acts Accounts stages (Access's `StagedStepUpAct`, less `add-2fa-key`, which half a provides). */
-export type AccountsStagedAct = 'approve-task-plan' | 'approve-sign-in-rule' | 'approve-paste-rule';
+export type AccountsStagedAct = 'approve-sign-in-rule' | 'approve-paste-rule';
 
-/** The three stage stores, as the step-up options read them. */
+/** The two stage stores, as the step-up options read them. */
 export interface StageBindings {
-  readonly plans: { boundSubjectOf(stage: TaskPlanStageId): string | undefined };
   readonly pasteRules: {
     boundSubjectOf(stage: PasteRuleStageId, kind: PasteRuleStageKind, deviceId: string): string | undefined;
   };
@@ -33,10 +32,6 @@ export interface StageBindings {
  */
 export function stepUpStages(bindings: StageBindings): Readonly<Record<AccountsStagedAct, StagedStepUp>> {
   return {
-    // A task plan's selection: bound to the stage and its canonical selection (`taskPlanApprovalSubject`).
-    'approve-task-plan': {
-      subjectOf: stage => bindings.plans.boundSubjectOf(stage as TaskPlanStageId),
-    },
     // A paste rule's stage is answered only to the device it waits on, and only for its own kind (secrev-1334 L1).
     'approve-paste-rule': {
       subjectOf: (stage, deviceId, kind = 'rule') =>

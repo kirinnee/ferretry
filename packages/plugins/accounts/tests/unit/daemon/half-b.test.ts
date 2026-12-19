@@ -9,7 +9,6 @@ import manifest from '../../../manifest.ts';
 const built = halfB({
   rules: {} as never,
   suggestions: {} as never,
-  plans: {} as never,
   phone: {} as never,
   copies: {} as never,
   pasteRules: {} as never,
@@ -25,7 +24,7 @@ describe('halfB', () => {
     const declared = new Set(manifest.actions.routes.map(route => route.key as string));
     const keys = Object.keys(built.routes);
     should(keys.filter(key => !declared.has(key))).eql([]);
-    should(keys.length).be.above(30);
+    should(keys.length).be.above(20);
   });
 
   it('should move every ferret-scoped route under /v1/ferrets/:ferretId (design §1.4)', () => {

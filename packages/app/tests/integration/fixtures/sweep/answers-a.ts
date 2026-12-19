@@ -255,8 +255,6 @@ export const answer = (request: TransportRequest): TransportAnswer | undefined =
       return json(secrets);
     case '/v1/accounts':
       return json(accounts);
-    case '/v1/accounts/plans':
-      return json({ plans: [] });
     case '/v1/sign-in-rules':
       return json({ health: 'ok', rules: [], stages: [] });
     case '/v1/copy-rules':

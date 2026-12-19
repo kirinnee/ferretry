@@ -2,7 +2,7 @@
  * THE ACCOUNTS APP HALF'S BINDING TO THE APP'S ONE PASSKEY PROMPT (G105).
  *
  * Every Accounts act that WIDENS what a ferret may do (a paste rule, programs in your own profile, a standing sign-in
- * rule, a task plan's ticks, a machine-staged confirm, saving a 2FA seed) is approved by a passkey bound to the staged
+ * rule, a machine-staged confirm, saving a 2FA seed) is approved by a passkey bound to the staged
  * thing, asked BEFORE its commit is sent. The ceremony is Access's and the prompt is the shell's one
  * (`usePasskeyAsk`, today's `useStepUpRequest`): this file only says which act and which staged id each ask is for,
  * and which machine it is about. The daemon's own words travel as STRUCTURE (never one text to split); nothing a
@@ -14,7 +14,7 @@
 
 import { daemonOfClient, type PasskeyAsk, usePasskeyAsk } from '@ferretry/app';
 import { useMemo } from 'react';
-import type { SignInRuleStageId, TaskPlanStageId, TwoFactorStageId } from '../contract/routes/account-ids.ts';
+import type { SignInRuleStageId, TwoFactorStageId } from '../contract/routes/account-ids.ts';
 import type { PasteRuleStageId } from '../contract/routes/secure-copy.ts';
 import type { PasteRuleAsk } from './lib/secure-copy.ts';
 import type { RuleAsk } from './lib/sign-in-rules.ts';
@@ -30,8 +30,6 @@ export interface AccountsPasskeys {
   readonly signInRule: RuleAsk;
   /** `approve-paste-rule` or `allow-profile-targets`, bound to the staged change (the act is the stage's kind). */
   readonly pasteRule: PasteRuleAsk;
-  /** `approve-task-plan`, bound to the staged selection. */
-  readonly taskPlan: (stage: TaskPlanStageId, words: PasskeyWords) => Promise<boolean>;
   /** `add-2fa-key`, bound to the staged seed; the words name the account from the daemon's own list. */
   readonly addKey: (stage: TwoFactorStageId, words: string) => Promise<boolean>;
 }
@@ -43,7 +41,6 @@ export function bindPasskeys(ask: ShellAsk, daemon: string): AccountsPasskeys {
   return {
     signInRule: (stage: SignInRuleStageId, words) => bound('approve-sign-in-rule', stage, words),
     pasteRule: (stage: PasteRuleStageId, words, act) => bound(act, stage, words),
-    taskPlan: (stage, words) => bound('approve-task-plan', stage, words),
     addKey: (stage, words) => ask(daemon, { actId: 'add-2fa-key', act: words, subject: stage }),
   };
 }

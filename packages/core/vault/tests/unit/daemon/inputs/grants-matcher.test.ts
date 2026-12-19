@@ -9,7 +9,6 @@ import {
 import should from 'should';
 import { identityOf } from '../../../../daemon/lib/inputs/login-observer.ts';
 import {
-  GRANT_MISS_CONTEXT_LINE,
   type GrantSighting,
   grantStops,
   matchSignInGrant,
@@ -19,10 +18,9 @@ import {
 import type { InputRequestField } from '../../../../daemon/lib/inputs/wire.ts';
 
 /**
- * THE SHARED MATCHER, one row per check (docs/input-requests.md, "Task plan fills", "Standing rule fills"): each row's
- * facts fail exactly that check, and the miss names it. Pure, so every row is just facts in, a reason out. The table runs
- * for BOTH sources, a plan line and a standing rule (R3c invariant 11): every check a plan line passes, a rule passes
- * too; the rule's own rows (1b, 2b, 8, 15b, 17) follow.
+ * THE SHARED MATCHER, one row per check (docs/input-requests.md, "Standing rule fills"): each row's
+ * facts fail exactly that check, and the miss names it. Pure, so every row is just facts in, a reason out. The one
+ * grant source is a standing rule; its own rows (1b, 2b, 8, 15b, 17) follow the table.
  */
 
 import {
@@ -35,7 +33,6 @@ import {
   OTHER_SIGN_IN,
   page,
   pageField,
-  ruleGrant,
   SESSION,
   SIGN_IN,
   site,
@@ -66,7 +63,7 @@ const reasonOf = (theGrant: SignInGrant, seen: GrantSighting, pinned = new Map<s
 };
 
 describe('matchSignInGrant: a grant that covers the card fills it', () => {
-  it('should leave uses to the ledger: a line whose uses are spent still matches, so a later step can join its attempt', () => {
+  it('should leave uses to the ledger: a rule whose uses are spent still matches, so a later step can join its attempt', () => {
     should(reasonOf(grant({ state: 'used-up', remaining: 0 }), sighting())).equal('filled');
   });
 
@@ -88,7 +85,7 @@ describe('matchSignInGrant: every check holds or nothing is typed (one row per c
     readonly seen?: Partial<GrantSighting>;
     readonly listing?: Partial<GrantSighting['listing']>;
     readonly reason: string;
-    /** What a standing rule says instead, when it differs (a rule for any ferret has no session; it is suspended, not stopped). */
+    /** What the rule says, when it differs from `reason` (a rule for any ferret has no session; it is suspended, not stopped). */
     readonly rule?: string;
   }[] = [
     { check: '1 expired', grant: { expiresAt: NOW }, reason: 'expired' },
@@ -142,7 +139,7 @@ describe('matchSignInGrant: every check holds or nothing is typed (one row per c
       reason: 'field-not-covered',
     },
     {
-      check: '6 a field the line did not ask for',
+      check: '6 a field the rule did not ask for',
       grant: { fields: new Set(['password']) },
       reason: 'field-not-covered',
     },
@@ -247,11 +244,8 @@ describe('matchSignInGrant: every check holds or nothing is typed (one row per c
   ];
 
   for (const row of rows) {
-    it(`I210 check ${row.check}: ${row.reason} (a plan line)`, () => {
-      should(reasonOf(grant(row.grant), sighting(row.seen, row.listing))).equal(row.reason);
-    });
     it(`I210 I221 check ${row.check}: ${row.rule ?? row.reason} (a standing rule)`, () => {
-      should(reasonOf(ruleGrant(row.grant), sighting(row.seen, row.listing))).equal(row.rule ?? row.reason);
+      should(reasonOf(grant(row.grant), sighting(row.seen, row.listing))).equal(row.rule ?? row.reason);
     });
   }
 
@@ -275,13 +269,23 @@ describe('matchSignInGrant: every check holds or nothing is typed (one row per c
         accounts: [account({ fields: { password: true }, factors: [factor] as AccountSummary['factors'] })],
       },
     );
-    const ticked = grant({ fields: new Set(['username', 'password', 'totp']) });
+    const ticked = grant({
+      fields: new Set(['username', 'password', 'totp']),
+      factor: factor.id as SignInGrant['factor'],
+      accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint([factor]) },
+      pins: {
+        placeKeys: ['github.com'],
+        recipeVersion: undefined,
+        identities: [identityOf(seen.facts, 'github.com') as string],
+      },
+    });
     should(matchSignInGrant(ticked, seen, new Map())).match({ ok: true, fills: ['totp'], factor: factor.id });
     should(reasonOf(ticked, { ...seen, facts: page({}, [pageField('otp', { visible: false })]) })).equal(
       'field-hidden',
     );
+    // The account no longer holds the key the rule was approved with: the factors changed, nothing is typed.
     const noKey = sighting({ facts: seen.facts, fields: seen.fields });
-    should(reasonOf(ticked, noKey)).equal('account-lacks-field');
+    should(reasonOf(ticked, noKey)).equal('factor-changed');
   });
 
   it('I211 check 17: the first fill pins the form; a later one with another form misses, the same one fills', () => {
@@ -310,93 +314,90 @@ describe('matchSignInGrant: the ferret’s words can only prevent', () => {
   });
 });
 
-// Run for both sources (R3c-T, invariant 24): a terminal rule passes exactly the rows a terminal plan line does.
-for (const source of ['plan', 'rule'] as const)
-  describe(`matchSignInGrant: terminal ${source === 'plan' ? 'lines' : 'rules'} are sudo, su or doas running setuid root`, () => {
-    const sudoGrant = (): SignInGrant =>
-      (source === 'plan' ? grant : ruleGrant)({
-        surface: 'terminal',
-        fields: new Set(['password']),
-        pins: {
-          placeKeys: ['sudo@kirin-box'],
-          recipeVersion: undefined,
-          // A rule pins the prompt the owner's own taps went into; a plan line pins its first fill.
-          identities: source === 'plan' ? undefined : [identityOf(terminal(), 'sudo@kirin-box') as string],
-        },
-      });
-    const sudoListing = {
-      signIns: [site({ place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } })],
-    };
-    const sudoSeen = (facts: TerminalFacts, matchKey = 'sudo@kirin-box'): GrantSighting =>
-      sighting({ facts, matchKey, fields: [{ id: 'value', label: 'Password', sensitivity: 'secret' }] }, sudoListing);
-
-    it('S124 should fill a proved, setuid-root sudo prompt in line mode with echo off', () => {
-      should(reasonOf(sudoGrant(), sudoSeen(terminal()))).equal('filled');
-    });
-
-    const rows: readonly { readonly name: string; readonly facts: TerminalFacts; readonly reason: string }[] = [
-      {
-        name: 'an unproved program (a shell renamed sudo)',
-        facts: terminal({ program: undefined, trustedProgram: undefined }),
-        reason: 'not-proved',
+describe('matchSignInGrant: terminal rules are sudo, su or doas running setuid root', () => {
+  const sudoGrant = (): SignInGrant =>
+    grant({
+      surface: 'terminal',
+      fields: new Set(['password']),
+      pins: {
+        placeKeys: ['sudo@kirin-box'],
+        recipeVersion: undefined,
+        // A rule pins the prompt the owner's own taps went into.
+        identities: [identityOf(terminal(), 'sudo@kirin-box') as string],
       },
-      { name: 'echo on', facts: terminal({ echo: 'on' }), reason: 'not-proved' },
-      { name: 'raw mode', facts: terminal({ canonical: false }), reason: 'not-proved' },
-      { name: 'not a known secret reader', facts: terminal({ recognisedConsumer: false }), reason: 'not-proved' },
-      { name: 'not setuid root', facts: terminal({ trustedProgram: undefined }), reason: 'not-system' },
-      {
-        name: 'passwd (a getpass program, not a plan tool)',
-        facts: terminal({ program: 'passwd', foreground: { pid: 11, pgid: 11, comm: 'passwd', argv: 'passwd' } }),
-        reason: 'not-system',
-      },
-    ];
-    for (const row of rows)
-      it(`S124 I229 should not fill ${row.name}: ${row.reason}`, () => {
-        // The match key follows the PROVED program, so a renamed shell and passwd would not even be at sudo@kirin-box;
-        // the row still proves the checks behind it on their own.
-        should(reasonOf(sudoGrant(), sudoSeen(row.facts))).equal(row.reason);
-      });
-
-    it('should not fill su or doas at a grant pinned to sudo, nor another machine’s sudo', () => {
-      should(reasonOf(sudoGrant(), sudoSeen(terminal({ program: 'su' }), 'su@kirin-box'))).equal('not-here');
-      should(reasonOf(sudoGrant(), sudoSeen(terminal(), 'sudo@other-box'))).equal('not-here');
-      // An unproved program has no key at all.
-      should(
-        reasonOf(
-          sudoGrant(),
-          sighting(
-            {
-              facts: terminal({ program: undefined }),
-              matchKey: undefined,
-              fields: [{ id: 'value', label: 'Password', sensitivity: 'secret' }],
-            },
-            sudoListing,
-          ),
-        ),
-      ).equal('not-here');
     });
+  const sudoListing = {
+    signIns: [site({ place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' } })],
+  };
+  const sudoSeen = (facts: TerminalFacts, matchKey = 'sudo@kirin-box'): GrantSighting =>
+    sighting({ facts, matchKey, fields: [{ id: 'value', label: 'Password', sensitivity: 'secret' }] }, sudoListing);
 
-    it('S113 I229 should not type a username or a code into sudo, even under a grant that names them', () => {
-      const wide = { ...sudoGrant(), fields: new Set(['username', 'password'] as const) } as SignInGrant;
-      const seen = sighting(
-        {
-          facts: terminal(),
-          matchKey: 'sudo@kirin-box',
-          fields: [{ id: 'value', label: 'Username', sensitivity: 'plain' }],
-        },
-        sudoListing,
-      );
-      should(reasonOf(wide, seen)).equal('field-not-covered');
-    });
-
-    if (source === 'rule')
-      it('should never pin a new prompt: one the owner’s taps never went into is a changed form, none at all no history', () => {
-        const elsewhere = sudoSeen(terminal({ foreground: { pid: 11, pgid: 11, comm: 'sudo-rs', argv: 'sudo -v' } }));
-        should(reasonOf(sudoGrant(), elsewhere)).equal('form-changed');
-        const untapped = { ...sudoGrant(), pins: { ...sudoGrant().pins, identities: [] } };
-        should(reasonOf(untapped, sudoSeen(terminal()))).equal('no-history');
-      });
+  it('S124 should fill a proved, setuid-root sudo prompt in line mode with echo off', () => {
+    should(reasonOf(sudoGrant(), sudoSeen(terminal()))).equal('filled');
   });
+
+  const rows: readonly { readonly name: string; readonly facts: TerminalFacts; readonly reason: string }[] = [
+    {
+      name: 'an unproved program (a shell renamed sudo)',
+      facts: terminal({ program: undefined, trustedProgram: undefined }),
+      reason: 'not-proved',
+    },
+    { name: 'echo on', facts: terminal({ echo: 'on' }), reason: 'not-proved' },
+    { name: 'raw mode', facts: terminal({ canonical: false }), reason: 'not-proved' },
+    { name: 'not a known secret reader', facts: terminal({ recognisedConsumer: false }), reason: 'not-proved' },
+    { name: 'not setuid root', facts: terminal({ trustedProgram: undefined }), reason: 'not-system' },
+    {
+      name: 'passwd (a getpass program, not a grant tool)',
+      facts: terminal({ program: 'passwd', foreground: { pid: 11, pgid: 11, comm: 'passwd', argv: 'passwd' } }),
+      reason: 'not-system',
+    },
+  ];
+  for (const row of rows)
+    it(`S124 I229 should not fill ${row.name}: ${row.reason}`, () => {
+      // The match key follows the PROVED program, so a renamed shell and passwd would not even be at sudo@kirin-box;
+      // the row still proves the checks behind it on their own.
+      should(reasonOf(sudoGrant(), sudoSeen(row.facts))).equal(row.reason);
+    });
+
+  it('should not fill su or doas at a grant pinned to sudo, nor another machine’s sudo', () => {
+    should(reasonOf(sudoGrant(), sudoSeen(terminal({ program: 'su' }), 'su@kirin-box'))).equal('not-here');
+    should(reasonOf(sudoGrant(), sudoSeen(terminal(), 'sudo@other-box'))).equal('not-here');
+    // An unproved program has no key at all.
+    should(
+      reasonOf(
+        sudoGrant(),
+        sighting(
+          {
+            facts: terminal({ program: undefined }),
+            matchKey: undefined,
+            fields: [{ id: 'value', label: 'Password', sensitivity: 'secret' }],
+          },
+          sudoListing,
+        ),
+      ),
+    ).equal('not-here');
+  });
+
+  it('S113 I229 should not type a username or a code into sudo, even under a grant that names them', () => {
+    const wide = { ...sudoGrant(), fields: new Set(['username', 'password'] as const) } as SignInGrant;
+    const seen = sighting(
+      {
+        facts: terminal(),
+        matchKey: 'sudo@kirin-box',
+        fields: [{ id: 'value', label: 'Username', sensitivity: 'plain' }],
+      },
+      sudoListing,
+    );
+    should(reasonOf(wide, seen)).equal('field-not-covered');
+  });
+
+  it('should never pin a new prompt: one the owner’s taps never went into is a changed form, none at all no history', () => {
+    const elsewhere = sudoSeen(terminal({ foreground: { pid: 11, pgid: 11, comm: 'sudo-rs', argv: 'sudo -v' } }));
+    should(reasonOf(sudoGrant(), elsewhere)).equal('form-changed');
+    const untapped = { ...sudoGrant(), pins: { ...sudoGrant().pins, identities: [] } };
+    should(reasonOf(untapped, sudoSeen(terminal()))).equal('no-history');
+  });
+});
 
 describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
   const PROJECT = '0b4cbd4a-6f1c-4d3c-9d55-2a3f5f1c9e01';
@@ -416,25 +417,25 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
 
   it('1b: a rule for any ferret fills in every session, and its sub-ferrets', () => {
     for (const sessionId of [SESSION, 'mvv6b4qw-49d0158e', `${SESSION}-child`])
-      should(reasonOf(ruleGrant(), sighting({ sessionId }))).equal('filled');
+      should(reasonOf(grant(), sighting({ sessionId }))).equal('filled');
   });
 
   it('1b: a rule for one session fills there only, never its children (and it is no suspension)', () => {
-    const scoped = ruleGrant({ scope: { kind: 'session', session: SESSION } });
+    const scoped = grant({ scope: { kind: 'session', session: SESSION } });
     should(reasonOf(scoped, sighting())).equal('filled');
     should(reasonOf(scoped, sighting({ sessionId: `${SESSION}-child` }))).equal('out-of-scope');
     should(reasonOf(scoped, sighting({ sessionId: 'mvv6b4qw-49d0158e' }))).equal('out-of-scope');
   });
 
   it('1b: a rule for one project fills only a session STAMPED with it; none stamped (folder-read, Unfiled) misses', () => {
-    const scoped = ruleGrant({ scope: { kind: 'project', project: PROJECT } });
+    const scoped = grant({ scope: { kind: 'project', project: PROJECT } });
     should(reasonOf(scoped, sighting({ project: PROJECT }))).equal('filled');
     should(reasonOf(scoped, sighting({ project: OTHER_PROJECT }))).equal('out-of-scope');
     should(reasonOf(scoped, sighting())).equal('out-of-scope');
   });
 
   it('1b: a rule with no scope fills for nobody', () => {
-    should(reasonOf(ruleGrant({ scope: undefined }), sighting())).equal('out-of-scope');
+    should(reasonOf(grant({ scope: undefined }), sighting())).equal('out-of-scope');
   });
 
   it('2b: a renamed account (same key, new handle) is the account changed', () => {
@@ -443,22 +444,19 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
       { keys: new Map([['GITHUB_WORK' as AccountId, KEY]]) },
       { accounts: [renamed], signIns: [site({ account: 'GITHUB_WORK' as AccountId })] },
     );
-    should(reasonOf(ruleGrant(), seen)).equal('account-changed');
-    // A plan line pins only the key: the rename is no change to it.
-    should(reasonOf(grant(), seen)).equal('filled');
+    should(reasonOf(grant(), seen)).equal('account-changed');
   });
 
   it('2b: a new username is the account changed; a rule with no account pins fills nothing', () => {
-    should(reasonOf(ruleGrant(), sighting({}, { accounts: [account({ username: 'someone-else' })] }))).equal(
+    should(reasonOf(grant(), sighting({}, { accounts: [account({ username: 'someone-else' })] }))).equal(
       'account-changed',
     );
-    should(reasonOf(ruleGrant({ accountPins: undefined }), sighting())).equal('account-changed');
+    should(reasonOf(grant({ accountPins: undefined }), sighting())).equal('account-changed');
   });
 
   it('8: any change to the account’s 2FA keys is the factors changed, even for a rule that types no code', () => {
     const added = sighting({}, { accounts: [account({ factors: [key('tf_0123456789abcdef01234567', AT)] })] });
-    should(reasonOf(ruleGrant(), added)).equal('factor-changed');
-    should(reasonOf(grant(), added)).equal('filled');
+    should(reasonOf(grant(), added)).equal('factor-changed');
   });
 
   it('I221 S116 8: the code comes from the PINNED key, never the first key by `verified` order (secrev-1241 I1)', () => {
@@ -466,7 +464,7 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
     const steered = key('tf_00000000000a', '2026-08-01T00:00:00.000Z', true);
     const factors = [steered, pinned];
     const codeIdentity = identityOf(codePage, 'github.com') as string;
-    const rule = ruleGrant({
+    const rule = grant({
       fields: new Set(['username', 'password', 'totp']),
       factor: pinned.id,
       accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint(factors) },
@@ -477,8 +475,6 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
       { accounts: [account({ fields: { password: true }, factors })] },
     );
     should(matchSignInGrant(rule, seen, new Map())).match({ ok: true, fills: ['totp'], factor: pinned.id });
-    // A plan line still takes the first key in offer order: the steered one.
-    should(matchSignInGrant(grant({ fields: rule.fields }), seen, new Map())).match({ ok: true, factor: steered.id });
   });
 
   it('8: a pinned key that is gone or no longer automatic, or a code tick with no pinned key, makes no code', () => {
@@ -486,7 +482,7 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
     const manual = { ...pinned, automatic: false } as AccountSummary['factors'][number];
     const codeIdentity = identityOf(codePage, 'github.com') as string;
     const ruleWith = (factors: AccountSummary['factors'], factor?: string) =>
-      ruleGrant({
+      grant({
         fields: new Set(['username', 'password', 'totp']),
         ...(factor === undefined ? {} : { factor: factor as SignInGrant['factor'] }),
         accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint(factors) },
@@ -502,13 +498,13 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
     const at = (hosts: [string, number][], everywhere?: number): Partial<GrantSighting> => ({
       scriptedOrigins: { hosts: new Map(hosts), ...(everywhere === undefined ? {} : { everywhere }) },
     });
-    should(reasonOf(ruleGrant(), sighting(at([['github.com', NOW - 60_000]])))).equal('scripted-origin');
-    should(reasonOf(ruleGrant(), sighting(at([], NOW - 60_000)))).equal('scripted-origin');
-    const twoPlaces = ruleGrant({
+    should(reasonOf(grant(), sighting(at([['github.com', NOW - 60_000]])))).equal('scripted-origin');
+    should(reasonOf(grant(), sighting(at([], NOW - 60_000)))).equal('scripted-origin');
+    const twoPlaces = grant({
       pins: {
         placeKeys: ['github.com', 'login.github.com'],
         recipeVersion: undefined,
-        identities: ruleGrant().pins.identities,
+        identities: grant().pins.identities,
       },
     });
     const listing = {
@@ -516,40 +512,34 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
     };
     should(reasonOf(twoPlaces, sighting(at([['login.github.com', NOW - 1]]), listing))).equal('scripted-origin');
     // Before the owner approved it (they approved it knowing), or on another site: it fills.
-    should(reasonOf(ruleGrant(), sighting(at([['github.com', NOW - 7_200_000]])))).equal('filled');
-    should(reasonOf(ruleGrant(), sighting(at([['gitlab.com', NOW - 1]])))).equal('filled');
-    // A plan line reads the session's own taint (15), not the machine's.
-    should(reasonOf(grant(), sighting(at([['github.com', NOW - 1]])))).equal('filled');
+    should(reasonOf(grant(), sighting(at([['github.com', NOW - 7_200_000]])))).equal('filled');
+    should(reasonOf(grant(), sighting(at([['gitlab.com', NOW - 1]])))).equal('filled');
   });
 
   it('17: a rule never pins a new form — no history at all, or a form outside it, never fills', () => {
     should(
       reasonOf(
-        ruleGrant({ pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: undefined } }),
+        grant({ pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: undefined } }),
         sighting(),
       ),
     ).equal('no-history');
     should(
-      reasonOf(
-        ruleGrant({ pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: [] } }),
-        sighting(),
-      ),
+      reasonOf(grant({ pins: { placeKeys: ['github.com'], recipeVersion: undefined, identities: [] } }), sighting()),
     ).equal('no-history');
-    // The same new password form a plan line would pin on its first fill: a rule calls it a changed form.
+    // A new password form is a changed form, never pinned.
     const renamed = page({}, [pageField('user'), pageField('pass', {}, { name: 'pwd' })]);
-    should(reasonOf(ruleGrant(), sighting({ facts: renamed }), new Map())).equal('form-changed');
-    should(reasonOf(grant(), sighting({ facts: renamed }), new Map())).equal('filled');
+    should(reasonOf(grant(), sighting({ facts: renamed }), new Map())).equal('form-changed');
   });
 
   it('I233 17: a username-only step outside the history asks, and is no suspension; a lone code box may only join', () => {
     const userOnly = page({}, [pageField('user')]);
     should(
       reasonOf(
-        ruleGrant(),
+        grant(),
         sighting({ facts: userOnly, fields: [{ id: 'user', label: 'Username', sensitivity: 'plain' }] }),
       ),
     ).equal('no-history');
-    const withCode = ruleGrant({
+    const withCode = grant({
       fields: new Set(['username', 'password', 'totp']),
       factor: 'tf_00000000000b' as SignInGrant['factor'],
     });
@@ -590,7 +580,7 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
 
   it('17: a code form IN the history is an ordinary fill, pinned as usual', () => {
     const factors = [key('tf_00000000000b', AT)];
-    const codeRule = ruleGrant({
+    const codeRule = grant({
       fields: new Set(['username', 'password', 'totp']),
       factor: 'tf_00000000000b' as SignInGrant['factor'],
       accountPins: { id: 'GITHUB' as AccountId, username: 'kirinnee', factors: factorFingerprint(factors) },
@@ -611,22 +601,11 @@ describe('matchSignInGrant: a standing rule’s own checks (R3c-4)', () => {
 });
 
 describe('which misses stop a grant', () => {
-  it('should stop a plan line on the misses that change what the owner approved, and no other', () => {
-    for (const reason of ['place-changed', 'recipe-changed', 'form-changed', 'did-not-move-on'] as const)
-      should(grantStops({ source: 'plan' }, reason)).be.true();
-    for (const reason of ['used-up', 'rate', 'expired', 'not-here', 'field-not-covered'] as const)
-      should(grantStops({ source: 'plan' }, reason)).be.false();
-  });
-
   it('should suspend a standing rule only on a miss a rule can carry as a suspension', () => {
     for (const reason of ['place-changed', 'account-changed', 'sign-in-gone', 'scripted-origin', 'suspended'] as const)
       should(grantStops({ source: 'rule' }, reason)).equal(reason !== 'suspended');
     for (const reason of ['used-up', 'rate', 'expired', 'not-here', 'out-of-scope'] as const)
       should(grantStops({ source: 'rule' }, reason)).be.false();
-  });
-
-  it('should word the line a plan miss leaves on the card the same whatever the reason', () => {
-    should(GRANT_MISS_CONTEXT_LINE).equal("A task plan line didn't apply here, so you're asked as usual.");
   });
 });
 

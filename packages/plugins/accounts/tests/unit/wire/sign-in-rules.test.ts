@@ -1,10 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import {
-  SignInRuleStageIdSchema,
-  type TaskPlanStageId,
-  type TwoFactorStageId,
-} from '../../../contract/routes/account-ids.ts';
+import { SignInRuleStageIdSchema, type TwoFactorStageId } from '../../../contract/routes/account-ids.ts';
 import { addTwoFactorKeySubject, type TwoFactorKeySummary } from '../../../contract/routes/accounts.ts';
 import { sha256Hex } from '../../../contract/routes/sha256.ts';
 import * as rules from '../../../contract/routes/sign-in-rules.ts';
@@ -38,12 +34,7 @@ import {
   signInRuleSuspensionOf,
   signInRuleSuspensionWords,
 } from '../../../contract/routes/sign-in-rules.ts';
-import {
-  GRANT_MISS_REASONS,
-  GRANT_STOPPING_REASONS,
-  ruleMissSuspends,
-  taskPlanApprovalSubject,
-} from '../../../contract/routes/task-plan.ts';
+import { GRANT_MISS_REASONS, GRANT_STOPPING_REASONS, ruleMissSuspends } from '../../../contract/routes/grant-words.ts';
 import { assertCoversEverySchema, assertRejects, assertRoundTrips, type SchemaCase } from './schema-cases.ts';
 
 const DEVICE = `fy_device_id_${'d'.repeat(22)}`;
@@ -722,17 +713,16 @@ describe('standing sign-in rules: the bytes the passkey is bound to', () => {
     should(subject).equal(sha256Hex(`ferretry.sign-in-rule.v1\0${STAGE}\0${sha256Hex(canonical)}`));
   });
 
-  it('should keep a rule subject apart from a task plan approval and a 2FA seed over the same inputs', () => {
+  it('should keep a rule subject apart from a 2FA seed over the same inputs', () => {
     // Arrange
     const canonical = canonicalOf(body());
 
     // Act
     const rule = signInRuleSubject(STAGE, canonical);
-    const plan = taskPlanApprovalSubject(STAGE as unknown as TaskPlanStageId, canonical);
     const seed = addTwoFactorKeySubject(KEY, STAGE as unknown as TwoFactorStageId);
 
-    // Assert — one string, three domains: no proof made for one can ever be read as another's
-    should(new Set([rule, plan, seed]).size).equal(3);
+    // Assert — one string, two domains: no proof made for one can ever be read as another's
+    should(new Set([rule, seed]).size).equal(2);
     // ...and the challenge is not the subject either: a rule's challenge never equals anything else's subject
     should(hex(signInRuleChallenge(NONCE, rule))).not.equal(rule);
   });

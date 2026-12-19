@@ -30,7 +30,7 @@ import type { StepUpOptionsRequest } from '../../contract/index.ts';
 import type { DaemonConnection, DaemonId } from '../shell-grants.ts';
 import { STEP_UP_FALLBACK_ACT } from './grants.ts';
 
-/** The staged thing a bound passkey is for: a 2FA seed (`add-2fa-key`) or a task-plan selection (`approve-task-plan`). */
+/** The staged thing a bound passkey is for: a 2FA seed (`add-2fa-key`), a standing rule or a paste rule. */
 export type StepUpSubject = NonNullable<StepUpOptionsRequest['subject']>;
 
 /**
@@ -52,7 +52,7 @@ export interface StepUpPrompt {
   /** The acts waiting on this machine, distinct and in the order they asked; never empty. */
   readonly acts: readonly string[];
   readonly busy: boolean;
-  /** The confirmation is bound to one staged thing (a seed, a task-plan selection) and nothing else waits on it: it covers exactly that. */
+  /** The confirmation is bound to one staged thing (a seed, a rule) and nothing else waits on it: it covers exactly that. */
   readonly bound?: true;
   /** A bound request is waiting WITH other requests: the one proof is stamped for none of them, so a bound approval asks again. */
   readonly shared?: true;

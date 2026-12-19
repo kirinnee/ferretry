@@ -9,19 +9,18 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { SignInRuleOffer } from '../../../app/features/secure-copy/sign-in-rule-offer.tsx';
 import { SignInRuleSuggestionHost } from '../../../app/features/secure-copy/sign-in-rule-suggestion-host.tsx';
-import { TaskPlanHost } from '../../../app/features/secure-copy/task-plan-host.tsx';
 import { AlwaysUseLine } from '../../../app/features/accounts/always-use-line.tsx';
 import { InputCodesPanel } from '../../../app/features/two-factor/input-codes-panel.tsx';
 import { TwoFactorSeedHost } from '../../../app/features/two-factor/two-factor-seed-host.tsx';
 import { CONFIRM_TO_SEE_WORDS } from '../../../app/lib/step-up-refusal.ts';
 import { list as accountList, SI_GITHUB } from '../../support/app/accounts-fixtures.ts';
-import { interact, mount, type Mounted, must } from '../../support/app/dom.ts';
+import { mount, type Mounted, must } from '../../support/app/dom.ts';
 import { click, settle } from '../../support/app/dom-form.ts';
 import { boxNamed } from '../../support/app/select-box.ts';
 import { codesSlot, savedPrimary, settledSlot } from '../../support/app/input-card-fixtures.ts';
 import { suggestion } from '../../support/app/sign-in-rule-fixtures.ts';
-import { mixedPlan, PLAN_ID, SESSION } from '../../support/app/task-plan-fixtures.ts';
 
+const SESSION = 'sess-1';
 const mounted: Mounted[] = [];
 afterEach(async () => {
   for (const each of mounted.splice(0)) await each.unmount();
@@ -124,42 +123,6 @@ describe('the Vault slot panels read quietly on mount', () => {
 });
 
 describe('a quiet read that relocks a card clears what it held', () => {
-  it('task plan: the plan is gone behind the button when a poll is refused, and the press draws it from a fresh read', async () => {
-    const { client, seen, state } = daemon({ 'GET /v1/accounts/plans': { plans: [mixedPlan()] } }, false);
-    // The 3 s poll is the thing under test: hold it, then fire it by hand once the unlock has run out. (Shrinking its
-    // delay to 0 instead made the poll re-arm itself inside every act() and the act never settled on a loaded runner.)
-    const real = globalThis.setTimeout;
-    const held: Array<() => void> = [];
-    globalThis.setTimeout = ((fn: () => void, ms?: number, ...rest: unknown[]) => {
-      if (ms === undefined || ms < 1_000) return real(fn, ms, ...rest);
-      held.push(() => fn(...(rest as [])));
-      return 0;
-    }) as unknown as typeof setTimeout;
-    let view: Mounted;
-    try {
-      view = await mount(<TaskPlanHost client={client} ferret={SESSION} planId={PLAN_ID} />);
-      mounted.push(view);
-      // Shown while the unlock holds: the first read answers, and the next poll is the one the lock stops.
-      expect(view.container.querySelector(`[data-task-plan="${PLAN_ID}"]`)).not.toBeNull();
-      state.lock = true;
-      await interact(async () => {
-        for (const poll of held.splice(0)) poll();
-      });
-      await settle();
-    } finally {
-      globalThis.setTimeout = real;
-    }
-    expect(seen.length).toBeGreaterThan(1);
-    expect(view.container.textContent).toContain(CONFIRM_TO_SEE_WORDS);
-    expect(view.container.querySelector(`[data-task-plan="${PLAN_ID}"]`)).toBeNull();
-    // The held plan is gone, not only hidden: the press reads again (not quiet) and the card is drawn from that read.
-    const before = seen.length;
-    await click(confirm(view.container));
-    await settle();
-    expect(seen.slice(before)[0]).toEqual({ route: 'GET /v1/accounts/plans', quiet: false });
-    expect(view.container.querySelector(`[data-task-plan="${PLAN_ID}"]`)).not.toBeNull();
-  });
-
   it('rule suggestion: the suggestion is dropped when a later quiet read is refused', async () => {
     const answers = {
       'GET /v1/sign-in-rules/suggestions': { suggestions: [suggestion({ signIn: SI_GITHUB })] },

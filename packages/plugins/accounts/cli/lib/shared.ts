@@ -2,12 +2,12 @@
  * The few CLI helpers `fy rules` shares with other owners' commands, copied byte for byte from today's
  * `packages/cli/src/lib/{daemon/owner-only,input/render,plan/controller}.ts` (bb89d054d).
  *
- * TODO(contract): owned by the `fy` shell (owner-only refusal), the Vault (`showUntrusted`) and Agenda/Asks (`fy plan`'s
+ * TODO(contract): owned by the `fy` shell (owner-only refusal), the Vault (`showUntrusted`) and Agenda/Asks (`fy copy`'s
  * `parseLifetime`, `unique`); no contract exports them.
  */
 
 /**
- * Said, whatever the verb, when one of the owner's commands (`fy rules`, `fy plan`, `fy copy`, `fy input`) runs inside
+ * Said, whatever the verb, when one of the owner's commands (`fy rules`, `fy copy`, `fy input`) runs inside
  * a ferret's pane or with an agent's credential. Neutral on purpose: a read is refused there as well as a change.
  */
 export const OWNER_COMMAND_REFUSAL = "this is the owner's command; a ferret's pane can't run it";

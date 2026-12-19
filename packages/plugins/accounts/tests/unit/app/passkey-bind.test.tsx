@@ -1,7 +1,7 @@
 /**
  * ACCOUNTS' WIDENING ACTS ARE BOUND TO THE APP'S ONE PASSKEY PROMPT (G105; S88).
  *
- * Every act that WIDENS (a paste rule, programs in your own profile ON, a standing sign-in rule, a task plan's ticks, a
+ * Every act that WIDENS (a paste rule, programs in your own profile ON, a standing sign-in rule, a
  * machine-staged confirm, saving a 2FA seed) asks the shell's prompt BEFORE its commit, bound to the machine the half was
  * built for, the act and the staged id. These drive the real screens from their entry points (the settings tabs and the
  * ask renderer) against a client that records every route, with only the shell's `usePasskeyAsk` stood in
@@ -29,15 +29,8 @@ import { list } from '../../support/app/accounts-fixtures.ts';
 import { ruleClient, type RuleWorld } from '../../support/app/sign-in-rule-client.ts';
 import { machineStage, pageRule, ruleList, STAGE_ID, suspendedRule } from '../../support/app/sign-in-rule-fixtures.ts';
 import { DAEMON, installShellAsk, onMachine, promptAnswers, shellAsks } from '../../support/app/shell-ask.ts';
-import {
-  approvedPlan,
-  codesLine,
-  PLAN_ID,
-  planOf,
-  SESSION,
-  STAGE as PLAN_STAGE,
-  sudoLine,
-} from '../../support/app/task-plan-fixtures.ts';
+
+const SESSION = 'sess-1';
 
 installShellAsk();
 
@@ -85,7 +78,6 @@ describe('bindPasskeys: which act, which staged id and which machine each ask is
     expect(await asks.signInRule(STAGE_ID, words)).toBe(true);
     expect(await asks.pasteRule(`prs_${'1'.repeat(24)}` as never, words, 'approve-paste-rule')).toBe(true);
     expect(await asks.pasteRule(`prs_${'2'.repeat(24)}` as never, words, 'allow-profile-targets')).toBe(true);
-    expect(await asks.taskPlan(PLAN_STAGE, words)).toBe(true);
     expect(await asks.addKey('st_0123456789abcdef01234567' as never, 'save a key for GitHub')).toBe(true);
 
     expect(sent).toEqual([
@@ -98,7 +90,6 @@ describe('bindPasskeys: which act, which staged id and which machine each ask is
         daemon: DAEMON,
         request: { actId: 'allow-profile-targets', act: words.does, subject: `prs_${'2'.repeat(24)}`, words },
       },
-      { daemon: DAEMON, request: { actId: 'approve-task-plan', act: words.does, subject: PLAN_STAGE, words } },
       {
         daemon: DAEMON,
         request: { actId: 'add-2fa-key', act: 'save a key for GitHub', subject: 'st_0123456789abcdef01234567' },
@@ -110,7 +101,7 @@ describe('bindPasskeys: which act, which staged id and which machine each ask is
     const dismissed = bindPasskeys((async () => false) as never, DAEMON);
     expect(await dismissed.signInRule(STAGE_ID, words)).toBe(false);
     const broken = bindPasskeys((async () => Promise.reject(new Error('no sheet'))) as never, DAEMON);
-    await expect(broken.taskPlan(PLAN_STAGE, words)).rejects.toThrow('no sheet');
+    await expect(broken.signInRule(STAGE_ID, words)).rejects.toThrow('no sheet');
   });
 });
 
@@ -164,7 +155,6 @@ describe('a paste rule and programs in your own profile', () => {
     const client = onMachine({
       call: async (route: string, init?: never) => {
         if (route.includes('/v1/copy-rules')) return await (copy.client as Callable).call(route, init);
-        if (route === 'GET /v1/accounts/plans') return { plans: [] };
         if (route === 'GET /v1/sign-in-rules') return ruleList();
         return await rules.client.call(route, init);
       },
@@ -296,7 +286,6 @@ describe('a standing sign-in rule', () => {
               ? { settings: { allowProfileTargets: false }, profileRules: [] }
               : { rules: [] };
         }
-        if (route === 'GET /v1/accounts/plans') return { plans: [] };
         return await rules.client.call(route, init);
       },
     });
@@ -462,131 +451,13 @@ describe('the Accounts tab', () => {
   });
 });
 
-describe('a task plan’s ticks and a staged 2FA seed, on the ask card', () => {
-  const PLAN_PATH = `/v1/ferrets/${SESSION}/task-plans/${PLAN_ID}`;
-  const SUMMARY = ['Line 2: sign in to vercel.com as deploy@atomi.cloud, once'];
-  const staged = {
-    outcome: 'staged',
-    staged: {
-      stage: PLAN_STAGE,
-      plan: PLAN_ID,
-      lines: [0],
-      codes: [],
-      summary: SUMMARY,
-      expiresAt: '2026-08-05T11:58:00.000Z',
-    },
-  };
+describe('a staged 2FA seed, on the ask card', () => {
   const value = (ref: Parameters<typeof signInApprovalKey>[0]) => ({
     raiseKey: signInApprovalKey(ref),
     ferret: SESSION,
     ferretName: 'judson',
     subject: 's',
     why: 'w',
-  });
-
-  const planCard = async (plan: ReturnType<typeof planOf>, extra: Record<string, unknown> = {}) => {
-    const fake = answeredClient({
-      'GET /v1/accounts/plans': { plans: [plan] },
-      [`POST ${PLAN_PATH}/approval`]: staged,
-      [`POST ${PLAN_PATH}/approval/${PLAN_STAGE}/commit`]: approvedPlan(),
-      [`DELETE ${PLAN_PATH}/approval/${PLAN_STAGE}`]: { stage: PLAN_STAGE, dropped: true },
-      ...extra,
-    });
-    onMachine(fake.client);
-    const Renderer = signInApprovalRenderer(fake.client);
-    const screen = await draw(<Renderer value={value({ kind: 'task-plan', planId: PLAN_ID })} />);
-    const methods = () => fake.calls.map(call => `${call.method} ${call.path}`);
-    return { ...screen, methods };
-  };
-  const tickAndAllow = async (q: (selector: string) => HTMLElement | null) => {
-    await click(q('[data-task-plan-tick="0"]'));
-    await click(q('[data-task-plan-allow]'));
-    await settle();
-  };
-
-  it('G105 ticks approved: asked for approve-task-plan bound to the stage, then one commit', async () => {
-    promptAnswers('yes');
-    const { q, methods } = await planCard(planOf({ lines: [sudoLine(0)] }));
-
-    await tickAndAllow(q);
-
-    expect(shellAsks()).toHaveLength(1);
-    expect(shellAsks()[0]).toMatchObject({
-      daemon: DAEMON,
-      request: { actId: 'approve-task-plan', subject: PLAN_STAGE },
-    });
-    expect(methods().filter(route => route.endsWith('/commit'))).toHaveLength(1);
-    expect(methods().some(route => route.startsWith('DELETE'))).toBe(false);
-  });
-
-  for (const answer of ['no', 'throw'] as const) {
-    it(`G105 ticks with the prompt ${answer === 'no' ? 'dismissed' : 'thrown'}: no commit, the stage dropped, asked once`, async () => {
-      promptAnswers(answer);
-      const { q, methods } = await planCard(planOf({ lines: [sudoLine(0)] }));
-
-      await tickAndAllow(q);
-
-      expect(shellAsks()).toHaveLength(1);
-      expect(methods().some(route => route.endsWith('/commit'))).toBe(false);
-      expect(methods()).toContain(`DELETE ${PLAN_PATH}/approval/${PLAN_STAGE}`);
-    });
-  }
-
-  it('G105 ticks with no passkey mount: the line cannot be ticked, nothing is staged or asked', async () => {
-    promptAnswers('none');
-    const { q, methods } = await planCard(planOf({ lines: [sudoLine(0)] }));
-
-    expect(closed(q('[data-task-plan-tick="0"]'))).toBe(true);
-    expect(closed(q('[data-task-plan-allow]'))).toBe(true);
-    expect(shellAsks()).toEqual([]);
-    expect(methods().some(route => route.includes('/approval'))).toBe(false);
-  });
-
-  describe('a selection the machine staged', () => {
-    const machinePlan = () => ({
-      ...planOf({ lines: [codesLine(0), sudoLine(1)] }),
-      machineStage: { stage: PLAN_STAGE, lines: [1], askedAt: '2026-08-05T14:02:00.000Z' },
-    });
-    const view = { ...staged.staged, lines: [1], state: 'waiting' };
-    const world = { [`GET ${PLAN_PATH}/approval/${PLAN_STAGE}`]: view };
-
-    it('G105 confirmed → asked once, then one commit', async () => {
-      promptAnswers('yes');
-      const { q, methods } = await planCard(machinePlan() as never, world);
-
-      await click(q('[data-task-plan-machine-confirm]'));
-      await settle();
-
-      expect(shellAsks().map(each => each.request)).toMatchObject([
-        { actId: 'approve-task-plan', subject: PLAN_STAGE },
-      ]);
-      expect(methods().filter(route => route.endsWith('/commit'))).toHaveLength(1);
-    });
-
-    for (const answer of ['no', 'throw'] as const) {
-      it(`G105 prompt ${answer === 'no' ? 'dismissed' : 'thrown'} → no commit, and the machine’s own stage keeps waiting`, async () => {
-        promptAnswers(answer);
-        const { q, methods } = await planCard(machinePlan() as never, world);
-
-        await click(q('[data-task-plan-machine-confirm]'));
-        await settle();
-
-        expect(shellAsks()).toHaveLength(1);
-        expect(methods().some(route => route.endsWith('/commit'))).toBe(false);
-        expect(methods().some(route => route.startsWith('DELETE'))).toBe(false);
-      });
-    }
-
-    it('G105 no passkey mount → nothing asked, no commit', async () => {
-      promptAnswers('none');
-      const { q, methods } = await planCard(machinePlan() as never, world);
-
-      await click(q('[data-task-plan-machine-confirm]'));
-      await settle();
-
-      expect(shellAsks()).toEqual([]);
-      expect(methods().some(route => route.endsWith('/commit'))).toBe(false);
-    });
   });
 
   describe('a staged 2FA seed', () => {
@@ -666,7 +537,6 @@ describe('a client the shell did not make names no machine', () => {
             : route.endsWith('/settings')
               ? { settings: { allowProfileTargets: false }, profileRules: [] }
               : { rules: [] };
-        if (route === 'GET /v1/accounts/plans') return { plans: [] };
         return await rules.client.call(route, init);
       },
     };

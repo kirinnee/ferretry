@@ -15,7 +15,6 @@ import {
   SignInRuleRevisionSchema,
   SignInRuleStageIdSchema,
   SignInRuleSuggestionIdSchema,
-  TaskPlanStageIdSchema,
   type TwoFactorId,
   TwoFactorIdSchema,
   TwoFactorStageIdSchema,
@@ -30,7 +29,6 @@ export {
   SignInRuleRevisionSchema,
   SignInRuleStageIdSchema,
   SignInRuleSuggestionIdSchema,
-  TaskPlanStageIdSchema,
   TwoFactorIdSchema,
   TwoFactorStageIdSchema,
 };
@@ -39,7 +37,6 @@ export {
 export const namesSignIn = (hint: string): hint is SignInId => SignInIdSchema.safeParse(hint).success;
 
 export type TwoFactorStageId = z.infer<typeof TwoFactorStageIdSchema>;
-export type TaskPlanStageId = z.infer<typeof TaskPlanStageIdSchema>;
 /** Typed by its prefix, so a claim for a rule's stored proof can't be handed another act's stage at compile time. */
 export type SignInRuleStageId = z.infer<typeof SignInRuleStageIdSchema>;
 export type SignInRuleSuggestionId = z.infer<typeof SignInRuleSuggestionIdSchema>;

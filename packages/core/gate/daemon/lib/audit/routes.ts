@@ -116,13 +116,6 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     subject: 'ruleId',
     detail: { action: 'removed' },
   },
-  {
-    method: 'POST',
-    path: '/v1/ferrets/:ferretId/copy-plans/:planId/approve',
-    event: 'security.changed',
-    subject: 'planId',
-    detail: { action: 'plan-answered' },
-  },
   { method: 'POST', path: '/v1/passkeys', event: 'passkey.registered' },
   {
     method: 'POST',

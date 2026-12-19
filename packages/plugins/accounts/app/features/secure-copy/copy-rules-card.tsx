@@ -296,7 +296,6 @@ function RuleRow({
         </p>
         <p className="m-0 text-meta text-faint" data-copy-rule-limits="">
           {ruleLimits(rule)}
-          {rule.plan === undefined ? '' : ' · from a ferret’s plan'}
         </p>
         {rule.to.kind === 'terminal' && runsWhatItReads(rule.to.program) && (
           <p
