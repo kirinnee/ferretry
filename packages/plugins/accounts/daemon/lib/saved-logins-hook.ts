@@ -9,6 +9,7 @@
 import type { SavedLoginsProvider } from '@ferretry/core-vault/contract';
 import { z } from 'zod';
 import {
+  OWNER_ONLY_SUMMARY_KEYS,
   AccountIdSchema,
   type AccountList,
   LoginEntryIdSchema,
@@ -59,11 +60,21 @@ const SIGN_IN_KEYS_THE_VAULT_DOES_NOT_READ: ReadonlySet<string> = new Set(['reci
 export class AccountsSavedLogins implements SavedLoginsProvider {
   constructor(private readonly deps: SavedLoginsDeps) {}
 
-  /** The accounts and sign-ins as the Vault reads them: the owner's listing less what only the owner's screens use. */
+  /**
+   * What the Vault is told of the saved accounts: names, sign-ins and which fields exist, and NOTHING of how the owner keeps
+   * them (kind, extra fields, recovery codes, a note: {@link OWNER_ONLY_SUMMARY_KEYS}). The Vault reads the list through its
+   * own strict copy of the shape, so those owner-only parts are left behind here.
+   */
   async listing(): Promise<Pick<AccountList, 'accounts' | 'signIns'>> {
     const { accounts, signIns } = await this.deps.logins.accounts.list();
+    const owned = new Set(OWNER_ONLY_SUMMARY_KEYS);
     return {
-      accounts,
+      accounts: accounts.map(
+        account =>
+          Object.fromEntries(
+            Object.entries(account).filter(([key]) => !owned.has(key)),
+          ) as unknown as AccountList['accounts'][number],
+      ),
       signIns: signIns.map(
         signIn =>
           Object.fromEntries(

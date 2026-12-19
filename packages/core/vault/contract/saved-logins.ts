@@ -12,6 +12,22 @@ import { z } from 'zod';
  * sentences. What the Vault is told is parsed at the Vault's boundary against its own strict schemas (`unknown` here), so
  * a provider that sent a field a ferret may not see would be refused rather than shown.
  */
+/**
+ * THE KEYS OF AN ACCOUNT, as the Vault's own strict schema reads one (`borrowed.ts`). A provider that sends any other key is
+ * refused whole ("Accounts answered a listing Ferretry cannot read"), so Accounts leaves everything else behind. Two tests keep
+ * this list true: the Vault's checks it against its schema, and Accounts' checks its own account summary against it.
+ */
+export const SAVED_ACCOUNT_KEYS: readonly string[] = [
+  'id',
+  'label',
+  'username',
+  'fields',
+  'factors',
+  'signIns',
+  'createdAt',
+  'updatedAt',
+];
+
 export interface SavedLoginsProvider {
   /**
    * Every account and every sign-in, as the owner's listing shows them: names, places, methods and the facts the daemon
