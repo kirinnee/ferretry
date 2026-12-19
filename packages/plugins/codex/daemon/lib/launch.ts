@@ -26,6 +26,8 @@ const CODEX_TIER = { fast: 'priority', standard: 'default' } as const;
 const CODEX_COMPACT_KEY = 'model_auto_compact_token_limit';
 /** Codex's subcommand for continuing a conversation it already has. */
 const CODEX_RESUME = 'resume';
+/** Codex's flag for joining a server that is already running instead of starting its own. */
+const CODEX_REMOTE = '--remote';
 
 /** The launch argument that starts Codex at a reasoning effort. */
 function effortLaunchArguments(effort: string | undefined): readonly string[] {
@@ -63,6 +65,11 @@ export interface CodexLaunchParts {
    * a `-c` key path cannot carry a name with a dot in it.
    */
   readonly mcpServers?: Readonly<Record<string, unknown>>;
+  /**
+   * The address of the app-server this TUI joins (`--remote unix://…`): present exactly for a PROTOCOL launch, whose
+   * pane runs the server (`app-server/launch.ts`). Absent, the argv is the one a typed launch has always had, to the byte.
+   */
+  readonly remote?: string;
   readonly harnessFlags?: readonly string[];
 }
 
@@ -86,6 +93,7 @@ export function buildCodexLaunchArgv(parts: CodexLaunchParts): readonly string[]
   return [
     parts.executable,
     ...(parts.resume === undefined ? [] : [CODEX_RESUME, parts.resume]),
+    ...(parts.remote === undefined ? [] : [CODEX_REMOTE, parts.remote]),
     ...launchFlagsKept(parts.settingsFlags ?? []),
     ...(parts.model === undefined ? [] : startupModelArguments(parts.model)),
     ...effortLaunchArguments(parts.effort),
