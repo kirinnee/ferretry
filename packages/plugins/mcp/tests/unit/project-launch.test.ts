@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { FerretId, FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import {
+  LaunchPartsRefusal,
   LaunchRefusal,
   type LaunchPart,
   type LaunchPartSource,
@@ -745,7 +746,7 @@ describe('a catalog refusal refuses the launch (REG-W1 fail closed)', () => {
     expect(serverParts(await s.launch.parts(spec(SUBFOLDER))).map(part => part.name)).toEqual(['docs']);
   });
 
-  test('an unexpected failure of the catalog is not a refusal sentence: Ferrets gives it the generic one (and a required source is never skipped)', async () => {
+  test('an unexpected failure of the catalog refuses with a sentence that names MCP and carries no error text (and a required source is never skipped)', async () => {
     const launch = new McpLaunchParts({
       client: 'fy',
       items: () => new Map(),
@@ -765,7 +766,10 @@ describe('a catalog refusal refuses the launch (REG-W1 fail closed)', () => {
       () => undefined,
       (error: unknown) => error,
     );
-    expect(caught).toBeInstanceOf(Error);
-    expect(caught).not.toBeInstanceOf(LaunchRefusal);
+    expect(caught).toBeInstanceOf(LaunchPartsRefusal);
+    expect((caught as Error).message).toBe(
+      'The MCP servers for this launch could not be checked, so it was not started.',
+    );
+    expect((caught as Error).message).not.toContain('fixture-private-text');
   });
 });
