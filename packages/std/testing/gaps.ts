@@ -15,6 +15,8 @@
  * blocker any more; the count rides on the same line.
  */
 
+import { sliceClock } from './slice-clock.ts';
+
 /** A p90 needs this many samples before it ignores even one slow one (the calls that make a blocking p90). */
 export const P90_CALLS = 11;
 /** A p99 needs this many samples before it ignores even one slow one (below it the p99 IS the max). */
@@ -40,15 +42,28 @@ export interface GapRun {
   readonly ticks: number;
   /** How many times the work ran. */
   readonly runs: number;
+  /**
+   * How many gaps were STARVED: the host throttled the process's CPU quota or stole the vCPU while they were measured
+   * (see `slice-clock.ts`). Quota throttling is already taken off those gaps; steal is not (it cannot be attributed to
+   * one thread), so a starved gap is a gap the report says was not measured on a calm host.
+   */
+  readonly starved: number;
 }
 
-/** Every gap between 1 ms ticks while `work` runs once, with the final gap (the last tick to the end) counted. */
+/**
+ * Every gap between 1 ms ticks while `work` runs once, with the final gap (the last tick to the end) counted. A gap is
+ * measured on the shared slice clock (`slice-clock.ts`): wall time minus the time the main thread was runnable but
+ * waiting for a core and minus CPU-quota throttling, so a busy or capped runner is not charged to the code, while a
+ * thread that is blocked, spinning or working counts in full. `total` stays plain wall time.
+ */
 export const gapsOf = async (work: () => Promise<unknown>): Promise<GapRun> => {
   const gaps: number[] = [];
-  const started = performance.now();
+  const wallStarted = performance.now();
+  const starvedBefore = sliceClock.starvation().starvedSamples;
+  const started = sliceClock.now();
   let last = started;
   const timer = setInterval(() => {
-    const now = performance.now();
+    const now = sliceClock.now();
     gaps.push(now - last);
     last = now;
   }, 1);
@@ -57,10 +72,11 @@ export const gapsOf = async (work: () => Promise<unknown>): Promise<GapRun> => {
   } finally {
     clearInterval(timer);
   }
-  const end = performance.now();
+  const end = sliceClock.now();
   const ticks = gaps.length;
   gaps.push(end - last);
-  return { gaps, total: end - started, ticks, runs: 1 };
+  const starved = sliceClock.starvation().starvedSamples - starvedBefore;
+  return { gaps, total: performance.now() - wallStarted, ticks, runs: 1, starved };
 };
 
 /** Options for `gapsOfRepeated`. */
@@ -71,6 +87,13 @@ export interface RepeatOptions {
   readonly maxRuns?: number;
 }
 
+/** The one report line for starved gaps (nothing when none): greppable like `perf-warn:`, never blocking. */
+export const starvedNote = (run: GapRun, where: string = askedFrom()): string | undefined => {
+  if (run.starved === 0) return undefined;
+  const taken = sliceClock.starvation();
+  return `perf-note: ${where}: ${run.starved} of ${run.gaps.length} gaps were starved by the host (quota throttling ${taken.throttledMs.toFixed(0)} ms taken off in this process, hypervisor steal ${taken.stealMs.toFixed(0)} ms seen and NOT taken off)`;
+};
+
 /** `gapsOf`, repeated until `minGaps` gaps are in hand (or `maxRuns` is reached): the samples a percentile needs. */
 export const gapsOfRepeated = async (work: () => Promise<unknown>, options: RepeatOptions = {}): Promise<GapRun> => {
   const minGaps = options.minGaps ?? DEFAULT_GAPS;
@@ -79,14 +102,19 @@ export const gapsOfRepeated = async (work: () => Promise<unknown>, options: Repe
   let total = 0;
   let ticks = 0;
   let runs = 0;
+  let starved = 0;
   while (gaps.length < minGaps && runs < maxRuns) {
     const one = await gapsOf(work);
     gaps.push(...one.gaps);
     total += one.total;
     ticks += one.ticks;
+    starved += one.starved;
     runs += 1;
   }
-  return { gaps, total, ticks, runs };
+  const run = { gaps, total, ticks, runs, starved };
+  const note = starvedNote(run, askedFrom());
+  if (note !== undefined) printWarning(note);
+  return run;
 };
 
 /** The repo's percentile: `sorted[floor(n * q)]`, so a p99 is the max until there are 101 samples. */
@@ -235,13 +263,13 @@ export const describeGaps = (gaps: readonly number[], budgetMs: number): string 
 
 /** What a series of timed calls saw, and the last answer, so the test can still check the answer. */
 export interface TimedCalls<T> {
-  /** The wall time of every call, in milliseconds, in order. */
+  /** The time of every call on the shared slice clock (wall minus run-queue wait and quota throttling), in ms, in order. */
   readonly durations: readonly number[];
   /** What the last call returned. */
   readonly last: T;
 }
 
-/** Runs `call` `calls` times (an async call is awaited) and times each one. `call` gets its index. */
+/** Runs `call` `calls` times (an async call is awaited) and times each one on the slice clock. `call` gets its index. */
 export const timeCalls = async <T>(
   call: (index: number) => T | Promise<T>,
   calls: number = P99_CALLS,
@@ -249,9 +277,9 @@ export const timeCalls = async <T>(
   const durations: number[] = [];
   let last: T | undefined;
   for (let index = 0; index < calls; index += 1) {
-    const started = performance.now();
+    const started = sliceClock.now();
     last = await call(index);
-    durations.push(performance.now() - started);
+    durations.push(sliceClock.now() - started);
   }
   return { durations, last: last as T };
 };
@@ -261,9 +289,9 @@ export const timeCallsSync = <T>(call: (index: number) => T, calls: number = P99
   const durations: number[] = [];
   let last: T | undefined;
   for (let index = 0; index < calls; index += 1) {
-    const started = performance.now();
+    const started = sliceClock.now();
     last = call(index);
-    durations.push(performance.now() - started);
+    durations.push(sliceClock.now() - started);
   }
   return { durations, last: last as T };
 };

@@ -41,6 +41,13 @@ interface WardenDeclaredWait {
   readonly peerName?: string;
 }
 
+/** A teammate's declared long work (`fy signal working --for`): not parked, expected quiet until `until`. */
+interface WardenDeclaredWork {
+  readonly since?: string;
+  readonly until: string;
+  readonly why?: string;
+}
+
 /** Per-life-sign timestamps the sus classifiers reason over. */
 export interface WardenLivenessLedger {
   /** The conversation transcript grew. */
@@ -139,6 +146,7 @@ export interface WardenSessionState {
   readonly turnStateAt?: string;
   readonly reason?: string;
   readonly waiting?: WardenDeclaredWait;
+  readonly working?: WardenDeclaredWork;
   readonly quota?: { readonly resetAt?: number };
 }
 
