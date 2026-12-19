@@ -24,6 +24,21 @@ export default manifestFragment({
       args: [ID],
       options: [FILE],
     }),
+    verb('topic autonomy <id> <value>', {
+      summary: 'owner: set own (including merge grant) or ask for this topic',
+      args: [ID, { name: 'value', help: 'own or ask' }],
+      options: [],
+    }),
+    verb('topic pin <id> <text>', {
+      summary: 'owner: pin a suggestion on the topic',
+      args: [ID, { name: 'text', help: 'one line, at most 200 characters' }],
+      options: [],
+    }),
+    verb('topic unpin <id> <pin-id>', {
+      summary: 'owner: remove a pinned suggestion',
+      args: [ID, { name: 'pin-id', help: 'the pinned suggestion id from topic show' }],
+      options: [],
+    }),
     verb('topic ls', { summary: 'list the open topics', args: [], options: [] }),
     verb('topic agenda new', {
       summary: 'create an agenda on a topic: one ask or update, with its first round and action',

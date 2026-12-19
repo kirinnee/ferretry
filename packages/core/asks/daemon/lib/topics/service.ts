@@ -29,6 +29,8 @@ import {
   type TopicActivitySource,
   type WatchActivitySource,
   type TopicBody,
+  TopicBodySchema,
+  requireTopicPreferences,
   type TopicCreate,
   TopicCreateSchema,
   type TopicRead,
@@ -174,12 +176,13 @@ export class TopicsService {
     const by = actorOf(caller, meta.by, 'raise');
     const who = whoOf(by, caller);
     checkRaiseAuthority(who, by, caller);
+    requireTopicPreferences(by, parsed.topic);
     const write: ObjectWrite = {
       kind: 'topic',
       title: parsed.topic.title,
       premise: parsed.topic.premise,
       context: parsed.topic.context,
-      document: { tabs: parsed.topic.tabs },
+      document: { ...projectionOfTopic(parsed.topic), tabs: parsed.topic.tabs },
       topicId: null,
       urgency: parsed.urgency,
     };
@@ -279,11 +282,11 @@ export class TopicsService {
       );
     const id = idText(left.id);
     if (left.title !== words.title || left.why !== words.premise || (left.context ?? '') !== words.context) {
-      const stored = JSON.parse((await this.#object(left.id)).body_json) as { tabs: TopicBody['tabs'] };
+      const stored = JSON.parse((await this.#object(left.id)).body_json) as TopicBody;
       await this.replaceTopic(
         caller,
         id,
-        { etag: etagOf(id, left.version), topic: { ...words, tabs: stored.tabs } },
+        { etag: etagOf(id, left.version), topic: { ...stored, ...words } },
         { requestId: `oneoff:${hash}:topic:v${left.version}`, ...by },
       );
     }
@@ -311,12 +314,13 @@ export class TopicsService {
       parsed.etag,
       async row => {
         requireOwnerOrRaiser(by, row.raiser);
+        requireTopicPreferences(by, parsed.topic, projectionOf(await this.#object(row.id)));
         const write: ObjectWrite = {
           kind: 'topic',
           title: parsed.topic.title,
           premise: parsed.topic.premise,
           context: parsed.topic.context,
-          document: { tabs: parsed.topic.tabs },
+          document: { ...projectionOfTopic(parsed.topic), tabs: parsed.topic.tabs },
           topicId: null,
           urgency: row.urgency,
         };
@@ -466,7 +470,7 @@ export class TopicsService {
       etag: etagOf(idText(row.id), row.version),
       state: row.state === 'archived' ? 'archived' : 'open',
       ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
-      topic: { title: row.title, premise: row.why, context: row.context ?? '', tabs: stored.tabs },
+      topic: TopicBodySchema.parse({ ...stored, title: row.title, premise: row.why, context: row.context ?? '' }),
       agendas: listed.agendas,
       ...(listed.moreClosed === undefined ? {} : { moreClosed: listed.moreClosed }),
     };
@@ -962,7 +966,7 @@ export class TopicsService {
     caller: string,
     by: string,
     ref: AskRef,
-    parsed: TopicReplace,
+    parsed: ReturnType<typeof TopicReplaceSchema.parse>,
     meta: RequestMeta,
   ): Promise<{ readonly etag: string; readonly changed: boolean }> {
     const current = await this.deps.asks.document(by, ref);

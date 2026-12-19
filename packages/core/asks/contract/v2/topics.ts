@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { MAX_AGENDA_FIELDS, type AgendaFormField } from '../snapshot/agenda.ts';
 import { sha256Hex } from '../snapshot/sha256.ts';
 import { AskIdSchema, RaiseKeySchema, type AskId } from './ids.ts';
+import { requireOwner } from './authority.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AnswerInput,
@@ -61,6 +62,11 @@ export const TopicTabSchema = z.strictObject({
 });
 export type TopicTab = z.infer<typeof TopicTabSchema>;
 
+export const TopicPinSchema = z.strictObject({
+  id: z.string().regex(SLUG, 'a pin id is lowercase letters, digits and - (up to 40)'),
+  text: oneLine(200),
+});
+
 /** What a topic says. No type, no action, no stage. */
 export const TopicBodySchema = z
   .strictObject({
@@ -68,8 +74,13 @@ export const TopicBodySchema = z
     premise: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
     context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).default(''),
     tabs: z.array(TopicTabSchema).max(MAX_TOPIC_TABS),
+    /** Absent until the owner answers; readers treat absence as ask. */
+    autonomy: z.enum(['own', 'ask']).optional(),
+    pinned: z.array(TopicPinSchema).max(12).default([]),
   })
   .superRefine((topic, context) => {
+    if (new Set(topic.pinned.map(pin => pin.id)).size !== topic.pinned.length)
+      context.addIssue({ code: 'custom', path: ['pinned'], message: 'pin ids must be unique' });
     const ids = topic.tabs.map(tab => tab.id);
     if (new Set(ids).size !== ids.length)
       context.addIssue({ code: 'custom', path: ['tabs'], message: 'tab ids must be unique' });
@@ -83,15 +94,33 @@ export const TopicBodySchema = z
 export type TopicBody = z.infer<typeof TopicBodySchema>;
 export type TopicBodyInput = z.input<typeof TopicBodySchema>;
 
+/** Owner shortcuts narrow the whole-write route to an owner, even when the requested value is unchanged. */
+export const TOPIC_OWNER_WRITE_HEADER = 'x-fy-topic-owner-write';
+
+type TopicPreferences = Pick<TopicBodyInput, 'autonomy' | 'pinned'>;
+
+/** Effective autonomy is conservative until the owner answers. */
+export const topicAutonomy = (body: TopicPreferences): 'own' | 'ask' => body.autonomy ?? 'ask';
+export const autonomyAnswered = (body: TopicPreferences): boolean => body.autonomy !== undefined;
+
+/** Whole writes may carry the owner's fields unchanged; only the owner may change them, including on create. */
+export function requireTopicPreferences(by: string, written: TopicPreferences, stored: TopicPreferences = {}): void {
+  if (
+    written.autonomy !== stored.autonomy ||
+    JSON.stringify(written.pinned ?? []) !== JSON.stringify(stored.pinned ?? [])
+  )
+    requireOwner(by, 'Changing topic autonomy or pinned suggestions');
+}
+
 /** A topic is created without an etag and replaced with the one it read: PUT the whole document. */
 export const TopicCreateSchema = z.strictObject({
   topic: TopicBodySchema,
   urgency: z.number().int().min(0).max(3).default(1),
 });
-export type TopicCreate = z.infer<typeof TopicCreateSchema>;
+export type TopicCreate = z.input<typeof TopicCreateSchema>;
 
 export const TopicReplaceSchema = z.strictObject({ etag: WriteEtagSchema, topic: TopicBodySchema });
-export type TopicReplace = z.infer<typeof TopicReplaceSchema>;
+export type TopicReplace = z.input<typeof TopicReplaceSchema>;
 
 // ─── agenda ───────────────────────────────────────────────────────────────────────────────────────────────────
 

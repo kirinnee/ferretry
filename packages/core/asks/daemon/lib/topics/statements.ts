@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import type { Statement } from '@ferretry/kernel/worker-db';
-import type { RaiseParsed } from '../../../contract/v2/index.ts';
+import type { TopicBody, RaiseParsed } from '../../../contract/v2/index.ts';
 import type { Plan } from '../store/queries.ts';
 import { MAX_VERSIONS, insertAsk, insertKey } from '../store/statements.ts';
 import { summaryOf } from '../store/rows.ts';
@@ -239,21 +239,30 @@ export interface ObjectDb {
  * with, kept in the item's own `ask_objects` row (no topic, no action: it is no agenda and no topic, only the projection), so the
  * next read of the item as a topic gives the accepted document back.
  */
-export interface ProjectedTab {
+interface ProjectedTab {
   readonly id: string;
   readonly title: string;
   readonly type: string;
 }
 
+export interface TopicProjection {
+  readonly tabs: readonly ProjectedTab[];
+  readonly autonomy?: TopicBody['autonomy'];
+  readonly pinned: TopicBody['pinned'];
+}
+
 /** The projection an object row holds (none when the item was never written whole as a topic). */
-export const projectionOf = (object: Pick<ObjectDb, 'body_json'> | undefined): readonly ProjectedTab[] =>
-  object === undefined ? [] : (JSON.parse(object.body_json) as { tabs: readonly ProjectedTab[] }).tabs;
+export const projectionOf = (object: Pick<ObjectDb, 'body_json'> | undefined): TopicProjection => {
+  const stored: Omit<TopicProjection, 'pinned'> & Partial<Pick<TopicProjection, 'pinned'>> =
+    object === undefined ? { tabs: [] } : JSON.parse(object.body_json);
+  return { ...stored, pinned: stored.pinned ?? [] };
+};
 
 /** Records the projection of an old item, replacing the one before. */
-export const writeProjection = (id: number, tabs: readonly ProjectedTab[], at: string): Statement => ({
+export const writeProjection = (id: number, projection: TopicProjection, at: string): Statement => ({
   sql: `INSERT INTO ask_objects (ask_id, topic_id, body_json, updated_at) VALUES (?, NULL, ?, ?)
         ON CONFLICT (ask_id) DO UPDATE SET body_json = excluded.body_json, updated_at = excluded.updated_at`,
-  params: [id, JSON.stringify({ tabs }), at],
+  params: [id, JSON.stringify(projection), at],
   expectChanges: 1,
 });
 

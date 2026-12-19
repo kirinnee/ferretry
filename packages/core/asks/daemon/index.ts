@@ -25,6 +25,7 @@ import {
 import { OutboxDrainer } from './lib/drainer.ts';
 import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
+import { TopicFieldsService } from './lib/topics/fields.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
 import { topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
@@ -87,6 +88,13 @@ export default implementDaemon(manifest, {
       clock: { now },
       publish: { changed: payload => kernel.events.publish(AsksChangedV2, payload) },
       activity: ((key: 'board' | 'loops') => hooks.provider(TopicActivity, key)) as TopicsServiceDeps['activity'],
+    });
+    const fields = new TopicFieldsService({
+      store,
+      topics,
+      asks: v2,
+      clock: { now },
+      publish: { changed: payload => kernel.events.publish(AsksChangedV2, payload) },
     });
     const drainer = new OutboxDrainer({
       store,
@@ -163,6 +171,9 @@ export default implementDaemon(manifest, {
           ...v2.view(needer.id),
           oneOff: input => topics.oneOff(needer.id, input),
           touchTopic: topic => topics.touch(topic),
+          topicFields: topic => fields.topicFields(topic),
+          setTopicAutonomy: (topic, autonomy, proof, meta) =>
+            fields.setTopicAutonomy(needer.id, topic, autonomy, proof, meta),
         })),
       },
     };

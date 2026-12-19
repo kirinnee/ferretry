@@ -76,4 +76,6 @@ export const ASKS_SCHEMA: readonly string[] = [
   // The topics, by state: what the pruning job and a topic list walk (never the whole of `asks`).
   "CREATE INDEX asks_topics ON asks (state, id) WHERE kind = 'topic'",
   'CREATE INDEX ask_objects_verify ON ask_objects (ask_id) WHERE verify_pending IS NOT NULL',
+  // Owner answers remain consumed after the request ledger is swept: old answers never restore a revoked grant.
+  'CREATE TABLE ask_topic_autonomy_answers (answer_id TEXT PRIMARY KEY, caller TEXT NOT NULL, topic_id INTEGER NOT NULL, autonomy TEXT NOT NULL)',
 ];

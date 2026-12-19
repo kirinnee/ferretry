@@ -26,6 +26,10 @@ gets one `--kind info` item holding the answer (premise = the question, ask or b
 open); a follow-up edits that item rather than adding another. `fy agenda done` on a question the owner has not
 answered asks for `--reason`, and the item reads as **withdrawn**, never as answered.
 
+## Topic autonomy and pinned suggestions
+
+The owner sets a topic's autonomy with `fy topic autonomy A12 own|ask`. `own` grants the topic's lead permission to keep working and merge; `ask` asks each time. An absent autonomy field means unanswered and behaves as `ask`. The owner can keep up to twelve suggestions with `fy topic pin A12 "text"` and remove one with `fy topic unpin A12 <pin-id>`. The fields travel in the whole document printed by `fy topic show A12 --yaml` and accepted by `fy topic put`; ferrets may preserve them but cannot change them.
+
 ## One channel per topic
 
 **An agenda is one channel of the owner's attention: one context they switch into.** Everything in it is something

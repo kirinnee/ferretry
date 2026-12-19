@@ -10,7 +10,7 @@ import type {
 } from '../../../contract/v2/index.ts';
 import { AskDocumentSchema, etagOf } from '../../../contract/v2/index.ts';
 import { type AskDb, idText, waitingOf } from '../store/rows.ts';
-import type { ProjectedTab } from './statements.ts';
+import type { TopicProjection } from './statements.ts';
 
 /**
  * EXISTING ITEMS READ AS THE TWO OBJECTS (no row is rewritten; the old rows are read through these parse steps):
@@ -46,11 +46,15 @@ const slug = (text: string, taken: ReadonlySet<string>): string => {
 export function existingTopic(
   row: AskDb,
   document: Pick<AskDocument, 'tabs'>,
-  projection: readonly ProjectedTab[] = [],
+  projection: TopicProjection = { tabs: [], pinned: [] },
 ): TopicBody {
-  const written = document.tabs.map((tab, at) => (projection[at]?.title === tab.name ? projection[at] : undefined));
+  const written = document.tabs.map((tab, at) =>
+    projection.tabs[at]?.title === tab.name ? projection.tabs[at] : undefined,
+  );
   const taken = new Set(written.flatMap(tab => (tab === undefined ? [] : [tab.id])));
   return {
+    ...(projection.autonomy === undefined ? {} : { autonomy: projection.autonomy }),
+    pinned: projection.pinned,
     title: row.title,
     premise: row.why,
     context: row.context ?? '',
@@ -65,8 +69,11 @@ export function existingTopic(
 }
 
 /** What a whole write of a topic gives the tabs of an old item: each tab's id, title and type as accepted. */
-export const projectionOfTopic = (topic: TopicBody): readonly ProjectedTab[] =>
-  topic.tabs.map(tab => ({ id: tab.id, title: tab.title, type: tab.type }));
+export const projectionOfTopic = (topic: TopicBody): TopicProjection => ({
+  ...(topic.autonomy === undefined ? {} : { autonomy: topic.autonomy }),
+  pinned: topic.pinned,
+  tabs: topic.tabs.map(tab => ({ id: tab.id, title: tab.title, type: tab.type })),
+});
 
 /** The action an old kind implies: a notice and a task are "got it", a question with options is a choice, a form is a form. */
 function existingAction(row: AskDb): AgendaAction {

@@ -4,6 +4,9 @@ import {
   AgendaReplyInputSchema,
   MAX_OBJECT_FILE_BYTES,
   TopicCreateSchema,
+  TopicBodySchema,
+  TOPIC_OWNER_WRITE_HEADER,
+  type TopicRead,
   TopicReplaceSchema,
 } from '@ferretry/core-asks/contract/v2';
 import { documentYaml, readConfigText } from '@ferretry/std/yaml';
@@ -36,6 +39,7 @@ export class TopicsController {
   constructor(
     private readonly client: TopicsClient,
     private readonly io: TopicsIo,
+    private readonly owner = true,
   ) {}
 
   async newTopic(file: string | undefined): Promise<void> {
@@ -59,6 +63,28 @@ export class TopicsController {
   async putTopic(id: string, file: string | undefined): Promise<void> {
     const document = await this.#document(file, `topic put ${id} --file <path | ->`);
     this.#put(id, await this.#send('PUT /v1/topics/:id', this.#parse(TopicReplaceSchema, document, file), { id }));
+  }
+
+  /** Owner shortcuts still read and PUT the whole topic with its etag. */
+  async changeTopic(id: string, change: 'autonomy' | 'pin' | 'unpin', value: string): Promise<void> {
+    if (!this.owner)
+      throw new Error("Topic autonomy and pinned suggestions are the owner's; a ferret may not change them.");
+    const read = (await this.client.call('GET /v1/topics/:id', { params: { id } })) as TopicRead;
+    const body = TopicBodySchema.parse(read.topic);
+    if (change === 'unpin' && !body.pinned.some(pin => pin.id === value))
+      throw new Error(`no pinned suggestion ${value} on ${id}`);
+    const topic =
+      change === 'autonomy'
+        ? { ...body, autonomy: value }
+        : {
+            ...body,
+            pinned:
+              change === 'unpin'
+                ? body.pinned.filter(pin => pin.id !== value)
+                : [...body.pinned, { id: `pin-${crypto.randomUUID().slice(0, 8)}`, text: value }],
+          };
+    const written = this.#parse(TopicReplaceSchema, { etag: read.etag, topic }, undefined);
+    this.#put(id, await this.#send('PUT /v1/topics/:id', written, { id }, true));
   }
 
   async listTopics(): Promise<void> {
@@ -184,9 +210,13 @@ export class TopicsController {
     route: string,
     body: unknown,
     params?: Record<string, string>,
+    ownerOnly = false,
   ): Promise<{ readonly id?: string; readonly etag?: string; readonly changed?: boolean; readonly until?: string }> {
     // One id per call, on every send of it: the daemon applies a request once per id.
-    const headers = { 'x-fy-request-id': crypto.randomUUID() };
+    const headers = {
+      'x-fy-request-id': crypto.randomUUID(),
+      ...(ownerOnly ? { [TOPIC_OWNER_WRITE_HEADER]: '1' } : {}),
+    };
     return (await this.client.call(route, { ...(params === undefined ? {} : { params }), body, headers })) as never;
   }
 

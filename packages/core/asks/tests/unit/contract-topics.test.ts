@@ -6,6 +6,9 @@ import {
   AgendaReplyInputSchema,
   RaiseInputSchema,
   TopicBodySchema,
+  topicAutonomy,
+  autonomyAnswered,
+  requireTopicPreferences,
   TopicCreateSchema,
   answerOfReply,
   currentAction,
@@ -267,4 +270,36 @@ test('an optional field is checked for its shape and every member first: only an
   expect(reply({ region: '' })).toContain('takes a list');
   expect(reply({ size: [] })).toContain('takes one answer');
   expect(reply({ size: ['S'] })).toContain('takes one answer');
+});
+
+test('topic autonomy distinguishes unanswered from ask, while pins default and remain bounded', () => {
+  const old = { title: 'T', premise: 'P', tabs: [] };
+  const body = TopicBodySchema.parse(old);
+  expect(body.pinned).toEqual([]);
+  expect(body).not.toHaveProperty('autonomy');
+  expect(topicAutonomy(body)).toBe('ask');
+  expect(autonomyAnswered(body)).toBe(false);
+  for (const autonomy of ['own', 'ask'] as const) {
+    const answered = TopicBodySchema.parse({ ...old, autonomy });
+    expect(topicAutonomy(answered)).toBe(autonomy);
+    expect(autonomyAnswered(answered)).toBe(true);
+  }
+  expect(TopicBodySchema.safeParse({ ...old, autonomy: 'yes' }).success).toBe(false);
+  const pin = { id: 'idea', text: 'Keep this suggestion' };
+  expect(TopicBodySchema.parse({ ...old, pinned: [pin] }).pinned).toEqual([pin]);
+  for (const pinned of [
+    [pin, pin],
+    Array.from({ length: 13 }, (_, i) => ({ ...pin, id: `p-${i}` })),
+    [{ ...pin, id: 'Bad' }],
+    [{ ...pin, text: 'a\nb' }],
+    [{ ...pin, text: '' }],
+    [{ ...pin, text: 'x'.repeat(201) }],
+    [{ ...pin, text: 'a\u0000b' }],
+  ])
+    expect(TopicBodySchema.safeParse({ ...old, pinned }).success).toBe(false);
+  expect(() => requireTopicPreferences('f1', { pinned: [] })).not.toThrow();
+  expect(() => requireTopicPreferences('host', { autonomy: 'own', pinned: [pin] })).not.toThrow();
+  expect(() => requireTopicPreferences('f1', { autonomy: 'ask' })).toThrow('owner');
+  expect(() => requireTopicPreferences('f1', { pinned: [pin] })).toThrow('owner');
+  expect(() => requireTopicPreferences('f1', {}, { autonomy: 'own' })).toThrow('owner');
 });
