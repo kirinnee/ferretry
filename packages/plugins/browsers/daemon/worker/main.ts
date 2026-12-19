@@ -1,3 +1,4 @@
+import { inputLocatorOf } from './adapters/input-locator.ts';
 /**
  * The machine's agent-browser worker: a PROCESS of its own (lead decision, port-browsers r1 — today's
  * `bin/browser-worker.ts`), because Playwright's CDP WebSocket upgrade never completes under Bun's `node:http`
@@ -40,8 +41,6 @@ import {
   type BrowserContext,
   type CDPSession,
   chromium as stockChromium,
-  type ElementHandle,
-  type Locator,
   type Page,
   type WebSocket,
 } from 'playwright-core';
@@ -60,10 +59,7 @@ import {
   type InputablePage,
   type InputCdpSession,
   InputFrameSessions,
-  type InputHandle,
-  type InputLocator,
   type InputSubject,
-  playwrightNodeOf,
 } from '../target/lib/fields.ts';
 import { NavigationLedger, type NavigationSource, NavigationTotalsLedger } from '../target/lib/navigation-evidence.ts';
 import { watchNavigationDocuments } from './navigation-documents.ts';
@@ -664,31 +660,6 @@ async function challengeOf(page: Page): Promise<{ challenge?: { provider: string
   }
 }
 
-function inputHandleOf(handle: ElementHandle): InputHandle {
-  return {
-    ownerFrame: async () => await handle.ownerFrame(),
-    describe: async () => await playwrightNodeOf(handle),
-    boundingBox: async () => await handle.boundingBox(),
-    isVisible: async () => await handle.isVisible(),
-    dispose: async () => await handle.dispose(),
-  };
-}
-
-function inputLocatorOf(locator: Locator): InputLocator {
-  return {
-    first: () => inputLocatorOf(locator.first()),
-    nth: index => inputLocatorOf(locator.nth(index)),
-    count: async () => await locator.count(),
-    // What a read of the page could show: its text and its accessibility tree, read by Playwright in its own world (readInputText).
-    innerText: async options => await locator.innerText(options),
-    ariaSnapshot: async options => await locator.ariaSnapshot(options),
-    elementHandle: async options => {
-      const handle = await locator.elementHandle(options);
-      return handle === null ? null : inputHandleOf(handle);
-    },
-  };
-}
-
 /** The page as the input bridge sees it: Playwright for the element, DevTools for the node. */
 /**
  * Each page's navigation history (`registerPage`): fed by DevTools' frame events and Playwright's mirror of them, kept for
@@ -787,7 +758,8 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
     listed.map(async item => {
       const identity = {
         id: pageId(item),
-        ...(incognito.has(item) ? { incognito: true } : {}),
+        // Popups inherit their throwaway context too; they must never acquire the shared profile's login scope.
+        incognito: item.context() !== requireContext(),
         ...(openers.has(item) ? { openerId: openers.get(item) } : {}),
       };
       try {
@@ -836,7 +808,16 @@ async function acted(page: Page, extra: Readonly<Record<string, unknown>> = {}):
   try {
     status = await snapshot(page, safe ? (capture.masks(page).data(extra) as Record<string, unknown>) : {});
   } catch {
-    return withheldPageStatus(pageId(page), livePages().slice(0, MAX_PAGES).map(pageId));
+    return withheldPageStatus(
+      pageId(page),
+      livePages()
+        .slice(0, MAX_PAGES)
+        .map(item => ({
+          id: pageId(item),
+          incognito: item.context() !== requireContext(),
+          ...(openers.has(item) ? { openerId: openers.get(item) } : {}),
+        })),
+    );
   }
   return {
     ...status,

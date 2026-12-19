@@ -138,6 +138,19 @@ describe('the New ferret where-it-works panel', () => {
     expect(rows(view)).toHaveLength(0);
   });
 
+  it('does not offer an archived project, and opens on Folder when it was the only one', async () => {
+    const archived = { ...SECOND, archivedAt: '2026-12-17T10:00:00.000Z' };
+    const view = await draw([PROJECT, archived]);
+    await settleUntil(() => q(view, '[data-where-project-trigger]') !== null, 'the project dropdown', interact);
+    await interact(() => trigger(view).dispatchEvent(clickEvent()));
+    expect(rows(view).map(row => row.querySelector('button[title]')?.textContent)).toEqual(['ferretry/work/ferretry']);
+    await open?.unmount();
+    open = null;
+    const only = await draw([archived]);
+    await settleUntil(() => q(only, '[data-new-ferret-where-switch]') !== null, 'the choice', interact);
+    expect(switchButton(only, 'Folder').getAttribute('aria-checked')).toBe('true');
+  });
+
   it('searches the projects by name, folder or repository', async () => {
     const view = await draw([PROJECT, SECOND]);
     await settleUntil(() => q(view, '[data-where-project-trigger]') !== null, 'the project dropdown', interact);

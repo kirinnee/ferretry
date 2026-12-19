@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -126,7 +127,7 @@ async function world(options: { held: Record<string, string>; secretEnv?: Record
   runtimes.setProfiles([], [{ runtime: RUNTIME, profile: 'full', mcp: ['lint'], skills: [] }]);
   const h = await testHost({
     plugins: [mcp],
-    fakes: { ferrets, vault, sealed: new FakeSealedDocuments() },
+    fakes: { asks: new StubAsksV2(), ferrets, vault, sealed: new FakeSealedDocuments() },
     uses: { runtimes },
     config: {
       mcp: {

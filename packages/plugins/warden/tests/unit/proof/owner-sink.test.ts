@@ -233,6 +233,7 @@ describe('what the owner-path checker sees', () => {
 const moverOver = (options: { readonly broken?: boolean } = {}): AutoMoveBasePorts => {
   let memory: unknown;
   return {
+    approvals: async () => ({ open: 0, rejected: false }),
     facts: async () => {
       if (options.broken === true) throw new Error('the fleet could not be read');
       return facts({
@@ -294,6 +295,7 @@ describe('the ports the sink hands the services', () => {
     // Arrange
     const sink = new OwnerSink();
     const moverPorts = sink.autoMovePorts({
+      approvals: async () => ({ open: 0, rejected: false }),
       facts: async () => facts({}),
       ownerHold: async () => undefined,
       blockingJobs: async () => [],

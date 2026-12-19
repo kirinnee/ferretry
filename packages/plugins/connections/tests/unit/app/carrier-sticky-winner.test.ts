@@ -12,7 +12,8 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { ActiveCarrierCard } from '../../../app/features/carrier/active-carrier-card.tsx';
 import type { BrowserSocket } from '../../../app/adapters/browser-relay-dial.ts';
-import { RACE_JOIN_CAP_MS } from '../../../app/carriers/router.ts';
+import { RELAY_SESSION_DEADLINE_MS } from '../../../app/carriers/carrier-socket.ts';
+import { RACE_JOIN_CAP_MS, raceHeadStartMs } from '../../../app/carriers/router.ts';
 import type { CarrierPreference } from '../../../app/lib/carrier-preference.ts';
 import { MachineRttLog } from '../../../app/lib/machine-rtt.ts';
 import type { ScriptedHost } from '../../support/browser-network.ts';
@@ -189,6 +190,43 @@ describe('the first race decides, and every later walk on the page uses that win
     expect(hostsOf(r.network.dialled.slice(before))).toEqual([TUNNEL_HOST]);
     expect(headStarts(r)).toBe(startsBefore);
     r.fx.layer.close();
+  });
+
+  test('Auto: a direct frame followed by a close before acceptance still continues into the tunnel/relay race', async () => {
+    // Arrange: direct sends the rendezvous ready frame, then closes on the first handshake frame.
+    const tunnelDialled = Promise.withResolvers<void>();
+    const { r, ask } = await page(
+      {
+        [DIRECT_HOST]: { kind: 'carries', carrier: 'direct', dropAfterFrames: 1 },
+        [TUNNEL_HOST]: { kind: 'silent' },
+        [RELAY_HOST]: carries('relay'),
+      },
+      {
+        preference: 'auto',
+        chosen: true,
+        published: [{ kind: 'direct', url: DIRECT }, ...PUBLISHED],
+        openSocket: network => url => {
+          const socket = network.openSocket(url);
+          if (new URL(url).host === TUNNEL_HOST) tunnelDialled.resolve();
+          return socket;
+        },
+      },
+    );
+    try {
+      // Act: the shell opens a replacement session on the same walk after the unsent direct close.
+      const actual = ask();
+      await Promise.race([tunnelDialled.promise, actual]);
+
+      // Assert: the continued walk races, and the healthy relay carries without a join-cap timeout.
+      expect(hostsOf(r.network.dialled)).toEqual([DIRECT_HOST, TUNNEL_HOST]);
+      r.timers.fireExactly(HEAD_START_MS);
+      expect(await actual).toBe(200);
+      expect(hostsOf(r.network.dialled)).toEqual([DIRECT_HOST, TUNNEL_HOST, RELAY_HOST]);
+      expect(carriedOver(r.fx)).toEqual(['/v1/carriers relay']);
+      expect(r.network.records(DIRECT_HOST)).toEqual([]);
+    } finally {
+      r.fx.layer.close();
+    }
   });
 
   test('a walk that waited on a race that never ended stops waiting, and races on its own', async () => {
@@ -424,5 +462,102 @@ describe('choices that have nothing to race are unchanged', () => {
     expect(await relayOnly.ask()).toBe(200);
     expect(hostsOf(relayOnly.r.network.dialled)).toEqual([RELAY_HOST, RELAY_HOST]);
     relayOnly.r.fx.layer.close();
+  });
+});
+
+describe('a race that ends undecided lets the walks behind it go at once', () => {
+  test('the lead session is closed mid-race: the waiting walk races now, not after the join cap', async () => {
+    const { r } = await page({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: carries('relay') });
+    const streams = await r.connect();
+    const requests = await r.connect();
+    // The first walk is a stream (a terminal, a feed); the shell leaves it before the race has an answer.
+    const lead = streams?.socket('/v1/carriers/stream', { onFrame: () => undefined, onClose: () => undefined });
+    await pause();
+    const second = requests?.request(request).then(
+      answer => answer.status,
+      (error: unknown) => (error instanceof Error ? error.message : String(error)),
+    );
+    await pause();
+    // One race is running; the second walk waits on it.
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST]);
+    expect(r.timers.pending.map(timer => timer.ms)).toContain(RACE_JOIN_CAP_MS);
+
+    lead?.close();
+    await pause();
+    // The walk behind it did not wait out the cap: it is the race now, on its own tunnel dial.
+    expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, TUNNEL_HOST]);
+    r.timers.fireExactly(HEAD_START_MS);
+    expect(await second).toBe(200);
+    r.fx.layer.close();
+  });
+});
+
+describe('an ended walk cannot become the next race lead', () => {
+  test('the lead and its first waiter close in the same tick: the third walk races at once', async () => {
+    // Arrange: one race, a waiting stream, then a waiting request.
+    const { r } = await page({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: carries('relay') });
+    const streams = await r.connect();
+    const requests = await r.connect();
+    const events = { onFrame: () => undefined, onClose: () => undefined };
+    const lead = streams?.socket('/v1/carriers/stream', events);
+    await pause();
+    const waiter = streams?.socket('/v1/carriers/stream', events);
+    const third = requests?.request(request).then(
+      answer => answer.status,
+      () => undefined,
+    );
+    await pause();
+    try {
+      expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST]);
+      expect(r.timers.pending.filter(timer => timer.ms === RACE_JOIN_CAP_MS)).toHaveLength(2);
+
+      // Act: both ended hooks run before either waiting walk resumes.
+      lead?.close();
+      waiter?.close();
+      await pause();
+
+      // Assert: the ended waiter cannot strand the request behind a race nobody will dial.
+      expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST, TUNNEL_HOST]);
+      r.timers.fireExactly(HEAD_START_MS);
+      expect(await third).toBe(200);
+    } finally {
+      lead?.close();
+      waiter?.close();
+      r.fx.layer.close();
+    }
+  });
+
+  test('a session closes while the join checks the sticky winner: the next walk races at once', async () => {
+    // Arrange: start a socket directly so no session handshake adds microtasks to the join.
+    const { r, ask } = await page({ [TUNNEL_HOST]: { kind: 'silent' }, [RELAY_HOST]: carries('relay') });
+    const lead = r.router.dial(r.daemon)({
+      onBinary: () => undefined,
+      onText: () => undefined,
+      onClose: () => undefined,
+    });
+    try {
+      // Act: candidates has checked the sticky winner; joinRace is awaiting its own check.
+      await Promise.resolve();
+      lead.close(1000, 'the browser closed this session');
+      await pause();
+      expect(r.network.dialled).toEqual([]);
+      const next = ask();
+      await pause();
+
+      // Assert: the ended socket did not leave an orphaned flight for the next walk to join.
+      expect(hostsOf(r.network.dialled)).toEqual([TUNNEL_HOST]);
+      expect(r.timers.pending.filter(timer => timer.ms === RACE_JOIN_CAP_MS)).toHaveLength(0);
+      r.timers.fireExactly(HEAD_START_MS);
+      expect(await next).toBe(200);
+    } finally {
+      lead.close(1000, 'the browser closed this session');
+      r.fx.layer.close();
+    }
+  });
+});
+
+describe('the join cap outlasts the longest race', () => {
+  test('is longer than the longest head start plus the relay leg’s own deadline', () => {
+    expect(RACE_JOIN_CAP_MS).toBeGreaterThan(raceHeadStartMs(Number.MAX_SAFE_INTEGER) + RELAY_SESSION_DEADLINE_MS);
   });
 });
