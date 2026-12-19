@@ -968,7 +968,12 @@ export class BoardService {
    * notes and the moves they trigger, as ONE daemon write. The nudges are handed back for the watcher to
    * send, because who hears them is not the board's to decide.
    */
-  async recordPullRequests(id: TaskId, update: PrUpdate, seen?: number): Promise<PrUpdateOutcome> {
+  async recordPullRequests(
+    id: TaskId,
+    update: PrUpdate,
+    seen?: number,
+    options: { readonly deferSettle?: boolean } = {},
+  ): Promise<PrUpdateOutcome> {
     const caller: BoardCaller = { kind: 'daemon' };
     // Named by the edge: the update built from the task as read (`seen` = its revision), applied twice, is one write.
     // archived: skip — a Work task's stage change waits for the unarchive (the typed skip; a later poll tries again). A card without Work still
@@ -981,12 +986,13 @@ export class BoardService {
       async current => {
         const boardTask = this.requireCard(current, id);
         if (boardTask.work !== undefined) await refuseArchived(this.ports.archived, boardTask.projectId);
-        const context = await this.context(boardTask, caller);
+        const context = await this.context(boardTask, caller, undefined, [], false);
         const applied = await githubUpdated(boardTask, update, context, this.ports);
         const task = applied.task === null ? null : requireValidTask(applied.task);
         return { task, result: { ...applied, task } };
       },
       'skip',
+      options.deferSettle === true,
     );
     if (outcome.task !== null) await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
     return outcome;
@@ -1604,14 +1610,15 @@ export class BoardService {
     ifReplayed: T,
     decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
     archived: DaemonArchived,
+    inSection = false,
   ): Promise<T> {
     // 'refuse': the write is turned away. 'maintain': it lands. 'skip': it lands, but a refusal `decide` raises is the typed skip, answered `ifReplayed`.
     const options: WriteOptions = { archived: archived === 'refuse' ? 'refuse' : 'maintain' };
     const attempt = async (): Promise<T> => {
-      if (key === undefined) return await this.write(id, decide, undefined, options);
+      if (key === undefined) return await this.write(id, decide, undefined, options, inSection);
       let replayed = false;
       const stamp = daemonStamp(key, asked, () => (replayed = true));
-      const result = await this.write(id, decide, stamp, options);
+      const result = await this.write(id, decide, stamp, options, inSection);
       return replayed ? ifReplayed : result;
     };
     return archived === 'skip' ? await skipArchived(attempt, ifReplayed) : await attempt();

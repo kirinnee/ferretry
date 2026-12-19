@@ -649,3 +649,38 @@ describe('BoardService.recordPullRequests', () => {
     should([...snapshot.laneSets.keys()]).deepEqual([PROJECT]);
   });
 });
+
+describe('BoardService.recordPullRequests: what one write reads of the board', () => {
+  /** A store that counts the whole-board scans (`read`) a write makes. */
+  class CountingStore extends MemoryBoardStore {
+    scans = 0;
+    override async read(...parameters: Parameters<MemoryBoardStore['read']>): ReturnType<MemoryBoardStore['read']> {
+      this.scans += 1;
+      return await super.read(...parameters);
+    }
+  }
+  const closed = update({ observed: [observed({ state: 'closed' })] });
+  const board = (): CountingStore => {
+    const others = Array.from({ length: 200 }, (_, at) => boardTask({ id: `F${at + 10}`, laneId: 'review' }));
+    return new CountingStore([withPr({ state: 'open', polledAt: NOW }, { laneId: 'review' }), ...others]);
+  };
+
+  it('should scan no board to judge one task, on a board of two hundred', async () => {
+    const store = board();
+    await new BoardService(world({ store })).recordPullRequests('F1', closed, undefined, { deferSettle: true });
+    should(store.scans).equal(0);
+    should(store.writes).have.length(1);
+  });
+
+  it('should settle the clash queue after the write unless the caller defers it, and once when it settles later', async () => {
+    const settled = board();
+    await new BoardService(world({ store: settled })).recordPullRequests('F1', closed);
+    should(settled.scans).be.above(0);
+    const deferred = board();
+    const service = new BoardService(world({ store: deferred }));
+    await service.recordPullRequests('F1', closed, undefined, { deferSettle: true });
+    should(deferred.scans).equal(0);
+    await service.settleAfterWrite();
+    should(deferred.scans).equal(1);
+  });
+});

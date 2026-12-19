@@ -1,10 +1,15 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
-import { GitHubWatcher, UnfiledRefiler } from '../../../daemon/lib/github/index.ts';
+import {
+  GitHubWatcher,
+  MAX_PRS_PER_QUERY,
+  MAX_REPOSITORIES_PER_TICK,
+  UnfiledRefiler,
+} from '../../../daemon/lib/github/index.ts';
 import { boardTask, FakeLanes, ferretActor, lanes, NOW, PROJECT, world } from '../../unit/board/support.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
-import { answer, prNode, prUrl } from '../../unit/github/support.ts';
+import { answer, askedNumbers, prNode, prUrl } from '../../unit/github/support.ts';
 import { GapTally } from '@ferretry/std/testing/gaps';
 
 /**
@@ -72,12 +77,12 @@ const stored = (index: number) => {
   });
 };
 
-/** GitHub's answer for one repository: every PR open, which every task's `unknown` link learns from, so EVERY task writes. */
-const everyPullRequest = (repo: string): string => {
-  const prs: Record<number, unknown> = {};
-  for (let number = 1; number <= numberOf(TASKS); number += 1) prs[number] = prNode(number, { repo });
-  return answer({ prs });
-};
+/**
+ * GitHub's answer for one repository: the PRs the query names (at most MAX_PRS_PER_QUERY of them), each open, which the task's
+ * `unknown` link learns from, so every task asked about writes.
+ */
+const answerTo = (repo: string, args: readonly string[]): string =>
+  answer({ prs: Object.fromEntries(askedNumbers(args).map(number => [number, prNode(number, { repo })])) });
 
 const rigs: BoardDbRig[] = [];
 afterEach(async () => {
@@ -90,7 +95,7 @@ const rigged = async (): Promise<BoardDbRig> => {
 };
 
 describe('the watcher tick on a 3,600-card board', () => {
-  it('should never run one synchronous slice of 100 ms or more while it writes every card', async () => {
+  it('should never run one synchronous slice of 100 ms or more while it writes every card its poll covered', async () => {
     const store = (await rigged()).store;
     for (let index = 0; index < TASKS; index += 1) {
       const task = stored(index);
@@ -107,6 +112,7 @@ describe('the watcher tick on a 3,600-card board', () => {
         await yieldToLoop();
         return await service.recordPullRequests(...args);
       },
+      settle: async () => await service.settleAfterWrite(),
       act: async (...args: Parameters<BoardService['act']>) => await service.act(...args),
     };
     const gh = {
@@ -114,7 +120,7 @@ describe('the watcher tick on a 3,600-card board', () => {
         await yieldToLoop();
         const owner = args.find(arg => arg.startsWith('owner='))?.slice('owner='.length);
         const name = args.find(arg => arg.startsWith('name='))?.slice('name='.length);
-        return { kind: 'ok' as const, stdout: everyPullRequest(`${String(owner)}/${String(name)}`) };
+        return { kind: 'ok' as const, stdout: answerTo(`${String(owner)}/${String(name)}`, args) };
       },
     };
     const copies = { repositoryOf: async () => null, branchOf: async () => null };
@@ -168,7 +174,8 @@ describe('the watcher tick on a 3,600-card board', () => {
     sampling = false;
     await sampler;
 
-    should(report.written.length).equal(TASKS);
+    // One tick polls at most MAX_REPOSITORIES_PER_TICK repositories, each for at most MAX_PRS_PER_QUERY PRs (the rest wait for their next poll).
+    should(report.written.length).equal(MAX_REPOSITORIES_PER_TICK * MAX_PRS_PER_QUERY);
     console.log(`watcher-stall: ${slices.describe(MAX_SLICE_MS)} (CPU ms)`);
     should(slices.problems(MAX_SLICE_MS)).eql([]);
   }, 120_000);

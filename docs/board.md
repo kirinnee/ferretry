@@ -1445,6 +1445,12 @@ PR, and every ten minutes otherwise, and after `gh` is missing or signed out. Ev
 and reconciles the task against it, PRs that can no longer change included, so a lane set that gains a lane (the
 boot migrations) moves its tasks on the first tick after boot, with no call to GitHub.
 
+A tick that writes many tasks costs by what it writes, not by the size of the board: each write judges its task by its neighbourhood (the
+task, its parents, children and dependencies; never the whole open board), and the clash queue is settled ONCE, after the tick's last
+write (`recordPullRequests` takes `deferSettle`, the watcher's `settle()` follows), where settling after every write read the whole open board
+once per task. One query asks about at most 50 PRs of a repository and a tick polls at most 8 repositories, so a tick writes at most 400
+tasks; the rest follow on the next ticks (`tests/perf/github`).
+
 ## The `work` block: a task's stage, and the lane that follows it
 
 A task may carry one optional `work` block (Work 5.0). It holds the facts the task model decides: `kind`

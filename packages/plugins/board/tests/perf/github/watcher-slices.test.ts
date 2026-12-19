@@ -2,10 +2,15 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import type { Task, PrLink } from '../../../contract/index.ts';
 import { BoardService } from '../../../daemon/lib/board/index.ts';
-import { GitHubWatcher, type GitHubWatcherPorts, UnfiledRefiler } from '../../../daemon/lib/github/index.ts';
+import {
+  GitHubWatcher,
+  type GitHubWatcherPorts,
+  MAX_PRS_PER_QUERY,
+  UnfiledRefiler,
+} from '../../../daemon/lib/github/index.ts';
 import { boardTask, FakeLanes, lanes, NOW, PROJECT, world } from '../../unit/board/support.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
-import { answer, prNode, prUrl, REPO } from '../../unit/github/support.ts';
+import { answer, askedNumbers, prNode, prUrl, REPO } from '../../unit/github/support.ts';
 import { GapTally } from '@ferretry/std/testing/gaps';
 
 /** A board as large as the owner's real one can grow to (the 3,600 tasks of the stall report). */
@@ -56,15 +61,17 @@ describe('GitHubWatcher: one tick on a very large board', () => {
     const service = new BoardService(world({ store: store as never, lanes: boardLanes }));
     const board: GitHubWatcherPorts['board'] = {
       snapshot: async () => await service.snapshot(),
+      settle: async () => await service.settleAfterWrite(),
       act: async (...parameters) => await service.act(...parameters),
       recordPullRequests: async (...parameters) => {
         await afterIo();
         return await service.recordPullRequests(...parameters);
       },
     };
-    // One repository answers for every PR, each now open (so every task moves), as one `gh` call would.
-    const everyPr = Object.fromEntries(Array.from({ length: TASKS }, (_, at) => [at + 1, prNode(at + 1)]));
-    const reply = answer({ prs: everyPr });
+    // One repository answers for the PRs the query names, each now open (so every task moves), as one `gh` call would: a query
+    // names at most MAX_PRS_PER_QUERY of them (GitHub caps a query), the rest wait for the repository's next poll.
+    const replyTo = (args: readonly string[]) =>
+      answer({ prs: Object.fromEntries(askedNumbers(args).map(number => [number, prNode(number)])) });
     const copies = { repositoryOf: async () => null, branchOf: async () => null };
     const projects = { projects: async () => [] };
     const diagnostics = { warn: () => undefined };
@@ -72,9 +79,9 @@ describe('GitHubWatcher: one tick on a very large board', () => {
     const watcher = new GitHubWatcher({
       board,
       gh: {
-        run: async () => {
+        run: async args => {
           await afterIo();
-          return { kind: 'ok', stdout: reply };
+          return { kind: 'ok', stdout: replyTo(args) };
         },
       },
       copies,
@@ -120,7 +127,7 @@ describe('GitHubWatcher: one tick on a very large board', () => {
     running = false;
     await watching;
 
-    should(report.written).have.length(TASKS);
+    should(report.written).have.length(MAX_PRS_PER_QUERY);
     console.log(`watcher-slices: ${slices.describe(LONGEST_SLICE_MS)}`);
     should(slices.problems(LONGEST_SLICE_MS)).eql([]);
   }, 60_000);

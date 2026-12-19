@@ -220,11 +220,18 @@ export class GitHubWatcher {
     const budget = { compares: MAX_COMPARES_PER_TICK };
     const written: string[] = [];
     const index = new BoardIndex(tasks, '');
-    for (const task of watched) {
-      if (this.stopped) break;
-      const update = await this.updateFor(task, candidates.get(task.id) ?? NO_CANDIDATES, answers, claimed, budget);
-      if (!this.wouldChange(task, update, index, laneSets)) continue;
-      if (await this.record(task, update)) written.push(task.id);
+    // The clash queue is settled ONCE for the tick's writes, not once per task (each settle reads the whole open board).
+    let deferred = false;
+    try {
+      for (const task of watched) {
+        if (this.stopped) break;
+        const update = await this.updateFor(task, candidates.get(task.id) ?? NO_CANDIDATES, answers, claimed, budget);
+        if (!this.wouldChange(task, update, index, laneSets)) continue;
+        deferred ||= this.ports.board.settle !== undefined;
+        if (await this.record(task, update)) written.push(task.id);
+      }
+    } finally {
+      if (deferred) await this.settle();
     }
     const refiled = this.stopped ? [] : await this.ports.unfiled.run(projects);
     return { polled, written, refiled, reachable };
@@ -574,10 +581,22 @@ export class GitHubWatcher {
     return dry.task !== null || (mayBeBuiltByMerge(task) && this.declined.get(task.id) !== taskRevision(task));
   }
 
+  /** The one settle of the clash queue a tick's writes left to it; a failure is reported once and the next write settles it. */
+  private async settle(): Promise<void> {
+    try {
+      await this.ports.board.settle?.();
+      this.warned.delete('settle');
+    } catch (error) {
+      this.warnOnce('settle', `GitHub watcher: could not settle the clash queue: ${detail(error)}`);
+    }
+  }
+
   /** Writes one task's update and queues its nudges. `true` when the task was written. */
   private async record(task: Task, update: PrUpdate): Promise<boolean> {
     try {
-      const outcome = await this.ports.board.recordPullRequests(task.id, update, taskRevision(task));
+      const outcome = await this.ports.board.recordPullRequests(task.id, update, taskRevision(task), {
+        deferSettle: this.ports.board.settle !== undefined,
+      });
       this.warned.delete(`card:${task.id}`);
       if (outcome.declinedBuild === true && outcome.task === null) this.declined.set(task.id, taskRevision(task));
       for (const nudge of outcome.nudges) {

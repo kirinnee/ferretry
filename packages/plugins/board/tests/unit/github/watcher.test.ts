@@ -1299,3 +1299,64 @@ describe('GitHubWatcher: more PRs than one query asks about (G9)', () => {
     should(report.polled).be.empty();
   });
 });
+
+describe('GitHubWatcher: the clash queue is settled once a tick, not once a task', () => {
+  const numbers = [940, 941, 942, 943];
+  const cards = (): Task[] => numbers.map(number => withLinks([link(number)], { id: `F${number}` }));
+  const answers = repoAnswer({ prs: Object.fromEntries(numbers.map(number => [number, prNode(number)])) });
+  const offering = (calls: { settles: number; deferred: (boolean | undefined)[] }, failure?: Error) => ({
+    board: (service: BoardService) => ({
+      snapshot: async () => await service.snapshot(),
+      act: async (...parameters: Parameters<BoardService['act']>) => await service.act(...parameters),
+      recordPullRequests: async (...parameters: Parameters<BoardService['recordPullRequests']>) => {
+        calls.deferred.push(parameters[3]?.deferSettle);
+        return await service.recordPullRequests(...parameters);
+      },
+      settle: async () => {
+        calls.settles += 1;
+        if (failure !== undefined) throw failure;
+      },
+    }),
+  });
+
+  it('should write every changed task without settling and settle ONCE after the last write', async () => {
+    const calls = { settles: 0, deferred: [] as (boolean | undefined)[] };
+    const subject = rig({ cards: cards(), gh: new FakeGh(answers), ...offering(calls) });
+    const report = await subject.watcher.tick();
+    should(report.written).have.length(numbers.length);
+    should(calls.deferred).deepEqual(numbers.map(() => true));
+    should(calls.settles).equal(1);
+  });
+
+  it('should not settle a tick that wrote nothing', async () => {
+    const calls = { settles: 0, deferred: [] as (boolean | undefined)[] };
+    const subject = rig({ cards: [], ...offering(calls) });
+    should((await subject.watcher.tick()).written).be.empty();
+    should(calls.settles).equal(0);
+  });
+
+  it('should report a settle that failed once, and still report the writes it made', async () => {
+    const calls = { settles: 0, deferred: [] as (boolean | undefined)[] };
+    const subject = rig({ cards: cards(), gh: new FakeGh(answers), ...offering(calls, new Error('queue locked')) });
+    should((await subject.watcher.tick()).written).have.length(numbers.length);
+    should(subject.warnings).deepEqual(['GitHub watcher: could not settle the clash queue: queue locked']);
+  });
+
+  it('should leave each write to settle itself when the board offers no settle', async () => {
+    const deferred: (boolean | undefined)[] = [];
+    const subject = rig({
+      cards: cards(),
+      gh: new FakeGh(answers),
+      board: service => ({
+        snapshot: async () => await service.snapshot(),
+        act: async (...parameters) => await service.act(...parameters),
+        recordPullRequests: async (...parameters) => {
+          deferred.push(parameters[3]?.deferSettle);
+          return await service.recordPullRequests(...parameters);
+        },
+      }),
+    });
+    should((await subject.watcher.tick()).written).have.length(numbers.length);
+    should(deferred).deepEqual(numbers.map(() => false));
+  });
+});
