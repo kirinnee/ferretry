@@ -256,6 +256,14 @@ export default definePlugin({
         audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
+      route('GET /v1/accounts/sign-in-trees', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
       route('DELETE /v1/accounts/sign-ins/:signIn/identity-links/:identity', {
         minimum: 'operator',
         caller: 'person',
