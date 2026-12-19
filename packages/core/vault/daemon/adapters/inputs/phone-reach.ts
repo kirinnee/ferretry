@@ -25,7 +25,8 @@ interface Steering {
  * be made. Nothing here reads an element a ferret points at (I201); the page adapter is asked for a provider's own view.
  */
 export class PhoneApprovalReach
-  implements Required<Pick<VaultApi, 'pushNumber' | 'observeTerminal' | 'tainted' | 'raisePhoneApproval'>>
+  implements
+    Required<Pick<VaultApi, 'pushNumber' | 'observeTerminal' | 'terminalLook' | 'tainted' | 'raisePhoneApproval'>>
 {
   constructor(
     private readonly provider: (kind: InputTargetKind) => InputTargetAdapter | undefined,
@@ -44,6 +45,18 @@ export class PhoneApprovalReach
     const terminal = this.provider('terminal');
     if (terminal === undefined) return { ok: false, reason: 'unsupported' };
     return await terminal.observe(ferret, { kind: 'terminal', key }, []);
+  }
+
+  async terminalLook(
+    ferret: FerretId,
+    key: string,
+  ): Promise<{ readonly program?: string; readonly screen: string } | undefined> {
+    const terminal = this.provider('terminal');
+    const seen = await this.observeTerminal(ferret, key);
+    if (terminal?.screen === undefined || !seen.ok || seen.facts.kind !== 'terminal') return undefined;
+    const screen = await terminal.screen(ferret, key, seen.names ?? []);
+    if (screen === undefined) return undefined;
+    return { screen, ...(seen.facts.program === undefined ? {} : { program: seen.facts.program }) };
   }
 
   /** Without an observer nothing can be said NOT to be steered: every surface counts as steered. */

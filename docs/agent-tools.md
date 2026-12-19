@@ -372,6 +372,10 @@ the place, and are matched on an account's label, never its username. The answer
 - `waiting`: a request id. The owner has one request to answer; call `sign_in` again after they answer;
 - `stopped`: the login, the step (`call`, `limit`, `account`, `switch`, `chain`, `request`, `run`) and why, in a sentence you can act on.
 
+**Device codes:** `sign_in({ tool: "aws", terminal: "dev" })` (also gcloud, az, gh) after you start the program in terminal `dev`: the owner's
+phone approves; you get `waiting` with a request id and **never see the code** ([how](input-requests.md#device-codes-for-any-terminal-program)).
+Read the terminal for the program's own result; `signed-in` is not said for a terminal tool.
+
 10 calls an hour per ferret. When the owner has allowed the sign-in, **the machine signs in itself, in a window of its own in the same browser
 profile**: it never touches your page and never types into it, and `signed-in` is said only once it has confirmed it. Your own window then sees
 the site signed in. Anything it cannot do is `stopped` at `run`; a tool (`sudo`) is always `stopped`: sign in at its own prompt as before.

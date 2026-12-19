@@ -46,6 +46,8 @@ export const SealedNameSchema = z.string().regex(/^L[0-9A-F]{24}_(?:PASSWORD|TOT
 export const PhoneApprovalIdSchema = z
   .string()
   .regex(/^pa_[0-9a-f]{24}$/u, 'a phone approval id is pa_ and 24 hex digits');
+/** A device-code request's id: `dc_` and 24 hex digits. */
+export const DeviceCodeIdSchema = z.string().regex(/^dc_[0-9a-f]{24}$/u, 'a device-code id is dc_ and 24 hex digits');
 export const PlanIdSchema = z.string().regex(/^[0-9a-f]{32}$/u);
 
 // ─── places ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -149,6 +151,8 @@ export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('rule-suggestion'), suggestion: SignInRuleSuggestionIdSchema }),
   z.strictObject({ kind: z.literal('rule-suspended'), rule: SignInRuleIdSchema }),
   z.strictObject({ kind: z.literal('phone-approval'), id: PhoneApprovalIdSchema }),
+  /** A device code a terminal program printed, shown on the owner's card only (W3-2). */
+  z.strictObject({ kind: z.literal('device-code'), id: DeviceCodeIdSchema }),
   z.strictObject({ kind: z.literal('recipe-proposal'), signIn: SignInIdSchema, proposal: LoginRecipeProposalIdSchema }),
   /** A forgotten account<->identity link a fresh fill would have restored: yes links it again, no keeps it forgotten. */
   z.strictObject({

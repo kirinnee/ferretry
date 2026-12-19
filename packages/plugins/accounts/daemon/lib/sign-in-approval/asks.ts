@@ -21,6 +21,7 @@ import {
 } from '@ferretry/core-asks/contract/v2';
 import { signInApprovalKey } from '../../../contract/index.ts';
 import { LoginRecipeProposalIdSchema, PhoneApprovalIdSchema, SignInIdSchema } from '../../../contract/routes/index.ts';
+import { DeviceCodeIdSchema } from '../../../contract/wire.ts';
 import type { JustInTimeAsksPort, JustInTimeCard } from '../just-in-time/service.ts';
 import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } from '../phone-approval/ports.ts';
 import type { RecipeAgendaPort } from '../secrets/login-recipes.ts';
@@ -320,6 +321,61 @@ export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
         const full = await this.asks.show(row.id);
         if (full?.raiseKey?.startsWith(PHONE_APPROVAL_KEY_PREFIX) === true)
           found.push({ ferret: full.from ?? '', id: full.id });
+      }
+      if (page.next === null) break;
+      cursor = page.next;
+    }
+    return found;
+  }
+}
+
+/** Where the device-code asks raised under this plugin's key namespace are found again. */
+const DEVICE_CODE_KEY_PREFIX = 'accounts.device-code:';
+
+/**
+ * A device-code request's ask (W3-2): a notice carrying the request's key, worded by the daemon from what it observed. It names
+ * the ferret, the terminal, the proved program and the service; never the code, the address or the account (agenda text is
+ * every ferret's to read). THE ASK APPROVES NOTHING: the owner approves on their phone, at the service.
+ */
+export class DeviceCodeAsksAdapter {
+  private readonly base: SignInApprovalAsks;
+
+  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'close' | 'find' | 'show'>) {
+    this.base = new SignInApprovalAsks(asks);
+  }
+
+  async raise(
+    ferret: string,
+    card: { readonly id: string; readonly subject: string; readonly context: string; readonly howToResolve: string },
+  ): Promise<Raised> {
+    return await this.base.raise(ferret, {
+      key: signInApprovalKey({ kind: 'device-code', id: DeviceCodeIdSchema.parse(card.id) }),
+      kind: 'notice',
+      subject: card.subject,
+      why: card.subject,
+      context: card.context,
+      howToResolve: card.howToResolve,
+    });
+  }
+
+  async close(id: string, reason: CloseReason, note: string): Promise<void> {
+    await this.base.close(id, reason, note);
+  }
+
+  /** The open device-code asks (no request outlives a restart), paged like the phone cards: only this key prefix is read. */
+  async open(): Promise<readonly { readonly id: string }[]> {
+    const found: { id: string }[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
+      const page = await this.asks.find({
+        type: ['notice'],
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.rows) {
+        const full = await this.asks.show(row.id);
+        if (full?.raiseKey?.startsWith(DEVICE_CODE_KEY_PREFIX) === true) found.push({ id: full.id });
       }
       if (page.next === null) break;
       cursor = page.next;
