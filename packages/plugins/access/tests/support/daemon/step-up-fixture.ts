@@ -76,6 +76,8 @@ export function fixture(
     origins?: readonly string[];
     paired?: boolean;
     settings?: Partial<SecuritySettings>;
+    /** Whether the machine asks THIS device to unlock (owner ruling 2026-12-17); absent asks every device. */
+    unlockOn?: (deviceId: string) => boolean;
     /** Whether the machine's settings are wired at all; absent means the service is built without them. */
     withSettings?: boolean;
     rotation?: DeviceKeyRotationPort;
@@ -141,6 +143,7 @@ export function fixture(
     ...(options.withSettings === true || options.settings !== undefined
       ? { settings: () => ({ ...DEFAULT_SECURITY_SETTINGS, ...options.settings }) }
       : {}),
+    ...(options.unlockOn === undefined ? {} : { unlockOn: options.unlockOn }),
     ...(options.rotation === undefined ? {} : { rotation: options.rotation }),
     ...(options.unlocks === undefined ? {} : { unlocks: options.unlocks }),
     ...(options.passkeysChanged === undefined ? {} : { passkeysChanged: options.passkeysChanged }),

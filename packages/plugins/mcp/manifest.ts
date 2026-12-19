@@ -166,6 +166,30 @@ export default definePlugin({
         naturallyIdempotent: 'narrowing to a scope it already is refuses; it never widens',
       }),
 
+      // ── a repository's harness files (hooks, env, status line, helpers, rules) behind the same approval (REG-W1d) ──────
+      route('GET /v1/ferrets/:ferretId/mcp/repo-files', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('filesystem', 'use'),
+        noStore: true,
+        audit: { skip: 'a read; nothing is written' },
+        guard: {
+          none: "the repository files are the person's own text, shown in full on purpose (a command must be read to be approved); a stored secret in them is masked",
+        },
+      }),
+      route('POST /v1/ferrets/:ferretId/mcp/repo-files/approve', {
+        minimum: 'operator',
+        caller: 'person',
+        // What it approves is code that runs as the ferret, durably, and the tap starts the ferrets that were refused for it: a
+        // setting of the FLEET, so fleet.configure (with the ordinary passkey step-up of a governed device), never filesystem.configure.
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.approveRepoFiles),
+        guard: { none: 'whether it is approved now and how many ferrets started again; no command' },
+        naturallyIdempotent:
+          'approving a digest that is already approved changes nothing and starts no ferret twice; a changed digest refuses with repo_files_changed',
+      }),
+
       // ── on/off for one row, per ferret or per project (REG-W1): a setting of the fleet, so fleet.configure ───────────
       route('POST /v1/ferrets/:ferretId/mcp/servers/switch', {
         minimum: 'operator',
