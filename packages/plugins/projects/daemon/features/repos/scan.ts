@@ -1,5 +1,10 @@
 import { resolve } from 'node:path';
-import { MAX_PROJECT_REPOS, type ProjectRepo, type RepoTruncation } from '../../../contract/index.ts';
+import {
+  MAX_CHECKOUT_PATHS,
+  MAX_PROJECT_REPOS,
+  type ProjectRepo,
+  type RepoTruncation,
+} from '../../../contract/index.ts';
 import { belowHome, isAtOrUnder } from '../folders/fence.ts';
 import { folderPolicy } from '../folders/policy.ts';
 import type { FolderBrowser, FolderVerdict, HeldFolder } from '../folders/port.ts';
@@ -69,6 +74,8 @@ export interface ScanResult {
   readonly truncatedBy?: RepoTruncation;
 }
 
+const sorted = (paths: readonly string[]): string[] => [...paths].sort((a, b) => (a < b ? -1 : a > b ? 1 : 0));
+
 /** What a scan that saw nothing answers. */
 const NOTHING: ScanResult = { repos: [], checkoutPaths: [], truncated: true, truncatedBy: 'refused' };
 
@@ -80,6 +87,8 @@ interface Group {
   /** The checkout `remote` was read from: the first by path that has one, whatever order the reads finished in. */
   remoteRel: string;
   checkouts: number;
+  /** Where each of those checkouts is, relative to the project folder. */
+  rels: string[];
   rootCommits?: readonly string[];
 }
 
@@ -169,17 +178,19 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
         reasons.add('repos');
         return;
       }
-      group = { rel, remote, remoteRel: rel, checkouts: 0, rootCommits };
+      group = { rel, remote, remoteRel: rel, checkouts: 0, rels: [], rootCommits };
       groups.set(rel, group);
     }
     for (const other of known.slice(1)) {
       group.checkouts += other.checkouts;
+      group.rels.push(...other.rels);
       adopt(group, other.remote, other.remoteRel);
       groups.delete(other.rel);
       for (const [name, owner] of names) if (owner === other) names.set(name, group);
       first(group, other.rel);
     }
     group.checkouts++;
+    group.rels.push(rel);
     adopt(group, remote, rel);
     first(group, rel);
     for (const name of mine) names.set(name, group);
@@ -334,12 +345,14 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
       path: group.rel,
       ...(group.remote ?? {}),
       ...(group.rootCommits === undefined ? {} : { rootCommits: [...group.rootCommits] }),
-      ...(group.checkouts > 1 ? { checkouts: group.checkouts } : {}),
+      ...(group.checkouts > 1
+        ? { checkouts: group.checkouts, checkoutPaths: sorted(group.rels).slice(0, MAX_CHECKOUT_PATHS) }
+        : {}),
     }));
   const truncatedBy = (['folders', 'time', 'repos', 'refused'] as const).find(reason => reasons.has(reason));
   return {
     repos,
-    checkoutPaths: checkoutPaths.sort((a, b) => (a < b ? -1 : a > b ? 1 : 0)),
+    checkoutPaths: sorted(checkoutPaths),
     truncated: truncatedBy !== undefined,
     ...(truncatedBy === undefined ? {} : { truncatedBy }),
   };
