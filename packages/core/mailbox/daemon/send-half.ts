@@ -989,14 +989,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
   };
   /** The refusal for a message that must never start a stopped ferret, naming the remedy to a caller that can act on it. */
   const neverRevives = async (ferret: SessionId, request: TypedSend): Promise<SessionSendError> =>
-    new SessionSendError(
-      'refused',
-      stoppedRefusal(
-        request,
-        (await ferrets.get(ferret).catch(() => undefined))?.name ?? ferret,
-        defaultSessionSendSettings.clientName,
-      ),
-    );
+    new SessionSendError('refused', stoppedRefusal(request, ferret, defaultSessionSendSettings.clientName));
   /** Tells each ferret whose QUEUED message was refused (a coalesced batch has several senders, each told of its own). */
   const tellStopped = async (ferret: SessionId, request: TypedSend): Promise<void> => {
     await Promise.allSettled(

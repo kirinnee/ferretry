@@ -10,9 +10,9 @@ import type { SendRepository } from '../../../contract/index.ts';
  * What a ferret is told when its message reached a ferret that is stopped: not delivered, and why. A stop stays stopped, so
  * no message starts the ferret again; the sentence names how the sender can (`agentStoppedRemedy`).
  */
-const stoppedNotice = (recipient: string, sendId: string, clientName: string): string =>
-  `Ferretry did not deliver your message to ${recipient} (send ${sendId}): ${recipient} is stopped, and a message never ` +
-  `starts it, so nothing was typed. ${agentStoppedRemedy(recipient, clientName)}`;
+const stoppedNotice = (name: string, id: SessionId, sendId: string, clientName: string): string =>
+  `Ferretry did not deliver your message to ${name} (send ${sendId}): ${name} is stopped, and a message never ` +
+  `starts it, so nothing was typed. ${agentStoppedRemedy(id, clientName)}`;
 
 /**
  * Hands a failed peer send back to the agent that sent it, as a message in ITS session.
@@ -54,7 +54,7 @@ export class AgentSendFailureNotifier implements SendFailureNotifier {
     await this.sends.send({
       id: from.id,
       sendId: `send-stopped:${recipient}:${sendId}`,
-      message: stoppedNotice(to?.teammate ?? recipient, sendId, this.clientName),
+      message: stoppedNotice(to?.teammate ?? recipient, recipient, sendId, this.clientName),
       origin: 'daemon',
       by: { kind: 'ferretry', feature: 'Delivery' },
     });

@@ -189,15 +189,15 @@ describe('what a refused message says, and who is told', () => {
     { senderReference: 'a', queueId: 'q3' },
   ];
   test('a ferret is told how to start it again with its message, and that an owner stop holds', () => {
-    const said = stoppedRefusal({ sendId: 's', senderSessionId: 'a' }, 'hadi', 'fy');
+    const said = stoppedRefusal({ sendId: 's', senderSessionId: 'a' }, 'session-1', 'fy');
     expect(said).toBe(
-      `${FACT}. To start it again with your message, run: fy resume hadi "<message>" (your own helpers only; ` +
+      `${FACT}. To start it again with your message, run: fy resume session-1 "<message>" (your own helpers only; ` +
         'if the owner stopped it, only the owner can start it). Otherwise ask the owner.',
     );
   });
   test("a person's queued message is told to send it again or resume the ferret", () => {
-    expect(stoppedRefusal({ sendId: 's', queued: true }, 'hadi', 'fy')).toBe(
-      `${FACT}. To start it, send your message again, or run: fy resume hadi.`,
+    expect(stoppedRefusal({ sendId: 's', queued: true }, 'session-1', 'fy')).toBe(
+      `${FACT}. To start it, send your message again, or run: fy resume session-1.`,
     );
   });
   test('a quiet caller, the Warden and a notice get the plain fact, with no remedy to act on', () => {

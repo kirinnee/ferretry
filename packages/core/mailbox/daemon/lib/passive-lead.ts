@@ -45,24 +45,26 @@ export const quietNoun = (request: QuietCaller & NamedSender): string =>
  * The remedy a ferret is told when its message reached a stopped ferret (a message never starts one): start it again
  * with its message through `resume` — a lead may for its own helpers — or ask the owner. A stop the owner made holds
  * until the owner starts the ferret, and `resume` says so itself, so the sentence names that too. ONE sentence, so the
- * refusal and the notice a queued message's sender gets say the same thing.
+ * refusal and the notice a queued message's sender gets say the same thing. The command carries the recipient's ID, not
+ * its name: a stopped ferret keeps its callsign only for a window, after which the name may resolve to nothing or to
+ * another ferret.
  */
-export const agentStoppedRemedy = (name: string, clientName: string): string =>
-  `To start it again with your message, run: ${clientName} resume ${name} "<message>" (your own helpers only; ` +
+export const agentStoppedRemedy = (id: string, clientName: string): string =>
+  `To start it again with your message, run: ${clientName} resume ${id} "<message>" (your own helpers only; ` +
   `if the owner stopped it, only the owner can start it). Otherwise ask the owner.`;
 
 /** The remedy a person is told when their queued message found the ferret stopped: send it again, which starts it. */
-const personStoppedRemedy = (name: string, clientName: string): string =>
-  `To start it, send your message again, or run: ${clientName} resume ${name}.`;
+const personStoppedRemedy = (id: string, clientName: string): string =>
+  `To start it, send your message again, or run: ${clientName} resume ${id}.`;
 
 /**
  * The sentence a message refused at a stopped ferret says. A quiet caller's, the Warden's and a notice's have nobody to
  * tell, so theirs is the plain fact; a ferret is told the remedy for ferrets, a person the one for a person.
  */
-export const stoppedRefusal = (request: StoppedAsk, name: string, clientName: string): string => {
+export const stoppedRefusal = (request: StoppedAsk, id: string, clientName: string): string => {
   const fact = `the ferret is stopped and ${quietNoun(request)} never revives it, so nothing was typed`;
   if (quietCaller(request) || request.warden === true || request.notice === true) return fact;
-  return `${fact}. ${request.senderSessionId === undefined ? personStoppedRemedy(name, clientName) : agentStoppedRemedy(name, clientName)}`;
+  return `${fact}. ${request.senderSessionId === undefined ? personStoppedRemedy(id, clientName) : agentStoppedRemedy(id, clientName)}`;
 };
 
 /** Which ferrets to tell that a QUEUED message of theirs was refused: one per message, so every sender of a batch. */

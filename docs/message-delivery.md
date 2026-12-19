@@ -574,7 +574,7 @@ failed) or was stopped. The refusal and its remedy, one fact owned by
 
 - The message is refused before anything is typed or kept; a queued one stays `failed`, and **each ferret that sent
   one is told once per message** (`send-stopped:<ferret>:<send id>`; a coalesced batch tells every sender of its parts).
-- A ferret is told how to start the recipient: `fy resume <name> "<message>"` (a lead for its own helpers), or to ask
+- A ferret is told how to start the recipient: `fy resume <id> "<message>"` (a lead for its own helpers), or to ask
   the owner. A stop the owner made holds until the owner starts the ferret, and `fy resume` says so.
 
 ## A message a revive carried

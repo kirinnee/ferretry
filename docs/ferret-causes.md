@@ -40,10 +40,10 @@ lifecycle's launch). A history that cannot be read refuses too (fail closed).
 refuses: only a person's own send that finds the ferret already stopped is the owner's own revive. A message that **waited
 in the Mailbox's queue** (the ferret was busy) and reaches a ferret that has stopped meanwhile is not the owner's act of
 the moment, so it is refused too, and so is every message of a ferret, the Warden, a daemon notice, Agenda, loops or a
-monitor wake. Nothing is deleted silently: a refused message stays in the queue as `failed` with `the ferret is stopped and
-a message never revives it, so nothing was typed`, and a ferret that sent it is told once **per message**
+monitor wake. Nothing is deleted silently: a refused message stays in the queue as `failed` with a reason that begins `the ferret is stopped and
+a message never revives it, so nothing was typed` (the remedy follows it), and a ferret that sent it is told once **per message**
 (`send-stopped:<ferret>:<send id>`, a daemon notice that never starts a stopped sender either). The ferret is told the
-remedy too: `fy resume <name> "<message>"` starts its own helper again with the message (a lead's own helpers only, and
+remedy too: `fy resume <id> "<message>"` starts its own helper again with the message (a lead's own helpers only, and
 never while an owner stop holds), otherwise ask the owner. The owner's explicit start (`fy resume`, the app) is untouched.
 The delivery side is [message-delivery.md](message-delivery.md#a-stop-stays-stopped).
 
