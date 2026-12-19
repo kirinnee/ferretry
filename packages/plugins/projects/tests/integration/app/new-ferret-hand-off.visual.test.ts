@@ -113,7 +113,9 @@ const withTab = async (
         await tab.waitForTimeout(600); // the segmented highlight, the button's fade and a sheet's slide settle
         const path = (suffix: string): string =>
           join(shotsDir, `${viewport.name}-${scheme}-${style}-${name}${suffix}.png`);
-        await tab.screenshot({ fullPage: true, path: path('') });
+        // The window, never `fullPage`: a full-page capture on a phone context drops its touch emulation, so everything after it
+        // (and the picture itself) drew the controls at desktop size, under 44 px, which they are not on a real phone.
+        await tab.screenshot({ path: path('') });
         // The page scrolls inside its own frame: a second frame brings Create ferret and its hint into view.
         await tab.getByRole('button', { name: 'Create ferret' }).scrollIntoViewIfNeeded();
         await tab.waitForTimeout(200);
@@ -346,7 +348,7 @@ const openScene = async (
 const snap = async (tab: Page, viewport: Viewport, scheme: string, name: string): Promise<void> => {
   if (shotsDir === '') return;
   await tab.waitForTimeout(600);
-  await tab.screenshot({ fullPage: true, path: join(shotsDir, `${viewport.name}-${scheme}-${name}.png`) });
+  await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}-${name}.png`) });
 };
 
 describe('New ferret: a folder-only project is told apart by a short path, never the whole temp directory', () => {

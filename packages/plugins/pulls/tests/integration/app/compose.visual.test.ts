@@ -272,7 +272,7 @@ describe('quote and comment', () => {
       }
     });
 
-    it(`${variant.name}: the Review sheet opens on the verdicts (Comment, Approve, Request changes) and fits the screen`, async () => {
+    it(`${variant.name}: the Review sheet opens on the verdicts (Approve, Request changes, Comment) and fits the screen`, async () => {
       const { context, tab, problems } = await open(variant, 'ok');
       try {
         await tab.waitForFunction(() => document.querySelector('[data-review-open]') !== null);
@@ -296,7 +296,7 @@ describe('quote and comment', () => {
           });
           return { left: panel?.left ?? -1, right: panel?.right ?? 0, width: window.innerWidth, radios };
         });
-        expect(sheet.radios.map(radio => radio.event)).toEqual(['COMMENT', 'APPROVE', 'REQUEST_CHANGES']);
+        expect(sheet.radios.map(radio => radio.event)).toEqual(['APPROVE', 'REQUEST_CHANGES', 'COMMENT']);
         expect(
           sheet.radios.every(radio => !radio.disabled),
           'a reviewer who is not the author may pick any verdict',
