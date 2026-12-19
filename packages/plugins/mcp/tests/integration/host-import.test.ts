@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 /**
  * The setup import's write of an MCP server (`put`): through the real daemon half and the test host's config service, which
  * checks the schema, refuses a raw secret and holds a loosening exactly as the kernel does. No network, no host home.
@@ -26,7 +27,12 @@ async function world(config: Record<string, unknown> = {}) {
   });
   const h = await testHost({
     plugins: [spy],
-    fakes: { ferrets: new FakeFerrets(), vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+    fakes: {
+      asks: new StubAsksV2(),
+      ferrets: new FakeFerrets(),
+      vault: new FakeVault(),
+      sealed: new FakeSealedDocuments(),
+    },
     config: { mcp: config },
   });
   const owner = (): ProfileComponentSource => {

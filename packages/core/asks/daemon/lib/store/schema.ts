@@ -1,3 +1,5 @@
+import { ASK_SEARCH_SCHEMA } from './search-schema.ts';
+
 /**
  * The tables of `asks.sqlite` beside the three the kernel's worker-db gives every store (`requests`, `outbox`, `changes`).
  * `schema: 1`, APPEND-ONLY (kernel CORE-9a): a later PR appends statements, nobody edits or reorders one. No migration,
@@ -54,6 +56,8 @@ export const ASKS_SCHEMA: readonly string[] = [
   'CREATE INDEX ask_acts_ask ON ask_acts (ask_id, seq)',
   'CREATE TABLE counters (name TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID',
   "INSERT INTO counters (name, value) VALUES ('ask-id', 0), ('owner-seq', 0)",
+  // Work wiring E22 (appended): the full-text index of asks and their tabs, its backfill and the triggers that keep it current.
+  ...ASK_SEARCH_SCHEMA,
   // Work wiring E7a (appended): the TOPIC and AGENDA objects. Each is an `asks` row (kind `topic` / `agenda`, so its `^A12` is an AskRef
   // like any other) and the part an ask row has no column for is the document here: a topic's tabs, an agenda's rounds and links.
   // `topic_id` is an agenda's topic. A one-off request that belongs to no work gets its own small topic, pruned like any other.

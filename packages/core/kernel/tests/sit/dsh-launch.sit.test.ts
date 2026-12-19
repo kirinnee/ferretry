@@ -23,6 +23,7 @@ import {
   fenced,
   sampleLaunchSpec,
 } from '../../../ferrets/contract/testing/index.ts';
+import { StubAsksV2 } from '../../../asks/contract/testing/v2.ts';
 import { FakeSealedDocuments, FakeVault } from '../../../vault/contract/testing/index.ts';
 import { PermissionRequestSchema } from '../../../../plugins/claude-code/contract/index.ts';
 import type { RuntimeId } from '../../../../plugins/runtimes/contract/index.ts';
@@ -171,7 +172,12 @@ async function build(permissionMode: 'auto' | 'skip', script: Record<string, unk
   const host = await testHost({
     plugins: [owner, ...dependencies],
     clock: fixedClock('2026-12-02T09:00:00Z'),
-    fakes: { ferrets: new Ferrets(), vault: new FakeVault(), sealed: new FakeSealedDocuments() },
+    fakes: {
+      ferrets: new Ferrets(),
+      vault: new FakeVault(),
+      sealed: new FakeSealedDocuments(),
+      asks: new StubAsksV2(),
+    },
     uses: { logins: { launchRefusal: async () => undefined }, runtimes },
     config: {
       'harness-dsh.yaml': { node: NODE, entry: ENTRY, permissionMode },
