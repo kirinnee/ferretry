@@ -22,18 +22,45 @@ export class DeclaredMaskSource implements MaskSource {
   constructor(private readonly provider: () => MaskSource | 'unavailable' | 'absent') {}
 
   async values(): Promise<ReadonlyMap<string, string>> {
+    const source = this.#source();
+    if (source === 'absent') return new Map();
+    try {
+      return new Map(await source.values());
+    } catch {
+      throw new MaskSourceUnavailableError();
+    }
+  }
+
+  async durableValues(): Promise<ReadonlyMap<string, string>> {
+    const source = this.#source();
+    if (source === 'absent') return new Map();
+    try {
+      if (source.durableValues === undefined) throw new MaskSourceUnavailableError();
+      return new Map(await source.durableValues());
+    } catch {
+      throw new MaskSourceUnavailableError();
+    }
+  }
+
+  /** What the declared source holds, by its durable identity ('none' for an undeclared one); unavailable, throwing or unable to name it REFUSES. */
+  async identity(): Promise<string> {
+    const source = this.#source();
+    if (source === 'absent') return 'none';
+    try {
+      return await source.identity();
+    } catch {
+      throw new MaskSourceUnavailableError();
+    }
+  }
+
+  #source(): MaskSource | 'absent' {
     let source: MaskSource | 'unavailable' | 'absent';
     try {
       source = this.provider();
     } catch {
       throw new MaskSourceUnavailableError();
     }
-    if (source === 'absent') return new Map();
     if (source === 'unavailable') throw new MaskSourceUnavailableError();
-    try {
-      return new Map(await source.values());
-    } catch {
-      throw new MaskSourceUnavailableError();
-    }
+    return source;
   }
 }

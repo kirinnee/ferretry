@@ -67,7 +67,8 @@ set -euo pipefail
 #      write, and that job (and int-after's `preview` job, the only job of that file that can write) opens its `if` with the one
 #      ref `rebuild/5.0-after` and needs the caller's `inputs.publish == true`, an input of `workflow_call` ONLY (default false; a
 #      dispatch has none, so no standalone entry can write); neither uses an environment or reads a secret; `preview` also needs a
-#      green executed run (`int`, `verdict` AND `guard` all success); and the workflow names no `Casks/` or semantic-release.
+#      green executed run (`int`, `verdict` AND `guard` all success), or a sealed train proof (`gate` said `proved` and `int` was skipped, with
+#      `verdict` and `guard` success: the Guard re-read the green pull_request run that proved the tree); and the workflow names no `Casks/` or semantic-release.
 #      `scripts/release/preview.sh` names only the tag `v5-preview`, marks the release a pre-release and never latest, and never
 #      pushes, creates or moves a ref or tag itself (the release creates it once, on the default branch: no `git/refs` call).
 #      `v5-preview` does not match cd.yaml's `v*.*.*`.
@@ -225,6 +226,8 @@ if [[ -f ${rolling} ]]; then
       | ($p.uses == "./.github/workflows/rolling-preview.yaml")
         and ($p.if | tostring | contains($ref) and contains("needs.int.result == '"'"'success'"'"'") and contains("needs.verdict.result == '"'"'success'"'"'"))
         and ($p.if | tostring | contains("needs.guard.result == '"'"'success'"'"'"))
+        and ($p.if | tostring | contains("needs.gate.result == '"'"'success'"'"'"))
+        and ($p.if | tostring | contains("needs.gate.outputs.proved == '"'"'true'"'"' && needs.int.result == '"'"'skipped'"'"'") and contains("needs.gate.outputs.run == '"'"'true'"'"' && needs.int.result == '"'"'success'"'"'"))
         and ($p.needs | index("int") != null and index("verdict") != null and index("guard") != null)
         and ($p.with.publish == true)' >/dev/null ||
       fail "${int_after}: the preview job must call rolling-preview.yaml only on ${rolling_ref_guard} after int, verdict AND guard succeeded"

@@ -881,12 +881,14 @@ const LESSON_TOOLS: readonly McpToolDefinition[] = [
 const SEARCH_TOOLS: readonly McpToolDefinition[] = [
   {
     name: 'search_work',
-    description: 'Find tasks and agenda items by words or id (F303) before filing a duplicate; all adds old closed.',
+    description:
+      'Find tasks and agenda items by words or id (F303) before filing a duplicate; state open|closed|all (open: true is state open); all adds old closed.',
     inputSchema: object(
       {
         query: { type: 'string', minLength: 1, maxLength: 200 },
         kind: { type: 'string', enum: ['task', 'agenda'] },
         open: { type: 'boolean' },
+        state: { type: 'string', enum: ['open', 'closed', 'all'] },
         all: { type: 'boolean' },
       },
       ['query'],

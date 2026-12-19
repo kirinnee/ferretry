@@ -6,5 +6,5 @@ composition	scripts/ci/one-folder.ts	-	-	the PR-body parser, reason rule and pac
 composition	scripts/ci/size-churn.ts	-	-	the size/churn check: the limits and the expiry rule every oversize declaration answers to
 oversize	scripts/gen/registries.ts	1010	2027-01-31	the registry generator; expected churn, every registry kind edits it (renewed 2026-12-17: now emits client-half hashes)
 oversize	scripts/local/try/fy-try.ts	1450	2026-12-25	the fy-try driver; every try-link fix edits it (churn, not size); split by command (up/down/pair/login) when the try work settles
-oversize	scripts/rebuild/parity.ts	2025	2026-12-16	grew on base before O18; split by section is an end-list unit
+oversize	scripts/rebuild/parity.ts	2025	2026-12-31	grew on base before O18; split by section is an end-list unit; renewed 2026-12-18: split tracked
 oversize	scripts/validate/context-imports.ts	335	2027-01-29	each E-276 lane adds one narrow test-import exemption (churn, not size); move the exemptions into a table file at the PR 17 close-out

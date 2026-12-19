@@ -1,4 +1,4 @@
-import type { StreamParts } from './session.ts';
+import type { StreamParts } from './parts.ts';
 
 /** What a stream's end log carries: ids, counts and the close code, never a word. */
 export interface StreamEnd {

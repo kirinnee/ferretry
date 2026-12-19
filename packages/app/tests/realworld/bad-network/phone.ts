@@ -20,13 +20,13 @@ export const screenText = async (page: Page, limit = 140): Promise<string> => {
 
 /** Any agenda row on screen holds readable text: a live row, or a row the device holds that the machine has not yet confirmed. */
 const ANY_ROWS = (): boolean =>
-  [...document.querySelectorAll<HTMLElement>('[data-agenda-row], [data-agenda-held-item]')].some(
+  [...document.querySelectorAll<HTMLElement>('[data-agenda-row], [data-agenda-held-item], [data-ask]')].some(
     row => row.getBoundingClientRect().height > 0 && (row.textContent ?? '').trim().length > 10,
   );
 
-/** An agenda row that holds readable text is on screen. */
+/** An agenda row that holds readable text is on screen (`[data-ask]` is the row on a base where the agenda is drawn by the asks core). */
 const READABLE = (): boolean => {
-  const row = document.querySelector('[data-agenda-row]') as HTMLElement | null;
+  const row = document.querySelector('[data-agenda-row], [data-ask]') as HTMLElement | null;
   if (row === null) return false;
   const box = row.getBoundingClientRect();
   return box.height > 0 && (row.textContent ?? '').trim().length > 10;
