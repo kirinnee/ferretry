@@ -153,6 +153,7 @@ scripts/
 │   └── release.sh      semantic-release
 ├── host/      # installed on a host by its admin (loopback firewall); never called from a workflow or Taskfile
 ├── local/     # developer helpers, called from Taskfiles
+├── remote/    # run by the owner ON another machine (the Android VM bootstrap); never called from a workflow, Taskfile or hook, and never against a cloud API
 ├── release/   # compile, shim, publish, smoke, installer, bump, changelog backup
 ├── test/      # e2e runner and test fixtures, called from Taskfiles and tests
 └── validate/  # repository policy checks, called from pre-commit
