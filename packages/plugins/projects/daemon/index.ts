@@ -1,5 +1,4 @@
-import { type FerretId, projectGroup } from '@ferretry/core-ferrets/contract';
-import path from 'node:path';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import {
@@ -20,7 +19,9 @@ import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
-import { reposRoutes } from './features/repos/index.ts';
+import { machineScan, reposRoutes } from './features/repos/index.ts';
+import { rescanJob } from './features/repos/boot-rescan.ts';
+import { launchRepository } from './features/repos/launch-repository.ts';
 import { sshHostOf } from './features/repos/ssh-alias.ts';
 import { repoOrderRoute } from './features/repos/order.ts';
 import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
@@ -69,7 +70,12 @@ export const implementProjects = (
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
         // A moved project: the held index and the suggestion scan are refreshed, and Ferrets' worktree records follow the folder.
-        moved: afterMove({ refresh: () => files.refresh, kernel, ferrets: () => uses.ferrets.current() }),
+        moved: afterMove({
+          refresh: () => files.refresh,
+          kernel,
+          ferrets: () => uses.ferrets.current(),
+          isFolder: folder => machine.isDirectory(folder),
+        }),
       });
       // A project's settings file moved (an edit, a removal): a copy of it follows. A file that goes with its project says so once, by `projects.removed`.
       kernel.config.watch(PROJECT_SETTINGS_CONFIG, () => {
@@ -85,6 +91,8 @@ export const implementProjects = (
       );
       // Deleting a project takes its worktrees first and the record last, so the pair of routes share one service.
       const removal = new ProjectRemoval({ registry, ferrets: () => ferretsPort() });
+      // Projects set up before a repository row held every clone and git directory get them once at boot, not when a list is opened.
+      rescanJob(kernel, registry, repoScan ?? machineScan(kernel, machine), id => files.refresh.registered(id));
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
       const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
         // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
@@ -138,7 +146,12 @@ export const implementProjects = (
         hooks: {
           // A new ferret in an archived project is refused with the way to unarchive it; a resume is not a new ferret.
           // A damaged projects file refuses the start with a sentence that names the file and the fix.
-          'start.decide': async input => await startDecision(() => registry.list(), input),
+          'start.decide': async input =>
+            await startDecision(
+              () => registry.list(),
+              input,
+              folder => machine.gitCommonDirectory(folder),
+            ),
           'launch.roots:projects': {
             roots: async () =>
               (await registry.list()).flatMap(project => [
@@ -149,22 +162,7 @@ export const implementProjects = (
             repository: async (project, commonDirectory) => {
               const found = await registry.find(project as ProjectId);
               if (found === undefined) return undefined;
-              if (commonDirectory !== undefined && commonDirectory !== found.git?.commonDirectory) {
-                const extra = found.extraRepos?.find(extra => extra.commonDirectory === commonDirectory);
-                if (extra !== undefined)
-                  return { folder: extra.path, commonDirectory, worktreeGroup: projectGroup(found) };
-                const repo = found.repos?.find(repo => path.join(found.path, repo.path, '.git') === commonDirectory);
-                return repo === undefined
-                  ? undefined
-                  : { folder: path.join(found.path, repo.path), commonDirectory, worktreeGroup: projectGroup(found) };
-              }
-              return found.git === undefined
-                ? undefined
-                : {
-                    folder: found.path,
-                    commonDirectory: found.git.commonDirectory,
-                    worktreeGroup: projectGroup(found),
-                  };
+              return launchRepository(found, commonDirectory);
             },
           },
           // A ferret started in a repository nobody registered: the folder is suggested, never registered.

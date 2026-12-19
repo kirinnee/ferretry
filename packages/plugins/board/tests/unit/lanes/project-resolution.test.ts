@@ -92,8 +92,64 @@ describe('resolveFerretProject', () => {
     should(resolve({ commonDirectory: '/unknown/.git' })).deepEqual({ projectId: UNFILED_PROJECT_ID, via: 'unfiled' });
   });
 
-  it('should fall to unfiled when the matched root names no registered project', () => {
+  it('should file a folder under a project registered with a trailing slash, as the one resolver reads it everywhere', () => {
     should(resolve({ folder: '/work/docs', projects: [project(DOCS_ID, '/work/docs/')] })).deepEqual({
+      projectId: DOCS_ID,
+      via: 'path',
+    });
+  });
+});
+
+describe('resolveFerretProject: a folder belongs to its project the same way on every surface', () => {
+  const owned = {
+    ...project(FERRETRY_ID, '/work/ferretry', '/work/ferretry/.git'),
+    repos: [
+      { path: 'argon', checkouts: 2, checkoutPaths: ['argon', 'argon-2'] },
+      { path: 'zinc', commonDirectories: ['/main/zinc/.git'] },
+    ],
+    extraRepos: [{ path: '/srv/tool', commonDirectory: '/srv/tool/.git', addedAt: '2026-12-19T00:00:00.000Z' }],
+  };
+  const both = [owned, DOCS] as never;
+
+  it('a ferret in a repository from elsewhere files under the project, not Unfiled', () => {
+    should(resolve({ folder: '/srv/tool/src', projects: both })).deepEqual({ projectId: FERRETRY_ID, via: 'path' });
+  });
+  it('a ferret in a work tree of a repository from elsewhere, made anywhere, files under the project', () => {
+    should(
+      resolve({ folder: '/home/me/scratch/tool-fix', commonDirectory: '/srv/tool/.git', projects: both }),
+    ).deepEqual({
+      projectId: FERRETRY_ID,
+      via: 'repository',
+    });
+  });
+  it('a ferret in a second clone of a grouped repository, or a work tree of a nested repository, files under the project', () => {
+    should(
+      resolve({ folder: '/home/me/s/a2', commonDirectory: '/work/ferretry/argon-2/.git', projects: both }),
+    ).deepEqual({
+      projectId: FERRETRY_ID,
+      via: 'repository',
+    });
+    should(resolve({ folder: '/home/me/s/z', commonDirectory: '/main/zinc/.git', projects: both })).deepEqual({
+      projectId: FERRETRY_ID,
+      via: 'repository',
+    });
+  });
+  it('a parent’s board is inherited by a ferret in the parent project’s repository from elsewhere, or its work tree', () => {
+    should(resolve({ folder: '/srv/tool', parentProjectId: FERRETRY_ID, projects: both })).deepEqual({
+      projectId: FERRETRY_ID,
+      via: 'parent',
+    });
+    should(
+      resolve({
+        folder: '/home/me/s/t',
+        commonDirectory: '/srv/tool/.git',
+        parentProjectId: FERRETRY_ID,
+        projects: both,
+      }),
+    ).deepEqual({ projectId: FERRETRY_ID, via: 'parent' });
+  });
+  it('a folder no project holds or owns stays unfiled', () => {
+    should(resolve({ folder: '/srv/other', commonDirectory: '/srv/other/.git', projects: both })).deepEqual({
       projectId: UNFILED_PROJECT_ID,
       via: 'unfiled',
     });

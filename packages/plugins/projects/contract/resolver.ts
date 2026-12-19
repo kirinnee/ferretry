@@ -1,0 +1,76 @@
+import type { ExtraRepo, ProjectRepo } from './repos.ts';
+import { type HoldingProject, projectHoldingFolder } from './membership.ts';
+import type { ProjectInfo } from './wire.ts';
+
+/**
+ * THE ONE ANSWER TO "WHICH PROJECT IS THIS FOLDER IN?". A folder belongs to a project when the project HOLDS it (its folder, a
+ * repository from elsewhere, or its worktree folder: {@link projectHoldingFolder}) or when the folder's Git common directory is
+ * one the project OWNS: its own repository, a repository found inside it (every clone and linked work tree its row records), or
+ * a repository from elsewhere. Board, Pulls and Tools read it here, so a ferret in an extra repository, or in a work tree of
+ * one that sits anywhere on the disk, files under the same project on every surface (the archive start check, the launch roots
+ * and Git accounts already did).
+ *
+ * Pure and total: the caller hands in the folder's common directory (it owns the disk and is free to memoize it).
+ */
+
+/** What owning a repository needs of a project: the facts a folder can be matched to. A {@link ProjectInfo} is one. */
+export interface OwningProject extends HoldingProject {
+  readonly git?: ProjectInfo['git'] | undefined;
+  readonly repos?: readonly ProjectRepo[] | undefined;
+  readonly extraRepos?: readonly Pick<ExtraRepo, 'path' | 'commonDirectory'>[] | undefined;
+}
+
+const plain = (folder: string): string => folder.replace(/\/+$/u, '') || '/';
+
+/** `<folder>/.git`, for a checkout `rel` of the project folder (`.` is the folder itself). A contract reads no `node:path`. */
+const gitOf = (folder: string, rel: string): string => {
+  const base = plain(folder);
+  const inside = rel === '.' ? base : `${base === '/' ? '' : base}/${rel}`;
+  return `${inside === '/' ? '' : inside}/.git`;
+};
+
+/**
+ * The common directories one repository row stands for. A row with its directories recorded answers with them and each
+ * checkout's own `.git`; a row written before the scan recorded them is assumed to hold each checkout's own `.git`.
+ */
+export const repoCommonDirectories = (
+  projectPath: string,
+  repo: Pick<ProjectRepo, 'path' | 'checkoutPaths' | 'commonDirectories'>,
+): readonly string[] => [
+  ...new Set([
+    ...[repo.path, ...(repo.checkoutPaths ?? [])].map(checkout => gitOf(projectPath, checkout)),
+    ...(repo.commonDirectories ?? []).map(plain),
+  ]),
+];
+
+/** Whether the row stands for fewer clones than the project folder holds: it was cut at its cap, so a clone past it is unlisted. */
+export const repoIsIncomplete = (repo: Pick<ProjectRepo, 'checkouts' | 'checkoutPaths'>): boolean =>
+  repo.checkouts !== undefined && repo.checkouts > (repo.checkoutPaths ?? []).length;
+
+/** Every Git common directory a project owns, normalised: its own folder's, each repository row's, each repository from elsewhere's. */
+export const projectCommonDirectories = (project: OwningProject): ReadonlySet<string> =>
+  new Set([
+    ...(project.git === undefined ? [] : [plain(project.git.commonDirectory)]),
+    ...(project.repos ?? []).flatMap(repo => repoCommonDirectories(project.path, repo)),
+    ...(project.extraRepos ?? []).flatMap(extra => [plain(extra.commonDirectory), gitOf(extra.path, '.')]),
+  ]);
+
+/** The project that owns a Git common directory (the first, oldest, when the list holds several), or `undefined`. */
+export const projectOwningCommon = <T extends OwningProject>(
+  projects: readonly T[],
+  commonDirectory: string | null | undefined,
+): T | undefined => {
+  if (commonDirectory === null || commonDirectory === undefined || commonDirectory === '') return undefined;
+  const target = plain(commonDirectory);
+  return projects.find(project => projectCommonDirectories(project).has(target));
+};
+
+/**
+ * The project a folder is in: the one that holds it, else the one that owns its Git common directory. `commonDirectory` is the
+ * folder's (`null` or `undefined` outside a repository).
+ */
+export const projectOwningFolder = <T extends OwningProject>(
+  projects: readonly T[],
+  folder: string,
+  commonDirectory: string | null | undefined,
+): T | undefined => projectHoldingFolder(projects, folder) ?? projectOwningCommon(projects, commonDirectory);

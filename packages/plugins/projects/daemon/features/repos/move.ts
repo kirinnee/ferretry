@@ -62,6 +62,7 @@ export const moveRoute =
     const expired = (): boolean => now() - started >= PLAIN_SCAN_MS;
     const moved = await registry.move(id, body.folder, {
       confirmedHome: body.confirmHome === true,
+      confirmedDifferent: body.confirmDifferent === true,
       ...(body.confirmDifferent === true ? {} : { vet: sameRepoVet(scan, gate, expired) }),
     });
     if (!moved.ok) throw moveRefusal(moved.error);

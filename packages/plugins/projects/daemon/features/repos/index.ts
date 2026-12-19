@@ -9,6 +9,16 @@ import { moveRoute } from './move.ts';
 import { accountsRoute, addExtraRoute, cloneRoute, removeExtraRoute, reposRoute, scanJobRoute } from './routes.ts';
 import type { ScanDeps } from './scan.ts';
 
+/** The scan the real daemon runs: B6's folder port, `ssh -G` for nicknames and the folders port's root commits. */
+export const machineScan = (
+  kernel: Pick<KernelPorts, 'roots' | 'paths' | 'spawn'>,
+  folders: ProjectFolders,
+): ScanDeps => ({
+  browser: kernelBrowser(kernel),
+  hostOf: sshHostOf(kernel.spawn),
+  rootCommits: folders.gitRootCommits,
+});
+
 /**
  * The routes that make a project hold many repositories and several accounts: the scan, the clone of another one into
  * the project, and the account links. `scan` is the one thing a test replaces; the real one reads through B6's folder port
@@ -18,11 +28,7 @@ export function reposRoutes(
   kernel: Pick<KernelPorts, 'roots' | 'paths' | 'spawn'>,
   registry: ProjectRegistry,
   folders: ProjectFolders,
-  scan: ScanDeps = {
-    browser: kernelBrowser(kernel),
-    hostOf: sshHostOf(kernel.spawn),
-    rootCommits: folders.gitRootCommits,
-  },
+  scan: ScanDeps = machineScan(kernel, folders),
   listChanged: ((id: ProjectId) => void) | undefined,
   jobs: ProjectJobs,
 ): Readonly<
