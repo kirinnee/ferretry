@@ -510,10 +510,12 @@ export class VoiceStream implements SocketHandler {
     if (callers && this.held.short) this.expireShort(false);
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
     // Another voice (a second person, a video in the room) is not this person's turn: its words stay visible, greyed, never sent, kept or joined. A too-short turn that scores as the caller's (`SHORT_HOLD`) is held below, nothing sent.
+    // A dropped turn that holds the caller's own stop word stops the ferret's work once (`bareStopped`); a held one is not dropped, so it never does.
     const other = this.speaker.judge(
       speechEndMs,
       text,
       this.start?.purpose === 'chat' && this.held.shortRoom(this.held.join(text), heardLength, ending),
+      () => this.deliverer.bareStopped(turn, true),
     );
     if (other !== undefined && other !== SHORT_HOLD) {
       this.setWords(text, true);
