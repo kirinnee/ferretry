@@ -6,12 +6,18 @@ import {
   type DaemonId,
   DaemonIdSchema,
   DaemonNameSchema,
+  DEFAULT_DEVICE_FORM,
   DEVICE_IDLE_EXPIRY_DAYS,
+  type DeviceForm,
+  deviceUnlockOn,
+  formStartsUnlocked,
   FULL_DEVICE_GRANTS,
   HOSTED_APP_ORIGIN,
   LIMITED_DEVICE_GRANTS,
+  NO_DEVICE_GRANTS,
   PAIRING_CODE_MAX_ATTEMPTS,
   pairingCodeTtlSeconds,
+  type DevicePlatform,
   type PairedDevice,
   PairedDeviceSchema,
   type PairingCode,
@@ -20,6 +26,8 @@ import {
   PairingCodeSchema,
   type PairingCodeStatusResponse,
   type PairingGrantSet,
+  type PairingKind,
+  type PairingMintGrants,
   type PairingId,
   PairingIdSchema,
   type PairingReach,
@@ -84,7 +92,8 @@ export interface PairingDeviceRecord {
   readonly id: string;
   readonly daemonId: DaemonId;
   readonly name: string;
-  readonly platform: 'browser';
+  /** `worker` for a machine that dials in to be driven: it holds NO grants, whatever a later patch says (`isWorker`). */
+  readonly platform: DevicePlatform;
   readonly createdAt: string;
   readonly lastSeenAt: string;
   /** How the redemption arrived; absent on a grant persisted before this was kept. */
@@ -104,6 +113,10 @@ export interface PairingDeviceRecord {
    * or `LIMITED_DEVICE_GRANTS` (`fleet.use` only) when its code was minted `--limited`.
    */
   readonly grants: CapabilityGrants;
+  /** What the minter said this device is. Absent on a record from before it was kept: read as `laptop`. */
+  readonly form?: DeviceForm;
+  /** Whether the machine asks this device to unlock with a passkey. ABSENT READS AS ON (owner ruling 2026-12-17). */
+  readonly unlock?: boolean;
   /**
    * When `publicKey` replaced an earlier key (`docs/design/zero-trust.md` B6). Absent until the first
    * rotation, when the key's age is counted from `createdAt`.
@@ -129,6 +142,8 @@ export interface PairingDeviceStore {
   rotateKey(id: string, publicKey: string, keyRotatedAt: string): Promise<boolean>;
   /** Replaces one device's grants, reporting whether the device was still there to change. */
   setGrants(id: string, grants: CapabilityGrants): Promise<boolean>;
+  /** Replaces one device's form and unlock, reporting whether the device was still there to change. */
+  setUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean>;
 }
 
 /**
@@ -219,7 +234,11 @@ interface ActivePairing {
    * What the device that redeems this code will hold — chosen at the mint and kept HERE, with the code,
    * so the link carries nothing extra and a redemption cannot ask for more than was minted.
    */
-  readonly grants: PairingGrantSet;
+  readonly grants: PairingMintGrants;
+  /** What the redeeming device is — chosen at the mint, held here with the code, NEVER read from the device (untrusted). Meaningless for a worker, which has no form and is never written one. */
+  readonly form: DeviceForm;
+  /** What redeeming registers: fixed at the mint, like `grants`, so a redemption cannot ask for a different record. */
+  readonly kind: PairingKind;
   attempts: number;
   /**
    * WRONG GUESSES THAT ARRIVED OVER A RENDEZVOUS, counted apart from `attempts` on purpose.
@@ -273,6 +292,8 @@ export interface PairingGrant {
   readonly deviceName: string;
   readonly carrier: PairingCarrierKind;
   readonly createdAt: string;
+  /** A `worker` registered, or a `device` paired: the audit line and the alert say which. */
+  readonly kind: PairingKind;
 }
 
 /**
@@ -427,6 +448,13 @@ interface PairingServiceOptions {
    * shortest idle period (one day) in seconds; absent means a real day.
    */
   readonly idleDayMs?: number;
+  /**
+   * Whether this device holds a live link to the daemon RIGHT NOW (a session open for it). A WORKER dials out and stays
+   * connected, with nobody at a screen to mark it "seen": while it is linked it never idles out, and the moment its
+   * link ends the clock starts from then (`linkEnded`). Absent: nothing is ever linked, so a worker idles like a device.
+   * A browser's open tab does NOT count — an unattended tab must never keep a device alive.
+   */
+  readonly linked?: (deviceId: string) => boolean;
   readonly compare?: (left: string, right: string) => boolean;
   readonly pairingAppUrl?: string;
   readonly capabilities?: readonly string[];
@@ -506,7 +534,13 @@ export class PairingService {
    * device already paired. The code itself is single-use and
    * short-lived, so there is no machine-level precondition left for this method to check.
    */
-  mint(grants: PairingGrantSet = 'full'): PairingCodeMintResponse {
+  mint(
+    grants: PairingGrantSet = 'full',
+    form: DeviceForm = DEFAULT_DEVICE_FORM,
+    kind: PairingKind = 'device',
+  ): PairingCodeMintResponse {
+    // A worker holds nothing, and the code says so: whatever set was named beside that kind is not carried.
+    const minted: PairingMintGrants = kind === 'worker' ? 'none' : grants;
     if (this.active !== undefined) this.expire(this.active);
     while (this.observations.size >= OBSERVATION_LIMIT) {
       const oldest = this.observations.keys().next().value;
@@ -520,7 +554,17 @@ export class PairingService {
     const expiresAt = instant(expiresAtMs);
     // Written down BEFORE the answer below can leave this method: from here a page may show the code.
     this.liveWindow.open(pairingId, expiresAtMs);
-    this.active = { pairingId, code, expiresAtMs, attempts: 0, relayAttempts: 0, relayClosed: false, grants };
+    this.active = {
+      pairingId,
+      code,
+      expiresAtMs,
+      attempts: 0,
+      relayAttempts: 0,
+      relayClosed: false,
+      grants: minted,
+      form,
+      kind,
+    };
     this.observations.set(pairingId, { pairingId, status: 'pending', expiresAt });
 
     return PairingCodeMintResponseSchema.parse({
@@ -531,7 +575,10 @@ export class PairingService {
       daemonId: this.daemonId,
       daemonName: this.daemonName,
       ...this.#link(code),
-      grants,
+      grants: minted,
+      // A worker has no form: nothing is promised to the caller that the record will not hold.
+      ...(kind === 'worker' ? {} : { form }),
+      kind,
     });
   }
 
@@ -632,6 +679,8 @@ export class PairingService {
         lastSeenAt: instant(lastSeenMs),
         idleExpiresAt: instant(lastSeenMs + this.#idleExpiryMs()),
         grants: record.grants,
+        form: record.form ?? DEFAULT_DEVICE_FORM,
+        unlock: deviceUnlockOn(record),
         ...(record.pairedOver === undefined ? {} : { pairedOver: record.pairedOver }),
       });
     });
@@ -648,7 +697,12 @@ export class PairingService {
   async deviceKey(id: string): Promise<string | undefined> {
     const record = this.options.credentials.get(id);
     if (record === undefined) return undefined;
-    if (this.options.clock.now() - this.#lastSeenMs(record) < this.#idleExpiryMs()) return record.publicKey;
+    if (this.options.clock.now() - this.#lastSeenMs(record) < this.#idleExpiryMs()) {
+      // A lease renewal of a linked worker is the daemon's own proof it is still there: keep the disk copy of
+      // "last seen" moving (at most hourly, as `seen` does), so a restart after weeks connected does not expire it.
+      if (this.#linkedWorker(record)) this.seen(record.id);
+      return record.publicKey;
+    }
     await this.revokeDevice(record.id).catch(() => false);
     return undefined;
   }
@@ -682,6 +736,19 @@ export class PairingService {
         () => undefined,
       )
       .finally(() => this.#touching.delete(id));
+  }
+
+  /** Whether this grant is a worker machine. Unknown and revoked ids are not. */
+  isWorker(id: string): boolean {
+    return this.options.credentials.get(id)?.platform === 'worker';
+  }
+
+  /**
+   * A worker's link just ended: it was last seen NOW, so its idle period counts from the disconnect and not from the
+   * last time a lease happened to renew. A device's own end of a session says nothing (a tab left open is not a person).
+   */
+  linkEnded(id: string): void {
+    if (this.isWorker(id)) this.seen(id);
   }
 
   /** Ends every grant nobody has used for the idle period. Called at boot and per list. */
@@ -734,7 +801,13 @@ export class PairingService {
   }
 
   #lastSeenMs(record: PairingDeviceRecord): number {
+    // A linked worker is seen continuously: nothing else could say it, and a connected machine is not idle.
+    if (this.#linkedWorker(record)) return this.options.clock.now();
     return Math.max(Date.parse(record.lastSeenAt), this.#seen.get(record.id) ?? 0);
+  }
+
+  #linkedWorker(record: PairingDeviceRecord): boolean {
+    return record.platform === 'worker' && this.options.linked?.(record.id) === true;
   }
 
   /**
@@ -745,6 +818,33 @@ export class PairingService {
    */
   deviceGrants(id: string): CapabilityGrants | undefined {
     return this.options.credentials.get(id)?.grants;
+  }
+
+  /**
+   * Whether the machine asks this device to unlock with a passkey, or nothing for a device that is unknown or revoked.
+   * A record from before the field was kept asks (owner ruling 2026-12-17). Read from the LIVE registry, synchronously.
+   */
+  deviceUnlock(id: string): boolean | undefined {
+    const record = this.options.credentials.get(id);
+    return record === undefined ? undefined : deviceUnlockOn(record);
+  }
+
+  /** One device's form, or nothing for a device that is unknown or revoked. */
+  deviceForm(id: string): DeviceForm | undefined {
+    const record = this.options.credentials.get(id);
+    return record === undefined ? undefined : (record.form ?? DEFAULT_DEVICE_FORM);
+  }
+
+  /**
+   * Replaces one device's form and unlock: the document first, then the live registry (the order
+   * {@link setDeviceGrants} keeps). Who may make the change is decided by the caller; this only records it.
+   */
+  async setDeviceUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean> {
+    if (this.options.credentials.get(id) === undefined) return false;
+    if (!(await this.options.devices.setUnlock(id, form, unlock))) return false;
+    const latest = this.options.credentials.get(id);
+    if (latest !== undefined) this.options.credentials.refresh({ ...latest, form, unlock });
+    return true;
   }
 
   /**
@@ -917,14 +1017,23 @@ export class PairingService {
       id: this.options.cryptography.deviceId(),
       daemonId: this.daemonId,
       name: deviceName,
-      platform: 'browser',
+      platform: active.kind === 'worker' ? 'worker' : 'browser',
       createdAt,
       lastSeenAt: createdAt,
       pairedOver: carrier,
       publicKey,
       // Full access behind the unlock, by default (owner decision 2026-10-14): the device can do nothing
       // until it unlocks, and then anything its grants allow. A `--limited` code narrows it to the fleet.
-      grants: active.grants === 'limited' ? LIMITED_DEVICE_GRANTS : FULL_DEVICE_GRANTS,
+      // A WORKER's code says `none` and gets every grant OFF, which no later patch may change (`isWorker`), and no form
+      // or unlock (it has no screen to unlock). A device's form is the minter's word, never the device's: a phone starts
+      // with the unlock off, a laptop with it on (owner ruling 2026-12-17).
+      ...(active.kind === 'worker'
+        ? { grants: NO_DEVICE_GRANTS }
+        : {
+            grants: active.grants === 'limited' ? LIMITED_DEVICE_GRANTS : FULL_DEVICE_GRANTS,
+            form: active.form,
+            unlock: formStartsUnlocked(active.form),
+          }),
     };
 
     try {
@@ -944,7 +1053,7 @@ export class PairingService {
     });
     // After the grant is persisted, and unable to undo it: see {@link PairingGrantObserver}.
     try {
-      await this.options.onGranted?.({ deviceId: record.id, deviceName, carrier, createdAt });
+      await this.options.onGranted?.({ deviceId: record.id, deviceName, carrier, createdAt, kind: active.kind });
     } catch {
       // The observer reports its own failures; the device is paired either way.
     }

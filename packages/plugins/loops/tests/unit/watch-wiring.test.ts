@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { ChildHandle, KernelPorts, SpawnPort } from '@ferretry/kernel/contract';
 import { err, ok } from '@ferretry/std';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { emptyStats } from '../../contract/index.ts';
+import { emptyStats, type WatchDecisionApi } from '../../contract/index.ts';
 import { specDigest } from '../../daemon/lib/watch/approval.ts';
 import { WatchStore } from '../../daemon/lib/watch/store.ts';
 import { buildWatches } from '../../daemon/lib/watch/wiring.ts';
@@ -40,7 +40,10 @@ const spawn: SpawnPort = {
 
 type Sent = { lead: string; label: unknown; message: string; sendId: string };
 
-async function wired(conversation: (sent: Sent[]) => unknown) {
+async function wired(
+  conversation: (sent: Sent[]) => unknown,
+  options: { decisions?: WatchDecisionApi; watch?: Record<string, unknown> } = {},
+) {
   const time = virtualClock();
   const db = memoryDb(() => time.clock.nowMs());
   const warnings: { message: string; detail: unknown }[] = [];
@@ -63,8 +66,9 @@ async function wired(conversation: (sent: Sent[]) => unknown) {
     ferrets: { get: async () => ({}) as never, resolve: async () => ({ kind: 'unknown' }) } as never,
     conversation: () => api as never,
     placement: () => undefined,
+    decisions: () => options.decisions,
   });
-  const watch = spec({ everySec: 3600 });
+  const watch = spec({ everySec: 3600, ...options.watch });
   await new WatchStore(db).start('owner', 'start-F1', {
     task: 'F1',
     spec: watch,
@@ -115,5 +119,52 @@ describe('the watch wiring answers each timer question from the kernel ports', (
     await w.watches.timer.settled();
     expect(unsent(w.db)).toBe(1);
     expect(w.warnings).toEqual([]);
+  });
+});
+
+describe('the watch wiring hands the Warden’s decision port to the filters (E13)', () => {
+  const accepting = (sent: Sent[]) => ({
+    send: async (lead: string, _from: unknown, input: { message: string; sendId: string; label: string }) => {
+      sent.push({ lead, label: input.label, message: input.message, sendId: input.sendId });
+      return ok({});
+    },
+  });
+  const doubting = { rules: [], decisionApi: true };
+
+  test('a confident quiet answer from the port settles a doubt: nobody is woken', async () => {
+    const asked: string[] = [];
+    const decisions: WatchDecisionApi = {
+      decide: async () => {
+        asked.push('decide');
+        return { verdict: 'quiet', confidence: 0.95 };
+      },
+      decideCheap: async () => null,
+    };
+    const w = await wired(accepting, { decisions, watch: doubting });
+    await w.jobs[0]!.run();
+    await w.watches.timer.settled();
+    expect(asked).toEqual(['decide']);
+    expect(w.sent).toEqual([]);
+  });
+
+  test('with the Warden off the same doubt wakes the lead', async () => {
+    const w = await wired(accepting, { watch: doubting });
+    await w.jobs[0]!.run();
+    await w.watches.timer.settled();
+    expect(w.sent).toHaveLength(1);
+  });
+
+  test('a port that throws is said once and the doubt wakes the lead', async () => {
+    const decisions: WatchDecisionApi = {
+      decide: async () => {
+        throw new Error('down');
+      },
+      decideCheap: async () => null,
+    };
+    const w = await wired(accepting, { decisions, watch: doubting });
+    await w.jobs[0]!.run();
+    await w.watches.timer.settled();
+    expect(w.sent).toHaveLength(1);
+    expect(w.warnings.map(warning => warning.message)).toEqual(['loops: a watch filter could not be asked']);
   });
 });
