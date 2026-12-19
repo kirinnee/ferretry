@@ -57,7 +57,12 @@ const chosen = WHY[which as keyof typeof WHY] ?? WHY['by-you'];
 createRoot(document.getElementById('root') as HTMLElement).render(
   <div className="fy-slot" data-slot="ferret.toolbar" data-case={which}>
     <div className="fy-panel" data-panel="ferrets.status">
-      <span className="inline-flex items-center gap-1 text-cell text-muted" data-stand-in="status">
+      {/* Ferrets' own `.fy-ferret-status` treatment (muted, --text-sm), which the why must match. */}
+      <span
+        className="inline-flex items-center"
+        data-stand-in="status"
+        style={{ color: 'var(--muted)', fontSize: 'var(--text-sm)', gap: 6, whiteSpace: 'nowrap' }}
+      >
         {chosen.state === 'stopped' ? 'Stopped' : 'Working'}
       </span>
     </div>

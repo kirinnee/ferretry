@@ -1,5 +1,5 @@
 /**
- * "WHY A FERRET IS WHERE IT IS" in a real browser over fake data (`fixtures/ferret-why-scene.tsx`, the real components), at
+ * "WHY A FERRET IS WHERE IT IS" as plain status TEXT (no chip; the status word's own size and colour) in a real browser over fake data (`fixtures/ferret-why-scene.tsx`, the real components), at
  * 1280 and 390 wide, light and dark (Surfaces S4), inside the app's REAL `ferret.toolbar` CSS: "Stopped by you", "Finished",
  * "Stopped by the Warden: <why>", and the ladder steps "Checking", "Nudged" and "Interrupted" each read in full beside the
  * status word. At 1280 they sit inside the viewport; at 390 the toolbar is one nowrap row that scrolls sideways, EXCEPT for a
@@ -110,11 +110,11 @@ describe('The ferret toolbar says why', () => {
               toolbar.scrollLeft = toolbar.scrollWidth;
               const end = chip.getBoundingClientRect();
               toolbar.scrollLeft = 0;
-              const badge = chip.firstElementChild as HTMLElement;
-              const lineHeight = Number.parseFloat(getComputedStyle(badge).lineHeight);
-              const status = (
-                document.querySelector('[data-stand-in="status"]') as HTMLElement
-              ).getBoundingClientRect();
+              const lineHeight = Number.parseFloat(getComputedStyle(chip).lineHeight);
+              const standIn = document.querySelector('[data-stand-in="status"]') as HTMLElement;
+              const status = standIn.getBoundingClientRect();
+              const mine = getComputedStyle(chip);
+              const theirs = getComputedStyle(standIn);
               return {
                 text: chip.textContent?.trim() ?? '',
                 left: first.left,
@@ -124,7 +124,13 @@ describe('The ferret toolbar says why', () => {
                 top: first.top,
                 statusBottom: status.bottom,
                 toolbarHeight: toolbar.getBoundingClientRect().height,
-                clipped: badge.scrollWidth > badge.clientWidth,
+                clipped: chip.scrollWidth > chip.clientWidth,
+                chip: chip.querySelector('.kt-badge, [data-tone]') !== null,
+                sameType:
+                  mine.fontSize === theirs.fontSize &&
+                  mine.fontFamily === theirs.fontFamily &&
+                  mine.fontWeight === theirs.fontWeight,
+                sameInk: mine.color === theirs.color,
                 wraps: getComputedStyle(toolbar).flexWrap,
                 needsSwipe,
                 spinner: chip.querySelector('[data-spinner]') !== null,
@@ -132,6 +138,9 @@ describe('The ferret toolbar says why', () => {
               };
             });
             expect(read.text).toBe(scene.words);
+            expect(read.chip, 'plain text: no Badge or chip inside it').toBe(false);
+            expect(read.sameType, "the status word's own size, family and weight").toBe(true);
+            expect(read.sameInk, "the status word's own colour").toBe(true);
             expect(read.left, 'inside the screen on the left').toBeGreaterThanOrEqual(0);
             expect(read.scrollsSideways, 'the page itself never scrolls sideways').toBe(false);
             expect(read.spinner, 'only "Checking" carries a spinner').toBe(scene.id === 'checking');

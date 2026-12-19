@@ -679,13 +679,25 @@ describe('open instances replace the kind row', () => {
             .locator('[data-instance-pill="conversation.queue"] [data-close-instance]')
             .boundingBox();
           const plusBox = await tab.locator('[data-phone-new-tab]').boundingBox();
+          // The phone grid button (T6) sits between the list and +; the gap is to whichever control comes first.
+          const grid = tab.locator('[data-side-tab-row] [data-instance-grid-open]');
+          const gridBox = (await grid.count()) === 0 ? null : await grid.first().boundingBox();
           if (listBox === null || closeBox === null || plusBox === null) throw new Error('instance controls missing');
+          const nextBox = gridBox ?? plusBox;
           expect(closeBox.x).toBeGreaterThanOrEqual(listBox.x);
           expect(closeBox.x + closeBox.width, 'selected × stays inside the scroller').toBeLessThanOrEqual(
             listBox.x + listBox.width + 0.5,
           );
-          expect(plusBox.x - listBox.x - listBox.width, 'gap before pinned +').toBeGreaterThanOrEqual(4);
-          expect(plusBox.x - listBox.x - listBox.width).toBeLessThanOrEqual(6.5);
+          expect(
+            nextBox.x - listBox.x - listBox.width,
+            'gap before the first control after the list',
+          ).toBeGreaterThanOrEqual(4);
+          expect(nextBox.x - listBox.x - listBox.width).toBeLessThanOrEqual(6.5);
+          // The + still sits right after the grid button when there is one.
+          if (gridBox !== null)
+            expect(plusBox.x - gridBox.x - gridBox.width, 'the pinned + follows the grid button').toBeLessThanOrEqual(
+              6.5,
+            );
           if (viewport.phone) {
             // The glyph is small but the hit area is a thumb: every × is at least 44 x 44, and the bar did not grow for it.
             const boxes = await tab.locator('[data-side-tab-row] [data-close-instance]').evaluateAll(nodes =>
