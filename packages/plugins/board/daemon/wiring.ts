@@ -79,7 +79,8 @@ import {
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { TaskSearch } from './adapters/store/task-search.ts';
-import { CountsReader, FindReader } from './find/index.ts';
+import { CountsReader, FindReader, ProjectHistoryReader } from './find/index.ts';
+import { readProjectHistory } from './adapters/store/project-history.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   actorOf,
@@ -169,6 +170,8 @@ export interface BoardWorld {
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
+  /** What happened to tasks across a project or a topic, newest first (E20b). */
+  readonly projectHistory: ProjectHistoryReader;
   /** Board's tasks as work, for Conversation's `search.sources`: `fy search` and `search_work` find them. */
   readonly workSource: BoardWorkSource;
   /** Starts the task index job (never waited for): once when the plugin starts, so marks left from before a restart are taken with no write and no search. */
@@ -857,6 +860,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     work,
     find,
     counts,
+    projectHistory: new ProjectHistoryReader({
+      read: (scope, after, limit) => readProjectHistory(cardsDb, scope, after, limit),
+    }),
     kickSearchIndex: indexed,
     closeSearchIndex: async () => await taskSearch.close(),
     workSource: new BoardWorkSource(service, {

@@ -153,7 +153,7 @@ const refusalOf = (reason: unknown): { readonly status: number; readonly message
 };
 
 /** A read that throws {@link BoardReadError}; a `404` answers `null` when the caller says an absent one is fine. */
-const read = async <Answer>(
+export const read = async <Answer>(
   client: Pick<PluginClient, 'call'>,
   route: string,
   init: Parameters<PluginClient['call']>[1],

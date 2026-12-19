@@ -13,6 +13,13 @@ import { agendaHooks } from './agenda-hooks.ts';
 import { boardForFerretCommands, boardPlaces } from './command-bar.ts';
 import { lazyComponent } from './lazy.ts';
 
+/**
+ * THE BOARD'S PUBLIC APP EXPORT for another plugin (the agenda's Log and a topic page's Log tab): the project-wide history read and the
+ * hook that pages it. Another plugin imports these from `@ferretry/plugin-board/app` and nothing deeper.
+ */
+export { fetchProjectHistory } from './lib/project-history-client.ts';
+export { type ProjectHistoryScope, type ProjectHistoryView, useProjectHistory } from './hooks/use-project-history.ts';
+
 type Surfaces = {
   readonly screens: Record<string, AppComponent<ScreenProps>>;
   readonly panels: Record<string, AppComponent<PanelProps>>;
