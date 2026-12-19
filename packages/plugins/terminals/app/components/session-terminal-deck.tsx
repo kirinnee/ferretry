@@ -69,6 +69,7 @@ import {
   terminalReopenDelayMs,
   terminalResizeFrame,
 } from '../lib/terminal-co-control.ts';
+import { terminalInstance } from '../lib/instance-tabs.ts';
 import { terminalFontFamily } from '../lib/terminal-font.ts';
 import {
   describeHyperlinkMismatch,
@@ -711,7 +712,7 @@ export function SessionTerminalDeck({
   const listed = list?.terminals ?? [];
   const workspace = useWorkspaceInstanceList(
     'terminals.terminals',
-    listed.map(item => ({ id: item.id, label: item.title })),
+    listed.map(terminalInstance),
     {
       select: setActiveId,
       close: async id => {

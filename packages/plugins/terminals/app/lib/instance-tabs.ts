@@ -1,0 +1,47 @@
+/**
+ * WHAT A TERMINAL OR A JOB SAYS ABOUT ITSELF AS A WORKSPACE TAB. The shell draws one tab per registered `PanelInstance`
+ * (title, who opened it, running or ended, in use); these two functions are the whole mapping from the daemon's views,
+ * so the deck and the jobs section register the same words and the tests pin them in one place.
+ */
+import type { PanelInstance } from '@ferretry/kernel/manifest';
+import type { JobView, TerminalView } from '../../contract/index.ts';
+
+/** The person at a device, or at the machine itself. */
+const YOU = 'You';
+/** An agent opened it and nothing in the view names which ferret (the deck knows only its own ferret's session id). */
+const A_FERRET = 'A ferret';
+
+/** One shell as a tab. A shell is `running` for as long as the daemon lists it (an exited shell leaves the listing). */
+export function terminalInstance(terminal: TerminalView): PanelInstance {
+  const opener =
+    terminal.openedBy === undefined
+      ? undefined
+      : terminal.openedBy.by === 'agent'
+        ? // `inUse` names the ferret typing into it; otherwise the opener is an agent we cannot name.
+          terminal.inUse?.by === 'ferret'
+          ? terminal.inUse.name
+          : A_FERRET
+        : YOU;
+  return {
+    id: terminal.id,
+    label: terminal.title,
+    ...(opener === undefined ? {} : { opener }),
+    state: 'running',
+    inUse: terminal.inUse !== undefined,
+  };
+}
+
+/**
+ * One job as a tab. An `exited` or `lost` job stays as an `ended` tab until it is cleared. A running job is in use when a
+ * ferret waits on its output (an attachment) or a ferret started it: the same rule the Stop ask applies.
+ */
+export function jobInstance(job: JobView): PanelInstance {
+  const running = job.state === 'running';
+  return {
+    id: job.id,
+    label: job.name,
+    opener: job.startedBy.by === 'agent' ? A_FERRET : YOU,
+    state: running ? 'running' : 'ended',
+    inUse: running && (job.attachments > 0 || job.startedBy.by === 'agent'),
+  };
+}

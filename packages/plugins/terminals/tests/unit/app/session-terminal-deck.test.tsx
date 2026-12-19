@@ -484,6 +484,30 @@ describe('SessionTerminalDeck', () => {
       ).toEqual([key]);
       run(() => page.unmount());
     });
+
+    test('registers the shell with who opened it and whether a ferret is using it', async () => {
+      const deck = fakeDeck(async () =>
+        terminalListing([
+          terminalView(FIRST, {
+            title: 'build',
+            openedBy: { by: 'agent', sessionId: 's1' },
+            inUse: { by: 'ferret', name: 'Kit' },
+          }),
+        ]),
+      );
+      const store = new WorkspaceInstances();
+      const page = mount(
+        <WorkspaceInstancesProvider store={store}>
+          <SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />
+        </WorkspaceInstancesProvider>,
+      );
+      await settle();
+
+      expect(store.list()).toEqual([
+        { key, panel: 'terminals.terminals', label: 'build', opener: 'Kit', state: 'running', inUse: true },
+      ]);
+      run(() => page.unmount());
+    });
   });
 
   test('expands to fill the viewport and comes back, for handover #41', async () => {
