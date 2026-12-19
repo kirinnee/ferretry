@@ -114,7 +114,8 @@ const limits = z
 
 const hello = z.strictObject({
   t: z.literal('hello'),
-  protocol: z.literal(BUS_PROTOCOL),
+  // A well-formed numeric version reaches admission, which sends the specific protocol-mismatch refusal.
+  protocol: count,
   build: z.string().regex(/^[0-9a-f]{64}$/),
   identity: z.strictObject({ kind: word(64), owner: PluginIdSchema, instance: word(64), epoch: count }),
 });
