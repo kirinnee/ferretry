@@ -231,11 +231,9 @@ test('S6 S7 S10 I2 I126 mask values never become names, usable secrets, child en
     ['GET', '/v1/secrets/source', undefined],
     ['GET', '/v1/input-requests', undefined],
     ['GET', `/v1/ferrets/${FERRET}/input-requests`, undefined],
-    ['GET', `/v1/ferrets/${FERRET}/input-quarantines`, undefined],
     ['GET', `/v1/ferrets/${FERRET}/input-requests/missing/shot`, undefined],
     ['POST', `/v1/ferrets/${FERRET}/input-requests/missing/deliver`, {}],
     ['POST', `/v1/ferrets/${FERRET}/input-requests/missing/cancel`, {}],
-    ['POST', `/v1/ferrets/${FERRET}/input-quarantines/missing/end`, {}],
   ] as const;
   for (const [method, path, body] of requests) {
     const response = await host.request(method, path, { body });

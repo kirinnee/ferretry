@@ -1,4 +1,4 @@
-import { TerminalResizeFrameSchema, type TerminalSize } from '../../../contract/index.ts';
+import { TERMINAL_ENDED_CLOSE_CODE, TerminalResizeFrameSchema, type TerminalSize } from '../../../contract/index.ts';
 
 /**
  * The session layer's data-record budget (the kernel's `relayDataByteBudget(MAX_PLAINTEXT_BYTES)`, R82/R545): a
@@ -79,6 +79,8 @@ export const TERMINAL_STREAM_CLOSES = {
   sendFailed: { code: 1011, reason: 'terminal output send failed' },
   redrawFailed: { code: 1011, reason: 'terminal redraw failed' },
   viewerUnavailable: { code: 1013, reason: 'terminal viewer unavailable' },
+  /** The shell is gone: it exited or was closed. Final; the viewer must not reconnect to it. */
+  exited: { code: TERMINAL_ENDED_CLOSE_CODE, reason: 'terminal ended' },
 } as const;
 
 export type TerminalStreamClose = (typeof TERMINAL_STREAM_CLOSES)[keyof typeof TERMINAL_STREAM_CLOSES];

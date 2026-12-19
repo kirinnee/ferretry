@@ -12,11 +12,13 @@ import {
   GONE_CODE,
   type ProjectInfo,
   ProjectInfoSchema,
+  projectHoldingFolder,
   TombstoneRefSchema,
   TOMBSTONE_MATCH_CODE,
 } from '../../../contract/index.ts';
 import type { ProjectsClient } from '../../lib/client.ts';
-import { FOLDER_ROUTE } from '../../lib/projects-api.ts';
+import { activeProjectFerrets, readFerrets } from '../../lib/ferrets.ts';
+import { fetchProjects, FOLDER_ROUTE } from '../../lib/projects-api.ts';
 
 const ARCHIVE_ROUTE = 'POST /v1/projects/:id/archive';
 const UNARCHIVE_ROUTE = 'POST /v1/projects/:id/unarchive';
@@ -82,6 +84,19 @@ export const readCleanable = async (client: ProjectsClient, project: string): Pr
     return [];
   }
 };
+
+/**
+ * How many ferrets are still running in this project's home, attached repos or named worktrees, using the start admission's membership.
+ * A daemon that cannot list ferrets or projects
+ * answers none: the warning is only a courtesy, so archiving never waits on it.
+ */
+export const readRunning = async (client: ProjectsClient, projectId: string): Promise<number> =>
+  await Promise.all([readFerrets(client), fetchProjects(client)]).then(
+    ([ferrets, projects]) =>
+      activeProjectFerrets(ferrets).filter(ferret => projectHoldingFolder(projects, ferret.folder)?.id === projectId)
+        .length,
+    () => 0,
+  );
 
 /** Sends exactly the reviewed rows back to Tidy, which removes them one by one and says which it skipped. */
 export const cleanWorktrees = async (

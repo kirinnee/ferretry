@@ -142,6 +142,22 @@ describe('the browsers daemon half', () => {
     should(typeof forOthers.pagesOf).equal('function');
   });
 
+  it('should give Accounts the profile scope of held regular pages only', async () => {
+    // Arrange
+    const setup = await built();
+    host = setup.host;
+    await host.tool('browser_open', { name: 'app' }, as('f1'));
+    await host.tool('browser_open', { name: 'private', incognito: true }, as('f1'));
+    const profiles = host.provided(BrowsersPort, needer('accounts')).profiles;
+
+    // Act / Assert — no address, title or login value crosses this coordination seam.
+    should(profiles).not.be.undefined();
+    should(await profiles?.profileOf('f1' as FerretId, 'app')).equal('agent');
+    should(await profiles?.profileOf('f1' as FerretId, 'private')).be.undefined();
+    should(await profiles?.profileOf('f2' as FerretId, 'app')).be.undefined();
+    should(host.provided(BrowsersPort, needer('logins')).profiles).be.undefined();
+  });
+
   it('should show no loopback-firewall row in the doctor while it has no read of the machine’s ports (GAP)', async () => {
     // Arrange
     host = await testHost({ plugins: [daemon], fakes: { vault: new FakeVault(), gate: new FakeGate() } });

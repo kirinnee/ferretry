@@ -691,13 +691,16 @@ export class HarnessLoginService {
       do {
         record.relaunch = false;
         record.spawned = true;
-        const child = this.options.spawn({
-          command: [binary, ...target.arguments, ...argvFor(record.stage)],
-          environment: { ...sanitizeHarnessEnv(this.options.environment), ...target.environment },
-          onLine: line => this.#observe(record, line),
+        // The child's whole life goes through the target, so its login folder is swept of the harness's caches after it ends.
+        code = await target.around(async () => {
+          const child = this.options.spawn({
+            command: [binary, ...target.arguments, ...argvFor(record.stage)],
+            environment: { ...sanitizeHarnessEnv(this.options.environment), ...target.environment },
+            onLine: line => this.#observe(record, line),
+          });
+          record.child = child;
+          return await child.exited;
         });
-        record.child = child;
-        code = await child.exited;
         record.child = undefined;
         if (settled(record.stage)) return;
       } while (record.relaunch);

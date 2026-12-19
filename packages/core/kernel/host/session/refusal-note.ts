@@ -17,13 +17,14 @@ export function refused(log: Log | undefined, carrier: string, why: string, hold
 
 /** What a holder proof's body says the caller claimed to be, when it says it as a string. Total. */
 export function claimedHolder(proof: { readonly body?: unknown }): string | undefined {
-  const claimed = (proof.body as { readonly deviceId?: unknown } | undefined)?.deviceId;
+  const body = proof.body as { readonly deviceId?: unknown; readonly linkId?: unknown } | undefined;
+  const claimed = body?.deviceId ?? body?.linkId;
   return typeof claimed === 'string' ? claimed : undefined;
 }
 
 /** Which check said no to a holder proof: the sentence the log keeps. Pure and total. */
 export function whyHolder(
-  modeKey: 'device' | 'member',
+  modeKey: 'device' | 'member' | 'link',
   found: {
     readonly mode: unknown;
     readonly kind: string | undefined;

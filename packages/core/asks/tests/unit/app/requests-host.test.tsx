@@ -468,6 +468,38 @@ describe('an app opened cold by a notification tap', () => {
     }
   });
 
+  it('opens the card a Request’s tap names on the machine’s home (/d/m?ask=A1), not the higher-priority one', async () => {
+    window.history.replaceState(null, '', '/d/m?ask=A1');
+    forgetColdAsk();
+    const world = rig([card('a'), code('c')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      expect(shown()).toBe('a');
+      expect(window.location.pathname + window.location.search).toBe('/d/m');
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('closes the modal when the Request the tap opened expires, and the next Request takes over', async () => {
+    window.history.replaceState(null, '', '/d/m?ask=A1');
+    forgetColdAsk();
+    const world = rig([card('a')]);
+    const mounted = await mount(<Machine daemon="m" kind={world.kind} />);
+    try {
+      await settle();
+      expect(shown()).toBe('a');
+      await interact(() => world.drop('a'));
+      await settle();
+      expect(shown()).toBeNull();
+      expect(dialogs()).toBe(0);
+      expect(document.documentElement.hasAttribute(REQUESTS_MODAL_ATTRIBUTE)).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
   it('hands the ask only to the machine the address names, and only once', async () => {
     window.history.replaceState(null, '', '/d/m/ferrets/f/chat?ask=A1');
     forgetColdAsk();

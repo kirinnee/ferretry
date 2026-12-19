@@ -15,7 +15,6 @@ import {
   CredentialPlacementSchema,
   type OutboundHttpRequest,
   OutboundHttpRequestSchema,
-  HoldsChanged,
   RedactionSources,
   ProfileSecrets,
   SecretsChanged,
@@ -35,7 +34,6 @@ import { KernelSecretChildRunner } from './adapters/secrets/kernel-secret-child-
 import { FileSecretDocumentStore } from './adapters/secrets/file-secret-document-store.ts';
 import { WebCryptoCloneCrypto } from '@ferretry/std/sealing';
 import { FileSecretKey, WebCryptoSecretCipher } from './adapters/secrets/webcrypto-secret-cipher.ts';
-import { quarantineOverOutputGuard } from './adapters/inputs/output-guard.ts';
 import { buildInputs } from './inputs.ts';
 import type { AccountId, TwoFactorId } from './lib/inputs/borrowed.ts';
 import { EphemeralAwareRedactor } from './lib/inputs/ephemeral-redactor.ts';
@@ -113,11 +111,6 @@ export default implementDaemon(manifest, {
 
     const inputClock = { now: () => kernel.clock.nowMs() };
     const values = new EphemeralValues(inputClock);
-    const quarantine = quarantineOverOutputGuard(inputClock, holds, event =>
-      kernel.events.publish(HoldsChanged, event),
-    );
-    // As today: close every surface before exposing readers, until durable holds have been replayed (I82).
-    quarantine.lock();
     // Declaration metadata names even a failed or stopped provider, so only an undeclared source masks nothing; a
     // declared one that is not live is unavailable and refuses (S19).
     const contributedMasks = new DeclaredMaskSource(() => {
@@ -144,7 +137,7 @@ export default implementDaemon(manifest, {
       const state = ferretStates.get(ferret);
       return state === 'stopped' || state === 'gone';
     };
-    const inputs = buildInputs(ctx, { values, quarantine, redact, secretStore, ferretEnded });
+    const inputs = buildInputs(ctx, { values, redact, secretStore, ferretEnded });
     // The operator's `secretEnvironment` recipes are `config/vault.yaml` (`VaultConfigFile`), read on every use so an
     // edit lands without a restart; the one adapter is both the recipe source and the listing's references, so the two
     // never disagree. GAP (for the lead): the fleet accounts' references (Accounts' and Logins' code) are not offered

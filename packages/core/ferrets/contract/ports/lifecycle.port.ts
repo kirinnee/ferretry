@@ -253,6 +253,8 @@ export interface MoveOptions {
   readonly model?: string;
   readonly allowContextDowngrade?: boolean;
   readonly forceInflight?: boolean;
+  /** Refuse under the move lock if the ferret has left the source the caller validated. */
+  readonly expectedAgent?: string;
   readonly conversation?: 'resume' | 'fresh' | 'previous' | 'convert';
   /** Words that open the turn the relaunched ferret is handed: why it was moved. */
   readonly note?: string;
