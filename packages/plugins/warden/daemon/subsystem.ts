@@ -89,6 +89,7 @@ import {
   type StuckAskerPorts,
   WardenStuckAsker,
   WardenStuckLadder,
+  WardenStopCheck,
   WardenSweepService,
   liveGate,
   parseWardenRuntimeState,
@@ -165,6 +166,8 @@ export interface WardenSubsystem {
   nudgeSweep(trigger: 'turnEnd' | 'question' | 'paneDied'): void;
   /** A ferret was launched (started, resumed, revived, restarted, model switch): its quiet clock starts again now. */
   launched(ferret: string): void;
+  /** A stop of this ferret was attempted (`ferret.stopping`): the stop check looks again after its grace. */
+  stopping(ferret: string): void;
   arm(): () => void;
 }
 
@@ -173,6 +176,8 @@ export const stopwatch = { monotonicMs: (): number => performance.now() };
 
 /** How often the liveness monitor looks at every working ferret: kteam's own tick (today's). */
 export const WARDEN_LIVENESS_TICK_SECONDS = 30;
+/** How often the stop check looks for a stop whose grace has run out. */
+const STOP_CHECK_TICK_SECONDS = 5;
 
 /** How often the dialog look runs: a screen a rule can leave should not wait half a minute. */
 const WARDEN_DIALOG_TICK_SECONDS = 10;
@@ -829,6 +834,25 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     },
   );
 
+  // ── the stop check (piece 32): a ferret still live after its stop is stopped once more (`stop-check.ts`) ────────────
+  const stopCheck = new WardenStopCheck({
+    allowed: async () => {
+      const config = await service.currentConfig();
+      return config.enabled && config.mayActAlone.kill;
+    },
+    look: async ferret => {
+      const found = await ferrets.get(ferret as FerretId).catch(() => 'unreadable' as const);
+      if (found === 'unreadable') return 'unknown';
+      return found === undefined || found.state === 'stopped' ? 'ended' : 'live';
+    },
+    launchedSince: (ferret, ms) => liveness.launchedSince(ferret, ms),
+    held: async ferret => await ownerHeld(ferret),
+    stop: async (ferret, reason) => await remedies.stop(ferret, reason),
+    lead: async request => await leadTeller.tell(request),
+    journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+    nowMs,
+  });
+
   return {
     status: async scope => {
       const due = loop.nextDueAtMs();
@@ -871,8 +895,10 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       return await service.investigationStatus(ferret);
     },
     leave: async (ferret, duration) => await loop.exclusive(async () => await service.leaveAlone(ferret, duration)),
+    stopping: ferret => stopCheck.stopping(ferret),
     launched: ferret => {
       liveness.launched(ferret);
+      stopCheck.launched(ferret);
       // Durable too, so an episode begun on an earlier launch is never acted on after a restart: counted inside the sweep chain.
       void loop.exclusive(async () => await service.noteLaunch(ferret)).catch(() => undefined);
     },
@@ -912,6 +938,20 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         }
       };
       const stopLooking = kernel.clock.every(milliseconds(WARDEN_LIVENESS_TICK_SECONDS * 1000), () => void look());
+      // The stop check's own tick: one at a time, inside the sweep chain so it never runs beside another Warden act.
+      let checkingStops = false;
+      const checkStops = async (): Promise<void> => {
+        if (checkingStops || stopped || stopCheck.watching === 0) return;
+        checkingStops = true;
+        try {
+          await loop.exclusive(async () => await stopCheck.check());
+        } catch (error) {
+          kernel.log.warn('warden: a stop check failed', { error: String(error) });
+        } finally {
+          checkingStops = false;
+        }
+      };
+      const stopChecking = kernel.clock.every(milliseconds(STOP_CHECK_TICK_SECONDS * 1000), () => void checkStops());
       // The dialog look: its own tick (the liveness one needs Terminals), one at a time, off with the Warden.
       let dialogLooking = false;
       const lookForDialogs = async (): Promise<void> => {
@@ -939,6 +979,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       return () => {
         stopped = true;
         stopLooking();
+        stopChecking();
         stopDialogs();
         if (livenessArmed) liveness.disarm();
         livenessArmed = false;

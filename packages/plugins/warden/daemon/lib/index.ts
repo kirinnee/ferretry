@@ -23,6 +23,7 @@ export * from './lead-teller.ts';
 export * from './leftovers.ts';
 export * from './liveness.ts';
 export * from './liveness-monitor.ts';
+export * from './stop-check.ts';
 export * from './stuck-asker.ts';
 export * from './stuck-ladder.ts';
 export * from './stuck-judge.ts';
