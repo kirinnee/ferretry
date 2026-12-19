@@ -1,0 +1,424 @@
+import { describe, it } from 'bun:test';
+import type { Clock } from '@ferretry/kernel/contract';
+import should from 'should';
+import {
+  type OutboundHttpRequest,
+  type SecretLimits,
+  type SecretName,
+  SecretLimitsSchema,
+  SecretUseRequestSchema,
+  limitsLoosen,
+  programPermitted,
+  suggestedHosts,
+  VaultLimitsFile,
+} from '../../../../contract/index.ts';
+import { ConfigSecretLimits } from '../../../../daemon/adapters/secrets/config-secret-limits.ts';
+import { KernelProgramProof } from '../../../../daemon/adapters/secrets/kernel-program-proof.ts';
+import { OutboundProviderAuthorizer } from '../../../../daemon/lib/secrets/authorizer.ts';
+import { ChildEnvironments } from '../../../../daemon/lib/secrets/child-environments.ts';
+import type {
+  LimitRefusal,
+  LimitsAnswer,
+  ProgramProof,
+  ProvenProgram,
+  SecretLimitsSource,
+} from '../../../../daemon/lib/secrets/limits.ts';
+import { NO_RECIPES, SecretUseError, SecretUseService } from '../../../../daemon/lib/secrets/use.ts';
+import { SecretDirectory, SecretVault } from '../../../../daemon/lib/secrets/vault.ts';
+import {
+  EchoSecretChildRunner,
+  FakeSecretCipher,
+  fakeLimitsConfig,
+  FixedVault,
+  MemorySecretDocuments,
+  RecordingTransport,
+} from '../support.ts';
+
+/** Per-secret limits (W2-3): the hosts a secret may go to and the programs that may receive it. */
+
+const VALUE = 'gsk-test-0123456789abcdef';
+const NAME = 'GROQ_API_KEY' as SecretName;
+const CLOCK = { now: () => '2026-01-01T00:00:00.000Z' } as unknown as Clock;
+
+/** A source answering fixed limits per name, and recording nothing. */
+const limitsOf = (table: Record<string, SecretLimits | 'unreadable'>): SecretLimitsSource => ({
+  of: (name): LimitsAnswer => {
+    const entry = table[name];
+    if (entry === 'unreadable') return { kind: 'unreadable' };
+    return { kind: 'limits', limits: entry ?? { hosts: [], programs: [] } };
+  },
+  view: names => names.map(name => ({ name, hosts: [], programs: [], suggestedHosts: [] })),
+});
+
+const sink = () => {
+  const events: LimitRefusal[] = [];
+  return { events, refusals: { refused: (event: LimitRefusal) => void events.push(event) } };
+};
+
+const request = (url: string): OutboundHttpRequest => ({
+  method: 'POST',
+  url,
+  headers: {},
+  body: '{}',
+  timeoutMs: 1_000,
+  maxResponseBytes: 4_096,
+});
+
+describe('a secret limited to hosts', () => {
+  const caller = ['api.groq.com', 'other.example'];
+
+  it('sends to a host on its list', async () => {
+    const transport = new RecordingTransport();
+    const { refusals } = sink();
+    const authorizer = new OutboundProviderAuthorizer(
+      new FixedVault({ [NAME]: VALUE }),
+      transport,
+      limitsOf({ [NAME]: { hosts: ['api.groq.com'], programs: [] } }),
+      refusals,
+    );
+
+    const actual = await authorizer.send(NAME, caller, request('https://api.groq.com/v1'));
+
+    should(actual.kind).equal('completion');
+    should(transport.sent).have.length(1);
+  });
+
+  it('refuses a host the caller allows but the secret does not, naming secret, host and rule, and never the value', async () => {
+    const transport = new RecordingTransport();
+    const vault = new FixedVault({ [NAME]: VALUE });
+    const { events, refusals } = sink();
+    const authorizer = new OutboundProviderAuthorizer(
+      vault,
+      transport,
+      limitsOf({ [NAME]: { hosts: ['api.groq.com'], programs: [] } }),
+      refusals,
+    );
+
+    const actual = await authorizer.send(NAME, caller, request('https://other.example/v1'));
+
+    should(actual.kind).equal('refused');
+    const why = actual.kind === 'refused' ? (actual.why ?? '') : '';
+    should(why).containEql(NAME).and.containEql('other.example').and.containEql('host limit');
+    should(JSON.stringify([actual, events])).not.containEql(VALUE);
+    should(events).deepEqual([{ secret: NAME, kind: 'host', target: 'other.example', why }]);
+    should(transport.sent).be.empty();
+    should(vault.opened).equal(0);
+  });
+
+  it('treats empty lists as any, exactly as before', async () => {
+    const transport = new RecordingTransport();
+    const authorizer = new OutboundProviderAuthorizer(new FixedVault({ [NAME]: VALUE }), transport, limitsOf({}));
+
+    const actual = await authorizer.send(NAME, caller, request('https://other.example/v1'));
+
+    should(actual.kind).equal('completion');
+  });
+
+  it('refuses a limited secret whose limits file cannot be read, and says why', async () => {
+    const transport = new RecordingTransport();
+    const { events, refusals } = sink();
+    const authorizer = new OutboundProviderAuthorizer(
+      new FixedVault({ [NAME]: VALUE }),
+      transport,
+      limitsOf({ [NAME]: 'unreadable' }),
+      refusals,
+    );
+
+    const actual = await authorizer.send(NAME, caller, request('https://api.groq.com/v1'));
+
+    should(actual).have.property('kind', 'refused');
+    should(events[0]?.kind).equal('unreadable');
+    should(events[0]?.why).containEql('limits file cannot be read');
+    should(transport.sent).be.empty();
+  });
+});
+
+describe('a secret limited to programs', () => {
+  const environments = new ChildEnvironments();
+
+  async function service(
+    limits: SecretLimitsSource,
+    proof: ProgramProof,
+    refusals = sink().refusals,
+  ): Promise<{ readonly uses: SecretUseService; readonly runner: EchoSecretChildRunner }> {
+    const documents = new MemorySecretDocuments();
+    const cipher = new FakeSecretCipher();
+    await new SecretDirectory(documents, cipher, CLOCK).put(NAME, VALUE);
+    const runner = new EchoSecretChildRunner(environments, () => 'ok');
+    return {
+      runner,
+      uses: new SecretUseService(new SecretVault(documents, cipher), runner, environments, NO_RECIPES, undefined, {
+        limits,
+        proof,
+        refusals,
+      }),
+    };
+  }
+  const proving = (path: string, verifies = true): ProgramProof => ({
+    prove: async (): Promise<ProvenProgram> => ({ path, verify: async () => verifies }),
+  });
+  const run = (command: readonly string[], env: Record<string, string> = {}) =>
+    SecretUseRequestSchema.parse({ command, cwd: '/srv/app', secrets: [NAME], env });
+  const curlOnly = limitsOf({ [NAME]: { hosts: [], programs: ['curl'] } });
+
+  it('runs a listed program, and runs the PROVEN file rather than the argv string', async () => {
+    const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl'));
+
+    const actual = await uses.run(run(['curl', '-s', 'https://api.groq.com']));
+
+    should(actual.outcome).equal('exited');
+    should(runner.spec?.command).deepEqual(['/usr/bin/curl', '-s', 'https://api.groq.com']);
+  });
+
+  it('refuses a program that is not listed, by name, before anything runs', async () => {
+    const { events, refusals } = sink();
+    const { uses, runner } = await service(curlOnly, proving('/usr/bin/wget'), refusals);
+
+    const failure = await uses.run(run(['wget', 'https://x'])).then(
+      () => undefined,
+      error => error,
+    );
+
+    should(failure).be.instanceOf(SecretUseError);
+    should((failure as SecretUseError).refusal).equal('secret_limited');
+    should((failure as SecretUseError).message)
+      .containEql(NAME)
+      .and.containEql('/usr/bin/wget')
+      .and.containEql('program limit');
+    should(runner.spec).be.undefined();
+    should(events.map(event => [event.secret, event.kind, event.target])).deepEqual([
+      [NAME, 'program', '/usr/bin/wget'],
+    ]);
+    should(JSON.stringify(events) + (failure as Error).message).not.containEql(VALUE);
+  });
+
+  it('is decided from the proven file, so a command NAMED curl that is something else is refused', async () => {
+    // The argv says `curl`; the proven canonical file is a shell. A basename check on the argv would have let it run.
+    const { uses, runner } = await service(curlOnly, proving('/usr/bin/bash'));
+
+    const failure = await uses.run(run(['curl'])).then(
+      () => undefined,
+      error => error,
+    );
+
+    should((failure as SecretUseError).refusal).equal('secret_limited');
+    should(runner.spec).be.undefined();
+  });
+
+  it('refuses when the program cannot be proven (fail closed)', async () => {
+    const { uses, runner } = await service(curlOnly, { prove: async () => undefined });
+
+    const failure = await uses.run(run(['/tmp/evil/curl'])).then(
+      () => undefined,
+      error => error,
+    );
+
+    should((failure as SecretUseError).refusal).equal('secret_limited');
+    should((failure as SecretUseError).message).containEql('could not be proven');
+    should(runner.spec).be.undefined();
+  });
+
+  it('refuses when the proven file changed before it ran', async () => {
+    const { uses, runner } = await service(curlOnly, proving('/usr/bin/curl', false));
+
+    const failure = await uses.run(run(['curl'])).then(
+      () => undefined,
+      error => error,
+    );
+
+    should((failure as SecretUseError).refusal).equal('secret_limited');
+    should(runner.spec).be.undefined();
+  });
+
+  it('limits a secret reached through an env reference as much as one listed', async () => {
+    const { uses } = await service(curlOnly, proving('/usr/bin/wget'));
+
+    const failure = await uses
+      .run(SecretUseRequestSchema.parse({ command: ['wget'], cwd: '/srv/app', env: { AUTH: `\${secret:${NAME}}` } }))
+      .then(
+        () => undefined,
+        error => error,
+      );
+
+    should((failure as SecretUseError).refusal).equal('secret_limited');
+  });
+
+  it('proves nothing and runs the argv as given for a secret with no program limit (empty = any)', async () => {
+    let proofs = 0;
+    const { uses, runner } = await service(limitsOf({}), {
+      prove: async () => {
+        proofs += 1;
+        return undefined;
+      },
+    });
+
+    await uses.run(run(['wget']));
+
+    should(proofs).equal(0);
+    should(runner.spec?.command).deepEqual(['wget']);
+  });
+
+  it('refuses a limited secret whose limits file cannot be read', async () => {
+    const { uses, runner } = await service(limitsOf({ [NAME]: 'unreadable' }), proving('/usr/bin/curl'));
+
+    const failure = await uses.run(run(['curl'])).then(
+      () => undefined,
+      error => error,
+    );
+
+    should((failure as SecretUseError).refusal).equal('secret_limited');
+    should((failure as SecretUseError).message).containEql('limits file cannot be read');
+    should(runner.spec).be.undefined();
+  });
+});
+
+describe('which program is listed', () => {
+  it('matches a bare name by the proven file name and an absolute path by the whole path', () => {
+    const limits = SecretLimitsSchema.parse({ programs: ['curl', '/opt/tools/jq'] });
+
+    should(programPermitted(limits, '/usr/bin/curl')).be.true();
+    should(programPermitted(limits, '/opt/tools/jq')).be.true();
+    should(programPermitted(limits, '/usr/bin/jq')).be.false();
+    should(programPermitted(limits, '/usr/bin/curl-evil')).be.false();
+    should(programPermitted(SecretLimitsSchema.parse({}), '/usr/bin/anything')).be.true();
+  });
+
+  it('is proven by the kernel binding, looked up on the daemon PATH only, and unproven when binding refuses', async () => {
+    const asked: string[] = [];
+    const proof = new KernelProgramProof({
+      which: async name => (name === 'curl' ? '/usr/bin/curl' : undefined),
+      bindProgram: async path => {
+        asked.push(path);
+        return path.startsWith('/usr/')
+          ? { program: path, check: { argv: [], expected: '' }, verify: async () => true }
+          : undefined;
+      },
+    });
+
+    should((await proof.prove('curl'))?.path).equal('/usr/bin/curl');
+    should(await proof.prove('nope')).be.undefined();
+    should(await proof.prove('/tmp/x/curl')).be.undefined();
+    should(asked).deepEqual(['/usr/bin/curl', '/tmp/x/curl']);
+  });
+});
+
+describe('limits widen or narrow', () => {
+  const was = SecretLimitsSchema.parse({ hosts: ['a.example'], programs: ['curl'] });
+
+  it('holds a new host, a new program, a cleared list and a removed file; applies narrowing and "any" to a list', () => {
+    should(limitsLoosen('X', was, { ...was, hosts: ['a.example', 'b.example'] })).have.length(1);
+    should(limitsLoosen('X', was, { ...was, programs: ['curl', 'wget'] })).have.length(1);
+    should(limitsLoosen('X', was, { ...was, hosts: [] })).have.length(1);
+    should(limitsLoosen('X', was, undefined)).have.length(2);
+    should(limitsLoosen('X', was, { hosts: ['a.example'], programs: [] }).join()).containEql('program');
+    should(limitsLoosen('X', was, { hosts: [], programs: ['curl'] }).join()).containEql('host');
+    // narrowing
+    should(limitsLoosen('X', was, { hosts: ['a.example'], programs: ['curl'] })).deepEqual([]);
+    should(
+      limitsLoosen('X', SecretLimitsSchema.parse({ hosts: ['a.example', 'b.example'] }), {
+        hosts: ['a.example'],
+        programs: [],
+      }),
+    ).deepEqual([]);
+    // from "any": every list is a narrowing
+    should(limitsLoosen('X', undefined, was)).deepEqual([]);
+    should(limitsLoosen('X', SecretLimitsSchema.parse({}), was)).deepEqual([]);
+  });
+
+  it('suggests a host from the key name only where it is known, and none otherwise', () => {
+    should(suggestedHosts('GROQ_API_KEY')).deepEqual(['api.groq.com']);
+    should(suggestedHosts('MY_OWN_KEY')).deepEqual([]);
+  });
+
+  it('refuses a host that is not a bare lowercase host, and a program that is an argv', () => {
+    should(SecretLimitsSchema.safeParse({ hosts: ['https://api.example.com/path'] }).success).be.false();
+    should(SecretLimitsSchema.safeParse({ hosts: ['API.example.com'] }).success).be.false();
+    should(SecretLimitsSchema.safeParse({ programs: ['curl -s'] }).success).be.false();
+    should(
+      SecretLimitsSchema.safeParse({ hosts: ['localhost:8080', '[::1]:9'], programs: ['/usr/bin/curl'] }).success,
+    ).be.true();
+  });
+});
+
+describe('the limits file adapter', () => {
+  it('reads limits in effect, unlimited when there is no file', () => {
+    const { config } = fakeLimitsConfig({ [NAME]: SecretLimitsSchema.parse({ hosts: ['api.groq.com'] }) });
+    const limits = new ConfigSecretLimits(config);
+
+    should(limits.of(NAME)).deepEqual({ kind: 'limits', limits: { hosts: ['api.groq.com'], programs: [] } });
+    should(limits.of('OTHER_KEY' as SecretName)).deepEqual({ kind: 'limits', limits: { hosts: [], programs: [] } });
+  });
+
+  it('is unreadable for a file that does not check and has no earlier good version', () => {
+    const { config } = fakeLimitsConfig({}, ['BROKEN_KEY']);
+
+    should(new ConfigSecretLimits(config).of('BROKEN_KEY' as SecretName)).deepEqual({ kind: 'unreadable' });
+  });
+
+  it('applies narrowing at once and answers nothing held', async () => {
+    const { config } = fakeLimitsConfig({ [NAME]: SecretLimitsSchema.parse({ hosts: ['a.example', 'b.example'] }) });
+    const limits = new ConfigSecretLimits(config);
+
+    const outcome = await limits.set(NAME, { hosts: ['a.example'], programs: ['curl'] });
+
+    should(outcome).deepEqual({
+      kind: 'set',
+      result: { name: NAME, hosts: ['a.example'], programs: ['curl'], held: [] },
+    });
+  });
+
+  it('holds a widening: the tighter limits stay in effect and the answer says what waits', async () => {
+    const { config } = fakeLimitsConfig({ [NAME]: SecretLimitsSchema.parse({ hosts: ['a.example'] }) });
+    const limits = new ConfigSecretLimits(config);
+
+    const outcome = await limits.set(NAME, { hosts: ['a.example', 'evil.example'] });
+
+    should(outcome.kind).equal('set');
+    const result = outcome.kind === 'set' ? outcome.result : undefined;
+    should(result?.hosts).deepEqual(['a.example']);
+    should(result?.held.join()).containEql('host');
+    should(limits.view([NAME])[0]?.held).have.length(1);
+    should(limits.of(NAME)).deepEqual({ kind: 'limits', limits: { hosts: ['a.example'], programs: [] } });
+  });
+
+  it('writes a first limit for a secret with no file whole (a narrowing from any)', async () => {
+    const { config, inEffect } = fakeLimitsConfig();
+
+    const outcome = await new ConfigSecretLimits(config).set(NAME, { hosts: ['api.groq.com'] });
+
+    should(outcome.kind).equal('set');
+    should(inEffect.get(NAME)).deepEqual({ hosts: ['api.groq.com'], programs: [] });
+  });
+
+  it('refuses to edit a limits file that does not check', async () => {
+    const { config, written } = fakeLimitsConfig({}, [NAME]);
+
+    const outcome = await new ConfigSecretLimits(config).set(NAME, { hosts: ['a.example'] });
+
+    should(outcome.kind).equal('refused');
+    should(written).be.empty();
+  });
+
+  it('offers a suggestion only while no host is set, and never applies it', () => {
+    const { config, written } = fakeLimitsConfig();
+    const limits = new ConfigSecretLimits(config);
+
+    should(limits.view([NAME])[0]?.suggestedHosts).deepEqual(['api.groq.com']);
+    should(limits.view([NAME])[0]?.hosts).deepEqual([]);
+    should(written).be.empty();
+  });
+
+  it('lives beside the sealed vault, never inside it: setting limits leaves the vault document untouched and value-free', async () => {
+    const documents = new MemorySecretDocuments();
+    const cipher = new FakeSecretCipher();
+    await new SecretDirectory(documents, cipher, CLOCK).put(NAME, VALUE);
+    const before = JSON.stringify(await documents.read());
+    const { config } = fakeLimitsConfig();
+
+    await new ConfigSecretLimits(config).set(NAME, { hosts: ['api.groq.com'], programs: ['curl'] });
+
+    should(JSON.stringify(await documents.read())).equal(before);
+    should(before).not.containEql('api.groq.com');
+    should(VaultLimitsFile.collection).equal('vault-limits');
+  });
+});

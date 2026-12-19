@@ -288,6 +288,15 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     responseNames: 'name',
     detail: { action: 'delete' },
   },
+  {
+    method: 'PUT',
+    path: '/v1/secrets/:name/limits',
+    event: 'secrets.changed',
+    subject: 'name',
+    // The Security log shows a record's detail, not its subject: the name is also here. Host and program names are not told.
+    responseNames: 'name',
+    detail: { action: 'limits' },
+  },
   // Accounts and sign-ins (docs/secrets.md) are the same store: every change is kept, by handle or sign-in id only.
   // The default account for a place: the subject is the file, never the place or the account (a place can be a folder).
   {

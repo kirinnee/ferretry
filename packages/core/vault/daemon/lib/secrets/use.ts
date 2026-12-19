@@ -42,6 +42,16 @@ import type { SecretChildRunner } from './types.ts';
 import { MaskSourceUnavailableError } from './mask-source.ts';
 import { namedMasks, NO_REDACTION, type Scrub, type TextRedactor } from './redaction.ts';
 import type { SecretVault } from './vault.ts';
+import {
+  admitUse,
+  IGNORE_REFUSALS,
+  type LimitRefusals,
+  NO_LIMITS,
+  NO_PROOF,
+  type ProgramProof,
+  type SecretLimitsSource,
+} from './limits.ts';
+import { secretsNamedBy } from './reach.ts';
 
 /** Why a use was refused before anything ran. */
 import type { SecretUseRefusal } from '../../../contract/index.ts';
@@ -66,6 +76,16 @@ export interface SecretRecipes {
 /** No recipes configured: every child gets exactly the secrets its own request named. */
 export const NO_RECIPES: SecretRecipes = { read: async () => ({}) };
 
+/** What limits a use: each secret's own program limit, how a program is proven, and where a refusal is recorded. */
+export interface UseLimits {
+  readonly limits: SecretLimitsSource;
+  readonly proof: ProgramProof;
+  readonly refusals: LimitRefusals;
+}
+
+/** No limits, nothing to prove: every secret behaves as it did before limits existed. */
+const NO_USE_LIMITS: UseLimits = { limits: NO_LIMITS, proof: NO_PROOF, refusals: IGNORE_REFUSALS };
+
 /**
  * Runs one command with secrets in its environment and returns its scrubbed output.
  *
@@ -81,6 +101,7 @@ export class SecretUseService {
     private readonly environments: ChildEnvironments,
     private readonly recipes: SecretRecipes = NO_RECIPES,
     private readonly masks?: TextRedactor,
+    private readonly limited: UseLimits = NO_USE_LIMITS,
   ) {}
 
   /** Opens the masks for one run; an unavailable declared source is a typed refusal, not a raw failure. */
@@ -99,6 +120,19 @@ export class SecretUseService {
     // state home. Refused rather than resolved: guessing here means running the caller's command
     // somewhere they did not name.
     if (!isAbsolute(request.cwd)) throw new SecretUseError('invalid_cwd', 'cwd must be an absolute path');
+    // EACH SECRET'S OWN LIMIT, before the vault is opened or anything spawns: every secret the run names (listed, or
+    // referenced in its env) is asked, and one that names programs makes the command PROVEN (the canonical file it will
+    // run, never the argv string), which is then what runs. A refusal names the secret, the program and the rule.
+    const admission = await admitUse(
+      this.limited.limits,
+      this.limited.proof,
+      this.limited.refusals,
+      secretsNamedBy(request),
+      request.command[0] ?? '',
+    );
+    if (admission.kind === 'refused') throw new SecretUseError('secret_limited', admission.why);
+    const command =
+      admission.proven === undefined ? request.command : [admission.proven.path, ...request.command.slice(1)];
     const values = await this.vault.values();
     const named: readonly SecretName[] = request.secrets;
     const environment = resolveChildEnvironment(
@@ -113,8 +147,11 @@ export class SecretUseService {
     // provider that cannot open refuses here (S19) — after a spawn the command's side effects would be done and its
     // output lost, and every retry would run it again.
     const { outcome, masked } = await this.openMasks(async scrub => {
+      // The identity proven above is rechecked at the last moment before it runs.
+      if (admission.proven !== undefined && !(await admission.proven.verify()))
+        throw new SecretUseError('secret_limited', 'the program changed after it was proven, so nothing was run');
       const outcome = await this.runner.run({
-        command: request.command,
+        command,
         cwd: request.cwd,
         env: this.environments.mint(environment),
         ...(environment.PATH === undefined ? {} : { path: environment.PATH }),

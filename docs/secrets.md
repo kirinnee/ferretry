@@ -1529,6 +1529,60 @@ still there.
   its own right: it needs a durable grant per session, a way to issue one at start, and a surface to
   review them. Named here so its absence is a decision rather than an oversight.
 
+## Per-secret limits
+
+Each secret may name the **hosts** it may be sent to and the **programs** that may receive it
+(design: [Scopes › Per-secret limits](https://ferretry-secrets.pages.dev/scopes/)). **Empty means any**, as every
+secret was before this existed: a secret with no limits behaves exactly as it did.
+
+```yaml
+# config/vault-limits/GROQ_API_KEY.yaml
+hosts: [api.groq.com]
+programs: [curl]
+```
+
+- **Hosts — through the machine.** The guarded outbound path (`authorizeFetch`, and a plugin's minted exchange) refuses
+  a request to any host NOT on the secret's own list, on top of the hosts the caller names. Plain `http:` and the other
+  destination rules are unchanged. Hosts are lowercase, with the port when written (`localhost:8080`).
+- **Programs — in one program.** `fy secret use --with NAME -- curl …` (and `POST /v1/secrets/use`) asks every secret the
+  run names, whether listed or referenced as `${secret:NAME}` in its environment. When one names programs, the command
+  is **proven first**, never decided from the argv string: a bare name is looked up on the _daemon's own_ `PATH` (never
+  the caller's), the file is bound with the kernel's program proof (`kernel.paths.bindProgram`: root-owned, not
+  writable by this account, canonical name kept; nothing is run to prove it), and it is rechecked immediately before
+  it runs. The canonical path is what is compared (`curl` matches a proven file named `curl`; `/usr/bin/curl` matches
+  that path exactly) and it is that path, not the argv word, which is run. A program that cannot be proven — a
+  user-writable file, one in a worktree or `/tmp`, one not found — is refused.
+- **Where it lives.** `config/vault-limits/<NAME>.yaml`, a config collection beside the store and **never inside the
+  sealed vault**: the sealed file's format is unchanged and the limits file holds host and program names only (a raw
+  secret in it is refused like in any config file). A broken edit keeps the last good version.
+- **Widening is held for the owner, narrowing is free** ([config files, rule 2](config-files.md)). Adding a host or a
+  program, clearing a non-empty list to "any", or deleting the file is a widening: it is written but **held**, the tighter
+  limits stay in effect, and the owner confirms it with `fy config confirm vault-limits/<NAME>.yaml`, in Settings ›
+  Secrets, or by answering Allow on the agenda item. Narrowing, and a first limit on a secret that had none, take effect at
+  once. A ferret cannot widen its own secret's limits.
+- **Fail closed.** If a limited secret's file does not check and no earlier version stands, that secret is refused and the
+  refusal says why. A program limit with no way to prove the program refuses.
+- **Every refusal names the secret, the host or program and the rule — never the value.** Each is also written to the
+  security log by name (`secrets.used`, refused: the secret, `host` / `program` / `unreadable`, and the target).
+- **Suggested, never applied.** Where the key's name says where it is used (`GROQ_…`, `OPENAI_…`, `ANTHROPIC_…`,
+  `GITHUB_…`, `CLOUDFLARE_…`), Settings › Secrets and `fy secret limits NAME` offer that host; nothing is applied until the
+  owner saves it.
+- **Set it.** `fy secret limits NAME` shows the limits; `fy secret limits NAME --host api.groq.com --program curl` sets
+  both lists (each flag replaces its list; repeat it for several); `--any-host` / `--any-program` clear a list (a
+  widening, held). In the app: Settings › Secrets › **Limits** on a secret.
+
+**What this does not do — said plainly.**
+
+- A program on the list that can reach any host can still send the value anywhere. A program limit decides who is
+  _given_ the value, not where it then goes; pair it with a host limit and a program that is itself limited.
+- A host limit covers the machine's own web calls (the guarded outbound path), not a child program's own network use.
+- **GAP:** a ferret's launch environment and an MCP server's variables (`childEnvironment`) are not program-checked: the
+  program there is the harness the machine launches under the owner's own configuration, not a command an agent named.
+  A secret limited to programs is still handed to such a launch if the owner's configuration names it.
+- **GAP:** a secret's limits file stays when the secret is deleted (a later secret with the same name is then limited
+  the same way: fail-safe, and visible as a file).
+- Out of scope here: a secure copy's key starting with its source host as its only host, and scopes.
+
 ## Copying secrets to another machine
 
 Setting up a new machine no longer means pasting every key again. On the new machine, **Copy settings
