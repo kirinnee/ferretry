@@ -1,6 +1,6 @@
 import { definePort, defineEvent } from '@ferretry/kernel/contract';
 import { GitAccountIdSchema, type GitAccount, type GitAccountId, type GitAccountKeys } from './wire.ts';
-import type { GitPullMerge } from './merge.ts';
+import type { GitPullEnqueue, GitPullMerge } from './merge.ts';
 import { z } from 'zod';
 
 /**
@@ -100,6 +100,12 @@ export interface GitAccountsApi {
    * the person's merge route is the only caller outside Git accounts' own `gh`. `sha` pins the head that was shown.
    */
   mergePull(account: GitAccountId, merge: GitPullMerge): Promise<GitApiAnswer>;
+  /**
+   * Joins a pull request to its repository's merge queue as the account: the one `enqueuePullRequest` GraphQL mutation,
+   * built here with fixed text (`api()` refuses every merging mutation). The answer is GitHub's own GraphQL body: a
+   * `200` with `errors` is a refusal. Consent is the caller's to check, as it is for `mergePull`.
+   */
+  enqueuePull(account: GitAccountId, enqueue: GitPullEnqueue): Promise<GitApiAnswer>;
   /**
    * Runs `gh` as the account: the daemon puts the token in THAT child's environment (`GH_TOKEN`), sealed from the
    * host's own variables, and returns the child's scrubbed output. The use-never-read seam: there is no getter.

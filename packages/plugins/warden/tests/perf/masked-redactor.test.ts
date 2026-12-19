@@ -36,7 +36,7 @@ const standIn = (): Redaction => {
 };
 
 describe('the Jev snapshot never holds the main thread', () => {
-  test('a 2 MiB reason: p99 gap under 60 ms, where the synchronous text held the thread far longer', async () => {
+  test('a 2 MiB reason: p90 gap under 60 ms, where the synchronous text held the thread far longer', async () => {
     const size = 2 * 1024 * 1024;
     const reason = `a stuck reason ${SECRET} and its words\n`.repeat(Math.ceil(size / 40)).slice(0, size);
     const snapshot = triageSnapshotOf(

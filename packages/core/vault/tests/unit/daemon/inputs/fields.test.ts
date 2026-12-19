@@ -14,7 +14,6 @@ import type {
   InputTargetField,
   ObserveResult,
 } from '../../../../daemon/lib/inputs/ports.ts';
-import { QuarantineRegistry } from '../../../../daemon/lib/inputs/quarantine.ts';
 import { InputRequestService } from '../../../../daemon/lib/inputs/service.ts';
 import { InputTargetRouter } from '../../../../daemon/lib/inputs/target-router.ts';
 import { FACTS } from './support.ts';
@@ -160,8 +159,6 @@ function build(
     journal: {
       publish: async () => undefined,
       history: async () => options.history ?? [],
-      quarantine: async () => undefined,
-      quarantines: async () => [],
     },
     audit: {
       record: async () => undefined,
@@ -173,7 +170,6 @@ function build(
     timers: { after: async () => await new Promise<void>(() => undefined) },
     sessions: { ended: async candidate => candidate !== SESSION, all: async () => [SESSION] },
     values,
-    quarantine: new QuarantineRegistry(clock),
     redact: async text => values.scrubAll(text),
     logins,
   });
