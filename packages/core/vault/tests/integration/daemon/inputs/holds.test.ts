@@ -27,7 +27,7 @@ describe('InputHolds, as the act runner asks it', () => {
     should(holds.decide(DEV, 'type', 'owner-input')).equal('allow');
   });
 
-  it('I32 should let a ferret type into a target whose pending card holds only codes, and refuse it any other card', async () => {
+  it('I32 should let a ferret type into a terminal whose pending card holds only codes, and refuse it any other card', async () => {
     const secret = inputRequestService();
     await secret.service.raise(SESSION, RAISE);
     // An OTP prompt that shows what is typed, so the code stays a code (a password prompt would make it a secret).
