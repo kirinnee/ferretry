@@ -1,0 +1,8 @@
+{"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"sess-0.145.0","session_id":"sess-0.145.0","timestamp":"2026-12-01T10:00:00.000Z","cwd":"/demo/project","originator":"codex-tui","cli_version":"0.145.0","source":"cli","model_provider":"demo"}}
+{"timestamp":"2026-12-01T10:00:00.100Z","type":"event_msg","payload":{"type":"task_started","turn_id":"0000demo-01450-turn-a","model_context_window":200000,"started_at":1}}
+{"timestamp":"2026-12-01T10:00:00.110Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"Demo developer note."}]}}
+{"timestamp":"2026-12-01T10:00:00.120Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>demo</environment_context>"}]}}
+{"timestamp":"2026-12-01T10:00:00.130Z","type":"turn_context","payload":{"turn_id":"0000demo-01450-turn-a","cwd":"/demo/project","model":"demo-model","effort":"medium"}}
+{"timestamp":"2026-12-01T10:00:00.140Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Ask for something the demo cannot give."}]}}
+{"timestamp":"2026-12-01T10:00:00.141Z","type":"event_msg","payload":{"type":"user_message","message":"Ask for something the demo cannot give.","images":[],"local_images":[],"text_elements":[]}}
+{"timestamp":"2026-12-01T10:00:02.000Z","type":"event_msg","payload":{"type":"task_complete","turn_id":"0000demo-01450-turn-a","last_agent_message":null,"duration_ms":1000,"error":{"message":"Demo provider refused the turn.","codex_error_info":"other"}}}

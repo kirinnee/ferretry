@@ -350,6 +350,102 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
     should(await service.status('s1')).match({ state: 'stopped' });
   });
 
+  for (const ending of ['page', 'session', 'chrome'] as const)
+    it(`should end the profile browser after its last ${ending} close`, async () => {
+      // Arrange — two ferrets share the same browser, with independent owned pages.
+      const { tabs, service, launches } = harness();
+      await service.openPage('s1', 'app');
+      const other = await service.openPage('s2', 'docs');
+
+      // Act — ending one ferret leaves the other's window alive.
+      await service.releaseSession('s1');
+      should(tabs.calls).not.containEql('close');
+      if (ending === 'session') await service.releaseSession('s2');
+      else if (ending === 'page') await service.closePage('s2', 'docs');
+      else {
+        tabs.chromeClose(other.id);
+        // Drain the page's queued close notification without timers or a real clock.
+        for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
+      }
+
+      // Assert — the bootstrap window cannot keep Chrome or its disk lease alive.
+      should(launches()).equal(1);
+      should(tabs.calls.filter(call => call === 'close')).have.length(1);
+      should(await service.status('s2')).match({ state: 'stopped', pages: [] });
+    });
+
+  it('should wait for a daemon close reply before tearing down its browser', async () => {
+    // Arrange — Chrome reports the page closed before answering the daemon's request.
+    const { tabs, service } = harness();
+    const page = await service.openPage('s1', 'app');
+    const originalClose = tabs.automation.closePage;
+    Object.assign(tabs.automation, {
+      closePage: async (id: string) => {
+        tabs.chromeClose(id);
+        await Promise.resolve();
+        should(tabs.calls).not.containEql('close');
+        return await originalClose(id);
+      },
+    });
+
+    // Act
+    await service.closePage('s1', page.id);
+
+    // Assert
+    should(tabs.calls.filter(call => call === 'close')).have.length(1);
+  });
+
+  it('should reap an empty browser when an outstanding open fails after its last page closed', async () => {
+    // Arrange — a new window is pending when the last existing one closes.
+    const { tabs, service } = harness();
+    await service.openPage('s1', 'app');
+    const entered = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<void>();
+    Object.assign(tabs.automation, {
+      newPage: async () => {
+        entered.resolve();
+        await reply.promise;
+        throw new Error('the new window failed');
+      },
+    });
+    const opening = failure(service.openPage('s2', 'docs'));
+    await entered.promise;
+
+    // Act — the pending open protects Chrome until it settles.
+    await service.closePage('s1', 'app');
+    should(tabs.calls).not.containEql('close');
+    reply.resolve();
+    await opening;
+
+    // Assert
+    should(tabs.calls.filter(call => call === 'close')).have.length(1);
+    should(await service.status('s2')).match({ state: 'stopped' });
+  });
+
+  it('should let a person close the last page while an agent holds its page queue', async () => {
+    // Arrange — a queued agent act is blocked, as a click behind a dialog can be.
+    const { service, tabs } = harness();
+    const page = await service.openPage('s1', 'app');
+    const entered = Promise.withResolvers<void>();
+    const reply = Promise.withResolvers<void>();
+    const acting = failure(
+      service.actOnPage('s1', page.id, { action: 'read' }, async () => {
+        entered.resolve();
+        await reply.promise;
+      }),
+    );
+    await entered.promise;
+
+    // Act — Close must finish before the blocked act is released.
+    await service.act('s1', { action: 'close-page', pageId: page.id });
+    reply.resolve();
+    await acting;
+
+    // Assert
+    should(tabs.calls.filter(call => call === 'close')).have.length(1);
+    should(await service.status('s1')).match({ state: 'stopped' });
+  });
+
   it('should keep Chrome running when a stop lands while another session’s new page is still being opened', async () => {
     const { tabs, service } = harness();
     await service.openPage('s1', 'app');
