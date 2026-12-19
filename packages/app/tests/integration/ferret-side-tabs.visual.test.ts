@@ -704,23 +704,27 @@ describe('open instances replace the kind row', () => {
             expect(bar?.height ?? 99, 'the 44px hit area does not grow the bar').toBeLessThanOrEqual(49.5);
           }
           await shot(tab, viewport, mode, 'many-instances');
-          // INTERIM (T3): a shell asks before it ends. Declining keeps the tab; accepting closes it.
-          const asked: string[] = [];
-          let answer = false;
-          tab.on('dialog', dialog => {
-            asked.push(dialog.message());
-            void (answer ? dialog.accept() : dialog.dismiss());
-          });
+          // A terminal a ferret is using asks before it closes (the shared in-app ask); keeping it leaves the tab.
+          const ask = tab.getByRole('dialog', { name: 'Close dev?' });
           await tab.getByRole('button', { name: 'Close dev', exact: true }).click();
-          await tab.waitForTimeout(300);
-          expect(asked[0], 'asks before ending the shell').toContain('This ends its shell process');
-          expect(await tab.getByRole('tab', { name: 'dev', exact: true }).count(), 'declined: the tab stays').toBe(1);
-          answer = true;
+          await ask.waitFor();
+          expect(await ask.textContent(), 'says who is using it').toContain(
+            'Kit is using this terminal. Closing stops its command.',
+          );
+          await ask.locator('[data-close-ask-keep]').click();
+          await ask.waitFor({ state: 'detached' });
+          expect(await tab.getByRole('tab', { name: 'dev', exact: true }).count(), 'kept: the tab stays').toBe(1);
           await tab.getByRole('button', { name: 'Close dev', exact: true }).click();
+          await ask.waitFor();
+          await ask.locator('[data-close-ask-close]').click();
           await tab.getByRole('tab', { name: 'dev', exact: true }).waitFor({ state: 'detached' });
+          // An idle shell closes at once, with no question.
+          await tab.getByRole('button', { name: 'Close logs', exact: true }).click();
+          await tab.getByRole('tab', { name: 'logs', exact: true }).waitFor({ state: 'detached' });
+          expect(await tab.getByRole('dialog').count(), 'no question for an idle shell').toBe(0);
           await tab.getByRole('button', { name: 'Close Invoice 88', exact: true }).click();
           await tab.getByRole('tab', { name: 'Invoice 88', exact: true }).waitFor({ state: 'detached' });
-          expect(await tab.getByRole('tab', { name: 'logs', exact: true }).count()).toBe(1);
+          expect(await tab.getByRole('tab', { name: 'logs', exact: true }).count()).toBe(0);
         } finally {
           await close();
         }
