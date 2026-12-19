@@ -340,3 +340,40 @@ describe('a shell default is a value, never a pointer', () => {
     should(withheld('env API_KEY="${secret:X}" srv')).be.false();
   });
 });
+
+describe('CFG-LEAK (ii) fix 3 (I): a command of words that all differ is read word by word, as one that repeats is', () => {
+  const distinctWords = Array.from({ length: 300 }, (_, at) => `w${String(at)}`).join(' ');
+
+  it('should withhold a value that comes after the words that showed nothing repeats', () => {
+    // Arrange
+    const command = `srv ${distinctWords} --password /hunter2hunter2`;
+
+    // Act
+    const held = commandWithheld(command);
+
+    // Assert
+    should(held).be.true();
+  });
+
+  it('should show a command of words that all differ and hold no value', () => {
+    // Arrange
+    const command = `srv ${distinctWords}`;
+
+    // Act
+    const held = commandWithheld(command);
+
+    // Assert
+    should(held).be.false();
+  });
+
+  it('should withhold a value that comes after words that repeat', () => {
+    // Arrange
+    const command = `srv ${'ab '.repeat(300)}--password /hunter2hunter2`;
+
+    // Act
+    const held = commandWithheld(command);
+
+    // Assert
+    should(held).be.true();
+  });
+});
