@@ -23,6 +23,7 @@ import {
   moveTo,
   phaseContextOf,
   routeAfterTriage,
+  specPhaseFacts,
   trackAssumptions,
   type TrackedAssumption,
   type Task,
@@ -120,11 +121,11 @@ export const triagedWork = (
   return boardOk({ work, route: routeAfterTriage(mitigation ? { ...record, emergency: false } : record) });
 };
 
-/** Which of the facts a spec holds a move reads. E3 fills this from the parsed spec; until a spec can be written, neither holds. */
-const specFactsOf = (_work: WorkBlock): { readonly splits: boolean; readonly hasProvenCheck: boolean } => ({
-  splits: false,
-  hasProvenCheck: false,
-});
+/** Which of the facts a spec holds a move reads: read from the stored spec text (a task with none splits nowhere and has no proof check). */
+const specFactsOf = (work: WorkBlock): { readonly splits: boolean; readonly hasProvenCheck: boolean } =>
+  work.spec?.markdown === undefined
+    ? { splits: false, hasProvenCheck: false }
+    : specPhaseFacts(work.kind, work.spec.markdown);
 
 /** The stages a caller may never name: each has its own verb or owner. */
 const NOT_BY_STAGE: Readonly<Partial<Record<CardStage, string>>> = {
@@ -279,6 +280,12 @@ export const stagedWork = (
   const moved = moveTo(from, request.stage, context);
   if (!moved.ok) return refuse(`${moved.error.reason} (${moved.error.code})`);
   const to = moved.value;
+  // The yes is the gate out of spec: a task reaches plans or work only with an approved spec (`fy task approve`, or the rule that says it needs none).
+  if (from === 'spec' && (to === 'plans' || to === 'work') && work.spec?.approved === undefined)
+    return refuse(
+      `&${task.id} has no approved spec: write it (fy task spec) and get its yes (fy task approve) before it moves to ${to}`,
+      'blocked-by',
+    );
   const mitigating = holds.mitigation[0];
   if (from === 'triage' && (to === 'discovery' || to === 'spec') && mitigating !== undefined)
     return refuse(

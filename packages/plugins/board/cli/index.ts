@@ -9,6 +9,7 @@ import { list, listOrUndefined, on, text, wantsJson } from './lib/invocation.ts'
 import { LaneController } from './lib/lane-controller.ts';
 import type { BoardOutput } from './lib/ports.ts';
 import { RelatedCheck } from './lib/related.ts';
+import { ClientSpecGateway, SpecController } from './lib/spec-commands.ts';
 import { ClientWorkGateway, WorkController } from './lib/work-commands.ts';
 
 /** The binary name the help texts quote; the shell single-sources it (`packages/cli/package.json` `bin`). */
@@ -63,6 +64,12 @@ export default implementCli(manifest, {
     });
     const work = new WorkController({
       gateway: new ClientWorkGateway(client),
+      output,
+      files: filesOf(extras),
+      binary: BINARY,
+    });
+    const spec = new SpecController({
+      gateway: new ClientSpecGateway(client),
       output,
       files: filesOf(extras),
       binary: BINARY,
@@ -187,6 +194,23 @@ export default implementCli(manifest, {
             discoveryFile: text(invocation, 'discoveryFile'),
             clear: on(invocation, 'clear'),
             settle: list(invocation, 'settle'),
+          });
+        }),
+        'task spec': verb(async invocation => {
+          await spec.spec(first(invocation), {
+            json: json(invocation),
+            file: text(invocation, 'file') ?? text(invocation, 'f'),
+            template: text(invocation, 'template'),
+          });
+        }),
+        'task approve': verb(async invocation => {
+          await spec.approve(first(invocation), { json: json(invocation), version: text(invocation, 'version') });
+        }),
+        'task supersede': verb(async invocation => {
+          await spec.supersede(first(invocation), {
+            json: json(invocation),
+            words: text(invocation, 'words'),
+            file: text(invocation, 'file') ?? text(invocation, 'f'),
           });
         }),
         'task progress': verb(async invocation => {

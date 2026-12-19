@@ -1,0 +1,534 @@
+/**
+ * THE SPEC SERVICE (Work wiring E3'): the three writes that give a task its spec and its yes — `write` (a new spec version),
+ * `approve` (the yes) and `supersede` (a change of mind) — over the board's own ports and nothing else.
+ *
+ * It owns no rule. `contract/work` decides who approves (`whoApproves`, from an input DERIVED from the spec text by
+ * `approvalInputOf`, never from the caller), which sections are missing (`validateSpec`) and what a supersede must do
+ * (`supersede`); `stage-rules.ts` decides the move a yes is followed by. This file reads the stored task, asks the caller's
+ * authority, and hands the decision to the board's one task write, as `WorkService` does.
+ *
+ * - **Whose idea** (`ideaOf`): the owner's own top-level task is an `owner` idea; a ferret's task whose spec names a suggestion
+ *   the owner pinned on its topic is a `mix`; every other task is the agent's. The topic's word (`autonomy`, default `ask`) says
+ *   whether an agent's spec comes to him (`ask`) or runs on (`own`).
+ * - **The owner's yes is the owner's act**: on his agenda (the ask this raises, answered once) or `fy task approve` as himself.
+ *   A lead approves only what the model gives the lead; a helper never approves.
+ * - **A spec needing no yes** is approved inside the same write and the task moves on at once; a note says which rule let it.
+ */
+import {
+  type Autonomy,
+  type AskRef,
+  type Task,
+  type TaskId,
+  type TreeNode,
+  type WorkApproveRequest,
+  type WorkBlock,
+  type WorkSpecRequest,
+  type WorkSpecResponse,
+  type WorkSupersedeRequest,
+  WorkSpecResponseSchema,
+  approvalInputOf,
+  formatTaskRef,
+  specIntent,
+  specPhaseFacts,
+  supersede as planSupersede,
+  triageDepth,
+  validateSpec,
+  whoApproves,
+  workLaneOfTask,
+  workSpecOf,
+} from '../../../contract/index.ts';
+import type { BoardCaller } from '../board/authority.ts';
+import { BoardError, BoardUnavailableError } from '../board/errors.ts';
+import { BoardIndex } from '../board/graph.ts';
+import type { BoardWrite, WriteStamp } from '../board/ports.ts';
+import { requireStanding, withEvent } from '../board/task-actions.ts';
+import { openWorking, writeStamp } from '../board/working-index.ts';
+import { cycleCheck } from './blocks-service.ts';
+import { waitingOn } from './dependencies.ts';
+import { approvalAnswer, ideaOf, type TopicFields } from './spec-rules.ts';
+import type { WorkHost, WorkPorts } from './stage-service.ts';
+import { stagedWork } from './stage-rules.ts';
+
+export type { TopicFields } from './spec-rules.ts';
+
+export interface SpecTopics {
+  /** The topic's fields; `undefined` for an id that is no live topic (or a build with no topics): read as no word and no pins. */
+  fieldsOf(topic: AskRef): Promise<TopicFields | undefined>;
+}
+
+export interface SpecApprovalDraft {
+  readonly task: Pick<Task, 'id' | 'title'>;
+  readonly version: number;
+  readonly intent: string;
+  readonly reasons: readonly string[];
+  readonly ferret: string;
+}
+
+export interface AutonomyDraft {
+  readonly topic: AskRef;
+  readonly task: Pick<Task, 'id' | 'title'>;
+  readonly ferret: string;
+}
+
+/** The asks a spec raises: the owner's yes to a spec, and the once-per-topic word. Both idempotent by their entry. */
+export interface SpecAsks {
+  approval(draft: SpecApprovalDraft): Promise<void>;
+  autonomy(draft: AutonomyDraft): Promise<void>;
+  /** Closes the open ask of an entry: the spec was approved another way, or replaced. */
+  withdraw(entry: string, reason: 'withdrawn' | 'superseded'): Promise<void>;
+}
+
+/** What stopping running work needs: E6's pause at the end of the round. Absent until E6 lands: the note names who to stop. */
+export interface SpecEffects {
+  pause?(ids: readonly TaskId[]): Promise<void>;
+}
+
+/** `spec:<task id>:v<version>`: the entry of the owner's yes to one version of one spec (the raise key is `board.<entry>`). */
+export const specEntry = (id: TaskId, version: number): string => `spec:${id}:v${String(version)}`;
+const SPEC_ENTRY = /^spec:([A-Za-z0-9]+):v([1-9][0-9]*)$/u;
+export const parseSpecEntry = (entry: string): { readonly id: TaskId; readonly version: number } | undefined => {
+  const found = SPEC_ENTRY.exec(entry);
+  return found?.[1] === undefined || found[2] === undefined
+    ? undefined
+    : { id: found[1] as TaskId, version: Number(found[2]) };
+};
+/** `autonomy:<topic id>`: the once-per-topic word. */
+export const autonomyEntry = (topic: AskRef): string => `autonomy:${topic.id}`;
+export const parseAutonomyEntry = (entry: string): string | undefined => /^autonomy:(A[1-9][0-9]*)$/u.exec(entry)?.[1];
+
+const MAX_TREE = 500;
+
+type Standing = Awaited<ReturnType<WorkHost['standing']>>;
+type Actor = Task['createdBy'];
+type Decided = {
+  readonly approver: 'owner' | 'lead' | 'none';
+  readonly reasons: readonly { readonly code: string; readonly text: string }[];
+  readonly topic: AskRef | undefined;
+  readonly autonomy: Autonomy | undefined;
+};
+interface Context {
+  readonly now: string;
+  readonly actor: Actor;
+  readonly standing: Standing;
+  readonly caller: BoardCaller;
+}
+interface Stored {
+  readonly task: Task;
+  readonly response: Pick<WorkSpecResponse, 'approval' | 'made'>;
+  readonly retriage: readonly TaskId[];
+  readonly stopped: readonly TaskId[];
+}
+interface Done {
+  readonly task: Task;
+  readonly response: WorkSpecResponse;
+  readonly stopped: readonly TaskId[];
+}
+
+/** A task as the supersede planner reads it: no Work block reads as `work` (a legacy child). */
+const nodeOf = (root: Task, task: Task): TreeNode => ({
+  id: task.id,
+  parent: task.id === root.id ? null : (task.parent?.id ?? null),
+  stage: task.work?.stage ?? 'work',
+  running: task.assignee !== null && task.work?.stage === 'work',
+});
+
+/** The work block without what a change of mind voids: the approval, a live proof, and where it would resume. */
+const voided = ({ proof: _p, resumeTo: _r, ...rest }: WorkBlock): WorkBlock => rest;
+
+export class SpecService {
+  constructor(
+    private readonly ports: WorkPorts,
+    private readonly host: WorkHost,
+    private readonly topics: SpecTopics,
+    private readonly asks: SpecAsks,
+    private readonly effects: SpecEffects = {},
+  ) {}
+
+  /** `fy task spec`: a new version of the spec. Refused while a section the depth asks for is missing. */
+  async write(
+    id: TaskId,
+    request: WorkSpecRequest,
+    caller: BoardCaller,
+    requestId?: string,
+  ): Promise<WorkSpecResponse> {
+    const done = await this.act(id, caller, requestId, { spec: request }, async (held, context) => {
+      const work = this.requireTriaged(held);
+      if (work.stage !== 'spec')
+        throw new BoardError(
+          'invalid',
+          `${formatTaskRef(held)} is at ${work.stage}: a spec is written while a task stands at spec; after a yes, a change of mind is \`fy task supersede\``,
+        );
+      this.requireComplete(work, request.markdown);
+      const version = (work.spec?.version ?? 0) + 1;
+      const next: WorkBlock = { ...work, spec: workSpecOf({ version, markdown: request.markdown }) };
+      const decided = await this.decide(held, request.markdown);
+      const free = decided.approver === 'none';
+      const written = withEvent(
+        { ...held, work: next },
+        { type: 'spec-written', version, bytes: next.spec?.bytes ?? 0, approver: decided.approver },
+        context,
+      );
+      return free ? await this.approved(written, decided, 'none', context) : this.waiting(written, decided);
+    });
+    // A newer version replaces the question about the older one: the owner is asked about the spec that stands.
+    const written = done.task.work?.spec?.version ?? 1;
+    if (written > 1) await this.asks.withdraw(specEntry(id, written - 1), 'superseded').catch(() => undefined);
+    await this.ensureAsks(done.task);
+    return done.response;
+  }
+
+  /** `fy task approve`: the yes. WHO may say it is read from the stored spec, never claimed by the caller. */
+  async approve(
+    id: TaskId,
+    request: WorkApproveRequest,
+    caller: BoardCaller,
+    requestId?: string,
+    /** The owner's answer to the ask is what is being applied: Asks closes that ask itself, and waits on this very turn, so none is closed here. */
+    answering = false,
+  ): Promise<WorkSpecResponse> {
+    const done = await this.act(id, caller, requestId, { approve: request }, async (held, context) => {
+      const work = this.requireTriaged(held);
+      const spec = work.spec;
+      if (work.stage !== 'spec' || spec === undefined || spec.approved !== undefined)
+        throw new BoardError(
+          'invalid',
+          `${formatTaskRef(held)} has no spec waiting for a yes (${spec?.approved === undefined ? `it is at ${work.stage}` : 'it is approved already'}): write one with \`fy task spec\``,
+        );
+      if (request.version !== undefined && request.version !== spec.version)
+        throw new BoardError(
+          'version-conflict',
+          `${formatTaskRef(held)} holds spec version ${String(spec.version)}, not ${String(request.version)}: read it again`,
+        );
+      const decided = await this.decide(held, spec.markdown ?? '');
+      this.requireMaySay(held, decided, context.standing);
+      return await this.approved(held, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
+    });
+    if (!answering)
+      await this.asks
+        .withdraw(specEntry(done.task.id, done.task.work?.spec?.version ?? 0), 'withdrawn')
+        .catch(() => undefined);
+    return done.response;
+  }
+
+  /**
+   * `fy task supersede`: new words that contradict an approved spec. The task returns to spec with the next version and its
+   * approval void; running work stops at the end of the round (E6's pause, else the note names who to stop); every unfinished
+   * child is listed for the lead to re-triage; a wait that was freed by the approval is open again, and a loop that makes is refused.
+   */
+  async supersede(
+    id: TaskId,
+    request: WorkSupersedeRequest,
+    caller: BoardCaller,
+    requestId?: string,
+  ): Promise<WorkSpecResponse> {
+    const done = await this.act(id, caller, requestId, { supersede: request }, async (held, context) => {
+      if (context.standing !== 'owner-human' && context.standing !== 'owner' && context.standing !== 'ancestor')
+        throw new BoardError(
+          'forbidden',
+          'a change of mind is the owner’s word, or his lead’s who carries it: a helper does not supersede a spec',
+        );
+      const work = this.requireTriaged(held);
+      const old = work.spec;
+      if (old === undefined) throw new BoardError('invalid', `${formatTaskRef(held)} has no spec to supersede`);
+      const planned = planSupersede(
+        { task: held.id, version: old.version, approved: old.approved !== undefined },
+        request.words,
+        await this.tree(held),
+      );
+      if (!planned.ok) throw new BoardError('invalid', planned.error.reason);
+      const plan = planned.value;
+      const text = request.markdown ?? old.markdown ?? '';
+      this.requireComplete(work, text);
+      await this.requireNoLoop(held);
+      const next: WorkBlock = {
+        ...voided(work),
+        stage: 'spec',
+        spec: workSpecOf({ version: plan.newVersion.version, markdown: text }),
+      };
+      const lane = workLaneOfTask({ work: next, assignee: held.assignee }) ?? 'new';
+      const stopped = plan.stopRunning;
+      const listed = plan.childrenToRetriage;
+      const note = [
+        `change of mind: ${request.words}`,
+        stopped.length === 0
+          ? ''
+          : `stop at the end of the round: ${stopped.map(each => formatTaskRef({ id: each })).join(', ')}`,
+        listed.length === 0
+          ? 'no unfinished child'
+          : `re-triage (keep, move or drop): ${listed.map(each => formatTaskRef({ id: each })).join(', ')}`,
+      ]
+        .filter(part => part !== '')
+        .join('; ');
+      const written = withEvent(
+        withEvent(
+          { ...held, work: next, laneId: lane },
+          {
+            type: 'superseded',
+            fromVersion: old.version,
+            toVersion: plan.newVersion.version,
+            from: work.stage,
+            words: request.words,
+            stopped: [...stopped],
+            retriage: [...listed],
+            lane,
+          },
+          context,
+        ),
+        { type: 'note', text: note.slice(0, 2000) },
+        context,
+      );
+      const waiting = this.waiting(written, await this.decide(written, text));
+      return { ...waiting, retriage: listed, stopped };
+    });
+    if (done.stopped.length > 0) await this.effects.pause?.(done.stopped);
+    await this.asks
+      .withdraw(specEntry(done.task.id, (done.task.work?.spec?.version ?? 1) - 1), 'superseded')
+      .catch(() => undefined);
+    await this.ensureAsks(done.task);
+    return done.response;
+  }
+
+  /** Whether the version the owner answered is still the one waiting for a yes. */
+  async waitingFor(id: TaskId, version: number): Promise<boolean> {
+    const task = await this.ports.store.get(id);
+    const spec = task?.work?.stage === 'spec' ? task.work.spec : undefined;
+    return spec !== undefined && spec.version === version && spec.approved === undefined;
+  }
+
+  // -------------------------------------------------------------------------------------------------------------------
+
+  private async act(
+    id: TaskId,
+    caller: BoardCaller,
+    requestId: string | undefined,
+    asked: object,
+    decide: (held: Task, context: Context) => Promise<Stored>,
+  ): Promise<Done> {
+    let replayed = false;
+    const stamp: WriteStamp | undefined =
+      requestId === undefined ? undefined : writeStamp(caller, requestId, { id, ...asked }, () => (replayed = true));
+    const seen = stamp === undefined ? undefined : await this.ports.store.replayed(stamp);
+    if (seen !== undefined) return await this.again(id, seen.answer);
+    const written = await this.host.write(
+      id,
+      async (current): Promise<BoardWrite<Done>> => {
+        const held = current ?? this.missing(id);
+        const standing = await this.host.standing(caller, held);
+        requireStanding('move', standing, held);
+        const stored = await decide(held, {
+          now: this.ports.clock.now(),
+          actor: await this.ports.actorOf(caller),
+          standing,
+          caller,
+        });
+        const task = this.ports.valid(stored.task);
+        const response = WorkSpecResponseSchema.parse({
+          ...(await this.host.view(task.id, [task])),
+          ...stored.response,
+          retriage: stored.retriage.map(each => ({ id: each })),
+        });
+        return {
+          task,
+          result: { task, response, stopped: stored.stopped },
+          answer: { response, stopped: stored.stopped },
+        };
+      },
+      stamp,
+    );
+    if (replayed || written === undefined)
+      return await this.again(id, (await this.ports.store.replayed(stamp as WriteStamp))?.answer);
+    await this.host.afterWrite(caller, written.task, [written.task.projectId]);
+    return written;
+  }
+
+  /** A replay answers what the first write answered. */
+  private async again(id: TaskId, answer: unknown): Promise<Done> {
+    const stored = answer as { response?: unknown; stopped?: readonly TaskId[] } | undefined;
+    const response = WorkSpecResponseSchema.safeParse(stored?.response);
+    if (!response.success)
+      throw new BoardUnavailableError('the stored answer of a spec write holds no readable response');
+    return { task: await this.requireTask(id), response: response.data, stopped: [] };
+  }
+
+  private missing(id: TaskId): never {
+    throw new BoardError('not-found', `there is no task &${id} on this machine`);
+  }
+
+  private async requireTask(id: TaskId): Promise<Task> {
+    return (await this.ports.store.get(id)) ?? this.missing(id);
+  }
+
+  private requireTriaged(task: Task): WorkBlock & { readonly triage: NonNullable<WorkBlock['triage']> } {
+    const work = task.work;
+    if (work === undefined || work.triage === undefined)
+      throw new BoardError(
+        'invalid',
+        `${formatTaskRef(task)} has not been triaged: write its triage first (fy task triage)`,
+      );
+    return work as WorkBlock & { readonly triage: NonNullable<WorkBlock['triage']> };
+  }
+
+  private requireComplete(work: WorkBlock, markdown: string): void {
+    if (work.triage === undefined) return;
+    const missing = validateSpec(work.kind, triageDepth(work.triage), markdown, {
+      performance: work.triage.performance !== undefined,
+    });
+    if (missing.length > 0)
+      throw new BoardError(
+        'invalid',
+        `the spec lacks ${missing.map(name => `"${name}"`).join(', ')}: write each as a \`## Section\` with words under it`,
+      );
+  }
+
+  /** WHO may say yes: the model's approver, decided from the stored spec. A helper never does. */
+  private requireMaySay(task: Task, decided: Decided, standing: Standing): void {
+    if (standing === 'owner-human') return;
+    const words = decided.reasons.map(reason => reason.text).join('; ');
+    if (decided.approver === 'owner')
+      throw new BoardError('forbidden', `only the owner approves the spec of ${formatTaskRef(task)} (${words})`);
+    if (standing === 'owner' || standing === 'ancestor') return;
+    throw new BoardError('forbidden', `only the lead of ${formatTaskRef(task)}, or the owner, approves its spec`);
+  }
+
+  /** Who approves this spec, derived from the stored task, its topic and the spec text. Nothing here is the caller's claim. */
+  private async decide(task: Task, markdown: string): Promise<Decided> {
+    const work = task.work as WorkBlock;
+    const topic = (await this.topTask(task)).work?.topic;
+    const fields = topic === undefined ? undefined : await this.topics.fieldsOf(topic);
+    const result = whoApproves(
+      approvalInputOf(
+        {
+          kind: work.kind,
+          subject: 'spec',
+          idea: ideaOf(task, markdown, fields),
+          autonomy: fields?.autonomy ?? 'ask',
+          riskTags: work.triage?.risk.tags ?? [],
+          // A bound crossed is a fact of the work as it runs, which the spec stage has none of.
+          crossedBound: false,
+        },
+        markdown,
+      ),
+    );
+    return { approver: result.approver, reasons: result.reasons, topic, autonomy: fields?.autonomy };
+  }
+
+  /** The spec as written, still waiting for its yes. */
+  private waiting(task: Task, decided: Decided): Stored {
+    return {
+      task,
+      response: { approval: approvalAnswer(decided.approver, false, decided.reasons), made: [] },
+      retriage: [],
+      stopped: [],
+    };
+  }
+
+  /** The yes is given: recorded on the spec, and the task moves on (plans when the spec splits, else work) when nothing holds it. */
+  private async approved(
+    task: Task,
+    decided: Decided,
+    via: 'owner' | 'lead' | 'none',
+    context: Context,
+  ): Promise<Stored> {
+    const work = task.work as WorkBlock;
+    const spec = work.spec;
+    if (spec === undefined) throw new BoardError('invalid', `${formatTaskRef(task)} has no spec to approve`);
+    const by = via === 'owner' ? 'owner' : context.caller.kind === 'ferret' ? context.caller.ferret : undefined;
+    const approvedSpec = { ...spec, approved: { via, at: context.now, ...(by === undefined ? {} : { by }) } };
+    let written = withEvent(
+      { ...task, work: { ...work, spec: approvedSpec } },
+      { type: 'spec-approved', version: spec.version, via, ...(by === undefined ? {} : { by }) },
+      context,
+    );
+    if (via === 'none')
+      written = withEvent(
+        written,
+        {
+          type: 'note',
+          text: `spec v${String(spec.version)} needs no yes (${decided.reasons.map(reason => reason.text).join('; ')}): it runs on`,
+        },
+        context,
+      );
+    const target = specPhaseFacts(work.kind, spec.markdown ?? '').splits ? 'plans' : 'work';
+    const moved = stagedWork(
+      written,
+      { stage: target, reason: `spec v${String(spec.version)} approved` },
+      context.now,
+      await waitingOn(written, this.ports),
+    );
+    if (moved.ok) {
+      const lane = workLaneOfTask({ work: moved.value.work, assignee: written.assignee }) ?? 'new';
+      written = withEvent(
+        { ...written, work: moved.value.work, laneId: lane },
+        { type: 'staged', from: moved.value.from, to: moved.value.to, reason: moved.value.reason, lane },
+        context,
+      );
+    } else if (moved.error.code !== 'blocked-by') throw new BoardError(moved.error.code, moved.error.message);
+    return {
+      task: written,
+      response: {
+        approval: approvalAnswer(via === 'none' ? 'none' : decided.approver, true, decided.reasons),
+        made: [],
+      },
+      retriage: [],
+      stopped: [],
+    };
+  }
+
+  /** The top task of a tree: the one whose topic every child reads. */
+  private async topTask(task: Task): Promise<Task> {
+    let current = task;
+    for (let steps = 0; current.parent !== null && steps < 64; steps += 1) {
+      const parent = await this.ports.store.get(current.parent.id);
+      if (parent === undefined) break;
+      current = parent;
+    }
+    return current;
+  }
+
+  /** The owner's yes is asked on his agenda, and the topic's own word once. Both are idempotent by their entry. */
+  private async ensureAsks(task: Task): Promise<void> {
+    const spec = task.work?.spec;
+    if (task.work?.stage !== 'spec' || spec === undefined || spec.approved !== undefined) return;
+    const decided = await this.decide(task, spec.markdown ?? '');
+    if (decided.topic !== undefined && decided.autonomy === undefined)
+      await this.asks.autonomy({ topic: decided.topic, task, ferret: task.owner });
+    if (decided.approver === 'owner')
+      await this.asks.approval({
+        task,
+        version: spec.version,
+        intent: specIntent(spec.markdown ?? ''),
+        reasons: decided.reasons.map(reason => reason.text),
+        ferret: task.owner,
+      });
+  }
+
+  /** The task and its descendants as the planner reads them, from the store (unique ids, bounded). */
+  private async tree(root: Task): Promise<readonly TreeNode[]> {
+    const seen = new Map<TaskId, Task>([[root.id, root]]);
+    for (let level: readonly TaskId[] = [root.id]; level.length > 0 && seen.size < MAX_TREE; ) {
+      const children = (await this.ports.store.childrenOf(level)).filter(child => !seen.has(child.id));
+      for (const child of children) seen.set(child.id, child);
+      level = children.map(child => child.id);
+    }
+    return [...seen.values()].map(task => nodeOf(root, task));
+  }
+
+  /** A wait that the approval freed opens again with the approval void: a loop that makes is refused (B3). */
+  private async requireNoLoop(task: Task): Promise<void> {
+    const machine = this.ports.machineId();
+    if (machine === undefined) throw new BoardError('invalid', 'the daemon identity is not open yet');
+    const open = await openWorking(this.ports.store);
+    const index = new BoardIndex(open.cards, machine);
+    const reopened = { ...task, work: { ...voided(task.work as WorkBlock), stage: 'spec' as const, spec: undefined } };
+    const after = new BoardIndex([...open.cards.filter(card => card.id !== task.id), reopened], machine);
+    const cycleOf = cycleCheck(after);
+    for (const waiter of index.dependents(task.id)) {
+      const cycle = cycleOf(waiter.id, { id: task.id });
+      if (cycle !== null)
+        throw new BoardError(
+          'invalid',
+          `taking back the approval of ${formatTaskRef(task)} re-opens the wait ${formatTaskRef(waiter)} holds on it, which would close a loop: ${cycle}`,
+        );
+    }
+  }
+}

@@ -244,6 +244,24 @@ const describe = (event: TaskEvent, context: HistoryContext): Pick<HistoryRow, '
       return { text: `triaged it as ${event.kind}, ${event.size}`, detail: `Next: ${event.route}`, minor: false };
     case 'staged':
       return { text: `moved it to ${event.to}`, detail: event.reason, minor: false };
+    case 'spec-written':
+      return {
+        text: `wrote spec version ${String(event.version)}`,
+        detail: event.approver === 'none' ? 'needs no yes' : `${event.approver} approves`,
+        minor: false,
+      };
+    case 'spec-approved':
+      return {
+        text: `approved spec version ${String(event.version)}`,
+        detail: event.via === 'none' ? 'needed no yes' : `by the ${event.via}`,
+        minor: false,
+      };
+    case 'superseded':
+      return {
+        text: `replaced spec version ${String(event.fromVersion)} with version ${String(event.toVersion)}`,
+        detail: event.words,
+        minor: false,
+      };
   }
 };
 

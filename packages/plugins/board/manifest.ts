@@ -263,6 +263,34 @@ export default definePlugin({
         guard: taskText,
         naturallyIdempotent: KEYED,
       }),
+      // Work (E3'): a spec is written whole (a new version each time), the yes is said once, a change of mind supersedes. The same grant, audit and keyed replay as any act on a task.
+      route('PUT /v1/board/tasks/:taskId/spec', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      route('POST /v1/board/tasks/:taskId/spec/approve', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
+      route('POST /v1/board/tasks/:taskId/supersede', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: { record: TASK_ACTED_AUDIT },
+        guard: taskText,
+        naturallyIdempotent: KEYED,
+      }),
       route('POST /v1/board/skip', {
         minimum: 'operator',
         caller: 'any',
@@ -602,6 +630,38 @@ export default definePlugin({
             flag: '--discovery-file <path>',
             help: 'while in discovery: what it found, as YAML or JSON: outcome (clear, inconclusive or fanned-out), settle and add',
           },
+        ],
+      }),
+      verb('task spec', {
+        summary: 'write a task’s spec (a new version) from a Markdown file, or print the template to fill in',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)', optional: true }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '-f, --file <path>', help: 'the spec as Markdown (- reads standard input)' },
+          {
+            flag: '--template <kind>',
+            help: 'print the spec template of a kind (find-out | make | act | watch) and write nothing',
+          },
+        ],
+      }),
+      verb('task approve', {
+        summary: 'say yes to a task’s spec (only who the model names may: the owner, or the lead)',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--version <n>', help: 'the spec version you read (refused when the task holds another)' },
+        ],
+      }),
+      verb('task supersede', {
+        summary: 'a change of mind: the owner’s new words replace an approved spec with its next version',
+        args: [{ name: 'id', help: 'the task id: &F21 (or F21)' }],
+        options: [
+          { flag: '--session <id>', help: 'act as this session instead of the ambient FY_SESSION_ID' },
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          { flag: '--words <text>', help: 'the new words that contradict the approved spec' },
+          { flag: '-f, --file <path>', help: 'the new spec as Markdown (the old text is kept when left out)' },
         ],
       }),
       verb('task progress', {

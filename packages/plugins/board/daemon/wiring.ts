@@ -121,6 +121,7 @@ import type { ArchivedBoards } from './lib/board/archived.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { writeStamp } from './lib/board/working-index.ts';
 import { WorkService } from './lib/work/stage-service.ts';
+import { specWiring } from './spec-wiring.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -166,6 +167,8 @@ export interface BoardWorld {
   readonly service: BoardService;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
+  /** A Work task's spec, its yes and a change of mind (E3'). */
+  readonly spec: ReturnType<typeof specWiring>['service'];
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
@@ -400,21 +403,29 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
   board = service;
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
-  const work = new WorkService(
-    {
-      store,
-      lanes,
-      clock,
-      names,
-      machineId,
-      helpers,
-      serial,
-      archived,
-      valid: requireValidTask,
-      actorOf: caller => actorOf(caller, names),
+  const workPorts = {
+    store,
+    lanes,
+    clock,
+    names,
+    machineId,
+    helpers,
+    serial,
+    archived,
+    valid: requireValidTask,
+    actorOf: (caller: import('./lib/board/index.ts').BoardCaller) => actorOf(caller, names),
+  };
+  const work = new WorkService(workPorts, service);
+  // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
+  const specs = specWiring({
+    ports: workPorts,
+    host: service,
+    asks,
+    move: async (id, request, caller, requestId) => await work.move(id, request, caller, requestId),
+    note: async (id, text, caller) => {
+      await service.act(id, { action: 'note', text }, caller);
     },
-    service,
-  );
+  });
 
   // ── gates: the card's entry into a gate lane is an obligation Asks shows; answering it moves the task ─────────
   const gateTask = async (stored: Task, view?: TaskView): Promise<GateTask> => {
@@ -746,6 +757,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     // The board applies only answers to asks in its own key namespace.
     if (!isBoardKey(answer.raiseKey ?? ''))
       return refusal('that question is not one the board raised, so nothing was moved', 'final');
+    // A spec's yes or a topic's word (E3'): its own entries, answered by its own service.
+    const specAnswer = await specs.apply(entry, answer);
+    if (specAnswer !== undefined) return specAnswer;
     // A lane proposal's Accept (a daemon ask whose key names the project and version), once per answer id.
     if (parseGateReference(entry) === undefined) {
       if (parseLaneProposalReference(entry) === undefined)
@@ -855,6 +869,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     topicActivity: boardTopicActivity(cardsDb),
     service,
     work,
+    spec: specs.service,
     find,
     counts,
     kickSearchIndex: indexed,

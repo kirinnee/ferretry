@@ -1525,7 +1525,7 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   Done: while the state shows dropped tasks (`dropped`, `all`) a Done chip and "Show more" read every stored lane, and under
   `dropped` the counts (which leave dropped tasks out) add nothing to any lane, and a lane with another page marks Done.
 - A `work` block that does not parse quarantines the task, like any other damaged field. Triage and stage moves write the
-  block ([next section](#triage-and-stage-moves)); the spec arrives in the next Work piece.
+  block ([next section](#triage-and-stage-moves)); the spec is written by [its own three writes](#the-spec-and-its-yes).
 
 ### Triage and stage moves
 
@@ -1624,6 +1624,48 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   out of the watch so its repositories stop being polled). The clash settler, a lane relocation and a return to the lead say `maintain`: they keep the queue
   and the roster consistent on any board, so a write on one project never answers 403 about another and the queue is never wedged at an
   archived task. A recorded Work hold whose holder is at a terminal stage holds nothing.
+
+### The spec and its yes
+
+Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-service.ts`). Each calls part A's rules
+(`validateSpec`, `whoApproves`, `supersede`, `approvalInputOf`) and copies none, and each goes through the board's one task write.
+
+| Write                      | CLI                                              | Route                                       |
+| -------------------------- | ------------------------------------------------ | ------------------------------------------- |
+| write a spec (new version) | `fy task spec <id> --file spec.md`               | `PUT /v1/board/tasks/:taskId/spec`          |
+| print a template           | `fy task spec --template <kind>`                 | none (read from the contract)               |
+| say yes                    | `fy task approve <id> [--version n]`             | `POST /v1/board/tasks/:taskId/spec/approve` |
+| change of mind             | `fy task supersede <id> --words … [--file f.md]` | `POST /v1/board/tasks/:taskId/supersede`    |
+
+- **A spec is written while the task stands at `spec`**, whole, and every write is the next version. It is refused naming each
+  section the triage depth asks for that is missing (`validateSpec`). The text lives in `work_specs`; the history keeps a
+  `spec-written` event (version, size, who the model says approves), a `spec-approved` event and a `superseded` event.
+- **Who approves is decided by whose idea it was** (`whoApproves`), from an input the daemon DERIVES from the stored task, its
+  topic and the spec text (`approvalInputOf`): act steps and their `no undo`, the stated `Bound`, the `Decisions` marks (an unmarked
+  row is `new`). The caller claims none of it. His own top-level task (`askedBy: person`) is an `owner` idea: his yes, on his agenda.
+  A ferret's task is the agent's: no yes when its topic says `own`, his yes when it says `ask` (the default until he answers). A
+  spec that names a suggestion he pinned on the topic is a `mix`: the intent comes to him first. A find-out inside its stated
+  bound runs on; with no bound the lead is asked. A crossed bound, a step with no undo, a hard-to-undo risk tag and a `new`
+  decision are always his. A plan has no yes of its own.
+- **The owner's yes is an ask on his agenda**: one choice ask per spec version about the task (`board.spec:<task>:v<n>`:
+  Approve, Change, Not now; the intent and the reasons in it). Answering applies once by answer id: Approve says the yes and
+  moves the task to `work` (to `plans` when the spec has a `Plans` section); Change tells the task; Not now parks it. A newer
+  version closes the older version's ask. `fy task approve` does the same as the owner and closes the ask. A lead approves only
+  what the model gives the lead; a helper never approves.
+- **Once per topic**, before the first spec on a topic, one ask (`board.autonomy:<topic id>`): "keep going on its own" or "ask me
+  every time". Asks stores the answer on the topic (`autonomy`); it is read back through `topicFields`.
+- **The yes is the gate out of spec**: a stage move to `plans` or `work` is refused (`blocked-by`) until the spec holds a yes. A
+  spec that needs none is approved inside its own write and the task moves on at once, with a note that says which rule let it.
+- **Supersede** needs an approved spec (a spec nobody approved is just edited). The task returns to `spec` with the next version
+  and no approval; the planner (`supersede`) lists the tasks with a ferret running (stopped at the end of the round: through E6's
+  pause when it exists, else the note names them) and the unfinished children for the lead to keep, move or drop. A wait that the
+  approval had freed opens again, and a loop that would make is refused. Rulings made under the old version are void: the loops
+  plugin reads the spec version (a declared gap until the round runner reads it).
+- **Approve in place.** `approveSpec` and `specApprovalRefusal` (`app/lib/board-client.ts`) are the one call and its refusal
+  sentences, so a button on the topic page's Decisions row is one line over them. The button itself is a declared gap: it is wired
+  once E16 (#3775, the topic page) lands.
+- **Declared gaps.** Old spec texts are not kept (the history keeps their version and size); the merge grant per topic (D18) is
+  split to E3m; the Approve-in-place button waits for E16; a crossed bound is a fact of the running work, so the spec stage passes none.
 
 ## Block kinds (Work wiring E4)
 

@@ -16,7 +16,7 @@ import {
   danglingBy,
 } from '../../../daemon/lib/board/index.ts';
 import { boardTask, DIRECTORY, FakeLanes, lanes, MACHINE, NOW, PROJECT } from '../../support/board.ts';
-import { workTask, workWorld } from '../../support/work.ts';
+import { APPROVED_SPEC, approveSpec, workTask, workWorld } from '../../support/work.ts';
 import { clarity, triage } from './fixtures.ts';
 
 const OWNER: BoardCaller = { kind: 'owner' };
@@ -271,6 +271,7 @@ describe('WorkService.move', () => {
           outcome: null,
           assumptions: record.assumptions.map(each => ({ ...each, status: 'open' as const })),
         },
+        ...(stage === 'spec' ? { spec: APPROVED_SPEC } : {}),
       },
     });
 
@@ -302,7 +303,10 @@ describe('WorkService.move', () => {
     const world = workWorld([at('triage')]);
 
     // Act
-    for (const stage of ['spec', 'work', 'built', 'done'] as const) await world.work.move(F1, { stage }, OWNER);
+    for (const stage of ['spec', 'work', 'built', 'done'] as const) {
+      if (stage === 'work') approveSpec(world, F1);
+      await world.work.move(F1, { stage }, OWNER);
+    }
 
     // Assert
     const task = stored(world, F1);
@@ -950,7 +954,9 @@ describe('WorkService: a replayed request answers the first one', () => {
 
   it('should answer a stage replay before checks that can change after the commit: a dependency added later', async () => {
     // Arrange
-    const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'spec', triage: triage() } }]);
+    const world = workWorld([
+      { ...boardTask(), work: { kind: 'make', stage: 'spec', triage: triage(), spec: APPROVED_SPEC } },
+    ]);
     await world.work.move(F1, { stage: 'work' }, OWNER, 'start');
     const started = stored(world, F1);
     world.store.cards.set(F1, { ...started, dependsOn: [{ task: { id: 'F9' }, until: 'shipped' }] });
@@ -1258,6 +1264,7 @@ describe('WorkService: a hold is a recorded fact, never a dependency edge', () =
     world.store.cards.set(F1, { ...stored(world, F1), dependsOn: [] });
     const heldOnOrigin = await refusal(world.work.move(F1, { stage: 'spec' }, LEAD));
     await world.work.move(F2, { stage: 'spec' }, LEAD);
+    approveSpec(world, F2);
     await world.work.move(F2, { stage: 'work' }, LEAD);
     const asBuilt = await refusal(world.work.move(F2, { stage: 'built' }, LEAD));
     world.store.cards.set(F2, {
@@ -1352,6 +1359,7 @@ describe('WorkService: a replay returns the stored response (G7)', () => {
     // Arrange
     const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }]);
     const first = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
+    approveSpec(world, F1);
     await world.work.move(F1, { stage: 'work' }, OWNER);
 
     // Act
@@ -1472,6 +1480,7 @@ describe('WorkService: every answer is the response the write stored, whatever h
     await pause.arrived;
 
     // Act: A is committed and not yet answered; the task moves on; A is asked again, and then the original is let go
+    approveSpec(world, F1);
     await world.work.move(F1, { stage: 'work' }, OWNER, 'B');
     const replay = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
     pause.release();
@@ -1513,6 +1522,7 @@ describe('WorkService: every answer is the response the write stored, whatever h
     // Arrange
     const world = workWorld([{ ...boardTask(), work: { kind: 'make', stage: 'triage', triage: triage() } }]);
     const first = await world.work.move(F1, { stage: 'spec' }, OWNER, 'A');
+    approveSpec(world, F1);
     await world.work.move(F1, { stage: 'work' }, OWNER);
 
     // Act

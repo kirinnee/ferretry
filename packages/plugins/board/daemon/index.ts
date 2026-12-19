@@ -193,7 +193,13 @@ export default implementDaemon(manifest, {
     return {
       routes: {
         ...boardRoutes(acting),
-        ...workRoutes(world.work),
+        ...workRoutes({
+          triage: (id, request, caller, requestId) => world.work.triage(id, request, caller, requestId),
+          move: (id, request, caller, requestId) => world.work.move(id, request, caller, requestId),
+          writeSpec: (id, request, caller, requestId) => world.spec.write(id, request, caller, requestId),
+          approve: (id, request, caller, requestId) => world.spec.approve(id, request, caller, requestId),
+          supersede: (id, request, caller, requestId) => world.spec.supersede(id, request, caller, requestId),
+        }),
         ...findRoutes({
           page: query => world.find.page(query),
           delta: query => world.find.delta(query),

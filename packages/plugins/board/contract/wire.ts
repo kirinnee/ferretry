@@ -51,7 +51,13 @@ import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
 import { BoardInstantSchema as InstantSchema } from './refs.ts';
 import { CardFactsSchema } from './facts.ts';
 import { WorkBadgeSchema, WorkLaneIdSchema } from './work-lanes.ts';
-import { STAGED_EVENT_FIELDS, TRIAGED_EVENT_FIELDS } from './work-events.ts';
+import {
+  SPEC_APPROVED_EVENT_FIELDS,
+  SPEC_WRITTEN_EVENT_FIELDS,
+  STAGED_EVENT_FIELDS,
+  SUPERSEDED_EVENT_FIELDS,
+  TRIAGED_EVENT_FIELDS,
+} from './work-events.ts';
 import { WorkBlockSchema } from './work-wire.ts';
 import {
   BlockExtrasShape,
@@ -461,6 +467,12 @@ export const CardEventSchema = z.discriminatedUnion('type', [
   z.strictObject({ ...EventBase, type: z.literal('triaged'), ...TRIAGED_EVENT_FIELDS }),
   /** A Work task moved from one stage to another (a stage can move while its lane stays). */
   z.strictObject({ ...EventBase, type: z.literal('staged'), ...STAGED_EVENT_FIELDS }),
+  /** A Work task's spec was written: a new version (Work). */
+  z.strictObject({ ...EventBase, type: z.literal('spec-written'), ...SPEC_WRITTEN_EVENT_FIELDS }),
+  /** A Work task's spec got its yes (Work). */
+  z.strictObject({ ...EventBase, type: z.literal('spec-approved'), ...SPEC_APPROVED_EVENT_FIELDS }),
+  /** A change of mind replaced an approved spec by its next version (Work). */
+  z.strictObject({ ...EventBase, type: z.literal('superseded'), ...SUPERSEDED_EVENT_FIELDS }),
 ]);
 export type TaskEvent = z.infer<typeof CardEventSchema>;
 export type TaskEventType = TaskEvent['type'];
