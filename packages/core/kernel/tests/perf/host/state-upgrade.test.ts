@@ -38,8 +38,26 @@ afterAll(async () => {
   for (const home of homes) await rm(home, { recursive: true, force: true });
 });
 
+/** What a daemon's neighbours leave alive: the collector waits for garbage worth a share of the LIVE heap, so the same upgrade is measured beside a heap of this size (alone, on a small heap, it hid +300..900 MiB of RSS that CI saw). */
+const BESIDE_LIVE_HEAP_MIB = 400;
+let live: object[] | undefined;
+afterAll(() => {
+  live = undefined;
+});
+const holdLiveHeap = (mib: number): void => {
+  live = [];
+  for (let index = 0; index < mib * 6000; index += 1)
+    live.push({ name: `y${index}`.padEnd(32, 'y'), list: [index, index + 1, index + 2], nested: { index } });
+};
+
 describe('a 64 MiB journal is upgraded without holding the thread', () => {
-  test('every slice stays under the budget, every reader is refused meanwhile, and the source is whole until the commit', async () => {
+  const upgradeBeside = async (liveHeapMiB: number): Promise<void> => {
+    live = undefined;
+    if (liveHeapMiB > 0) {
+      holdLiveHeap(liveHeapMiB);
+      // The fixture's own first full GC is not the upgrade's: settle it so the slices below are the upgrade's alone.
+      Bun.gc(true);
+    }
     const home = await mkdtemp(join(tmpdir(), 'fy-upgrade-perf-'));
     homes.push(home);
     await mkdir(join(home, 'state', 'demo'), { recursive: true, mode: 0o700 });
@@ -102,5 +120,13 @@ describe('a 64 MiB journal is upgraded without holding the thread', () => {
     // The slices ARE the calls (hundreds of them): the p90 slice within the budget, none 10x over (a p99 over it only warns).
     expect(callProblems(slices, SLICE_BUDGET_MS)).toEqual([]);
     expect(rssPeak - rssBefore).toBeLessThan(256 * MIB);
-  }, 600_000);
+  };
+  const NAME =
+    'every slice stays under the budget, every reader is refused meanwhile, and the source is whole until the commit';
+  test(NAME, async () => await upgradeBeside(0), 600_000);
+  test(
+    `${NAME} (beside ${BESIDE_LIVE_HEAP_MIB} MiB of live heap)`,
+    async () => await upgradeBeside(BESIDE_LIVE_HEAP_MIB),
+    600_000,
+  );
 });

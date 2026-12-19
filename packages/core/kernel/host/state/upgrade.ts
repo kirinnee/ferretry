@@ -6,6 +6,7 @@ import { StoreUpgradingError } from './errors.ts';
 import { damageOf, describeFault, encodeDocument, jsonCapOf, describeBytes, shapeFault } from './format.ts';
 import type { HostFs } from './host-fs.ts';
 import { assertRecordSize, JsonlScanner, MAX_JSONL_RECORD_BYTES, scanJsonl } from './jsonl-scan.ts';
+import { reclaimSlice } from './reclaim.ts';
 import type { KeyedSerialExecutor } from './serial-executor.ts';
 
 /**
@@ -266,7 +267,9 @@ interface Streaming extends Work {
 async function streamJsonl(work: Streaming): Promise<Result<number, StateDamage>> {
   const { fs, def, step, path, label, pacing } = work;
   const temp = `${path}${UPGRADING_SUFFIX}`;
-  let out: string[] = [];
+  // The slice's new lines as ONE string grown a line at a time (a rope until it is written): no array of lines, no joined
+  // copy and no template copy of it, so a slice holds its text once.
+  let out = '';
   let failure: StateDamage | undefined;
   let problem: string | undefined;
   let consumed = 0;
@@ -286,7 +289,7 @@ async function streamJsonl(work: Streaming): Promise<Result<number, StateDamage>
         return;
       }
       if (kind === 'current') {
-        out.push(JSON.stringify(record.value));
+        out += `${JSON.stringify(record.value)}\n`;
         return;
       }
       const body = upgradedBody(def, step, label, old, where);
@@ -295,9 +298,10 @@ async function streamJsonl(work: Streaming): Promise<Result<number, StateDamage>
         return;
       }
       try {
-        const line = encodeDocument(def, body.value, false);
+        // `upgradedBody` already held the body to the schema: encoding is stamping `format` first, not a second parse.
+        const line = JSON.stringify({ format: def.format, ...body.value });
         assertRecordSize(line);
-        out.push(line);
+        out += `${line}\n`;
       } catch (error) {
         failure = damageOf(label, 'upgrade_failed', `${where}${describeFault(error)}`);
       }
@@ -310,8 +314,8 @@ async function streamJsonl(work: Streaming): Promise<Result<number, StateDamage>
   let wrote = false;
   const flush = async (): Promise<void> => {
     if (out.length === 0) return;
-    const text = `${out.join('\n')}\n`;
-    out = [];
+    const text = out;
+    out = '';
     await fs.appendText(temp, text, work.mode);
     wrote = true;
   };
@@ -324,6 +328,8 @@ async function streamJsonl(work: Streaming): Promise<Result<number, StateDamage>
       async chunk => {
         const began = pacing.nowMs();
         scanner.push(chunk);
+        // The slice's records are dead now: free them before the next slice, and count the cost in the slice.
+        reclaimSlice();
         consumed += chunk.byteLength;
         const held = pacing.nowMs() - began;
         work.slice?.(held);

@@ -82,6 +82,49 @@ describe('a JSONL file at the previous format is upgraded line by line, in the b
     expect(lines.every(line => (line as { format: number }).format === 2)).toBe(true);
   });
 
+  test('the journal is held about one chunk at a time: each slice is written out before the next is read (bounded memory)', async () => {
+    const base = createMemoryHostFs();
+    // What is alive between the source and the new file at any moment: bytes read but not yet written (a line of the
+    // source is about as long as its upgraded line, so the two are comparable), and the most one write carried.
+    let read = 0;
+    let written = 0;
+    let widest = 0;
+    let backlog = 0;
+    let writes = 0;
+    const counting: MemoryHostFs = {
+      ...base,
+      streamBytes: async (path, chunkBytes, onChunk, maxLineBytes) =>
+        await base.streamBytes(
+          path,
+          chunkBytes,
+          async chunk => {
+            read += chunk.byteLength;
+            backlog = Math.max(backlog, read - written);
+            await onChunk(chunk);
+          },
+          maxLineBytes,
+        ),
+      appendText: async (path, text, mode) => {
+        writes += 1;
+        written += text.length;
+        widest = Math.max(widest, text.length);
+        await base.appendText(path, text, mode);
+      },
+    };
+    const world = upgradeWorld({ fs: counting });
+    const source = oldJournal(BIG);
+    world.fs.seed(world.path('log.jsonl'), source);
+    await world.port.records(upLog).catch(() => undefined);
+    await settle(world);
+    expect(source.length).toBeGreaterThan(UPGRADE_CHUNK_BYTES * 2.5);
+    // One write per slice, none holding more than about two chunks of text (an upgraded line is a little longer).
+    expect(writes).toBeGreaterThanOrEqual(3);
+    expect(widest).toBeLessThanOrEqual(UPGRADE_CHUNK_BYTES * 2);
+    // Read minus written never grows past a chunk and a half's worth of the journal: nothing accumulates across slices.
+    expect(backlog).toBeLessThanOrEqual(UPGRADE_CHUNK_BYTES * 2);
+    expect(linesOf(textOf(world.fs, world.path('log.jsonl')))).toHaveLength(BIG);
+  });
+
   test('a stale `.upgrading` from a crash is deleted and the upgrade restarts from line 1: no line twice', async () => {
     const world = upgradeWorld();
     world.fs.seed(world.path('log.jsonl'), oldJournal(3));
@@ -141,6 +184,40 @@ describe('a JSONL file at the previous format is upgraded line by line, in the b
     await settle(world);
     expect(world.port.damaged().map(d => d.reason)).toEqual(['unparsable']);
     expect(textOf(world.fs, world.path('log.jsonl'))).toBe(text);
+  });
+
+  test('a current-format line inside an old journal is kept as it is, in its place', async () => {
+    const world = upgradeWorld();
+    world.fs.seed(
+      world.path('log.jsonl'),
+      '{"format":1,"count":0}\n{"format":2,"count":1,"label":"kept"}\n{"format":1,"count":2}\n',
+    );
+    await world.port.records(upLog).catch(() => undefined);
+    await settle(world);
+    expect(linesOf(textOf(world.fs, world.path('log.jsonl')))).toEqual([
+      { format: 2, count: 0, label: 'n0' },
+      { format: 2, count: 1, label: 'kept' },
+      { format: 2, count: 2, label: 'n2' },
+    ]);
+    expect(world.port.damaged()).toEqual([]);
+  });
+
+  test('a line that is not valid UTF-8 in the middle damages the file as unparsable and changes nothing', async () => {
+    const world = upgradeWorld();
+    const encoder = new TextEncoder();
+    const bytes = Uint8Array.from([
+      ...encoder.encode(oldJournal(1)),
+      0xff,
+      0xfe,
+      0x0a,
+      ...encoder.encode(oldJournal(1)),
+    ]);
+    world.fs.seed(world.path('log.jsonl'), bytes);
+    await world.port.records(upLog).catch(() => undefined);
+    await settle(world);
+    expect(world.port.damaged().map(d => d.reason)).toEqual(['unparsable']);
+    expect(world.port.damaged()[0]?.sentence).toContain('line 2');
+    expect(world.fs.snapshot().has(world.path(`log.jsonl${UPGRADING_SUFFIX}`))).toBe(false);
   });
 
   test('a journal whose first line is two formats behind is too_old, at once, and not touched', async () => {
