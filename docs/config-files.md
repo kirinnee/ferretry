@@ -959,7 +959,7 @@ The tools reach the files that now hold what they always reached, and no more:
 | `logins/`, `profiles/`, `runtimes/`, `models/`                    | the same folders                                                                                                                                                                                                                                                                                        |
 | `components/mcp/`, `components/skills/`                           | `mcp/`, `skills/`                                                                                                                                                                                                                                                                                       |
 | `components/settings/`, `components/hooks/`                       | `claude-code/settings/`, `codex/settings/`, `claude-code/hooks/`                                                                                                                                                                                                                                        |
-| `machine.yaml`: browser mode and proxy, time zone and public feed | `browsers.yaml` (a new or re-aimed proxy is held), `usage.yaml` (any time-zone change, and the public feed on, are held)                                                                                                                                                                                |
+| `machine.yaml`: browser mode and proxy, time zone and public feed | `browsers.yaml` (a new or re-aimed proxy is held), `usage.yaml` (budget `timeZone` changes and the public feed on are held; a device’s reported reminder zone is runtime state, not in this file)                                                                                                       |
 | `machine.yaml`: the agent permission mode                         | `harness-claude-code.yaml`, `harness-codex.yaml` (see below); the machine has no permission-mode setting of its own: a v4 `agentPermissions` is not carried over, `fy machine set agent-permissions` is gone, and the runtime view, an autonomous start's refusal and every launch read these two files |
 | `components/modelSets/`                                           | `model-sets/`                                                                                                                                                                                                                                                                                           |
 
@@ -1077,3 +1077,16 @@ the file.
   "This folder" rail reads its MCP sign-ins when it opens, not when one changes elsewhere.
 - A login's status that moves on its own — a token refreshed or expired by the harness, with no route
   or sign-in in between — is not announced; it shows at the next read or Check now.
+
+## Device reminder time zone
+
+Usage keeps two distinct zone facts, in two places. The owner-approved `timeZone` in `usage.yaml` defines budget
+day/week boundaries: its first set, change or removal remains a held loosening. The zone the owner device last in use
+reports is a reported fact, not an owner setting, so it is kept in Usage's runtime state
+(`state/usage/reminder-zone.json`) and **never written to `usage.yaml`**: the file and its loosening check stay as
+the owner left them, and a report while the file is mid-edit or broken writes nothing to it and asks Gate nothing. It
+schedules reminders such as the evening sign-in prompt and is read by no budget. **A damaged
+`reminder-zone.json` fails closed**: Usage answers "no zone" (the evening job stays quiet; it never falls back to the host's
+zone, which would ask at the wrong local hour) until a device reports in the running daemon. The kernel never writes over the
+damaged file, so that report lasts until a restart, and repairing or removing the file restores it. A fresh install (no file,
+nothing reported) is not damage: it answers the host's own zone.
