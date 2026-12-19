@@ -8,6 +8,7 @@ import { GithubClient } from './adapters/github/client.ts';
 import { configDoorOf } from './features/watch/config-door.ts';
 import { watchFeature } from './features/watch/index.ts';
 import { branchPullsPort } from './features/branches/index.ts';
+import { readMergeOrder } from './features/merge/order.ts';
 import { checksPort } from './features/ci/port.ts';
 import { prFlowLaunchParts } from './features/ferret/index.ts';
 import { PullsCache } from './lib/cache/store.ts';
@@ -130,6 +131,8 @@ export default implementDaemon(manifest, {
           // E8: the round judge's required checks and per-check results, read by commit.
           ...checksPort({ github, projects: needs.projects }),
           poke: async request => await watch.service.poke(request),
+          // The project's repo order: a ferret's `gh pr merge` asks it before any merge goes out (rejects when Board cannot be read).
+          mergeOrder: async (repo, number) => (await readMergeOrder(uses.board.current(), repo, number))?.words,
         },
       },
       routes: {

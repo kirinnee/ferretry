@@ -51,6 +51,8 @@ const check = (projects: readonly ProjectInfo[] = [project]) =>
     workFolder: async id => (id === 'mine' ? '/work' : undefined),
     kit: async () => kit,
     ssh: async () => '/usr/bin/ssh',
+    mayPushDefault: async () => true,
+    defaultBranch: async () => 'main',
   });
 
 describe('whole Git remote commands', () => {
@@ -158,6 +160,8 @@ test('the check takes the project’s key from the one launchKit(account, projec
       return kit;
     },
     ssh: async () => '/usr/bin/ssh',
+    mayPushDefault: async () => true,
+    defaultBranch: async () => 'main',
   });
   const answer = await ssh.check('tree', { argv: ['git@github.com', "git-receive-pack 'acme/app'"] });
   expect(answer).toHaveProperty('argv');
@@ -173,6 +177,8 @@ test('the check takes the project’s key from the one launchKit(account, projec
       throw new Error('no agent');
     },
     ssh: async () => '/usr/bin/ssh',
+    mayPushDefault: async () => true,
+    defaultBranch: async () => 'main',
   });
   expect(await down.check('mine', { argv: ['git@github.com', "git-upload-pack 'acme/app'"] })).toEqual({
     refused: 'Refused: this project’s SSH key is unavailable. Open the Git accounts page and try again.',
@@ -458,6 +464,97 @@ describe('gh writes use the project fence', () => {
   });
 });
 
+describe('a push to the default branch needs the owner’s merge grant (Q4)', () => {
+  const PUSH = { argv: ['git@github.com', "git-receive-pack 'Acme/App.git'"] };
+  const without = (options: { granted?: boolean | Error; branch?: string | undefined | Error; asked?: unknown[] }) =>
+    new GitSshCheck({
+      commonDirectory: fakeCheckouts([project]),
+      accounts: { list: async () => [account, other] },
+      projects: async () => [project],
+      workFolder: async id => (id === 'mine' ? '/work' : undefined),
+      kit: async () => kit,
+      ssh: async () => '/usr/bin/ssh',
+      mayPushDefault: async (ferret, projectId) => {
+        options.asked?.push(['grant', ferret, projectId]);
+        if (options.granted instanceof Error) throw options.granted;
+        return options.granted ?? false;
+      },
+      defaultBranch: async (accountId, repository) => {
+        options.asked?.push(['default', accountId, repository]);
+        if (options.branch instanceof Error) throw options.branch;
+        return options.branch;
+      },
+    });
+
+  test('a ferret without a grant is told which ref the helper must refuse: the one GitHub names as the default', async () => {
+    const asked: unknown[] = [];
+    const answer = await without({ branch: 'trunk-2', asked }).check('mine', PUSH);
+    expect(answer).toMatchObject({ pushed: true, protect: ['refs/heads/trunk-2'] });
+    expect(asked).toEqual([
+      ['grant', 'mine', project.id],
+      ['default', account.id, 'acme/app'],
+    ]);
+  });
+
+  test('a ferret with the grant is given no protected ref, and GitHub is not asked', async () => {
+    const asked: unknown[] = [];
+    const answer = await without({ granted: true, asked }).check('mine', PUSH);
+    expect(answer).toMatchObject({ pushed: true });
+    expect(answer).not.toHaveProperty('protect');
+    expect(asked).toEqual([['grant', 'mine', project.id]]);
+  });
+
+  test('when GitHub cannot say which branch is the default, the usual names are all protected', async () => {
+    for (const branch of [undefined, new Error('GitHub down'), 'has space', '', 'x'.repeat(300)]) {
+      expect(await without({ branch }).check('mine', PUSH)).toMatchObject({
+        protect: ['refs/heads/main', 'refs/heads/master', 'refs/heads/trunk', 'refs/heads/develop'],
+      });
+    }
+  });
+
+  test('a grant that cannot be read is no grant', async () => {
+    expect(await without({ granted: new Error('ferrets down'), branch: 'main' }).check('mine', PUSH)).toMatchObject({
+      protect: ['refs/heads/main'],
+    });
+  });
+
+  test('a fetch and an LFS call have no refs to protect', async () => {
+    const asked: unknown[] = [];
+    const ssh = without({ branch: 'main', asked });
+    for (const command of ["git-upload-pack 'acme/app'", 'git-lfs-authenticate acme/app upload'])
+      expect(await ssh.check('mine', { argv: ['git@github.com', command] })).not.toHaveProperty('protect');
+    expect(asked).toEqual([]);
+  });
+
+  test('a refused push (a repo outside the project) is refused before any grant is read', async () => {
+    const asked: unknown[] = [];
+    const answer = await without({ asked }).check('mine', {
+      argv: ['git@github.com', "git-receive-pack 'acme/other'"],
+    });
+    expect(answer).toEqual({ refused });
+    expect(asked).toEqual([]);
+  });
+
+  test('the helper hands what the daemon protected to the runner, and only then', async () => {
+    const runs: unknown[] = [];
+    const answers = [
+      { program: '/usr/bin/ssh', argv: ['-F', 'none', 'git@github.com', PUSH.argv[1]], protect: ['refs/heads/main'] },
+      { program: '/usr/bin/ssh', argv: ['-F', 'none', 'git@github.com', PUSH.argv[1]] },
+    ];
+    const verb = gitSshVerb(
+      { client: { call: async () => answers.shift() }, io: { err: () => undefined } } as never,
+      async (_program, _argv, options) => {
+        runs.push(options);
+        return 0;
+      },
+    );
+    const invocation = { words: ['--', ...PUSH.argv], args: [], options: {} };
+    await verb(invocation);
+    await verb(invocation);
+    expect(runs).toEqual([{ protect: ['refs/heads/main'] }, undefined]);
+  });
+});
+
 test('fy git-ssh sends arguments to a fake daemon, then streams only approved SSH arguments and exit status', async () => {
   const runs: (readonly string[])[] = [];
   const errors: string[] = [];
@@ -498,6 +595,8 @@ describe('the push nudge (P10 poke)', () => {
       workFolder: async id => (id === 'mine' ? '/work' : undefined),
       kit: async () => kit,
       ssh: async () => '/usr/bin/ssh',
+      mayPushDefault: async () => true,
+      defaultBranch: async () => 'main',
       poke: async request => {
         poked.push(request);
         if (fail) throw new Error('the PR tool is down');
