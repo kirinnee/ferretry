@@ -11,7 +11,18 @@
  * (`ConfigPort.write`), behind the {@link AccountDefaultsWriter} injected here.
  */
 import {
+  accountsToUpgrade,
+  announceUpgradedSwitches,
+  repointAccountSwitches,
+  upgradedSwitches,
+  withAccountSwitch,
+  withoutAccountSwitch,
+} from '../../contract/account-switch.ts';
+import { type SignInRuleSuspension, signInRuleSuspensionWords } from '../../contract/routes/index.ts';
+import type { AccountSwitch } from '../../contract/wire.ts';
+import {
   type AccountDefaultLine,
+  type AccountSwitchesView,
   type AccountDefaultsFile,
   type AccountDefaultsRepoint,
   type AccountId,
@@ -49,6 +60,42 @@ export class AccountDefaultsFileBroken extends Error {
   }
 }
 
+/** The switch is for an account that does not exist. */
+export class AccountSwitchUnknown extends Error {
+  constructor(readonly account: string) {
+    super(`there is no account ${account}`);
+    this.name = 'AccountSwitchUnknown';
+  }
+}
+
+/** Use automatically is turned on only by the account's rule and its passkey; the switch write alone never does it. */
+export class AccountSwitchNeedsRule extends Error {
+  constructor(readonly account: string) {
+    super(`using ${account} automatically needs your passkey on its sign-in: choose Use automatically in the app`);
+    this.name = 'AccountSwitchNeedsRule';
+  }
+}
+
+/** The switch is Never: it is changed to Ask first before it can be turned on. */
+export class AccountSwitchIsNever extends Error {
+  constructor(readonly account: string) {
+    super(`${account} is set to Never: change it to Ask first, then to Use automatically`);
+    this.name = 'AccountSwitchIsNever';
+  }
+}
+
+/**
+ * THE ACCOUNT'S PAGE RULE, as the switch reads and ends it (W1-12). Bound late by the composition root, because the rule
+ * service is built after the account store. Unbound, no account reads Use automatically from a rule.
+ */
+export interface SwitchRulePort {
+  state(
+    account: AccountId,
+  ): { readonly kind: 'auto' } | { readonly kind: 'paused'; readonly because: SignInRuleSuspension } | undefined;
+  /** Ends the account's rule at once (no passkey: it only takes away). Rejects when it cannot. */
+  retire(account: AccountId): Promise<void>;
+}
+
 /** The line cannot be written: the account does not exist, or has no sign-in on that key. */
 export class AccountDefaultNotUsable extends Error {
   constructor(
@@ -66,7 +113,18 @@ export class AccountDefaultNotUsable extends Error {
  * is `refuse` (raising {@link AccountDefaultsFileBroken}) and only the version in effect is corrected when `record`.
  */
 export interface AccountDefaultsWriter {
-  amend(edit: (file: AccountDefaultsFile) => AccountDefaultsFile, broken: 'refuse' | 'record'): Promise<void>;
+  /** `follows`: the edit only moves lines to follow an account act (rename, merge, delete), never a new choice of the owner's. */
+  amend(
+    edit: (file: AccountDefaultsFile) => AccountDefaultsFile,
+    broken: 'refuse' | 'record',
+    follows?: true,
+  ): Promise<void>;
+}
+
+/** Whether the one-time switch upgrade has run. Kept outside `accounts.yaml`, so no edit of the file can run it again. */
+export interface SwitchUpgradeMarker {
+  done(): Promise<boolean>;
+  mark(): Promise<void>;
 }
 
 export interface AccountDefaultsDeps {
@@ -82,6 +140,9 @@ export interface AccountDefaultsDeps {
 export class AccountDefaults {
   /** Why the lines could not follow the last account act, until a later change succeeds; said in the status warnings. */
   #failed: string | undefined;
+  #rules: SwitchRulePort | undefined;
+  /** Accounts the file turned down whose rule has not ended yet: a later edit that removes the entry must not forget them. */
+  readonly #turnedDown = new Set<AccountId>();
 
   constructor(private readonly deps: AccountDefaultsDeps) {}
 
@@ -98,6 +159,140 @@ export class AccountDefaults {
       throw new AccountDefaultNotUsable(account, at.key);
     await this.deps.writer.amend(file => withAccountDefault(file, at, account), 'refuse');
     return this.deps.inEffect() ?? {};
+  }
+
+  /**
+   * The owner sets what ferrets may do with `account` (W1-10). Answers every switch in effect AFTER the write, as the
+   * daemon now reads them. Turning it to Use automatically is the lasting act: the ROUTE claims the passkey first and
+   * Gate's judge holds the write without it; turning it down is never held.
+   */
+  async setSwitch(account: AccountId, value: AccountSwitch): Promise<AccountSwitchesView> {
+    if (!(await this.deps.listing()).accounts.some(each => each.id === account))
+      throw new AccountSwitchUnknown(account);
+    // Use automatically is the account's rule, made with its own passkey (`stageForAccount`): never a bare write.
+    if (value === 'auto') throw new AccountSwitchNeedsRule(account);
+    // Ending the rule comes FIRST: if it cannot end, nothing is written and the switch still reads what it did.
+    await this.#rules?.retire(account);
+    await this.deps.writer.amend(file => withAccountSwitch(file, account, value), 'refuse');
+    return await this.switches();
+  }
+
+  /** Ends an account's rule with no change to the file: the switch already reads what was asked (a paused rule left behind). */
+  async endRule(account: AccountId): Promise<void> {
+    if (!(await this.deps.listing()).accounts.some(each => each.id === account))
+      throw new AccountSwitchUnknown(account);
+    await this.#rules?.retire(account);
+  }
+
+  /** The rule service, once it exists (the composition root binds it). */
+  bindRules(rules: SwitchRulePort): void {
+    this.#rules = rules;
+  }
+
+  /**
+   * BEFORE A RULE IS STAGED for Use automatically: Never is refused (it is changed to Ask first first). Writes nothing:
+   * a stage proves nothing yet, so it must not change what the switch reads ({@link settleAuto} does, after the proof).
+   */
+  async prepareAuto(account: AccountId): Promise<void> {
+    if (this.deps.inEffect()?.switches?.[account] === 'never') throw new AccountSwitchIsNever(account);
+  }
+
+  /**
+   * INSIDE THE RULE'S COMMIT, AFTER its passkey proof and before the rule is written: an Ask first entry would shadow the
+   * rule, so it is dropped (no entry reads the same). Rejects when it cannot, and then the rule is not written. Never is
+   * refused, as at the stage.
+   */
+  async settleAuto(account: AccountId): Promise<void> {
+    await this.prepareAuto(account);
+    this.#turnedDown.delete(account);
+    if (this.deps.inEffect()?.switches?.[account] === 'ask-first')
+      await this.deps.writer.amend(file => withoutAccountSwitch(file, account), 'refuse');
+  }
+
+  /**
+   * THE FILE IN EFFECT NOW TURNS AN ACCOUNT DOWN (Ask first or Never): its page rule ends, so nothing is left on disk that a
+   * later edit of the file could bring back. Runs when the config in effect moves (a hand edit, `fy config`, a
+   * `config_write`, a held edit the owner confirmed) and once at boot, because `setSwitch` is only one door to the file.
+   * Each account is tried on its own; the first failure is raised after the rest were tried, and the rule that could not
+   * end still reads Ask first or Never (the entry wins), so the switch stays closed until the next run ends it.
+   */
+  async retireTurnedDown(): Promise<void> {
+    const rules = this.#rules;
+    if (rules === undefined) return;
+    // Noted BEFORE any await, so an edit that turns an account down and a second that removes the entry before the rule
+    // has ended still end it: the account stays noted until its rule is gone.
+    for (const [account, entry] of Object.entries(this.deps.inEffect()?.switches ?? {}))
+      if (entry === 'never' || entry === 'ask-first') this.#turnedDown.add(account as AccountId);
+    let failure: unknown;
+    for (const account of [...this.#turnedDown]) {
+      try {
+        await rules.retire(account);
+        this.#turnedDown.delete(account);
+      } catch (error) {
+        failure ??= error;
+      }
+    }
+    if (failure !== undefined) throw failure;
+  }
+
+  /**
+   * THE ONE-TIME UPGRADE (W1-10): an account an old default line names was already passed with the owner's passkey, so it
+   * is written an explicit Use automatically, ONCE; after that a default line grants nothing by itself. A file that does
+   * not check (or a held edit) leaves the marker unset, so the next boot tries again; nothing else ever re-runs it.
+   */
+  async upgradeSwitches(marker: SwitchUpgradeMarker): Promise<void> {
+    if (await marker.done()) return;
+    const handles = accountsToUpgrade(this.deps.inEffect() ?? {});
+    if (handles.length > 0) {
+      const release = announceUpgradedSwitches(handles);
+      try {
+        await this.deps.writer.amend(upgradedSwitches, 'refuse');
+      } finally {
+        release();
+      }
+    }
+    await marker.mark();
+  }
+
+  /** Every account's switch in effect (the owner's entry, else Ask first), by handle. */
+  async switches(): Promise<AccountSwitchesView> {
+    const handles = (await this.deps.listing()).accounts.map(each => each.id);
+    const switches = Object.fromEntries(handles.map(handle => [handle, this.switchOf(handle)]));
+    const file = this.#fileOrUndefined();
+    const paused = Object.fromEntries(
+      handles.flatMap(handle => {
+        const rule = this.#rules?.state(handle);
+        if (rule?.kind === 'paused' && switches[handle] !== 'never')
+          return [[handle, `Paused: ${signInRuleSuspensionWords(rule.because)}`]];
+        // An `auto` entry nobody approved with a passkey grants nothing: it reads Ask first, and says what turns it on.
+        if (rule === undefined && file?.switches?.[handle] === 'auto')
+          return [[handle, "Use automatically needs your passkey on this account's sign-in, and none was given"]];
+        return [];
+      }),
+    );
+    return { switches, ...(Object.keys(paused).length === 0 ? {} : { paused }) };
+  }
+
+  /** The switch in effect for one account: what the just-in-time matcher consults. Total: an unreadable file is Ask first. */
+  switchOf(account: AccountId): AccountSwitch {
+    try {
+      const entry = this.deps.inEffect()?.switches?.[account];
+      if (entry === 'never') return 'never';
+      // Use automatically is read ONLY from an active, unpaused rule: its passkey is the one proof. A bare `auto` entry
+      // (the upgrade, or a held edit the owner confirmed) has no rule and reads Ask first; a paused rule reads Ask first
+      // (and `switches()` says why); the owner's own Ask first entry wins over a rule. Never wins over everything.
+      return this.#rules?.state(account)?.kind === 'auto' && entry !== 'ask-first' ? 'auto' : 'ask-first';
+    } catch {
+      return 'ask-first';
+    }
+  }
+
+  #fileOrUndefined(): AccountDefaultsFile | undefined {
+    try {
+      return this.deps.inEffect();
+    } catch {
+      return undefined;
+    }
   }
 
   /**
@@ -118,7 +313,11 @@ export class AccountDefaults {
    */
   async repoint(changes: readonly AccountDefaultsRepoint[]): Promise<void> {
     try {
-      await this.deps.writer.amend(file => repointAccountDefaults(file, changes), 'record');
+      await this.deps.writer.amend(
+        file => repointAccountSwitches(repointAccountDefaults(file, changes), changes),
+        'record',
+        true,
+      );
       this.#failed = undefined;
     } catch (error) {
       // The account directory keeps the account change and swallows this; the owner reads it in the status instead.

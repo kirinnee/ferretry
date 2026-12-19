@@ -96,6 +96,7 @@ export const GRANT_MISS_REASONS = [
   'factor-changed',
   'proof-invalid',
   'no-history',
+  'form-unseen',
   'code-without-sign-in',
   'scripted-origin',
   'program-changed',

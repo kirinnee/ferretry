@@ -46,6 +46,7 @@ export class HeardActs {
     return {
       delivered: async delivery => await observer.delivered(delivery),
       codeTyped: async typed => await observer.codeTyped(typed),
+      shown: async (signIn, facts, matchKey) => await observer.shown(signIn, facts, matchKey),
       tainted: (session, kind, since) =>
         (kind === 'browser' && scripted.size > 0) || observer.tainted(session, kind, since),
       pageSteer: (session, page, since) =>

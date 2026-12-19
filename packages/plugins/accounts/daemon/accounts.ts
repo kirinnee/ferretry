@@ -8,13 +8,21 @@ import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import { ApiError, type ConfigFileDef, type StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext, ToolHandler } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
-import { type AccountsApi, type AccountsConfig, AccountsConfigSchema, type PlaceKey } from '../contract/index.ts';
+import {
+  type AccountId,
+  type AccountSwitch,
+  type AccountsApi,
+  type AccountsConfig,
+  AccountsConfigSchema,
+  type PlaceKey,
+} from '../contract/index.ts';
 import type manifest from '../manifest.ts';
 import { accountHintSummary, placeHosts } from '../contract/routes/index.ts';
 import { machineName } from './adapters/host.ts';
 import { KernelAccountDefaultsWriter } from './adapters/kernel-defaults-writer.ts';
 import { StateAccountIndexStore } from './adapters/state-account-index-store.ts';
 import { StateIdentityLinksStore } from './adapters/state-identity-links-store.ts';
+import { StateSwitchUpgradeMarker } from './adapters/state-switch-upgrade-marker.ts';
 import {
   boardProjectOf,
   ownerFerretOf,
@@ -24,12 +32,13 @@ import {
 } from './adapters/pending-reads.ts';
 import { MemoryCipher, vaultSealedStore } from './adapters/vault-sealed.ts';
 import { LOGIN_SECRETS } from '../contract/routes/sealed.ts';
-import { AccountDefaults } from './lib/account-defaults.ts';
+import { AccountDefaults, type SwitchRulePort } from './lib/account-defaults.ts';
 import { AccountVault, LoginStoreLock, narrowAccountVault } from './lib/accounts.ts';
 import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
 import { maskedText } from './lib/masked-text.ts';
 import { IdentityRelink } from './lib/identity-relink.ts';
+import { type SignInApprovalStrength, signInApprovalStrength } from '../contract/sign-in-strength.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
 import { IdentityRecovery } from './lib/recovery.ts';
@@ -59,6 +68,18 @@ export interface AccountsCore {
   readonly identities: IdentityObserver;
   /** Who is asking, for the order of a sign-in card (`input.saved`). */
   readonly choice: SessionSignInContext;
+  /** How strong a just-in-time grant's yes is now (`accounts.yaml`, W1-8): read on each use, so a change applies at once. */
+  readonly signInApproval: () => SignInApprovalStrength;
+  /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
+  readonly switchOf: (account: AccountId) => AccountSwitch;
+  /** The rule service, bound once it exists: the switch reads Use automatically from an account's rule and ends it (W1-12). */
+  readonly bindSwitchRules: (rules: SwitchRulePort) => void;
+  /** Before a rule is staged for Use automatically: refuses Never. Writes nothing. */
+  readonly prepareAuto: (account: AccountId) => Promise<void>;
+  /** Inside the rule's commit, after its proof: drops an Ask first entry that would shadow the rule. */
+  readonly settleAuto: (account: AccountId) => Promise<void>;
+  /** Ends the page rule of every account the file in effect turns down (Ask first, Never): at boot and on every config change. */
+  readonly retireTurnedDown: () => Promise<void>;
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -163,6 +184,31 @@ export function buildAccounts(
     },
   });
 
+  // The switch upgrade runs once (a marker in state/, out of a ferret's reach); until it has, every account reads Ask first.
+  kernel.jobs.add({
+    id: 'accounts.switch-upgrade',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      try {
+        await defaults.upgradeSwitches(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'switch-upgrade')));
+      } catch (error) {
+        kernel.log.warn('accounts: the switch upgrade did not run; it tries again at the next start', {
+          why: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  });
+
+  // The file is one door to the switch and `setSwitch` another: whenever the config in effect moves, a rule an entry turned
+  // down ends too, so no edit that removes the entry can bring it back (W1-12). Unbound until the rule service exists.
+  kernel.config.watch(configDef, () => {
+    void defaults.retireTurnedDown().catch((error: unknown) => {
+      kernel.log.warn('accounts: a turned-down account switch could not end its rule; it reads closed meanwhile', {
+        why: error instanceof Error ? error.message : String(error),
+      });
+    });
+  });
+
   const routes = accountRoutes({
     accounts,
     get recipes() {
@@ -260,6 +306,12 @@ export function buildAccounts(
     links,
     relink,
     identities,
+    signInApproval: () => signInApprovalStrength(inEffect()),
+    switchOf: account => defaults.switchOf(account),
+    bindSwitchRules: rules => defaults.bindRules(rules),
+    prepareAuto: async account => await defaults.prepareAuto(account),
+    settleAuto: async account => await defaults.settleAuto(account),
+    retireTurnedDown: async () => await defaults.retireTurnedDown(),
     ...(vault === undefined ? {} : { vault }),
   };
   return {

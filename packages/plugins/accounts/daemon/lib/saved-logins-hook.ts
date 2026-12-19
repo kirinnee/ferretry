@@ -32,6 +32,7 @@ const ObservationSchema = z.strictObject({
   navigatedAway: z.boolean().optional(),
   secondFactor: z.enum(['push', 'code', 'none']).optional(),
   tapped: z.boolean().optional(),
+  shown: z.boolean().optional(),
 });
 
 const FieldsSchema = z.strictObject({ username: z.string().optional(), password: z.string().optional() });
@@ -115,6 +116,7 @@ export class AccountsSavedLogins implements SavedLoginsProvider {
       ...(observation.navigatedAway === undefined ? {} : { navigatedAway: observation.navigatedAway }),
       ...(observation.secondFactor === undefined ? {} : { secondFactor: observation.secondFactor }),
       ...(observation.tapped === undefined ? {} : { tapped: observation.tapped }),
+      ...(observation.shown === undefined ? {} : { shown: observation.shown }),
     });
   }
 

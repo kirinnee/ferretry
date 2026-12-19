@@ -78,6 +78,11 @@ The owner chose friendliness here: **"once we unlock the app with a passkey, fee
   locks it again.
 - **Except adding access.** Pairing a new device, or giving a device more, always asks for a fresh
   passkey for that act.
+- **And the lasting acts.** Saving a code seed, approving a plugin, installing from a catalog, moving a ferret to another
+  machine (on each machine) and choosing
+  "Use automatically" for an account always ask for a fresh passkey too, whether or not the unlock is on
+  (owner ruling 2026-12-17). Approving a plugin and choosing "Use automatically" ask it of every caller, so the
+  machine's own command line cannot do either without one; a catalog install and a ferret move still exempt the local caller.
 - **Want more prompts?** In Settings › ‹machine› › Machine › Security, turn on **ask again for each
   change**. Then terminals, file writes, secrets, fleet changes, permission changes, removing devices,
   browser control and warden changes each ask again, for a window you choose (0 means every time).
@@ -121,6 +126,7 @@ One **Security** section per machine, in the app (Settings › ‹machine› ›
 | **The relay or Cloudflare is hacked**                                                   | See when you connect, from which IP, for how long, and message sizes and timing (keystroke rhythm on a terminal). Drop or delay traffic.                                                                                                                                                                    | Read or change anything you send. Pretend to be your machine. Learn your device id, codes or keys.                                                                        |
 | **The app's web deploy is poisoned**                                                    | If you have **never installed** the app, or the deploy ships a **new service worker**, run its own code in the app — with full access on any machine that is unlocked.                                                                                                                                      | Silently replace an app you already installed with different files: the signed release check refuses it. Add a device without a passkey.                                  |
 | **A malicious website**                                                                 | Nothing special. It is a different site.                                                                                                                                                                                                                                                                    | Read the app's keys or storage. Embed the app (it refuses to be framed). Use your passkey (passkeys are tied to the app's address).                                       |
+| **A sign-in page changes its form** (a "Use automatically" account)                     | Nothing is typed. The screen asks **once**, on a picture of the page, and fills only after your yes; a changed form is a new form and asks again. It no longer switches the rule off.                                                                                                                       |
 | **A local tunnel or proxy to the machine** (`ssh -L`, `cloudflared`, `tailscale serve`) | Reach the machine as an ordinary **device**: it must pair and unlock like any device.                                                                                                                                                                                                                       | Count as "at the machine". Only the `fy` token file does that.                                                                                                            |
 | **A plugin you approved on a machine is malicious**                                     | Run its client half in a sealed frame in your app, and read everything its own panel is shown and its own routes answer. Send that out by a frame trick (navigate, prerender, WebRTC), with your IP address.                                                                                                | Reach another machine, another plugin's routes, the app's keys or storage, or your passkey. Run without your yes, or update itself: every new version needs your passkey. |
 | **A hacked machine serves a different plugin file**                                     | Nothing runs: the app runs a half only if its hash is the one in the machine's signed list, and a list is believed only if it is signed by the key you paired with.                                                                                                                                         | Make the app run a file the machine did not sign. (A hacked machine **can** sign its own list: [details](security/plugins-from-a-daemon.md).)                             |
@@ -251,6 +257,9 @@ Said plainly, because "zero trust" sounds like more than it is:
   [Details](security/mcp-apps-and-tokens.md).
 - **A plugin you approved is somebody else's code.** It runs outside the app's signed release, in a walled frame, trusted by the
   machine's signature and your approval. It can read what its panel shows and can still leak it. [Details](security/plugins-from-a-daemon.md).
+- **A ferret's sign-in yes gates the whole browser profile.** One yes lets that ferret use every site already signed in
+  there until it stops or 8 hours pass, not only the sites the request named. Secure mode (a fresh, empty profile) is the answer to
+  wanting less ([details](input-requests.md#the-just-in-time-grant)).
 - **Someone at the machine.** `fy` with the token file is never limited. Anyone at an unlocked keyboard
   has the machine.
 - **The 30-day idle window.** A device used once a month never expires. Revoke devices you stopped

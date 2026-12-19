@@ -102,6 +102,15 @@ const SIGN_IN_RULE_TERMINAL_DEFAULT_DAYS = 1;
 const SIGN_IN_RULE_TERMINAL_MAX_DAYS = 7;
 export const SIGN_IN_RULE_TERMINAL_DEFAULT_SECONDS = SIGN_IN_RULE_TERMINAL_DEFAULT_DAYS * DAY_SECONDS;
 export const SIGN_IN_RULE_TERMINAL_MAX_SECONDS = SIGN_IN_RULE_TERMINAL_MAX_DAYS * DAY_SECONDS;
+/**
+ * THE ACCOUNT SWITCH'S RULE (W1-12, owner ruling 17 Dec): "Use automatically" has no fixed end, so the page rule it makes
+ * is signed for ten years (the schema still needs a bound, and a rolled-back file must not outlive it) and PAUSES after
+ * {@link SIGN_IN_SWITCH_UNUSED_DAYS} days unused instead. The old 30–90 day cap stays only on a rule made by hand.
+ */
+const SIGN_IN_SWITCH_UNUSED_DAYS = 60;
+export const SIGN_IN_SWITCH_UNUSED_SECONDS = SIGN_IN_SWITCH_UNUSED_DAYS * 86_400;
+const SIGN_IN_SWITCH_LIFETIME_DAYS = 3_650;
+export const SIGN_IN_SWITCH_LIFETIME_SECONDS = SIGN_IN_SWITCH_LIFETIME_DAYS * 86_400;
 /** The shortest a rule may last. */
 export const SIGN_IN_RULE_MIN_SECONDS = 3_600;
 /**
@@ -268,7 +277,9 @@ const FactorFingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/u, 'a 2FA key f
  * - `placeKeys`: the sign-in's login domains (web hosts only), or a terminal rule's one `sudo@host`, `su@host` or
  *   `doas@host`.
  * - `recipeVersion`: the recipe the owner saw; absent when the sign-in has none.
- * - `identities`: the field identities the owner's own taps have history with. REQUIRED: a rule never pins a new form.
+ * - `identities`: the field identities the owner's own taps have history with. A terminal rule needs at least one; a page
+ *   rule may have none (it asks once per form, with a picture, and the answer is kept beside the sign-in's facts, never in
+ *   these signed bytes). A rule never pins a new form.
  * - `factors`: {@link factorFingerprint} of the account's 2FA keys; any change to the list suspends.
  * - `factor`: the one key whose codes a rule types, present exactly when it may type a code. Chosen by when it was
  *   added, never by whether a code of it went through.
@@ -279,7 +290,7 @@ export const SignInRulePinsSchema = z.strictObject({
   username: oneLine(LOGIN_USERNAME_MAX_LENGTH).optional(),
   placeKeys: z.array(LoginMatchSchema).min(1).max(LOGIN_MATCH_MAX),
   recipeVersion: z.number().int().min(1).optional(),
-  identities: z.array(IdentitySchema).min(1).max(LOGIN_OBSERVED_MAX),
+  identities: z.array(IdentitySchema).max(LOGIN_OBSERVED_MAX),
   factors: FactorFingerprintSchema,
   factor: TwoFactorIdSchema.optional(),
 });
@@ -304,7 +315,9 @@ export const signInRuleBodyProblems = (body: SignInRuleBodyFacts): readonly stri
   const lifetime = (Date.parse(body.expiresAt) - Date.parse(body.createdAt)) / 1_000;
   const totp = body.fields.includes('totp');
   const terminal = body.surface === 'terminal';
-  const { maxSeconds, maxDays } = signInRuleLifetime(body.surface);
+  // A page rule may be the switch's (no fixed end); a terminal rule keeps its 7 days.
+  const maxSeconds = terminal ? SIGN_IN_RULE_TERMINAL_MAX_SECONDS : SIGN_IN_SWITCH_LIFETIME_SECONDS;
+  const maxDays = maxSeconds / 86_400;
   return [
     ...(unique(body.fields) ? [] : ['a rule names each field once']),
     ...(totp === (body.pins.factor !== undefined) ? [] : ['a rule types a code exactly when it pins the 2FA key']),
@@ -319,6 +332,7 @@ export const signInRuleBodyProblems = (body: SignInRuleBodyFacts): readonly stri
       : []),
     ...(unique(body.pins.placeKeys) ? [] : ['a rule pins each login domain once']),
     ...(unique(body.pins.identities) ? [] : ['a rule pins each field identity once']),
+    ...(terminal && body.pins.identities.length === 0 ? ['a terminal rule pins the owner’s own sign-in'] : []),
     ...(Number.isFinite(lifetime) && lifetime >= SIGN_IN_RULE_MIN_SECONDS
       ? []
       : [`a rule lasts at least ${String(SIGN_IN_RULE_MIN_SECONDS / 3_600)} hour`]),
@@ -406,6 +420,7 @@ export const SIGN_IN_RULE_SUSPENSIONS = [
   'program-changed',
   'passkey-removed',
   'store-write-failed',
+  'unused',
 ] as const;
 export const SignInRuleSuspensionSchema = z.enum(SIGN_IN_RULE_SUSPENSIONS);
 export type SignInRuleSuspension = z.infer<typeof SignInRuleSuspensionSchema>;
@@ -419,11 +434,12 @@ export const signInRuleSuspensionOf = (reason: GrantMissReason): SignInRuleSuspe
 const SUSPENSION_ONLY_WORDS = {
   'passkey-removed': 'the passkey or device that approved it was removed',
   'store-write-failed': "Ferretry couldn't save the rule's state, so it suspended the rule",
+  unused: `it was not used for ${String(SIGN_IN_SWITCH_UNUSED_DAYS)} days`,
 } as const satisfies Partial<Record<SignInRuleSuspension, string>>;
 
 /** The owner's sentence for a suspension: Settings, Accounts and the suspension's audit read it. */
 export const signInRuleSuspensionWords = (because: SignInRuleSuspension): string =>
-  because === 'passkey-removed' || because === 'store-write-failed'
+  because === 'passkey-removed' || because === 'store-write-failed' || because === 'unused'
     ? SUSPENSION_ONLY_WORDS[because]
     : (grantMissWords(because) ?? because);
 

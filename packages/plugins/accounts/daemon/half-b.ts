@@ -19,6 +19,7 @@ import { type DevicesChangedPayload, onDevicesChanged } from './lib/sign-in-rule
 import type { StagedStepUp } from '@ferretry/plugin-access/contract';
 import { type AccountsStagedAct, stepUpStages } from './lib/step-up-stages.ts';
 import type { TaskPlanService } from './lib/task-plans/index.ts';
+import type { AccountId } from '../contract/routes/index.ts';
 
 /** What Ferrets says of a ferret that changed (`ferrets.changed`): only the part an approval reads. */
 interface FerretsChangedPayload {
@@ -30,6 +31,8 @@ interface FerretsChangedPayload {
 /** The services half b serves, built by the composition root. */
 export interface HalfBServices {
   readonly rules: SignInRuleService;
+  /** `AccountsCore.prepareAuto`: what the switch's stage route does before it stages an account's rule. */
+  readonly prepareAuto: (account: AccountId) => Promise<void>;
   readonly suggestions: SignInRuleSuggestions;
   readonly plans: TaskPlanService;
   /** Approve on your phone (docs/input-requests.md): the RAM store, its watch and its owner routes. */
@@ -81,7 +84,7 @@ export interface HalfB {
 export function halfB(services: HalfBServices): HalfB {
   return {
     routes: routeHandlers([
-      ...signInRuleRoutes(services.rules, services.suggestions),
+      ...signInRuleRoutes(services.rules, services.suggestions, services.prepareAuto),
       ...taskPlanRoutes(services.plans),
       ...phoneApprovalRoutes(services.phone),
       ...secureCopyRoutes(
