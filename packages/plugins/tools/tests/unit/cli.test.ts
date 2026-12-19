@@ -314,7 +314,10 @@ describe('fy tool run', () => {
     expect(await verbs['tool run'](words('aws:work', '--', 's3', 'ls'))).toBe(3);
     expect(calls.at(-1)).toMatchObject({
       route: 'POST /v1/tools/run',
-      init: { body: { tool: 'aws', install: 'work', argv: ['s3', 'ls'], cwd: '/work/ferretry' } },
+      init: {
+        body: { tool: 'aws', install: 'work', argv: ['s3', 'ls'], cwd: '/work/ferretry' },
+        headers: { 'x-fy-request-id': expect.any(String) },
+      },
     });
     expect(out.join('')).toBe('hello\n');
     expect(err.join('')).toContain('warn');

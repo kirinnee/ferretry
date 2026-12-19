@@ -146,7 +146,12 @@ export function buildToolVerbs(
         return FAILED;
       }
       const answer = ToolRunAnswerSchema.parse(
-        await client.call('POST /v1/tools/run', { body: { ...typed, cwd: folder }, timeoutMs: RUN_REQUEST_MS }),
+        await client.call('POST /v1/tools/run', {
+          body: { ...typed, cwd: folder },
+          // A run has effects: the kernel answers a resent request from its receipt instead of running the tool twice.
+          headers: { 'x-fy-request-id': crypto.randomUUID() },
+          timeoutMs: RUN_REQUEST_MS,
+        }),
       );
       if ('refused' in answer) {
         io.err(`${answer.refused}\n`);

@@ -111,7 +111,7 @@ const request = (method: string, path: string, body?: unknown): ApiRequest => ({
   method,
   path,
   query: queryFrom([]),
-  headers: headersFrom({}),
+  headers: headersFrom({ 'x-fy-request-id': crypto.randomUUID() }),
   arrival: testArrival(owner()),
   text: async () => (body === undefined ? '' : JSON.stringify(body)),
 });
