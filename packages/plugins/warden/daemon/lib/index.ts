@@ -21,6 +21,8 @@ export * from './lead.ts';
 export * from './leftovers.ts';
 export * from './liveness.ts';
 export * from './liveness-monitor.ts';
+export * from './stuck-asker.ts';
+export * from './stuck-judge.ts';
 export * from './logins.ts';
 export * from './marker.ts';
 export * from './orphan-item.ts';
