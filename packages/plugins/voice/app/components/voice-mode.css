@@ -240,6 +240,21 @@
   border-radius: var(--radius-panel);
   padding: var(--gap-sm) var(--pad-panel, var(--gap-md));
 }
+/* Words the machine holds for more speech: ONE message that has not been sent. It reads like a message (full text colour, the
+   chat's own bubble radius) with a dashed edge and a "Not sent yet" badge, so it is never mistaken for a sent one. */
+.fy-voice-draft.fy-voice-draft--held {
+  background: var(--surface-2);
+  border: 1px dashed var(--pend-border, var(--border));
+  border-radius: var(--radius-panel);
+  color: var(--fg);
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-xs, 2px);
+  padding: var(--gap-sm) var(--pad-panel, var(--gap-md));
+}
+.fy-voice-draft__held-badge {
+  align-self: flex-start;
+}
 .fy-voice-draft__words {
   text-decoration: line-through;
   text-decoration-thickness: 1px;

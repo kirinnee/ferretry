@@ -13,31 +13,34 @@ assumes it is running inside the nix devshell — see [Nix](../nix/index.md).
 
 `task --list` is the authority; this is what it prints today.
 
-| Command                         | Purpose                                                               |
-| ------------------------------- | --------------------------------------------------------------------- |
-| `task setup`                    | install locked workspace dependencies                                 |
-| `task check`                    | typecheck the workspace (`tsc --noEmit`)                              |
-| `task lint`                     | run every repository gate (`pre-commit run --all-files`)              |
-| `task build`                    | build the Bun bundle into `dist/`                                     |
-| `task build:pwa`                | build the PWA static bundle into `packages/pwa/dist/`                 |
-| `task clean`                    | remove build, dependency, and coverage artifacts                      |
-| `task deadcode`                 | review strict and LLM-assisted dead-code findings                     |
-| `task run -- <args>`            | run the CLI source entry point                                        |
-| `task preview -- <args>`        | run this host's compiled standalone binary                            |
-| `task compile`                  | cross-compile every standalone binary into `dist/bin/`                |
-| `task compile:smoke`            | smoke-test one compiled binary                                        |
-| `task test`                     | unit + integration + SIT, no coverage                                 |
-| `task test:unit`                | unit suite only                                                       |
-| `task test:unit:file -- <file>` | one test file under the unit config (other tiers: says where it runs) |
-| `task test:int`                 | integration suite only                                                |
-| `task test:app`                 | the real-Chromium app tests only (shell + plugin halves)              |
-| `task test:sit`                 | black-box journeys through the freshly compiled binary                |
-| `task test:realworld`           | non-blocking machine-dependent suite (not in `task test`)             |
-| `task test:stealth`             | bot-check pass-rate scorecard through the real launcher (on request)  |
-| `task test:e2e`                 | isolated end-to-end journeys (`scripts/test/run-e2e.sh`)              |
-| `task test:gate`                | the exact coverage gate CI runs (`scripts/ci/test.sh`)                |
-| `task test:coverage`            | every coverage-capable suite with coverage                            |
-| `task test:watch`               | watch the fast unit suite                                             |
+| Command                         | Purpose                                                                |
+| ------------------------------- | ---------------------------------------------------------------------- |
+| `task setup`                    | install locked workspace dependencies                                  |
+| `task check`                    | typecheck the workspace (`tsc --noEmit`)                               |
+| `task lint`                     | run every repository gate (`pre-commit run --all-files`)               |
+| `task ci:prove`                 | prove the head locally (hooks + scoped unit set), record `Local-Proof` |
+| `task pr:ready -- <n>`          | label a PR `ready` once its head carries a local proof                 |
+| `task pr:reviewing -- <n>`      | label a PR `reviewing` (a review round started), drop `ready`          |
+| `task build`                    | build the Bun bundle into `dist/`                                      |
+| `task build:pwa`                | build the PWA static bundle into `packages/pwa/dist/`                  |
+| `task clean`                    | remove build, dependency, and coverage artifacts                       |
+| `task deadcode`                 | review strict and LLM-assisted dead-code findings                      |
+| `task run -- <args>`            | run the CLI source entry point                                         |
+| `task preview -- <args>`        | run this host's compiled standalone binary                             |
+| `task compile`                  | cross-compile every standalone binary into `dist/bin/`                 |
+| `task compile:smoke`            | smoke-test one compiled binary                                         |
+| `task test`                     | unit + integration + SIT, no coverage                                  |
+| `task test:unit`                | unit suite only                                                        |
+| `task test:unit:file -- <file>` | one test file under the unit config (other tiers: says where it runs)  |
+| `task test:int`                 | integration suite only                                                 |
+| `task test:app`                 | the real-Chromium app tests only (shell + plugin halves)               |
+| `task test:sit`                 | black-box journeys through the freshly compiled binary                 |
+| `task test:realworld`           | non-blocking machine-dependent suite (not in `task test`)              |
+| `task test:stealth`             | bot-check pass-rate scorecard through the real launcher (on request)   |
+| `task test:e2e`                 | isolated end-to-end journeys (`scripts/test/run-e2e.sh`)               |
+| `task test:gate`                | the exact coverage gate CI runs (`scripts/ci/test.sh`)                 |
+| `task test:coverage`            | every coverage-capable suite with coverage                             |
+| `task test:watch`               | watch the fast unit suite                                              |
 
 `task compile` is an alias for `compile:default`. Each `test:*` task also has a `:coverage`
 variant (`test:unit:coverage`, `test:int:coverage`, `test:sit:coverage`). The tiers themselves
@@ -82,7 +85,7 @@ block should not show up in `task --list` twice under two spellings.
    the same code CI runs, which is the point. The exception is `test:gate:unit` /
    `test:gate:int`, which run `scripts/ci/test.sh unit|int`: those tasks exist to be **the exact
    gate CI enforces**, coverage ledgers included, and the only way a local gate cannot drift from
-   CI's is to be the same script. No other task may call into `scripts/ci/`.
+   CI's is to be the same script. `ci:quick` and `ci:prove` (`scripts/ci/local-proof.sh`) are the same kind: the author's local run of what CI runs. No other task may call into `scripts/ci/`.
 4. **Use lowercase names and colon-separated namespaces.** `test:unit:coverage`, not
    `testUnitCoverage`.
 5. **Derive names; never hardcode them.** Root `vars:` compute the binary name, the

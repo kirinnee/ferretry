@@ -26,6 +26,14 @@ import { z } from 'zod';
  */
 export interface MaskSource {
   values(): Promise<ReadonlyMap<string, string>>;
+  /** Saved values only: excludes process-memory stages. Missing or unavailable refuses index masking; live reads still use `values`. */
+  durableValues?(): Promise<ReadonlyMap<string, string>>;
+  /**
+   * The durable identity of the values this source holds (a digest of its sealed entries, never of a value; the same after a restart and
+   * moved by any writer's add, change or delete). An index of masked text keys on it with the vault's, so it is made again when a
+   * value is added here. Rejects when the source cannot name it: the caller refuses (fail closed, S19).
+   */
+  identity(): Promise<string>;
 }
 
 export const RedactionSources = defineHook('redaction.sources', {

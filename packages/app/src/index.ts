@@ -34,6 +34,8 @@ export {
   type PairingLeg,
   type PairDirectInput,
   type PairingKey,
+  type NavShortcut,
+  type NavShortcutsSource,
   provideToShell,
   registeredDaemonless,
   type ShellAppImplementation,
@@ -102,6 +104,16 @@ export {
   requestOrigin,
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
+export {
+  type AskRef,
+  openRequest,
+  type RequestCard,
+  type RequestCardHooks,
+  type RequestKind,
+  requestOpens,
+  useRegisterRequestKind,
+  useRequestKinds,
+} from './shell/request-kinds.ts';
 
 // ─── the paired daemons ────────────────────────────────────────────────────────────────────────────────────────────
 export {
@@ -169,6 +181,7 @@ export { type DeviceLayout, useDeviceLayout, useDeviceViewport } from './shell/u
 export { PanelReplace, PanelSlot, useSlotHasPanels, useSlotHasUsablePanels, useSlotPanels } from './shell/views.tsx';
 /** @public The ferret page's body: the chat beside the `ferret.side` panels, or on a phone one at a time behind chips and "+" (§5.2). */
 export { FerretWorkspace } from './shell/ferret-workspace.tsx';
+export { useWorkspaceInstanceList, useWorkspaceInstances } from './shell/workspace-instances-context.tsx';
 export { requestSidePanel } from './shell/side-panel-request.ts';
 /** @public The small button in a ferret chat's header bar that opens and closes the side column; Conversation draws it (§5.2). */
 export { SidePaneToggle } from './shell/side-pane-toggle.tsx';

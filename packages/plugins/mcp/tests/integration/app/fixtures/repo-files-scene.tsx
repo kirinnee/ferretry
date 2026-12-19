@@ -53,7 +53,7 @@ const changed = {
   changes: {
     added: [status],
     removed: [],
-    changed: [{ before: { ...hook, text: './scripts/guard.sh' }, after: hook }],
+    changed: [hook],
   },
 };
 

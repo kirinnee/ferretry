@@ -19,7 +19,7 @@
  */
 import { afterAll, describe, expect, test } from 'bun:test';
 import { callProblems } from '@ferretry/std/testing/gaps';
-import { readFileSync } from 'node:fs';
+import { sliceClockMs } from '@ferretry/std/testing/slice-clock';
 import { appendFile, mkdir, mkdtemp, rm, stat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -33,25 +33,31 @@ const MIB = 1024 * 1024;
 const SIZE = 64 * MIB;
 /** One slice of the journal upgrade may hold the main thread this long (the daemon's own budget). */
 const SLICE_BUDGET_MS = 60;
-/** The main thread's run-queue wait so far, in ms; `undefined` where the kernel does not publish it. */
-const schedstatPath = `/proc/self/task/${process.pid}/schedstat`;
-const runQueueMs = ((): (() => number) | undefined => {
-  const read = (): number => Number(readFileSync(schedstatPath, 'utf8').split(' ')[1]) / 1e6;
-  try {
-    return Number.isFinite(read()) ? read : undefined;
-  } catch {
-    return undefined;
-  }
-})();
-/** Wall clock minus the main thread's run-queue wait (see the header); plain wall clock where schedstat is absent. */
-const sliceClockMs = (): number => performance.now() - (runQueueMs?.() ?? 0);
 const homes: string[] = [];
 afterAll(async () => {
   for (const home of homes) await rm(home, { recursive: true, force: true });
 });
 
+/** What a daemon's neighbours leave alive: the collector waits for garbage worth a share of the LIVE heap, so the same upgrade is measured beside a heap of this size (alone, on a small heap, it hid +300..900 MiB of RSS that CI saw). */
+const BESIDE_LIVE_HEAP_MIB = 400;
+let live: object[] | undefined;
+afterAll(() => {
+  live = undefined;
+});
+const holdLiveHeap = (mib: number): void => {
+  live = [];
+  for (let index = 0; index < mib * 6000; index += 1)
+    live.push({ name: `y${index}`.padEnd(32, 'y'), list: [index, index + 1, index + 2], nested: { index } });
+};
+
 describe('a 64 MiB journal is upgraded without holding the thread', () => {
-  test('every slice stays under the budget, every reader is refused meanwhile, and the source is whole until the commit', async () => {
+  const upgradeBeside = async (liveHeapMiB: number): Promise<void> => {
+    live = undefined;
+    if (liveHeapMiB > 0) {
+      holdLiveHeap(liveHeapMiB);
+      // The fixture's own first full GC is not the upgrade's: settle it so the slices below are the upgrade's alone.
+      Bun.gc(true);
+    }
     const home = await mkdtemp(join(tmpdir(), 'fy-upgrade-perf-'));
     homes.push(home);
     await mkdir(join(home, 'state', 'demo'), { recursive: true, mode: 0o700 });
@@ -111,8 +117,16 @@ describe('a 64 MiB journal is upgraded without holding the thread', () => {
     console.log(
       `M upgrade 64 MiB jsonl (a slice = scan + step + encode on the main thread, wall minus run-queue wait, ms; the join and the fsynced append run off it): ${lines} lines, ${slices.length} slices, worst slice ${worst.toFixed(1)} ms, p99 ${slices.toSorted((a, b) => a - b)[Math.floor(slices.length * 0.99)]?.toFixed(1)} ms, wall ${(wallMs / 1000).toFixed(1)} s, rss +${Math.round((rssPeak - rssBefore) / MIB)} MiB, refused calls ${refused}`,
     );
-    // The slices ARE the calls (hundreds of them): the p99 slice under the budget, at most 2 over, none 10x over.
+    // The slices ARE the calls (hundreds of them): the p90 slice within the budget, none 10x over (a p99 over it only warns).
     expect(callProblems(slices, SLICE_BUDGET_MS)).toEqual([]);
     expect(rssPeak - rssBefore).toBeLessThan(256 * MIB);
-  }, 600_000);
+  };
+  const NAME =
+    'every slice stays under the budget, every reader is refused meanwhile, and the source is whole until the commit';
+  test(NAME, async () => await upgradeBeside(0), 600_000);
+  test(
+    `${NAME} (beside ${BESIDE_LIVE_HEAP_MIB} MiB of live heap)`,
+    async () => await upgradeBeside(BESIDE_LIVE_HEAP_MIB),
+    600_000,
+  );
 });

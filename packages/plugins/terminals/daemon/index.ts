@@ -46,6 +46,7 @@ import {
   TERMINAL_MAX_GLOBAL,
   TERMINAL_MAX_PER_SESSION,
   TerminalAskOwnerInputSchema,
+  TerminalChanged,
   TerminalCloseInputSchema,
   TerminalListInputSchema,
   TerminalOpenInputSchema,
@@ -120,6 +121,7 @@ import {
   terminalStreamAccept,
 } from './lib/runtime/mounts/terminals.ts';
 import { decideTerminalOpener } from './lib/terminal/ownership.ts';
+import { ClosedNotices } from './lib/terminal/closed-notice.ts';
 import type { TerminalRuntimePort } from './lib/terminal/contracts.ts';
 import type { TmuxCommandPort } from './lib/tmux/contracts.ts';
 import { TerminalsReferenceMenu } from './lib/reference-menu.ts';
@@ -404,6 +406,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   const runtime: TerminalRuntimePort =
     overrides.runtime ??
     new TmuxTerminalRuntime(tmux, nowMs, loginShell, processes.limits, () => liveTerminalEnvironment(kernel));
+  // Who holds each terminal (takeovers, driving markers): built first, because the service asks it who is in a terminal.
+  const control = new SurfaceControl(new StateSurfaceEvents(kernel.state, terminalsState, endedPanes), { now: nowMs });
   const worktrees = new WorktreeGuard(overrides.realPath ?? realpath);
   const service = new ManagedTerminalService(
     runtime,
@@ -428,6 +432,17 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         }
       },
       owners: new FerretTerminalOwnerDirectory(ferrets),
+      // A ferret whose driving marker is up on a terminal is using it: by terminal id, under the name the marker shows.
+      driving: async ownerId =>
+        new Map(
+          (await control.view(ownerId, 'terminal')).driving.map(marker => [
+            marker.id,
+            marker.agentName ?? marker.agentSessionId,
+          ]),
+        ),
+      // A terminal that ended (closed, reclaimed, or its shell exited): a wake-up; the list is the truth.
+      onEnded: (ownerId, terminalId) =>
+        kernel.events.publish(TerminalChanged, { ferret: ownerId, terminal: terminalId, change: 'closed' }),
       // Today's `terminal.closed` audit record has no audit port in 5.0 yet: the daemon log says it (counts only).
       onClosed: async (holder, trigger) =>
         log.info('terminals closed', { ferret: holder.sessionId, count: holder.count, status: holder.status, trigger }),
@@ -479,7 +494,20 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       await service.resize(ferret, terminalId, cols, rows),
     capture: async (ferret: string, terminalId: string, historyLines: number) =>
       await service.capture(ferret, terminalId, historyLines),
+    ended: async (ferret: string, terminalId: string) => await service.ended(ferret, terminalId),
   };
+
+  /** "The owner closed your terminal": the one notice a ferret gets when the owner closes a terminal it opened (never revives a stopped one). */
+  const closedNotices = new ClosedNotices({
+    terminal: async (ferret, terminalId) => await service.get(ferret, terminalId),
+    live: async ferret => (await ferrets.get(ferret as FerretId))?.state !== 'stopped',
+    tell: async (ferret, sendId, message) => {
+      const sent = await ctx.uses.conversation
+        .current()
+        ?.send(ferret as FerretId, { kind: 'terminals' }, { message, sendId, label: 'fyi' });
+      if (sent?.ok === false) throw new Error(sent.error.message);
+    },
+  });
 
   const subsystem: TerminalSubsystem = {
     holders: async () => await service.holders().catch(translate),
@@ -498,7 +526,10 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         .catch(translate),
     get: async (ferret, terminalId) => await service.get(ferret, terminalId).catch(translate),
     rename: async (ferret, terminalId, title) => await service.rename(ferret, terminalId, title).catch(translate),
-    close: async (ferret, terminalId) => await service.close(ferret, terminalId).catch(translate),
+    close: async (ferret, terminalId, closedBy) =>
+      await closedNotices.closing(ferret, terminalId, closedBy, async () => {
+        await service.close(ferret, terminalId).catch(translate);
+      }),
     write: async (ferret, terminalId, bytes) => await service.write(ferret, terminalId, bytes).catch(translate),
     text: async (ferret, terminalId, lines) => await service.text(ferret, terminalId, lines).catch(translate),
     foreground: async (ferret, terminalId) => await service.foreground(ferret, terminalId).catch(translate),
@@ -509,11 +540,11 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
         terminalId,
         downstream,
         scheduler,
+        await service.attachViewer(ferret, terminalId),
       ),
   };
 
   // ─── the terminal tools ─────────────────────────────────────────────────────────────────────────────────────────
-  const control = new SurfaceControl(new StateSurfaceEvents(kernel.state, terminalsState, endedPanes), { now: nowMs });
   const tools = new TerminalToolService({
     terminals: subsystem,
     control,
@@ -816,8 +847,8 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
           job: maskJob(scope, view.job),
         }),
       ).catch(jobError),
-    stop: async (ferret, key) =>
-      await shownJobs(ferret, async () => await jobService.stop(ferret, key), maskJob).catch(jobError),
+    stop: async (ferret, key, stoppedBy) =>
+      await shownJobs(ferret, async () => await jobService.stop(ferret, key, stoppedBy), maskJob).catch(jobError),
     registerAttachment: async (ferret, input) => await jobService.registerAttachment(ferret, input).catch(jobError),
     unregisterAttachment: async (ferret, id) => await jobService.unregisterAttachment(ferret, id).catch(jobError),
     listAttachments: async ferret => await jobService.listAttachments(ferret).catch(jobError),

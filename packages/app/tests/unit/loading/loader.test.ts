@@ -27,6 +27,7 @@ function rig(overrides: Partial<DaemonLoaderPorts> = {}) {
   let resolution: Resolution = { kind: 'fetched', hash: HASH_A, code: 'x', from: 'daemon' };
   let reads = 0;
   const ports: DaemonLoaderPorts = {
+    mayRead: () => true,
     read: async () => {
       reads += 1;
       return body;
@@ -120,6 +121,70 @@ describe('DaemonLoader', () => {
     expect(calls).toBe(2);
   });
 
+  test('a run queued while a read is in flight asks again only if the daemon may still be asked (blocked whole meanwhile)', async () => {
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => (release = resolve));
+    let calls = 0;
+    let askable = true;
+    const r = rig({
+      mayRead: () => askable,
+      read: async () => {
+        calls += 1;
+        if (calls === 1) await gate;
+        return 'body';
+      },
+    });
+    const first = r.loader.refresh();
+    void r.loader.refresh();
+    // A reconnect learns the daemon is blocked whole while the first read is still in flight.
+    askable = false;
+    release();
+    await first;
+    expect(calls).toBe(1);
+    // The run in flight stops too, and neither it nor the skipped one changes what is held; a later refresh asks nothing.
+    expect(r.loader.snapshot.status).toBe('unread');
+    expect(r.running).toEqual([]);
+    await r.loader.refresh();
+    expect(calls).toBe(1);
+  });
+
+  test('a daemon blocked whole while its list was being verified is asked for no half and runs nothing', async () => {
+    let askable = true;
+    let halves = 0;
+    const r = rig({
+      mayRead: () => askable,
+      // The block is learned while the list is verified: the run had already passed the read boundary.
+      verify: async () => {
+        askable = false;
+        return { ok: true, list: list('hello') };
+      },
+      resolve: async () => {
+        halves += 1;
+        return new Map();
+      },
+    });
+    await r.loader.refresh();
+    expect(halves).toBe(0);
+    expect(r.running).toEqual([]);
+    expect(r.loader.snapshot.status).toBe('unread');
+  });
+
+  test('a daemon blocked whole while its halves were being fetched runs none of them and changes nothing held', async () => {
+    let askable = true;
+    const r = rig({
+      mayRead: () => askable,
+      resolve: async l => {
+        askable = false;
+        return new Map(
+          l.entries.map(e => [e.id, { kind: 'fetched', hash: HASH_A, code: 'x', from: 'daemon' } as const]),
+        );
+      },
+    });
+    await r.loader.refresh();
+    expect(r.running).toEqual([]);
+    expect(r.loader.snapshot.status).toBe('unread');
+  });
+
   test('a half described once keeps its description across refreshes of the same hash and loses it for a new one', async () => {
     const r = rig();
     await r.loader.refresh();
@@ -186,6 +251,7 @@ describe('LoadingHub', () => {
     const reads: string[] = [];
     for (const daemon of ['a', 'b'])
       h.attach(daemon, {
+        mayReadList: () => true,
         readList: async () => {
           reads.push(daemon);
           return 'body';
@@ -218,6 +284,7 @@ describe('LoadingHub', () => {
     expect(versions).toHaveLength(1);
     // A second attach replaces the first.
     const second = h.attach('b', {
+      mayReadList: () => true,
       readList: async () => 'x',
       readHalf: async () => undefined,
       running: () => undefined,

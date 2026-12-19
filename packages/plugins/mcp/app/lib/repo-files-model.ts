@@ -23,6 +23,7 @@ export const REPO_FILE_KIND_WORD: Readonly<Record<RepoFileEntry['kind'], string>
   env: 'Sets a variable for everything the harness starts',
   command: 'Runs this command',
   rule: 'Lets commands that match run outside the sandbox',
+  script: 'A file of the repository that one of those commands runs',
 };
 
 /** The label of the one button: what it covers, so the person knows how far the tap reaches. */

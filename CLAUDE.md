@@ -85,7 +85,7 @@ daemon: the end-to-end session protocol and the
 Cloudflare rendezvous that can carry it. The wire contract is
 [docs/relay-protocol.md](docs/relay-protocol.md) — implement against that document, not the code.
 Carriers are a per-device, per-machine **choice** (owner decision 2026-10-21, protocol §15): **the default is
-Relay, and where the machine published a tunnel it is the tunnel raced against Relay** (a later same-day decision: no Auto unless chosen, so Auto stays a value a person picks; the owner's 2026-12-10 words "also we should always go tunnel first -- can that work?" made the default tunnel first, raced since 2026-12-11 — the relay is dialled after a head start of 4 round trips, 0.25–2 s, and the first socket to deliver a frame wins; the tunnel itself stays an owner opt-in per machine, and a machine with none keeps plain Relay) and asks nothing — and an UNCHOSEN default that can reach neither
+Relay, and where the machine published a tunnel it is the tunnel raced against Relay** (a later same-day decision: no Auto unless chosen, so Auto stays a value a person picks; the owner's 2026-12-10 words "also we should always go tunnel first -- can that work?" made the default tunnel first, raced since 2026-12-11 — the relay is dialled after a head start of 4 round trips, 0.25–2 s, and the first socket to deliver a frame wins — once per machine per page: that winner then carries every later walk alone, and only a failure, a changed preference or a cleared pairing races again; the tunnel itself stays an owner opt-in per machine, and a machine with none keeps plain Relay) and asks nothing — and an UNCHOSEN default that can reach neither
 uses the direct address the device paired over (only a record carrying the positive `pairedOver: 'direct'` mark has one; older records behave as Relay only did) and says so for as long as any live lane or stream is on it, while a chosen "Relay only" never does; Auto walks direct → WebRTC →
 the hosted Cloudflare tunnel when the daemon published one, raced against the relay, and "WebRTC / tunnel / relay only"
 narrow that walk; every surface still names
@@ -205,7 +205,7 @@ each name the resolved path AND the rule that produced it, and **nothing is ever
 out**. It is discovery only: a start still launches the absolute wrapper the manifest publishes.
 
 `packages/core/gate` also decides **what every caller but the owner may do**, per capability
-(the nine: `fleet`, `terminal`, `browser`, `filesystem`, `warden`, `pairing`, `secrets`, `sharing`, `voice`; `CAPABILITY_NAMES` in
+(the ten: `fleet`, `terminal`, `browser`, `filesystem`, `warden`, `pairing`, `secrets`, `sharing`, `voice`, `device`; `CAPABILITY_NAMES` in
 `packages/core/gate/contract/policy.ts`) and per axis (_use_ /
 _configure_), and **per device**: a governed device gets the daemon-wide grant AND its own record's, and a
 newly paired device holds every capability unless its code was minted `fy pair --limited` (`fleet.use` only). **Only
@@ -214,7 +214,7 @@ governed device, because a tunnel or proxy to `127.0.0.1` is indistinguishable f
 how the request ARRIVED, decided from the carrier: the relay terminates on the host it serves, so any check
 reading a peer address, a `Host` header or a URL would hand a remote phone full control. Every "at the
 machine" decision calls `arrivedOnHost`. **A governed device does nothing until it UNLOCKS the machine with a
-passkey** (owner decision 2026-10-14; on by default, 8 h per device), and while unlocked it may do anything
+passkey** (owner decision 2026-10-14; 8 h per device; a per-device setting since owner ruling 2026-12-17: on for a laptop, off for a phone, chosen by whoever mints the pairing code), and while unlocked it may do anything
 its grants allow with no further prompt — the unlock is the step-up that guards configure and the
 terminal/browser/pairing/secrets uses, unless the owner turns on a per-act step-up. A grant can only
 ever narrow what a credential could already do, a device can only pass on what it holds, and an

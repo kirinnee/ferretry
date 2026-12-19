@@ -1,4 +1,4 @@
-import type { AuthenticatedCredential } from '@ferretry/core-gate/contract';
+import { type AuthenticatedCredential, ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import {
   ApiError,
   type ApiResponse,
@@ -26,6 +26,7 @@ import {
 import { parseBody, parseOptionalBody } from '../../api/body.ts';
 import type { TerminalCloseTrigger } from '../../terminal/contracts.ts';
 import { decideTerminalOpener, type TerminalOpenerCredential } from '../../terminal/ownership.ts';
+import { terminalClosedBy, type TerminalClosedBy } from '../../terminal/closed-notice.ts';
 import { TerminalPolicyError } from '../../terminal/policy.ts';
 
 /**
@@ -84,7 +85,8 @@ export interface TerminalSubsystem {
   ): Promise<TerminalView>;
   get(sessionId: string, terminalId: string): Promise<TerminalView>;
   rename(sessionId: string, terminalId: string, title: string): Promise<TerminalView>;
-  close(sessionId: string, terminalId: string): Promise<void>;
+  /** Closes one terminal. `closedBy`, when the route knows it, is who asked (from the credential, never the request). */
+  close(sessionId: string, terminalId: string, closedBy?: TerminalClosedBy): Promise<void>;
   /** Types bytes into the terminal, exactly as a viewer's keystrokes would arrive. */
   write(sessionId: string, terminalId: string, bytes: Uint8Array): Promise<void>;
   /** The terminal's last `lines` lines as plain text. */
@@ -99,12 +101,7 @@ export interface TerminalSubsystem {
    * route in `src/lib` may not import one. The mount decides who may stream and which terminal; the
    * composition root supplies the thing that turns pane bytes into frames.
    */
-  stream(
-    sessionId: string,
-    terminalId: string,
-    downstream: SocketDownstream,
-    options?: { readonly reveal?: boolean },
-  ): Promise<SocketHandler>;
+  stream(sessionId: string, terminalId: string, downstream: SocketDownstream): Promise<SocketHandler>;
 }
 
 /**
@@ -234,10 +231,17 @@ async function rename(subsystem: TerminalSubsystem, context: CallContext): Promi
 }
 
 /** Closes one terminal, killing the shell behind it. */
-async function close(subsystem: TerminalSubsystem, context: CallContext): Promise<ApiResponse> {
-  const sessionId = pathSessionId(context);
-  const terminalId = pathTerminalId(context);
-  await subsystem.close(sessionId, terminalId).catch(reraise);
+async function close(subsystem: TerminalSubsystem, call: CallContext): Promise<ApiResponse> {
+  const sessionId = pathSessionId(call);
+  const terminalId = pathTerminalId(call);
+  // Who asked is read from Gate's standing on the call, never from the request.
+  const closedBy = terminalClosedBy({
+    warden: (call as { readonly credential?: AuthenticatedCredential }).credential?.tokenClass === 'warden',
+    ferret: ferretOf(call),
+    agent: isFerretCall(call),
+    terminalOwner: sessionId,
+  });
+  await subsystem.close(sessionId, terminalId, closedBy).catch(reraise);
   const response: CloseTerminalResponse = { closed: true, id: terminalId };
   return jsonResponse(response);
 }
@@ -265,9 +269,6 @@ export function terminalRouteHandlers(subsystem: TerminalSubsystem) {
  * AUTHORIZATION AND EXISTENCE ARE BOTH PROVEN BEFORE THE SWITCH. `accept` runs on the admitted call, and it reads the
  * terminal through `get` — the same lookup the detail route serves — so an upgrade aimed at a terminal that was never
  * opened, or at a ferret this daemon does not hold, is refused with the 404 a viewer can act on.
- *
- * "Show anyway" (`?reveal=1`, I77) is not served yet: a reveal is a Vault `RevealGrant` handed to `InputHolds.decide`,
- * and the act runner takes none, so a held terminal shows its notice to every viewer (stricter, never looser).
  */
 export function terminalStreamAccept(subsystem: TerminalSubsystem): SocketAccept {
   return async call => {

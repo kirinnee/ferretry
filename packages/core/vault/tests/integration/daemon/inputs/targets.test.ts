@@ -29,7 +29,7 @@ class PageWithMethods extends FakeInputTarget {
   }
 }
 
-test('I78 I84 page probe and field clear retain the target adapter receiver and arguments', async () => {
+test('page probe and field clear retain the target adapter receiver and arguments', async () => {
   const page = new PageWithMethods('page', 'login');
   const through = new PageTargetThroughHook(() => page);
   const ferret = 'f1' as FerretId;

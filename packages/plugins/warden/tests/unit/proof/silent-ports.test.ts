@@ -352,6 +352,7 @@ describe('a scenario cannot end with the owner still to be told (round 4)', () =
   const mover = (): AutoMoveBasePorts => {
     let memory: unknown;
     return {
+      approvals: async () => ({ open: 0, rejected: false }),
       facts: async () =>
         facts({
           runtimes: [runtime('claude-a'), runtime('claude-b')],

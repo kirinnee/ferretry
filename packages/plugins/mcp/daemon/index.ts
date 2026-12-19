@@ -9,8 +9,10 @@ import { randomBytes } from 'node:crypto';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
 import {
   MCP_CONFIG,
+  MCP_EVENING_STATE,
   MCP_WRAPPER_CONFIG,
   mcpOAuthSecretNames,
+  parseMcpProjectSubject,
   McpWrapperAddressSchema,
   type McpOAuthConnection,
   McpServerAdded,
@@ -31,8 +33,7 @@ import { type FerretRoot, RootMcpProjectFiles } from './adapters/project-files.t
 import { McpProjectApproval } from './lib/inventory/approve.ts';
 import { StateMcpCatalogStore } from './adapters/catalog-store.ts';
 import { gitRepoFacts } from './adapters/git-repo-facts.ts';
-import { AsksRepoFiles } from './adapters/repo-files-asks.ts';
-import { RootRepoFilesReader } from './adapters/repo-files-reader.ts';
+import { repoFilesFeature } from './features/repo-files/index.ts';
 import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
 import { McpCatalog } from './lib/catalog/service.ts';
 import { REPO_MCP_FILE_SUFFIXES, projectRootMcpFile } from './adapters/project-root-files.ts';
@@ -43,12 +44,7 @@ import {
   managedWorktreeRows,
   mcpInventoryFolders,
 } from './lib/inventory/folders.ts';
-import {
-  McpDocumentUnreadable,
-  type McpInventoryAccount,
-  McpInventoryRefusal,
-  McpInventoryService,
-} from './lib/inventory/service.ts';
+import { McpDocumentUnreadable, type McpInventoryAccount, McpInventoryService } from './lib/inventory/service.ts';
 import { CheckSpawnReach, ReachedProbe } from './lib/check-reach.ts';
 import { SignInReach } from './lib/reach.ts';
 import { combinedMcpOAuthServers, ProjectMcpOAuthServers } from './lib/inventory/project-sign-in.ts';
@@ -59,14 +55,12 @@ import { mcpCatalogRuntime } from './lib/catalog-runtime.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
 import { McpWrappers } from './lib/wrapper/directory.ts';
 import { MCP_WRAPPER_URL, SpawnWrapperLauncher, wrapperCommand } from './adapters/wrapper-process.ts';
-import { RepoFilesGate } from './lib/repo-files/gate.ts';
-import { RepoFiles } from './lib/repo-files/service.ts';
-import { repoFilesFamilyOfKey } from './lib/repo-files/surface.ts';
 import { FerretMcpTokens } from './features/token/service.ts';
 import { tokenRoutes } from './features/token/routes.ts';
 import { hostImportPut, kernelConfigWrite } from './features/host-import/index.ts';
 import { mcpComponentSource } from './lib/profile-component-source.ts';
 import { McpOAuthService } from './lib/oauth/service.ts';
+import { EveningSignIns } from './lib/evening.ts';
 import { runtimesLoginTarget } from './lib/session/login-target.ts';
 import { HttpChallengeProbe } from './lib/probe-challenge.ts';
 import { SessionMcpService } from './lib/session/service.ts';
@@ -128,8 +122,8 @@ export default implementDaemon(manifest, {
   workers: { 'mcp-wrapper': MCP_WRAPPER_URL },
   build(ctx) {
     const { kernel } = ctx;
-    const { ferrets, vault, sealed } = ctx.needs;
-    const { asks, projects, runtimes } = ctx.uses;
+    const { asks, ferrets, vault, sealed } = ctx.needs;
+    const { projects, runtimes } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
 
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
@@ -277,6 +271,7 @@ export default implementDaemon(manifest, {
     };
     // ── the merged catalog: every repository of the ferret's project, merged with this machine's servers ──────────────
     const stateStore = new StateMcpCatalogStore(kernel.state);
+    const trustOrgs = new ConfigTrustOrgs(kernel.config);
     const catalog = new McpCatalog({
       folders,
       project: async root =>
@@ -288,7 +283,7 @@ export default implementDaemon(manifest, {
       store: stateStore,
       // Which repository a folder is (git's common directory, origin and branch) and which organizations are trusted.
       facts: gitRepoFacts(kernel.spawn, realFolder),
-      orgs: new ConfigTrustOrgs(kernel.config),
+      orgs: trustOrgs,
       now: () => new Date(kernel.clock.nowMs()).toISOString(),
       // Codex keys its project trust by the physical folder (a folder's name only: no repository file is read this way).
       physical: realFolder,
@@ -432,25 +427,13 @@ export default implementDaemon(manifest, {
     });
 
     // ── a repository's harness files (hooks, env, status line, helpers, rules) behind the same approval ───────────────────
-    const repoFiles = new RepoFiles({
-      reader: new RootRepoFilesReader((ferret, folder) => ({
-        root: kernel.roots.root('work', { ferret: ferret as FerretId }),
-        base: folder,
-      })),
+    const repoFiles = repoFilesFeature({
+      kernel,
+      ferrets,
+      asks,
       state: { read: () => stateStore.read(), update: change => catalog.update(change) },
-      facts: gitRepoFacts(kernel.spawn, realFolder),
-      family: repoFilesFamilyOfKey,
-      ferrets: {
-        get: async id => {
-          const ferret = await ferrets.get(id as FerretId);
-          return ferret === undefined ? undefined : { id: ferret.id, harness: ferret.harness, folder: ferret.folder };
-        },
-        resume: async id =>
-          (await ferrets.resume(id as FerretId, undefined, { origin: { kind: 'person' }, automatic: true })).ok,
-      },
-      asks: new AsksRepoFiles(() => asks.current()),
-      redact: maskedText(kernel.redaction),
-      now: () => new Date(kernel.clock.nowMs()).toISOString(),
+      orgs: () => trustOrgs.effective(),
+      realFolder,
     });
 
     // ── adding a server for one ferret ─────────────────────────────────────────────────────────────────────────────
@@ -510,12 +493,6 @@ export default implementDaemon(manifest, {
         removeItem: async (name, ifMatch) => await kernel.config.remove(MCP_CONFIG, name, { ifMatch }),
       }),
     });
-    /** The ferret a repository-files read or approval is about, as the files family and folder it is judged by. */
-    const repoFilesSubject = async (id: string) => {
-      const ferret = await ferrets.get(id as FerretId);
-      if (ferret === undefined) throw new McpInventoryRefusal(404, 'not-found', `no ferret ${id}`);
-      return { id: ferret.id, harness: ferret.harness, folder: ferret.folder };
-    };
     async function inventoryFerret(id: string) {
       const ferret = await ferrets.get(id as FerretId);
       // A ferret on a harness MCP writes no config for is not one of its ferrets.
@@ -600,6 +577,33 @@ export default implementDaemon(manifest, {
       void wrappers.signInChanged(component).catch(() => undefined);
     };
 
+    const evening = new EveningSignIns({
+      nowMs: () => kernel.clock.nowMs(),
+      timeZone: async () => await ctx.uses.usage.current()?.reminderTimeZone(),
+      credentials: async () =>
+        (await connections()).map(connection => ({
+          id: connection.component,
+          name: `${parseMcpProjectSubject(connection.component)?.name ?? connection.component}${connection.origin.kind === 'repo' ? ` · ${connection.origin.name ?? 'repo'}` : ''}`,
+          expiresAt: connection.expiresAt,
+          renewable: connection.renewable,
+        })),
+      // W4's tool-install store is not on this base. It joins EveningPorts.tools with expiry metadata only.
+      read: async () => {
+        const read = await kernel.state.read(MCP_EVENING_STATE);
+        if (!read.ok) throw new Error('The evening sign-in ledger could not be read; no new ask was raised.');
+        return read.value ?? { format: 1, nights: [] };
+      },
+      write: async state => {
+        await kernel.state.write(MCP_EVENING_STATE, state);
+      },
+      asks,
+    });
+    kernel.jobs.add({
+      id: 'evening-sign-ins',
+      schedule: { every: milliseconds(60_000) },
+      run: async () => evening.tick(),
+    });
+
     return {
       resolvers: {
         'mcp-sign-in': (): readonly string[] => reach.hosts(),
@@ -618,13 +622,7 @@ export default implementDaemon(manifest, {
           narrowTrust: request => catalog.narrow(request.id, request.to),
           switchRow: (ferret, request) => catalog.switch(ferret, request.id, request.scope, request.on),
         }),
-        ...repoFilesRoutes({
-          read: async id => {
-            const subject = await repoFilesSubject(id);
-            return (await repoFiles.read(subject)).read;
-          },
-          approve: async (id, request) => await repoFiles.approve(await repoFilesSubject(id), request.digest),
-        }),
+        ...repoFilesRoutes(repoFiles.subsystem),
         ...oauthRoutes({
           connections,
           start: (component, request) => oauth.start(component, request),
@@ -682,7 +680,7 @@ export default implementDaemon(manifest, {
         'launch.parts': () => [
           { id: 'mcp', item: launch },
           // A source of its own and REQUIRED: a refusal from an optional one is skipped and the files would still be read.
-          { id: 'mcp-repo-files', item: new RepoFilesGate(repoFiles) },
+          { id: 'mcp-repo-files', item: repoFiles.gate },
         ],
         // Runtimes' read of the `mcp` components a profile names: this plugin's own items, live, no cache.
         // Its `put` is the setup import's write of a server found on the host: this plugin's own file, create-only.

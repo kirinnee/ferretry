@@ -10,6 +10,7 @@ import {
   type ManagedWorktreeIntent,
   type ManagedWorktreeRegistryState,
   parseManagedWorktreeRegistry,
+  withFolderMoved,
   withManagedWorktree,
   withManagedWorktreeIntent,
   withoutManagedWorktreeIntent,
@@ -321,5 +322,70 @@ describe('removed-checkout tombstones are pruned by age', () => {
 
     // Act + Assert: the registry no longer holds it, so a lookup finds nothing — nothing resolves a path it never made
     should(findManagedWorktree(current.worktrees, gone.path)).be.undefined();
+  });
+});
+
+describe('a project folder that moved', () => {
+  const inside = record({
+    path: '/work/ferretry/.worktrees/feat-one',
+    gitDir: '/work/ferretry/.git/worktrees/feat-one',
+    pendingMove: {
+      destination: '/work/ferretry/.worktrees/moved',
+      identity: { checkout: '1:1', gitDirectory: '1:2', commonDirectory: '1:3' },
+    },
+  });
+  const outside = record({
+    path: '/managed/other/feat',
+    repositoryRoot: '/elsewhere/other',
+    commonDir: '/elsewhere/other/.git',
+    gitDir: '/elsewhere/other/.git/worktrees/feat',
+    sourceCwd: '/elsewhere/other',
+  });
+
+  it('should carry every folder under the old one to the same place under the new, and leave the rest alone', () => {
+    // Act
+    const moved = withFolderMoved(
+      state({ worktrees: [record(), inside, outside], intents: [intent()] }),
+      '/work/ferretry',
+      '/moved/ferretry',
+    );
+
+    // Assert
+    should(moved.worktrees[0]).match({
+      path: '/managed/repo/feat-one',
+      repositoryRoot: '/moved/ferretry',
+      commonDir: '/moved/ferretry/.git',
+      gitDir: '/moved/ferretry/.git/worktrees/feat-one',
+      sourceCwd: '/moved/ferretry/packages/cli',
+      ownershipToken: 'ownership-token-0001',
+    });
+    should(moved.worktrees[1]).match({
+      path: '/moved/ferretry/.worktrees/feat-one',
+      pendingMove: { destination: '/moved/ferretry/.worktrees/moved' },
+    });
+    should(moved.worktrees[2]).eql(outside);
+    should(moved.intents[0]).match({
+      repositoryRoot: '/moved/ferretry',
+      commonDir: '/moved/ferretry/.git',
+      sourceCwd: '/moved/ferretry',
+    });
+    should(moved.intents[0]?.gitDir).be.undefined();
+  });
+
+  it('should carry a started creation’s own Git directory and never match a sibling folder by prefix', () => {
+    // Arrange
+    const started = intent({ gitDir: '/work/ferretry/.git/worktrees/feat-two' });
+    const sibling = record({ repositoryRoot: '/work/ferretry-2', commonDir: '/work/ferretry-2/.git' });
+
+    // Act
+    const moved = withFolderMoved(
+      state({ worktrees: [sibling], intents: [started] }),
+      '/work/ferretry',
+      '/moved/ferretry',
+    );
+
+    // Assert
+    should(moved.intents[0]?.gitDir).equal('/moved/ferretry/.git/worktrees/feat-two');
+    should(moved.worktrees[0]?.commonDir).equal('/work/ferretry-2/.git');
   });
 });

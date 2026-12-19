@@ -13,8 +13,8 @@
 import { z } from 'zod';
 import { RecordedHarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
-import { McpWrapperStatusSchema } from './wrapper.ts';
 import { McpApproveTrustSchema, McpTrustScopeSchema } from './trust-wire.ts';
+import { McpWrapperStatusSchema } from './wrapper.ts';
 
 // ─── foreign pieces, inlined ─────────────────────────────────────────────────────────────────────────────────────
 

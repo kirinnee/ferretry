@@ -60,6 +60,14 @@ export interface CodexHarnessOptions {
    * with a fast tier. Absent, nothing is verified and a launch never passes priority.
    */
   readonly fastVerified?: (model: string | undefined) => Promise<boolean>;
+  /** The `fy` Ferretry's tools server runs as in every launch (default `fy`, found on the ferret's PATH). */
+  readonly fyCommand?: string;
+  /**
+   * The channel a launch on this runtime runs on, read FRESH at every start, resume and revive (`resolveChannel`, decision D1):
+   * `protocol` runs an app-server in the pane with the TUI joined to it. Absent, or an answer that fails or is not one of the
+   * two words: `typed`, today's launch, to the byte.
+   */
+  readonly channel?: (runtime: string | undefined) => Promise<'typed' | 'protocol'>;
 }
 
 export type CodexHarness = Harness & { readonly credentials: CodexCredentialLinks };

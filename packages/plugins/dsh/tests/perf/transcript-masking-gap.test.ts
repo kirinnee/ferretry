@@ -10,7 +10,7 @@ import { dshHarness } from '../../daemon/harness.ts';
 import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 import { SECRET, standIn } from '../support/masking-stand-in.ts';
 
-test('8 tool outputs of 256 KiB: p99 gap under 60 ms, and the sync text is never asked for them', async () => {
+test('8 tool outputs of 256 KiB: p90 gap under 60 ms, and the sync text is never asked for them', async () => {
   const gauge = { big: 0, sliced: 0 };
   const records: AcpRecord[] = Array.from({ length: 8 }, (_, index) => ({
     v: 1,

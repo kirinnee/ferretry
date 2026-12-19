@@ -4,7 +4,11 @@ import { kernelFolders } from '../../../daemon/adapters/folders.ts';
 
 type Call = { program: string; args: readonly string[]; env?: unknown };
 
-function machine(answer: (call: Call) => Partial<SpawnResult> | 'throw', directories: readonly string[] = []) {
+function machine(
+  answer: (call: Call) => Partial<SpawnResult> | 'throw',
+  directories: readonly string[] = [],
+  files: Readonly<Record<string, string>> = {},
+) {
   const calls: Call[] = [];
   const kernel = {
     spawn: {
@@ -44,8 +48,16 @@ function machine(answer: (call: Call) => Partial<SpawnResult> | 'throw', directo
     roots: {
       root: (_name: string, scope?: { subfolder?: string }) =>
         ({
-          resolve: (relative: string) => ({ ok: true, value: `${scope?.subfolder ?? ''}${relative}` }),
+          resolve: (relative: string) => ({
+            ok: true,
+            value: `${scope?.subfolder ?? ''}${relative === '' ? '' : '/' + relative}`,
+          }),
           stat: async (path: string) => (directories.includes(path) ? { kind: 'directory' } : undefined),
+          readText: async (path: string) => {
+            const text = files[path];
+            if (text === undefined) throw new Error('ENOENT');
+            return text;
+          },
         }) as unknown as RootHandle,
     },
     clock: { after: () => () => undefined },
@@ -130,6 +142,160 @@ describe('kernelFolders', () => {
     await expect(machine(() => ({ exitCode: 1 })).folders.makeDirectory('/work/new')).rejects.toThrow(
       'project folder could not be created',
     );
+  });
+});
+
+describe('kernelFolders reports linked worktrees without automatic repair', () => {
+  test('remote and checkout identity reads use Git and refuse unreadable or unrelated checkouts', async () => {
+    expect(
+      await machine(() => ({
+        stdout: 'remote.backup.url https://host/o/backup\nremote.origin.url https://host/o/app\nnoise\n',
+      })).folders.gitRemote('/work/app'),
+    ).toBe('https://host/o/app');
+    expect(
+      await machine(() => ({ stdout: 'remote.backup.url https://host/o/backup\n' })).folders.gitRemote('/work/app'),
+    ).toBe('https://host/o/backup');
+    expect(await machine(() => ({ stdout: '' })).folders.gitRemote('/work/app')).toBeUndefined();
+    expect(await machine(() => ({ exitCode: 128 })).folders.gitRemote('/work/app')).toBeUndefined();
+    expect(await machine(() => 'throw').folders.gitRemote('/work/app')).toBeUndefined();
+    expect(
+      await machine(() => ({ stdout: 'false\n/work/app\n/work/app/.git\n' })).folders.isCheckout(
+        '/work/app',
+        '/work/app/.git',
+      ),
+    ).toBe(true);
+    for (const stdout of [
+      'true\n/work/app\n/work/app/.git\n',
+      'false\n/other\n/work/app/.git\n',
+      'false\n/work/app\n/other/.git\n',
+    ])
+      expect(await machine(() => ({ stdout })).folders.isCheckout('/work/app', '/work/app/.git')).toBe(false);
+    expect(await machine(() => ({ exitCode: 128 })).folders.isCheckout('/work/app', '/work/app/.git')).toBe(false);
+    expect(await machine(() => 'throw').folders.isCheckout('/work/app', '/work/app/.git')).toBe(false);
+  });
+  const LISTED = 'worktree /work/app\n\nworktree /work/linked\n\nworktree /work/gone\nprunable gone\n';
+  test('withholds every command when any inventory path cannot be verified, and runs no repair', async () => {
+    const { folders, calls } = machine(call =>
+      call.args.includes('list')
+        ? { stdout: LISTED }
+        : call.args.includes('/work/app')
+          ? { stdout: '/work/app/.git\n' }
+          : { exitCode: 128 },
+    );
+    const report = await folders.repairWorktrees('/work/app');
+    expect(report).toMatchObject({
+      repaired: 0,
+      left: 3,
+      reports: [
+        { path: '/work/app', reason: expect.stringContaining('another inventory entry is uncertain') },
+        { path: '/work/linked', reason: expect.stringContaining('Cannot verify') },
+        { path: '/work/gone', reason: expect.stringContaining('Cannot verify') },
+      ],
+    });
+    expect(report.reports?.every(entry => !('command' in entry))).toBe(true);
+    expect(calls.some(call => call.args.includes('repair'))).toBe(false);
+  });
+  test('commands are offered for broken links only after every inventory entry proves ownership', async () => {
+    const { folders } = machine(
+      call =>
+        call.args.includes('list')
+          ? { stdout: LISTED }
+          : call.args.includes('/work/app')
+            ? { stdout: '/work/app/.git\n' }
+            : { exitCode: 128 },
+      [],
+      {
+        '/work/linked/.git': 'gitdir: /work/app/.git/worktrees/linked\n',
+        '/work/gone/.git': 'gitdir: /work/app/.git/worktrees/gone\n',
+      },
+    );
+    expect(await folders.repairWorktrees('/work/app')).toEqual({
+      repaired: 0,
+      left: 2,
+      reports: [
+        { path: '/work/linked', command: "git --git-dir '/work/app/.git' worktree repair '/work/linked'" },
+        { path: '/work/gone', command: "git --git-dir '/work/app/.git' worktree repair '/work/gone'" },
+      ],
+    });
+  });
+  test('a mismatched main inventory entry suppresses the command for a verified moved linked checkout', async () => {
+    const { folders } = machine(call =>
+      call.args.includes('list')
+        ? { stdout: 'worktree /work/main\n\nworktree /work/old-linked\n' }
+        : { stdout: call.args.includes('/work/main') ? '/other/.git\n' : '/work/repo/.git\n' },
+    );
+    const report = await folders.repairWorktrees('/work/new-linked', {
+      from: '/work/old-linked',
+      to: '/work/new-linked',
+    });
+    expect(report).toMatchObject({
+      repaired: 0,
+      left: 2,
+      reports: [
+        { path: '/work/main', reason: expect.stringContaining('belongs to another repository') },
+        { path: '/work/new-linked', reason: expect.stringContaining('another inventory entry is uncertain') },
+      ],
+    });
+    expect(report.reports?.every(entry => !('command' in entry))).toBe(true);
+  });
+  test('invalid metadata does not prove ownership and an empty inventory cannot authorize repair', async () => {
+    const { folders } = machine(
+      call =>
+        call.args.includes('list')
+          ? { stdout: 'worktree /work/app\n\nworktree /work/linked\n' }
+          : call.args.includes('/work/app')
+            ? { stdout: '/work/app/.git\n' }
+            : { exitCode: 128 },
+      [],
+      {
+        '/work/linked/.git': 'not a Git file',
+      },
+    );
+    expect((await folders.repairWorktrees('/work/app')).reports).toMatchObject([
+      { path: '/work/app', reason: expect.any(String) },
+      { path: '/work/linked', reason: expect.stringContaining('Cannot verify') },
+    ]);
+    expect(
+      await machine(call => ({ stdout: call.args.includes('list') ? '' : '/work/app/.git\n' })).folders.repairWorktrees(
+        '/work/app',
+      ),
+    ).toMatchObject({
+      reports: [{ path: '/work/app', reason: expect.stringContaining('Cannot verify the worktree inventory') }],
+    });
+  });
+  test('a healthy link needs no report', async () => {
+    const { folders } = machine(call => ({
+      stdout: call.args.includes('list') ? 'worktree /work/app\n\nworktree /work/linked\n' : '/work/app/.git\n',
+    }));
+    expect(await folders.repairWorktrees('/work/app')).toEqual({ repaired: 0, left: 0 });
+  });
+  test('an unreadable inventory is reported; no linked worktrees or missing git changes nothing', async () => {
+    expect(
+      await machine(call => ({
+        stdout: call.args.includes('list') ? 'worktree /work/app\n' : '/work/app/.git\n',
+      })).folders.repairWorktrees('/work/app'),
+    ).toEqual({ repaired: 0, left: 0 });
+    expect(
+      await machine(call =>
+        call.args.includes('list') ? { exitCode: 128 } : { stdout: '/work/app/.git\n' },
+      ).folders.repairWorktrees('/work/app'),
+    ).toEqual({
+      repaired: 0,
+      left: 1,
+      reports: [{ path: '/work/app', reason: 'Cannot verify the worktree inventory; no repair command offered.' }],
+    });
+    expect(await machine(() => 'throw').folders.repairWorktrees('/work/app')).toEqual({ repaired: 0, left: 0 });
+  });
+  test('root commits are sorted and deduplicated; absent or unreadable history stays unknown', async () => {
+    const a = 'a'.repeat(40);
+    const b = 'b'.repeat(40);
+    expect(
+      await machine(() => ({ stdout: b + '\n' + a + '\n' + b + '\n' })).folders.gitRootCommits('/work/app'),
+    ).toEqual([a, b]);
+    for (const output of ['', 'invalid'])
+      expect(await machine(() => ({ stdout: output })).folders.gitRootCommits('/work/app')).toBeUndefined();
+    expect(await machine(() => ({ exitCode: 128 })).folders.gitRootCommits('/work/app')).toBeUndefined();
+    expect(await machine(() => 'throw').folders.gitRootCommits('/work/app')).toBeUndefined();
   });
 });
 

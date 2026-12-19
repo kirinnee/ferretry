@@ -167,6 +167,8 @@ export const SessionReplyDraftSchema = z
     sessionId: z.string().min(1),
     /** Stable for one reply block while it grows; the next block gets a new id. */
     id: z.string().min(1).max(200),
+    /** The turn this block belongs to, when the harness knows it: every block of one turn shares it, a new turn has a new one. */
+    turn: z.string().min(1).max(200).optional(),
     /** When the daemon read this piece. */
     at: InstantSchema,
     /** Where `text` starts in the draft. Present exactly when `text` is. */

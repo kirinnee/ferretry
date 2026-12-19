@@ -5,7 +5,12 @@
  */
 import { Button, cn, type PlainFailure, plainFailure, useContextRead } from '@ferretry/app/ui';
 import { useCallback, useState } from 'react';
-import type { RepoFileEntry, RepoFilesApproved, RepoFilesRead } from '../../contract/index.ts';
+import {
+  REPO_FILES_CONTENT_BOUNDARY,
+  type RepoFileEntry,
+  type RepoFilesApproved,
+  type RepoFilesRead,
+} from '../../contract/index.ts';
 import { PlainFailureText } from './server-row.tsx';
 import { approveRepoFiles, type McpClient, readRepoFiles } from '../lib/client.ts';
 import { changeRefusalSentence } from '../lib/refusal.ts';
@@ -38,17 +43,17 @@ function Changes({ changes }: { readonly changes: NonNullable<RepoFilesRead['cha
           <Entry entry={entry} />
         </div>
       ))}
-      {changes.changed.map(({ before, after }) => (
-        <div key={`c:${after.file}:${after.label}`} data-repo-files-rewritten={after.label}>
-          <span className="text-meta text-muted">Rewritten in {after.file}: was</span>
-          <code className="block whitespace-pre-wrap break-all font-mono text-2xs text-muted">{before.text}</code>
-          <Entry entry={after} />
+      {changes.changed.map(entry => (
+        <div key={`c:${entry.file}:${entry.label}`} data-repo-files-rewritten={entry.label}>
+          <span className="text-meta text-muted">Rewritten in {entry.file}: it now says</span>
+          <Entry entry={entry} />
         </div>
       ))}
       {changes.removed.map(entry => (
         <div key={`r:${entry.file}:${entry.label}`} data-repo-files-removed={entry.label}>
-          <span className="text-meta text-muted">Gone from {entry.file}</span>
-          <Entry entry={entry} />
+          <span className="text-meta text-muted">
+            Gone from {entry.file}: {entry.label} · {REPO_FILE_KIND_WORD[entry.kind]}
+          </span>
         </div>
       ))}
     </div>
@@ -155,6 +160,9 @@ export function RepoFilesBanner({
           <p className="m-0 text-meta text-faint">
             This covers the repository: every branch and worktree, until one of these files changes. A ferret waiting
             for it starts by itself.
+          </p>
+          <p className="m-0 text-meta text-faint" data-repo-files-boundary="">
+            {REPO_FILES_CONTENT_BOUNDARY}
           </p>
           {failure === undefined ? null : <PlainFailureText failure={failure} spot="repo-files" />}
           {canControl && read.digest !== undefined ? (

@@ -73,6 +73,7 @@ So exactly **one file** reaches a Codex ferret: `<physical folder>/.codex/config
   repository), text Ferretry cannot parse (valid TOML 1.1 such as a datetime without seconds, which Codex accepts and Bun's parser
   rejects; and text with content that Bun's parser reads as an empty table, which is never taken for an empty file), or a file the daemon may not read — the Codex launch is **refused with a sentence**, never started with the file unseen. A
   ferret whose folder is itself reached through a link (the physical path differs) is refused the same way: Codex works in the real folder.
+  **Every catalog refusal refuses the launch:** the MCP launch part is required, so the ferret does not start (it is never started with no MCP parts, which would leave Codex loading the repository's own file by itself) and the person is shown the catalog's sentence; any other failure of that part refuses it too, with a generic sentence.
 - **Only `mcp_servers` may be set.** Any other top-level key of that file (`model_provider`, `sandbox_mode`, `notify`, `profiles`,
   `developer_instructions`, hooks, …) refuses the launch, naming the key. Nothing else of the file is honoured by Ferretry or
   allowed to be loaded.

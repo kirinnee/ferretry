@@ -1,3 +1,4 @@
+import { recordWardenAction, wardenActionKey } from './record-action.ts';
 /**
  * The warden sweep runtime — the thing that actually PRODUCES reports.
  *
@@ -87,7 +88,6 @@ import type {
 import {
   displaySystemCallsign,
   nextWardenInvestigatorSequence,
-  wardenActionActor,
   wardenInvestigatorName,
   wardenInvestigatorSequence,
 } from './protocol.ts';
@@ -132,14 +132,7 @@ import {
   wardenConfigWarnings,
   wardenDetectOptions,
 } from './config.ts';
-import {
-  recordWardenAsk,
-  recordWardenJevCheck,
-  recordWardenOutcome,
-  wardenAskActor,
-  wardenHistory,
-  withDailyRollup,
-} from './daily.ts';
+import { recordWardenAsk, recordWardenJevCheck, wardenAskActor, wardenHistory, withDailyRollup } from './daily.ts';
 import type { WardenAnomaly, WardenDetectResult } from './detect.ts';
 import type { WardenReadScope } from './ferret-view.ts';
 import { detectAnomalies, fingerprintAnomalies, isWardenScannableStatus } from './detect.ts';
@@ -182,8 +175,10 @@ import {
 import { JEV_JUDGEMENT_QUESTIONS, jevFactScalars, jevFactsOf, reachableJudgements, treeResponse } from './jev-tree.ts';
 import { leftoverBrowserCandidates } from './leftovers.ts';
 import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
-import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
-import type { ReflexEvent } from './liveness-monitor.ts';
+import { sendToLead } from './lead-teller.ts';
+import type { InterruptWatch, LadderEvent, ReflexEvent } from './liveness-monitor.ts';
+import { ladderWatches, type ReflexResult, runReflex, withLaunch } from './stuck-ladder-sweep.ts';
+import type { WardenStuckLadder } from './stuck-ladder.ts';
 import { type OrphanItem, orphanItem } from './orphan-item.ts';
 import {
   detectOrphanedTasks,
@@ -258,7 +253,7 @@ import {
 } from './inbox-stuck.ts';
 import type { StuckInboxNotice } from './inbox-stuck-list.ts';
 import type { WardenReviveService } from './revive-service.ts';
-import { resolveReviveWatch, watchRevive } from './revive-watch.ts';
+import { resolveReviveWatch } from './revive-watch.ts';
 import {
   jevHandoffKey,
   parseWardenRuntimeState,
@@ -614,6 +609,8 @@ export interface WardenSweepPorts {
   readonly stuckInput?: WardenStuckInputPort;
   /** Ferrets whose messages wait in Ferretry's queue far past due. Absent: none is looked for. */
   readonly stuckInbox?: WardenStuckInboxPort;
+  /** Steps 3 and 4 of the stuck ladder (`stuck-ladder.ts`). Absent: a frozen ferret is only reported, as before. */
+  readonly ladder?: WardenStuckLadder;
   /** Jev's checks, one record each, kept beside the reports (`jev-checks.ts`). */
   readonly jevChecks: WardenJevCheckLog;
   /** Wall-clock milliseconds. */
@@ -1410,51 +1407,22 @@ export class WardenSweepService {
   }
 
   /**
-   * Act on what one liveness tick found. A quiet ferret is nudged only while the Warden is on and the
-   * owner lets it nudge alone, and every nudge is listed under Recent actions. A frozen one is NOT acted
-   * on here: it is journalled, and the next sweep raises it as a flag that goes through the layers like
-   * any other. Answers whether anything froze, so the caller can bring that sweep forward.
+   * Act on what one liveness tick found (`stuck-ladder-sweep.ts`): a quiet ferret is nudged only while the Warden is on and
+   * the owner lets it nudge alone, a frozen one is only journalled. Answers whether anything froze and each nudge it typed.
    */
-  async reflex(events: readonly ReflexEvent[]): Promise<{ readonly frozen: boolean }> {
-    if (events.length === 0) return { frozen: false };
-    const config = parseStoredWardenConfig(await this.ports.config.read()).config;
-    let state = parseWardenRuntimeState(await this.ports.state.read());
-    const at = new Date(this.ports.nowMs()).toISOString();
-    for (const event of events) {
-      const quiet = Math.floor(event.assessment.quietSeconds / 60);
-      if (event.kind === 'frozen') {
-        this.ports.journal.record('fleet.warden_frozen', {
-          sessionId: event.sessionId,
-          quietSeconds: Math.floor(event.assessment.strongQuietSeconds),
-        });
-        continue;
-      }
-      if (!config.enabled || !config.mayActAlone.nudge) continue;
-      const base = {
-        at,
-        sessionId: event.sessionId,
-        action: 'nudge' as const,
-        by: 'warden' as const,
-        actor: 'auto' as const,
-      };
-      try {
-        await this.ports.remedies.nudge(event.sessionId, REFLEX_NUDGE_MESSAGE);
-        state = this.recordAction(state, {
-          ...base,
-          outcome: 'done',
-          detail: `Nudged: no output, screen change or subprocess for ${quiet} min.`,
-        });
-        this.ports.journal.record('fleet.warden_reflex_nudged', { sessionId: event.sessionId, quietMinutes: quiet });
-      } catch (error) {
-        state = this.recordAction(state, {
-          ...base,
-          outcome: 'failed',
-          detail: `The nudge did not take: ${failureMessage(error)}.`,
-        });
-      }
-    }
-    await this.ports.state.write(state);
-    return { frozen: events.some(event => event.kind === 'frozen') };
+  async reflex(events: readonly (ReflexEvent | LadderEvent)[]): Promise<ReflexResult> {
+    return await runReflex(this.ports, (state, action) => this.recordAction(state, action), events);
+  }
+
+  /** The ladder's episodes (id → where each stands): the monitor's next tick watches the ones that wait for an answer. */
+  async interrupted(): Promise<ReadonlyMap<string, InterruptWatch>> {
+    return ladderWatches(parseWardenRuntimeState(await this.ports.state.read()));
+  }
+
+  /** One more launch of a ferret, as this Warden heard it: an episode that began before it is for a ferret that is gone. */
+  async noteLaunch(sessionId: string): Promise<void> {
+    const state = parseWardenRuntimeState(await this.ports.state.read());
+    await this.ports.state.write(withLaunch(state, sessionId));
   }
 
   /**
@@ -2363,13 +2331,18 @@ export class WardenSweepService {
       if (result.actions.length === 0) return { state, moved: result.moved, resumed: result.resumed };
       // A budget stop may have moved a ferret, and written its action, while this sweep ran: fold in every action the
       // store holds from since the sweep began that this sweep has not seen, so this write never drops one.
-      let next = this.withForeignActions(state, parseWardenRuntimeState(await this.ports.state.read()), nowMs);
-      for (const action of result.actions) next = this.recordAction(next, action);
+      const stored = parseWardenRuntimeState(await this.ports.state.read());
+      const durable = new Set((stored.actions ?? []).map(wardenActionKey));
+      let next = this.withForeignActions(state, stored, nowMs);
+      // Keep the durable identity set for the whole batch, even when replay evicts a row from bounded history.
+      for (const action of result.actions)
+        if (!durable.has(wardenActionKey(action))) next = this.recordAction(next, action);
       await this.ports.state.write(next);
       return { state: next, moved: result.moved, resumed: result.resumed };
     } catch (error) {
       this.ports.journal.record('fleet.warden_auto_move_failed', { message: failureMessage(error) });
-      return { state, moved: new Set(), resumed: new Set() };
+      const latest = parseWardenRuntimeState(await this.ports.state.read());
+      return { state: this.withForeignActions(state, latest, nowMs), moved: new Set(), resumed: new Set() };
     }
   }
 
@@ -2428,26 +2401,7 @@ export class WardenSweepService {
    * investigator it was.
    */
   private recordAction(state: WardenRuntimeState, action: WardenAction): WardenRuntimeState {
-    const record =
-      action.reportPath === undefined
-        ? undefined
-        : state.investigations?.find(entry => entry.reportPath === action.reportPath);
-    const investigator = action.investigator ?? record?.wardenName;
-    // An investigation's act says what Jev did first, so the list never shows an LLM verdict without it.
-    const jev = action.jev ?? record?.jev;
-    const stamped: WardenAction = {
-      ...action,
-      actor: action.actor ?? wardenActionActor(action),
-      ...(investigator === undefined ? {} : { investigator }),
-      ...(jev === undefined ? {} : { jev }),
-    };
-    return watchRevive(
-      recordWardenOutcome(
-        { ...state, actions: [stamped, ...(state.actions ?? [])].slice(0, WARDEN_HISTORY_LIMIT) },
-        stamped,
-      ),
-      stamped,
-    );
+    return recordWardenAction(state, action);
   }
 
   /**
@@ -3191,23 +3145,17 @@ export class WardenSweepService {
   }): Promise<{ readonly state: WardenRuntimeState; readonly told: boolean; readonly lead?: string }> {
     const lead = leadOf(input.sessionId, new Map(input.fleet.map(session => [session.config.id, session])));
     if (lead === undefined) return { state: input.state, told: false };
-    const typed = await this.ports.remedies.nudge(lead, input.message).then(
-      () => true,
-      () => false,
+    // The one send path (`lead-teller.ts`): the same one the revive and the mover tell a lead through.
+    const typed = await sendToLead(
+      {
+        nudge: async (to, message) => {
+          await this.ports.remedies.nudge(to, message, 'live-lead');
+        },
+        journal: this.ports.journal,
+      },
+      { sessionId: input.sessionId, lead, message: input.message, anomalyKind: input.anomalyKind },
     );
-    if (!typed) {
-      this.ports.journal.record('fleet.warden_lead_unreached', {
-        sessionId: input.sessionId,
-        lead,
-        anomalyKind: input.anomalyKind,
-      });
-      return { state: input.state, told: false };
-    }
-    this.ports.journal.record('fleet.warden_lead_told', {
-      sessionId: input.sessionId,
-      lead,
-      anomalyKind: input.anomalyKind,
-    });
+    if (!typed) return { state: input.state, told: false };
     return {
       state: this.recordAction(input.state, {
         at: input.at,

@@ -4,7 +4,7 @@
  */
 import { afterEach, describe, expect, it } from 'bun:test';
 import type { Mounted } from '@ferretry/app/testing';
-import type { RepoFilesRead } from '../../../contract/index.ts';
+import { REPO_FILES_CONTENT_BOUNDARY, type RepoFilesRead } from '../../../contract/index.ts';
 import { McpServersPanel } from '../../../app/views/servers-panel.tsx';
 import { RepoFilesBanner } from '../../../app/views/repo-files-banner.tsx';
 import { repoFileGroups, repoFilesApprovedWords, repoFilesApproveLabel } from '../../../app/lib/repo-files-model.ts';
@@ -63,6 +63,8 @@ describe('the repository-files banner', () => {
     expect(review).toContain('.claude/settings.local.json');
     expect(review).toContain('Sets a variable for everything the harness starts');
     expect(text(root, '[data-repo-files-approve]')).toBe('Approve 2 items for this repository');
+    // The approval says what it does NOT trust (a repository's own skills, agents and commands are the MCP approval's).
+    expect(text(root, '[data-repo-files-boundary]')).toBe(REPO_FILES_CONTENT_BOUNDARY);
   });
 
   it('approves exactly the digest it read, tells how many waiting ferrets started, and asks the panel to read again', async () => {
@@ -101,8 +103,8 @@ describe('the repository-files banner', () => {
       warning: 'Part of what runs matches a stored secret and is masked; check the repository file before approving.',
       changes: {
         added: [hook],
-        removed: [env],
-        changed: [{ before: { ...hook, text: 'echo old' }, after: hook }],
+        removed: [{ file: env.file, kind: env.kind, label: env.label }],
+        changed: [hook],
       },
     };
     const { root } = await banner({ [READ]: changed });
@@ -110,8 +112,7 @@ describe('the repository-files banner', () => {
     const changes = text(root, '[data-repo-files-changes]');
     expect(changes).toContain('What changed since you approved');
     expect(changes).toContain('Added in .claude/settings.json');
-    expect(changes).toContain('Rewritten in .claude/settings.json: was');
-    expect(changes).toContain('echo old');
+    expect(changes).toContain('Rewritten in .claude/settings.json: it now says');
     expect(changes).toContain('Gone from .claude/settings.local.json');
     expect(text(root, '[data-repo-files-masked]')).toContain('masked');
   });

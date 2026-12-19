@@ -1,14 +1,19 @@
 import { describe, expect, test } from 'bun:test';
 import {
-  kiroEntries,
-  repoFilesFamilyOfKey,
+  baselineOf,
   claudeEntries,
   codexEntries,
+  commandOf,
   entriesDigest,
   entryChanges,
   filesOf,
+  kiroEntries,
+  repoFilesFamilyOfKey,
+  scriptEntry,
+  scriptReferences,
   sorted,
 } from '../../../daemon/lib/repo-files/surface.ts';
+import { sha256Hex } from '../../../contract/index.ts';
 
 /** What a repository's harness files would run, as the entries a person approves (docs/repo-trust.md). */
 
@@ -56,6 +61,32 @@ describe('claudeEntries', () => {
     ]);
   });
 
+  test('the WHOLE structure of a handler is the entry, so an option changing under the same command is another entry', () => {
+    const plain = claudeEntries(FILE, { hooks: { Stop: [{ hooks: [{ command: 'run' }] }] } })[0];
+    const timeout = claudeEntries(FILE, {
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'run', timeout: 5 }] }] },
+    })[0];
+    const shell = claudeEntries(FILE, {
+      hooks: { Stop: [{ hooks: [{ type: 'command', command: 'run', shell: 'bash', args: ['-x'] }] }] },
+    })[0];
+    const group = claudeEntries(FILE, { hooks: { Stop: [{ if: 'Bash(rm *)', hooks: [{ command: 'run' }] }] } })[0];
+    expect(plain?.text).toBe('run');
+    expect(timeout?.text).toBe('{"command":"run","timeout":5,"type":"command"}');
+    expect(shell?.text).toBe('{"args":["-x"],"command":"run","shell":"bash","type":"command"}');
+    expect(group?.text).toBe('{"group":{"if":"Bash(rm *)"},"handler":{"command":"run"}}');
+    expect(new Set([plain, timeout, shell, group].map(entry => entriesDigest([entry as never]))).size).toBe(4);
+    // A matcher that is not text is part of the group, not lost.
+    expect(claudeEntries(FILE, { hooks: { Stop: [{ matcher: ['a'], hooks: [{ command: 'run' }] }] } })[0]?.text).toBe(
+      '{"group":{"matcher":["a"]},"handler":{"command":"run"}}',
+    );
+    expect(claudeEntries(FILE, { statusLine: { type: 'command', command: 'x', padding: 2 } })[0]?.text).toBe(
+      '{"command":"x","padding":2,"type":"command"}',
+    );
+    expect(claudeEntries(FILE, { statusLine: { type: 'text', command: 'x' } })[0]?.text).toBe(
+      '{"command":"x","type":"text"}',
+    );
+  });
+
   test('every environment variable is an entry, its value in full', () => {
     expect(claudeEntries(FILE, { env: { NODE_OPTIONS: '--require ./x.js', COUNT: 3 } })).toEqual([
       { file: FILE, kind: 'env', label: 'env.NODE_OPTIONS', text: '--require ./x.js' },
@@ -84,6 +115,25 @@ describe('claudeEntries', () => {
     expect(claudeEntries(FILE, { statusLine: 'plain' })[0]?.text).toBe('plain');
   });
 
+  test('the settings that change how an approved hook runs are entries of their own, and the default one is not', () => {
+    const entries = claudeEntries(FILE, {
+      httpHookAllowedEnvVars: ['TOKEN_NAME'],
+      allowedHttpHookUrls: ['https://hooks.example.test/*'],
+      disableAllHooks: true,
+    });
+    expect(entries.map(entry => [entry.kind, entry.label, entry.text])).toEqual([
+      ['hook', 'httpHookAllowedEnvVars', '["TOKEN_NAME"]'],
+      ['hook', 'allowedHttpHookUrls', '["https://hooks.example.test/*"]'],
+      ['hook', 'disableAllHooks', 'true'],
+    ]);
+    expect(claudeEntries(FILE, { disableAllHooks: false, allowedHttpHookUrls: null })).toEqual([]);
+    // Rewriting one under the same hook is another digest.
+    const hook = { hooks: { Stop: [{ hooks: [{ type: 'command', command: 'echo done' }] }] } };
+    expect(entriesDigest(claudeEntries(FILE, { ...hook, allowedHttpHookUrls: ['https://a.test/*'] }))).not.toBe(
+      entriesDigest(claudeEntries(FILE, { ...hook, allowedHttpHookUrls: ['https://b.test/*'] })),
+    );
+  });
+
   test('a file that is not there, is null or is no object holds nothing', () => {
     expect(claudeEntries(FILE, null)).toEqual([]);
     expect(claudeEntries(FILE, ['x'])).toEqual([]);
@@ -104,6 +154,50 @@ describe('codexEntries', () => {
   });
 });
 
+describe('the commands an entry runs, and the repository files they name', () => {
+  const hook = (text: string) => ({ file: FILE, kind: 'hook' as const, label: 'h', text });
+
+  test('commandOf reads the command of a plain handler, a structured one, the status line and a helper; the rest run none', () => {
+    expect(commandOf(hook('echo x'))).toBe('echo x');
+    expect(commandOf(hook('{"command":"run","timeout":5,"type":"command"}'))).toBe('run');
+    expect(commandOf(hook('{"group":{"if":"x"},"handler":{"command":"run"}}'))).toBe('run');
+    expect(commandOf(hook('{"prompt":"hi","type":"prompt"}'))).toBeUndefined();
+    expect(commandOf(hook('{ not json'))).toBe('{ not json');
+    expect(commandOf(hook('["x"]'))).toBe('["x"]');
+    expect(commandOf({ file: FILE, kind: 'command', label: 'statusLine', text: './s.sh' })).toBe('./s.sh');
+    expect(commandOf({ file: FILE, kind: 'env', label: 'env.X', text: './s.sh' })).toBeUndefined();
+    expect(commandOf({ file: 'f', kind: 'rule', label: 'r', text: './s.sh' })).toBeUndefined();
+  });
+
+  test('scriptReferences finds the repository files a command names by path, however the project folder is spelled', () => {
+    const folder = '/work/app/';
+    expect(
+      scriptReferences('"$CLAUDE_PROJECT_DIR"/.claude/hooks/a.sh --fast && ${CLAUDE_PROJECT_DIR}/scripts/b.py', folder),
+    ).toEqual(['.claude/hooks/a.sh', 'scripts/b.py']);
+    expect(scriptReferences('bun run /work/app/scripts/c.ts; ./d.sh | node e.js', folder)).toEqual([
+      'd.sh',
+      'e.js',
+      'scripts/c.ts',
+    ]);
+    // Not references: words, flags, other absolute paths, home paths, parent steps, assignments.
+    expect(scriptReferences('npm test --silent /usr/bin/x ~/y.sh ../z.sh a/../b.sh A=1 -e ./ . ..', folder)).toEqual(
+      [],
+    );
+    expect(
+      scriptReferences(Array.from({ length: 30 }, (_, at) => `./s${String(at).padStart(2, '0')}.sh`).join(' '), folder),
+    ).toHaveLength(16);
+  });
+
+  test('a script is an entry with its whole content when short, and bound by its SHA-256 when long', () => {
+    expect(scriptEntry('a.sh', 'echo hi')).toEqual({ file: 'a.sh', kind: 'script', label: 'a.sh', text: 'echo hi' });
+    const long = 'x'.repeat(9_000);
+    const entry = scriptEntry('b.sh', long);
+    expect(entry.text.startsWith(`sha256:${sha256Hex(long)}\n`)).toBe(true);
+    expect(entry.text).toContain('9000 characters in all');
+    expect(entry.text.length).toBeLessThan(5_000);
+  });
+});
+
 describe('the digest and what changed', () => {
   const a = { file: FILE, kind: 'hook' as const, label: 'hooks.Stop[0].hooks[0]', text: 'echo a' };
   const b = { file: FILE, kind: 'env' as const, label: 'env.X', text: '1' };
@@ -118,11 +212,21 @@ describe('the digest and what changed', () => {
     expect(sorted([{ ...b, label: 'env.Y' }, b]).map(entry => entry.label)).toEqual(['env.X', 'env.Y']);
   });
 
+  test('the baseline keeps where each entry is and a fingerprint of what it said, never what it said', () => {
+    const kept = baselineOf([b, a]);
+    expect(kept).toEqual([
+      { file: FILE, kind: 'env', label: 'env.X', fingerprint: sha256Hex('1') },
+      { file: FILE, kind: 'hook', label: 'hooks.Stop[0].hooks[0]', fingerprint: sha256Hex('echo a') },
+    ]);
+    expect(JSON.stringify(kept)).not.toContain('echo a');
+  });
+
   test('changes name what was added, removed and rewritten, and the files an entry list is in', () => {
-    const changes = entryChanges([a, b], [{ ...a, text: 'echo b' }, c]);
+    const changes = entryChanges(baselineOf([a, b]), [{ ...a, text: 'echo b' }, c]);
     expect(changes.added).toEqual([c]);
-    expect(changes.removed).toEqual([b]);
-    expect(changes.changed).toEqual([{ before: a, after: { ...a, text: 'echo b' } }]);
+    expect(changes.removed).toEqual([{ file: FILE, kind: 'env', label: 'env.X' }]);
+    expect(changes.changed).toEqual([{ ...a, text: 'echo b' }]);
+    expect(entryChanges(baselineOf([a]), [a])).toEqual({ added: [], removed: [], changed: [] });
     expect(filesOf([c, a, b])).toEqual([FILE, '.claude/settings.local.json']);
   });
 });

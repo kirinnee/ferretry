@@ -18,6 +18,18 @@ const NO_STREAM_WITH_PANE: HarnessProtocolFact = {
 };
 
 describe('resolveChannel', () => {
+  test('an offered protocol can keep the normal route as default until consumers are wired', () => {
+    const protocol = { ...CODEX, defaultChannel: 'typed' as const };
+    for (const asked of [undefined, 'default'] as const) {
+      for (const liveRepliesOn of [false, true]) {
+        expect(resolveChannel(asked, protocol, liveRepliesOn)).toEqual({ channel: 'typed' });
+        expect(
+          channelViewOf({ asked, protocol, liveRepliesOn, harnessKey: 'codex', displayName: 'Codex' }).replies,
+        ).toEqual({ control: 'choice', protocol: 'app-server', defaultsTo: 'typed', liveRepliesOn });
+      }
+    }
+    expect(resolveChannel('protocol', protocol, false)).toEqual({ channel: 'protocol' });
+  });
   test('typed is always typed where the harness has a normal route', () => {
     expect(resolveChannel('typed', CODEX, true)).toEqual({ channel: 'typed' });
     expect(resolveChannel('typed', CODEX, false)).toEqual({ channel: 'typed' });
@@ -28,6 +40,28 @@ describe('resolveChannel', () => {
     expect(resolveChannel('default', CODEX, true)).toEqual({ channel: 'protocol' });
     expect(resolveChannel(undefined, CODEX, true)).toEqual({ channel: 'protocol' });
     expect(resolveChannel('default', CODEX, false)).toEqual({ channel: 'typed' });
+  });
+
+  test('a protocol that defaults typed is offered but only an explicit protocol runs it, Live replies on or off', () => {
+    const OFFERED: HarnessProtocolFact = { ...CODEX, defaultsTyped: true };
+    for (const live of [true, false]) {
+      expect(resolveChannel('default', OFFERED, live)).toEqual({ channel: 'typed' });
+      expect(resolveChannel(undefined, OFFERED, live)).toEqual({ channel: 'typed' });
+      expect(resolveChannel('typed', OFFERED, live)).toEqual({ channel: 'typed' });
+      expect(resolveChannel('protocol', OFFERED, live)).toEqual({ channel: 'protocol' });
+    }
+    const view = channelViewOf({
+      asked: undefined,
+      harnessKey: 'copilot',
+      displayName: 'GitHub Copilot',
+      protocol: OFFERED,
+      liveRepliesOn: true,
+    });
+    expect(view).toMatchObject({
+      asked: 'default',
+      resolved: 'typed',
+      replies: { control: 'choice', protocol: 'app-server', defaultsTo: 'typed', liveRepliesOn: true },
+    });
   });
 
   test('an explicit protocol beats the Live replies switch', () => {
