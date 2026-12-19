@@ -1,0 +1,571 @@
+/**
+ * THE FOUR PLACES (docs/agenda.md "The four places"): the tab strip and its counts, Requests opening the shared modal, the Inbox's
+ * filters and in-place answers, Topics with counts and a dot, the Log's merge, and the search box.
+ */
+
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
+import { requestOpens } from '@ferretry/app';
+import { ensureDom, interact, type Mounted } from '@ferretry/app/testing';
+import type { AskRow } from '../../../../contract/index.ts';
+import { PlacesPage } from '../../../../app/features/places/places-page.tsx';
+import type { Place } from '../../../../app/lib/places.ts';
+import { click, mountShell, spin, tableOf, typeInto } from '../../../support/app/agenda-mount.tsx';
+import { calledOn, placesWorld, type PlacesLists } from '../../../support/app/places-world.ts';
+import { row } from '../../../support/app/ask-world.ts';
+
+ensureDom();
+
+const DAEMON = 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa';
+let mounted: Mounted | null = null;
+/** Another suite may have taken the browser storage away (a boot-view suite swaps it): this one keeps a memory one so its seen marks are real. */
+beforeEach(() => {
+  if (typeof globalThis.localStorage === 'undefined') {
+    const values = new Map<string, string>();
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      value: {
+        getItem: (key: string) => values.get(key) ?? null,
+        setItem: (key: string, value: string) => void values.set(key, value),
+        clear: () => values.clear(),
+      },
+    });
+  }
+  localStorage.clear();
+});
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = null;
+});
+
+interface Opened {
+  readonly asks: string[];
+  readonly cards: string[];
+  readonly places: Place[];
+}
+
+const draw = async (
+  lists: PlacesLists,
+  place: Place,
+  setup: (world: ReturnType<typeof placesWorld>) => void = () => undefined,
+  existing?: ReturnType<typeof placesWorld>,
+) => {
+  const world = existing ?? placesWorld(lists);
+  setup(world);
+  const table = tableOf(world, DAEMON);
+  const opened: Opened = { asks: [], cards: [], places: [] };
+  mounted = await mountShell(
+    <PlacesPage
+      onOpen={(each, ferret) => void opened.asks.push(`${ferret}/${each.id}`)}
+      onOpenCard={id => void opened.cards.push(id)}
+      onPlace={next => void opened.places.push(next)}
+      place={place}
+      runtime={table.runtime}
+    />,
+  );
+  return { root: mounted.container, world, table, opened };
+};
+
+const titles = (root: ParentNode, body: string): string[] =>
+  [...root.querySelectorAll(`[data-place-body="${body}"] .fy-ask-row__title`)].map(each => each.textContent ?? '');
+
+const OPEN: readonly AskRow[] = [
+  row(1, { title: 'Approve the spec', type: 'permission' }),
+  row(2, { title: 'Enter the code', type: 'input', urgency: 3 }),
+  row(3, { title: 'Build is running', waiting: 'ferret', urgency: 0 }),
+  row(4, { title: 'Release went out', type: 'notice', urgency: 0 }),
+  row(5, { title: 'Look at it later', waiting: 'snoozed', snoozedUntil: '2026-12-20T10:00:00.000Z' }),
+  row(6, { title: 'Pick a colour', type: 'choice' }),
+];
+
+describe('the tab strip', () => {
+  it('shows the four places, the one named pressed, and the counts of the one open read', async () => {
+    const { root, world, opened } = await draw({ open: OPEN }, 'inbox');
+    expect([...root.querySelectorAll('[data-places-nav] button')].map(b => b.getAttribute('data-place'))).toEqual([
+      'requests',
+      'inbox',
+      'topics',
+      'log',
+    ]);
+    expect(root.querySelector('[data-places-nav] [data-place="inbox"]')?.getAttribute('aria-pressed')).toBe('true');
+    expect(root.querySelector('[data-places-nav] [data-place="requests"]')?.getAttribute('aria-pressed')).toBe('false');
+    expect(root.querySelector('[data-places-nav] [data-place="requests"] [data-place-count]')?.textContent).toBe('1');
+    expect(root.querySelector('[data-places-nav] [data-place="inbox"] [data-place-count]')?.textContent).toBe('2');
+    expect(root.querySelector('[data-places-nav] [data-place="topics"] [data-place-count]')).toBeNull();
+    // Requests and Inbox wear different icons, so the two groups are told apart by eye.
+    const icon = (place: string) => root.querySelector(`[data-place="${place}"] svg`)?.getAttribute('class');
+    expect(icon('requests')).not.toBe(icon('inbox'));
+    // One read feeds the page and both counts (the topics read is the only other list).
+    expect(calledOn(world, 'GET /v1/agenda/asks').map(call => call.query?.type)).toContain(undefined);
+    await click(root, '[data-places-nav] [data-place="log"]');
+    expect(opened.places).toEqual(['log']);
+  });
+});
+
+describe('Requests', () => {
+  it('lists the open Requests with their clock, and a secure entry opens the one shared modal', async () => {
+    const { root, opened } = await draw(
+      { open: [...OPEN, row(7, { title: 'Server is down', urgency: 3 })] },
+      'requests',
+    );
+    expect(titles(root, 'requests')).toEqual(['Enter the code', 'Server is down']);
+    expect(root.querySelector('[data-request-clock]')?.textContent).toMatch(/^Waiting |^Just raised/u);
+    await click(root, '[data-ask="A2"] button');
+    expect(requestOpens.take(DAEMON)).toBe('A2');
+    expect(opened.asks).toEqual([]);
+    // A Request the modal does not take opens its own page.
+    await click(root, '[data-ask="A7"] button');
+    expect(opened.asks).toEqual(['ferret-1/A7']);
+  });
+
+  it('says plainly when nothing is stopped, only after a live read reached the end', async () => {
+    const { root } = await draw({ open: [row(1)] }, 'requests');
+    expect(root.querySelector('[data-asks-empty]')?.textContent).toBe(
+      'No Requests. Nothing is stopped, waiting on you.',
+    );
+  });
+});
+
+describe('the Inbox', () => {
+  it('shows the open rows that are not Requests under Needs an answer, and each filter holds its own', async () => {
+    const { root } = await draw({ open: OPEN }, 'inbox');
+    expect(titles(root, 'inbox')).toEqual(['Approve the spec', 'Pick a colour']);
+    await click(root, '[data-inbox-filter="updates"]');
+    expect(titles(root, 'inbox')).toEqual(['Build is running', 'Release went out']);
+    await click(root, '[data-inbox-filter="later"]');
+    expect(titles(root, 'inbox')).toEqual(['Look at it later']);
+    expect(root.querySelector('[data-inbox-filter="needs"]')?.textContent).toBe('Needs an answer 2');
+  });
+
+  it('reads Done from the closed list, newest first, with no answer on a row', async () => {
+    const closed = [
+      row(11, { state: 'answered', title: 'Older', at: '2026-12-09T09:00:00.000Z' }),
+      row(12, { state: 'dismissed', title: 'Newer', at: '2026-12-09T10:00:00.000Z' }),
+    ];
+    const { root } = await draw({ open: OPEN, closed }, 'inbox');
+    await click(root, '[data-inbox-filter="done"]');
+    expect(titles(root, 'inbox')).toEqual(['Newer', 'Older']);
+    expect(root.querySelector('[data-row-answer]')).toBeNull();
+  });
+
+  it('says “All done” on a clear screen, a different sentence for each empty filter', async () => {
+    const { root } = await draw({ open: [] }, 'inbox');
+    expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('All done. Nothing needs an answer.');
+    await click(root, '[data-inbox-filter="updates"]');
+    expect(root.querySelector('[data-asks-empty]')?.textContent).toBe('All done. No updates.');
+  });
+
+  it('answers in place with ONE tap: the agenda’s one answer path is called once, however often the button is pressed', async () => {
+    const { root, world } = await draw({ open: OPEN }, 'inbox');
+    const button = root.querySelector<HTMLElement>('[data-ask="A1"] [data-row-answer]');
+    expect(button?.textContent).toBe('Approve');
+    await interact(() => {
+      button?.click();
+      button?.click();
+    });
+    await spin();
+    expect(calledOn(world, 'POST /v1/ferrets/:ferretId/agenda')).toHaveLength(1);
+    expect(calledOn(world, 'POST /v1/ferrets/:ferretId/agenda')[0]?.body).toMatchObject({
+      action: 'resolve',
+      id: 'A1',
+    });
+    // It leaves the list at once.
+    expect(titles(root, 'inbox')).toEqual(['Pick a colour']);
+  });
+
+  it('puts the row back with the machine’s own words when the answer is refused', async () => {
+    const { root } = await draw({ open: OPEN }, 'inbox', world => {
+      world.daemon.answer = { status: 409, message: 'The ask changed.' };
+    });
+    await click(root, '[data-ask="A1"] [data-row-answer]');
+    expect(root.querySelector('[data-row-refused]')?.textContent).toBe('The ask changed.');
+    expect(titles(root, 'inbox')).toContain('Approve the spec');
+  });
+
+  it('gives no answer on a held row, which is read-only until the machine has answered', async () => {
+    const world = placesWorld({ open: OPEN });
+    await draw({ open: OPEN }, 'inbox', () => undefined, world);
+    await mounted?.unmount();
+    world.daemon.hang = true;
+    const { root } = await draw({ open: OPEN }, 'inbox', () => undefined, world);
+    expect(root.querySelector('[data-asks-held]')).not.toBeNull();
+    expect(titles(root, 'inbox')).toContain('Approve the spec');
+    expect(root.querySelector('[data-row-answer]')).toBeNull();
+  });
+
+  it('shows each row’s topic as a chip that opens the topic, and no chip for a row on no known topic', async () => {
+    const topic = row(40, { type: 'topic', title: 'Phone file speed', from: 'lead' });
+    const { root, opened } = await draw({ open: OPEN, topics: [topic] }, 'inbox', world => {
+      world.daemon.routes = {
+        'GET /v1/topics/:id': init => ({
+          id: init.params?.id,
+          agendas: [
+            { id: 'A1', state: 'open' },
+            { id: 'A6', state: 'open' },
+          ],
+        }),
+      };
+    });
+    const chip = root.querySelector('[data-ask="A1"] [data-topic-chip]');
+    expect(chip?.textContent).toBe('Phone file speed');
+    // A row with a topic and no answer of its own still shows the chip, and no button.
+    expect(root.querySelector('[data-ask="A6"] [data-topic-chip]')).not.toBeNull();
+    expect(root.querySelector('[data-ask="A6"] [data-row-answer]')).toBeNull();
+    await click(root, '[data-inbox-filter="updates"]');
+    expect(root.querySelector('[data-ask="A3"] [data-topic-chip]')).toBeNull();
+    await click(root, '[data-inbox-filter="needs"]');
+    await click(root, '[data-ask="A1"] [data-topic-chip]');
+    expect(opened.asks).toEqual(['lead/A40']);
+  });
+});
+
+describe('Topics', () => {
+  const TOPICS = [
+    row(40, { type: 'topic', title: 'Phone file speed', from: 'lead', at: '2026-12-09T10:00:00.000Z' }),
+    row(41, { type: 'topic', title: 'Release 5.0', from: 'lead', at: '2026-12-09T11:00:00.000Z' }),
+  ];
+  const routes = (world: ReturnType<typeof placesWorld>) => {
+    world.daemon.routes = {
+      'GET /v1/topics/:id': init =>
+        init.params?.id === 'A40'
+          ? {
+              id: 'A40',
+              agendas: [
+                { id: 'A1', state: 'open' },
+                { id: 'A2', state: 'open' },
+                { id: 'A3', state: 'answered' },
+              ],
+            }
+          : { id: 'A41', agendas: [] },
+    };
+  };
+
+  it('lists the topics with the agendas open on each and a dot for a page not opened since it changed', async () => {
+    const { root } = await draw({ topics: TOPICS }, 'topics', routes);
+    expect(titles(root, 'topics')).toEqual(['Phone file speed', 'Release 5.0']);
+    const open = [...root.querySelectorAll('[data-topic-open]')].map(each => each.textContent);
+    expect(open).toEqual(['2 open agendas', 'No open agendas']);
+    expect(root.querySelectorAll('[data-topic-changed]')).toHaveLength(2);
+  });
+
+  it('opens a topic’s page, and its dot goes out and stays out on this device', async () => {
+    const { root, opened } = await draw({ topics: TOPICS }, 'topics', routes);
+    await click(root, '[data-ask="A40"] button');
+    expect(opened.asks).toEqual(['lead/A40']);
+    expect(root.querySelector('[data-ask="A40"]')?.hasAttribute('data-topic-changed')).toBe(false);
+    expect(root.querySelector('[data-ask="A41"]')?.hasAttribute('data-topic-changed')).toBe(true);
+    await mounted?.unmount();
+    const again = await draw({ topics: TOPICS }, 'topics', routes);
+    expect(again.root.querySelector('[data-ask="A40"]')?.hasAttribute('data-topic-changed')).toBe(false);
+  });
+
+  it('says it follows none, and draws no count for a topic it could not read', async () => {
+    const none = await draw({ topics: [] }, 'topics');
+    expect(none.root.querySelector('[data-asks-empty]')?.textContent).toBe('You follow no topics yet.');
+    await mounted?.unmount();
+    const { root } = await draw({ topics: TOPICS }, 'topics');
+    expect(root.querySelector('[data-topic-open]')).toBeNull();
+  });
+});
+
+describe('the Log', () => {
+  it('merges closed agendas, archived topics and the security log, newest first, and opens an entry', async () => {
+    const closed = [row(11, { state: 'answered', title: 'Spec approved', at: '2026-12-09T10:30:00.000Z' })];
+    const archived = [
+      row(40, { type: 'topic', state: 'archived', title: 'Old topic', at: '2026-12-09T10:10:00.000Z' }),
+    ];
+    const { root, opened } = await draw({ closed, archived }, 'log', world => {
+      world.daemon.routes = {
+        'GET /v1/audit': () => ({
+          records: [
+            { at: '2026-12-09T10:20:00.000Z', event: 'device.paired', actor: { kind: 'host' }, outcome: 'succeeded' },
+          ],
+          kept: [],
+          keptTotal: 0,
+          unreadable: 0,
+        }),
+      };
+    });
+    expect(titles(root, 'log')).toEqual(['Spec approved', 'device paired', 'Old topic']);
+    await click(root, '[data-log="closed"] button');
+    expect(opened.asks).toEqual(['ferret-1/A11']);
+    expect(root.querySelector('[data-log="audit"] button')).toBeNull();
+  });
+
+  it('shows the rest when the security log is refused, and says nothing is there when nothing is', async () => {
+    const { root } = await draw({ closed: [row(11, { state: 'answered', title: 'Spec approved' })] }, 'log', world => {
+      world.daemon.routes = { 'GET /v1/audit': () => Object.assign(new Error('locked'), { status: 403 }) };
+    });
+    expect(titles(root, 'log')).toEqual(['Spec approved']);
+    await mounted?.unmount();
+    const empty = await draw({}, 'log');
+    expect(empty.root.querySelector('[data-asks-empty]')?.textContent).toBe('Nothing in the Log yet.');
+  });
+
+  it('offers “Show more” while a source has another page, and a tap reads one more page of that source', async () => {
+    const chain = (cursor: string | undefined) => {
+      const n = cursor === undefined ? 0 : Number(cursor.slice(1));
+      return {
+        v: 1,
+        entity: 'ask',
+        rows: [
+          row(100 + n, {
+            state: 'answered',
+            title: `Closed ${n}`,
+            at: `2026-12-09T10:${String(59 - n).padStart(2, '0')}:00.000Z`,
+          }),
+        ],
+        next: n >= 9 ? null : `c${n + 1}`,
+        version: 1,
+        indexedAt: 'x',
+      } as never;
+    };
+    const world = placesWorld();
+    world.daemon.pagesFor = query =>
+      query.type === 'topic' ? chain('c9') : query.state === 'answered,dismissed' ? chain(query.cursor) : chain('c9');
+    const { root } = await draw({}, 'log', () => undefined, world);
+    const before = calledOn(world, 'GET /v1/agenda/asks').length;
+    const shown = titles(root, 'log').length;
+    expect(root.querySelector('[data-asks-more]')).not.toBeNull();
+    await click(root, '[data-asks-more]');
+    expect(calledOn(world, 'GET /v1/agenda/asks').length).toBe(before + 1);
+    expect(titles(root, 'log').length).toBeGreaterThan(shown);
+  });
+});
+
+describe('the search box', () => {
+  const answer = (hits: unknown[], extra: Record<string, unknown> = {}) => ({
+    hits,
+    total: hits.length,
+    indexed: { cards: 1, asks: 1 },
+    ...extra,
+  });
+  const hit = (id: string, over: Record<string, unknown> = {}) => ({
+    kind: 'ask',
+    id,
+    ferret: 'ferret-1',
+    title: `Result ${id}`,
+    state: 'open',
+    standing: 'open',
+    match: { line: 'the line' },
+    ...over,
+  });
+  const search = async (root: HTMLElement, text: string) => {
+    await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, text);
+    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await spin();
+  };
+
+  it('replaces the list with the daemon’s answer, one debounced request, and opens a result', async () => {
+    let calls = 0;
+    const { root, opened, world } = await draw({ open: OPEN }, 'inbox', world => {
+      world.daemon.routes = {
+        'GET /v1/search': () => {
+          calls += 1;
+          return answer([hit('A9'), hit('F3', { kind: 'card', ferret: null, title: 'A task' })]);
+        },
+      };
+    });
+    await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'sp');
+    await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'spec');
+    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await spin();
+    expect(calls).toBe(1);
+    expect(calledOn(world, 'GET /v1/search')[0]?.query).toMatchObject({ q: 'spec', v: '2' });
+    expect(
+      [...root.querySelectorAll('[data-search-results] .fy-ask-row__title')].map(each => each.textContent),
+    ).toEqual(['Result A9', 'A task']);
+    expect(root.querySelector('[data-place-body="inbox"]')).toBeNull();
+    await click(root, '[data-hit="ask:A9"] button');
+    await click(root, '[data-hit="card:F3"] button');
+    expect(opened.asks).toEqual(['ferret-1/A9']);
+    expect(opened.cards).toEqual(['F3']);
+  });
+
+  it('narrows by kind, state and topic, and brings the list back when the box is emptied', async () => {
+    const { root, world } = await draw(
+      { open: OPEN, topics: [row(40, { type: 'topic', title: 'Phone file speed' })] },
+      'topics',
+      world => {
+        world.daemon.routes = {
+          'GET /v1/topics/:id': () => ({ id: 'A40', agendas: [] }),
+          'GET /v1/search': () => answer([hit('A9')]),
+        };
+      },
+    );
+    await search(root, 'spec');
+    await click(root, '[data-search-filter="kind:card"]');
+    await click(root, '[data-search-filter="state:closed"]');
+    const trigger = root.querySelector<HTMLElement>('[data-search-filters] [role="combobox"]') as HTMLElement;
+    await interact(() => trigger.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(
+      each => each.querySelector('[data-label]')?.textContent === 'Phone file speed',
+    ) as HTMLElement;
+    await interact(() => option.click());
+    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await spin();
+    expect(calledOn(world, 'GET /v1/search').at(-1)?.query).toMatchObject({
+      kind: 'card',
+      state: 'closed',
+      topic: 'A40',
+    });
+    await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, '');
+    expect(root.querySelector('[data-search-results]')).toBeNull();
+    expect(root.querySelector('[data-place-body="topics"]')).not.toBeNull();
+  });
+
+  it('shows “Show more” for the daemon’s `more`, and a machine that cannot search says so', async () => {
+    const { root } = await draw({ open: OPEN }, 'inbox', world => {
+      world.daemon.routes = {
+        'GET /v1/search': () => answer([hit('A9')], { more: true, next: '1.2.abc', building: true }),
+      };
+    });
+    await search(root, 'spec');
+    expect(root.querySelector('[data-search-incomplete]')).not.toBeNull();
+    expect(root.querySelector('[data-search-more]')).not.toBeNull();
+    await mounted?.unmount();
+    const old = await draw({ open: OPEN }, 'inbox', world => {
+      world.daemon.routes = { 'GET /v1/search': () => Object.assign(new Error('bad'), { status: 400 }) };
+    });
+    await search(old.root, 'spec');
+    expect(old.root.querySelector('[data-search-unavailable]')).not.toBeNull();
+  });
+});
+
+describe('long lists, failures and a device without storage', () => {
+  /** A list of ten pages, whatever it is asked for. */
+  const long = (world: ReturnType<typeof placesWorld>) => {
+    world.daemon.pagesFor = query => {
+      const n = query.cursor === undefined ? 0 : Number(query.cursor.slice(1));
+      return {
+        v: 1,
+        entity: 'ask',
+        rows: [row(300 + n, { title: `Row ${n}`, type: query.type === 'topic' ? 'topic' : 'task' })],
+        next: n >= 9 ? null : `c${n + 1}`,
+        version: 1,
+        indexedAt: 'x',
+      } as never;
+    };
+  };
+
+  it('offers “Show more” on the Inbox and on Topics once the idle walk is spent, and a tap reads one more page', async () => {
+    for (const place of ['inbox', 'topics'] as const) {
+      const world = placesWorld();
+      long(world);
+      const { root } = await draw({}, place, () => undefined, world);
+      const before = calledOn(world, 'GET /v1/agenda/asks').length;
+      await click(root, '[data-asks-more]');
+      expect(calledOn(world, 'GET /v1/agenda/asks').length).toBe(before + 1);
+      await mounted?.unmount();
+    }
+  });
+
+  it('says it could not reach the machine, on a place that has nothing', async () => {
+    const { root } = await draw({ open: OPEN }, 'inbox', world => {
+      world.daemon.refuse = 500;
+    });
+    expect(root.querySelector('[data-asks-failed]')?.textContent).toBe('Couldn’t reach this machine.');
+  });
+
+  it('says a search did not go through, or matched nothing', async () => {
+    const { root } = await draw({ open: OPEN }, 'inbox', world => {
+      world.daemon.routes = { 'GET /v1/search': () => Object.assign(new Error('boom'), { status: 500 }) };
+    });
+    await typeInto(root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'spec');
+    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await spin();
+    expect(root.querySelector('[data-search-failed]')).not.toBeNull();
+    await mounted?.unmount();
+    const none = await draw({ open: OPEN }, 'inbox', world => {
+      world.daemon.routes = { 'GET /v1/search': () => ({ hits: [], total: 0, indexed: { cards: 0, asks: 0 } }) };
+    });
+    await typeInto(none.root.querySelector<HTMLInputElement>('input[type="search"]') as HTMLInputElement, 'spec');
+    await interact(() => new Promise(resolve => setTimeout(resolve, 260)));
+    await spin();
+    expect(none.root.querySelector('[data-search-empty]')?.textContent).toBe('Nothing matches.');
+  });
+
+  it('still draws when the browser refuses its storage: every topic reads as changed', async () => {
+    const saved = Object.getOwnPropertyDescriptor(globalThis, 'localStorage');
+    Object.defineProperty(globalThis, 'localStorage', {
+      configurable: true,
+      get: () => {
+        throw new Error('blocked');
+      },
+    });
+    try {
+      const { root } = await draw({ topics: [row(40, { type: 'topic', title: 'Phone file speed' })] }, 'topics');
+      expect(root.querySelectorAll('[data-topic-changed]')).toHaveLength(1);
+    } finally {
+      if (saved !== undefined) Object.defineProperty(globalThis, 'localStorage', saved);
+    }
+  });
+});
+
+describe('an agenda answered on its row', () => {
+  const AGENDAS = [
+    row(1, { type: 'agenda', title: 'Approve the spec' }),
+    row(2, { type: 'agenda', title: 'Pick a login' }),
+    row(3, { type: 'agenda', title: 'Fill the form' }),
+  ];
+  const TOPIC = row(40, { type: 'topic', title: 'Phone file speed', from: 'lead' });
+  const serve = (world: ReturnType<typeof placesWorld>) => {
+    world.daemon.routes = {
+      'GET /v1/topics/:id': () => ({
+        id: 'A40',
+        agendas: [
+          { id: 'A1', state: 'open', action: 'got-it' },
+          { id: 'A2', state: 'open', action: 'choice' },
+          { id: 'A3', state: 'open', action: 'form' },
+        ],
+      }),
+      'GET /v1/agendas/:id': init => ({
+        etag: `${init.params?.id}.v1`,
+        action: init.params?.id === 'A2' ? { type: 'choice', recommended: 'first' } : { type: 'got-it' },
+      }),
+      'POST /v1/agendas/:id/answer': () => ({ answered: true }),
+    };
+  };
+
+  it('offers Got it for a got-it and Use default for a choice, and nothing for a form', async () => {
+    const { root } = await draw({ open: AGENDAS, topics: [TOPIC] }, 'inbox', serve);
+    expect(root.querySelector('[data-ask="A1"] [data-row-answer]')?.textContent).toBe('Got it');
+    expect(root.querySelector('[data-ask="A2"] [data-row-answer]')?.textContent).toBe('Use default');
+    expect(root.querySelector('[data-ask="A3"] [data-row-answer]')).toBeNull();
+  });
+
+  it('replies once on a tap, with the round’s etag, and the row leaves', async () => {
+    const lists = { open: [...AGENDAS] as AskRow[], topics: [TOPIC] };
+    const { root, world } = await draw(lists, 'inbox', serve);
+    const answer = world.daemon.routes?.['POST /v1/agendas/:id/answer'];
+    world.daemon.routes = {
+      ...world.daemon.routes,
+      'POST /v1/agendas/:id/answer': init => {
+        lists.open = lists.open.filter(each => each.id !== init.params?.id);
+        return answer?.(init);
+      },
+    };
+    const button = root.querySelector<HTMLElement>('[data-ask="A2"] [data-row-answer]');
+    await interact(() => {
+      button?.click();
+      button?.click();
+    });
+    await spin();
+    const posts = calledOn(world, 'POST /v1/agendas/:id/answer');
+    expect(posts).toHaveLength(1);
+    expect(posts[0]?.body).toMatchObject({ etag: 'A2.v1', reply: { type: 'choice', choice: 'first' } });
+    expect(titles(root, 'inbox')).not.toContain('Pick a login');
+  });
+
+  it('puts the row back with the machine’s words when the reply is refused', async () => {
+    const { root } = await draw({ open: AGENDAS, topics: [TOPIC] }, 'inbox', world => {
+      serve(world);
+      world.daemon.routes = {
+        ...world.daemon.routes,
+        'POST /v1/agendas/:id/answer': () => Object.assign(new Error('That round changed.'), { status: 409 }),
+      };
+    });
+    await click(root, '[data-ask="A1"] [data-row-answer]');
+    expect(root.querySelector('[data-row-refused]')?.textContent).toBe('That round changed.');
+    expect(titles(root, 'inbox')).toContain('Approve the spec');
+  });
+});

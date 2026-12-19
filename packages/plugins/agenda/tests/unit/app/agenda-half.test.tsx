@@ -54,12 +54,14 @@ describe('the half’s surfaces', () => {
     expect((half?.panels['needs-you'] as AppComponent<PanelProps> | undefined)?.({} as never)).toBeNull();
   });
 
-  test('draws the Agenda screen from one list request', async () => {
+  test('draws the Agenda screen from one list request (the topics it adds chips from are read after, by their own query)', async () => {
     const { world, client } = clientOf();
     const half = app.build?.({ manifest, client });
     const container = await draw(half?.screens.agenda as AppComponent<never>, { params: {} } satisfies ScreenProps);
     await settleUntil(() => container.textContent?.includes('Ask 1') === true, 'the ask is drawn', interact);
-    expect(world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks')).toHaveLength(1);
+    expect(
+      world.daemon.asked.filter(each => each.route === 'GET /v1/agenda/asks' && each.query?.type === undefined),
+    ).toHaveLength(1);
   });
 
   test('draws the ask screen, the ferret’s agenda panel and the Agenda settings', async () => {

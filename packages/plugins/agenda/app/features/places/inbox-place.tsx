@@ -1,0 +1,153 @@
+/**
+ * INBOX: every other open agenda, in one list, under four filters (Needs an answer, Updates, Later, Done). Rows act in place
+ * (an old ask's one-tap answer, or an agenda's got-it / recommended option), each shows its topic as a chip, and an empty list
+ * is a clear "All done". The open rows are the page's own read (shared with Requests); Done is the closed list.
+ */
+
+import { useCallback, useRef, useState } from 'react';
+import type { AskRow } from '../../../contract/index.ts';
+import { useAskList, type ShownAskList } from '../../hooks/use-ask-list.ts';
+import { agendaInPlace, replyToAgenda } from '../../lib/agenda-reply.ts';
+import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
+import { ferretLabel } from '../../lib/ferret-names.ts';
+import {
+  CLOSED_QUERY,
+  doneOf,
+  INBOX_FILTER_LABELS,
+  INBOX_FILTERS,
+  type InboxFilter,
+  inboxCounts,
+  inboxRows,
+  inPlaceAnswer,
+} from '../../lib/places.ts';
+import type { TopicsSnapshot } from '../../lib/topic-index.ts';
+import { InboxRow } from './inbox-row.tsx';
+import { PlaceStatus } from './place-status.tsx';
+
+const EMPTY: Readonly<Record<InboxFilter, string>> = {
+  needs: 'All done. Nothing needs an answer.',
+  updates: 'All done. No updates.',
+  later: 'Nothing is put away for later.',
+  done: 'Nothing is done yet.',
+};
+
+export function InboxPlace({
+  runtime,
+  open,
+  filter,
+  onFilter,
+  topics,
+  topicRows,
+  onOpen,
+  onOpenTopic,
+}: {
+  readonly runtime: AgendaRuntime;
+  readonly open: ShownAskList;
+  readonly filter: InboxFilter;
+  readonly onFilter: (filter: InboxFilter) => void;
+  readonly topics: TopicsSnapshot;
+  /** The topics on the page by id: a chip names one, and a tap opens it. */
+  readonly topicRows: ReadonlyMap<string, AskRow>;
+  readonly onOpen: (row: AskRow) => void;
+  readonly onOpenTopic: (topic: AskRow) => void;
+}) {
+  // Done is the only filter that reads the closed list: the others draw from the page's one open read.
+  const closed = useAskList(runtime, CLOSED_QUERY, { names: false, enabled: filter === 'done' });
+  const showing = filter === 'done' ? closed : open;
+  const rows = filter === 'done' ? doneOf(closed.list.rows) : inboxRows(open.list.rows, filter);
+  const counts = inboxCounts(open.list.rows);
+  const daemon = runtime.connection.daemonId;
+  // A row leaves the list the moment it is answered, so what the machine refused lives here, by the row's id.
+  const [refusals, setRefusals] = useState<ReadonlyMap<string, string>>(new Map());
+  const sending = useRef(new Set<string>());
+
+  /** What a row offers on its face: an old ask's one-tap answer, or an agenda's got-it or recommended option. */
+  const offered = (row: AskRow): { readonly key: string; readonly label: string } | undefined => {
+    const ask = inPlaceAnswer(row);
+    if (ask !== undefined) return { key: ask.key, label: ask.label };
+    const agenda = agendaInPlace(row, topics.actionOf.get(row.id));
+    return agenda === undefined ? undefined : { key: 'agenda', label: agenda.label };
+  };
+
+  const answer = useCallback(
+    (row: AskRow) => {
+      if (sending.current.has(row.id)) return;
+      sending.current.add(row.id);
+      setRefusals(before => new Map([...before].filter(([id]) => id !== row.id)));
+      const ask = inPlaceAnswer(row);
+      const done =
+        ask !== undefined
+          ? runtime.answers.give(daemon, row, ask.body(''))
+          : (async () => {
+              // The agenda answer route is not the outbox's: the row is hidden while it goes, and put back if it is refused.
+              runtime.store.settle(daemon, row.id);
+              try {
+                await replyToAgenda(runtime.client, row.id);
+                runtime.store.confirm(daemon, row.id);
+                await runtime.store.refresh(daemon, runtime.client);
+              } catch (failure) {
+                runtime.store.confirm(daemon, row.id);
+                runtime.store.restore(daemon, row.id, row);
+                throw failure;
+              }
+            })();
+      done
+        .catch((failure: unknown) =>
+          setRefusals(before =>
+            new Map(before).set(row.id, failure instanceof Error ? failure.message : 'That did not go through.'),
+          ),
+        )
+        .finally(() => sending.current.delete(row.id));
+    },
+    [runtime, daemon],
+  );
+
+  return (
+    <section aria-label="Inbox" className="fy-places__section" data-place-body="inbox">
+      <fieldset className="fy-places__filters">
+        <legend className="fy-places__legend">Inbox filters</legend>
+        {INBOX_FILTERS.map(each => (
+          <button
+            aria-pressed={each === filter}
+            className="kt-tab"
+            data-inbox-filter={each}
+            key={each}
+            onClick={() => onFilter(each)}
+            type="button"
+          >
+            {INBOX_FILTER_LABELS[each]}
+            {each !== 'done' && counts[each] > 0 ? ` ${counts[each]}` : ''}
+          </button>
+        ))}
+      </fieldset>
+      <PlaceStatus empty={EMPTY[filter]} list={showing.list} none={rows.length === 0} />
+      <ul className="fy-asks__rows">
+        {rows.map(row => (
+          <InboxRow
+            answer={filter === 'done' ? undefined : offered(row)}
+            from={ferretLabel(open.names, row.from)}
+            held={showing.list.held}
+            key={row.id}
+            onAnswer={answer}
+            onOpen={onOpen}
+            onOpenTopic={onOpenTopic}
+            refused={refusals.get(row.id)}
+            row={row}
+            topic={topicRows.get(topics.topicOfAgenda.get(row.id) ?? '')}
+          />
+        ))}
+      </ul>
+      {typeof showing.list.next === 'string' && !showing.list.held ? (
+        <button
+          className="fy-asks__more"
+          data-asks-more=""
+          disabled={showing.list.reading}
+          onClick={showing.more}
+          type="button"
+        >
+          Show more
+        </button>
+      ) : null}
+    </section>
+  );
+}

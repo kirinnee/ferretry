@@ -19,3 +19,15 @@ export const AGENDA_MODE = 'PATCH /v1/ferrets/:ferretId/agenda-mode';
 export const PUSH_SEEN = 'POST /v1/push/seen';
 /** The ferrets of this machine (Ferrets', a need of Agenda). */
 export const FERRETS_LIST = 'GET /v1/ferrets';
+
+/** One topic with the agendas on it, open ones first (Asks'). */
+export const TOPIC_ONE = 'GET /v1/topics/:id';
+/** The machine's security log (Gate's): the Log place shows its latest records. */
+export const AUDIT_LIST = 'GET /v1/audit';
+/** One search over every task and agenda item (Conversation's; the index is Asks' and Board's own). */
+export const WORK_SEARCH = 'GET /v1/search';
+
+/** One agenda with its etag and current action (Asks'): what an in-place reply reads before it answers. */
+export const AGENDA_ONE = 'GET /v1/agendas/:id';
+/** The owner's reply to an agenda's current round, exactly once (Asks'). */
+export const AGENDA_ANSWER = 'POST /v1/agendas/:id/answer';

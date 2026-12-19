@@ -71,6 +71,10 @@ export interface AskWorld {
     hang: boolean;
     /** While set, the list refuses with this status. */
     refuse: number | undefined;
+    /** The list page for one query (by its `state`, `type` and `cursor`), when a test scripts several lists: `undefined` falls back to `pages`. */
+    pagesFor?: (query: Record<string, string>) => AskRowsPage | undefined;
+    /** Routes beside the asks (a topic, the search, the audit log): a function answers, an Error is thrown as a refusal. */
+    routes?: Record<string, (init: { params?: Record<string, string>; query?: Record<string, string> }) => unknown>;
   };
   /** A new page load's client over the device's store. */
   readonly client: () => AgendaCall & { readonly subscribe: () => () => void };
@@ -113,6 +117,12 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
       } = {},
     ) => {
       record(route, init);
+      const scripted = daemon.routes?.[route];
+      if (scripted !== undefined) {
+        const answer = scripted(init);
+        if (answer instanceof Error) throw answer;
+        return answer;
+      }
       if (route === 'GET /v1/agenda/asks/:ask') {
         const ask = daemon.asks[init.params?.ask ?? ''];
         if (ask === undefined) throw Object.assign(new Error('not found'), { status: 404, code: 'not-found' });
@@ -145,7 +155,7 @@ export const askWorld = (pages: Record<string, AskRowsPage> = {}, now: () => num
       if (daemon.hang) return await new Promise(() => undefined);
       if (daemon.refuse !== undefined)
         throw Object.assign(new Error('refused'), { status: daemon.refuse, code: 'refused' });
-      const body = daemon.pages[init?.query?.cursor ?? ''];
+      const body = daemon.pagesFor?.(init?.query ?? {}) ?? daemon.pages[init?.query?.cursor ?? ''];
       if (body === undefined) throw Object.assign(new Error('not found'), { status: 404 });
       const etag = tagOf(body);
       return init?.ifNoneMatch === etag ? { status: 304, etag } : { status: 200, etag, body };

@@ -26,6 +26,35 @@ gets one `--kind info` item holding the answer (premise = the question, ask or b
 open); a follow-up edits that item rather than adding another. `fy agenda done` on a question the owner has not
 answered asks for `--reason`, and the item reads as **withdrawn**, never as answered.
 
+## The four places
+
+**The Agenda page is four places: Requests, Inbox, Topics and Log.** One tab strip, one place at a time, the place in the
+address (`?place=requests|inbox|topics|log`; the Inbox is the bare page). Requests and the Inbox wear different icons.
+Nothing is stored twice: every place reads what the daemon already holds.
+
+| Place    | Shows                                                                        | Reads                                                           |
+| -------- | ---------------------------------------------------------------------------- | --------------------------------------------------------------- |
+| Requests | Open agendas that stop work, most urgent first, then the one waiting longest | the page's one open read                                        |
+| Inbox    | Every other open agenda, under Needs an answer, Updates, Later and Done      | the same open read; Done reads the closed list when chosen      |
+| Topics   | The topics you follow, the agendas open on each, a dot when the page changed | the topic list, then one read per topic (at most 50, 4 at once) |
+| Log      | Closed agendas, archived topics and the security log, newest first           | the closed list, the archived topics, `GET /v1/audit`           |
+
+- **Requests.** A row opens the ONE Requests modal the shell owns (`openRequest`); the app draws no second modal and the row has
+  no button of its own. A Request the modal does not take (anything but a secure entry) opens its own page. A row is a Request
+  when it is open, on your turn, and either a secure entry or interrupt-now (urgency 3). The fields that will say so outright
+  (expiry, default, place) are not stored yet: `lib/places.ts` is the one file that changes when they are.
+- **Inbox.** A row acts in place: the answer it can give with one tap and no words (Approve for a permission, Got it for a notice,
+  Done for a task) is on its face, never behind a swipe, and goes through the one answer path once. A row shows its topic as a chip
+  that opens the topic. Rows that need your words open their own page. An empty list says "All done".
+- **Topics.** The dot is per device: a topic you never opened, or that changed since you did, shows it. The device keeps that in its
+  own browser storage and sends it nowhere. A topic has no stored health yet, so none is drawn.
+- **Log.** A VIEW. Sources are merged newest first; an entry a source with more behind it could still be hiding something newer than
+  is held back until that source's next page is read, so a page never shows entries out of order. Never pushed. Task history is not
+  a source yet (the board has no cross-task history read).
+- **Search.** One box above the Inbox, Topics and Log, calling `GET /v1/search` ([work-search.md](work-search.md)) with kind,
+  open or closed, and a topic. One request per 200 ms pause in typing; a new keystroke abandons the one in flight; the daemon's
+  `more` is a "Show more" you press. Nothing is searched on the device. A machine without the search says so.
+
 ## One channel per topic
 
 **An agenda is one channel of the owner's attention: one context they switch into.** Everything in it is something
