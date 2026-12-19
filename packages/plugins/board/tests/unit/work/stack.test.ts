@@ -430,9 +430,11 @@ describe('stackedOn is the one answer: the sweep’s add and its remove agree, a
 
   test('a spec waived by undepend, or a lower task that merged, names no row to write', () => {
     const lower = task('F1', { links: links('b', pr(1)) });
-    expect(
-      decide(above({ facts: { ...NO_FACTS, released: [{ id: 'F1' as never }] } }), 'o/r into b', [lower]).add,
-    ).toEqual([]);
+    const said = says(above(), 'o/r into b');
+    const all = index(said, lower);
+    const found = stackedOn(said, all);
+    if (!found.ok) throw new Error(found.problem);
+    expect(stackChange(said, found, all, [{ id: 'F1' as never }]).add).toEqual([]);
     expect(decide(above(), 'o/r into b', [task('F1', { links: links('b', pr(1, 'merged')) })]).add).toEqual([]);
   });
 
