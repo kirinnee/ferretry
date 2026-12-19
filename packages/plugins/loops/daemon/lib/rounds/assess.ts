@@ -27,9 +27,11 @@ import {
   checkName,
   dampen,
   evaluateBreaker,
+  bringsNewProof,
   sameNeed,
   judge,
   JudgeInputSchema,
+  mayArmAutoMerge,
   reviewPlan,
 } from '../../../contract/index.ts';
 import type { TaskFacts } from './ports.ts';
@@ -231,6 +233,22 @@ interface NeedViewRow {
   readonly mergedInto: string | null;
 }
 
+/**
+ * Whether a ruling HOLDS a need: a ruling of this round or a later one on the same issue, unless the need brings proof no ruling on that
+ * issue has weighed. The dampener owns that question (`bringsNewProof`, over every ruling on the issue); this asks it too, so a need the
+ * dampener let through is not silently held again here (the round would pass on a known failing test).
+ */
+const heldByRuling = (need: Finding, round: number, rulings: readonly Ruling[]): boolean => {
+  const mine = rulings.filter(ruling => sameNeed(ruling.finding, need));
+  return (
+    mine.some(ruling => ruling.round >= round) &&
+    !bringsNewProof(
+      need,
+      mine.flatMap(ruling => ruling.evidenceSeen),
+    )
+  );
+};
+
 export const needsLedger = (input: {
   readonly rounds: readonly RoundFindings[];
   readonly rulings: readonly Ruling[];
@@ -249,11 +267,7 @@ export const needsLedger = (input: {
     input.rulings,
     input.rankedParams,
   );
-  const open = everything.flatMap(round =>
-    round.needs.filter(
-      need => !input.rulings.some(ruling => ruling.round >= round.n && sameNeed(ruling.finding, need)),
-    ),
-  );
+  const open = everything.flatMap(round => round.needs.filter(need => !heldByRuling(need, round.n, input.rulings)));
   const judged = dampenRounds(input.rounds, input.rulings, input.rankedParams);
   const last = judged.at(-1);
   const openIds = new Set(open.map(need => need.id));
@@ -287,6 +301,8 @@ export interface JudgementInput {
   readonly roundCap?: number;
   readonly deadlineMs: number | undefined;
   readonly nowMs: number;
+  /** Verifiers that have not finished: an unfinished verify is a pending review (it can never pass, and blocks auto-merge). */
+  readonly pendingReviewers?: readonly string[];
 }
 
 export interface Judgement {
@@ -296,6 +312,8 @@ export interface Judgement {
   readonly round: DampenedRound | undefined;
   /** The open needs of that round, as the judge saw them. */
   readonly needs: readonly Finding[];
+  /** Whether auto-merge MAY be armed on this judgement (Part C's `mayArmAutoMerge`): never while a review or verify is pending. */
+  readonly mayArmAutoMerge: boolean;
 }
 
 /** The judge and the breaker over a snapshot of the head. Total on parsed input; an input the judge refuses is a bug, so it throws. */
@@ -325,8 +343,8 @@ export const judgeRound = (input: JudgementInput): Judgement => {
       sha: verdict.sha,
       verdict: verdict.verdict,
     })),
-    pendingReviewers: [],
+    pendingReviewers: [...(input.pendingReviewers ?? [])],
     trip,
   });
-  return { outcome: judge(parsed), trip, round: current, needs };
+  return { outcome: judge(parsed), trip, round: current, needs, mayArmAutoMerge: mayArmAutoMerge(parsed) };
 };

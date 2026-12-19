@@ -46,6 +46,7 @@ export function buildRunVerbs(client: PluginClient, io: TerminalIo): Record<RunV
       if (builder === undefined || folder === undefined || reviewers.length === 0)
         return usage('--folder, --builder and at least one --reviewer are required');
       const [fixer] = wordsOf(invocation, 'fixer');
+      const [verifier] = wordsOf(invocation, 'verifier');
       const [repoText] = wordsOf(invocation, 'repo');
       const [branch] = wordsOf(invocation, 'branch');
       const [lead] = wordsOf(invocation, 'lead');
@@ -57,7 +58,12 @@ export function buildRunVerbs(client: PluginClient, io: TerminalIo): Record<RunV
           headers: { 'x-fy-request-id': crypto.randomUUID() },
           body: {
             folder,
-            runtimes: { builder, ...(fixer === undefined ? {} : { fixer }), reviewers },
+            runtimes: {
+              builder,
+              ...(fixer === undefined ? {} : { fixer }),
+              ...(verifier === undefined ? {} : { verifier }),
+              reviewers,
+            },
             ...(repo === undefined || repo === null ? {} : { repo: { owner: repo[1], name: repo[2] } }),
             ...(branch === undefined ? {} : { branch }),
             ...(lead === undefined ? {} : { lead }),

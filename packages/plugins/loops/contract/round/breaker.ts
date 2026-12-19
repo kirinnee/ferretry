@@ -72,7 +72,7 @@ export const BreakerTripSchema = z
   });
 export type BreakerTrip = z.output<typeof BreakerTripSchema>;
 
-const MESSAGES: Readonly<Record<BreakerReason, string>> = {
+export const BREAKER_MESSAGES: Readonly<Record<BreakerReason, string>> = {
   'same-needs-open':
     'The same needs stayed open through three rounds: two fixes in a row changed nothing that mattered.',
   'repeat-need': 'One need came back twice. Is the approach wrong?',
@@ -115,5 +115,5 @@ export const evaluateBreaker = (input: BreakerInput): BreakerTrip | null => {
   const [reason] = reasons;
   return reason === undefined
     ? null
-    : { reason, reasons: [...reasons], message: MESSAGES[reason], choices: [...OWNER_CHOICES] };
+    : { reason, reasons: [...reasons], message: BREAKER_MESSAGES[reason], choices: [...OWNER_CHOICES] };
 };

@@ -112,6 +112,21 @@ export const RulingWordsSchema = z.strictObject({
 });
 
 /**
+ * `fy round rule`: the lead (or the owner) rules that a disputed NEED does not block. It names the ISSUE (the finding it rules on is
+ * the latest raised under it) and says why; the ruling is LOCKED, so the same issue raised again re-opens only with proof no ruling on
+ * it has weighed. `given` is the evidence the person ruling was shown, kept with the ruling.
+ */
+export const RuleRequestSchema = z.strictObject({
+  issue: Words(64),
+  reason: Words(MAX_TEXT),
+  given: z
+    .array(z.strictObject({ kind: EvidenceKindSchema, detail: Words(MAX_TEXT) }))
+    .max(MAX_EVIDENCE)
+    .optional(),
+});
+export type RuleRequest = z.infer<typeof RuleRequestSchema>;
+
+/**
  * What a reader asks of `GET /v1/rounds/:task`, as the query spells it: the round (absent means the latest) and where to
  * continue each long list. A cursor is what the last answer's `more` said; `end` says a list was already read to its end, so
  * a continuation that wants only the other list gets none of it.

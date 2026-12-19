@@ -30,7 +30,11 @@ const HELPER = { kind: 'ferret', ferret: 'fy-helper' } as never;
 const serviceOver = (store: RoundStore) =>
   new RoundsService({
     store,
-    authority: new RoundAuthority({ roleOf: store.roleOf.bind(store), parentOf: async () => 'fy-lead' }),
+    authority: new RoundAuthority({
+      roleOf: store.roleOf.bind(store),
+      parentOf: async () => 'fy-lead',
+      issueOf: async () => undefined,
+    }),
   });
 /** What a call answers or the status it was refused with. */
 const observe = async <T>(run: () => Promise<T>): Promise<{ status: number; body?: T }> => {

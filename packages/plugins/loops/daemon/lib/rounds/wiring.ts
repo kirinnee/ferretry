@@ -5,6 +5,7 @@
  */
 import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
+import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import type { PullsApi } from '@ferretry/plugin-pulls/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
@@ -22,6 +23,7 @@ import {
   commandsAdapter,
   ferretsAdapter,
   gitAdapter,
+  inboxAdapter,
   limitsAdapter,
   makersAdapter,
   wakeAdapter,
@@ -48,6 +50,7 @@ export function buildRounds(input: {
   readonly ferrets: FerretsApi;
   readonly reconciler: Reconciler;
   readonly board: () => BoardApi | undefined;
+  readonly asks: () => AsksApiV2 | undefined;
   readonly pulls: () => PullsApi | undefined;
   readonly conversation: () => ConversationApi | undefined;
   readonly placement: () => PlacementApi | undefined;
@@ -80,6 +83,7 @@ export function buildRounds(input: {
     git: gitAdapter(host),
     ci: ciAdapter(input.pulls),
     commands,
+    inbox: inboxAdapter(input.asks),
     wake: wakeAdapter(input.conversation, warn),
     limits,
     nowMs: () => kernel.clock.nowMs(),
@@ -87,6 +91,7 @@ export function buildRounds(input: {
   });
   const service = new RunsService({
     runs,
+    rounds: input.rounds,
     board,
     ferrets,
     limits,

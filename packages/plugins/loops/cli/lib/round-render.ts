@@ -1,11 +1,14 @@
 /** The words `fy round` prints: the answer first, short lines, ids a reviewer can copy back. */
-import type { FindingsAnswer, RoundsAnswer, VerdictAnswer } from '../../contract/index.ts';
+import type { FindingsAnswer, RoundsAnswer, Ruling, VerdictAnswer } from '../../contract/index.ts';
 
 export const renderFindings = (answer: FindingsAnswer): string =>
   `${[
     `${String(answer.findings.length)} finding${answer.findings.length === 1 ? '' : 's'} recorded on ${answer.task} round ${String(answer.round)}`,
     ...answer.findings.map(finding => `  ${finding.id}  issue ${finding.issue}`),
   ].join('\n')}\n`;
+
+export const renderRuling = (ruling: Ruling): string =>
+  `ruled on issue ${ruling.finding.issue} in round ${String(ruling.round)}: it does not block. It re-opens only with new proof.\n`;
 
 export const renderVerdict = (answer: VerdictAnswer): string =>
   `${answer.verdict.verdict} on ${answer.verdict.sha} recorded for ${answer.task} round ${String(answer.round)}\n`;
