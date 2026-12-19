@@ -205,10 +205,14 @@ export class IdentityRecovery implements BrowserIdentityGuide {
         return stopped({ step: 'consent', why: 'the page has no single allow button the machine can tell' });
       await this.pressed({ ferret, identity, from, facts }, 'consent', provider.id);
       const here = originOf(facts.url) as string;
+      // The press may land on this page's origin, or on one a recipe on this path is bound to: never on an origin only the
+      // page's own form says (a page-controlled `formAction`).
+      const there = originOf(button.url);
+      const allowed = there !== undefined && [viaSite.id, provider.id].some(id => bound(list, id, there));
       return {
         do: 'click',
         selector: button.selector,
-        origins: [...new Set([here, originOf(button.url) ?? here])],
+        origins: allowed ? [...new Set([here, there])] : [here],
         provider: false,
       };
     }

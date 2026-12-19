@@ -805,7 +805,11 @@ facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
   to a password box, a consent screen whose asks it could not list, and a page with nothing to read are `unknown`, each with a
   fixed reason and never page text. A picker names the entry for the cleared account only when exactly one entry is it. A
   consent screen's asks are its list items AND the paragraphs beside them (a scope stated in a `<p>` is still asked for), kept
-  as normalised lines, with the one allow button when exactly one is. **The machine acts on what it reads, and only then**
+  as normalised lines (a line over 120 characters is kept as its first words plus a digest of its FULL text, so two lines
+  that differ only past the cut never match), with the one allow button when exactly one is. **A screen whose list was cut short is
+  never compared**: the page reports when it showed more than 20 lines or a line over 2000 characters, and the reader then
+  reads `unknown: consent-unread` (a stop and a hand-over). The consent press may land only on the page's own origin or on
+  an origin a recipe on that path is bound to, never on one the page's form names alone. **The machine acts on what it reads, and only then**
   (`daemon/lib/recipe-step.ts`, `decideStep`, used by the guide's `next` in `daemon/lib/recovery.ts`): it raises the Vault's
   input request for exactly the boxes the reader proved, only when the reading is confident AND the account holds every field the step
   asks for (a username, a password, a way to make a code); it presses a picker entry only when it is the proved entry for the
@@ -824,6 +828,9 @@ facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
 - **Page text never writes a recipe.** The daemon never reads a recipe off a page, and nothing a page says becomes a
   fact. A recipe changes only by the owner's edit, the owner's approval, or the owner's per-login auto-apply.
 - **GAPs and limits.**
+  - **Scopes in `div` / `span` are not read (W1-16 GAP).** The reader lists a consent screen's `li` and `p` text only; a scope drawn in
+    a bare `div` or `span` is not in the list, so a screen that asks for more there than the owner saw is not caught by the
+    comparison. Declared, not solved: the allow press still needs the cleared chain, an exact origin and a recorded approval.
   - With auto-apply on, a prompt-injected ferret's proposal applies unseen and reaches every later ferret that signs
     in there (or names the login with `[[ID]]`). It is marked and fenced as unreviewed ferret text, audited, and holds
     no value, which is why auto-apply is off by default and per login.

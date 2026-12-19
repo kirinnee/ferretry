@@ -187,6 +187,8 @@ export class LoginRecipeService {
     const { signIn, account } = await this.resolve(target);
     await this.assertNoValue(recipe);
     await this.assertNoValue(why);
+    // A consent screen's lines are page text and often echo the account ("Signed in as ..."): each is checked like the recipe.
+    for (const step of steps ?? []) for (const line of step.asks ?? []) await this.assertNoValue(line);
     const proposal: LoginRecipeProposal = {
       id: this.ports.newId?.() ?? `rp_${randomBytes(8).toString('hex')}`,
       recipe,

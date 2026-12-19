@@ -33,6 +33,8 @@ export interface BrowserStepEvidence {
   readonly verify: boolean;
   /** A consent screen's asked-for lines (list items AND the paragraphs beside them); absent when the page is not a consent screen. */
   readonly consent?: readonly string[];
+  /** The page could not give every line (more than 20, or a line over 2000 characters): the reader then stops, never compares part of the list. */
+  readonly consentCut?: boolean;
   /** The consent screen's one allow button, when exactly one is; absent: none could be told. */
   readonly allow?: string;
 }

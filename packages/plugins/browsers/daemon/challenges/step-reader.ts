@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto';
 import { isCodeBox, saysCode, type PageFieldAttributes } from '@ferretry/core-vault/contract';
 import type {
   BrowserStepEvidence,
@@ -16,8 +17,13 @@ import type {
  * machine stops. Never guessed, never "the first one": a wrong guess types a password into the wrong place.
  */
 
-const MAX_ASKS = 20;
+/** How many consent lines one screen may show before the reader gives up reading it (fail closed, never a partial list). */
+export const CONSENT_LINES_MAX = 20;
+/** How long one raw consent line may be before the reader gives up reading it; a longer one is stored as prefix + digest. */
+export const CONSENT_LINE_MAX = 2000;
+/** A stored line is at most this long (the recipe schema's cap), so a longer one carries a digest of its FULL text. */
 const MAX_ASK_LENGTH = 120;
+const ASK_PREFIX_LENGTH = 100;
 /** Types that are never a sign-in box: a "remember me" tick, a button, a hidden value. */
 const NOT_A_BOX = new Set(['hidden', 'checkbox', 'radio', 'submit', 'button', 'image', 'reset', 'file', 'search']);
 /** A search box (type, role or the word) is never a sign-in box. */
@@ -75,12 +81,23 @@ function boxed(input: BrowserStepInput): Boxed | undefined {
   return at(code ? 'code' : 'username');
 }
 
-/** A consent line as it is compared: lower case, one-spaced, bounded. */
-export const normalisedAsk = (line: string): string =>
-  line.toLowerCase().replaceAll(/\s+/gu, ' ').trim().slice(0, MAX_ASK_LENGTH);
+/**
+ * A consent line as it is compared: lower case, one-spaced. A line that fits is itself; a longer one is its first words and
+ * a digest of its FULL normalised text, so two lines that differ only past the cut never compare equal.
+ */
+export const normalisedAsk = (line: string): string => {
+  const full = line.toLowerCase().replaceAll(/\s+/gu, ' ').trim();
+  if (full.length <= MAX_ASK_LENGTH) return full;
+  const digest = createHash('sha256').update(full).digest('hex').slice(0, 16);
+  return `${full.slice(0, ASK_PREFIX_LENGTH).trimEnd()}… #${digest}`;
+};
 
-const asksOf = (lines: readonly string[]): readonly string[] =>
-  [...new Set(lines.map(normalisedAsk).filter(line => line !== ''))].slice(0, MAX_ASKS);
+/** The screen's lines as compared, or `undefined` when the list was cut short or held more than it can read: never a partial list. */
+function asksOf(page: BrowserStepEvidence & { readonly consent: readonly string[] }): readonly string[] | undefined {
+  if (page.consentCut === true || page.consent.some(line => line.length > CONSENT_LINE_MAX)) return undefined;
+  const asks = [...new Set(page.consent.map(normalisedAsk).filter(line => line !== ''))];
+  return asks.length > CONSENT_LINES_MAX ? undefined : asks;
+}
 
 /** What step this page is at. Anything it cannot read as exactly one step is `unknown`, with a fixed reason. */
 export function readStep(page: BrowserStepEvidence): BrowserStepReading {
@@ -91,8 +108,8 @@ export function readStep(page: BrowserStepEvidence): BrowserStepReading {
   const fields = found.filter((each): each is Extract<Boxed, object> => typeof each === 'object');
   if (page.consent !== undefined) {
     if (fields.length > 0) return { kind: 'unknown', why: 'mixed' };
-    const asks = asksOf(page.consent);
-    return asks.length === 0
+    const asks = asksOf({ ...page, consent: page.consent });
+    return asks === undefined || asks.length === 0
       ? { kind: 'unknown', why: 'consent-unread' }
       : { kind: 'consent', asks, ...(page.allow === undefined ? {} : { allow: page.allow }) };
   }

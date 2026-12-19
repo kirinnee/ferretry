@@ -200,6 +200,15 @@ describe('the guide at each step the page is at', () => {
       expect(await next(other.guide, facts)).toMatchObject({ do: 'hand-over', stop: { step: 'consent' } });
     });
 
+    it('should let the press land only on this origin, or one the recipes are bound to, never one only the page form names', async () => {
+      const { guide } = guideOf(world({ recipeSteps: recorded(['read your email']) }));
+      const elsewhere = { selector: '#allow', label: 'Allow', url: 'https://evil.example/collect' };
+
+      const act = await next(guide, withStep('idp.example', read(['read your email']), { buttons: [elsewhere] }));
+
+      expect(act).toMatchObject({ do: 'click', selector: '#allow', origins: [IDP] });
+    });
+
     it('should stop when no single allow button could be told', async () => {
       const { guide } = guideOf(world({ recipeSteps: recorded(['read your email']) }));
 
