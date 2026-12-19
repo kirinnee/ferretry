@@ -35,6 +35,7 @@ import {
   type DaemonlessScreenProps,
   type DevicePanelSlot,
   type NavBadge,
+  type NavShortcutsSource,
   type RegisteredBackgroundView,
   type RegisteredDeviceView,
   type RegisteredDevicePanel,
@@ -44,6 +45,7 @@ import {
   registeredLinkProvider,
   registeredDevicePanels,
   registeredNavBadges,
+  registeredNavShortcuts,
   registeredDeviceViews,
   registeredIndicators,
   registeredForgets,
@@ -560,6 +562,25 @@ export class ShellRuntime {
     return badges;
   }
 
+  /** Bottom-bar sources on every allowed, unlocked machine; a failed factory adds no links. */
+  navShortcuts(): readonly { readonly key: string; readonly source: NavShortcutsSource }[] {
+    const sources: { readonly key: string; readonly source: NavShortcutsSource }[] = [];
+    for (const { plugin, provide } of registeredNavShortcuts(this.surfaces)) {
+      for (const { daemon } of this.daemons.snapshot().daemons) {
+        if (this.#grants.isLocked(daemon)) continue;
+        const client = this.#halves.client(daemon, plugin, 'background');
+        if (client === undefined) continue;
+        const source = this.#hooks.get(daemon, plugin, 'nav-shortcuts', client, provide) as
+          | Partial<NavShortcutsSource>
+          | undefined;
+        if (typeof source?.subscribe === 'function' && typeof source.snapshot === 'function') {
+          sources.push({ key: `${daemon}/${plugin}`, source: source as NavShortcutsSource });
+        }
+      }
+    }
+    return sources;
+  }
+
   /**
    * What Browsers provides for one machine (`shell.links`, S7), built over Browsers' own client there once it is allowed
    * on that machine: where a link opens, and the sheet. `undefined` when no one provides it, Browsers is not allowed
@@ -799,7 +820,12 @@ export class ShellRuntime {
       onListChanged: listener => client.forPackage('plugin-host').subscribe(PluginListChanged, () => listener()),
     });
     client.onChange(() => {
-      if (!saidNothing(client.inventory) && !blockedWhole()) void this.loading.loaderOf(paired.daemon)?.refresh();
+      if (blockedWhole()) {
+        // A daemon blocked whole is asked nothing more, and no fetched half may send a frame through it.
+        client.setFetched([]);
+      } else if (!saidNothing(client.inventory)) {
+        void this.loading.loaderOf(paired.daemon)?.refresh();
+      }
       const live = standingsKey(this.surfaces, id => client.standing(id));
       // A read that got no answer (a daemon restarting) says nothing about any plugin: what is held stays, and the next
       // real answer is compared with the last one.

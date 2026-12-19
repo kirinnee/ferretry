@@ -576,8 +576,8 @@ ferret's session in `x-ferretry-session-id` (the honest-client fallback for a pa
 its own).
 
 - **`person` routes refuse an agent with `403 owner_only`** at the authorization boundary — before any
-  handler runs and before the body is read. They are: answering or declining an input and its
-  quarantines, approving a copy plan, every secure-copy rule (the profile-target setting included),
+  handler runs and before the body is read. They are: answering or declining an input,
+  approving a copy plan, every secure-copy rule (the profile-target setting included),
   writing a secret, a saved login, an account or a sign-in (merge, apart, recipe answers, 2FA keys and
   their staged seeds), the default account for a place (`PUT /v1/accounts/defaults`), the owner's account
   list and its look-alike check, pairing and devices, passkeys,
@@ -614,7 +614,7 @@ its own).
   M2: they are not declared on 5.0 yet.)
 - **A handler keeps a second line**, keyed on the same predicate, for the PARTS of an `any` route that are
   the owner's: another session's agenda item, an unheld config loosening, confirming a lane set, widening
-  what ferrets may drive through a fleet proposal, revealing a quarantined terminal.
+  what ferrets may drive through a fleet proposal.
 - **Grants never govern a session credential.** It is on this host, so it is ungoverned like `fy` at the
   machine; its policy is the `caller` table, not `decideCapability` ([grants.md](grants.md)).
 - **The admin token with no session is recorded as `admin-token`.** Without a credential of its own, a

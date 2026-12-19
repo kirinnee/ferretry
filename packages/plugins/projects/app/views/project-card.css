@@ -165,3 +165,24 @@
 .fy-pc--archived .fy-pc__link {
   color: var(--muted);
 }
+
+/* The pin: a quiet icon button at the card's top-right corner, above the face's cover so a tap pins instead of opening. A pinned card is
+   marked with the accent border, and its button says Unpin. */
+.fy-pc__pin {
+  align-items: center;
+  block-size: 44px;
+  display: inline-flex;
+  inline-size: 44px;
+  inset-block-start: 4px;
+  inset-inline-end: 4px;
+  justify-content: center;
+  padding: 0;
+  position: absolute;
+  z-index: 1;
+}
+.fy-pc[data-project-pinned] {
+  border-color: var(--accent);
+}
+.fy-pc:has(.fy-pc__pin) .fy-pc__title {
+  padding-inline-end: 44px;
+}

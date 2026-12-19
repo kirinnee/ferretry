@@ -108,6 +108,8 @@ export class DaemonLoader {
     }
     const verdict = await this.ports.verify(body);
     if (this.#disposed) return;
+    // The daemon's standing can change while a run is in flight: one blocked whole since the read passed is asked no half.
+    if (!this.ports.mayRead()) return;
     if (!verdict.ok) {
       // A REFUSED list is a verdict: nothing from this daemon runs on its say-so.
       this.ports.running([]);
@@ -116,6 +118,8 @@ export class DaemonLoader {
     }
     const resolved = await this.ports.resolve(verdict.list);
     if (this.#disposed) return;
+    // ...and one blocked while its halves were being fetched runs none of them and changes nothing held.
+    if (!this.ports.mayRead()) return;
     const plugins = verdict.list.entries.map((entry): LoadedPlugin => {
       const resolution = resolved.get(entry.id) ?? { kind: 'failed', why: 'This plugin could not be resolved.' };
       const described =

@@ -1,3 +1,3 @@
 kind	path	limit	expires	reason
 composition	contract/index.ts	-	-	the asks contract barrel
-oversize	contract/snapshot/agenda.ts	2175	2026-12-16	the agenda snapshot contract; one type per concern to split out
+oversize	contract/snapshot/agenda.ts	2161	2027-01-30	the agenda snapshot contract, renewed 2026-12-18 at its current size (the notification paths moved out to notification-paths.ts); one type per concern still to split out
