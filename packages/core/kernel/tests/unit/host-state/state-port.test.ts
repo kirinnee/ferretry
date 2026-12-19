@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { z } from 'zod';
 import { defineState } from '../../../contract/index.ts';
 import { StoreDamagedError, UndeclaredStateFileError } from '../../../host/state/errors.ts';
+import { damageOf } from '../../../host/state/format.ts';
 import {
   allFiles,
   blobFile,
@@ -96,6 +97,181 @@ describe('StatePort: json files and the one-format rule', () => {
   });
 });
 
+describe('StatePort: host-owned strict I/O revalidation', () => {
+  const io = damageOf('state/demo/counter.json', 'io', 'one EIO');
+
+  test('validates a bounded JSON document and announces live recovery', async () => {
+    const changes: number[] = [];
+    const { port, fs, path } = memoryStore({ initialDamage: [io], changed: damage => changes.push(damage.length) });
+    fs.seed(path('counter.json'), '{"format":2,"count":1}');
+    await port.revalidateIoDamage();
+    expect(port.damaged()).toEqual([]);
+    expect(changes).toEqual([0]);
+  });
+
+  test('strict revalidation confirms optional absence with a bounded read and final metadata', async () => {
+    const changes: number[] = [];
+    const { port, fs } = memoryStore({ initialDamage: [io], changed: damage => changes.push(damage.length) });
+    const readTail = fs.readTail.bind(fs);
+    const caps: number[] = [];
+    fs.readTail = async (path, cap) => {
+      caps.push(cap);
+      return await readTail(path, cap);
+    };
+    await port.revalidateIoDamage();
+    expect(caps).toEqual([4 * 1024 * 1024 + 1]);
+    expect(port.damaged()).toEqual([]);
+    expect(changes).toEqual([0]);
+  });
+
+  test('a required JSON file cannot recover through absence', async () => {
+    const missingIo = damageOf('state/demo/required.json', 'io', 'one EIO');
+    const { port } = memoryStore({ initialDamage: [missingIo] });
+    await port.revalidateIoDamage();
+    expect(port.damaged()).toEqual([missingIo]);
+  });
+
+  for (const fault of [
+    'appeared',
+    'transient-file',
+    'new-marker',
+    'readTail',
+    'final-info',
+    'new-final-marker',
+  ] as const) {
+    test(`optional absence retains the I/O guard on ${fault}`, async () => {
+      const { port, fs, path } = memoryStore({ initialDamage: [io] });
+      const readTail = fs.readTail.bind(fs);
+      const info = fs.info.bind(fs);
+      let calls = 0;
+      fs.info = async file => {
+        if (++calls === 3) {
+          if (fault === 'final-info') throw new Error('EIO');
+          if (fault === 'new-final-marker') {
+            fs.readTail = async () => {
+              throw new Error('one EIO');
+            };
+            await port.read(counterFile);
+            fs.readTail = readTail;
+          }
+        }
+        return await info(file);
+      };
+      fs.readTail = async (...args) => {
+        if (fault === 'readTail') throw new Error('EIO');
+        if (fault === 'transient-file') fs.seed(path('counter.json'), '{"format":2,"count":1}');
+        const bytes = await readTail(...args);
+        if (fault === 'appeared') fs.seed(path('counter.json'), '{ broken');
+        if (fault === 'transient-file') await fs.remove(path('counter.json'));
+        if (fault === 'new-marker') {
+          fs.readTail = async () => {
+            throw new Error('one EIO');
+          };
+          await port.read(counterFile);
+          fs.readTail = readTail;
+        }
+        return bytes;
+      };
+      await port.revalidateIoDamage();
+      expect(port.damaged()).toHaveLength(1);
+      if (fault === 'new-marker' || fault === 'new-final-marker') expect(port.damaged()[0]).not.toBe(io);
+    });
+  }
+
+  for (const fault of ['info', 'readTail', 'oversize', 'structural', 'replacement', 'new-marker'] as const) {
+    test(`strict revalidation retains the guard on ${fault}`, async () => {
+      const { port, fs, path } = memoryStore({ initialDamage: [io] });
+      fs.seed(path('counter.json'), '{"format":2,"count":1}');
+      const info = fs.info.bind(fs);
+      const readTail = fs.readTail.bind(fs);
+      if (fault === 'info')
+        fs.info = async () => {
+          throw new Error('EIO');
+        };
+      else if (fault === 'oversize')
+        fs.info = async p => {
+          const found = await info(p);
+          return found === undefined ? undefined : { ...found, size: 100_000_000 };
+        };
+      else if (fault === 'structural') fs.seed(path('counter.json'), '{ broken');
+      else
+        fs.readTail = async (...args) => {
+          if (fault === 'readTail') throw new Error('EIO');
+          const bytes = await readTail(...args);
+          if (fault === 'replacement') fs.seed(path('counter.json'), '{ broken');
+          if (fault === 'new-marker') {
+            fs.seed(path('counter.json'), '{ broken');
+            fs.readTail = readTail;
+            await port.read(counterFile);
+          }
+          return bytes;
+        };
+      await port.revalidateIoDamage();
+      expect(port.damaged()).toHaveLength(1);
+      if (fault === 'new-marker' || fault === 'structural') {
+        expect(port.damaged()[0]?.reason).toBe('unparsable');
+        await expect(port.write(counterFile, { count: 2 })).rejects.toBeInstanceOf(StoreDamagedError);
+      }
+    });
+  }
+
+  test('an intervening structural marker cannot be cleared by an older successful validation', async () => {
+    const { port, fs, path } = memoryStore({ initialDamage: [io] });
+    fs.seed(path('counter.json'), '{"format":2,"count":1}');
+    const info = fs.info.bind(fs);
+    const snapshot = await info(path('counter.json'));
+    let calls = 0;
+    fs.info = async p => {
+      calls++;
+      if (calls === 3) {
+        fs.seed(p, '{ broken');
+        await port.read(counterFile);
+      }
+      return snapshot;
+    };
+    await port.revalidateIoDamage();
+    expect(port.damaged().map(d => d.reason)).toEqual(['unparsable']);
+    await expect(port.write(counterFile, { count: 2 })).rejects.toBeInstanceOf(StoreDamagedError);
+  });
+
+  test('a newer identical I/O marker on the same incarnation survives an older validation', async () => {
+    const { port, fs, path } = memoryStore({ initialDamage: [io] });
+    fs.seed(path('counter.json'), '{"format":2,"count":1}');
+    const info = fs.info.bind(fs);
+    const readTail = fs.readTail.bind(fs);
+    let calls = 0;
+    fs.info = async p => {
+      if (++calls === 3) {
+        fs.readTail = async () => {
+          throw new Error('one EIO');
+        };
+        await port.read(counterFile);
+        fs.readTail = readTail;
+      }
+      return await info(p);
+    };
+    await port.revalidateIoDamage();
+    expect(port.damaged()).toHaveLength(1);
+    expect(port.damaged()[0]?.reason).toBe('io');
+    expect(port.damaged()[0]).not.toBe(io);
+    await port.revalidateIoDamage();
+    expect(port.damaged()).toEqual([]);
+  });
+
+  test('a subsequent I/O error never downgrades structural damage into a recoverable marker', async () => {
+    const { port, fs, path } = memoryStore();
+    fs.seed(path('counter.json'), '{ broken');
+    await port.read(counterFile);
+    fs.readTail = async () => {
+      throw new Error('EIO');
+    };
+    await port.read(counterFile);
+    expect(port.damaged().map(d => d.reason)).toEqual(['unparsable']);
+    await port.revalidateIoDamage();
+    expect(port.damaged().map(d => d.reason)).toEqual(['unparsable']);
+  });
+});
+
 describe('StatePort: narrower damaged policy', () => {
   test('a damaged file with a narrower policy reads as empty, and the subsystem stays up', async () => {
     const events: string[] = [];
@@ -105,6 +281,238 @@ describe('StatePort: narrower damaged policy', () => {
     expect(port.damaged()).toEqual([]);
     expect(port.narrowed().map(d => d.reason)).toEqual(['schema']);
     expect(events).toEqual(['narrower:schema']);
+  });
+
+  test('the same damage is journaled once per file, however many looks find it, until it is repaired or rewritten', async () => {
+    const events: string[] = [];
+    const { port, fs, path } = memoryStore({ report: event => events.push(`${event.policy}:${event.damage.reason}`) });
+    fs.seed(path('sign-in-rules.json'), '{ not json');
+    for (let look = 0; look < 5; look += 1) {
+      await port.read(rulesFile);
+      await port.update(rulesFile, current => current ?? { rules: [] });
+    }
+    expect(events).toEqual(['narrower:unparsable']);
+    // Rewritten into another damage: that is a new fact, said once.
+    fs.seed(path('sign-in-rules.json'), '{"format":1,"rules":42}');
+    await port.read(rulesFile);
+    await port.read(rulesFile);
+    expect(events).toEqual(['narrower:unparsable', 'narrower:schema']);
+    // Repaired: the file reads as itself again, and a new damage is said once more.
+    fs.seed(path('sign-in-rules.json'), '{"format":1,"rules":[]}');
+    expect(await port.read(rulesFile)).toEqual({ ok: true, value: { rules: [] } });
+    // A successful read resets only the journal-note memory; a guarded write still owns repair.
+    expect(port.narrowed().map(d => d.reason)).toEqual(['schema']);
+    fs.seed(path('sign-in-rules.json'), '{ not json');
+    await port.read(rulesFile);
+    await port.read(rulesFile);
+    expect(events).toEqual(['narrower:unparsable', 'narrower:schema', 'narrower:unparsable']);
+  });
+
+  test('an io fault that recovered is journaled again when it returns: fault, success, the same fault is two notes', async () => {
+    const notes = (events: string[]) => events.filter(event => event === 'io');
+    // Every line-wise read of a narrower journal: each notes a fault and each must reset its note memory on a success.
+    const narrowLog = defineState({
+      name: 'nlog',
+      path: 'nlog.jsonl',
+      store: 'jsonl',
+      format: 1,
+      schema: z.strictObject({ count: z.number().int() }),
+      onDamaged: { narrower: 'reads as empty' },
+    });
+    const reads: Record<
+      string,
+      (port: ReturnType<typeof memoryStore>['port'], file: typeof narrowLog) => Promise<unknown>
+    > = {
+      records: async (port, file) => await port.records(file),
+      tail: async (port, file) => await port.tail(file, { maxBytes: 4096 }),
+      lines: async (port, file) => {
+        for await (const _ of port.lines(file)) void _;
+      },
+      range: async (port, file) => await port.range(file, { offset: 0, length: 4096 }),
+    };
+    for (const [name, look] of Object.entries(reads)) {
+      const events: string[] = [];
+      const { port, fs, path } = memoryStore({
+        files: [narrowLog],
+        report: event => events.push(event.damage.reason),
+      });
+      fs.seed(path('nlog.jsonl'), '{"format":1,"count":1}\n');
+      const good = {
+        readBytes: fs.readBytes,
+        readTail: fs.readTail,
+        readRange: fs.readRange,
+        streamBytes: fs.streamBytes,
+      };
+      const broken = async () => {
+        throw new Error('EIO: disk gone');
+      };
+      const fault = (on: boolean) => {
+        if (on) Object.assign(fs, { readBytes: broken, readTail: broken, readRange: broken, streamBytes: broken });
+        else Object.assign(fs, good);
+      };
+      const attempt = async () => {
+        try {
+          await look(port, narrowLog);
+        } catch {
+          // a subsystem-style refusal is not what this checks
+        }
+      };
+      fault(true);
+      await attempt();
+      await attempt();
+      expect([name, notes(events).length]).toEqual([name, 1]);
+      expect(port.narrowed().map(damage => damage.reason)).toEqual(['io']);
+      fault(false);
+      await attempt();
+      expect(port.narrowed().map(damage => damage.reason)).toEqual(['io']);
+      fault(true);
+      await attempt();
+      await attempt();
+      expect([name, notes(events).length]).toEqual([name, 2]);
+    }
+  });
+
+  for (const policy of ['subsystem', 'narrower'] as const) {
+    test(`an io marker never hides lingering structural ${policy} damage after read recovery`, async () => {
+      const file = defineState({
+        name: 'journal',
+        path: 'journal.jsonl',
+        store: 'jsonl',
+        format: 1,
+        schema: z.strictObject({ count: z.number().int() }),
+        onDamaged: policy === 'subsystem' ? 'subsystem' : { narrower: 'reads valid lines only' },
+      });
+      const io = damageOf('state/demo/journal.jsonl', 'io', 'disk gone');
+      const changed: number[] = [];
+      const { port, fs, path } = memoryStore({
+        files: [file],
+        ...(policy === 'subsystem' ? { initialDamage: [io] } : { initialNarrowed: [io] }),
+        changed: damages => changed.push(damages.length),
+      });
+      const bytes = '{"format":1,"count":1}\n{"format":1,"count":"bad"}\n';
+      fs.seed(path('journal.jsonl'), bytes);
+      // A successful read never erases the write guard, even when it only sees valid bytes.
+      expect((await port.range(file, { offset: 0, length: 23 }))?.lines).toHaveLength(1);
+      expect((policy === 'subsystem' ? port.damaged() : port.narrowed()).map(damage => damage.reason)).toEqual(['io']);
+      await expect(port.write(file, [{ count: 9 }] as never)).rejects.toBeInstanceOf(StoreDamagedError);
+      expect(fs.snapshot().get(path('journal.jsonl'))).toBe(bytes);
+      // Healthy bytes reset note memory, but the guard stays until a write validates the file.
+      const recovered = memoryStore({
+        files: [file],
+        ...(policy === 'subsystem' ? { initialDamage: [io] } : { initialNarrowed: [io] }),
+        changed: damages => changed.push(damages.length),
+      });
+      recovered.fs.seed(recovered.path('journal.jsonl'), '{"format":1,"count":1}\n');
+      await recovered.port.records(file);
+      expect(policy === 'subsystem' ? recovered.port.damaged() : recovered.port.narrowed()).toEqual([io]);
+      expect(changed).toEqual([]);
+      await recovered.port.write(file, [{ count: 2 }] as never);
+      expect(recovered.port.damaged()).toEqual([]);
+      expect(recovered.port.narrowed()).toEqual([]);
+    });
+
+    for (const method of ['records', 'tail', 'lines', 'range'] as const) {
+      test(`${method} preserves boot-detected structural ${policy} damage and refuses overwriting its bytes`, async () => {
+        const file = defineState({
+          name: 'journal',
+          path: 'journal.jsonl',
+          store: 'jsonl',
+          format: 1,
+          schema: z.strictObject({ count: z.number().int() }),
+          onDamaged: policy === 'subsystem' ? 'subsystem' : { narrower: 'reads valid lines only' },
+        });
+        const label = 'state/demo/journal.jsonl';
+        for (const [reason, bad] of [
+          ['unparsable', '{ broken'],
+          ['schema', '{"format":1,"count":"bad"}'],
+          ['no_format', '{"count":2}'],
+          ['lower_format', '{"format":0,"count":2}'],
+          ['higher_format', '{"format":2,"count":2}'],
+        ] as const) {
+          const damage = damageOf(label, reason);
+          const changed: number[] = [];
+          const { port, fs, path } = memoryStore({
+            files: [file],
+            ...(policy === 'subsystem' ? { initialDamage: [damage] } : { initialNarrowed: [damage] }),
+            changed: damages => changed.push(damages.length),
+          });
+          const bytes = `{"format":1,"count":1}\n${bad}\n`;
+          fs.seed(path('journal.jsonl'), bytes);
+          for (let look = 0; look < 3; look += 1) {
+            if (method === 'lines') {
+              const records = [];
+              for await (const record of port.lines(file)) records.push(record);
+              expect(records).toEqual([{ count: 1 }]);
+            } else if (method === 'range') {
+              // The good prefix alone cannot clear damage in bytes beyond the range.
+              expect((await port.range(file, { offset: 0, length: 23 }))?.lines).toHaveLength(1);
+            } else if (method === 'tail') {
+              expect((await port.tail(file, { maxBytes: 4096 })).records).toEqual([{ count: 1 }]);
+            } else {
+              expect((await port.records(file)).records).toEqual([{ count: 1 }]);
+            }
+            expect(policy === 'subsystem' ? port.damaged() : port.narrowed()).toEqual([damage]);
+            expect(changed).toEqual([]);
+          }
+          await expect(port.write(file, [{ count: 9 }] as never)).rejects.toBeInstanceOf(StoreDamagedError);
+          await expect(port.append(file, { count: 9 })).rejects.toBeInstanceOf(StoreDamagedError);
+          expect(fs.snapshot().get(path('journal.jsonl'))).toBe(bytes);
+          // Only a strict whole-file check can clear structural damage after the bytes are repaired.
+          fs.seed(path('journal.jsonl'), '{"format":1,"count":1}\n');
+          await port.write(file, [{ count: 9 }] as never);
+          expect(port.damaged()).toEqual([]);
+          expect(port.narrowed()).toEqual([]);
+        }
+      });
+    }
+  }
+
+  test('a successful collection verification preserves its existing write guard', async () => {
+    const file = defineState({ name: 'journals', path: 'journals/*.jsonl', store: 'jsonl', format: 1 });
+    const damage = damageOf('state/demo/journals/a.jsonl', 'io', 'disk gone');
+    const { port, fs, path } = memoryStore({ files: [file], initialDamage: [damage] });
+    fs.seed(path('journals/a.jsonl'), '{"format":1,"count":1}\n');
+    expect((await port.records(file, 'a')).records).toEqual([{ count: 1 }]);
+    expect(port.damaged()).toEqual([damage]);
+    fs.seed(path('journals/a.jsonl'), '{ broken\n');
+    await expect(port.write(file, [{ count: 9 }] as never, 'a')).rejects.toBeInstanceOf(StoreDamagedError);
+    expect(fs.snapshot().get(path('journals/a.jsonl'))).toBe('{ broken\n');
+  });
+
+  test('a successful database collection check preserves its damage marker', () => {
+    const file = defineState({ name: 'databases', path: 'databases/*.sqlite', store: 'sqlite', format: 1 });
+    const damage = damageOf('state/demo/databases/a.sqlite', 'io', 'disk gone');
+    const { port } = memoryStore({
+      files: [file],
+      initialDamage: [damage],
+      sqliteFiles: {
+        exists: () => false,
+        ensureDirectory: () => {
+          throw new Error('read-only check');
+        },
+        removeDatabase: () => {
+          throw new Error('read-only check');
+        },
+        setMode: () => {
+          throw new Error('read-only check');
+        },
+      },
+    });
+    expect(port.sqliteGrant(file, 'a').path).toEndWith('/databases/a.sqlite');
+    expect(port.damaged()).toEqual([damage]);
+  });
+
+  test('a subsystem damage is announced once as well: the host is told when it appears, not on every look', async () => {
+    const changed: number[] = [];
+    const events: string[] = [];
+    const { port, fs, path } = memoryStore({
+      report: event => events.push(event.damage.reason),
+      changed: damage => changed.push(damage.length),
+    });
+    fs.seed(path('counter.json'), 'nope');
+    for (let look = 0; look < 3; look += 1) await port.read(counterFile);
+    expect(events).toEqual(['unparsable']);
+    expect(changed).toEqual([1]);
   });
 
   test('a damaged file with the default policy damages the subsystem', async () => {
