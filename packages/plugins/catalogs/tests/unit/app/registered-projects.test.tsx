@@ -92,6 +92,13 @@ describe('catalogs#5 registered projects for the install sheet', () => {
     expect(await readRegisteredProjects(clientOf(() => [ROW]))).toEqual([{ name: 'ferretry', path: '/work/ferretry' }]);
   });
 
+  it('does not offer an archived project: it is hidden from the main list and takes no new ferret', async () => {
+    const archived = { ...ROW, id: '7a8d5c1e-0b0a-4c55-9d6e-2f1a3b4c5d6e', name: 'old-site', path: '/work/old-site' };
+    expect(
+      await readRegisteredProjects(clientOf(() => [ROW, { ...archived, archivedAt: '2026-12-17T10:00:00.000Z' }])),
+    ).toEqual([{ name: 'ferretry', path: '/work/ferretry' }]);
+  });
+
   it('offers the registered projects once read', async () => {
     const view = await mount(<Probe client={clientOf(() => [ROW])} />);
     try {

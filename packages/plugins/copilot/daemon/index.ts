@@ -1,16 +1,29 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { COPILOT_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
-import { copilotHarness } from './harness.ts';
+import { RuntimeIdSchema } from '@ferretry/plugin-runtimes/contract';
+import { copilotHarness, type CopilotChannelSource } from './harness.ts';
 import { copilotModels } from './lib/models.ts';
 
 export default implementDaemon(manifest, {
   build(ctx) {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(COPILOT_CONFIG) ?? {});
+    // How a NEW ferret's route is chosen: its runtime's `channel` (Runtimes' narrow cached read, never the catalog), resolved in `runnerFor`.
+    // GAP: Live replies has no hook to read yet, so it reads as on, as Runtimes' own Replies control does (replies-catalog source).
+    const channel: CopilotChannelSource = {
+      asked: async runtime => await ctx.uses.runtimes.current()?.channel(RuntimeIdSchema.parse(runtime)),
+      liveOn: () => true,
+    };
     return {
       hooks: {
-        'harnesses:copilot': copilotHarness(ctx.kernel, config, login =>
-          copilotModels(ctx.uses.logins.current(), login),
+        'harnesses:copilot': copilotHarness(
+          ctx.kernel,
+          config,
+          login => copilotModels(ctx.uses.logins.current(), login),
+          undefined,
+          undefined,
+          () => ctx.uses.acp.current(),
+          channel,
         ),
         'start.decide': async input => {
           if (input.harness !== 'copilot') return { allow: true };

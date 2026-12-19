@@ -15,9 +15,9 @@ import {
   OP_EFFECTS,
   type Op,
   type OutputGuard,
+  type RevealGrant,
   type Redaction,
   type RedactionScope,
-  type RevealGrant,
   type StatePort,
   type TargetRef,
 } from '@ferretry/kernel/contract';
@@ -66,14 +66,20 @@ const keyOf = (target: TargetRef): string => `${String(target.kind)}:${target.ke
 /** The state a holds implementation under test can be put in, per target. */
 export interface HoldsSubject {
   readonly holds: InputHolds;
-  /** A terminal in quarantine after a secret was typed into it. */
-  quarantine(target: TargetRef): void;
-  /** A page hold; `onHeldDocument` false once the page loaded a new document inside the window. */
-  pageHold(target: TargetRef, options: { readonly onHeldDocument: boolean; readonly untilMovedOn?: boolean }): void;
+  /**
+   * A read hold on a terminal, as the kernel's seam can express one (`refused: 'quarantined'`). Optional: the shipped
+   * holds take none (no lock after an answer), so only an implementation that models one is asked its rows.
+   */
+  quarantine?(target: TargetRef): void;
+  /** An audited "Show anyway" for one target, for an implementation that models a read hold. */
+  reveal?(target: TargetRef): RevealGrant;
+  /**
+   * A page hold; `onHeldDocument` false once the page loaded a new document inside the window. Optional: the shipped
+   * holds take none (no lock after an answer), so only an implementation that models one is asked its page-hold rows.
+   */
+  pageHold?(target: TargetRef, options: { readonly onHeldDocument: boolean; readonly untilMovedOn?: boolean }): void;
   /** A pending input card; `codeOnly` when every field is a `code`. */
   pendingCard(target: TargetRef, options: { readonly codeOnly: boolean }): void;
-  /** An audited "Show anyway" for one target (minted by Vault only). */
-  reveal(target: TargetRef): RevealGrant;
 }
 
 interface TargetHolds {
@@ -136,7 +142,7 @@ export class FakeInputHolds implements InputHolds, HoldsSubject {
       const codeTypes = state.pending.codeOnly && (op === 'keys' || op === 'type');
       if (!codeTypes) answers.push({ refused: 'input_pending' });
     }
-    // row 3: a quarantined terminal refuses every read for the ferret and owner-tools; a viewer needs a reveal.
+    // row 3: a held terminal refuses every read for the ferret and owner-tools; a viewer needs a reveal.
     if (state.quarantined === true && (reads || pictures)) {
       const revealed =
         actor === 'owner-viewer' &&
@@ -156,18 +162,8 @@ export class FakeInputHolds implements InputHolds, HoldsSubject {
 
 const refused = (decision: HoldDecision): boolean => typeof decision === 'object';
 
-/**
- * The question the act runner asks of the holds: `prepare` when they have one (a fresh read of what a page shows), then
- * `decide` with nothing between them. A conformance case asks it the same way for every implementation.
- */
-async function ask(
-  holds: InputHolds & { prepare?(target: TargetRef, op: Op, actor: Actor): Promise<void> },
-  target: TargetRef,
-  op: Op,
-  actor: Actor,
-  reveal?: RevealGrant,
-): Promise<HoldDecision> {
-  await holds.prepare?.(target, op, actor);
+/** The question the act runner asks of the holds. A conformance case asks it the same way for every implementation. */
+function ask(holds: InputHolds, target: TargetRef, op: Op, actor: Actor, reveal?: RevealGrant): HoldDecision {
   return holds.decide(target, op, actor, reveal);
 }
 
@@ -176,87 +172,96 @@ export function inputHoldsConformance(name: string, make: () => HoldsSubject): v
   const pane = targetRef('terminal', '%1');
   const page = targetRef('page', 'p1');
   describe(`input holds conformance: ${name}`, () => {
-    test('a target with no hold allows every op for the ferret', async () => {
+    test('a target with no hold allows every op for the ferret', () => {
       const subject = make();
-      for (const op of Object.keys(OP_EFFECTS) as Op[])
-        expect(await ask(subject.holds, page, op, 'ferret')).toBe('allow');
+      for (const op of Object.keys(OP_EFFECTS) as Op[]) expect(ask(subject.holds, page, op, 'ferret')).toBe('allow');
     });
-    test('an op not in OP_EFFECTS is refused', async () => {
-      expect(await ask(make().holds, page, 'teleport' as Op, 'ferret')).toEqual({ refused: 'unknown_op' });
+    test('an op not in OP_EFFECTS is refused', () => {
+      expect(ask(make().holds, page, 'teleport' as Op, 'ferret')).toEqual({ refused: 'unknown_op' });
     });
-    test('a pending card with a non-code field refuses every ferret write, allows reads (I52)', async () => {
+    test('a pending card with a non-code field refuses every ferret write, allows reads (I52)', () => {
       const subject = make();
       subject.pendingCard(page, { codeOnly: false });
       for (const op of ['keys', 'type', 'press', 'fill', 'script', 'navigate', 'open', 'close'] as const)
-        expect(refused(await ask(subject.holds, page, op, 'ferret'))).toBe(true);
-      expect(await ask(subject.holds, page, 'read', 'ferret')).toBe('allow');
-      expect(await ask(subject.holds, page, 'type', 'owner-input')).toBe('allow');
+        expect(refused(ask(subject.holds, page, op, 'ferret'))).toBe(true);
+      expect(ask(subject.holds, page, 'read', 'ferret')).toBe('allow');
+      expect(ask(subject.holds, page, 'type', 'owner-input')).toBe('allow');
     });
-    test('a pending card with a non-code field refuses the owner’s tools, the warden and the viewer too — only the owner’s own input passes (I119)', async () => {
+    test('a pending card with a non-code field refuses the owner’s tools, the warden and the viewer too — only the owner’s own input passes (I119)', () => {
       const subject = make();
       subject.pendingCard(page, { codeOnly: false });
       for (const actor of ['owner-tools', 'warden', 'owner-viewer'] as const)
         for (const op of ['keys', 'type', 'press', 'fill', 'script', 'navigate', 'open', 'close'] as const)
-          expect(await ask(subject.holds, page, op, actor)).toEqual({ refused: 'input_pending' });
+          expect(ask(subject.holds, page, op, actor)).toEqual({ refused: 'input_pending' });
       for (const actor of ['owner-tools', 'warden'] as const)
-        expect(await ask(subject.holds, page, 'read', actor)).toBe('allow');
+        expect(ask(subject.holds, page, 'read', actor)).toBe('allow');
       for (const op of ['keys', 'type', 'press', 'fill', 'script', 'navigate', 'open', 'close'] as const)
-        expect(await ask(subject.holds, page, op, 'owner-input')).toBe('allow');
+        expect(ask(subject.holds, page, op, 'owner-input')).toBe('allow');
     });
-    test('a code-only card lets terminal_send and browser_type through, and only those (I32)', async () => {
+    test('a code-only card lets terminal_send and browser_type through, and only those (I32)', () => {
       const subject = make();
       subject.pendingCard(page, { codeOnly: true });
-      expect(await ask(subject.holds, page, 'type', 'ferret')).toBe('allow');
-      expect(await ask(subject.holds, page, 'keys', 'ferret')).toBe('allow');
+      expect(ask(subject.holds, page, 'type', 'ferret')).toBe('allow');
+      expect(ask(subject.holds, page, 'keys', 'ferret')).toBe('allow');
       for (const op of ['press', 'fill', 'script', 'navigate', 'open', 'close'] as const)
-        expect(refused(await ask(subject.holds, page, op, 'ferret'))).toBe(true);
+        expect(refused(ask(subject.holds, page, op, 'ferret'))).toBe(true);
     });
-    test('a quarantined terminal refuses reads for the ferret and owner-tools, still takes keys (I72)', async () => {
+    test('nothing is quarantined: a terminal with no card refuses no read, wait or stream to anyone (I72, owner 2026-12-17)', () => {
       const subject = make();
+      for (const actor of ['ferret', 'warden', 'owner-tools', 'owner-viewer'] as const)
+        for (const op of ['read', 'wait', 'stream', 'keys'] as const)
+          expect(ask(subject.holds, pane, op, actor)).toBe('allow');
+    });
+    test('a read hold on a terminal the seam can express refuses reads for the ferret and owner-tools, still takes keys', () => {
+      const subject = make();
+      if (subject.quarantine === undefined) return;
       subject.quarantine(pane);
-      expect(await ask(subject.holds, pane, 'read', 'ferret')).toEqual({ refused: 'quarantined' });
-      expect(await ask(subject.holds, pane, 'wait', 'owner-tools')).toEqual({ refused: 'quarantined' });
-      expect(await ask(subject.holds, pane, 'keys', 'ferret')).toBe('allow');
+      expect(ask(subject.holds, pane, 'read', 'ferret')).toEqual({ refused: 'quarantined' });
+      expect(ask(subject.holds, pane, 'wait', 'owner-tools')).toEqual({ refused: 'quarantined' });
+      expect(ask(subject.holds, pane, 'keys', 'ferret')).toBe('allow');
     });
-    test('the viewer stream of a quarantined terminal needs an audited reveal (I77)', async () => {
+    test('the viewer stream of a held terminal needs a reveal', () => {
       const subject = make();
+      if (subject.quarantine === undefined || subject.reveal === undefined) return;
       subject.quarantine(pane);
-      expect(refused(await ask(subject.holds, pane, 'stream', 'owner-viewer'))).toBe(true);
-      expect(await ask(subject.holds, pane, 'stream', 'owner-viewer', subject.reveal(pane))).toBe('allow');
+      expect(refused(ask(subject.holds, pane, 'stream', 'owner-viewer'))).toBe(true);
+      expect(ask(subject.holds, pane, 'stream', 'owner-viewer', subject.reveal(pane))).toBe('allow');
     });
-    test('a page hold on the held document refuses reads, script and pictures; writes are allowed (I117)', async () => {
+    test('a page hold on the held document refuses reads, script and pictures; writes are allowed (I117)', () => {
       const subject = make();
+      if (subject.pageHold === undefined) return;
       subject.pageHold(page, { onHeldDocument: true });
       for (const op of ['read', 'wait', 'script', 'picture', 'stream'] as const)
-        expect(refused(await ask(subject.holds, page, op, 'ferret'))).toBe(true);
-      expect(refused(await ask(subject.holds, page, 'read', 'owner-tools'))).toBe(true);
+        expect(refused(ask(subject.holds, page, op, 'ferret'))).toBe(true);
+      expect(refused(ask(subject.holds, page, 'read', 'owner-tools'))).toBe(true);
       for (const op of ['type', 'press', 'fill', 'navigate', 'open', 'close'] as const)
-        expect(await ask(subject.holds, page, op, 'ferret')).toBe('allow');
+        expect(ask(subject.holds, page, op, 'ferret')).toBe('allow');
     });
-    test('after a new document reads are masked, pictures still refused (except until-moved-on) (I116)', async () => {
+    test('after a new document reads are masked, pictures still refused (except until-moved-on) (I116)', () => {
       const subject = make();
+      if (subject.pageHold === undefined) return;
       subject.pageHold(page, { onHeldDocument: false });
-      expect(await ask(subject.holds, page, 'read', 'ferret')).toBe('allow-masked');
-      expect(await ask(subject.holds, page, 'script', 'ferret')).toBe('allow-masked');
-      expect(refused(await ask(subject.holds, page, 'picture', 'ferret'))).toBe(true);
+      expect(ask(subject.holds, page, 'read', 'ferret')).toBe('allow-masked');
+      expect(ask(subject.holds, page, 'script', 'ferret')).toBe('allow-masked');
+      expect(refused(ask(subject.holds, page, 'picture', 'ferret'))).toBe(true);
       const moved = make();
-      moved.pageHold(page, { onHeldDocument: false, untilMovedOn: true });
-      expect(await ask(moved.holds, page, 'picture', 'ferret')).toBe('allow');
+      moved.pageHold?.(page, { onHeldDocument: false, untilMovedOn: true });
+      expect(ask(moved.holds, page, 'picture', 'ferret')).toBe('allow');
     });
-    test('worked cases: rows that match together answer the most restrictive', async () => {
+    test('worked cases: rows that match together answer the most restrictive', () => {
       const a = make();
       a.pendingCard(page, { codeOnly: true });
-      a.pageHold(page, { onHeldDocument: true });
-      expect(await ask(a.holds, page, 'type', 'ferret')).toBe('allow'); // rows 2 and 4: type has no reads
-      expect(refused(await ask(a.holds, page, 'read', 'ferret'))).toBe(true); // rows 2 and 4
+      a.pageHold?.(page, { onHeldDocument: true });
+      expect(ask(a.holds, page, 'type', 'ferret')).toBe('allow'); // rows 2 and 3: type has no reads
+      expect(refused(ask(a.holds, page, 'read', 'ferret'))).toBe(a.pageHold !== undefined); // rows 2 and 3
       const b = make();
       b.pendingCard(pane, { codeOnly: true });
-      b.quarantine(pane);
-      expect(await ask(b.holds, pane, 'keys', 'ferret')).toBe('allow'); // rows 2 and 3
-      expect(refused(await ask(b.holds, pane, 'read', 'ferret'))).toBe(true);
+      b.quarantine?.(pane);
+      expect(ask(b.holds, pane, 'keys', 'ferret')).toBe('allow'); // rows 2 and 3
+      expect(refused(ask(b.holds, pane, 'read', 'ferret'))).toBe(b.quarantine !== undefined);
       const c = make();
       c.pendingCard(page, { codeOnly: false });
-      expect(refused(await ask(c.holds, page, 'type', 'ferret'))).toBe(true); // rows 1 and 5
+      expect(refused(ask(c.holds, page, 'type', 'ferret'))).toBe(true); // rows 1 and 5
     });
   });
 }

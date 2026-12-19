@@ -13,6 +13,7 @@
 import { z } from 'zod';
 import { RecordedHarnessKeySchema } from '@ferretry/core-ferrets/contract';
 import { looksLikeRawSecret, RAW_SECRET_FIX, RAW_SECRET_MESSAGE } from './raw-secret.ts';
+import { McpApproveTrustSchema, McpTrustScopeSchema } from './trust-wire.ts';
 import { McpWrapperStatusSchema } from './wrapper.ts';
 
 // ─── foreign pieces, inlined ─────────────────────────────────────────────────────────────────────────────────────
@@ -428,11 +429,17 @@ export const McpApprovePreviewSchema = z.strictObject({
   /** The project folder the approval is for. */
   root: z.string().min(1),
   digest: z.string().regex(/^[0-9a-f]{64}$/u),
+  /** Which repository this is and which scopes of trust the tap offers (docs/mcp-scopes.md › Trust scopes). */
+  trust: McpApproveTrustSchema,
 });
 export type McpApprovePreview = z.infer<typeof McpApprovePreviewSchema>;
 
 export const McpApproveRequestSchema = McpApprovePreviewRequestSchema.extend({
   digest: z.string().regex(/^[0-9a-f]{64}$/u),
+  /** How wide the approval is. Left out, the approval goes into the scope that already covers this repository (refused when none does). */
+  scope: McpTrustScopeSchema.optional(),
+  /** Whether the approved digest is good in the scope's other branches, worktrees and clones. Left out: on. */
+  rides: z.boolean().optional(),
 });
 export type McpApproveRequest = z.infer<typeof McpApproveRequestSchema>;
 
@@ -442,6 +449,10 @@ export const McpApprovedSchema = z.strictObject({
   approval: McpApprovalSchema,
   awaitingTrust: z.boolean(),
   changed: z.boolean(),
+  /** The scope the approval went into. */
+  scope: McpTrustScopeSchema,
+  /** The organization scope only: adding an organization to the allowlist waits for the owner's confirm, so nothing runs yet. */
+  orgHeld: z.boolean().optional(),
 });
 export type McpApproved = z.infer<typeof McpApprovedSchema>;
 
