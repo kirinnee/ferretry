@@ -97,6 +97,7 @@ export function ProjectCard({
   onNavigate,
   group,
   now = 0,
+  folderMissing = false,
   pinned = false,
   onTogglePin,
   onCopySettings,
@@ -112,6 +113,8 @@ export function ProjectCard({
   readonly group?: ProjectGroup | undefined;
   /** The clock a greyed chip's age is read against. */
   readonly now?: number;
+  /** The folder this card was registered at is not on this machine now (the project's page offers to point at the new one). */
+  readonly folderMissing?: boolean;
   /** This device pins it: the card says so, and the pin button unpins. */
   readonly pinned?: boolean;
   /** Pins or unpins it on this device. Absent, the card draws no pin button. */
@@ -150,6 +153,13 @@ export function ProjectCard({
           )}
         </h3>
         <p className="fy-pc__meta">{projectCardMeta(project, activeFerrets)}</p>
+        {folderMissing && (
+          <p className="fy-pc__meta">
+            <span className="kt-badge" data-tone="warn" data-project-folder-missing="">
+              Folder not found
+            </span>
+          </p>
+        )}
         {group !== undefined && showsChips(group) ? (
           <MachineChips group={group} now={now} onNavigate={onNavigate} />
         ) : null}

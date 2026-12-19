@@ -91,6 +91,12 @@ export const VoiceConfigSchema = z.strictObject({
    * word cuts it even when the speech detector heard nothing. Off (or the model not installed) is today's path alone, exactly.
    */
   keywordSpotter: z.boolean().default(true),
+  /**
+   * Whether voice mode repairs a turn's misheard names and files from the last messages of the ferret's conversation ("parakeet session dot ts"
+   * becomes parakeet-session.ts when that file was just discussed). It only moves a word toward one already in the conversation, never to one that
+   * is not, and never touches everyday English. Off is the product glossary alone, exactly.
+   */
+  contextTerms: z.boolean().default(true),
   postProcessing: z
     .strictObject({
       provider: VoicePostProcessorSchema.default('off'),
