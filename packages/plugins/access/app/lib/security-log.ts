@@ -184,6 +184,7 @@ const CAPABILITY_WORDS = {
   pairing: 'device pairing',
   secrets: 'secrets',
   sharing: 'sharing',
+  device: 'phone screens',
 } as const;
 
 /** `fleet.use,terminal.configure` → "agent fleet (use), session terminals (configure)". */

@@ -63,6 +63,7 @@ const CAPABILITY_NOUNS: Readonly<Record<CapabilityName, string>> = {
   secrets: 'the secret store',
   sharing: 'catalog sharing',
   voice: 'speech and voice',
+  device: 'phone screens on workers',
 };
 
 export const capabilityNoun = (capability: CapabilityName): string => CAPABILITY_NOUNS[capability];
@@ -78,6 +79,7 @@ const CAPABILITY_LABELS: Readonly<Record<CapabilityName, string>> = {
   secrets: 'Secrets',
   sharing: 'Sharing',
   voice: 'Voice',
+  device: 'Phone screens',
 };
 
 export const capabilityLabel = (capability: CapabilityName): string => CAPABILITY_LABELS[capability];
@@ -99,6 +101,7 @@ const USE_ACTS: Readonly<Record<CapabilityName, string>> = {
   secrets: 'run a command with a stored secret',
   sharing: 'manage or export a shared catalog',
   voice: 'use speech on this machine',
+  device: 'view or drive a phone screen',
 };
 
 /**
@@ -165,6 +168,8 @@ const CAPABILITY_REACH: Readonly<Record<CapabilityName, string>> = {
     'Making catalogs of this machine’s skills and MCP setups and exporting them as signed files, which makes this machine vouch for what they hold. Sharing with named people comes in a later update.',
   voice:
     'Installing and removing the speech engine on this machine (a download of about 700 MB), and turning speech into text and finding voice in audio with it.',
+  device:
+    'Seeing a worker’s phone screen, tapping and typing on it, and (configure) managing the phones a worker offers. A phone can hold signed-in apps, so this is as broad as the browser.',
 };
 
 export const capabilityReach = (capability: CapabilityName): string => CAPABILITY_REACH[capability];
@@ -360,6 +365,8 @@ const CAPABILITY_WEIGHTS: Readonly<Record<CapabilityName, AccessWeight>> = {
   sharing: 'moderate',
   // Downloads a large pinned model onto the host disk and holds about 2 GB of memory while it runs, but reaches nothing else.
   voice: 'narrow',
+  // Drives a real phone on a worker, which holds whatever apps and sign-ins that phone holds: the same tier as the browser.
+  device: 'moderate',
 };
 
 export const capabilityWeight = (capability: CapabilityName): AccessWeight => CAPABILITY_WEIGHTS[capability];
