@@ -216,7 +216,7 @@ export const PhoneApprovalAgentViewSchema = z
 /** @public I195 the ferret-facing view the guarantee test checks: the number is never in it */
 export type PhoneApprovalAgentView = z.infer<typeof PhoneApprovalAgentViewSchema>;
 
-/** What a card, the agenda subject and the push say: built by {@link phoneApprovalWords}, and by nothing else. */
+/** What a card and the agenda subject say (the push says nothing of this: it is plain): built by {@link phoneApprovalWords}, and by nothing else. */
 export interface PhoneApprovalWords {
   /** The card's heading. */
   readonly title: string;
@@ -243,18 +243,12 @@ export interface PhoneApprovalWords {
   readonly subject: string;
   /** The agenda item's `why`, by place only like {@link subject}: "Your account on company.okta.com." */
   readonly agendaWhy: string;
-  /**
-   * The push's body: the number first when there is one (owner decision !A171), else where to look for it. A sign-in
-   * Ferretry doesn't know is never named by its host here: the ferret chose that host by navigating, and a lock screen
-   * shows it with no card around it.
-   */
-  readonly push: string;
 }
 
 /** What a card says under a number read from the element the ferret pointed at. */
 const PHONE_APPROVAL_POINTED_SOURCE = 'Read from the element the ferret pointed at, on this sign-in page.';
 
-/** The heading of every approve-on-phone card and push: no ferret's push may read as it (`agendaNotificationTitle`). */
+/** The heading of every approve-on-phone card. The PUSH says something else, and plain: `REQUEST_PUSH_TITLE` (owner ruling 17 Dec 2026, reversing !A171). */
 export const PHONE_APPROVAL_TITLE = 'Approve on your phone';
 
 /** The line every approve-on-phone card carries. */
@@ -323,13 +317,6 @@ export function phoneApprovalWords(
   const pointed = number?.from === 'pointed';
   const placed = known === undefined ? who : `your account ${place}`;
   const subject = cut(`Approve on your phone: ${placed}`, MAX_AGENDA_SUBJECT_LENGTH);
-  // The push names the place, never the account; a sign-in it doesn't know without its host. It says when the ferret
-  // chose the element.
-  const pushWho = known === undefined ? "a sign-in Ferretry doesn't know" : placed;
-  const push =
-    numberLine !== undefined
-      ? `${numberLine}${pointed ? ' (read where the ferret pointed)' : ''}: ${pushWho}`
-      : `Approve on your phone: ${pushWho} — ${terminal ? 'check the terminal' : 'open for the number'}`;
   return {
     title: PHONE_APPROVAL_TITLE,
     who,
@@ -340,6 +327,5 @@ export function phoneApprovalWords(
     warning: PHONE_APPROVAL_WARNING,
     subject,
     agendaWhy: cut(`${placed.charAt(0).toUpperCase()}${placed.slice(1)}.`, MAX_AGENDA_SUBJECT_LENGTH),
-    push: cut(push, MAX_AGENDA_SUBJECT_LENGTH),
   };
 }

@@ -1,3 +1,4 @@
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { SealedDocumentDef, SealedDocumentHandle, SealedDocumentsApi } from '@ferretry/core-vault/contract';
@@ -131,7 +132,7 @@ async function host(
   ferrets.add({ id: ferretId('f1'), folder: '/work/app' });
   return await testHost({
     plugins: [mcp],
-    fakes: { ferrets, vault: new FakeVault(), sealed: new PersistentSealedDocuments() },
+    fakes: { asks: new StubAsksV2(), ferrets, vault: new FakeVault(), sealed: new PersistentSealedDocuments() },
     config: {
       mcp: options.config ?? {
         linear: { url: `${MCP}/mcp`, auth: 'oauth' },

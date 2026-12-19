@@ -253,7 +253,7 @@ export function voiceSurfaces(client: PluginClient, options: VoiceSurfaceOptions
       <>
         <AutoReadChip onStop={handle.stop} reading={handle.reading} />
         {/* What the machine hears while the person talks: grey, at the bottom of the chat, until the real message lands. */}
-        <LiveDraftBubbles drafts={voiceModeState.drafts ?? []} ferretId={subject} rows={rows} />
+        <LiveDraftBubbles drafts={voiceModeState.drafts ?? []} ferretId={subject} rows={rows} sends={sends} />
       </>
     );
   }

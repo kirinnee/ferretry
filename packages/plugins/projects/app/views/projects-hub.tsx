@@ -37,6 +37,7 @@ import { useEffect, useState } from 'react';
 import type { SuggestionStopReason } from '../../contract/index.ts';
 import type { ProjectGroup } from '../lib/machine-groups.ts';
 import { projectPath } from '../lib/paths.ts';
+import { pinKey, pinnedFirst } from '../features/project-switch/switch-model.ts';
 import type { SuggestedRow } from '../lib/suggestions-model.ts';
 import type { ProjectsSlice } from '../lib/projects-store.ts';
 import { CreateProjectFlow } from '../features/create-project/create-project-flow.tsx';
@@ -46,6 +47,7 @@ import { activeProjectFerrets, type FerretRow, projectFerrets } from '../lib/fer
 import { archivedCount, inView, type ProjectsView } from '../features/archive/archive-model.ts';
 import { BringBackOffer } from '../features/archive/bring-back-offer.tsx';
 import { AddProjectForm } from './add-project-form.tsx';
+import { useMissingFolders } from '../features/move-folder/use-missing-folders.ts';
 import { CopySettingsHost, offersCopy } from '../features/settings-copy/copy-section.tsx';
 import { ProjectCard } from './project-card.tsx';
 import { ProjectSuggestions } from './project-suggestions.tsx';
@@ -108,6 +110,8 @@ interface ProjectsHubProps {
   readonly client?: ProjectsClient;
   /** Git accounts' connect card for the flow, when this machine has it. */
   readonly connectAccount?: ProjectsConnectAccount;
+  /** This device's pins (project keys) and the act of pinning or unpinning one. Absent, the cards draw no pin button. */
+  readonly pins?: { readonly keys: readonly string[]; readonly toggle: (key: string) => void };
   /** Whether the add form starts open (a caller that came to add a project: the first-run stepper's "Create a project"). */
   readonly initiallyOpen?: boolean;
 }
@@ -203,6 +207,7 @@ export function ProjectsHub({
   now,
   client,
   connectAccount,
+  pins,
   initiallyOpen = false,
 }: ProjectsHubProps) {
   const [draft, setDraft] = useState<ProjectRegistrationDraft>(emptyProjectRegistrationDraft);
@@ -232,7 +237,27 @@ export function ProjectsHub({
   const archivedN = archivedCount(rows);
   // The filter is gone once nothing is archived, so a reader is never left looking at an empty Archived view.
   const showing: ProjectsView = archivedN === 0 ? 'active' : view;
-  const listed = inView(rows, showing);
+  // This machine's own rows whose folder is gone: the row says so, and its page offers to point at the new folder.
+  const missingFolders = useMissingFolders(
+    client,
+    rows.filter(row => row.here).map(row => row.project),
+  );
+  // Any machine's pin pins the grouped row; its board and main link still open their own machine.
+  const keysOf = (row: ListedProject): readonly string[] =>
+    row.group === undefined
+      ? [pinKey(daemon ?? '', row.project.id)]
+      : row.group.chips.map(chip => pinKey(chip.daemon, chip.project.id));
+  const pinPlace = (row: ListedProject): number => pins?.keys.findIndex(key => keysOf(row).includes(key)) ?? -1;
+  const toggleRow = (row: ListedProject): void => {
+    if (pins === undefined) return;
+    const pinned = pins.keys.filter(key => keysOf(row).includes(key));
+    if (pinned.length > 0) {
+      for (const key of pinned) pins.toggle(key);
+    } else {
+      pins.toggle(pinKey(row.group?.primary.daemon ?? daemon ?? '', row.project.id));
+    }
+  };
+  const listed = pinnedFirst(inView(rows, showing), pinPlace);
   const loading = slice.status === 'idle' || slice.status === 'loading';
 
   const submit = (request: RegisterProjectRequest): void => {
@@ -413,9 +438,12 @@ export function ProjectsHub({
                     href={rowHref(group, project.id, projectHref)}
                     key={key}
                     onNavigate={onNavigate}
+                    folderMissing={here && missingFolders.has(project.id)}
                     project={project}
                     group={group}
                     now={now}
+                    pinned={pinPlace({ key, project, group, here }) >= 0}
+                    onTogglePin={pins === undefined ? undefined : () => toggleRow({ key, project, group, here })}
                     onCopySettings={
                       client !== undefined && offersCopy(group, daemon) && group !== undefined
                         ? () => setCopying(group)

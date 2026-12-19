@@ -21,7 +21,7 @@ The detailed contracts live elsewhere. This page links to them and does not repl
 - **Loosening any security setting only works at the machine**, with the `fy` command.
 - **Each machine is separate.** A hacked machine can't sign in to your other machines.
 - **The 5.0 daemon keeps moved private files private across restarts.** Its whole-home fence checks every open;
-  [the kernel fence design](design/kernel-fence.md) explains the scoped openings, copy masks and remaining limits.
+  [the kernel fence design](design/kernel-fence.md) explains the scoped openings, copy masks and remaining limits. Where an overlay filesystem renumbers its folders the fence refuses any walk through a folder of that overlay instead of trusting a stale pin ([why](design/kernel-fence.md#folders-that-change-their-inode-number)).
 - **The real weak spots** are a hacked computer, code running inside the app while a machine is
   unlocked, and a hacked web deploy the first time you open the app. They are listed honestly
   [below](#what-this-does-not-protect).

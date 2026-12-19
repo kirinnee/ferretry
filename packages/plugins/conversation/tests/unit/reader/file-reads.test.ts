@@ -90,6 +90,12 @@ class Disk {
     this.#current = { token: `file-${String(this.#opened)}`, bytes: bytesOf(lines) };
   }
 
+  /** A file of exactly these bytes, which a test may leave unfinished or dirty. */
+  putBytes(bytes: Uint8Array): void {
+    this.#opened += 1;
+    this.#current = { token: `file-${String(this.#opened)}`, bytes };
+  }
+
   clear(): void {
     this.#current = undefined;
   }
@@ -390,5 +396,39 @@ describe('a ferret’s transcript read from the harness bytes', () => {
     at += 5_000;
     await routes[LOGS](call());
     expect(disk.handles.length).toBe(opened + 1);
+  });
+
+  describe('a safety read of a transcript longer than one read step', () => {
+    const MiB = 1024 * 1024;
+    /** Nine 1 MiB records, then a few small ones: past 8 MiB, yet its last 2 MiB holds fewer than 200 records. */
+    const sparse = (): string[] => [
+      ...Array.from({ length: 9 }, (_, n) => user(n + 10, 'x'.repeat(MiB))),
+      user(30, 'please wait'),
+      assistantWithTool(31, 'thinking', 'waiting', 'sleep 600'),
+    ];
+    const asked = async (disk: Disk) => await reader(disk).reads.transcriptEvents('lead', 200, true);
+
+    test('is answered when the sparse tail is clean: the window is read whole in one step', async () => {
+      const disk = new Disk();
+      disk.put(sparse());
+
+      const answer = await asked(disk);
+
+      expect(JSON.stringify(answer.events)).toContain('sleep 600');
+    });
+
+    test('is still refused when the tail ends in a record that is not finished', async () => {
+      const disk = new Disk();
+      disk.putBytes(new TextEncoder().encode(`${sparse().join('\n')}\n{"type":"user","uuid":"u-cut"`));
+
+      expect(await asked(disk).catch((error: unknown) => error)).toMatchObject({ failure: 'transcript_unreadable' });
+    });
+
+    test('is still refused when a record inside the window cannot be parsed', async () => {
+      const disk = new Disk();
+      disk.put([...sparse(), '{not json', user(40, 'after')]);
+
+      expect(await asked(disk).catch((error: unknown) => error)).toMatchObject({ failure: 'transcript_unreadable' });
+    });
   });
 });
