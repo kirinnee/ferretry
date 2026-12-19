@@ -93,7 +93,13 @@ export interface AsksServiceDeps {
   /** Who is in whose lineage and who the Warden started: what a ferret's SEARCH is judged by (the per-ferret board reads' rule). Absent: a ferret's search finds nothing. */
   readonly reach?: FerretReach;
   /** `after` is the kernel clock's timer (a cancel is returned): the apply deadline never reads a global timer. */
-  readonly clock: { now(): string; nowMs(): number; after(delayMs: number, fn: () => void): () => void };
+  readonly clock: {
+    now(): string;
+    nowMs(): number;
+    after(delayMs: number, fn: () => void): () => void;
+    /** One turn of the event loop between index batches (the kernel clock's `sleep(0)`), lent to the search index job. */
+    yieldToLoop?(): Promise<void>;
+  };
   readonly publish: {
     answered(payload: { readonly ask: AskId; readonly answerId: AnswerId; readonly raiser: string }): void;
     changed(payload: { readonly ask: AskId }): void;

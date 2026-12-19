@@ -23,8 +23,10 @@ export interface AskIndexJobDeps {
   readonly mask: IndexMask;
   readonly clock: {
     nowMs(): number;
-    /** The kernel clock's timer: the turn of the event loop that gives the worker back between batches. */
+    /** The kernel clock's timer: the one retry after a failed job, and the turn between batches when no `yieldToLoop` is lent. */
     after(delayMs: number, fn: () => void): () => void;
+    /** One turn of the event loop between index batches (the kernel clock's `sleep(0)`); without it the job waits on a 0 ms `after`. */
+    yieldToLoop?(): Promise<void>;
   };
   readonly warn?: (message: string) => void;
 }
@@ -138,7 +140,7 @@ export class AskIndexJob {
       await this.deps.store.writeIndex(
         taken.flatMap(({ id, ver }) => askIndexStatements(id, ver, raw.get(id), masked.get(id))),
       );
-      await new Promise<void>(resolve => this.deps.clock.after(0, resolve));
+      await this.#turn();
     }
   }
 
@@ -155,9 +157,16 @@ export class AskIndexJob {
       if (first === undefined || last === undefined) break;
       await this.deps.store.writeIndex([askReseedChunk(first.id, last.id)]);
       after = last.id;
-      await new Promise<void>(resolve => this.deps.clock.after(0, resolve));
+      await this.#turn();
     }
     await this.deps.store.writeIndex([askVersionStatement(version)]);
+  }
+
+  /** Gives the worker and the event loop back between batches: the lent `yieldToLoop` when there is one, else a 0 ms timer. */
+  async #turn(): Promise<void> {
+    const { clock } = this.deps;
+    if (clock.yieldToLoop !== undefined) return await clock.yieldToLoop();
+    await new Promise<void>(resolve => this.deps.clock.after(0, resolve));
   }
 
   /**
