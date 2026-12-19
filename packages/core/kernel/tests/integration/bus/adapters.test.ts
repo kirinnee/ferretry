@@ -65,6 +65,77 @@ describe('a message port', () => {
 });
 
 describe('stdio pipes', () => {
+  for (const side of ['input', 'output'] as const) {
+    test(`an ${side} error closes the link once, with errors still handled after teardown`, () => {
+      // Arrange: the observers let the broken implementation fail an assertion instead of crashing the test runner.
+      const input = new EventEmitter();
+      const output = new FakeOutput();
+      input.on('error', () => undefined);
+      output.on('error', () => undefined);
+      const subject = stdioLink(input as never, output);
+      let closed = 0;
+      const stop = subject.onClose(() => {
+        closed += 1;
+        subject.close();
+      });
+
+      // Act
+      (side === 'input' ? input : output).emit('error', new Error('broken pipe'));
+      stop();
+      input.emit('error', new Error('late read failure'));
+      output.emit('error', new Error('late flush failure'));
+      input.emit('end');
+      input.emit('close');
+      output.emit('close');
+
+      // Assert
+      expect(closed).toBe(1);
+      expect(subject.write(new Uint8Array(1))).toBe(0);
+      expect(input.listenerCount('error')).toBeGreaterThan(1);
+      expect(output.listenerCount('error')).toBeGreaterThan(1);
+    });
+  }
+
+  test('a synchronous write or end failure is a single close, never an escaping exception', () => {
+    // Arrange
+    const output = new FakeOutput();
+    output.write = () => {
+      throw new Error('EPIPE');
+    };
+    output.end = () => {
+      throw new Error('flush failed');
+    };
+    const subject = stdioLink(new EventEmitter() as never, output);
+    let closed = 0;
+    subject.onClose(() => (closed += 1));
+
+    // Act / Assert
+    expect(subject.write(new Uint8Array(1))).toBe(0);
+    expect(() => subject.close()).not.toThrow();
+    expect(closed).toBe(1);
+  });
+
+  test('a close before the transport subscribes is delivered after construction, and can be cancelled', async () => {
+    // Arrange
+    const input = new EventEmitter();
+    input.on('error', () => undefined);
+    const subject = stdioLink(input as never, new FakeOutput());
+    input.emit('error', new Error('early failure'));
+    let cancelled = 0;
+    const stop = subject.onClose(() => (cancelled += 1));
+    stop();
+    const transport = new FramedTransport(subject, MAX);
+    const closed: string[] = [];
+    transport.onClosed(why => closed.push(why.code));
+
+    // Act
+    await until('the early close delivered to the transport', () => closed.length === 1);
+
+    // Assert
+    expect(closed).toEqual(['ended']);
+    expect(cancelled).toBe(0);
+  });
+
   test('frames cross a pair of real streams in both directions, and ending the input closes the bus', async () => {
     const aToB = new PassThrough();
     const bToA = new PassThrough();
