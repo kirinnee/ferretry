@@ -156,6 +156,7 @@ export function workerInputFields(request: WorkerRequest): Required<BrowserInput
         raw as {
           document?: {
             host?: unknown;
+            origin?: unknown;
             frameHosts?: unknown;
             framesUnreadable?: unknown;
             pairingScreen?: unknown;
@@ -165,6 +166,7 @@ export function workerInputFields(request: WorkerRequest): Required<BrowserInput
         } | null
       )?.document;
       const host = document?.host;
+      const origin = document?.origin;
       const frameHosts = Array.isArray(document?.frameHosts)
         ? (document.frameHosts as unknown[]).filter(
             (each): each is string => typeof each === 'string' && each !== '' && each.length <= 260,
@@ -181,6 +183,7 @@ export function workerInputFields(request: WorkerRequest): Required<BrowserInput
         navigationId,
         ...(navigation === undefined ? {} : { navigation }),
         ...(typeof host === 'string' && host !== '' && host.length <= 260 ? { host } : {}),
+        ...(typeof origin === 'string' && origin !== '' && origin.length <= 300 ? { origin } : {}),
         ...(frameHosts.length === 0 || unreadable ? {} : { frameHosts }),
         ...(unreadable ? { framesUnreadable: true as const } : {}),
         // Anything but a plain yes is NOT a no: a reply that cannot be believed is a marked page (fail closed).

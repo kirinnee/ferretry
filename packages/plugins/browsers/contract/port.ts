@@ -5,6 +5,7 @@
 import { defineEvent, definePort, type FerretId } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { BrowserPageIdSchema, type BrowserStateView, type SurfaceNameSchema } from './wire.ts';
+import type { BrowserStepReading } from './step.ts';
 import type { BrowserElementTarget } from './wire/target.ts';
 
 export interface BrowserPageRef {
@@ -149,6 +150,8 @@ export interface BrowserLoginFacts {
   readonly verify: boolean;
   readonly login: boolean;
   readonly chooser: boolean;
+  /** What step the page is at (W1-16): read by what each box is for. Absent: not read, which a caller treats as unknown. */
+  readonly step?: BrowserStepReading;
 }
 
 /** The identity that holds a site's sign-in, several (never a silent pick) or none (the built-in `agent`). */
@@ -168,8 +171,12 @@ export type BrowserRecoveryAct =
     }
   /** Raise the Vault's input card for this sign-in on the page: a standing rule fills it, else the owner's card waits. */
   | { readonly do: 'raise'; readonly signIn: string }
-  /** The page needs a person (a passkey, "verify it's you"): hand it to the owner, press nothing. */
-  | { readonly do: 'hand-over' }
+  /**
+   * The page needs a person (a passkey, "verify it's you"): hand it to the owner, press nothing. `because: 'authority'`:
+   * the press (provider button or chooser) is one no existing approval covers for this profile and chain, so the owner
+   * decides it instead.
+   */
+  | { readonly do: 'hand-over'; readonly because?: 'authority' }
   | { readonly do: 'none' };
 
 /**
@@ -182,15 +189,96 @@ export interface BrowserIdentityGuide {
   /** The account names a login page's buttons may show for a recovery of `from` in `identity`: asked about, never answered back. */
   names(ask: { readonly identity: string; readonly from: string }): Promise<readonly string[]>;
   /**
+   * The canonical sign-in ROOT that signs `from` back in, in `identity`: the provider's sign-in for a site that goes through
+   * one, the site's own for a password sign-in. Two sites under one provider share a root, so Browsers runs ONE recovery
+   * (and asks the owner once) for both. Nothing: the graph names none, and Browsers keys the recovery by the site instead.
+   */
+  root?(ask: { readonly identity: string; readonly from: string }): Promise<string | undefined>;
+  /**
    * The next step for a page in `identity` that began at `from` (the site the ferret opened) and now shows `facts`; only for
-   * an identity and host the graph already proved. Every click it asks for is on the security log before it is answered.
+   * an identity and host the graph already proved. Every click it asks for is on the security log before it is answered —
+   * except a `probe`, which only asks whether anything is to be done (taken without the profile's turn) and logs nothing.
    */
   next(ask: {
     readonly ferret: string;
     readonly identity: string;
     readonly from: string;
     readonly facts: BrowserLoginFacts;
+    readonly probe?: true;
   }): Promise<BrowserRecoveryAct>;
+  /**
+   * Asked once before a page is signed back in, and answered when this sign-in's turn on the page's browser profile comes
+   * (it waits, bounded, behind one already running there). Optional: absent, there is no turn to wait for.
+   */
+  beginSignIn?(ask: { readonly ferret: string; readonly page: string }): Promise<BrowserSignInLease>;
+  /**
+   * Told once a page that showed a login (a sign-out the ferret ran into, or a page opened signed out) is signed back in
+   * at `host`: Accounts puts it on the security log, names only. Optional: absent, nothing is logged.
+   */
+  signedBack?(ask: { readonly ferret: string; readonly identity: string; readonly host: string }): Promise<void>;
+  /**
+   * Whether the identity observer saw this page SIGNED IN at `host`: a saved login was delivered into the page and the page
+   * moved on to the site, at or after `since` (ms, the recovery's start): an earlier mark proves nothing. Browsers logs a sign-back-in
+   * only on a yes; a page that merely shows no login control is not proof.
+   * Optional: absent, nothing is verified and nothing is logged.
+   */
+  signedIn?(ask: {
+    readonly page: string;
+    readonly identity: string;
+    readonly host: string;
+    readonly since: number;
+  }): Promise<boolean>;
+  /**
+   * Told when a page shows a login wall at `host`: Accounts forgets any earlier "signed in" proof for that page, so a mark from
+   * before the sign-out can never vouch for the sign-back-in. Optional: absent, nothing is forgotten (`since` still guards).
+   */
+  walled?(ask: { readonly page: string; readonly identity: string; readonly host: string }): Promise<void>;
+}
+
+/**
+ * One sign-in's turn on its browser profile: Accounts runs ONE login at a time per profile. `refused` is the sentence to tell
+ * the ferret (nothing was started); otherwise `release` is called once when the sign-in ends, whatever way it ends.
+ */
+export type BrowserSignInLease =
+  | {
+      readonly release: () => void;
+      /** Whether this turn is still the profile's: false once it was released or dropped at its hold limit. Absent: always. */
+      readonly live?: () => boolean;
+    }
+  | { readonly refused: string };
+
+/**
+ * THE MACHINE'S OWN SIGN-IN WINDOW (W1-14): Accounts has cleared a sign-in for `ferret` in `profile`, and Browsers opens ITS OWN
+ * page there (never one the ferret holds), runs the recovery on it, and closes it. Names only, both ways: no value, no address
+ * beyond the host Accounts named, no page text. `signed-in` only on the identity observer's proof since the run began.
+ */
+export type BrowserMachineSignInAnswer =
+  | { readonly status: 'signed-in' }
+  /** The owner has this request to answer (their input card); the window stays until it settles, then closes. */
+  | { readonly status: 'waiting'; readonly request: string }
+  /** Why it stopped, in a fixed sentence a ferret can act on. */
+  | { readonly status: 'stopped'; readonly why: string };
+
+/** What the owner cleared for a machine sign-in, by id only: the sign-in to run and the sign-ins (it and its providers) it may raise. */
+export interface BrowserClearedSignIn {
+  readonly signIn: string;
+  readonly nodes: readonly string[];
+  /**
+   * The exact origins each node's recipe is bound to (W1-15), by node id: every step runs only where the page's top-level origin
+   * AND the origin of the document it acts in are one of its node's. A node with none (its recipe needs approval) runs nothing.
+   */
+  readonly hosts: Readonly<Record<string, readonly string[]>>;
+}
+
+/** Accounts' one door to the machine's own window; present for Accounts only. */
+export interface BrowsersMachineSignIn {
+  run(ask: {
+    readonly ferret: FerretId;
+    readonly profile: string;
+    readonly host: string;
+    /** What the owner cleared, by id only: the sign-in to run and the sign-ins (it and its providers) the run may raise. Anything else stops. */
+    readonly cleared: BrowserClearedSignIn;
+  }): Promise<BrowserMachineSignInAnswer>;
 }
 
 /** Where Accounts hands Browsers its guide. */
@@ -211,6 +299,8 @@ export interface BrowsersApi {
   readonly copy?: BrowsersCopyApi;
   /** Which identity a site lives in and how a login page is signed back in (W-124 U7): present for Accounts only. */
   readonly identities?: BrowsersIdentities;
+  /** The machine's own window for a cleared sign-in (W1-14): present for Accounts only. */
+  readonly signIn?: BrowsersMachineSignIn;
   state(): Promise<BrowserStateView>;
   /** The pages one ferret holds, by id and name only. */
   pagesOf(ferret: FerretId): Promise<readonly BrowserPageRef[]>;

@@ -154,6 +154,25 @@ export function recoveryPlan(
   ];
 }
 
+/**
+ * Whether the ONE route the graph would sign `host` back in by is the route the owner cleared (W1-14): it lives in
+ * `chain.profile`, its first sign-in is `chain.target`, and every provider it goes through is a node of the chain. Anything
+ * else is `false`: no route, several, or one that belongs to ANOTHER account than the one chosen. The machine runs the
+ * graph's route, so it must stop here rather than act outside what the owner allowed.
+ */
+export function routeIsCleared(
+  links: readonly IdentityLink[],
+  list: Listing,
+  host: PlaceKey,
+  chain: Pick<SignInChain, 'profile' | 'target' | 'nodes'>,
+): boolean {
+  const [only, ...rest] = [...routesFor(links, list, host).values()];
+  if (only === undefined || rest.length > 0 || only.length !== 1) return false;
+  const [site, ...providers] = (only[0] as Route).path;
+  if ((only[0] as Route).identity !== chain.profile || site?.id !== chain.target) return false;
+  return providers.every(provider => chain.nodes.some(node => node.signIn === provider.id));
+}
+
 // ── The sign-in tree of one profile (W1-6) ───────────────────────────────────────────────────────────────────────
 
 /** The profile's edge for a sign-in, if it has one. A sign-in is live in a profile once, never twice (`withEdges`). */
@@ -163,6 +182,10 @@ const edgeIn = (links: readonly IdentityLink[], signIn: SignInId, profile: strin
 /** Live: seen in the profile, and not seen signed out since (a later sighting clears the sign-out). */
 const isLive = (edge: IdentityLink | undefined): boolean =>
   edge !== undefined && (edge.lastSeenSignedOut === undefined || edge.lastSeenSignedOut < edge.seenAt);
+
+/** Whether `signIn` is live in `profile` now (seen there, and not seen signed out since). */
+export const isSignInLive = (links: readonly IdentityLink[], signIn: SignInId, profile: string): boolean =>
+  isLive(edgeIn(links, signIn, profile));
 
 const labelOf = (list: Listing, account: AccountId): string =>
   list.accounts.find(each => each.id === account)?.label ?? account;

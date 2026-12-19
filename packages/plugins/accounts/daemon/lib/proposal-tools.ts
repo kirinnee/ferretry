@@ -33,6 +33,7 @@ export interface ProposalToolDeps {
       target: { readonly signIn: SignInId },
       recipe: string,
       why: string,
+      hosts?: readonly string[],
     ): Promise<LoginRecipeProposed & { readonly signIn: SignInId }>;
   };
   /** Raises the owner's card for a suggested standing rule: a card and a line in memory, nothing more. */
@@ -139,7 +140,7 @@ export function proposalTools(deps: ProposalToolDeps): {
     if (call.recipe !== undefined) {
       let proposed: LoginRecipeProposed & { readonly signIn: SignInId };
       try {
-        proposed = await deps.recipes.propose(ferret, { signIn: call.signIn }, call.recipe, call.why);
+        proposed = await deps.recipes.propose(ferret, { signIn: call.signIn }, call.recipe, call.why, call.hosts);
       } catch (error) {
         return await say(refusalWords(error, RECIPE_FAILED), true);
       }

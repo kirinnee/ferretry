@@ -64,6 +64,11 @@ export function RecipeProposalCard({ model, onDecide }: RecipeProposalCardProps)
         The ferret says: {model.why}
       </p>
       <RecipeDiff base={model.base} recipe={model.recipe} />
+      {model.hosts === undefined ? null : (
+        <p className="m-0 min-w-0 break-words text-cell text-fg" data-recipe-proposal-hosts="">
+          Approving binds it to exactly: {model.hosts.join(', ')}
+        </p>
+      )}
       {model.kind === 'stale' ? (
         <p className="m-0 min-w-0 break-words text-cell text-warn" data-recipe-proposal-stale="">
           {RECIPE_CARD_WORDS.stale}

@@ -35,6 +35,7 @@ import {
   type LoginFieldRole,
   type LoginMethod,
   type LoginObservation,
+  addsHosts,
   type LoginRecipeProposal,
   type LoginMethodRecord,
   LOGIN_RECIPE_PROPOSALS_MAX,
@@ -46,6 +47,7 @@ import {
   placeHosts,
   placeKeys,
   type PutAccountRequest,
+  recipeBinding,
   type SignInId,
   type SignInRecord,
   type SignInSummary,
@@ -343,11 +345,30 @@ function signInSummary(
       : { recipeVersion: signIn.recipeVersion }),
     ...(signIn.recipe === undefined || signIn.recipeBy === undefined ? {} : { recipeBy: signIn.recipeBy }),
     ...(signIn.autoApplyRecipe === true ? { autoApplyRecipe: true } : {}),
+    ...recipeHostsOf(signIn),
     ...(signIn.observed === undefined ? {} : { observed: [...signIn.observed] }),
     ...(signIn.proposals === undefined ? {} : { proposals: [...signIn.proposals] }),
     createdAt: signIn.createdAt,
     updatedAt: signIn.updatedAt,
   };
+}
+
+/** What a sign-in says of the hosts its recipe is bound to: the hosts, or that none can be told (never widened to fit). */
+function recipeHostsOf(signIn: SignInRecord): Pick<SignInSummary, 'recipeHosts' | 'recipeNeedsApproval'> {
+  const binding = recipeBinding(signIn);
+  return binding.kind === 'needs-approval' ? { recipeNeedsApproval: true } : { recipeHosts: [...binding.hosts] };
+}
+
+/**
+ * The hosts a sign-in's recipe is bound to, written down. A recipe saved before hosts existed reads them off its place, so a
+ * change of place pins them first: moving a sign-in never widens what its recipe may run on. None can be told: nothing is written.
+ */
+function pinnedHosts(signIn: {
+  readonly place: Place;
+  readonly recipeHosts?: readonly string[] | undefined;
+}): Pick<SignInRecord, 'recipeHosts'> {
+  const binding = recipeBinding(signIn);
+  return binding.kind === 'bound' ? { recipeHosts: [...binding.hosts] } : {};
 }
 
 /** The method a sign-in stores, from the method an owner wrote: the provider by KEY, checked to exist. */
@@ -831,6 +852,7 @@ export class AccountDirectory {
       readonly method?: LoginMethod | undefined;
       readonly recipe?: string | undefined;
       readonly autoApplyRecipe?: boolean | undefined;
+      readonly recipeHosts?: readonly string[] | undefined;
     },
   ): Promise<SignInSummary> {
     return await this.transact(draft => {
@@ -848,6 +870,7 @@ export class AccountDirectory {
         ...(method === undefined ? {} : { method }),
         ...(add.recipe === undefined ? {} : { recipe: add.recipe, recipeVersion: 1 }),
         ...(add.autoApplyRecipe === true ? { autoApplyRecipe: true as const } : {}),
+        ...(add.recipeHosts === undefined ? pinnedHosts({ place: add.place }) : { recipeHosts: [...add.recipeHosts] }),
         createdAt: draft.at,
         updatedAt: draft.at,
       };
@@ -863,6 +886,7 @@ export class AccountDirectory {
       readonly method?: LoginMethod | undefined;
       readonly recipe?: string | null | undefined;
       readonly autoApplyRecipe?: boolean | undefined;
+      readonly recipeHosts?: readonly string[] | undefined;
     },
   ): Promise<SignInSummary> {
     return await this.transact(draft => {
@@ -876,8 +900,11 @@ export class AccountDirectory {
       const method = change.method === undefined ? current.method : methodRecord(change.method, draft.accounts, handle);
       const observed = change.place === undefined ? current.observed : factsAt(current, place);
       const autoApply = change.autoApplyRecipe ?? current.autoApplyRecipe === true;
+      // The owner's own write is the approval of the hosts they name; a move of place alone keeps the hosts it had.
+      const { recipeHosts: _hosts, ...unbound } = rest;
       next = {
-        ...rest,
+        ...unbound,
+        ...pinnedHosts(change.recipeHosts === undefined ? current : { ...current, recipeHosts: change.recipeHosts }),
         place,
         ...(method === undefined ? {} : { method }),
         ...(autoApply ? { autoApplyRecipe: true as const } : {}),
@@ -1242,7 +1269,8 @@ function proposeOn(
   signIn: SignInRecord,
   proposal: LoginRecipeProposal,
 ): { readonly applied: boolean; readonly dropped: readonly LoginRecipeProposal[] } {
-  if (signIn.autoApplyRecipe === true) {
+  // Auto-apply is the owner's yes to a recipe's TEXT. A host the recipe is not bound to is a loosening it never covers: it waits.
+  if (signIn.autoApplyRecipe === true && !addsHosts(recipeBinding(signIn), proposal.hosts)) {
     draft.signIns[id] = { ...withRecipe(signIn, proposal.recipe, draft.at), recipeBy: 'ferret' };
     return { applied: true, dropped: [] };
   }
@@ -1287,7 +1315,12 @@ function decideOn(
     decision === 'approve'
       ? (() => {
           const { recipeBy: _by, ...owned } = withRecipe(bare, proposal.recipe, draft.at);
-          return { ...owned, updatedAt: draft.at };
+          // The hosts the owner was shown become the recipe's hosts; a proposal that names none leaves them as they were.
+          return {
+            ...owned,
+            ...(proposal.hosts === undefined ? {} : { recipeHosts: [...proposal.hosts] }),
+            updatedAt: draft.at,
+          };
         })()
       : bare;
   return { proposal };

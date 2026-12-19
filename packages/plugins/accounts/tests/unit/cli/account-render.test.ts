@@ -306,6 +306,12 @@ describe('renderSignInRecipe', () => {
     ]);
   });
 
+  it('should say where the recipe runs, or that it needs approval', () => {
+    const lines = (over: Parameters<typeof signIn>[0]) => renderSignInRecipe(signIn(over), account()).split('\n');
+    should(lines({ recipeHosts: ['https://github.com'] })[2]).equal('runs only on: https://github.com');
+    should(lines({ recipeNeedsApproval: true })[2]).startWith('runs only on: nothing (needs approval');
+  });
+
   it('should fall back to the account handle when the listing lacks the account', () => {
     should(renderSignInRecipe(signIn(), undefined).split('\n')[0]).equal(
       `GITHUB_WORK  [GITHUB_WORK]  ${SI(1)}  on github.com`,

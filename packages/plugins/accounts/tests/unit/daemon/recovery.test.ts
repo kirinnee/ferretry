@@ -65,15 +65,21 @@ const providerButton = {
   auth: true,
 };
 
-function recovery(links: readonly IdentityLink[], over: { audit?: () => Promise<void> } = {}) {
+/** `covered`: whether existing authority covers a provider press in this chain (default: it does). */
+function recovery(links: readonly IdentityLink[], over: { audit?: () => Promise<void>; covered?: boolean } = {}) {
   const presses: unknown[] = [];
+  const chains: unknown[] = [];
   const guide = new IdentityRecovery({
     links: { links: async () => links },
     accounts: { list: async () => WORLD },
     audit: over.audit ?? (async press => void presses.push(press)),
     providerHosts: { google: ['idp.example'] },
+    chainCovered: async chain => {
+      chains.push(chain);
+      return over.covered !== false;
+    },
   });
-  return { guide, presses };
+  return { guide, presses, chains };
 }
 const ask = (identity: string, from: string, facts: BrowserLoginFacts) => ({ ferret: 'f1', identity, from, facts });
 
@@ -90,6 +96,28 @@ describe('which identity a site is opened in', () => {
   });
 });
 
+describe('a sign-out healed at the login wall', () => {
+  it('should put "signed back in" on the log with the site and identity only, never a sign-in or a value', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+
+    await guide.signedBack({ ferret: 'f1', identity: 'work', host: 'Code.Example' });
+
+    should(presses).eql([{ ferret: 'f1', identity: 'work', host: 'code.example', step: 'signed-back-in' }]);
+  });
+
+  it('should say so when the log cannot take it, so the caller can tell the ferret', async () => {
+    const { guide } = recovery([], {
+      audit: async () => {
+        throw new Error('the log is full');
+      },
+    });
+
+    await should(guide.signedBack({ ferret: 'f1', identity: 'work', host: 'code.example' })).be.rejectedWith(
+      'the log is full',
+    );
+  });
+});
+
 describe('the next step of a login page', () => {
   it('should press the provider button on the site, and log that press before answering', async () => {
     const { guide, presses } = recovery([edge(1, 'work')]);
@@ -102,6 +130,57 @@ describe('the next step of a login page', () => {
     should(presses).eql([
       { ferret: 'f1', identity: 'work', host: 'code.example', step: 'provider-button', signIn: SI(2) },
     ]);
+  });
+
+  it('should hand a provider press to the owner when no existing approval covers the chain, and press and log nothing', async () => {
+    const { guide, presses, chains } = recovery([edge(1, 'work')], { covered: false });
+
+    const act = await guide.next(
+      ask('work', 'code.example', page('code.example', { login: true, buttons: [providerButton] })),
+    );
+    const chooser = await guide.next(
+      ask(
+        'work',
+        'code.example',
+        page('idp.example', {
+          url: 'https://idp.example/choose',
+          chooser: true,
+          buttons: [
+            { selector: 'b', label: 'Continue as gee', mentions: [0], auth: true, url: 'https://idp.example/go' },
+          ],
+        }),
+      ),
+    );
+
+    should(act).eql({ do: 'hand-over', because: 'authority' });
+    should(chooser).eql({ do: 'hand-over', because: 'authority' });
+    should(presses).eql([]);
+    should(chains[0]).eql({ ferret: 'f1', identity: 'work', site: SI(2), provider: SI(1) });
+  });
+
+  it('should hand a provider press to the owner when no authority source is wired at all', async () => {
+    const guide = new IdentityRecovery({
+      links: { links: async () => [edge(1, 'work')] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: { google: ['idp.example'] },
+    });
+
+    should(
+      await guide.next(ask('work', 'code.example', page('code.example', { login: true, buttons: [providerButton] }))),
+    ).eql({ do: 'hand-over', because: 'authority' });
+  });
+
+  it('should answer a probe the same but log no press, since nothing is pressed yet', async () => {
+    const { guide, presses } = recovery([edge(1, 'work')]);
+
+    const act = await guide.next({
+      ...ask('work', 'code.example', page('code.example', { login: true, buttons: [providerButton] })),
+      probe: true,
+    });
+
+    should(act).eql({ do: 'click', selector: 'a:nth-of-type(1)', origins: ['https://idp.example'], provider: true });
+    should(presses).eql([]);
   });
 
   it('should press nothing when the log cannot be written', async () => {
@@ -198,6 +277,27 @@ describe('the next step of a login page', () => {
     should(await guide.next(ask('work', 'plain.example', page('plain.example')))).eql({ do: 'none' });
   });
 
+  it('should hand the page to the owner when the step reader could not read its form (W1-16), and raise when it could', async () => {
+    const { guide } = recovery([edge(3, 'work')]);
+    const form = (step: BrowserLoginFacts['step']) =>
+      page('plain.example', {
+        passwordForm: true,
+        fields: [{ selector: 'input:nth-of-type(1)', role: 'password' }],
+        ...(step === undefined ? {} : { step }),
+      });
+    const read = { kind: 'password', fields: [{ selector: 'input:nth-of-type(1)', role: 'password' }] } as const;
+
+    should(await guide.next(ask('work', 'plain.example', form({ kind: 'unknown', why: 'unclear-box' })))).eql({
+      do: 'hand-over',
+    });
+    should(await guide.next(ask('work', 'plain.example', form({ kind: 'unknown', why: 'signup' })))).eql({
+      do: 'hand-over',
+    });
+    should(await guide.next(ask('work', 'plain.example', form(read)))).eql({ do: 'raise', signIn: SI(3) });
+    // A page that gave no reading is what it was: the login facts decide.
+    should(await guide.next(ask('work', 'plain.example', form(undefined)))).eql({ do: 'raise', signIn: SI(3) });
+  });
+
   it('should leave a signed-in site’s unrelated provider link alone', async () => {
     const { guide, presses } = recovery([edge(1, 'work')]);
     const link = { ...providerButton, label: 'Star us on GitHub' };
@@ -272,5 +372,117 @@ describe('the next step of a login page', () => {
       ).eql({ do: 'none' });
     }
     should(presses).eql([]);
+  });
+});
+
+describe('the sign-in root a recovery is keyed by', () => {
+  it('should be the provider’s sign-in for a site that goes through one, so two sites under it share a root', async () => {
+    const { guide } = recovery([edge(1, 'work')]);
+
+    should(await guide.root({ identity: 'work', from: 'code.example' })).equal(SI(1));
+  });
+
+  it('should be the site’s own sign-in for a password sign-in', async () => {
+    const { guide } = recovery([edge(3, 'work')]);
+
+    should(await guide.root({ identity: 'work', from: 'PLAIN.example' })).equal(SI(3));
+  });
+
+  it('should be nothing for another identity or a site the graph does not hold', async () => {
+    const { guide } = recovery([edge(1, 'work')]);
+
+    should(await guide.root({ identity: 'home', from: 'code.example' })).equal(undefined);
+    should(await guide.root({ identity: 'work', from: 'nowhere.example' })).equal(undefined);
+  });
+});
+
+describe('whether a page was seen signed in', () => {
+  const dep = (answer: boolean | 'throws') => {
+    const asked: unknown[] = [];
+    const guide = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+      signedIn: async each => {
+        asked.push(each);
+        if (answer === 'throws') throw new Error('gone');
+        return answer;
+      },
+    });
+    return { guide, asked };
+  };
+
+  it('should ask the observer with the host in lower case, and say what it says', async () => {
+    const { guide, asked } = dep(true);
+
+    should(await guide.signedIn({ page: 'work-pg-1', identity: 'work', host: 'Code.Example', since: 7 })).equal(true);
+    should(asked).eql([{ page: 'work-pg-1', identity: 'work', host: 'code.example', since: 7 }]);
+  });
+
+  it('should say no when the observer says no, fails, or is absent', async () => {
+    should(await dep(false).guide.signedIn({ page: 'p', identity: 'work', host: 'a.example', since: 0 })).equal(false);
+    should(await dep('throws').guide.signedIn({ page: 'p', identity: 'work', host: 'a.example', since: 0 })).equal(
+      false,
+    );
+    const bare = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+    });
+    should(await bare.signedIn({ page: 'p', identity: 'work', host: 'a.example', since: 0 })).equal(false);
+  });
+
+  it('should tell the observer a wall showed, with the host in lower case, and do nothing when it is absent', async () => {
+    const told: unknown[] = [];
+    const guide = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+      walled: async each => void told.push(each),
+    });
+    await guide.walled({ page: 'p', identity: 'work', host: 'A.Example' });
+    should(told).eql([{ page: 'p', identity: 'work', host: 'a.example' }]);
+    await new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+    }).walled({ page: 'p', identity: 'work', host: 'a.example' });
+  });
+});
+
+describe('the sign-in turn Accounts gives Browsers', () => {
+  it('should ask the profile lock when one is held, and hand back its lease', async () => {
+    const asked: unknown[] = [];
+    const lease = { release: () => undefined };
+    const recovery = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+      loginLock: {
+        begin: async ask => {
+          asked.push(ask);
+          return lease;
+        },
+      },
+    });
+
+    should(await recovery.beginSignIn({ ferret: 'f1', page: 'site' })).equal(lease);
+    should(asked).eql([{ ferret: 'f1', page: 'site' }]);
+  });
+
+  it('should give a turn at once when no lock is held', async () => {
+    const recovery = new IdentityRecovery({
+      links: { links: async () => [] },
+      accounts: { list: async () => WORLD },
+      audit: async () => undefined,
+      providerHosts: {},
+    });
+
+    should(await recovery.beginSignIn({ ferret: 'f1', page: 'site' })).have.property('release');
   });
 });

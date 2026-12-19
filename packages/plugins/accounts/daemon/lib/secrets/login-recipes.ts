@@ -136,6 +136,7 @@ function proposalPin(signIn: SignInSummary, proposal: LoginRecipeProposal): stri
         proposal.id,
         proposal.base ?? null,
         proposal.recipe,
+        proposal.hosts ?? null,
       ]),
     )
     .digest('hex');
@@ -178,6 +179,7 @@ export class LoginRecipeService {
     target: RecipeProposalTarget,
     recipe: string,
     why: string,
+    hosts?: readonly string[],
   ): Promise<LoginRecipeProposed & { readonly signIn: SignInId }> {
     const { signIn, account } = await this.resolve(target);
     await this.assertNoValue(recipe);
@@ -186,6 +188,7 @@ export class LoginRecipeService {
       id: this.ports.newId?.() ?? `rp_${randomBytes(8).toString('hex')}`,
       recipe,
       ...(signIn.recipe === undefined ? {} : { base: signIn.recipe }),
+      ...(hosts === undefined ? {} : { hosts: [...hosts] }),
       why,
       sessionId,
       proposedAt: this.ports.clock.now(),

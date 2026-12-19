@@ -1,5 +1,7 @@
 import type { PageFacts } from '@ferretry/core-vault/contract';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
+import type { BrowserStepInput } from '../../contract/step.ts';
+import { readStep } from './step-reader.ts';
 import { getDomain } from 'tldts';
 
 /** A challenge a page shows, as the card and the view name it (`PageFacts.challenge`). */
@@ -229,6 +231,31 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
       return [{ selector: path(input), role: 'username' }];
     return [];
   });
+  const labelOf = input => {
+    const by = input.getAttribute('aria-labelledby');
+    const named = by ? by.split(/\\s+/).map(id => (document.getElementById(id) || {}).innerText || '').join(' ') : '';
+    const own = input.labels && input.labels[0] ? input.labels[0].innerText : '';
+    return (own || input.getAttribute('aria-label') || named || input.placeholder || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+  };
+  const inputs = [...document.querySelectorAll('input')].filter(shown).slice(0, 12).map(input => ({
+    selector: path(input), role: input.getAttribute('role') || '', type: input.getAttribute('type') || 'text', autocomplete: input.getAttribute('autocomplete') || '',
+    label: labelOf(input), name: input.name || '', id: input.id || '', inputmode: input.getAttribute('inputmode') || '',
+    maxlength: input.getAttribute('maxlength') || '', formAction: input.form ? hostOf(input.form.action) : '',
+  }));
+  const pageText = (document.body ? document.body.innerText : '').slice(0, 32000);
+  // A consent screen is OAuth-shaped: an authorize address (where "accept" may be the button), or a form or dialog that owns
+  // the allow button AND says what it asks; a cookie banner's "Accept all" on a sign-in page is neither.
+  const asks = /\\b(?:wants? to|would like to|is requesting|requests?|permissions?|authori[sz]e)\\b/i;
+  const oauthUrl = /\\/(?:oauth2?|authori[sz]e|consent|grant)\\b|[?&](?:client_id|response_type|scope)=/i.test(location.pathname + location.search);
+  const asking = asks.test(pageText.slice(0, 4000))
+    && [...document.querySelectorAll('button, [role=button], input[type=submit]')].some(each => {
+      const label = each.innerText || each.value || '';
+      if (oauthUrl) return /\\b(?:allow|authori[sz]e|accept|grant)\\b/i.test(label);
+      const owner = each.closest('form, [role=dialog]');
+      return /\\b(?:allow|authori[sz]e|grant)\\b/i.test(label) && owner !== null && asks.test(owner.innerText || '');
+    });
+  const consent = asking ? [...document.querySelectorAll('main li, form li, [role=dialog] li, [role=listitem]')].filter(shown)
+    .slice(0, 20).map(each => (each.innerText || '').trim().slice(0, 120)) : undefined;
   const buttons = [...document.querySelectorAll('a[href], button, [role=button], input[type=submit], input[type=button]')]
     .filter(shown).slice(0, 40).map(element => {
       const label = (element.innerText || element.value || element.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
@@ -238,7 +265,7 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
       const mentions = names.flatMap((name, index) => (exact === name ? [index] : []));
       return { selector: path(element), label: label.slice(0, 120), host: target ? hostOf(target) : '', url: target, mentions };
     });
-  return { host: location.host, url: location.href, fields, buttons, text: (document.body ? document.body.innerText : '').slice(0, 32000) };
+  return { host: location.host, url: location.href, fields, inputs, consent, buttons, text: pageText };
 }`;
 
 /** A passkey, a security key or "confirm it's you": the page wants a person, so nothing is pressed for them. */
@@ -286,17 +313,64 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
         auth: typeof each.url === 'string' && loginAddress(each.url),
         ...(Array.isArray(each.mentions) ? { mentions: each.mentions.filter(Number.isSafeInteger).slice(0, 8) } : {}),
       });
+  const verify = typeof read.text === 'string' && VERIFY_WORDING.test(read.text);
+  const chooser =
+    loginAddress(address.href) ||
+    (typeof read.text === 'string' && /\b(?:choose|select) an account\b/i.test(read.text));
   return {
     url: address.href,
     host: read.host.toLowerCase(),
+    step: readStep({
+      inputs: stepInputs(read.inputs),
+      buttons,
+      chooser,
+      verify,
+      ...(Array.isArray(read.consent)
+        ? { consent: read.consent.filter((line): line is string => typeof line === 'string').slice(0, 20) }
+        : {}),
+    }),
     passwordForm: fields.some(field => field.role === 'password'),
     fields,
     buttons,
-    verify: typeof read.text === 'string' && VERIFY_WORDING.test(read.text),
+    verify,
     login:
       fields.some(field => field.role === 'password') || buttons.some(button => SIGN_IN_WORDING.test(button.label)),
-    chooser:
-      loginAddress(address.href) ||
-      (typeof read.text === 'string' && /\b(?:choose|select) an account\b/i.test(read.text)),
+    chooser,
   };
+}
+
+const STEP_INPUTS_MAX = 12;
+
+/** The boxes the page read answered: each attribute a bounded string, anything else dropped (a box with no selector is no box). */
+function stepInputs(read: unknown): BrowserStepInput[] {
+  const word = (value: unknown): string | undefined =>
+    typeof value === 'string' && value !== '' ? value.slice(0, 128) : undefined;
+  const boxes: BrowserStepInput[] = [];
+  for (const each of Array.isArray(read) ? read.slice(0, STEP_INPUTS_MAX) : []) {
+    if (!isRecord(each) || !nonEmpty(each.selector, 512)) continue;
+    const [type, autocomplete, label, name, id, inputmode, maxlength, formAction, role] = [
+      'type',
+      'autocomplete',
+      'label',
+      'name',
+      'id',
+      'inputmode',
+      'maxlength',
+      'formAction',
+      'role',
+    ].map(key => word(each[key]));
+    boxes.push({
+      selector: each.selector,
+      ...(role === undefined ? {} : { role }),
+      ...(type === undefined ? {} : { type }),
+      ...(autocomplete === undefined ? {} : { autocomplete }),
+      ...(label === undefined ? {} : { label }),
+      ...(name === undefined ? {} : { name }),
+      ...(id === undefined ? {} : { id }),
+      ...(inputmode === undefined ? {} : { inputmode }),
+      ...(maxlength === undefined ? {} : { maxlength }),
+      ...(formAction === undefined ? {} : { formAction }),
+    });
+  }
+  return boxes;
 }

@@ -17,8 +17,9 @@ export async function testPasskey(deviceId: string, origin: string, createdAt: s
     },
     async prove(
       request: (method: string, path: string, body?: unknown) => Promise<{ status?: number; body?: string }>,
+      act?: string,
     ) {
-      const options = await request('POST', '/v1/step-up/options', { origin });
+      const options = await request('POST', '/v1/step-up/options', act === undefined ? { origin } : { origin, act });
       if (options.status !== 200)
         throw new Error(
           `test passkey options refused (${String(options.status)}): ${String(JSON.parse(options.body ?? '{}').code)}`,

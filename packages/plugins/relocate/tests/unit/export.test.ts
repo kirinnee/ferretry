@@ -70,7 +70,7 @@ describe('what must not move is absent from the sealed bundle (opened with the t
     const { opened, w } = await exported();
     expect([...(opened?.files.keys() ?? [])].join('\n')).not.toContain('id_rsa');
     expect(new TextDecoder().decode(opened?.plaintext)).not.toContain('ATTACHED-SECRET-NAME-VALUE-dd44');
-    const view = await w.relocation.preflight(FERRET, (await w.offer()).offer.daemonId);
+    const view = await w.relocation.preflight(FERRET, (await w.offer()).offer);
     expect(view.withheld).toContain('attachments/id_rsa');
   });
 
@@ -79,7 +79,7 @@ describe('what must not move is absent from the sealed bundle (opened with the t
     const text = new TextDecoder().decode(opened?.plaintext);
     expect(text).not.toContain(w.fixture.secrets['.env'] as string);
     expect([...(opened?.files.keys() ?? [])].join('\n')).not.toContain('node_modules');
-    const view = await w.relocation.preflight(FERRET, (await w.offer()).offer.daemonId);
+    const view = await w.relocation.preflight(FERRET, (await w.offer()).offer);
     expect(view.ignored).toEqual(expect.arrayContaining(['.env', 'node_modules']));
   });
 
@@ -88,7 +88,7 @@ describe('what must not move is absent from the sealed bundle (opened with the t
     const text = new TextDecoder().decode(opened?.plaintext);
     expect(text).not.toContain(w.fixture.secrets['.env.local'] as string);
     expect(text).not.toContain(w.fixture.secrets['deploy.pem'] as string);
-    const view = await w.relocation.preflight(FERRET, (await w.offer()).offer.daemonId);
+    const view = await w.relocation.preflight(FERRET, (await w.offer()).offer);
     expect(view.withheld).toEqual(expect.arrayContaining(['.env.local', 'deploy.pem']));
   });
 

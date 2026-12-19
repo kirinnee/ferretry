@@ -5,16 +5,25 @@
  * `./rules.ts`, built after this one and handed {@link AccountsCore}.
  */
 import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
-import { ApiError, type ConfigFileDef, type StateFileDef } from '@ferretry/kernel/contract';
+import { milliseconds } from '@ferretry/std';
+import { ApiError, type ConfigFileDef, type FerretId, type StateFileDef } from '@ferretry/kernel/contract';
 import type { DaemonContext, ToolHandler } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
-import { type AccountsApi, type AccountsConfig, AccountsConfigSchema, type PlaceKey } from '../contract/index.ts';
+import {
+  type AccountId,
+  type AccountSwitch,
+  type AccountsApi,
+  type AccountsConfig,
+  AccountsConfigSchema,
+  type PlaceKey,
+} from '../contract/index.ts';
 import type manifest from '../manifest.ts';
 import { accountHintSummary, placeHosts } from '../contract/routes/index.ts';
 import { machineName } from './adapters/host.ts';
 import { KernelAccountDefaultsWriter } from './adapters/kernel-defaults-writer.ts';
 import { StateAccountIndexStore } from './adapters/state-account-index-store.ts';
 import { StateIdentityLinksStore } from './adapters/state-identity-links-store.ts';
+import { StateSwitchUpgradeMarker } from './adapters/state-switch-upgrade-marker.ts';
 import {
   boardProjectOf,
   ownerFerretOf,
@@ -30,9 +39,12 @@ import { IdentityLinks } from './lib/identity-links.ts';
 import { IdentityObserver } from './lib/identity-observer.ts';
 import { maskedText } from './lib/masked-text.ts';
 import { IdentityRelink } from './lib/identity-relink.ts';
+import { type SignInApprovalStrength, signInApprovalStrength } from '../contract/sign-in-strength.ts';
 import { SignInApprovalAsks } from './lib/sign-in-approval/asks.ts';
 import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
+import { ProfileLoginLock } from './lib/profile-login-lock.ts';
 import { IdentityRecovery } from './lib/recovery.ts';
+import { ChainAuthority } from './lib/sign-in-grants/chain.ts';
 import { AUDIT } from '../contract/policy.ts';
 import { LoginDirectory } from './lib/logins.ts';
 import type { AccountSealedStore } from './lib/seal.ts';
@@ -59,6 +71,12 @@ export interface AccountsCore {
   readonly identities: IdentityObserver;
   /** Who is asking, for the order of a sign-in card (`input.saved`). */
   readonly choice: SessionSignInContext;
+  /** How strong a just-in-time grant's yes is now (`accounts.yaml`, W1-8): read on each use, so a change applies at once. */
+  readonly signInApproval: () => SignInApprovalStrength;
+  /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
+  readonly switchOf: (account: AccountId) => AccountSwitch;
+  /** What already approved authority covers a provider press in recovery; the grants attach once they are built. */
+  readonly chain: ChainAuthority;
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -163,6 +181,21 @@ export function buildAccounts(
     },
   });
 
+  // The switch upgrade runs once (a marker in state/, out of a ferret's reach); until it has, every account reads Ask first.
+  kernel.jobs.add({
+    id: 'accounts.switch-upgrade',
+    schedule: { onceAfterStart: true },
+    run: async () => {
+      try {
+        await defaults.upgradeSwitches(new StateSwitchUpgradeMarker(kernel.state, stateFile(ctx, 'switch-upgrade')));
+      } catch (error) {
+        kernel.log.warn('accounts: the switch upgrade did not run; it tries again at the next start', {
+          why: error instanceof Error ? error.message : String(error),
+        });
+      }
+    },
+  });
+
   const routes = accountRoutes({
     accounts,
     get recipes() {
@@ -235,17 +268,37 @@ export function buildAccounts(
     nowMs: () => kernel.clock.nowMs(),
   });
   // Told to Browsers once everything is up (W-124 U7): which identity a site lives in, and the next step of a login page.
+  const chain = new ChainAuthority();
   const recovery = new IdentityRecovery({
     links,
     accounts,
+    chainCovered: async ask => await chain.covers(ask),
+    signedIn: async ask => identities.signedIn(ask),
+    walled: async ask => identities.walled(ask),
     providerHosts: PROVIDER_LOGIN_HOSTS,
+    loginLock: new ProfileLoginLock({
+      profileOf: async (ferret, page) =>
+        await ctx.uses.browsers.current()?.profiles?.profileOf(ferret as FerretId, page),
+      after: (ms, fire) => kernel.clock.after(milliseconds(ms), fire),
+      waitMs: 120_000,
+      holdMs: 600_000,
+      dropped: profile =>
+        kernel.log.warn('accounts: a sign-in held its browser profile for over 10 minutes and was dropped', {
+          profile,
+        }),
+    }),
     audit: async press =>
       await ctx.needs.gate.audit({
         event: AUDIT.signInRecovered,
         actor: { kind: 'host' },
         outcome: 'succeeded',
         subject: press.ferret,
-        detail: { identity: press.identity, host: press.host, step: press.step, signIn: press.signIn },
+        detail: {
+          identity: press.identity,
+          host: press.host,
+          step: press.step,
+          ...(press.signIn === undefined ? {} : { signIn: press.signIn }),
+        },
       }),
   });
   kernel.jobs.add({
@@ -260,6 +313,9 @@ export function buildAccounts(
     links,
     relink,
     identities,
+    signInApproval: () => signInApprovalStrength(inEffect()),
+    switchOf: account => defaults.switchOf(account),
+    chain,
     ...(vault === undefined ? {} : { vault }),
   };
   return {

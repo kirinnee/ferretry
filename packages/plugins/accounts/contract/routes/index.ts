@@ -8,6 +8,8 @@ export * from './identity-links.ts';
 export * from './login-entries.ts';
 export * from './login-recipes.ts';
 export * from './phone-approval.ts';
+export * from './recipe-hosts.ts';
+export * from './recipe-steps.ts';
 export * from './secure-copy.ts';
 export * from './sha256.ts';
 export * from './sign-in-rules.ts';

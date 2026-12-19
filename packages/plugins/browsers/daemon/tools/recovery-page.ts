@@ -10,6 +10,8 @@ export interface RecoverySnapshot {
   readonly facts: BrowserLoginFacts;
   readonly document: string;
   readonly names: readonly string[];
+  /** The page's top-level origin as the browser said it in the same read (W1-15); absent when it could not say. */
+  readonly top?: string;
 }
 export interface RecoveryControl {
   readonly lifetime: PageLifetime | undefined;
@@ -18,8 +20,21 @@ export interface RecoveryControl {
     selector: string | undefined,
     revalidate: (page: BrowserGuardPage) => Promise<void>,
   ) => BrowserActGuard | undefined;
-  readonly handOver: () => Promise<void>;
+  /**
+   * Hands the page to the owner. `handedBack` settles when the page is handed back (or closed), if it can tell. It is wrapped
+   * in an object because an async function that returned the promise itself would wait for it here.
+   */
+  readonly handOver: () => Promise<{ readonly handedBack: Settled } | void>;
 }
+
+/**
+ * How the owner's part ended: `answered` (the card was delivered, or the page handed back), `refused` (refused, expired,
+ * cancelled) or `timeout` (the wait hit its cap: nobody answered). Only `answered` lets a recovery go on.
+ */
+export type Outcome = 'answered' | 'refused' | 'timeout';
+
+/** Settles when whatever the owner was asked to do is over, saying how. It never rejects into a success. */
+export type Settled = Promise<Outcome>;
 
 /** A recovery owns the immutable page lifetime, never its reusable name. Every read and press uses the ordinary
  * queued guard and kernel act runner; an asynchronous Accounts decision cannot authorize a replacement document. */
@@ -40,11 +55,13 @@ export class RecoveryPage {
     const answer = await this.act(pageTarget(this.ask.page), 'read', async () => {
       let document: string | undefined;
       let facts: BrowserLoginFacts | undefined;
+      let top: string | undefined;
       await this.browser.actOnPage(this.ask.sessionId, this.ask.page, { action: 'read' }, async page => {
         const after = await this.guard(page);
         document = await page.document();
         if (document === undefined) throw new Error('Sign-in recovery cannot verify the live document.');
         facts = await page.login?.(names);
+        top = await page.origin?.();
         return async now => {
           await after?.(now);
           await this.live();
@@ -52,7 +69,8 @@ export class RecoveryPage {
             throw new Error('Sign-in recovery document changed during its read.');
         };
       });
-      if (facts !== undefined && document !== undefined) snapshot = { facts, document, names };
+      if (facts !== undefined && document !== undefined)
+        snapshot = { facts, document, names, ...(top === undefined ? {} : { top }) };
       return { kind: 'content' };
     });
     acted(answer);
@@ -88,9 +106,9 @@ export class RecoveryPage {
     );
   }
 
-  async handOver(snapshot: RecoverySnapshot): Promise<void> {
+  async handOver(snapshot: RecoverySnapshot): Promise<{ readonly handedBack: Settled } | void> {
     await this.check(snapshot);
-    await this.control.handOver();
+    return await this.control.handOver();
   }
 
   private async guard(page: BrowserGuardPage, snapshot?: RecoverySnapshot, selector?: string) {

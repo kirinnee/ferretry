@@ -31,6 +31,8 @@ export type RecipeCardModel =
       readonly why: string;
       readonly base: string | undefined;
       readonly recipe: string;
+      /** The hosts approving would bind the recipe to; absent: the hosts stay as they are. */
+      readonly hosts: readonly string[] | undefined;
       readonly pin: string;
     };
 
@@ -52,6 +54,7 @@ export function recipeCardModel(list: AccountList, signIn: SignInId, proposal: s
     why: waiting.why,
     base: waiting.base,
     recipe: waiting.recipe,
+    hosts: waiting.hosts,
     pin: waiting.pin,
   };
 }
