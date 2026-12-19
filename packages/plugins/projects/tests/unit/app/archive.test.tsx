@@ -7,6 +7,7 @@ import {
   cleanWorktrees,
   readCleanable,
   readIsGone,
+  readRunning,
   tombstoneOf,
   unarchiveProject,
 } from '../../../app/features/archive/archive-api.ts';
@@ -14,6 +15,7 @@ import { archivedCount, cleanupLine, inView, isArchived } from '../../../app/fea
 import { ArchivedBanner } from '../../../app/features/archive/archived-banner.tsx';
 import { BringBackOffer } from '../../../app/features/archive/bring-back-offer.tsx';
 import { ProjectGone } from '../../../app/features/archive/project-gone.tsx';
+import { ArchiveSection } from '../../../app/features/archive/archive-section.tsx';
 import { ProjectCard } from '../../../app/views/project-card.tsx';
 import { ProjectsPage } from '../../../app/views/projects-page.tsx';
 import { ProjectDetailPage } from '../../../app/views/project-detail.tsx';
@@ -68,6 +70,38 @@ describe('archive model', () => {
 });
 
 describe('archive api', () => {
+  it('counts active members in home folders, attached repos and named project worktrees with the daemon admission rule', async () => {
+    // Arrange
+    const project = ProjectInfoSchema.parse({
+      ...PROJECT,
+      extraRepos: [{ path: '/else/api', commonDirectory: '/else/api/.git', addedAt: STAMP }],
+    });
+    const nested = archivedProject({ path: `${PROJECT.path}/nested`, archivedAt: undefined });
+    const folders = [
+      PROJECT.path,
+      `${PROJECT.path}/src`,
+      '/else/api',
+      '/else/api/lib',
+      `/work/site-worktrees/${PROJECT.id}/api/fix/src`,
+      `${nested.path}/src`,
+      '/else/apix',
+      '/work/site-worktrees/someone-else/api/fix',
+      PROJECT.path,
+    ];
+    const ferrets = folders.map((folder, index) => ({
+      id: `f${index}`,
+      name: `f${index}`,
+      harness: 'codex',
+      folder,
+      state: index === folders.length - 1 ? 'stopped' : 'working',
+      stateAt: STAMP,
+    }));
+    // Act / Assert
+    expect(await readRunning(scripted({ [LIST]: [project, nested], [FERRETS]: ferrets }), project.id)).toBe(5);
+    expect(await readRunning(scripted({ [LIST]: [project, nested], [FERRETS]: ferrets }), nested.id)).toBe(1);
+    expect(await readRunning(scripted({ [LIST]: new Error('offline'), [FERRETS]: ferrets }), project.id)).toBe(0);
+    expect(await readRunning(scripted({ [LIST]: [project], [FERRETS]: new Error('offline') }), project.id)).toBe(0);
+  });
   it('posts to the archive and unarchive routes by id and parses the record', async () => {
     const calls: Call[] = [];
     const client = scripted(
@@ -120,6 +154,46 @@ describe('archive api', () => {
     );
     expect(await cleanWorktrees(sent, PROJECT.id, [{ path: '/w/a', identity }])).toEqual({ removed: 2, skipped: 1 });
     expect(calls[0]?.body).toEqual({ worktrees: [{ path: '/w/a', identity }] });
+  });
+});
+
+describe('archive confirmation count', () => {
+  it('waits for the count, clears the previous count on reopen and ignores a cancelled read', async () => {
+    // Arrange
+    const pending: Array<(count: number) => void> = [];
+    const loadRunning = () => new Promise<number>(resolve => pending.push(resolve));
+    const mounted = await mount(
+      <ArchiveSection
+        name="site"
+        archivedAt={undefined}
+        state={{ phase: 'idle' }}
+        loadCleanable={async () => []}
+        loadRunning={loadRunning}
+        onArchive={() => {}}
+        onUnarchive={() => {}}
+      />,
+    );
+    const c = mounted.container;
+    // Act / Assert: cleanup is ready while the count is not.
+    await press(must(c.querySelector('[data-archive-ask]'), 'ask'));
+    expect(c.querySelector('[data-archive-confirm]')?.hasAttribute('disabled')).toBe(true);
+    expect(c.querySelector('[data-archive-count-pending]')?.textContent).toContain('Checking running ferrets');
+    await interact(() => pending[0]?.(2));
+    expect(c.querySelector('[data-archive-running]')?.textContent).toContain('2 ferrets');
+    expect(c.querySelector('[data-archive-confirm]')?.hasAttribute('disabled')).toBe(false);
+    await press(must(c.querySelector('[data-archive-cancel]'), 'cancel'));
+    await press(must(c.querySelector('[data-archive-ask]'), 'reopen'));
+    expect(c.querySelector('[data-archive-running]')).toBeNull();
+    expect(c.querySelector('[data-archive-confirm]')?.hasAttribute('disabled')).toBe(true);
+    await press(must(c.querySelector('[data-archive-cancel]'), 'cancel pending'));
+    await press(must(c.querySelector('[data-archive-ask]'), 'open again'));
+    await interact(() => pending[1]?.(7));
+    expect(c.querySelector('[data-archive-running]')).toBeNull();
+    expect(c.querySelector('[data-archive-confirm]')?.hasAttribute('disabled')).toBe(true);
+    await interact(() => pending[2]?.(0));
+    expect(c.querySelector('[data-archive-count-pending]')).toBeNull();
+    expect(c.querySelector('[data-archive-confirm]')?.hasAttribute('disabled')).toBe(false);
+    await mounted.unmount();
   });
 });
 

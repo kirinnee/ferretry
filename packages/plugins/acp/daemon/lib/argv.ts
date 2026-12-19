@@ -19,15 +19,42 @@ export interface LaunchShape {
   readonly name: string;
   readonly programs: 1 | 2;
   readonly tail: readonly string[];
+  /**
+   * What may follow the tail, each at most once and in any order. Absent: nothing may follow it. A closed list, never a pattern
+   * over flags: a serve or listener flag (`--port`) is not on it, so it is refused like any other word.
+   */
+  readonly options?: readonly ShapeOption[];
 }
+
+/** One option a shape allows: a bare flag, `--flag=value`, or `--flag value`, the value matching `pattern` in full. */
+type ShapeOption =
+  | { readonly flag: string; readonly form: 'bare' }
+  | { readonly flag: string; readonly form: 'joined' | 'next'; readonly pattern: RegExp };
+
+/** The variable names `--secret-env-vars` may list (the child's own environment names), comma-separated. */
+const SECRET_NAMES = /^[A-Z][A-Z0-9_]{0,63}(?:,[A-Z][A-Z0-9_]{0,63}){0,15}$/u;
 
 /**
  * The agents this runner is built for. `node-entry-profile`: `<runtime> <entry> --profile acp` (a Node CLI whose ACP mode
- * is a profile). `cli-acp`: `<cli> acp` (a CLI with an `acp` subcommand).
+ * is a profile). `cli-acp`: `<cli> acp` (a CLI with an `acp` subcommand). `cli-flag-acp`: `<cli> --acp [options]` (GitHub
+ * Copilot, whose ACP mode is a flag; its few launch options are the closed list, and `--port` is not one of them).
  */
 const LAUNCH_SHAPES: readonly LaunchShape[] = [
   { name: 'node-entry-profile', programs: 2, tail: ['--profile', 'acp'] },
   { name: 'cli-acp', programs: 1, tail: ['acp'] },
+  {
+    name: 'cli-flag-acp',
+    programs: 1,
+    tail: ['--acp'],
+    options: [
+      { flag: '--no-auto-update', form: 'bare' },
+      { flag: '--no-ask-user', form: 'bare' },
+      { flag: '--yolo', form: 'bare' },
+      { flag: '--secret-env-vars', form: 'joined', pattern: SECRET_NAMES },
+      { flag: '--model', form: 'next', pattern: /^[A-Za-z0-9][A-Za-z0-9._:-]{0,80}$/u },
+      { flag: '--effort', form: 'next', pattern: /^(?:low|medium|high|xhigh|max)$/u },
+    ],
+  },
 ];
 
 const VARIABLE = /^[A-Za-z_][A-Za-z0-9_]*$/u;
@@ -44,8 +71,34 @@ const FORBIDDEN_NAME =
 export const isSettableName = (name: string): boolean => VARIABLE.test(name) && !FORBIDDEN_NAME.test(name);
 const ABSOLUTE = /^\/[^\0]*$/u;
 
-const sameTail = (rest: readonly string[], tail: readonly string[]): boolean =>
-  rest.length === tail.length && rest.every((token, index) => token === tail[index]);
+/** Whether `rest` is every word of `words` taken from the allowed options, none twice. */
+function onlyOptions(words: readonly string[], options: readonly ShapeOption[]): boolean {
+  const used = new Set<string>();
+  for (let at = 0; at < words.length; ) {
+    const word = words[at] as string;
+    const option = options.find(item =>
+      item.form === 'joined' ? word.startsWith(`${item.flag}=`) : word === item.flag,
+    );
+    if (option === undefined || used.has(option.flag)) return false;
+    used.add(option.flag);
+    if (option.form === 'bare') at += 1;
+    else if (option.form === 'joined') {
+      if (!option.pattern.test(word.slice(option.flag.length + 1))) return false;
+      at += 1;
+    } else {
+      if (!option.pattern.test(words[at + 1] ?? '')) return false;
+      at += 2;
+    }
+  }
+  return true;
+}
+
+const sameTail = (rest: readonly string[], shape: LaunchShape): boolean =>
+  rest.length >= shape.tail.length &&
+  shape.tail.every((token, index) => token === rest[index]) &&
+  (shape.options === undefined
+    ? rest.length === shape.tail.length
+    : onlyOptions(rest.slice(shape.tail.length), shape.options));
 
 export function refusedArgv(
   command: readonly string[],
@@ -75,7 +128,7 @@ export function refusedArgv(
     at += 1;
   }
   const rest = command.slice(at);
-  const matched = shapes.some(shape => shape.programs === programs.length && sameTail(rest, shape.tail));
+  const matched = shapes.some(shape => shape.programs === programs.length && sameTail(rest, shape));
   if (!matched) return 'the agent command is not a known ACP launch shape';
   return programs.every(program => trusted.has(program))
     ? undefined

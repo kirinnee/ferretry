@@ -1,23 +1,15 @@
 /**
  * The daemon's end of a sealed session: the kernel's session layer (§4.8, §4.13, §7.1, §7.3).
- *
- * Ported from today's `packages/daemon/src/lib/relay/link.ts`. What moved out: the rendezvous claim, the
- * `open`/`closed` control, heartbeats and the per-socket demultiplexing are the CARRIER's (Connections), so one
- * {@link CarrierLink} here is ONE session. What stayed, unchanged in behaviour: the handshake, sealing, the
- * strict credential union, the pre-credential limits, the credential deadline, the device proof and its
- * lease, request and stream dispatch, flow control, and the final check of every outbound record.
+ * The carrier owns control frames and socket demultiplexing. This layer owns the common handshake,
+ * proof, leases, flow control, dispatch and the final permit on every outbound record.
  *
  * WHAT THIS MODULE REFUSES TO DO, in every case where the alternative is a session that looks healthy and is not:
  *
- * - **It will not answer a hello addressed to another daemon.**
- * - **It will not accept any token.** A client authenticates by signing this session's transcript with the key
- *   its session mode answers for; there is no bearer value to present (R74).
+ * - **It will not accept any token.** Authentication signs this transcript with the modes key (R74).
  * - **It will not let a session's authority outlive its lease.** Fifteen minutes after the holder last proved
  *   its key the session ends `4441`, unless the holder signed the renewal challenge sent ahead of that moment,
  *   and every renewal re-asks the mode whether the holder is still accepted.
- * - **It will not repair a stream.** A bad tag, a sequence that is not the next one, a frame for another
- *   session: the session ends (R31, R85). There is no resume (R559).
- * - **It will not mark a call local.** Every request it builds is `arrival: carried` (G15, R625).
+ * - **It will not repair a stream.** A bad tag, sequence or session ends it (R31, R85, R559).
  * - **It will not send what changed.** A record's permit is asked inside `next()`, synchronously, after the
  *   seal and immediately before the carrier takes the bytes; a record whose permit changed is dropped, its
  *   sequence number never spent, and the session ends (§7.3).
@@ -28,7 +20,6 @@ import { SessionEnding } from './ending.ts';
 import { askHolder, instant, transcriptKey } from './credentials.ts';
 export { transcriptKey } from './credentials.ts';
 import type { CarrierKey, SessionId } from '../../contract/ids.ts';
-import type { Clock, Log } from '../../contract/ports.ts';
 import type {
   CarrierLink,
   CarrierPeer,
@@ -38,7 +29,6 @@ import type {
   SealedFrame,
   SealedOutbound,
   SessionEnd,
-  SessionLayer,
   SessionMode,
   SessionPrincipal,
 } from '../../contract/session.ts';
@@ -60,6 +50,7 @@ import {
   type ClientDataRecord,
   type ClientJoinOptionsRecord,
   type ClientJoinRecord,
+  type ClientLinkRecord,
   type ClientMemberRecord,
   type ClientPairRecord,
   type ClientRecord,
@@ -71,7 +62,6 @@ import {
   CREDIT_WINDOW_FRAMES,
   creditToReturn,
   type DaemonRecord,
-  type DaemonSigningKey,
   type DeviceAuthKind,
   decodeClientHello,
   decodeClientRecord,
@@ -90,6 +80,8 @@ import {
   HANDSHAKE_FRAME_SEQUENCE,
   isRendezvousSessionId,
   type JoinOutcomeContent,
+  linkAuthMessage,
+  linkRenewMessage,
   MAX_PLAINTEXT_BYTES,
   MAX_TUNNEL_BODY_BYTES,
   maySend,
@@ -114,7 +106,6 @@ import {
   type SendWindow,
   SESSION_CLOSE_CODES,
   SESSION_PROTOCOL_ID,
-  type SessionCrypto,
   type SessionFrame,
   type SessionId as WireSessionId,
   sealRecord,
@@ -136,76 +127,22 @@ import {
   SESSION_STREAM_CLOSES,
   SESSION_STREAM_MAX_BUFFERED_BYTES,
   UNKNOWN_HOLDER_KEY,
-  type AccessLeasePolicy,
 } from './limits.ts';
 import { createIdentitySigner, signerFor } from './signer.ts';
 import * as refusal from './refusal-note.ts';
 import { answerWithMachineName } from './pair-name.ts';
+import { LINK_RECORD_OVERHEAD_BYTES, SessionHostLink } from './host-link.ts';
 import { CarriedRequests } from './carried-requests.ts';
 
-/** The kernel's route table, as the one function a session's request needs from it. */
-export type SessionDispatch = (request: ApiRequest) => Promise<ApiResponse>;
-
-/**
- * The kernel's SOCKET route table, as the two questions a stream session needs from it: the same routes, the
- * same admission, the same per-capability guard as a direct upgrade (R217, R539). `reauthorize` is that
- * boundary asked again about a stream already open, on every renewal and every grant change.
- */
-export interface StreamDispatch {
-  upgrade(request: ApiRequest): Promise<SocketUpgradeDecision>;
-  reauthorize(request: ApiRequest): boolean;
-}
-
-/** The session modes the layer may ask, read live: a mode that is off answers `undefined`. */
-export type ModeLookup = (mode: 'device' | 'pair' | 'member') => SessionMode | undefined;
-
-/**
- * What the session layer needs. Nothing here is a global: the clock and its timers, crypto and the identity
- * key are all injected, so a suite drives every deadline and lease by hand.
- */
-export interface SessionLayerDeps {
-  /** The crypto port (X25519, Ed25519 verify, HKDF, AES-256-GCM, randomness). */
-  readonly crypto: SessionCrypto;
-  /** The daemon identity key: public half, fingerprint and a signer (the kernel's identity-key store). */
-  readonly identity: DaemonSigningKey;
-  /** The session modes (`session.modes` hook), read on every credential and renewal. */
-  readonly modes: ModeLookup;
-  /** The kernel's dispatcher (admission, then the route). */
-  readonly dispatch: SessionDispatch;
-  /** The kernel's socket table, for stream sessions. */
-  readonly sockets: StreamDispatch;
-  /** `nowMs` for lease arithmetic and `after` for the deadline, lease and renewal timers. */
-  readonly clock: Pick<Clock, 'nowMs' | 'after'>;
-  /** The lease and its cap. Absent means {@link DEFAULT_ACCESS_LEASE_POLICY}. */
-  readonly lease?: AccessLeasePolicy;
-  /**
-   * Keeps the name a person typed on the pair screen as this machine's name, when it has none of its owner's yet, and
-   * answers the name the machine goes by afterwards, whoever set it. Asked only after a code was accepted.
-   */
-  readonly nameMachine?: (name: string) => Promise<string>;
-  /**
-   * Where a session that ends on a record this daemon could not read says so (the kind and the shape of what was
-   * wrong, never a value). Absent means silence, as before.
-   */
-  readonly log?: Log;
-}
-
-/** What the layer is doing, for a surface that has to say whether this daemon is reachable at all. */
-export interface SessionLayerReport {
-  readonly sessions: number;
-  readonly preCredential: number;
-  /** The last refusal the layer made. Absent is "nothing has gone wrong yet". Never names a holder. */
-  readonly lastRefusal?: string;
-}
-
-/** The layer as the kernel holds it: the carrier side, plus a report, a mode shutdown and a full close. */
-export interface SessionLayerHost extends SessionLayer {
-  report(): SessionLayerReport;
-  /** A mode went away (turned off, failed): every session it verified ends with the one refusal (§4.13). */
-  endMode(mode: 'device' | 'pair' | 'member'): void;
-  /** Release every session, sealing the shutdown verdict before carrier teardown. */
-  close(): Promise<void>;
-}
+import type { SessionLayerDeps, SessionLayerHost, SessionLayerReport } from './layer-ports.ts';
+export type {
+  SessionDispatch,
+  StreamDispatch,
+  ModeLookup,
+  SessionLayerDeps,
+  SessionLayerHost,
+  SessionLayerReport,
+} from './layer-ports.ts';
 
 interface ConnectionState {
   /** One link-wide seal queue (R555); credit and pending payload remain on each session. */
@@ -275,7 +212,7 @@ class LayerState {
     };
   }
 
-  endMode(mode: 'device' | 'pair' | 'member'): void {
+  endMode(mode: 'device' | 'pair' | 'member' | 'link'): void {
     for (const session of [...this.sessions]) session.endIfVerifiedBy(mode);
   }
 
@@ -294,7 +231,14 @@ class LayerState {
  * requests, carries one stream, or redeems one code — and none of the terminal states has an edge to another
  * (R229, R230). `concluding` is the moment between an outcome being decided and the end that follows it.
  */
-type SessionPhase = 'awaiting-hello' | 'awaiting-credential' | 'proving' | 'serving' | 'streaming' | 'concluding';
+type SessionPhase =
+  | 'awaiting-hello'
+  | 'awaiting-credential'
+  | 'proving'
+  | 'serving'
+  | 'streaming'
+  | 'linked'
+  | 'concluding';
 
 /** A request whose body is still arriving in parts. */
 interface IncomingBody {
@@ -320,7 +264,7 @@ interface SealedAhead {
 
 /** What a verified session stands on: its mode, the credential it presented, and the principal stamped. */
 interface Standing {
-  readonly mode: 'device' | 'member';
+  readonly mode: 'device' | 'member' | 'link';
   readonly proof: ModeProof;
   readonly appSession: string;
   principal: SessionPrincipal;
@@ -367,6 +311,21 @@ class SealedSession implements CarrierLink {
   readonly #plain: SealedFrame[] = [];
   #stream: SocketHandler | undefined;
   #streamRequest: ApiRequest | undefined;
+  readonly #hostLink = new SessionHostLink({
+    live: () => this.#live(),
+    buffered: () => this.#buffered() + this.#waiting.length * LINK_RECORD_OVERHEAD_BYTES,
+    queue: plaintext => this.#sendEncodedRecord({ plaintext, payload: true }),
+    opened: () => {
+      this.#phase = 'linked';
+      this.#sendRecord({
+        t: 'link-opened',
+        protocol: SESSION_PROTOCOL_ID,
+        accessExpiresAt: instant(this.#leaseExpiresAtMs),
+      });
+    },
+    refuse: (reason, linkId) => this.#refuseHolder('link', reason, linkId),
+    end: (code, reason) => this.#endSession(code, reason),
+  });
   #release: (() => void) | undefined;
   #credentialDeadline: (() => void) | undefined;
   /** The session has an outcome and ends once that outcome has actually been handed over. */
@@ -421,7 +380,7 @@ class SealedSession implements CarrierLink {
     });
   }
 
-  endIfVerifiedBy(mode: 'device' | 'pair' | 'member'): void {
+  endIfVerifiedBy(mode: 'device' | 'pair' | 'member' | 'link'): void {
     if (this.#live() && (this.#standing?.mode === mode || this.#phase === 'proving'))
       this.#endSession(SESSION_CLOSE_CODES.authRejected, 'unknown device credential');
   }
@@ -479,6 +438,7 @@ class SealedSession implements CarrierLink {
       return this.#next();
     }
     if (this.#waiting[0] === sealed.pending) this.#waiting.shift();
+    this.#hostLink.handedOff();
     this.#channel =
       this.#channel === undefined ? undefined : { ...this.#channel, sendSequence: sealed.state.sendSequence };
     this.#send = recordSent(this.#send);
@@ -634,7 +594,7 @@ class SealedSession implements CarrierLink {
     // The lease is checked here too, not only by its timer: a record queued behind a late timer is not served
     // after the authority it needed has ended.
     if (
-      (this.#phase === 'serving' || this.#phase === 'streaming') &&
+      (this.#phase === 'serving' || this.#phase === 'streaming' || this.#phase === 'linked') &&
       this.deps.clock.nowMs() >= this.#leaseExpiresAtMs
     ) {
       this.#endSession(RELAY_ACCESS_LEASE_ENDED_CLOSE_CODE, ACCESS_LEASE_ENDED_REASON);
@@ -642,6 +602,10 @@ class SealedSession implements CarrierLink {
     }
     if (this.#phase === 'streaming') {
       await this.#onStreamRecord(message);
+      return;
+    }
+    if (this.#phase === 'linked') {
+      await this.#onLinkRecord(message);
       return;
     }
     if (this.#phase === 'serving' && message.t === 'req') return this.#serve(message);
@@ -676,6 +640,9 @@ class SealedSession implements CarrierLink {
         return;
       case 'member':
         await this.#authenticateMember(message);
+        return;
+      case 'link':
+        await this.#openLink(message);
         return;
       default:
         this.#endSession(SESSION_CLOSE_CODES.protocolError, 'the first record must be a credential');
@@ -728,7 +695,7 @@ class SealedSession implements CarrierLink {
    * refused rather than read as a second credential.
    */
   async #prove(
-    modeKey: 'device' | 'member',
+    modeKey: 'device' | 'member' | 'link',
     proof: ModeProof,
     appSession: string,
     signature: string,
@@ -736,7 +703,7 @@ class SealedSession implements CarrierLink {
   ): Promise<boolean> {
     this.#phase = 'proving';
     const transcript = this.#transcript;
-    const mode = this.deps.modes(modeKey);
+    const mode = this.#modeOf(modeKey);
     const holder = await askHolder(mode, proof);
     const checked =
       transcript !== undefined &&
@@ -777,7 +744,8 @@ class SealedSession implements CarrierLink {
     };
     let release: (() => void) | undefined;
     try {
-      release = mode.watch === undefined ? () => {} : mode.watch(holder.holder, watch);
+      release =
+        mode.watch === undefined ? (modeKey === 'link' ? undefined : () => {}) : mode.watch(holder.holder, watch);
     } catch {
       release = undefined;
     }
@@ -803,7 +771,7 @@ class SealedSession implements CarrierLink {
     return true;
   }
 
-  #refuseHolder(modeKey: 'device' | 'member', why: string, claimed?: string): void {
+  #refuseHolder(modeKey: 'device' | 'member' | 'link', why: string, claimed?: string): void {
     refusal.refused(this.deps.log, this.carrier, why, claimed);
     this.layer.lastRefusal = `a client presented a ${modeKey} this daemon does not accept`;
     this.#endSession(SESSION_CLOSE_CODES.authRejected, 'unknown device credential');
@@ -834,11 +802,16 @@ class SealedSession implements CarrierLink {
     });
   }
 
+  /** The mode a verified session stands on, read live: the `link` mode has its own source. */
+  #modeOf(key: 'device' | 'member' | 'link'): SessionMode | undefined {
+    return key === 'link' ? this.deps.linkMode?.() : this.deps.modes(key);
+  }
+
   #rotateBy(): { readonly rotateBy?: string } {
     const standing = this.#standing;
     if (standing === undefined) return {};
     try {
-      const at = this.deps.modes(standing.mode)?.rotateBy?.(standing.principal.holder);
+      const at = this.#modeOf(standing.mode)?.rotateBy?.(standing.principal.holder);
       return at === undefined ? {} : { rotateBy: at };
     } catch {
       return {};
@@ -846,7 +819,7 @@ class SealedSession implements CarrierLink {
   }
 
   #askRenewal(): void {
-    if (!this.#live() || (this.#phase !== 'serving' && this.#phase !== 'streaming')) return;
+    if (!this.#live() || (this.#phase !== 'serving' && this.#phase !== 'streaming' && this.#phase !== 'linked')) return;
     const nonce = toBase64Url(this.deps.crypto.randomBytes(NONCE_BYTES));
     this.#renewNonce = nonce;
     this.#queueFirst({ t: 'renew', protocol: SESSION_PROTOCOL_ID, nonce, expiresAt: instant(this.#leaseExpiresAtMs) });
@@ -866,9 +839,13 @@ class SealedSession implements CarrierLink {
       this.#endSession(SESSION_CLOSE_CODES.protocolError, 'a renewal arrived that nothing asked for');
       return;
     }
-    const holder = await askHolder(this.deps.modes(standing.mode), standing.proof);
+    const holder = await askHolder(this.#modeOf(standing.mode), standing.proof);
     const message =
-      standing.mode === 'member' ? memberRenewMessage(transcript, nonce) : deviceRenewMessage(transcript, nonce);
+      standing.mode === 'member'
+        ? memberRenewMessage(transcript, nonce)
+        : standing.mode === 'link'
+          ? linkRenewMessage(transcript, nonce)
+          : deviceRenewMessage(transcript, nonce);
     const verified =
       holder !== undefined &&
       holder.holder === standing.principal.holder &&
@@ -922,7 +899,7 @@ class SealedSession implements CarrierLink {
     const standing = this.#standing;
     if (request.presence === true && standing !== undefined) {
       try {
-        this.deps.modes(standing.mode)?.seen?.(standing.principal.holder);
+        this.#modeOf(standing.mode)?.seen?.(standing.principal.holder);
       } catch {
         // The idle clock is the mode's; a mode that throws does not end the request.
       }
@@ -1086,7 +1063,7 @@ class SealedSession implements CarrierLink {
     const paired = redeemed !== undefined && redeemed.outcome === 'paired';
     // The name is kept only once the code was accepted, so the answer and the passkey made next already carry it.
     const response = paired
-      ? await answerWithMachineName(redeemed.fields['response'], request.machineName, this.deps.nameMachine)
+      ? await answerWithMachineName(redeemed.fields.response, request.machineName, this.deps.nameMachine)
       : undefined;
     if (!this.#live()) return;
     this.#queue(paired ? { t: 'paired', protocol: SESSION_PROTOCOL_ID, response } : refused);
@@ -1315,6 +1292,29 @@ class SealedSession implements CarrierLink {
     stream?.close();
   }
 
+  async #openLink(claim: ClientLinkRecord): Promise<void> {
+    const proof: ModeProof = { mode: 'link', body: { linkId: claim.linkId, appSession: claim.appSession } };
+    if (
+      !(await this.#prove('link', proof, claim.appSession, claim.proof, transcript =>
+        linkAuthMessage(transcript, claim.linkId, claim.appSession),
+      ))
+    )
+      return;
+    const principal = this.#standing?.principal;
+    if (principal === undefined) return;
+    await this.#hostLink.open(this.deps.links, {
+      holder: principal.holder,
+      linkId: claim.linkId,
+      session: principal.session,
+      carrier: this.carrier,
+    });
+  }
+
+  async #onLinkRecord(message: ClientRecord): Promise<void> {
+    if (message.t === 'renewed') await this.#renewed(message.proof);
+    else this.#hostLink.receive(message);
+  }
+
   // ─── ending ─────────────────────────────────────────────────────────────────────────────────
 
   /** Everything a session holds beyond its record state. THE PHASE GOES FIRST, so no send path queues again. */
@@ -1335,6 +1335,7 @@ class SealedSession implements CarrierLink {
     this.#sealed = undefined;
     this.#plain.length = 0;
     this.#releaseStream();
+    this.#hostLink.release();
     const release = this.#release;
     this.#release = undefined;
     release?.();

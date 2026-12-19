@@ -242,6 +242,13 @@ describe('the service definitions this CLI writes and reads back', () => {
     description: 'fyd — per-host agent daemon',
   };
 
+  it('never lets the daemon write a core file: LimitCORE=0 in the unit and a zero core limit in the launchd job', () => {
+    should(renderSystemdUnit(spec).split('\n')).containEql('LimitCORE=0');
+    const plist = renderLaunchAgentPlist({ ...spec, label: 'com.ferretry.fyd' });
+    should(plist).containEql('<key>SoftResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>');
+    should(plist).containEql('<key>HardResourceLimits</key><dict><key>Core</key><integer>0</integer></dict>');
+  });
+
   it('reads the state home back out of the unit it wrote, whatever the characters in it', () => {
     const odd = '/home/a "b"\\c%d\te';
     should(systemdUnitStateHome(renderSystemdUnit({ ...spec, stateHome: odd }))).equal(odd);

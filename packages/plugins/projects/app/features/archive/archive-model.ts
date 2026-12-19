@@ -27,6 +27,10 @@ export const ARCHIVE_LINE =
 
 export const ARCHIVED_BANNER_LINE = 'This project is archived. Its board is read-only and no new ferret starts in it.';
 
+/** The line in the archive ask when ferrets are still running in the project: they carry on, but the board refuses their writes. */
+export const runningLine = (count: number): string =>
+  `${count} ${count === 1 ? 'ferret is' : 'ferrets are'} still running in this project. ${count === 1 ? 'It keeps' : 'They keep'} running, but ${count === 1 ? 'its' : 'their'} board writes (done, moves, notes) are refused until you unarchive.`;
+
 /** The line over the cleanup choice; `count` worktrees have a merged pull request and nothing to lose. */
 export const cleanupLine = (count: number): string =>
   `${count} ${count === 1 ? 'worktree has' : 'worktrees have'} a merged pull request and nothing to lose. Clean ${count === 1 ? 'it' : 'them'} up first? Your code folders are never touched.`;

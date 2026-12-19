@@ -212,6 +212,31 @@ describe('checkouts of one repository are one repository', () => {
     const found = await scanRepos(P, { browser: world(tree, checkouts) });
     expect(found.repos).toEqual([{ path: 'a', remote: 'https://github-atomi/AtomiCloud/x', checkouts: 2 }]);
   });
+  test('a group shows the remote of its first checkout by path, even when a later one finished reading first', async () => {
+    // `zinc` waits on ssh for its nickname; `zinc-2` is plain https and is taken in first. The listed spelling is still zinc's.
+    const origins: Record<string, string> = {
+      zinc: 'git@github-atomi:AtomiCloud/nitroso.zinc.git',
+      'zinc-2': 'https://github.com/atomicloud/nitroso.zinc',
+      'zinc-3': 'git@github-atomi:AtomiCloud/nitroso.zinc.git',
+    };
+    const { tree, checkouts } = flat(['zinc-2', 'zinc', 'zinc-3'], name => origins[name]);
+    const found = await scanRepos(P, {
+      browser: world(tree, checkouts),
+      hostOf: async alias => {
+        await Bun.sleep(20);
+        return NICKNAMES[alias] ?? null;
+      },
+    });
+    expect(found.repos).toEqual([
+      {
+        path: 'zinc',
+        remote: 'https://github.com/AtomiCloud/nitroso.zinc',
+        provider: 'github',
+        via: 'github-atomi',
+        checkouts: 3,
+      },
+    ]);
+  });
   test('each nickname is asked about once for the whole scan, however many checkouts use it', async () => {
     const asked: string[] = [];
     const { tree, checkouts } = flat(['a', 'b', 'c', 'd'], name => `git@github-atomi:AtomiCloud/${name}.git`);

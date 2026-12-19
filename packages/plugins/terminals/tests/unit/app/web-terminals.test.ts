@@ -7,8 +7,6 @@ import {
   closeSessionTerminal,
   consoleInputChunks,
   createSessionTerminal,
-  endSessionQuarantine,
-  listSessionQuarantines,
   listSessionTerminals,
   renameSessionTerminal,
   TERMINAL_ROUTES,
@@ -91,13 +89,9 @@ describe('web terminal transport', () => {
     expect(pressed.calls[0]?.init.quiet).toBeUndefined();
   });
 
-  it('calls only routes the manifests declare: its own, bar the stream (a socket) and Vault’s quarantine pair', () => {
+  it('calls only routes the manifests declare: its own, bar the stream (a socket)', () => {
     const declared: ReadonlySet<string> = new Set((manifest.actions?.routes ?? []).map(each => each.key));
-    const elsewhere: readonly string[] = [
-      TERMINAL_ROUTES.stream,
-      TERMINAL_ROUTES.quarantines,
-      TERMINAL_ROUTES.endQuarantine,
-    ];
+    const elsewhere: readonly string[] = [TERMINAL_ROUTES.stream];
     for (const route of Object.values<string>(TERMINAL_ROUTES))
       expect(declared.has(route) || elsewhere.includes(route)).toBe(true);
     expect((manifest.actions?.sockets ?? []).map(each => each.key)).toContain(TERMINAL_ROUTES.stream);
@@ -218,33 +212,5 @@ describe('typing into the Console', () => {
   it('never splits a surrogate pair across two writes', () => {
     expect(consoleInputChunks('ab😀c', 3)).toEqual(['ab', '😀c']);
     expect(consoleInputChunks('')).toEqual([]);
-  });
-});
-
-describe('terminal quarantine transport', () => {
-  it('reads the session quarantines from its own daemon and parses what comes back', async () => {
-    const quarantines = [{ key: 'dev', until: '2026-10-30T10:02:00.000Z' as Instant }];
-    const { calls, client } = recorder({ quarantines });
-    expect(await listSessionQuarantines(client, daemonA, scopeA)).toEqual({ quarantines });
-    expect(calls).toEqual([
-      { route: TERMINAL_ROUTES.quarantines, init: { params: { ferretId: 'shared/session' }, quiet: true } },
-    ]);
-    await expect(
-      listSessionQuarantines(recorder({ quarantines: [{ key: 'dev' }] }).client, daemonA, scopeA),
-    ).rejects.toThrow();
-    await expect(listSessionQuarantines(client, daemonA, scopeB)).rejects.toThrow(
-      'terminal scope must belong to the requested daemon',
-    );
-  });
-
-  it('ends one quarantine by key as a mutation, and fails when the daemon did not end it', async () => {
-    const { calls, client } = recorder({ ended: true });
-    await endSessionQuarantine(client, daemonA, scopeA, 'dev');
-    expect(calls[0]?.route).toBe(TERMINAL_ROUTES.endQuarantine);
-    expect(calls[0]?.init.params).toEqual({ ferretId: 'shared/session', key: 'dev' });
-    expect(calls[0]?.init.headers?.[FY_REQUEST_ID_HEADER]).toBeDefined();
-    await expect(endSessionQuarantine(recorder({ ended: false }).client, daemonA, scopeA, 'dev')).rejects.toThrow(
-      'daemon did not end the quarantine',
-    );
   });
 });
