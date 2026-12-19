@@ -172,9 +172,6 @@ describe('the words of an approve-on-phone card', () => {
       warning: PHONE_APPROVAL_WARNING,
       subject: 'Approve on your phone: your account on company.okta.com',
       agendaWhy: 'Your account on company.okta.com.',
-      // Owner decision ^A171: the push carries the daemon-read number. It reaches every subscribed device, one without
-      // secrets.use included, so it names the place alone (secrev-1329a L7).
-      push: 'Tap 42 on your phone: your account on company.okta.com',
     });
   });
 
@@ -199,7 +196,6 @@ describe('the words of an approve-on-phone card', () => {
       number: { value: '123456', from: 'duo', direction: 'type-on-phone', readAt: AT },
     });
     expect(duo.numberLine).toBe('Enter 123456 in Duo Mobile');
-    expect(duo.push).toBe('Enter 123456 in Duo Mobile: your account on api-1234.duosecurity.com');
     expect(duo.where).toBe('api-1234.duosecurity.com');
   });
 
@@ -211,9 +207,6 @@ describe('the words of an approve-on-phone card', () => {
       "This isn't a sign-in page Ferretry knows, so it won't read a number from it.",
     );
     expect(missing(undefined).noNumber).toBe("Ferretry couldn't read a number from the page.");
-    expect(missing('none-found').push).toBe(
-      'Approve on your phone: your account on company.okta.com — open for the number',
-    );
     expect(missing('none-found').numberLine).toBeUndefined();
   });
 
@@ -225,7 +218,6 @@ describe('the words of an approve-on-phone card', () => {
     });
     expect(words.where).toBe('in a terminal');
     expect(words.noNumber).toBe('Check the terminal: Ferretry never reads a number from one.');
-    expect(words.push).toBe('Approve on your phone: your account in a terminal — check the terminal');
   });
 
   it('should make an unexpected push easy to refuse: a sign-in Ferretry does not know, and where', () => {
@@ -234,27 +226,23 @@ describe('the words of an approve-on-phone card', () => {
     expect(words.subject).toBe("Approve on your phone: a sign-in Ferretry doesn't know, on login.microsoftonline.com");
   });
 
-  it('should keep a host the ferret navigated to out of the push, which a lock screen shows bare', () => {
-    // A sign-in Ferretry does not know: the card names the host, the push does not (secrev-r2-1, L4).
-    const words = phoneApprovalWords({ surface: 'browser', origin: 'https://tap-17-now.okta.com' });
-    expect(words.who).toBe("a sign-in Ferretry doesn't know, on tap-17-now.okta.com");
-    expect(words.push).toBe("Approve on your phone: a sign-in Ferretry doesn't know — open for the number");
-    const withNumber = phoneApprovalWords({
+  it('should carry no push line at all: the lock screen says one plain sentence of its own (owner ruling 17 Dec 2026)', () => {
+    const words = phoneApprovalWords({
       surface: 'browser',
-      origin: 'https://login.microsoftonline.com',
+      origin: 'https://tap-17-now.okta.com',
       number: { value: '17', from: 'microsoft', direction: 'tap-on-phone', readAt: AT },
     });
-    expect(withNumber.push).toBe("Tap 17 on your phone: a sign-in Ferretry doesn't know");
+    expect(words.who).toBe("a sign-in Ferretry doesn't know, on tap-17-now.okta.com");
+    expect('push' in words).toBe(false);
   });
 
-  it('should say when a number was read from the element the ferret pointed at, on the card and in the push', () => {
+  it('should say when a number was read from the element the ferret pointed at, on the card', () => {
     const words = phoneApprovalWords({
       ...APPROVAL,
       number: { value: '7', from: 'pointed', direction: 'tap-on-phone', readAt: AT },
     });
     expect(words.numberLine).toBe('Tap 7 on your phone');
     expect(words.numberSource).toBe('Read from the element the ferret pointed at, on this sign-in page.');
-    expect(words.push).toBe('Tap 7 on your phone (read where the ferret pointed): your account on company.okta.com');
     expect(phoneApprovalWords(APPROVAL).numberSource).toBeUndefined();
   });
 
@@ -263,11 +251,9 @@ describe('the words of an approve-on-phone card', () => {
     expect(phoneApprovalWords({ surface: 'browser' }).who).toBe("a sign-in Ferretry doesn't know, on a page");
   });
 
-  it('should keep a long subject and push within what an agenda item holds', () => {
+  it('should keep a long subject within what an agenda item holds', () => {
     const words = phoneApprovalWords({ ...APPROVAL, username: 'u'.repeat(256) });
     expect(words.subject.length).toBeLessThanOrEqual(240);
-    expect(words.push.length).toBeLessThanOrEqual(240);
-    expect(words.push.startsWith('Tap 42 on your phone: ')).toBe(true);
   });
 
   it('I195 should never tell the ferret the number: its view holds the id, the state and a push once it moved on', () => {
@@ -296,17 +282,16 @@ describe('the words of an approve-on-phone card', () => {
     expect(listing?.capability).toEqual(USE.secrets);
     // Every agenda word the daemon writes names the place alone: no label, username or provider.
     const words = phoneApprovalWords(APPROVAL);
-    for (const text of [words.subject, words.agendaWhy, words.push])
+    for (const text of [words.subject, words.agendaWhy])
       for (const name of ['ClickUp', 'a@gmail.com', 'Okta ']) expect(text).not.toContain(name);
     const card = factorAskWords([], { place: 'github.com' });
     expect(card).toBe('One-time code for github.com');
     for (const name of ['kirinnee', 'GitHub ·']) expect(card).not.toContain(name);
   });
 
-  it('I198 G90 should name no account label or username in the push, which every subscribed device shows', () => {
-    const words = phoneApprovalWords(APPROVAL);
-    expect(words.push).not.toContain('ClickUp');
-    expect(words.push).not.toContain('a@gmail.com');
+  it('I198 G90 should have no push words to carry an account label or username: the push is one fixed line', () => {
+    // Owner ruling 17 Dec 2026: every subscribed device shows only "A ferret needs your approval".
+    expect('push' in phoneApprovalWords(APPROVAL)).toBe(false);
   });
 });
 

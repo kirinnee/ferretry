@@ -46,8 +46,13 @@ browserProxy:
   signs in, how many addresses it skips, or that there is no proxy). It has write-only **Username** and **Password**
   fields: what is typed is stored through `POST /v1/secrets` under `PROXY_USER` / `PROXY_PASSWORD` when you press
   **Save and test** or **Test proxy** (the value goes to the daemon, is never returned and is cleared from the form once
-  stored), and the setting points at that name. **Save and test** stores what was typed, saves the setting, then tests the
-  saved proxy at once. A credential that is already stored shows as a masked, read-only box with
+  stored), and the setting points at that name. **Save and test** tries the proxy as typed first and saves it only if it works,
+  except when its sign-in names a secret the saved settings do not name yet: the daemon reads a proxy's secrets only
+  for the settings in effect (for a test and a launch alike), so that sign-in cannot be tried first. It is stored,
+  the setting is saved (held for the owner), the proxy in effect stays, and **Test proxy** tries the new one once you
+  confirm it. **Test proxy** says so, and stores nothing, for such a sign-in. The proxy path reads only
+  `PROXY_USER` and `PROXY_PASSWORD`: any other secret name in a proxy setting (the captcha solver's key included)
+  is refused before it is looked up. A credential that is already stored shows as a masked, read-only box with
   **Replace** and **Remove**, never the value; Remove detaches it from the proxy and leaves the secret in the store
   (Settings › Secrets deletes it). A small **Use a different stored secret** link opens the two secret-name boxes. The
   store keeps values of at least 8 characters (a redaction rule), so a shorter one gets a one-line error on that field
@@ -103,7 +108,11 @@ page with an error rather than a direct connection.
     identity's proxy are `${secret:NAME}` references written in the file; the form does not take them.
     A running identity's **Now** label comes from its launch proxy. When that differs from the configured setting,
     **Next launch** shows the new setting separately, including a switch to or from direct traffic.
-  - **GAP: a credentialed proxy still refuses to launch** for either, until Browsers has a Vault read path for its credentials.
+  - **A credentialed proxy launches** for either: the daemon reads the proxy's `${secret:NAME}` references through the kernel's own-secret
+    rule at the moment the browser starts, uses the values only to answer the proxy's sign-in, and they never reach a ferret, a page,
+    a log or a transcript. **Only `PROXY_USER` and `PROXY_PASSWORD` can be named** (the two Browsers declares, and the ones the app
+    stores under): any other name refuses the launch with a sentence naming it and those two, never a value. **GAP:** per-proxy names
+    need a kernel permission that matches a name pattern, which belongs to the proxy pool work, not here.
 
 ## Test proxy
 

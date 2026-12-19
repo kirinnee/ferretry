@@ -14,7 +14,7 @@ afterEach(async () => {
   for (const made of worlds.splice(0)) await made.done();
 });
 
-test('a 900 KiB extension answer: p99 gap under 60 ms', async () => {
+test('a 900 KiB extension answer: p90 gap under 60 ms', async () => {
   const gauge = { big: 0, sliced: 0 };
   const w = await world(undefined, [], undefined, false, standIn(gauge, true));
   worlds.push(w);

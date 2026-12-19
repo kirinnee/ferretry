@@ -1,0 +1,128 @@
+/**
+ * THE REQUEST SEAM: what one plugin tells the one Requests modal (Asks' `shell.background` host) about the cards it
+ * owns, so Asks draws the queue and nobody imports the owner.
+ *
+ * A KIND is a plugin's source of waiting cards on ONE machine: it reads them with its own background client, says when
+ * they changed, and each card draws itself. The host asks no kind what is inside a card: it orders by `rank`, then newest
+ * first, shows one at a time, and finds a tapped card by its `ask` (the agenda item id, `A3`).
+ *
+ * The registry is per machine and holds only what a mounted kind gave it: a plugin registers from a background view
+ * (`useRegisterRequestKind`), which mounts once per paired machine and unmounts with it. Nothing is persisted, and a card
+ * carries facts and prompts only, never a value the owner types.
+ */
+import { type ReactNode, useEffect, useSyncExternalStore } from 'react';
+
+/** What a card hands its own drawing: it is finished (sent, refused or cancelled), or wants the list read again. */
+export interface RequestCardHooks {
+  readonly onDone: () => void;
+  readonly onRefresh: () => void;
+}
+
+/** One waiting card, as the host orders and shows it. */
+export interface RequestCard {
+  /** Unique on this machine (a request id): the host tells cards apart by it. */
+  readonly key: string;
+  /** The ask (agenda item) this card was raised as, `A3`: the id a notification tap names. */
+  readonly ask?: string;
+  /**
+   * Whether the card still waits for an answer. A card past it (sent, delivering, refused) stays on screen while it is the
+   * one shown, so it can say what happened, but is never offered next.
+   */
+  readonly pending: boolean;
+  /** Lower shows first (a code is 0: it expires in seconds). Cards of one rank are shown newest first. */
+  readonly rank: number;
+  /** ISO instant the card was raised. */
+  readonly raisedAt: string;
+  /** The heading words. */
+  readonly title: string;
+  /** A card older than this many ms is {@link observe}d the moment it opens. Absent: never. */
+  readonly staleAfterMs?: number;
+  /** Looks at the card's target again (the daemon re-observes a stale one); the host reads the list again after. */
+  readonly observe?: () => Promise<void>;
+  /** Draws the card (an `embedded` form; the host draws the dialog around it). */
+  readonly render: (hooks: RequestCardHooks) => ReactNode;
+}
+
+/** One plugin's source of cards on one machine. */
+export interface RequestKind {
+  /** The pending cards of this machine, read quietly (it never raises a passkey prompt). */
+  readonly list: () => Promise<readonly RequestCard[]>;
+  /** Calls `changed` whenever the cards may have changed; the returned function stops it. */
+  readonly subscribe?: (changed: () => void) => () => void;
+}
+
+const kinds = new Map<string, Map<string, RequestKind>>();
+const listeners = new Set<() => void>();
+const NONE: readonly RequestKind[] = [];
+const snapshots = new Map<string, readonly RequestKind[]>();
+
+const announce = (daemon: string): void => {
+  snapshots.set(daemon, [...(kinds.get(daemon)?.values() ?? [])]);
+  for (const listener of [...listeners]) listener();
+};
+
+/** Registers `kind` as `id` on `daemon` until the returned function runs (once). A later kind of the same id replaces it. */
+function registerRequestKind(daemon: string, id: string, kind: RequestKind): () => void {
+  const own = kinds.get(daemon) ?? new Map<string, RequestKind>();
+  kinds.set(daemon, own);
+  own.set(id, kind);
+  announce(daemon);
+  return () => {
+    if (own.get(id) !== kind) return;
+    own.delete(id);
+    announce(daemon);
+  };
+}
+
+/** For a background view: registers the kind while it is mounted. `kind` should be stable between renders. */
+export function useRegisterRequestKind(daemon: string, id: string, kind: RequestKind): void {
+  useEffect(() => registerRequestKind(daemon, id, kind), [daemon, id, kind]);
+}
+
+/** The kinds registered on `daemon`, re-read when one registers or leaves. */
+export function useRequestKinds(daemon: string): readonly RequestKind[] {
+  return useSyncExternalStore(
+    listener => {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+    () => snapshots.get(daemon) ?? NONE,
+    () => NONE,
+  );
+}
+
+// ─── opening one Request ──────────────────────────────────────────────────────────────────────────────────────────
+
+/** One Request, named: the machine it waits on and the ask (`A3`) it was raised as. */
+export interface AskRef {
+  readonly daemon: string;
+  readonly ask: string;
+}
+
+const wanted = new Map<string, string>();
+const openListeners = new Set<(daemon: string) => void>();
+
+/**
+ * Opens the Requests modal on one Request: the entry any plugin's app half uses to show a given ask in the modal
+ * (a plugin may not import Asks' app half, so the dispatch lives here, on the shell's public API; Asks' host consumes it).
+ * It holds an ask id and nothing else, and it can come before the modal has mounted. A Request the machine does not list
+ * is met with nothing once the modal has read every kind (it never invents a card).
+ */
+export function openRequest(askRef: AskRef): void {
+  wanted.set(askRef.daemon, askRef.ask);
+  for (const listener of [...openListeners]) listener(askRef.daemon);
+}
+
+/** For the Requests modal only: the opens waiting on a machine, handed out once, and a way to hear the next. */
+export const requestOpens = {
+  /** The ask `daemon`'s modal has not yet shown, handed out once. */
+  take(daemon: string): string | undefined {
+    const ask = wanted.get(daemon);
+    wanted.delete(daemon);
+    return ask;
+  },
+  subscribe(listener: (daemon: string) => void): () => void {
+    openListeners.add(listener);
+    return () => openListeners.delete(listener);
+  },
+};
