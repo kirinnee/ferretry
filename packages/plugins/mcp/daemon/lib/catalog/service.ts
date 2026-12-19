@@ -4,14 +4,21 @@
  * One answer for the three readers: the LAUNCH (what to write for the harness), the INVENTORY (the rows a person sees) and
  * the two acts (approve a repository server, switch a row).
  */
-import {
-  type McpApproval,
-  type McpInventoryProblem,
-  type McpItem,
-  type McpSwitched,
-  type McpSwitches,
-  type McpCatalogStateFile,
-  type McpSignInTarget,
+import { LaunchPartsRefusal } from '@ferretry/core-ferrets/contract';
+import type {
+  McpApproval,
+  McpApproveTrust,
+  McpGrant,
+  McpInventoryProblem,
+  McpRepoIdentity,
+  McpTrustItem,
+  McpTrustList,
+  McpTrustScope,
+  McpItem,
+  McpSwitched,
+  McpSwitches,
+  McpCatalogStateFile,
+  McpSignInTarget,
 } from '../../../contract/index.ts';
 import { isSseAddress, type McpDeclaration } from '../inventory/declarations.ts';
 import { type McpInventoryFolder, type McpProjectFolders, mcpFolderSubject } from '../inventory/folders.ts';
@@ -23,6 +30,19 @@ import {
 } from '../inventory/service.ts';
 import { type CatalogEntry, mergeCatalog } from './merge.ts';
 import { type CatalogProject, catalogRepos, codexChain } from './repos.ts';
+import { isPlaceOnly } from './repo-files.ts';
+import { githubOwner, type RepoFacts, repoIdentity } from './repo-identity.ts';
+import {
+  type Cover,
+  approveInto,
+  coversOf,
+  idOfGrant,
+  orgGrantId,
+  scopesFor,
+  serverCovered,
+  TrustRefusal,
+} from './trust.ts';
+import type { McpTrustOrgs } from './trust-orgs.ts';
 import { type CodexDirectory, type CodexName, type RepoServer, readRepoServers } from './repo-servers.ts';
 
 /** Where the person's decisions are kept (`state/mcp/catalog.json`). */
@@ -58,14 +78,18 @@ export interface McpCatalogDeps {
    * the folder is taken as it is.
    */
   physical?(folder: string): Promise<string>;
+  /** What git says about a repository's top folder (its common directory, origin and branch). */
+  facts(root: string): Promise<RepoFacts>;
+  /** The organization allowlist (`config/mcp-trust.yaml`). */
+  readonly orgs: McpTrustOrgs;
+  /** The time, as an ISO instant. */
+  now(): string;
 }
 
-/** A launch the catalog refuses: the sentence says what to change. */
-class McpCatalogRefusal extends Error {
-  constructor(message: string) {
-    super(message);
-    this.name = 'McpCatalogRefusal';
-  }
+/** What a person chose at the tap: how wide, and whether servers added later ride. Both left out: the scope that already covers the repository. */
+export interface McpTrustChoice {
+  readonly scope?: McpTrustScope | undefined;
+  readonly rides?: boolean | undefined;
 }
 
 /** One repository server a launch writes: under the name the ferret sees, with the sign-in subject it would be filed under. */
@@ -130,8 +154,6 @@ function loadedCodexNames(names: readonly CodexName[]): ReadonlyMap<string, stri
   return owners;
 }
 
-const trustKey = (root: string, name: string): string => `${root.replace(/\/+$/u, '')}\n${name}`;
-
 /** An item as a declaration a check can reach (an item that signs in keeps no header: the Vault presents the token). */
 function declarationOf(name: string, item: McpItem): McpDeclaration {
   if (item.url !== undefined)
@@ -179,6 +201,17 @@ export class McpCatalog {
     const reads = await Promise.all(
       repos.map((repo, at) => readRepoServers(this.deps.documents, repo, directories[at] ?? [])),
     );
+    // What covers each repository that declares a server: its identity (git's common directory, origin, branch) against the
+    // approvals and the organization allowlist.
+    const serverRoots = [...new Set(reads.flatMap(read => read.servers.map(server => server.repo.root)))];
+    const orgs = serverRoots.length === 0 ? [] : this.deps.orgs.effective();
+    const covers = new Map<string, readonly Cover[]>();
+    const identities = new Map<string, McpRepoIdentity>();
+    for (const root of serverRoots) {
+      const identity = await this.#identity(root);
+      identities.set(root, identity);
+      covers.set(root, coversOf(state.grants, identity, orgs));
+    }
     const candidates = machineCandidates(this.deps.items(), layered, subject);
     const ferretOff = state.ferrets[subject.id] ?? {};
     const projectOff = state.projects[folder.project] ?? {};
@@ -187,7 +220,14 @@ export class McpCatalog {
       ...candidates,
       ...(this.deps.mcpFormat(subject.harness) === 'toml' ? { codex: loadedCodexNames(codexNames) } : {}),
       repo: reads.flatMap(read => read.servers),
-      approved: server => state.trust[trustKey(server.repo.root, server.declaration.name)] === server.digest,
+      // A server that runs a file of the repository is held to the place it was approved in (docs/mcp-scopes.md).
+      approved: server =>
+        serverCovered(
+          covers.get(server.repo.root) ?? [],
+          server.declaration.name,
+          server.digest,
+          isPlaceOnly(server.declaration) ? identities.get(server.repo.root) : undefined,
+        ),
       off: key => (ferretOff[key] ?? projectOff[key]) === false,
     });
     return {
@@ -206,7 +246,8 @@ export class McpCatalog {
   /** What a launch carries: the machine items that run and the repository servers that run, each under its final name. */
   async live(subject: McpCatalogSubject): Promise<LiveCatalog> {
     const { entries, codexNames, refusals } = await this.#resolve(subject);
-    if (refusals.length > 0) throw new McpCatalogRefusal(refusals.join(' '));
+    // A refusal the catalog makes is a `LaunchPartsRefusal`: Ferrets refuses the launch with this sentence (the launch source is required).
+    if (refusals.length > 0) throw new LaunchPartsRefusal(refusals.join(' '));
     const items = new Map<string, McpItem>();
     const repo: LiveRepoServer[] = [];
     const carried = new Set(entries.filter(entry => entry.state === 'live').map(entry => entry.name));
@@ -299,13 +340,167 @@ export class McpCatalog {
     return { servers: rows, problems };
   }
 
-  /** Approves one repository server exactly as it reads now (`digest`): a definition that differs asks again. */
-  async approve(root: string, name: string, digest: string): Promise<{ readonly changed: boolean }> {
-    return await this.#write<{ readonly changed: boolean }>(file => {
-      const key = trustKey(root, name);
-      if (file.trust[key] === digest) return { result: { changed: false } };
-      return { file: { ...file, trust: { ...file.trust, [key]: digest } }, result: { changed: true } };
+  async #identity(root: string): Promise<McpRepoIdentity> {
+    return repoIdentity(await this.deps.facts(root.replace(/\/+$/u, '')));
+  }
+
+  /** What the tap shows for a repository: which repository it is, what already covers it, and the scopes it may pick. */
+  async trustContext(root: string, placeOnly = false): Promise<McpApproveTrust> {
+    const identity = await this.#identity(root);
+    const state = await this.deps.store.read();
+    const covered = coversOf(state.grants, identity, this.deps.orgs.effective())[0];
+    const org = githubOwner(identity.origin);
+    return {
+      ...(identity.origin === undefined ? {} : { origin: identity.origin }),
+      ...(identity.branch === undefined ? {} : { branch: identity.branch }),
+      ...(org === undefined ? {} : { org }),
+      ...(covered === undefined ? {} : { covered: covered.scope }),
+      scopes: scopesFor(identity),
+      defaultScope: 'repo',
+      defaultRides: true,
+      ...(placeOnly ? { placeOnly: true as const } : {}),
+    };
+  }
+
+  /**
+   * Approves one repository server exactly as it reads now (`digest`) into a scope of trust. A server that was added to the
+   * repository or changed since asks the same way: the approval is of one digest. With no scope chosen, it goes into the
+   * widest scope that already covers the repository; with none covering, a scope must be chosen.
+   */
+  async approve(
+    root: string,
+    name: string,
+    digest: string,
+    choice: McpTrustChoice = {},
+    placeOnly = false,
+  ): Promise<{ readonly changed: boolean; readonly scope: McpTrustScope; readonly orgHeld?: boolean }> {
+    const identity = await this.#identity(root);
+    const orgs = this.deps.orgs.effective();
+    const done = await this.#write<{ changed: boolean; scope: McpTrustScope; org?: string; listed: boolean }>(file => {
+      const cover = coversOf(file.grants, identity, orgs)[0];
+      const scope = choice.scope ?? cover?.scope;
+      if (scope === undefined)
+        throw new McpInventoryRefusal(409, 'mcp_trust_scope', 'Pick how far to trust this repository, then approve.');
+      const org = githubOwner(identity.origin)?.toLowerCase();
+      const listed = orgs.some(entry => entry.toLowerCase() === org);
+      try {
+        const next = approveInto(file.grants, {
+          identity,
+          scope,
+          ...(org === undefined ? {} : { org }),
+          rides: choice.rides ?? (cover?.scope === scope ? cover.rides : true),
+          name,
+          digest,
+          placeOnly,
+          at: this.deps.now(),
+        });
+        return {
+          ...(next.changed ? { file: { ...file, grants: next.grants } } : {}),
+          result: { changed: next.changed, scope, ...(org === undefined ? {} : { org }), listed },
+        };
+      } catch (error) {
+        throw error instanceof TrustRefusal ? new McpInventoryRefusal(409, error.code, error.message) : error;
+      }
     });
+    // The organization goes into the allowlist after the grant is written: until the owner confirms the addition the grant
+    // counts for nothing.
+    if (done.scope !== 'org' || done.org === undefined || done.listed)
+      return { changed: done.changed, scope: done.scope };
+    const added = await this.deps.orgs.add(done.org);
+    return { changed: true, scope: done.scope, ...(added === 'held' ? { orgHeld: true } : {}) };
+  }
+
+  /** Every approval, as the Settings list shows it. */
+  async trust(): Promise<McpTrustList> {
+    const state = await this.deps.store.read();
+    const orgs = this.deps.orgs.effective();
+    const items: McpTrustItem[] = [];
+    for (const [id, grant] of Object.entries(state.grants)) {
+      const org: McpTrustItem['org'] =
+        grant.scope !== 'org'
+          ? undefined
+          : orgs.some(entry => entry.toLowerCase() === grant.org)
+            ? 'active'
+            : this.deps.orgs.held(grant.org)
+              ? 'waiting'
+              : 'absent';
+      const rides = grant.scope === 'org' ? true : grant.rides;
+      items.push({
+        id,
+        scope: grant.scope,
+        label: grant.scope === 'org' ? grant.org : (grant.via.origin ?? grant.via.common),
+        ...(grant.scope === 'branch' ? { branch: grant.branch } : {}),
+        ...(rides || grant.via.branch === undefined ? {} : { where: grant.via.branch }),
+        servers: [...new Set([...Object.keys(grant.servers), ...placedNames(grant)])].sort(),
+        ...(placedNames(grant).length === 0 ? {} : { placeOnly: [...new Set(placedNames(grant))].sort() }),
+        rides,
+        at: grant.at,
+        ...(org === undefined ? {} : { org }),
+        narrow: narrowing(grant),
+      });
+    }
+    // An organization somebody listed by hand has no approval of its own yet: the first server approved in it makes one.
+    for (const entry of orgs) {
+      const id = orgGrantId(entry);
+      if (state.grants[id] === undefined)
+        items.push({ id, scope: 'org', label: entry, servers: [], rides: true, org: 'active', narrow: [] });
+    }
+    return { items: items.sort((a, b) => a.label.localeCompare(b.label) || a.scope.localeCompare(b.scope)) };
+  }
+
+  /** Takes one approval back: what it covered asks again. */
+  async revoke(id: string): Promise<{ readonly changed: boolean }> {
+    const state = await this.deps.store.read();
+    const grant = state.grants[id];
+    const listed = this.deps.orgs.effective().find(entry => orgGrantId(entry) === id);
+    if (grant === undefined && listed === undefined)
+      throw new McpInventoryRefusal(404, 'mcp_trust_unknown', 'That approval is gone already. Read the list again.');
+    if (grant !== undefined)
+      await this.#write(file => {
+        const { [id]: _gone, ...rest } = file.grants;
+        return { file: { ...file, grants: rest }, result: undefined };
+      });
+    const org = grant?.scope === 'org' ? grant.org : listed;
+    if (org !== undefined) await this.deps.orgs.remove(org);
+    return { changed: true };
+  }
+
+  /**
+   * Narrows one approval: an organization to the repository it was made in, either to the branch it was made on, or a
+   * repository or branch to "only where I approved it" (the approved digests stop riding to other branches and worktrees).
+   * Only ever a tightening, so it applies at once.
+   */
+  async narrow(id: string, to: 'repo' | 'branch' | 'exact'): Promise<{ readonly changed: boolean }> {
+    const grant = (await this.deps.store.read()).grants[id];
+    if (grant === undefined)
+      throw new McpInventoryRefusal(
+        404,
+        'mcp_trust_unknown',
+        'That approval is gone already, or it has no approved server to narrow. Read the list again.',
+      );
+    if (!narrowing(grant).includes(to))
+      throw new McpInventoryRefusal(409, 'mcp_trust_cannot_narrow', 'That approval cannot be narrowed that way.');
+    const via = grant.via;
+    const rides = grant.scope === 'org' ? true : grant.rides;
+    const body = {
+      via,
+      servers: grant.servers,
+      ...(grant.placed === undefined ? {} : { placed: grant.placed }),
+      at: grant.at,
+    };
+    const narrower: McpGrant =
+      to === 'repo'
+        ? { scope: 'repo', repo: via.key, rides, ...body }
+        : to === 'branch'
+          ? { scope: 'branch', repo: via.key, branch: via.branch as string, rides, ...body }
+          : ({ ...grant, rides: false } as McpGrant);
+    await this.#write(file => {
+      const { [id]: _gone, ...rest } = file.grants;
+      const into = idOfGrant(narrower);
+      return { file: { ...file, grants: { ...rest, [into]: mergeGrants(rest[into], narrower) } }, result: undefined };
+    });
+    if (grant.scope === 'org') await this.deps.orgs.remove(grant.org);
+    return { changed: true };
   }
 
   /** Sets (`on` true or false) or clears (`null`) one switch of one row. */
@@ -355,4 +550,43 @@ export class McpCatalog {
     this.#writes = next.catch(() => undefined);
     return await next;
   }
+}
+
+/** What an approval can be narrowed to: the repository it was made in (an organization), the branch it was made on, or only where it was approved. */
+function narrowing(grant: McpGrant): McpTrustItem['narrow'] {
+  return [
+    ...(grant.scope === 'org' ? (['repo'] as const) : []),
+    ...(grant.scope !== 'branch' && grant.via.branch !== undefined ? (['branch'] as const) : []),
+    ...(grant.scope !== 'org' && grant.rides ? (['exact'] as const) : []),
+  ];
+}
+
+/** The names of the servers a grant holds only for the place each was approved at. */
+const placedNames = (grant: McpGrant): readonly string[] =>
+  Object.keys(grant.placed ?? {}).map(key => key.slice(key.indexOf(':') + 1));
+
+/** The digests two maps agree on; a name they hold at different digests is left out, so it asks again. */
+const agreed = (a: Readonly<Record<string, string>>, b: Readonly<Record<string, string>>): Record<string, string> => {
+  const merged: Record<string, string> = { ...a };
+  for (const [name, digest] of Object.entries(b)) {
+    if (merged[name] === undefined) merged[name] = digest;
+    else if (merged[name] !== digest) delete merged[name];
+  }
+  return merged;
+};
+
+/**
+ * A grant put where another may already be (narrowing lands on the id of an approval that exists): the two are merged, never
+ * one overwritten by the other. The earlier grant keeps where and when it was made.
+ */
+function mergeGrants(existing: McpGrant | undefined, incoming: McpGrant): McpGrant {
+  if (existing === undefined) return incoming;
+  const placed = agreed(existing.placed ?? {}, incoming.placed ?? {});
+  return {
+    ...incoming,
+    via: existing.via,
+    at: existing.at,
+    servers: agreed(existing.servers, incoming.servers),
+    ...(Object.keys(placed).length === 0 ? {} : { placed }),
+  } as McpGrant;
 }

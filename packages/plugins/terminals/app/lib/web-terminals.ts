@@ -13,7 +13,6 @@ import {
   TerminalViewSchema,
 } from '../../contract/index.ts';
 import { assertScopeDaemon, type DaemonConnection, type DaemonSessionScope } from '../shell.ts';
-import { type InputQuarantineList, InputQuarantineListSchema } from './protocol/holds.ts';
 import {
   SESSION_CONSOLE_INPUT_MAX,
   SessionConsoleInputRequestSchema,
@@ -23,7 +22,7 @@ import {
 /** What every terminal call needs of the shell's per-daemon client: a route by its manifest key. */
 export type TerminalCalls = Pick<PluginClient, 'call'>;
 
-/** The routes the deck calls, by manifest key. The quarantine pair is Vault's (the holds it keeps on a pane). */
+/** The routes the deck calls, by manifest key. */
 export const TERMINAL_ROUTES = {
   holders: 'GET /v1/terminals',
   closeFinished: 'POST /v1/terminals/close-finished',
@@ -33,8 +32,6 @@ export const TERMINAL_ROUTES = {
   close: 'DELETE /v1/ferrets/:ferretId/terminals/:terminalId',
   stream: 'GET /v1/ferrets/:ferretId/terminals/:terminalId/stream',
   consoleInput: 'POST /v1/ferrets/:ferretId/console/input',
-  quarantines: 'GET /v1/ferrets/:ferretId/input-quarantines',
-  endQuarantine: 'POST /v1/ferrets/:ferretId/input-quarantines/:key/end',
 } as const;
 
 /** A mutation carries its own idempotency id, as every mutation here always has. */
@@ -145,33 +142,6 @@ export const closeSessionTerminal = async (
   return closed;
 };
 
-/** Lists the terminals of a session that were just handed a secret and are hidden from the agent. */
-export const listSessionQuarantines = async (
-  client: TerminalCalls,
-  daemon: DaemonConnection,
-  scope: DaemonSessionScope,
-): Promise<InputQuarantineList> => {
-  assertScopeDaemon(daemon, scope);
-  return InputQuarantineListSchema.parse(
-    await client.call(TERMINAL_ROUTES.quarantines, { params: { ferretId: scope.sessionId }, quiet: true }),
-  );
-};
-
-/** Ends one quarantine early, by the terminal's key or id; the daemon audits who ended it. */
-export const endSessionQuarantine = async (
-  client: TerminalCalls,
-  daemon: DaemonConnection,
-  scope: DaemonSessionScope,
-  key: string,
-): Promise<void> => {
-  assertScopeDaemon(daemon, scope);
-  const body = await client.call<{ ended?: unknown } | null>(TERMINAL_ROUTES.endQuarantine, {
-    params: { ferretId: scope.sessionId, key },
-    ...mutation(),
-  });
-  if (body?.ended !== true) throw mismatch('daemon did not end the quarantine');
-};
-
 /**
  * Splits input into writes the daemon accepts, never between the two halves of a surrogate pair — a
  * paste of emoji cut there would type two replacement characters into the agent's pane.
@@ -250,11 +220,6 @@ export interface TerminalStreamHandlers {
   onBytes(bytes: Uint8Array): void;
   onClosed(code: number, reason: string): void;
   onRefused(status: number, body: string): void;
-}
-
-/** `reveal` asks the daemon to show THIS viewer a quarantined terminal. It is per connection and audited. */
-export interface TerminalAttachOptions {
-  readonly reveal?: boolean;
 }
 
 /** Marks an attach the daemon refused, so the deck reports it instead of retrying it forever. */

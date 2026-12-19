@@ -13,6 +13,7 @@ import {
   type TruncationWatcher,
 } from './fence-index.ts';
 import { IDENTITY_FILE } from './identity.ts';
+import { HOME_FOLDERS, unpinnableDevicesOf } from './fence-overlay.ts';
 import { departedFailureSentence, departedStore } from './fence-departed.ts';
 import { INTERNAL_ROOT_FOLDERS } from '../contract/internal-roots.ts';
 
@@ -66,6 +67,11 @@ export interface Fence {
    * not to be an alias of an unindexed member, so it is refused ({@link fencedReal}).
    */
   readonly closed: ReadonlySet<bigint>;
+  /**
+   * The devices whose FOLDERS an overlay renumbers (`fence-overlay.ts`), so no pin of a folder there names it. Unlike
+   * {@link closed} (the leaf only) every folder of a walk at or below the root's base is judged by it ({@link fencedReal}).
+   */
+  readonly unpinnable?: ReadonlySet<bigint>;
 }
 
 /**
@@ -155,7 +161,7 @@ function indexOf(
         pins: stateEntries => [...PINNED_KEY_PATHS, ...internalRootPins(stateEntries)],
         private: privateFiles,
       } satisfies IndexInput,
-      { recheckMs, departed: departedOf(fs, real) },
+      { recheckMs, departed: departedOf(fs, real), unpinnable: () => unpinnableDevicesOf(fs, real) },
     );
   if (found === undefined) kept.set(key, index);
   // Whoever asks may watch: the host hands every root the one watcher, so a truncation is told once, to it.
@@ -288,6 +294,7 @@ function unpinnedSentence(plugin: string, error: unknown): string {
 interface SnapshotKeys {
   readonly keys: ReadonlySet<string>;
   readonly closed: ReadonlySet<bigint>;
+  readonly unpinnable: ReadonlySet<bigint>;
   readonly holds: (identity: Pick<FileIdentity, 'device' | 'inode' | 'birthNs'>) => boolean;
 }
 const SNAPSHOT_KEYS = new WeakMap<PrivateSnapshot, SnapshotKeys>();
@@ -308,13 +315,11 @@ function keysOf(snapshot: PrivateSnapshot): SnapshotKeys {
         birth => birth === 0n || !identity.birthNs || birth === identity.birthNs,
       ),
     closed: new Set([...snapshot.closed.flatMap(tree => [...tree.devices]), ...(snapshot.departedClosed ?? [])]),
+    unpinnable: snapshot.unpinnable ?? new Set<bigint>(),
   };
   SNAPSHOT_KEYS.set(snapshot, made);
   return made;
 }
-
-/** The folders of the home that today's fence holds beside the home itself (`NodeStateHomes([home, state, config])`). */
-const HOME_FOLDERS: readonly string[] = ['state', 'config'];
 
 /** A fence's absent entry: nothing there, or nothing a folder could be under. Anything else is a doubt. */
 const isAbsent = (error: unknown): boolean => {
@@ -390,6 +395,7 @@ export async function fenceOf(
     keys: { has: key => own.has(key) || indexed.keys.has(key), size: own.size + indexed.keys.size },
     holds: identity => own.has(identityKey(identity)) || indexed.holds(identity),
     closed: indexed.closed,
+    unpinnable: indexed.unpinnable,
   };
 }
 
@@ -408,14 +414,16 @@ export function fencedByName(fence: Fence, path: string): boolean {
 
 /**
  * Today's `stateHomeOf`: by name, then every folder from `real` up to `/` by device and inode. A folder that cannot be
- * read fails closed.
+ * read fails closed. A folder on an unpinnable device is refused at every level from `real` up to `base` (the root's
+ * base; `real` itself when none is given), never above it: in a container `/` itself is the overlay.
  */
-export async function fencedReal(fs: HostFs, fence: Fence, real: string): Promise<boolean> {
+export async function fencedReal(fs: HostFs, fence: Fence, real: string, base: string = real): Promise<boolean> {
   if (fencedByName(fence, real)) return true;
   for (let current = absolute(real, 'the path'), first = true; ; current = dirname(current), first = false) {
     const entry = await fs.identity(current).catch(() => undefined);
     if (entry === undefined) return true;
     if (fence.holds?.(entry) ?? fence.keys.has(identityKey(entry))) return true;
+    if (fence.unpinnable?.has(entry.device) && within(base, current)) return true;
     // A private tree that was not indexed whole fails closed: this entry cannot be proven not to be an alias of a member.
     if (first && fence.closed.has(entry.device)) return true;
     if (dirname(current) === current) return false;

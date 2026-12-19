@@ -51,7 +51,7 @@ import { FleetProposalStore, type FleetProposalRecord } from './service/proposal
 import { assertRequestLive } from './service/apply-bracket.ts';
 
 type RuntimeApi = ReturnType<typeof createRuntimesApi>;
-type NativeChange = Extract<AccountChange, { kind: 'runtime.put' | 'runtime.remove' }>;
+type NativeChange = Extract<AccountChange, { kind: 'runtime.put' | 'runtime.remove' | 'runtime.channel' }>;
 interface Staged {
   readonly documents: readonly ConfigWriteAllDocument[];
   readonly dependencies: readonly ConfigWriteAllDocument[];
@@ -370,6 +370,7 @@ export class GenericRuntimes {
       harness: registered.key,
       login: file.login,
       profile: file.profile,
+      ...(file.channel === undefined ? {} : { channel: file.channel }),
       launch,
     };
     const view: RuntimeView = {
@@ -437,13 +438,17 @@ export class GenericRuntimes {
       const generic = await this.views();
       return [
         ...(await base.list()).filter(row => !this.nativeFile(row.id)),
-        ...generic.map(row => ({
-          id: row.name as RuntimeId,
-          harness: row.harness,
-          login: row.credential.id,
-          profile: row.profile,
-          launch: row.launch,
-        })),
+        ...generic.map(row => {
+          const channel = this.file(row.name)?.channel;
+          return {
+            id: row.name as RuntimeId,
+            harness: row.harness,
+            login: row.credential.id,
+            profile: row.profile,
+            ...(channel === undefined ? {} : { channel }),
+            launch: row.launch,
+          };
+        }),
       ];
     };
     return {
@@ -631,9 +636,43 @@ export class GenericRuntimes {
         this.nativeFile(change.name) ||
         (change.harness !== undefined && supportedKindOfKey(change.harness) === undefined)
       );
+    if (change.kind === 'runtime.channel') return this.channelWritable(change.name);
     return (change.kind === 'runtime.remove' || change.kind === 'runtime.rename') && this.nativeFile(change.name);
   }
+  /**
+   * A `runtime.channel` write is taken for a non-Claude/Codex runtime file only when its harness declares a protocol WITH a typed
+   * route (`HarnessFacts.protocol.typedRoute`): that is the harness the Replies control offers a choice for, so the screen and
+   * the write agree. A harness with no protocol (or whose protocol is its only route) is still refused: it has nothing to switch.
+   */
+  private channelWritable(name: string): boolean {
+    const key = this.file(name)?.harness;
+    return (
+      this.nativeFile(name) && key !== undefined && this.deps.ferrets.harnessFacts(key)?.protocol?.typedRoute === true
+    );
+  }
+  /** Only the file's `channel` key changes (`default` is the key left out), so its other keys and comments stay as written. */
+  private async proposeChannel(change: Extract<NativeChange, { kind: 'runtime.channel' }>): Promise<AccountChangeView> {
+    const revision = await this.deps.kernel.config.etag(runtimeItems, change.name);
+    const record = this.#changes.open({
+      revision,
+      mutation: change,
+      payload: {
+        documents: [
+          {
+            def: runtimeItems,
+            name: change.name,
+            edit: { patch: { channel: change.channel === 'default' ? undefined : change.channel } },
+            ifMatch: revision,
+          },
+        ],
+        dependencies: [],
+      },
+      summary: `Set how runtime ${change.name} replies`,
+    });
+    return this.view(record);
+  }
   private async propose(change: AccountChange): Promise<AccountChangeView> {
+    if (change.kind === 'runtime.channel') return this.proposeChannel(change);
     if (change.kind !== 'runtime.put' && change.kind !== 'runtime.remove') return unsupported('This harness');
     const { config } = this.deps.kernel;
     // A runtime's name is its file name: one outside the name grammar is refused in a sentence, as the other harnesses' runtimes are, never read as a file.

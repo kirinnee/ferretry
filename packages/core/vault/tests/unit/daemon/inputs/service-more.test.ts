@@ -174,31 +174,9 @@ describe('a request brought back after a restart', () => {
     should(second.events.at(-1)).match({ state: 'cancelled', reason: 'copy_gone' });
     should(await second.service.list(OWNER)).eql([]);
   });
-
-  it('should hold the terminals and fail loudly when the sessions with holds cannot be listed', async () => {
-    const w = world();
-    w.state.quarantineSessions = new Error('the hold log cannot be read');
-
-    const error = await refusal(w.service.restore());
-
-    should(error.message).equal('the hold log cannot be read');
-    should(w.quarantine.until(SESSION, ['dev'])).not.be.undefined();
-  });
 });
 
 describe('what a card says about itself', () => {
-  it('should mask the terminal facts of a request once a hold covers its terminal', async () => {
-    const w = world();
-    await w.service.raise(SESSION, SUDO_RAISE);
-    const request = await w.pending();
-
-    should(w.service.resealed(request).observed).eql(request.observed);
-    w.quarantine.begin(SESSION, ['dev'], 'hold-1');
-
-    should(w.service.resealed(request).observed).not.eql(request.observed);
-    should(JSON.stringify(w.service.resealed(request).observed)).not.containEql('password for');
-  });
-
   it('should hand the owner the picture of a page request, and say when there is none', async () => {
     const w = world({ facts: page() });
     w.state.shot = { pngBase64: 'c2hvdA', clip: { x: 0, y: 0, w: 400, h: 200 } };
@@ -212,13 +190,6 @@ describe('what a card says about itself', () => {
     should((await refusal(Promise.resolve().then(() => bare.service.shot(OWNER, SESSION, unpictured.id)))).code).equal(
       'not_found',
     );
-  });
-
-  it('should answer the document a held page shows now, and nothing when the page cannot say', async () => {
-    const w = world({ facts: page() });
-    w.state.document = 'loader-9';
-
-    should(await w.service.pageDocument(SESSION, 'app')).equal('loader-9');
   });
 
   it('should refuse a secret that is raised with more than one field', async () => {

@@ -10,7 +10,7 @@
  * Open; without `daemon` and `onNavigate` there is no start button, because there is nowhere to send it.
  */
 import { RouteLink } from '@ferretry/app/ui';
-import { Folder, GitBranch } from 'lucide-react';
+import { Folder, GitBranch, Pin, PinOff } from 'lucide-react';
 import type { ProjectInfo } from '../../contract/index.ts';
 import { relativeTime } from '../lib/folders.ts';
 import type { MachineChip, ProjectGroup } from '../lib/machine-groups.ts';
@@ -97,6 +97,9 @@ export function ProjectCard({
   onNavigate,
   group,
   now = 0,
+  pinned = false,
+  onTogglePin,
+  onCopySettings,
 }: {
   readonly project: ProjectInfo;
   /** Ferrets working in this project that are not stopped. */
@@ -109,6 +112,12 @@ export function ProjectCard({
   readonly group?: ProjectGroup | undefined;
   /** The clock a greyed chip's age is read against. */
   readonly now?: number;
+  /** This device pins it: the card says so, and the pin button unpins. */
+  readonly pinned?: boolean;
+  /** Pins or unpins it on this device. Absent, the card draws no pin button. */
+  readonly onTogglePin?: (() => void) | undefined;
+  /** Opens "Copy settings to…" for this row. Given only where this machine and another both hold the project. */
+  readonly onCopySettings?: (() => void) | undefined;
 }) {
   const archived = isArchived(project);
   const Icon = project.git === undefined && (project.repos ?? []).length === 0 ? Folder : GitBranch;
@@ -117,6 +126,7 @@ export function ProjectCard({
     <li
       className={archived ? 'fy-pc fy-pc--archived' : 'fy-pc'}
       data-project-archived={archived ? '' : undefined}
+      data-project-pinned={pinned ? '' : undefined}
       data-project-card={project.name}
       data-registered-project={project.path}
       title={project.path}
@@ -144,12 +154,31 @@ export function ProjectCard({
           <MachineChips group={group} now={now} onNavigate={onNavigate} />
         ) : null}
       </div>
-      {href === undefined && (daemon === undefined || onNavigate === undefined) ? null : (
+      {onTogglePin === undefined ? null : (
+        <button
+          type="button"
+          className="kt-btn fy-pc__pin"
+          aria-pressed={pinned}
+          aria-label={`${pinned ? 'Unpin' : 'Pin'} ${project.name}`}
+          data-project-pin={pinned ? 'on' : 'off'}
+          onClick={onTogglePin}
+        >
+          {pinned ? <PinOff size={16} aria-hidden="true" /> : <Pin size={16} aria-hidden="true" />}
+        </button>
+      )}
+      {href === undefined &&
+      (daemon === undefined || onNavigate === undefined) &&
+      onCopySettings === undefined ? null : (
         <div className="fy-pc__actions">
           {href === undefined ? null : (
             <RouteLink to={href} {...navigate} className="kt-btn">
               Open
             </RouteLink>
+          )}
+          {onCopySettings === undefined || archived ? null : (
+            <button className="kt-btn" type="button" onClick={onCopySettings} data-copy-settings-row="">
+              Copy settings to…
+            </button>
           )}
           {archived || daemon === undefined || onNavigate === undefined ? null : (
             <button

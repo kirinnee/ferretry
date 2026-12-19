@@ -99,12 +99,7 @@ export interface TerminalSubsystem {
    * route in `src/lib` may not import one. The mount decides who may stream and which terminal; the
    * composition root supplies the thing that turns pane bytes into frames.
    */
-  stream(
-    sessionId: string,
-    terminalId: string,
-    downstream: SocketDownstream,
-    options?: { readonly reveal?: boolean },
-  ): Promise<SocketHandler>;
+  stream(sessionId: string, terminalId: string, downstream: SocketDownstream): Promise<SocketHandler>;
 }
 
 /**
@@ -265,9 +260,6 @@ export function terminalRouteHandlers(subsystem: TerminalSubsystem) {
  * AUTHORIZATION AND EXISTENCE ARE BOTH PROVEN BEFORE THE SWITCH. `accept` runs on the admitted call, and it reads the
  * terminal through `get` — the same lookup the detail route serves — so an upgrade aimed at a terminal that was never
  * opened, or at a ferret this daemon does not hold, is refused with the 404 a viewer can act on.
- *
- * "Show anyway" (`?reveal=1`, I77) is not served yet: a reveal is a Vault `RevealGrant` handed to `InputHolds.decide`,
- * and the act runner takes none, so a held terminal shows its notice to every viewer (stricter, never looser).
  */
 export function terminalStreamAccept(subsystem: TerminalSubsystem): SocketAccept {
   return async call => {

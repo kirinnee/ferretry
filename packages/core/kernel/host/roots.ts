@@ -571,7 +571,7 @@ async function folderProblem(scope: Scope, real: string, opened: FileIdentity): 
  * and by identity: an owner's root asks its whole fence, any other root asks the home's private places. A doubt is yes.
  */
 async function heldPlace(scope: Scope, path: string): Promise<boolean> {
-  if (scope.base.fence !== undefined) return await fencedReal(scope.fs, scope.base.fence, path);
+  if (scope.base.fence !== undefined) return await fencedReal(scope.fs, scope.base.fence, path, scope.base.real);
   return scope.base.guard !== undefined && (await scope.base.guard.held(path));
 }
 
@@ -1418,6 +1418,7 @@ function heldByIdentity(
 const heldByFence = (fence: Fence, identities: readonly ComponentIdentity[]): boolean => {
   const entry = identities.at(-1);
   return (
+    identities.some(component => fence.unpinnable?.has(component.dev) === true) ||
     identities.some(
       component =>
         fence.holds?.({
