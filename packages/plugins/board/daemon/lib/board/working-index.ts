@@ -22,12 +22,14 @@ import type { BoardCaller } from './authority.ts';
 import { BoardIndex } from './graph.ts';
 import type { BoardSnapshot, BoardStore, ClosedCountScope, WriteStamp } from './ports.ts';
 
-/** The cards a card's derivations name beyond itself: its parent and what it depends on. */
+/** The tasks a task's derivations name beyond itself: its parent, dependencies and recorded Work holds. */
 const referencedBy = (tasks: Iterable<Task>): readonly TaskId[] => [
   ...new Set(
     [...tasks].flatMap(task => [
       ...(task.parent === null ? [] : [task.parent.id]),
       ...task.dependsOn.map(dependency => dependency.task.id),
+      ...(task.work?.made ?? []),
+      ...(task.work?.discovery?.outcome?.outcome === 'fanned-out' ? task.work.discovery.outcome.children : []),
     ]),
   ),
 ];
@@ -35,7 +37,7 @@ const referencedBy = (tasks: Iterable<Task>): readonly TaskId[] => [
 /**
  * The open board as the whole-board derivations read it, from the index instead of every card ever: the open cards,
  * the closed or dropped children of any card here (a parent's roll-up counts them) and the cards they name (parents,
- * dependencies; a closed blocker still resolves). Nothing else is read.
+ * dependencies and recorded Work holds; a closed blocker still resolves). Nothing else is read.
  */
 export async function openWorking(store: Pick<BoardStore, 'read' | 'many' | 'childrenOf'>): Promise<BoardSnapshot> {
   const snapshot = await store.read('open');
@@ -167,7 +169,6 @@ export const readsOpenBoard = (request: TaskActionRequest): boolean => {
     case 'snooze':
     case 'visibility':
     case 'drop':
-    case 'reopen':
     case 'clarify':
     case 'adopt':
       return false;
@@ -191,6 +192,8 @@ export const writesDependencyGraph = (request: TaskActionRequest): boolean => {
   switch (request.action) {
     case 'depend':
     case 'undepend':
+    // A reopen of a dropped task brings its recorded Work holds back: it is judged on the whole graph, alone.
+    case 'reopen':
     case 'reparent':
       return true;
     case 'block':

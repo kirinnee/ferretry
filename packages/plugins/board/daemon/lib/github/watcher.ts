@@ -25,6 +25,7 @@
  * the board's diagnostics hear it ONCE, and the watcher looks again at the idle pace. It never throws out
  * of a tick; a failure is reported and the next tick runs.
  */
+import type { ArchivedBoards } from '../board/archived.ts';
 import { ReleaseVersionSchema } from '../board/versions.ts';
 import { type Task, formatTaskRef, prUrlParts, type ReleasedIn, taskRevision } from '../../../contract/index.ts';
 import {
@@ -36,6 +37,7 @@ import {
   type PrObservation,
   type PrUpdate,
 } from '../board/index.ts';
+import { mayBeBuiltByMerge } from '../work/github-moves.ts';
 import type { FerretTranscriptTail } from '../board/transcript-events.ts';
 import {
   taskCategory,
@@ -45,7 +47,7 @@ import {
   jittered,
   MAX_COMPARES_PER_TICK,
   MAX_REPOSITORIES_PER_TICK,
-  needsPoll,
+  needsPollFor,
   PROJECT_REMOTES_TTL_MS,
   pollDelay,
   prKey,
@@ -64,7 +66,13 @@ import type {
   WatcherClock,
   WorkingCopies,
 } from './ports.ts';
-import { parseRepositoryAnswer, pollArguments, type RepositoryAnswer, type RepositoryPoll } from './query.ts';
+import {
+  MAX_PRS_PER_QUERY,
+  parseRepositoryAnswer,
+  pollArguments,
+  type RepositoryAnswer,
+  type RepositoryPoll,
+} from './query.ts';
 import { compareArguments, MAX_COMPARES_PER_PR, releaseCandidates, releasedIn, tagContains } from './releases.ts';
 import { createdPrUrls, TRANSCRIPT_EVENTS_SCANNED } from './transcript.ts';
 import { type ProjectRemote, readProjectRemotes, type UnfiledRefiler } from './unfiled.ts';
@@ -86,6 +94,8 @@ export interface GitHubWatcherPorts {
   readonly unfiled: Pick<UnfiledRefiler, 'run'>;
   /** This daemon's own version, for a set that still has a `release.running` lane (no shipped template does). */
   readonly version: string;
+  /** Which boards are archived (read-only): their tasks are left out of the watch, so their repositories stop being polled. Absent: none is. */
+  readonly archived?: ArchivedBoards;
 }
 
 /** What one tick did, for tests and for an operator who asks. */
@@ -134,8 +144,12 @@ export class GitHubWatcher {
   private readonly due = new Map<string, number>();
   /** PRs (`owner/name#n`, case-folded) already asked about once while their state was unknown. */
   private readonly looked = new Set<string>();
+  /** Per repository, how far round its PRs the polls have gone (see {@link window}): what a poll that cannot ask about all of them resumes from. */
+  private readonly offset = new Map<string, number>();
   /** Release tags already known NOT to contain a merge, keyed `repo#sha`: each pair is compared once. */
   private readonly notIn = new Map<string, Set<string>>();
+  /** Per task: the revision at which a write read its spec and found it does not ask for the automatic build (one entry per task). */
+  private readonly declined = new Map<Task['id'], number>();
   /** The keys warned about, so each problem is reported once until it clears. */
   private readonly warned = new Set<string>();
   /** Per task: what its ferret's work showed at the transcript stamp it was read at. Bounded by the linkable tasks. */
@@ -193,7 +207,9 @@ export class GitHubWatcher {
   async tick(): Promise<WatchReport> {
     const { cards: tasks, laneSets } = await this.ports.board.snapshot('open');
     const nowMs = Date.parse(this.ports.clock.now());
-    const watched = tasks.filter(task => isWatched(task, laneSets) && !isSettled(task, laneSets));
+    const watched = await this.unarchived(
+      tasks.filter(task => isWatched(task, laneSets) && !isSettled(task, laneSets)),
+    );
     const projects = await this.projectRemotes(nowMs);
     const candidates = await this.candidates(watched, laneSets, projects);
     const polls = this.polls(watched, candidates);
@@ -216,6 +232,23 @@ export class GitHubWatcher {
   // -------------------------------------------------------------------------------------------------
   // Gathering
   // -------------------------------------------------------------------------------------------------
+
+  /**
+   * The tasks whose board is not archived. An archived board is read-only and the board's write skips it, so its PRs would never
+   * update and `needsPoll` would keep their repositories in every poll for ever. A board that cannot be asked about counts as open.
+   */
+  private async unarchived(tasks: readonly Task[]): Promise<readonly Task[]> {
+    const archived = this.ports.archived;
+    if (archived === undefined) return tasks;
+    const names = new Map(
+      await Promise.all(
+        [...new Set(tasks.map(task => task.projectId))].map(
+          async projectId => [projectId, await archived(projectId).catch(() => undefined)] as const,
+        ),
+      ),
+    );
+    return tasks.filter(task => names.get(task.projectId) === undefined);
+  }
 
   /** Each registered project's repository, read again after {@link PROJECT_REMOTES_TTL_MS}. */
   private async projectRemotes(nowMs: number): Promise<readonly ProjectRemote[]> {
@@ -320,7 +353,7 @@ export class GitHubWatcher {
       return created;
     };
     for (const task of watched) {
-      for (const pr of task.links.prs.filter(needsPoll)) {
+      for (const pr of task.links.prs.filter(each => needsPollFor(task, each))) {
         const poll = entry(pr.repo);
         poll.numbers.add(pr.number);
         if (pr.state !== 'open') poll.releases = true;
@@ -328,12 +361,30 @@ export class GitHubWatcher {
       for (const candidate of candidates.get(task.id)?.branches ?? [])
         entry(candidate.repo).branches.add(candidate.branch);
     }
+    for (const key of this.offset.keys()) if (!polls.has(key)) this.offset.delete(key);
     return new Map(
       [...polls].map(([key, poll]) => [
         key,
-        { repo: poll.repo, numbers: [...poll.numbers], branches: [...poll.branches], releases: poll.releases },
+        {
+          repo: poll.repo,
+          numbers: this.window(key, [...poll.numbers]),
+          branches: [...poll.branches],
+          releases: poll.releases,
+        },
       ]),
     );
+  }
+
+  /**
+   * The PRs one query asks about: all of them while they fit, else the next {@link MAX_PRS_PER_QUERY} in number order from
+   * where the last poll of this repository stopped, round and round — so an open PR or a pending merge behind fifty others is
+   * asked after at most a few polls, never starved by PRs that need asking about less (a released PR of a Work task).
+   */
+  private window(key: string, numbers: readonly number[]): readonly number[] {
+    if (numbers.length <= MAX_PRS_PER_QUERY) return numbers;
+    const sorted = numbers.toSorted((left, right) => left - right);
+    const start = (this.offset.get(key) ?? 0) % sorted.length;
+    return [...sorted, ...sorted].slice(start, start + MAX_PRS_PER_QUERY);
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -394,6 +445,7 @@ export class GitHubWatcher {
         continue;
       }
       this.warned.delete(`repo:${key}`);
+      this.offset.set(key, (this.offset.get(key) ?? 0) + poll.numbers.length);
       answers.set(key, answer);
       const open = [...answer.prs.values(), ...[...answer.branches.values()].flat()].some(
         pr => pr.observation.state === 'open',
@@ -513,7 +565,10 @@ export class GitHubWatcher {
       index,
       laneSets,
     });
-    return dry.task !== null;
+    // A stable cache can still hold a build: a make task at work whose PRs are all merged and green goes to the write, which
+    // reads its spec (a summary carries none) and moves it only when the spec asks for nothing more; a write that read the spec
+    // and found it does not ask is remembered (`declined`), so that task costs no write until it changes.
+    return dry.task !== null || (mayBeBuiltByMerge(task) && this.declined.get(task.id) !== taskRevision(task));
   }
 
   /** Writes one task's update and queues its nudges. `true` when the task was written. */
@@ -521,6 +576,7 @@ export class GitHubWatcher {
     try {
       const outcome = await this.ports.board.recordPullRequests(task.id, update, taskRevision(task));
       this.warned.delete(`card:${task.id}`);
+      if (outcome.declinedBuild === true && outcome.task === null) this.declined.set(task.id, taskRevision(task));
       for (const nudge of outcome.nudges) {
         await this.ports.nudges
           .send(task, nudge.message, nudge.reason)

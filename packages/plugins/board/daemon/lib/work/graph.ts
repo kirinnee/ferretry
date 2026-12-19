@@ -7,7 +7,7 @@
  * that silently never starts.
  */
 import { isCardEdge } from './blocks.ts';
-import type { CardId, SchedulerCard } from './types.ts';
+import type { CardId, SchedulerBlock, SchedulerCard } from './types.ts';
 
 /** `card` waits for `on`. */
 export interface Edge {
@@ -17,17 +17,24 @@ export interface Edge {
 
 const byId = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
+/** The cards one set of blocks waits for (open card blocks on cards that exist), each once, in id order. */
+export function blockTargets(blocks: readonly SchedulerBlock[], exists: (id: CardId) => boolean): readonly CardId[] {
+  const targets = new Set<CardId>();
+  for (const block of blocks) {
+    if (block.open && isCardEdge(block) && exists(block.on)) targets.add(block.on);
+  }
+  return [...targets].sort(byId);
+}
+
 /** For each card, the cards it waits for (open card blocks on cards that exist), in id order. */
 function waitsFor(cards: readonly SchedulerCard[]): ReadonlyMap<CardId, readonly CardId[]> {
   const known = new Set(cards.map(card => card.id));
   const result = new Map<CardId, readonly CardId[]>();
-  for (const card of cards) {
-    const targets = new Set<CardId>();
-    for (const block of card.blocks) {
-      if (block.open && isCardEdge(block) && known.has(block.on)) targets.add(block.on);
-    }
-    result.set(card.id, [...targets].sort(byId));
-  }
+  for (const card of cards)
+    result.set(
+      card.id,
+      blockTargets(card.blocks, id => known.has(id)),
+    );
   return result;
 }
 
@@ -88,15 +95,23 @@ export function topologicalOrder(cards: readonly SchedulerCard[]): TopologicalOr
  * when the edge is safe. An edge from a card to itself is the shortest loop.
  */
 export function wouldCycle(cards: readonly SchedulerCard[], edge: Edge): readonly CardId[] | null {
-  if (edge.card === edge.on) return [edge.card, edge.card];
   const waits = waitsFor(cards);
+  return wouldCycleOver(card => waits.get(card) ?? [], edge);
+}
+
+/**
+ * {@link wouldCycle} over a LAZY graph: `waitsOf` answers "the cards this one waits for, in id order" only for the cards the walk
+ * actually reaches, so a check never builds the whole board. The same walk, so the same shortest loop.
+ */
+export function wouldCycleOver(waitsOf: (card: CardId) => readonly CardId[], edge: Edge): readonly CardId[] | null {
+  if (edge.card === edge.on) return [edge.card, edge.card];
   // Is `edge.card` reachable by following "waits for" from `edge.on`? Then the new edge closes the loop.
   const parent = new Map<CardId, CardId>();
   const seen = new Set<CardId>([edge.on]);
   const queue: CardId[] = [edge.on];
   while (queue.length > 0) {
     const current = queue.shift() as CardId;
-    for (const next of waits.get(current) ?? []) {
+    for (const next of waitsOf(current)) {
       if (seen.has(next)) continue;
       seen.add(next);
       parent.set(next, current);

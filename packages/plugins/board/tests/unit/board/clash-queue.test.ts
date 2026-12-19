@@ -30,6 +30,7 @@ import {
   queueHolds,
   settleClashes,
 } from '../../../daemon/lib/board/clash-queue.ts';
+import { cycleCheck } from '../../../daemon/lib/work/blocks-service.ts';
 import {
   boardTask,
   lanes,
@@ -876,5 +877,133 @@ describe('a write settles every task whose waits it reaches (3487 round 5)', () 
 
     // Assert: nothing was written for F3 beyond what it already held
     should(store.cards.get('F3' as never)).equal(settled);
+  });
+});
+
+// 3492 round 8 (Opus): the claim queue is the third writer of edges, so it reads the same effective graph as `depend`.
+describe('planClashes reads the cycle rule through one view (round 9)', () => {
+  it('should build the graph view ONCE per call and ask it for every clash, however many claimants there are', () => {
+    // Arrange: ten earlier claimants of one file, and a subject that claims it last.
+    const earlier = Array.from({ length: 10 }, (_, n) =>
+      boardTask({
+        id: `F${String(n + 1)}` as Task['id'],
+        files: ['shared.ts'],
+        createdAt: new Date(Date.UTC(2026, 0, 1, 0, 0, n)).toISOString(),
+      }),
+    );
+    const subject = boardTask({
+      id: 'F99',
+      files: ['shared.ts'],
+      createdAt: new Date(Date.UTC(2026, 0, 2)).toISOString(),
+    });
+    let built = 0;
+    let asked = 0;
+    const counting = (board: BoardIndex) => {
+      built += 1;
+      const check = cycleCheck(board);
+      return (from: Task['id'], to: Parameters<typeof check>[1]) => {
+        asked += 1;
+        return check(from, to);
+      };
+    };
+
+    // Act
+    const result = planClashes(
+      subject,
+      ['shared.ts'],
+      new BoardIndex([subject, ...earlier], MACHINE),
+      laneSets,
+      counting,
+    );
+
+    // Assert
+    should(result.waits.length).equal(10);
+    should(built).equal(1);
+    should(asked).equal(10);
+  });
+});
+
+describe('planClashes and a recorded Work hold (one cycle rule)', () => {
+  const NO_EDGE = { files: ['knip.json'] };
+  const prOf = (number: number): PrLink =>
+    PrLinkSchema.parse({
+      url: `https://github.com/kirinnee/ferretry/pull/${String(number)}`,
+      number,
+      repo: 'kirinnee/ferretry',
+      state: 'open',
+      draft: false,
+      checks: 'passing',
+      mergedAt: null,
+      mergeSha: null,
+      releasedIn: null,
+      polledAt: NOW,
+    });
+  const linked = (...prs: PrLink[]): Pick<Task, 'links'> => ({ links: { prs, branch: null, commits: [], docs: [] } });
+
+  it('should report, not add, a wait that closes a loop through a mitigation whose visible wait was undepended', () => {
+    // Arrange: F1 (emergency, at triage) made mitigation F2, now under another parent; F2 waits on F3; F3 claims after F1.
+    const f1 = workTask({ kind: 'make', stage: 'triage', emergency: true, made: ['F2'] }, { id: 'F1', ...NO_EDGE });
+    const f2 = workTask(
+      { kind: 'act', stage: 'spec', emergency: true, origin: { kind: 'mitigation', of: 'F1' } },
+      { id: 'F2', parent: null, dependsOn: [{ task: { id: 'F3' }, until: 'shipped' }] },
+    );
+    const f3 = boardTask({ id: 'F3', laneId: 'todo' });
+
+    // Act
+    const result = planClashes(f3, ['knip.json'], new BoardIndex([f3, f1, f2], MACHINE), laneSets);
+
+    // Assert
+    should(result.waits).eql([]);
+    should(result.unqueued.map(clash => clash.card.id)).eql(['F1']);
+    should(result.unqueued[0]?.why).containEql('&F3 -> &F1 -> &F2 -> &F3');
+  });
+
+  it('should add a wait a finished holder’s recorded hold would only have turned into a note (round 11)', () => {
+    // Arrange: F1 ships its PR with a helper H, which is DONE and recorded a hold on mitigation F2; F2 waits on F3; F3 claims after F1.
+    const f1 = boardTask({ id: 'F1', ...linked(prOf(1)), ...NO_EDGE });
+    const helper = (stage: 'triage' | 'done') =>
+      workTask({ kind: 'make', stage, made: ['F2'] }, { id: 'H1', parent: { id: 'F1' } });
+    const f2 = workTask(
+      { kind: 'act', stage: 'spec', emergency: true, origin: { kind: 'mitigation', of: 'H1' } },
+      { id: 'F2', parent: null, dependsOn: [{ task: { id: 'F3' }, until: 'shipped' }] },
+    );
+    const f3 = boardTask({ id: 'F3', laneId: 'todo' });
+    const queue = (stage: 'triage' | 'done') =>
+      planClashes(f3, ['knip.json'], new BoardIndex([f3, f1, helper(stage), f2], MACHINE), laneSets);
+
+    // Act / Assert: a live holder closes the loop F3 -> F1 -> F2 -> F3 (a note); a done one holds nothing, so F3 queues behind F1
+    should(queue('triage').waits).eql([]);
+    should(queue('done').unqueued).eql([]);
+    should(queue('done').waits.map(wait => wait.card.id)).eql(['F1']);
+  });
+
+  it('should report, not add, a wait whose PR already waits on this PR through a recorded hold', () => {
+    // Arrange: F1 ships its own PR and holds on its mitigation F2, which rides F9's PR; F4 rides F9 too and claims after F1.
+    const f9 = boardTask({ id: 'F9', ...linked(prOf(9)) });
+    const f1 = workTask({ stage: 'triage', made: ['F2'] }, { id: 'F1', ...NO_EDGE, ...linked(prOf(1)) });
+    const f2 = workTask(
+      { kind: 'act', stage: 'spec', origin: { kind: 'mitigation', of: 'F1' } },
+      { id: 'F2', parent: { id: 'F9' } },
+    );
+    const f4 = boardTask({ id: 'F4', parent: { id: 'F9' } });
+
+    // Act
+    const result = planClashes(f4, ['knip.json'], new BoardIndex([f9, f1, f2, f4], MACHINE), laneSets);
+
+    // Assert
+    should(result.waits).eql([]);
+    should(result.unqueued.map(clash => clash.why)).eql(["&F1's PR already waits on this task's PR"]);
+  });
+
+  it('should still queue behind a task whose hold points at an unreadable task', () => {
+    // Arrange: a hold on a task the board cannot read adds no edge between units.
+    const f1 = workTask({ stage: 'triage', made: ['F9'] }, { id: 'F1', ...NO_EDGE });
+    const f3 = boardTask({ id: 'F3' });
+
+    // Act
+    const result = planClashes(f3, ['knip.json'], new BoardIndex([f3, f1], MACHINE), laneSets);
+
+    // Assert
+    should(result.waits.map(wait => wait.card.id)).eql(['F1']);
   });
 });

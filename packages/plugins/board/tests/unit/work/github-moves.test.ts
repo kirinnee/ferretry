@@ -1,0 +1,604 @@
+import { describe, it } from 'bun:test';
+import { fromMarkdown } from 'mdast-util-from-markdown';
+import should from 'should';
+import {
+  type PrLink,
+  specTemplate,
+  type Task,
+  type TaskId,
+  type WorkBlock,
+  workSpecOf,
+} from '../../../contract/index.ts';
+import type { Waiting } from '../../../daemon/lib/work/dependencies.ts';
+import { asksMergedGreen, githubMoved, mayBeBuiltByMerge } from '../../../daemon/lib/work/github-moves.ts';
+import { NOW } from '../../support/board.ts';
+import { workTask, workWorld } from '../../support/work.ts';
+import { BoardError } from '../../../daemon/lib/board/index.ts';
+import { triage } from './fixtures.ts';
+
+const refusal = async (work: Promise<unknown>): Promise<BoardError> => {
+  try {
+    await work;
+  } catch (error) {
+    if (error instanceof BoardError) return error;
+    throw error;
+  }
+  throw new Error('expected a refusal');
+};
+
+const SPEC = [
+  '# Make spec',
+  '',
+  '## Goal',
+  '',
+  'Ship it.',
+  '',
+  '## Built check',
+  '',
+  'merged green',
+  '',
+  '## Proven check',
+  '',
+  'none',
+].join('\n');
+
+const HEAD = 'c'.repeat(40);
+
+const pr = (overrides: Partial<PrLink> = {}): PrLink => ({
+  url: 'https://github.com/o/r/pull/1',
+  number: 1,
+  repo: 'o/r',
+  state: 'merged',
+  draft: false,
+  checks: 'passing',
+  checksRevision: HEAD,
+  mergedAt: NOW,
+  mergeSha: 'a'.repeat(40),
+  releasedIn: null,
+  polledAt: NOW,
+  ...overrides,
+});
+
+const makeTask = (work: Partial<WorkBlock> = {}, prs: readonly PrLink[] = [pr()], spec = SPEC): Task => {
+  const base = workTask(
+    { kind: 'make', stage: 'work', triage: triage(), spec: workSpecOf({ version: 1, markdown: spec }), ...work },
+    {},
+  );
+  return { ...base, links: { ...base.links, prs: [...prs] } };
+};
+
+const context = { now: NOW, actor: { kind: 'daemon' } as const };
+const moved = async (task: Task, applied: { task: Task | null } = { task: null }, waiting: readonly Waiting[] = []) =>
+  await githubMoved(task, { ...applied, nudges: [] }, context, async () => waiting);
+
+/** A bullet list `depth` levels deep, one item per level, indented two spaces per level. */
+const nested = (depth: number): string =>
+  Array.from({ length: depth }, (_, level) => `${'  '.repeat(level)}- item ${level}`).join('\n');
+
+describe('asksMergedGreen', () => {
+  const section = (words: string): string => `## Built check\n${words}\n`;
+
+  it.each([
+    ['plain line', 'merged green', true],
+    ['case and final period', 'MeRgEd GrEeN.', true],
+    ['three spaces (still a paragraph to the tree)', '   merged green', true],
+    ['four spaces', '    merged green', false],
+    ['tab', '\tmerged green', false],
+    ['blank edges', '\n\nmerged green\n\n', true],
+    ['round 1 negation', 'not merged green yet', false],
+    ['second sentence', 'merged green. Run the smoke test.', false],
+    ['round 5 indented example', 'merged green\n\n    bun test', false],
+    ['round 6 indented continuation', 'merged green\n    and the staging smoke test passes.', false],
+    ['fenced example beside the phrase', 'merged green\n```sh\nbun test\n```', false],
+    ['empty fence beside the phrase', 'merged green\n```\n```', false],
+    ['hint comment beside the phrase (a template hint is dropped)', 'merged green\n<!-- more -->', true],
+    [
+      'multi-line comment beside the phrase (one pure comment: no reader sees it)',
+      'merged green\n<!-- more\nlines -->',
+      true,
+    ],
+    ['inline comment beside the phrase', 'merged green <!-- more -->', false],
+    ['hint comment before the phrase (a template hint is dropped)', '<!-- more -->\nmerged green', true],
+  ])('requires exactly one non-blank source line: %s', (_name, words, expected) => {
+    should(asksMergedGreen(section(words))).equal(expected);
+  });
+
+  it('should read the phrase from the Built check section only', () => {
+    // Arrange
+    const elsewhere = SPEC.replace('merged green', 'Run the suite.').replace('none', 'merged green');
+    const commented = SPEC.replace('merged green', '<!-- merged green -->\nRun the suite.');
+
+    // Act / Assert
+    should(asksMergedGreen(SPEC)).equal(true);
+    should(asksMergedGreen(elsewhere)).equal(false);
+    should(asksMergedGreen(commented)).equal(false);
+    should(asksMergedGreen(undefined)).equal(false);
+    should(asksMergedGreen('## BUILT CHECK ##\nMerged Green')).equal(true);
+  });
+
+  it('should ask for the merge ONLY when the section says exactly that: another check, a negation or other words leave it to a person', () => {
+    // Arrange
+    const section = (words: string): string => SPEC.replace('merged green', words);
+
+    // Act / Assert
+    should(asksMergedGreen(section('  merged green  '))).equal(true);
+    should(asksMergedGreen(section('MERGED GREEN'))).equal(true);
+    should(asksMergedGreen(section('Do not mark built when merged green. Run the local smoke test first.'))).equal(
+      false,
+    );
+    should(asksMergedGreen(section('merged green\nand the smoke test passes'))).equal(false);
+    should(asksMergedGreen(section('not merged green'))).equal(false);
+    should(asksMergedGreen(section('The change is merged green.'))).equal(false);
+    should(asksMergedGreen(section('```\nmerged green\n```'))).equal(false);
+    should(asksMergedGreen(section('merged green.'))).equal(true);
+    should(asksMergedGreen(section('Merged Green.'))).equal(true);
+    should(asksMergedGreen(section('merged green..'))).equal(false);
+    should(asksMergedGreen(section('merged green\n\n```sh\nbun test\n```'))).equal(false);
+    should(asksMergedGreen(SPEC.replace('## Built check', '## Something else'))).equal(false);
+  });
+});
+
+describe('asksMergedGreen: an example in a code block is not the criterion', () => {
+  const only = (words: string): string =>
+    `## Goal\n\nShip it.\n\n## Built check\n\n${words}\n\n## Rollback\nRevert the change.`;
+
+  it('should not ask for the merge when the phrase sits in indented code (four spaces or a tab)', () => {
+    should(asksMergedGreen(only('    merged green'))).equal(false);
+    should(asksMergedGreen(only('\tmerged green'))).equal(false);
+    should(asksMergedGreen(only('        merged green.'))).equal(false);
+  });
+
+  it('should not ask for the merge when the phrase sits in a fence, and not for the negation of round 1', () => {
+    should(asksMergedGreen(only('```\nmerged green\n```'))).equal(false);
+    should(asksMergedGreen(only('~~~\nmerged green\n~~~'))).equal(false);
+    should(asksMergedGreen(only('Do not mark built when merged green. Run the local smoke test first.'))).equal(false);
+  });
+
+  it('should leave an indented example beside the phrase to a human (round 5)', () => {
+    should(asksMergedGreen(only('merged green\n\n    bun test'))).equal(false);
+  });
+});
+
+describe('githubMoved', () => {
+  it.each([
+    [
+      'round 7 comment-glued heading',
+      '## Built check\nmerged green\n<!-- Draft note --> ## Rollback\nRun the staging smoke test.',
+    ],
+    ['round 7 list-nested heading', '## Scope\n- Rejected example:\n  ## Built check\n  merged green'],
+    ['round 1 negation', '## Built check\nnot merged green yet'],
+    ['round 5 indented example', '## Built check\nmerged green\n\n    bun test'],
+    ['round 6 indented continuation', '## Built check\nmerged green\n    and the staging smoke test passes.'],
+    ['setext boundary', '## Built check\nmerged green\n---'],
+    ['hashtag is content', '## Built check\nmerged green\n#hashtag'],
+    ['second heading', '## Built check\nmerged green\n## Built check\nmerged green'],
+    ['second heading in a fence', '## Built check\nmerged green\n## Rollback\n```\n## Built check\n```'],
+    ['second indented heading', '## Built check\nmerged green\n## Rollback\n  ## Built check'],
+    ['noncanonical heading', '### Built check\nmerged green'],
+    ['heading suffix', '## Built check later\nmerged green'],
+    ['round 8 NBSP heading', '## Built check\nmerged green\n##\u00a0Verification\nRun the staging smoke test.'],
+    ['round 8 vertical-tab heading', '## Built check\nmerged green\n#\vVerification\nRun the staging smoke test.'],
+    ['round 8 CRLF heading boundary', '## Built check\r\nmerged green\r\n\u2003## Verification\r\nRun the smoke test.'],
+    ['round 8 lone CR line', '## Built check\rmerged green\rRun the staging smoke test.'],
+    [
+      'round 9 setext second Built check',
+      '## Goal\nShip it.\n## Built check\nmerged green\n\n## Notes\nBuilt check\n-----------\nRun the staging smoke test.',
+    ],
+    [
+      'round 9 unclosed fence before the heading',
+      '## Goal\nShip it.\n## Done when\n- G1: smoke test passes\n## Notes\n~~~\nold template:\n## Built check\nmerged green',
+    ],
+    ['round 9 an HTML block', '<details>\n## Built check\nmerged green\n</details>'],
+    ['round 9 a Built check title in a deeper heading', '## Built check\nmerged green\n#### built check ####\nRun it.'],
+    ['round 9 a plain line that names a Built check', '## Built check\nmerged green\n\nBuilt check'],
+    ['round 9 an indented heading that names a Built check', '## Built check\nmerged green\n\n  ## Built check'],
+    [
+      'round 9 a deeper heading is content to the shared spec reader (the two readers disagree)',
+      '## Built check\nmerged green\n###### Rollback\nRevert.',
+    ],
+    ...[
+      ['list-item second Built check', '- ## Built check\n  Run the staging smoke test.'],
+      ['ordered-list second Built check', '1. ## Built check\n   Run the staging smoke test.'],
+      ['setext second Built check inside a list item', '1.  Built check\n    ----\n    Run the staging smoke test.'],
+      ['entity second Built check', '## Built&#32;check\nRun the staging smoke test.'],
+      ['emphasis second Built check', '## **Built check**\nRun the staging smoke test.'],
+      ['double-space second Built check', '## Built  check\nRun the staging smoke test.'],
+      ['entity spelling of a letter', '## B&#117;ilt check\nRun the staging smoke test.'],
+      ['entity anywhere, even in prose', 'Fish &amp; chips.\n\n## Built check\nmerged green'],
+      [
+        'prose that mentions the built check elsewhere',
+        'Do not skip the built check before shipping.\n\n## Built check\nmerged green',
+      ],
+      ['full-width look-alike spelling', '## Ｂuilt check\nmerged green'],
+      [
+        'a second Built check with a suffix',
+        '## Built check\nmerged green\n\n## Built checks\nRun the staging smoke test.',
+      ],
+    ].map(([name, tail]) => [
+      `round 10 ${name}`,
+      `## Goal\nShip it.\n## Risk\nLow.\n## Built check\nmerged green\n\n## Notes\n${tail}`,
+    ]),
+    ...[
+      ['holistic bullet setext heading over two lines', '- Built\n  check\n    ---\n  Run the staging smoke test.'],
+      [
+        'holistic ordered setext heading over two lines',
+        '1.  Built\n    check\n    ----\n    Run the staging smoke test.',
+      ],
+      ['a blockquote heading', '> ## Built check\n> Run the staging smoke test.'],
+      ['a heading in a list in a blockquote', '> - ## Built check\n>   Run the staging smoke test.'],
+      ['a paragraph whose words span two lines', 'Built\ncheck: run the staging smoke test.'],
+      ['a fence that names it', '```\nBuilt check\n```'],
+      ['an HTML block that names it', '<p>Built check: run the staging smoke test.</p>'],
+      ['a comment-glued line that names it', '<!-- note --> Built check: run the staging smoke test.'],
+    ].map(([name, tail]) => [
+      `round 11 ${name}`,
+      `## Goal\nShip it.\n## Risk\nLow.\n## Built check\nmerged green\n\n## Notes\n${tail}`,
+    ]),
+    ...[
+      ['30 KiB of nested quotes (it threw a stack overflow)', `${'> '.repeat(15_000)}x`],
+      ['30 KiB of nested bullets on one line', `${'- '.repeat(15_000)}x`],
+      ['nested numbered items on one line', `${'1. '.repeat(10_000)}x`],
+      ['quotes holding bullets on one line', `${'> - '.repeat(7_500)}x`],
+      ['one quote deeper than any reader writes', `${'> '.repeat(17)}x`],
+      ['bullets nested by indent deeper than any reader writes', nested(20)],
+      ['30 KiB of emphasis marks (it took seconds)', '*a'.repeat(15_000)],
+      ['30 KiB of underscores', '_a'.repeat(15_000)],
+    ].map(([name, tail]) => [
+      `round 12 ${name}`,
+      `## Goal\nShip it.\n## Risk\nLow.\n## Built check\nmerged green\n\n## Notes\n${tail}`,
+    ]),
+  ])('should leave the automatic build to a human: %s', async (_name, spec) => {
+    const task = makeTask({}, [pr()], spec);
+    should((await moved(task)).task).equal(null);
+    should(task.work?.stage).equal('work');
+  });
+
+  it('should build the spec template with only the Built check filled in (its hints are not content)', async () => {
+    const spec = specTemplate('make', 'standard').replace(/(## Built check\n\n)<!--.*-->/, '$1merged green');
+    should(spec).containEql('<!--');
+    should(asksMergedGreen(spec)).equal(true);
+    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
+    should(asksMergedGreen(spec.replace('merged green', '<!-- a note\nover two lines -->'))).equal(false);
+    // one pure comment over two lines hides nothing from any reader, so it is no more content than a hint is
+    should(asksMergedGreen(spec.replace('merged green', 'merged green\n\n<!-- a note\nover two lines -->'))).equal(
+      true,
+    );
+    // a comment that ends and then carries visible text on its last line is not one pure comment
+    should(asksMergedGreen(spec.replace('merged green', 'merged green\n\n<!-- a note\n--> Run the smoke test.'))).equal(
+      false,
+    );
+  });
+
+  it.each([
+    ['a fence in another section', '## Goal\n```sh\nbun test\n```\n## Built check\nmerged green'],
+    ['a tilde fence after the section', '## Built check\nmerged green\n\n## Notes\n  ~~~\nx\n  ~~~'],
+    ['a blockquote in another section', '## Goal\n> Ship it.\n## Built check\nmerged green'],
+    ['a thematic line in another section', '## Goal\nShip it.\n---\n## Built check\nmerged green'],
+    ['a setext heading in another section', '## Goal\nShip it.\n===\n## Built check\nmerged green'],
+    ['a comment before the heading', '<!-- draft\nnote -->\n## Built check\nmerged green'],
+    ['the heading in capitals', '## BUILT CHECK\nmerged green'],
+    ['one space before the phrase', '## Built check\n merged green'],
+    ['a word &amp; entity in prose', 'Fish &amp; chips.\n\n## Built check\nmerged green'],
+  ])('should build when the tree shows nothing but one Built check of "merged green": %s', async (_name, spec) => {
+    should(asksMergedGreen(spec)).equal(true);
+    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
+  });
+
+  it('should still build a plain spec, with a title, a list and a Rollback (round 9)', async () => {
+    const spec =
+      '# Make spec\n\n## Goal\n\n- Ship it.\n\n## Built check\n\nMerged green.\n\n## Rollback\nRevert the change.';
+    should(asksMergedGreen(spec)).equal(true);
+    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
+  });
+
+  it('should build on a CRLF merge-only spec like its LF twin (round 8)', async () => {
+    const spec =
+      '## Goal\r\n\r\nShip it.\r\n\r\n## Built check\r\n\r\nmerged green\r\n\r\n## Rollback\r\nRevert the change.';
+    should(asksMergedGreen(spec)).equal(true);
+    should(asksMergedGreen(spec.replaceAll('\r\n', '\n'))).equal(true);
+    should((await moved(makeTask({}, [pr()], spec))).task?.work?.stage).equal('built');
+  });
+
+  it.each(['## Rollback', '#'])('should accept a plain criterion before the raw heading %s', async heading => {
+    const task = makeTask({}, [pr()], `## Built check  \n\nmerged green\n\n${heading}\nRevert.`);
+    should((await moved(task)).task?.work?.stage).equal('built');
+  });
+
+  it('should move a make task at work to built when every PR is merged green and the spec asks for it', async () => {
+    // Arrange
+    const task = makeTask();
+
+    // Act
+    const outcome = await moved(task);
+
+    // Assert
+    const next = outcome.task;
+    should(next?.work?.stage).equal('built');
+    should(next?.work?.milestones).deepEqual({ builtAt: NOW });
+    should(next?.laneId).equal('built');
+    should(next?.history.at(-1)).containEql({ type: 'staged', from: 'work', to: 'built', lane: 'built' });
+    should(next?.history.at(-1)?.actor).deepEqual({ kind: 'daemon' });
+  });
+
+  it('should build on the task the watcher already changed, and keep what the watcher decided', async () => {
+    // Arrange
+    const task = makeTask();
+    const noted = { ...task, title: 'changed by the watcher' };
+
+    // Act
+    const outcome = await githubMoved(
+      task,
+      { task: noted, nudges: [{ reason: 'ci-failing', message: 'x' }] },
+      context,
+      async () => [],
+    );
+
+    // Assert
+    should(outcome.task?.title).equal('changed by the watcher');
+    should(outcome.task?.work?.stage).equal('built');
+    should(outcome.nudges.length).equal(1);
+  });
+
+  it('should leave the outcome alone unless all of it holds', async () => {
+    // Arrange
+    const cases: readonly Task[] = [
+      makeTask({}, [pr({ checks: 'failing' })]),
+      makeTask({}, [pr({ checks: 'pending' })]),
+      makeTask({}, [pr({ state: 'open', mergedAt: null, mergeSha: null })]),
+      makeTask({}, [pr(), pr({ url: 'https://github.com/o/r/pull/2', number: 2, state: 'open' })]),
+      makeTask({}, []),
+      makeTask({}, [pr()], SPEC.replace('merged green', 'run the suite')),
+      makeTask({ spec: undefined }),
+      makeTask({ stage: 'spec' }),
+      makeTask({ stage: 'parked', resumeTo: 'work' }),
+      makeTask({ kind: 'act' }),
+    ];
+
+    // Act
+    const results = (await Promise.all(cases.map(async task => await moved(task)))).map(outcome => outcome.task);
+
+    // Assert
+    should(results).deepEqual(cases.map(() => null));
+  });
+
+  it('should let go of a PR closed without merging, so the rest decides', async () => {
+    // Arrange
+    const task = makeTask({}, [pr({ state: 'closed', mergedAt: null, mergeSha: null }), pr({ number: 3, url: 'u3' })]);
+
+    // Act / Assert
+    should((await moved(task)).task?.work?.stage).equal('built');
+  });
+
+  it('should not move a task that has no work block', async () => {
+    // Arrange
+    const legacy = { ...makeTask(), work: undefined } as Task;
+
+    // Act / Assert
+    should((await moved(legacy)).task).equal(null);
+  });
+});
+
+describe('githubMoved: what the task still waits on', () => {
+  it('should leave the task at work while the shared dependency rule says it still waits on something, and move it once it does not', async () => {
+    // Arrange
+    const waiting: readonly Waiting[] = [{ ref: { id: 'F2' } }];
+
+    // Act
+    const held = await moved(makeTask(), { task: null }, waiting);
+    const free = await moved(makeTask());
+
+    // Assert
+    should(held.task).equal(null);
+    should(free.task?.work?.stage).equal('built');
+  });
+});
+
+describe('asksMergedGreen: total and cheap', () => {
+  const unique = (name: string): string => `## Built check\nmerged green\n\n## Notes\n${name} ${Math.random()}`;
+  const counting = () => {
+    const seen = { parses: 0 };
+    const parse = (text: string) => {
+      seen.parses += 1;
+      return fromMarkdown(text);
+    };
+    return { seen, parse };
+  };
+
+  it('should answer a spec without both phrases with no parse at all', () => {
+    // Arrange
+    const { seen, parse } = counting();
+
+    // Act / Assert
+    should(asksMergedGreen('## Goal\nShip it.\n## Built check\nrun the suite', parse)).equal(false);
+    should(asksMergedGreen('## Goal\nmerged green', parse)).equal(false);
+    should(seen.parses).equal(0);
+  });
+
+  it('should answer false when reading the spec fails, however it fails', () => {
+    // Arrange
+    const failing = (): never => {
+      throw new RangeError('Maximum call stack size exceeded');
+    };
+
+    // Act / Assert
+    should(asksMergedGreen(unique('fails'), failing)).equal(false);
+  });
+
+  it('should read a spec once however often it is asked, and again after the memory forgot it', () => {
+    // Arrange
+    const { seen, parse } = counting();
+    const first = unique('first');
+
+    // Act
+    const answers = [asksMergedGreen(first, parse), asksMergedGreen(first, parse), asksMergedGreen(first, parse)];
+    const afterOne = seen.parses;
+    for (let more = 0; more < 80; more++) asksMergedGreen(unique(`more ${more}`), parse);
+    asksMergedGreen(first, parse);
+
+    // Assert
+    should(answers).deepEqual([true, true, true]);
+    should(afterOne).equal(1);
+    should(seen.parses).equal(82);
+  });
+
+  it('should answer a 30 KiB spec of emphasis marks, or of nested quotes, without parsing it (the time bound is in the perf tier)', () => {
+    // Arrange
+    const { seen, parse } = counting();
+    const head = '## Built check\nmerged green\n\n## Notes\n';
+
+    // Act
+    const answers = [`${'*a'.repeat(15_000)}`, `${'> '.repeat(15_000)}x`].map(notes =>
+      asksMergedGreen(`${head}${notes}`, parse),
+    );
+
+    // Assert
+    should(answers).deepEqual([false, false]);
+    should(seen.parses).equal(0);
+  });
+
+  it('should still build with lists, quotes and emphasis kept to what a person writes', () => {
+    // Arrange
+    const spec = `## Goal\n\n> Ship it. *Really*, _really_.\n\n${nested(4)}\n\n## Built check\n\nmerged green\n`;
+
+    // Act / Assert
+    should(asksMergedGreen(spec)).equal(true);
+  });
+});
+
+describe('githubMoved: a spec that does not ask for the build', () => {
+  it('should say so, once, on a merged-green make task at work, and say nothing otherwise', async () => {
+    // Arrange
+    const declined = makeTask({}, [pr()], SPEC.replace('merged green', 'run the suite'));
+
+    // Act
+    const said = await moved(declined);
+    const asked = await moved(makeTask());
+    const notYet = await moved(
+      makeTask({}, [pr({ checks: 'pending' })], SPEC.replace('merged green', 'run the suite')),
+    );
+
+    // Assert
+    should(said).deepEqual({ task: null, nudges: [], declinedBuild: true });
+    should(asked.declinedBuild).equal(undefined);
+    should(notYet.declinedBuild).equal(undefined);
+  });
+});
+
+describe('mayBeBuiltByMerge', () => {
+  it('should say a make task at work with every PR merged and green may be built, and nothing else may', () => {
+    // Act / Assert
+    should(mayBeBuiltByMerge(makeTask())).equal(true);
+    should(mayBeBuiltByMerge(makeTask({}, [pr({ checks: 'pending' })]))).equal(false);
+    // green with no head commit it was read for (an older link, or a rollup of another commit) is not green
+    should(mayBeBuiltByMerge(makeTask({}, [pr({ checksRevision: undefined })]))).equal(false);
+    should(mayBeBuiltByMerge(makeTask({ stage: 'spec' }))).equal(false);
+    should(mayBeBuiltByMerge(makeTask({ kind: 'act' }))).equal(false);
+    should(mayBeBuiltByMerge({ ...makeTask(), work: undefined } as Task)).equal(false);
+  });
+});
+
+describe('the watcher write', () => {
+  const update = (checks: PrLink['checks']) => ({
+    link: [],
+    observed: [
+      {
+        url: 'https://github.com/o/r/pull/1',
+        state: 'merged' as const,
+        draft: false,
+        checks,
+        checksSha: HEAD,
+        mergedAt: NOW,
+        mergeSha: 'a'.repeat(40),
+      },
+    ],
+    releases: [],
+    runningVersion: null,
+  });
+  const open = (): Task => makeTask({}, [pr({ state: 'open', checks: 'pending', mergedAt: null, mergeSha: null })]);
+
+  it('should skip an archived board without an event or error, then move on the next poll after unarchive (round 6)', async () => {
+    let archived = true;
+    const before = open();
+    const world = workWorld([before], { archived: async () => (archived ? 'Old project' : undefined) });
+
+    const skipped = await world.board.recordPullRequests('F1' as TaskId, update('passing'), before.history.at(-1)!.seq);
+    should(skipped).deepEqual({ task: null, nudges: [] });
+    should(world.store.cards.get('F1' as TaskId)).deepEqual(before);
+    should(world.store.cards.get('F1' as TaskId)?.history.filter(event => event.type === 'staged')).deepEqual([]);
+
+    archived = false;
+    const next = await world.board.recordPullRequests('F1' as TaskId, update('passing'), before.history.at(-1)!.seq);
+    should(next.task?.work?.stage).equal('built');
+    should(world.store.cards.get('F1' as TaskId)?.history.filter(event => event.type === 'staged').length).equal(1);
+  });
+
+  it('should move the task in the same write that records the merge, once', async () => {
+    // Arrange
+    const world = workWorld([open()]);
+
+    // Act
+    const outcome = await world.board.recordPullRequests('F1' as TaskId, update('passing'));
+    const again = await world.board.recordPullRequests('F1' as TaskId, update('passing'));
+
+    // Assert
+    const task = world.store.cards.get('F1' as TaskId);
+    should(outcome.task?.work?.stage).equal('built');
+    should(task?.work?.stage).equal('built');
+    should(task?.links.prs[0]?.state).equal('merged');
+    should(task?.history.filter(event => event.type === 'staged').length).equal(1);
+    should(again.task).equal(null);
+  });
+
+  it('should not build on a green that is not the head’s: the rollup of another commit, or none, is not evidence (G8)', async () => {
+    // Arrange: the same merge, green on a commit that is not the head (no `checksSha` is carried), then no PR head at all
+    const world = workWorld([open()]);
+    const notHead = { ...update('pending'), observed: [{ ...update('passing').observed[0]!, checksSha: undefined }] };
+
+    // Act
+    await world.board.recordPullRequests('F1' as TaskId, notHead);
+
+    // Assert
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
+  });
+
+  it('should leave the stage when the spec asks for more than a green merge, however green it is', async () => {
+    // Arrange
+    const spec = SPEC.replace('merged green', 'Do not mark built when merged green. Run the local smoke test first.');
+    const world = workWorld([
+      { ...open(), work: { ...open().work!, spec: workSpecOf({ version: 1, markdown: spec }) } },
+    ]);
+
+    // Act
+    await world.board.recordPullRequests('F1' as TaskId, update('passing'));
+
+    // Assert
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
+  });
+
+  it('should leave the stage while the task still waits on a task that is not done, the way the stage move does', async () => {
+    // Arrange
+    const waiting = { ...open(), dependsOn: [{ task: { id: 'F2' }, until: 'shipped' as const }] };
+    const world = workWorld([waiting, workTask({ kind: 'act', stage: 'work' }, { id: 'F2' })]);
+
+    // Act
+    await world.board.recordPullRequests('F1' as TaskId, update('passing'));
+    const stage = await refusal(world.work.move('F1' as TaskId, { stage: 'built' }, { kind: 'owner' }));
+
+    // Assert
+    should(world.store.cards.get('F1' as TaskId)?.work?.stage).equal('work');
+    should(stage.code).equal('blocked-by');
+  });
+
+  it('should record the merge and leave the stage while the checks are not green', async () => {
+    // Arrange
+    const world = workWorld([open()]);
+
+    // Act
+    await world.board.recordPullRequests('F1' as TaskId, update('failing'));
+
+    // Assert
+    const task = world.store.cards.get('F1' as TaskId);
+    should(task?.work?.stage).equal('work');
+    should(task?.links.prs[0]?.state).equal('merged');
+  });
+});

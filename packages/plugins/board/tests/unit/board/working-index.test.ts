@@ -89,6 +89,27 @@ describe('the open board a write judges is the board the merge gate reads (3487 
 });
 
 describe('workingIndex follows the named card through cards it already holds', () => {
+  test('recorded holds resolve even after undepend and reparenting, including archived children', async () => {
+    const parent = workTask({
+      made: ['F2'],
+      discovery: { assumptions: [], outcome: { outcome: 'fanned-out', children: ['F3'] } },
+    });
+    const hidden = [workTask({}, { id: 'F2' }), workTask({}, { id: 'F3' })];
+    const { store } = storeOf(...hidden);
+    const index = await workingIndex(
+      {
+        ...store,
+        read: async () => ({ cards: [parent], quarantined: [] }),
+        childrenOf: async () => [],
+        neighbourhood: async () => [],
+      } as never,
+      MACHINE,
+      undefined,
+      [],
+    );
+    expect(index.cards.map(task => task.id)).toEqual(['F1', 'F2', 'F3']);
+  });
+
   const dep = (id: string) => [{ task: { id: id as TaskId }, until: 'build-after' }];
   test('a loop through closed tasks is walked even when the first card was on the open board', async () => {
     const open = [boardTask({ id: 'F2', dependsOn: dep('F3') })];

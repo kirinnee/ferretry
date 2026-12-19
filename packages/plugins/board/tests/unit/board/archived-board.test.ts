@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import { BoardError, BoardService } from '../../../daemon/lib/board/index.ts';
+import { skipArchived } from '../../../daemon/lib/board/archived.ts';
 import {
   boardTask,
   FakeFocus,
@@ -11,6 +12,7 @@ import {
   rosterOf,
   world,
 } from './support.ts';
+import { workTask } from '../../support/work.ts';
 
 /**
  * An archived project’s board is read-only (Projects, "Archived"): a new task on it and any change to one of its tasks are
@@ -20,6 +22,16 @@ const archivedOnly = (name: string) => async (projectId: string) => (projectId =
 const owner = { kind: 'owner' } as const;
 
 describe('an archived project’s board', () => {
+  it('does not hide another kind of refusal in a background write', async () => {
+    const error = new BoardError('invalid', 'bad update');
+    await skipArchived(async () => {
+      throw error;
+    }, null).then(
+      () => should.fail(undefined, undefined, 'another error was hidden'),
+      (caught: unknown) => should(caught).equal(error),
+    );
+  });
+
   it('leaves archived cards out of automatic clash settlement until unarchive', async () => {
     // Arrange
     let archived = true;
@@ -233,6 +245,19 @@ describe('an archived project’s board, every other write', () => {
       message: READ_ONLY,
     });
     should(ports.store.writes).be.empty();
+  });
+
+  it('leaves a Work task’s PR update for the unarchive (the typed skip), and writes nothing', async () => {
+    // Arrange
+    const task = workTask({}, { laneId: 'review' });
+    const ports = world({ store: new MemoryBoardStore([task]), archived });
+    const update = { link: [], observed: [], releases: [], runningVersion: null };
+    // Act
+    const outcome = await new BoardService(ports).recordPullRequests('F1', update);
+    // Assert
+    should(outcome).deepEqual({ task: null, nudges: [] });
+    should(ports.store.writes).be.empty();
+    should(ports.store.cards.get('F1')).equal(task);
   });
 
   it('still records a merged PR the GitHub watcher saw, and moves the card forward', async () => {

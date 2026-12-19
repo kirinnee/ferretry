@@ -19,6 +19,8 @@ import {
   type LaneCategory,
   type PrLink,
   UNFILED_PROJECT_ID,
+  workLaneCategory,
+  workLaneOfTask,
 } from '../../../contract/index.ts';
 import type { LaneSets } from '../board/index.ts';
 
@@ -48,8 +50,13 @@ export const jittered = (ms: number, random: number): number => Math.round(ms * 
 export const pollDelay = (open: boolean, random: number): number =>
   jittered(open ? POLL_OPEN_MS : POLL_IDLE_MS, random);
 
-/** A task's lane category, or `null` when its board has no lanes or no such lane. */
+/**
+ * A task's lane category, or `null` when its board has no lanes or no such lane. A Work task stands in a Work lane (derived
+ * from its stage, whatever lanes its project has), so its category is that lane's: the watcher reads a Work task as it is.
+ */
 export const taskCategory = (task: Task, laneSets: LaneSets): LaneCategory | null => {
+  const work = workLaneOfTask(task);
+  if (work !== undefined) return workLaneCategory(work);
   const laneSet = laneSets.get(task.projectId);
   if (laneSet === undefined) return null;
   const category = categoryOf(laneSet, task.laneId);
@@ -59,6 +66,14 @@ export const taskCategory = (task: Task, laneSets: LaneSets): LaneCategory | nul
 /** Whether GitHub can still change what a link caches. */
 export const needsPoll = (pr: PrLink): boolean =>
   pr.state === 'unknown' || pr.state === 'open' || (pr.state === 'merged' && pr.releasedIn === null);
+
+/**
+ * Whether the watcher asks GitHub about this PR of this task: what {@link needsPoll} says, and also every merged PR of a Work
+ * `make` task at `work`, whose build waits on the checks turning green even after a release was seen. It is asked until the task
+ * leaves `work`.
+ */
+export const needsPollFor = (task: Task, pr: PrLink): boolean =>
+  needsPoll(pr) || (pr.state === 'merged' && task.work?.kind === 'make' && task.work.stage === 'work');
 
 /** The tasks the watcher may still write: not dropped, and not in a closed lane. */
 export const isWatched = (task: Task, laneSets: LaneSets): boolean =>

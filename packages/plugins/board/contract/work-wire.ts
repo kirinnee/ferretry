@@ -11,7 +11,7 @@
 import { z } from 'zod';
 import { BoardInstantSchema, AskRefSchema, FerretRefSchema } from './refs.ts';
 import { DiscoveryOutcomeSchema, TrackedAssumptionsSchema } from './work/discovery.ts';
-import { WorkKindSchema } from './work/kinds.ts';
+import { WorkCardIdSchema, WorkKindSchema } from './work/kinds.ts';
 import { CardPhaseSchema, CardStageSchema } from './work/phases.ts';
 import { TriageRecordSchema } from './work/triage.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
@@ -103,6 +103,10 @@ export type WorkMilestones = z.infer<typeof WorkMilestonesSchema>;
 export const WorkProofSchema = z.strictObject({ via: z.enum(['watch', 'stage-run']), since: BoardInstantSchema });
 export type WorkProof = z.infer<typeof WorkProofSchema>;
 
+/** Why a task a triage route made exists: the kind of route and the task it was made for. */
+export const WorkOriginSchema = z.strictObject({ kind: z.enum(['mitigation', 'scoping']), of: WorkCardIdSchema });
+export type WorkOrigin = z.infer<typeof WorkOriginSchema>;
+
 export const WorkBlockSchema = z
   .strictObject({
     kind: WorkKindSchema,
@@ -115,6 +119,21 @@ export const WorkBlockSchema = z
     priority: WorkPrioritySchema.optional(),
     /** Marks the task an emergency: it may pause one lower running task to take its slot. */
     emergency: z.boolean().optional(),
+    /**
+     * Why the task exists, when a triage route made it: a mitigation child names the task whose emergency it stops, a scoping
+     * child the vague task it scopes. It is stored once, at birth, and no later write changes it: it is how a task made for
+     * `mitigate-first` is told from one a person made (its own triage keeps its emergency and makes no mitigation of its
+     * own), and the fact the PARENT's hold is read from: the parent leaves triage only when its mitigation is done, and
+     * reaches spec only when its scoping child is done, whatever dependency edges say.
+     */
+    origin: WorkOriginSchema.optional(),
+    /**
+     * The tasks this task's triage route made for it (its mitigation or its scoping find-out), stored on the PARENT by the
+     * same write that made them. The holds on the parent are read from THESE ids (a child whose `origin.of` names the parent),
+     * never from the child's `parent` pointer or an edge: reparenting or un-depending a child cannot release its parent.
+     * Absent when triage made nothing; written afresh by each triage.
+     */
+    made: z.array(WorkCardIdSchema).max(4).optional(),
     deadline: BoardInstantSchema.optional(),
     /**
      * The agenda item this task belongs to. Stored on a TOP-LEVEL task only: a child reads its top task's (`effectiveTopic`),

@@ -69,8 +69,10 @@ import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { CountsReader, FindReader } from './find/index.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
+  actorOf,
   BoardService,
   BoardSweep,
+  requireValidTask,
   TaskAskLinks,
   type TaskObligations,
   TaskStartRefused,
@@ -102,8 +104,10 @@ import {
   type GateCheckItem,
   type TranscriptEvent,
 } from './lib/board/index.ts';
+import type { ArchivedBoards } from './lib/board/archived.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { writeStamp } from './lib/board/working-index.ts';
+import { WorkService } from './lib/work/stage-service.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
   BoardSwitchService,
@@ -145,6 +149,8 @@ export interface BoardWiringNeeds {
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
   readonly service: BoardService;
+  /** Triage and stage moves of a Work task. */
+  readonly work: WorkService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
@@ -239,7 +245,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const gitFacts = new GitProjectFacts(kernel.spawn, probe);
   const registry = new UsedProjects(needs.projects);
   const ferretProjects = new FerretProjects(facts, registry, probe, ['/tmp', '/var/tmp', '/private/tmp']);
-  const archived = async (projectId: BoardProjectId): Promise<string | undefined> => {
+  // An archived project's board is read-only (Projects, "Archived"): the project record says so. The board, Work, the switch and the refiler all ask it.
+  const archived: ArchivedBoards = async projectId => {
     const found = await needs.projects()?.find(projectId as unknown as ProjectId);
     return found?.archivedAt === undefined ? undefined : found.name;
   };
@@ -322,11 +329,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   let gateItems: GateItems | undefined;
   const askLinks = new TaskAskLinks(new AsksTaskAskReader(obligations, asks), diagnostics);
   const activity = new LivenessActivityDeriver({ sessions: liveness, clock });
+  const names = new FerretsNames(ferrets);
   const service = new BoardService({
     store,
     lanes,
     parents,
-    names: new FerretsNames(ferrets),
+    names,
     focus,
     reopen,
     done,
@@ -351,10 +359,25 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     gates: { written: async id => await gateItems?.written(id) },
     moving: needs.moving,
     moved: needs.moved,
-    // An archived project's board is read-only (Projects, "Archived"): the project record says so.
     archived,
   });
   board = service;
+  // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
+  const work = new WorkService(
+    {
+      store,
+      lanes,
+      clock,
+      names,
+      machineId,
+      helpers,
+      serial,
+      archived,
+      valid: requireValidTask,
+      actorOf: caller => actorOf(caller, names),
+    },
+    service,
+  );
 
   // ── gates: the card's entry into a gate lane is an obligation Asks shows; answering it moves the task ─────────
   const gateTask = async (stored: Task, view?: TaskView): Promise<GateTask> => {
@@ -519,6 +542,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       diagnostics,
     },
     watcher: {
+      archived,
       board: {
         snapshot: async scope => await service.snapshot(scope),
         recordPullRequests: async (id, update, seen) => await service.recordPullRequests(id, update, seen),
@@ -792,6 +816,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
 
   return {
     service,
+    work,
     find,
     counts,
     workSource: new BoardWorkSource(service),

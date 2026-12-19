@@ -16,14 +16,17 @@ describe('board manifest', () => {
     expect(keys.some(key => /import|\/sessions\//.test(key))).toBe(false);
     expect(manifest.actions.cli.some(verb => verb.verb.includes('import'))).toBe(false);
     const verbs = manifest.actions.cli.map(verb => verb.verb);
-    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(26);
+    expect(verbs.filter(verb => verb.startsWith('task ')).length).toBe(28);
     expect(verbs.some(verb => /^card\b/u.test(verb))).toBe(false);
   });
   test('each task route is answered again under its former path, by the same descriptor (same guard, grant and audit)', () => {
     const byKey = new Map<string, Record<string, unknown>>(
       manifest.actions.routes.map(route => [route.key, route as unknown as Record<string, unknown>] as const),
     );
-    const taskKeys = [...byKey.keys()].filter(key => key.includes('/v1/board/tasks'));
+    // The Work routes (triage, stage) are new in 5.0: no old client ever called them, so they have no former path.
+    const taskKeys = [...byKey.keys()].filter(
+      key => key.includes('/v1/board/tasks') && !/\/(triage|stage)$/u.test(key),
+    );
     expect(taskKeys).toHaveLength(6);
     for (const key of taskKeys) {
       const former = key.replace('/v1/board/tasks', '/v1/board/cards').replace(':taskId', ':cardId');
@@ -44,6 +47,9 @@ describe('board manifest', () => {
       ['POST /v1/board/cards/:cardId', 'task.acted'],
       ['POST /v1/board/tasks/:taskId/start', 'task.started'],
       ['POST /v1/board/cards/:cardId/start', 'task.started'],
+      // Work (E2): the triage record and a stage move, audited as any other act on a task, with no former path.
+      ['POST /v1/board/tasks/:taskId/triage', 'task.acted'],
+      ['POST /v1/board/tasks/:taskId/stage', 'task.acted'],
     ]);
   });
   test('the progress tool is task_progress, and card_progress is its old name', () => {

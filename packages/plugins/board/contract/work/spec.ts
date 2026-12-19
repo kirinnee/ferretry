@@ -127,6 +127,16 @@ export const specTemplate = (kind: WorkKind, depth: SpecDepth = 'full', options:
   return [`# ${TITLES[kind]}\n`, ...sections].join('\n');
 };
 
+const LEADING_SPACE = /^[ \t]*/;
+const TAB_WIDTH = 4;
+
+/** The column a line's words start in (a tab runs to the next multiple of four). */
+const indentOf = (line: string): number =>
+  [...(LEADING_SPACE.exec(line)?.[0] ?? '')].reduce(
+    (column, char) => (char === '\t' ? column + TAB_WIDTH - (column % TAB_WIDTH) : column + 1),
+    0,
+  );
+
 const COMMENT_OPEN = '<!--';
 const COMMENT_CLOSE = '-->';
 const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})(.*)$/;
@@ -134,10 +144,15 @@ const HEADING = /^ {0,3}##[ \t]+(.+?)[ \t]*$/;
 const ANY_HEADING = /^ {0,3}#{1,2}(?:[ \t]|$)/;
 const CLOSING_HASHES = /[ \t]+#+$/;
 
-/** One line of a section, and whether it sat inside a code fence (the fence's own delimiter lines are never kept). */
+/**
+ * One line of a section: the original source, its words outside comments, and whether it is a fence delimiter.
+ * The words and list readers skip delimiters; the source reader counts every line without interpreting its content.
+ */
 interface SpecLine {
   readonly text: string;
+  readonly source: string;
   readonly fenced: boolean;
+  readonly delimiter: boolean;
 }
 
 interface Fence {
@@ -187,13 +202,14 @@ const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly Spec
   let current: string | null = null;
   let fence: Fence | null = null;
   let inComment = false;
-  const put = (text: string, fenced: boolean): void => {
-    if (current !== null) sections.get(current)?.push({ text, fenced });
+  const put = (source: string, text: string, fenced: boolean, delimiter: boolean): void => {
+    if (current !== null) sections.get(current)?.push({ source, text, fenced, delimiter });
   };
   for (const raw of markdown.split(/\r?\n/)) {
     if (fence !== null) {
-      if (closesFence(raw, fence)) fence = null;
-      else put(raw, true);
+      const closes = closesFence(raw, fence);
+      if (closes) fence = null;
+      put(raw, raw, true, closes);
       continue;
     }
     const stripped = stripComments(raw, inComment);
@@ -203,6 +219,7 @@ const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly Spec
     // A backtick fence's info string may not hold a backtick; otherwise it is not a fence.
     if (opener?.[1] !== undefined && !(opener[1].startsWith('`') && (opener[2] ?? '').includes('`'))) {
       fence = { char: opener[1].slice(0, 1), length: opener[1].length };
+      put(raw, line, true, true);
       continue;
     }
     const heading = HEADING.exec(line);
@@ -215,13 +232,18 @@ const readSectionEntries = (markdown: string): ReadonlyMap<string, readonly Spec
       current = null;
       continue;
     }
-    put(line, false);
+    put(raw, line, false, false);
   }
   return sections;
 };
 
 const readSectionLines = (markdown: string): ReadonlyMap<string, readonly string[]> =>
-  new Map([...readSectionEntries(markdown)].map(([name, lines]) => [name, lines.map(line => line.text)]));
+  new Map(
+    [...readSectionEntries(markdown)].map(([name, lines]) => [
+      name,
+      lines.filter(line => !line.delimiter).map(line => line.text),
+    ]),
+  );
 
 const readSections = (markdown: string): ReadonlyMap<string, boolean> =>
   new Map([...readSectionLines(markdown)].map(([name, lines]) => [name, lines.some(line => line.trim() !== '')]));
@@ -235,6 +257,15 @@ export const specSection = (markdown: string, name: string): string | undefined 
   const lines = readSectionLines(markdown).get(name.toLowerCase());
   return lines === undefined ? undefined : lines.join('\n').trim();
 };
+
+/**
+ * Every source line under a section, unchanged: comments, fence delimiters, indentation and blank lines all count.
+ * Section boundaries use the same scanner as the words and list readers; missing sections return `undefined`.
+ */
+export const specSectionLines = (markdown: string, name: string): readonly string[] | undefined =>
+  readSectionEntries(markdown)
+    .get(name.toLowerCase())
+    ?.map(line => line.source);
 
 /**
  * The required sections this spec lacks, in template order; empty means it passes. A heading with nothing under it
@@ -267,16 +298,6 @@ export interface SpecList {
 }
 
 const LIST_ITEM = /^([ \t]*)([-*+]|[0-9]{1,9}[.)])(?:[ \t]+(.*?))?[ \t]*$/;
-const LEADING_SPACE = /^[ \t]*/;
-const TAB_WIDTH = 4;
-
-/** The column a line's words start in (a tab runs to the next multiple of four). */
-const indentOf = (line: string): number =>
-  [...(LEADING_SPACE.exec(line)?.[0] ?? '')].reduce(
-    (column, char) => (char === '\t' ? column + TAB_WIDTH - (column % TAB_WIDTH) : column + 1),
-    0,
-  );
-
 /**
  * One section of a spec read as a LIST, the one list reader every consumer of a spec's items goes through (the round
  * runner's `Done when` goals and `Built check` commands both do), or `undefined` when the heading is not there. An item

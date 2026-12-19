@@ -240,6 +240,10 @@ const describe = (event: TaskEvent, context: HistoryContext): Pick<HistoryRow, '
       };
     case 'dropped':
       return { text: 'dropped it', detail: event.reason, minor: false };
+    case 'triaged':
+      return { text: `triaged it as ${event.kind}, ${event.size}`, detail: `Next: ${event.route}`, minor: false };
+    case 'staged':
+      return { text: `moved it to ${event.to}`, detail: event.reason, minor: false };
   }
 };
 

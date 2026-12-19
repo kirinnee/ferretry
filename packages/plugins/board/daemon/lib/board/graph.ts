@@ -8,7 +8,6 @@ import {
   type Task,
   type TaskId,
   categoryOf,
-  formatTaskRef,
   isBlockerDone,
   type LaneCategory,
   type LaneSet,
@@ -245,27 +244,6 @@ export const stillBuilding = (task: Task, index: BoardIndex, laneSets: LaneSets)
     const category = taskCategory(child, laneSets);
     return category === 'backlog' || category === 'active' || category === 'review';
   }).length;
-
-/**
- * The cycle adding `from → to` would close, as the refs in order (`&F1 → &F2 → &F1`), or `null` when the
- * graph stays acyclic. Walks the WHOLE graph from `to`, so a cycle two hops away is found too.
- */
-export const dependencyCycle = (index: BoardIndex, from: TaskId, to: TaskRef): string | null => {
-  const visited = new Set<TaskId>();
-  const walk = (ref: TaskRef, path: readonly TaskRef[]): readonly TaskRef[] | null => {
-    if (!index.isLocal(ref)) return null;
-    if (ref.id === from) return path;
-    if (visited.has(ref.id)) return null;
-    visited.add(ref.id);
-    for (const dependency of index.get(ref)?.dependsOn ?? []) {
-      const found = walk(dependency.task, [...path, dependency.task]);
-      if (found !== null) return found;
-    }
-    return null;
-  };
-  const cycle = walk(to, [{ id: from }, to]);
-  return cycle === null ? null : cycle.map(formatTaskRef).join(' → ');
-};
 
 /**
  * Whether putting `task` under `parent` would close a loop in the parent chain: `parent` is `task` itself,
