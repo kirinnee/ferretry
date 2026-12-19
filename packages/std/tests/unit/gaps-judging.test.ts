@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'bun:test';
-import { describeGaps, GapTally, gapsOf, gapsOfRepeated, holdProblems, percentileOf } from '../../testing/gaps.ts';
+import {
+  describeGaps,
+  GapTally,
+  gapsOf,
+  gapsOfRepeated,
+  holdProblems,
+  percentileOf,
+  starvedNote,
+} from '../../testing/gaps.ts';
 
 /**
  * The perf tier's one verdict on event-loop holds (owner, 2026-12-18: p90, never a max): BLOCKING is a p90 at or under
@@ -141,5 +149,19 @@ describe('GapTally', () => {
     expect(new GapTally(1).problems(60)).toEqual([
       'only 0 gaps, a p90 needs 11: repeat the work until there are enough',
     ]);
+  });
+});
+
+describe('starved gaps', () => {
+  it('should count none on a calm run and write no note', async () => {
+    const run = await gapsOf(async () => await Bun.sleep(5));
+    expect(run.starved).toBeGreaterThanOrEqual(0);
+    expect(starvedNote({ ...run, starved: 0 })).toBeUndefined();
+  });
+
+  it('should write one greppable perf-note line that says what was and was not taken off', () => {
+    const line = starvedNote({ gaps: [1, 2, 600], total: 700, ticks: 2, runs: 1, starved: 1 }, 'x.test.ts:9');
+    expect(line).toStartWith('perf-note: x.test.ts:9: 1 of 3 gaps were starved by the host');
+    expect(line).toContain('NOT taken off');
   });
 });

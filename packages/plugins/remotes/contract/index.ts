@@ -4,3 +4,4 @@ export * from './wire.ts';
 export * from './channel.ts';
 export * from './frame-link.ts';
 export * from './port.ts';
+export * from './machines.ts';

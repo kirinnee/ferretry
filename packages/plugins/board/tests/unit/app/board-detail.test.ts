@@ -229,6 +229,19 @@ describe('history', () => {
     expect(rowOf('refiled', { reason: 'r' })).toMatchObject({ text: 'moved it to another project', detail: 'r' });
   });
 
+  it('says a Work triage (its kind, size and route) and a Work stage move (with its reason)', () => {
+    expect(rowOf('triaged', { kind: 'make', size: 'small', route: 'spec' })).toMatchObject({
+      text: 'triaged it as make, small',
+      detail: 'Next: spec',
+      minor: false,
+    });
+    expect(rowOf('staged', { from: 'spec', to: 'work', reason: 'approved' })).toMatchObject({
+      text: 'moved it to work',
+      detail: 'approved',
+      minor: false,
+    });
+  });
+
   it('says a re-parent, from top level, between cards and back to top level', () => {
     const a = { id: 'F1' };
     const b = { id: 'F2' };

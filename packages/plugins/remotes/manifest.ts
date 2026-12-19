@@ -1,5 +1,5 @@
-import { definePlugin, route, socket } from '@ferretry/kernel/manifest';
-import { DevicesChanged } from '@ferretry/plugin-access/contract';
+import { definePlugin, route, settingsTab, socket, verb } from '@ferretry/kernel/manifest';
+import { AccessPort, DevicesChanged } from '@ferretry/plugin-access/contract';
 import { RemotesPort, USE_FLEET } from './contract/index.ts';
 
 /**
@@ -15,7 +15,10 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
-  kinds: ['command'],
+  kinds: ['view', 'command'],
+
+  // The app and cli halves read and revoke the registered workers (Access's records) and mint their code through Access's own routes.
+  uses: { access: AccessPort },
 
   actions: {
     routes: [
@@ -44,6 +47,23 @@ export default definePlugin({
         guard: { none: 'bus bytes between this daemon and a registered worker; nothing is read out of a ferret' },
       }),
     ],
+    cli: [
+      verb('remote list', {
+        default: true,
+        summary: 'list the remote machines: online or not, and what each can run',
+        args: [],
+        options: [{ flag: '--json', help: 'print the machines as JSON instead of a table' }],
+      }),
+      verb('remote revoke', {
+        summary: 'take a remote machine away: its link ends and it cannot dial back in',
+        args: [{ name: 'machine', help: 'a machine id, or its name when exactly one machine has that name' }],
+        options: [{ flag: '-y, --yes', help: 'skip the question; required when not on a terminal' }],
+      }),
+    ],
+  },
+
+  ui: {
+    settings: [settingsTab('machines', { icon: 'server', group: 'devices-access', label: 'Machines', order: 24 })],
   },
 
   // Who else may reach a worker machine: a plugin that runs something on one (a remote browser) asks this port, never the link.

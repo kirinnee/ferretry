@@ -17,6 +17,7 @@ export * from './stream-lines.ts';
 export * from './voice-reader.ts';
 export * from './opus-core.ts';
 export * from './backchannel.ts';
+export * from './common-words.ts';
 export * from './echo.ts';
 export * from './speaker.ts';
 export * from './speaker-frame.ts';

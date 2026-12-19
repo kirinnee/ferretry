@@ -4,6 +4,7 @@ import { definePlugin, panel, renderer, route, settingsTab, socket, tool, verb }
 import { AgentControlPort, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { browsersLoosens } from './contract/config-loosens.ts';
 import { InputTargets, VaultPort } from '@ferretry/core-vault/contract';
+import { ProxiesPort } from '@ferretry/plugin-proxies/contract';
 import { PairingWindowPort } from '@ferretry/plugin-access/contract';
 import { ShareWindowPort } from '@ferretry/plugin-catalogs/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
@@ -18,6 +19,7 @@ import {
   CAPTCHA_SECRET_NAME,
   PROXY_SECRET_NAMES,
   CAPTCHA_SPEND_FILE,
+  PROXY_LAST_FILE,
   CONFIGURE,
   GUARD_ACK,
   GUARD_NONE,
@@ -88,6 +90,8 @@ export default definePlugin({
     shareWindow: ShareWindowPort,
     /** The worker machines linked right now: where a remote identity's browser runs (`machine:` in `browsers.yaml`). Off, every named machine is unknown. */
     remotes: RemotesPort,
+    /** The proxy pool (X3): off or unbound, no identity uses the pool and a launch goes as it did before; one that asked for the pool refuses. */
+    proxies: ProxiesPort,
   },
   /**
    * The Vault: input requests raised from a page (`browser_request_input`), and what a ferret did to a page and where
@@ -771,6 +775,8 @@ export default definePlugin({
       defineState({ name: 'browsers', path: 'data.json', store: 'json', format: 1 }),
       /** What the captcha solver has spent this month: the cap's ledger. */
       CAPTCHA_SPEND_FILE,
+      /** Which pool proxy each identity used last: a sticky identity with no named entry keeps to it. */
+      PROXY_LAST_FILE,
       defineState({
         name: 'x11',
         path: 'x11/*',
