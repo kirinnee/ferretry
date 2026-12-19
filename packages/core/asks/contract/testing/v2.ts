@@ -342,6 +342,31 @@ export class StubAsksV2 implements AsksApiV2 {
     );
   }
 
+  async closeIfRevision(
+    ref: AskRef,
+    revision: number,
+    input: CloseInput,
+    meta: RequestMeta,
+  ): Promise<{ readonly consumed: boolean }> {
+    const store = this.#store;
+    let consumed = false;
+    await this.#change(
+      ref,
+      `close-if:${String(revision)}`,
+      input,
+      meta,
+      async (by, ask) => {
+        if (input.reason === 'dismissed' && (await isOwnerOrLead(by, this.#target(ask), store.lineage))) return;
+        requireOwnerOrRaiser(by, ask.raiser);
+      },
+      async ask => {
+        consumed = ask.full.state === 'open' && ask.full.version === revision;
+        return consumed ? { state: 'dismissed', closedAt: store.at(), closeReason: input.reason } : undefined;
+      },
+    );
+    return { consumed };
+  }
+
   async snooze(ref: AskRef, input: SnoozeInput, meta: RequestMeta): Promise<void> {
     await this.#change(
       ref,

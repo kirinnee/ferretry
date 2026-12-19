@@ -101,7 +101,12 @@ export class FakeStepUpWitness implements StepUpWitness {
 
   held(subject: StepUpSubject): boolean {
     const settings = this.options.settings?.();
-    if (settings !== undefined && !asksStepUpPerAction(settings) && this.#unlocked(subject.deviceId)) return true;
+    if (
+      settings !== undefined &&
+      !asksStepUpPerAction(settings) &&
+      (!settings.unlockOnOpen || this.#unlocked(subject.deviceId))
+    )
+      return true;
     return this.#windowHeld(subject);
   }
 

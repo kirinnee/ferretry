@@ -217,6 +217,7 @@ export class AsksService {
       ownerAction: (action, meta) => this.ownerAction(caller, action, meta),
       answer: (ref, answer, meta) => this.answer(caller, ref, answer, meta),
       close: (ref, input, meta) => this.close(caller, ref, input, meta),
+      closeIfRevision: (ref, revision, input, meta) => this.closeIfRevision(caller, ref, revision, input, meta),
       snooze: (ref, input, meta) => this.snooze(caller, ref, input, meta),
       find: query => this.find(caller, query),
       // read-scoped: none — AskSearch opens the vault's read scope itself and answers masked text only
@@ -329,17 +330,49 @@ export class AsksService {
   }
 
   async close(caller: string, ref: AskRef, input: CloseInput, meta: RequestMeta): Promise<void> {
+    await this.#close(caller, ref, input, meta, undefined);
+  }
+
+  /**
+   * Closes the ask ONLY IF it is open at exactly `revision` (the `version` a reader saw), and says whether THIS call did it.
+   * The check and the close are one decision inside the ask's own queue and one commit, so an edit that moved the version
+   * (an agenda patch, a standing re-word) makes the stale close `consumed: false` and leaves the ask open. A replay of the
+   * same request answers `false` too (its first result is not kept): the caller reads the ask, never assumes.
+   */
+  async closeIfRevision(
+    caller: string,
+    ref: AskRef,
+    revision: number,
+    input: CloseInput,
+    meta: RequestMeta,
+  ): Promise<{ readonly consumed: boolean }> {
+    const state = { consumed: false };
+    await this.#close(caller, ref, input, meta, { revision, state });
+    return { consumed: state.consumed };
+  }
+
+  async #close(
+    caller: string,
+    ref: AskRef,
+    input: CloseInput,
+    meta: RequestMeta,
+    only: { readonly revision: number; readonly state: { consumed: boolean } } | undefined,
+  ): Promise<void> {
     const closing = CloseInputSchema.parse(input);
     const { requestId } = RequestMetaSchema.parse(meta);
     const by = actorOf(caller, meta.by, 'close');
-    await this.#act(by, requestId, 'close', ref, closing, {
+    await this.#act(by, requestId, only === undefined ? 'close' : `close-if:${String(only.revision)}`, ref, closing, {
       authorize: async row => {
         // A lead may also dismiss its sub-ferret's ask; every other reason is the owner's or the raiser's.
         if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) return;
         requireOwnerOrRaiser(by, row.raiser);
       },
       decide: async row => {
+        // Reset on every attempt: a commit that lost to another writer is decided again from the row it now sees.
+        if (only !== undefined) only.state.consumed = false;
         if (row.state !== 'open') return { statements: [] };
+        if (only !== undefined && row.version !== only.revision) return { statements: [] };
+        if (only !== undefined) only.state.consumed = true;
         const at = this.#deps.clock.now();
         const statements: Statement[] = [
           moveAsk(row.id, row.version, {
