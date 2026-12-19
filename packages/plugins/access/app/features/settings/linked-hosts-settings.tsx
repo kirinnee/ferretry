@@ -9,7 +9,7 @@
 import { viewerTime } from '@ferretry/app';
 import { SettingGroup, SettingRow } from '@ferretry/app';
 import type { LinkedHostView } from '@ferretry/core-gate/contract';
-import { Server, Trash2 } from 'lucide-react';
+import { Trash2 } from 'lucide-react';
 import { useCallback, useEffect, useId, useState } from 'react';
 import type { PairingClient } from './add-device-api.ts';
 import { AccessTab, ConfirmStrip } from './access-kit.tsx';
@@ -64,25 +64,27 @@ function LinkedHostRow({
     >
       <div className="fy-acc-body">
         <p className="fy-acc-fine">{linkedHostSummary(host)}</p>
-        <p className="fy-acc-fine" id={describedBy} hidden={confirming}>
-          <Server size={13} className="mr-1 inline" aria-hidden="true" />
+        <span className="sr-only" id={describedBy}>
           {REVOKE_CONSEQUENCE}
-        </p>
+        </span>
         {confirming ? (
-          <ConfirmStrip
-            question={`Revoke ${host.name}?`}
-            consequence={REVOKE_CONSEQUENCE}
-            confirmLabel={`Yes, revoke ${host.name}`}
-            busy={busy}
-            onConfirm={() => {
-              setConfirming(false);
-              onRevoke();
-            }}
-            onCancel={() => setConfirming(false)}
-            marks={{ 'data-linked-host-confirming': host.id }}
-            confirmMarks={{ 'data-linked-host-confirm': host.id }}
-            cancelMarks={{ 'data-linked-host-cancel': host.id }}
-          />
+          // A host name is text its own machine chose: an unbroken one breaks anywhere rather than running off the screen.
+          <div className="min-w-0 [overflow-wrap:anywhere]">
+            <ConfirmStrip
+              question={`Revoke ${host.name}?`}
+              consequence={REVOKE_CONSEQUENCE}
+              confirmLabel="Yes, revoke"
+              busy={busy}
+              onConfirm={() => {
+                setConfirming(false);
+                onRevoke();
+              }}
+              onCancel={() => setConfirming(false)}
+              marks={{ 'data-linked-host-confirming': host.id }}
+              confirmMarks={{ 'data-linked-host-confirm': host.id }}
+              cancelMarks={{ 'data-linked-host-cancel': host.id }}
+            />
+          </div>
         ) : null}
       </div>
     </SettingRow>
