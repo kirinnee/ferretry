@@ -429,7 +429,7 @@ describe('standing sign-in rules: the wire', () => {
   });
 
   // Invariant 36 (R3c §14): lifetime bounds are signed, a page rule's and a terminal rule's (^A197).
-  it('should bound a page rule between one hour and 90 days, and a terminal rule to 7 days', () => {
+  it('should bound a page rule between one hour and ten years (the switch has no fixed end), a hand-made draft to 90 days, and a terminal rule to 7 days', () => {
     // Arrange
     const ending = (seconds: number): string => new Date(Date.parse(CREATED) + seconds * 1_000).toISOString();
 
@@ -452,15 +452,18 @@ describe('standing sign-in rules: the wire', () => {
     });
     should(SignInRuleBodySchema.safeParse(body({ expiresAt: ending(SIGN_IN_RULE_MIN_SECONDS) })).success).be.true();
     should(SignInRuleBodySchema.safeParse(body({ expiresAt: ending(SIGN_IN_RULE_MAX_SECONDS) })).success).be.true();
+    should(
+      SignInRuleBodySchema.safeParse(body({ expiresAt: ending(rules.SIGN_IN_SWITCH_LIFETIME_SECONDS) })).success,
+    ).be.true();
     should(SignInRuleBodySchema.safeParse(sudoBody({ expiresAt: ending(SIGN_IN_RULE_MIN_SECONDS) })).success).be.true();
     should(
       SignInRuleBodySchema.safeParse(sudoBody({ expiresAt: ending(SIGN_IN_RULE_TERMINAL_MAX_SECONDS) })).success,
     ).be.true();
     assertRejects([
       {
-        name: 'over 90 days',
+        name: 'over ten years',
         schema: SignInRuleBodySchema,
-        value: body({ expiresAt: ending(SIGN_IN_RULE_MAX_SECONDS + 1) }),
+        value: body({ expiresAt: ending(rules.SIGN_IN_SWITCH_LIFETIME_SECONDS + 1) }),
       },
       {
         name: 'under an hour',
@@ -495,7 +498,7 @@ describe('standing sign-in rules: the wire', () => {
       },
     ]);
     // Nothing the canonical bytes would bind can carry a lifetime the schema refuses.
-    should(canonicalSignInRule(body({ expiresAt: ending(SIGN_IN_RULE_MAX_SECONDS + 1) })).ok).be.false();
+    should(canonicalSignInRule(body({ expiresAt: ending(rules.SIGN_IN_SWITCH_LIFETIME_SECONDS + 1) })).ok).be.false();
     should(canonicalSignInRule(sudoBody({ expiresAt: ending(SIGN_IN_RULE_TERMINAL_MAX_SECONDS + 1) })).ok).be.false();
   });
 

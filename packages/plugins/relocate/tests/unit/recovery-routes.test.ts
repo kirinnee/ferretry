@@ -1,3 +1,4 @@
+import type { CallStanding } from '@ferretry/kernel/contract';
 import { expect, test } from 'bun:test';
 import { deviceStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { owner, testHost } from '@ferretry/kernel/testing';
@@ -46,6 +47,8 @@ test('filesystem.use is required for chunks AND complete after Gate admits fleet
   let filesystem = true;
   const gate = new StandInAdmission(() => ({
     ...deviceStanding('phone', undefined, true),
+    // the export of this move proves its own source passkey; what is under test is the chunks and complete grants
+    claimFreshStepUp: (() => true) as CallStanding['claimFreshStepUp'],
     governance: {
       governed: true,
       decide: demand => ({

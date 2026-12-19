@@ -194,6 +194,8 @@ export interface WorldOptions {
    * `absent`: no gate wired at all.
    */
   readonly terminalRules?: boolean | 'absent';
+  /** The daemon's settle step inside the switch rule's commit (W1-12): what a test lets it do. */
+  readonly switchProven?: (account: AccountId) => Promise<void>;
 }
 
 export async function world(options: WorldOptions = {}) {
@@ -234,6 +236,7 @@ export async function world(options: WorldOptions = {}) {
     },
     warn: message => void warnings.push(message),
     ...(options.terminalRules === 'absent' ? {} : { terminalRules: () => options.terminalRules !== false }),
+    ...(options.switchProven === undefined ? {} : { switchProven: options.switchProven }),
   });
   if (options.load !== false) await service.load();
   return { service, store, proofs, audits, clock, state, warnings };

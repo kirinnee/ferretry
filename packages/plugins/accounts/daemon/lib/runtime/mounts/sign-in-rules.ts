@@ -28,6 +28,7 @@ import { ApiError, type ApiResponse, decodeParameter, jsonResponse } from '@ferr
 import type { RouteContext } from '../../http/grants.ts';
 import type { MountedRoute } from '../../http/routes.ts';
 import type { PasteRuleCaller } from '../../secure-copy/rules.ts';
+import { AccountSwitchIsNever } from '../../account-defaults.ts';
 import { SignInRuleError, SignInRuleProofMissing, type SignInRuleService } from '../../sign-in-rules/service.ts';
 import { SignInRuleSuggestionError, type SignInRuleSuggestions } from '../../sign-in-rules/suggestions.ts';
 import { ownerActorOf } from '../../http/grants.ts';
@@ -143,9 +144,31 @@ const proofDemand = (): ApiResponse =>
 export function signInRuleRoutes(
   rules: SignInRuleService,
   suggestions: SignInRuleSuggestions,
+  /** Before an account's rule is staged: refuses Never, changes nothing (the Ask first entry goes at the commit, after the proof, W1-12). */
+  prepareAuto: (account: AccountId) => Promise<void>,
 ): readonly MountedRoute[] {
   return [
     ...suggestionRoutes(suggestions),
+    {
+      // THE ACCOUNT SWITCH, TURNED ON (W1-12): the daemon builds the account's one page rule itself (nothing ticked by the
+      // caller) and holds it for its one passkey, then the ordinary bind/commit below take it. Approves nothing here.
+      method: 'POST',
+      path: '/v1/accounts/:id/switch/stage',
+      handle: async context => {
+        const caller = owner(context);
+        const refused = refusedLoosening(context);
+        if (refused !== undefined) return refused;
+        const account = accountOf(context);
+        await prepareAuto(account).catch(error => {
+          if (error instanceof AccountSwitchIsNever) throw new ApiError(409, error.message, 'switch_is_never');
+          throw error;
+        });
+        return jsonResponse(
+          SignInRuleStagedSchema.parse(await rules.stageForAccount(caller, account).catch(answered)),
+          201,
+        );
+      },
+    },
     {
       method: 'GET',
       path: '/v1/sign-in-rules',

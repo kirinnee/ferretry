@@ -102,6 +102,15 @@ const SIGN_IN_RULE_TERMINAL_DEFAULT_DAYS = 1;
 const SIGN_IN_RULE_TERMINAL_MAX_DAYS = 7;
 export const SIGN_IN_RULE_TERMINAL_DEFAULT_SECONDS = SIGN_IN_RULE_TERMINAL_DEFAULT_DAYS * DAY_SECONDS;
 export const SIGN_IN_RULE_TERMINAL_MAX_SECONDS = SIGN_IN_RULE_TERMINAL_MAX_DAYS * DAY_SECONDS;
+/**
+ * THE ACCOUNT SWITCH'S RULE (W1-12, owner ruling 17 Dec): "Use automatically" has no fixed end, so the page rule it makes
+ * is signed for ten years (the schema still needs a bound, and a rolled-back file must not outlive it) and PAUSES after
+ * {@link SIGN_IN_SWITCH_UNUSED_DAYS} days unused instead. The old 30–90 day cap stays only on a rule made by hand.
+ */
+const SIGN_IN_SWITCH_UNUSED_DAYS = 60;
+export const SIGN_IN_SWITCH_UNUSED_SECONDS = SIGN_IN_SWITCH_UNUSED_DAYS * 86_400;
+const SIGN_IN_SWITCH_LIFETIME_DAYS = 3_650;
+export const SIGN_IN_SWITCH_LIFETIME_SECONDS = SIGN_IN_SWITCH_LIFETIME_DAYS * 86_400;
 /** The shortest a rule may last. */
 export const SIGN_IN_RULE_MIN_SECONDS = 3_600;
 /**
@@ -304,7 +313,9 @@ export const signInRuleBodyProblems = (body: SignInRuleBodyFacts): readonly stri
   const lifetime = (Date.parse(body.expiresAt) - Date.parse(body.createdAt)) / 1_000;
   const totp = body.fields.includes('totp');
   const terminal = body.surface === 'terminal';
-  const { maxSeconds, maxDays } = signInRuleLifetime(body.surface);
+  // A page rule may be the switch's (no fixed end); a terminal rule keeps its 7 days.
+  const maxSeconds = terminal ? SIGN_IN_RULE_TERMINAL_MAX_SECONDS : SIGN_IN_SWITCH_LIFETIME_SECONDS;
+  const maxDays = maxSeconds / 86_400;
   return [
     ...(unique(body.fields) ? [] : ['a rule names each field once']),
     ...(totp === (body.pins.factor !== undefined) ? [] : ['a rule types a code exactly when it pins the 2FA key']),
@@ -406,6 +417,7 @@ export const SIGN_IN_RULE_SUSPENSIONS = [
   'program-changed',
   'passkey-removed',
   'store-write-failed',
+  'unused',
 ] as const;
 export const SignInRuleSuspensionSchema = z.enum(SIGN_IN_RULE_SUSPENSIONS);
 export type SignInRuleSuspension = z.infer<typeof SignInRuleSuspensionSchema>;
@@ -419,11 +431,12 @@ export const signInRuleSuspensionOf = (reason: GrantMissReason): SignInRuleSuspe
 const SUSPENSION_ONLY_WORDS = {
   'passkey-removed': 'the passkey or device that approved it was removed',
   'store-write-failed': "Ferretry couldn't save the rule's state, so it suspended the rule",
+  unused: `it was not used for ${String(SIGN_IN_SWITCH_UNUSED_DAYS)} days`,
 } as const satisfies Partial<Record<SignInRuleSuspension, string>>;
 
 /** The owner's sentence for a suspension: Settings, Accounts and the suspension's audit read it. */
 export const signInRuleSuspensionWords = (because: SignInRuleSuspension): string =>
-  because === 'passkey-removed' || because === 'store-write-failed'
+  because === 'passkey-removed' || because === 'store-write-failed' || because === 'unused'
     ? SUSPENSION_ONLY_WORDS[because]
     : (grantMissWords(because) ?? because);
 

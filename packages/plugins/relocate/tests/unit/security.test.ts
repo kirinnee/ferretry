@@ -17,7 +17,7 @@ for (const path of ['tokens.json', 'environment.json', '.claude/settings.json', 
     git(w.fixture.folder, 'commit', '-qm', 'synthetic private file');
     git(w.fixture.folder, 'rm', '-q', path);
     git(w.fixture.folder, 'commit', '-qm', 'remove private file');
-    const view = await w.relocation.preflight(FERRET, w.targetIdentity.daemonId);
+    const view = await w.relocation.preflight(FERRET, (await w.offer()).offer);
     expect(view.ok).toBe(false);
     await expect(w.relocation.export(FERRET, (await w.offer()).offer)).rejects.toThrow();
     expect(w.ferrets.calls).toEqual([]);
@@ -29,7 +29,7 @@ test('MUST 1 refuses tracked links and repository scope above the working folder
   symlinkSync('tracked.txt', join(w.fixture.folder, 'link'));
   git(w.fixture.folder, 'add', 'link');
   git(w.fixture.folder, 'commit', '-qm', 'link');
-  expect((await w.relocation.preflight(FERRET, w.targetIdentity.daemonId)).ok).toBe(false);
+  expect((await w.relocation.preflight(FERRET, (await w.offer()).offer)).ok).toBe(false);
   mkdirSync(join(w.fixture.folder, 'sub'));
   await expect(kernelWorkingTree(realKernel(), join(w.fixture.folder, 'sub')).head()).rejects.toThrow();
 });
@@ -40,7 +40,7 @@ test('MUST 1 withholds environment, tokens and harness homes in untracked paths'
     mkdirSync(join(w.fixture.folder, path, '..'), { recursive: true });
     writeFileSync(join(w.fixture.folder, path), 'SYNTHETIC');
   }
-  const view = await w.relocation.preflight(FERRET, w.targetIdentity.daemonId);
+  const view = await w.relocation.preflight(FERRET, (await w.offer()).offer);
   expect(view.withheld).toEqual(
     expect.arrayContaining(['nested/environment.json', 'tokens.json', '.claude/settings.json', '.codex/log']),
   );
@@ -83,7 +83,7 @@ test('MUST 2 configured fsmonitor cannot run during preflight', async () => {
   const monitor = join(w.fixture.folder, '.git', 'monitor');
   writeFileSync(monitor, `#!/bin/sh\ntouch "${marker}"\n`, { mode: 0o700 });
   git(w.fixture.folder, 'config', 'core.fsmonitor', monitor);
-  await w.relocation.preflight(FERRET, w.targetIdentity.daemonId);
+  await w.relocation.preflight(FERRET, (await w.offer()).offer);
   expect(existsSync(marker)).toBe(false);
 });
 
@@ -162,7 +162,7 @@ test('MUST 5 expiry resumes an unfinished export and releases capacity', async (
   w.now += 20 * 60_000;
   await expect(Promise.resolve().then(() => w.relocation.chunk(made.exportId, 0))).rejects.toThrow();
   // Trigger the expiry sweep through a public operation and allow recovery to finish.
-  await w.relocation.preflight(FERRET, w.targetIdentity.daemonId);
+  await w.relocation.preflight(FERRET, (await w.offer()).offer);
   expect(w.ferrets.state).toBe('idle');
 });
 
@@ -246,7 +246,7 @@ test('MUST 1 replacement refs cannot conceal a credential-bearing historical tre
   git(folder, 'rm', '-q', 'tokens.json');
   git(folder, 'commit', '-qm', 'remove private file');
   git(folder, 'replace', privateCommit, clean);
-  expect((await w.relocation.preflight(FERRET, w.targetIdentity.daemonId)).ok).toBe(false);
+  expect((await w.relocation.preflight(FERRET, (await w.offer()).offer)).ok).toBe(false);
   await expect(w.relocation.export(FERRET, (await w.offer()).offer)).rejects.toThrow();
   expect(w.ferrets.calls).toEqual([]);
 });
@@ -254,7 +254,7 @@ test('MUST 1 replacement refs cannot conceal a credential-bearing historical tre
 test('MUST 1 tracked files with a second name outside the tree cannot enter a diff', async () => {
   const w = await world();
   linkSync(join(w.fixture.folder, 'tracked.txt'), join(w.fixture.folder, '..', 'synthetic-second-name'));
-  expect((await w.relocation.preflight(FERRET, w.targetIdentity.daemonId)).ok).toBe(false);
+  expect((await w.relocation.preflight(FERRET, (await w.offer()).offer)).ok).toBe(false);
   await expect(w.relocation.export(FERRET, (await w.offer()).offer)).rejects.toThrow();
   expect(w.ferrets.calls).toEqual([]);
 });
@@ -266,7 +266,7 @@ test('MUST 2 repository clean filters cannot execute while reading a tracked dif
   writeFileSync(filter, `#!/bin/sh\ntouch "${marker}"\ncat\n`, { mode: 0o700 });
   writeFileSync(join(w.fixture.folder, '.gitattributes'), '*.txt filter=fixture\n');
   git(w.fixture.folder, 'config', 'filter.fixture.clean', filter);
-  const view = await w.relocation.preflight(FERRET, w.targetIdentity.daemonId);
+  const view = await w.relocation.preflight(FERRET, (await w.offer()).offer);
   expect(existsSync(marker)).toBe(false);
   expect(view.ok).toBe(false);
 });
