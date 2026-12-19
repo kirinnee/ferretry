@@ -7,6 +7,7 @@ import {
   passiveSend,
   passiveState,
   quietCaller,
+  mayReviveFor,
   quietNoun,
 } from '../../daemon/lib/passive-lead.ts';
 import type { SendRecord } from '../../contract/stores.ts';
@@ -68,6 +69,27 @@ describe('passive lead inbox', () => {
     expect(quietNoun({ monitor: true })).toBe('a wake');
     expect(quietNoun({ loops: true })).toBe('a loops message');
     expect(quietNoun({ agenda: true })).toBe('an Agenda message');
+    expect(quietNoun({ warden: true })).toBe('a Warden message');
+    expect(quietNoun({ notice: true })).toBe('a notice');
+    expect(quietNoun({})).toBe('a message');
+  });
+});
+
+describe('who may start a stopped ferret', () => {
+  const person = { origin: { kind: 'person' } };
+  const agent = { origin: { kind: 'agent' } };
+  test("only the owner's own message of the moment may", () => {
+    expect(mayReviveFor(person, false)).toBe(true);
+    expect(mayReviveFor(agent, false)).toBe(false);
+    expect(mayReviveFor({ origin: { kind: 'daemon' } }, true)).toBe(false);
+  });
+  test('a daemon flag or a quiet caller never may, whoever the origin names', () => {
+    for (const flag of ['warden', 'notice', 'agenda', 'loops', 'monitor', 'liveLead'] as const)
+      expect(mayReviveFor({ ...person, [flag]: true }, true)).toBe(false);
+  });
+  test('a message that waited in the queue may not, unless it found the ferret already stopped when it was sent', () => {
+    expect(mayReviveFor({ ...person, queued: true }, false)).toBe(false);
+    expect(mayReviveFor({ ...person, queued: true }, true)).toBe(true);
   });
 });
 

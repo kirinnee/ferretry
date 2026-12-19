@@ -6,6 +6,15 @@ import type { LedgerRecord as SendRecord } from '../../../contract/index.ts';
 import type { SendRepository } from '../../../contract/index.ts';
 
 /**
+ * What a ferret is told when its message reached a ferret that is stopped: not delivered, and why. A stop stays stopped, so
+ * no message starts the ferret again; the sender decides whether to ask the owner to start it.
+ */
+const stoppedNotice = (recipient: string, sendId: string, clientName: string): string =>
+  `Ferretry did not deliver your message to ${recipient} (send ${sendId}): ${recipient} is stopped, and a message never ` +
+  `starts a stopped ferret, so nothing was typed. If it still matters, ask the owner to start ${recipient}, then ` +
+  `send it again with \`${clientName} send ${recipient} …\`.`;
+
+/**
  * Hands a failed peer send back to the agent that sent it, as a message in ITS session.
  *
  * An agent has nobody to press Retry for it, and its own `send` call returned long ago — so the
@@ -29,6 +38,23 @@ export class AgentSendFailureNotifier implements SendFailureNotifier {
       id: from.id,
       sendId: `send-failed:${recipient}:${record.sendId}`,
       message: sendFailureNotice(to?.teammate ?? recipient, record, this.clientName),
+      origin: 'daemon',
+      by: { kind: 'ferretry', feature: 'Delivery' },
+    });
+  }
+
+  /**
+   * Tells the agent that sent a message it is NOT DELIVERED because the recipient is stopped (`stoppedNotice`), once:
+   * keyed `send-stopped:<recipient>:<send id>`, and sent as the daemon, which never starts a stopped sender either.
+   */
+  async notifyStopped(sender: string, recipient: SessionId, sendId: string): Promise<void> {
+    const from = await this.repository.resolveSender(sender);
+    if (from === undefined) return;
+    const to = await this.repository.read(recipient);
+    await this.sends.send({
+      id: from.id,
+      sendId: `send-stopped:${recipient}:${sendId}`,
+      message: stoppedNotice(to?.teammate ?? recipient, sendId, this.clientName),
       origin: 'daemon',
       by: { kind: 'ferretry', feature: 'Delivery' },
     });

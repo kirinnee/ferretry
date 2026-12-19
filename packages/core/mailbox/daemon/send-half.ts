@@ -69,7 +69,7 @@ import {
   liveLeadTarget,
   passiveBlock,
   passiveSend,
-  quietCaller,
+  mayReviveFor,
   quietNoun,
 } from './lib/passive-lead.ts';
 import { answerOf, heldForTyping, TypingHeld, typingSenderOf } from '../contract/index.ts';
@@ -1007,7 +1007,11 @@ export function buildSendHalf(deps: SendHalfDeps) {
       // Agenda's own words and a monitor's wake never revive: a nudge is no reason to start a ferret the owner (or its own end)
       // stopped, and a wake queued behind a gate reaches here after the stop. Refused before any record, so nothing is typed,
       // nothing is kept, and nothing is recorded under the owner's name.
-      if (quietCaller(request)) throw neverRevives(request);
+      if (!mayReviveFor(request, foundStopped.has(request.sendId))) {
+        if (request.queued === true && request.senderSessionId !== undefined)
+          await failureNotifier.notifyStopped(request.senderSessionId, ferret, request.sendId).catch(() => undefined);
+        throw neverRevives(request);
+      }
       // OUTSIDE the ferret's mutation queue: the revive IS a resume, which takes that queue itself (it is not re-entrant).
       return await reviveLocked(ferret, request);
     }
@@ -1401,7 +1405,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
     if (request.liveLead === true) return await typeMessage(ferret, request);
     const stopped = TERMINAL_SEND_STATUSES.has((await readTarget(ferret)).status);
     // Agenda's own words and a monitor's wake never revive a stopped ferret: refused before anything is kept.
-    if (quietCaller(request) && stopped) throw neverRevives(request);
+    if (stopped && !mayReviveFor(request, true)) throw neverRevives(request);
     // The ferret's terminal is opened first, as the typing send opens it: a ferret with no terminal to reach, or one
     // Ferrets will not let this caller touch, is refused here in plain words, before anything is kept or queued.
     if (!stopped) await timing.step(ferret, request.sendId, 'bindMs', async () => await terminal.bind(ferret));

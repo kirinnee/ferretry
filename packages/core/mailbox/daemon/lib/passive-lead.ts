@@ -19,15 +19,46 @@ interface QuietCaller {
 export const quietCaller = (request: QuietCaller): boolean =>
   request.liveLead === true || request.agenda === true || request.loops === true || request.monitor === true;
 
-/** What a quiet caller's message is called in the sentence that says it never revives. */
-export const quietNoun = (request: QuietCaller): string =>
+/** What a message that never revives a stopped ferret is called in the sentence that says so. */
+export const quietNoun = (request: QuietCaller & NamedSender): string =>
   request.liveLead === true
     ? 'a lead notice'
     : request.monitor === true
       ? 'a wake'
       : request.loops === true
         ? 'a loops message'
-        : 'an Agenda message';
+        : request.agenda === true
+          ? 'an Agenda message'
+          : request.warden === true
+            ? 'a Warden message'
+            : request.notice === true
+              ? 'a notice'
+              : 'a message';
+
+/** The flags besides the quiet ones that say a send is the daemon's, and who it is for. */
+interface NamedSender {
+  readonly warden?: true | undefined;
+  readonly notice?: true | undefined;
+}
+
+/** What a send says of who it is for and whether it waited in the queue (the fields {@link mayReviveFor} reads). */
+interface ReviveAsk extends QuietCaller, NamedSender {
+  readonly origin: { readonly kind: string };
+  readonly queued?: true | undefined;
+}
+
+/**
+ * Whether a message may start a stopped ferret: ONLY the owner's own message of the moment may (a person typing to it).
+ * A ferret's, the Warden's, a daemon notice and every quiet caller's never do, and neither does a message that waited
+ * in the queue and found the ferret stopped (`foundStopped` says it was already stopped when the send was made, so
+ * the owner meant to start it). A stop stays stopped; a late message goes back to its sender.
+ */
+export const mayReviveFor = (request: ReviveAsk, foundStopped: boolean): boolean =>
+  !quietCaller(request) &&
+  request.warden !== true &&
+  request.notice !== true &&
+  request.origin.kind === 'person' &&
+  (request.queued !== true || foundStopped);
 
 /** The ledger IS the passive inbox: acceptance and its delivery receipt are one durable append, with no harness act. */
 export function passiveReceipt(sendId: string, message: string, at: string): SendRecord {

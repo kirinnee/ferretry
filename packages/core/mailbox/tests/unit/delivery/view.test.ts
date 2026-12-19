@@ -382,4 +382,28 @@ describe('telling an agent its message did not arrive', () => {
     });
     should(sent[1]).match({ message: new RegExp(`to ${ID}`) });
   });
+
+  it('should tell a sender once that its message was not delivered because the recipient is stopped, naming it', async () => {
+    const sent: { id: string; sendId: string; message: string; origin?: string }[] = [];
+    const sender: SendTarget = { id: parseSessionId('session-2'), status: 'running', mode: 'auto', turn: 1 };
+    const recipient: SendTarget = { id: ID, status: 'stopped', mode: 'auto', turn: 1, teammate: 'hadi' };
+    const subject = (found: boolean, named: boolean) =>
+      new AgentSendFailureNotifier(
+        { send: async request => void sent.push(request) as never },
+        { resolveSender: async () => (found ? sender : undefined), read: async () => (named ? recipient : undefined) },
+        'fy',
+      );
+
+    await subject(true, true).notifyStopped('session-2', ID, 'send-1');
+    await subject(true, false).notifyStopped('session-2', ID, 'send-2');
+    await subject(false, true).notifyStopped('gone', ID, 'send-3');
+
+    should(sent.map(entry => entry.sendId)).eql([`send-stopped:${ID}:send-1`, `send-stopped:${ID}:send-2`]);
+    should(sent[0]).match({
+      id: 'session-2',
+      origin: 'daemon',
+      message: /hadi is stopped.*never starts a stopped ferret.*fy send hadi/s,
+    });
+    should(sent[1]).match({ message: new RegExp(`to ${ID} \\(send send-2\\): ${ID} is stopped`) });
+  });
 });

@@ -36,9 +36,13 @@ starts it again: only you can start it again`, and nothing is written or launche
 it. It is checked in `FerretsService.resumeHeld` (every relaunch), `launchHeld` and `heldLaunchRefusal` (the
 lifecycle's launch). A history that cannot be read refuses too (fail closed).
 
-A message the owner sent that **waited in the Mailbox's queue** (the ferret was busy) and reaches a ferret the owner stopped
-meanwhile is not the owner's act of the moment: it is a `mailbox` revive and is refused like any other. A send that finds
-the ferret already stopped is the owner's own revive.
+**A message never starts a stopped ferret, whoever stopped it** (Warden piece 10, "Stop stays stopped"). The Mailbox itself
+refuses: only a person's own send that finds the ferret already stopped is the owner's own revive. A message that **waited
+in the Mailbox's queue** (the ferret was busy) and reaches a ferret that has stopped meanwhile is not the owner's act of
+the moment, so it is refused too, and so is every message of a ferret, the Warden, a daemon notice, Agenda, loops or a
+monitor wake. Nothing is deleted silently: a refused message stays in the queue as `failed` with `the ferret is stopped and
+a message never revives it, so nothing was typed`, and a ferret that sent it is told once (`send-stopped:<ferret>:<send id>`,
+a daemon notice that never starts a stopped sender either). The owner's explicit start (`fy resume`, the app) is untouched.
 
 A **start or revive** whose cause cannot be written is refused ("no cause" is an unwanted start). A **stop** always
 happens: if its cause cannot be written the journal says `session.cause_unrecorded`.
