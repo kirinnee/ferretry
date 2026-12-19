@@ -3,7 +3,7 @@ import type { FerretId, FerretsApi, LaunchOrigin } from '@ferretry/core-ferrets/
 import type { BrowsersApi, LeftoverBrowsersClosed } from '@ferretry/plugin-browsers/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { hasOpenQuestion } from './fleet.ts';
-import { leftAloneUnproved, type WardenRemedyPort, type WardenResumeOutcome } from './lib/index.ts';
+import { leftAloneUnproved, type NudgeReceipt, type WardenRemedyPort, type WardenResumeOutcome } from './lib/index.ts';
 import { authorizeWardenResume, WardenResumeRefused } from './resume-guard.ts';
 
 /** What the remedies act through: Ferrets and Conversation, never around them; Asks to know a pending question. */
@@ -28,6 +28,8 @@ export interface WardenRemedyHost {
    * could not be reached). The resume stands; the notice's failure is journalled apart from it.
    */
   readonly noticeUndelivered?: (ferret: string, reason: string) => void;
+  /** A lead's owner-held surface, checked before a courtesy send. Unknown is held. */
+  readonly leadHeld?: (ferret: string) => boolean;
 }
 
 /** Ferrets ANSWERED that it would not start the ferret, before it committed a relaunch: nothing was started. */
@@ -68,9 +70,20 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   // D2 #19: every word the Warden types is Conversation's `warden` caller (today's `origin: 'daemon'`, authored by Ferretry's
   // Warden), so a notice is never recorded as the owner's own message, never retried on a person's behalf, and the
   // sweep's input_stuck / inbox_stuck looks can tell it apart. It is never sent as the owner or as a ferret.
-  const say = async (ferret: string, message: string): Promise<void> => {
-    const sent = await conversation.send(ferret as FerretId, { kind: 'warden' }, { message, label: 'action' });
+  const say = async (ferret: string, message: string, delivery?: 'live-lead'): Promise<NudgeReceipt> => {
+    if (delivery === 'live-lead' && host.leadHeld?.(ferret) !== false)
+      throw new Error('lead surface held or hold check unavailable');
+    const sent = await conversation.send(
+      ferret as FerretId,
+      { kind: 'warden', ...(delivery === undefined ? {} : { delivery }) },
+      { message, label: 'action' },
+    );
     if (!sent.ok) throw new Error(`the message was refused: ${JSON.stringify(sent.error)}`);
+    return {
+      delivered:
+        sent.value.fate === 'delivered' || (sent.value.fate === undefined && sent.value.disposition === 'delivered'),
+      ...(sent.value.sendId === undefined ? {} : { sendId: sent.value.sendId }),
+    };
   };
 
   // Today's `authorizeResume` under the Warden's automatic policy, checked before anything is stopped or started.
@@ -134,7 +147,17 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
   };
 
   const remedies: WardenRemedyPort = {
-    nudge: async (ferret, message) => await act(ferret, 'nudge', async () => await say(ferret, message)),
+    nudge: async (ferret, message, delivery) =>
+      await act(ferret, 'nudge', async () => {
+        await say(ferret, message, delivery);
+      }),
+    nudgeReceipt: async (ferret, message) => {
+      let receipt: NudgeReceipt = { delivered: false };
+      await act(ferret, 'nudge', async () => {
+        receipt = await say(ferret, message);
+      });
+      return receipt;
+    },
     resume: async (ferret, message, origin) =>
       await act(ferret, 'resume', async () => {
         await authorize(ferret);
@@ -150,6 +173,17 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
       }),
     stop: async (ferret, reason) =>
       await act(ferret, 'stop', async () => await ferrets.stop(ferret as FerretId, 'polite', reason)),
+    // The stuck ladder's third step: Mailbox's own interrupt (the harness's stop key, under its own rule for when it may be pressed).
+    interrupt: async ferret => {
+      let pressed = false;
+      await act(ferret, 'interrupt', async () => {
+        // `refuseOverPrompt`: nothing is pressed at a pane that shows a permission prompt or a dialog, read at the press itself.
+        const stopped = await conversation.interrupt(ferret as FerretId, { refuseOverPrompt: true });
+        if (!stopped.ok) throw new Error(`the interrupt was refused: ${JSON.stringify(stopped.error)}`);
+        pressed = stopped.value.pressed;
+      });
+      return { pressed };
+    },
     // Today's remedy, through Browsers: the pane's tree is read again at this moment (through Terminals), nothing is
     // closed while a tool command runs, and only a top-level browser under THAT pane that Terminals re-proves just
     // before its signal is closed — never the ferret; every other one is left alone and reported.

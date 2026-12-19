@@ -77,6 +77,7 @@ const WORDS: Readonly<Record<CapabilityName, string>> = {
   secrets: 'secrets',
   sharing: 'sharing',
   voice: 'voice',
+  device: 'phone screen',
 };
 
 /** The sentence that refuses, or undefined when the operator's grants allow every demand. `fleet.use` is checked first. */
