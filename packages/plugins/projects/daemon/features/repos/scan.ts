@@ -77,9 +77,10 @@ interface Group {
   /** The first checkout by path: where the repository is listed. */
   rel: string;
   remote: { remote: string; provider?: ProjectRepo['provider']; via?: string; viaPort?: number } | undefined;
-  /** The checkout `remote` was read from: the first by path that has one, whatever order the reads finished in. */
+  /** The checkout `remote` was read from: the first by path that has one, whatever order the checkouts were taken in. */
   remoteRel: string;
   checkouts: number;
+  /** The root commits of the first remote-less checkout that had them: what names the group when it has no remote. */
   rootCommits?: readonly string[];
 }
 
@@ -169,7 +170,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
         reasons.add('repos');
         return;
       }
-      group = { rel, remote, remoteRel: rel, checkouts: 0, rootCommits };
+      group = { rel, remote, remoteRel: rel, checkouts: 0 };
       groups.set(rel, group);
     }
     for (const other of known.slice(1)) {
@@ -181,6 +182,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     }
     group.checkouts++;
     adopt(group, remote, rel);
+    group.rootCommits ??= rootCommits;
     first(group, rel);
     for (const name of mine) names.set(name, group);
     deps.progress?.({ foldersChecked: opened, reposFound: groups.size });
@@ -194,9 +196,9 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     return { config, gitFile };
   };
   /**
-   * The remote a group shows is its first checkout by path that has one. The checkouts are read side by side and a nickname
-   * waits on `ssh -G`, so the order they are taken in is not the order of their paths: "first taken" would let a plain https
-   * clone that finished early hide the nickname a path-earlier checkout was cloned on.
+   * The remote a group shows is its first checkout by path that has one. Checkouts are taken in listing order (breadth first,
+   * each folder's names as the disk lists them, unsorted), which is not the order of their paths: "first taken" would let a
+   * plain https clone listed early hide the nickname a path-earlier checkout was cloned on.
    */
   const adopt = (group: Group, remote: Group['remote'], rel: string): void => {
     if (remote === undefined) return;
@@ -333,7 +335,8 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     .map(group => ({
       path: group.rel,
       ...(group.remote ?? {}),
-      ...(group.rootCommits === undefined ? {} : { rootCommits: [...group.rootCommits] }),
+      // Root commits name only a repository with no remote: a group with one is named by it, whichever checkout came first.
+      ...(group.remote !== undefined || group.rootCommits === undefined ? {} : { rootCommits: [...group.rootCommits] }),
       ...(group.checkouts > 1 ? { checkouts: group.checkouts } : {}),
     }));
   const truncatedBy = (['folders', 'time', 'repos', 'refused'] as const).find(reason => reasons.has(reason));
