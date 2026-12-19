@@ -448,6 +448,51 @@ describe('capacity and spend, from the settings', () => {
     const unread = input([make('F1')], { work: work({ capacity: { machine: { usdPerDay: 40 } } }) });
     expect(unread.machine.spentMicrosToday).toBe(0);
   });
+
+  // Usage prices a session only once it has stopped, so what a RUNNING ferret spent today is in nobody's figure (E6 must add it).
+  describe('the ferrets running now are held at the minimum cost against a limit', () => {
+    const running = [make('F1', {}, { assignee: 'a' }), make('F2', {}, { assignee: 'b' }), make('F3')];
+    const alive = { live: new Set(['a', 'b']) };
+
+    test('each distinct live ferret of the scope adds the minimum cost to what was spent, in the project and on the machine', () => {
+      const result = input(running, {
+        ...alive,
+        work: work({
+          capacity: { machine: { usdPerDay: 40 }, projects: { [PROJECT]: { usdPerDay: 5 } } },
+          minCostUsd: 0.75,
+        }),
+        spent: { machineMicros: 12_000_000, byProjectMicros: new Map([[PROJECT, 2_000_000]]) },
+      });
+      expect(result.projects[PROJECT]?.spentMicrosToday).toBe(2_000_000 + 2 * 750_000);
+      expect(result.machine.spentMicrosToday).toBe(12_000_000 + 2 * 750_000);
+    });
+
+    test('a ferret on two tasks is one ferret, and a ferret of another project is not held against this one', () => {
+      const other = { ...make('F9', {}, { assignee: 'c' }), projectId: OTHER_PROJECT };
+      const result = input([make('F1', {}, { assignee: 'a' }), make('F2', {}, { assignee: 'a' }), other], {
+        live: new Set(['a', 'c']),
+        laneSets: new Map([
+          [PROJECT, lanes(PROJECT)],
+          [OTHER_PROJECT, lanes(OTHER_PROJECT)],
+        ]),
+        work: work({
+          capacity: { machine: { usdPerDay: 40 }, projects: { [PROJECT]: { usdPerDay: 5 } } },
+          minCostUsd: 1,
+        }),
+      });
+      expect(result.projects[PROJECT]?.spentMicrosToday).toBe(1_000_000);
+      expect(result.machine.spentMicrosToday).toBe(2_000_000);
+    });
+
+    test('with no limit nothing is held, and the held sum never passes the bound a money figure keeps', () => {
+      expect(input(running, { ...alive }).machine).toEqual({ maxRunning: 12 });
+      const huge = input(running, {
+        ...alive,
+        work: work({ capacity: { machine: { usdPerDay: 40 } }, minCostUsd: MAX_USD_FIGURE }),
+      });
+      expect(huge.machine.spentMicrosToday).toBe(MAX_USD_FIGURE * 1_000_000);
+    });
+  });
 });
 
 describe('what cannot be scheduled is said', () => {

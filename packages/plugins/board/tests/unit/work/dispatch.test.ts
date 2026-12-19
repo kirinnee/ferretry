@@ -1,0 +1,499 @@
+import { expect, test } from 'bun:test';
+import { ok } from '@ferretry/std';
+import type { Task } from '../../../contract/index.ts';
+import { MAX_STARTS_PER_PASS, dispatchLine, startablePlan } from '../../../daemon/lib/work/dispatch.ts';
+import { NOW } from '../../support/board.ts';
+import { dispatchRig, failing, named, planOf, readable } from '../../support/dispatch-rig.ts';
+
+const assign = (...cards: string[]) => planOf({ assign: cards.map(card => ({ card, to: 'helper' as const })) });
+const stageOf = (r: ReturnType<typeof dispatchRig>, id: string) => r.tasks.get(id)?.work?.stage;
+
+// ── what a start needs ───────────────────────────────────────────────────────────────────────────────────────────────
+
+test('a helper is started under its topic lead, named by the task, and handed the task', async () => {
+  const r = dispatchRig([named('F1')]);
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(r.starts).toHaveLength(1);
+  expect(r.starts[0]).toMatchObject({ lead: 'lead', key: 'work:F1:0', folder: '/work/p', title: 'Board store' });
+  expect(r.starts[0]?.prompt).toContain('build the board');
+  expect(r.starts[0]?.prompt).toContain('Your lead is lead');
+  expect(out.started).toEqual([{ task: 'F1', ferret: 'ferret-1' }]);
+  const task = r.tasks.get('F1');
+  expect(task?.assignee).toBe('ferret-1');
+  expect(task?.work?.starts).toBe(1);
+  expect(task?.history.at(-1)).toMatchObject({
+    type: 'assigned',
+    from: null,
+    to: 'ferret-1',
+    actor: { kind: 'daemon' },
+  });
+  expect(r.focused).toEqual(['ferret-1']);
+  expect(r.changed).toEqual(['F1']);
+  expect(out.freed).toBe(false);
+});
+
+test('a start the plan did not make is never made: no assignment, no start', async () => {
+  const r = dispatchRig([named('F1'), named('F2')]);
+  const out = await r.dispatcher.run(readable({ plan: assign('F2') }), []);
+  expect(out.started.map(each => each.task)).toEqual(['F2']);
+  expect(r.tasks.get('F1')?.assignee).toBeNull();
+});
+
+test.each([
+  [
+    'the board could not be read',
+    readable({ plan: null, problem: 'the board could not be read' }),
+    'could not be read',
+  ],
+  ['there is a problem', readable({ plan: assign('F1'), problem: 'roster unknown' }), 'roster unknown'],
+  ['spend could not be read', readable({ plan: assign('F1'), spendUnread: true }), 'spend could not be read'],
+  ['there is no plan and no problem', readable({ plan: null }), 'could not be read as a schedule'],
+])('nothing starts when %s', async (_name, report, why) => {
+  const r = dispatchRig([named('F1')]);
+  const out = await r.dispatcher.run(report, []);
+  expect(r.starts).toEqual([]);
+  expect(out.started).toEqual([]);
+  expect(out.held).toContain(why);
+  expect(r.tasks.get('F1')?.assignee).toBeNull();
+});
+
+test('startablePlan hands over a readable plan and names why any other is not one to start on', () => {
+  const plan = readable().plan;
+  expect(startablePlan(readable())).toEqual({ plan } as never);
+  expect(startablePlan(readable({ plan: null }))).toEqual({ held: expect.stringContaining('could not be read') });
+  expect(startablePlan(readable({ spendUnread: true }))).toEqual({
+    held: expect.stringContaining('a start costs money'),
+  });
+});
+
+test('a task kept stalled for an unread spend limit, or in a project left alone, is refused', async () => {
+  const r = dispatchRig([named('F1'), named('F2')]);
+  const out = await r.dispatcher.run(
+    readable({
+      plan: assign('F1', 'F2'),
+      kept: ['F1'],
+      closed: [{ project: r.tasks.get('F2')?.projectId ?? '', why: 'its lanes' }],
+    }),
+    [],
+  );
+  expect(r.starts).toEqual([]);
+  expect(out.refused.map(each => each.task)).toEqual(['F1', 'F2']);
+  expect(out.refused[0]?.why).toContain('spend limit');
+  expect(out.refused[1]?.why).toContain('left alone');
+});
+
+test.each([
+  ['gone', undefined, 'gone'],
+  ['no Work task', { ...named('F1'), work: undefined }, 'no longer a Work task'],
+  ['dropped', { ...named('F1'), dropped: { reason: 'x', at: NOW } as never }, 'dropped'],
+  ['not at work', named('F1', { stage: 'stalled', resumeTo: 'work' }), 'stalled now'],
+  ['past its deadline', named('F1', { deadline: NOW }), 'deadline passed'],
+])('a task that is %s at the start is refused and starts nothing', async (_name, task, why) => {
+  const r = dispatchRig(task === undefined ? [] : [task as never]);
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(r.starts).toEqual([]);
+  expect(out.refused[0]?.why).toContain(why);
+});
+
+test('a task a live ferret already holds is left alone: no start, no refusal', async () => {
+  const r = dispatchRig([{ ...named('F1'), assignee: 'busy' }]);
+  r.live.add('busy');
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(r.starts).toEqual([]);
+  expect(out.refused).toEqual([]);
+});
+
+test('a helper with no topic lead, or no project folder, is refused before any start', async () => {
+  const r = dispatchRig([named('F1')]);
+  r.set.lead = undefined;
+  expect((await r.dispatcher.run(readable({ plan: assign('F1') }), [])).refused[0]?.why).toContain(
+    'always has a parent',
+  );
+  r.set.lead = 'lead';
+  r.set.folder = undefined;
+  expect((await r.dispatcher.run(readable({ plan: assign('F1') }), [])).refused[0]?.why).toContain('project folder');
+  expect(r.starts).toEqual([]);
+});
+
+test('a start Ferrets refuses (or a port that throws) is a refusal with its reason, and writes nothing', async () => {
+  const r = dispatchRig([named('F1'), named('F2')]);
+  r.set.start = job =>
+    job.key.includes('F1') ? failing('the model is not served') : Promise.reject(new Error('boom'));
+  const out = await r.dispatcher.run(readable({ plan: assign('F1', 'F2') }), []);
+  expect(out.refused.map(each => each.why)).toEqual([
+    'no ferret was started: the model is not served',
+    'it could not be started: boom',
+  ]);
+  expect(r.tasks.get('F1')?.assignee).toBeNull();
+  expect(r.warnings.join('\n')).toContain('boom');
+});
+
+test('a close that races the start wins: the new ferret is stopped and the task is left as the close made it', async () => {
+  const r = dispatchRig([named('F1')]);
+  r.set.start = job => {
+    r.tasks.set('F1', { ...(r.tasks.get('F1') as Task), dropped: { reason: 'x', at: NOW } as never });
+    return ok(`ferret-for-${job.key}`);
+  };
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(out.started).toEqual([]);
+  expect(r.stops).toEqual([
+    { ferret: 'ferret-for-work:F1:0', how: 'now', reason: expect.stringContaining('changed while') },
+  ]);
+  expect(r.tasks.get('F1')?.assignee).toBeNull();
+  expect(out.refused[0]?.why).toContain('ferret was stopped');
+});
+
+test('a start replayed after a crash before it was recorded is the SAME ferret', async () => {
+  const r = dispatchRig([named('F1')]);
+  r.set.write = () => {
+    r.set.write = undefined;
+    throw new Error('the daemon died before the write');
+  };
+  const first = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(first.refused[0]?.why).toContain('the daemon died');
+  expect(r.tasks.get('F1')?.assignee).toBeNull();
+  const again = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(again.started).toEqual([{ task: 'F1', ferret: 'ferret-1' }]);
+  expect(r.starts.map(each => each.key)).toEqual(['work:F1:0', 'work:F1:0']);
+  expect(new Set(r.starts.map(each => each.key)).size).toBe(1);
+});
+
+test('the next hand-over of the same task is a new start (its count moved on)', async () => {
+  const r = dispatchRig([named('F1', { starts: 2 })]);
+  await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(r.starts[0]?.key).toBe('work:F1:2');
+  expect(r.tasks.get('F1')?.work?.starts).toBe(3);
+});
+
+test('a pass starts at most a bounded number, and says the rest wait', async () => {
+  const ids = Array.from({ length: MAX_STARTS_PER_PASS + 1 }, (_, each) => `F${String(each + 1)}`);
+  const r = dispatchRig(ids.map(id => named(id)));
+  const out = await r.dispatcher.run(readable({ plan: assign(...ids) }), []);
+  expect(out.started).toHaveLength(MAX_STARTS_PER_PASS);
+  expect(out.refused.map(each => each.task)).toEqual([ids.at(-1) ?? '']);
+});
+
+test('a roster that cannot be read starts nothing and says so; the dispatch never throws', async () => {
+  const r = dispatchRig([named('F1')]);
+  r.set.liveFails = true;
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(out.held).toContain('the roster is down');
+  expect(r.starts).toEqual([]);
+});
+
+// ── a make or watch task: the one who runs rounds or a timer takes the order ──────────────────────────────────────────
+
+test('a make task is ordered of the taker with its start key, and no ferret is started', async () => {
+  const r = dispatchRig([named('F1', { kind: 'make' })]);
+  r.set.takers = [{ dispatch: async order => (r.orders.push(order), { taken: true as const }) }];
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(r.orders).toEqual([
+    {
+      action: 'start',
+      task: 'F1',
+      project: r.tasks.get('F1')?.projectId ?? '',
+      as: 'helper',
+      kind: 'make',
+      key: 'work:F1:0',
+      why: expect.any(String),
+    },
+  ]);
+  expect(out.ordered).toEqual([{ task: 'F1', action: 'start' }]);
+  expect(r.starts).toEqual([]);
+});
+
+test.each([
+  ['nobody runs it', [], 'no one runs watch work'],
+  ['the taker says no', [{ dispatch: async () => ({ taken: false as const, why: 'busy' }) }], 'no taker took it: busy'],
+  ['the taker throws', [{ dispatch: async () => Promise.reject(new Error('down')) }], 'down'],
+  ['the taker answers nonsense', [{ dispatch: async () => ({ ok: 1 }) as never }], 'no taker took it'],
+  [
+    'the first says no and the second takes it',
+    [
+      { dispatch: async () => ({ taken: false as const, why: 'no' }) },
+      { dispatch: async () => ({ taken: true as const }) },
+    ],
+    undefined,
+  ],
+])('a watch task is ordered and %s', async (_name, takers, why) => {
+  const r = dispatchRig([named('F1', { kind: 'watch' })]);
+  r.set.takers = takers as never;
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  if (why === undefined) expect(out.ordered).toEqual([{ task: 'F1', action: 'start' }]);
+  else expect(out.refused[0]?.why).toContain(why);
+});
+
+// ── a parent task: the topic's lead holds it ────────────────────────────────────────────────────────────────────────
+
+const parent = (over: Parameters<typeof named>[2] = {}) => named('F1', { kind: 'make' }, over);
+const lead = (...cards: string[]) => planOf({ assign: cards.map(card => ({ card, to: 'lead' as const })) });
+
+test('a parent task goes to its live lead: the lead is told, the task is handed over, nothing is started', async () => {
+  const r = dispatchRig([parent()]);
+  r.live.add('lead');
+  const out = await r.dispatcher.run(readable({ plan: lead('F1') }), []);
+  expect(r.tasks.get('F1')?.assignee).toBe('lead');
+  expect(r.told).toEqual([
+    { ferret: 'lead', message: expect.stringContaining('gave you task &F1'), key: 'work-lead:work:F1:0' },
+  ]);
+  expect(r.starts).toEqual([]);
+  expect(r.resumes).toEqual([]);
+  expect(r.focused).toEqual([]);
+  expect(out.resumed).toEqual([]);
+});
+
+test('a stopped lead is resumed with the hand-over as its message', async () => {
+  const r = dispatchRig([parent()]);
+  const out = await r.dispatcher.run(readable({ plan: lead('F1') }), []);
+  expect(r.resumes).toEqual([{ ferret: 'lead', message: expect.stringContaining('gave you task &F1') }]);
+  expect(out.resumed).toEqual([{ task: 'F1', ferret: 'lead' }]);
+  expect(r.tasks.get('F1')?.assignee).toBe('lead');
+});
+
+test('a stopped lead that cannot be resumed, or a parent with no lead, is refused', async () => {
+  const r = dispatchRig([parent()]);
+  r.set.resume = failing('its login is gone');
+  expect((await r.dispatcher.run(readable({ plan: lead('F1') }), [])).refused[0]?.why).toContain('its login is gone');
+  r.set.lead = undefined;
+  expect((await r.dispatcher.run(readable({ plan: lead('F1') }), [])).refused[0]?.why).toContain('no topic lead');
+  expect(r.tasks.get('F1')?.assignee).toBeNull();
+});
+
+test('a parent the stopped lead already holds only resumes the lead: no second write', async () => {
+  const r = dispatchRig([parent({ assignee: 'lead' })]);
+  const out = await r.dispatcher.run(readable({ plan: lead('F1') }), []);
+  expect(out.resumed).toEqual([{ task: 'F1', ferret: 'lead' }]);
+  expect(r.changed).toEqual([]);
+});
+
+test('a parent that changed hands before the lead was given it is refused', async () => {
+  const r = dispatchRig([parent()]);
+  r.live.add('lead');
+  r.set.told = () => r.tasks.set('F1', { ...(r.tasks.get('F1') as Task), assignee: 'someone' });
+  const out = await r.dispatcher.run(readable({ plan: lead('F1') }), []);
+  expect(out.refused[0]?.why).toContain('changed before the lead');
+});
+
+test('a lead that cannot be told is only warned of: the hand-over still stands', async () => {
+  const r = dispatchRig([parent()]);
+  r.live.add('lead');
+  r.set.told = () => {
+    throw new Error('mailbox full');
+  };
+  await r.dispatcher.run(readable({ plan: lead('F1') }), []);
+  expect(r.tasks.get('F1')?.assignee).toBe('lead');
+  expect(r.warnings.join('\n')).toContain('mailbox full');
+});
+
+// ── pausing an emergency's victim, never a lead session ──────────────────────────────────────────────────────────────
+
+const running = (id: string, ferret: string, work = {}, over = {}) => named(id, work, { assignee: ferret, ...over });
+const emergency = (victim: string, forTask = 'F9') =>
+  planOf({ preempt: [{ pause: victim, for: forTask }], assign: [{ card: forTask, to: 'helper' }] });
+
+test('a helper is marked paused, then stopped politely; its task keeps its assignee', async () => {
+  const r = dispatchRig([running('F1', 'helper-1'), named('F9')]);
+  r.live.add('helper-1');
+  const out = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(r.stops).toEqual([{ ferret: 'helper-1', how: 'polite', reason: expect.stringContaining('emergency &F9') }]);
+  expect(r.tasks.get('F1')?.work?.paused).toEqual({ at: expect.any(String), for: 'F9' });
+  expect(r.tasks.get('F1')?.assignee).toBe('helper-1');
+  expect(out.paused).toEqual([{ task: 'F1', for: 'F9' }]);
+  expect(out.freed).toBe(true);
+});
+
+test('the emergency waits for the paused ferret to be gone, then starts on the next plan', async () => {
+  const r = dispatchRig([running('F1', 'helper-1'), named('F9')]);
+  r.live.add('helper-1');
+  const waiting = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(waiting.refused[0]).toMatchObject({ task: 'F9', why: expect.stringContaining('to stop') });
+  expect(r.starts).toEqual([]);
+  r.set.stop = () => r.live.delete('helper-1');
+  r.tasks.set('F1', running('F1', 'helper-1'));
+  const gone = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(gone.started).toEqual([{ task: 'F9', ferret: 'ferret-1' }]);
+});
+
+test('a stop that fails takes the pause mark back and says so', async () => {
+  const r = dispatchRig([running('F1', 'helper-1'), named('F9')]);
+  r.live.add('helper-1');
+  r.set.stop = () => {
+    throw new Error('pane stuck');
+  };
+  const out = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(r.tasks.get('F1')?.work?.paused).toBeUndefined();
+  expect(out.refused.some(each => each.task === 'F1' && each.why.includes('pane stuck'))).toBe(true);
+  expect(out.paused).toEqual([]);
+});
+
+test('a pause whose task changed hands first is refused and stops nothing', async () => {
+  const r = dispatchRig([running('F1', 'helper-1'), named('F9')]);
+  r.live.add('helper-1');
+  r.set.write = () => r.tasks.set('F1', running('F1', 'someone-else'));
+  const out = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(out.refused[0]?.why).toContain('changed hands');
+  expect(r.stops).toEqual([]);
+});
+
+test('a lead session is NEVER stopped to pause one of its tasks: the lead is told', async () => {
+  const r = dispatchRig([running('F1', 'lead', { kind: 'make' }), named('F9')]);
+  r.live.add('lead');
+  const out = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(r.stops).toEqual([]);
+  expect(r.told[0]?.message).toContain('Your session is not stopped');
+  expect(out.paused).toEqual([{ task: 'F1', for: 'F9' }]);
+  expect(out.freed).toBe(false);
+  expect(r.tasks.get('F1')?.work?.paused).toBeUndefined();
+});
+
+test('a make task is paused by asking its taker; a refused or absent taker pauses nothing', async () => {
+  const r = dispatchRig([named('F1', { kind: 'make' }), named('F9')]);
+  r.set.takers = [{ dispatch: async order => (r.orders.push(order), { taken: true as const }) }];
+  const out = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(r.orders[0]).toMatchObject({ action: 'pause', task: 'F1', for: 'F9' });
+  expect(out.paused).toEqual([{ task: 'F1', for: 'F9' }]);
+  expect(out.freed).toBe(true);
+  // the emergency waits: rounds end only with their round
+  expect(out.refused.map(each => each.task)).toEqual(['F9']);
+  r.set.takers = [{ dispatch: async () => ({ taken: false as const, why: 'in a round' }) }];
+  expect((await r.dispatcher.run(readable({ plan: emergency('F1') }), [])).paused).toEqual([]);
+  r.set.takers = [];
+  expect((await r.dispatcher.run(readable({ plan: emergency('F1') }), [])).paused).toEqual([]);
+});
+
+test.each([
+  ['it has no ferret running', named('F1'), 'nothing to pause'],
+  ['it is no longer at work', running('F1', 'helper-1', { stage: 'built' }), 'no longer a task at work'],
+  ['it is gone', undefined, 'no longer a task at work'],
+])('a victim is refused when %s', async (_name, victim, why) => {
+  const r = dispatchRig(victim === undefined ? [named('F9')] : [victim, named('F9')]);
+  const out = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(out.refused.find(each => each.task === 'F1')?.why).toContain(why);
+  expect(r.stops).toEqual([]);
+});
+
+test('a victim lookup that throws is a refusal, not a crash', async () => {
+  const r = dispatchRig([named('F9')], {
+    task: async id => (id === 'F1' ? Promise.reject(new Error('read failed')) : undefined),
+  });
+  const out = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(out.refused[0]?.why).toContain('read failed');
+});
+
+// ── resuming a paused helper ─────────────────────────────────────────────────────────────────────────────────────────
+
+test('a paused helper goes on: ITS ferret is resumed, the mark clears, no new ferret starts', async () => {
+  const r = dispatchRig([running('F1', 'helper-1', { paused: { at: NOW, for: 'F9' }, starts: 1 })]);
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(r.resumes).toEqual([{ ferret: 'helper-1', message: expect.stringContaining('carry on with &F1') }]);
+  expect(r.starts).toEqual([]);
+  expect(r.tasks.get('F1')?.work?.paused).toBeUndefined();
+  expect(r.tasks.get('F1')?.work?.starts).toBe(1);
+  expect(out.resumed).toEqual([{ task: 'F1', ferret: 'helper-1' }]);
+});
+
+test('a stopped assignee on a task nobody paused is the Warden’s: nothing new starts on it', async () => {
+  const r = dispatchRig([running('F1', 'helper-1')]);
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(out.refused[0]?.why).toContain('the Warden revives it');
+  expect(r.starts).toEqual([]);
+  expect(r.resumes).toEqual([]);
+});
+
+test('a paused ferret that will not resume stays paused', async () => {
+  const r = dispatchRig([running('F1', 'helper-1', { paused: { at: NOW, for: 'F9' } })]);
+  r.set.resume = failing('its pane is gone');
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(out.refused[0]?.why).toContain('its pane is gone');
+  expect(r.tasks.get('F1')?.work?.paused).toBeDefined();
+});
+
+// ── a task that failed: its work stops, a lead does not ───────────────────────────────────────────────────────────────
+
+test('a failed task’s helper is stopped politely, and the plan is made again in the same tick', async () => {
+  const r = dispatchRig([running('F1', 'helper-1', { stage: 'failed' })]);
+  r.live.add('helper-1');
+  const out = await r.dispatcher.run(readable({ plan: null }), ['F1']);
+  expect(r.stops).toEqual([{ ferret: 'helper-1', how: 'polite', reason: expect.stringContaining('&F1 failed') }]);
+  expect(out.stopped).toEqual([{ task: 'F1', ferret: 'helper-1' }]);
+  expect(out.freed).toBe(true);
+});
+
+test('a failed task a LEAD holds only tells the lead, a stopped holder is left, and a task that is gone is skipped', async () => {
+  const r = dispatchRig([
+    running('F1', 'lead', { stage: 'failed' }),
+    running('F2', 'dead', { stage: 'failed' }),
+    named('F3'),
+  ]);
+  r.live.add('lead');
+  const out = await r.dispatcher.run(readable({ plan: null }), ['F1', 'F2', 'F3', 'F404', 'F1']);
+  expect(r.stops).toEqual([]);
+  expect(r.told).toHaveLength(1);
+  expect(r.told[0]?.message).toContain('deadline passed');
+  expect(out.stopped).toEqual([]);
+  expect(out.freed).toBe(false);
+});
+
+test('a failed make task is asked of its taker; no taker is no noise; a stop that throws is a refusal', async () => {
+  const r = dispatchRig([
+    named('F1', { kind: 'make', stage: 'failed' }),
+    running('F2', 'helper-2', { stage: 'failed' }),
+  ]);
+  r.live.add('helper-2');
+  r.set.takers = [{ dispatch: async order => (r.orders.push(order), { taken: true as const }) }];
+  const out = await r.dispatcher.run(readable({ plan: null }), ['F1']);
+  expect(r.orders[0]).toMatchObject({ action: 'stop', task: 'F1' });
+  expect(out.freed).toBe(true);
+  r.set.takers = [];
+  expect((await r.dispatcher.run(readable({ plan: null }), ['F1'])).refused).toEqual([]);
+  r.set.stop = () => {
+    throw new Error('stuck');
+  };
+  expect((await r.dispatcher.run(readable({ plan: null }), ['F2'])).refused[0]?.why).toContain('stuck');
+});
+
+test('stage reads as the plan left it when nothing was planned', async () => {
+  const r = dispatchRig([named('F1')]);
+  await r.dispatcher.run(readable({ plan: assign('F1'), spendUnread: true }), []);
+  expect(stageOf(r, 'F1')).toBe('work');
+});
+
+test('a focus that cannot be set is warned of: the start still stands', async () => {
+  const r = dispatchRig([named('F1')]);
+  r.set.focus = () => {
+    throw new Error('focus store down');
+  };
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(out.started).toHaveLength(1);
+  expect(r.warnings.join('\n')).toContain('focus store down');
+});
+
+test('a paused task that changed hands while its ferret resumed keeps whatever the new holder wrote', async () => {
+  const r = dispatchRig([running('F1', 'helper-1', { paused: { at: NOW, for: 'F9' } })]);
+  r.set.resume = ok('helper-1');
+  r.set.write = () => r.tasks.set('F1', running('F1', 'helper-1'));
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(out.resumed).toHaveLength(1);
+  expect(r.tasks.get('F1')?.work?.paused).toBeUndefined();
+  expect(r.changed).toEqual([]);
+});
+
+test('a victim already marked paused is not stopped or told again while its ferret finishes stopping', async () => {
+  const r = dispatchRig([running('F1', 'helper-1', { paused: { at: NOW, for: 'F9' } }), named('F9')]);
+  r.live.add('helper-1');
+  const out = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(r.stops).toEqual([]);
+  expect(out.paused).toEqual([]);
+  expect(out.freed).toBe(false);
+  // and the emergency still waits for it
+  expect(out.refused[0]).toMatchObject({ task: 'F9', why: expect.stringContaining('to stop') });
+});
+
+test('the log line says what a pass did, and nothing when it did none of it', async () => {
+  expect(dispatchLine(undefined)).toBeUndefined();
+  const r = dispatchRig([named('F1')]);
+  expect(dispatchLine(await r.dispatcher.run(readable(), []))).toBeUndefined();
+  expect(dispatchLine(await r.dispatcher.run(readable({ plan: assign('F1') }), []))).toBe(
+    'the work dispatch: started 1, resumed 0, paused 0, stopped 0',
+  );
+});

@@ -2,6 +2,7 @@ import { defineEvent, defineHook } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { LaneIdSchema } from './lanes.ts';
 import { CardIdSchema } from './refs.ts';
+import { WorkKindSchema } from './work/kinds.ts';
 import { BoardChangedSchema, CardActorSchema } from './wire.ts';
 
 /** Takers say yes or no to a task moving lanes (decide, 200 ms). The first no wins with its reason. Taken by none yet. */
@@ -40,3 +41,41 @@ export interface RoundRolesSource {
 
 /** Every live round ferret, by task: contributed by the round runner and read afresh by each planning tick. */
 export const RoundRoles = defineHook('board.round-roles', { mode: 'contribute', item: z.custom<RoundRolesSource>() });
+
+/**
+ * WHAT THE SCHEDULER ASKS OF THE ONE WHO RUNS A TASK'S WORK, when no single ferret does (a make task runs rounds, a watch task a
+ * timer): start it, pause it, or stop it. Loops takes the orders; Board never imports Loops, so Board DECLARES this hook
+ * (`board.work-dispatch`) and Loops contributes the taker.
+ *
+ * `key` names the start (`work:<task>:<starts>`): the same key twice is ONE start, so a taker must be idempotent by it (a
+ * dispatch that crashed after its answer replays the same order). `pause` asks the work to stop at the end of its round; it never
+ * touches a lead session. `for` is the emergency task a pause makes room for.
+ */
+export const WorkOrderSchema = z.strictObject({
+  action: z.enum(['start', 'pause', 'stop']),
+  task: CardIdSchema,
+  project: z.string().min(1),
+  as: z.enum(['helper', 'lead']),
+  kind: WorkKindSchema,
+  key: z.string().min(1),
+  for: CardIdSchema.optional(),
+  why: z.string().min(1),
+});
+export type WorkOrder = z.infer<typeof WorkOrderSchema>;
+
+/** A taker's answer: it took the order, or it says why it did not (another taker may). Parsed where the board reads it. */
+export const WorkOrderAnswerSchema = z.discriminatedUnion('taken', [
+  z.strictObject({ taken: z.literal(true) }),
+  z.strictObject({ taken: z.literal(false), why: z.string().min(1) }),
+]);
+export type WorkOrderAnswer = z.infer<typeof WorkOrderAnswerSchema>;
+
+export interface WorkDispatchTaker {
+  dispatch(order: WorkOrder): Promise<WorkOrderAnswer>;
+}
+
+/** The takers of the scheduler's orders for work no single ferret holds: contributed by Loops, read afresh by each dispatch. */
+export const WorkDispatch = defineHook('board.work-dispatch', {
+  mode: 'contribute',
+  item: z.custom<WorkDispatchTaker>(),
+});

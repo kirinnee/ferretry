@@ -1449,7 +1449,7 @@ boot migrations) moves its tasks on the first tick after boot, with no call to G
 
 A task may carry one optional `work` block (Work 5.0). It holds the facts the task model decides: `kind`
 (`find-out`, `make`, `act`, `watch`), `stage`, `triage`, `discovery`, the current `spec` and the yes it holds, `priority`,
-`emergency`, `deadline`, `milestones`, a live `proof` and `topic`. A task with a block is a feature: it keeps the old kind
+`emergency`, `deadline`, `milestones`, a live `proof`, `topic`, a `paused` mark and the `starts` count (both the scheduler's, E6). A task with a block is a feature: it keeps the old kind
 `feature` and its `F…` id, and a block on any other kind is refused (a bug stored with no block stays valid).
 
 - **A task stored before the block reads as an unmarked Work task, and nothing is written for it.** Its lane comes from the
@@ -1669,7 +1669,7 @@ cost (not a bill). **Money is whole micro-dollars from Usage to the scheduler** 
 mapping), so sums are exact and a total exactly at the limit is not over it (three tasks of $0.10 fit a $0.30 limit). A task's expected cost
 is `minCostUsd` while no per-task estimate exists. When Usage cannot say what was spent, the plan is made without that figure and says
 **spend unknown** (`spendUnread`): a stall under a limit that applies is KEPT, never cleared on a guess (`kept` in the report), while
-deadlines and capacity are still decided. Dispatch must refuse to start on it.
+deadlines and capacity are still decided. Dispatch refuses to start on it (E6, below).
 
 **How the spend is read.** Board writes no Usage query. It asks ONE typed question per scope, `UsageApi.spentToday({ folders?, tz })`, and Usage
 answers whole micros (`{ micros, unpriced }`, `unpriced` the matched sessions with no cost, so `micros` is then a lower bound) or `{ unknown: reason }`
@@ -1681,15 +1681,57 @@ scope, keep the last spend stall and say **spend unknown**. Zero is reserved for
 machine, each project) is read and fails on its own, and the report's `spendUnread` and `kept` follow the scope a task's limit applies to (the machine
 limit survives a project read error). A task a live ferret works is never kept: it runs.
 
-**Declared gap: Usage undercounts today's spend.** Usage's Insights hold one row per STOPPED ferret and put a session's whole cost on the day it
-was created, so `spentUsdToday` leaves out every running lead and helper, spend after midnight in an older session, and sessions it could not
-price. That is harmless while this job starts nothing; the job that starts ferrets (E6) must add the running sessions' live cost before it
-enforces a limit on this figure. The day is read in the host's zone; a zone set in Usage's own budget is a second owner of "the owner's day"
-that is not yet reconciled.
+**Usage undercounts today's spend, so running ferrets are held at the minimum cost (E6).** Usage's Insights hold one row per STOPPED
+ferret and put a session's whole cost on the day it was created, so `spentUsdToday` leaves out every running lead and helper, spend after
+midnight in an older session, and sessions it could not price. A job that starts ferrets cannot enforce a limit on that figure alone, so the
+mapping adds to each scope's spent figure `minCostUsd` for every DISTINCT live ferret of that scope (a ferret on two tasks is one) until it
+stops and Usage prices it. That is the safe direction (a limit stops starting sooner, never later), it is read only where a limit applies,
+and the sum stays within the one money bound. Still declared: sessions Usage could not price, and a zone set in Usage's own budget, which is a
+second owner of "the owner's day" that is not yet reconciled (the day is read in the host's zone).
 
 **Who may loosen it** (docs/config-files.md): setting or lowering a limit, or lowering a cap, is a tightening and applies at once.
 Raising a cap, raising or removing a spend limit, or lowering `minCostUsd` is a loosening and is held until the owner confirms it; the tighter value
 stays in force meanwhile.
+
+## Dispatch: the board acts on its plan (Work wiring E6)
+
+The planning tick PLANS, and then a tick (never a preview) ACTS on the plan (`daemon/lib/work/dispatch.ts`). It is the one place the
+scheduler starts ferrets, so every start is bounded:
+
+- **A start is only ever the plan's** (`plan.assign`), from a plan the board was read for. **Nothing starts** when the plan has a `problem`
+  (the board or the roster could not be read), when `spendUnread` is set (a start costs money and the figure is unknown), for a task in `kept`
+  (stalled because its limit cannot be read) or in a project the pass left `closed`. A deadline fail, a stall and a resume never wait on this.
+- **The task is read again at the start** and must still be at `work`, not dropped, not past its deadline and not held by a live ferret.
+  The write that hands it over re-checks the row, so a close that raced the start wins (the new ferret is stopped).
+- **A start is named `work:<task>:<starts>`** (`work.starts`, how many times the scheduler has handed the task to a ferret). Ferrets makes
+  the same name ONE ferret, so a daemon that dies between the start and the write that records it replays as the same start; a later hand-over
+  (after that ferret is gone for good) is a new name.
+- **A helper is always started with its topic's lead as `parent`** (the lead is the ferret of the topic its TOP task carries). Part M's lineage
+  rule reads `parent` alone, so a helper with no parent would read as a lead: a task with no lead is refused and nothing starts on it. It is
+  started `by: 'board'`, for its lead (an agent's origin: fenced out of the state home), in the task's project folder, under the machine's
+  default runtime, with a brief built from the task (`start-scheduled.ts`). The task is assigned to it and it takes its focus.
+- **A parent task goes to its lead.** A lead that is not running is RESUMED (an agent's resume); a live one is told. A lead session is never
+  started anew and never stopped for one task.
+- **A make or watch task is ordered, not started.** No single ferret holds it: the one who runs its rounds or its timer takes the order through
+  Board's hook `board.work-dispatch` (Board declares it, Loops contributes the taker; Board never imports Loops). The order is
+  `{action: start|pause|stop, task, project, as, kind, key, for?, why}` and the taker must be idempotent by `key`. Loops takes it now for a make task's
+  `stop` and `pause` (it stops the active rounds); a `start` is refused in words until E11 gives the scheduler the lead's round plan, and a
+  stop or a pause with no taker, or no active rounds, has nothing to reach (said nowhere: there is nothing to do).
+- **Pausing pauses the task's work, never the lead's session** (B11). A helper is marked `work.paused {at, for}` and then stopped politely (a
+  stop that fails takes the mark back); the task keeps its assignee and, when a slot frees, its OWN ferret is resumed and the mark clears. A
+  make or watch task is asked of its taker, and a lead holding the task is only told. A victim already marked is not stopped again.
+- **An emergency waits for the ferret it paused to be gone** before its own start, so capacity is never exceeded while a polite stop runs.
+- **A task the sweep failed has its work stopped** (a helper politely, a lead only told, a make or watch task through the hook), and the plan is
+  made again IN THE SAME TICK (at most twice), so an emergency does not wait a beat behind a failed task (B12).
+- **A pass starts at most 8**; the rest wait for the next plan. The victim of a pause is the newest task by `createdAt`, not by when its run
+  began (B8); revisit with data.
+- **Kicks are debounced.** A board write, a ferret start and a ferret change each ask for a run; a burst is ONE run, two seconds after the
+  first (`kick-gate.ts`), so the job never reads the open board twice back to back. The 30-second beat still runs when nobody asks.
+
+Declared gaps: a failed task whose ferret could not be stopped is not retried (it still holds its slot, and the next sweep does not list it);
+a live lead's own work is set down by its own say-so, so a lead that ignores a pause note keeps its slot; the live roster read at the start is
+the one the plan counted, so a start the owner makes by hand between the plan and the dispatch can exceed a cap by that one ferret until the
+next plan sees it. Realworld note: this needs a real harness, so there is no SIT; the dispatch is proved against a real store with a fake roster.
 
 ## Dependencies
 

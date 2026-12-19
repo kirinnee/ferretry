@@ -193,6 +193,15 @@ const blocksOf = (
   return [...dependencies, ...world];
 };
 
+/**
+ * What the ferrets running NOW are held at against a spend limit. Usage prices a session only once it has stopped (one row per
+ * stopped ferret), so what a running ferret has spent today is in nobody's figure: each distinct live ferret of the scope is
+ * counted at `minCostUsd` until it stops and Usage prices it. It is the safe direction (a limit stops starting sooner, never later)
+ * and it is read only where a limit applies. The sum stays within the one bound every money figure keeps.
+ */
+const liveMicros = (rows: readonly Holding[], work: WorkConfig): number =>
+  Math.min(new Set(rows.map(row => row.ferret)).size * toMicros(work.minCostUsd), MAX_MICROS);
+
 const hasLimit = (work: WorkConfig, project: string): boolean =>
   projectUsdPerDay(work, project) !== undefined || work.capacity.machine.usdPerDay !== undefined;
 
@@ -277,7 +286,15 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
             maxRunning: projectMaxRunning(work, project),
             ...(limit === undefined
               ? {}
-              : { usdPerDayMicros: toMicros(limit), spentMicrosToday: facts.spent.byProjectMicros.get(project) ?? 0 }),
+              : {
+                  usdPerDayMicros: toMicros(limit),
+                  spentMicrosToday:
+                    (facts.spent.byProjectMicros.get(project) ?? 0) +
+                    liveMicros(
+                      facts.holdings.filter(row => row.project === project),
+                      work,
+                    ),
+                }),
           },
         ];
       }),
@@ -288,7 +305,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
         ? {}
         : {
             usdPerDayMicros: toMicros(work.capacity.machine.usdPerDay),
-            spentMicrosToday: facts.spent.machineMicros ?? 0,
+            spentMicrosToday: (facts.spent.machineMicros ?? 0) + liveMicros(facts.holdings, work),
           }),
     },
     running,

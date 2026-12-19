@@ -38,6 +38,8 @@ const ROUNDS_JOB = 'loops-rounds';
 export interface RoundsWiring {
   readonly service: RunsService;
   readonly runner: RoundRunner;
+  /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
+  readonly runs: RunStore;
 }
 
 export function buildRounds(input: {
@@ -103,5 +105,5 @@ export function buildRounds(input: {
       await runner.tick();
     },
   });
-  return { service, runner };
+  return { service, runner, runs };
 }

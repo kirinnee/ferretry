@@ -8,6 +8,7 @@ import { ProjectIdSchema, type ProjectsApi } from '@ferretry/plugin-projects/con
 import type { UsageApi } from '@ferretry/plugin-usage/contract';
 import {
   BoardChanged,
+  type WorkDispatchTaker,
   type BoardConfig,
   DEFAULT_WORK_CONFIG,
   type RoundRole,
@@ -15,12 +16,15 @@ import {
   type RoundRolesSource,
   type Task,
 } from '../contract/index.ts';
+import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
 import { UsageSpend } from './adapters/usage-spend.ts';
 import { type BoardService, type BoardStore, readAtOneRevision, type TaskObligations } from './lib/board/index.ts';
 import { openWorking } from './lib/board/working-index.ts';
 import { BoardIndex } from './lib/board/graph.ts';
 import { rosterHolds } from './lib/work/roster-holds.ts';
 import { DeadlineSweep } from './lib/work/deadline-sweep.ts';
+import { WorkDispatcher } from './lib/work/dispatch.ts';
+import { effectiveTopicOf } from './lib/work/view-facts.ts';
 import { WorkPlanJob } from './lib/work/plan-job.ts';
 import { WorkPlanner } from './lib/work/planner.ts';
 
@@ -40,7 +44,22 @@ export interface WorkPlannerNeeds {
   readonly zone: string;
 }
 
-export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanJob => {
+/** What the dispatcher needs besides what the planner does: the Ferrets calls that start, stop and resume, and the words to a ferret. */
+export interface WorkDispatchNeeds {
+  readonly ferrets: Pick<FerretsApi, 'list' | 'start' | 'stop' | 'resume'>;
+  /** Makes the ferret's focus the task (its anchor). */
+  readonly focus: (ferret: string, task: Task) => Promise<void>;
+  /** Says something to a ferret as the board. */
+  readonly tell: (ferret: string, message: string, key: string) => Promise<void>;
+  /** Who takes the orders for work no single ferret holds (Loops, through Board's `board.work-dispatch` hook), asked afresh each time. */
+  readonly takers: () => readonly WorkDispatchTaker[];
+  readonly bin: string;
+}
+
+/** The most parents a topic lookup climbs: a task tree is never this deep, and a loop in `parent` ends the walk long before. */
+const MAX_TOPIC_DEPTH = 64;
+
+export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeeds): WorkPlanJob => {
   const { kernel } = needs;
   const diagnostics = { warn: (message: string): void => kernel.log.warn(message) };
   const shared = {
@@ -110,5 +129,39 @@ export const workPlanner = (needs: WorkPlannerNeeds): WorkPlanJob => {
     work: () => needs.config()?.work ?? DEFAULT_WORK_CONFIG,
     write: async (id, decide, guard) => await needs.store.write(id, decide, undefined, guard),
   });
-  return new WorkPlanJob(deadlines, planner);
+  if (dispatch === undefined) return new WorkPlanJob(deadlines, planner);
+  const ferrets = new ScheduledFerrets(dispatch.ferrets);
+  const dispatcher = new WorkDispatcher({
+    now: shared.now,
+    task: async id => await needs.store.get(id),
+    live: async () => new Set((await dispatch.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
+    leadOf: async task => {
+      // The lead of the topic the task's TOP task carries: the chain is read up to the top, one point read each.
+      const chain: Task[] = [task];
+      for (let current = task; current.parent !== null && chain.length < MAX_TOPIC_DEPTH; ) {
+        const parent: Task | undefined = await needs.store.get(current.parent.id);
+        if (parent === undefined || chain.some(each => each.id === parent.id)) break;
+        chain.push(parent);
+        current = parent;
+      }
+      return effectiveTopicOf(task, new BoardIndex(chain, needs.machineId() ?? ''))?.ferret;
+    },
+    folderOf: async task => {
+      const project = ProjectIdSchema.safeParse(task.projectId);
+      return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
+    },
+    takers: dispatch.takers,
+    ferrets: {
+      startHelper: async job => await ferrets.startHelper(job),
+      resume: async (ferret, message) => await ferrets.resume(ferret, message),
+      stop: async (ferret, how, reason) => await ferrets.stop(ferret, how, reason),
+    },
+    told: dispatch.tell,
+    focus: dispatch.focus,
+    write: async (id, decide) => await needs.store.write(id, decide),
+    changed: shared.changed,
+    diagnostics,
+    bin: dispatch.bin,
+  });
+  return new WorkPlanJob(deadlines, planner, dispatcher);
 };
