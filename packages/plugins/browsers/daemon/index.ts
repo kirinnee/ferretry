@@ -55,6 +55,7 @@ import type { RecordedSurfaceEvent } from './tools/types.ts';
 import { processHost } from './adapters/host.ts';
 import { CapSolver, CaptchaSolving, captchaProxyOf, SpendLedger } from './challenges/solver.ts';
 import { auditStealthSwitch } from './stealth-audit.ts';
+import { closeLeavingRemotes } from './remote-placement.ts';
 import { browserLaunchPart } from './launch-parts.ts';
 import { KernelDetachedLauncher } from './open-url/launcher.ts';
 import { systemOpenRoutes } from './open-url/routes.ts';
@@ -474,8 +475,21 @@ export function buildBrowsers(
       }),
   });
 
+  // An identity that leaves its worker (its machine or proxy changed, or it was removed) has its browser closed there, so its
+  // proxy sign-in does not stay in that worker's memory until the idle clock.
+  const cancelLeavingRemotes = closeLeavingRemotes({
+    read: config,
+    watch: listener => kernel.config.watch(manifest.data.config[0] as ConfigFileDef<BrowsersConfig>, listener),
+    close: async (identity, sentence) => await pages.closeIdentity(identity, sentence),
+    failed: error =>
+      kernel.log.error('a remote browser could not be closed after its identity left the worker', {
+        reason: error instanceof Error ? error.message : 'unknown',
+      }),
+  });
+
   kernel.lifecycle.onStop(async () => {
     cancelStealthAudit();
+    cancelLeavingRemotes();
     await pages.closeAll().catch(() => undefined);
     await loginRuntime.close().catch(() => undefined);
   });

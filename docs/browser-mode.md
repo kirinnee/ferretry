@@ -311,7 +311,7 @@ user shows `failed`. A browser that is already running is not stopped. `unverifi
 
 ## An identity on a worker machine
 
-`identities.<key>.machine: <worker name>` ([remotes.md](remotes.md)) puts that identity's profile and its Chrome on a worker machine. A
+`identities.<key>.machine: <worker device id>` ([remotes.md](remotes.md); the id shown in Settings › Machines is the recommended value, a worker's name also works for an identity with no proxy sign-in) puts that identity's profile and its Chrome on a worker machine. A
 profile lives on **exactly one** machine, and moving it is an explicit act: a launch for a machine that is not linked refuses with a
 sentence and **never falls back to this one** (that would make a second copy of the profile).
 
@@ -322,6 +322,11 @@ sentence and **never falls back to this one** (that would make a second copy of 
   only for an identity the owner placed on that worker, only to the worker whose **device id** `machine:` names (a name is refused), only
   after `browser.proxy-credential.sent` (identity and worker id, no value) is written, inside the end-to-end encrypted session, in that one
   document. The relay that answers the proxy's challenge runs on the worker, in memory, so Chrome never holds it.
+- **Leaving the worker closes the browser.** When the configuration in effect moves an identity to another machine, changes its proxy
+  or removes it, its browser on the worker is closed over the link and its pages end with "this identity moved off its machine or
+  changed its proxy, so its browser was closed", so the sign-in does not stay in the worker's memory.
+- **What the owner types there goes there.** A value typed into a remote page (`browser_request_input`, `secure_paste`) crosses to the
+  worker, because the page is there ([secrets.md](secrets.md#a-proxys-sign-in-on-a-worker-machine-a-declared-gap)).
 - **What is not carried yet:** downloads, PDFs and uploads (their files are on the worker's disk) refuse in a sentence naming the machine,
   and the sign-in window does not open for a remote identity.
 - **Offline mid-session:** the page's browser ends, what was waiting is told "The machine "…" went offline, so its browser ended.", and the

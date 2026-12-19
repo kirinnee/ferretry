@@ -7,6 +7,7 @@ import {
   LAUNCH_MAX_CHARS,
   MAX_CHANNELS,
   type HostFrame,
+  isDeviceIdShaped,
   type RemoteEnd,
   type RemoteMachineState,
   type RemoteOpenOptions,
@@ -189,7 +190,8 @@ export class RemoteChannels implements RemotesApi {
         const oldest = this.#seen.values().next().value;
         if (oldest !== undefined) this.#seen.delete(oldest);
       }
-      this.#seen.add(worker.name);
+      // An id-shaped name is never admitted (the hello refuses it), and is not remembered as a name here either.
+      if (!isDeviceIdShaped(worker.name)) this.#seen.add(worker.name);
       this.#seen.add(worker.id);
       const link: LinkChannels = new LinkChannels(worker, this.clock, this.log, () => {
         // Only this link's own entry: a newer link of the same worker is already there.
@@ -205,10 +207,7 @@ export class RemoteChannels implements RemotesApi {
   }
 
   async open(machine: string, kind: ChannelKind, launch: string, options: RemoteOpenOptions = {}): Promise<RemoteOpen> {
-    const named =
-      options.byId === true
-        ? [...this.#links.values()].filter(link => link.worker.id === machine)
-        : this.#named(machine);
+    const named = options.byId === true ? this.#withId(machine) : this.#named(machine);
     const [only] = named;
     if (only === undefined)
       return {
@@ -226,8 +225,17 @@ export class RemoteChannels implements RemotesApi {
     return await only.open(kind, launch, options.before);
   }
 
-  /** The links a machine reference names: a worker's device id, or what it calls itself. */
+  /** The links whose device id is exactly `machine`. */
+  #withId(machine: string): LinkChannels[] {
+    return [...this.#links.values()].filter(link => link.worker.id === machine);
+  }
+
+  /**
+   * The links a machine reference names. A reference shaped like a device id names a worker by THAT id and never by a name: a
+   * worker's name is a word it chose, and one that chose another worker's id must not receive that worker's launches.
+   */
   #named(machine: string): LinkChannels[] {
+    if (isDeviceIdShaped(machine)) return this.#withId(machine);
     return [...this.#links.values()].filter(link => link.worker.id === machine || link.worker.name === machine);
   }
 }

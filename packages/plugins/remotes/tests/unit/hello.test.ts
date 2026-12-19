@@ -1,5 +1,12 @@
 import { describe, expect, test } from 'bun:test';
-import { HELLO_MAX_BYTES, parseHello, REMOTE_CAPABILITIES, REMOTES_PROTOCOL } from '../../contract/index.ts';
+import { PairedDeviceIdSchema } from '@ferretry/plugin-access/contract';
+import {
+  HELLO_MAX_BYTES,
+  isDeviceIdShaped,
+  parseHello,
+  REMOTE_CAPABILITIES,
+  REMOTES_PROTOCOL,
+} from '../../contract/index.ts';
 
 const hello = (over: Record<string, unknown> = {}): string =>
   JSON.stringify({ t: 'hello', protocol: REMOTES_PROTOCOL, name: 'build box', capabilities: ['android'], ...over });
@@ -51,6 +58,35 @@ describe('a worker hello', () => {
       ok: false,
       sentence: 'The hello is larger than a hello can be.',
     });
+  });
+});
+
+describe('a worker hello that names itself with a device id', () => {
+  test('is refused: a worker is the device id its session proved, never a name it says', () => {
+    const parsed = parseHello(hello({ name: 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA' }));
+    expect(parsed.ok).toBe(false);
+    if (!parsed.ok) expect(parsed.sentence).toContain('device id');
+    expect(parseHello(hello({ name: '  fy_device_id_AAAAAAAAAAAAAAAAAAAAAA  ' })).ok).toBe(false);
+  });
+
+  test('a name that only looks a little like an id is an ordinary name', () => {
+    expect(parseHello(hello({ name: 'fy_device_id_short' })).ok).toBe(true);
+    expect(parseHello(hello({ name: 'my fy_device_id_AAAAAAAAAAAAAAAAAAAAAA box' })).ok).toBe(true);
+  });
+});
+
+describe('the device id shape', () => {
+  test.each([
+    'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA',
+    'fy_device_id_a-_0aAAAAAAAAAAAAAAAAA',
+    'fy_device_id_short',
+    'fy_device_id_AAAAAAAAAAAAAAAAAAAAAAA',
+    'fy_device_id_AAAAAAAAAAAAAAAAAAAAA!',
+    ' fy_device_id_AAAAAAAAAAAAAAAAAAAAAA',
+    'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA\n',
+    'w1',
+  ])('agrees with Access’s PairedDeviceIdSchema on %j', text => {
+    expect(isDeviceIdShaped(text)).toBe(PairedDeviceIdSchema.safeParse(text).success);
   });
 });
 
