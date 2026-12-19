@@ -7,16 +7,7 @@ import {
 } from '@ferretry/core-gate/contract';
 import type { InputAudit, InputAuditEntry, InputSaveAuditEntry, InputStoreAuditEntry } from '../../lib/inputs/ports.ts';
 
-/**
- * Today's audit event names for a hold, as Gate's audit kinds spell them (§1: hold). Every other input event keeps
- * its name.
- */
-const GATE_KIND: Readonly<Record<string, string>> = {
-  'input.quarantine_ended': 'input.hold-ended',
-  'input.quarantine_revealed': 'input.hold-revealed',
-};
-
-const kindOf = (event: string): AuditDraft['event'] => auditKind(GATE_KIND[event] ?? event);
+const kindOf = (event: string): AuditDraft['event'] => auditKind(event);
 
 /** A detail Gate's audit record can hold: the twelve-key, one-line limit is Gate's to enforce. */
 const detailOf = (detail: Readonly<Record<string, string | number | boolean | undefined>>): AuditDetail =>

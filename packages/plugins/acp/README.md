@@ -1,19 +1,20 @@
 # ACP runner
 
-The runner that speaks the Agent Client Protocol to an agent child (Ferretry harness, dsh, OpenCode). One child per ferret, one
-session per child, JSON-RPC over stdin and stdout.
+The runner that speaks the Agent Client Protocol to an agent child (the Ferretry harness and dsh, Antigravity or Kiro
+when their `acp` switch is on, and Copilot when its runtime's channel is `protocol`). One child per ferret, one session per child, JSON-RPC over stdin and stdout.
 
 ## What it speaks
 
-- **Protocol version 1** (`ACP_PROTOCOL_VERSION`). `initialize` asks for 1, and a v2 agent answers a v1 request with 1, so the
-  connection stays v1.
+- **Protocol version 1** (`ACP_PROTOCOL_VERSION`). `initialize` asks for 1, and the runner does not read the version the agent
+  answers. The v2 proposal expects a v2 agent to keep serving v1 clients; one with no version at or below 1 refuses
+  `initialize` with -32022. No v2 agent has been tried here.
 - Starting a session: `session/new`, or `session/resume`, or `session/load` when the harness says its agent needs it.
 
 ## A load is done when its replay goes quiet
 
 `session/load` replays the old conversation as `session/update` notifications. The runner drops them (the transcript already
 holds that conversation) and does not count the load as done on its answer alone: the start waits until no replayed update has
-come for 150 ms, and at most 1 s whatever the agent still sends. Without this, replay an agent streams after its answer would be
+come for 150 ms, and at most about 1 s whatever the agent still sends. Without this, replay an agent streams after its answer would be
 taken as live: it would open a message the next turn writes out as the agent's reply, and would show as a reply draft.
 `session/resume` replays nothing and does not wait. Replay that starts later than the quiet window after the answer is still
 taken as live: that is the limit of a time-based rule (a v2 `replay_complete` update would be exact; see below).

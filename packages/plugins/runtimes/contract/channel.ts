@@ -29,7 +29,7 @@ const CLAUDE_CODE_KEY = 'claude-code';
  * | ---------- | ------------------------------------- | ------------ | ----------------------------------------- |
  * | `typed`    | has a typed route                     | any          | typed                                     |
  * | `typed`    | the protocol is its only route        | any          | protocol, and why (never typed with no typed route) |
- * | `default`  | streams, has a typed route            | on           | protocol                                  |
+ * | `default`  | streams, has a typed route            | on           | protocol (typed when the fact says `defaultsTyped` or `defaultChannel`) |
  * | `default`  | streams, has a typed route            | off          | typed (nothing would stream)              |
  * | any        | the protocol is its only route        | any          | protocol (streaming or not: there is no other) |
  * | `default`  | none, or does not stream              | any          | typed                                     |
@@ -57,7 +57,8 @@ export function resolveChannel(
   }
   if (asked === 'typed') return { channel: 'typed' };
   if (asked === 'protocol') return { channel: 'protocol' };
-  if (protocol.defaultChannel === 'typed') return { channel: 'typed' };
+  // A protocol that is offered but not yet the default (`defaultsTyped`, or `defaultChannel: typed`) is chosen explicitly or not at all.
+  if (protocol.defaultChannel === 'typed' || protocol.defaultsTyped === true) return { channel: 'typed' };
   return { channel: liveRepliesOn ? 'protocol' : 'typed' };
 }
 

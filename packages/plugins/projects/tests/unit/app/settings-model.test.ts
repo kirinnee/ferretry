@@ -11,8 +11,8 @@ import {
 } from '../../../app/features/project-setup/settings-model.ts';
 
 describe('settings model (B5-19 S11)', () => {
-  it('names seven sections, top to bottom, each with a title', () => {
-    expect(SETTINGS_SECTIONS).toEqual(['name', 'repos', 'github', 'defaults', 'merging', 'archive', 'remove']);
+  it('names eight sections, top to bottom, each with a title', () => {
+    expect(SETTINGS_SECTIONS).toEqual(['name', 'repos', 'github', 'defaults', 'merging', 'copy', 'archive', 'remove']);
     for (const id of SETTINGS_SECTIONS) expect(SECTION_TITLES[id]).not.toBe('');
   });
 

@@ -328,6 +328,11 @@ export interface HarnessProtocolFact {
   readonly typedRoute: boolean;
   /** An offered protocol may stay opt-in until its production consumers are wired. Absent: follow Live replies. */
   readonly defaultChannel?: 'typed';
+  /**
+   * The protocol streams and is offered as a choice, but `default` stays the typed route (the pane) until a person picks it:
+   * set while the protocol's sign-in path has not run live. An explicit `protocol` still runs it. Absent: `default` follows Live replies.
+   */
+  readonly defaultsTyped?: boolean;
   /** One line: the version, the date and the numbers that make `streams` true or false. */
   readonly evidence: string;
 }

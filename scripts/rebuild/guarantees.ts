@@ -377,6 +377,14 @@ export const OWNER_OVERRIDE: Record<string, { owner: string; reason: string }> =
     reason:
       "the kept half is Access's device document (`StatePairingRepository`, `DevicesFile`): malformed grants fail the document closed and every write carries grants; Gate keeps the daemon-wide half",
   },
+  I116: {
+    owner: 'browsers',
+    reason: 'terminal quarantine removed in W0-12; the page holds are Browsers’ own',
+  },
+  I117: {
+    owner: 'browsers',
+    reason: 'terminal quarantine removed in W0-12; the page holds are Browsers’ own',
+  },
 };
 
 /**

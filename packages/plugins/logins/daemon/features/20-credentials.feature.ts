@@ -6,6 +6,7 @@ import { codexTokenRefresh } from '../adapters/credentials/token-refresh.ts';
 import { LOGINS_CONFIG, LoginsBudget, LoginsQuota, LoginsUsedBy } from '../../contract/index.ts';
 import { CREDENTIAL_LIST_FRESH_MS, FleetCredentialsService } from '../lib/credentials/credentials-service.ts';
 import { CredentialStatusService } from '../lib/credentials/credential-status.ts';
+import { loginFoldersCheck } from '../lib/credentials/credential-folder.ts';
 import { loginRoutes } from '../lib/routes/logins.ts';
 import { registeredTools } from '../lib/registered-tools.ts';
 import { sanitizeHarnessEnv } from '../lib/shared/harness-env.ts';
@@ -113,7 +114,10 @@ export default {
     const view: SharedLoginsApi['get'] = async id => (await credentials.list()).logins.find(login => login.id === id);
     late.view = view;
 
+    const folders = loginFoldersCheck(() => store.folderCounts());
+
     return {
+      hooks: { 'doctor.checks': () => [{ id: folders.id, order: 0, item: folders }] },
       routes: loginRoutes(
         credentials,
         async () => {
