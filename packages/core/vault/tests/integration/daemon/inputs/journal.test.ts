@@ -1,13 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { MemoryStateFolder } from '@ferretry/kernel/testing';
-import { HoldEvidenceSchema, HoldsFile, InputRequestFiles } from '../../../../contract/index.ts';
+import { InputRequestFiles } from '../../../../contract/index.ts';
 import { InputStateJournal } from '../../../../daemon/adapters/inputs/journal.ts';
 import {
   type AgendaId,
   INPUT_JOURNAL_EVENT_TYPES,
-  INPUT_QUARANTINE_EVENT_TYPES,
   type InputEvent,
-  type InputQuarantineEvent,
   type InputRequest,
 } from '../../../../daemon/lib/inputs/wire.ts';
 
@@ -16,60 +14,14 @@ const AT = '2026-11-07T12:00:00.000Z';
 const UNTIL = '2026-11-07T12:02:00.000Z';
 /** Replays every request, as a restart that is far inside every window would. */
 const ALL = () => true;
-const heldBy = async (journal: InputStateJournal, session: string) =>
-  (await journal.quarantines()).filter(held => held.sessionId === session);
 function fixture() {
   const folder = new MemoryStateFolder();
-  const journal = new InputStateJournal(
-    folder.port([HoldsFile, InputRequestFiles]),
-    async () => undefined,
-    () => AT,
-  );
+  const journal = new InputStateJournal(folder.port([InputRequestFiles]), async () => undefined);
   return { folder, journal };
 }
-function event(attempt: number, extra: Partial<InputQuarantineEvent> = {}): InputQuarantineEvent {
-  return {
-    type: INPUT_QUARANTINE_EVENT_TYPES.started,
-    sessionId: 'f1',
-    hold: `${REQUEST}/${attempt}`,
-    names: ['dev', '%3'],
-    at: AT,
-    until: UNTIL,
-    ...extra,
-  };
-}
-
-test('I78 I84 durable evidence preserves separate attempts, grouped aliases and explicit unresolved state', async () => {
-  const { folder, journal } = fixture();
-  const first = event(1);
-  const second = event(2, { unresolved: true });
-  const ended = event(1, { type: INPUT_QUARANTINE_EVENT_TYPES.ended });
-  await journal.quarantine('f1', first);
-  await journal.quarantine('f1', second);
-  await journal.quarantine('f1', ended);
-  expect(await heldBy(journal, 'f1')).toEqual([first, { ...second, until: AT }, ended]);
-  expect(await heldBy(journal, 'f2')).toEqual([]);
-  const lines = (folder.raw(HoldsFile) ?? '')
-    .trim()
-    .split('\n')
-    .map(line => HoldEvidenceSchema.parse(JSON.parse(line)));
-  expect(lines.map(line => line.hold)).toEqual([`${REQUEST}/1`, `${REQUEST}/2`, `${REQUEST}/1`]);
-  expect(lines.every(line => line.names.join(',') === 'dev,%3')).toBe(true);
-  const evidence = lines[0];
-  expect(HoldEvidenceSchema.safeParse({ ...evidence, names: [] }).success).toBe(false);
-  expect(HoldEvidenceSchema.safeParse({ ...evidence, names: Array.from({ length: 33 }, () => 'dev') }).success).toBe(
-    false,
-  );
-  expect(HoldEvidenceSchema.safeParse({ ...evidence, hold: '' }).success).toBe(false);
-  expect(HoldEvidenceSchema.safeParse({ ...evidence, ferret: '' }).success).toBe(false);
-});
-
-test('I82 hold discovery and replay never read mutable request records; damaged history fails closed', async () => {
+test('replay never reads mutable request records beyond the request files; damaged history fails closed', async () => {
   const { folder, journal } = fixture();
   folder.plant(InputRequestFiles, '{damaged', REQUEST);
-  await journal.quarantine('f1', event(1));
-  expect(await journal.quarantineSessions()).toEqual(['f1']);
-  expect(await heldBy(journal, 'f1')).toEqual([event(1)]);
   await expect(journal.history(ALL)).rejects.toThrow('input request record cannot be read');
   await expect(journal.promptOf(REQUEST)).rejects.toThrow('input request record cannot be read');
 });
@@ -111,9 +63,8 @@ describe('the request records', () => {
   function withCards(cards: Record<string, string>) {
     const folder = new MemoryStateFolder();
     const journal = new InputStateJournal(
-      folder.port([HoldsFile, InputRequestFiles]),
+      folder.port([InputRequestFiles]),
       async id => cards[id] as AgendaId | undefined,
-      () => AT,
     );
     return { folder, journal };
   }
@@ -225,43 +176,5 @@ describe('the request records', () => {
     ]);
     // A request the replay refuses is not replayed, and its card is not even looked up.
     expect(await journal.history(() => false)).toEqual([]);
-  });
-});
-
-describe('the hold evidence', () => {
-  test('a hold names at least one surface, and the evidence names the request only when the hold id carries one', async () => {
-    const { folder, journal } = fixture();
-    await expect(
-      journal.quarantine('f1', event(1, { names: [] as unknown as InputQuarantineEvent['names'] })),
-    ).rejects.toThrow('a hold needs at least one surface name');
-    await journal.quarantine('f1', event(1, { hold: 'not-a-request/1' }));
-    const [line] = (folder.raw(HoldsFile) ?? '')
-      .trim()
-      .split('\n')
-      .map(text => JSON.parse(text));
-    expect(line).toMatchObject({ hold: 'not-a-request/1', target: { kind: 'terminal', key: 'dev' }, event: 'began' });
-    expect(line.request).toBeUndefined();
-    await journal.quarantine('f1', event(2));
-    expect((folder.raw(HoldsFile) ?? '').includes(`"request":"${REQUEST}"`)).toBe(true);
-  });
-
-  test('revealed evidence is not a hold to replay, and sessions are found from the log alone', async () => {
-    const { folder, journal } = fixture();
-    await journal.quarantine('f1', event(1));
-    await journal.quarantine('f2', event(2));
-    folder.plant(
-      HoldsFile,
-      `${folder.raw(HoldsFile) ?? ''}${JSON.stringify({
-        format: 1,
-        ferret: 'f1',
-        hold: `${REQUEST}/9`,
-        names: ['dev'],
-        at: AT,
-        target: { kind: 'terminal', key: 'dev' },
-        event: 'revealed',
-      })}\n`,
-    );
-    expect((await heldBy(journal, 'f1')).map(held => held.hold)).toEqual([`${REQUEST}/1`]);
-    expect([...(await journal.quarantineSessions())].sort()).toEqual(['f1', 'f2']);
   });
 });

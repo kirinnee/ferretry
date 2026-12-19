@@ -152,6 +152,8 @@ class ObservedSweep extends WardenSweepService {
 
 export interface Harness {
   readonly service: WardenSweepService;
+  /** The ports the service was built over: another reader of the same state, guard and journal (the stuck ladder's model step). */
+  readonly ports: WardenSweepPorts;
   /**
    * Who the owner heard from, as the sweep's own owner-facing ports report it (`attention.raise`, `orphans.sync`). The
    * proof suite asserts on it with `expectOwnerHeard(harness, ...)`; a second harness over the same ferrets passes
@@ -531,6 +533,7 @@ export function harness(
 
   return {
     service: new ObservedSweep(ports, settings(options.settings), sink, tally),
+    ports,
     sink,
     tally,
     journal,

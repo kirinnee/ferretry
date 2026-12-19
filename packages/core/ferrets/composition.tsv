@@ -8,11 +8,11 @@ composition	contract/port.ts	-	-	the FerretsApi port and its token
 composition	contract/slots.ts	-	-	the app slots Ferrets offers (barrel of the generated list)
 composition	contract/state.ts	-	-	the declared state files (barrel of the generated list)
 composition	contract/testing/index.ts	-	-	the Ferrets fake every consumer test uses
-oversize	daemon/adapters/storage/session-storage.ts	1560	2026-12-16	CORE-21: the archive registry reads (archivedAddressed) and the retained-session listener (onRetained) land here; CORE-20 adds the purge door (inLane, forgetArchived, setPurgedCheck); CORE-20b replaces archive.json and removes them
+oversize	daemon/adapters/storage/session-storage.ts	1560	2026-12-31	CORE-21: the archive registry reads (archivedAddressed) and the retained-session listener (onRetained) land here; CORE-20 adds the purge door (inLane, forgetArchived, setPurgedCheck); CORE-20b replaces archive.json and removes them; renewed 2026-12-18: split tracked
 composition	daemon/index.ts	-	-	implementDaemon shell: the composition root of the Ferrets daemon
 composition	daemon/lib/ferrets/service.ts	-	-	the lifecycle class; H5 U4/U6 slice it, a lifecycle change still edits it
 oversize	daemon/lib/ferrets/service.ts	3011	2027-01-29	split by concern, Work wiring: one start asker (loop) in the closed table; lifecycle class; E-245 reads the harness Auto refusal before start/restart/resume; H5 U4/U6 are slicing it; +1 on the train (2026-12-17): #3533 (cause) and #3552 (runnerFor) each add lines here
-oversize	daemon/lib/names/pool.ts	10022	2026-12-16	the name pool: 10,000 names of data, never split; move to a data file
+oversize	daemon/lib/names/pool.ts	10022	2026-12-31	the name pool: 10,000 names of data, never split; move to a data file; renewed 2026-12-18: split tracked
 composition	daemon/modules/session-files.ts	-	-	the session file layout shared by every slice
-oversize	daemon/modules/turn-watch.ts	400	2026-12-16	the turn watch's host wiring; FX5 and FX6 (one bug) edited it back to back, 6 of 80 merges
+oversize	daemon/modules/turn-watch.ts	400	2026-12-31	the turn watch's host wiring; FX5 and FX6 (one bug) edited it back to back, 6 of 80 merges; renewed 2026-12-18: split tracked
 composition	manifest.ts	-	-	the Ferrets manifest shell: identity, needs, provides, privacy

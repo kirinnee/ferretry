@@ -60,7 +60,6 @@ const argvFor = (tokenLogin: boolean) =>
     tokenLogin,
     home,
     permissionMode: 'auto',
-    hasMcp: false,
     conversation: { kind: 'new', id: 'c-1' },
   });
 
@@ -181,7 +180,6 @@ describe('the token hand-off (a real shell, a fake claude)', () => {
         tokenLogin: true,
         home,
         permissionMode: 'auto',
-        hasMcp: false,
         conversation: { kind: 'new', id: 'c' },
       }).join('\n'),
     ).not.toContain('SUBPROCESS_ENV_SCRUB=');
