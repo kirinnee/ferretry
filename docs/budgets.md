@@ -9,21 +9,16 @@ A login can carry a **daily and/or weekly budget in US dollars**, each with two 
   on it**: each is interrupted, then stopped with its turn saved, so it can be resumed after the reset or
   moved to another login. The owner gets **one** notification with a ping, per login per period.
 
-A day resets at local midnight and a week at Monday 00:00, in the owner's time zone.
+A day resets at local midnight and a week at Monday 00:00, in the budget's owner-approved time zone.
 
 ## The file
 
 ```yaml
-# logins/claude-liftoff.yaml
-harness: claude
-store: ferretry
-budget:
-  daily: { trigger: 40, hard: 60 } # dollars; either level may be left out
-  weekly: { trigger: 150, hard: 200 } # either period may be left out
-```
-
-```yaml
-# machine.yaml
+# config/usage.yaml
+budgets:
+  claude-liftoff:
+    daily: { trigger: 40, hard: 60 } # dollars; either level may be left out
+    weekly: { trigger: 150, hard: 200 } # either period may be left out
 timeZone: America/Los_Angeles # IANA; absent: the host's own zone
 ```
 
@@ -32,9 +27,16 @@ positive, and a zone `Intl` does not know. A budget can sit on any login. On a s
 Max, Codex plans) the amount is what the same requests would cost at API prices, so it works as a usage
 throttle rather than a bill.
 
-The app writes `timeZone` the first time a budget is saved, from the zone the owner's device reports. Like any
-zone change it waits for the owner's confirmation (below). A box in the cloud usually runs in UTC, so set it
-when the host's zone is not yours.
+The app reports its device's IANA zone only while the owner is using that device: the page visible and focused, or
+a user input — never on a background reconnect, so an idle laptop in another zone cannot move it. The zone is a
+reported fact, not a setting: Usage keeps it in its own runtime state (`state/usage/reminder-zone.json`), never in
+`config/usage.yaml`, so a report cannot touch a budget key, a held edit or a file the owner is mid-edit on. It
+schedules reminders such as the evening sign-in ask; no budget reads it. The normal `fleet.use` grant and machine
+unlock apply, without an extra step-up, and a limited (`fleet.use`-only) device may report. A member, ferret or
+connector cannot report an owner zone.
+
+The budget's `timeZone` is separate and remains where the owner approved it. Travel never moves a budget's
+daily or weekly boundaries or lifts a spend hold. A change to the budget zone requires owner confirmation.
 
 ### From a terminal
 
@@ -43,22 +45,22 @@ fy login budget <id>                                   # show it
 fy login budget <id> [--daily-trigger N] [--daily-hard N] [--weekly-trigger N] [--weekly-hard N]
 fy login budget <id> --daily-hard off                  # remove one level
 fy login budget <id> --clear                           # remove the whole budget
-fy login budget <id> --time-zone America/Los_Angeles   # machine.yaml timeZone
+fy login budget <id> --time-zone America/Los_Angeles   # usage.yaml timeZone
 ```
 
-It edits only the `budget` key of `logins/<id>.yaml` (and `timeZone` in `machine.yaml`), keeping every
+It edits only the login's entry in `usage.yaml`'s `budgets` map (and its `timeZone`), keeping every
 comment, through the daemon's checked config write. So it follows the file's rules below exactly, and says
 when an edit is held. `--dry-run` and `--json` work as usual.
 
 ### Who may change it
 
 Lowering or adding a limit **tightens** spending and applies at once. Raising a limit, removing one,
-removing a period or the whole `budget`, and **any** change to `timeZone` **loosen** it: the
+removing a period or the whole `budget`, and **any** change to the budget's `timeZone` **loosen** it: the
 edit is held and the tighter version stays in effect until the owner confirms it (`fy config confirm`, a
 passkey in the app, or **Allow** on an agenda item), exactly like every other loosening
-([config-files.md](config-files.md#how-a-file-is-read)). A zone is held even when it is the first one set:
-moving the day boundary to a zone where the next day has already begun would reset a day that is over budget
-and lift its hold.
+([config-files.md](config-files.md#how-a-file-is-read)). The first budget zone set, one changed and one removed
+are all held: moving a reset boundary could otherwise lift an over-budget day's hold. A device report writes
+no config file at all and cannot do that.
 
 A budget can also be taken away without touching `budget:`, so these are held as removals too:
 

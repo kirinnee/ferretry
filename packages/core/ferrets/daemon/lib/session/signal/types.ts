@@ -51,6 +51,13 @@ export interface DeclaredWait {
   readonly peerName?: string | undefined;
 }
 
+/** Long work the session declared (`signal working --for`): it is not parked, only expected to be quiet until `until`. */
+export interface DeclaredWork {
+  readonly since: string;
+  readonly until: string;
+  readonly why?: string | undefined;
+}
+
 /** One session, as everything in this slice reads it. */
 export interface SignalTarget {
   readonly id: SessionId;
@@ -60,6 +67,7 @@ export interface SignalTarget {
   readonly turn: number;
   readonly teammate?: string | undefined;
   readonly waiting?: DeclaredWait | undefined;
+  readonly working?: DeclaredWork | undefined;
   /** Seconds already credited back for time spent deliberately parked. */
   readonly waitingCreditSeconds?: number | undefined;
 }
@@ -72,7 +80,9 @@ export interface SignalTransition {
     | 'interaction.help'
     | 'session.waiting'
     | 'session.waiting_held'
-    | 'session.waiting_cleared';
+    | 'session.waiting_cleared'
+    | 'session.working_declared'
+    | 'session.working_cleared';
   readonly status?: SessionStatus | undefined;
   readonly health?: SessionHealth | undefined;
   readonly reason?: string | undefined;
@@ -80,6 +90,8 @@ export interface SignalTransition {
   readonly promptReady?: boolean | undefined;
   /** The wait to record, or `clear` to drop the one on the document. */
   readonly waiting?: DeclaredWait | 'clear' | undefined;
+  /** The long work to record, or `clear` to drop the one on the document. */
+  readonly working?: DeclaredWork | 'clear' | undefined;
   readonly waitingCreditSeconds?: number | undefined;
   /**
    * Re-stamps the activity ledger and drops the nudge mark.

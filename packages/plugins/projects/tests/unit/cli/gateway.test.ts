@@ -46,6 +46,22 @@ describe('fy project move (the CLI gateway)', () => {
     ]);
   });
 
+  it('answers how the linked worktrees fared, and sends the person’s yes to a different repository', async () => {
+    const calls: { route: string; init?: unknown }[] = [];
+    const gateway = new ClientProjectGateway({
+      call: (route: string, init?: unknown) => {
+        calls.push({ route, init });
+        return Promise.resolve({ ...RECORD, path: '/moved/nitroso', worktrees: { repaired: 2, left: 1 } });
+      },
+    } as unknown as PluginClient);
+    const answer = await gateway.move(RECORD.id, { folder: '/moved/nitroso', confirmDifferent: true });
+    expect(answer.worktrees).toEqual({ repaired: 2, left: 1 });
+    expect(calls[0]?.init).toEqual({
+      params: { id: RECORD.id },
+      body: { folder: '/moved/nitroso', confirmDifferent: true },
+    });
+  });
+
   it('refuses a relative folder before calling the daemon', async () => {
     const gateway = gatewayAnswering(RECORD);
     await expect(gateway.move(RECORD.id, { folder: 'moved' })).rejects.toThrow();
