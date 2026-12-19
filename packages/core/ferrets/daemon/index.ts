@@ -91,6 +91,7 @@ import { LaunchEnvironmentStore, switchesOfRecord } from './lib/agent-control/la
 import { agentControlReader } from './lib/agent-control/reader.ts';
 import { RegistryWorkFolders } from './lib/work-folders/work-folders.ts';
 import { ferretsAgendaContext } from './modules/agenda-context.ts';
+import { ferretProjects } from './modules/ferret-projects.ts';
 import { SessionFilesystem } from './lib/session/filesystem/index.ts';
 import { KernelGitRunner } from './adapters/git/runner.ts';
 import {
@@ -1168,6 +1169,9 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     hooks: {
       // Lineage for the agenda: who exists and who started whom (Asks refuses a helper's item on it).
+      // The project stamped on the ferret's record when it started; none for a ferret it does not hold (the Vault then
+      // resolves the machine's secrets only).
+      'secrets.ferret-projects:ferrets': ferretProjects(registry),
       'agenda.context:ferrets': ferretsAgendaContext(registry, ready, archivedSummaryReader(kernel.state, registry)),
       'bearers:ferret': {
         mutationReady: () => relocations.available,

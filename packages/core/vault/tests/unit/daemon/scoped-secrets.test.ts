@@ -1,0 +1,160 @@
+import { afterEach, describe, expect, test } from 'bun:test';
+import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
+import { FerretsChanged } from '@ferretry/core-ferrets/contract';
+import { FakeGate } from '@ferretry/core-gate/contract/testing';
+import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
+import { type TestHost, testHost } from '@ferretry/kernel/testing';
+import {
+  ChildEnvironmentPort,
+  type FerretProjects,
+  SecretResolverPort,
+  SecretScopes,
+  VaultPort,
+} from '../../../contract/index.ts';
+import vault from '../../../daemon/index.ts';
+
+/**
+ * Scopes through the REAL Vault: the project is Ferrets' word (a hook), each ferret resolves in its own scopes, and a
+ * ferret's secrets end with it. Ferrets is stood in for by a plugin that takes the hook, as Runtimes is for profiles.
+ */
+const SHOP = '11111111-1111-4111-8111-111111111111';
+const BLOG = '22222222-2222-4222-8222-222222222222';
+const ref = (name: string): string => '${secret:' + name + '}';
+
+const hosts: TestHost[] = [];
+afterEach(async () => {
+  for (const host of hosts.splice(0)) await host.stop();
+});
+
+const ferrets = (projects: FerretProjects) =>
+  implementDaemon(
+    definePlugin({
+      id: 'ferrets',
+      title: 'ferrets',
+      version: '1.0.0',
+      api: 5,
+      core: false,
+      kinds: [],
+      hooks: { takes: [{ hook: SecretScopes, key: 'ferrets' }] },
+    }),
+    { build: () => ({ hooks: { 'secrets.ferret-projects:ferrets': projects } }) },
+  );
+
+async function world(projects?: FerretProjects) {
+  const host = await testHost({
+    plugins: [vault, ...(projects === undefined ? [] : [ferrets(projects)])],
+    fakes: { asks: new StubAsksV2(), gate: new FakeGate() },
+  });
+  hosts.push(host);
+  await host.runJob('inputs-restore');
+  const api = host.provided(VaultPort);
+  const owner = async (name: string, value: string, target?: object): Promise<void> => {
+    const answer = await host.request('POST', '/v1/secrets', { body: { name, value, ...(target ? { target } : {}) } });
+    expect(answer.status).toBe(200);
+  };
+  const env = async (ferret: string): Promise<string | undefined> => {
+    const made = await api.childEnvironment(ferret as never, { KEY: ref('API_KEY') });
+    if (!made.ok) return undefined;
+    return host.provided(ChildEnvironmentPort).open(made.value as never)?.KEY;
+  };
+  return { host, api, owner, env };
+}
+
+// Sub-ferrets, terminals and jobs carry their lead's project on their own record (Ferrets stamps it at start), so the
+// answer for them is the same project whatever folder they later move to.
+const RECORDS: Record<string, string | undefined> = {
+  lead: SHOP,
+  helper: SHOP,
+  'helper-moved': SHOP,
+  other: BLOG,
+  loose: undefined,
+};
+const projects: FerretProjects = { projectOf: async ferret => RECORDS[ferret] };
+
+describe('a ferret resolves in its own scopes', () => {
+  test('narrower wins: ferret, then the project Ferrets names, then the machine', async () => {
+    const { owner, env } = await world(projects);
+    await owner('API_KEY', 'machine-value-0001');
+    await owner('API_KEY', 'shop-value-0002', { scope: 'project', id: SHOP });
+    await owner('API_KEY', 'lead-value-0003', { scope: 'ferret', id: 'lead' });
+
+    expect(await env('lead')).toBe('lead-value-0003');
+    // A sub-ferret (and its terminals and jobs, which launch under it) inherits the project, not the lead's own value.
+    expect(await env('helper')).toBe('shop-value-0002');
+    expect(await env('helper-moved')).toBe('shop-value-0002');
+    // Another project's ferret and one outside any project reach the machine's only.
+    expect(await env('other')).toBe('machine-value-0001');
+    expect(await env('loose')).toBe('machine-value-0001');
+    expect(await env('unknown-ferret')).toBe('machine-value-0001');
+  });
+
+  test('a project secret is invisible outside its project: with no machine value it is refused, not borrowed', async () => {
+    const { owner, env } = await world(projects);
+    await owner('API_KEY', 'shop-value-0002', { scope: 'project', id: SHOP });
+
+    expect(await env('lead')).toBe('shop-value-0002');
+    expect(await env('other')).toBeUndefined();
+    expect(await env('loose')).toBeUndefined();
+  });
+
+  test('with no Ferrets to ask, or one that fails, every ferret reaches the machine only', async () => {
+    for (const answer of [
+      undefined,
+      {
+        projectOf: async (): Promise<string | undefined> => {
+          throw new Error('unreadable');
+        },
+      },
+    ]) {
+      const { owner, env } = await world(answer);
+      await owner('API_KEY', 'machine-value-0001');
+      await owner('API_KEY', 'shop-value-0002', { scope: 'project', id: SHOP });
+      expect(await env('lead')).toBe('machine-value-0001');
+    }
+  });
+
+  test('plugin lists, the machine’s has() and the kernel’s resolver see the machine’s secrets only', async () => {
+    const { host, api, owner } = await world(projects);
+    await owner('API_KEY', 'machine-value-0001');
+    await owner('SHOP_ONLY', 'shop-value-0002', { scope: 'project', id: SHOP });
+
+    expect((await api.names()).map(secret => secret.name)).toEqual(['API_KEY']);
+    expect(await api.has('SHOP_ONLY')).toBe(false);
+    const resolver = host.provided(SecretResolverPort);
+    expect(await resolver.resolve('API_KEY')).toBe('machine-value-0001');
+    expect(await resolver.resolve('SHOP_ONLY')).toBeUndefined();
+    expect(await resolver.resolve(`project:${SHOP}:SHOP_ONLY`)).toBeUndefined();
+  });
+});
+
+describe('a ferret secret ends with the ferret, unless the owner keeps it', () => {
+  test('stopping removes it once; Keep survives; the project and machine values stay', async () => {
+    const { host, owner, env } = await world(projects);
+    await owner('API_KEY', 'machine-value-0001');
+    await owner('API_KEY', 'shop-value-0002', { scope: 'project', id: SHOP });
+    await owner('API_KEY', 'lead-value-0003', { scope: 'ferret', id: 'lead' });
+    await owner('KEPT_KEY', 'kept-value-0004', { scope: 'ferret', id: 'lead' });
+    const keep = await host.request('POST', '/v1/secrets/ferret:lead:KEPT_KEY/keep');
+    expect(keep.status).toBe(200);
+    const listed = async () =>
+      (await host.request('GET', '/v1/secrets')).json<{ secrets: { name: string; scope?: string; kept?: boolean }[] }>()
+        .secrets;
+    expect(
+      (await listed())
+        .filter(secret => secret.scope === 'ferret')
+        .map(secret => secret.name)
+        .sort(),
+    ).toEqual(['API_KEY', 'KEPT_KEY']);
+
+    host.emit(FerretsChanged, { ferret: 'lead', generation: 1, state: 'stopped' });
+    await new Promise(resolve => setTimeout(resolve, 50));
+
+    const left = await listed();
+    expect(left.filter(secret => secret.scope === 'ferret')).toEqual([
+      expect.objectContaining({ name: 'KEPT_KEY', kept: true }),
+    ]);
+    expect(await env('lead')).toBe('shop-value-0002');
+    expect(left.some(secret => secret.scope === 'project')).toBe(true);
+    expect(left.some(secret => secret.scope === undefined)).toBe(true);
+  });
+});

@@ -38,6 +38,50 @@ fy secret rm ANTHROPIC_API_KEY
 The same store is managed from the PWA under **Settings → this daemon → Secrets**: create, replace,
 delete, and see _that_ a secret exists with its name and when it last changed.
 
+## Scopes: machine, project, ferret
+
+A secret applies at one of three scopes, and **the narrower one wins**: ferret, then project, then machine. The same name
+in two scopes is two secrets; the Secrets screen says "Project value hides the machine value" on the row that stands in
+front of another.
+
+```bash
+printf %s "$KEY" | fy secret set STRIPE_KEY --project <project-id>   # ferrets started in that project
+printf %s "$KEY" | fy secret set STAGING_KEY --ferret <ferret-id>     # that one ferret; it ends with the ferret
+fy secret keep STAGING_KEY --ferret <ferret-id>                       # …unless you keep it
+fy secret rm STRIPE_KEY --project <project-id>
+```
+
+- **One store, one resolver.** A project's or a ferret's value rests in the SAME sealed document under a scoped key
+  (`project:<id>:NAME`, `ferret:<id>:NAME`); a machine name is `^[A-Z][A-Z0-9_]*$`, so a scoped key can never be taken for one,
+  and no plugin's `names()`, `has()` or minted-secret pattern reaches a scoped key (a name with a colon is never a machine
+  name). Every lookup by name — a `use` child's environment, the `${secret:NAME}` expansion of a ferret's launch
+  environment, the kernel's own-secret resolver and the outbound send — is `resolveSecret` (`core/vault/daemon/lib/secrets/resolve.ts`),
+  and a grep test (`scopes.test.ts`) fails when a path reads the vault without it.
+- **Which project: Ferrets' word, fixed at start.** The Vault asks Ferrets through the `secrets.ferret-projects` hook; Ferrets
+  answers from the ferret's record, whose `projectId` is stamped once when the ferret is born from who started it (a
+  sub-ferret carries its lead's; its terminals and jobs run under that ferret). A later folder change rewrites nothing.
+  The caller never supplies its own project. A ferret outside any project (`unfiled`), one Ferrets does not hold (an
+  archived record has left memory), an unreadable answer or no Ferrets at all reaches **the machine's secrets only** —
+  never another project's.
+- **Who may write: the owner.** `POST /v1/secrets` (with a `target`), `DELETE /v1/secrets/:name` (the scoped key) and
+  `POST /v1/secrets/:name/keep` are `secrets.configure` and refuse a ferret at every scope (`ownerOnly`); a ferret can only ask
+  (an input request). A ferret uses a secret by name in its OWN scopes only: its own, its project's and the machine's.
+- **A ferret secret ends with the ferret** (the change that moves it to `stopped` or `gone`, once), unless the owner tapped
+  **Keep** (`kept: true` on the entry beside its seal; nothing is opened to keep one, and replacing a kept value keeps it kept).
+  GAP: a ferret secret set for a ferret that has already ended stays until it is deleted; a stop the Vault did not see (a
+  daemon down at the time) is not swept until the ferret's next change.
+- **Running programs keep the value they started with**: a child gets its environment once, at exec; a rotation reaches the
+  next program only.
+- **What is masked.** Every scoped value is masked wherever any secret is, as `[redacted:NAME]` (the plain name: a mask never
+  says which project or ferret a value belonged to).
+- **Not scoped (declared).** The machine copy (`Copying secrets to another machine`) and a plugin's `VaultApi.names/has` see
+  the machine's secrets only; `authorizeFetch` and the kernel's resolver serve plugins, not ferrets, so they resolve the
+  machine's. The per-secret hosts and programs of the design (W2-3) are not built yet: the one place they attach is the
+  `Resolution` `resolveSecret` returns for each resolved secret.
+- **Audit.** A value that applied from a narrower scope than the machine is written to the security log by name and scope
+  (`secrets.used` with `detail.scope`; `secrets.changed` for a scoped put and Keep, `detail.action` `put` / `keep`); a scoped
+  delete's subject is the scoped key. Never a value.
+
 ## Why `use` instead of injecting into the agent
 
 The obvious design puts the secret in the agent's own environment. That is honest but weak: a

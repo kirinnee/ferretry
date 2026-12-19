@@ -31,6 +31,7 @@
 
 import {
   MAX_SECRET_USE_OUTPUT_BYTES,
+  type SecretScope,
   type SecretName,
   type SecretUseCommand,
   type SecretUseResult,
@@ -41,6 +42,7 @@ import { earnedRecipes, resolveChildEnvironment } from './policy.ts';
 import type { SecretChildRunner } from './types.ts';
 import { MaskSourceUnavailableError } from './mask-source.ts';
 import { namedMasks, NO_REDACTION, type Scrub, type TextRedactor } from './redaction.ts';
+import { lookupFor, type SecretCaller } from './resolve.ts';
 import type { SecretVault } from './vault.ts';
 
 /** Why a use was refused before anything ran. */
@@ -94,7 +96,12 @@ export class SecretUseService {
     }
   }
 
-  async run(request: SecretUseCommand): Promise<SecretUseResult> {
+  /** `caller` is who asked (a ferret and its project), so a name resolves in that caller's own scopes only. */
+  async run(
+    request: SecretUseCommand,
+    caller: SecretCaller = {},
+    noted?: (name: string, scope: SecretScope) => void,
+  ): Promise<SecretUseResult> {
     // A relative directory would run the child wherever this daemon happens to be, which is its own
     // state home. Refused rather than resolved: guessing here means running the caller's command
     // somewhere they did not name.
@@ -104,7 +111,7 @@ export class SecretUseService {
     const environment = resolveChildEnvironment(
       named,
       { ...earnedRecipes(await this.recipes.read(), named), ...request.env },
-      values,
+      lookupFor(values, caller, noted),
     );
     // Keep the injected snapshot even if the vault rotates during the child. It joins current,
     // contributed and typed values BEFORE any of them can rewrite the original output.

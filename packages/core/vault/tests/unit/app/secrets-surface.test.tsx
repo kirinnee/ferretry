@@ -54,7 +54,7 @@ const button = (root: ParentNode, label: string) =>
   );
 
 const dialog = () => q<HTMLElement>(document.body, '[role="dialog"]');
-const removals = (calls: readonly { route: string }[]) =>
+const removals = (calls: readonly { route: string; init?: unknown }[]) =>
   calls.filter(each => each.route === 'DELETE /v1/secrets/:name');
 
 describe('the Secrets page', () => {
@@ -346,6 +346,103 @@ describe('the Secrets page', () => {
     try {
       expect(q(mounted.container, '[data-testid="secrets-damaged"]').textContent).toContain('It is not empty');
       expect(mounted.container.querySelector('[data-testid="secrets-empty"]')).toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the Secrets page across scopes', () => {
+  const PROJECT = '11111111-1111-4111-8111-111111111111';
+  const at = { createdAt: CREATED, updatedAt: CHANGED };
+
+  /** One name on three layers, a ferret one the owner has not kept. */
+  function layered() {
+    let kept = false;
+    return recordingClient(async route => {
+      if (route === 'GET /v1/secrets')
+        return {
+          v: 1,
+          health: 'ready',
+          references: [],
+          secrets: [
+            { name: 'API_KEY', ...at },
+            { name: 'API_KEY', ...at, scope: 'project', scopeId: PROJECT, hides: ['machine'] },
+            {
+              name: 'API_KEY',
+              ...at,
+              scope: 'ferret',
+              scopeId: 'mxferret1',
+              hides: ['machine', 'project'],
+              ...(kept ? { kept: true } : {}),
+            },
+          ],
+        };
+      if (route === 'POST /v1/secrets/:name/keep') {
+        kept = true;
+        return { name: 'API_KEY', kept: true };
+      }
+      if (route === 'DELETE /v1/secrets/:name') return { name: 'API_KEY', removed: true };
+      throw new Error(`unexpected ${route}`);
+    });
+  }
+
+  it('shows each row’s layer and what it hides, one row per scope even for one name', async () => {
+    const { client } = layered();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const rows = [...mounted.container.querySelectorAll('[data-secret="API_KEY"]')];
+      expect(rows.map(row => row.getAttribute('data-secret-scope'))).toEqual(['machine', 'project', 'ferret']);
+      expect(rows[0]?.textContent).toContain('Machine');
+      expect(rows[1]?.textContent).toContain('Project 11111111');
+      expect(rows[1]?.textContent).toContain('Project value hides the machine value.');
+      expect(rows[2]?.textContent).toContain('Ferret value hides the machine and project value.');
+      // A narrower value is set with `fy secret set --project|--ferret`: only the machine's can be replaced here.
+      const replaces = [...mounted.container.querySelectorAll('button')].filter(each =>
+        (each.getAttribute('aria-label') ?? '').startsWith('Replace'),
+      );
+      expect(replaces).toHaveLength(1);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('Keep is offered on a ferret secret only, and sends that row’s own key', async () => {
+    const { client, calls } = layered();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      const keeps = [...mounted.container.querySelectorAll('button')].filter(each =>
+        (each.getAttribute('aria-label') ?? '').startsWith('Keep'),
+      );
+      expect(keeps).toHaveLength(1);
+      await click(must(keeps[0], 'keep'));
+      await settle();
+      expect(calls.find(call => call.route === 'POST /v1/secrets/:name/keep')?.init).toEqual({
+        params: { name: 'ferret:mxferret1:API_KEY' },
+      });
+      expect(mounted.container.textContent).toContain('Ferret mxferret · kept');
+      expect(
+        [...mounted.container.querySelectorAll('button')].some(each =>
+          (each.getAttribute('aria-label') ?? '').startsWith('Keep'),
+        ),
+      ).toBe(false);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+
+  it('Delete on a project row removes that scope’s value, never the machine’s of the same name', async () => {
+    const { client, calls } = layered();
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      await click(button(mounted.container, `Delete API_KEY (Project 11111111)`));
+      await settle();
+      await click(q(dialog(), '[data-secret-delete-confirm]'));
+      await settle();
+      expect(removals(calls).map(call => call.init)).toEqual([{ params: { name: `project:${PROJECT}:API_KEY` } }]);
     } finally {
       await mounted.unmount();
     }

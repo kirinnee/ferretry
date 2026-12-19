@@ -58,6 +58,7 @@ export * from './profile-secrets.ts';
 export * from './phone.ts';
 export * from './port.ts';
 export * from './sealed.ts';
+export * from './secret-scopes.ts';
 export * from './secret-wire.ts';
 export * from './echo-mask.ts';
 export * from './secrets.ts';

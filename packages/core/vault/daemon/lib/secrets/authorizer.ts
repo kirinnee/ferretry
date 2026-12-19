@@ -7,6 +7,7 @@ import {
   OutboundHttpRequestSchema,
   type SecretName,
 } from '../../../contract/index.ts';
+import { lookupFor, type SecretCaller } from './resolve.ts';
 import { SecretStoreError } from './types.ts';
 
 /** What the transport could observe (today's `speedups/ports.ts` `OutboundOutcome`). */
@@ -62,6 +63,7 @@ export class OutboundProviderAuthorizer {
     allowlist: readonly string[],
     asked: OutboundHttpRequest,
     credentialPlacement: CredentialPlacement = DEFAULT_PLACEMENT,
+    caller: SecretCaller = {},
   ): Promise<AuthorizedOutcome> {
     // What the caller passed is PARSED once into plain strings, numbers and records of our own, and only that copy is
     // checked and sent (S162): a getter, or an object standing in for the URL whose `toString` answers differently the
@@ -77,7 +79,9 @@ export class OutboundProviderAuthorizer {
 
     let value: string | undefined;
     try {
-      value = (await this.vault.values()).get(secretName)?.trim();
+      value = lookupFor(await this.vault.values(), caller)
+        .get(secretName)
+        ?.trim();
     } catch (error) {
       if (error instanceof SecretStoreError) return { kind: 'vault_damaged' };
       throw error;

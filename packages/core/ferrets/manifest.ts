@@ -1,6 +1,6 @@
 import { AgendaContext, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { Bearers, GatePort } from '@ferretry/core-gate/contract';
-import { VaultPort } from '@ferretry/core-vault/contract';
+import { SecretScopes, VaultPort } from '@ferretry/core-vault/contract';
 import { type ConfigDef, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
 import { definePlugin, panel, screen } from '@ferretry/kernel/manifest';
 import {
@@ -131,6 +131,8 @@ export default definePlugin({
     takes: [
       { hook: Bearers, key: 'ferret' },
       { hook: AgendaContext, key: 'ferrets' },
+      // The Vault asks which project a ferret was started in, to resolve project secrets for it (`SecretScopes`).
+      { hook: SecretScopes, key: 'ferrets' },
     ],
   },
   // Moves and forks (copying today's reach): a harness home is read through the read-only `harness-history` root, a

@@ -1,4 +1,4 @@
-import type { SecretList } from '../../contract/index.ts';
+import type { SecretList, SecretSummary } from '../../contract/index.ts';
 
 /** The sentence that has to be true, printed where a person will read it before trusting the store. */
 const SECRET_HONESTY =
@@ -6,6 +6,18 @@ const SECRET_HONESTY =
 
 function age(updatedAt: string, createdAt: string): string {
   return updatedAt === createdAt ? `set ${updatedAt}` : `changed ${updatedAt}`;
+}
+
+/** "project <id>  " or "ferret <id> (kept)  " before the age; the machine's secrets say nothing. */
+function layer(secret: SecretSummary): string {
+  if (secret.scope === undefined) return '';
+  return `${secret.scope} ${secret.scopeId ?? ''}${secret.kept === true ? ' (kept)' : ''}  `;
+}
+
+/** "  — hides the machine value": the wider values this one stands in front of. */
+function hidden(secret: SecretSummary): string {
+  if (secret.hides === undefined || secret.hides.length === 0) return '';
+  return `  — hides the ${secret.hides.join(' and ')} value`;
 }
 
 /**
@@ -25,7 +37,11 @@ export function renderSecretList(list: SecretList): string {
   lines.push(
     list.secrets.length === 0
       ? 'No secrets on this daemon.'
-      : list.secrets.map(secret => `  ${secret.name}  ${age(secret.updatedAt, secret.createdAt)}`).join('\n'),
+      : list.secrets
+          .map(
+            secret => `  ${secret.name}  ${layer(secret)}${age(secret.updatedAt, secret.createdAt)}${hidden(secret)}`,
+          )
+          .join('\n'),
   );
 
   const unresolved = list.references.filter(reference => !reference.resolved);

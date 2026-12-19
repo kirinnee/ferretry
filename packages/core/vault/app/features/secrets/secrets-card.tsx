@@ -19,7 +19,14 @@
 import './vault.css';
 import { ActionButton, Button, Dialog } from '@ferretry/app/ui';
 import { type FormEvent, useEffect, useId, useRef, useState } from 'react';
-import { MIN_SECRET_VALUE_LENGTH, type SecretList, SecretNameSchema } from '../../../contract/index.ts';
+import {
+  MACHINE_TARGET,
+  MIN_SECRET_VALUE_LENGTH,
+  scopedKey,
+  type SecretList,
+  SecretNameSchema,
+  type SecretSummary,
+} from '../../../contract/index.ts';
 import { AlertTriangle, KeyRound, Plus, RefreshCw, Trash2 } from '../../shell.tsx';
 import { SECRET_LIMIT, SECRET_MASK, SECRET_PROMISE } from './secrets-api.ts';
 
@@ -28,7 +35,30 @@ export interface SecretsCardProps {
   readonly busy?: string | null;
   readonly error?: string | null;
   readonly onPut: (name: string, value: string) => void | Promise<void>;
-  readonly onRemove: (name: string) => void | Promise<void>;
+  /** `key` is the machine name or a scoped key: the row's own, so a project's value is never mistaken for the machine's. */
+  readonly onRemove: (key: string) => void | Promise<void>;
+  readonly onKeep: (key: string) => void | Promise<void>;
+}
+
+/** The row's own key: the plain name for the machine, `project:<id>:NAME` or `ferret:<id>:NAME` for the others. */
+const rowKey = (secret: SecretSummary): string =>
+  scopedKey(
+    secret.scope === undefined || secret.scopeId === undefined
+      ? MACHINE_TARGET
+      : { scope: secret.scope, id: secret.scopeId },
+    secret.name,
+  );
+
+/** Which layer a row is on, short enough for a phone: "Machine", "Project 1111aaaa", "Ferret mx12ab". */
+function layerLabel(secret: SecretSummary): string {
+  if (secret.scope === undefined || secret.scopeId === undefined) return 'Machine';
+  return `${secret.scope === 'project' ? 'Project' : 'Ferret'} ${secret.scopeId.slice(0, 8)}`;
+}
+
+/** "Project value hides the machine value." — the wider values a narrower one stands in front of. */
+function hidesNote(secret: SecretSummary): string | undefined {
+  if (secret.hides === undefined || secret.hides.length === 0 || secret.scope === undefined) return undefined;
+  return `${secret.scope === 'project' ? 'Project' : 'Ferret'} value hides the ${secret.hides.join(' and ')} value.`;
 }
 
 /** Why a draft cannot be saved yet, or nothing. Kept beside the form so the button's disabled state and the message a
@@ -53,14 +83,15 @@ function WriteFailure({ error }: { readonly error: string | null }) {
   );
 }
 
-export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }: SecretsCardProps) {
+export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, onKeep }: SecretsCardProps) {
   const nameId = useId();
   const valueId = useId();
   const [name, setName] = useState('');
   // The field itself holds the value; this is only how much of it is typed, never what it says.
   const valueField = useRef<HTMLInputElement>(null);
   const [valueLength, setValueLength] = useState(0);
-  const held = list.secrets.map(secret => secret.name);
+  // Saving here writes the machine's value, so only the machine's names are ones it replaces.
+  const held = list.secrets.filter(secret => secret.scope === undefined).map(secret => secret.name);
   const problem = secretDraftProblem(name, valueLength, held);
   const ready =
     name.trim() !== '' &&
@@ -69,10 +100,13 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
     busy === null;
   const unresolved = list.references.filter(reference => !reference.resolved);
   // Delete asks first: this is the name being asked about, never its value (there is no value here to show).
-  const [asking, setAsking] = useState<string | null>(null);
+  const [asking, setAsking] = useState<SecretSummary | null>(null);
   const keepButton = useRef<HTMLButtonElement>(null);
-  const usesWords = `\${secret:${asking ?? ''}}`;
-  const usedBy = asking === null ? [] : list.references.filter(reference => reference.name === asking);
+  const usesWords = `\${secret:${asking?.name ?? ''}}`;
+  const usedBy =
+    asking === null || asking.scope !== undefined
+      ? []
+      : list.references.filter(reference => reference.name === asking.name);
   // The dialog lands on its own panel; the safe answer is the one under the cursor.
   useEffect(() => {
     if (asking !== null) keepButton.current?.focus();
@@ -139,11 +173,16 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
         <ul className="m-0 list-none p-0 [&>li+li]:border-t [&>li+li]:border-border" aria-label="Stored secrets">
           {list.secrets.map(secret => (
             <li
-              key={secret.name}
+              key={rowKey(secret)}
               className="flex flex-wrap items-center gap-x-3 gap-y-1 py-2"
               data-secret={secret.name}
+              data-secret-scope={secret.scope ?? 'machine'}
             >
               <span className="mono min-w-0 truncate text-ui font-medium text-fg">{secret.name}</span>
+              <span className="rounded-control bg-surface-2 px-2 py-0.5 text-meta font-medium text-faint">
+                {layerLabel(secret)}
+                {secret.kept === true ? ' · kept' : ''}
+              </span>
               {/* Not a placeholder for a value this browser holds — it holds none. */}
               <span
                 data-secret-mask=""
@@ -156,26 +195,45 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
                 {secret.updatedAt === secret.createdAt ? 'set' : 'changed'} {secret.updatedAt.slice(0, 10)}
               </span>
               <span className="ml-auto flex flex-wrap gap-2">
-                <button
-                  type="button"
-                  className="kt-btn min-h-[44px]"
-                  disabled={busy !== null}
-                  onClick={() => setName(secret.name)}
-                  aria-label={`Replace ${secret.name}`}
-                >
-                  <RefreshCw size={14} aria-hidden="true" /> Replace
-                </button>
+                {secret.scope === undefined && (
+                  <button
+                    type="button"
+                    className="kt-btn min-h-[44px]"
+                    disabled={busy !== null}
+                    onClick={() => setName(secret.name)}
+                    aria-label={`Replace ${secret.name}`}
+                  >
+                    <RefreshCw size={14} aria-hidden="true" /> Replace
+                  </button>
+                )}
+                {secret.scope === 'ferret' && secret.kept !== true && (
+                  <button
+                    type="button"
+                    className="kt-btn min-h-[44px]"
+                    disabled={busy !== null}
+                    onClick={() => void onKeep(rowKey(secret))}
+                    aria-label={`Keep ${secret.name} after the ferret ends`}
+                    title="A ferret's secret ends with the ferret unless you keep it"
+                  >
+                    Keep
+                  </button>
+                )}
                 <button
                   type="button"
                   className="kt-btn min-h-[44px]"
                   data-variant="danger"
                   disabled={busy !== null}
-                  onClick={() => setAsking(secret.name)}
-                  aria-label={`Delete ${secret.name}`}
+                  onClick={() => setAsking(secret)}
+                  aria-label={`Delete ${secret.name}${secret.scope === undefined ? '' : ` (${layerLabel(secret)})`}`}
                 >
                   <Trash2 size={14} aria-hidden="true" /> Delete
                 </button>
               </span>
+              {hidesNote(secret) !== undefined && (
+                <span className="basis-full text-meta text-muted" data-secret-hides="">
+                  {hidesNote(secret)}
+                </span>
+              )}
             </li>
           ))}
         </ul>
@@ -200,7 +258,7 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
       <Dialog
         open={asking !== null}
         onClose={() => setAsking(null)}
-        title={`Delete ${asking ?? ''}?`}
+        title={`Delete ${asking?.name ?? ''}${asking?.scope === undefined ? '' : ` (${layerLabel(asking)})`}?`}
         width="28rem"
         footer={
           <>
@@ -221,8 +279,8 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove }
               data-secret-delete-confirm=""
               onAction={async () => {
                 // The box stays open while the daemon answers, so the spinner and a refusal both show where it was pressed.
-                const name = asking;
-                if (name !== null) await onRemove(name);
+                const row = asking;
+                if (row !== null) await onRemove(rowKey(row));
                 setAsking(null);
               }}
             >

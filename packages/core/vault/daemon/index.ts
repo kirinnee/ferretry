@@ -17,8 +17,10 @@ import {
   OutboundHttpRequestSchema,
   RedactionSources,
   ProfileSecrets,
+  SecretScopes,
   SecretsChanged,
   type SecretName,
+  type SecretScope,
   SecretUseRequestSchema,
   type SecretUseCommand,
   type SecretUseRefusal,
@@ -61,6 +63,7 @@ import { type SecretCloneIdentitySource, SecretExportService, SecretImportServic
 import { HoldRegistry } from './lib/secrets/output-guard.ts';
 import { launchEnvironment } from './lib/secrets/policy.ts';
 import { VaultRedaction } from './lib/secrets/read-scope.ts';
+import { callerOf, lookupFor, type SecretCaller } from './lib/secrets/resolve.ts';
 import { DeclaredMaskSource } from './lib/secrets/mask-source.ts';
 import { combinedValues, SecretRedactor } from './lib/secrets/redaction.ts';
 import { savedRedaction } from './lib/secrets/saved-redaction.ts';
@@ -188,12 +191,35 @@ export default implementDaemon(manifest, {
       }
     };
 
+    // The project a ferret was started in, asked of Ferrets (which stamped it) and of nobody else. Absent, unavailable or
+    // throwing: no project, so the caller reaches the machine's secrets only (docs/secrets.md › Scopes).
+    const projectOf = async (ferret: string): Promise<string | undefined> => {
+      if (ctx.hooks.declaredProvider(SecretScopes, 'ferrets') === undefined) return undefined;
+      const provider = ctx.hooks.provider(SecretScopes, 'ferrets');
+      return provider === 'unavailable' ? undefined : await provider.projectOf(ferret);
+    };
+    const callerFor = async (ferret: string | undefined): Promise<SecretCaller> => await callerOf(ferret, projectOf);
+    // A name that resolved from a narrower scope than the machine is written to the security log by NAME and SCOPE, never a value.
+    const auditScope =
+      (action: string, event: 'secrets.used' | 'secrets.changed') =>
+      (name: string, scope: SecretScope): void => {
+        void ctx.needs.gate
+          .audit({
+            event: auditKind(event),
+            actor: { kind: 'host' },
+            subject: name,
+            outcome: 'succeeded',
+            detail: { action, scope },
+          })
+          .catch(() => undefined);
+      };
+
     const run = async (
       command: SecretUseCommand,
-      _ferret?: FerretId,
+      ferret?: FerretId,
     ): Promise<Result<SecretUseResult, SecretUseRefusal>> => {
       try {
-        return ok(await uses.run(command));
+        return ok(await uses.run(command, await callerFor(ferret), auditScope('use', 'secrets.used')));
       } catch (error) {
         if (error instanceof SecretUseError) return err(error.refusal);
         if (error instanceof UnknownSecretError) return err('unknown_secret');
@@ -207,11 +233,13 @@ export default implementDaemon(manifest, {
     const mintChildEnvironment = async (
       env: Readonly<Record<string, string>>,
       requester: string | undefined,
+      ferret: string | undefined,
       refuseSubscriptionLogin?: boolean,
     ): ReturnType<VaultApi['childEnvironment']> => {
       // ONE reading of the caller's object: the PATH judged for a secret reference is the PATH that is resolved.
       const asked: Readonly<Record<string, string>> = Object.freeze({ ...env });
-      const values = await vault.values();
+      // The ferret's own view: its ferret scope, its project's and the machine's, the narrowest winning.
+      const values = lookupFor(await vault.values(), await callerFor(ferret), auditScope('launch', 'secrets.used'));
       const resolved = launchEnvironment(asked, values);
       if (!resolved.ok) return err({ unknown: resolved.unknown });
       // Classify only inside the sealed Vault -> child path, regardless of variable or provider.
@@ -233,15 +261,17 @@ export default implementDaemon(manifest, {
       );
     };
     const childEnvironment = async (
-      _ferret: FerretId,
+      ferret: FerretId,
       env: Readonly<Record<string, string>>,
       refuseSubscriptionLogin?: boolean,
-    ): ReturnType<VaultApi['childEnvironment']> => await mintChildEnvironment(env, undefined, refuseSubscriptionLogin);
+    ): ReturnType<VaultApi['childEnvironment']> =>
+      await mintChildEnvironment(env, undefined, ferret, refuseSubscriptionLogin);
 
     // Kernel-only `${secret:NAME}` lookup: an unreadable store raises, answered as `unknown`.
     // No route, tool or other plugin receives this resolver.
     const secretResolver: SecretResolver = {
-      resolve: async name => (await vault.values()).get(name as SecretName),
+      // The kernel resolves a plugin's OWN configured secret: the machine's, whoever the plugin later serves.
+      resolve: async name => lookupFor(await vault.values(), {}).get(name),
     };
 
     // Its OWN sealed child path (secure-clip-1 fix1, P1-2): the sealed allowlist only, never the git/gh tool overlay.
@@ -445,8 +475,8 @@ export default implementDaemon(manifest, {
      */
     const apiFor = (needer: Needer): VaultApi => {
       // Every needer's handles name it as their requester (`searchPathOf`), the core ones included.
-      const ownChildEnvironment: VaultApi['childEnvironment'] = async (_ferret, env, refuseSubscriptionLogin) =>
-        await mintChildEnvironment(env, needer.id, refuseSubscriptionLogin);
+      const ownChildEnvironment: VaultApi['childEnvironment'] = async (ferret, env, refuseSubscriptionLogin) =>
+        await mintChildEnvironment(env, needer.id, ferret, refuseSubscriptionLogin);
       if (isCoreNeeder(needer)) return { ...full, childEnvironment: ownChildEnvironment };
       // The phone approval's reach is by name: the service that looks (Accounts) and the tools that raise (Browsers, Terminals).
       // Every other needer is handed none of it, so a plugin cannot read a page's number or the prompt of
@@ -574,7 +604,8 @@ export default implementDaemon(manifest, {
                   name => !mayUseSecret(needer, name) && !granted.has(name),
                 );
                 if (refused.length > 0) return err({ unknown: refused });
-                return await ownChildEnvironment('runtime-check' as FerretId, env);
+                // Not a ferret's start: the machine's secrets only.
+                return await mintChildEnvironment(env, needer.id, undefined);
               },
             }
           : {}),
@@ -583,7 +614,17 @@ export default implementDaemon(manifest, {
 
     return {
       routes: {
-        ...secretRouteHandlers({ directory, references: recipes, uses, imports, exports, changed }),
+        ...secretRouteHandlers({
+          directory,
+          references: recipes,
+          uses,
+          imports,
+          exports,
+          changed,
+          callerFor,
+          projectOf,
+          scopeNoted: auditScope,
+        }),
         ...inputs.routes,
       },
       tools: { ...inputs.tools },
@@ -599,9 +640,14 @@ export default implementDaemon(manifest, {
       },
       subscribers: {
         'ferrets.changed': async ({ ferret, state, gone }) => {
+          const wasEnded = await ferretEnded(ferret as FerretId);
           if (gone === true) ferretStates.set(ferret, 'gone');
           else if (state !== undefined) ferretStates.set(ferret, state);
-          if (await ferretEnded(ferret as FerretId)) await inputs.service.sessionEnded(ferret);
+          if (await ferretEnded(ferret as FerretId)) {
+            await inputs.service.sessionEnded(ferret);
+            // A ferret's own secrets end with it, except the ones the owner kept. Once, on the change that ends it.
+            if (!wasEnded && (await directory.dropFerret(ferret)) > 0) changed();
+          }
         },
         // The owner's dismissal of an input card ends its request: a wake-up only, the truth is the answers feed.
         'asks.v2.changed': async () => await inputs.drainAnswers(),

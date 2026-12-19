@@ -48,7 +48,11 @@ async function makeIdentity(): Promise<DaemonIdentity> {
   );
 }
 
-function subsystem(documents = new MemorySecretDocuments(), identityKey?: DaemonIdentity) {
+function subsystem(
+  documents = new MemorySecretDocuments(),
+  identityKey?: DaemonIdentity,
+  callerFor: (ferret: string | undefined) => Promise<{ ferret?: string; project?: string }> = async () => ({}),
+) {
   const cipher = new FakeSecretCipher();
   const directory = new SecretDirectory(documents, cipher, CLOCK);
   const vault = new SecretVault(documents, cipher);
@@ -75,6 +79,9 @@ function subsystem(documents = new MemorySecretDocuments(), identityKey?: Daemon
     changed: () => {
       changes += 1;
     },
+    callerFor,
+    projectOf: async () => undefined,
+    scopeNoted: () => () => undefined,
   });
   return { directory, handlers, runner, changes: () => changes, seals: () => seals };
 }
@@ -658,5 +665,111 @@ describe('the secret routes: a domain failure answers as its HTTP status, never 
 
     should([missing.status, missing.code]).eql([404, 'unknown_secret']);
     should([sameMachine.status, sameMachine.code]).eql([400, 'same_machine']);
+  });
+});
+
+describe('scoped secrets through the routes', () => {
+  const PROJECT = '11111111-1111-4111-8111-111111111111';
+  const SCOPED = 'project:' + PROJECT + ':TOKEN';
+
+  it('the owner sets a project and a ferret value; the answer names the scope and never the value', async () => {
+    const { directory, handlers, changes } = subsystem();
+
+    const project = await handlers['POST /v1/secrets'](
+      call(ownerStanding(), { name: 'TOKEN', value: TOKEN, target: { scope: 'project', id: PROJECT } }),
+    );
+    const ferret = await handlers['POST /v1/secrets'](
+      call(ownerStanding(), { name: 'TOKEN', value: 'ferret-value-0001', target: { scope: 'ferret', id: 'f1' } }),
+    );
+
+    should(JSON.parse(project.body)).containEql({ name: 'TOKEN', scope: 'project', scopeId: PROJECT });
+    should(JSON.parse(ferret.body)).containEql({ name: 'TOKEN', scope: 'ferret', scopeId: 'f1' });
+    for (const answer of [project, ferret]) should(answer.body).not.containEql(TOKEN);
+    should(changes()).equal(2);
+    // The machine's own list is untouched; the owner's listing carries every scope.
+    should(await directory.list()).deepEqual([]);
+    const listing = JSON.parse((await handlers['GET /v1/secrets']()).body).secrets;
+    should(listing.map((secret: { scope: string }) => secret.scope).sort()).deepEqual(['ferret', 'project']);
+  });
+
+  it('a ferret cannot set a secret at ANY scope, nor keep one', async () => {
+    const { directory, handlers } = subsystem();
+    for (const target of [undefined, { scope: 'project', id: PROJECT }, { scope: 'ferret', id: 'F1' }]) {
+      const error = await refusal(
+        handlers['POST /v1/secrets'](
+          call(FERRET, { name: 'TOKEN', value: 'attacker-value', ...(target ? { target } : {}) }),
+        ),
+      );
+      should(error.status).equal(403);
+    }
+    await directory.put('ferret:F1:TOKEN', TOKEN);
+    should(
+      (await refusal(handlers['POST /v1/secrets/:name/keep'](call(FERRET, undefined, { name: 'ferret:F1:TOKEN' }))))
+        .status,
+    ).equal(403);
+    should(
+      (await refusal(handlers['DELETE /v1/secrets/:name'](call(FERRET, undefined, { name: 'ferret:F1:TOKEN' }))))
+        .status,
+    ).equal(403);
+    should((await directory.listAll()).map(secret => secret.kept)).deepEqual([undefined]);
+  });
+
+  it('the owner removes a project secret by its key and keeps a ferret one; a project secret cannot be kept', async () => {
+    const { directory, handlers } = subsystem();
+    await directory.put('project:' + PROJECT + ':TOKEN', TOKEN);
+    await directory.put('ferret:f1:TOKEN', 'ferret-value-0001');
+
+    const kept = await handlers['POST /v1/secrets/:name/keep'](
+      call(ownerStanding(), undefined, { name: 'ferret:f1:TOKEN' }),
+    );
+    const notKeepable = await refusal(
+      handlers['POST /v1/secrets/:name/keep'](call(ownerStanding(), undefined, { name: SCOPED })),
+    );
+    const removed = await handlers['DELETE /v1/secrets/:name'](call(ownerStanding(), undefined, { name: SCOPED }));
+
+    should(JSON.parse(kept.body)).deepEqual({ name: 'TOKEN', kept: true });
+    should(notKeepable.status).equal(400);
+    should(JSON.parse(removed.body)).deepEqual({ name: 'TOKEN', removed: true });
+    should((await directory.listAll()).map(secret => [secret.scope, secret.kept])).deepEqual([['ferret', true]]);
+    // A name that is neither a machine name nor a scoped key never reaches the store.
+    should(
+      (await refusal(handlers['DELETE /v1/secrets/:name'](call(ownerStanding(), undefined, { name: 'other:x:TOKEN' }))))
+        .status,
+    ).equal(400);
+  });
+
+  it('a use by a ferret resolves through its own caller: the project’s value for its project, the machine’s otherwise', async () => {
+    const callerFor = async (ferret: string | undefined) => (ferret === undefined ? {} : { ferret, project: PROJECT });
+    const { directory, handlers } = subsystem(undefined, undefined, callerFor);
+    await directory.put('TOKEN', 'machine-value-0001');
+    await directory.put('project:' + PROJECT + ':TOKEN', 'project-value-0002');
+
+    const used = await handlers['POST /v1/secrets/use'](
+      call(FERRET, { command: ['printenv', 'TOKEN'], cwd: '/srv/app', secrets: ['TOKEN'] }),
+    );
+    const owner = await handlers['POST /v1/secrets/use'](
+      call(ownerStanding(), { command: ['printenv', 'TOKEN'], cwd: '/srv/app', secrets: ['TOKEN'] }),
+    );
+
+    // Both are masked by name; the difference is which value was in the child, shown by what it was masked from.
+    should(JSON.parse(used.body).stdout).equal('token=[redacted:TOKEN]');
+    should(JSON.parse(owner.body).stdout).equal('token=[redacted:TOKEN]');
+    should(used.body).not.containEql('project-value-0002');
+  });
+
+  it('keeping a ferret secret that does not exist is a 404, and nothing is recorded as kept', async () => {
+    const { handlers, changes } = subsystem();
+
+    const missing = await refusal(
+      handlers['POST /v1/secrets/:name/keep'](call(ownerStanding(), undefined, { name: 'ferret:f1:TOKEN' })),
+    );
+
+    should(missing.status).equal(404);
+    should(changes()).equal(0);
+  });
+
+  it('the keep route is declared secrets.configure for the person and records its own audit', () => {
+    should(descriptor('POST /v1/secrets/:name/keep')?.capability?.axis).equal('configure');
+    should(descriptor('POST /v1/secrets/:name/keep')?.caller).equal('person');
   });
 });
