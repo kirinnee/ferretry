@@ -16,6 +16,8 @@ export interface FakeProjectsOptions {
   readonly newId?: () => string;
   /** What a project's settings say about a ferret merging, by project id; absent = `ask`. */
   readonly mergeConsent?: Readonly<Record<string, MergeConsentSetting>>;
+  /** The home profile a project's settings name, by project id; absent = none (the machine's default profile). */
+  readonly homeProfiles?: Readonly<Record<string, string>>;
 }
 
 const uuidFor = (n: number): string => `00000000-0000-4000-8000-${n.toString(16).padStart(12, '0')}`;
@@ -65,6 +67,7 @@ export function fakeProjects(options: FakeProjectsOptions = {}): ProjectsApi {
       return removed === undefined ? err({ code: 'not_found', message: `no project ${id}` }) : ok(removed);
     },
     mergeConsent: async id => options.mergeConsent?.[id] ?? 'ask',
+    homeProfileOf: async id => options.homeProfiles?.[id],
   };
 }
 

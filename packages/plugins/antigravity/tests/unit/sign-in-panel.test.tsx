@@ -88,13 +88,13 @@ describe('the Antigravity sign-in panel', () => {
     await settle();
     expect(f.calls).toEqual(['cancel']);
   });
-  it('signed in says Ferrets can’t use it yet, never "Ready", and tells the page once', async () => {
+  it('signed in offers starting a ferret and tells the page once', async () => {
     const f = fakeApi({ state: 'signed-in' });
     let told = 0;
     view = await mount(<AntigravitySignInPanel api={f.api} onSignedIn={() => (told += 1)} />);
     await settle();
     expect(text()).toContain(SIGNED_IN_WORDS);
-    expect(text()).toContain('Ferrets can’t use it yet');
+    expect(text()).toContain('Start an Antigravity ferret to use it');
     expect(text()).not.toContain('Ready');
     expect(told).toBe(1);
   });

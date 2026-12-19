@@ -74,6 +74,14 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
   },
   {
     method: 'PATCH',
+    path: '/v1/pair/devices/:deviceId/unlock',
+    event: 'grants.changed',
+    subject: 'deviceId',
+    subjectIsDevice: true,
+    detail: { scope: 'device-unlock' },
+  },
+  {
+    method: 'PATCH',
     path: '/v1/security',
     event: 'security.changed',
     fixedSubject: 'security-settings',
@@ -287,6 +295,15 @@ export const AUDITED_ROUTES: readonly AuditedRouteRule[] = [
     // The Security log shows a record's detail, not its subject: the name is also here, as a put's is.
     responseNames: 'name',
     detail: { action: 'delete' },
+  },
+  {
+    method: 'PUT',
+    path: '/v1/secrets/:name/limits',
+    event: 'secrets.changed',
+    subject: 'name',
+    // The Security log shows a record's detail, not its subject: the name is also here. Host and program names are not told.
+    responseNames: 'name',
+    detail: { action: 'limits' },
   },
   // Accounts and sign-ins (docs/secrets.md) are the same store: every change is kept, by handle or sign-in id only.
   // The default account for a place: the subject is the file, never the place or the account (a place can be a folder).

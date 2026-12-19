@@ -5,6 +5,7 @@
  */
 import type { ReviewTag } from '../../../contract/index.ts';
 import type { Result } from '@ferretry/std';
+import type { TripAsk } from './breaker.ts';
 import type { ChecksRead, RequiredChecks } from '@ferretry/plugin-pulls/contract';
 
 /** What the runner reads of a make task: only what it decides on. */
@@ -43,8 +44,22 @@ export interface RoundBoard {
     /** The digest of the approved spec the pass was judged under: the Board refuses a move for a spec that is not current. */
     spec: string,
   ): Promise<{ readonly moved: true } | { readonly moved: false; readonly reason: string }>;
+  /**
+   * A breaker trip moves the task to `stalled` (over its rounds) or `failed` (the deadline passed): the Board's stage move (E2).
+   * `moved: false` says why not; the lead is told, and it is never a failed judgement.
+   */
+  stage(
+    task: string,
+    stage: 'stalled' | 'failed',
+    reason: string,
+  ): Promise<{ readonly moved: true } | { readonly moved: false; readonly reason: string }>;
   /** A note on the task's history, written as `by` (the lead, who holds the task). Best effort: a refused note is not a failed round. */
   note(task: string, by: string, text: string): Promise<void>;
+}
+
+/** The owner's Inbox: ONE item per key, however often it is raised. A refusal throws, so the outbox row is tried again. */
+export interface RoundInbox {
+  raise(ask: TripAsk): Promise<void>;
 }
 
 /** Where a role's ferret stands, in the words the runner decides on. */

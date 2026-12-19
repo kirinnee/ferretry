@@ -70,9 +70,21 @@ export interface GhRunnerDeps {
   /** A ferret's own work folder (real path, as Ferrets resolves it); `undefined` when it cannot be placed. */
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
   readonly audit: (draft: AuditDraft) => Promise<void>;
+  /**
+   * `PullsPort.mergeOrder` (#3576): why this pull request must wait for an earlier repo's PR of the same card (the project's
+   * repo order), or `undefined`. Rejects when Board cannot be read: the merge is then not made. Absent when the PR tool is
+   * off, and then nothing here knows the order (a declared gap: docs/board.md).
+   */
+  readonly mergeOrder?: (
+    repo: { readonly owner: string; readonly name: string },
+    number: number,
+  ) => Promise<string | undefined>;
   /** `PullsPort.poke` (P10): after a merge this tool ran, look at the repository now. Absent when the PR tool is off. Best effort. */
   readonly poke?: (request: PokeRequest) => Promise<unknown>;
 }
+
+/** Why a ferret's merge was refused, in one word for the audit line: consent's reasons, and the project's repo order. */
+type Reason = MergeRefusal | 'repo-order';
 
 const plain = (path: string): string => (path.length > 1 ? path.replace(/\/+$/u, '') : path);
 const inside = (root: string, folder: string): boolean =>
@@ -305,7 +317,7 @@ export class GhRunner {
       readonly repo: string | undefined;
     },
   ): Promise<Gate> {
-    const no = (sentence: string, reason?: MergeRefusal): Gate => ({
+    const no = (sentence: string, reason?: Reason): Gate => ({
       ok: false,
       sentence,
       ...(reason === undefined ? {} : { reason }),
@@ -384,6 +396,17 @@ export class GhRunner {
         return no(
           '--auto would let GitHub merge later, after the owner may have taken consent back, so a ferret never uses it. Run it without --auto and it merges now, or ask the owner.',
         );
+      // The project's repo order comes before consent: a ferret is never asked for (or given) a yes to merge a pull request
+      // that must wait, and the sentence names the one it waits on. A board that cannot be read is no yes either.
+      try {
+        const held = await this.deps.mergeOrder?.({ owner, name }, number as number);
+        if (held !== undefined) return no(held, 'repo-order');
+      } catch {
+        return no(
+          "Ferretry could not check the project's repo order just now, so it was not merged. Try again in a moment.",
+          'repo-order',
+        );
+      }
       const verdict = await this.deps.consent.decide(target, { standingOnly: act.kind === 'api' });
       if (!verdict.allowed) return no(verdict.sentence, verdict.reason);
       // A session grant keeps the head the caller says it reviewed as a PRECONDITION: a PR that moved on since is never
@@ -494,7 +517,7 @@ type Gate =
       readonly source?: MergeConsentSource;
       readonly target?: MergeTarget;
     }
-  | { readonly ok: false; readonly sentence: string; readonly reason?: MergeRefusal };
+  | { readonly ok: false; readonly sentence: string; readonly reason?: Reason };
 
 const REPO_PART = /^[A-Za-z0-9._-]{1,100}$/u;
 const OPEN_ONLY = 'That pull request is not open, so there is nothing to merge.';
