@@ -36,6 +36,8 @@ export interface RegisterPorts {
   readonly identity: {
     readonly exists: () => boolean;
     readonly path: string;
+    /** Makes and checks the key directory. Called before the code leaves, so a directory that cannot hold the key never spends it. */
+    readonly prepare: () => void;
     readonly save: (identity: WorkerIdentity) => void;
   };
   readonly machineName: string;
@@ -64,6 +66,7 @@ export function readWorkerLink(text: string): ReturnType<typeof parsePairingFrag
 export async function register(link: string, ports: RegisterPorts): Promise<string> {
   const seed = readWorkerLink(link);
   if (ports.identity.exists()) throw new KeyFileError(alreadyRegistered(ports.identity.path));
+  ports.identity.prepare();
 
   const relay = await ports.discoverRelay();
   if (relay.kind !== 'available') {

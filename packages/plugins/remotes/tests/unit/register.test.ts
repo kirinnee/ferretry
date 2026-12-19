@@ -36,7 +36,12 @@ function ports(over: Partial<RegisterPorts> = {}): { ports: RegisterPorts; saved
       },
       newKey: async () => ({ publicKey: 'cHVi', privateKey: 'KEY-SECRET', handle: { algorithm: 'Ed25519' } as never }),
       appSession: () => 'B'.repeat(22),
-      identity: { exists: () => false, path: '/k/identity.json', save: identity => void saved.push(identity) },
+      identity: {
+        exists: () => false,
+        path: '/k/identity.json',
+        prepare: () => undefined,
+        save: identity => void saved.push(identity),
+      },
       machineName: 'build box',
       now: () => new Date('2026-12-19T09:00:00.000Z'),
       ...over,
@@ -92,7 +97,9 @@ describe('registering', () => {
   });
 
   test('refuses to register twice, before it dials anything', async () => {
-    const run = ports({ identity: { exists: () => true, path: '/k/identity.json', save: () => undefined } });
+    const run = ports({
+      identity: { exists: () => true, path: '/k/identity.json', prepare: () => undefined, save: () => undefined },
+    });
     expect(await sentence(register(LINK, run.ports))).toContain('already has a key at /k/identity.json');
     expect(run.pairs).toEqual([]);
   });
@@ -145,6 +152,7 @@ describe('registering', () => {
       identity: {
         exists: () => false,
         path: '/k/identity.json',
+        prepare: () => undefined,
         save: () => {
           throw new KeyFileError('Cannot save the key to /k/identity.json: disk full');
         },
@@ -153,5 +161,22 @@ describe('registering', () => {
     const said = await sentence(register(LINK, run.ports));
     expect(said).toContain('disk full');
     expect(said).toContain('The daemon DID register this machine');
+  });
+});
+
+describe('the key directory is checked before the code leaves', () => {
+  test('a directory that cannot hold the key never spends the code', async () => {
+    const run = ports({
+      identity: {
+        exists: () => false,
+        path: '/k/identity.json',
+        prepare: () => {
+          throw new KeyFileError('Cannot create /k to keep the key in: read-only file system');
+        },
+        save: () => undefined,
+      },
+    });
+    expect(await sentence(register(LINK, run.ports))).toContain('read-only file system');
+    expect(run.pairs).toEqual([]);
   });
 });

@@ -30,3 +30,12 @@ async function handleFromPkcs8(
 ): Promise<PrivateKeyHandle> {
   return crypto.deviceKeyHandle(await subtle.importKey('pkcs8', pkcs8, { name: 'Ed25519' }, false, ['sign']));
 }
+
+/** The non-extractable signing handle for a stored private key (PKCS#8, base64url): what `fyw run` proves each session with. */
+export async function deviceKeyHandle(
+  subtle: SubtleCrypto,
+  crypto: WebCryptoRelayCrypto,
+  privateKey: string,
+): Promise<PrivateKeyHandle> {
+  return await handleFromPkcs8(subtle, crypto, fromBase64Url(privateKey));
+}

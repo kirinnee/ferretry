@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmodSync, mkdirSync, mkdtempSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, mkdtempSync, readdirSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import {
@@ -7,7 +7,9 @@ import {
   KeyFileError,
   keyDirectory,
   loadIdentity,
+  prepareDirectory,
   saveIdentity,
+  stagePendingIdentity,
   WORKER_BIN,
   type WorkerIdentity,
 } from '../../agent/key-file.ts';
@@ -99,5 +101,44 @@ describe('the worker key file', () => {
     expect(keyDirectory({ XDG_CONFIG_HOME: '/x', HOME: '/h' })).toBe(`/x/${WORKER_BIN}`);
     expect(keyDirectory({ HOME: '/h' })).toBe(`/h/.config/${WORKER_BIN}`);
     expect(refusal(() => keyDirectory({}))).toContain('HOME');
+  });
+});
+
+describe('what the key file refuses and cleans up', () => {
+  test('a file or directory owned by someone else is refused, with its path', () => {
+    const directory = fresh();
+    saveIdentity(directory, identity);
+    const me = process.getuid?.() ?? 0;
+    expect(loadIdentity(directory, me)?.deviceId).toBe(identity.deviceId);
+    const said = refusal(() => loadIdentity(directory, me + 1));
+    expect(said).toContain('belongs to another user');
+    expect(said).toContain(directory);
+    expect(said).not.toContain(SECRET);
+  });
+
+  test('a save that fails leaves no temporary key file behind', () => {
+    const directory = fresh();
+    saveIdentity(directory, identity);
+    expect(refusal(() => saveIdentity(directory, identity))).toContain('already has a key');
+    // A replacement that cannot be put in place (its name is a directory) removes the key it had written.
+    mkdirSync(join(directory, 'identity.pending.json'));
+    expect(() => stagePendingIdentity(directory, identity)).toThrow(KeyFileError);
+    expect(readdirSync(directory).sort()).toEqual(['identity.json', 'identity.pending.json']);
+  });
+
+  test('a leftover temporary file of an earlier crash does not block the next save', () => {
+    const directory = fresh();
+    mkdirSync(directory, { mode: 0o700 });
+    writeFileSync(join(directory, `identity.json.${process.pid}.tmp`), 'stale');
+    saveIdentity(directory, identity);
+    expect(loadIdentity(directory)?.deviceId).toBe(identity.deviceId);
+  });
+
+  test('preparing the directory makes it 0700 and refuses one others can read', () => {
+    const directory = fresh();
+    prepareDirectory(directory);
+    expect(statSync(directory).mode & 0o777).toBe(0o700);
+    chmodSync(directory, 0o755);
+    expect(refusal(() => prepareDirectory(directory))).toContain('can be read by other users');
   });
 });
