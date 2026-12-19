@@ -1921,6 +1921,39 @@ as a call error, never ignored), and the answer is one of three, holding names a
   just-in-time yes does not itself type the password: with no standing rule the owner's input request is the `waiting` answer. The two meet when
   the standing rules are removed (W1-12).
 
+### A stopped sign-in shows a picture
+
+Design: [Signing in](https://ferretry-secrets.pages.dev/sign-in/) ("Stuck?"; W1-17). When the machine's own window (above) stops, the
+owner gets **ONE request** in the Requests modal and the window stays open until it settles. The stops are the ones Browsers already
+makes: a screen the reader cannot read (`unknown`), a step the account holds nothing for, a consent screen asking for more than the recipe
+recorded, and a host the recipe is not bound to (`host`).
+
+- **What the request shows.** The header line (ferret · account · site · profile), the step in the owner's words, and the machine's own sentence
+  for why. Every word is a fact the daemon holds or a fixed sentence the machine wrote: never page text, never the ask's text.
+- **The picture is the machine's, masked, and held in memory.** Browsers takes it through the ordinary picture act (so the act runner
+  refuses it while a value is held and the capture paints over every box that holds a secret before a byte leaves the worker) and
+  hands it to Accounts with the stop. It rests in Accounts' memory while the request is open, is read only by the owner's own screen
+  (`GET /v1/sign-in-stops`), and is dropped the moment the request settles (an answer, the clock, the ferret ending). It is never written,
+  logged or sent to a ferret. No picture (the act was refused or failed) still raises the request, saying so.
+- **Two answers**, `POST /v1/sign-in-stops/:id/answer` with `{ choice }` and nothing else (`secrets.use`, a person's route; a ferret's
+  credential is `owner_only`):
+  - **I'll finish it** → the machine's window is handed to the owner ("your turn here"). When it is handed back the recovery reads
+    the page again and logs a sign-back-in only on the identity observer's fresh proof, as every sign-in does. A page that still shows a wall
+    is not logged, and a second stop in the same run is never a second request.
+  - **Stop** → the window closes and **the ferret is told once** (Asks `tell`, sent once per stop): the owner stopped it, nothing more was
+    typed or pressed, do not retry on your own.
+- **One request per stop.** The request is a task under `accounts.sign-in-stop:<ss_…>`; the id is the whole key. The ferret's own call
+  was answered `waiting` with that request id (`sign_in`), so it waits with `input_wait`.
+- **Only the machine's own window.** A page a ferret holds (no cleared sign-in) keeps the old hand-over and sentence. Where Accounts
+  cannot raise the request (no Asks, an error) the stop is what it was before: the page is handed over and the ferret is told.
+- **The owner not answering.** After 30 minutes the window closes and the ferret is told. A restart closes every stop request
+  (`source-gone`): its window died with it. A ferret that ends settles its request as gone and tells nobody. The Warden counts a ferret
+  with an open stop as waiting on the owner.
+- **GAP: "finish by hand" does not record the owner's steps as a recipe.** The design's proposed "Ferretry records your steps" is not built;
+  the owner's steps are not read. The recipe order the machine read is still proposed to the owner as before (W1-16).
+- **GAP: the mask is the capture's own.** It paints the boxes the capture can scan; a page that draws a secret as an image or canvas is not
+  masked by it, which is why the picture goes to the owner alone and is never kept.
+
 ### Kinds of account
 
 Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#kinds) (W3-1, part 1: the daemon and the contract; the list, tags,

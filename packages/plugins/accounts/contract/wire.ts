@@ -46,6 +46,10 @@ export const SealedNameSchema = z.string().regex(/^L[0-9A-F]{24}_(?:PASSWORD|TOT
 export const PhoneApprovalIdSchema = z
   .string()
   .regex(/^pa_[0-9a-f]{24}$/u, 'a phone approval id is pa_ and 24 hex digits');
+/** A stopped sign-in's request (W1-17): `ss_` and 24 hex digits. */
+export const SignInStopIdSchema = z
+  .string()
+  .regex(/^ss_[0-9a-f]{24}$/u, 'a stopped sign-in id is ss_ and 24 hex digits');
 export const PlanIdSchema = z.string().regex(/^[0-9a-f]{32}$/u);
 
 // ─── places ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -176,6 +180,8 @@ export const SignInApprovalRefSchema = z.discriminatedUnion('kind', [
     profile: z.string().regex(/^[a-z][a-z0-9-]{0,31}$/u),
     root: SignInIdSchema,
   }),
+  /** A stopped sign-in (W1-17): the machine's window stopped and the owner has one request with a picture. Names its id only. */
+  z.strictObject({ kind: z.literal('sign-in-stop'), stop: SignInStopIdSchema }),
   /** A staged 2FA seed waiting for the owner's passkey (S101): the stage alone, never the account. */
   z.strictObject({ kind: z.literal('two-factor-seed'), stage: TwoFactorStageIdSchema }),
 ]);

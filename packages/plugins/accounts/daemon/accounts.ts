@@ -46,6 +46,7 @@ import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
 import { ProfileLoginLock } from './lib/profile-login-lock.ts';
 import { IdentityRecovery } from './lib/recovery.ts';
 import { ChainAuthority } from './lib/sign-in-grants/chain.ts';
+import type { SignInStops } from './lib/sign-in-stop/service.ts';
 import { AUDIT } from '../contract/policy.ts';
 import { LoginDirectory } from './lib/logins.ts';
 import type { AccountSealedStore } from './lib/seal.ts';
@@ -81,6 +82,8 @@ export interface AccountsCore {
   readonly switchOf: (account: AccountId) => AccountSwitch;
   /** What already approved authority covers a provider press in recovery; the grants attach once they are built. */
   readonly chain: ChainAuthority;
+  /** The stopped-sign-in requests (W1-17): the guide raises through it once half b has built it. */
+  readonly stops: { current: SignInStops | undefined };
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -288,10 +291,12 @@ export function buildAccounts(
   });
   // Told to Browsers once everything is up (W-124 U7): which identity a site lives in, and the next step of a login page.
   const chain = new ChainAuthority();
+  const stops: { current: SignInStops | undefined } = { current: undefined };
   const recovery = new IdentityRecovery({
     links,
     accounts,
     chainCovered: async ask => await chain.covers(ask),
+    stopped: async ask => await stops.current?.raise(ask),
     signedIn: async ask => identities.signedIn(ask),
     proposeSteps: async ask => {
       await recipes()?.propose?.(ask.ferret, { signIn: ask.signIn }, ask.recipe, STEPS_WHY, undefined, ask.steps);
@@ -338,6 +343,7 @@ export function buildAccounts(
     signInApproval: () => signInApprovalStrength(inEffect()),
     switchOf: account => defaults.switchOf(account),
     chain,
+    stops,
     ...(vault === undefined ? {} : { vault }),
   };
   return {

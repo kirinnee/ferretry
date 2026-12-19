@@ -62,9 +62,14 @@ import { JustInTimeGrants } from './lib/just-in-time/service.ts';
 import { signInGrantRoutes } from './lib/runtime/mounts/sign-in-grants.ts';
 import { routeHandlers } from './lib/http/routes.ts';
 import { JustInTimeLedger } from './lib/just-in-time/ledger.ts';
+import { AsksSignInStopNotifier } from './adapters/sign-in-stop/notifier.ts';
+import { signInStopRoutes } from './lib/runtime/mounts/sign-in-stops.ts';
+import { SignInStops } from './lib/sign-in-stop/service.ts';
+import type { SignInStopId } from '../contract/routes/index.ts';
 import {
   JustInTimeGrantAsksAdapter,
   PhoneApprovalAsksAdapter,
+  SignInStopAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
   SignInRuleSuggestionAsksAdapter,
@@ -261,6 +266,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     schedule: { onceAfterStart: true },
     run: async () => justInTime.closeOrphans(),
   });
+  // A stopped sign-in's request left open before a restart can never be answered (its window died with it): close it as source-gone.
+  kernel.jobs.add({
+    id: 'accounts.sign-in-stop-orphans',
+    schedule: { onceAfterStart: true },
+    run: async () => stops.closeOrphans(),
+  });
   kernel.jobs.add({
     id: 'accounts.sweep-stages',
     schedule: { every: SWEEP_EVERY },
@@ -270,10 +281,26 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       suggestions.sweep();
       rules.sweep();
       justInTime.sweep();
+      await stops.sweep().catch(() => undefined);
       await rules.sweepRules().catch(() => undefined);
     },
   });
 
+  // A STOPPED SIGN-IN (W1-17): one request with the machine's picture; the picture lives in this memory until the request settles.
+  const stops = new SignInStops({
+    asks: new SignInStopAsksAdapter(asks, ctx.needs.asks),
+    notifier: new AsksSignInStopNotifier(ctx.needs.asks),
+    accountOf: async signIn => {
+      const listing = await accounts.list();
+      const account = listing.accounts.find(
+        each => each.id === listing.signIns.find(item => item.id === signIn)?.account,
+      );
+      return account === undefined ? undefined : { id: account.id, label: account.label };
+    },
+    nowMs: () => kernel.clock.nowMs(),
+    ids: () => `ss_${randomUUID().replaceAll('-', '').slice(0, 24)}` as SignInStopId,
+  });
+  core.stops.current = stops;
   const justInTime = new JustInTimeGrants({
     ledger: new JustInTimeLedger(),
     asks: new JustInTimeGrantAsksAdapter(asks, ctx.needs.asks),
@@ -329,6 +356,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       pageRecords.drop(ferret);
       // Its just-in-time grants end with it (W1-8); a card that cannot be closed now is swept as source-gone later.
       void justInTime.ferretEnded(ferret).catch(() => undefined);
+      void stops.ferretEnded(ferret).catch(() => undefined);
     },
     pasteRules,
     pasteRuleStages,
@@ -339,7 +367,10 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
   });
   return {
     ...half,
-    routes: { ...half.routes, ...routeHandlers(signInGrantRoutes(justInTime, core.signInApproval)) },
+    routes: {
+      ...half.routes,
+      ...routeHandlers([...signInGrantRoutes(justInTime, core.signInApproval), ...signInStopRoutes(stops)]),
+    },
     recipes,
     grants,
     justInTime,
@@ -349,6 +380,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
           inputCardOpen: id => ctx.needs.vault.inputOpen?.(id as FerretId),
           phoneApprovalOpen: id => phone.hasOpen(id),
           planAwaitingOwner: id => plans.awaitingOwner(id),
+          signInStopOpen: id => stops.hasOpen(id),
           heldSecrets: id => copies.heldCount(id),
         },
         ferret,

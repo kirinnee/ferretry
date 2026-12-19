@@ -8,11 +8,13 @@ import type {
   BrowserLoginFacts,
   BrowserRecoveryAct,
   BrowserSignInLease,
+  BrowserStopChoice,
 } from '../../contract/port.ts';
 import {
   RecoveryPage,
   type RecoveryBrowser,
   type RecoveryControl,
+  type Outcome,
   type RecoverySnapshot,
   type Settled,
 } from './recovery-page.ts';
@@ -225,6 +227,8 @@ interface Run {
   carded: boolean;
   /** The page was handed to the owner in this recovery. */
   handed: boolean;
+  /** The owner has this recovery's one stop request (W1-17): a second stop is never a second request. */
+  stopped: boolean;
   /** The owner answered a step: the page may now come back to the original site. */
   answered: boolean;
   readonly names: readonly string[];
@@ -355,6 +359,7 @@ export class LoginRecovery {
         turn,
         carded: false,
         handed: false,
+        stopped: false,
         answered: false,
         names: await guide.names({ identity: ask.identity, from: ask.from }).catch(() => []),
         seen: new Set(),
@@ -488,7 +493,10 @@ export class LoginRecovery {
         return { say: UNCLEARED };
       // A step runs only on a host its recipe is bound to (W1-15): the page's origin AND the document it acts in, exactly.
       const stray = ask.cleared === undefined ? undefined : unexpectedHost(ask.cleared, act, facts, snapshot.top);
-      if (stray !== undefined) return { say: `unexpected host ${stray}` };
+      if (stray !== undefined) {
+        const say = `unexpected host ${stray}`;
+        return (await this.stopForOwner(guide, ask, run, snapshot, 'host', say)) ?? { say };
+      }
       if (lost(run)) return { say: TURN_ENDED };
       // A login wall is showing: the page is signed out, so any earlier "signed in" proof for it is void.
       await guide.walled?.({ page: ask.page, identity: ask.identity, host: ask.from }).catch(() => undefined);
@@ -498,6 +506,11 @@ export class LoginRecovery {
       seen.add(key);
       run.did += 1;
       if (act.do === 'hand-over') {
+        // The machine's own window stopped: the owner gets ONE request with a picture, in place of a hand-over nobody was told of.
+        if (act.stop !== undefined) {
+          const owner = await this.stopForOwner(guide, ask, run, snapshot, act.stop.step, act.stop.why);
+          if (owner !== undefined) return owner;
+        }
         if (run.handed)
           return {
             say: `Sign-in recovery stopped at ${facts.host}: the page was already handed to the owner once. Read the page.`,
@@ -545,6 +558,56 @@ export class LoginRecovery {
         return { say: `Sign-in recovery stopped at ${facts.host}: the input request was refused.` };
     }
     return { say: `Sign-in recovery stopped after ${String(MAX_STEPS)} steps. Read the page.` };
+  }
+
+  /**
+   * THE MACHINE STOPPED (W1-17): in its own window, a stop is ONE request for the owner with the machine's picture of the window
+   * (Accounts raises it; the picture is held there until it settles). Settled by the owner's choice: "I'll finish it" hands the
+   * window over and, when it is handed back, the recovery reads the page again and verifies signed-in; "Stop" ends the recovery
+   * (the window closes and Accounts tells the ferret). Nothing: not the machine's window, no guide to raise it, one already
+   * raised, or it could not be raised: the stop is then what it always was (hand over, tell the ferret).
+   */
+  private async stopForOwner(
+    guide: BrowserIdentityGuide,
+    ask: LoginRecoveryAsk,
+    run: Run,
+    snapshot: RecoverySnapshot,
+    step: string,
+    why: string,
+  ): Promise<Segment | undefined> {
+    if (ask.cleared === undefined || guide.stopped === undefined || run.stopped || run.handed) return undefined;
+    const picture = await run.page.picture(snapshot);
+    const raised = await guide
+      .stopped({
+        ferret: ask.sessionId,
+        identity: ask.identity,
+        host: snapshot.facts.host,
+        step,
+        why,
+        signIn: ask.cleared.signIn,
+        ...(picture === undefined ? {} : { picture }),
+      })
+      .catch(() => undefined);
+    if (raised === undefined) return undefined;
+    run.stopped = true;
+    run.did += 1;
+    return {
+      say: `Sign-in recovery stopped at ${snapshot.facts.host}: at the ${step} step, ${why}. The owner has one request with a picture of the window; wait with input_wait. Nothing more was typed or pressed.`,
+      request: raised.request,
+      until: this.afterStop(run, snapshot, raised.choice),
+    };
+  }
+
+  /** The owner's choice for a stop, as the recovery's own wait: only a finished hand-over goes on (and is then verified). */
+  private async afterStop(run: Run, snapshot: RecoverySnapshot, choice: Promise<BrowserStopChoice>): Promise<Outcome> {
+    if ((await choice.catch(() => 'gone' as const)) !== 'finish') return 'refused';
+    try {
+      run.handed = true;
+      const handed = await run.page.handOver(snapshot);
+      return handed === undefined ? 'refused' : await handed.handedBack.catch(() => 'timeout' as const);
+    } catch {
+      return 'refused';
+    }
   }
 
   private async ended(

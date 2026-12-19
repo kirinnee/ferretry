@@ -28,6 +28,8 @@ export function signInApprovalKey(ref: Exclude<SignInApprovalRef, { kind: 'ident
       return `${NAMESPACE}${ref.kind}:${ref.profile}:${ref.root}`;
     case 'sign-in-grant':
       return `${NAMESPACE}${ref.kind}:${ref.ferret}:${ref.profile}:${ref.root}`;
+    case 'sign-in-stop':
+      return `${NAMESPACE}${ref.kind}:${ref.stop}`;
   }
 }
 
@@ -77,6 +79,8 @@ export function signInApprovalRefOfKey(key: string | undefined): SignInApprovalR
         return { kind, profile: first, root: ids[1] ?? '' };
       case 'sign-in-grant':
         return { kind, ferret: first, profile: ids[1] ?? '', root: ids[2] ?? '' };
+      case 'sign-in-stop':
+        return { kind, stop: first };
       case 'identity-relink':
         return { kind, signIn: first, identity: ids[1] ?? '' };
       default:

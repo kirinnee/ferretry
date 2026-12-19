@@ -484,6 +484,25 @@ export default definePlugin({
         naturallyIdempotent:
           'an answered request is closed: a repeat finds it gone and grants nothing; a yes never extends an earlier one',
       }),
+      // A stopped sign-in (W1-17): the cards the Requests modal draws (each with the machine's masked picture), and the owner's choice
+      // for one. A card names an account and shows a window, so both need the secrets permission. The choice is never a value.
+      route('GET /v1/sign-in-stops', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('POST /v1/sign-in-stops/:id/answer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: USE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.securityChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'an answered request is closed: a repeat finds it gone and does nothing',
+      }),
       route('GET /v1/ferrets/:ferretId/copies', {
         minimum: 'operator',
         caller: 'person',

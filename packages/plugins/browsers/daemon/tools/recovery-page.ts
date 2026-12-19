@@ -111,6 +111,31 @@ export class RecoveryPage {
     );
   }
 
+  /**
+   * The machine's picture of its window now (base64 PNG, W1-17), through the ordinary picture act: the act runner refuses it while
+   * a value is held, and the capture paints over every box that holds a secret before a byte leaves the worker. Nothing when it is
+   * refused or cannot be taken: a stop is never held up by a missing picture.
+   */
+  async picture(snapshot: RecoverySnapshot): Promise<string | undefined> {
+    let base64 = '';
+    try {
+      const answer = await this.act(pageTarget(this.ask.page), 'picture', async () => {
+        const done = await this.browser.actOnPage(
+          this.ask.sessionId,
+          this.ask.page,
+          { action: 'screenshot', format: 'png' },
+          async page => await this.guard(page, snapshot),
+        );
+        const taken = 'result' in done ? (done.result as { screenshotBase64?: unknown }) : {};
+        base64 = typeof taken.screenshotBase64 === 'string' ? taken.screenshotBase64 : '';
+        return { kind: 'picture' as const, mime: 'image/png' as const, bytes: Buffer.from(base64, 'base64') };
+      });
+      return answer.ok && base64 !== '' ? base64 : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   async handOver(snapshot: RecoverySnapshot): Promise<{ readonly handedBack: Settled } | void> {
     await this.check(snapshot);
     return await this.control.handOver();
