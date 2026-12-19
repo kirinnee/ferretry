@@ -26,6 +26,11 @@ export interface ProjectsApi {
    * its own config.
    */
   mergeConsent(id: ProjectId): Promise<MergeConsentSetting>;
+  /**
+   * The browser profile (a name Browsers knows) this project's ferrets sign in from; `undefined` when the project names none, or is
+   * not known: the machine's default profile. Read-only, so Browsers and Accounts can follow it without reading the settings file.
+   */
+  homeProfileOf(id: ProjectId): Promise<string | undefined>;
   /** A project's own settings file (`config/projects/<id>.yaml`), parsed; `undefined` when it has none. Read-only: for the optional backup. */
   settings(id: ProjectId): Promise<ProjectSettings | undefined>;
   /** Replaces the git accounts a project links (ids, in order). A link only; nothing asks whether the account exists. */
