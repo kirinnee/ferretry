@@ -1,6 +1,8 @@
 import { expect, test } from 'bun:test';
 import {
+  handBackWords,
   leadFailedNote,
+  leadHandBackNote,
   leadHandOver,
   leadPauseNote,
   resumeNote,
@@ -54,4 +56,17 @@ test('what a lead and a paused helper are told names the task and says the sessi
   expect(leadPauseNote(one, 'F9')).toContain('Your session is not stopped');
   expect(leadFailedNote(one)).toContain('deadline passed');
   expect(resumeNote(one)).toContain('carry on with &F2');
+});
+
+test('what a task handed back says, and what the lead is told to do about it', () => {
+  const one = task('F2');
+  expect(handBackWords('paused', 'helper-1', 1, 'its pane is gone')).toBe(
+    'helper-1 was paused for an emergency and could not be resumed (its pane is gone)',
+  );
+  expect(handBackWords('paused', null, 1)).toBe('its helper was paused for an emergency and could not be resumed');
+  expect(handBackWords('stopped', 'helper-1', 1)).toBe('helper-1 was stopped by the owner');
+  expect(handBackWords('finished', null, 1)).toContain('its helper finished its work');
+  expect(handBackWords('failed', 'helper-1', 4)).toContain('failed 4 times');
+  expect(leadHandBackNote(one, 'x')).toContain('Assign a helper to restart its rounds');
+  expect(resumeNote(one)).toContain('start again as a fresh run');
 });

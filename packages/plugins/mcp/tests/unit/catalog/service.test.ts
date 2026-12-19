@@ -362,6 +362,35 @@ describe('the one Codex file a ferret loads from a repository', () => {
     await expect(above.catalog.live(NESTED)).resolves.toBeDefined();
   });
 
+  test('a refusal quotes at most three key names, each cut to 40 characters and escaped, never a value', async () => {
+    const long = `k${'x'.repeat(60)}`;
+    const { catalog } = world(
+      {},
+      {
+        '/work/app/.codex/config.toml': {
+          [long]: 'fixture-private-value',
+          'a`b': 1,
+          'c\u0007d': 2,
+          fourth: 3,
+          fifth: 4,
+        },
+      },
+    );
+
+    const caught = await catalog.live(FERRET).then(
+      () => undefined,
+      (error: unknown) => error,
+    );
+
+    const message = (caught as Error).message;
+    expect(message).toContain(`\`${long.slice(0, 40)}…\``);
+    expect(message).toContain('`a\\u{60}b`, `c\\u{7}d`');
+    expect(message).toContain('and 2 more');
+    expect(message).not.toContain('fourth');
+    expect(message).not.toContain('fixture-private-value');
+    expect(message).not.toContain(long.slice(0, 41));
+  });
+
   test('a ferret folder reached through a link refuses a Codex launch (Codex works in the real folder)', async () => {
     const { catalog } = world({ physical: async () => '/elsewhere/real' });
 

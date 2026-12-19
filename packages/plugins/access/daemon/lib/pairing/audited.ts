@@ -89,7 +89,22 @@ export class AuditedPairingService extends PairingService {
    * is recorded as `device.expired`. A route's revocation is recorded by the route table instead.
    */
   override async revokeDevice(id: string, actor?: string): Promise<boolean> {
+    // Read BEFORE the grant goes: afterwards there is no record left to say what it was.
+    const worker = this.isWorker(id);
     const removed = await super.revokeDevice(id, actor);
+    // A worker's end is its own kind, whoever ended it (the owner, or the idle expiry): the log answers "which
+    // machines were let in, and when did they stop being" without reading device lines for a second meaning.
+    if (removed && worker) {
+      await this.#audit.log({
+        event: AUDIT_KINDS['worker.revoked'],
+        // The machine writes it; WHO asked is on the route's own `device.revoked` line beside it.
+        actor: { kind: 'host' },
+        subject: id,
+        outcome: 'succeeded',
+        detail: { reason: actor === undefined ? 'idle-expiry' : 'revoked' },
+      });
+      return removed;
+    }
     if (removed && actor === undefined)
       await this.#audit.log({
         event: AUDIT_KINDS['device.expired'],
@@ -103,7 +118,7 @@ export class AuditedPairingService extends PairingService {
 
 async function granted(audit: PairingAuditOptions, grant: PairingGrant): Promise<void> {
   await audit.log({
-    event: AUDIT_KINDS['device.paired'],
+    event: AUDIT_KINDS[grant.kind === 'worker' ? 'worker.registered' : 'device.paired'],
     actor: { kind: 'device', deviceId: grant.deviceId, deviceName: grant.deviceName },
     subject: grant.deviceId,
     outcome: 'succeeded',

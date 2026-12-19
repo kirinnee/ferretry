@@ -26,6 +26,7 @@ setDefaultTimeout(240_000);
 
 const appScene = new URL('./fixtures/mobile-scene.tsx', import.meta.url).pathname;
 const onboardingScene = new URL('./fixtures/onboarding-e2e-scene.tsx', import.meta.url).pathname;
+const ferretScene = new URL('./fixtures/ferret-asks-scene.tsx', import.meta.url).pathname;
 const logIt = process.env.FY_LAYOUT_SHIFT_LOG === '1';
 const shotsDir = process.env.FY_LAYOUT_SHIFT_SHOTS_DIR ?? '';
 
@@ -43,7 +44,7 @@ type Viewport = (typeof VIEWPORTS)[number];
 
 let browser: Browser;
 const servers: { kill: () => void }[] = [];
-const origins = { app: '', onboarding: '' };
+const origins = { app: '', onboarding: '', ferret: '' };
 
 const serve = async (entry: string): Promise<string> => {
   const child = Bun.spawn(sceneServerCommand(entry), { stderr: 'inherit', stdout: 'pipe' });
@@ -61,6 +62,7 @@ beforeAll(async () => {
   browser = await sharedChromium();
   origins.app = await serve(appScene);
   origins.onboarding = await serve(onboardingScene);
+  origins.ferret = await serve(ferretScene);
 }, 200_000);
 
 afterAll(() => {
@@ -319,29 +321,64 @@ describe('the ferret page side panel', () => {
         }
       });
 
-  // A phone has no column: its equivalent is the chip row, one panel at a time at full width.
+  // A phone has no column: its equivalent is the tab bar, one panel at a time at full width. The bar draws Chat plus only the
+  // instances that are OPEN (a terminal, a browser page), so the fake ferret opens two terminals and a page first.
   for (const viewport of VIEWPORTS.filter(candidate => candidate.phone))
     for (const dark of [false, true])
       journey(
-        `the side tabs show a panel without moving the chip row at ${viewport.name}, ${dark ? 'dark' : 'light'}`,
+        `tapping each open instance tab shows its panel without moving the tab bar at ${viewport.name}, ${dark ? 'dark' : 'light'}`,
         async () => {
-          const { tab, context, problems } = await open(viewport, dark, origins.app, CHAT);
+          const { tab, context, problems } = await open(viewport, dark, origins.ferret, `${CHAT}&instances=1`);
           try {
             await tab.waitForSelector('[data-phone-chip]', { timeout: 30_000 });
+            // The instances arrive from the (fake) daemon after Chat is drawn: wait for them, and let the count below say if they never do.
+            await tab
+              .waitForFunction(() => document.querySelectorAll('[data-phone-chip]').length >= 3, undefined, {
+                timeout: 15_000,
+              })
+              .catch(() => undefined);
             await tab.waitForTimeout(800);
             const chips = tab.locator('[data-phone-chip]');
             const count = await chips.count();
-            if (count < 2) found.push(`side tabs ${viewport.name}: only ${count} chip(s) drawn`);
-            for (let pick = 1; pick < Math.min(count, 4); pick += 1)
+            // Chat + 2 terminals + 1 browser page: fewer than 3 means the open instances were not drawn as tabs.
+            if (count < 3)
+              found.push(
+                `instance tabs ${viewport.name}: only ${count} tab(s) drawn, expected Chat plus the open instances`,
+              );
+            for (let pick = 1; pick < Math.min(count, 4); pick += 1) {
+              const label = `instance tab ${pick} ${viewport.name}`;
               await still(
                 tab,
-                `side tab ${pick} ${viewport.name}`,
+                label,
                 async () => {
+                  // Sample the tab bar's box on every frame from just before the tap: it is what must not move or resize.
+                  await tab.evaluate(() => {
+                    const mine = window as unknown as { __bar: number[][] };
+                    mine.__bar = [];
+                    const sample = (): void => {
+                      const bar = document.querySelector('[data-phone-tab-row]')?.getBoundingClientRect();
+                      if (bar) mine.__bar.push([bar.x, bar.y, bar.width, bar.height]);
+                      requestAnimationFrame(sample);
+                    };
+                    requestAnimationFrame(sample);
+                  });
                   await chips.nth(pick).tap();
-                  await pane(tab, `side tab ${pick} ${viewport.name}`, '[data-panel][data-phone-shown]');
+                  await pane(tab, label, '[data-panel][data-phone-shown]');
                 },
-                { shifts: false },
+                // The panel's own box is not asserted here: a panel may still be filling in while the bar must hold still.
+                { shifts: false, boxes: false },
               );
+              const bar = await tab.evaluate(() => (window as unknown as { __bar: number[][] }).__bar);
+              const spread = [0, 1, 2, 3].map(
+                axis =>
+                  Math.max(...bar.map(box => box[axis] as number)) - Math.min(...bar.map(box => box[axis] as number)),
+              );
+              if (bar.length === 0) found.push(`${label}: the tab bar was never measured`);
+              else if (spread.some(extent => extent > BOX_TOLERANCE))
+                found.push(
+                  `${label}: the tab bar moved or resized (x, y, width, height spread ${JSON.stringify(spread)})`,
+                );
+            }
             expect(problems, 'the page threw').toEqual([]);
           } finally {
             await context.close();

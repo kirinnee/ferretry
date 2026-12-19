@@ -123,6 +123,7 @@ const ACT_RESULT: Readonly<Record<WardenActionKind, { readonly key: ResultKey; r
   close_leftover: { key: 'closed' },
   approve_command: { key: 'answered', label: 'Pressed Yes' },
   refuse_command: { key: 'answered', label: 'Declined prompt' },
+  interrupt: { key: 'nudged', label: 'Interrupted' },
 };
 
 /** What an investigation's verdict came to, when it kept no act of its own. */

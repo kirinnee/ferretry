@@ -1,0 +1,122 @@
+import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
+import should from 'should';
+import { bootRealDaemon, type RealDaemon } from './support/real-daemon.ts';
+
+/**
+ * The Work writes of a task against a REAL 5.0 daemon (support/real-daemon.ts): the real `fy` process, the real route
+ * spine, grants and Board, on a temp FY_HOME. One journey: `fy task new` → `fy task triage` → `fy task stage`, and the
+ * refusals a caller reads, each read back from the task the daemon serves afterwards.
+ */
+
+setDefaultTimeout(120_000);
+
+let daemon: RealDaemon;
+beforeAll(async () => {
+  daemon = await bootRealDaemon([{ id: 'f1', mode: 'auto' }], {}, { workOn: true });
+});
+afterAll(async () => await daemon?.dispose());
+
+interface Shown {
+  readonly task: {
+    readonly id: string;
+    readonly lane?: string;
+    readonly work?: { readonly stage: string; readonly kind: string };
+    readonly dependsOn: readonly { readonly task: { readonly id: string } }[];
+  };
+}
+
+const shown = async (id: string): Promise<Shown['task']> => {
+  const read = await daemon.fy('owner', ['task', 'show', id, '--json']);
+  expect(read.code, read.err).toBe(0);
+  return (read.json as Shown).task;
+};
+
+/** A task the owner made, said in the owner's own words. */
+const newTask = async (title: string, ask: string): Promise<string> => {
+  const made = await daemon.fy('owner', [
+    'task',
+    'new',
+    title,
+    '--kind',
+    'feature',
+    '--ask',
+    ask,
+    '--ask-source',
+    'https://example.test/chat/1',
+    '--assignee',
+    'f1',
+    '--json',
+  ]);
+  expect(made.code, made.err).toBe(0);
+  return (made.json as Shown).task.id;
+};
+
+const FLAGS = ['--kind', 'make', '--size', 'small', '--risk', 'low'];
+
+describe('fy task triage and fy task stage', () => {
+  it('should take a task from new through triage to built, and say where it stands each time', async () => {
+    const id = await newTask('Badge colour', 'Make the badge green.');
+
+    const triaged = await daemon.fy('owner', ['task', 'triage', id, ...FLAGS]);
+    expect(triaged.code, triaged.err).toBe(0);
+    should(triaged.out).match(new RegExp(`&${id} triaged — next: spec`, 'u'));
+    should(await shown(id)).containEql({ lane: 'new' });
+    should((await shown(id)).work).containEql({ kind: 'make', stage: 'triage' });
+
+    for (const stage of ['spec', 'work', 'built']) {
+      const moved = await daemon.fy('owner', ['task', 'stage', id, stage, '--reason', `to ${stage}`]);
+      expect(moved.code, moved.err).toBe(0);
+      should(moved.out).match(new RegExp(`&${id} is at ${stage}`, 'u'));
+    }
+    const task = await shown(id);
+    should(task.work?.stage).equal('built');
+    should(task.lane).equal('built');
+  });
+
+  it('should refuse what the rules refuse, in a sentence with its code, and leave the task where it was', async () => {
+    const id = await newTask('Second thing', 'Do the second thing.');
+
+    const early = await daemon.fy('owner', ['task', 'stage', id, 'spec']);
+    should(early.code).equal(1);
+    should(early.err).match(/has not been triaged/u);
+
+    await daemon.fy('owner', ['task', 'triage', id, ...FLAGS]);
+    const failed = await daemon.fy('owner', ['task', 'stage', id, 'failed']);
+    should(failed.code).equal(1);
+    should(failed.err).match(/only by the scheduler.*\(invalid\)/u);
+    const jump = await daemon.fy('owner', ['task', 'stage', id, 'done']);
+    should(jump.code).equal(1);
+    should(jump.err).match(/no-such-move/u);
+    should((await shown(id)).work?.stage).equal('triage');
+  });
+
+  it('should make the mitigation of an emergency and hold the parent behind it', async () => {
+    const id = await newTask('Login is down', 'Login is down for everyone.');
+
+    const triaged = await daemon.fy('owner', ['task', 'triage', id, ...FLAGS, '--emergency']);
+    expect(triaged.code, triaged.err).toBe(0);
+    const child = /made &(F\d+)/u.exec(triaged.out)?.[1] ?? '';
+    should(child).match(/^F\d+$/u);
+    should((await shown(child)).work).containEql({ kind: 'act', stage: 'triage' });
+    should((await shown(id)).dependsOn.map(each => each.task.id)).eql([child]);
+
+    // The emergency does not leave triage while its mitigation is open, even though a dependency edge exists.
+    const early = await daemon.fy('owner', ['task', 'stage', id, 'spec']);
+    should(early.code).equal(1);
+    should(early.err).match(/does not leave triage until its mitigation .*\(blocked-by\)/u);
+    should((await shown(id)).work?.stage).equal('triage');
+
+    // Finish the mitigation (an act: triage, spec, work, done), then the parent moves on.
+    expect((await daemon.fy('owner', ['task', 'triage', child, ...FLAGS])).code).toBe(0);
+    for (const stage of ['spec', 'work', 'done']) {
+      const moved = await daemon.fy('owner', ['task', 'stage', child, stage, '--reason', `to ${stage}`]);
+      expect(moved.code, moved.err).toBe(0);
+    }
+    should((await shown(child)).work).containEql({ kind: 'act', stage: 'done' });
+    for (const stage of ['spec', 'work']) {
+      const moved = await daemon.fy('owner', ['task', 'stage', id, stage]);
+      expect(moved.code, moved.err).toBe(0);
+    }
+    should((await shown(id)).work?.stage).equal('work');
+  });
+});

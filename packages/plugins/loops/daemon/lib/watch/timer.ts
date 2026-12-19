@@ -17,6 +17,7 @@ import { epochMs, type Instant } from '@ferretry/std';
 import { stopWatch } from '../../../contract/index.ts';
 import { approvedWatch } from './approval.ts';
 import type { ProbeRunner } from './probes.ts';
+import type { WatchFilters } from './filters.ts';
 import { countsForTick, plan, settle } from './step.ts';
 import type { WatchRecord, WatchStore } from './store.ts';
 import { pacificTime, type WakeSender, wakeMessage, wakeSendId } from './wake.ts';
@@ -30,6 +31,8 @@ export interface TimerDeps {
   readonly runner: ProbeRunner;
   readonly clock: Clock;
   readonly wake: WakeSender;
+  /** The decision API and the cheap model (E13): asked only when the fixed rules leave a doubt. */
+  readonly filters: Pick<WatchFilters, 'ask'>;
   /** Whether the lead ferret still exists. */
   readonly leadExists: (lead: FerretId) => Promise<boolean>;
   /** The settings in effect now (`config/watch.yaml`). */
@@ -121,11 +124,15 @@ export class WatchTimer {
       await this.deps.store.consume(row.task, row, tick);
       return;
     }
+    const verdicts = await this.deps.filters.ask({ spec: row.spec, stats: row.stats, observation: run.observation });
+    // A stop that landed while a filter was asked: the check is not recorded.
+    if (control.signal.aborted) return;
     const settled = settle({
       spec: row.spec,
       stats: row.stats,
       brokenReported: row.brokenReported,
       observation: run.observation,
+      verdicts,
       tick,
       brokenAfter: this.deps.settings().brokenAfter,
       format: pacificTime,

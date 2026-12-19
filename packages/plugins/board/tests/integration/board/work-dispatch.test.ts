@@ -330,9 +330,10 @@ describe('the planning tick that acts, on board.sqlite', () => {
       { task: 'F3', why: 'finished' },
     ]);
     const handed = await stored(rig, 'F2');
-    should([handed?.work?.stage, handed?.work?.resumeTo]).deepEqual(['stalled', 'spec']);
+    // parked through Part A's moveTo, returning to the stage it left, and nobody holds it
+    should([handed?.work?.stage, handed?.work?.resumeTo, handed?.assignee]).deepEqual(['parked', 'work', null]);
     should(told.filter(each => each.message.includes('&F2'))).have.length(1);
-    should((await stored(rig, 'F3'))?.assignee).equal('h-2');
+    should((await stored(rig, 'F3'))?.assignee).equal(null);
   });
 
   it('should not undo the owner’s stop of a helper: the task goes to its lead and F3 starts (GPT 1)', async () => {
@@ -357,7 +358,7 @@ describe('the planning tick that acts, on board.sqlite', () => {
       { task: 'F2', why: 'stopped' },
       { task: 'F3', why: 'stopped' },
     ]);
-    should((await stored(rig, 'F2'))?.work?.stage).equal('stalled');
+    should((await stored(rig, 'F2'))?.work?.stage).equal('parked');
   });
 
   it('should replace a crashing helper up to 3 times, then hand the task to its lead and start F3 (GPT 1)', async () => {
@@ -381,7 +382,7 @@ describe('the planning tick that acts, on board.sqlite', () => {
       'work:F2:3',
     ]);
     should(ticks.flatMap(tick => tick.dispatch?.handedBack ?? [])).deepEqual([{ task: 'F2', why: 'failed' }]);
-    should((await stored(rig, 'F2'))?.work?.stage).equal('stalled');
+    should((await stored(rig, 'F2'))?.work?.stage).equal('parked');
     should(ferrets.calls.starts).containEql('work:F3:0');
   });
 
@@ -406,13 +407,13 @@ describe('the planning tick that acts, on board.sqlite', () => {
     // Assert
     should(ferrets.calls.resumes).deepEqual(['h-9']);
     should(ticks.flatMap(tick => tick.dispatch?.refused ?? [])).have.length(1);
-    should(ticks.flatMap(tick => tick.dispatch?.handedBack ?? [])).deepEqual([{ task: 'F2', why: 'stopped' }]);
+    should(ticks.flatMap(tick => tick.dispatch?.handedBack ?? [])).deepEqual([{ task: 'F2', why: 'paused' }]);
     should((await stored(rig, 'F2'))?.work?.paused).equal(undefined);
     should(ferrets.calls.starts).deepEqual(['work:F3:0']);
   });
 
-  it('should start an emergency once a make task’s round is held, and resume the make task with its taker (Opus 2)', async () => {
-    // Arrange: F2 is a make task held by the live helper h-9, its round already ended (the run is held); F3 is the emergency
+  it('should start an emergency once a make task’s round ended: its run is STOPPED, and the make task resumes with a fresh start (Opus 2)', async () => {
+    // Arrange: F2 is a make task held by the live helper h-9, its round already ended; F3 is the emergency
     const ferrets = roster(['lead', 'h-9']);
     const {
       rig,
@@ -430,7 +431,7 @@ describe('the planning tick that acts, on board.sqlite', () => {
     const emergency = await planner.tick();
 
     // Assert: the helper is marked and stopped, the slot really freed and F3 starts in the same tick
-    should(orders).deepEqual(['pause:F2']);
+    should(orders).deepEqual(['pause:F2', 'stop:F2']);
     should(emergency.dispatch?.paused).deepEqual([{ task: 'F2', for: 'F3' }]);
     should(ferrets.calls.stops).deepEqual(['h-9']);
     should((await stored(rig, 'F2'))?.work?.paused).containDeep({ for: 'F3' });
@@ -444,9 +445,65 @@ describe('the planning tick that acts, on board.sqlite', () => {
     ferrets.live.delete('h-1');
     const back = await planner.tick();
 
-    // Assert: the ferret AND its held run both go on
+    // Assert: the ferret goes on AND an ordinary start goes to the taker
     should(back.dispatch?.resumed).deepEqual([{ task: 'F2', ferret: 'h-9' }]);
     should(orders).containEql('start:F2');
     should((await stored(rig, 'F2'))?.work?.paused).equal(undefined);
+  });
+
+  it('should never leave a run held under a replaced holder: probe A on the real store (the new helper’s own start is not a 409)', async () => {
+    // Arrange: F2 is a make task held by the live helper h-9; F3 is the emergency; the taker is a Loops-like run
+    const ferrets = roster(['lead', 'h-9']);
+    const run = { state: 'active', pause: 'none', roundRunning: true };
+    const {
+      rig,
+      planner,
+      takers: wired,
+    } = await world(
+      [
+        top(),
+        child('F2', { kind: 'make', starts: 1 }, { assignee: 'h-9' }),
+        child('F3', { emergency: true, priority: 'urgent' }),
+      ],
+      ONE_SLOT,
+      ferrets,
+    );
+    const orders: string[] = [];
+    wired.push({
+      dispatch: async order => {
+        orders.push(`${order.action}:${order.task}`);
+        if (order.action === 'start') return { taken: false as const, why: 'no round plan' };
+        if (order.action === 'stop') {
+          run.state = 'stopped';
+          return { taken: true as const };
+        }
+        run.pause = 'held';
+        return run.roundRunning ? { taken: true as const, running: true } : { taken: true as const };
+      },
+    });
+
+    // Act: tick 1 asks for the pause while the round runs; the round ends; tick 2 stops the run and the helper
+    await planner.tick();
+    run.roundRunning = false;
+    const second = await planner.tick();
+
+    // Assert: the run is stopped (never held), so a later helper's own start is taken
+    should(orders).deepEqual(['pause:F2', 'pause:F2', 'stop:F2']);
+    should(run.state).equal('stopped');
+    should(second.dispatch?.started).deepEqual([{ task: 'F3', ferret: 'h-1' }]);
+
+    // Act: the emergency ends, the paused helper's resume is refused and it had crashed: a new helper takes F2
+    await rig.store.write('F3' as TaskId, async current => {
+      const done = { ...(current as Task), work: { ...(current as Task).work, stage: 'built' as const } };
+      return { task: done as Task, result: null };
+    });
+    ferrets.live.delete('h-1');
+    ferrets.refusals.set('h-9', 'its pane is gone');
+    const third = await planner.tick();
+
+    // Assert: replaced under the next key, and nothing held is left for it to meet
+    should(third.dispatch?.started).deepEqual([{ task: 'F2', ferret: 'h-2' }]);
+    should(run.state).equal('stopped');
+    should((await stored(rig, 'F2'))?.assignee).equal('h-2');
   });
 });

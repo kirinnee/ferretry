@@ -52,7 +52,7 @@ export class RunStore {
   async active(): Promise<readonly RoundRunRow[]> {
     const rows = unwrap(
       await this.db.page<Stored>(
-        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'active' AND ${PAUSE} != 'held' ORDER BY started_at LIMIT ?`,
+        `SELECT ${COLUMNS} FROM round_runs WHERE state = 'active' ORDER BY started_at LIMIT ?`,
         [MAX_ACTIVE],
       ),
     );
@@ -61,10 +61,10 @@ export class RunStore {
 
   /**
    * Asks an active run to pause after the round it is in (idempotent). `false`: the run is not active at that generation.
-   * Each call is its own write (a pause after a resume must land again).
+   * The pause is never kept: the round's end holds the run for one tick, and the next tick ENDS it (the runner's `step`).
    */
   async pauseAfterRound(run: { readonly task: string; readonly generation: number }): Promise<boolean> {
-    return await this.writePause(run, 'pause', [
+    return await this.writePause(run, [
       {
         sql: `INSERT INTO round_run_pauses (task, generation, pause, at)
                 SELECT ?, ?, 'after-round', ? WHERE EXISTS (SELECT 1 FROM round_runs WHERE task = ? AND state = 'active' AND generation = ?)
@@ -75,28 +75,16 @@ export class RunStore {
     ]);
   }
 
-  /** Clears a pause (after-round or held): the round in progress goes on, or the next one opens. `false`: nothing was paused. */
-  async resume(run: { readonly task: string; readonly generation: number }): Promise<boolean> {
-    return await this.writePause(run, 'resume', [
-      {
-        sql: 'DELETE FROM round_run_pauses WHERE task = ? AND generation = ?',
-        params: [run.task, run.generation],
-        expectChanges: 1,
-      },
-    ]);
-  }
-
-  /** One pause write, its own request each time (a pause after a resume must land again). */
+  /** One pause write, its own request each time. */
   private async writePause(
     run: { readonly task: string; readonly generation: number },
-    to: 'pause' | 'resume',
     statements: Parameters<LoopsStore['write']>[1],
   ): Promise<boolean> {
     const stamped = await this.store.write(
       {
         caller: SELF_CALLER,
-        requestId: `run-pause:${run.task}:${String(run.generation)}:${to}:${crypto.randomUUID()}`,
-        payload: { task: run.task, generation: run.generation, to },
+        requestId: `run-pause:${run.task}:${String(run.generation)}:${crypto.randomUUID()}`,
+        payload: { task: run.task, generation: run.generation },
       },
       statements,
       { entity: 'round', id: run.task },

@@ -25,6 +25,8 @@ export interface AskIndexJobDeps {
     nowMs(): number;
     /** The kernel clock's timer: the turn of the event loop that gives the worker back between batches. */
     after(delayMs: number, fn: () => void): () => void;
+    /** One turn of the event loop through the kernel clock (`clock.sleep(0)`), which a test clock ends without advancing time. */
+    yieldToLoop?(): Promise<void>;
   };
   readonly warn?: (message: string) => void;
 }
@@ -138,8 +140,15 @@ export class AskIndexJob {
       await this.deps.store.writeIndex(
         taken.flatMap(({ id, ver }) => askIndexStatements(id, ver, raw.get(id), masked.get(id))),
       );
-      await new Promise<void>(resolve => this.deps.clock.after(0, resolve));
+      await this.#turn();
     }
+  }
+
+  /** Gives the worker back between batches: the kernel clock's own yield when the host lends one, else a zero timer. */
+  async #turn(): Promise<void> {
+    const lent = this.deps.clock.yieldToLoop;
+    if (lent !== undefined) return await lent();
+    await new Promise<void>(resolve => this.deps.clock.after(0, resolve));
   }
 
   /**
@@ -155,7 +164,7 @@ export class AskIndexJob {
       if (first === undefined || last === undefined) break;
       await this.deps.store.writeIndex([askReseedChunk(first.id, last.id)]);
       after = last.id;
-      await new Promise<void>(resolve => this.deps.clock.after(0, resolve));
+      await this.#turn();
     }
     await this.deps.store.writeIndex([askVersionStatement(version)]);
   }

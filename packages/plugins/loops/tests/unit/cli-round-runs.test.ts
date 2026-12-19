@@ -71,10 +71,13 @@ describe('fy round start | stop | status', () => {
     expect(r.sent).toEqual([]);
   });
 
-  test('a run held for an emergency says so (and a run that goes on does not)', async () => {
+  test('a run pausing for an emergency says so (a run that goes on, or one the pause already ended, does not)', async () => {
     const held = rig({ ...ROW, pause: 'held' });
     await held.run('round status', ['F12']);
-    expect(held.out[0]).toContain('F12  active (paused: held)');
+    expect(held.out[0]).toContain('F12  active (pausing for an emergency: held)');
+    const ended = rig({ ...ROW, state: 'stopped', pause: 'held' });
+    await ended.run('round status', ['F12']);
+    expect(ended.out[0]).not.toContain('pausing');
     const going = rig();
     await going.run('round status', ['F12']);
     expect(going.out[0]).not.toContain('paused');

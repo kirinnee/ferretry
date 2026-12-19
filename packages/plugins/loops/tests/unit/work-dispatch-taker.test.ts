@@ -12,8 +12,12 @@ const order = (over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const taker = (
-  state: 'active' | 'done' | undefined,
-  over: { pause?: 'none' | 'after-round' | 'held'; running?: boolean } = {},
+  state: 'active' | 'done' | 'stopped' | undefined,
+  over: {
+    pause?: 'none' | 'after-round' | 'held';
+    running?: boolean;
+    restart?: { ok: true } | { ok: false; why: string };
+  } = {},
 ) => {
   const calls: [string, unknown, string?][] = [];
   return {
@@ -26,7 +30,10 @@ const taker = (
         calls.push(['pause', run]);
         return { running: over.running ?? true };
       },
-      resumeRun: async run => void calls.push(['resume', run]),
+      restartRun: async run => {
+        calls.push(['restart', run]);
+        return over.restart ?? { ok: true };
+      },
     }),
   };
 };
@@ -38,7 +45,7 @@ describe('the scheduler’s orders for a make task’s rounds', () => {
     expect(calls.map(each => each[0])).toEqual(['pause']);
   });
 
-  test('a pause whose round already ended (or whose run is held) is taken and says the slot is free', async () => {
+  test('a pause whose round already ended (or whose run is held for its last tick) is taken and says the slot is free', async () => {
     const ended = taker('active', { running: false });
     expect(await ended.taker.dispatch(order() as never)).toEqual({ taken: true });
     const held = taker('active', { pause: 'held' });
@@ -60,18 +67,29 @@ describe('the scheduler’s orders for a make task’s rounds', () => {
     }
   });
 
-  test.each(['after-round', 'held'] as const)('a start RESUMES a run paused (%s): the pause clears', async pause => {
-    const { taker: t, calls } = taker('active', { pause });
+  test('a start RESTARTS a run the scheduler’s pause ended: a fresh run, never the held one', async () => {
+    const { taker: t, calls } = taker('stopped', { pause: 'held' });
     expect(await t.dispatch(order({ action: 'start' }) as never)).toEqual({ taken: true });
-    expect(calls.map(each => each[0])).toEqual(['resume']);
+    expect(calls.map(each => each[0])).toEqual(['restart']);
+  });
+
+  test('a restart Loops refuses is not taken, and says what refused it', async () => {
+    const { taker: t } = taker('stopped', { pause: 'held', restart: { ok: false, why: 'F1 is held by nobody' } });
+    expect(await t.dispatch(order({ action: 'start' }) as never)).toEqual({
+      taken: false,
+      why: 'F1 is held by nobody',
+    });
   });
 
   test.each([
-    ['a run that is not paused', 'active' as const],
-    ['a run that ended', 'done' as const],
-    ['no run', undefined],
-  ])('a start for %s is not taken: starting rounds needs the lead’s round plan', async (_name, state) => {
-    const { taker: t, calls } = taker(state);
+    ['a run that is going', 'active' as const, 'none' as const],
+    ['a run that is still ending its round', 'active' as const, 'after-round' as const],
+    ['a run that ended on its own (not for an emergency)', 'stopped' as const, 'none' as const],
+    ['a run that ended before its round ended', 'stopped' as const, 'after-round' as const],
+    ['a run that passed', 'done' as const, 'none' as const],
+    ['no run', undefined, 'none' as const],
+  ])('a start for %s is not taken: starting rounds needs the lead’s round plan', async (_name, state, pause) => {
+    const { taker: t, calls } = taker(state, { pause });
     const answer = await t.dispatch(order({ action: 'start' }) as never);
     expect(answer).toEqual({ taken: false, why: expect.stringContaining('round plan') });
     expect(calls).toEqual([]);

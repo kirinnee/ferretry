@@ -462,8 +462,8 @@ const racing = (store: BoardDbRig['store'], race: () => Promise<void>): BoardDbR
       value: async (id: TaskId, decide: Parameters<typeof store.write>[1], ...rest: unknown[]) =>
         await (store.write as (...all: unknown[]) => Promise<unknown>)(
           id,
-          async (current: Task | undefined) => {
-            const decision = await decide(current);
+          async (current: Task | undefined, reserved: readonly TaskId[]) => {
+            const decision = await decide(current, reserved);
             await race();
             return decision;
           },
@@ -524,6 +524,7 @@ describe('a stall or a resume commits only while the board is at the counter its
         'F2' as TaskId,
         async current => ({ task: { ...current!, title: 'changed' } as Task, result: null }),
         undefined,
+        undefined,
         {
           revision: at,
         },
@@ -542,6 +543,7 @@ describe('a stall or a resume commits only while the board is at the counter its
       await rig.store.write(
         id as TaskId,
         async current => ({ task: { ...current!, title } as Task, result: null }),
+        undefined,
         undefined,
         {
           revision: left.at(-1) ?? (await rig.store.version()),

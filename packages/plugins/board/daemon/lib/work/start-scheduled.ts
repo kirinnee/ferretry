@@ -6,7 +6,7 @@
  * Pure: the task arrives whole, the start itself is the caller's port.
  */
 import { type Task, formatTaskRef } from '../../../contract/index.ts';
-import { MAX_REPLACEMENTS } from './holder-action.ts';
+import { type HandBack, MAX_REPLACEMENTS } from './holder-action.ts';
 import type { WorkTask } from './to-scheduler.ts';
 
 /** The name of one start of one task: the same name twice is ONE ferret (the F0 crash-safe start), the next hand-over is a new one. */
@@ -45,26 +45,23 @@ export const leadPauseNote = (task: WorkTask, emergency: string): string =>
 export const leadFailedNote = (task: WorkTask): string =>
   `Task ${formatTaskRef({ id: task.id })} failed: its deadline passed. Stop working it; the board shows why.`;
 
-/** What a paused helper is told when it is resumed. */
+/**
+ * What a paused helper is told when it is resumed. A make task's rounds were STOPPED when its round ended (never held), so they start
+ * again as a fresh run on the same task (the rounds so far are kept); the helper is told how to start them if they did not.
+ */
 export const resumeNote = (task: WorkTask): string =>
-  `A slot is free again: carry on with ${formatTaskRef({ id: task.id })} where you stopped.`;
+  `A slot is free again: carry on with ${formatTaskRef({ id: task.id })} where you stopped. If it runs rounds, they were stopped for the emergency and start again as a fresh run that keeps the rounds so far; if they did not, start them again.`;
 
 /** The words for why a task went back to its lead (the note on the task, and the start of the lead's message). */
-export const handBackWords = (
-  why: 'finished' | 'stopped' | 'failed',
-  helper: string | null,
-  starts: number,
-  refusal?: string,
-): string => {
+export const handBackWords = (why: HandBack, helper: string | null, starts: number, refusal?: string): string => {
   const who = helper ?? 'its helper';
   if (why === 'finished') return `${who} finished its work (\`signal done\`) but the task is still at work`;
-  if (why === 'stopped')
-    return refusal === undefined
-      ? `${who} was stopped by the owner`
-      : `${who} was stopped on purpose and could not be resumed (${refusal})`;
+  if (why === 'paused')
+    return `${who} was paused for an emergency and could not be resumed${refusal === undefined ? '' : ` (${refusal})`}`;
+  if (why === 'stopped') return `${who} was stopped by the owner`;
   return `its helper failed ${String(starts)} times (the scheduler replaces a crashed helper ${String(MAX_REPLACEMENTS)} times at most)`;
 };
 
 /** What a lead is told, once, when a task goes back to it. */
 export const leadHandBackNote = (task: WorkTask, words: string): string =>
-  `Task ${formatTaskRef({ id: task.id })}: ${words}. The scheduler starts nothing more on it: the lead moves the stage (or hands it to a new helper).`;
+  `Task ${formatTaskRef({ id: task.id })}: ${words}. The scheduler starts nothing more on it: it is parked and nobody holds it. Assign a helper to restart its rounds, or move it back to work and the scheduler starts a new helper.`;

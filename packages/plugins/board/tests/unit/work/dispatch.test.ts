@@ -408,7 +408,12 @@ test('a make task with rounds is paused by asking its taker: the emergency waits
   // its round ended (the taker says the work no longer runs): the slot is free, the emergency starts in this very pass
   answer = { taken: true };
   const ended = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
-  // no slot was freed by this pass (nothing was stopped): the run was already held, and the emergency starts in this very pass
+  // no slot was freed by this pass (no ferret was stopped): the run is STOPPED (never kept held), and the emergency starts in this very pass
+  expect(r.orders.map(order => order.action)).toEqual(['pause', 'pause', 'stop']);
+  expect(ended.ordered).toEqual([
+    { task: 'F1', action: 'pause' },
+    { task: 'F1', action: 'stop' },
+  ]);
   expect(ended.freed).toBe(false);
   expect(ended.paused).toEqual([{ task: 'F1', for: 'F9' }]);
   expect(ended.started).toEqual([{ task: 'F9', ferret: 'ferret-1' }]);
@@ -543,13 +548,19 @@ test('GPT 1: a helper that FINISHED (signal done) is not replaced: the task goes
   expect(r.starts).toEqual([]);
   expect(out.started).toEqual([]);
   expect(out.handedBack).toEqual([{ task: 'F1', why: 'finished' }]);
-  expect(stageAfter(r, 'F1')).toEqual(['stalled', 'spec', undefined]);
+  // PARKED through Part A's moveTo, returning to the stage it left, and NOBODY holds it
+  expect(stageAfter(r, 'F1')).toEqual(['parked', 'work', undefined]);
+  expect(r.tasks.get('F1')?.assignee).toBeNull();
   expect(r.tasks.get('F1')?.history.at(-1)).toMatchObject({
     type: 'note',
     text: expect.stringContaining('finished its work'),
   });
   expect(r.told).toEqual([
-    { ferret: 'lead', message: expect.stringContaining('the lead moves the stage'), key: 'work-handed:F1:1' },
+    {
+      ferret: 'lead',
+      message: expect.stringContaining('Assign a helper to restart its rounds'),
+      key: 'work-handed:F1:1',
+    },
   ]);
   // the next plan can no longer assign it (it is not at work): nothing starts, nothing is told again
   const again = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
@@ -570,7 +581,7 @@ test('GPT 1: a crash is replaced up to the cap, then the task goes to its lead s
   // each helper "crashes": it is never live, and its end was nobody's choice
   for (let pass = 0; pass < 6; pass++) await r.dispatcher.run(readable({ plan: assign('F1') }), []);
   expect(r.starts.map(each => each.key)).toEqual(['work:F1:0', 'work:F1:1', 'work:F1:2', 'work:F1:3']);
-  expect(r.tasks.get('F1')?.work?.stage).toBe('stalled');
+  expect(r.tasks.get('F1')?.work?.stage).toBe('parked');
   expect(r.told).toHaveLength(1);
   expect(r.told[0]?.message).toContain('failed 4 times');
 });
@@ -600,9 +611,11 @@ test('GPT 2: a paused helper whose resume is REFUSED is decided once: the pause 
   const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
   expect(r.resumes).toHaveLength(1);
   expect(out.refused).toEqual([{ task: 'F1', why: expect.stringContaining('could not be resumed') }]);
-  expect(out.handedBack).toEqual([{ task: 'F1', why: 'stopped' }]);
-  expect(stageAfter(r, 'F1')).toEqual(['stalled', 'spec', undefined]);
-  expect(r.told[0]?.message).toContain('could not be resumed');
+  // the stop was the SCHEDULER'S own pause (the task carries its mark), not a choice of the owner
+  expect(out.handedBack).toEqual([{ task: 'F1', why: 'paused' }]);
+  expect(stageAfter(r, 'F1')).toEqual(['parked', 'work', undefined]);
+  expect(r.told[0]?.message).toContain('paused for an emergency and could not be resumed');
+  expect(r.told[0]?.message).not.toContain('by the owner');
   // never again: the task is no longer at work
   const again = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
   expect([again.refused.length, r.resumes.length]).toEqual([1, 1]);
@@ -621,7 +634,7 @@ test('GPT 2: a refused resume of a helper that CRASHED replaces it under the nex
   });
 });
 
-test('Opus 2: an emergency behind a make task a live helper holds starts once the round is HELD: the helper is paused and stopped', async () => {
+test('Opus 2: an emergency behind a make task a live helper holds starts once the round ENDED: its run is stopped, the helper is paused and stopped', async () => {
   const r = dispatchRig([running('F1', 'h-9', { kind: 'make' }), named('F9')]);
   r.live.add('h-9');
   r.set.stop = () => r.live.delete('h-9');
@@ -630,13 +643,14 @@ test('Opus 2: an emergency behind a make task a live helper holds starts once th
   // its round still runs: asked once, nobody is stopped, nothing was freed, the emergency waits
   const waiting = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
   expect([waiting.paused, waiting.freed, r.stops, r.starts]).toEqual([[{ task: 'F1', for: 'F9' }], false, [], []]);
-  // its round ended: the run is held, so the holder is marked and stopped, and the slot REALLY freed
+  // its round ended: the run is STOPPED, so the holder is marked and stopped, and the slot REALLY freed
   answer = { taken: true };
   const held = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(r.orders.map(order => order.action)).toEqual(['pause', 'pause', 'stop']);
   expect(r.stops).toEqual([{ ferret: 'h-9', how: 'polite', reason: expect.stringContaining('emergency &F9') }]);
   expect(r.tasks.get('F1')?.work?.paused).toEqual({ at: expect.any(String), for: 'F9' });
   expect([held.freed, held.started]).toEqual([true, [{ task: 'F9', ferret: 'ferret-1' }]]);
-  // and it is resumed with its ferret AND a start order to the taker, which clears both
+  // and it is resumed with its ferret AND an ordinary start order to the taker (a fresh run)
   const back = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
   expect(back.resumed).toEqual([{ task: 'F1', ferret: 'h-9' }]);
   expect(r.orders.at(-1)).toMatchObject({ action: 'start', task: 'F1' });
@@ -749,4 +763,169 @@ test('the log line says what a pass did, and nothing when it did none of it', as
   expect(dispatchLine(await r.dispatcher.run(readable({ plan: assign('F1') }), []))).toBe(
     'the work dispatch: started 1, resumed 0, paused 0, stopped 0',
   );
+});
+
+// ── round 3: the board NEVER keeps a Loops run held across a holder change ───────────────────────────────────────────────
+
+/**
+ * A Loops-like taker holding ONE run, moved by the board's orders as Loops moves it: a `pause` lets the round end (after-round, then
+ * held), a `stop` ends the run, a `start` restarts a run the scheduler's pause ended. `helperStart` is what a NEW holder's own
+ * `start` meets: Loops answers 409 while any run is active (held or not), and takes it otherwise.
+ */
+const loopsRun = (r: ReturnType<typeof dispatchRig>) => {
+  const run = {
+    state: 'active' as 'active' | 'stopped',
+    pause: 'none' as 'none' | 'after-round' | 'held',
+    roundRunning: true,
+    generation: 1,
+  };
+  r.set.takers = [
+    {
+      dispatch: async order => {
+        r.orders.push(order);
+        if (order.action === 'start') {
+          if (run.state !== 'stopped' || run.pause !== 'held') return { taken: false as const, why: 'no round plan' };
+          Object.assign(run, { state: 'active', pause: 'none', roundRunning: true, generation: run.generation + 1 });
+          return { taken: true as const };
+        }
+        if (run.state !== 'active') return { taken: false as const, why: 'no active rounds' };
+        if (order.action === 'stop') {
+          run.state = 'stopped';
+          return { taken: true as const };
+        }
+        if (run.pause === 'none') run.pause = 'after-round';
+        if (run.roundRunning) return { taken: true as const, running: true };
+        run.pause = 'held';
+        return { taken: true as const };
+      },
+    },
+  ];
+  return {
+    run,
+    /** The round ends: a pause asked for while it ran holds the run (Loops ends a held run itself on its next tick). */
+    endRound: () => {
+      run.roundRunning = false;
+      if (run.pause === 'after-round') run.pause = 'held';
+    },
+    /** A new holder's (or the lead's) own `start`: the 409 of "already on rounds under <old>" while a run is active. */
+    helperStart: (): 'taken' | '409' => {
+      if (run.state === 'active') return '409';
+      Object.assign(run, { state: 'active', pause: 'none', roundRunning: true });
+      return 'taken';
+    },
+  };
+};
+const actions = (r: ReturnType<typeof dispatchRig>) => r.orders.map(order => order.action);
+
+test('probe A: a refused resume of a crashed holder replaces it, and the new helper’s own start is taken (no 409)', async () => {
+  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 }), named('F9')]);
+  r.live.add('h-9');
+  r.set.stop = () => r.live.delete('h-9');
+  const loops = loopsRun(r);
+  // tick 1: the pause is ordered while the round runs
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  loops.endRound();
+  // tick 2: the round ended, so the run is STOPPED and the holder paused; the emergency starts
+  const second = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(second.started).toEqual([{ task: 'F9', ferret: 'ferret-1' }]);
+  expect(actions(r)).toEqual(['pause', 'pause', 'stop']);
+  expect(loops.run.state).toBe('stopped');
+  // tick 3: a slot is free, the resume is refused, the holder had crashed: a new helper takes the task
+  r.set.resume = failing('its pane is gone');
+  const third = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(third.started).toEqual([{ task: 'F1', ferret: 'ferret-2' }]);
+  expect(r.tasks.get('F1')?.assignee).toBe('ferret-2');
+  // no order was sent for the replacement: there is no run for it to find
+  expect(actions(r)).toEqual(['pause', 'pause', 'stop']);
+  expect(loops.helperStart()).toBe('taken');
+});
+
+test('probe B: a holder that crashes between the order and the round’s end is replaced, and the new helper’s own start is taken', async () => {
+  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 }), named('F9')]);
+  r.live.add('h-9');
+  const loops = loopsRun(r);
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  // the holder crashes, then its round ends (the run is held, and no pause mark is on the task)
+  r.live.delete('h-9');
+  loops.endRound();
+  const second = await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(second.paused).toEqual([{ task: 'F1', for: 'F9' }]);
+  expect(second.started).toEqual([{ task: 'F9', ferret: 'ferret-1' }]);
+  expect(actions(r)).toEqual(['pause', 'pause', 'stop']);
+  expect(loops.run.state).toBe('stopped');
+  // a crash is replaced under the next key
+  const third = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(third.started).toEqual([{ task: 'F1', ferret: 'ferret-2' }]);
+  expect(loops.helperStart()).toBe('taken');
+});
+
+test('probe C: a holder that finished goes to the lead with NO run, and the lead’s later start is taken', async () => {
+  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 }), named('F9')]);
+  r.live.add('h-9');
+  r.set.stop = () => r.live.delete('h-9');
+  const loops = loopsRun(r);
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  loops.endRound();
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  r.set.resume = failing('its pane is gone');
+  r.set.end = () => 'finished';
+  const third = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(third.handedBack).toEqual([{ task: 'F1', why: 'finished' }]);
+  expect(r.tasks.get('F1')?.assignee).toBeNull();
+  expect(loops.run.state).toBe('stopped');
+  expect(loops.helperStart()).toBe('taken');
+});
+
+test('a holder resumed after an emergency gets a FRESH run on the same task (an ordinary start), and nothing is held', async () => {
+  const r = dispatchRig([running('F1', 'h-9', { kind: 'make', starts: 1 }), named('F9')]);
+  r.live.add('h-9');
+  r.set.stop = () => r.live.delete('h-9');
+  const loops = loopsRun(r);
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  loops.endRound();
+  await r.dispatcher.run(readable({ plan: emergency('F1') }), []);
+  expect(loops.run).toMatchObject({ state: 'stopped', generation: 1 });
+  const back = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(back.resumed).toEqual([{ task: 'F1', ferret: 'h-9' }]);
+  expect(actions(r)).toEqual(['pause', 'pause', 'stop', 'start']);
+  expect(loops.run).toMatchObject({ state: 'active', pause: 'none', generation: 2 });
+});
+
+test('the hand-back is a lead’s to undo: moved back to work with nobody holding it, the scheduler starts a NEW helper, never a silent bounce', async () => {
+  const r = dispatchRig([running('F1', 'helper-1', { starts: 1 })]);
+  r.set.end = () => 'finished';
+  await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(stageAfter(r, 'F1')).toEqual(['parked', 'work', undefined]);
+  // the lead moves it back to work (Part A: a parked task returns to the stage it left)
+  const parked = r.tasks.get('F1') as Task;
+  r.tasks.set('F1', { ...parked, work: { ...(parked.work as WorkBlock), stage: 'work', resumeTo: undefined } });
+  const again = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(again.handedBack).toEqual([]);
+  expect(again.started).toEqual([{ task: 'F1', ferret: 'ferret-1' }]);
+  expect(r.starts.map(each => each.key)).toEqual(['work:F1:1']);
+});
+
+test('a hand-back Part A refuses (a task with no triage record) is a refusal in words and writes nothing', async () => {
+  const r = dispatchRig([running('F1', 'helper-1', { starts: 1, triage: undefined })]);
+  r.set.end = () => 'finished';
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(out.refused).toEqual([
+    { task: 'F1', why: expect.stringContaining('could not be handed back to its lead: it has no triage') },
+  ]);
+  expect([out.handedBack, r.told, r.tasks.get('F1')?.work?.stage]).toEqual([[], [], 'work']);
+});
+
+test('a hand-back for a task whose deadline passed while it was written is refused: the deadline sweep fails it', async () => {
+  const r = dispatchRig([running('F1', 'helper-1', { starts: 1 })]);
+  r.set.end = () => 'finished';
+  r.set.write = () => {
+    const task = r.tasks.get('F1') as Task;
+    r.tasks.set('F1', {
+      ...task,
+      work: { ...(task.work as WorkBlock), deadline: '2000-01-01T00:00:00.000Z' as never },
+    });
+  };
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(out.refused[0]?.why).toContain('deadline');
+  expect([out.handedBack, r.tasks.get('F1')?.work?.stage]).toEqual([[], 'work']);
 });

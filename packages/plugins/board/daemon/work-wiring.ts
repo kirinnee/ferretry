@@ -127,7 +127,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
       }).spent(scopes);
     },
     work: () => needs.config()?.work ?? DEFAULT_WORK_CONFIG,
-    write: async (id, decide, guard) => await needs.store.write(id, decide, undefined, guard),
+    write: async (id, decide, guard) => await needs.store.write(id, decide, undefined, undefined, guard),
   });
   if (dispatch === undefined) return new WorkPlanJob(deadlines, planner);
   const ferrets = new ScheduledFerrets(dispatch.ferrets);

@@ -39,7 +39,8 @@
         "restart": true,
         "failover": true,
         "stop": false,
-        "closeLeftovers": true
+        "closeLeftovers": true,
+        "kill": true
       },
       "jevActs": {
         "nudge": 0.7,
@@ -207,7 +208,8 @@
         "restart": true,
         "failover": true,
         "stop": false,
-        "closeLeftovers": true
+        "closeLeftovers": true,
+        "kill": true
       },
       "jevActs": {
         "nudge": 0.7,
