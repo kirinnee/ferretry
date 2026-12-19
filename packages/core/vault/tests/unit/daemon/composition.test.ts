@@ -13,7 +13,6 @@ import {
 import { definePlugin, implementDaemon, route } from '@ferretry/kernel/manifest';
 import { ferret, owner, standInAdmission, type TestHost, testHost } from '@ferretry/kernel/testing';
 import {
-  HoldsFile,
   InputAnswersCursorFile,
   InputHoldsPort,
   InputTargets,
@@ -135,10 +134,8 @@ describe('the composed Vault input half', () => {
       expect(holds.decide(alias, act, 'ferret')).toBe('allow');
     }
     expect(holds.decide(TERMINAL, 'read', 'owner-tools')).toBe('allow');
-    expect(host.state('vault').raw(HoldsFile) ?? '').toBe('');
     const quarantines = await host.request('GET', `/v1/ferrets/${FERRET}/input-quarantines`);
-    expect(quarantines.status).toBe(200);
-    expect(quarantines.body).not.toContain('dev');
+    expect(quarantines.status).toBe(404);
     const restarted = await host.restart();
     hosts.push(restarted);
     await restarted.runJob('inputs-restore');
@@ -243,11 +240,11 @@ describe('the composed Vault input half', () => {
     await host.settle();
     expect(await api.inputState(id)).toBe('pending');
   });
-  test('I82 the composed Vault locks reads before exposing inputHolds, until restore completes', async () => {
+  test('no replay lock: the composed Vault refuses no read before restore completes (owner 2026-12-17)', async () => {
     const { host } = await setup(before => {
       const holds = before.provided(InputHoldsPort);
-      expect(holds.decide(TERMINAL, 'read', 'ferret')).toEqual({ refused: 'quarantined' });
-      expect(holds.decide({ kind: 'page' as TargetKind, key: 'login' }, 'read', 'ferret')).toEqual({ refused: 'held' });
+      expect(holds.decide(TERMINAL, 'read', 'ferret')).toBe('allow');
+      expect(holds.decide({ kind: 'page' as TargetKind, key: 'login' }, 'read', 'ferret')).toBe('allow');
     });
     expect(host.provided(InputHoldsPort).decide(TERMINAL, 'read', 'ferret')).toBe('allow');
   });

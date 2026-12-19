@@ -44,7 +44,7 @@ describe('the terminal rows', () => {
     should(half.host.acts.some(act => act.op === 'wait')).equal(true);
   });
 
-  it('I72 a terminal in quarantine refuses read and wait to the agent, and keys still reach it', async () => {
+  it('a read hold the seam can express refuses read and wait to the agent in the held words, and keys still reach it', async () => {
     // Arrange
     const half = await opened();
     half.holds.quarantine(PANE);
@@ -55,7 +55,7 @@ describe('the terminal rows', () => {
 
     // Assert
     should(read.isError).equal(true);
-    should(read.text).containEql('quarantined');
+    should(read.text).containEql('held back right now');
     should(sent.isError).not.equal(true);
     should(half.runtime.typed.map(entry => entry.text)).containEql('ls\r');
   });

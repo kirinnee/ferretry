@@ -27,6 +27,8 @@ export const isScannableRepoName = (name: string): boolean => !name.startsWith('
 export interface ScanDeps {
   /** B6's folder port: holds folders open, never lists a link, refuses a folder the verdict does not accept. */
   readonly browser: FolderBrowser;
+  /** Read history only for an accepted checkout that has no remote. */
+  readonly rootCommits?: (root: string) => Promise<readonly string[] | undefined>;
   /**
    * The outside-home decision (`outside-gate.ts`), made on the project folder's RESOLVED real place before anything is held or
    * walked: a refusal is the error it throws and nothing is read. Asked once per scan, and only when the resolved folder is
@@ -75,7 +77,10 @@ interface Group {
   /** The first checkout by path: where the repository is listed. */
   rel: string;
   remote: { remote: string; provider?: ProjectRepo['provider']; via?: string; viaPort?: number } | undefined;
+  /** The checkout `remote` was read from: the first by path that has one, whatever order the reads finished in. */
+  remoteRel: string;
   checkouts: number;
+  rootCommits?: readonly string[];
 }
 
 /** What a checkout's `.git` says, read before the checkout is taken in so `take` does no disk read of its own. */
@@ -147,6 +152,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     const { config, gitFile } = reads;
     const url = config === undefined ? undefined : remoteUrlOfConfig(config);
     const remote = url === undefined ? undefined : await describeRemoteVia(url, hostOf);
+    const rootCommits = remote === undefined ? await deps.rootCommits?.(abs) : undefined;
     const common = gitFile === undefined ? `${abs}/.git` : (commonDirOfGitFile(gitFile, abs) ?? `${abs}/.git`);
     const mine = [
       ...(remote === undefined
@@ -163,18 +169,18 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
         reasons.add('repos');
         return;
       }
-      group = { rel, remote, checkouts: 0 };
+      group = { rel, remote, remoteRel: rel, checkouts: 0, rootCommits };
       groups.set(rel, group);
     }
     for (const other of known.slice(1)) {
       group.checkouts += other.checkouts;
-      group.remote ??= other.remote;
+      adopt(group, other.remote, other.remoteRel);
       groups.delete(other.rel);
       for (const [name, owner] of names) if (owner === other) names.set(name, group);
       first(group, other.rel);
     }
     group.checkouts++;
-    group.remote ??= remote;
+    adopt(group, remote, rel);
     first(group, rel);
     for (const name of mine) names.set(name, group);
     deps.progress?.({ foldersChecked: opened, reposFound: groups.size });
@@ -186,6 +192,17 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
       folder.readText(`${inside}.git`, GITFILE_READ_LIMIT),
     ]);
     return { config, gitFile };
+  };
+  /**
+   * The remote a group shows is its first checkout by path that has one. The checkouts are read side by side and a nickname
+   * waits on `ssh -G`, so the order they are taken in is not the order of their paths: "first taken" would let a plain https
+   * clone that finished early hide the nickname a path-earlier checkout was cloned on.
+   */
+  const adopt = (group: Group, remote: Group['remote'], rel: string): void => {
+    if (remote === undefined) return;
+    if (group.remote !== undefined && group.remoteRel <= rel) return;
+    group.remote = remote;
+    group.remoteRel = rel;
   };
   /** The group is listed at its first checkout by path. */
   const first = (group: Group, rel: string): void => {
@@ -316,6 +333,7 @@ export async function scanRepos(root: string, deps: ScanDeps): Promise<ScanResul
     .map(group => ({
       path: group.rel,
       ...(group.remote ?? {}),
+      ...(group.rootCommits === undefined ? {} : { rootCommits: [...group.rootCommits] }),
       ...(group.checkouts > 1 ? { checkouts: group.checkouts } : {}),
     }));
   const truncatedBy = (['folders', 'time', 'repos', 'refused'] as const).find(reason => reasons.has(reason));
