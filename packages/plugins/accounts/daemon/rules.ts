@@ -15,7 +15,7 @@
  * - the passkeys-changed signal and pairing's purge: Access's `DevicesChanged` subscriber is the one live path.
  */
 import { gateAuditSink } from './adapters/gate-audit.ts';
-import { stampedProjectOfFerret, workFolderOf } from './adapters/pending-reads.ts';
+import { homeProfileOfFerret, stampedProjectOfFerret, workFolderOf } from './adapters/pending-reads.ts';
 import { machineName } from './adapters/host.ts';
 import { PhoneApprovalAuditAdapter } from './adapters/phone-approval/audit.ts';
 import { AsksPhoneApprovalNotifier } from './adapters/phone-approval/notifier.ts';
@@ -27,6 +27,7 @@ import type { FerretId, StateFileDef } from '@ferretry/kernel/contract';
 import { milliseconds, seconds } from '@ferretry/std';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import { type AccountId, type AccountKey, AccountKeySchema } from '../contract/routes/index.ts';
+import { SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS } from '../contract/sign-in-tool.ts';
 import type manifest from '../manifest.ts';
 import { FilePasteRuleStore, FileSignInRuleStore, kernelStateDocument } from './adapters/index.ts';
 import type { AccountsCore } from './accounts.ts';
@@ -57,13 +58,19 @@ import {
   VaultCopyMasking,
   VaultCopyRunner,
 } from './adapters/secure-copy/index.ts';
+import { JustInTimeGrants } from './lib/just-in-time/service.ts';
+import { JustInTimeLedger } from './lib/just-in-time/ledger.ts';
 import {
+  JustInTimeGrantAsksAdapter,
   PhoneApprovalAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
   SignInRuleSuggestionAsksAdapter,
   TaskPlanAsksAdapter,
 } from './lib/sign-in-approval/asks.ts';
+import { CallCap } from './lib/sign-in-tool/cap.ts';
+import { SignInTool } from './lib/sign-in-tool/service.ts';
+import { signInToolHandler } from './lib/sign-in-tool/tool.ts';
 import { SignInRuleService, SignInRuleSuggestions } from './lib/sign-in-rules/index.ts';
 import { connectSignInRules, SignInRuleDevicePurge, TERMINAL_RULES_OFFERED } from './lib/sign-in-rules/wiring.ts';
 import { TaskPlanService } from './lib/task-plans/index.ts';
@@ -82,6 +89,8 @@ export interface RulesHalf extends HalfB {
   readonly recipes: RecipeMasking;
   /** What the owner approved in advance (plan lines and standing rules), provided to the Vault as `input.saved`'s `grants`. */
   readonly grants: SignInGrantSource;
+  /** The just-in-time grant: one yes per ferret, profile and chain root (W1-8). Its owner route and the `sign_in` tool are W1-9 / W1-13. */
+  readonly justInTime: JustInTimeGrants;
 }
 
 const stateFile = (ctx: AccountsContext, name: string): StateFileDef => {
@@ -244,6 +253,12 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     schedule: { onceAfterStart: true },
     run: async () => phone.restore(),
   });
+  // A grant card left open before a restart can never be answered (grants are memory only): close it as source-gone.
+  kernel.jobs.add({
+    id: 'accounts.just-in-time-orphans',
+    schedule: { onceAfterStart: true },
+    run: async () => justInTime.closeOrphans(),
+  });
   kernel.jobs.add({
     id: 'accounts.sweep-stages',
     schedule: { every: SWEEP_EVERY },
@@ -252,10 +267,29 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
       copies.purge();
       suggestions.sweep();
       rules.sweep();
+      justInTime.sweep();
       await rules.sweepRules().catch(() => undefined);
     },
   });
 
+  const justInTime = new JustInTimeGrants({
+    ledger: new JustInTimeLedger(),
+    asks: new JustInTimeGrantAsksAdapter(asks, ctx.needs.asks),
+    strength: core.signInApproval,
+    switchOf: core.switchOf,
+    nowMs: () => kernel.clock.nowMs(),
+  });
+  // THE sign_in TOOL (W1-13): the first caller of the just-in-time grant's `need`. A ferret's cap is memory only.
+  const signInCap = new CallCap(SIGN_IN_CALLS_PER_HOUR, SIGN_IN_CAP_WINDOW_MS, () => kernel.clock.nowMs());
+  const signIn = new SignInTool({
+    accounts: { listing: async () => await accounts.list() },
+    links: core.links,
+    choice: core.choice,
+    switchOf: core.switchOf,
+    profileOf: async ferret => await homeProfileOfFerret(ctx.uses.board, ctx.uses.projects, ferret),
+    need: async (ferret, chain) => await justInTime.need(ferret, chain),
+    cap: signInCap,
+  });
   const half = halfB({
     rules,
     suggestions,
@@ -265,9 +299,13 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     secureCopyHook,
     secureCopyTools: tools,
     proposalTools: proposalTools({ recipes, suggestions, plans, redact, links: core.links }),
+    signInTools: { sign_in: signInToolHandler(signIn, redact) },
     sessionEnded: ferret => {
+      signInCap.drop(ferret);
       copies.drop(ferret);
       pageRecords.drop(ferret);
+      // Its just-in-time grants end with it (W1-8); a card that cannot be closed now is swept as source-gone later.
+      void justInTime.ferretEnded(ferret).catch(() => undefined);
     },
     pasteRules,
     pasteRuleStages,
@@ -280,6 +318,7 @@ export function buildRules(ctx: AccountsContext, core: AccountsCore): RulesHalf 
     ...half,
     recipes,
     grants,
+    justInTime,
     ownerHold: ferret =>
       holdsOwner(
         {

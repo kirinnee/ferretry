@@ -50,6 +50,8 @@ export interface HalfBServices {
     readonly signin_plan: ToolHandler;
     readonly task_plan: ToolHandler;
   };
+  /** The agent's `sign_in` tool (W1-13): a site or a tool and a few words in; signed in, waiting or stopped out. */
+  readonly signInTools: { readonly sign_in: ToolHandler };
   /** A ferret ended: whatever it held (copies, page records) is let go. */
   readonly sessionEnded: (ferret: string) => void;
   readonly pasteRules: PasteRuleService;
@@ -68,7 +70,7 @@ export interface HalfB {
     /** The Vault's paste: the copies it draws from, the owner's rules, and the takeover check. */
     readonly 'input.secure-copy:copy': SecureCopyHook;
   };
-  readonly tools: HalfBServices['secureCopyTools'] & HalfBServices['proposalTools'];
+  readonly tools: HalfBServices['secureCopyTools'] & HalfBServices['proposalTools'] & HalfBServices['signInTools'];
   readonly subscribers: {
     readonly 'access.devices-changed': (payload: DevicesChangedPayload) => Promise<void>;
     /** A ferret that ended takes its waiting approvals with it. */
@@ -96,7 +98,7 @@ export function halfB(services: HalfBServices): HalfB {
       'input.phone-approval:phone': new PhoneApprovalHook(services.phone),
       'input.secure-copy:copy': services.secureCopyHook,
     },
-    tools: { ...services.secureCopyTools, ...services.proposalTools },
+    tools: { ...services.secureCopyTools, ...services.proposalTools, ...services.signInTools },
     subscribers: {
       'access.devices-changed': onDevicesChanged(services.rules, services.purgeFailed),
       'ferrets.changed': async ({ ferret, state, gone }) => {

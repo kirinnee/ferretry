@@ -23,4 +23,5 @@ route	POST /v1/sessions/:sessionId/task-plans/:planId/approval/:stage/confirm-in
 route	POST /v1/ferrets/:ferretId/task-plans/:planId/approval/:stage/confirm-in-app	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 route	POST /v1/sessions/:sessionId/task-plans/:planId/revoke	removed	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
 route	POST /v1/ferrets/:ferretId/task-plans/:planId/revoke	added	session routes renamed /v1/sessions/:sessionId/… to /v1/ferrets/:ferretId/… (design §1.4); descriptor fields unchanged
+tool	sign_in	added	W1-13: one tool to sign in by site or tool name; the ferret never names or sees a username or password
 tool	signin_plan	added	the new name of task_plan (O18, owner !A539): task_plan stays as the old name on the same handler
