@@ -44,7 +44,7 @@ import { HeldWords, TURN_MAX_SAMPLES, startsAfter } from './turn-end.ts';
 import { startTailSpeak } from './tail-speak.ts';
 import type { CodecPort, StreamCodec } from './opus.ts';
 import { CaptureClock, saidOverReply } from './capture.ts';
-import { SampleBuffer, SECOND } from './samples.ts';
+import { LEAD_IN, SampleBuffer, SECOND } from './samples.ts';
 import { Uplink } from './uplink.ts';
 import { MAX_BUFFERED, NonceLedger, type PendingWords, UplinkRate, newWords, packUnit } from './units.ts';
 
@@ -90,8 +90,6 @@ export interface StreamParts {
   readonly log: { info(message: string, fields?: Record<string, string | number | boolean>): void };
 }
 
-/** Speech that is shorter than this is not a turn (the engine's own spans already drop anything under 256 ms). */
-const LEAD_IN = Math.round(0.3 * SECOND);
 /** Audio the engine may owe a stream before it must say "too busy" (design §3.1). */
 const BEHIND = 2 * SECOND;
 /** Audio that arrives while no turn is open is kept this long, so a late speech start is not clipped. */
@@ -455,7 +453,7 @@ export class VoiceStream implements SocketHandler {
     this.turnStart = Math.max(0, first.start - LEAD_IN);
     this.lastSpeechEnd = spans[spans.length - 1]?.end ?? first.end;
     this.pushedTo = this.turnStart;
-    this.speaker.openTurn(this.turn, this.overReply, first.start, this.replyOut.nearReply(onsetMs));
+    this.speaker.openTurn(this.turn, this.overReply, first.start, this.replyOut.nearFrom(onsetMs));
     this.words = undefined;
     this.last = undefined;
     this.phase = 'hearing';
@@ -486,7 +484,9 @@ export class VoiceStream implements SocketHandler {
     const upTo = Math.min(at, this.lastSpeechEnd + LEAD_IN);
     if (upTo <= this.pushedTo) return;
     const piece = this.speaker.feed(this.samples.slice(this.pushedTo, upTo));
-    const heard = await (await this.stream()).push(piece);
+    const stream = await this.stream();
+    const heard = await stream.push(piece);
+    this.speaker.heard(heard, stream.decoded);
     this.pushedTo = upTo;
     if (this.phase === 'hearing' && heard !== undefined)
       this.setWords(this.keywords?.withKeyword(heard) ?? heard, false);

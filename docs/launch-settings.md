@@ -440,6 +440,18 @@ A Claude Code ferret can be handed a message **without anything being typed into
 a push from an MCP server that declares the `claude/channel` capability and sends `notifications/claude/channel`.
 Ferretry's own tools server (`fy mcp serve`, registered under the name `ferretry`) is that server.
 
+**The tools server is on every launch, channel or not.** Without it a ferret has no Ferretry tools at all.
+
+- **Claude.** The `--mcp-config` file is always written and always named, and always holds the one `ferretry` server (added
+  last, so a profile's own server of that name never replaces it). With the channel off its environment is `FY_TOKEN` emptied and
+  nothing else; the channel marker below is the only difference the switch makes to it.
+- **Codex.** The shared launch builder passes the full table as `-c` overrides: `mcp_servers.ferretry.command`, `.args`,
+  `.env_vars` (variable NAMES; the pane's `FY_SESSION_TOKEN` reaches the server through the environment, never argv) and
+  `.enabled=true`. A `-c` beats `config.toml` but **merges** into a table of the same name (measured on Codex 0.170.0), so a
+  runtime's own `mcp_servers.ferretry` is also dropped from the `config.toml` Ferretry writes. These arguments are
+  deliberately **outside** the fingerprinted `fixed-layer` section (like the question tool's OFF): they name the `fy` path, and a
+  moved path must not read every recorded launch as outdated.
+
 - **The launch.** The harness a `fy new` really starts (the Claude Code plugin's launch, the same single builder as every
   other launch: start, Restart CLI, migrate, revive) — not the runtime wrapper a person runs by hand — adds, when the channel
   is on for that ferret: `--dangerously-load-development-channels=server:ferretry` to the argv; the Ferretry tools server

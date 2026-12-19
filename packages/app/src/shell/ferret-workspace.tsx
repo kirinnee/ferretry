@@ -105,7 +105,7 @@ export function FerretWorkspace({
   paneless = false,
   agentProcess,
 }: FerretWorkspaceProps) {
-  const placed = useSlotPanels(SIDE);
+  const placed = useSlotPanels(SIDE, daemon);
   const panels = useMemo(() => panelsOf(placed, paneless), [placed, paneless]);
   const included = useCallback(
     (panel: PanelRef): boolean => panels.some(candidate => panelKey(candidate) === panelKey(panel)),
@@ -234,7 +234,7 @@ function PhoneWorkspace({
   paneless = false,
   agentProcess,
 }: FerretWorkspaceProps) {
-  const placed = useSlotPanels(SIDE);
+  const placed = useSlotPanels(SIDE, daemon);
   const panels = useMemo(() => panelsOf(placed, paneless), [placed, paneless]);
   const included = useCallback(
     (panel: PanelRef): boolean => panels.some(candidate => panelKey(candidate) === panelKey(panel)),

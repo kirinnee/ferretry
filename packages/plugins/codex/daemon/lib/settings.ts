@@ -4,6 +4,7 @@
  * winning; objects merge, arrays and scalars replace. A `${secret:NAME}` stays the reference it is written as: nothing
  * here reads, resolves or logs a value.
  */
+import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import type { SettingsItem } from '../../contract/index.ts';
 
 const isPlainObject = (value: unknown): value is Record<string, unknown> =>
@@ -36,5 +37,19 @@ export const settingsFlags = (items: ReadonlyMap<string, SettingsItem>): readonl
 export function settingsDocument(items: ReadonlyMap<string, SettingsItem>): Record<string, unknown> {
   let document: Record<string, unknown> = {};
   for (const item of inNameOrder(items)) document = deepMergeSettings(document, item.settings);
-  return document;
+  return withoutToolsServer(document);
+}
+
+/**
+ * The reserved `mcp_servers.ferretry` table (Ferretry's own tools server) is the launch's, pinned on its command line
+ * (`codexToolsServerArguments`): a `-c` override MERGES into a same-named `config.toml` table, so a runtime's own table of
+ * that name would leave its other keys (`env`, `cwd`, `url`, `enabled = false`) in effect. It is dropped here; every other
+ * server stays.
+ */
+function withoutToolsServer(document: Record<string, unknown>): Record<string, unknown> {
+  const servers = document.mcp_servers;
+  if (!isPlainObject(servers) || !(FERRETRY_MCP_SERVER in servers)) return document;
+  const { [FERRETRY_MCP_SERVER]: _dropped, ...others } = servers;
+  const { mcp_servers: _servers, ...rest } = document;
+  return Object.keys(others).length === 0 ? rest : { ...rest, mcp_servers: others };
 }

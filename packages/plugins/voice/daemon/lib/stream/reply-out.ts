@@ -228,6 +228,11 @@ export class ReplyOut {
     return atMs !== undefined && this.runs.some(run => atMs >= run.start && atMs <= run.end + ECHO_TAIL_MS);
   }
 
+  /** {@link nearReply} for a moment `offsetMs` from `onsetMs` (a turn's onset; the offset may be before it): `undefined` when the onset could not be placed. */
+  nearFrom(onsetMs: number | undefined): (offsetMs: number) => boolean | undefined {
+    return offsetMs => (onsetMs === undefined ? undefined : this.nearReply(onsetMs + offsetMs));
+  }
+
   /** The words the reply's own sound said around `atMs` (the echo window): what a keyword heard there may be only the reply coming back. */
   echoWords(atMs: number | undefined): readonly string[] {
     return this.echo.recent(atMs);

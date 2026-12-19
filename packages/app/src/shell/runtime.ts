@@ -35,6 +35,7 @@ import {
   type DaemonlessScreenProps,
   type DevicePanelSlot,
   type NavBadge,
+  type NavShortcutsSource,
   type RegisteredBackgroundView,
   type RegisteredDeviceView,
   type RegisteredDevicePanel,
@@ -44,6 +45,7 @@ import {
   registeredLinkProvider,
   registeredDevicePanels,
   registeredNavBadges,
+  registeredNavShortcuts,
   registeredDeviceViews,
   registeredIndicators,
   registeredForgets,
@@ -58,6 +60,14 @@ import { HandOffs } from './hand-off.ts';
 import type { NotificationOpenInbox } from '../worker/notification-open.ts';
 import type { LinkProvision } from '../ui/external-link.tsx';
 import type { View } from '../surfaces/halves.ts';
+import { bundledHashes, isSecurityPath, PluginListChanged, takenNames } from '../loading/claims.ts';
+import { IndexedDbHalfStore } from '../loading/half-store.ts';
+import { LoadingHub } from '../loading/hub.ts';
+import { verifyPluginList } from '../loading/plugin-list.ts';
+import type { HalfBytesCache } from '../loading/resolver.ts';
+import { WebCryptoRelayCrypto } from '../session/webcrypto.ts';
+import { toHex } from '../loading/hex.ts';
+import type { RelayCrypto } from '../session/wire/crypto.ts';
 
 /**
  * THE SHELL'S RUNTIME: one generated client per paired daemon, started on first use; the halves built against it;
@@ -133,6 +143,12 @@ export interface ShellRuntimeOptions {
    * changes. Absent (no IndexedDB), every held read lives in memory for the page alone.
    */
   readonly held?: HeldStores | null;
+  /**
+   * Where a client half fetched from a daemon is kept, and the crypto its signed plugin list is verified with
+   * (`loading/`). Absent, this browser's IndexedDB keeps them (nothing is kept where it is refused) and the platform's
+   * WebCrypto verifies.
+   */
+  readonly loading?: { readonly cache?: HalfBytesCache; readonly crypto?: RelayCrypto };
 }
 
 const UNKNOWN: Authority = Object.freeze({ kind: 'unknown' });
@@ -205,6 +221,8 @@ export class ShellRuntime {
   readonly #addressBrowser: AddressBrowser | undefined;
   readonly #listeners = new Set<() => void>();
   #version = 0;
+  /** Every daemon's signed plugin list, what each entry resolved to, and the wall its fetched halves run behind (`loading/`). */
+  readonly loading: LoadingHub;
 
   constructor(options: ShellRuntimeOptions) {
     this.#shape = options.shape ?? new ShapeMemory(options.daemons.store);
@@ -238,6 +256,18 @@ export class ShellRuntime {
       (daemon, id) => this.standing(daemon, id),
     );
     this.layouts = new DaemonLayouts(this);
+    const sessionCrypto = options.loading?.crypto ?? new WebCryptoRelayCrypto();
+    this.loading = new LoadingHub({
+      resolver: {
+        bundled: bundledHashes(options.surfaces),
+        shipped: takenNames(options.surfaces),
+        isSecurityPath,
+        cache: options.loading?.cache ?? new IndexedDbHalfStore(globalThis.indexedDB, this.#now),
+        sha256Hex: async bytes => toHex(await sessionCrypto.sha256(bytes)),
+      },
+      verify: (daemon, body) => verifyPluginList(body, daemon, sessionCrypto),
+    });
+    this.loading.subscribe(() => this.#changed());
     const screens = viewsOf(options.surfaces).screens;
     const screenOf = (plugin: string, screen: string) => screens.get(`${plugin}.${screen}`);
     this.#addressBrowser = options.address;
@@ -532,6 +562,25 @@ export class ShellRuntime {
     return badges;
   }
 
+  /** Bottom-bar sources on every allowed, unlocked machine; a failed factory adds no links. */
+  navShortcuts(): readonly { readonly key: string; readonly source: NavShortcutsSource }[] {
+    const sources: { readonly key: string; readonly source: NavShortcutsSource }[] = [];
+    for (const { plugin, provide } of registeredNavShortcuts(this.surfaces)) {
+      for (const { daemon } of this.daemons.snapshot().daemons) {
+        if (this.#grants.isLocked(daemon)) continue;
+        const client = this.#halves.client(daemon, plugin, 'background');
+        if (client === undefined) continue;
+        const source = this.#hooks.get(daemon, plugin, 'nav-shortcuts', client, provide) as
+          | Partial<NavShortcutsSource>
+          | undefined;
+        if (typeof source?.subscribe === 'function' && typeof source.snapshot === 'function') {
+          sources.push({ key: `${daemon}/${plugin}`, source: source as NavShortcutsSource });
+        }
+      }
+    }
+    return sources;
+  }
+
   /**
    * What Browsers provides for one machine (`shell.links`, S7), built over Browsers' own client there once it is allowed
    * on that machine: where a link opens, and the sheet. `undefined` when no one provides it, Browsers is not allowed
@@ -754,7 +803,24 @@ export class ShellRuntime {
       rememberedStandings === undefined
         ? undefined
         : standingsKey(this.surfaces, id => rememberedStandings.get(id) ?? { state: 'blocked', reason: 'missing' });
+    // THE DAEMON'S SIGNED PLUGIN LIST (`loading/`): read after every inventory answer (the first included, so no plugin
+    // code starts before the bootstrap read), and again when the daemon says it changed.
+    // A daemon blocked whole (a core contract this app cannot use) is asked nothing but its inventory and version: no list.
+    // Read LIVE at the loader's read boundary too, so a refresh queued before the block was learned never asks it.
+    const blockedWhole = (): boolean => {
+      const kernel = client.standing('kernel');
+      return kernel.state === 'blocked' && kernel.reason === 'core';
+    };
+    this.loading.attach(paired.daemon, {
+      mayReadList: () => !blockedWhole(),
+      readList: () => client.readPluginList(),
+      readHalf: url => client.readClientHalf(url),
+      running: ids => client.setFetched(ids),
+      port: client.fetchedPort(),
+      onListChanged: listener => client.forPackage('plugin-host').subscribe(PluginListChanged, () => listener()),
+    });
     client.onChange(() => {
+      if (!saidNothing(client.inventory) && !blockedWhole()) void this.loading.loaderOf(paired.daemon)?.refresh();
       const live = standingsKey(this.surfaces, id => client.standing(id));
       // A read that got no answer (a daemon restarting) says nothing about any plugin: what is held stays, and the next
       // real answer is compared with the last one.
@@ -812,6 +878,7 @@ export class ShellRuntime {
     void this.#held?.for(daemon).wipe();
     this.#grants.drop(daemon);
     this.#places.delete(daemon);
+    this.loading.detach(daemon);
     this.#halves.dropDaemon(daemon);
     this.#hooks.clearDaemon(daemon);
     // Whichever read met the refusal, every plugin hears it once: a plugin's own screen may never mount on a refused machine.
@@ -851,6 +918,7 @@ export class ShellRuntime {
     this.#grants.drop(daemon);
     this.#places.delete(daemon);
     // The only place a daemon's clients go: a re-pair opens a new connection, so its clients are new objects.
+    this.loading.detach(daemon);
     this.#halves.dropDaemon(daemon);
     this.#hooks.clearDaemon(daemon);
     this.layouts.stop(daemon);

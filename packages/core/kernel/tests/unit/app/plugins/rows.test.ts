@@ -90,7 +90,8 @@ describe('the rows', () => {
     );
     expect(rows.map(row => row.id)).toEqual(['assistant', 'kernel', 'speaker', 'voice']);
     const voice = rows.find(row => row.id === 'voice');
-    expect(voice).toMatchObject({ title: 'Voice', core: false, on: true, neededBy: ['Assistant', 'Speaker'] });
+    // Speaker is off, so turning Voice off stops nothing of it: it is not named.
+    expect(voice).toMatchObject({ title: 'Voice', core: false, on: true, neededBy: ['Assistant'] });
     expect(voice?.purpose).toBe(purposeOf('voice'));
     expect(rows.find(row => row.id === 'assistant')?.on).toBeUndefined();
     expect(rows.find(row => row.id === 'kernel')?.core).toBe(true);
@@ -100,6 +101,21 @@ describe('the rows', () => {
     const rows = buildRows(compiled, undefined);
     expect(neededByWords(rows.find(row => row.id === 'voice') as never)).toBe('Needed by: Assistant, Speaker');
     expect(neededByWords(rows.find(row => row.id === 'speaker') as never)).toBeUndefined();
+  });
+
+  it('names what turning a plugin off stops: running dependents, through another plugin too, never an off one', () => {
+    const chain = [
+      plugin('base', 'Base', { provides: ['base'] }),
+      plugin('mid', 'Mid', { provides: ['mid'], needs: ['base'] }),
+      plugin('top', 'Top', { needs: ['mid'] }),
+      plugin('side', 'Side', { needs: ['base'] }),
+    ];
+    const on = (ids: string[]) => new Map(ids.map(id => [id, true] as const));
+    const all = buildRows(chain, on(['base', 'mid', 'top', 'side']));
+    expect(all.find(row => row.id === 'base')?.neededBy).toEqual(['Mid', 'Side', 'Top']);
+    const topOff = buildRows(chain, new Map([...on(['base', 'mid', 'side']), ['top', false]]));
+    expect(topOff.find(row => row.id === 'base')?.neededBy).toEqual(['Mid', 'Side']);
+    expect(topOff.find(row => row.id === 'mid')?.neededBy).toEqual([]);
   });
 
   it('keeps a plugin only the machine knows, by its id, never as core', () => {

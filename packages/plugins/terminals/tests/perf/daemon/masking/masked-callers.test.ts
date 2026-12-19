@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'bun:test';
+import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 import type { RedactionScope } from '@ferretry/kernel/contract';
 import { ok } from '@ferretry/std';
 import { SurfaceControl } from '../../../../daemon/lib/agent-tools/control.ts';
@@ -21,7 +22,7 @@ import {
   toolCall,
   toolResult,
 } from '../../../unit/daemon/session/processes/support.ts';
-import { maxGapOf, slicedScope } from '../../../support/sliced-scope.ts';
+import { slicedScope } from '../../../support/sliced-scope.ts';
 
 /**
  * CORE-4c-1: every text a Terminals caller masks that can pass 64 KiB goes through the scope's sliced `textAsync`. Each
@@ -135,12 +136,14 @@ describe('the processes tab masks a recorded result, an output chunk and a comma
     const result = planted(RESULT_TEXT_MAX + 200_000);
     const scope = slicedScope(SECRETS);
     await readResult(scope, planted(20_000)); // warm
-    const { maxGap, total, ticks } = await maxGapOf(async () => await readResult(slicedScope(SECRETS, COSTLY), result));
+    const { gaps, total, ticks } = await gapsOfRepeated(
+      async () => await readResult(slicedScope(SECRETS, COSTLY), result),
+    );
     console.log(
-      `processes result ${RESULT_TEXT_MAX} chars: max gap ${maxGap.toFixed(1)} ms, total ${total.toFixed(0)} ms, ${ticks} ticks`,
+      `processes result ${RESULT_TEXT_MAX} chars: ${describeGaps(gaps, BOUND_MS)}, total ${total.toFixed(0)} ms, ${ticks} ticks`,
     );
     expect(ticks).toBeGreaterThan(10);
-    expect(maxGap).toBeLessThan(BOUND_MS);
+    expect(holdProblems(gaps, BOUND_MS)).toEqual([]);
   }, 60_000);
 
   it(`worst case (M): 12 command lines of 64 KiB and 256 KiB of output never hold the thread over ${BOUND_MS} ms`, async () => {
@@ -156,12 +159,12 @@ describe('the processes tab masks a recorded result, an output chunk and a comma
     world.tree.rows = [HARNESS_ROW, MCP_ROW, ...rows];
     world.files.put(`/tmp/claude-1000/proj/session/tasks/t300.output`, planted(256 * 1024));
     await world.service.list(SESSION);
-    const { maxGap, total } = await maxGapOf(async () => {
+    const { gaps, total } = await gapsOfRepeated(async () => {
       await world.service.list(SESSION);
       await world.service.output(SESSION, idOf(rows[0] as never), undefined);
     });
-    console.log(`processes cmdlines + 256 KiB output: max gap ${maxGap.toFixed(1)} ms, total ${total.toFixed(0)} ms`);
-    expect(maxGap).toBeLessThan(BOUND_MS);
+    console.log(`processes cmdlines + 256 KiB output: ${describeGaps(gaps, BOUND_MS)}, total ${total.toFixed(0)} ms`);
+    expect(holdProblems(gaps, BOUND_MS)).toEqual([]);
   }, 60_000);
 });
 
@@ -185,13 +188,13 @@ describe('the screen mask puts the final marker pass through textAsync', () => {
     const text = screen(1_400, 200).slice(0, 262_144);
     expect(text.length).toBe(262_144);
     await maskedScreen(slicedScope(SECRETS), text.slice(0, 20_000)); // warm
-    const { maxGap, total, ticks } = await maxGapOf(
+    const { gaps, total, ticks } = await gapsOfRepeated(
       async () => await maskedScreen(slicedScope(SECRETS, COSTLY), text, async () => await Bun.sleep(0)),
     );
     console.log(
-      `screen-mask 262,144 chars: max gap ${maxGap.toFixed(1)} ms, total ${total.toFixed(0)} ms, ${ticks} ticks`,
+      `screen-mask 262,144 chars: ${describeGaps(gaps, BOUND_MS)}, total ${total.toFixed(0)} ms, ${ticks} ticks`,
     );
-    expect(maxGap).toBeLessThan(BOUND_MS);
+    expect(holdProblems(gaps, BOUND_MS)).toEqual([]);
   }, 60_000);
 });
 
@@ -293,7 +296,7 @@ describe('terminal.read and terminal.wait mask through textAsync, and a wait mas
       tool: 'terminal.read',
       name: 'dev',
     }); // warm
-    const { maxGap, total, ticks } = await maxGapOf(async () => {
+    const { gaps, total, ticks } = await gapsOfRepeated(async () => {
       await toolsOver(slicedScope(SECRETS, COSTLY), () => rows).call(agent, {
         tool: 'terminal.read',
         name: 'dev',
@@ -307,8 +310,8 @@ describe('terminal.read and terminal.wait mask through textAsync, and a wait mas
       });
     });
     console.log(
-      `terminal.read/wait 800 KB: max gap ${maxGap.toFixed(1)} ms, total ${total.toFixed(0)} ms, ${ticks} ticks`,
+      `terminal.read/wait 800 KB: ${describeGaps(gaps, BOUND_MS)}, total ${total.toFixed(0)} ms, ${ticks} ticks`,
     );
-    expect(maxGap).toBeLessThan(BOUND_MS);
+    expect(holdProblems(gaps, BOUND_MS)).toEqual([]);
   }, 60_000);
 });

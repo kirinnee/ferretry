@@ -180,7 +180,8 @@ describe('an added plugin, from starter to running process', () => {
     await again.host.stop();
     hosts.splice(0);
     const copies = join(home, 'state/plugin-host/downloads/plugins/hello-there');
-    const hash = (await readdir(copies))[0]!;
+    // Its built halves (`<hash>.client.js`, `.daemon.js`) sit beside the copy folder, in no fixed order: take the folder.
+    const hash = (await readdir(copies, { withFileTypes: true })).find(entry => entry.isDirectory())!.name;
     // The copy is read-only: whoever tampers with it has to unlock it first, and that is no defence (it is the same owner).
     await chmod(join(copies, hash, 'daemon'), 0o700);
     await chmod(join(copies, hash, 'daemon/index.ts'), 0o600);

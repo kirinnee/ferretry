@@ -34,6 +34,8 @@ export {
   type PairingLeg,
   type PairDirectInput,
   type PairingKey,
+  type NavShortcut,
+  type NavShortcutsSource,
   provideToShell,
   registeredDaemonless,
   type ShellAppImplementation,
@@ -102,6 +104,16 @@ export {
   requestOrigin,
 } from './passkey/passkey.ts';
 export { useLockedDaemons, usePasskeyAsk } from './shell/passkey-mount.tsx';
+export {
+  type AskRef,
+  openRequest,
+  type RequestCard,
+  type RequestCardHooks,
+  type RequestKind,
+  requestOpens,
+  useRegisterRequestKind,
+  useRequestKinds,
+} from './shell/request-kinds.ts';
 
 // ─── the paired daemons ────────────────────────────────────────────────────────────────────────────────────────────
 export {
@@ -549,3 +561,6 @@ export {
   memberWalk,
   RELAY_MEMBER_DEADLINE_MS,
 } from './connect/member.ts';
+
+// ─── plugin loading (docs/plugin-loading.md): the Settings › Plugins page, drawn by Plugin Host's app half ───────────────
+export { PluginsSettings } from './loading/plugins-settings.tsx';

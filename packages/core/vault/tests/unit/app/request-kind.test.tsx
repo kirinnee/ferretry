@@ -1,0 +1,146 @@
+/**
+ * Vault's request kind: how this machine's input cards join the Requests modal Asks owns. A code is rank 0, a card past
+ * pending is not offered, a card raised over a minute ago is observed when it opens, the draw is the input form, and a
+ * card carries facts and prompts only. The queue itself (order, seat, tap, dialog) is Asks' and is proved there.
+ */
+import { describe, expect, it } from 'bun:test';
+import { type RequestKind, useRequestKinds } from '@ferretry/app';
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import type { InputRequest } from '../../../contract/index.ts';
+import {
+  InputRequestSource,
+  inputCard,
+  inputRequestKind,
+  STALE_CARD_MS,
+} from '../../../app/features/input/request-kind.tsx';
+import { interact, mount } from '../../support/app/dom.ts';
+import { settle } from '../../support/app/dom-form.ts';
+import { FAKE_VALUE, terminalRequest } from '../../support/app/input-fixtures.ts';
+
+const id = (letter: string): string => letter.repeat(32);
+const secretCard = (patch: Partial<Record<string, unknown>> = {}): InputRequest =>
+  terminalRequest({ id: id('a'), agendaItemId: 'A7', ...patch });
+const codeCard = (patch: Partial<Record<string, unknown>> = {}): InputRequest =>
+  terminalRequest({
+    id: id('c'),
+    agendaItemId: 'A9',
+    sensitivity: 'code',
+    fields: [{ id: 'value', label: 'Code', sensitivity: 'code' }],
+    prompt: 'Enter the code we sent you:',
+    ...patch,
+  });
+
+function rig(open: readonly unknown[]) {
+  const calls: string[] = [];
+  let changed: (() => void) | undefined;
+  const client = {
+    call: async (route: string) => {
+      calls.push(route);
+      return route === 'GET /v1/input-requests' ? { requests: open } : {};
+    },
+    subscribe: (event: unknown, listener: () => void) => {
+      expect(event).toBe(AsksChangedV2);
+      changed = listener;
+      return () => {
+        changed = undefined;
+      };
+    },
+  } as never;
+  return { client, calls, change: () => changed?.(), listening: () => changed !== undefined };
+}
+
+describe('Vault’s request kind', () => {
+  it('turns a request into a card: its ask, rank, instant, title, staleness and pending state', () => {
+    const { client } = rig([]);
+    const secret = inputCard(client, secretCard());
+    expect(secret).toMatchObject({
+      key: id('a'),
+      ask: 'A7',
+      pending: true,
+      rank: 1,
+      raisedAt: '2026-11-10T00:00:00.000Z',
+      staleAfterMs: STALE_CARD_MS,
+    });
+    expect(secret.title.length).toBeGreaterThan(0);
+    // A code comes first: it expires in seconds.
+    expect(inputCard(client, codeCard()).rank).toBe(0);
+    // A card past pending stays listed (it says what happened) but is not offered.
+    expect(inputCard(client, secretCard({ state: 'delivered' })).pending).toBe(false);
+  });
+
+  it('lists the machine’s open requests quietly, skips one this build cannot read, and follows ask changes', async () => {
+    const world = rig([secretCard(), { id: id('z'), nonsense: true }, codeCard()]);
+    const kind = inputRequestKind(world.client as never);
+    const cards = await kind.list();
+    expect(cards.map(each => each.key)).toEqual([id('a'), id('c')]);
+    expect(world.calls).toEqual(['GET /v1/input-requests']);
+    let heard = 0;
+    const stop = kind.subscribe?.(() => {
+      heard += 1;
+    });
+    world.change();
+    expect(heard).toBe(1);
+    stop?.();
+    expect(world.listening()).toBe(false);
+  });
+
+  it('has the machine look at the target again when asked to observe', async () => {
+    const world = rig([]);
+    const card = inputCard(world.client as never, secretCard());
+    await card.observe?.();
+    expect(world.calls).toEqual(['POST /v1/ferrets/:ferretId/input-requests/:requestId/observe']);
+  });
+
+  it('draws the input form, and draws no value', async () => {
+    const world = rig([]);
+    const card = inputCard(world.client as never, secretCard());
+    const mounted = await mount(<>{card.render({ onDone: () => undefined, onRefresh: () => undefined })}</>);
+    try {
+      await settle();
+      expect(document.body.querySelector('[data-input-value]')).not.toBeNull();
+      expect(document.body.innerHTML).not.toContain(FAKE_VALUE);
+    } finally {
+      await mounted.unmount();
+    }
+  });
+});
+
+describe('the vault’s shell hooks', () => {
+  it('gives the shell a background view that registers the kind for its machine and leaves with it', async () => {
+    const { default: half } = await import('../../../app/index.ts');
+    expect(Object.keys(half.shell.background ?? {})).toEqual(['input-requests']);
+    // The modal itself and the tap are Asks' now: Vault hears no notification tap.
+    expect(half.shell.notificationOpened).toBeUndefined();
+
+    const seen: (readonly RequestKind[])[] = [];
+    const Probe = () => {
+      seen.push(useRequestKinds('m'));
+      return null;
+    };
+    const world = rig([secretCard()]);
+    const mounted = await mount(
+      <>
+        <Probe />
+        <InputRequestSource client={world.client} daemon="m" />
+      </>,
+    );
+    try {
+      await settle();
+      const registered = seen.at(-1) ?? [];
+      expect(registered).toHaveLength(1);
+      expect((await registered[0]?.list())?.map(each => each.key)).toEqual([id('a')]);
+    } finally {
+      await mounted.unmount();
+    }
+    await interact(() => undefined);
+    // A machine this view was never mounted for has none.
+    const other: (readonly RequestKind[])[] = [];
+    const Elsewhere = () => {
+      other.push(useRequestKinds('elsewhere'));
+      return null;
+    };
+    const again = await mount(<Elsewhere />);
+    await again.unmount();
+    expect(other.at(-1)).toEqual([]);
+  });
+});

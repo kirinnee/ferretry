@@ -144,6 +144,7 @@ export default implementDaemon(manifest, {
             ferret: { ferrets: () => uses.ferrets.current(), projects: needs.projects },
             nowMs: () => kernel.clock.nowMs(),
             ferrets: () => uses.ferrets.current(),
+            board: () => uses.board.current(),
             // E7: a post is recorded through Gate, or it is not made.
             post: {
               record: () => {

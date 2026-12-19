@@ -163,11 +163,24 @@ describe('speaker lock: judging a turn', () => {
     expect(lock.judge(turn({ seconds: 0.5, best: 0.35, atMs: end + 10_000 }))).toMatchObject({ verdict: 'unsure' });
   });
 
-  test('a stop word said over the reply is accepted; the same word with no reply playing is not', () => {
+  test("a stop word said over the reply is accepted in a voice that scores as the caller's (bareStopScore); the same word with no reply playing is not", () => {
     const lock = locked();
     const late = clock + 60_000;
-    const stop = { seconds: 0.5, best: 0, words: 'Stop.' };
+    const stop = { seconds: 0.5, best: 0.42, words: 'Stop.' };
     expect(lock.judge(turn({ ...stop, atMs: late, overReply: true }))).toEqual({ verdict: 'me' });
+    // Another voice's short words over the reply, or just after its sound, are never the caller's turn: only the page's cut of the audio is theirs.
+    expect(lock.judge(turn({ ...stop, best: 0.35, atMs: late + 5_000, overReply: true }))).toMatchObject({
+      verdict: 'unsure',
+    });
+    expect(lock.judge(turn({ ...stop, best: 0.35, atMs: late + 7_000, nearReply: true }))).toMatchObject({
+      verdict: 'unsure',
+    });
+    expect(lock.judge(turn({ ...stop, best: 0.42, atMs: late + 9_000, nearReply: true }))).toEqual({ verdict: 'me' });
+    expect(
+      lock.judge(turn({ ...stop, best: 0.35, atMs: late + 11_000, overReply: true, words: 'come on now' })),
+    ).toMatchObject({
+      verdict: 'unsure',
+    });
     expect(lock.judge(turn({ ...stop, atMs: late + 20_000, overReply: false }))).toMatchObject({ verdict: 'unsure' });
     expect(lock.judge(turn({ ...stop, atMs: late + 40_000, overReply: true, words: 'mm-hm' }))).toMatchObject({
       verdict: 'unsure',

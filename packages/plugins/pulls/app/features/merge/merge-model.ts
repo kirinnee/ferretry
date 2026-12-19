@@ -3,7 +3,7 @@
  * The three ways GitHub merges, the one remembered per repository, and what each phase says. Nothing here claims a merge
  * happened: only GitHub's own answer does.
  */
-import type { MergeMethod, PullDetail } from '../../../contract/index.ts';
+import type { MergeMethod, MergeState, PullDetail, QueueState } from '../../../contract/index.ts';
 import { MERGE_METHODS } from '../../../contract/index.ts';
 
 export const METHOD_WORDS: Readonly<Record<MergeMethod, { readonly label: string; readonly detail: string }>> = {
@@ -50,3 +50,46 @@ export const SENDING_WORDS = 'Sending to GitHub…';
 export const MERGED_WORDS = 'GitHub says it is merged.';
 export const UNKNOWN_WORDS =
   'GitHub did not answer, so it is not known whether this merged. Check the pull request before trying again.';
+
+// ─── the merge queue and "needs another reviewer" (github.mdx) ───────────────────────────────────────────────────────
+
+export const QUEUE_BUTTON_WORDS = 'Join the merge queue';
+export const NEEDS_REVIEWER_WORDS = 'Needs another reviewer';
+export const NEEDS_REVIEWER_DETAIL =
+  'A review is required, and GitHub does not let you approve your own pull request. Ask someone else to review it.';
+export const QUEUED_WORDS = 'GitHub put it in the merge queue.';
+
+/** What a queue state says to a person, in a few plain words. */
+const QUEUE_STATE_WORDS: Readonly<Record<QueueState, string>> = {
+  queued: 'waiting for its turn',
+  awaiting_checks: 'its checks are running',
+  mergeable: 'ready to merge',
+  locked: 'locked while the queue works',
+  unmergeable: 'it cannot merge: look at it on GitHub',
+};
+
+/** "Spot 2 in the merge queue: its checks are running." The spot is GitHub's; none is guessed. */
+export const queueSpotWords = (entry: { readonly position: number; readonly state: QueueState }): string =>
+  `Spot ${entry.position} in the merge queue: ${QUEUE_STATE_WORDS[entry.state]}.`;
+
+/**
+ * A required approval this account cannot give: a review is still required, the account wrote the pull request (GitHub never
+ * lets an author approve their own) and it may not bypass the rule. Then a Merge button would do nothing, so the page says why.
+ */
+const needsAnotherReviewer = (state: Pick<MergeState, 'approval'>): boolean =>
+  state.approval.decision === 'review_required' && state.approval.viewerIsAuthor && !state.approval.canBypass;
+
+/** What the merge bar does with what GitHub said about the branch: one answer, so the screen only draws it. */
+export type MergeMode =
+  /** The state could not be read (or is not read yet): the plain merge, as before. */
+  | { readonly kind: 'merge' }
+  | { readonly kind: 'queue' }
+  | { readonly kind: 'in-queue'; readonly entry: { readonly position: number; readonly state: QueueState } }
+  | { readonly kind: 'needs-reviewer' };
+
+export function modeOf(state: MergeState | null | undefined): MergeMode {
+  if (state === null || state === undefined) return { kind: 'merge' };
+  if (state.queue.entry !== undefined) return { kind: 'in-queue', entry: state.queue.entry };
+  if (needsAnotherReviewer(state)) return { kind: 'needs-reviewer' };
+  return state.queue.enabled ? { kind: 'queue' } : { kind: 'merge' };
+}

@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'bun:test';
+import { afterEach, describe, expect, test } from 'bun:test';
 import { claudeRuntimesKit } from '../../../../claude-code/daemon/lib/runtimes-kit/index.ts';
 import { codexRuntimesKit } from '../../../../codex/daemon/lib/runtimes-kit/index.ts';
 import { definePlugin, implementDaemon, type DaemonImplementation } from '@ferretry/kernel/manifest';
@@ -93,6 +93,7 @@ async function fixture(
   let copySource = options.source;
   let installed = true;
   let detectFailure = false;
+  let detections = 0;
   let modelFailure = false;
   let enabled = true;
   let descriptor = true;
@@ -127,6 +128,7 @@ async function fixture(
         }
       : {}),
     detect: async () => {
+      detections += 1;
       if (detectFailure) throw new Error('private failure that must not be quoted');
       return installed
         ? {
@@ -282,6 +284,7 @@ async function fixture(
     descriptor: (value: boolean) => {
       descriptor = value;
     },
+    detections: () => detections,
     detectFailure: (value: boolean) => {
       detectFailure = value;
     },
@@ -297,6 +300,67 @@ async function fixture(
     },
   };
 }
+
+test('real get preserves an Antigravity runtime channel; cached channel reads need no discovery or login roster', async () => {
+  const f = await fixture({
+    key: 'antigravity',
+    signIn: 'machine',
+    files: {
+      custom: { harness: 'antigravity', login: 'antigravity', profile: 'plain', channel: 'typed' },
+    },
+  });
+  expect((await f.api.get(RuntimeIdSchema.parse('custom')))?.channel).toBe('typed');
+  f.detectFailure(true);
+  const before = f.detections();
+  let rosterReads = 0;
+  f.logins.list = async () => {
+    rosterReads += 1;
+    throw new Error('credential roster must not run');
+  };
+  expect(await f.api.channel(RuntimeIdSchema.parse('custom'))).toBe('typed');
+  expect(await f.api.channel(RuntimeIdSchema.parse('unknown'))).toBeUndefined();
+  expect(f.detections()).toBe(before);
+  expect(rosterReads).toBe(0);
+  const bare = await fixture({ key: 'antigravity', signIn: 'machine' });
+  expect(await bare.api.get(RuntimeIdSchema.parse('custom'))).not.toHaveProperty('channel');
+  expect(await bare.api.channel(RuntimeIdSchema.parse('custom'))).toBeUndefined();
+});
+
+test('native runtime names are refused before they can become file paths, with a usable suggestion', async () => {
+  const f = await fixture();
+  for (const name of ['custom/', '../outside', 'Bad Name']) {
+    await expect(
+      f.generic.assembly(f.base).catalog.propose({
+        kind: 'runtime.put',
+        name,
+        credential: 'key',
+        profile: 'plain',
+        harness: 'fourth',
+        create: true,
+      }),
+    ).rejects.toThrow('Use only letters, digits and dashes');
+  }
+});
+
+test('an unreadable login refuses a native read and cannot infer a tool for a new runtime', async () => {
+  const f = await fixture();
+  f.logins.get = async () => {
+    throw new Error('login unavailable');
+  };
+  expect(await f.api.resolve(RuntimeIdSchema.parse('custom'))).toMatchObject({
+    ok: false,
+    sentence: 'Login key does not exist',
+  });
+  await expect(
+    f.generic.assembly(f.base).catalog.propose({
+      kind: 'runtime.put',
+      name: 'custom',
+      credential: 'key',
+      profile: 'plain',
+      create: true,
+    }),
+  ).rejects.toMatchObject({ status: 409 });
+});
 
 test('a fourth registered harness lists its real discovery separately, and key claude is never the Claude family', async () => {
   for (const key of ['fourth', 'claude']) {
@@ -862,7 +926,7 @@ test('the generic port resolves the configured default and its catalog without l
   expect((await f.api.resolve()).ok).toBe(true);
   const api = f.generic.api({
     ...f.api,
-    listFor: async () => [],
+    listFor: async () => await f.api.list(),
     derived: () => ({ runtimes: new Map(), profiles: new Map() }),
   });
   const logins = (await f.logins.list()).logins;
@@ -1297,9 +1361,74 @@ test('a registered harness says how its replies are talked to: one plain line un
   });
 });
 
-test('the Replies control cannot write to a registered harness yet: its protocol route is its own plugin’s later change', async () => {
+test('the Replies control cannot write to a registered harness that declares no protocol with a normal route', async () => {
   const f = await fixture();
   const staged = await f.proposal({ kind: 'runtime.channel', name: 'custom', channel: 'typed' });
   expect(staged.status).toBe(409);
   expect(JSON.stringify(staged.body)).toContain('Fourth: not supported by Ferretry yet');
+  // A protocol that is the only route has nothing to switch either.
+  (f.facts as { protocol?: unknown }).protocol = {
+    kind: 'acp',
+    streams: true,
+    typedRoute: false,
+    evidence: 'measured',
+  };
+  const only = await f.proposal({ kind: 'runtime.channel', name: 'custom', channel: 'protocol' });
+  expect(only.status).toBe(409);
+  expect(JSON.stringify(only.body)).toContain('Fourth: not supported by Ferretry yet');
 });
+
+describe.each(['copilot', 'opencode'])(
+  'a %s runtime: its protocol has a normal route, so the Replies control can write',
+  key => {
+    const withProtocol = async (file: Record<string, unknown> = {}) => {
+      const f = await fixture({
+        key,
+        files: { custom: { harness: key, login: 'key', profile: 'plain', ...file } },
+      });
+      (f.facts as { protocol?: unknown }).protocol = {
+        kind: 'acp',
+        streams: true,
+        typedRoute: true,
+        evidence: 'measured',
+      };
+      return f;
+    };
+    const file = (f: Awaited<ReturnType<typeof fixture>>) =>
+      f.kernel.config.collection(RUNTIME_ITEMS as never).get('custom');
+
+    test('a pick stages and writes only the channel key; default removes it', async () => {
+      const f = await withProtocol();
+      const staged = await f.proposal({ kind: 'runtime.channel', name: 'custom', channel: 'protocol' });
+      expect(staged.status).toBe(200);
+      expect(staged.json()).toMatchObject({ summary: 'Set how runtime custom replies', state: 'pending' });
+      expect((await f.apply(staged.json<{ id: string }>().id)).json()).toMatchObject({
+        outcome: 'executed',
+        executor: 'runtime',
+      });
+      expect(file(f)).toEqual({ harness: key, login: 'key', profile: 'plain', channel: 'protocol' });
+      const back = await f.proposal({ kind: 'runtime.channel', name: 'custom', channel: 'default' });
+      expect((await f.apply(back.json<{ id: string }>().id)).status).toBe(200);
+      expect(file(f)).toEqual({ harness: key, login: 'key', profile: 'plain' });
+    });
+
+    test('a write is a key patch, never a rewrite of the file: the staged document is the channel patch alone', async () => {
+      const f = await withProtocol({ channel: 'typed' });
+      const staged = await f.proposal({ kind: 'runtime.channel', name: 'custom', channel: 'protocol' });
+      const preview = staged.json<{ preview: { documents: { path: string; bytes: number }[] } }>().preview;
+      expect(preview.documents).toEqual([
+        { path: 'runtimes/custom.yaml', bytes: JSON.stringify({ channel: 'protocol' }).length },
+      ]);
+    });
+
+    test('a runtime that does not exist is still refused, and a staged change applies once', async () => {
+      const f = await withProtocol();
+      expect((await f.proposal({ kind: 'runtime.channel', name: 'nowhere', channel: 'typed' })).status).toBe(409);
+      const staged = await f.proposal({ kind: 'runtime.channel', name: 'custom', channel: 'typed' });
+      const id = staged.json<{ id: string }>().id;
+      expect((await f.apply(id)).status).toBe(200);
+      expect((await f.apply(id)).status).toBe(409);
+      expect(file(f)).toMatchObject({ channel: 'typed' });
+    });
+  },
+);

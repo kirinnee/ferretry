@@ -13,7 +13,7 @@ import {
   defaultWardenConfig,
   type JevJudgementNode,
   type WardenAgendaWrite,
-  type WardenAutoMoveService,
+  WardenAutoMoveService,
   type WardenAnomalyKind,
   type WardenBoardPort,
   type OrphanItem,
@@ -26,7 +26,7 @@ import {
   type WardenStuckInboxPort,
   type WardenStuckInputPort,
   type WardenFleetSession,
-  type WardenReviveService,
+  WardenReviveService,
   type WardenRuntimeState,
   type WardenSpawnFacts,
   type WardenSpawnProvenance,
@@ -36,6 +36,7 @@ import {
   type WardenSweepSettings,
   wardenEscalationSourceRef,
 } from '../../daemon/lib/index.ts';
+import { type AutoMoveBasePorts, OwnerSink, type ReviveBasePorts, type SweepTally } from './proof/owner-sink.ts';
 
 /**
  * The sweep, over fakes for every port: shared by the sweep's own tests and the triage tests.
@@ -127,8 +128,38 @@ export const unattended = (id: string): WardenFleetSession =>
 export const triageable = (id: string): WardenFleetSession =>
   session({ id, status: 'rate_limited', state: { quota: { resetAt: NOW - 60_000 } } });
 
+/** The sweep, reporting to the sink that a sweep ran under it: the sink was wired in, whether or not anyone was told. */
+class ObservedSweep extends WardenSweepService {
+  constructor(
+    ports: WardenSweepPorts,
+    settings: WardenSweepSettings,
+    private readonly sink: OwnerSink,
+    private readonly tally: SweepTally,
+  ) {
+    super(ports, settings);
+  }
+
+  override async run(options: { readonly force: boolean }): ReturnType<WardenSweepService['run']> {
+    this.sink.sweepStarted();
+    this.tally.sweeps += 1;
+    try {
+      return await super.run(options);
+    } finally {
+      this.sink.sweepEnded();
+    }
+  }
+}
+
 export interface Harness {
   readonly service: WardenSweepService;
+  /**
+   * Who the owner heard from, as the sweep's own owner-facing ports report it (`attention.raise`, `orphans.sync`). The
+   * proof suite asserts on it with `expectOwnerHeard(harness, ...)`; a second harness over the same ferrets passes
+   * `sink` to share it.
+   */
+  readonly sink: OwnerSink;
+  /** The sweeps THIS harness ran, against the ones an assertion has answered for (`expectOwnerHeard` needs a new one each time). */
+  readonly tally: SweepTally;
   readonly journal: { readonly type: string; readonly data: Record<string, unknown> }[];
   readonly spawns: WardenSpawnRequest[];
   readonly provenance: Map<string, WardenSpawnProvenance>;
@@ -166,6 +197,29 @@ export const escalated = (kind: WardenAnomalyKind): WardenEscalationBoardItem =>
   raisedBy: 'daemon',
 });
 
+/**
+ * A stuck-notice port whose `add` also tells the sink, after the port's own `add` succeeded (the real lists throw when
+ * they cannot write, and then nobody hears). A scenario copying a fake whose `add` is a map write still gets the
+ * notice heard: both real lists ping.
+ */
+function noticed<Port extends { add(notice: { readonly sessionId: string }): Promise<void> }>(
+  port: Port,
+  ref: 'warden:input-stuck' | 'warden:inbox-stuck',
+  sink: OwnerSink,
+): Port {
+  return new Proxy(port, {
+    get: (target, key) => {
+      if (key === 'add')
+        return async (notice: { readonly sessionId: string }): Promise<void> => {
+          await target.add(notice);
+          sink.stuckNoticed(ref, notice.sessionId);
+        };
+      const value: unknown = Reflect.get(target, key, target);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  });
+}
+
 export function harness(
   options: {
     readonly config?: unknown;
@@ -188,17 +242,27 @@ export function harness(
     readonly unreadableBoards?: readonly string[];
     /** Where a ferret's notification sits (its agenda home); absent, the port has no `homeOf`. */
     readonly homeOf?: (sessionId: string) => Promise<string>;
-    /** Auto-revive, when a test is about it. */
-    readonly revive?: WardenReviveService;
-    /** Moving a ferret that hit a limit, when a test is about it. */
-    readonly autoMove?: WardenAutoMoveService;
+    /**
+     * Auto-revive, when a test is about it: the BASE ports. The harness builds the service over the sink's own
+     * `notifyOwner`, so what it tells the owner is recorded and a scenario cannot hand a silent one.
+     */
+    readonly revive?: ReviveBasePorts;
+    /** Moving a ferret that hit a limit, when a test is about it: the BASE ports; the sink supplies `propose`, `notifyOwner` and `failed`. */
+    readonly autoMove?: AutoMoveBasePorts;
+    /**
+     * NON-PROOF escape hatch: a revive service built by the test, over its own (silent) owner port. Only the sweep's own
+     * tests use it. It marks the sink bypassed, so `expectOwnerHeard` (hence every proof scenario) refuses it.
+     */
+    readonly unobservedRevive?: WardenReviveService;
+    /** NON-PROOF escape hatch: an auto-move service built by the test (or a stub of one). Marks the sink bypassed, like `unobservedRevive`. */
+    readonly unobservedAutoMove?: WardenAutoMoveService;
     /** The project boards, when a test is about tasks. */
     readonly board?: WardenBoardPort;
     /** The send ledgers, when a test is about who answered whom. */
     readonly exchanges?: WardenExchangeReader;
-    /** A ferret stuck on an unsent message of ours, when a test is about one. */
+    /** A ferret stuck on an unsent message of ours, when a test is about one. The harness wraps its `add`: the notice reaches the owner (it pings) once the port took it. */
     readonly stuckInput?: WardenStuckInputPort;
-    /** A ferret whose messages wait in Ferretry's queue far past due, when a test is about one. */
+    /** A ferret whose messages wait in Ferretry's queue far past due, when a test is about one. The harness wraps its `add` like `stuckInput`'s. */
     readonly stuckInbox?: WardenStuckInboxPort;
     /** Why the machine board refuses the orphan item, as the Agenda says it, read at each sync; `undefined`: it takes it. */
     readonly itemRefusal?: () => string | undefined;
@@ -224,8 +288,24 @@ export function harness(
     readonly jevChecksFail?: 'append' | 'recent';
     /** Whether the liveness monitor has stopped seeing. The port is absent unless a test sets it. */
     readonly monitorStalled?: () => boolean;
+    /** The owner-path sink to record into, when a second harness continues a scenario; a new one otherwise. */
+    readonly sink?: OwnerSink;
   } = {},
 ): Harness {
+  const sink = options.sink ?? new OwnerSink();
+  const tally: SweepTally = { sweeps: 0, asserted: 0 };
+  if (options.revive !== undefined && options.unobservedRevive !== undefined)
+    throw new Error('a harness takes the revive base ports or an unobserved service, not both');
+  if (options.autoMove !== undefined && options.unobservedAutoMove !== undefined)
+    throw new Error('a harness takes the auto-move base ports or an unobserved service, not both');
+  if (options.unobservedRevive !== undefined) sink.handedPast('revive');
+  if (options.unobservedAutoMove !== undefined) sink.handedPast('auto-move');
+  const revive =
+    options.revive === undefined ? options.unobservedRevive : new WardenReviveService(sink.revivePorts(options.revive));
+  const autoMove =
+    options.autoMove === undefined
+      ? options.unobservedAutoMove
+      : new WardenAutoMoveService(sink.autoMovePorts(options.autoMove));
   let configDocument: unknown = options.config ?? defaultWardenConfig;
   let stateDocument: unknown = options.state ?? {};
   let fleet: readonly WardenFleetSession[] = options.fleet ?? [];
@@ -378,6 +458,7 @@ export function harness(
         orphanItem.writes += 1;
         if (orphanItem.current === undefined) orphanItem.opened += 1;
         orphanItem.current = item;
+        sink.orphansSynced(item);
       },
       remove: async resolution => {
         if (options.removeFails === true) throw new Error('the Agenda refused');
@@ -392,10 +473,17 @@ export function harness(
       },
       raise: async (sessionId, request) => {
         raises.push({ sessionId, request });
-        if (options.raiseWrite !== undefined) return options.raiseWrite;
+        if (options.raiseWrite !== undefined) {
+          sink.raised(sessionId, request, options.raiseWrite);
+          return options.raiseWrite;
+        }
         tasks.set(JSON.stringify([sessionId, request.sourceRef]), request);
         const existing = boards.get(sessionId) ?? [];
-        if (existing.some(item => item.sourceRef === request.sourceRef)) return 'unchanged';
+        if (existing.some(item => item.sourceRef === request.sourceRef)) {
+          sink.raised(sessionId, request, 'unchanged');
+          return 'unchanged';
+        }
+        sink.raised(sessionId, request, 'created');
         boards.set(sessionId, [
           ...existing,
           { source: request.source, sourceRef: request.sourceRef, raisedBy: 'daemon' as const },
@@ -411,12 +499,16 @@ export function harness(
       },
     },
     journal: { record: (type, data) => void journal.push({ type, data: { ...data } }) },
-    ...(options.revive === undefined ? {} : { revive: options.revive }),
-    ...(options.autoMove === undefined ? {} : { autoMove: options.autoMove }),
+    ...(revive === undefined ? {} : { revive }),
+    ...(autoMove === undefined ? {} : { autoMove }),
     ...(options.board === undefined ? {} : { board: () => options.board }),
     ...(options.exchanges === undefined ? {} : { exchanges: options.exchanges }),
-    ...(options.stuckInput === undefined ? {} : { stuckInput: options.stuckInput }),
-    ...(options.stuckInbox === undefined ? {} : { stuckInbox: options.stuckInbox }),
+    ...(options.stuckInput === undefined
+      ? {}
+      : { stuckInput: noticed(options.stuckInput, 'warden:input-stuck', sink) }),
+    ...(options.stuckInbox === undefined
+      ? {}
+      : { stuckInbox: noticed(options.stuckInbox, 'warden:inbox-stuck', sink) }),
     jevChecks: {
       append: async check => {
         if (options.jevChecksFail === 'append') throw new Error('disk full');
@@ -438,7 +530,9 @@ export function harness(
   };
 
   return {
-    service: new WardenSweepService(ports, settings(options.settings)),
+    service: new ObservedSweep(ports, settings(options.settings), sink, tally),
+    sink,
+    tally,
     journal,
     spawns,
     provenance,

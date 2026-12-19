@@ -86,3 +86,10 @@ export const UNKNOWN_HOLDER_KEY = toBase64Url(
     0xc2, 0x97, 0xb1, 0x4b, 0x4f, 0xd0,
   ]),
 );
+
+/**
+ * The most sealed host-link bytes the layer holds for a peer that is slow to take them. Past it `write` takes nothing and
+ * the bus's own transport holds the frame (it never waits, docs/process-bus.md rule 3), so a stalled host never grows
+ * this session without bound. Four full records.
+ */
+export const LINK_MAX_BUFFERED_BYTES = 256 * 1_024;

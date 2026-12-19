@@ -156,9 +156,8 @@ export type SwitchedText =
   | { readonly kind: 'same' }
   | { readonly kind: 'text'; readonly text: string };
 
-export function switchedPluginsText(existing: string, ids: readonly string[], to: 'on' | 'off'): SwitchedText {
-  const before = parsePluginsFile(existing);
-  if (before === undefined) return { kind: 'unreadable' };
+/** The file with `ids` turned `to`: only the keys that change. */
+function switchedFile(before: PluginsFile, ids: readonly string[], to: 'on' | 'off'): PluginsFile {
   let work = before.work;
   const plugins = { ...before.plugins };
   for (const id of ids) {
@@ -167,7 +166,13 @@ export function switchedPluginsText(existing: string, ids: readonly string[], to
       if (plugins[id] === 'off') plugins[id] = 'on';
     } else if (!(WORK_PLUGINS.includes(id) && work !== 'on')) plugins[id] = 'off';
   }
-  const after = { ...before, ...(work === undefined ? {} : { work }), plugins };
+  return { ...before, ...(work === undefined ? {} : { work }), plugins };
+}
+
+export function switchedPluginsText(existing: string, ids: readonly string[], to: 'on' | 'off'): SwitchedText {
+  const before = parsePluginsFile(existing);
+  if (before === undefined) return { kind: 'unreadable' };
+  const after = switchedFile(before, ids, to);
   if (sameConfigValue(before, after)) return { kind: 'same' };
   return { kind: 'text', text: editConfigText(existing, after, before, undefined) };
 }
@@ -217,6 +222,16 @@ export function simpleModePlan(plugins: readonly SimpleModeSubject[]): SimpleMod
     goesOff: plugins.filter(plugin => plugin.on && !kept(plugin)).map(named),
     stays: plugins.filter(kept).map(named),
   };
+}
+
+/**
+ * Whether the version IN EFFECT (the value as written, `ConfigFileRead.written`) already says `ids` are `to`. A held edit
+ * is only THIS switch's when the version in effect does not say so already; otherwise the held part is some other change.
+ * `false` when nothing is in effect or it is not a `plugins.yaml`.
+ */
+export function inEffectSays(written: unknown, ids: readonly string[], to: 'on' | 'off'): boolean {
+  const parsed = PluginsFileSchema.safeParse(written ?? {});
+  return parsed.success && sameConfigValue(parsed.data, switchedFile(parsed.data, ids, to));
 }
 
 // ─── the wire of `POST /v1/plugins/switch` ──────────────────────────────────────────────────────────────────────────

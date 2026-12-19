@@ -792,13 +792,7 @@ describe('the schemas that must never hold a value', () => {
   });
 
   it('should audit only events the closed audit list knows', () => {
-    const gateName = (event: string): string =>
-      event === 'input.quarantine_ended'
-        ? 'input.hold-ended'
-        : event === 'input.quarantine_revealed'
-          ? 'input.hold-revealed'
-          : event;
-    for (const event of INPUT_AUDIT_EVENTS) should(AUDIT_KIND_NAMES).containEql(gateName(event));
+    for (const event of INPUT_AUDIT_EVENTS) should(AUDIT_KIND_NAMES).containEql(event);
   });
 
   it('should list requests and refuse a list that carries anything else', () => {
