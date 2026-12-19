@@ -7,7 +7,7 @@ import {
   clipAtWord,
   isRequestAsk,
   oneLine,
-  REQUEST_PUSH_BODY,
+  requestBuzzWords,
 } from '@ferretry/core-asks/contract/v2';
 import { agendaStopBuzzTag } from '../../contract/index.ts';
 import { isCardAsk } from './card-ask.ts';
@@ -46,13 +46,18 @@ export function stopBuzzWords(
 ): BuzzWords {
   const [first] = waiting;
   const count = waiting.length;
+  const tag = agendaStopBuzzTag(ferret);
+  const url = askBuzzPath(ferret, first.id, first.type);
+  const eventKey = stopBuzzKey(ferret, stoppedAt);
+  // A stop that waits on a Request says what every Request says: no ferret, account or Request words reach a lock screen
+  // (owner ruling 17 Dec 2026), so the title is the plain one too, never "<ferret> is stopped".
+  if (isRequestAsk(first)) return { ...requestBuzzWords({ tag, url }), eventKey };
   const shown = buzzTitle(clipAtWord(oneLine(name), STOPPED_NAME_LENGTH));
   return {
-    tag: agendaStopBuzzTag(ferret),
+    tag,
     title: `${shown} is stopped · ${count === 1 ? '1 needs you' : `${count} need you`}`,
-    // A Request's own words never reach a lock screen (owner ruling 17 Dec 2026).
-    body: isRequestAsk(first) ? REQUEST_PUSH_BODY : buzzBody(first.title),
-    url: askBuzzPath(ferret, first.id, first.type),
-    eventKey: stopBuzzKey(ferret, stoppedAt),
+    body: buzzBody(first.title),
+    url,
+    eventKey,
   };
 }

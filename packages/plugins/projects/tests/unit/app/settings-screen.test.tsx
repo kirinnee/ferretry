@@ -154,7 +154,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
     expect(
       [...c.querySelectorAll('[data-settings-section]')].map(node => node.getAttribute('data-settings-section')),
-    ).toEqual(['name', 'repos', 'github', 'defaults', 'merging', 'copy', 'archive', 'remove']);
+    ).toEqual(['name', 'repos', 'github', 'defaults', 'browser', 'merging', 'copy', 'archive', 'remove']);
     await settleUntil(() => c.querySelector('[data-defaults-runtime] button') !== null, 'the defaults read', interact);
 
     // Nothing to save yet: both Saves wait.
@@ -778,5 +778,102 @@ describe('ProjectSettings: archive (P3)', () => {
     await settleUntil(() => d.querySelector('[data-archive-error]') !== null, 'the refusal', interact);
     expect(d.querySelector('[data-archive-error]')?.textContent).toContain('Unarchiving needs the passkey.');
     await again.unmount();
+  });
+});
+
+const IDENTITIES = 'GET /v1/browser/identities';
+const profiles = { identities: [{ identity: 'agent', builtIn: true }, { identity: 'work' }], maxRunning: 4 };
+
+describe('ProjectSettings: the home profile', () => {
+  it('lists the machine’s browser profiles, saves the pick under browser, and says the one sentence', async () => {
+    const calls: Call[] = [];
+    const { client, state } = daemon({ [IDENTITIES]: profiles }, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-home-profile] button') !== null, 'the profile picker', interact);
+    expect(c.querySelector('[data-home-profile-sentence]')?.textContent).toBe(
+      'Ferrets in this project sign in from this profile.',
+    );
+    expect(byLabel(c, 'Save browser').disabled).toBe(true);
+    await press(must(c.querySelector('[data-home-profile] button'), 'the profile dropdown'));
+    await press(
+      must(
+        [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').trim() === 'work'),
+        'the work row',
+      ),
+    );
+    await press(byLabel(c, 'Save browser'));
+    await settleUntil(() => c.querySelector('[data-saved="browser"]') !== null, 'the save', interact);
+    expect(state.text).toBe('browser:\n  homeProfile: "work"\n');
+    expect(sent(calls, PATCH)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('shows the file’s own profile once read', async () => {
+    const { client, state } = daemon({ [IDENTITIES]: profiles });
+    state.exists = true;
+    state.text = 'browser:\n  homeProfile: "work"\n';
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(
+      () => (c.querySelector('[data-home-profile] button')?.textContent ?? '').includes('work'),
+      'the saved profile',
+      interact,
+    );
+    expect(byLabel(c, 'Save browser').disabled).toBe(true);
+    await mounted.unmount();
+  });
+
+  it('when the profiles cannot be listed it says why and takes a typed name, with the default shown', async () => {
+    const { client, state } = daemon({ [IDENTITIES]: refusal(403, 'This device may not use the browser.') });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-home-profile-error]') !== null, 'the sentence', interact);
+    expect(c.querySelector('[data-home-profile-error]')?.textContent).toContain('This device may not use the browser.');
+    const field = must(c.querySelector<HTMLInputElement>('[data-home-profile-typed] input'), 'the name field');
+    expect(field.placeholder).toBe('agent');
+    await interact(() => typeInto(field, 'x'.repeat(129)));
+    expect(c.querySelector('[data-home-profile-problem]')).not.toBeNull();
+    expect(byLabel(c, 'Save browser').disabled).toBe(true);
+    await interact(() => typeInto(field, 'client-a'));
+    expect(c.querySelector('[data-home-profile-problem]')).toBeNull();
+    await press(byLabel(c, 'Save browser'));
+    await settleUntil(() => c.querySelector('[data-saved="browser"]') !== null, 'the save', interact);
+    expect(state.text).toContain('homeProfile: "client-a"');
+    await mounted.unmount();
+  });
+
+  it('a refused save keeps the pick and shows the daemon’s sentence', async () => {
+    const { client } = daemon({ [IDENTITIES]: profiles, [PUT]: refusal(403, 'This device may not change settings.') });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-home-profile] button') !== null, 'the picker', interact);
+    await press(must(c.querySelector('[data-home-profile] button'), 'the dropdown'));
+    await press(
+      must(
+        [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').trim() === 'work'),
+        'the work row',
+      ),
+    );
+    await press(byLabel(c, 'Save browser'));
+    await settleUntil(() => c.querySelector('[data-save-error="browser"]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-save-error="browser"]')?.textContent).toContain('may not change settings');
+    expect(byLabel(c, 'Save browser').disabled).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('on a phone the folded line says the profile', async () => {
+    phone();
+    const { client, state } = daemon({ [IDENTITIES]: profiles });
+    state.exists = true;
+    state.text = 'browser:\n  homeProfile: "work"\n';
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(
+      () => c.querySelector('[data-settings-summary="browser"]')?.textContent === 'Profile: work',
+      'the summary',
+      interact,
+    );
+    await mounted.unmount();
   });
 });

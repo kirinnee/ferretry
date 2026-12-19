@@ -9,6 +9,7 @@ export function Link({
   className,
   current,
   title,
+  tabIndex,
 }: {
   readonly to: string;
   readonly children: React.ReactNode;
@@ -17,6 +18,8 @@ export function Link({
   readonly current?: boolean;
   /** The tooltip, for a link that draws an icon alone. */
   readonly title?: string;
+  /** `-1` takes the link out of the Tab order (a roving-tabindex list keeps one stop and moves it with the arrow keys). */
+  readonly tabIndex?: number;
 }) {
   const router = useRouter();
   const leave = useAskBeforeLeaving();
@@ -39,6 +42,7 @@ export function Link({
       onClick={onClick}
       className={className}
       title={title}
+      tabIndex={tabIndex}
       aria-current={current === true ? 'page' : undefined}
     >
       {children}

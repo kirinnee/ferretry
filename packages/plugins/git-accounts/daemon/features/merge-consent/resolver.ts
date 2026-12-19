@@ -165,6 +165,20 @@ export class MergeConsent {
   }
 
   /**
+   * Whether this ferret may change the default branch directly (a push is a merge with no pull request): the same rule as a
+   * merge, minus the owner's one-time yes. It must be a lead the project does not forbid AND hold the owner's grant for this
+   * project and session. Any doubt (no grant, a helper, an unplaceable ferret, a read that failed) is `false`.
+   */
+  async mayPushDefault(ferret: string, project: string): Promise<boolean> {
+    try {
+      if ((await this.refusal({ ferret, project })) !== undefined) return false;
+      return (await this.deps.grants.find(ferret, project)) !== undefined;
+    } catch {
+      return false;
+    }
+  }
+
+  /**
    * The two refusals nothing outranks: the project says never, or this ferret is a helper (or cannot be placed). Needs no
    * GitHub read, so the merge gate asks it FIRST, before anything about the pull request is looked up. `project` is
    * `undefined` for a ferret that works in none: only the lineage rule applies then. `where` names the pull request in the

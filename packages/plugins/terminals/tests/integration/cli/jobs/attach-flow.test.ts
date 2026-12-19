@@ -34,7 +34,7 @@ function gatewayOver(service: ReturnType<Keeper['service']>): PluginClient {
             ...(query.attachment === undefined ? {} : { attachment: query.attachment }),
           });
         case 'POST /v1/ferrets/:ferretId/jobs/:jobId/stop':
-          return await service.stop(ferret, key);
+          return await service.stop(ferret, key, { by: 'owner' });
         case 'POST /v1/ferrets/:ferretId/job-attachments':
           return await service.registerAttachment(ferret, body as never);
         case 'DELETE /v1/ferrets/:ferretId/job-attachments/:attachmentId':

@@ -61,6 +61,79 @@ describe('adding a repository from elsewhere', () => {
     ]);
     expect(ProjectInfoSchema.safeParse(store.file.projects[0]).success).toBe(true);
   });
+  test('keeps what origin names, never the remote as written, so a push from it can be matched to the project', async () => {
+    const over = registryOver(
+      fakeMachine(
+        ['/work', '/work/app', '/srv', '/srv/lib', '/srv/tools', '/srv/plain'],
+        {
+          '/work/app': '/work/app/.git',
+          '/srv/lib': '/srv/lib/.git',
+          '/srv/tools': '/srv/tools/.git',
+        },
+        [],
+        {
+          remotes: {
+            '/srv/lib': 'https://me:ghp_SECRETTOKEN@github.com/acme/lib.git',
+            '/srv/tools': 'git@github-work:acme/tools.git',
+          },
+        },
+      ),
+      undefined,
+      async alias => (alias === 'github-work' ? 'ssh.github.com' : null),
+    );
+    const made = await over.registry.register({ kind: 'existing-folder', path: '/work/app', name: 'App' });
+    if (!made.ok) throw new Error('setup');
+    const lib = await over.registry.addExtraRepo(made.value.id, '/srv/lib');
+    const tools = await over.registry.addExtraRepo(made.value.id, '/srv/tools');
+    expect(lib.ok && lib.value.extraRepos).toEqual([
+      {
+        path: '/srv/lib',
+        commonDirectory: '/srv/lib/.git',
+        addedAt: '2026-11-07T09:00:00.000Z' as Instant,
+        remote: 'https://github.com/acme/lib',
+        provider: 'github',
+      },
+    ]);
+    expect(tools.ok && tools.value.extraRepos?.at(-1)).toMatchObject({
+      path: '/srv/tools',
+      remote: 'https://github.com/acme/tools',
+      provider: 'github',
+      via: 'github-work',
+    });
+    expect(JSON.stringify(over.store.file)).not.toContain('SECRETTOKEN');
+    expect(ProjectInfoSchema.safeParse(over.store.file.projects[0]).success).toBe(true);
+  });
+  test('an alias with no resolver stays as written, and a remote git cannot read leaves none on the record', async () => {
+    const over = registryOver(
+      fakeMachine(
+        ['/work', '/work/app', '/srv', '/srv/lib', '/srv/tools'],
+        {
+          '/work/app': '/work/app/.git',
+          '/srv/lib': '/srv/lib/.git',
+          '/srv/tools': '/srv/tools/.git',
+        },
+        [],
+        { remotes: { '/srv/lib': 'git@mystery:acme/lib.git' } },
+      ),
+    );
+    const made = await over.registry.register({ kind: 'existing-folder', path: '/work/app', name: 'App' });
+    if (!made.ok) throw new Error('setup');
+    const lib = await over.registry.addExtraRepo(made.value.id, '/srv/lib');
+    const tools = await over.registry.addExtraRepo(made.value.id, '/srv/tools');
+    expect(lib.ok && lib.value.extraRepos?.[0]?.remote).toBe('https://mystery/acme/lib');
+    expect(tools.ok && tools.value.extraRepos?.at(-1)).toEqual({
+      path: '/srv/tools',
+      commonDirectory: '/srv/tools/.git',
+      addedAt: '2026-11-07T09:00:00.000Z' as Instant,
+    });
+    Object.assign(over.machine, {
+      gitRemote: async () => {
+        throw new Error('git could not be run');
+      },
+    });
+    const again = await over.registry.addExtraRepo(made.value.id, '/srv/lib');
+    expect(again.ok).toBe(true);
+  });
   test('adding it again changes nothing', async () => {
     const { registry, app, store } = await setup();
     await registry.addExtraRepo(app, '/srv/lib');
@@ -267,6 +340,25 @@ describe('the routes', () => {
     expect(remove).toMatchObject({ status: 200 });
     expect((remove as { json: Record<string, unknown> }).json.extraRepos).toBeUndefined();
     expect(changed).toEqual([app, app]);
+  });
+  test('POST stores the repository’s remote on the record it answers', async () => {
+    const over = registryOver(
+      fakeMachine(
+        ['/work', '/work/app', '/srv', '/srv/lib'],
+        { '/work/app': '/work/app/.git', '/srv/lib': '/srv/lib/.git' },
+        [],
+        {
+          remotes: { '/srv/lib': 'https://github.com/acme/lib.git' },
+        },
+      ),
+    );
+    const made = await over.registry.register({ kind: 'existing-folder', path: '/work/app', name: 'App' });
+    if (!made.ok) throw new Error('setup');
+    const add = await run(addExtraRoute(over.registry), made.value.id, { path: '/srv/lib' });
+    expect(add).toMatchObject({
+      status: 200,
+      json: { extraRepos: [{ path: '/srv/lib', remote: 'https://github.com/acme/lib', provider: 'github' }] },
+    });
   });
   test('a clash is a 422 repo_clash naming the other project; a bad folder is a 422; an unknown project 404', async () => {
     const { registry, app, other } = await setup();
