@@ -31,6 +31,14 @@ export default fragment({
       audit: { skip: 'a ferret read records nothing' },
       guard: { none: 'a turn count and a context percentage; no text' },
     }),
+    // Who started, stopped and revived a ferret and why (the cause written before each act): ids, instants and one bounded
+    // sentence, the same text the ferret's journal already keeps for a stop. `fy status` prints the latest.
+    ferretRead('GET /v1/ferrets/:ferretId/causes', {
+      audit: { skip: 'a ferret read records nothing' },
+      guard: {
+        none: 'actor kinds and ids, instants, a boot id and one bounded reason sentence; no pane or vault text',
+      },
+    }),
     // A stopped ferret's STORED last screen (`FerretsApi.lastSnapshot`): what `fy status` and Info say a ferret that ended
     // on its own showed last. A screen is pane text, so it asks `terminal.use` of a remote device like the pane routes do,
     // is refused to a caller that may not touch the ferret before the file is opened, and is masked AGAIN on this read.

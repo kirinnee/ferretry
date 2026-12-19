@@ -1,6 +1,7 @@
 import { DEFAULT_VOICE_CONFIG, VOICE_CONFIG } from '../../contract/index.ts';
 import { StateEngineFiles } from '../adapters/state-engine-files.ts';
 import { KWS_DIR } from '../lib/engine/catalog.ts';
+import { DetectorEngine } from '../lib/engine/detector-engine.ts';
 import { KeywordEngine } from '../lib/engine/keyword-engine.ts';
 import { SpeechEngine } from '../lib/engine/engine.ts';
 import { KEYWORD_LINES } from '../lib/stream/keyword-spotter.ts';
@@ -35,10 +36,20 @@ export default {
         warn: (message, fields) => engineLog.warn(message, fields),
       },
     });
+    // The native engine's pause check: Silero on a speech thread of its own, so it never waits behind a Parakeet decode.
+    const detector = new DetectorEngine({
+      clock: kernel.clock,
+      start: () => host.channel('speech', 'voice detector') as SpeechThread,
+      log: {
+        info: (message, fields) => engineLog.info(message, fields),
+        warn: (message, fields) => engineLog.warn(message, fields),
+      },
+    });
     const engine = new SpeechEngine({
       http,
       files,
       keywords,
+      detector,
       clock: kernel.clock,
       machine: () => kernel.identity.daemonName,
       native: built(f.late.native, 'native parts'),
@@ -59,6 +70,8 @@ export default {
         f.late.speaker?.prefetch();
         keywords.prefetch();
       },
+      // Its size is part of the native Install's, its notice goes out with the view, and Remove deletes it.
+      companion: () => f.late.speaker,
       log: {
         info: (message, fields) => engineLog.info(message, fields),
         warn: (message, fields) => engineLog.warn(message, fields),

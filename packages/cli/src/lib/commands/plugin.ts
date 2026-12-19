@@ -2,7 +2,14 @@
 import { DaemonRefusal, EXIT, errorText, ShellError } from '../errors.ts';
 import { renderTable } from '../render.ts';
 import type { PluginInventory } from '../world.ts';
-import { planSwitch, skeletonSentence, switchedPluginsText, WORK_PLUGINS } from '@ferretry/kernel/contract';
+import {
+  planSwitch,
+  SIMPLE_MODE_ON_NOTE,
+  simpleModeOf,
+  skeletonSentence,
+  switchedPluginsText,
+  WORK_PLUGINS,
+} from '@ferretry/kernel/contract';
 import { KERNEL, PutSchema, readFile, writtenSentence } from './config.ts';
 import { daemonUrlPinned } from '../address.ts';
 import { optionOn } from '../argv.ts';
@@ -280,6 +287,14 @@ async function writePlugins(
   for (let attempt = 0; ; attempt += 1) {
     const file = await readFile(ctx, PLUGINS_FILE);
     const text = switchedText(ctx, file.text, ids, to);
+    // Simple mode on: the loader ignores every `plugins:` line, so a switch is written (or already is) and changes nothing yet.
+    const simple = simpleModeOf(file.text) === true;
+    if (text === undefined && simple) {
+      io.out(
+        `${titleList(ctx, ids)} ${ids.length === 1 ? 'is' : 'are'} already ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`,
+      );
+      return EXIT.ok;
+    }
     if (text === undefined) return alreadyWritten(ctx, file, ids, to, shown);
     try {
       const written = PutSchema.parse(
@@ -289,8 +304,12 @@ async function writePlugins(
       );
       if (written.outcome === 'pending') {
         io.out(
-          `${writtenSentence(written, PLUGINS_FILE, identity.binary)}\n  Once you confirm it, ${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart: \`${identity.binary} daemon restart\`\n`,
+          `${writtenSentence(written, PLUGINS_FILE, identity.binary)}\n  ${simple ? `Once you confirm it, it is written, but ${SIMPLE_MODE_ON_NOTE}.` : `Once you confirm it, ${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart: \`${identity.binary} daemon restart\``}\n`,
         );
+        return EXIT.ok;
+      }
+      if (simple) {
+        io.out(`Turned ${titleList(ctx, ids)} ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`);
         return EXIT.ok;
       }
       io.out(

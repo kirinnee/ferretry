@@ -23,7 +23,7 @@
  * replaced once.
  */
 
-import type { CellGrid, Redaction, RedactionScope } from '@ferretry/kernel/contract';
+import type { CellGrid, Redaction, RedactionScope, SavedRedaction } from '@ferretry/kernel/contract';
 import { coverageOf, mergeRanges, type TextRange } from './policy.ts';
 import {
   maskSourcesOf,
@@ -38,6 +38,8 @@ export class VaultRedaction implements Redaction {
   constructor(
     private readonly source: MaskInput,
     private readonly compose: (scrub: Scrub) => Scrub = scrub => scrub,
+    /** The same masks over every DURABLE saved value (no typed one), with their durable identity (see {@link Redaction.saved}); absent: this one cannot say. */
+    readonly saved?: SavedRedaction,
   ) {}
 
   async read<T>(fn: (scope: RedactionScope) => T | Promise<T>): Promise<T> {
@@ -85,6 +87,11 @@ export class VaultRedaction implements Redaction {
           }),
         linesAsync: async (lines, minimumValueLength) =>
           await maskLinesAsync(lines, text => scrub.coverAsync(text, undefined, minimumValueLength)),
+        // How much of a growing text's tail could still be the start of a value (a reply draft holds it back).
+        heldBack: text => {
+          current();
+          return scrub.heldBack(text);
+        },
         // The digest of what this scope masks, typed values included, so a caller may keep a verdict until it moves.
         fingerprint: () => {
           current();

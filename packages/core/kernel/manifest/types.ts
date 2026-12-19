@@ -9,6 +9,7 @@ import type { SocketDescriptor } from '../contract/socket.ts';
 import type { InstructionWhen, Word } from '../contract/snapshot.ts';
 import type { SettingsGroupId } from './settings-groups.ts';
 import type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
+import type { TailHalfDecl } from './tail.ts';
 export type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
 import type { WritePinPermission } from '../contract/root-write.ts';
 
@@ -329,6 +330,14 @@ export interface Permissions extends PublicDoorPermission {
   readonly writePins?: readonly WritePinPermission[];
   /** Vault secret names it may use by name (never read). */
   readonly secrets?: readonly string[];
+  /**
+   * Whole-name PREFIXES for secrets it may use by name through `kernel.secrets` ONLY (Proxies: `PROXY_`, so each proxy
+   * of a pool has its own pair). A prefix is `A-Z`, `0-9` and `_`, starts with a letter, ends in `_` and is at least
+   * 3 characters; a name must be longer than it. It widens nothing but the NAME check: the plugin's own configuration
+   * must still name the secret as `${secret:NAME}` and the owner must have confirmed that reference. The Vault's
+   * reach (`allowedSecretNames`) does NOT read it.
+   */
+  readonly secretPrefixes?: readonly string[];
   /** Whole-name patterns (no anchors) for secrets this plugin mints, e.g. OAuth tokens.
    * Vault put/remove/list stays limited to these, explicit `secrets`, or its own credential records.
    */
@@ -511,8 +520,35 @@ export interface Manifest extends ManifestKernelFields {
   readonly version: string;
   readonly api: PluginApi;
   readonly core: boolean;
+  /**
+   * In the fixed chat set (docs/code-plugins.md "Simple mode"): the plugins that stay on when simple mode turns every
+   * other plugin off. A chat-set plugin cannot be switched off and may only consume the contracts of core or of other
+   * chat-set plugins (`scripts/validate/chat-set-closed.ts`). Absent is false.
+   */
+  readonly chatSet?: boolean;
+  /**
+   * A chat-set plugin whose own UI is hidden while simple mode is on (docs/simple-mode.md "What stays on"): the app
+   * skips every `ui` contribution of it (screens, panels, settings tabs, renderers, layouts, themes) on a machine that says it runs
+   * in simple mode. Its daemon half, its routes and its app half's shell parts (the carriers, the pairing walk) are untouched. Only
+   * meaningful with `chatSet: true`. Absent shows the plugin's UI as usual.
+   */
+  readonly simpleModeUi?: 'hidden';
   readonly kinds: readonly PluginKind[];
   readonly words?: readonly Word[];
+
+  // listing metadata (optional for an in-tree plugin; an ADDED plugin must give `describe`, and `whatChanged` on every version after its first)
+  /** Who wrote it: a name or `name <address>`, shown on the review and in the registry listing. */
+  readonly author?: string;
+  /** One sentence for the listing: what the plugin does. */
+  readonly describe?: string;
+  /** What changed since the last version: read at the owner's yes, above the diff. Required on every version of an added plugin after the first. */
+  readonly whatChanged?: string;
+  /** The owner asked for OS limits (a memory cap, only the declared folders) on the plugin's own process. Default false; P1 records it and enforces nothing. */
+  readonly osLimits?: boolean;
+  /** The daemon half may load or run code at run time that was not in the build (`import(name)`, `eval`, a Worker). Default false; true is shown to the owner in red at the yes. */
+  readonly loadsCodeAtRunTime?: boolean;
+  /** Programs the daemon half may start besides itself (Go, Rust, anything). Declared so the review sheet names them. */
+  readonly programs?: readonly string[];
 
   // dependencies (by token)
   readonly needs?: Readonly<Record<string, PortToken<any>>>;
@@ -568,4 +604,7 @@ export interface Manifest extends ManifestKernelFields {
 
   /** The state files a ferret must never reach, and the secret-named ones that are safe (`PrivacyDecl`). */
   readonly privacy?: PrivacyDecl;
+
+  /** The half the Tail host runs for this plugin. */
+  readonly tail?: TailHalfDecl;
 }

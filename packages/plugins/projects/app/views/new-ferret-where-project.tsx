@@ -1,6 +1,7 @@
 /**
- * "PROJECT" ON THE WHERE-IT-WORKS FIELD: a searchable dropdown of the registered projects (a bottom sheet on a phone).
- * A row picks the project's folder; its "Link GitHub" opens the same account-links editor project pages use, with the
+ * "PROJECT" ON THE WHERE-IT-WORKS FIELD: the project the ferret will start in, drawn as a CHIP (name, its repository line,
+ * a chevron). Tapping the chip opens the searchable list of the registered projects (a bottom sheet on a phone) to
+ * switch it. A row picks the project's folder; its "Link GitHub" opens the same account-links editor project pages use, with the
  * same passkey step-up, and picks nothing.
  */
 import { Check, ChevronDown, FolderOpen } from 'lucide-react';
@@ -45,25 +46,27 @@ export function WhereProject({ client, store, projects, connectAccount, id, valu
       <button
         aria-expanded={open}
         aria-haspopup="dialog"
-        className="kt-input flex min-h-[44px] w-full items-center justify-between gap-sm text-left"
+        className="kt-btn !h-14 min-h-[44px] max-w-full justify-start gap-sm py-1 text-left align-top"
+        data-where-project-chip={selected === undefined ? 'empty' : 'set'}
         data-where-project-trigger=""
         id={id}
         onClick={() => (open ? close() : setOpen(true))}
         type="button"
       >
+        <FolderOpen aria-hidden="true" className="shrink-0 text-muted" size={16} />
         <span className="grid min-w-0">
           <span className={selected === undefined ? 'truncate text-muted' : 'truncate font-medium text-fg'}>
             {selected?.name ?? 'Choose a project'}
           </span>
           {selected === undefined ? null : (
-            <span className="truncate text-meta text-muted" title={selected.path}>
+            <span className="truncate text-meta font-normal text-muted" title={selected.path}>
               {projectLine(selected)}
             </span>
           )}
         </span>
         <ChevronDown aria-hidden="true" className="shrink-0 text-faint" size={16} />
       </button>
-      <WhereSurface onClose={close} open={open} title="Choose a project">
+      <WhereSurface onClose={close} open={open} title="Switch project">
         <div className="grid gap-2">
           <input
             aria-label="Search projects"

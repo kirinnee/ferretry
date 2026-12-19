@@ -121,8 +121,8 @@ export class SessionMoveError extends Error {
   constructor(
     readonly failure: SessionMoveFailure,
     message: string,
-    /** The data behind the sentence: the inventory on a `refused`, the two windows on a `context_downgrade`. */
-    readonly data?: { readonly inflight?: MoveRefusal; readonly downgrade?: ContextDowngrade },
+    /** The data behind the sentence: the inventory on a `refused`, the two windows on a `context_downgrade` (none when the target's window is unknown). */
+    readonly data?: { readonly inflight?: MoveRefusal; readonly downgrade?: ContextDowngrade | undefined },
   ) {
     super(message);
     this.name = 'SessionMoveError';
@@ -145,6 +145,8 @@ export interface SessionMoveSubsystem {
       readonly model?: string;
       readonly allowContextDowngrade: boolean;
       readonly forceInflight: boolean;
+      /** The validated source; checked under the same serial lock as manual moves. Never set by the route. */
+      readonly expectedAgent?: string;
       /** The `fy` process that made the request, when it sent its pid: see `requesterCall`. Honoured only for a self-move (`movedBy` is `session:<this session>`). */
       readonly requesterPid?: number;
       /** Omitted, the bound conversation is resumed or the move refused. */

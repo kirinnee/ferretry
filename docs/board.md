@@ -154,7 +154,7 @@ ferret launched with older words is told the new ones on the owner's next messag
 name for `fy`:
 
 ```text
-Board: opt-in, enforced; overrides other task rules. Task only if the project's board is on (`fy board`), under your task (`--parent`), or on the owner's Yes (`--approval <ask>`). Public=the owner's asks ("everything I asked?"): top-level, never `--private`; private=your helper tasks. Tasks (&F<n>) never ask: answers, tests, Done ride the task's ask on the agenda, which moves it. One outcome, no umbrellas; add to a related task. Planning is a lane. Title+summary=what it's doing (sitrep). Each step: `fy task show <id> --yaml`, rewrite stale title, summary, progress (PRs in doneSoFar), howToTest (where/do/see) before try, then `fy task patch <id> --file f`. `fy task move <id> <lane> --reason "<why>"`. Blocked: `fy task depend`/`block`. Owner's bug: `fy task reopen <id> --to <lane> --ask "<words>"`. PRs, merges, `fy signal done` self-move. A task has no answer of its own and is named on an ask at most once ("For &F<n> Badge colour"); the owner's answer moves linked tasks (Done closes a tried task, Not good sends it back with their words): you are told the outcome, never move a task to stand in for an answer. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Who holds the pen: every piece of work from the agenda becomes a spec and runs the same loop; only who holds the pen on the spec differs. Owner's pen: he has an intent but the scope is not settled, so every change to the spec goes back to him as an ask on that agenda item; do not tune it yourself. Agent's pen: he knows what he wants, so the lead writes the full spec and tunes it inside his bounds, and it runs to done through the loop. Which: never guess from tone; triage answers the clarity yes/no questions (goal stated? done defined? anything open that would change the approach?); anything open is his pen, nothing open is the agent's; if he names the mode, that wins. Hand-over: when an owner's-pen spec has no open questions left, offer to take the pen in one line on the agenda item; never take it unasked.
+Board: opt-in, enforced; overrides other task rules. Task only if the project's board is on (`fy board`), under your task (`--parent`), or on the owner's Yes (`--approval <ask>`). Public=the owner's asks ("everything I asked?"): top-level, never `--private`; private=your helper tasks. Tasks (&F<n>) never ask: answers, tests, Done ride the task's ask on the agenda, which moves it. One outcome, no umbrellas; add to a related task. Planning is a lane. Title+summary=what it's doing (sitrep). Each step: `fy task show <id> --yaml`, rewrite stale title, summary, progress (PRs in doneSoFar), howToTest (where/do/see) before try, then `fy task patch <id> --file f`. `fy task move <id> <lane> --reason "<why>"`. Blocked: `fy task depend`/`block`. Owner's bug: `fy task reopen <id> --to <lane> --ask "<words>"`. PRs, merges, `fy signal done` self-move. A task has no answer of its own and is named on an ask at most once ("For &F<n> Badge colour"); the owner's answer moves linked tasks (Done closes a tried task, Not good sends it back with their words): you are told the outcome, never move a task to stand in for an answer. After a compaction, read your task again (`fy task show <id>`) and keep its id and sitrep in the summary. Who holds the pen: every piece of work from the agenda becomes a spec and runs the same loop; only who holds the pen on the spec differs. Owner's pen: he has an intent but the scope is not settled, so every change to the spec goes back to him as an ask on that agenda item; do not tune it yourself. Agent's pen: he knows what he wants, so the lead writes the full spec and tunes it inside his bounds, and it runs to done through the loop. Which: never guess from tone; triage answers the clarity yes/no questions (goal stated? done defined? anything open that would change the approach?); anything open is his pen, nothing open is the agent's; if he names the mode, that wins. Hand-over: when an owner's-pen spec has no open questions left, offer to take the pen in one line on the agenda item; never take it unasked. Three objects. Topic: the record (premise, context, free-form pages); the page carries the type, so a topic and an agenda item have none; rewrite it whole every time, it needs no "where we are". Agenda item: one ask or one update, the only thing the owner replies on; it always links its topic, has premise, context, where we are and its thread, and ALWAYS an action: Got it, Later, a choice (options and your pick) or a form; approvals happen on the agenda item. Task: the work, never his screen. One click per thing: independent things are separate agenda items; steps in sequence are the next round of the same item (say what happens after he replies); things that depend on each other are one item with a form. When a topic or an item grows too complex, suggest a split; split only on his yes. Rewrite whole, never append; no stale premise; open asks and decisions are fields; every ask has options and your recommendation, redone when things change; the to-do list comes from the tasks. A long question becomes its intent plus a short question; his full words stay on the task. Intent: every spec starts with its Intent (what it is for, why, what done looks like), even when you hold the pen; the owner always sees it; a task you spin off gets an intent that traces to its parent's, and if it says something new, ask on the topic first. Whose idea: mark each task as his or yours. His idea: put the spec (or at least the intent) on an agenda item for his yes before it goes on. Your own idea or experiment: write the spec and carry on, no approval. Discovery: intent, question and bound only; it goes ahead. Ask him once per topic, before non-Discovery work starts: run on its own, or ask for every experiment. A crossed bound and anything hard to undo always come to him. Plans need no separate yes. Writing: write in Durian Markdown, following the owner's writing guide (a config file he owns); add no style of your own; until it exists: titles of 2 to 6 words, the answer first, one idea per line, plain words.
 ```
 
 Tasks are `&F412` and agenda items are `^A48`; nothing prints the retired `#F412`
@@ -778,7 +778,7 @@ as an agenda item does, with nothing folded:
    starts at 4 reads 4, 5, 6); a heading or a paragraph set apart between steps is a sub-heading above the steps
    that follow, and text before the first step is the lead. The task draws no answer of its own: a task waiting to
    be tested is answered on its agenda ([Done and Not good](#done-and-not-good));
-5. the **brief**, then the **terms** — and each term is also a dotted tap tip where the task's text first uses it.
+5. the **brief**, then the **terms** — and each term is also a dotted tap tip wherever the task's text uses it (every use; Conversation's prose view draws it, so with Conversation off, or while its view loads, the text shows no marks and the Terms table lists them; see [hypermedia.md](hypermedia.md)).
 
 A good How to test says where to go, what to do and what the owner should see, on which machine and version:
 
@@ -1481,12 +1481,14 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   the transactional one. A project-lane relocation never moves a Work task (its lane is derived from its stage).
 - **A Work task frees what waits on it from its Work facts, never from its display lane** (`workBlockerDone`, one decision
   for the dependency walk, the clash queue, the merge gate and the sweep's nudge). A **make** task is _shipped_ when a build
-  is recorded (`milestones.builtAt`) and its stage is not `failed`, `dropped` or `superseded`; it is _released_ when it is
+  is recorded (`milestones.builtAt`, or a stage only reached after a build: `built`, `proven`, `done`) and its stage is not `failed`, `dropped` or `superseded`; it is _released_ when it is
   shipped and a release is linked to it (a linked release ALONE: the project's own lanes never say a Work task was
   released). A **find-out, act or watch** task satisfies both at stage `done`. A task that ended
   without shipping never frees anything, and **holds nothing either**: in the merge gate and the clash queue a Work task at
   `failed`, `dropped` or `superseded` will never ship, so it does not hold another PR or claim back (what depends on it
-  still waits). Tasks with no block keep the old lane rule.
+  still waits). Tasks with no block keep the old lane rule. **A parked or stalled task is where it returns to**
+  (`work.resumeTo`): one reading of its effective stage decides _approved_ (a stage from `plans` on), _built_ and _proven_, so
+  a task parked after it was built stays shipped. Nothing writes `builtAt` or the approval yet (E2 does), so until then the stage is the only record.
 - **The existing `drop` on a Work task writes stage `dropped`** (lane Done) beside the old `dropped` reason, so the
   response, the row and every listing agree. A task at a terminal stage (`done`, `superseded`, `dropped`) is finished for
   good and is refused with a sentence; `failed`, `proven`, `parked` and `stalled` may drop. A lane `move` or `reopen` of a Work task is refused: its lane follows its stage.
@@ -1522,8 +1524,153 @@ A task may carry one optional `work` block (Work 5.0). It holds the facts the ta
   lane shows the daemon's unfiltered number. A dropped task stays stored under the lane it was dropped from and reads as
   Done: while the state shows dropped tasks (`dropped`, `all`) a Done chip and "Show more" read every stored lane, and under
   `dropped` the counts (which leave dropped tasks out) add nothing to any lane, and a lane with another page marks Done.
-- A `work` block that does not parse quarantines the task, like any other damaged field. Nothing yet writes the block:
-  triage, stage moves and the spec arrive in the next Work pieces.
+- A `work` block that does not parse quarantines the task, like any other damaged field. Triage and stage moves write the
+  block ([next section](#triage-and-stage-moves)); the spec arrives in the next Work piece.
+
+### Triage and stage moves
+
+Two writes give a task its Work shape and move it. Both call part A's rules and copy none of them
+(`daemon/lib/work/stage-rules.ts`), and both go through the board's one task write, so a retried request id answers the
+first write, the board's lane-move hook is asked of every lane change, and the change feed is told.
+
+| Write                   | CLI                                        | Route                                 |
+| ----------------------- | ------------------------------------------ | ------------------------------------- |
+| write the triage record | `fy task triage <id> --kind … \| --file f` | `POST /v1/board/tasks/:taskId/triage` |
+| move to another stage   | `fy task stage <id> <stage> [--reason]`    | `POST /v1/board/tasks/:taskId/stage`  |
+
+- **Who may.** The board's own `move` standings: the owner, the task's owner ferret, a lead above it, and the ferret holding
+  it. A helper never triages (that is its lead's call); it moves only a task it holds.
+- **Triage** (`TriageRecordSchema`) gives a task with no block its first one: `kind`, stage `triage`, the record, and discovery's
+  tracked assumption list started from triage's. It is written while the task stands at `triage` and refused past it (a change
+  of mind is a new spec version), for a dropped task, a task in a closed lane, and a task that is not a feature (a bug, infra or
+  chore keeps its lanes). The task **stays at `triage`**: the answer says where it goes next (`route`: `spec`, `discovery`,
+  `scoping-with-owner` or `mitigate-first`, from `routeAfterTriage`), and the move is its own call.
+  - **An emergency** (`mitigate-first`) makes an `act` child "Mitigate: …" marked emergency and urgent, and the parent waits
+    on it. The child stores its origin (`work.origin`: a mitigation of the parent): its own triage **keeps the emergency** and
+    **its kind (`act`)** whatever the record says and routes by clarity alone, so it never makes a mitigation of its own (one
+    child, not a chain). The parent does not leave `triage` for `discovery` or the spec until that mitigation is **done**
+    (mitigate first, then investigate): the hold is read from the ids stored on the PARENT (below) and the child's stored origin, so `undepend`, `reparent` and a build cannot release it.
+  - **A vague task** (`scoping-with-owner`) makes a `find-out` child "Scope: …" whose brief names the inquiry `scoping`, owned
+    by the same lead; the parent waits on it. The child stores its origin (a scoping of the parent) and stays a `find-out`; the
+    parent neither records a `clear` discovery nor reaches the spec until that child is **done**.
+  - **A hold is a recorded fact** (`daemon/lib/work/holds.ts`), never a dependency edge or the child's parent pointer: the
+    mitigation and scoping children by the ids the triage stored on the parent's block (`work.made`, written by the same
+    write that made them, kept only if the child's stored origin names the parent), a fanned-out discovery by the task ids stored
+    in its outcome. Moving the child elsewhere (`reparent`) changes neither. Dropping the mitigation does release the emergency
+    (declared: a dropped child never finishes), so `fy task drop` on it skips "mitigate first". A child that ended without being done
+    (dropped, failed, superseded) no longer holds; a `make` child that is only built does.
+  - **The record, the child and the parent's wait on it are ONE store transaction** (`write(..., { creates })`: the parent's
+    row, the new task's row, the id counter and the request row commit together), after every check (the record against what the
+    task holds, the lane-move hook, the dependency limit, the schema, the tree depth) has run. A refusal, or a crash, leaves no
+    child. The generated title is fitted to the title schema (five words, 200 characters, cut at a word boundary) and the
+    parent's full title is in the child's brief. The parent also gets a wait of the block kind **`done-after`** (`until: done-after`, with `since`),
+    freed when the child is **done** and written as the block path writes a row, so the stored row, `blockedBy` and the merge
+    gate agree. It is not `build-after` (what `shipped` reads as): a mitigation (an `act`) and a scoping find-out are never
+    built, so a `build-after` wait on one would read DANGLING and never free the parent.
+  - A task triaged once is triaged again only while it is at `triage` and nothing live was made under it (a live task its triage
+    made counts wherever it sits now).
+  - **One assumption text is one assumption**: a triage that raises the same text twice is refused with a sentence. A stored
+    list that holds one text twice (written before this rule) is read per text, so one blocking entry makes the text blocking
+    and such a task still moves and can still be triaged again.
+- **A stage move** is `moveTo` over a context that `phaseContextOf` derives from the stored triage record and the stored
+  discovery facts, never from the caller (so the assumptions fed to it are always the full tracked list). It refuses what the
+  table refuses, with the table's code in the sentence (`discovery-required`, `discovery-open`, `plans-required`, …), and these
+  three by name: **`failed`** (written only by the scheduler when a deadline passes), **`superseded`** (a new spec version) and
+  **`dropped`** (`fy task drop`, which keeps the reason). `parked` and `stalled` remember the stage they left (`work.resumeTo`),
+  and a task returns only there. Entering `built` records `milestones.builtAt`, `proven` records `provenAt`, and a make task is
+  done only by `isDone`. A move into `work` or later is refused while a dependency of the task is not done (`blocked-by`): ONE
+  rule (`daemon/lib/work/dependencies.ts`), asked inside the write of the task the write holds, shared by this move and the
+  GitHub move. A tracked list that was never written starts from triage's assumptions, and a move never drops one; a stored
+  list that lacks one triage raised, or tracks one with another `blocking` flag than triage raised it with, is refused with a sentence.
+- **Replay is bound to the stamped write.** The write builds its response INSIDE itself (the task as the view reads it with the
+  write's own tasks in place, the route and the tasks it made) and stores it in the request's row in the SAME transaction as the
+  mutation (`BoardWrite.answer`); there is no later step that keeps it. Every answer is that stored response: the first
+  request's own, a sequential replay's and a concurrent one's, never a read of a task a later write has moved. A retried
+  request id is answered BEFORE any check that can change after the commit (standing, dependencies, children); a twin that
+  commits between the probe and the checks is answered by probing again. A row whose answer holds no readable response is
+  `unavailable`, never rebuilt from the task as it stands. Another body under the same id is refused.
+- **Discovery is recorded through the same call.** While a task stands in `discovery`, `fy task stage <id> discovery --clear
+--settle "<assumption>"` (or `--discovery-file`) settles assumptions by their exact text, adds ones it found and records how
+  it ended (`clear`, `inconclusive` with what was learned and the options, or `fanned-out` into tasks that exist). `clear` is
+  refused while any blocking assumption is open, **triage's included**. The same stage with a discovery record writes the
+  record and moves nothing, so a fanned-out discovery stays where it is until the lead records `clear` or `inconclusive`. Each
+  task it fans out into must be one of THIS task's own live children, and the same write adds a `done-after` wait (the kind the triage waits use, freed
+  when that child is done: a find-out child is never built) on each under the board's dependency lock, which the write is told it
+  holds (a write that takes the section it is in waits forever) and after which the queue settles once, checking the whole dependency graph for a loop: `clear` and `inconclusive` are refused
+  (`blocked-by`) until every stored child is done (or ended), whatever the edges say. A second fan-out adds to the first.
+- **History.** A triage writes a `triaged` event (kind, size, risk, route, what it made, the lane it landed in) and a move a
+  `staged` event (from, to, why, lane). They are their own events because `moved` is a lane move and refuses one that changes
+  no lane, while two stages share a lane. Both set the task's landing fact like any move.
+- **A merged pull request moves a make task** from `work` to `built` in the watcher's own write
+  (`daemon/lib/work/github-moves.ts`) when the spec's `Built check` is "merged green" and two readers agree on it (the rule is `asksMergedGreen`
+  in `github-moves.ts`; the automatic move is a convenience, the safe default is a human move). The first reader is the **CommonMark tree**
+  (`mdast-util-from-markdown`, with `mdast-util-to-string`), the same tree a reader of the rendered page sees, not a hand-written line reader
+  (a line reader was fooled seven times: fences, comments, setext underlines in list items). The spec is parsed with its line endings
+  normalised to LF. The move needs ALL of: exactly **one** heading in the whole tree, at any depth and in any nesting (a list item, a
+  blockquote), reads "built check" (NFKC, lowercase, whitespace collapsed; emphasis and entities are already resolved by the tree), and no
+  other block (heading, paragraph, code, HTML that is not one pure comment) has text whose letters-only fold contains `builtcheck`; that
+  heading is a child of the root and of depth 2; the root nodes after it, up to the next root heading of depth 2 or less, are **exactly one
+  paragraph** whose text is "merged green" (any case, an optional final full stop), ignoring only HTML nodes that are one pure comment (the
+  hints `specTemplate` leaves in a section); and the shared reader `specSection(markdown, 'Built check')` finds those same words. Anything
+  else (a second Built check, a fence, an indented example or a continuation line under it, a negation) leaves the move to a person. And every
+  pull request the task still has (one closed without merging is let go) is merged with its checks passing **on the head** (the checks rollup
+  is of the PR's head commit, carried as `checksRevision`; a rollup of another commit, or none, is not green), and the task waits on nothing
+  (the shared dependency rule). The watcher judges a Work task at `work` on a stable cache too, and keeps polling a merged pull request of a
+  make task until it leaves `work`. A repository with more pull requests than one query holds is asked in turns, round and round, so none is
+  starved. The old lane triggers never move a Work task.
+- **An archived board is read-only to a person and a ferret, not to the daemon's own upkeep.** `BoardService.write` takes
+  `archived: 'refuse' | 'maintain'` (default `refuse`): a person's or a ferret's write (`act`, `create`, a triage or a stage move) is refused,
+  and the watcher's PR-cache and stage writes skip the board quietly (a later poll tries again, and an archived project's tasks are left
+  out of the watch so its repositories stop being polled). The clash settler, a lane relocation and a return to the lead say `maintain`: they keep the queue
+  and the roster consistent on any board, so a write on one project never answers 403 about another and the queue is never wedged at an
+  archived task. A recorded Work hold whose holder is at a terminal stage holds nothing.
+
+## Block kinds (Work wiring E4)
+
+A block is `{ kind, on, freedBy, since }`. The **kind** is an open set (any lowercase word with dashes, so `legal-review`
+needs no release); the **event** in `freedBy` is what frees it, and it is one of a short closed list the board can see:
+`approved` (the target's spec is approved), `built` (a build recorded), `proven`, `done`, `released` (a linked release) or
+`merged` (a linked PR merged). Each is read from the target's REAL facts: `build-after` frees at a recorded build (a find-out or an act
+is never built, it is `done`), `proven-after` at a recorded proof, `release-after` at a linked release, `spec-after` at an approved spec.
+The older `shipped` / `released` (naming no event of their own) keep their old answer for a Work task (a finished act is shipped).
+A block whose `freedBy` is not on that list, and every block on the world, is freed BY HAND: a kind with no default event gets the
+event `by-hand`, so a custom kind called `done` is never freed by a done task. A person frees it with `unblock`: the block leaves the
+task's lists and its history keeps the `unblocked` event (kind and target), so freed waits never use up the room of the active list (64 open
+blocks on the world per task).
+
+| Kind            | Frees on   | Kind           | Frees on  |
+| --------------- | ---------- | -------------- | --------- |
+| `spec-after`    | `approved` | `decision`     | the owner |
+| `build-after`   | `built`    | `owner-action` | the owner |
+| `proven-after`  | `proven`   | `someone-else` | a person  |
+| `done-after`    | `done`     | `event`        | a person  |
+| `release-after` | `released` | `access`       | a person  |
+| `conflict`      | `merged`   | `approval`     | a person  |
+
+Two homes, one meaning: a block on another task is a `dependsOn` entry (so "who waits on X" stays one indexed lookup; the stored
+words `shipped` and `released` read as `build-after` and `release-after`, nothing is rewritten), and a block on the world is a
+`worldBlocks` entry on the task. "Open" is never stored; it is read from the target's facts each time (a Work task answers from
+its Work facts, any other from the category of its lane). A task with an open block of either home wears the `blocked` badge.
+
+- **Dangling.** A block on a task that is gone, dropped, superseded or failed can never be freed by it. It keeps holding the
+  waiter back (never silently open), the task wears a `dangling` badge, and its lead removes it on purpose (`fy task undepend`,
+  or frees it with `fy task unblock --kind <k> --on <task>`).
+- **One block per (task, target).** A second kind on a target the task already waits on is refused (`&F1 already waits on &F2
+(spec-after): unblock it first`) and the existing wait stays; `shipped` may still swap for `released`.
+- **The old external wait** (`blocked`) reads as a `someone-else` block, and `unblock --kind someone-else` frees it; nothing is rewritten
+  until that write. `shipped` and `released` are the older spellings of kinds that wait on a task, so they are not kinds of the world.
+- **Cycles.** ONE rule, `cycleCheck` (`blockCycle` is one question of it) over `effectiveBlocks` (`work/holds.ts`), judges EVERY write that can add or revive an edge: `depend` (either
+  spelling), a fan-out, the clash queue (the wait it would add, and the shipping-unit walk) and `reopen`. A loop of open blocks is refused, naming the loop
+  (`&F1 -> &F2 -> &F1`). Only an edge a person or the owner freed (`freedAt`, an override) is history: one freed by a DERIVED event
+  (built, done, a release, an approval) still counts, because that event can un-happen (a task moved back out of Merged). A recorded Work hold
+  (a fan-out, a mitigation, a scoping task) stays an edge when its visible wait was deleted and when its child is closed, because closing is
+  reversible; it leaves the graph only when the parent replaces the outcome or the child is dropped or ended unbuilt (a Work child at `done` is terminal). Deleting, freeing or overriding the visible wait does NOT release it (an owner's reverse wait passes because `depend --override` skips the check, not because the hold went).
+  The graph is a LAZY view built once per judgement (once per `planClashes`, once per fan-out or reopen): a question walks from its target and reads a task's blocks the first time it is reached, so a settle scan over a 1000-task board stays far inside the 200 ms event-loop budget (bound in `tests/perf/work/clash-settle.perf.test.ts`; 75-150 ms at load 50).
+  A `reopen` of a dropped fan-out child brings its hold back, so it is refused with the same sentence as `depend` when that would close a loop. A loop
+  through `spec-after` is refused too, though it need not deadlock; say what is waited for with another kind or `--freed-by`.
+- **CLI.** `fy task block <id> <why…> --kind <k> [--on <task>] [--freed-by <event>] [--nudge <iso>]` (with `--on` it is the same
+  as `fy task depend <id> <task> --until <k>`; without it, a block on the world), `fy task unblock <id> --kind <k> [--on <task>]`.
+  One open block of a kind per task on the world. With no `--kind` the old external wait is untouched.
 
 ## Dependencies
 
@@ -1561,8 +1708,31 @@ for that feature to be built before merging."_ (&I38; the design is
 - **Never queued:** a task in the same shipping unit — the same shipping task, an umbrella lead and the tasks under
   it, or a PR in flight they both link (an old merged PR they both kept does not count, and a child with its own PR
   is a separate merge from its lead's) — a task it already depends on, one it took out of its queue with
-  `fy task undepend`, and a wait that would close a cycle between tasks or between two PRs' units (that clash leaves
+  `fy task undepend`, and a wait that would close a cycle between tasks (the one `blockCycle` rule, recorded Work holds included) or between two PRs' units (that clash leaves
   a note instead). The rule is `ShippingUnits` in `packages/daemon/src/lib/board/shipping-unit.ts`.
+- **One invariant, enforced at the end of every write that changed what the queue judges.** There is ONE view of a task,
+  `queueView` in `queue-view.ts`: the task with only what is known to be unread taken out (its event window, its prose, its display
+  order, its snooze, who asked, the visibility, where it landed). The clash queue (`planClashes`, `settleClashes`) and the merge gate
+  (`mergeGateOf`) read every task through it (`queueBoard`), and the settle trigger (`queueMoved`) compares the view of the
+  task before a write with the view after it, on EVERY write path: a write (a claim or release, a dependency, a PR link, a drop or
+  reopen, a reparent, a REFILE, a move into or out of a closed lane, a Work stage), a create and a spawn (a task BORN with claims, or
+  one that ships or waits, counts as changed; a create with claims settles inside the section that made it), and a ferret's archive
+  or revive of its steps (a task that leaves the open board or comes back). A field a task gains later is in the view until
+  someone proves the queue never reads it, so a new field over-settles and never under-settles. An archived closed task needs none:
+  the gate reads a lead's closed children archived or not. Every wait the merge gate derives from the claims
+  is a stored row, so `blockedBy` shows it and `undepend` — the documented waiver — takes it out. The write runs the clash
+  queue again (`settleClashes`, called once by `applyAction`) in the gate's own order (`ClaimOrder`, one rank per unit), then the
+  settler (`clash-settler.ts`) settles every other task the same way, one daemon write each, until none changes. The scan, the
+  re-judge inside each write, a write's own queue run and the merge gate all read ONE board (`openWorking`: the open tasks plus the
+  closed children of tasks read), so a helper that already closed is seen exactly as the gate sees it. A settle walks the whole
+  board once per round (O(n²) in the tasks that claim: ~0.3 s at 150 claiming tasks, ~0.7 s at 450 on a laptop); it runs inside the
+  board-wide dependency section, so a board of thousands of claiming tasks would want it narrowed to the tasks that clash. So a wait a person freed
+  (`decision`, `legal-review`, any non-ship kind) comes back as the claim wait while the claims still clash; a wait the
+  claims no longer ask for (a released path, a new order) is taken out by the daemon (a retirement, never a waiver); a row the
+  target's own event already freed is replaced by the claim wait while the target has not shipped. The one declared exception
+  is a wait the queue **refuses to store** (it would close a loop between tasks or PRs, or pass the dependency cap): it is
+  not a row and says so in a note. Held by a property test over random sequences on real SQLite
+  (`clash-invariant.property.test.ts`).
 - **Only the merge waits**, as the owner put it: _"wait for that feature to be built before merging"_. Both tasks are built at once; the later one's PR
   merges after the first ships, then rebases. `fy task merge-gate <pr-url>` (over `GET /v1/board/merge-gate?pr=`)
   answers for the merger from ONE read of the board. A PR ships a **merge unit**: every task not dropped that links
@@ -1570,13 +1740,23 @@ for that feature to be built before merging."_ (&I38; the design is
   above it). Units change after a claim lands (a task opens its PR, a helper finishes), so the gate does not trust
   the daemon's claim-time depends-on: it derives the **clash order live** — of two units whose claims clash, the one
   that claimed first merges first, by one rank per unit (the earliest claim of any task riding it, then of the tasks
-  riding only it, then its key), so no set of PRs ever waits in a circle — and adds the dependencies a person made. Exit 0 when the unit waits on nothing; 1 (printing `&F20 waits on &F18 (until
-shipped)`) when it does; 2 when it cannot tell — the daemon is down or predates the gate, a task on the machine is
+  riding only it, then its key), so no set of PRs ever waits in a circle — and adds the dependencies a person made. **One task across several repos** also waits in the project's repo order (the
+  `repos.order` of its settings file, else the order the repos were found in): a PR of a later repo waits while an earlier
+  repo's PR of the same task is open (a merged, closed or never-read one holds nothing), and the answer's `repoWaits`
+  names it. Exit 0 when the unit waits on nothing; 1 (printing `&F20 waits on &F18 (until
+shipped)`, or `merge AtomiCloud/zinc#12 first`) when it does; 2 when it cannot tell — the daemon is down or predates the gate, a task on the machine is
   unreadable (it might link the PR), or the URL is not a PR. The merger treats 2 as "do not merge". A task inside the
   unit, or one linking the same PR, never holds it; nor does a unit that shipped or was dropped.
 - **To jump the queue**, the task's lead removes the wait on purpose: `fy task undepend <id> <other> --reason
 "<why>"` (when the gate names a wait the board has no depends-on for, `fy task depend` it first). The owner may
-  override instead. Releasing a claim does not remove a dependency.
+  override a SHIP wait instead (that is a waiver too: the gate honours it). An owner override of any other kind (`legal-review`,
+  `decision`, a custom one) frees that one dependency and waives nothing: the claim wait replaces the overridden row while the
+  claims still clash. Releasing a claim does not remove a person's dependency. A typed
+  `unblock --on` waives the clash order the same way ONLY when it frees a ship wait (`build-after`, `release-after`, or the older
+  `shipped` / `released`) while the clash queue holds the task behind that target at that moment (the claims clash, the target's
+  unit claimed first, read from the open board, helpers included); the event records it (`waives`) and the task's released fact
+  follows that flag alone. Freeing any other kind (`legal-review`, `decision`, a custom one), a ship wait before the claims
+  clash, or one the queue would not hold, never waives a clash: the claim wait is written back. An open `dependsOn` wait of any kind on the unit also holds the PR's merge (the gate adds it).
 
 ## Agenda and tasks
 
@@ -1700,8 +1880,8 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy task trigger <id> <event>`                    | report an external event for a task (`pr.review_approved`, `deploy.done`); the daemon moves it if a lane waits on it. A sub-ferret may run it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `fy task focus <id>`                              | attribute this session's work to the task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `fy task skip "<why>"`                            | record that this work needs no task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `fy task block` / `unblock`                       | mark or clear an external block                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
-| `fy task depend` / `undepend`                     | add or remove a dependency; `--until`, `--override <why>` (owner)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
+| `fy task block` / `unblock`                       | mark or clear a block; `--kind`, `--on`, `--freed-by`, `--nudge` (Work block kinds)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
+| `fy task depend` / `undepend`                     | add or remove a dependency; `--until <kind>`, `--freed-by`, `--override <why>` (owner)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `fy task merge-gate <pr-url>`                     | whether a PR may merge as far as the queue goes: exit 0 free, 1 a task it ships waits on another, 2 cannot tell ([Clashing claims](#clashing-claims-queue-the-later-task))                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy task drop --reason`                           | drop a task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `fy task reopen <id> --to <lane> --ask "<words>"` | reopen a finished task with the owner's new ask                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |

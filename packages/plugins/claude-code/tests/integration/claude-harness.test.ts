@@ -2615,6 +2615,10 @@ describe('the Claude channel in a real launch (ClaudeHarness.start)', () => {
     return { argv: started.command ?? [], memory, mcp };
   };
 
+  /** The servers the launch's MCP file holds, in file order. */
+  const toolsServers = (mcp: string | undefined): unknown[] =>
+    Object.values((JSON.parse(mcp ?? '{}') as { mcpServers: Record<string, unknown> }).mcpServers);
+
   for (const method of ['start', 'resume'] as const)
     test(`a claude_max login is launched (${method}) with the channel flag, the tools server on the MCP file and the instruction`, async () => {
       const { argv, memory, mcp } = await launched({ method });
@@ -2646,8 +2650,11 @@ describe('the Claude channel in a real launch (ClaudeHarness.start)', () => {
       const { argv, memory, mcp } = await launched({ parts });
 
       expect(argv.some(word => word.includes('development-channels'))).toBe(false);
-      expect(argv).not.toContain('--mcp-config');
-      expect(mcp).toBeUndefined();
+      // The tools server is there with no channel: the MCP file is named, and carries no channel marker.
+      expect(argv).toContain('--mcp-config');
+      expect(toolsServers(mcp)).toEqual([
+        { command: 'fy', args: ['mcp', 'serve'], env: { FY_TOKEN: '' }, type: 'stdio' },
+      ]);
       expect(memory).not.toContain('<channel source="ferretry">');
     }
   });
@@ -2656,7 +2663,9 @@ describe('the Claude channel in a real launch (ClaudeHarness.start)', () => {
     const { argv, memory, mcp } = await launched({ channels: false });
 
     expect(argv.some(word => word.includes('development-channels'))).toBe(false);
-    expect(mcp).toBeUndefined();
+    expect(toolsServers(mcp)).toEqual([
+      { command: 'fy', args: ['mcp', 'serve'], env: { FY_TOKEN: '' }, type: 'stdio' },
+    ]);
     expect(memory).not.toContain('<channel source="ferretry">');
   });
 
@@ -2802,6 +2811,7 @@ describe('ClaudeHarness replyDraft (reply streaming)', () => {
     await writeHome(TRANSCRIPT, `${user('2026-12-17T10:00:00.000Z')}\n`);
     expect(await harness.replyDraft(FERRET, live)).toEqual({
       id: '2026-12-17T10:00:00.000Z:0',
+      turn: '2026-12-17T10:00:00.000Z',
       text: 'Let me look around first.',
     });
     // The first block lands; the pane now paints the next one, which gets the next id.
@@ -2823,6 +2833,7 @@ describe('ClaudeHarness replyDraft (reply streaming)', () => {
     );
     expect(await harness.replyDraft(FERRET, live)).toEqual({
       id: '2026-12-17T10:00:00.000Z:1',
+      turn: '2026-12-17T10:00:00.000Z',
       text: '<voice>Found it.</voice>\n\nTwo files.',
     });
   });
@@ -2854,5 +2865,51 @@ describe('ClaudeHarness replyDraft (reply streaming)', () => {
     // never a shared id nor the last landed block drafted again.
     await writeHome(TRANSCRIPT, `${assistant('2026-12-17T10:00:05.000Z', 'something else')}\n`);
     expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+  });
+
+  test('a record the harness wrote (the summary after a mid-turn compaction, a meta record) is not a turn start', async () => {
+    const harnessUser = (at: string, flags: Record<string, unknown>) =>
+      JSON.stringify({
+        type: 'user',
+        uuid: `h-${at}`,
+        timestamp: at,
+        ...flags,
+        message: { content: 'This session is being continued from a previous conversation.' },
+      });
+    // The pane still paints the block that already landed (the screen is not repainted by a compaction).
+    const { harness, writeHome } = build({ replyPane: async () => pane(screen('● Let me look around first.')) });
+    await harness.start(spec(), runner({}), { names: [] } as never);
+    const landed = `${user('2026-12-17T10:00:00.000Z')}\n${assistant('2026-12-17T10:00:03.000Z', 'Let me look around first.')}\n`;
+    await writeHome(TRANSCRIPT, landed);
+    expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    for (const flags of [
+      { isCompactSummary: true },
+      { isMeta: true },
+      { isSidechain: true },
+      { isVisibleInTranscriptOnly: true },
+      { origin: { kind: 'task-notification' } },
+    ]) {
+      await writeHome(TRANSCRIPT, `${landed}${harnessUser('2026-12-17T10:00:05.000Z', flags)}\n`);
+      // Still the same turn and the same landed block: it is not drafted again.
+      expect(await harness.replyDraft(FERRET, live)).toBeUndefined();
+    }
+    // The next block of the same turn is drafted under the turn's own id, with the landed count unchanged by the summary.
+    const { harness: next, writeHome: writeNext } = build({
+      replyPane: async () => pane(screen('● Two files found.')),
+    });
+    await next.start(spec(), runner({}), { names: [] } as never);
+    await writeNext(TRANSCRIPT, `${landed}${harnessUser('2026-12-17T10:00:05.000Z', { isCompactSummary: true })}\n`);
+    expect(await next.replyDraft(FERRET, live)).toEqual({
+      id: '2026-12-17T10:00:00.000Z:1',
+      turn: '2026-12-17T10:00:00.000Z',
+      text: 'Two files found.',
+    });
+    // A person's message after the compaction starts the next turn as ever.
+    await writeNext(TRANSCRIPT, `${landed}${user('2026-12-17T10:01:00.000Z')}\n`);
+    expect(await next.replyDraft(FERRET, live)).toEqual({
+      id: '2026-12-17T10:01:00.000Z:0',
+      turn: '2026-12-17T10:01:00.000Z',
+      text: 'Two files found.',
+    });
   });
 });

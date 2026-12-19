@@ -20,8 +20,14 @@
  */
 
 import { ListTree } from 'lucide-react';
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { PanelSlot, useOptionalRouter } from '@ferretry/app';
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  PanelSlot,
+  useFerretWorkspace,
+  useOptionalRouter,
+  useWorkspaceInstanceList,
+  useWorkspaceInstances,
+} from '@ferretry/app';
 import { FILES_SEARCH_SLOT, type FilesSearchSlotProps, isOpenablePath } from '@ferretry/core-ferrets/contract';
 import { useLayoutMode } from '@ferretry/app/ui';
 import { daemonOfRoute } from '../header/header-paths.ts';
@@ -84,7 +90,11 @@ export const FilesTab = ({
   const daemon = router === null ? undefined : daemonOfRoute(router.route);
   const layout = useLayoutMode();
   const key = scopeKey(scope);
-  const restored = readFilesTabState(scope);
+  const workspaceOwner = useWorkspaceInstances();
+  const workspaceActions = useFerretWorkspace();
+  const restored: ReturnType<typeof readFilesTabState> =
+    (workspaceOwner?.remembered.get(key) as ReturnType<typeof readFilesTabState> | undefined) ??
+    (workspaceOwner === null ? readFilesTabState(scope) : { dir: '', tabs: [], activePath: null });
   const [stateKey, setStateKey] = useState(key);
   const [dir, setDir] = useState(restored.dir);
   const [tabs, setTabs] = useState<readonly OpenFileTab[]>(restored.tabs);
@@ -129,40 +139,48 @@ export const FilesTab = ({
   const active =
     !hostOwnsTabs && stateMatchesScope && activePath ? (tabs.find(tab => tab.path === activePath) ?? null) : null;
 
-  const openFile = useCallback((path: string) => {
-    const host = hostOpenRef.current;
-    if (host) {
-      host(path);
-      return;
-    }
-    setTabs(current =>
-      current.some(tab => tab.path === path)
-        ? current.map(tab => (tab.path === path ? { path, view: 'normal' } : tab))
-        : [...current, { path, view: 'normal' }],
-    );
-    setActivePath(path);
-    // Opening from the directory replaces the control that held focus. Ask for
-    // the content once; clicking an EXISTING file tab never increments this, so
-    // tab switching leaves focus exactly where the reader put it.
-    setFocusRequest(request => request + 1);
-  }, []);
+  const openFile = useCallback(
+    (path: string) => {
+      const host = hostOpenRef.current;
+      if (host) {
+        host(path);
+        return;
+      }
+      setTabs(current =>
+        current.some(tab => tab.path === path)
+          ? current.map(tab => (tab.path === path ? { path, view: 'normal' } : tab))
+          : [...current, { path, view: 'normal' }],
+      );
+      setActivePath(path);
+      workspaceOwner?.select(`ferrets.files:${path}`);
+      // Opening from the directory replaces the control that held focus. Ask for
+      // the content once; clicking an EXISTING file tab never increments this, so
+      // tab switching leaves focus exactly where the reader put it.
+      setFocusRequest(request => request + 1);
+    },
+    [workspaceOwner],
+  );
 
-  const openReference = useCallback((reference: ColumnCodeReference) => {
-    if (!isOpenablePath(reference.path)) return;
-    const selection = selectionFromReference(reference);
-    const host = hostOpenRef.current;
-    if (host) {
-      host(reference.path, selection);
-      return;
-    }
-    setTabs(current =>
-      current.some(tab => tab.path === reference.path)
-        ? current.map(tab => (tab.path === reference.path ? { ...tab, selection } : tab))
-        : [...current, { path: reference.path, view: 'normal', selection }],
-    );
-    setActivePath(reference.path);
-    setFocusRequest(request => request + 1);
-  }, []);
+  const openReference = useCallback(
+    (reference: ColumnCodeReference) => {
+      if (!isOpenablePath(reference.path)) return;
+      const selection = selectionFromReference(reference);
+      const host = hostOpenRef.current;
+      if (host) {
+        host(reference.path, selection);
+        return;
+      }
+      setTabs(current =>
+        current.some(tab => tab.path === reference.path)
+          ? current.map(tab => (tab.path === reference.path ? { ...tab, selection } : tab))
+          : [...current, { path: reference.path, view: 'normal', selection }],
+      );
+      setActivePath(reference.path);
+      workspaceOwner?.select(`ferrets.files:${reference.path}`);
+      setFocusRequest(request => request + 1);
+    },
+    [workspaceOwner],
+  );
 
   const closeFile = useCallback(
     (path: string) => {
@@ -176,6 +194,21 @@ export const FilesTab = ({
     },
     [tabs],
   );
+  const workspace = useWorkspaceInstanceList(
+    'ferrets.files',
+    tabs.map(tab => ({ id: tab.path, label: tab.path.split('/').at(-1) ?? tab.path })),
+    {
+      select: setActivePath,
+      close: closeFile,
+    },
+  );
+  const workspaceActive = useSyncExternalStore(
+    workspace?.subscribe ?? (() => () => {}),
+    workspace?.active ?? (() => ''),
+  );
+  useEffect(() => {
+    if (workspaceActive === 'ferrets.files') setActivePath(null);
+  }, [workspaceActive]);
 
   const setActiveView = useCallback(
     (view: FileView) => {
@@ -192,8 +225,10 @@ export const FilesTab = ({
 
   useEffect(() => {
     if (!stateMatchesScope) return;
-    writeFilesTabState(scope, { dir, tabs, activePath, ...(treePref === undefined ? {} : { tree: treePref }) });
-  }, [activePath, dir, scope, stateMatchesScope, tabs, treePref]);
+    const snapshot = { dir, tabs, activePath, ...(treePref === undefined ? {} : { tree: treePref }) };
+    if (workspaceOwner === null) writeFilesTabState(scope, snapshot);
+    else workspaceOwner.remembered.set(key, snapshot);
+  }, [activePath, dir, key, scope, stateMatchesScope, tabs, treePref, workspaceOwner]);
 
   useEffect(() => {
     if (!stateMatchesScope || !requestedReference || handledReference.current === requestedReference.sequence) return;
@@ -223,7 +258,10 @@ export const FilesTab = ({
     repo,
     probeRefreshing: probe.refreshing,
     onReloadProbe: probe.refresh,
-    onBack: () => setActivePath(null),
+    onBack: () => {
+      workspaceActions?.showPanel('files');
+      setActivePath(null);
+    },
     onViewChange: setActiveView,
     onClearSelection: clearActiveSelection,
     focusRequest,
@@ -268,7 +306,7 @@ export const FilesTab = ({
     />
   ) : null;
   const strip =
-    !hostOwnsTabs && tabs.length > 0 ? (
+    workspace === null && !hostOwnsTabs && tabs.length > 0 ? (
       <OpenFileTabs tabs={tabs} activePath={activePath} onActivate={setActivePath} onClose={closeFile} />
     ) : null;
 

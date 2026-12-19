@@ -1,3 +1,4 @@
+import { windowOf } from '../../../contract/context-window.ts';
 import type { RuntimeModelCatalog } from '../../../contract/view/runtime-control.ts';
 import type { SessionConfig, SessionState } from '../protocol/session.ts';
 import { served, type ServedChoice } from './served.ts';
@@ -16,8 +17,10 @@ import { currentLaunchEffort, type LaunchModelSource, movedModel, movedModelSour
  *   * A request that names none KEEPS the model the ferret is on when the target serves it, and only when a person picked it
  *     (`movedModel`): a model that was only the source runtime's default must not follow the ferret onto a runtime with its
  *     own. Where the target cannot serve it, the target's default decides, as a start would.
- *   * A smaller window is refused unless the caller accepted it (`context_downgrade`), with both windows as data. A window
- *     either side does not state is not a downgrade: nothing is cut off on a guess.
+ *   * A smaller window is refused unless the caller accepted it (`context_downgrade`), with both windows as data. So is a
+ *     model change whose target window is UNKNOWN while the ferret's own is known: the move could cut the conversation off and
+ *     nobody can say it will not, so it needs the same acceptance (the reason says the target's window is unknown). A SOURCE
+ *     window that is unknown stays planned: nothing is cut off on a guess.
  *   * The effort goes with the ferret when the target's model takes it; otherwise it starts on its login's own setting
  *     (effort vocabularies differ between models and harnesses), which a launch with no effort is.
  *
@@ -59,15 +62,29 @@ export type LoginPlan =
   | {
       readonly kind: 'context_downgrade';
       readonly reason: string;
-      readonly downgrade: { readonly model: string; readonly targetWindow: number; readonly currentWindow: number };
+      /** The two windows as data; absent when the target's window is UNKNOWN (there is no number to put beside the current one). */
+      readonly downgrade?: { readonly model: string; readonly targetWindow: number; readonly currentWindow: number };
     };
 
-/** The window this ferret is running in now: the harness's own report, else what the runtime it is on declares for its model. */
+/** The model this ferret is running now: what it observed, else what it was configured with, else its runtime's default. */
+const currentModel = ({ config, state, source }: LoginPlanRequest): string | undefined =>
+  state.observedModel ?? config.model ?? defaultChoice(source)?.value;
+
+/**
+ * The window this ferret is running in now, by `windowOf`'s order: the OWNER's own number for its model, else what the
+ * harness reported, else what the runtime it is on declares. Unknown stays unknown: nothing is cut off on a guess.
+ */
 function currentWindow(request: LoginPlanRequest): number | undefined {
-  const { config, state, source } = request;
-  if (state.contextWindow !== undefined) return state.contextWindow;
-  const model = state.observedModel ?? config.model ?? defaultChoice(source)?.value;
-  return served(source, model)?.context;
+  const { state, source } = request;
+  const model = currentModel(request);
+  const choice = served(source, model);
+  const owner = choice?.contextSource === 'owner' ? choice.context : undefined;
+  const window = windowOf({
+    harness: source?.harness ?? '',
+    ...(owner === undefined ? {} : { owner }),
+    ...(state.contextWindow === undefined ? {} : { reported: state.contextWindow }),
+  });
+  return window?.usable ?? choice?.context;
 }
 
 export function planLoginMove(request: LoginPlanRequest): LoginPlan {
@@ -110,17 +127,29 @@ export function planLoginMove(request: LoginPlanRequest): LoginPlan {
         });
 
   const chosen = served(target, model) ?? defaultChoice(target);
-  const targetWindow = chosen?.context;
+  // The window is the NAMED model's own. A custom id the target lists nowhere has none: it never borrows the default's.
+  const targetWindow = model === undefined ? defaultChoice(target)?.context : served(target, model)?.context;
   const window = currentWindow(request);
-  if (targetWindow !== undefined && window !== undefined && targetWindow < window && !request.allowContextDowngrade)
-    return {
-      kind: 'context_downgrade',
-      reason:
-        `the target serves ${model ?? 'its default model'} with a ${targetWindow}-token window and this ferret is ` +
-        `running in ${window}, so part of this conversation would be cut off. ` +
-        'Re-run with --allow-context-downgrade to accept that.',
-      downgrade: { model: model ?? chosen?.value ?? '', targetWindow, currentWindow: window },
-    };
+  if (window !== undefined && !request.allowContextDowngrade) {
+    if (targetWindow !== undefined && targetWindow < window)
+      return {
+        kind: 'context_downgrade',
+        reason:
+          `the target serves ${model ?? 'its default model'} with a ${targetWindow}-token window and this ferret is ` +
+          `running in ${window}, so part of this conversation would be cut off. ` +
+          'Re-run with --allow-context-downgrade to accept that.',
+        downgrade: { model: model ?? chosen?.value ?? '', targetWindow, currentWindow: window },
+      };
+    // A model that stays the model keeps its window; a CHANGED, NAMED one with no stated window might be smaller, and the
+    // daemon cannot say. A runtime that names no model (the harness's own default) was never checked, and still is not.
+    if (targetWindow === undefined && model !== undefined && model !== currentModel(request))
+      return {
+        kind: 'context_downgrade',
+        reason:
+          `the target's window is unknown for ${model} and this ferret is running in ${window}, so part ` +
+          'of this conversation might be cut off. Re-run with --allow-context-downgrade to accept that.',
+      };
+  }
 
   // An effort goes only where the target's model is known to take it; a catalogue that lists none for the model says it takes none.
   const carried = currentLaunchEffort(config, state);

@@ -72,6 +72,25 @@ describe('a sweep raises the owner’s card', () => {
     });
   });
 
+  it('should list a second flag of a ferret already told quietly, and count no second ask', async () => {
+    // Arrange: s1 was already told about another class of flag and that one still stands.
+    const subject = harness({
+      config: jevOnly(),
+      fleet: [triageable('s1')],
+      guard: [{ answers: { finished_on_purpose: no(0.42) } }],
+      state: { notified: { 's1|warden:ask:sus_thinking': at(-5) } },
+    });
+
+    // Act
+    await subject.service.run({ force: false });
+
+    // Assert
+    should(subject.raises).have.length(1);
+    should(subject.raises[0]?.request.ping).be.undefined();
+    should(subject.raises[0]?.request.notice).be.true();
+    should(subject.state().daily?.[0]?.asked).eql({ auto: 0, jev: 0, llm: 0 });
+  });
+
   it('should say Jev does not judge a ferret it cannot see, rather than that nothing could look', async () => {
     // Arrange: a working ferret the liveness monitor has not looked at is a `dead_monitor`, which Jev never judges.
     const subject = harness({ config: jevOnly(), fleet: [session({ id: 's1', hasLiveMonitor: false })] });

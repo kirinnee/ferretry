@@ -100,6 +100,31 @@ describe('the one PUT: a pull request’s merge', () => {
     expect(JSON.parse(sent[0]?.body ?? '')).toEqual({ merge_method: 'squash', sha: SHA });
   });
 
+  test('enqueuePull sends the one fixed queue mutation, pinned to the head it was given, and nothing else', async () => {
+    const { http, sent } = adapter();
+    const answer = await serviceOver(http).enqueuePull('github-1' as never, {
+      pullRequestId: 'PR_kwDOAbc123',
+      sha: SHA,
+    });
+    expect(answer.status).toBe(200);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ method: 'POST', url: 'https://api.github.com/graphql' });
+    const body = JSON.parse(sent[0]?.body ?? '') as { query: string; variables: unknown };
+    expect(body.query).toContain('enqueuePullRequest(input: { pullRequestId: $id, expectedHeadOid: $sha })');
+    expect(body.variables).toEqual({ id: 'PR_kwDOAbc123', sha: SHA });
+  });
+
+  test.each([
+    { pullRequestId: 'PR kw', sha: SHA },
+    { pullRequestId: 'x', sha: SHA },
+    { pullRequestId: 'PR_kwDOAbc123"} { evil', sha: SHA },
+    { pullRequestId: 'PR_kwDOAbc123', sha: 'not-a-sha' },
+  ])('enqueuePull refuses a join it cannot build safely: %j', async enqueue => {
+    const { http, sent } = adapter();
+    await expect(serviceOver(http).enqueuePull('github-1' as never, enqueue)).rejects.toMatchObject({ status: 403 });
+    expect(sent).toEqual([]);
+  });
+
   test.each([
     { owner: '../x', name: 'app', number: 1, method: 'merge', sha: SHA },
     { owner: 'acme', name: 'app/../../user', number: 1, method: 'merge', sha: SHA },

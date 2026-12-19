@@ -16,6 +16,9 @@ v2/ItemStartedNotification
 v2/PermissionsRequestApprovalParams
 v2/PermissionsRequestApprovalResponse
 v2/ServerRequestResolvedNotification
+v2/ThreadQueueAddParams
+v2/ThreadQueueAddResponse
+v2/ThreadQueueChangedNotification
 v2/ThreadResumeParams
 v2/ThreadResumeResponse
 v2/ThreadStartParams

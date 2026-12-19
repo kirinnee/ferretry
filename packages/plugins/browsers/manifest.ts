@@ -4,6 +4,7 @@ import { definePlugin, panel, renderer, route, settingsTab, socket, tool, verb }
 import { AgentControlPort, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { browsersLoosens } from './contract/config-loosens.ts';
 import { InputTargets, VaultPort } from '@ferretry/core-vault/contract';
+import { ProxiesPort } from '@ferretry/plugin-proxies/contract';
 import { PairingWindowPort } from '@ferretry/plugin-access/contract';
 import { ShareWindowPort } from '@ferretry/plugin-catalogs/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
@@ -15,7 +16,9 @@ import {
   BrowsersConfigSchema,
   BrowsersPort,
   CAPTCHA_SECRET_NAME,
+  PROXY_SECRET_NAMES,
   CAPTCHA_SPEND_FILE,
+  PROXY_LAST_FILE,
   CONFIGURE,
   GUARD_ACK,
   GUARD_NONE,
@@ -84,6 +87,8 @@ export default definePlugin({
     connections: ConnectionsPort,
     pairingWindow: PairingWindowPort,
     shareWindow: ShareWindowPort,
+    /** The proxy pool (X3): off or unbound, no identity uses the pool and a launch goes as it did before; one that asked for the pool refuses. */
+    proxies: ProxiesPort,
   },
   /**
    * The Vault: input requests raised from a page (`browser_request_input`), and what a ferret did to a page and where
@@ -767,6 +772,8 @@ export default definePlugin({
       defineState({ name: 'browsers', path: 'data.json', store: 'json', format: 1 }),
       /** What the captcha solver has spent this month: the cap's ledger. */
       CAPTCHA_SPEND_FILE,
+      /** Which pool proxy each identity used last: a sticky identity with no named entry keeps to it. */
+      PROXY_LAST_FILE,
       defineState({
         name: 'x11',
         path: 'x11/*',
@@ -836,7 +843,7 @@ export default definePlugin({
     roots: ['work'],
     /** Chrome's own DevTools endpoint on loopback, which the launcher waits for; and the captcha solver's API (D7), the one host a solve may reach. */
     network: ['127.0.0.1', CAPSOLVER_HOST],
-    /** The solver's key: named by `browsers.yaml`, resolved in the daemon at the moment of a solve, never handed to the worker. */
-    secrets: [CAPTCHA_SECRET_NAME],
+    /** The solver's key, and the proxy's sign-in (`PROXY_SECRET_NAMES`): named by `browsers.yaml`, resolved in the daemon at the moment they are used, never handed to the worker. */
+    secrets: [CAPTCHA_SECRET_NAME, ...PROXY_SECRET_NAMES],
   },
 });

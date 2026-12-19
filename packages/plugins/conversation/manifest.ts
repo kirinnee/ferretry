@@ -23,6 +23,7 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['command', 'view'],
   words: [
     { word: 'message', means: 'one thing said to or by a ferret', insteadOf: ['prompt'] },

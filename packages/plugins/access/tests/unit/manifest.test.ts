@@ -15,7 +15,7 @@ describe('access manifest', () => {
   });
 
   test("declares today's pairing, passkey, unlock and push routes, and not the daemon-wide grants", () => {
-    expect(routes).toHaveLength(21);
+    expect(routes).toHaveLength(22);
     // DECISIONS-1 #4: the seen route is Agenda's; Access keeps push subscriptions.
     expect(routes.map(route => route.key as string)).not.toContain('POST /v1/push/seen');
     expect(byKey.has('POST /v1/push/subscriptions')).toBe(true);

@@ -98,3 +98,15 @@ describe('a tmux command as one script line', () => {
     should(() => scriptLine(['send-keys', '-l', 'a\0b'])).throw(/NUL/u);
   });
 });
+
+describe('which tmux commands can start a server', () => {
+  it('should be start-server and new-session (also as new), in any position of a compound command', async () => {
+    const { startsServer } = await import('../../../../daemon/lib/tmux/script.ts');
+    should(startsServer(['start-server', ';', 'set-option', '-s', 'exit-empty', 'off'])).be.true();
+    should(startsServer(['new-session', '-d', '-s', 'fy-a'])).be.true();
+    should(startsServer(['set-option', 'a', 'b', ';', 'new', '-e', 'K=V'])).be.true();
+    should(startsServer(['list-sessions'])).be.false();
+    should(startsServer(['send-keys', '-l', 'new-session'])).be.false();
+    should(startsServer([])).be.false();
+  });
+});

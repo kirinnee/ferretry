@@ -1,5 +1,5 @@
 /**
- * `fy events` and `fy stream` against the REAL Ferrets daemon half, over a REAL WebSocket (M1, c58 u3).
+ * `fy events` (paged HTTP read) and `fy stream` (socket) against the REAL Ferrets daemon half (M1, c58 u3).
  *
  * The acceptance sweep saw every form fail with a bare "WebSocket stream failed". The unit tests had a fake client that
  * answered any socket query, so they could not see the cause: the journal socket knows session ids only, and the daemon
@@ -230,10 +230,10 @@ describe('V-0258 fy events against the real daemon', () => {
     expect(world.out.join('\n')).toContain('finch started');
     expect(world.out.join('\n')).toContain('finch idle');
     expect(world.err).toEqual([]);
-    expect(served.sockets).toEqual([`?after=0&sessionId=${ID}`]);
+    expect(served.sockets).toEqual([]);
   });
 
-  test('V-0258 fy events <callsign> asks the daemon who it is and opens the socket with the id, never the callsign', async () => {
+  test('V-0258 fy events <callsign> is resolved by the daemon’s own read and opens no socket', async () => {
     served = await serve();
     const world = run(served.url);
 
@@ -241,8 +241,8 @@ describe('V-0258 fy events against the real daemon', () => {
 
     expect(world.out.join('\n')).toContain('finch started');
     expect(world.err).toEqual([]);
-    // The original failure: the callsign went to the socket and the daemon refused the upgrade with a 404.
-    expect(served.sockets).toEqual([`?after=0&sessionId=${ID}`]);
+    // The read resolves the callsign itself: no socket opens for a history read.
+    expect(served.sockets).toEqual([]);
   });
 
   test('V-0258 fy events --json prints one protocol event per line', async () => {

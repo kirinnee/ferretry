@@ -41,6 +41,11 @@ export const ProjectInfoSchema = z.strictObject({
    * so a rescan never drops one. Absent reads as none.
    */
   extraRepos: z.array(ExtraRepoSchema).max(MAX_EXTRA_REPOS).optional(),
+  /**
+   * When the project was archived (Projects design, "Archived"): hidden from the main list, its board read-only, no new ferret
+   * starts in it. Absent is a project in use. Nothing of the project is deleted: unarchiving takes this away.
+   */
+  archivedAt: InstantSchema.optional(),
 });
 export type ProjectInfo = z.infer<typeof ProjectInfoSchema>;
 
@@ -59,6 +64,24 @@ export const ProjectRegistrationSchema = ProjectInfoSchema.extend({
   contains: z.array(ProjectRefSchema).max(MAX_CONTAINED_PROJECTS).optional(),
 });
 export type ProjectRegistration = z.infer<typeof ProjectRegistrationSchema>;
+
+/** The most deleted projects the registry remembers; the oldest is forgotten first. */
+export const MAX_TOMBSTONES = 500;
+
+/**
+ * What stays of a deleted project (Projects design, "Deleted"): enough to say "gone" for its id and to recognise the same
+ * folder or repositories being added again. Never the files, the settings or the board: those are not touched by a delete.
+ */
+export const ProjectTombstoneSchema = z.strictObject({
+  id: ProjectIdSchema,
+  name: z.string().min(1),
+  /** The folder the project was registered at. */
+  folder: z.string().min(1),
+  /** The repository addresses it knew (`https://<host>/<owner>/<name>`, never with a credential). */
+  repos: z.array(z.string().min(1).max(2048)).max(MAX_PROJECT_REPOS),
+  deletedAt: InstantSchema,
+});
+export type ProjectTombstone = z.infer<typeof ProjectTombstoneSchema>;
 
 export const ProjectListSchema = z.array(ProjectInfoSchema);
 export type ProjectList = z.infer<typeof ProjectListSchema>;
@@ -133,10 +156,19 @@ export const CloneRepoRequestSchema = z.strictObject({
 });
 export type CloneRepoRequest = z.infer<typeof CloneRepoRequestSchema>;
 
+/**
+ * What a person says when the folder (or a repository) they add is one a deleted project had (Projects design, "Re-added"):
+ * a deleted project's id to bring its board back under, or `fresh` to start a new one. Left out, a person's request that
+ * matches a deleted project is refused with `tombstone_match` so they are asked.
+ */
+export const RestoreChoiceSchema = z.union([z.literal('fresh'), ProjectIdSchema]);
+export type RestoreChoice = z.infer<typeof RestoreChoiceSchema>;
+
 /** Every route is explicit: scanning a path is never a registration operation (today's `RegisterProjectRequestSchema`). */
 export const RegisterProjectRequestSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('existing-folder'),
+    restore: RestoreChoiceSchema.optional(),
     path: ProjectPathSchema,
     name: z.string().trim().min(1).optional(),
     /**
@@ -147,17 +179,20 @@ export const RegisterProjectRequestSchema = z.discriminatedUnion('kind', [
   }),
   z.strictObject({
     kind: z.literal('confirmed-discovery'),
+    restore: RestoreChoiceSchema.optional(),
     path: ProjectPathSchema,
     name: z.string().trim().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal('new-folder'),
+    restore: RestoreChoiceSchema.optional(),
     path: ProjectPathSchema,
     name: z.string().trim().min(1).optional(),
     initializeGit: z.boolean().default(false),
   }),
   z.strictObject({
     kind: z.literal('clone'),
+    restore: RestoreChoiceSchema.optional(),
     url: ProjectCloneUrlSchema,
     path: ProjectPathSchema,
     name: z.string().trim().min(1).optional(),
@@ -170,6 +205,8 @@ export const PROJECTS_FORMAT = 1;
 export const ProjectsFileSchema = z.strictObject({
   format: z.literal(PROJECTS_FORMAT),
   projects: ProjectListSchema,
+  /** Deleted projects, newest last. Absent reads as none. */
+  tombstones: z.array(ProjectTombstoneSchema).max(MAX_TOMBSTONES).optional(),
 });
 export type ProjectsFile = z.infer<typeof ProjectsFileSchema>;
 
@@ -180,7 +217,30 @@ export const PROJECT_REFUSAL_CODES = [
   'inside_project',
   'repo_clash',
   'home_folder',
+  'different_repo',
+  'gone',
+  'tombstone_match',
 ] as const;
+
+/**
+ * The code (and 410 body) of a request for a project that was deleted: its id is never reused, so the answer is "gone", not
+ * "not found". The sentence names the project.
+ */
+export const GONE_CODE = 'gone';
+
+/**
+ * The code (and 409 body) of a person's registration that matches a deleted project's folder or repositories: nothing is
+ * made; the body names it as `tombstone: { id, name, deletedAt }` so the person is offered its board back or a fresh start.
+ */
+export const TOMBSTONE_MATCH_CODE = 'tombstone_match';
+
+/** A deleted project named by id, name and when it went: what an offer to bring its board back points at. */
+export const TombstoneRefSchema = z.strictObject({
+  id: ProjectIdSchema,
+  name: z.string().min(1),
+  deletedAt: InstantSchema,
+});
+export type TombstoneRef = z.infer<typeof TombstoneRefSchema>;
 
 /**
  * The code (and 422 body) of a repository from elsewhere that another project already holds, as its folder, something in it
@@ -199,6 +259,13 @@ export const INSIDE_PROJECT_CODE = 'inside_project';
  */
 export const HOME_FOLDER_CODE = 'home_folder';
 
+/**
+ * The code (and 422 body) of a move onto a folder whose repository is not the one the project was set up with, without
+ * `confirmDifferent`. Its sentence names both: "This folder's repo is X; the project's was Y. Move anyway?". A person's yes
+ * (`confirmDifferent: true`) moves it: the project's account pins, SSH key and merge grants follow the id.
+ */
+export const DIFFERENT_REPO_CODE = 'different_repo';
+
 /** What the daemon and the app both say when a project would be the whole home folder (owner words, one sentence per idea). */
 export const HOME_FOLDER_WARNING =
   'This is your whole home folder. Ferrets and paired devices could see every file in it. Pick a project folder inside it instead.';
@@ -208,6 +275,8 @@ export const ProjectRefusalSchema = z.strictObject({
   message: z.string().min(1),
   /** With `inside_project` or `repo_clash`: the project the folder is inside, or the one that already holds the repository. */
   project: ProjectRefSchema.optional(),
+  /** With `tombstone_match`: the deleted project the folder or repository matches. */
+  tombstone: TombstoneRefSchema.optional(),
 });
 export type ProjectRefusal = z.infer<typeof ProjectRefusalSchema>;
 
@@ -226,8 +295,33 @@ export type RenameProjectRequest = z.infer<typeof RenameProjectRequestSchema>;
 export const MoveProjectRequestSchema = z.strictObject({
   folder: ProjectPathSchema,
   confirmHome: z.boolean().optional(),
+  /** A PERSON's explicit "move anyway" to a folder whose repository is not the project's (`different_repo`). */
+  confirmDifferent: z.boolean().optional(),
 });
 export type MoveProjectRequest = z.infer<typeof MoveProjectRequestSchema>;
+
+/** A manual command only when the entire inventory is verified; otherwise the path and the reason repair is withheld. */
+export const WorktreeMoveReportSchema = z.union([
+  z.strictObject({ path: z.string(), command: z.string() }),
+  z.strictObject({ path: z.string(), reason: z.string() }),
+]);
+export type WorktreeMoveReport = z.infer<typeof WorktreeMoveReportSchema>;
+
+/**
+ * What `POST /v1/projects/:id/move` answers: the project as it is now and — after a real move — its worktree report.
+ * Reports offer manual commands only for a fully verified inventory; uncertain ownership carries a reason instead.
+ * No repair runs automatically. Absent when the project was already there.
+ */
+export const MoveProjectAnswerSchema = ProjectInfoSchema.extend({
+  worktrees: z
+    .strictObject({
+      repaired: z.number().int().min(0),
+      left: z.number().int().min(0),
+      reports: z.array(WorktreeMoveReportSchema).optional(),
+    })
+    .optional(),
+});
+export type MoveProjectAnswer = z.infer<typeof MoveProjectAnswerSchema>;
 
 /** `GET /v1/projects/:id/folder`: whether the folder the project was registered at is still a folder on this machine. */
 export const ProjectFolderStatusSchema = z.strictObject({ present: z.boolean() });

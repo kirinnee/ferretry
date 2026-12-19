@@ -31,6 +31,7 @@ import {
   configWriteVerb,
 } from './commands/config.ts';
 import { daemonName } from './commands/daemon-name.ts';
+import { daemonSimple } from './commands/daemon-simple.ts';
 import { doctorVerb } from './commands/doctor.ts';
 import { pluginInstall, pluginList, pluginOff, pluginOn, pluginShow } from './commands/plugin.ts';
 import {
@@ -86,6 +87,7 @@ const SHELL_HANDLERS: Readonly<Record<string, ShellVerb>> = {
   'daemon which': daemonWhich,
   'daemon reset': daemonReset,
   'daemon name': daemonName,
+  'daemon simple': daemonSimple,
   ask: askVerb,
   machine: machineShowVerb,
   'machine set': machineSetVerb,

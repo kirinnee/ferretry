@@ -161,6 +161,12 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
     options: [{ flag: '--clear', help: 'use the host name again' }],
   },
   {
+    verb: 'daemon simple',
+    summary: 'simple mode: turn every plugin off but the core and the chat set (on, off, or leave out to see)',
+    args: [{ name: 'state', help: 'on or off; leave out to see the current state', optional: true }],
+    options: [NO_RESTART],
+  },
+  {
     verb: 'daemon reset',
     summary: 'stop the daemon and remove ALL of its persistent data on this host',
     args: [],

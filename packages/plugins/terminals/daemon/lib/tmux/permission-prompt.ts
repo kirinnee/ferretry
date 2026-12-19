@@ -59,6 +59,40 @@ const RULE = /^[─━]{20,}$/u;
 /** A diff's dashed fence, which separates rows of the dialog and never says anything. */
 const FENCE = /^[╌┄-]{20,}$/u;
 
+/**
+ * The ONE hint Claude draws right under the `Bash command` title (fixture claude-2.1.281-bash.txt), and the notice it draws
+ * after the command. Chrome of a Bash dialog is read by POSITION (see {@link bashDialogRows}); Warden's `commandLines` reads
+ * the screen the same way, so a record and a live frame always show the same command lines.
+ */
+const BASH_KNOWN_TIPS: ReadonlySet<string> = new Set([
+  'Tip: auto mode handles these prompts for you — choose "switch to auto mode" below',
+]);
+const BASH_APPROVAL_NOTICE = 'This command requires approval';
+
+/** The title line of a Bash dialog (any case): one in the dialog's header, a second one is a command forging a header. */
+const BASH_TITLE = /^bash command$/iu;
+
+/**
+ * A Bash dialog's rows (non-empty, gutters removed, title first, question last) with its chrome removed by position: one known
+ * Tip right under the title, and one approval notice and one dash fence at the very end of the command. A line that merely
+ * STARTS with `Tip:`, or sits anywhere else, is a line of the command and stays, so the record never hides one.
+ */
+function bashDialogRows(rows: readonly string[]): string[] {
+  const title = rows[0] as string;
+  const body = rows.slice(1, -1);
+  if (BASH_KNOWN_TIPS.has(body[0] ?? '')) body.shift();
+  let notice = false;
+  let fence = false;
+  for (;;) {
+    const last = body.at(-1) ?? '';
+    if (!notice && last === BASH_APPROVAL_NOTICE) notice = true;
+    else if (!fence && FENCE.test(last)) fence = true;
+    else break;
+    body.pop();
+  }
+  return [title, ...body, rows.at(-1) as string];
+}
+
 /** The keyboard hint a harness prints after a label: `(y)`, `(p)`, `(a)`, `(esc)`, `(shift+tab)`. */
 const KEY_HINT = /\s*\((?:[a-z]|esc|shift\+tab|tab)\)$/iu;
 
@@ -234,7 +268,7 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
   const harness: Harness = rows.some(row => CODEX_HINT.test(row.label)) ? 'codex' : 'claude';
   const meaningful = (line: string): boolean => {
     const text = bare(line);
-    return text !== '' && !FENCE.test(text) && !text.startsWith('Tip:') && text !== 'This command requires approval';
+    return text !== '' && !FENCE.test(text) && !text.startsWith('Tip:') && text !== BASH_APPROVAL_NOTICE;
   };
   const below = lines
     .slice(questionAt + 1, first)
@@ -253,6 +287,14 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
           break;
         }
       }
+      // A SECOND `Bash command` title in reach means the command may be forging its own header (rule + title + a harmless line).
+      // Then the dialog is read top-down from the FIRST rule, so the record keeps every line of the command and shows it.
+      const reach = Math.max(0, questionAt - HEADER_REACH_LINES);
+      const titles = lines.slice(reach, questionAt).filter(line => BASH_TITLE.test(bare(line))).length;
+      if (titles > 1) {
+        const first = lines.slice(reach, questionAt).findIndex(line => RULE.test(bare(line)));
+        if (first >= 0) rule = reach + first;
+      }
       // No rule in reach — a narrow or partly scrolled frame: the dialog is the block of rows that runs
       // unbroken up to the question.
       let top = rule + 1;
@@ -260,10 +302,14 @@ export function parsePermissionPrompt(pane: string): PermissionRequest | undefin
         top = questionAt;
         while (top > 0 && top > questionAt - 8 && bare(lines[top - 1] as string) !== '') top -= 1;
       }
-      const dialog = lines
+      const shown = lines
         .slice(top, questionAt + 1)
-        .filter(meaningful)
-        .map(bare);
+        .map(bare)
+        .filter(text => text !== '');
+      const plain = shown.filter(meaningful);
+      // A Bash dialog's chrome is read by POSITION (a `Tip:` line of the command is the command); every other dialog drops it as before.
+      const dialog =
+        plain[0]?.toLowerCase() === 'bash command' ? bashDialogRows(shown.slice(shown.indexOf(plain[0]))) : plain;
       // A lone question is no title — except the plan dialog's, whose title IS its question.
       const title = dialog[0] === question && question.toLowerCase() !== 'exit plan mode?' ? undefined : dialog[0];
       // The plan dialog's title IS its question, so nothing sits between them.

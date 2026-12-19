@@ -407,3 +407,59 @@ depends on:
 - **Agent-authored HTML runs only inside an opaque-origin frame** with no access to the app, the
   daemon, tokens or storage. What that frame can and cannot reach is stated in fy-render.md, including
   the residuals a browser-only sandbox cannot close.
+
+## Work text
+
+An agenda item's body and tabs, a topic page's tabs and a task's brief, spec, clarifications and progress are read as
+Durian hypermedia, like the chat: one renderer, `WorkProse` (the shell's `ProseView`, `packages/app/src/prose/work-prose.tsx`),
+so one grammar, one proof before a link and one click behaviour. A surface that shows Work text imports it and no other;
+the board has no renderer of its own. The engine arrives the way it does for the chat (Conversation's lazy view; the
+shell's Markdown is drawn until it loads). Four rules keep a Work surface from being a second chat:
+
+- **No door, wherever it sits.** A fence that needs a door (`fy-render`, a chart, a diagram) stays code, because a Work
+  surface lends none ([fy-render.md](fy-render.md#where-a-block-renders-and-where-it-cannot)). `WorkProse` sets its OWN
+  reference surface: what the reader above it proved and may open, with the chat's fence door removed. That holds in the
+  ferret-side drawer too, where a React portal carries the chat's context into the Board.
+- **The text is read in the chat's worker, and its box does not move on a revisit.** No Durian parser is on the page, for Work
+  text as for the chat (r12 H11; `durian-worker-bundle.test.ts` holds it for every built chunk, first-load or lazy). A Work text is
+  read by the same worker as a chat message, so a document arrives after the first paint, and the plain text drawn meanwhile is
+  another height. Three things keep that from moving the page: **the worker is warm** (it is started when a Work view is entered
+  and when the app is idle, `durian-warmup-host.ts`, never for a reader who asked to save data); **a reading is kept by its text**,
+  so a re-render or a revisit never parses again; and **the box holds its last height**: given a `docKey`, `WorkProse` remembers
+  per device how tall the document was last drawn (`fy-work-height-v1`, in memory and in browser storage, key
+  `<daemon>\0<docKey>\0<width>`, at most 200 entries; a view with no machine remembers nothing) and, for as long as its OWN prose is
+  pending (the engine chunk loading or the worker reading; a glossary tip's definition inside it is a Work text of its own, with its
+  own box, and never holds the box the tip hangs from), IS that tall: `height: H; overflow: hidden`, never a minimum, so a plain text
+  taller than the document cannot push the page. **The width is part of the key**: the width of the screen area that holds the box (the
+  nearest ancestor that scrolls or clips, else the window), the same with the stand-in as with the document, so a phone turned on its
+  side is a first view at the new width, and each width then keeps its own height. **The declared limit:** a FIRST-EVER view of a
+  document on a cold worker, or at a width it was never drawn at, has no height to hold and may settle once; there is none on a
+  revisit at the same width. A text that is streaming keeps drawing the last document while the next is read (the latest ask wins; an
+  older streamed answer is a prefix of the newer text and may draw until the newer one answers, never after it); a REWRITE draws only
+  a document read from the text it last asked for: while that is being read it shows the plain text of the NEW text (the remembered-height
+  box keeps the layout steady), never the older document, and when that text is answered as plain text (over a limit, too slow, failed, no
+  worker) it draws that plain text and never an older reading. The one exception that is not a rewrite is the end of a stream: the final
+  text that starts with the streamed prefix last drawn keeps that prefix until it is read, so the chat does not blink to plain. The box is released the moment nothing is pending.
+  `WorkDocument` ("changed since you last read it") is NOT here: it returns as a separate part (E20b) on this renderer, comparing with
+  the previous stored version, with no per-device state.
+- **A task's link is an address.** `&F12` links only where the surface proved the task, and its `href` is the task's own
+  address on that machine, so a new tab opens it ([reference-standard.md](reference-standard.md)).
+- **The glossary is a Durian host inline, never a mark on the page.** A task's terms reach `WorkProse` as `terms`
+  and Conversation hands them to the document as ONE more entry of its `inlines` (`glossary-term.tsx`: a pattern over
+  the task's own terms, escaped, whole words, any case, an optional plural, no `g`/`y` flag, and a React component).
+  `with-terms.ts` lays it over the parsed tree the way `withReferences` lays our references: each use of a term in
+  prose text becomes a `ref` node that Durian draws with that component. **Every use is marked**, not the first of
+  each term: a first-use rule needs a registry shared by the task's separate texts, which are read in a worker and
+  answer in no fixed order. A code span, a fence, a link and a heading are not prose text and stay as written; the
+  React owns every term, so opening a tip, Escape, and focus are the
+  component's own and a re-render or a live rewrite never replaces a term the reader is on. A tip belongs to the text it
+  was opened on: every term node carries the epoch of its document (its text and the glossary), and any change of either
+  closes an open tip, so it never moves to another term, and a reader who was on a term whose text is rewritten is put on the prose box, never on another term (Durian reuses the element by position). The tip is drawn into the prose box and placed from
+  measurements of the words and the box (never from a transform it already wears), and again whenever its own size or its box's
+  changes (its definition is read after it opens); a term, its tip and the Terms table wrap a single long word (a hash, a path)
+  rather than widen the page, in the design system's popover look
+  (`kt-popover`, which has no placement of its own); its meaning is drawn by `WorkProse` (Markdown and references, no
+  glossary inside it). Nothing is ever written into
+  the DOM after Durian drew it, and the source is untouched, so nothing a glossary adds counts as a change. The shell's
+  own Markdown (the stand-in while the view loads, or where Conversation may not draw) shows no terms; the Terms table
+  lists every term either way.

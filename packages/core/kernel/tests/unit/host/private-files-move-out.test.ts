@@ -1,5 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { link, mkdir, mkdtemp, realpath, rename, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { nodeFs } from '../../../host/adapters/node-fs.ts';
 import type { FencedPath } from '../../../contract/bound.ts';
 import type { FerretId } from '../../../contract/ids.ts';
@@ -24,7 +25,7 @@ for (const indexed of [true, false])
     'project-files',
   ] as const)
     test(`SEC-PF2 ${indexed ? 'indexed' : 'folder-only'} move into ${destination} stays refused after renewal and restart`, async () => {
-      const parent = await realpath(await mkdtemp('/tmp/fy-pf2-move-'));
+      const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-pf2-move-`));
       parents.push(parent);
       const home = `${parent}/home`;
       const source = `${home}/state/ferrets/sessions/S1`;
@@ -92,7 +93,7 @@ for (const indexed of [true, false])
 
 for (const destination of ['state/other-plugin', 'state', ''] as const)
   test(`SEC-PF2 a move to the fenced home path ${destination || '.'} stays refused by every owner root`, async () => {
-    const parent = await realpath(await mkdtemp('/tmp/pf2-names-'));
+    const parent = await realpath(await mkdtemp(`${tmpdir()}/pf2-names-`));
     parents.push(parent);
     const home = `${parent}/home`,
       base = `${home}/${destination}`,
@@ -125,7 +126,7 @@ for (const destination of ['state/other-plugin', 'state', ''] as const)
   });
 
 test('SEC-PF2 an ancestor above a warm parent is checked immediately', async () => {
-  const parent = await realpath(await mkdtemp('/tmp/fy-pf2-ancestor-'));
+  const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-pf2-ancestor-`));
   parents.push(parent);
   const home = `${parent}/home`,
     base = `${home}/state/codex/agent-homes/F1`;
@@ -149,7 +150,7 @@ test('SEC-PF2 an ancestor above a warm parent is checked immediately', async () 
 });
 
 test('SEC-PF2 hard link followed by original unlink does not declassify', async () => {
-  const parent = await realpath(await mkdtemp('/tmp/fy-pf2-link-'));
+  const parent = await realpath(await mkdtemp(`${tmpdir()}/fy-pf2-link-`));
   parents.push(parent);
   const home = `${parent}/home`,
     base = `${home}/state/codex/agent-homes/F1`;

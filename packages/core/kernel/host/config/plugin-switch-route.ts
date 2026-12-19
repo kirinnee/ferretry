@@ -12,10 +12,13 @@ import { ApiError, jsonResponse } from '../../contract/http.ts';
 import {
   buildPluginGraph,
   type GraphSubject,
+  inEffectSays,
   PLUGIN_SWITCH_NEEDS_CONFIRM,
   PluginSwitchBodySchema,
   type PluginSwitchAnswer,
   planSwitch,
+  simpleModeOf,
+  simpleModePlan,
   switchedPluginsText,
 } from '../../contract/plugin-switch.ts';
 import type { RouteHandler } from '../../contract/route.ts';
@@ -28,6 +31,7 @@ const PLUGINS_FILE = 'plugins.yaml';
 export interface SwitchableManifest extends GraphSubject {
   readonly title: string;
   readonly core: boolean;
+  readonly chatSet?: boolean;
 }
 
 export interface PluginSwitchSources extends ConfigRouteSources {
@@ -44,9 +48,19 @@ const titleList = (manifests: readonly SwitchableManifest[], ids: readonly strin
     : `${titles.slice(0, -1).join(', ')} and ${titles[titles.length - 1] ?? ''}`;
 };
 
-export function pluginSwitchRoute(sources: PluginSwitchSources): { readonly 'POST /v1/plugins/switch': RouteHandler } {
+export function pluginSwitchRoute(sources: PluginSwitchSources): {
+  readonly 'POST /v1/plugins/switch': RouteHandler;
+  readonly 'GET /v1/plugins/simple': RouteHandler;
+} {
   const access = configAccess(sources);
   return {
+    // What turning simple mode on stops and keeps: the list the Settings confirm shows (the CLI computes the same one).
+    'GET /v1/plugins/simple': async () =>
+      jsonResponse(
+        simpleModePlan(
+          sources.manifests().map(manifest => ({ ...manifest, on: sources.running(manifest.id) === true })),
+        ),
+      ),
     'POST /v1/plugins/switch': async call => {
       const request = await parseBody(call.request, PluginSwitchBodySchema, { maxBytes: 4096 });
       const manifests = sources.manifests();
@@ -98,11 +112,22 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): { readonly 'POS
       // Behind the file: what the daemon runs now is not what the file says (a hand edit, or an earlier switch). Judged
       // by the plugins written, as `fy plugin on|off` does: Board on with an `agenda: off` line starts no Agenda.
       const behind = plan.ids.some(id => sources.running(id) !== (request.to === 'on'));
-      const base = { to: request.to, ids: [...plan.ids], shown: [...plan.shown] };
+      // Simple mode on: the line is written but the loader ignores it, so no restart would change a thing.
+      const simple = simpleModeOf(file?.text ?? '') === true;
+      const base = {
+        to: request.to,
+        ids: [...plan.ids],
+        shown: [...plan.shown],
+        ...(simple ? { simpleMode: true } : {}),
+      };
       if (edit.kind === 'same') {
-        // The file already says so because the SAME edit is held for the owner: nothing is in effect, so nothing is
-        // behind and no restart would change a thing (the CLI says it waits for confirmation too).
-        if (file?.status.state === 'held')
+        // The file already says so because THIS edit is held for the owner: it is not in effect, so nothing is behind and
+        // no restart would change a thing (the CLI says it waits for confirmation too). A held edit that is some other
+        // change, with this switch already in the version in effect, leaves this one unchanged.
+        if (
+          file?.status.state === 'held' &&
+          !(file.written !== undefined && inEffectSays(file.written, plan.ids, request.to))
+        )
           return jsonResponse({
             ...base,
             outcome: 'pending',
@@ -110,7 +135,11 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): { readonly 'POS
             etag: file.etag,
             changes: [...file.status.sentences],
           } satisfies PluginSwitchAnswer);
-        return jsonResponse({ ...base, outcome: 'unchanged', restartNeeded: behind } satisfies PluginSwitchAnswer);
+        return jsonResponse({
+          ...base,
+          outcome: 'unchanged',
+          restartNeeded: behind && !simple,
+        } satisfies PluginSwitchAnswer);
       }
       const claim = verdict.claimLoosening;
       const outcome = await writer.write(target, edit.text, {
@@ -124,7 +153,7 @@ export function pluginSwitchRoute(sources: PluginSwitchSources): { readonly 'POS
           return jsonResponse({
             ...base,
             outcome: 'applied',
-            restartNeeded: behind,
+            restartNeeded: behind && !simple,
             etag: outcome.etag,
           } satisfies PluginSwitchAnswer);
         case 'held':

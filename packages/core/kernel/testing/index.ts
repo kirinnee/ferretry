@@ -15,6 +15,7 @@ export {
   ferret,
   member,
   owner,
+  ownerWithPasskey,
   standInAdmission,
   testArrival,
   testPrincipal,

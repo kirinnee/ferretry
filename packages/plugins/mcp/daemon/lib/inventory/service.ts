@@ -21,9 +21,11 @@ import {
   type McpInventoryProblem,
   type McpInventoryServer,
   type McpOAuthConnection,
+  type McpOrigin,
   type McpRuntimeUse,
   type McpScope,
   type McpSignInTarget,
+  type McpSwitches,
   sha256Hex,
 } from '../../../contract/index.ts';
 import { byRecordedHarnessKey, RECORDED_HARNESS_KEYS, type RecordedHarnessKey } from '@ferretry/core-ferrets/contract';
@@ -72,6 +74,8 @@ export interface McpInventoryComponent {
   readonly name: string;
   readonly runtimes: readonly string[];
   readonly auth?: 'oauth';
+  /** On for every runtime of the machine: the `global` layer; any other is `personal`. */
+  readonly everywhere?: true;
 }
 
 /** A document a harness reads, already parsed. `null`: the file is not there. */
@@ -100,6 +104,19 @@ export interface McpInventoryDeps {
   connections(): Promise<readonly McpOAuthConnection[]>;
   readonly documents: McpHarnessDocuments;
   readonly ferrets: { get(ferretId: string): Promise<McpFerretView | undefined> };
+  /**
+   * The merged catalog (REG-W1): when it is given, what ONE ferret sees is the catalog's rows, since its harness reads no
+   * list of its own (`--strict-mcp-config`, an untrusted Codex project). Absent: the harness's own documents are listed.
+   */
+  readonly catalog?: {
+    servers(
+      ferret: McpFerretView,
+      harness: McpHarness,
+    ): Promise<{
+      readonly servers: readonly ResolvedMcpServer[];
+      readonly problems: readonly McpInventoryProblem[];
+    }>;
+  };
 }
 
 export class McpInventoryRefusal extends Error {
@@ -131,6 +148,25 @@ export interface ResolvedMcpServer {
   readonly signIn?: McpSignInTarget;
   /** The folder a command starts in: the project root for a project or local server. */
   readonly cwd?: string;
+  /** Where the server comes from (global, personal, repo): set on a catalog row and on the machine view's. */
+  readonly origin?: McpOrigin;
+  /** A catalog row: what the merged catalog decided about it. */
+  readonly catalog?: McpCatalogRow;
+}
+
+/** What the merged catalog says about one row (`daemon/lib/catalog`). */
+export interface McpCatalogRow {
+  /** The name the ferret sees (a repository server may be prefixed by its repository). */
+  readonly name: string;
+  /** What the on/off switches are filed under. */
+  readonly key: string;
+  /** Whether the ferret gets the server: not off, not hidden, and (a repository server) approved. */
+  readonly enabled: boolean;
+  readonly switches: McpSwitches;
+  /** Why another entry hides it ("hidden by repo: infra"). */
+  readonly hidden?: string;
+  /** A repository server: the digest of its definition, which an approval is keyed to. */
+  readonly digest?: string;
 }
 
 const CODEX_PROJECT_SIGN_IN =
@@ -187,7 +223,7 @@ const toWire = (server: ResolvedMcpServer, connections: readonly McpOAuthConnect
     server.signIn === undefined ? undefined : connections.find(entry => entry.component === server.signIn?.subject);
   return {
     id: server.id,
-    name: server.declaration?.name ?? FERRETRY_TOOLS_SERVER,
+    name: server.catalog?.name ?? server.declaration?.name ?? FERRETRY_TOOLS_SERVER,
     scope: server.scope,
     harness: server.harness,
     transport: server.declaration?.transport ?? 'stdio',
@@ -198,6 +234,14 @@ const toWire = (server: ResolvedMcpServer, connections: readonly McpOAuthConnect
     ...(server.shadowedBy === undefined ? {} : { shadowedBy: server.shadowedBy }),
     ...(server.signIn === undefined ? {} : { signIn: server.signIn }),
     ...(connection === undefined ? {} : { connection }),
+    ...(server.origin === undefined ? {} : { origin: server.origin }),
+    ...(server.catalog === undefined
+      ? {}
+      : {
+          enabled: server.catalog.enabled,
+          switches: server.catalog.switches,
+          ...(server.catalog.hidden === undefined ? {} : { hidden: server.catalog.hidden }),
+        }),
   };
 };
 
@@ -307,6 +351,11 @@ export class McpInventoryService {
     const harness: McpHarness = account?.harness ?? ferret.harness;
     const files = reading(this.deps.documents);
     const servers: ResolvedMcpServer[] = [this.#ferretry(harness, account === undefined ? [] : [account])];
+    if (this.deps.catalog !== undefined) {
+      // The catalog is what the ferret gets, and the only list its harness reads: every other source is off.
+      const merged = await this.deps.catalog.servers(ferret, harness);
+      return [[...servers, ...merged.servers], connections, [...files.problems, ...merged.problems]];
+    }
     if (account !== undefined) servers.push(...(await this.#home(account, components, files)));
     servers.push(...(await this.#project(folder, harness, account === undefined ? [] : [account], files)));
     if (account !== undefined && layoutOf(harness).local) servers.push(...(await this.#local(account, folder, files)));
@@ -378,6 +427,9 @@ export class McpInventoryService {
           ...(scope === 'user' ? { source } : {}),
           runtimes: [{ runtime: account.runtime }],
           ...(signIn === undefined ? {} : { signIn }),
+          ...(component === undefined
+            ? {}
+            : { origin: { layer: component.everywhere === true ? ('global' as const) : ('personal' as const) } }),
         };
       });
   }
@@ -426,6 +478,7 @@ export class McpInventoryService {
         project: { root: folder.root, ...(folder.name === undefined ? {} : { name: folder.name }) },
         runtimes,
         cwd: folder.root,
+        origin: { layer: 'repo' as const, repo: folder.name ?? posix.basename(folder.root.replace(/\/+$/u, '')) },
         ...(signIn === undefined ? {} : { signIn }),
       });
     }

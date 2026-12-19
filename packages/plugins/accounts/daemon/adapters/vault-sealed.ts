@@ -137,5 +137,10 @@ export function vaultSealedStore(handle: SealedDocumentHandle): AccountSealedSto
       return opened;
     },
   };
-  return { sealed, cipher };
+  const identity = async (): Promise<string> => {
+    if (handle.identity === undefined)
+      throw new SecretStoreError('unreadable', 'the Vault could not name the accounts’ sealed values');
+    return await handle.identity().catch((error: unknown) => failed(error, 'name the accounts’ sealed values'));
+  };
+  return { sealed, cipher, identity };
 }

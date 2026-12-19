@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { LaunchPart, LaunchSpec } from '@ferretry/core-ferrets/contract';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import type { RuntimeId } from '@ferretry/plugin-runtimes/contract';
-import { type McpItem } from '../../contract/index.ts';
+import type { McpItem } from '../../contract/index.ts';
 import { McpLaunchParts } from '../../daemon/lib/launch-parts.ts';
 
 /**
@@ -37,7 +37,6 @@ const partsFor = async (harness: string, envVariables: boolean): Promise<readonl
     mcpFormat: () => 'json',
     mcpEnvVariables: () => envVariables,
     layered: async () => new Set(ITEMS.keys()),
-    project: async () => ({ root: '', servers: {}, env: {} }),
   }).parts(specFor(harness));
 
 const config = (parts: readonly LaunchPart[], name: string): Record<string, unknown> =>
