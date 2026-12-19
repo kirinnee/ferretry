@@ -283,7 +283,9 @@ export function buildBrowsers(
         {
           get: async sessionId => {
             const ferret = await ctx.uses.ferrets.current()?.get(sessionId as FerretId);
-            return ferret === undefined ? undefined : { name: ferret.name };
+            return ferret === undefined
+              ? undefined
+              : { name: ferret.name, ...(ferret.secureBrowser === true ? { secureBrowser: true } : {}) };
           },
         },
         launcher,
@@ -392,6 +394,7 @@ export function buildBrowsers(
   let identityGuide: BrowserIdentityGuide | undefined;
   const recovery = new LoginRecovery({
     guide: () => identityGuide,
+    secure: async sessionId => (await ctx.uses.ferrets.current()?.get(sessionId as FerretId))?.secureBrowser === true,
     browser: pages,
     act: kernel.act,
     sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
@@ -456,6 +459,7 @@ export function buildBrowsers(
     kernel,
     pages: {
       inputOnPage: (ferret, key, work) => pages.inputOnPage(ferret, key, work),
+      profileOf: async (ferret, key) => await pages.profileOf(ferret, key),
       isTakenOver: (ferret, page) => tools.isTakenOver(ferret, page),
     },
     // The Browsers switch, at the one boundary every write into a page on a ferret's behalf passes (S2): the same policy,
