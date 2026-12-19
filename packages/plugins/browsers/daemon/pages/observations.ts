@@ -15,10 +15,15 @@ export class PageObservations extends Map<string, BrowserPageSummary> {
     const generation = ++this.generation;
     for (const page of pages) {
       if (before !== undefined && (this.seenAt.get(page.id) ?? 0) > before) continue;
-      // Both fresh lists and capture-withheld act replies can omit Chrome's asynchronously resolved opener.
-      // Keep known lineage for this lifetime; delete() forgets it when the page ends.
+      // Partial observations can omit Chrome's context or its asynchronously resolved opener.
+      // Keep trusted context and lineage for this lifetime; delete() forgets both when the page ends.
       const openerId = page.openerId ?? this.get(page.id)?.openerId;
-      this.set(page.id, openerId === undefined ? page : { ...page, openerId });
+      const incognito = page.incognito ?? this.get(page.id)?.incognito;
+      this.set(page.id, {
+        ...page,
+        ...(openerId === undefined ? {} : { openerId }),
+        ...(incognito === undefined ? {} : { incognito }),
+      });
       this.seenAt.set(page.id, generation);
     }
     if (before === undefined) return [];

@@ -173,7 +173,8 @@ describe('I202 a document change clears the number, and a number a ferret could 
     await w.time.advance(1_000);
 
     should(w.seen(view.id).number?.value).equal('77');
-    should(w.pushes.map(push => push.approval.sequence)).eql([0, 1]);
+    // A new number is not a new push: the lock screen says one plain line and there is nothing new to say.
+    should(w.pushes).have.length(1);
   });
 
   it('I202 should show no number from a new document after the ferret acted on its pages', async () => {
@@ -190,7 +191,7 @@ describe('I202 a document change clears the number, and a number a ferret could 
     should(w.pushes).have.length(1);
   });
 
-  it('I202 should push at most four times per approval, however often the number changes', async () => {
+  it('I202 should push once per approval, however often the number changes', async () => {
     const w = await phoneWorld();
     await w.raiseBrowser();
     for (let step = 0; step < 8; step += 1) {
@@ -198,7 +199,7 @@ describe('I202 a document change clears the number, and a number a ferret could 
       await w.time.advance(1_000);
     }
 
-    should(w.pushes).have.length(4);
+    should(w.pushes).have.length(1);
   });
 
   it('I202 should hold at most two waiting approvals per ferret, one per surface, and ten an hour', async () => {
@@ -235,7 +236,6 @@ describe('I203 a terminal approval never shows a number', () => {
     should(approval.number).be.undefined();
     should(approval.numberMissing).equal('terminal');
     should(approval.origin).be.undefined();
-    should(w.pushes[0]?.approval.body).match(/terminal/u);
   });
 });
 
@@ -396,7 +396,7 @@ describe('I208 the push lasts no longer than the card', () => {
     should(w.pushes[0]).eql({
       ferret: FERRET,
       askId: 'ask-1',
-      approval: { id: FIRST, body: w.pushes[0]?.approval.body, sequence: 0, secondsLeft: 90 },
+      approval: { id: FIRST, secondsLeft: 90 },
     });
   });
 

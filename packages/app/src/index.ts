@@ -34,6 +34,8 @@ export {
   type PairingLeg,
   type PairDirectInput,
   type PairingKey,
+  type NavShortcut,
+  type NavShortcutsSource,
   provideToShell,
   registeredDaemonless,
   type ShellAppImplementation,
