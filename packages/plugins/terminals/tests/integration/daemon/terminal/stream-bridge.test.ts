@@ -72,6 +72,14 @@ class FakeService implements TerminalStreamService {
   }
 }
 
+/** A service that can say the terminal is gone, as the real one does after a failure. */
+class EndingService extends FakeService {
+  gone = false;
+  async ended(): Promise<boolean> {
+    return this.gone;
+  }
+}
+
 class FakeScheduler implements TerminalStreamScheduler {
   callback?: () => void;
   cleared = false;
@@ -182,6 +190,70 @@ describe('TerminalStreamBridge', () => {
 
     // Assert
     should(closed).deepEqual([[1011, 'terminal operation failed']]);
+  });
+
+  it('should end a stream with the ended code, not a failure, when the shell is gone', async () => {
+    // THE DEFECT: a dead shell closed its stream with 1011, which the app reads as "retry" and so reconnected forever.
+    // Arrange
+    const service = new EndingService();
+    service.fail = true;
+    service.gone = true;
+    const closed: Array<[number, string]> = [];
+    const bridge = new TerminalStreamBridge(
+      service,
+      'session-a',
+      '0123456789ab',
+      { send: () => undefined, close: (code, reason) => closed.push([code, reason]) },
+      new FakeScheduler(),
+    );
+
+    // Act
+    await bridge.open();
+
+    // Assert
+    should(closed).deepEqual([[4001, 'terminal ended']]);
+  });
+
+  it('should keep the failure code when the terminal is still there', async () => {
+    // Arrange
+    const service = new EndingService();
+    service.fail = true;
+    const closed: Array<[number, string]> = [];
+    const bridge = new TerminalStreamBridge(
+      service,
+      'session-a',
+      '0123456789ab',
+      { send: () => undefined, close: (code, reason) => closed.push([code, reason]) },
+      new FakeScheduler(),
+    );
+
+    // Act
+    await bridge.open();
+
+    // Assert
+    should(closed).deepEqual([[1011, 'terminal redraw failed']]);
+  });
+
+  it('should tell its owner once that it is over, whatever ended it', async () => {
+    // Arrange
+    let ended = 0;
+    const bridge = new TerminalStreamBridge(
+      new FakeService(),
+      'session-a',
+      '0123456789ab',
+      { send: () => undefined, close: () => undefined },
+      new FakeScheduler(),
+      () => (ended += 1),
+    );
+
+    // Act
+    await bridge.open();
+    bridge.fromClient('{');
+    bridge.close();
+    bridge.close();
+
+    // Assert
+    should(ended).equal(1);
   });
 
   it('should not write a captured snapshot downstream when the viewer left during the capture', async () => {

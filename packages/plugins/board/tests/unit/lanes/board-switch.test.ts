@@ -34,6 +34,19 @@ describe('switchOf', () => {
 });
 
 describe('BoardSwitchService', () => {
+  it('refuses either switch on an archived board and permits it after unarchive', async () => {
+    // Arrange
+    const store = new MemoryStore();
+    let archived = true;
+    const service = new BoardSwitchService(store, { now: () => AT }, async () => (archived ? 'ferretry' : undefined));
+    // Act / Assert
+    for (const on of [true, false])
+      await should(service.set(FERRETRY_ID, on)).be.rejectedWith(/is archived.*Unarchive/u);
+    should(store.switches.size).equal(0);
+    should((await service.read(FERRETRY_ID)).on).be.false();
+    archived = false;
+    should((await service.set(FERRETRY_ID, true)).on).be.true();
+  });
   it('should keep every board off until the owner switches it, Unfiled included', async () => {
     const { service } = world();
 

@@ -399,6 +399,33 @@ describe('R-0371 POST /v1/ferrets/:ferretId/signal', () => {
     await h.stop();
   });
 
+  test('S1 working --for rides the summary without parking the ferret, lands beside waiting.json, and a plain working ends it', async () => {
+    const { h } = await world();
+    const id = await started(h, 'wren');
+    const long = await say(h, id, { kind: 'working', for: '90m', why: 'full test run' }, id);
+    expect(long.status).toBe(200);
+    expect(long.json<FerretSummary>()).toMatchObject({ state: 'working', working: { why: 'full test run' } });
+    expect(long.json<FerretSummary>().waiting).toBeUndefined();
+    expect(JSON.parse(h.state('ferrets').raw(FerretWaitFiles, id) as string)).toMatchObject({
+      working: { why: 'full test run' },
+    });
+    expect((await view(h, id)).working?.why).toBe('full test run');
+    const ended = await say(h, id, { kind: 'working' }, id);
+    expect(ended.json<FerretSummary>().working).toBeUndefined();
+    expect(events(h, id).map(event => event.type)).toEqual(['session.working_declared', 'session.working_cleared']);
+    await h.stop();
+  });
+
+  test('S1 working --for over four hours is refused with the sentence (400) and writes nothing', async () => {
+    const { h } = await world();
+    const id = await started(h, 'wren');
+    const over = await say(h, id, { kind: 'working', for: '5h' }, id);
+    expect([over.status, codeOf(over)]).toEqual([400, 'invalid_request']);
+    expect(over.body).toContain('longer than the 4 hour limit');
+    expect((await view(h, id)).working).toBeUndefined();
+    await h.stop();
+  });
+
   test('R-0371 refuses an unknown kind (400), a ferret that is nobody’s (404), a stopped ferret’s wait (409) and a stranger (403)', async () => {
     const { h } = await world();
     const id = await started(h, 'wren');

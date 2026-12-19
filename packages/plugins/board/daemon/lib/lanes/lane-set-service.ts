@@ -26,6 +26,7 @@ import type {
   RelocationAuthority,
 } from './ports.ts';
 import type { FerretProjects } from './ferret-projects.ts';
+import { type ArchivedBoards, refuseArchived } from '../board/archived.ts';
 
 export const UNFILED_PROJECT_NAME = 'Unfiled';
 
@@ -57,6 +58,7 @@ export class LaneSetService implements LaneSetSource {
     private readonly relocator: TaskRelocator,
     /** Who started whom, so a lead may replace its own ferret's waiting proposal. Absent, only that ferret may. */
     private readonly parents?: FerretParents,
+    private readonly archived?: ArchivedBoards,
   ) {}
 
   projectOf(ferretId: string): Promise<BoardProjectId> {
@@ -116,6 +118,7 @@ export class LaneSetService implements LaneSetSource {
   ): Promise<Result<LaneSetChange, LaneSetFailure>> {
     const board = await this.project(projectId);
     if (board === undefined) return err({ code: 'not-found', projectId });
+    await refuseArchived(this.archived, projectId);
     const leads = await this.leadsProposer(projectId, actor);
     // A ferret's change never relocates: it waits, or it is a first proposal with no tasks to move.
     const decided = await this.store.transact<
@@ -153,6 +156,7 @@ export class LaneSetService implements LaneSetSource {
    * nothing. Only ever called for the owner's own answer (`LaneProposalAcceptance`).
    */
   async acceptProposal(projectId: BoardProjectId, version: number): Promise<boolean> {
+    await refuseArchived(this.archived, projectId);
     const accepted = await this.store.transact<LaneSetDecision | null>(projectId, current => {
       const decided = decideLaneChange(
         projectId,

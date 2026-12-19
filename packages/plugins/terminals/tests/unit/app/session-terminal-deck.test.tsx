@@ -1,4 +1,3 @@
-import type { Instant } from '@ferretry/std';
 import { describe, expect, test } from 'bun:test';
 import type { ReactTestInstance } from 'react-test-renderer';
 
@@ -11,7 +10,14 @@ import { DaemonCallError } from '@ferretry/app';
 import { TERMINAL_REOPEN_BASE_MS } from '../../../app/lib/terminal-co-control.ts';
 import { TerminalStreamRefused } from '../../../app/lib/web-terminals.ts';
 import '@ferretry/app/testing';
-import { ensureDom, render, run, runAsync } from '@ferretry/app/testing';
+import {
+  ensureDom,
+  render,
+  run,
+  runAsync,
+  WorkspaceInstances,
+  WorkspaceInstancesProvider,
+} from '@ferretry/app/testing';
 import { fakeDeck, terminalListing, terminalView, xtermSpy } from '../../support/app/terminal-deck.ts';
 
 // `useDocumentVisible` and the theme watcher read the document, which the test renderer does not provide.
@@ -432,6 +438,52 @@ describe('SessionTerminalDeck', () => {
 
     expect(deck.closed).toEqual([]);
     run(() => page.unmount());
+  });
+
+  describe('a terminal tab × inside the ferret workspace', () => {
+    const key = `terminals.terminals:${FIRST}`;
+    const open = async (confirm: boolean) => {
+      const asked: string[] = [];
+      const deck = fakeDeck(async () => terminalListing([terminalView(FIRST, { title: 'build' })]));
+      deck.confirm = confirm;
+      deck.dependencies.confirmClose = title => {
+        asked.push(title);
+        return confirm;
+      };
+      const store = new WorkspaceInstances();
+      const page = mount(
+        <WorkspaceInstancesProvider store={store}>
+          <SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />
+        </WorkspaceInstancesProvider>,
+      );
+      await settle();
+      return { asked, deck, store, page };
+    };
+
+    test('asks before it ends the shell, naming it, as the toolbar close always did', async () => {
+      const { asked, deck, store, page } = await open(true);
+
+      await runAsync(() => store.close(key));
+
+      expect(asked).toEqual(['build']);
+      expect(deck.closed).toEqual([FIRST]);
+      expect(store.list()).toEqual([]);
+      run(() => page.unmount());
+    });
+
+    test('keeps the tab and the shell when the reader declines', async () => {
+      const { asked, deck, store, page } = await open(false);
+
+      await runAsync(() => store.close(key));
+
+      expect(asked).toEqual(['build']);
+      expect(deck.closed, 'the shell is not killed').toEqual([]);
+      expect(
+        store.list().map(tab => tab.key),
+        'the tab stays',
+      ).toEqual([key]);
+      run(() => page.unmount());
+    });
   });
 
   test('expands to fill the viewport and comes back, for handover #41', async () => {
@@ -1362,7 +1414,7 @@ describe('SessionTerminalDeck on screen', () => {
 });
 
 describe('SessionTerminalDeck waiting actions (B5-24)', () => {
-  for (const kind of ['create', 'empty-create', 'retry', 'rename', 'copy', 'close', 'end'] as const) {
+  for (const kind of ['create', 'empty-create', 'retry', 'rename', 'copy', 'close'] as const) {
     for (const fails of [false, true]) {
       test(`${kind} sends once, shows a spinner and stops on ${fails ? 'failure' : 'success'}`, async () => {
         const held = Promise.withResolvers<void>();
@@ -1397,17 +1449,6 @@ describe('SessionTerminalDeck waiting actions (B5-24)', () => {
               return { closed: true, id: FIRST };
             },
             writeClipboard: wait,
-            ...(kind === 'end'
-              ? {
-                  quarantines: async () => ({
-                    quarantines: [{ key: FIRST, until: '2027-01-01T00:00:00.000Z' as Instant }],
-                  }),
-                  endQuarantine: async () => {
-                    await wait();
-                    return { ended: true };
-                  },
-                }
-              : {}),
           },
         );
         const page = mount(
@@ -1436,10 +1477,8 @@ describe('SessionTerminalDeck waiting actions (B5-24)', () => {
                     ? 'Copy selection'
                     : 'Close terminal process';
           const control =
-            kind === 'empty-create' || kind === 'end'
-              ? page.root
-                  .findAll(node => node.type === 'button')
-                  .find(node => textOf(node) === (kind === 'end' ? 'End quarantine' : 'New terminal'))
+            kind === 'empty-create'
+              ? page.root.findAll(node => node.type === 'button').find(node => textOf(node) === 'New terminal')
               : buttonNamed(page, label);
           if (control === undefined) throw new Error(`missing ${kind} control`);
           let prevented = 0;
@@ -1486,121 +1525,17 @@ describe('SessionTerminalDeck waiting actions (B5-24)', () => {
   }
 });
 
-describe('SessionTerminalDeck quarantine', () => {
-  const until = '2026-10-30T10:02:00.000Z' as Instant;
-
-  /** The button whose visible text is `label` — these two are worded, not icon buttons. */
-  const textButton = (page: Rendered, label: string) =>
-    page.root.findAll(node => node.type === 'button').find(node => textOf(node) === label);
-
-  const pressText = (page: Rendered, label: string): void => {
-    const button = textButton(page, label);
-    if (button === undefined) throw new Error(`no "${label}" button`);
-    (button.props as { onClick: () => void }).onClick();
-  };
-
-  const quarantinedDeck = (key: string) => {
-    const ended: string[] = [];
-    let held = [{ key, until }];
-    const deck = fakeDeck(async () => terminalListing([terminalView(FIRST, { name: 'dev' })]), {
-      quarantines: async () => ({ quarantines: held }),
-      endQuarantine: async (_daemon, _scope, ended_key) => {
-        ended.push(ended_key);
-        held = [];
-        return { ended: true };
-      },
-    });
-    return { deck, ended };
-  };
-
-  test('offers both choices when the open terminal is quarantined, by its name or its id', async () => {
-    for (const key of ['dev', FIRST]) {
-      const { deck } = quarantinedDeck(key);
-      const page = mount(
-        <SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />,
-      );
-      await settle();
-      expect(textButton(page, 'Show anyway')).toBeDefined();
-      expect(textButton(page, 'End quarantine')).toBeDefined();
-      expect(json(page)).toContain('hidden from the ferret');
-      run(() => page.unmount());
-    }
-  });
-
-  test('shows nothing about a quarantine on another terminal, or none at all', async () => {
-    const { deck } = quarantinedDeck('someone-else');
-    const page = mount(<SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />);
-    await settle();
-    expect(textButton(page, 'Show anyway')).toBeUndefined();
-    expect(textButton(page, 'End quarantine')).toBeUndefined();
-    run(() => page.unmount());
-  });
-
-  test('"Show anyway" reconnects only this viewer with reveal on, and offers it once', async () => {
-    const { deck } = quarantinedDeck('dev');
-    const page = mount(<SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />);
-    await settle();
-    expect(deck.reveals).toEqual([false]);
-
-    run(() => pressText(page, 'Show anyway'));
-    await settle();
-    expect(deck.reveals).toEqual([false, true]);
-    expect(deck.sockets[0]?.closes[0]?.code).toBe(1000);
-    expect(textButton(page, 'Show anyway')).toBeUndefined();
-    expect(textButton(page, 'End quarantine')).toBeDefined();
-    run(() => page.unmount());
-  });
-
-  test('"End quarantine" posts the end route for the listed key, then reconnects without reveal', async () => {
-    const { deck, ended } = quarantinedDeck('dev');
+describe('SessionTerminalDeck has no quarantine controls (owner 2026-12-17: the lock is gone)', () => {
+  test('reads no quarantine list and offers neither "Show anyway" nor "End quarantine"', async () => {
+    const deck = fakeDeck(async () => terminalListing([terminalView(FIRST)]));
     const page = mount(<SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />);
     await settle();
 
-    await runAsync(async () => {
-      pressText(page, 'End quarantine');
-      await Promise.resolve();
-    });
-    await settle();
-    expect(ended).toEqual(['dev']);
-    expect(deck.reveals).toEqual([false, false]);
-    expect(deck.sockets).toHaveLength(2);
-    expect(textButton(page, 'End quarantine')).toBeUndefined();
+    const labels = page.root.findAll(node => node.type === 'button').map(node => textOf(node));
+    expect(labels).not.toContain('Show anyway');
+    expect(labels).not.toContain('End quarantine');
+    expect(json(page)).not.toContain('data-quarantine');
+    expect(Object.keys(deck.dependencies)).not.toContain('quarantines');
     run(() => page.unmount());
   });
-
-  test('says so and keeps the quarantine when the daemon refuses to end it', async () => {
-    const { deck } = quarantinedDeck('dev');
-    deck.dependencies.endQuarantine = async () => {
-      throw new DaemonCallError(403, 'forbidden', 'only the owner can end a quarantine');
-    };
-    const page = mount(<SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />);
-    await settle();
-    await runAsync(async () => {
-      pressText(page, 'End quarantine');
-      await Promise.resolve();
-    });
-    await settle();
-    expect(json(page)).toContain('only the owner can end a quarantine');
-    expect(textButton(page, 'End quarantine')).toBeDefined();
-    expect(deck.sockets).toHaveLength(1);
-    run(() => page.unmount());
-  });
-
-  test('stops reading quarantines when the deck goes away', async () => {
-    let reads = 0;
-    const deck = fakeDeck(async () => terminalListing([terminalView(FIRST)]), {
-      quarantines: async () => {
-        reads += 1;
-        return { quarantines: [] };
-      },
-    });
-    const page = mount(<SessionTerminalDeck connection={alpha} dependencies={deck.dependencies} scope={scopeAlpha} />);
-    await settle();
-    expect(reads).toBe(1);
-    run(() => page.unmount());
-    await runAsync(async () => {
-      await new Promise(resolve => setTimeout(resolve, 5_200));
-    });
-    expect(reads).toBe(1);
-  }, 15_000);
 });

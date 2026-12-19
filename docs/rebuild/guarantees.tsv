@@ -397,15 +397,15 @@ I72	kept	vault	terminals	`conflict` error	input-requests	I72
 I73	kept	vault	terminals	behaviour as written	input-requests	I73
 I74	kept	kernel	vault	`ApiResponse.late`, `finalised`	input-requests	I74
 I75	kept	kernel	connections	per-frame permit	input-requests	I75
-I76	kept	vault	terminals	behaviour as written	input-requests	I76
-I77	kept	vault	terminals	`?reveal=1`, `input.quarantine_revealed`	input-requests	I77
-I78	kept	vault	terminals	`POST .../input-quarantines/:key/end`, `input.quarantine_ended`	input-requests	I78
-I79	kept	vault	terminals	behaviour as written	input-requests	I79
-I80	kept	vault	terminals	behaviour as written	input-requests	I80
-I81	kept	vault	terminals	`unresolved`	input-requests	I81
-I82	kept	vault	terminals	`surface.input_quarantined`, `surface.input_quarantine_ended`	input-requests	I82
-I83	kept	vault	terminals	behaviour as written	input-requests	I83
-I84	kept	vault	terminals	behaviour as written	input-requests	I84
+I76	removed	vault	-	-	input-requests	-
+I77	removed	vault	-	-	input-requests	-
+I78	removed	vault	-	-	input-requests	-
+I79	removed	vault	-	-	input-requests	-
+I80	removed	vault	-	-	input-requests	-
+I81	removed	vault	-	-	input-requests	-
+I82	removed	vault	-	-	input-requests	-
+I83	removed	vault	-	-	input-requests	-
+I84	removed	vault	-	-	input-requests	-
 I85	kept	vault	terminals	behaviour as written	input-requests	I85
 I86	kept	vault	-	`lock.ts`, `InputHoldSchema`, `lockSeconds`	input-requests	I86
 I87	kept	vault	-	`hidden-terminal`	input-requests	I87
@@ -437,8 +437,8 @@ I112	kept	browsers	vault	`GET .../input-requests/:id/shot`, `request.pictured`	i
 I113	kept	browsers	vault	`DOM.describeNode`	input-requests	I113
 I114	kept	browsers	vault	`covered`	input-requests	I114
 I115	kept	browsers	vault	`inputType`, `Input.insertText`	input-requests	I115
-I116	kept	vault	browsers	`INPUT_QUARANTINE_SECONDS`	input-requests	I116
-I117	kept	vault	browsers	behaviour as written	input-requests	I117
+I116	kept	browsers	vault	`INPUT_QUARANTINE_SECONDS`	input-requests	I116
+I117	kept	browsers	vault	behaviour as written	input-requests	I117
 I118	kept	browsers	vault	behaviour as written	input-requests	I118
 I119	kept	browsers	vault	behaviour as written	input-requests	I119
 I120	kept	browsers	vault	behaviour as written	input-requests	I120
