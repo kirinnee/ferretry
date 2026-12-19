@@ -4,15 +4,21 @@ import { NARROW, USE } from '../../../../contract/index.ts';
 import {
   DEFAULT_CAPABILITY_GRANTS,
   DeviceGrantService,
+  DeviceUnlockService,
   decideCapability,
   type GrantAuditEntry,
 } from '../../../../daemon/lib/grants/index.ts';
-import { type PairingSubsystem, pairingRoutes } from '../../../../daemon/lib/routes/pairing.ts';
+import {
+  type DeviceUnlockSubsystem,
+  type PairingSubsystem,
+  pairingRoutes,
+} from '../../../../daemon/lib/routes/pairing.ts';
 import {
   type ApiRoute,
   type CapabilityGrants,
   capabilityNamed,
   type DaemonId,
+  type DeviceForm,
   FULL_DEVICE_GRANTS,
   LIMITED_DEVICE_GRANTS,
   type PairedDevice,
@@ -73,13 +79,16 @@ class FakePairing implements PairingSubsystem {
 
   /** What each mint asked a redeeming device to hold. */
   readonly grantSets: PairingGrantSet[] = [];
+  /** What each mint said the redeeming device is. */
+  readonly forms: DeviceForm[] = [];
 
   /** What each mint registers: a device, or a worker. */
   readonly kinds: string[] = [];
 
-  mint(grants: PairingGrantSet, kind: 'device' | 'worker' = 'device'): PairingCodeMintResponse {
+  mint(grants: PairingGrantSet, form: DeviceForm, kind: 'device' | 'worker' = 'device'): PairingCodeMintResponse {
     this.mints += 1;
     this.grantSets.push(grants);
+    this.forms.push(form);
     this.kinds.push(kind);
     return minted;
   }
@@ -135,6 +144,7 @@ function mount(
     [deviceTwoId, LIMITED_DEVICE_GRANTS],
   ]),
   audit: GrantAuditEntry[] = [],
+  unlocks: Map<string, { form: DeviceForm; unlock: boolean }> = new Map(),
 ): readonly ApiRoute[] {
   const daemonWide = { ...DEFAULT_CAPABILITY_GRANTS, pairing: { use: allow, configure: allow } };
   return pairingRoutes(
@@ -158,6 +168,24 @@ function mount(
       },
       clock: { nowMs: () => 1_700_000_000_000 },
       clientName: 'fy',
+    }),
+    new DeviceUnlockService({
+      devices: {
+        deviceUnlock: id => unlocks.get(id)?.unlock,
+        deviceForm: id => unlocks.get(id)?.form,
+        setDeviceUnlock: async (id, form, unlock) => {
+          if (!unlocks.has(id)) return false;
+          unlocks.set(id, { form, unlock });
+          return true;
+        },
+      },
+      audit: {
+        record: async entry => {
+          audit.push(entry);
+        },
+        recent: async () => ({ entries: [], unreadable: 0, truncated: false }),
+      },
+      clock: { nowMs: () => 1_700_000_000_000 },
     }),
   );
 }
@@ -294,6 +322,7 @@ describe('pairing routes as declared (the boundary Gate enforces)', () => {
         'GET /v1/pair/devices',
         'GET /v1/pair/identity',
         'PATCH /v1/pair/devices/:deviceId/grants',
+        'PATCH /v1/pair/devices/:deviceId/unlock',
         'POST /v1/pair/code',
       ].sort(),
     );
@@ -864,6 +893,167 @@ describe('adding a device always wants a passkey proved for it', () => {
   });
 });
 
+describe('the form a code is minted for (owner ruling 2026-12-17)', () => {
+  const mintWith = async (body: unknown) => {
+    const subject = new FakePairing();
+    const response = await respond(mount(subject), 'POST /v1/pair/code', {
+      ...fromDevice(undefined, PASSKEY_CONFIRMED),
+      ...(body === undefined ? {} : { body: JSON.stringify(body) }),
+    });
+    return { subject, response };
+  };
+
+  it('should mint a laptop (unlock on) when the minter says nothing, and what the minter says otherwise', async () => {
+    const plain = await mintWith(undefined);
+    const phone = await mintWith({ form: 'phone' });
+    const laptop = await mintWith({ grants: 'limited', form: 'laptop' });
+
+    should([plain.response.status, phone.response.status, laptop.response.status]).deepEqual([201, 201, 201]);
+    should(plain.subject.forms).deepEqual(['laptop']);
+    should(phone.subject.forms).deepEqual(['phone']);
+    should(laptop.subject.forms).deepEqual(['laptop']);
+  });
+
+  it('should refuse a form that is not phone or laptop, and mint nothing', async () => {
+    const { subject, response } = await mintWith({ form: 'tablet' });
+
+    should(response.status).equal(400);
+    should(subject.mints).equal(0);
+  });
+});
+
+describe('changing one device’s unlock (owner ruling 2026-12-17)', () => {
+  const KEY = 'PATCH /v1/pair/devices/:deviceId/unlock';
+  const world = () => {
+    const audit: GrantAuditEntry[] = [];
+    const unlocks = new Map<string, { form: DeviceForm; unlock: boolean }>([
+      [deviceOneId, { form: 'laptop', unlock: true }],
+      [deviceTwoId, { form: 'phone', unlock: false }],
+    ]);
+    const routes = mount(new FakePairing(), true, undefined, audit, unlocks);
+    return { audit, unlocks, routes };
+  };
+  const patch = (target: string, body: unknown, over: CallOverrides): CallOverrides => ({
+    ...over,
+    params: { deviceId: target },
+    body: JSON.stringify(body),
+  });
+
+  it('should declare the route as a pairing.use narrowing in the manifest', () => {
+    should(declared(KEY).capability).deepEqual(NARROW.pairing);
+  });
+
+  it('should let the owner at the machine turn any device’s unlock off, with no passkey, and record it', async () => {
+    const { routes, unlocks, audit } = world();
+
+    const response = await respond(routes, KEY, patch(deviceOneId, { unlock: false }, atHost));
+
+    should(response.status).equal(200);
+    should(unlocks.get(deviceOneId)).deepEqual({ form: 'laptop', unlock: false });
+    should(audit.map(entry => entry.changes)).deepEqual([[`${deviceOneId}/unlock=off`, `${deviceOneId}/form=laptop`]]);
+  });
+
+  it('should let any paired device turn another device’s unlock ON, free: no passkey claimed', async () => {
+    const { routes, unlocks } = world();
+    const proof = oneFreshProof();
+
+    const response = await respond(
+      routes,
+      KEY,
+      patch(
+        deviceTwoId,
+        { unlock: true },
+        {
+          ...fromDevice(undefined, UNLOCKED_ONLY),
+          standing: { claimFreshStepUp: proof.claim },
+        },
+      ),
+    );
+
+    should(response.status).equal(200);
+    should(unlocks.get(deviceTwoId)?.unlock).equal(true);
+    should(proof.taken()).equal(0);
+  });
+
+  it('should let a device turn its OWN unlock off only with a passkey proved for widen-device, and take that proof once', async () => {
+    const { routes, unlocks } = world();
+
+    const unproved = await respond(
+      routes,
+      KEY,
+      patch(deviceOneId, { unlock: false }, fromDevice(undefined, UNLOCKED_ONLY)),
+    );
+    const stillOn = unlocks.get(deviceOneId)?.unlock;
+    const proof = oneFreshProof();
+    const proved = await respond(
+      routes,
+      KEY,
+      patch(
+        deviceOneId,
+        { unlock: false },
+        {
+          ...fromDevice(undefined, PASSKEY_CONFIRMED),
+          standing: { claimFreshStepUp: proof.claim },
+        },
+      ),
+    );
+
+    should(unproved.status).equal(403);
+    should(jsonBody(unproved)).containEql({ code: 'grant_step_up_required' });
+    should(jsonBody(unproved).demand).containEql({ act: 'widen-device' });
+    should(stillOn).equal(true);
+    should(proved.status).equal(200);
+    should(unlocks.get(deviceOneId)?.unlock).equal(false);
+    should(proof.taken()).equal(1);
+  });
+
+  it('should refuse a device lowering ANOTHER device’s unlock, even with a fresh passkey, and change nothing', async () => {
+    const { routes, unlocks } = world();
+    // Device two is a phone with the unlock off; make it a laptop so there is something to lower.
+    unlocks.set(deviceTwoId, { form: 'laptop', unlock: true });
+
+    const response = await respond(
+      routes,
+      KEY,
+      patch(deviceTwoId, { unlock: false }, fromDevice(undefined, PASSKEY_CONFIRMED)),
+    );
+
+    should(response.status).equal(403);
+    should(jsonBody(response)).containEql({ code: 'grant_forbidden' });
+    should(unlocks.get(deviceTwoId)?.unlock).equal(true);
+  });
+
+  it('should treat laptop → phone as a loosening, and phone → laptop as free', async () => {
+    const { routes, unlocks } = world();
+
+    const looser = await respond(
+      routes,
+      KEY,
+      patch(deviceOneId, { form: 'phone' }, fromDevice(undefined, UNLOCKED_ONLY)),
+    );
+    const tighter = await respond(
+      routes,
+      KEY,
+      patch(deviceTwoId, { form: 'laptop' }, fromDevice(undefined, UNLOCKED_ONLY)),
+    );
+
+    should(looser.status).equal(403);
+    should(unlocks.get(deviceOneId)).deepEqual({ form: 'laptop', unlock: true });
+    should(tighter.status).equal(200);
+    should(unlocks.get(deviceTwoId)).deepEqual({ form: 'laptop', unlock: true });
+  });
+
+  it('should answer 404 for a device that is gone, and 400 for a patch that changes nothing', async () => {
+    const { routes } = world();
+
+    const gone = await respond(routes, KEY, patch(`fy_device_id_${'f'.repeat(22)}`, { unlock: true }, atHost));
+    const empty = await respond(routes, KEY, patch(deviceOneId, {}, atHost));
+
+    should(gone.status).equal(404);
+    should(empty.status).equal(400);
+  });
+});
+
 describe('a pairing route reached without a presentation of its caller', () => {
   it('should refuse rather than guess who is asking, for the device list and for minting', async () => {
     // Arrange — Gate always stamps a presentation on these routes, so the handlers are asked directly without one.
@@ -1010,6 +1200,7 @@ describe('worker registration (W1: one passkey, from the app, never from a comma
         clock: { nowMs: () => 1_700_000_000_000 },
         clientName: 'fy',
       }),
+      {} as DeviceUnlockSubsystem,
     );
 
     const refused = await respond(routes, 'PATCH /v1/pair/devices/:deviceId/grants', {

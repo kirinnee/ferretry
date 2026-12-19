@@ -8,7 +8,11 @@ import {
   type DaemonId,
   DaemonIdSchema,
   DaemonNameSchema,
+  DEFAULT_DEVICE_FORM,
   DEVICE_IDLE_EXPIRY_DAYS,
+  type DeviceForm,
+  deviceUnlockOn,
+  formStartsUnlocked,
   FULL_DEVICE_GRANTS,
   HOSTED_APP_ORIGIN,
   LIMITED_DEVICE_GRANTS,
@@ -111,6 +115,10 @@ export interface PairingDeviceRecord {
    * or `LIMITED_DEVICE_GRANTS` (`fleet.use` only) when its code was minted `--limited`.
    */
   readonly grants: CapabilityGrants;
+  /** What the minter said this device is. Absent on a record from before it was kept: read as `laptop`. */
+  readonly form?: DeviceForm;
+  /** Whether the machine asks this device to unlock with a passkey. ABSENT READS AS ON (owner ruling 2026-12-17). */
+  readonly unlock?: boolean;
   /**
    * When `publicKey` replaced an earlier key (`docs/design/zero-trust.md` B6). Absent until the first
    * rotation, when the key's age is counted from `createdAt`.
@@ -136,6 +144,8 @@ export interface PairingDeviceStore {
   rotateKey(id: string, publicKey: string, keyRotatedAt: string): Promise<boolean>;
   /** Replaces one device's grants, reporting whether the device was still there to change. */
   setGrants(id: string, grants: CapabilityGrants): Promise<boolean>;
+  /** Replaces one device's form and unlock, reporting whether the device was still there to change. */
+  setUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean>;
 }
 
 /**
@@ -227,6 +237,8 @@ interface ActivePairing {
    * so the link carries nothing extra and a redemption cannot ask for more than was minted.
    */
   readonly grants: PairingMintGrants;
+  /** What the redeeming device is — chosen at the mint, held here with the code, NEVER read from the device (untrusted). Meaningless for a worker, which has no form and is never written one. */
+  readonly form: DeviceForm;
   /** What redeeming registers: fixed at the mint, like `grants`, so a redemption cannot ask for a different record. */
   readonly kind: PairingKind;
   attempts: number;
@@ -526,7 +538,11 @@ export class PairingService {
    * device already paired. The code itself is single-use and
    * short-lived, so there is no machine-level precondition left for this method to check.
    */
-  mint(grants: PairingGrantSet = 'full', kind: PairingKind = 'device'): PairingCodeMintResponse {
+  mint(
+    grants: PairingGrantSet = 'full',
+    form: DeviceForm = DEFAULT_DEVICE_FORM,
+    kind: PairingKind = 'device',
+  ): PairingCodeMintResponse {
     // A worker holds nothing, and the code says so: whatever set was named beside that kind is not carried.
     const minted: PairingMintGrants = kind === 'worker' ? 'none' : grants;
     if (this.active !== undefined) this.expire(this.active);
@@ -550,6 +566,7 @@ export class PairingService {
       relayAttempts: 0,
       relayClosed: false,
       grants: minted,
+      form,
       kind,
     };
     this.observations.set(pairingId, { pairingId, status: 'pending', expiresAt });
@@ -563,6 +580,9 @@ export class PairingService {
       daemonName: this.daemonName,
       ...this.#link(code),
       grants: minted,
+      // A worker has no form, and neither has a host (not a device: no record, no unlock): nothing is promised to the
+      // caller that no record will hold.
+      ...(kind === 'worker' || minted === 'host' ? {} : { form }),
       kind,
     });
   }
@@ -664,6 +684,8 @@ export class PairingService {
         lastSeenAt: instant(lastSeenMs),
         idleExpiresAt: instant(lastSeenMs + this.#idleExpiryMs()),
         grants: record.grants,
+        form: record.form ?? DEFAULT_DEVICE_FORM,
+        unlock: deviceUnlockOn(record),
         ...(record.pairedOver === undefined ? {} : { pairedOver: record.pairedOver }),
       });
     });
@@ -801,6 +823,33 @@ export class PairingService {
    */
   deviceGrants(id: string): CapabilityGrants | undefined {
     return this.options.credentials.get(id)?.grants;
+  }
+
+  /**
+   * Whether the machine asks this device to unlock with a passkey, or nothing for a device that is unknown or revoked.
+   * A record from before the field was kept asks (owner ruling 2026-12-17). Read from the LIVE registry, synchronously.
+   */
+  deviceUnlock(id: string): boolean | undefined {
+    const record = this.options.credentials.get(id);
+    return record === undefined ? undefined : deviceUnlockOn(record);
+  }
+
+  /** One device's form, or nothing for a device that is unknown or revoked. */
+  deviceForm(id: string): DeviceForm | undefined {
+    const record = this.options.credentials.get(id);
+    return record === undefined ? undefined : (record.form ?? DEFAULT_DEVICE_FORM);
+  }
+
+  /**
+   * Replaces one device's form and unlock: the document first, then the live registry (the order
+   * {@link setDeviceGrants} keeps). Who may make the change is decided by the caller; this only records it.
+   */
+  async setDeviceUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean> {
+    if (this.options.credentials.get(id) === undefined) return false;
+    if (!(await this.options.devices.setUnlock(id, form, unlock))) return false;
+    const latest = this.options.credentials.get(id);
+    if (latest !== undefined) this.options.credentials.refresh({ ...latest, form, unlock });
+    return true;
   }
 
   /**
@@ -982,13 +1031,16 @@ export class PairingService {
       publicKey,
       // Full access behind the unlock, by default (owner decision 2026-10-14): the device can do nothing
       // until it unlocks, and then anything its grants allow. A `--limited` code narrows it to the fleet.
-      // A WORKER's code says `none` and gets every grant OFF, which no later patch may change (`isWorker`).
-      grants:
-        active.kind === 'worker'
-          ? NO_DEVICE_GRANTS
-          : active.grants === 'limited'
-            ? LIMITED_DEVICE_GRANTS
-            : FULL_DEVICE_GRANTS,
+      // A WORKER's code says `none` and gets every grant OFF, which no later patch may change (`isWorker`), and no form
+      // or unlock (it has no screen to unlock). A device's form is the minter's word, never the device's: a phone starts
+      // with the unlock off, a laptop with it on (owner ruling 2026-12-17).
+      ...(active.kind === 'worker'
+        ? { grants: NO_DEVICE_GRANTS }
+        : {
+            grants: active.grants === 'limited' ? LIMITED_DEVICE_GRANTS : FULL_DEVICE_GRANTS,
+            form: active.form,
+            unlock: formStartsUnlocked(active.form),
+          }),
     };
 
     try {

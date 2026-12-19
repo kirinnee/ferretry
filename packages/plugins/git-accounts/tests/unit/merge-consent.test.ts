@@ -208,6 +208,32 @@ describe('a lead merges only on the owner’s grant or yes, and a helper never m
     expect(w.store.asks.size).toBe(0);
   });
 
+  test('a lead with the owner’s grant may push the default branch; every other case may not', async () => {
+    const w = world();
+    expect(await w.consent.mayPushDefault('ferret-1', PROJECT)).toBe(false);
+    await w.grant();
+    expect(await w.consent.mayPushDefault('ferret-1', PROJECT)).toBe(true);
+    // The grant is for one project and one ferret.
+    expect(await w.consent.mayPushDefault('ferret-1', '00000000-0000-4000-8000-000000000002')).toBe(false);
+    expect(await w.consent.mayPushDefault('ferret-2', PROJECT)).toBe(false);
+    // `never` outranks a grant, a helper is never allowed, and a ferret Ferrets cannot place is not a lead.
+    w.setting = 'never';
+    expect(await w.consent.mayPushDefault('ferret-1', PROJECT)).toBe(false);
+    w.setting = 'ask';
+    w.lineage = { kind: 'helper', lead: 'jonas' };
+    expect(await w.consent.mayPushDefault('ferret-1', PROJECT)).toBe(false);
+    w.lineage = { kind: 'unknown' };
+    expect(await w.consent.mayPushDefault('ferret-1', PROJECT)).toBe(false);
+  });
+
+  test('a push whose grant cannot be read is not allowed', async () => {
+    const w = world();
+    await w.grant();
+    // The project's settings cannot be read: every doubt is "no".
+    w.setting = Promise.reject(new Error('projects down')) as never;
+    expect(await w.consent.mayPushDefault('ferret-1', PROJECT)).toBe(false);
+  });
+
   test('a ferret Ferrets cannot place is not read as a lead', async () => {
     const w = world();
     await w.grant();
@@ -532,6 +558,8 @@ function ferretRunner(
     run?: () => Promise<{ exitCode: number; stdout: string; stderr: string }>;
     /** Runs while an audit record is being written: the window between the last consent check and the send. */
     duringAudit?: (event: string) => Promise<void>;
+    /** The project's repo order (`PullsApi.mergeOrder`): the sentence for a held pull request, `undefined` for a free one. */
+    order?: (repo: { owner: string; name: string }, number: number) => Promise<string | undefined>;
   } = {},
 ) {
   const ran: string[][] = [];
@@ -566,6 +594,7 @@ function ferretRunner(
       },
     },
     consent: w.consent,
+    ...(options.order === undefined ? {} : { mergeOrder: options.order }),
     poke: async request => {
       poked.push(request);
     },
@@ -886,6 +915,54 @@ describe('Ferretry’s gh in front of a ferret’s merge', () => {
       outcome: 'succeeded',
       detail: { consent: 'session-grant', consentRef: 'ferret-1', repo: 'acme/app' },
     });
+  });
+
+  test('a pull request that waits for an earlier repo’s PR is refused with the sentence naming it, even with the owner’s grant, and nothing runs', async () => {
+    const w = world();
+    await w.grant();
+    const asked: unknown[] = [];
+    const gh = ferretRunner(w, {
+      order: async (repo, number) => {
+        asked.push([repo, number]);
+        return 'Not yet: this pull request ships after acme/argon#12 (the project’s repo order). Merge that one first.';
+      },
+    });
+    for (const argv of [
+      ['pr', 'merge', '12', '--squash'],
+      ['pr', 'merge', 'feature', '--squash'],
+    ]) {
+      expect(await gh.ferret(argv)).toEqual({
+        refused: expect.stringContaining('acme/argon#12'),
+      });
+    }
+    expect(asked[0]).toEqual([{ owner: 'acme', name: 'app' }, 12]);
+    expect(gh.ran).toEqual([]);
+    expect(gh.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
+    // The owner's question was never raised for a pull request that must wait.
+    expect(w.store.asks.size).toBe(0);
+  });
+
+  test('a board that cannot be read is no yes: the merge is refused and nothing runs', async () => {
+    const w = world();
+    await w.grant();
+    const gh = ferretRunner(w, {
+      order: async () => {
+        throw new Error('board down');
+      },
+    });
+    expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({
+      refused: expect.stringContaining('repo order'),
+    });
+    expect(gh.ran).toEqual([]);
+    expect(gh.audits.at(-1)).toMatchObject({ outcome: 'refused', detail: { reason: 'repo-order' } });
+  });
+
+  test('a pull request nothing holds back merges on the grant as before', async () => {
+    const w = world();
+    await w.grant();
+    const gh = ferretRunner(w, { order: async () => undefined });
+    expect(await gh.ferret(['pr', 'merge', '12', '--squash'])).toMatchObject({ exitCode: 0 });
+    expect(gh.ran).toHaveLength(1);
   });
 
   test('a merge the tool ran pokes the repository (P10); a refused one pokes nothing', async () => {

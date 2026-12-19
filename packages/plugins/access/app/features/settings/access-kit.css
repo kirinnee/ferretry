@@ -409,6 +409,15 @@
   .fy-acc [data-setting-controls] [role='radiogroup'] > label {
     flex: 1 1 5.5rem;
   }
+  /* "Phone | Laptop" is two short words: it stays ONE row at any width (the settings sweep refuses a stack of two), where the
+     wrapping rule above is for longer or more numerous choices. */
+  .fy-acc [data-pair-form] [role='radiogroup'] {
+    flex-wrap: nowrap;
+  }
+  .fy-acc [data-pair-form] [role='radiogroup'] > label {
+    flex: 1 1 auto;
+    min-width: max-content;
+  }
 }
 @container fy-acc (min-width: 560px) {
   .fy-acc [data-setting-row] > div:first-child > span:first-child {

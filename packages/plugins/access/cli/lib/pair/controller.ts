@@ -1,4 +1,5 @@
 import {
+  type DeviceForm,
   invitationRedeemableByAnotherDevice,
   pairingCodeTtlSeconds,
   type PairingCodeMintResponse,
@@ -64,12 +65,15 @@ export interface PairOptions {
   readonly open?: boolean;
   /** Mint a code whose device can only read the fleet and chat — `fy pair --limited`. */
   readonly limited?: boolean;
-  /** Mint a code that pairs a Tail host, not a device — `fy pair --host`. */
+  /** Mint a code that pairs a Tail host, not a device — `fy pair --host`. A host has no form: `--phone`/`--laptop` do not apply to it. */
   readonly host?: boolean;
+  /** What the device is — `fy pair --phone|--laptop`. Absent says nothing, and the daemon reads a laptop (unlock on). */
+  readonly form?: DeviceForm;
   /**
    * Register a worker machine — `fy pair --worker`. The daemon REFUSES it from the host's admin token, with the sentence
    * that names the app; the flag exists so the refusal is that sentence and not "unknown flag". It wins over `--host`: a
-   * worker code is never a host code.
+   * worker code is never a host code. A worker has no form, so `--worker` beside `--phone`/`--laptop` is sent as written
+   * and the daemon refuses the pair.
    */
   readonly worker?: boolean;
 }
@@ -113,7 +117,11 @@ export class PairController {
     // First, before anything can fail: a pairing that cannot reach its daemon should still leave the host clean.
     await this.deps.redirectSweeper.sweep();
     const requestedGrants = options.host === true ? 'host' : options.limited === true ? 'limited' : 'full';
-    const mint = await this.deps.gateway.mint(requestedGrants, options.worker === true ? 'worker' : 'device');
+    const mint = await this.deps.gateway.mint(
+      requestedGrants,
+      options.form,
+      options.worker === true ? 'worker' : 'device',
+    );
     const remainingMs = this.#lifespan(mint);
     if (options.host === true && options.worker !== true) return await this.#pairHost(mint, remainingMs, options);
     const outcome = pairingMintOutcome(mint);

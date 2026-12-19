@@ -43,8 +43,12 @@ describe('the attributes of a value field', () => {
     expect(fieldAttributes('private', true).type).toBe('text');
   });
 
-  it('shows a code and a plain value as they are typed', () => {
-    expect(fieldAttributes('code', false)).toEqual({ type: 'text', autoComplete: 'one-time-code' });
+  it('shows a code as it is typed on a number pad, and a plain value as it is', () => {
+    expect(fieldAttributes('code', false)).toEqual({
+      type: 'text',
+      autoComplete: 'one-time-code',
+      inputMode: 'numeric',
+    });
     expect(fieldAttributes('plain', false)).toEqual({ type: 'text', autoComplete: 'off' });
   });
 });

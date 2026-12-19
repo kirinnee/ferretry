@@ -204,6 +204,22 @@ export class WebhookService {
   }
 
   /**
+   * A project's repository list changed (a scan, a move, a repository added or removed): every hook whose repository is no
+   * longer one of its project's comes down, so no hook outlives the repository that asked for it. A project the list does
+   * not name is left to the removal event; an unreadable list retires nothing.
+   */
+  async retireUnlisted(): Promise<void> {
+    const [projects, accounts] = await Promise.all([this.deps.projects(), this.deps.accounts()]);
+    const held = new Map(
+      projects.map(project => [project.id as string, reposOf(project, accounts).map(ref => ref.repo)] as const),
+    );
+    await this.retireWhere(hook => {
+      const repos = held.get(hook.project);
+      return repos !== undefined && !repos.some(repo => same({ owner: repo.owner, repo: repo.name }, hook));
+    });
+  }
+
+  /**
    * An account is being disconnected and its token still exists: its hooks come down NOW. Returns the hooks GitHub would not
    * delete (named with where to delete them), which the disconnect tells the person. Their records stay and are retried.
    */

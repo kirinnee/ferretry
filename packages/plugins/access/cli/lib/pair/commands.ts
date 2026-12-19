@@ -1,5 +1,6 @@
 import type { TerminalIo, VerbHandler } from '@ferretry/kernel/manifest';
 import { type ExitStatus, type VerbShape, verbHandler } from '../../shell.ts';
+import type { DeviceForm } from '../../../contract/index.ts';
 import type { PairController, PairOptions } from './controller.ts';
 
 /** The help overview. */
@@ -19,9 +20,11 @@ on a host whose operator did not ask for one is a side effect nobody
 consented to, and on a headless box it is worse than useless. If the host
 cannot open a browser, the QR and the link above are untouched.
 
-A newly paired device can do anything on this machine — once it unlocks it
-with its passkey. It can do nothing at all before that, and each unlock lasts
-the machine's unlock period (8 hours unless you changed it). --limited pairs a
+Say what the device is: --phone or --laptop (the default is --laptop). A newly
+paired device can do anything on this machine. A laptop can do nothing until it
+unlocks it with its passkey, and each unlock lasts the machine's unlock period
+(8 hours unless you changed it). A phone is asked for no unlock: its own screen
+lock is the check. Change it later for one device in Settings › Devices. --limited pairs a
 device that can only read the fleet and chat with sessions; widen it later with
 \`${bin} device grant\`. Nothing about either is in the QR or the link; the daemon
 holds it with the code.
@@ -36,6 +39,8 @@ export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
   ['--no-wait', 'print the code and exit instead of staying to report the scan'],
   ['--limited', 'give the new device read-and-chat only, instead of full access behind its unlock'],
   ['--host', 'pair a Tail host on another machine (it may link and nothing else) with a code to type there'],
+  ['--phone', 'the device is a phone: it is asked for no machine unlock, its own screen lock is the check'],
+  ['--laptop', 'the device is a laptop: it unlocks with a passkey first (the default)'],
   ['--worker', 'register a worker machine — refused here: it is done from the app, with your passkey'],
   ['--open', "open the pairing link in this host's browser — for when the daemon and the browser are the same machine"],
 ];
@@ -47,7 +52,7 @@ export const PAIR_OPTIONS_HELP: readonly (readonly [string, string])[] = [
 const PAIR_SHAPE: VerbShape = {
   command: 'pair',
   args: [],
-  switches: ['large', 'no-wait', 'limited', 'open', 'host', 'worker'],
+  switches: ['large', 'no-wait', 'limited', 'open', 'host', 'phone', 'laptop', 'worker'],
 };
 
 /** The flags as `PairController` reads them: `wait` is `false` only for `--no-wait`. */
@@ -59,11 +64,14 @@ function pairOptions(switches: Readonly<Record<string, boolean>>): PairOptions {
     limited?: boolean;
     host?: boolean;
     worker?: boolean;
+    form?: DeviceForm;
   } = {};
   for (const name of ['wait', 'large', 'open', 'limited', 'host', 'worker'] as const) {
     const value = switches[name];
     if (value !== undefined) options[name] = value;
   }
+  if (switches.phone === true) options.form = 'phone';
+  if (switches.laptop === true) options.form = 'laptop';
   return options;
 }
 
@@ -73,6 +81,18 @@ function pairOptions(switches: Readonly<Record<string, boolean>>): PairOptions {
  */
 export function pairVerb(controller: () => PairController, io: Pick<TerminalIo, 'err'>, exit: ExitStatus): VerbHandler {
   return verbHandler(io, exit, PAIR_SHAPE, async ({ switches }) => {
+    if (switches.phone === true && switches.laptop === true) {
+      io.err('--phone and --laptop name different devices: pick one.\n');
+      exit.setExitCode(1);
+      return;
+    }
+    // A host code pairs a Tail host, which is not a device: it has no form and no unlock, so there is nothing for
+    // --phone or --laptop to say. (With --worker, the worker wins and the daemon refuses the form beside it.)
+    if (switches.host === true && switches.worker !== true && (switches.phone === true || switches.laptop === true)) {
+      io.err('--host pairs a Tail host, which is not a device: --phone and --laptop do not apply to it.\n');
+      exit.setExitCode(1);
+      return;
+    }
     await controller().pair(pairOptions(switches));
   });
 }

@@ -153,6 +153,18 @@ describe('pair --host', () => {
     // Assert
     should(gateway.mintedWith).eql(['host']);
   });
+
+  it('should refuse --phone or --laptop beside --host and mint nothing: a host is not a device', async () => {
+    for (const flag of ['--phone', '--laptop']) {
+      // Arrange + Act
+      const { code, errors, gateway } = run(['--host', flag, '--no-wait']);
+
+      // Assert
+      should(await code).equal(1);
+      should(errors.join('')).containEql('not a device');
+      should(gateway.minted).equal(0);
+    }
+  });
 });
 
 describe('pair --host --worker', () => {
@@ -163,6 +175,46 @@ describe('pair --host --worker', () => {
 
     // Assert
     should(gateway.mintedKinds).eql(['worker']);
+  });
+
+  it('should send a form beside --host --worker as written, so the daemon refuses it', async () => {
+    // Arrange + Act
+    const { code, gateway } = run(['--host', '--worker', '--phone', '--no-wait']);
+    await code;
+
+    // Assert
+    should(gateway.mintedKinds).eql(['worker']);
+    should(gateway.mintedForm).eql(['phone']);
+  });
+});
+
+describe('pair --phone | --laptop', () => {
+  it('should say nothing about the form unless asked, so the daemon reads a laptop', async () => {
+    const { code, gateway } = run(['--no-wait']);
+    await code;
+    should(gateway.mintedForm).eql([undefined]);
+  });
+
+  it('should mint a phone under --phone and a laptop under --laptop', async () => {
+    const phone = run(['--phone', '--no-wait']);
+    await phone.code;
+    const laptop = run(['--laptop', '--no-wait']);
+    await laptop.code;
+    should(phone.gateway.mintedForm).eql(['phone']);
+    should(laptop.gateway.mintedForm).eql(['laptop']);
+  });
+
+  it('should refuse both flags at once and mint nothing', async () => {
+    const { code, errors, gateway } = run(['--phone', '--laptop', '--no-wait']);
+    should(await code).equal(1);
+    should(errors.join('')).containEql('pick one');
+    should(gateway.minted).equal(0);
+  });
+
+  it('should name both flags and the default in the help', () => {
+    const text = help('foo').replace(/\s+/gu, ' ');
+    should(text).containEql('--phone');
+    should(text).containEql('--laptop (the default is --laptop)');
   });
 });
 
