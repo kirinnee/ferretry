@@ -28,6 +28,7 @@ import {
   UNFILED_PROJECT_ID,
 } from '../../../contract/index.ts';
 import type { BoardDiagnostics } from '../board/index.ts';
+import { type ArchivedBoards, isArchivedBoard } from '../board/archived.ts';
 import { isRefilable, PROJECT_REMOTES_TTL_MS, type RefileTarget, refileTargets, repoKey } from './plan.ts';
 import type { ProjectFolders, WatchedBoard, WatcherClock, WorkingCopies } from './ports.ts';
 
@@ -56,6 +57,7 @@ interface TargetLanes {
 }
 
 export interface UnfiledRefilerPorts {
+  readonly archived?: ArchivedBoards;
   readonly board: Pick<WatchedBoard, 'snapshot' | 'act'>;
   readonly sessions: FerretBoards;
   /** The target's lanes, and the inferred proposal for a project that has none (`InferredLaneProposer`). */
@@ -175,6 +177,7 @@ export class UnfiledRefiler {
    */
   private async refile(target: RefileTarget): Promise<boolean> {
     try {
+      if (await isArchivedBoard(this.ports.archived, target.projectId)) return false;
       if (!(await this.hasLanes(target))) return false;
       await this.ports.board.act(
         target.card.id,

@@ -54,7 +54,6 @@ describe.skipIf(tmux === null)('the token inside a real tmux pane', () => {
       tokenLogin: true,
       home: join(fixture, 'home'),
       permissionMode: 'auto',
-      hasMcp: false,
       conversation: { kind: 'new', id: 'c-1' },
     });
     const quoted = argv.map(word => `'${word.replaceAll("'", "'\\''")}'`).join(' ');
