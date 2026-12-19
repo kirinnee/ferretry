@@ -13,17 +13,19 @@ function Dialog({
   onClose,
   autoFocus = true,
   label = 'Dialog',
+  keepMounted = false,
 }: {
   open: boolean;
   onClose: () => void;
   autoFocus?: boolean;
   label?: string;
+  keepMounted?: boolean;
 }) {
   const ref = useRef<HTMLDivElement | null>(null);
   const { onKeyDown } = useDialogFocus(open, ref, onClose, { autoFocus });
-  if (!open) return null;
+  if (!open && !keepMounted) return null;
   return (
-    <div ref={ref} role="dialog" aria-label={label} tabIndex={-1} onKeyDown={onKeyDown}>
+    <div ref={ref} role="dialog" aria-label={label} tabIndex={-1} onKeyDown={onKeyDown} hidden={!open}>
       <button type="button">first</button>
       <button type="button">second</button>
     </div>
@@ -121,9 +123,11 @@ describe('useDialogFocus', () => {
     const under = await mount(<Dialog open onClose={() => closed.push('under')} label="Under" />);
     const over = await mount(<Dialog open onClose={() => closed.push('over')} label="Over" />);
 
-    await interact(() => pressKey(document, 'Escape'));
+    const escapeEvent = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
+    await interact(() => document.dispatchEvent(escapeEvent));
 
     expect(closed).toEqual(['over']);
+    expect(escapeEvent.defaultPrevented).toBe(true);
 
     await over.unmount();
     await interact(() => pressKey(document, 'Escape'));
@@ -224,6 +228,17 @@ describe('useDialogFocus', () => {
     opener.remove();
   });
 
+  it('restores the opener when a dialog stays mounted but becomes hidden', async () => {
+    const opener = document.createElement('button');
+    document.body.append(opener);
+    opener.focus();
+    const dialog = await mount(<Dialog open keepMounted onClose={() => {}} />);
+    await dialog.render(<Dialog open={false} keepMounted onClose={() => {}} />);
+    expect(document.activeElement).toBe(opener);
+    await dialog.unmount();
+    opener.remove();
+  });
+
   it('does not pull focus back from another surface that took it as this one closed', async () => {
     const opener = document.createElement('button');
     const other = document.createElement('input');
@@ -253,6 +268,36 @@ describe('useDialogFocus', () => {
 
     expect(document.activeElement).not.toBe(opener);
     await dialog.unmount();
+  });
+
+  it('hands the opener on when one dialog closes in the commit another opens, so the last one gives the focus back', async () => {
+    const opener = document.createElement('button');
+    document.body.appendChild(opener);
+    opener.focus();
+
+    const dialog = await mount(
+      <>
+        <Dialog open label="One" onClose={() => {}} />
+        <Dialog open={false} label="Two" onClose={() => {}} />
+      </>,
+    );
+    await dialog.render(
+      <>
+        <Dialog open={false} label="One" onClose={() => {}} />
+        <Dialog open label="Two" onClose={() => {}} />
+      </>,
+    );
+    expect(document.activeElement).toBe(document.querySelector('[aria-label="Two"]'));
+
+    await dialog.render(
+      <>
+        <Dialog open={false} label="One" onClose={() => {}} />
+        <Dialog open={false} label="Two" onClose={() => {}} />
+      </>,
+    );
+    expect(document.activeElement).toBe(opener);
+    await dialog.unmount();
+    opener.remove();
   });
 
   it('wraps Tab from the last control back to the first, and Shift+Tab the other way', async () => {

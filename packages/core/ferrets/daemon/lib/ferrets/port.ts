@@ -43,6 +43,8 @@ const CONVERSATION_PLUGIN = 'conversation';
 const MAILBOX_PLUGIN = 'mailbox';
 /** The plugin that decides a login ended, and so the only one that may mark ferrets `login_ended`. */
 const LOGINS_PLUGIN = 'logins';
+/** The plugin that owns project folders, and so the only one that tells Ferrets a folder moved. */
+const PROJECTS_PLUGIN = 'projects';
 /** The plugin that owns runtimes, and so the only one that tells Ferrets one was renamed. */
 const RUNTIMES_PLUGIN = 'runtimes';
 
@@ -285,6 +287,11 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     sitrep: ferret => service.sitrep(ferret),
     summary: ferret => service.summary(ferret),
     managedWorktrees: () => service.managedWorktrees(),
+    relocateWorktrees: async (from, to) => {
+      if (consumer !== PROJECTS_PLUGIN)
+        throw new ApiError(403, 'only Projects relocates worktree records', 'forbidden');
+      await service.relocateWorktrees(from, to);
+    },
     systemCallsign: async prefix => {
       if (CALLSIGN_PREFIX_OF[consumer] !== prefix)
         // A fixed sentence: the prefix is the caller's own text and is never quoted back.

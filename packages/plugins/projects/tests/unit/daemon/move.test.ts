@@ -105,11 +105,12 @@ describe('moving a project to another folder', () => {
       newId: () => '00000000-0000-4000-8000-0000000000aa',
       registered: () => undefined,
       removed: () => undefined,
-      moved: id => void said.push(id),
+      moved: (id, from, to) => void said.push(id, from, to),
     });
     await registry.move(world.old, `${HOME}/work/new`);
     await registry.move(world.old, `${HOME}/work/new`);
-    expect(said).toEqual([world.old]);
+    // Once, with the folder it left and the one it is in now (what follows the folder rewrites its paths by them).
+    expect(said).toEqual([world.old, `${HOME}/work/old`, `${HOME}/work/new`]);
   });
 
   test('the same folder answers the project as it is and writes nothing', async () => {

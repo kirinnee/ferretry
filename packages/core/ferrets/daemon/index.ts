@@ -847,6 +847,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     },
     // The registry the worktrees module keeps (built below); read only, through its own lifecycle chain.
     managedWorktrees: async () => await lateOf(late.worktrees, 'worktrees').service.records(),
+    relocateWorktrees: async (from, to) => await lateOf(late.worktrees, 'worktrees').service.relocate(from, to),
     // Bound below, once the moves are built (the moves resume through this very service).
     move: async (ferret, runtime, options) =>
       await lateOf(late.moves, 'moves').move.move(ferret, {
