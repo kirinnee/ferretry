@@ -20,6 +20,7 @@ import {
   isRemovalInterrupted,
   type ManagedWorktreeRegistry,
   type ManagedWorktreeRegistryState,
+  withFolderMoved,
   withManagedWorktree,
   withManagedWorktreeIntent,
   withoutManagedWorktreeIntent,
@@ -310,6 +311,18 @@ export class ManagedWorktreeService {
         });
       }
       return rows;
+    });
+  }
+
+  /**
+   * A project's folder moved: every record and unfinished creation under the old folder follows it, so the checkouts of a
+   * moved project stay tracked (Tidy offers them, a move names them, a removal reads them). Only paths change; the
+   * ownership token and the checkout's identity are what proved the record before and still do. Runs no Git: the checkout's
+   * own back-pointer is the project move's repair.
+   */
+  async relocate(from: string, to: string): Promise<void> {
+    await this.runExclusive(async () => {
+      await this.registry.write(state => withFolderMoved(state, from, to));
     });
   }
 

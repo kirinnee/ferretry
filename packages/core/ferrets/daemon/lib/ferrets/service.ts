@@ -321,6 +321,7 @@ export interface FerretsPorts {
   readWorkText?(ferret: FerretId, path: string, limitBytes: number): Promise<string | undefined>;
   /** The managed worktree registry's durable facts (`ManagedWorktreeService.records()`). Unbound: none. */
   managedWorktrees?(): Promise<readonly ManagedWorktreeSummary[]>;
+  relocateWorktrees?(from: string, to: string): Promise<void>;
   /**
    * The moves module's flow (today's move of a session) for one ferret onto `runtime`. Its relaunch is a resume of this service
    * with `replaceLiveTerminal`. Unbound, a move answers `plugin_unavailable`.
@@ -874,6 +875,11 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     await this.ports.ready?.();
     if (this.registry.get(ferret)?.state !== 'stopped' || this.ports.summaryText === undefined) return undefined;
     return await this.ports.summaryText(ferret);
+  }
+
+  /** A project's folder moved: the managed worktree records under it follow (the contract's `relocateWorktrees()`). */
+  async relocateWorktrees(from: string, to: string): Promise<void> {
+    await this.ports.relocateWorktrees?.(from, to);
   }
 
   /** The managed worktree registry, durable facts only (the contract's `managedWorktrees()`). */
