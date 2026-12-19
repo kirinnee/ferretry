@@ -143,7 +143,8 @@ const decodeMachineId = (segment: string): string | null => {
 
 /**
  * Where a push's `url` asks to go, as a path under `machine` plus an optional `ask`, or `null` when it names nothing
- * the shell's route parse accepts. The grammar is closed: the machine's home (`/d/<id>`) and the screens in
+ * the shell's route parse accepts. The grammar is closed: the machine's home (`/` or `/d/<id>`, which may name an `ask`:
+ * a Request's tap opens the Requests modal there) and the screens in
  * {@link PUSH_TAP_SCREENS}, named relative to the machine (`/ferrets/<id>/chat?ask=A3`) or already under it
  * (`/d/<id>/ferrets/<id>/chat?ask=A3`). Nothing is passed through: the address is REBUILT from the parsed route, so
  * only an accepted route, one `ask`, and nothing else the push said can reach the tap.
@@ -159,7 +160,12 @@ const machineTarget = (raw: string, machine: PushMachine | null): { path: string
   const first = segments[0];
   let absolute = segments;
   let daemonId: string;
-  if (first === 'ferrets' || first === 'agenda') {
+  if (first === '' && segments.length === 1) {
+    // The machine's own home (`/?ask=A3`: a Request's tap opens the Requests modal there); an app-wide registration has none.
+    if (machine === null) return null;
+    daemonId = machine.daemonId;
+    absolute = ['d', encodeURIComponent(daemonId)];
+  } else if (first === 'ferrets' || first === 'agenda') {
     // A machine-relative page needs a machine to be relative to: the app-wide registration has none.
     if (machine === null || segments.some(segment => decodeSegment(segment) === null)) return null;
     daemonId = machine.daemonId;
@@ -175,10 +181,10 @@ const machineTarget = (raw: string, machine: PushMachine | null): { path: string
   const query = parts?.[2];
   const ask = query === undefined ? null : askIn(query);
   if (ask !== null && !PUSH_ASK_PATTERN.test(ask)) return null;
+  // A bare `/` names nothing on its own: only `/?ask=A3` (a Request) is a page; a push of plain `/` falls back as ever.
+  if (first === '' && ask === null) return null;
   const route = TAP_ROUTES.parse(`/${absolute.join('/')}`);
-  if (route.kind === 'daemon-home' && route.daemon === daemonId && ask === null) {
-    return { path: daemonHomeHref(daemonId), ask };
-  }
+  if (route.kind === 'daemon-home' && route.daemon === daemonId) return { path: daemonHomeHref(daemonId), ask };
   if (route.kind === 'screen' && route.daemon === daemonId) {
     const ferret = route.params.ferret;
     if (ferret !== undefined && !PUSH_FERRET_PATTERN.test(ferret)) return null;

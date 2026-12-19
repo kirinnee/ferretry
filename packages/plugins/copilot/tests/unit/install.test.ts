@@ -98,6 +98,8 @@ function world(options: Options = {}) {
     async () => ({ choices: [] }),
     undefined,
     install,
+    () => undefined,
+    { asked: async () => undefined, liveOn: () => true },
   );
   return { harness, files, spawned };
 }

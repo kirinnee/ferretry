@@ -18,7 +18,6 @@ import { FACTS, inputRequestService, RAISE, SESSION } from './support.ts';
 const VALUE = 'fake-value-hunter2-UNIQUE';
 const HOST: InputCaller = { kind: 'owner', actor: { kind: 'host' }, carrier: 'loopback' };
 const DEV: TargetRef = { kind: 'terminal' as TargetKind, key: 'dev' };
-const NOW = Date.parse('2026-10-30T12:00:00.000Z');
 /** A program the daemon has not proven hides typing (before: held the FULL window). */
 const UNPROVEN: InputTargetFacts = { ...FACTS, recognisedConsumer: false };
 /** An OTP prompt that shows what is typed (ssh's "Verification code:" with echo on). */
@@ -84,10 +83,10 @@ const PAGE_RAISE = {
 const PAGE_DEV: TargetRef = { kind: 'page' as TargetKind, key: 'page-1' };
 
 describe('no lock after an answer (I3, I70)', () => {
-  it('an answered secret card lets the ferret, the owner’s tools and the viewer read the terminal at once', async () => {
+  it('I72 an answered secret card lets the ferret, the owner’s tools and the viewer read the terminal at once', async () => {
     // Arrange — a program the daemon has not proven hides typing: before, this was the full 120 s.
-    const { service, quarantine, id, digest, request } = await raised({ facts: UNPROVEN });
-    const holds = new InputHoldsOverService(service, quarantine, () => NOW);
+    const { service, values, id, digest, request } = await raised({ facts: UNPROVEN });
+    const holds = new InputHoldsOverService(service);
     should(holds.decide(DEV, 'read', 'ferret')).equal('allow');
     should(request.lock).be.undefined();
 
@@ -99,14 +98,14 @@ describe('no lock after an answer (I3, I70)', () => {
       should(holds.decide(DEV, 'read', actor)).equal('allow');
     should(holds.decide(DEV, 'wait', 'ferret')).equal('allow');
     should(holds.decide(DEV, 'stream', 'owner-viewer')).equal('allow');
-    should(quarantine.until(SESSION, ['dev'])).be.undefined();
-    should(service.quarantines(HOST, SESSION)).eql([]);
+    // The read is allowed AND the typed value is masked in it: the mask, not a refusal, is what keeps it from the ferret.
+    should(values.scrub(SESSION, `$ echo ${VALUE}`)).not.containEql(VALUE);
   });
 
   it('an answered password on a page lets the ferret read, script and picture it at once, and never probes it', async () => {
     // Arrange
     let probed = 0;
-    const { service, quarantine, id, digest, request } = await raised(
+    const { service, id, digest, request } = await raised(
       {
         facts: PAGE,
         probe: async () => {
@@ -116,7 +115,7 @@ describe('no lock after an answer (I3, I70)', () => {
       },
       PAGE_RAISE,
     );
-    const holds = new InputHoldsOverService(service, quarantine, () => NOW);
+    const holds = new InputHoldsOverService(service);
     should(request.lock).be.undefined();
 
     // Act
@@ -126,19 +125,17 @@ describe('no lock after an answer (I3, I70)', () => {
       { ...send(digest), padded: undefined, fields: [{ field: 'password', padded: padInputValue(VALUE) }] } as never,
       HOST,
     );
-    await holds.prepare(PAGE_DEV, 'read', 'ferret');
 
     // Assert
     for (const act of ['read', 'script', 'picture'] as const)
       should(holds.decide(PAGE_DEV, act, 'ferret')).equal('allow');
     should(probed).equal(0);
-    should(service.quarantines(HOST, SESSION)).eql([]);
   });
 
   it('I98 a script the ferret ran on the card’s page or site no longer earns a lock: nothing is locked or probed', async () => {
     // Arrange — an observer that says the ferret steered the page (a script ran on it)
     let probed = 0;
-    const { service, quarantine, id, digest, request } = await raised(
+    const { service, id, digest, request } = await raised(
       {
         facts: PAGE,
         steered: () => true,
@@ -149,7 +146,7 @@ describe('no lock after an answer (I3, I70)', () => {
       },
       PAGE_RAISE,
     );
-    const holds = new InputHoldsOverService(service, quarantine, () => NOW);
+    const holds = new InputHoldsOverService(service);
 
     // Act
     await service.deliver(
@@ -158,7 +155,6 @@ describe('no lock after an answer (I3, I70)', () => {
       { ...send(digest), padded: undefined, fields: [{ field: 'password', padded: padInputValue(VALUE) }] } as never,
       HOST,
     );
-    await holds.prepare(PAGE_DEV, 'read', 'ferret');
 
     // Assert
     should(request.lock).be.undefined();
@@ -168,8 +164,8 @@ describe('no lock after an answer (I3, I70)', () => {
 
   it('masking still hides the value as typed but is not what blocks reading: a transformed value shows, the pane is readable', async () => {
     // Arrange
-    const { service, quarantine, values, id, digest } = await raised({ facts: UNPROVEN });
-    const holds = new InputHoldsOverService(service, quarantine, () => NOW);
+    const { service, values, id, digest } = await raised({ facts: UNPROVEN });
+    const holds = new InputHoldsOverService(service);
     await service.deliver(SESSION, id, send(digest), HOST);
     const reversed = [...VALUE].reverse().join('');
 

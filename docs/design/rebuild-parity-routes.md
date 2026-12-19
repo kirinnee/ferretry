@@ -21,7 +21,7 @@ Open route rows: 368. Descriptor proven: 350. Not proven: 18 (loosened 2, unpair
 | R-0024 | `DELETE /v1/secrets/:name` | descriptor proven | no-marker: packages/core/vault/daemon/lib/runtime/mounts/secrets.ts:198 |
 | R-0102 | `GET /v1/input-requests` | descriptor proven | maybe: packages/core/vault/daemon/lib/runtime/mounts/inputs.ts:182; the file carries pending/GAP markers at 54 |
 | R-0130 | `GET /v1/secrets` | descriptor proven | no-marker: packages/core/vault/daemon/lib/runtime/mounts/secrets.ts:175 |
-| R-0155 | `GET /v1/sessions/:sessionId/input-quarantines` | descriptor proven | maybe: packages/core/vault/daemon/lib/runtime/mounts/inputs.ts:217; the file carries pending/GAP markers at 54 |
+| R-0155 | `GET /v1/sessions/:sessionId/input-quarantines` | not proven (unpaired): route removed in 5.0 (recorded), no single counterpart derivable: the terminal quarantine is deleted with its owner list and end routes: no lock after an answer (owner decisions !A607, 2026-11-23, and 2026-12-17) | no-route: no single 5.0 route derivable, so no handler to scan |
 | R-0156 | `GET /v1/sessions/:sessionId/input-requests` | descriptor proven | maybe: packages/core/vault/daemon/lib/runtime/mounts/inputs.ts:183; the file carries pending/GAP markers at 54 |
 | R-0157 | `GET /v1/sessions/:sessionId/input-requests/:requestId/shot` | descriptor proven | maybe: packages/core/vault/daemon/lib/runtime/mounts/inputs.ts:185; the file carries pending/GAP markers at 54 |
 | R-0325 | `POST /v1/secrets` | descriptor proven | no-marker: packages/core/vault/daemon/lib/runtime/mounts/secrets.ts:186 |
@@ -29,7 +29,7 @@ Open route rows: 368. Descriptor proven: 350. Not proven: 18 (loosened 2, unpair
 | R-0327 | `POST /v1/secrets/imports` | descriptor proven | no-marker: packages/core/vault/daemon/lib/runtime/mounts/secrets.ts:213 |
 | R-0328 | `POST /v1/secrets/imports/:importId` | descriptor proven | no-marker: packages/core/vault/daemon/lib/runtime/mounts/secrets.ts:222 |
 | R-0331 | `POST /v1/secrets/use` | descriptor proven | no-marker: packages/core/vault/daemon/lib/runtime/mounts/secrets.ts:177 |
-| R-0347 | `POST /v1/sessions/:sessionId/input-quarantines/:key/end` | descriptor proven | maybe: packages/core/vault/daemon/lib/runtime/mounts/inputs.ts:221; the file carries pending/GAP markers at 54 |
+| R-0347 | `POST /v1/sessions/:sessionId/input-quarantines/:key/end` | not proven (unpaired): route removed in 5.0 (recorded), no single counterpart derivable: the terminal quarantine is deleted with its owner list and end routes: no lock after an answer (owner decisions !A607, 2026-11-23, and 2026-12-17) | no-route: no single 5.0 route derivable, so no handler to scan |
 | R-0348 | `POST /v1/sessions/:sessionId/input-requests/:requestId/cancel` | descriptor proven | maybe: packages/core/vault/daemon/lib/runtime/mounts/inputs.ts:227; the file carries pending/GAP markers at 54 |
 | R-0349 | `POST /v1/sessions/:sessionId/input-requests/:requestId/deliver` | descriptor proven | maybe: packages/core/vault/daemon/lib/runtime/mounts/inputs.ts:196; the file carries pending/GAP markers at 54 |
 | R-0142 | `GET /v1/sessions/:sessionId/attach` | descriptor proven | no-marker: packages/plugins/terminals/daemon/processes.ts:113 |

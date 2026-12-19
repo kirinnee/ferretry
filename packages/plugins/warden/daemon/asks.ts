@@ -6,6 +6,7 @@ import {
   type AskId,
   type RaiseInput,
   NOTICE_BUZZ_URGENCY,
+  isOwner,
   type RaiseKey,
   RaiseKeySchema,
 } from '@ferretry/core-asks/contract/v2';
@@ -21,6 +22,7 @@ import type {
 import type { AgendaSource } from './lib/protocol.ts';
 import type { ListedNoticesStore, MachineAgendaPort, MachineRaise } from './lib/machine-notices.ts';
 import { parseWardenEscalationSourceRef } from './lib/escalation.ts';
+import type { AutoMoveSessionMemory } from './lib/auto-move.ts';
 import { type MoveProposal, type MoveProposalWords, proposalKey, proposalOfKey } from './lib/move-proposal.ts';
 
 const ONE_LINE = /[\r\n]+/gu;
@@ -247,14 +249,79 @@ export class AsksWardenAgenda implements WardenAgendaPort {
   }
 
   /**
-   * Closes the move approvals still open on this ferret: it moved by itself, so "Move it to X?" has no answer left to give.
-   * Total: an ask that will not close stays open, and the answer then refuses a move that is no longer wanted.
+   * Resolve exact approvals, including archived answers, for a ferret and source login. Never close an approval here.
+   * Missing rows, missing answer actors and unread pages are unknown: callers must hold, never move or re-ask.
    */
-  async withdrawMoveProposals(sessionId: string): Promise<void> {
-    for (const ask of await this.openOn(sessionId)) {
-      const key = (await this.asks.show(ask.id))?.raiseKey;
-      if (proposalOfKey(key)?.sessionId === sessionId) await this.close([ask]);
+  async moveApprovals(
+    sessionId: string,
+    from: string,
+    sinceMs = 0,
+    askId?: string,
+  ): Promise<{
+    readonly open: number;
+    readonly rejected: boolean;
+    readonly approval?: NonNullable<AutoMoveSessionMemory['proposed']>;
+  }> {
+    const rows =
+      askId === undefined
+        ? await findAll(this.asks, { in: `ferret:${sessionId}`, type: ['permission'], state: [...ASK_STATES] })
+        : [{ id: askId as AskId }];
+    let open = 0;
+    let approval: NonNullable<AutoMoveSessionMemory['proposed']> | undefined;
+    for (const row of rows) {
+      const full = await this.asks.show(row.id);
+      if (full === undefined) throw new Error('a move approval could not be read');
+      const proposal = proposalOfKey(full.raiseKey);
+      if (proposal === undefined || proposal.sessionId !== sessionId || proposal.from !== from) {
+        if (askId !== undefined) throw new Error('the recorded move approval has a different identity');
+        continue;
+      }
+      const raised = Date.parse(full.at);
+      if (!Number.isFinite(raised)) throw new Error('the move approval has no readable raise time');
+      if (raised < sinceMs) continue;
+      let rejected = false;
+      let rejectedAt: string | undefined;
+      if (full.state !== 'open') {
+        // Clear has a distinct act in Asks, including its actual actor; closeReason alone cannot distinguish a lead.
+        const answers = await this.asks.answers({ ask: row.id });
+        if (answers.next !== null || answers.rows.length > 1) throw new Error('the move approval answer is ambiguous');
+        const answer = answers.rows[0];
+        if (answer !== undefined) {
+          rejected = isOwner(answer.by) && (answer.answer.effect === 'reject' || answer.answer.effect === 'dismiss');
+          if (rejected) rejectedAt = answer.at;
+        } else if (full.answeredBy !== undefined && full.answer !== undefined) {
+          const effect = (full.answer as { readonly effect?: unknown }).effect;
+          if (effect !== 'approve' && effect !== 'reject' && effect !== 'dismiss')
+            throw new Error('the stored move approval answer is ambiguous');
+          rejected = isOwner(full.answeredBy) && (effect === 'reject' || effect === 'dismiss');
+          if (rejected) rejectedAt = full.closedAt;
+        } else if (
+          full.closeReason !== 'source-gone' &&
+          full.closeReason !== 'withdrawn' &&
+          full.closeReason !== 'superseded' &&
+          full.closeReason !== 'expired'
+        ) {
+          throw new Error('the move approval answer actor could not be read');
+        }
+      }
+      if (rejected && (rejectedAt === undefined || !Number.isFinite(Date.parse(rejectedAt))))
+        throw new Error('the owner rejection time could not be read');
+      if (full.state === 'open') open += 1;
+      if (
+        (full.state === 'open' || rejected) &&
+        (approval === undefined ||
+          (rejected &&
+            (!approval.rejected || Date.parse(rejectedAt ?? '') >= Date.parse(approval.rejectedAt ?? approval.at))))
+      )
+        approval = {
+          askId: full.id,
+          at: full.at,
+          from,
+          trigger: proposal.trigger,
+          ...(rejected ? { rejected: true, rejectedAt } : {}),
+        };
     }
+    return { open, rejected: approval?.rejected === true, ...(approval === undefined ? {} : { approval }) };
   }
 
   /** A plain notice on one ferret's board that no flag stands behind (the auto-revive breaker's). */

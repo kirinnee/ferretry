@@ -51,8 +51,6 @@ const PHONE_APPROVAL_POLL_MS = 1_000;
 /** The most approvals one ferret may have waiting at once, and how many it may ask for in an hour. */
 const PHONE_APPROVAL_MAX_WAITING_PER_SESSION = 2;
 const PHONE_APPROVAL_MAX_RAISES_PER_HOUR = 10;
-/** The most pushes one approval makes: the raise and a few new numbers. A page that keeps changing its number stops buzzing. */
-const PHONE_APPROVAL_MAX_PUSHES = 4;
 const HOUR_MS = 3_600_000;
 const WAIT_CEILING_MS = 600_000;
 
@@ -99,9 +97,6 @@ interface Held {
   /** A terminal's prompt line digest and program at the raise. */
   readonly prompt?: string;
   readonly program?: string;
-  /** The number the last push carried, and how many pushes were made. */
-  pushedNumber?: string;
-  pushes: number;
   /** The fact recorded once the sign-in moved on unsteered: the agent view's `secondFactor`. */
   pushed?: true;
   readonly waiters: Set<() => void>;
@@ -191,7 +186,6 @@ export class PhoneApprovalService {
         raisedDocument: look.read.navigationId,
         raisedOnChallenge: look.read.provider !== undefined,
         ...(host === undefined ? {} : { raisedHost: host }),
-        pushes: 0,
         waiters: new Set(),
       };
     } else {
@@ -213,7 +207,6 @@ export class PhoneApprovalService {
         names: seen.names ?? [],
         raisedOnChallenge: false,
         ...terminalLook(seen.facts),
-        pushes: 0,
         waiters: new Set(),
       };
     }
@@ -232,13 +225,12 @@ export class PhoneApprovalService {
     const kept: Held = { ...held, askId: card.id };
     this.held.set(id, kept);
     this.noteRaise(ferret, now);
-    if (kept.approval.number !== undefined) kept.pushedNumber = kept.approval.number.value;
     // The watch starts first, and a log that cannot be written fails nothing: an approval always times out.
     void this.watch(kept);
     await this.deps.audit
       .record({ event: 'phone-approval.raised', actor: { kind: 'agent' }, approval: kept.approval })
       .catch(() => undefined);
-    await this.buzz(kept, words.push);
+    await this.buzz(kept);
     return this.view(kept);
   }
 
@@ -437,10 +429,6 @@ export class PhoneApprovalService {
       ...(host === undefined ? {} : { origin: read.origin }),
       ...('number' in gated && number !== undefined ? { number } : 'numberMissing' in gated ? gated : {}),
     });
-    if (number !== undefined && number.value !== held.pushedNumber && held.pushes < PHONE_APPROVAL_MAX_PUSHES) {
-      held.pushedNumber = number.value;
-      await this.buzz(held, phoneApprovalWords(held.approval).push);
-    }
   }
 
   private async lookAtTerminal(held: Held): Promise<void> {
@@ -458,13 +446,11 @@ export class PhoneApprovalService {
     if (now.prompt !== held.prompt || now.program !== held.program) await this.settle(held, 'moved-on');
   }
 
-  /** One push: the raise's, or a new number's. Counted, so a page that keeps changing its number stops buzzing. */
-  private async buzz(held: Held, body: string): Promise<void> {
+  /** The ONE push, at the raise: plain words (a new number the page shows later is not pushed again). */
+  private async buzz(held: Held): Promise<void> {
     const secondsLeft = Math.floor((Date.parse(held.approval.expiresAt) - this.deps.clock.now()) / 1000);
-    const sequence = held.pushes;
-    held.pushes += 1;
     await this.deps.push
-      .push(held.approval.sessionId, held.askId, { id: held.approval.id, body, sequence, secondsLeft })
+      .push(held.approval.sessionId, held.askId, { id: held.approval.id, secondsLeft })
       .catch(() => undefined);
   }
 

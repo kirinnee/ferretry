@@ -243,7 +243,11 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const gitFacts = new GitProjectFacts(kernel.spawn, probe);
   const registry = new UsedProjects(needs.projects);
   const ferretProjects = new FerretProjects(facts, registry, probe, ['/tmp', '/var/tmp', '/private/tmp']);
-  const switches = new BoardSwitchService(new BoardSwitchFiles(files), clock);
+  const archived = async (projectId: BoardProjectId): Promise<string | undefined> => {
+    const found = await needs.projects()?.find(projectId as unknown as ProjectId);
+    return found?.archivedAt === undefined ? undefined : found.name;
+  };
+  const switches = new BoardSwitchService(new BoardSwitchFiles(files), clock, archived);
 
   // The lane service moves tasks through the board service, which reads the lane service: bound late.
   let board: BoardService | undefined;
@@ -262,6 +266,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       },
     },
     parents,
+    archived,
   );
   const store = new SqliteTaskStore({
     db: cardsDb,
@@ -350,10 +355,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     moving: needs.moving,
     moved: needs.moved,
     // An archived project's board is read-only (Projects, "Archived"): the project record says so.
-    archived: async projectId => {
-      const found = await needs.projects()?.find(projectId as unknown as ProjectId);
-      return found?.archivedAt === undefined ? undefined : found.name;
-    },
+    archived,
   });
   board = service;
 
@@ -497,6 +499,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     roster,
     helpers,
     refiler: {
+      archived,
       board: {
         snapshot: async scope => await service.snapshot(scope),
         act: async (id, request, caller) => await service.act(id, request, caller),

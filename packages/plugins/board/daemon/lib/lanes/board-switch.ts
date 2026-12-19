@@ -11,6 +11,7 @@
  */
 import type { BoardProjectId, BoardSwitch } from '../../../contract/index.ts';
 import type { BoardSwitchStore } from './ports.ts';
+import { type ArchivedBoards, refuseArchived } from '../board/archived.ts';
 
 /** Whether a board is on, as the turn-end check and a start ask it. */
 export interface BoardSwitchReader {
@@ -26,6 +27,7 @@ export class BoardSwitchService implements BoardSwitchReader {
   constructor(
     private readonly store: BoardSwitchStore,
     private readonly clock: { now(): string },
+    private readonly archived?: ArchivedBoards,
   ) {}
 
   async read(projectId: BoardProjectId): Promise<BoardSwitch> {
@@ -38,6 +40,7 @@ export class BoardSwitchService implements BoardSwitchReader {
 
   /** The owner's switch. The caller has already refused anybody else. */
   async set(projectId: BoardProjectId, on: boolean): Promise<BoardSwitch> {
+    await refuseArchived(this.archived, projectId);
     return await this.store.set(projectId, on, this.clock.now());
   }
 }
