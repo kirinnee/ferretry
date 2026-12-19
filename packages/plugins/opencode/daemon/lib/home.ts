@@ -15,8 +15,13 @@ const record = (value: JsonValue): value is Record<string, JsonValue> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** Launch parts use the shared MCP shape; V2 reads mcp.servers and command arrays. */
-function mcpServer(value: JsonValue): JsonValue {
+function mcpServer(name: string, value: JsonValue): JsonValue {
   if (!record(value)) throw new LaunchRefusal('OpenCode received an unsupported MCP server');
+  // OpenCode reads no Vault reference and expands no launch variable, so a `${secret:…}` must never be copied into its file: the launch is refused.
+  if (/\$\{secret\??:/u.test(JSON.stringify(value)))
+    throw new LaunchRefusal(
+      `An OpenCode MCP server "${name}" names a Vault secret in a place OpenCode cannot read it from. In this ferret’s Info › Context › MCP, turn "This ferret" off for "${name}", then try again.`,
+    );
   if (typeof value.url === 'string')
     return {
       type: 'remote',
@@ -72,7 +77,7 @@ export function opencodeHomes(kernel: Pick<KernelPorts, 'roots'>) {
       ].join('\n\n');
       await home.writeText(instruction, `${text}\n`);
       const servers = Object.fromEntries(
-        spec.parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, mcpServer(part.config)]] : [])),
+        spec.parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, mcpServer(part.name, part.config)]] : [])),
       );
       const config = resolve(home, OPENCODE_FACTS.mcp.file);
       const model = spec.effort === undefined ? spec.model : `${spec.model.split('#')[0]}#${spec.effort}`;

@@ -4,13 +4,9 @@
  * credential; hidden and format characters are marked.
  */
 import { revealHidden } from '@ferretry/app/ui';
+import { harnessName } from '@ferretry/plugin-runtimes/contract';
 import type { McpInventoryServer } from '../../contract/index.ts';
 import { type RuntimeNames, seenByName } from '../lib/runtime-names.ts';
-
-const HARNESS_LABEL: Readonly<Record<McpInventoryServer['harness'], string>> = {
-  'claude-code': 'Claude',
-  codex: 'Codex',
-};
 
 const APPROVAL_LABEL = {
   approved: 'approved',
@@ -55,7 +51,7 @@ export function McpServerDetails({
       {server.project === undefined ? null : (
         <Line label="Project" value={revealHidden(server.project.name ?? server.project.root)} />
       )}
-      <Line label="Harness" value={HARNESS_LABEL[server.harness]} />
+      <Line label="Harness" value={harnessName(server.harness)} />
       {runtimes.length === 0 ? null : <Line label="Seen by" value={runtimes.join(', ')} />}
     </dl>
   );

@@ -175,6 +175,7 @@ describe('MCP sign-in secrets: the use path', () => {
         usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
+        kiro: { current: () => undefined },
         logins: { current: () => undefined },
         codex: { current: () => undefined },
         projects: { current: () => undefined },

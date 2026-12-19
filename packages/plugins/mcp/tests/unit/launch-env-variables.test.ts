@@ -28,13 +28,17 @@ const ITEMS: ReadonlyMap<string, McpItem> = new Map<string, McpItem>([
   ['plain', { command: 'tool', env: { MODE: 'fast' } }],
 ]);
 
-const partsFor = async (harness: string, envVariables: boolean): Promise<readonly LaunchPart[]> =>
+const partsFor = async (
+  harness: string,
+  envVariables: boolean,
+  format: 'json' | 'none' = 'json',
+): Promise<readonly LaunchPart[]> =>
   await new McpLaunchParts({
     client: 'fy',
     items: () => ITEMS,
     held: async () => new Set(),
     renewal: { refreshForLaunch: async () => {} },
-    mcpFormat: () => 'json',
+    mcpFormat: () => (format === 'none' ? undefined : format),
     mcpEnvVariables: () => envVariables,
     layered: async () => new Set(ITEMS.keys()),
   }).parts(specFor(harness));
@@ -73,8 +77,9 @@ describe('a stdio server whose env names a Vault secret', () => {
 });
 
 describe('which harnesses the MCP plugin serves', () => {
-  test('a harness with no recorded key and no variable support gets no servers; one that declares it is served', async () => {
-    expect((await partsFor('copilot', false)).some(part => part.kind === 'mcp')).toBe(false);
+  test('a harness that declares no MCP document and no variable support gets no servers; one that declares a document is served, with its references kept', async () => {
+    expect((await partsFor('copilot', false, 'none')).some(part => part.kind === 'mcp')).toBe(false);
+    expect((await partsFor('copilot', false)).filter(part => part.kind === 'mcp')).toHaveLength(2);
     expect((await partsFor('kiro', true)).filter(part => part.kind === 'mcp')).toHaveLength(2);
   });
 });

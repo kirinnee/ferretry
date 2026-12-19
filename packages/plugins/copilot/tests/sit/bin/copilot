@@ -9,7 +9,7 @@ while (($#)); do
   --session-id=* | --resume=*)
     [[ -z $session ]] || { echo "session and resume are mutually exclusive" >&2; exit 2; }
     session="${1#*=}" ;;
-  --no-auto-update | --no-ask-user) ;;
+  --no-auto-update | --no-ask-user | --disable-builtin-mcps) ;;
   --yolo) yolo=yes ;;
   --secret-env-vars=*) secret_env="${1#*=}" ;;
   --model | --effort)

@@ -122,7 +122,7 @@ export default implementDaemon(manifest, {
   build(ctx) {
     const { kernel } = ctx;
     const { ferrets, vault, sealed } = ctx.needs;
-    const { projects, runtimes } = ctx.uses;
+    const { claudeCode, kiro, projects, runtimes } = ctx.uses;
     const published = (): PublishedHomes | undefined => runtimes.current();
 
     // ── what a ferret's folder is: these folders are inventory read roots, never project registrations ────────────
@@ -321,6 +321,14 @@ export default implementDaemon(manifest, {
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
     const inventory = new McpInventoryService({
+      // Ferretry's own tools server is a row only where this ferret's launch loaded it: Claude with the channel on (Claude's own
+      // answer, read from its home); no other harness's launch carries it yet (the harness lane adds it, and then answers here).
+      toolsServer: async ferret =>
+        isRecordedHarnessKey(ferret.harness) &&
+        byRecordedHarnessKey(ferret.harness, { claude: () => true, codex: () => false }) &&
+        ((await claudeCode.current()?.toolsServerLoaded?.(ferret.id as FerretId)) ?? false),
+      // Kiro's own switch: a chat launch carries `--trust-workspace` while it is on (off when Kiro is not running here).
+      trustsWorkspace: async harness => harness === 'kiro' && (kiro.current()?.trustsWorkspace() ?? false),
       catalog: { servers: async (ferret, harness) => await catalog.servers(ferret, harness) },
       accounts,
       components: async () => await componentsOf(items(), runtimes.current()),
@@ -330,11 +338,14 @@ export default implementDaemon(manifest, {
       ferrets: {
         get: async id => {
           const ferret = await ferrets.get(id as FerretId);
-          return ferret === undefined || !isRecordedHarnessKey(ferret.harness)
+          // Any harness that declares an MCP document is listed (every ferret is handed the catalog); the add and approve
+          // routes below still serve only the harnesses whose own files they write.
+          return ferret === undefined || ferrets.harnessFacts(ferret.harness) === undefined
             ? undefined
             : {
                 id: ferret.id,
                 harness: ferret.harness,
+                runner: ferret.runner,
                 folder: ferret.folder,
                 ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
               };

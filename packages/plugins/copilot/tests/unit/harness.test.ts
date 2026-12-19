@@ -257,6 +257,38 @@ describe('Copilot private launches', () => {
     expect(f.runner.starts).toBe(0);
   });
 
+  test('the home file holds exactly the catalog MCP hands the launch, with the tools server beside it, and a Vault reference refuses the launch', async () => {
+    const f = await fixture();
+    await f.harness.prepareHome({
+      ...f.spec,
+      parts: [
+        { kind: 'mcp', name: 'aws', config: { command: 'aws-mcp' } },
+        { kind: 'mcp', name: 'docs', config: { type: 'http', url: 'https://docs.example.test/mcp' } },
+        // The tools server the harness lane adds: the catalog neither adds nor removes it.
+        { kind: 'mcp', name: 'ferretry', config: { command: 'fy', args: ['mcp', 'serve'] } },
+      ],
+    });
+    expect(JSON.parse(f.host.rootText('agent-homes', 'f1/mcp-config.json') ?? 'null')).toMatchObject({
+      mcpServers: {
+        aws: { type: 'local', command: 'aws-mcp', args: [], tools: ['*'] },
+        docs: { type: 'http', url: 'https://docs.example.test/mcp', tools: ['*'] },
+        ferretry: { type: 'local', command: 'fy', args: ['mcp', 'serve'], tools: ['*'] },
+      },
+    });
+    const written = JSON.parse(f.host.rootText('agent-homes', 'f1/mcp-config.json') ?? 'null');
+    // Nothing else: no repository server that nobody approved, and no other name.
+    expect(Object.keys(written.mcpServers ?? written.mcp.servers)).toEqual(['aws', 'docs', 'ferretry']);
+    // The catalog never copies a Vault reference into the file: the launch is refused rather than written partly.
+    await expect(
+      f.harness.prepareHome({
+        ...f.spec,
+        parts: [{ kind: 'mcp', name: 'vaulted', config: { command: 'bun', env: { TOKEN: '${secret:WORK_TOKEN}' } } }],
+      }),
+    ).rejects.toThrow(
+      'A Copilot MCP server "vaulted" names a Vault secret in a place Copilot cannot read it from. In this ferret’s Info › Context › MCP, turn "This ferret" off for "vaulted", then try again.',
+    );
+    await f.host.stop();
+  });
   test('start names its session, skips prompts, isolates COPILOT_HOME and never unsets the Vault token', async () => {
     const f = await fixture();
     let run: RunSpec | undefined;
@@ -276,6 +308,7 @@ describe('Copilot private launches', () => {
       '--yolo',
       '--no-ask-user',
       '--no-auto-update',
+      '--disable-builtin-mcps',
       '--effort',
       'high',
       '--model',

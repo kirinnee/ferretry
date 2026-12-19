@@ -20,6 +20,8 @@ import type { FerretId, FencedPath, RootHandle } from '@ferretry/kernel/contract
 import type { ProjectServerApproval, ProjectServerApprovals, ProjectServerQuery } from '../../contract/index.ts';
 import { MAX_HOME_DOCUMENT_BYTES as MAX_DOCUMENT_BYTES } from './harness/claude-json.ts';
 import type { ClaudeProjectSettings } from './project-settings.ts';
+import { CLAUDE_CODE_FACTS } from './harness/facts.ts';
+import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -135,6 +137,23 @@ export class ClaudeProjectApprovals {
     /** The project's own `.claude/settings*.json`, read with the home's: a person's Approve lands there. Absent: not read. */
     private readonly project?: ClaudeProjectSettings,
   ) {}
+
+  /**
+   * Whether this ferret's launch loaded Ferretry's own tools server: its `--mcp-config` file (`mcp.json`, written by the launch
+   * only when the message channel is on) names `ferretry`. Anything that cannot be read answers `false`: the row it feeds is
+   * shown only where it is true.
+   */
+  async toolsServerLoaded(ferret: FerretId): Promise<boolean> {
+    let home: RootHandle;
+    try {
+      home = this.home(ferret);
+    } catch {
+      return false;
+    }
+    const document = await readHomeDocument(home, CLAUDE_CODE_FACTS.mcp.file);
+    if (!document.read || !isRecord(document.value) || !isRecord(document.value.mcpServers)) return false;
+    return Object.hasOwn(document.value.mcpServers, FERRETRY_MCP_SERVER);
+  }
 
   async approvedProjectServers(query: ProjectServerQuery): Promise<ProjectServerApprovals> {
     let home: RootHandle;

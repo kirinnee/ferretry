@@ -42,6 +42,9 @@ export interface FakeClaudeCode extends ClaudeCodeApi {
   /** What `approveProjectServer` answers; the default approves. */
   setApproveResult(answer: ProjectServerApproveResult): void;
   approveProjectServer(request: ProjectServerApproveRequest): Promise<ProjectServerApproveResult>;
+  /** What `toolsServerLoaded` answers; the default is off (channel not loaded). */
+  setToolsServerLoaded(answer: boolean): void;
+  toolsServerLoaded(ferret: ProjectServerQuery['ferret']): Promise<boolean>;
   /** Every `approveProjectServer` request, in order. */
   readonly approveRequests: ProjectServerApproveRequest[];
 }
@@ -56,7 +59,12 @@ export function fakeClaudeCode(): FakeClaudeCode {
   const approvalQueries: ProjectServerQuery[] = [];
   const approveRequests: ProjectServerApproveRequest[] = [];
   let approveResult: ProjectServerApproveResult = { state: 'approved', changed: true };
+  let toolsServer = false;
   return {
+    toolsServerLoaded: async () => toolsServer,
+    setToolsServerLoaded: answer => {
+      toolsServer = answer;
+    },
     approveProjectServer: async request => {
       approveRequests.push(request);
       return approveResult;

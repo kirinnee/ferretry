@@ -22,7 +22,7 @@ import {
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import daemon from '../../daemon/index.ts';
 import { kiroHarness } from '../../daemon/harness.ts';
-import { KIRO_CONFIG } from '../../contract/index.ts';
+import { KIRO_CONFIG, KiroPort } from '../../contract/index.ts';
 
 const SESSION = 'kiro-session-0001';
 const at = (second: number) => `2026-12-17T09:00:${String(second).padStart(2, '0')}.000Z`;
@@ -235,6 +235,36 @@ describe('Kiro on the harness kit', () => {
     expect(file).not.toContain('secret:');
     await f.host.stop();
   });
+  test('the home file holds exactly the catalog MCP hands the launch, with the tools server beside it, and a Vault reference refuses the launch', async () => {
+    const f = await fixture();
+    await f.harness.prepareHome({
+      ...f.spec,
+      parts: [
+        { kind: 'mcp', name: 'aws', config: { command: 'aws-mcp' } },
+        { kind: 'mcp', name: 'docs', config: { type: 'http', url: 'https://docs.example.test/mcp' } },
+        // The tools server the harness lane adds: the catalog neither adds nor removes it.
+        { kind: 'mcp', name: 'ferretry', config: { command: 'fy', args: ['mcp', 'serve'] } },
+      ],
+    });
+    expect(JSON.parse(f.host.rootText('agent-homes', 'f1/settings/mcp.json') ?? 'null')).toMatchObject({
+      mcpServers: {
+        aws: { command: 'aws-mcp', args: [] },
+        docs: { url: 'https://docs.example.test/mcp' },
+        ferretry: { command: 'fy', args: ['mcp', 'serve'] },
+      },
+    });
+    const written = JSON.parse(f.host.rootText('agent-homes', 'f1/settings/mcp.json') ?? 'null');
+    // Nothing else: no repository server that nobody approved, and no other name.
+    expect(Object.keys(written.mcpServers ?? written.mcp.servers)).toEqual(['aws', 'docs', 'ferretry']);
+    // The catalog never copies a Vault reference into the file: the launch is refused rather than written partly.
+    await expect(
+      f.harness.prepareHome({
+        ...f.spec,
+        parts: [{ kind: 'mcp', name: 'vaulted', config: { command: 'bun', env: { TOKEN: '${secret:WORK_TOKEN}' } } }],
+      }),
+    ).rejects.toThrow('MCP server names a Vault secret');
+    await f.host.stop();
+  });
   test('a program that is not Kiro (a placeholder that prints another line) is not found', async () => {
     const f = await fixture({ binary: '/bin/echo' });
     expect(await f.harness.discover()).toMatchObject({ found: false });
@@ -357,6 +387,14 @@ describe('Kiro on the harness kit', () => {
     const trusted = (await launched(f, 'start')).run.command;
     expect(trusted).toContain('--trust-workspace');
     expect(trusted).not.toContain('--trust-all-tools');
+    await f.host.stop();
+  });
+  test('it tells other plugins whether a chat launch trusts the workspace, from the live setting', async () => {
+    const f = await fixture();
+    const port = f.host.provided(KiroPort);
+    expect(port.trustsWorkspace()).toBe(false);
+    f.host.setConfig('harness-kiro.yaml', { binary: FAKE_KIRO, trustWorkspace: true });
+    expect(port.trustsWorkspace()).toBe(true);
     await f.host.stop();
   });
   test('a resume id that could read as a flag is refused before anything runs', async () => {

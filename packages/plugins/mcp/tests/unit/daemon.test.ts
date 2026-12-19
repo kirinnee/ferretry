@@ -18,6 +18,7 @@ test('G177 the daemon refuses project preview and add when Projects answers no r
       usage: { current: () => undefined },
       claudeCode: { current: () => undefined },
       conversation: { current: () => undefined },
+      kiro: { current: () => undefined },
       logins: { current: () => undefined },
       projects: { current: () => undefined },
       runtimes: { current: () => undefined },

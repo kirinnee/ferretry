@@ -230,6 +230,7 @@ describe('a typed launch is today’s, byte for byte', () => {
       FAKE,
       `--session-id=${id}`,
       '--no-auto-update',
+      '--disable-builtin-mcps',
       '--secret-env-vars=COPILOT_GITHUB_TOKEN',
       '--no-ask-user',
       '--yolo',
