@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { decodeFrame, encodeFrame } from '../../../bus/index.ts';
+import { parseHostFrame } from '../../../bus/lib/parse.ts';
 
 const text = (bytes: Uint8Array | undefined): string => new TextDecoder().decode(bytes);
 
@@ -34,5 +35,36 @@ describe('the wire form of a frame', () => {
     expect(read('{"$b64":"AQ==","x":1}')).toEqual({ $b64: 'AQ==', x: 1 });
     expect(read('{"$b64":5}')).toEqual({ $b64: 5 });
     expect(read('[{"a":1},"s",null,3]')).toEqual([{ a: 1 }, 's', null, 3]);
+  });
+});
+
+describe('the principal a host request carries, on the wire', () => {
+  const request = (principal: unknown) => ({
+    t: 'req',
+    id: 'r1',
+    caller: 'plugin',
+    method: 'm',
+    deadlineMs: 1000,
+    body: null,
+    principal,
+  });
+
+  test.each([
+    [{ kind: 'owner' }],
+    [{ kind: 'device', deviceId: 'phone' }],
+    [{ kind: 'agent', ferretId: 'F1' }],
+    [{ kind: 'host', hostId: 'host-1' }],
+  ])('%j parses', principal => {
+    expect(parseHostFrame(request(principal))).toBeDefined();
+  });
+
+  test.each([
+    [{ kind: 'host' }],
+    [{ kind: 'owner', hostId: 'host-1' }],
+    [{ kind: 'device' }],
+    [{ kind: 'host', hostId: 'host-1', key: 'x' }],
+    [{ kind: 'root' }],
+  ])('%j does not: a principal names exactly its own id', principal => {
+    expect(parseHostFrame(request(principal))).toBeUndefined();
   });
 });

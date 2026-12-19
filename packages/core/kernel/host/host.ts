@@ -61,7 +61,6 @@ import {
   type DoctorFinding,
   DoctorChecks,
   PluginsChanged,
-  SessionModes,
 } from '../contract/kernel.ts';
 import { KERNEL_REFUSALS } from '../contract/refusals.ts';
 import { delegateFor } from './delegate.ts';
@@ -107,6 +106,7 @@ import { EventBus } from './events.ts';
 import { DEFAULT_RECHECK_MS, type PlaceBudget, type TruncationWatcher } from './fence-index.ts';
 import { dependentsOf, type GraphRefusal, planGraph } from './graph.ts';
 import { type Deadline, HookEngine } from './hooks.ts';
+import { liveMode, modeDown, SESSION_MODE_KEYS } from './session-modes.ts';
 import {
   type InventoryEntry,
   type InventorySurfaces,
@@ -1716,10 +1716,8 @@ async function bootLocked(
   const sessionLayer = createSessionLayer({
     crypto: options.sessionCrypto ?? new WebCryptoSessionCrypto(),
     identity,
-    modes: mode => {
-      const provided = hooks.provider(SessionModes, mode);
-      return provided === 'unavailable' ? undefined : provided;
-    },
+    modes: mode => liveMode(hooks, mode),
+    linkMode: () => liveMode(hooks, 'link'),
     dispatch: request => dispatcher.dispatch(request),
     sockets: {
       upgrade: request => dispatcher.upgrade(request),
@@ -1786,8 +1784,7 @@ async function bootLocked(
     }
     if (!changed) return;
     carriersChanged();
-    for (const mode of ['device', 'pair', 'member'] as const)
-      if (hooks.provider(SessionModes, mode) === 'unavailable') sessionLayer.endMode(mode);
+    for (const mode of SESSION_MODE_KEYS) if (modeDown(hooks, mode)) sessionLayer.endMode(mode);
     // Admission and other bound security providers may affect every standing, including in-flight proofs.
     if (
       [AdmissionPort, OutputGuardPort, InputHoldsPort, RedactionPort].some(token => {

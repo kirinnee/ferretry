@@ -17,6 +17,7 @@ export * from './capability-rule.ts';
 export * from './credentials.ts';
 export * from './gate-config.ts';
 export * from './grants.ts';
+export * from './hosts.ts';
 export * from './inventory.ts';
 export * from './loosening-act.ts';
 export * from './owner-only.ts';

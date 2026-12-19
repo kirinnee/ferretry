@@ -672,7 +672,7 @@ describe('AddDeviceSurface device note slot', () => {
       {
         plugin: 'accounts',
         id: 'device-rule-note',
-        view: (props: Record<string, unknown>) => <p data-slot-note={String(props['subject'])}>note</p>,
+        view: (props: Record<string, unknown>) => <p data-slot-note={String(props.subject)}>note</p>,
       },
     ],
   };
@@ -733,7 +733,8 @@ describe('AddDeviceSurface', () => {
     });
 
     // Assert
-    should(calls).deepEqual(['GET /v1/pair/devices']);
+    // The linked hosts list is read once, beside the devices.
+    should(calls).deepEqual(['GET /v1/pair/devices', 'GET /v1/hosts']);
     should(marked(renderer as ReactTestRenderer, 'data-pair-mint')).have.length(1);
   });
 
@@ -756,7 +757,12 @@ describe('AddDeviceSurface', () => {
 
     // Assert — and the code is gone from the screen once the machine has ended it.
     should(showed).equal(1);
-    should(calls).deepEqual(['GET /v1/pair/devices', 'POST /v1/pair/code', `DELETE /v1/pair/code/${PAIRING_ID}`]);
+    should(calls).deepEqual([
+      'GET /v1/pair/devices',
+      'GET /v1/hosts',
+      'POST /v1/pair/code',
+      `DELETE /v1/pair/code/${PAIRING_ID}`,
+    ]);
     should(marked(surface, 'data-pair-code')).be.empty();
   });
 

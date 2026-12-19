@@ -88,6 +88,14 @@ describe('security log words', () => {
     expect(Object.values(AUDIT_EVENT_WORDS).join(' ')).not.toContain('Password confirmation');
   });
 
+  it('names a Tail host on another machine as a linked host, never as this computer', () => {
+    expect(auditActorWords({ kind: 'linked-host', deviceId: 'host-abcdef123456', deviceName: 'build box' })).toBe(
+      'linked host “build box” (…123456)',
+    );
+    expect(auditActorWords({ kind: 'linked-host', deviceId: 'host-abcdef123456' })).toBe('a linked host (…123456)');
+    expect(auditActorWords({ kind: 'linked-host' })).toBe('a linked host');
+  });
+
   it('names who did it the way a person would', () => {
     expect(auditActorWords({ kind: 'host' })).toBe('this computer');
     expect(auditActorWords({ kind: 'warden' })).toBe('a supervising agent');

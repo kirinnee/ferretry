@@ -149,9 +149,23 @@ const OUTBOX_MAX_BYTES = 8 * 1024 * 1024;
 const MAX_KEPT_ANSWER_BYTES = 64 * 1024;
 const MAX_KEPT_BYTES_PER_CALLER = 1024 * 1024;
 
-/** Who the host acts for, as text: the kind, the device and the ferret. A process's own request has none (empty). */
+/** The one id a principal names, whichever kind it is: the owner names none. */
+const principalId = (principal: HostPrincipal): string => {
+  switch (principal.kind) {
+    case 'owner':
+      return '';
+    case 'device':
+      return principal.deviceId;
+    case 'agent':
+      return principal.ferretId;
+    case 'host':
+      return principal.hostId;
+  }
+};
+
+/** Who the host acts for, as text: the kind and the id it names. A process's own request has none (empty). */
 const principalKey = (principal: HostPrincipal | undefined): string =>
-  principal === undefined ? '' : `${principal.kind}\u0001${principal.deviceId ?? ''}\u0001${principal.ferretId ?? ''}`;
+  principal === undefined ? '' : `${principal.kind}\u0001${principalId(principal)}`;
 
 /** The answer memory's scope: one id space per caller AND principal. */
 const scopeOf = (caller: string, principal: HostPrincipal | undefined): string =>

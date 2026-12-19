@@ -57,6 +57,7 @@ import {
 } from './add-device-api.ts';
 import { AccessTab, StateBlock } from './access-kit.tsx';
 import { FailureNotice, InvitePanel } from './invite-panel.tsx';
+import { LinkedHostsSection } from './linked-hosts-settings.tsx';
 import { PairedDeviceRow } from './paired-device-row.tsx';
 
 /** The invite, as this screen holds it: the daemon it belongs to, and what the daemon answered. */
@@ -339,25 +340,29 @@ export function AddDeviceSurface({
 
   if (loaded?.daemonId === connection.daemonId)
     return (
-      <AddDeviceCard
-        connection={connection}
-        view={loaded.view}
-        invite={invite?.daemonId === connection.daemonId ? invite.minted : null}
-        nowMs={nowMs}
-        busy={busy}
-        failure={failure}
-        grantFailure={grantFailure}
-        // What else revoking a device does is said by whatever plugin places a panel here (Accounts: how many standing
-        // sign-in rules its passkey approved); a panel with nothing to say draws nothing, and none placed shows no note.
-        deviceNote={deviceId => (
-          <PanelSlot daemon={String(connection.daemonId)} slot={DEVICE_NOTE_SLOT} subject={deviceId} />
-        )}
-        onMint={() => void mint()}
-        onDiscardInvite={() => setInvite(null)}
-        onRevokeCode={() => void revokeCode()}
-        onRevokeDevice={deviceId => void revokeDevice(deviceId)}
-        onChangeDeviceGrants={(deviceId, patch) => void changeGrants(deviceId, patch)}
-      />
+      <>
+        <AddDeviceCard
+          connection={connection}
+          view={loaded.view}
+          invite={invite?.daemonId === connection.daemonId ? invite.minted : null}
+          nowMs={nowMs}
+          busy={busy}
+          failure={failure}
+          grantFailure={grantFailure}
+          // What else revoking a device does is said by whatever plugin places a panel here (Accounts: how many standing
+          // sign-in rules its passkey approved); a panel with nothing to say draws nothing, and none placed shows no note.
+          deviceNote={deviceId => (
+            <PanelSlot daemon={String(connection.daemonId)} slot={DEVICE_NOTE_SLOT} subject={deviceId} />
+          )}
+          onMint={() => void mint()}
+          onDiscardInvite={() => setInvite(null)}
+          onRevokeCode={() => void revokeCode()}
+          onRevokeDevice={deviceId => void revokeDevice(deviceId)}
+          onChangeDeviceGrants={(deviceId, patch) => void changeGrants(deviceId, patch)}
+        />
+        {/* A Tail host on another machine is not a device: its own list, read with the same client. */}
+        {client === null ? null : <LinkedHostsSection key={String(connection.daemonId)} client={client} />}
+      </>
     );
   if (loadFailure?.daemonId === connection.daemonId && loadFailure.failure.code === STEP_UP_REFUSAL_CODE)
     return (

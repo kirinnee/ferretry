@@ -13,12 +13,12 @@ export const Carriers = defineHook('carriers', {
   takers: ['connections'],
 });
 
-export const SessionModeKeySchema = z.enum(['device', 'pair', 'member']);
+export const SessionModeKeySchema = z.enum(['device', 'pair', 'member', 'link']);
 export const SessionModes = defineHook('session.modes', {
   mode: 'provide',
   key: SessionModeKeySchema,
   value: z.custom<SessionMode>(),
-  takers: ['access', 'catalogs'],
+  takers: ['access', 'catalogs', 'gate'],
 });
 
 /** One `fy doctor` check. `run` reads only the plugin's own ports; never a secret in `detail`. */

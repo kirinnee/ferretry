@@ -150,6 +150,7 @@ function world(
   const runtime = new AccessRuntime({
     kernel,
     gate,
+    hosts: { enroll: async () => ({ ok: false, refusal: 'not-saved' }) },
     connections: options.connections ?? (() => undefined),
     host,
     ...(options.stages === undefined ? {} : { stages: options.stages }),

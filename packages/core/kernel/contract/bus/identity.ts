@@ -56,16 +56,15 @@ export interface ProcessIdentity {
  * secret — so it is safe on the wire (it holds nothing `Unsendable`). A plugin that wants to act differently for an
  * owner, a device, an agent or a linked host reads it from the request's context.
  */
-export type HostPrincipal = {
-  readonly kind: 'owner' | 'device' | 'agent' | 'host';
-  /** The paired device, when `kind` is `device`. */
-  readonly deviceId?: string;
-  /** The ferret, when `kind` is `agent`. */
-  readonly ferretId?: string;
+export type HostPrincipal =
+  | { readonly kind: 'owner' }
+  /** The paired device. */
+  | { readonly kind: 'device'; readonly deviceId: string }
+  /** The ferret. */
+  | { readonly kind: 'agent'; readonly ferretId: string }
   /**
-   * The linked host, when `kind` is `host` (a Tail host that reached the daemon over a host link, not one it launched).
-   * An id only. NOTHING grants or stamps this kind yet: the gate's Tail host identity (FT-5) is what will, and until
-   * then no code path produces it, so adding it widens no authority.
+   * A linked host: a Tail host that reached the daemon over a host link, not one it launched. Its id comes from the
+   * host key the gate admitted the link on, never from anything the process said. An id only, and it holds exactly
+   * `tails.link` (the gate's host registry): a union, so a `host` that names no host cannot be written.
    */
-  readonly hostId?: string;
-};
+  | { readonly kind: 'host'; readonly hostId: string };

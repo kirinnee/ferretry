@@ -68,6 +68,28 @@ describe('exactly once', () => {
     expect(answers.slice(0, 2)).toEqual([deviceA, deviceB]);
   });
 
+  test('a linked host, an agent and the owner each have an id space of their own, and two hosts never share one', async () => {
+    // Arrange
+    const rig = await makeRig();
+    const principals: HostPrincipal[] = [
+      { kind: 'owner' },
+      { kind: 'agent', ferretId: 'F1' },
+      { kind: 'host', hostId: 'host-a' },
+      { kind: 'host', hostId: 'host-b' },
+    ];
+    const principalOf = (result: BusResult<BusPayload>): unknown =>
+      result.ok ? (result.value as { p: unknown }).p : undefined;
+
+    // Act
+    const answers: BusResult<BusPayload>[] = [];
+    for (const principal of principals)
+      answers.push(await loose(rig.host.peer({ caller: OWNER, principal }))(rid('same'), 'odd', null));
+
+    // Assert
+    expect(answers.map(principalOf)).toEqual(principals);
+    expect(rig.procT.sent.filter(sent => sent.t === 'res' && sent.replayed).length).toBe(0);
+  });
+
   test('two principals calling one id in flight each keep their own pending call, and cancel is theirs alone', async () => {
     const rig = await makeRig();
     const asA = rig.host.peer({ caller: OWNER, principal: { kind: 'device', deviceId: 'A' } });

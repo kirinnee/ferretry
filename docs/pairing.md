@@ -627,6 +627,34 @@ Revoking the credential **you are currently using** is legitimate — handing a 
 — so it is offered rather than blocked. What is not acceptable is being surprised by it, which is why each
 row states what its revoke will do before the press.
 
+## Pairing a host
+
+A **Tail host** on another machine is paired with the same two-minute, single-use code, but it is not a device. `fy pair --host` mints
+a code that, when redeemed, registers the redeemer's key as a **linked host** with Gate instead of adding a device. Minting needs
+what `full` needs: the machine, or a device that holds every capability (with its passkey step-up).
+
+1. **Mint.** `fy pair --host` prints a link and a code. The link carries this daemon's address, the code and its fingerprint (as the QR does), so
+   the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server.
+2. **Redeem.** On the other machine the host generates an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
+   daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
+   same refusal a wrong code gets.
+3. **Link.** The host opens a `link` session (relay-protocol §18) as that id. A hello from a host on another build is refused with a
+   sentence that tells the owner to update that machine; there is one build, never a negotiation.
+4. **Revoke.** Settings › Devices › Linked hosts, or `DELETE /v1/hosts/:id`. The host is removed and **every open link of it ends at once**
+   (`4403`); it cannot renew a lease it no longer holds.
+
+The Tail host on **this** machine is paired by the admin token over the local listener (`POST /v1/hosts/local`, decided only by
+`arrivedOnHost`: how the call arrived, never a peer address or a header). The same key answers the host already paired.
+
+A linked host holds exactly one grant, `tails.link`: no fleet, terminal, browser, filesystem, warden, pairing or secrets. A link
+session carries process-bus frames only, so a `link` principal reaches no route at all, and the bus stamps its requests
+`{ kind: 'host', hostId }`. The log names it `linked-host` (never "this computer") and records `host.paired`, `host.linked` and
+`host.revoked`.
+
+**Key at rest.** The host's private key is an Ed25519 key in a `0600` file inside a `0700` folder on its own machine. That is weaker than a
+phone's non-extractable key (a process running as the same user can read it); the gap is listed in [known gaps](security/known-gaps.md).
+A key file others can read is refused, not used.
+
 ## Where it lives
 
 | concern                     | module                                                             |

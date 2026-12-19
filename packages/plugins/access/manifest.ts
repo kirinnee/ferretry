@@ -1,7 +1,7 @@
 import { SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { Credentials, GatePort, StepUp } from '@ferretry/core-gate/contract';
+import { Credentials, GatePort, HostsPort, StepUp } from '@ferretry/core-gate/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import {
   ACCESS_WORDS,
@@ -45,7 +45,8 @@ export default definePlugin({
 
   // Asks: the ask buzz (a card's ask, a buzzed notice) is Access's, so the owner's phone hears it with Agenda off.
   needs: { gate: GatePort, asks: AsksPortV2 },
-  uses: { connections: ConnectionsPort },
+  // Gate's host registry is OPTIONAL here: without it a `--host` code redeems to nothing, the refusal a wrong code gets.
+  uses: { connections: ConnectionsPort, hosts: HostsPort },
   provides: { access: AccessPort, pairingWindow: PairingWindowPort },
 
   actions: {

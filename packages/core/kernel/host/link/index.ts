@@ -29,3 +29,5 @@ export {
   type ClientCarrier,
   type SessionClientDeps,
 } from '../session/client/lib/client.ts';
+export { HostKeyFile, HostKeyUnusable } from './adapters/host-key-file.ts';
+export { redeemHostCode, type HostKeyPair, type RedeemClient, type Redeemed } from './lib/redeem.ts';
