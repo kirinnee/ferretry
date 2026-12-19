@@ -2,8 +2,9 @@
  * "WHY A FERRET IS WHERE IT IS" in a real browser over fake data (`fixtures/ferret-why-scene.tsx`, the real components), at
  * 1280 and 390 wide, light and dark (Surfaces S4), inside the app's REAL `ferret.toolbar` CSS: "Stopped by you", "Finished",
  * "Stopped by the Warden: <why>", and the ladder steps "Checking", "Nudged" and "Interrupted" each read in full beside the
- * status word. At 1280 they sit inside the viewport; at 390 the toolbar is one nowrap row that scrolls sideways, so the long
- * Warden line is a swipe away. The page itself never scrolls sideways.
+ * status word. At 1280 they sit inside the viewport; at 390 the toolbar is one nowrap row that scrolls sideways, EXCEPT for a
+ * ferret the Warden stopped: its reason takes its own line under the status, wraps to at most 2 lines and ends inside the
+ * screen with NO swipe, so the reason is never hidden. The page itself never scrolls sideways.
  *
  * Set `FY_FERRET_WHY_SHOTS_DIR` to keep `<case>-<viewport>-<scheme>.png`.
  */
@@ -109,11 +110,21 @@ describe('The ferret toolbar says why', () => {
               toolbar.scrollLeft = toolbar.scrollWidth;
               const end = chip.getBoundingClientRect();
               toolbar.scrollLeft = 0;
+              const badge = chip.firstElementChild as HTMLElement;
+              const lineHeight = Number.parseFloat(getComputedStyle(badge).lineHeight);
+              const status = (
+                document.querySelector('[data-stand-in="status"]') as HTMLElement
+              ).getBoundingClientRect();
               return {
                 text: chip.textContent?.trim() ?? '',
                 left: first.left,
                 right: first.right,
                 endRight: end.right,
+                lines: Math.round(first.height / lineHeight),
+                top: first.top,
+                statusBottom: status.bottom,
+                toolbarHeight: toolbar.getBoundingClientRect().height,
+                clipped: badge.scrollWidth > badge.clientWidth,
                 wraps: getComputedStyle(toolbar).flexWrap,
                 needsSwipe,
                 spinner: chip.querySelector('[data-spinner]') !== null,
@@ -125,10 +136,21 @@ describe('The ferret toolbar says why', () => {
             expect(read.scrollsSideways, 'the page itself never scrolls sideways').toBe(false);
             expect(read.spinner, 'only "Checking" carries a spinner').toBe(scene.id === 'checking');
             if (variant.phone) {
-              // Below 768px the real toolbar is ONE nowrap row that scrolls sideways, so a long chip is one long line a swipe
-              // reaches; the end of the chip is on screen once the toolbar is scrolled to its end.
-              expect(read.wraps).toBe('nowrap');
-              expect(read.endRight, 'the end is a swipe away').toBeLessThanOrEqual(variant.width);
+              expect(read.clipped, 'no text is cut off inside the chip').toBe(false);
+              if (scene.id === 'by-warden') {
+                // The Warden's reason is the point: below 768px it takes its own line under the status, wraps (at most 2
+                // lines) and is whole on screen with the toolbar NOT scrolled and nothing to swipe to.
+                expect(read.wraps, 'the toolbar wraps so the reason has its own line').toBe('wrap');
+                expect(read.top, 'under the status, not beside it').toBeGreaterThanOrEqual(read.statusBottom);
+                expect(read.needsSwipe, 'nothing of the reason is a swipe away').toBe(false);
+                expect(read.right, 'the whole reason is on screen').toBeLessThanOrEqual(variant.width);
+                expect(read.lines, 'at most two lines').toBeLessThanOrEqual(2);
+              } else {
+                // Every other chip is short: it stays in the ONE nowrap row (one line tall) that scrolls sideways.
+                expect(read.wraps).toBe('nowrap');
+                expect(read.lines, 'one line').toBe(1);
+                expect(read.endRight, 'the end is on screen at most a swipe away').toBeLessThanOrEqual(variant.width);
+              }
             } else {
               expect(read.right, 'inside the screen on the right').toBeLessThanOrEqual(variant.width);
               expect(read.needsSwipe, 'a desktop toolbar wraps and never scrolls').toBe(false);
