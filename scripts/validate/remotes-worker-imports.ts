@@ -24,7 +24,20 @@ const FIXTURES: Readonly<Record<string, Readonly<Record<string, readonly string[
   },
 };
 
+/**
+ * The phone screen's proof runs the REAL Remotes link under the Devices plugin (a fake worker over the real W3 socket), so that one
+ * test file may load Remotes' daemon half. No product half gains an edge: Devices reaches Remotes only through its contract.
+ */
+const DEVICES_PROOF = 'tests/integration/phone-link.test.ts';
+
 export function isRemotesWorkerImport(edge: ImportEdge): boolean {
+  if (edge.fromPkg.name === '@ferretry/plugin-devices')
+    return (
+      edge.fromArea === 'tests' &&
+      edge.toPkg?.name === '@ferretry/plugin-remotes' &&
+      edge.specifier === '@ferretry/plugin-remotes/daemon' &&
+      edge.from.slice(edge.fromPkg.dir.length + 1) === DEVICES_PROOF
+    );
   if (edge.fromPkg.name !== '@ferretry/plugin-remotes') return false;
   const from = edge.from.slice(edge.fromPkg.dir.length + 1);
   if (from.startsWith('agent/')) return PROGRAM_SEAMS.has(edge.specifier);

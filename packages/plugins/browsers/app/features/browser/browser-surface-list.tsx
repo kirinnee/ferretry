@@ -84,6 +84,10 @@ export interface BrowserSurfaceListProps {
   readonly onClosePage?: (page: BrowserPageSummary) => void;
   /** Opens a new page for the person. Absent: no New page control. */
   readonly onNewPage?: () => void;
+  /** Pages that closed elsewhere: listed as ended, never opened, cleared with one tap. */
+  readonly endedPages?: readonly BrowserPageSummary[];
+  /** Forgets one ended page. Absent: an ended chip offers no Clear. */
+  readonly onClearEnded?: (page: BrowserPageSummary) => void;
 }
 
 function PageChip({
@@ -92,6 +96,7 @@ function PageChip({
   driver,
   held,
   showIdentity,
+  ended,
   onOpen,
   onClose,
 }: {
@@ -100,17 +105,24 @@ function PageChip({
   readonly showIdentity: boolean;
   readonly driver: AgentControlDriver | null;
   readonly held: boolean;
+  /** The page closed elsewhere: it cannot be opened, and its ✕ only clears it. */
+  readonly ended: boolean;
   readonly onOpen: () => void;
   readonly onClose: (() => void) | undefined;
 }) {
   const label = browserPageLabel(page);
   return (
-    <li className="fy-ws-pages-item" data-current={selected ? 'true' : undefined}>
+    <li
+      className="fy-ws-pages-item"
+      data-current={selected ? 'true' : undefined}
+      data-ended={ended ? 'true' : undefined}
+    >
       <button
         type="button"
         className="fy-ws-page"
         aria-current={selected ? 'page' : undefined}
         data-browser-page={page.id}
+        disabled={ended}
         title={pageDescription(page)}
         onClick={onOpen}
       >
@@ -137,7 +149,12 @@ function PageChip({
             <span>{page.identity}</span>
           </span>
         )}
-        {driver !== null && (
+        {ended && (
+          <span className="fy-ws-page-badge" data-tone="ended" title="This page was closed somewhere else">
+            Ended
+          </span>
+        )}
+        {driver !== null && !ended && (
           <span className="fy-ws-agent-badge" title={`${driver.name} is typing here`}>
             AGENT
           </span>
@@ -150,10 +167,10 @@ function PageChip({
       </button>
       {onClose !== undefined && (
         <button
-          aria-label={`Close ${label}`}
+          aria-label={ended ? `Clear ${label}` : `Close ${label}`}
           className="fy-ws-page-close"
           onClick={onClose}
-          title={`Close ${label}`}
+          title={ended ? `Clear ${label}: it ended` : `Close ${label}`}
           type="button"
         >
           <X aria-hidden="true" size={12} />
@@ -172,8 +189,11 @@ export function BrowserSurfaceList({
   onOpenPage,
   onClosePage,
   onNewPage,
+  endedPages = [],
+  onClearEnded,
 }: BrowserSurfaceListProps) {
-  const groups = status === null ? [] : groupBrowserPages(status.pages, sessionName);
+  const endedIds = new Set(endedPages.map(page => page.id));
+  const groups = status === null ? [] : groupBrowserPages([...status.pages, ...endedPages], sessionName);
   const showIdentity = status !== null && namesIdentities(status.pages);
   const newPage =
     onNewPage === undefined ? null : (
@@ -209,9 +229,18 @@ export function BrowserSurfaceList({
               {group.pages.map(page => (
                 <PageChip
                   driver={driverFor(page)}
+                  ended={endedIds.has(page.id)}
                   held={takenOver(page)}
                   key={page.id}
-                  onClose={onClosePage === undefined ? undefined : () => onClosePage(page)}
+                  onClose={
+                    endedIds.has(page.id)
+                      ? onClearEnded === undefined
+                        ? undefined
+                        : () => onClearEnded(page)
+                      : onClosePage === undefined
+                        ? undefined
+                        : () => onClosePage(page)
+                  }
                   onOpen={() => onOpenPage(page)}
                   page={page}
                   selected={page.id === selectedPageId}

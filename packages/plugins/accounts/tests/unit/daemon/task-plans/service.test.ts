@@ -60,6 +60,7 @@ const account = (id: string, label: string, options: { username?: string; totp?:
     label,
     ...(options.username === undefined ? {} : { username: options.username }),
     fields: { password: true },
+    kind: 'login',
     // A seed Ferretry makes codes from shows on its 2FA key (`automatic`), as the owner summary carries it now.
     factors:
       options.totp === true
