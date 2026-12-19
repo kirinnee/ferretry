@@ -277,7 +277,9 @@ const FactorFingerprintSchema = z.string().regex(/^[0-9a-f]{64}$/u, 'a 2FA key f
  * - `placeKeys`: the sign-in's login domains (web hosts only), or a terminal rule's one `sudo@host`, `su@host` or
  *   `doas@host`.
  * - `recipeVersion`: the recipe the owner saw; absent when the sign-in has none.
- * - `identities`: the field identities the owner's own taps have history with. REQUIRED: a rule never pins a new form.
+ * - `identities`: the field identities the owner's own taps have history with. A terminal rule needs at least one; a page
+ *   rule may have none (it asks once per form, with a picture, and the answer is kept beside the sign-in's facts, never in
+ *   these signed bytes). A rule never pins a new form.
  * - `factors`: {@link factorFingerprint} of the account's 2FA keys; any change to the list suspends.
  * - `factor`: the one key whose codes a rule types, present exactly when it may type a code. Chosen by when it was
  *   added, never by whether a code of it went through.
@@ -288,7 +290,7 @@ export const SignInRulePinsSchema = z.strictObject({
   username: oneLine(LOGIN_USERNAME_MAX_LENGTH).optional(),
   placeKeys: z.array(LoginMatchSchema).min(1).max(LOGIN_MATCH_MAX),
   recipeVersion: z.number().int().min(1).optional(),
-  identities: z.array(IdentitySchema).min(1).max(LOGIN_OBSERVED_MAX),
+  identities: z.array(IdentitySchema).max(LOGIN_OBSERVED_MAX),
   factors: FactorFingerprintSchema,
   factor: TwoFactorIdSchema.optional(),
 });
@@ -330,6 +332,7 @@ export const signInRuleBodyProblems = (body: SignInRuleBodyFacts): readonly stri
       : []),
     ...(unique(body.pins.placeKeys) ? [] : ['a rule pins each login domain once']),
     ...(unique(body.pins.identities) ? [] : ['a rule pins each field identity once']),
+    ...(terminal && body.pins.identities.length === 0 ? ['a terminal rule pins the owner’s own sign-in'] : []),
     ...(Number.isFinite(lifetime) && lifetime >= SIGN_IN_RULE_MIN_SECONDS
       ? []
       : [`a rule lasts at least ${String(SIGN_IN_RULE_MIN_SECONDS / 3_600)} hour`]),

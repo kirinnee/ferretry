@@ -125,6 +125,16 @@ export const LoginObservedSchema = z.strictObject({
    * only this fact counts toward a standing rule's history (sign-in-rules.ts).
    */
   tapped: LoginObservedFlagSchema.optional(),
+  /**
+   * The field identities the owner said yes to on the daemon's picture of the form (the first automatic fill of a form),
+   * newest last. A form listed here counts as seen once for a Use-automatically fill; it is NOT a tap and never counts as
+   * the owner's tapped history. It outlives the replacement of this place's identity, so a two-step sign-in is asked once
+   * per form, not on every turn. Never read by a ferret.
+   */
+  shown: z
+    .array(z.string().regex(/^[0-9a-f]{16}$/u))
+    .max(8)
+    .optional(),
 });
 export type LoginObserved = z.infer<typeof LoginObservedSchema>;
 
@@ -133,7 +143,7 @@ export type LoginObserved = z.infer<typeof LoginObservedSchema>;
  * to say whether the owner's own taps qualify a sign-in for a standing rule. A ferret learns nothing about rules, so the
  * hint never changes because of one (secrev-1271 L2). Strict, so a projection that forgot to drop it fails to parse.
  */
-export const LoginObservedHintSchema = LoginObservedSchema.omit({ tapped: true });
+export const LoginObservedHintSchema = LoginObservedSchema.omit({ tapped: true, shown: true });
 export type LoginObservedHint = z.infer<typeof LoginObservedHintSchema>;
 
 /**
@@ -163,6 +173,8 @@ export interface LoginObservation {
   readonly secondFactor?: LoginSecondFactor;
   /** The owner's own device tap went through (written for `by: 'device'` only). */
   readonly tapped?: boolean;
+  /** The owner said yes to this form's picture: its identity is kept as seen (never a tap). */
+  readonly shown?: boolean;
 }
 
 function folded<T extends boolean | LoginSecondFactor>(
@@ -198,6 +210,12 @@ export function foldObservation(
   const navigated = folded(base?.navigatedAway, seen.navigatedAway, observedAt);
   const factor = folded(base?.secondFactor, seen.secondFactor, observedAt);
   const tapped = folded(base?.tapped, seen.tapped, observedAt);
+  // A form the owner said yes to outlives a change of the identity at this place: another form is asked once, too.
+  const shownBefore = previous?.surface === seen.surface ? (previous.shown ?? []) : [];
+  const shown =
+    seen.shown === true
+      ? [...shownBefore.filter(each => each !== seen.identity), seen.identity].slice(-8)
+      : shownBefore;
   const entry: LoginObserved = {
     ...next,
     ...(masked === undefined ? {} : { masked }),
@@ -205,6 +223,7 @@ export function foldObservation(
     ...(navigated === undefined ? {} : { navigatedAway: navigated }),
     ...(factor === undefined ? {} : { secondFactor: factor }),
     ...(tapped === undefined ? {} : { tapped }),
+    ...(shown.length === 0 ? {} : { shown }),
   };
   return [...kept.filter(other => other.at !== seen.at), entry].slice(-LOGIN_OBSERVED_MAX);
 }

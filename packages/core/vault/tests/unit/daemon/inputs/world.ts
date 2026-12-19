@@ -170,6 +170,8 @@ export function world(options: WorldOptions = {}) {
     /** Who the page is signing in, as the ferret typed it. */
     typedUsername: undefined as string | undefined,
     observerFails: false,
+    /** Runs when the owner says yes to a form's picture and the observer keeps the form as seen (W1-12c). */
+    onShown: undefined as (() => void) | undefined,
     /** Asked inside the agenda's raise, before it answers: what the card is while it is being raised. */
     onAgendaRaise: undefined as ((card: InputCard) => void) | undefined,
     quarantineSessions: undefined as readonly string[] | Error | undefined,
@@ -187,6 +189,7 @@ export function world(options: WorldOptions = {}) {
   const delivered: unknown[] = [];
   const rebuzzed: string[] = [];
   const codesChecked: unknown[] = [];
+  const shownLog: { signIn: string; matchKey: string | undefined }[] = [];
   const saves: unknown[] = [];
   const fills: { id: string; role: LoginFieldRole; factor?: string }[] = [];
   const timers: { ms: number; fire: () => void }[] = [];
@@ -379,6 +382,10 @@ export function world(options: WorldOptions = {}) {
               delivered.push(delivery);
             },
             tainted: () => state.tainted,
+            shown: async (signIn: string, _facts: unknown, matchKey: string | undefined) => {
+              shownLog.push({ signIn, matchKey });
+              state.onShown?.();
+            },
             codeTyped: async (typed: unknown) => {
               codesChecked.push(typed);
               await state.codeGate;
@@ -418,6 +425,7 @@ export function world(options: WorldOptions = {}) {
     delivered,
     rebuzzed,
     codesChecked,
+    shownLog,
     saves,
     fills,
     timers,
