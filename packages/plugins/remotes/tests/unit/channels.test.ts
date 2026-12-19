@@ -193,6 +193,52 @@ describe('channels to a worker machine', () => {
     expect(hub.state('mac-mini')).toBe('online');
   });
 
+  describe('a worker that says it is another worker', () => {
+    const X = 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA';
+    const LAUNCH_X = '{"v":1,"identity":"x"}';
+
+    test('is not reached by the id of one that is offline: state stays offline and nothing is sent', async () => {
+      const registry = new WorkerRegistry();
+      const hub = hubOver(registry);
+      linkedWorker(registry, X, 'real box');
+      registry.end(X, LINK_CLOSES.revoked);
+      // The worker that linked after calls itself by the missing worker's id (the hello refuses it; the lookup must not depend on that).
+      const imposter = linkedWorker(registry, 'fy_device_id_BBBBBBBBBBBBBBBBBBBBBB', X);
+      expect(hub.state(X)).toBe('offline');
+      for (const options of [{}, { byId: true as const }]) {
+        expect(await hub.open(X, 'browser', LAUNCH_X, options)).toMatchObject({
+          ok: false,
+          sentence: expect.stringContaining('not linked'),
+        });
+      }
+      expect(imposter.heard).toEqual([]);
+    });
+
+    test('cannot take the launches of one that is online either: the real one is reached, with no "two workers" refusal', async () => {
+      const registry = new WorkerRegistry();
+      const hub = hubOver(registry);
+      // The liar linked first, while nobody held that id, so the registry could not refuse it: the lookup has to hold alone.
+      const imposter = linkedWorker(registry, 'fy_device_id_BBBBBBBBBBBBBBBBBBBBBB', X);
+      const real = linkedWorker(registry, X, 'real box');
+      expect(hub.state(X)).toBe('online');
+      const opening = hub.open(X, 'browser', LAUNCH_X);
+      await Promise.resolve();
+      real.say({ t: 'opened', ch: 1 });
+      expect((await opening).ok).toBe(true);
+      expect(real.heard).toEqual([{ t: 'open', ch: 1, kind: 'browser', launch: LAUNCH_X }]);
+      expect(imposter.heard).toEqual([]);
+    });
+
+    test('a name that is not id-shaped still reaches a worker by what it calls itself', async () => {
+      const registry = new WorkerRegistry();
+      const hub = hubOver(registry);
+      const worker = linkedWorker(registry, X, 'real box');
+      const opening = hub.open('real box', 'browser', LAUNCH_X);
+      worker.say({ t: 'opened', ch: 1 });
+      expect((await opening).ok).toBe(true);
+    });
+  });
+
   test('the names it remembers are bounded', () => {
     const registry = new WorkerRegistry(1_000);
     const hub = hubOver(registry);

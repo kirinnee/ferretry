@@ -354,7 +354,8 @@ export interface BrowserSubsystem {
   closePage(sessionId: string, key: string, guard?: BrowserActGuard): Promise<void>;
   /** A session ended: every page it owns closes, and every incognito context it held is discarded. */
   releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void>;
-  closeAll(): Promise<void>;
+  /** Closes the browser. `sentence` is what the pages watching it are told (a short reason); absent, "browser stopped". */
+  closeAll(sentence?: string): Promise<void>;
 }
 
 /** One identity's Chrome, shared by sessions over a dedicated agent profile. Each session owns its pages;
@@ -810,8 +811,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     };
   }
 
-  async closeAll(): Promise<void> {
-    await this.stop();
+  async closeAll(sentence?: string): Promise<void> {
+    await this.stop(sentence);
   }
 
   async clearClipboard(): Promise<boolean> {
@@ -1144,21 +1145,21 @@ export class BrowserSessionService implements BrowserSubsystem {
     }
   }
 
-  private async stop(): Promise<void> {
-    this.stopping ??= this.teardown().finally(() => {
+  private async stop(sentence?: string): Promise<void> {
+    this.stopping ??= this.teardown(sentence).finally(() => {
       this.stopping = undefined;
     });
     await this.stopping;
   }
 
-  private async teardown(): Promise<void> {
+  private async teardown(sentence = 'browser stopped'): Promise<void> {
     await this.starting?.catch(() => undefined);
     const run = this.run;
     if (run === undefined) return;
     run.closed = true;
     this.toldAll(run);
     run.idle?.cancel();
-    for (const viewer of run.viewers) viewer.terminal({ code: 1000, reason: 'browser stopped' });
+    for (const viewer of run.viewers) viewer.terminal({ code: 1000, reason: sentence });
     run.viewers.clear();
     await run.driver.close().catch(() => undefined);
     if (this.run === run) this.run = undefined;

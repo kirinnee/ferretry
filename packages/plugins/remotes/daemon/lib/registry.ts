@@ -45,6 +45,9 @@ export class WorkerRegistry {
    * it, so the worker is told it is welcome before the first bus frame can be asked of it.
    */
   admit(worker: LiveWorker, welcome: () => void): Admission {
+    // A name that equals ANOTHER live worker's id is that worker's identity said aloud: refused, whatever shape the id has.
+    for (const other of this.#live.values())
+      if (other.id !== worker.id && other.id === worker.name) return { ok: false, close: LINK_CLOSES.nameIsAnId };
     const older = this.#live.get(worker.id);
     if (older === undefined && this.#live.size >= this.max) return { ok: false, close: LINK_CLOSES.full };
     this.#live.set(worker.id, worker);

@@ -6,6 +6,10 @@ import { cap } from '@ferretry/core-gate/contract';
  */
 export const LINK_CLOSES = {
   badHello: { code: 4400, reason: 'the first message was not an acceptable hello' },
+  nameIsAnId: {
+    code: 4400,
+    reason: 'a worker may not name itself with a device id: its identity is the id its session proved',
+  },
   revoked: { code: 4403, reason: 'this worker is no longer registered' },
   helloLate: { code: 4408, reason: 'no hello arrived in time' },
   replaced: { code: 4409, reason: 'this worker linked again; the older link ended' },

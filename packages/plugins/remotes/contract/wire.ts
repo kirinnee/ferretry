@@ -53,6 +53,18 @@ export type HelloParse =
 
 const refuse = (sentence: string): HelloParse => ({ ok: false, sentence });
 
+/**
+ * The shape of a paired device's id. Access owns it (`PairedDeviceIdSchema`); a plugin contract may not import another's, so this
+ * copy is pinned to that schema by `tests/unit/hello.test.ts`, which fails the moment the two disagree.
+ */
+const DEVICE_ID_SHAPE = /^fy_device_id_[A-Za-z0-9_-]{22}$/u;
+
+/**
+ * Whether a machine reference is SHAPED like a paired device's id. Such a reference names a worker by the id its session proved
+ * and never by anything a worker said, so a worker may not call itself one and a lookup never reads one as a name.
+ */
+export const isDeviceIdShaped = (text: string): boolean => DEVICE_ID_SHAPE.test(text);
+
 /** Reads a worker's first text frame. Every failure is ONE sentence the worker's log can print; nothing here throws. */
 export function parseHello(text: string): HelloParse {
   if (text.length > HELLO_MAX_BYTES) return refuse('The hello is larger than a hello can be.');
@@ -66,6 +78,10 @@ export function parseHello(text: string): HelloParse {
   if (!parsed.success)
     return refuse(
       `The first message must be a hello: {"t":"hello","protocol":"${REMOTES_PROTOCOL}","name":"…","capabilities":[…]}.`,
+    );
+  if (isDeviceIdShaped(parsed.data.name))
+    return refuse(
+      'A worker cannot call itself by a device id: its identity is the device id its session proved, never a name it says.',
     );
   const known: RemoteCapability[] = [];
   for (const offered of parsed.data.capabilities) {
