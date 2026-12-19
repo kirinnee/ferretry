@@ -498,6 +498,16 @@ describe('worker kind on the wire (W1)', () => {
     should(PairingCodeMintRequestSchema.safeParse({ kind: 'robot' }).success).be.false();
   });
 
+  it('W26b refuses a form beside a worker (a worker has no unlock) and still takes a form beside a device', () => {
+    should(PairingCodeMintRequestSchema.safeParse({ kind: 'worker', form: 'phone' }).success).be.false();
+    should(PairingCodeMintRequestSchema.safeParse({ kind: 'worker', form: 'laptop' }).success).be.false();
+    should(PairingCodeMintRequestSchema.parse({ kind: 'device', form: 'phone' })).deepEqual({
+      kind: 'device',
+      form: 'phone',
+    });
+    should(PairingCodeMintRequestSchema.parse({ form: 'phone' })).deepEqual({ form: 'phone' });
+  });
+
   it('W27 can answer a worker mint with grants none, which no REQUEST may ask for', () => {
     should(PairingCodeMintRequestSchema.safeParse({ grants: 'none' }).success).be.false();
     const answer = PairingCodeMintResponseSchema.parse({
