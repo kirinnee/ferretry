@@ -15,7 +15,6 @@ import type {
   InputAuditEvent,
   InputEvent,
   InputFieldElement,
-  InputQuarantineEvent,
   InputRequest,
 } from './wire.ts';
 import type { InputShot, InputTarget, InputTargetFacts } from '../../../contract/index.ts';
@@ -246,12 +245,6 @@ export interface InputJournal {
    * in that state, expiring then, can still come back: one that cannot is not looked up on its card.
    */
   history(replay: (state: InputEvent['state'], expiresAt: string) => boolean): Promise<readonly InputEvent[]>;
-  /** A quarantine starting or ending: names and an end time, so a restart keeps it. */
-  quarantine(sessionId: string, event: InputQuarantineEvent): Promise<void>;
-  /** Every session's holds, read in ONE pass (each event carries its `sessionId`). */
-  quarantines(): Promise<readonly InputQuarantineEvent[]>;
-  /** A separate durable hold log can discover sessions even when their request records are gone. */
-  quarantineSessions?(): Promise<readonly string[]>;
 }
 
 export interface InputAuditEntry {

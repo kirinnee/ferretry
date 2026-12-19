@@ -23,6 +23,10 @@ import { parseBody } from './body.ts';
 import type { ProjectFolders } from './ports.ts';
 import type { ProjectRegistry } from './registry.ts';
 
+/** Said when a board is asked back for a folder or repository it was not offered for. */
+const RESTORE_MISMATCH_MESSAGE =
+  'That deleted project was not where this folder or repository is, so its board cannot come back here. Start fresh instead.';
+
 /** `GET /v1/projects`: the registered folders, oldest first. */
 export const listRoute =
   (registry: ProjectRegistry): RouteHandler =>
@@ -83,6 +87,13 @@ export const registerRoute =
     // A board comes back only at a person's word: a ferret that names a deleted project's id is refused, not ignored.
     if (request.restore !== undefined && request.restore !== 'fresh' && isFerretCall(call))
       throw new ApiError(403, 'only a person can bring a deleted project back', 'restore_person_only');
+    // A board comes back only to the place it was offered for: the id must be the one THIS folder or repository matches, so
+    // a direct caller cannot attach any deleted project's board (and name) to an unrelated folder.
+    if (request.restore !== undefined && request.restore !== 'fresh') {
+      const offered = await registry.restoreOffer({ ...request, restore: undefined });
+      if (offered?.id !== request.restore)
+        throw new ApiError(422, RESTORE_MISMATCH_MESSAGE, 'project_registration_failed');
+    }
     const registerAndNote = async (report?: Parameters<ProjectRegistry['register']>[1]) => {
       const done = await registry.register(request, report, {
         confirmedHome: request.kind === 'existing-folder' && request.confirmHome === true,

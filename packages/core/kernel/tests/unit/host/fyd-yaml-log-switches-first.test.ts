@@ -45,3 +45,16 @@ test('fyd clears the yaml log switches FIRST in main()', () => {
   const file = join(import.meta.dir, '../../../host/fyd.ts');
   expect(mainCalls(file, readFileSync(file, 'utf8'))[0]).toBe('clearYamlLogSwitches');
 });
+
+test('fyd closes core dumps SECOND in main(): after the yaml switches, before the plugin-child branch and anything it reads', () => {
+  const file = join(import.meta.dir, '../../../host/fyd.ts');
+  expect(mainCalls(file, readFileSync(file, 'utf8')).slice(0, 2)).toEqual([
+    'clearYamlLogSwitches',
+    'closeCoreDumpsAtStart',
+  ]);
+  const text = readFileSync(file, 'utf8');
+  const closing = text.indexOf('closeCoreDumpsAtStart(');
+  expect(closing).toBeGreaterThan(text.indexOf('clearYamlLogSwitches();'));
+  expect(closing).toBeLessThan(text.indexOf('runPluginChild(process.argv'));
+  expect(closing).toBeLessThan(text.indexOf('settingsForRun('));
+});

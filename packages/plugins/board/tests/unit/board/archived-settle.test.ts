@@ -1,7 +1,7 @@
 /**
- * An archived board is read-only to a PERSON or a ferret; the daemon's own maintenance still keeps the machine's clash queue
- * consistent (3492 holistic 1). A write on an unarchived project must never answer 403 about another project, and an archive
- * must never stop the queue from settling that project's tasks.
+ * An archived board is read-only to a PERSON or a ferret; the daemon's settler still runs on every write (3492 holistic 1) but
+ * leaves an ARCHIVED card itself alone until unarchive (Projects, `isArchivedBoard`). A write on an unarchived project must
+ * never answer 403 about another project, and an archive must never stop the queue from settling once the board is open again.
  */
 import { describe, it } from 'bun:test';
 import should from 'should';
@@ -32,7 +32,7 @@ const depsOf = (store: MemoryBoardStore, id: string): readonly string[] | undefi
   store.cards.get(id as TaskId)?.dependsOn.map(each => each.task.id);
 
 describe('the clash settler on an archived project', () => {
-  it('should settle the archived claimant when a write on another project moves its queue, and answer ok to that write (probe)', async () => {
+  it('should leave the archived claimant for the unarchive when a write on another project moves its queue, and answer ok to that write (probe)', async () => {
     // Arrange: F1 and F3 (project P) claim x.ts, F1 first and waiting on F5 (project Q), which waits on F3: F3 -> F1 would close a loop
     let archived = false;
     const store = new MemoryBoardStore([
@@ -64,13 +64,18 @@ describe('the clash settler on an archived project', () => {
     await service.act('F5', { action: 'undepend', task: { id: 'F3' }, reason: 'not needed' } as never, owner);
     await service.act('F7', { action: 'depend', task: { id: 'F5' }, until: 'shipped' } as never, owner);
 
-    // Assert: both answered ok, F3 got its wait on F1, and the Q writes landed
+    // Assert: both answered ok and the Q writes landed; F3 (archived) got no wait yet
     should(depsOf(store, 'F5')).eql([]);
     should(depsOf(store, 'F7')).eql(['F5']);
+    should(depsOf(store, 'F3')).eql([]);
+
+    // The unarchive lets the queue catch up: F3 now waits on F1
+    archived = false;
+    await service.settleAfterWrite();
     should(depsOf(store, 'F3')).eql(['F1']);
   });
 
-  it('should retire the archived claimant’s claim wait (a scan that needs a RETIRE) and answer ok to a write on another project', async () => {
+  it('should leave the archived claimant’s claim wait for the unarchive (a scan that needs a RETIRE) and answer ok to a write on another project', async () => {
     // Arrange: F3 queued behind F1 for x.ts (both in P, settled while P was open); P is archived, F1 having let go of x.ts before the queue caught up
     let archived = false;
     const store = new MemoryBoardStore([
@@ -90,8 +95,13 @@ describe('the clash settler on an archived project', () => {
     // Act: an unrelated write on Q moves the queue, so the settle reaches the archived F3
     await service.act('F7', { action: 'depend', task: { id: 'F5' }, until: 'shipped' } as never, owner);
 
-    // Assert: the Q write answered ok and the settle took the wait out of the archived task, as the daemon (a retirement, not a waiver)
+    // Assert: the Q write answered ok and the archived task was left as it was
     should(depsOf(store, 'F7')).eql(['F5']);
+    should(depsOf(store, 'F3')).eql(['F1']);
+
+    // The unarchive lets the settle take the wait out, as the daemon (a retirement, not a waiver)
+    archived = false;
+    await service.settleAfterWrite();
     should(depsOf(store, 'F3')).eql([]);
     should(store.cards.get('F3' as TaskId)?.history.at(-1)).match({ type: 'undepended', actor: { kind: 'daemon' } });
   });

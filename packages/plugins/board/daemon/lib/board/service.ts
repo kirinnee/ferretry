@@ -118,10 +118,13 @@ import {
   workingIndex,
   writeStamp,
 } from './working-index.ts';
-import { type ArchivedBoards, refuseArchived, skipArchived } from './archived.ts';
+import { type ArchivedBoards, isArchivedBoard, refuseArchived, skipArchived } from './archived.ts';
 import { BoardOutbox } from './board-outbox.ts';
 import { BoardReads, type Snapshot } from './board-reads.ts';
 import { holderOnly, subFerretDoing, subFerretMay } from './sub-ferret-rules.ts';
+
+/** How a daemon write treats an archived board: refused, written anyway (upkeep), or skipped quietly when its decision refuses it. */
+type DaemonArchived = 'refuse' | 'maintain' | 'skip';
 
 /** Runs work one at a time per key; work under different keys runs together (the kernel's keyed serial). */
 interface BoardSerial {
@@ -352,6 +355,8 @@ export class BoardService {
         await this.write<Task | null>(
           id,
           async current => {
+            if (current !== undefined && (await isArchivedBoard(this.ports.archived, current.projectId)))
+              return { task: null, result: null };
             const next = await settle(current);
             return next === null ? { task: null, result: null } : { task: requireValidTask(next), result: next };
           },
@@ -432,7 +437,7 @@ export class BoardService {
    */
   async closeEndedHelper(id: TaskId, cause?: string): Promise<boolean> {
     const caller: BoardCaller = { kind: 'daemon' };
-    // archived: skip — a sweep close of a helper on an archived board waits for the unarchive (the typed skip of `daemonWrite`).
+    // archived: refuse — a sweep close of a helper on an archived board is refused, so the card waits for the unarchive (Projects).
     const closed = await this.daemonWrite(
       id,
       cause === undefined ? undefined : `ended-helper:${id}:${cause}`,
@@ -445,6 +450,7 @@ export class BoardService {
         const task = reason === null ? null : closeAsDaemon(current, reason, context);
         return { task: task === null ? null : requireValidTask(task), result: task };
       },
+      'refuse',
     );
     if (closed === null) return false;
     await this.afterWrite(caller, closed, [closed.projectId]);
@@ -465,7 +471,7 @@ export class BoardService {
     reason: string,
   ): Promise<boolean> {
     const caller: BoardCaller = { kind: 'daemon' };
-    // archived: skip — as above, a gate close on an archived board waits for the unarchive.
+    // archived: refuse — as above, a gate close on an archived board is refused and waits for the unarchive.
     const closed = await this.daemonWrite(
       id,
       `nothing-to-try:${id}:${expect.laneId}:${expect.entry}`,
@@ -491,6 +497,7 @@ export class BoardService {
         const task = closeNothingToTry(current, reason, context);
         return { task: task === null ? null : requireValidTask(task), result: task };
       },
+      'refuse',
     );
     if (closed === null) return false;
     await this.afterWrite(caller, closed, [closed.projectId]);
@@ -513,7 +520,7 @@ export class BoardService {
     cause?: string,
   ): Promise<boolean> {
     const caller: BoardCaller = { kind: 'daemon' };
-    // archived: 'maintain' — a finished ferret's task goes back to its lead on any board, so no task stays held by a ferret that is gone.
+    // archived: 'maintain' at the write; the decision itself still refuses an archived board below (Projects: the card stays with its ferret until unarchive).
     const returned = await settle(
       async fresh =>
         await this.daemonWrite(
@@ -525,6 +532,7 @@ export class BoardService {
             if (current === undefined || current.dropped !== null || effectiveAssignee(current) !== plan.from) {
               return { task: null, result: null };
             }
+            await refuseArchived(this.ports.archived, current.projectId);
             const context = await this.context(current, caller);
             const category = categoryOf(context.laneSet, current.laneId);
             const lead = returnLead(current, category.ok ? category.value : undefined, fresh);
@@ -532,7 +540,7 @@ export class BoardService {
             const task = requireValidTask(returnTask(current, plan.lead, plan.from, context));
             return { task, result: task };
           },
-          { archived: 'maintain' },
+          'maintain',
         ),
     );
     if (returned === null) return false;
@@ -670,6 +678,7 @@ export class BoardService {
     spawn: { readonly owner: string; readonly by: string; readonly focus: string; readonly projectId: BoardProjectId },
   ): Promise<Task> {
     const machineId = this.requireMachine();
+    await refuseArchived(this.ports.archived, spawn.projectId);
     const laneSet = await this.requireLaneSet(spawn.projectId);
     const index = await workingIndex(this.ports.store, this.requireMachine(), undefined, namedByCreate(request));
     if (request.parent !== null) requireLocalTask(index, request.parent, 'parent');
@@ -700,6 +709,7 @@ export class BoardService {
     const task = await this.ports.store.get(id);
     if (task === undefined)
       throw new BoardError('not-found', `there is no task ${formatTaskRef({ id })} on this machine`);
+    await refuseArchived(this.ports.archived, task.projectId);
     if (task.dropped !== null) {
       throw new BoardError('invalid', `${formatTaskRef(task)} is dropped; reopen it before you hand it to a helper`);
     }
@@ -741,6 +751,7 @@ export class BoardService {
     // archived: refuse (default) — a person or a ferret starting work on a task of an archived board is turned away.
     return await this.write(id, async current => {
       const boardTask = this.requireCard(current, id);
+      await refuseArchived(this.ports.archived, boardTask.projectId);
       // The caller's authority survives a change of assignee (a lead keeps the task it owns, the owner has it always), so
       // authority alone cannot tell a second start from the first: the task must still be held as the start judged it.
       if (boardTask.owner !== held.owner || boardTask.assignee !== held.assignee) {
@@ -787,6 +798,7 @@ export class BoardService {
     const outcome = await this.ports.store.write<SignalDoneOutcome | null>(focus.id, async current => {
       before = current;
       if (current === undefined) return { task: null, result: null };
+      await refuseArchived(this.ports.archived, current.projectId);
       const context = await this.context(current, caller);
       const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
       // A helper (a sub-card with no PR to ship) closes with its ferret's done; the owner never tests it.
@@ -913,6 +925,7 @@ export class BoardService {
     if (caller.kind !== 'ferret') {
       throw new BoardError('invalid', 'skip is for a ferret: it records why its own session has no task');
     }
+    await refuseArchived(this.ports.archived, await this.ports.lanes.projectOf(caller.ferret));
     const skip = { reason: request.reason, at: this.ports.clock.now() };
     if (!(await this.ports.focus.skip(caller.ferret, skip))) {
       throw new BoardError('not-found', 'there is no session to record the skip on');
@@ -931,7 +944,7 @@ export class BoardService {
   ): Promise<TaskResponse | null> {
     const caller: BoardCaller =
       options.ferret === undefined ? { kind: 'daemon' } : { kind: 'daemon', ferret: options.ferret };
-    // archived: skip — a daemon lane move on a signal waits for the unarchive (the typed skip of `daemonWrite`).
+    // archived: refuse — a ferret's lane move on a signal is turned away on an archived board.
     const moved = await this.daemonWrite(
       id,
       options.cause === undefined ? undefined : `trigger:${id}:${trigger}:${options.cause}`,
@@ -943,6 +956,7 @@ export class BoardService {
         const next = triggerMove(task, trigger, options.reason, context);
         return { task: next === null ? null : requireValidTask(next), result: next };
       },
+      'refuse',
     );
     if (moved === null) return null;
     await this.afterWrite(caller, moved, [moved.projectId]);
@@ -957,7 +971,8 @@ export class BoardService {
   async recordPullRequests(id: TaskId, update: PrUpdate, seen?: number): Promise<PrUpdateOutcome> {
     const caller: BoardCaller = { kind: 'daemon' };
     // Named by the edge: the update built from the task as read (`seen` = its revision), applied twice, is one write.
-    // archived: skip — the watcher's Work stage change and PR cache wait for the unarchive (its typed skip; a later poll tries again).
+    // archived: skip — a Work task's stage change waits for the unarchive (the typed skip; a later poll tries again). A card without Work still
+    // records what GitHub said and moves forward: a merged PR is a fact about GitHub (Projects), so the write itself is 'maintain'.
     const outcome = await this.daemonWrite(
       id,
       seen === undefined ? undefined : `pr-update:${id}:r${seen}`,
@@ -965,11 +980,13 @@ export class BoardService {
       { task: null, nudges: [] },
       async current => {
         const boardTask = this.requireCard(current, id);
+        if (boardTask.work !== undefined) await refuseArchived(this.ports.archived, boardTask.projectId);
         const context = await this.context(boardTask, caller);
         const applied = await githubUpdated(boardTask, update, context, this.ports);
         const task = applied.task === null ? null : requireValidTask(applied.task);
         return { task, result: { ...applied, task } };
       },
+      'skip',
     );
     if (outcome.task !== null) await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
     return outcome;
@@ -989,6 +1006,7 @@ export class BoardService {
     reason?: string,
     by: RelocationAuthority = { kind: 'daemon' },
   ): Promise<readonly TaskId[]> {
+    await refuseArchived(this.ports.archived, projectId);
     const refused =
       by.kind === 'owner'
         ? new Map<string, string>()
@@ -1194,6 +1212,7 @@ export class BoardService {
     }
     const claimedFrom = await this.claimedFrom(caller, task, request, context.standing);
     const refiled = request.action === 'refile' && request.projectId !== task.projectId ? request.projectId : null;
+    if (refiled !== null) await refuseArchived(this.ports.archived, refiled);
     if (refiled !== null) await this.requireRefileLicence(task, refiled, caller, context.index);
     const target = refiled === null ? null : await this.ports.lanes.laneSet(refiled);
     const parentStanding =
@@ -1584,16 +1603,18 @@ export class BoardService {
     asked: unknown,
     ifReplayed: T,
     decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
-    options?: WriteOptions,
+    archived: DaemonArchived,
   ): Promise<T> {
-    // archived: refuse and SKIP unless `options.archived` is 'maintain' (then the board is written and nothing is skipped).
-    return await skipArchived(async () => {
+    // 'refuse': the write is turned away. 'maintain': it lands. 'skip': it lands, but a refusal `decide` raises is the typed skip, answered `ifReplayed`.
+    const options: WriteOptions = { archived: archived === 'refuse' ? 'refuse' : 'maintain' };
+    const attempt = async (): Promise<T> => {
       if (key === undefined) return await this.write(id, decide, undefined, options);
       let replayed = false;
       const stamp = daemonStamp(key, asked, () => (replayed = true));
       const result = await this.write(id, decide, stamp, options);
       return replayed ? ifReplayed : result;
-    }, ifReplayed);
+    };
+    return archived === 'skip' ? await skipArchived(attempt, ifReplayed) : await attempt();
   }
 
   private warn(what: string, error: unknown): void {
