@@ -18,6 +18,7 @@ import {
   account,
   actions,
   approved,
+  approvedSwitch,
   CREDENTIAL,
   DEVICE,
   DRAFT,
@@ -620,7 +621,7 @@ describe('load: strict, fails closed, checks every proof again (invariants 5, 8,
 
   it('should keep rules across a restart and check each proof again', async () => {
     const first = await world();
-    const { view } = await approved(first);
+    const { view } = await approvedSwitch(first);
     const again = await world({ store: first.store });
     should((await again.service.list(HOST_OWNER)).rules.map(rule => rule.id)).eql([view.id]);
     should(again.service.verified(view.id, 1)).be.true();
@@ -630,7 +631,7 @@ describe('load: strict, fails closed, checks every proof again (invariants 5, 8,
   it('S120 should suspend a record whose signed body was edited on disk (proof-invalid)', async () => {
     // Arrange
     const first = await world();
-    await approved(first);
+    await approvedSwitch(first);
     const document = first.store.document;
     if (document?.rules[0] === undefined) throw new Error('no rule');
     document.rules[0] = {
@@ -651,14 +652,14 @@ describe('load: strict, fails closed, checks every proof again (invariants 5, 8,
   it('should suspend a record whose device is gone, and one created in the future (secrev-1271 L4)', async () => {
     // Arrange
     const first = await world();
-    await approved(first);
+    await approvedSwitch(first);
     first.proofs.held.clear();
 
     // Act
     const gone = await world({ store: first.store, proofs: first.proofs });
     const future = await world();
     future.clock.now = NOW + 3_600_000;
-    await approved(future);
+    await approvedSwitch(future);
     const back = await world({ store: future.store });
 
     // Assert
@@ -668,7 +669,7 @@ describe('load: strict, fails closed, checks every proof again (invariants 5, 8,
 
   it('should not suspend when the registry cannot be read, but hold the rule unverified', async () => {
     const first = await world();
-    const { view } = await approved(first);
+    const { view } = await approvedSwitch(first);
     first.proofs.broken = true;
     const again = await world({ store: first.store, proofs: first.proofs });
     should((await again.service.list(HOST_OWNER)).rules[0]?.status).equal('active');

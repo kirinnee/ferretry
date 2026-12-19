@@ -171,6 +171,10 @@ diff of something that cannot run, and cannot be approved.
    hashed are the bytes copied and run, so nothing can change between the check and the copy.
 4. The route is `caller: 'person'` (a ferret is refused before any handler runs) and `fleet.configure`: a governed device must
    hold it and have **unlocked the machine with a passkey**, and when the owner turned on a per-act step-up it is asked here too.
+   On top of that, **every approval needs its own fresh passkey, whatever the unlock settings** (act `approve-plugin`, owner
+   ruling 2026-12-17): the route claims a proof bound to `<plugin id>@<the hash they read>` and answers `403
+grant_step_up_required` naming the act without one. It is asked of every caller (the machine's admin token included), so a
+   machine with the unlock off still asks, and a proof for one version approves that version of that plugin and nothing else.
    There is no `fy plugin approve`, deliberately.
 
 ### Why `fleet.configure` and not a new capability
@@ -307,7 +311,7 @@ are in [audit.md](audit.md): plugin ids only, never source.
   writing the files directly, says "not known".
 - **Built-in client bytes are not embedded yet:** the list carries their hash and URL, but the daemon serves bytes only for
   added plugins (404 otherwise), until the release embeds them.
-- **No dedicated per-act passkey** beyond the machine unlock and the owner's per-act step-up switch.
+- **The approval screen is not built yet.** The `approve-plugin` passkey is claimed by the route; the app screen that asks it (the plugin list and the review sheet) is the next wave's, so today only a client that proves the act can approve.
 - A `Manifest` that is not data (anything computed) cannot be an added plugin; the starter and every built-in manifest are
   data already. The reader restates the builders: a builder added to the SDK is not available to an added plugin until the
   reader learns it (it is refused by name until then).

@@ -203,23 +203,9 @@ const bodyChanges = (base: SignInRuleBody): Readonly<Record<string, SignInRuleBo
 
 const hex = (bytes: Uint8Array): string => [...bytes].map(byte => byte.toString(16).padStart(2, '0')).join('');
 
-const suggestionView = {
-  id: `srg_${'3'.repeat(16)}`,
-  signIn: SIGN_IN,
-  surface: 'page',
-  host: 'github.com',
-  why: 'I sign in here on every run',
-  agenda: 'A12',
-  raisedAt: CREATED,
-  expiresAt: EXPIRES,
-};
-
 const cases: SchemaCase[] = [
   { name: 'rule id', schema: rules.SignInRuleIdSchema, value: RULE },
   { name: 'rule stage id', schema: rules.SignInRuleStageIdSchema, value: STAGE },
-  { name: 'suggestion id', schema: rules.SignInRuleSuggestionIdSchema, value: `srg_${'3'.repeat(16)}` },
-  { name: 'suggestion view', schema: rules.SignInRuleSuggestionViewSchema, value: suggestionView },
-  { name: 'suggestion list', schema: rules.SignInRuleSuggestionListSchema, value: { suggestions: [suggestionView] } },
   { name: 'revision', schema: rules.SignInRuleRevisionSchema, value: 2 },
   { name: 'scope: any', schema: rules.SignInRuleScopeSchema, value: { kind: 'any' } },
   { name: 'scope: project', schema: rules.SignInRuleScopeSchema, value: { kind: 'project', project: PROJECT } },
@@ -337,11 +323,6 @@ const cases: SchemaCase[] = [
     schema: rules.SignInRuleAccountRevokedSchema,
     value: { account: 'GITHUB_KIRINNEE', revoked: 2 },
   },
-  {
-    name: 'suggestion dismissed',
-    schema: rules.SignInRuleSuggestionDismissedSchema,
-    value: { id: `srg_${'3'.repeat(16)}`, dismissed: false },
-  },
 ];
 
 describe('standing sign-in rules: the wire', () => {
@@ -429,7 +410,7 @@ describe('standing sign-in rules: the wire', () => {
   });
 
   // Invariant 36 (R3c §14): lifetime bounds are signed, a page rule's and a terminal rule's (^A197).
-  it('should bound a page rule between one hour and 90 days, and a terminal rule to 7 days', () => {
+  it('should bound a page rule between one hour and ten years (the switch has no fixed end), a hand-made draft to 90 days, and a terminal rule to 7 days', () => {
     // Arrange
     const ending = (seconds: number): string => new Date(Date.parse(CREATED) + seconds * 1_000).toISOString();
 
@@ -452,15 +433,18 @@ describe('standing sign-in rules: the wire', () => {
     });
     should(SignInRuleBodySchema.safeParse(body({ expiresAt: ending(SIGN_IN_RULE_MIN_SECONDS) })).success).be.true();
     should(SignInRuleBodySchema.safeParse(body({ expiresAt: ending(SIGN_IN_RULE_MAX_SECONDS) })).success).be.true();
+    should(
+      SignInRuleBodySchema.safeParse(body({ expiresAt: ending(rules.SIGN_IN_SWITCH_LIFETIME_SECONDS) })).success,
+    ).be.true();
     should(SignInRuleBodySchema.safeParse(sudoBody({ expiresAt: ending(SIGN_IN_RULE_MIN_SECONDS) })).success).be.true();
     should(
       SignInRuleBodySchema.safeParse(sudoBody({ expiresAt: ending(SIGN_IN_RULE_TERMINAL_MAX_SECONDS) })).success,
     ).be.true();
     assertRejects([
       {
-        name: 'over 90 days',
+        name: 'over ten years',
         schema: SignInRuleBodySchema,
-        value: body({ expiresAt: ending(SIGN_IN_RULE_MAX_SECONDS + 1) }),
+        value: body({ expiresAt: ending(rules.SIGN_IN_SWITCH_LIFETIME_SECONDS + 1) }),
       },
       {
         name: 'under an hour',
@@ -495,7 +479,7 @@ describe('standing sign-in rules: the wire', () => {
       },
     ]);
     // Nothing the canonical bytes would bind can carry a lifetime the schema refuses.
-    should(canonicalSignInRule(body({ expiresAt: ending(SIGN_IN_RULE_MAX_SECONDS + 1) })).ok).be.false();
+    should(canonicalSignInRule(body({ expiresAt: ending(rules.SIGN_IN_SWITCH_LIFETIME_SECONDS + 1) })).ok).be.false();
     should(canonicalSignInRule(sudoBody({ expiresAt: ending(SIGN_IN_RULE_TERMINAL_MAX_SECONDS + 1) })).ok).be.false();
   });
 

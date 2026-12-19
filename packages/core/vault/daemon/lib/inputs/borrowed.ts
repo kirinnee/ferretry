@@ -172,6 +172,7 @@ const SIGN_IN_RULE_SUSPENSIONS = [
   'program-changed',
   'passkey-removed',
   'store-write-failed',
+  'unused',
 ] as const;
 
 const SignInRuleSuspensionSchema = z.enum(SIGN_IN_RULE_SUSPENSIONS);

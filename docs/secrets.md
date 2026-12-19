@@ -1182,6 +1182,16 @@ Each is a kept `secrets.changed` record by account and key id (`factor-added`, `
 
 ## Standing sign-in rules
 
+> **Since W1-12 a page rule is made only by the account switch** ([input requests › The account switch](input-requests.md#the-account-switch)):
+> "Use automatically" is one rule per account, built by the daemon, approved with one passkey, with no fixed end and a pause after 60 days
+> unused. Everything below about pins, suspension, history, the script taint and the rate still holds, unchanged.
+> **Since W1-12b nobody can make, list, narrow or revoke any OTHER page rule**: no route takes a page draft (`POST /v1/sign-in-rules/stages`
+> answers `409 use_the_switch` for a website sign-in), `narrow` and `rm` find a page rule "not there", the sheet, the rule tab, the post-tap
+> offer, the ferrets' rule suggestions and `account_propose`'s `preapprove` are gone, and a hand-made page rule a file still holds is
+> **retired at boot** (never loaded, removed from the file, audited `sign-in-rule-revoked` with `handMade`, and named once in the daemon log: "a standing rule for
+> <account> was removed; turn on Use automatically to keep signing in"). **Terminal rules (sudo, su, doas, 7 days at most) are not the
+> switch's and are exactly as they were.** The 30/90-day page numbers below describe the engine's old cap, not anything a person can choose.
+
 A standing rule is **one owner-signed permission for Ferretry to fill one sign-in, for any ferret** (unless the
 owner narrowed its scope to one board project or one session): **a page sign-in for up to 90 days, or sudo, su or doas
 in a terminal for up to 7** ([below](#terminal-rules-sudo-su-or-doas)). Rules are owner state on disk,
@@ -1192,10 +1202,10 @@ in a terminal for up to 7** ([below](#terminal-rules-sudo-su-or-doas)). Rules ar
 
 **The app draws rules, and the daemon reports `sign-in-rules.1`.** The service, the file, the routes, suspension,
 history and the fills through the shared matcher ([input requests › Standing rule fills](input-requests.md#standing-rule-fills-a-sign-in-the-owner-approved-for-any-ferret))
-are matched by the screens in the app: the sheet (Accounts › a sign-in › Standing rule, and "Don’t ask again for this
-sign-in…" on an input the owner just filled by hand), the rule item (narrow, revoke, resume, approve again), a
-ferret's suggestion, and Settings › Secure copy › Standing sign-in rules, where a rule staged on the machine with
-`fy rules add` waits for this device's passkey. Every warning (root, one factor, the automatic recipe) is drawn from the
+are matched by the screens in the app, **for sudo, su and doas only**: the sheet (Accounts › a sudo sign-in › Standing rule, and "Don’t ask again…"
+on an input the owner just filled by hand with sudo), the rule item (narrow, revoke, resume, approve again), and Settings › Secure copy › Standing
+sign-in rules, where a rule staged on the machine with `fy rules add` waits for this device's passkey. A website account's rule is its switch and
+is never drawn there. Every warning (root, one factor, the automatic recipe) is drawn from the
 rule's structured flags, never from its words. Each is one protocol constant, said the same in the app and `fy rules`:
 
 - One factor (`SIGN_IN_RULE_TOTP_WARNING`, the same `AUTOMATED_CODE_WARNING` a plan line's code tick says): "Ferretry
@@ -1447,25 +1457,23 @@ Two more limits are declared:
 
 Every route is `caller: 'person'` ([grants.md](grants.md)).
 
-| Route                                                 | Does                                                              | Grant                               |
-| ----------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------- |
-| `GET /v1/sign-in-rules[?signIn=]`                     | every rule (or one sign-in's), machine stages waiting, the health | `secrets.use`                       |
-| `GET /v1/sign-in-rules/eligibility?signIn=`           | whether a rule can be made, and why not                           | `secrets.use`                       |
-| `POST /v1/sign-in-rules/stages`                       | stage a rule                                                      | `secrets.configure` + `browser.use` |
-| `GET` / `DELETE /v1/sign-in-rules/stages/:stage`      | where a stage stands; drop it                                     | `secrets.use`                       |
-| `POST /v1/sign-in-rules/stages/:stage/confirm-in-app` | show a machine stage in the app                                   | `secrets.configure` + `browser.use` |
-| `POST /v1/sign-in-rules/stages/:stage/bind`           | a paired device with a passkey takes a machine stage              | `secrets.configure` + `browser.use` |
-| `POST /v1/sign-in-rules/stages/:stage/commit`         | commit, **with the kept `approve-sign-in-rule` proof**            | `secrets.configure` + `browser.use` |
-| `POST /v1/sign-in-rules/:id/narrow`                   | drop the code, end earlier, lower the cap                         | `secrets.use`                       |
-| `DELETE /v1/sign-in-rules/:id`                        | revoke one rule                                                   | `secrets.use`                       |
-| `POST /v1/accounts/:id/sign-in-rules/revoke`          | revoke every rule of an account                                   | `secrets.use`                       |
-| `GET /v1/sign-in-rules/suggestions`                   | the rules ferrets suggested, still waiting (memory only)          | `secrets.use`                       |
-| `DELETE /v1/sign-in-rules/suggestions/:sid`           | turn a suggestion down, on the owner's side only: its item stays  | `secrets.use`                       |
+| Route                                                 | Does                                                                    | Grant                               |
+| ----------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------- |
+| `GET /v1/sign-in-rules[?signIn=]`                     | every rule (or one sign-in's), machine stages waiting, the health       | `secrets.use`                       |
+| `GET /v1/sign-in-rules/eligibility?signIn=`           | whether a rule can be made, and why not (a website: `use-switch`)       | `secrets.use`                       |
+| `POST /v1/accounts/:id/switch/stage`                  | stage the account switch's rule (built by the daemon)                   | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/stages`                       | stage a sudo, su or doas rule (a website sign-in: `409 use_the_switch`) | `secrets.configure` + `browser.use` |
+| `GET` / `DELETE /v1/sign-in-rules/stages/:stage`      | where a stage stands; drop it                                           | `secrets.use`                       |
+| `POST /v1/sign-in-rules/stages/:stage/confirm-in-app` | show a machine stage in the app                                         | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/stages/:stage/bind`           | a paired device with a passkey takes a machine stage                    | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/stages/:stage/commit`         | commit, **with the kept `approve-sign-in-rule` proof**                  | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/:id/narrow`                   | drop the code, end earlier, lower the cap (a page rule: `404`)          | `secrets.use`                       |
+| `DELETE /v1/sign-in-rules/:id`                        | revoke one rule (a page rule: `404`; the switch ends it)                | `secrets.use`                       |
+| `POST /v1/accounts/:id/sign-in-rules/revoke`          | revoke every sudo, su or doas rule of an account                        | `secrets.use`                       |
 
 Each change is a kept `security.changed` record ([audit.md](audit.md)). None holds a username or a value.
 
-A ferret's suggestion of a rule (`account_propose` with `preapprove`) raises an item and a line in memory and nothing
-else: [agent tools › Suggesting a standing rule](agent-tools.md#suggesting-a-standing-rule).
+A ferret can no longer suggest a rule: the suggestion routes, the memory line and `account_propose`'s `preapprove` were removed in W1-12b.
 
 ### The owner's command: `fy rules`
 

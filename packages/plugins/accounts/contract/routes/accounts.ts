@@ -12,6 +12,7 @@ import {
   type TwoFactorStageId,
   TwoFactorStageIdSchema,
 } from './account-ids.ts';
+import { AccountSwitchSchema, AccountSwitchesSchema } from '../wire.ts';
 import { AgendaIdSchema, InstantSchema, PASSKEY_CHALLENGE_TTL_SECONDS, SecretStoreHealthSchema } from './foreign.ts';
 import { type IdentityAnswer, IdentityAnswerSchema, IdentityKeySchema } from './identity-links.ts';
 import {
@@ -895,6 +896,8 @@ const DefaultsMapSchema = z
  * is key → account handle, the key a login domain, a site's `match` host or a `tool@host`.
  */
 export const AccountDefaultsFileSchema = z.strictObject({
+  /** Each account's ferret switch (W1-10): see {@link AccountSwitchesSchema}. Kept through every defaults edit. */
+  switches: AccountSwitchesSchema.optional(),
   /** Machine-wide: the starred account per key. */
   sites: DefaultsMapSchema.optional(),
   /** Per board project, by its id or its exact name. */
@@ -954,7 +957,7 @@ export function accountDefaultScopeWords(line: Pick<AccountDefaultLine, 'scope' 
   return `${line.scope === 'projects' ? 'project' : 'folder'} ${line.within ?? ''}`;
 }
 
-/** The file after exactly these lines, with no empty map left behind. */
+/** The file after exactly these lines, with no empty map left behind. `switches` is not a line: the caller carries it over. */
 function fileOfLines(lines: readonly AccountDefaultLine[]): AccountDefaultsFile {
   const sites: Record<string, AccountId> = {};
   const projects: Record<string, Record<string, AccountId>> = {};
@@ -991,8 +994,12 @@ export function withAccountDefault(
 ): AccountDefaultsFile {
   const address = lineAddress(at);
   const others = accountDefaultLines(file).filter(line => lineAddress(line) !== address);
-  return fileOfLines(account === null ? others : [...others, { ...at, account }]);
+  return withSwitchesOf(file, fileOfLines(account === null ? others : [...others, { ...at, account }]));
 }
+
+/** `edited` is a file rebuilt from the lines: it keeps the switches `file` held. */
+const withSwitchesOf = (file: AccountDefaultsFile, edited: AccountDefaultsFile): AccountDefaultsFile =>
+  file.switches === undefined ? edited : { ...edited, switches: file.switches };
 
 /** What happened to an account that its defaults lines must follow. */
 export type AccountDefaultsRepoint =
@@ -1031,7 +1038,7 @@ export function repointAccountDefaults(
       }
     }
   }
-  return fileOfLines(lines);
+  return withSwitchesOf(file, fileOfLines(lines));
 }
 
 /** `PUT /v1/accounts/defaults`: the owner writes ONE line, or removes it with `account: null`. */
@@ -1072,6 +1079,17 @@ export type PutAccountDefaultRequest = z.infer<typeof PutAccountDefaultRequestSc
 /** What the owner route answers: the file's lines in effect after the write. */
 export const PutAccountDefaultResultSchema = z.strictObject({ defaults: AccountDefaultsFileSchema });
 export type PutAccountDefaultResult = z.infer<typeof PutAccountDefaultResultSchema>;
+
+/** `PUT /v1/accounts/:id/switch`: the owner sets what ferrets may do with this account (W1-10). */
+export const PutAccountSwitchRequestSchema = z.strictObject({ switch: AccountSwitchSchema });
+
+/** What both switch routes answer: every account's switch in effect (the upgrade reading included), by handle. */
+export const AccountSwitchesViewSchema = z.strictObject({
+  switches: AccountSwitchesSchema,
+  /** An account whose Use automatically is paused reads Ask first and says why, in the daemon's words (W1-12). */
+  paused: z.record(AccountIdSchema, z.string().max(200)).optional(),
+});
+export type AccountSwitchesView = z.infer<typeof AccountSwitchesViewSchema>;
 
 // ── Which sign-in a card offers first ────────────────────────────────────────────────────────────
 
@@ -1433,19 +1451,14 @@ export const AccountProposeCallSchema = z
   .strictObject({
     tool: z.literal('account.propose'),
     signIn: SignInIdSchema,
-    /** The recipe to suggest. Optional only when the call suggests a standing rule instead (`preapprove`). */
+    /** The recipe to suggest. Optional only when the call names a browser identity instead. */
     recipe: LoginRecipeSchema.optional(),
-    /**
-     * Also suggest a STANDING RULE for this sign-in (sign-in-rules.ts): the daemon raises a card whose only action
-     * opens the owner's create sheet with nothing ticked. It creates, stages and widens nothing by itself.
-     */
-    preapprove: z.boolean().optional(),
     /** Also say the sign-in is live in this browser identity ("S lives in I"). Held for the owner: not an edge until approved. */
     identity: IdentityKeySchema.optional(),
     why: LoginRecipeProposeRequestSchema.shape.why,
   })
-  .refine(call => call.recipe !== undefined || call.preapprove === true || call.identity !== undefined, {
-    message: 'suggest a recipe, a standing rule (preapprove: true), the browser identity it lives in, or any of them',
+  .refine(call => call.recipe !== undefined || call.identity !== undefined, {
+    message: 'suggest a recipe, the browser identity it lives in, or both',
     path: ['recipe'],
   });
 
