@@ -3,9 +3,11 @@ import { WorkerLink } from './link.ts';
 import type { WorkerRegistry } from './registry.ts';
 
 /**
- * The link route's accept. Gate has already admitted only a registered worker here (`principal: 'worker'`); this asks
- * again that the session proved a DEVICE, because a route that trusted only the table above it would fail open the day
- * that table moved. The worker's id is the device id the session proved, never a word from its hello.
+ * The link route's accept. Gate has already admitted only a registered worker here (`principal: 'worker'`, pinned by
+ * `tests/unit/manifest.test.ts` and `tests/integration/worker-gate.test.ts`). This re-check only turns away a caller that
+ * is not a session-proved DEVICE at all (an owner, a ferret, a member); it cannot tell a browser from a worker, so the
+ * worker-only rule lives in that declaration alone. The worker's id is the device id the session proved, never a word
+ * from its hello.
  */
 export function acceptLink(deps: {
   readonly registry: WorkerRegistry;
