@@ -8,11 +8,11 @@ import {
 } from '../../../contract/index.ts';
 import { BoardIndex } from '../../../daemon/lib/board/index.ts';
 import { StackKeeper } from '../../../daemon/lib/work/stack-keeper.ts';
-import { STACK_KIND, stackNote } from '../../../daemon/lib/work/stack.ts';
+import { INTEGRATION_BRANCH, STACK_KIND, STACK_ROW_NOTE } from '../../../daemon/lib/work/stack.ts';
 import { MACHINE, MemoryBoardStore } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
-const pr = (number: number, state: PrLink['state'] = 'open'): PrLink => ({
+const pr = (number: number, state: PrLink['state'] = 'open', base?: string, head?: string): PrLink => ({
   url: `https://github.com/o/r/pull/${String(number)}`,
   number,
   repo: 'o/r',
@@ -23,6 +23,8 @@ const pr = (number: number, state: PrLink['state'] = 'open'): PrLink => ({
   mergeSha: state === 'merged' ? 'a'.repeat(40) : null,
   releasedIn: null,
   polledAt: '2026-12-01T00:00:00.000Z',
+  ...(base === undefined ? {} : { baseRefName: base }),
+  ...(head === undefined ? {} : { headRefName: head }),
 });
 const links = (branch: string | null, ...prs: PrLink[]): Task['links'] => ({ prs, branch, commits: [], docs: [] });
 const withSpec = (repos: string, over: Partial<Task> = {}, id = 'F2'): Task =>
@@ -30,7 +32,7 @@ const withSpec = (repos: string, over: Partial<Task> = {}, id = 'F2'): Task =>
     { spec: workSpecOf({ version: 1, markdown: `# Make spec\n\n## Goal\n\nx\n\n## Repos\n\n${repos}\n` }) },
     { id, ...over },
   );
-const row = (id: string, note = stackNote('main'), extra: Partial<BoardDependency> = {}): BoardDependency =>
+const row = (id: string, note = STACK_ROW_NOTE, extra: Partial<BoardDependency> = {}): BoardDependency =>
   ({ task: { id }, until: STACK_KIND, freedBy: 'merged', note, ...extra }) as BoardDependency;
 
 interface Call {
@@ -57,7 +59,7 @@ const rig = (tasks: readonly Task[], failing: (call: Call) => boolean = () => fa
 };
 
 describe('StackKeeper.reconcile', () => {
-  test('writes a stack-after block on the task below, freed by merged, noting the base the lower task merges into', async () => {
+  test('writes a stack-after block on the task below, freed by merged, with a marker note and no base', async () => {
     const lower = withSpec('o/r into main', { links: links('feature/a') }, 'F1');
     const { keeper, calls } = rig([lower, withSpec('o/r into feature/a')]);
 
@@ -73,20 +75,31 @@ describe('StackKeeper.reconcile', () => {
           kind: 'stack-after',
           on: { id: 'F1' },
           freedBy: 'merged',
-          reason: stackNote('main'),
+          reason: STACK_ROW_NOTE,
         },
       },
     ]);
   });
 
-  test('a lower task with no spec, or a plain repo line, retargets onto the integration branch', async () => {
-    const bare = workTask({}, { id: 'F1', links: links('feature/a') });
-    const plain = withSpec('o/r', { links: links('feature/a') }, 'F1');
-    for (const lower of [bare, plain]) {
-      const { keeper, calls } = rig([lower, withSpec('o/r into feature/a')]);
-      await keeper.reconcile('F2' as never);
-      expect(calls.map(call => (call.request as { reason: string }).reason)).toEqual([stackNote(null)]);
-    }
+  test('finds the task below by the head of its open PR when no branch was linked', async () => {
+    const lower = workTask({}, { id: 'F1', links: links(null, pr(1, 'open', undefined, 'feature/a')) });
+    const { keeper, calls } = rig([lower, withSpec('o/r into feature/a')]);
+    expect(await keeper.reconcile('F2' as never)).toEqual({ added: ['F1'], removed: [], problems: [] });
+    expect(calls).toHaveLength(1);
+  });
+
+  test('says a wait of the lead’s own on the target stands in the way, and leaves it alone', async () => {
+    const lower = workTask({}, { id: 'F1', links: links('b') });
+    const waiting = withSpec('o/r into b', {
+      dependsOn: [{ task: { id: 'F1' }, until: 'build-after', freedBy: 'built' } as BoardDependency],
+    });
+    const { keeper, calls } = rig([lower, waiting]);
+    const report = await keeper.reconcile('F2' as never);
+    expect(calls).toEqual([]);
+    expect(report.added).toEqual([]);
+    expect(report.problems).toEqual([
+      '&F2 is stacked on &F1 (o/r into b) but already waits on it for build-after, and a task holds one wait per target: free that wait and the stack wait is written; until then only it holds the PR',
+    ]);
   });
 
   test('uses the board it is handed, and does nothing for a task that is not live make work with a spec', async () => {
@@ -162,16 +175,6 @@ describe('StackKeeper.reconcile', () => {
     expect(second.added).toEqual(['F3']);
     expect(second.problems).toEqual(['&F2 could not wait on &F1: refused']);
   });
-
-  test('a lower task that vanished between the read and the write retargets onto the integration branch', async () => {
-    const lower = workTask({}, { id: 'F1', links: links('b') });
-    const { keeper, store, calls } = rig([lower, withSpec('o/r into b')]);
-    const get = store.get.bind(store);
-    // The lower task is on the board the keeper was handed, but gone from the store by the time its spec is read.
-    store.get = async id => (id === 'F1' ? undefined : await get(id));
-    await keeper.reconcile('F2' as never, new BoardIndex([lower, withSpec('o/r into b')], MACHINE));
-    expect(calls[0]?.request).toMatchObject({ reason: stackNote(null) });
-  });
 });
 
 describe('StackKeeper.retargetNotes', () => {
@@ -191,7 +194,10 @@ describe('StackKeeper.retargetNotes', () => {
       {
         id: 'F2',
         requestId: `stack-retarget:F2:F1:${'a'.repeat(40)}`,
-        request: { action: 'note', text: 'Retarget https://github.com/o/r/pull/2 onto main: &F1 merged.' },
+        request: {
+          action: 'note',
+          text: `Retarget https://github.com/o/r/pull/2 onto ${INTEGRATION_BRANCH}: &F1 merged.`,
+        },
       },
       {
         id: 'F2',
@@ -206,7 +212,32 @@ describe('StackKeeper.retargetNotes', () => {
     const { keeper, calls } = rig([lower, upper({ links: links(null) })]);
     await keeper.retargetNotes(new BoardIndex([lower, upper({ links: links(null) })], MACHINE));
     expect(calls[0]?.requestId).toBe('stack-retarget:F2:F1:https://github.com/o/r/pull/1');
-    expect(calls[0]?.request).toEqual({ action: 'note', text: 'Retarget its PR onto main: &F1 merged.' });
+    expect(calls[0]?.request).toEqual({
+      action: 'note',
+      text: `Retarget its PR onto ${INTEGRATION_BRANCH}: &F1 merged.`,
+    });
+  });
+
+  test('names the base the merged PR really had, else the base the task below’s current spec names, else the integration branch', async () => {
+    const real = merged({ links: links('b', pr(1, 'merged', 'release/1')) });
+    const specced = withSpec('o/r into feature/z', { links: links('b', pr(1, 'merged')) }, 'F1');
+    const text = async (lower: Task): Promise<string> => {
+      const { keeper, calls } = rig([lower, upper()]);
+      await keeper.retargetNotes(new BoardIndex([lower, upper()], MACHINE));
+      return (calls[0]?.request as { text: string } | undefined)?.text ?? '';
+    };
+    expect(await text(real)).toBe('Retarget https://github.com/o/r/pull/2 onto release/1: &F1 merged.');
+    expect(await text(specced)).toBe('Retarget https://github.com/o/r/pull/2 onto feature/z: &F1 merged.');
+    expect(await text(merged())).toBe(`Retarget https://github.com/o/r/pull/2 onto ${INTEGRATION_BRANCH}: &F1 merged.`);
+  });
+
+  test('reads the spec of a task below that the store no longer has from the board it was handed', async () => {
+    const specced = withSpec('o/r into feature/z', { links: links('b', pr(1, 'merged')) }, 'F1');
+    const { keeper, store, calls } = rig([specced, upper()]);
+    const get = store.get.bind(store);
+    store.get = async id => (id === 'F1' ? undefined : await get(id));
+    await keeper.retargetNotes(new BoardIndex([specced, upper()], MACHINE));
+    expect((calls[0]?.request as { text: string } | undefined)?.text).toContain('onto feature/z');
   });
 
   test.each([
@@ -214,14 +245,14 @@ describe('StackKeeper.retargetNotes', () => {
     [
       'the row was freed',
       merged(),
-      upper({ dependsOn: [row('F1', stackNote('main'), { freedAt: '2026-12-01T00:00:00.000Z' })] }),
+      upper({ dependsOn: [row('F1', STACK_ROW_NOTE, { freedAt: '2026-12-01T00:00:00.000Z' })] }),
     ],
     [
       'the row was overridden',
       merged(),
       upper({
         dependsOn: [
-          row('F1', stackNote('main'), { override: { by: 'owner', reason: 'go', at: '2026-12-01T00:00:00.000Z' } }),
+          row('F1', STACK_ROW_NOTE, { override: { by: 'owner', reason: 'go', at: '2026-12-01T00:00:00.000Z' } }),
         ],
       }),
     ],
@@ -285,5 +316,104 @@ describe('StackKeeper.tick', () => {
     const stop = new AbortController();
     stop.abort();
     await expect(keeper.tick(stop.signal)).rejects.toThrow();
+  });
+});
+
+describe('StackKeeper.mergeTarget', () => {
+  test('says the repos the spec names and, for each stack wait, the task below with where the PR goes after it', async () => {
+    const lower = withSpec('o/r into main', { links: links('feature/a', pr(1, 'open', 'release/1')) }, 'F1');
+    const upper = withSpec('o/r into feature/a\no/s', { dependsOn: [row('F1')] });
+    const { keeper } = rig([lower, upper]);
+    expect(await keeper.mergeTarget('F2' as never)).toEqual({
+      repos: [
+        { repo: 'o/r', base: 'feature/a' },
+        { repo: 'o/s', base: null },
+      ],
+      stacked: [{ task: { id: 'F1' }, retarget: 'release/1' }],
+    });
+  });
+
+  test('finds the line of a lower task known only by its PR head, and falls back to its spec and to the integration branch', async () => {
+    const byHead = workTask({}, { id: 'F1', links: links(null, pr(1, 'open', undefined, 'feature/a')) });
+    const upper = withSpec('o/r into feature/a', { dependsOn: [row('F1')] });
+    expect((await rig([byHead, upper]).keeper.mergeTarget('F2' as never)).stacked).toEqual([
+      { task: { id: 'F1' }, retarget: INTEGRATION_BRANCH },
+    ]);
+    const specced = withSpec('o/r into feature/z', { links: links('feature/a') }, 'F1');
+    expect((await rig([specced, upper]).keeper.mergeTarget('F2' as never)).stacked[0]?.retarget).toBe('feature/z');
+  });
+
+  test('tells nothing of a row that is not the keeper’s, a task below that is gone, or a task that is gone', async () => {
+    const lower = workTask({}, { id: 'F1', links: links('b') });
+    const hand = withSpec('o/r into b', { dependsOn: [row('F1', 'by hand')] });
+    expect((await rig([lower, hand]).keeper.mergeTarget('F2' as never)).stacked).toEqual([]);
+    const orphan = withSpec('o/r into b', { dependsOn: [row('F8')] });
+    expect((await rig([orphan]).keeper.mergeTarget('F2' as never)).stacked).toEqual([]);
+    expect(await rig([]).keeper.mergeTarget('F2' as never)).toEqual({ repos: [], stacked: [] });
+  });
+
+  test('a spec that cannot be read names no repo', async () => {
+    expect((await rig([withSpec('who knows')]).keeper.mergeTarget('F2' as never)).repos).toEqual([]);
+    expect((await rig([workTask({}, { id: 'F2' })]).keeper.mergeTarget('F2' as never)).repos).toEqual([]);
+  });
+});
+
+describe('StackKeeper.tick warns once', () => {
+  test('a problem that stands is said on the first tick only, again when it changes, and again after it went', async () => {
+    const { keeper, store, warnings } = rig([withSpec('who knows')]);
+    await keeper.tick();
+    await keeper.tick();
+    expect(warnings).toHaveLength(1);
+    await store.write('F2' as never, async current => ({
+      task: {
+        ...(current as Task),
+        work: {
+          ...(current as Task).work,
+          spec: workSpecOf({ version: 2, markdown: '# Make spec\n\n## Goal\n\nx\n\n## Repos\n\nstill who knows\n' }),
+        },
+      } as Task,
+      result: null,
+    }));
+    await keeper.tick();
+    expect(warnings).toHaveLength(2);
+    await store.write('F2' as never, async current => ({
+      task: {
+        ...(current as Task),
+        work: {
+          ...(current as Task).work,
+          spec: workSpecOf({ version: 3, markdown: '# Make spec\n\n## Goal\n\nx\n\n## Repos\n\no/r\n' }),
+        },
+      } as Task,
+      result: null,
+    }));
+    await keeper.tick();
+    await store.write('F2' as never, async current => ({
+      task: {
+        ...(current as Task),
+        work: {
+          ...(current as Task).work,
+          spec: workSpecOf({ version: 4, markdown: '# Make spec\n\n## Goal\n\nx\n\n## Repos\n\nstill who knows\n' }),
+        },
+      } as Task,
+      result: null,
+    }));
+    await keeper.tick();
+    expect(warnings).toHaveLength(3);
+  });
+
+  test('forgets a task that is no longer looked at', async () => {
+    const { keeper, store, warnings } = rig([withSpec('who knows')]);
+    await keeper.tick();
+    await store.write('F2' as never, async current => ({
+      task: { ...(current as Task), dropped: { reason: 'x', at: '2026-12-01T00:00:00.000Z' } } as Task,
+      result: null,
+    }));
+    await keeper.tick();
+    await store.write('F2' as never, async current => ({
+      task: { ...(current as Task), dropped: null } as Task,
+      result: null,
+    }));
+    await keeper.tick();
+    expect(warnings).toHaveLength(2);
   });
 });

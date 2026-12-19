@@ -35,7 +35,7 @@ import {
   writtenProgressParts,
 } from '../../../contract/index.ts';
 import type { BoardCaller } from './authority.ts';
-import { mergeTargetBrief } from '../work/stack.ts';
+import { mergeTargetBrief, type StackedOn } from '../work/stack.ts';
 import { BoardError } from './errors.ts';
 
 /** What a new ferret on a task is started with: all of it the daemon's decision, none of it the client's. */
@@ -51,8 +51,11 @@ export interface NewFerretOnTask {
 
 export interface StartOnTaskPorts {
   card(id: TaskId): Promise<TaskResponse>;
-  /** The repos the task's spec names and the branch each merges into (`Repos`); absent, or an unreadable section, tells the ferret nothing. */
-  reposOf?(id: TaskId): Promise<readonly RepoLine[]>;
+  /**
+   * Where the task's change merges: the repos its spec names with the branch each merges into (`Repos`), and each task it is
+   * stacked on with where its PR goes once that one merged. Absent, or an unreadable section, tells the ferret nothing.
+   */
+  mergeTargetOf?(id: TaskId): Promise<{ readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] }>;
   /** The folder the task's project is registered at; `undefined` for a project with none (Unfiled). */
   folderOf(task: TaskView): Promise<string | undefined>;
   /** Every ferret that is alive on this machine, with the task it is working on (`null`: none). */
@@ -164,7 +167,7 @@ export function startOnTaskBrief(
   task: TaskView,
   laneSet: LaneSet | null,
   bin: string,
-  repos: readonly RepoLine[] = [],
+  target: { readonly repos: readonly RepoLine[]; readonly stacked: readonly StackedOn[] } = { repos: [], stacked: [] },
 ): string {
   const ref = formatTaskRef(task);
   return [
@@ -181,7 +184,7 @@ export function startOnTaskBrief(
     ...section('How to test', task.howToTest),
     '',
     focusTaskBrief(task, laneSet),
-    ...mergeTargetBrief(repos, task.dependsOn),
+    ...mergeTargetBrief(target.repos, target.stacked),
     '',
     `The daemon assigned ${ref} to you and moved it into its working lane; \`${bin} task note\` adds progress.`,
   ].join('\n');
@@ -226,7 +229,7 @@ export async function startOnTask(
         card: task,
         folder,
         name: task.title,
-        prompt: startOnTaskBrief(task, laneSet, ports.bin, (await ports.reposOf?.(id)) ?? []),
+        prompt: startOnTaskBrief(task, laneSet, ports.bin, await ports.mergeTargetOf?.(id)),
       });
     } catch (error) {
       if (error instanceof TaskStartRefused)

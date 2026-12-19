@@ -16,6 +16,7 @@ import {
 import { BoardService } from '../../../daemon/lib/board/index.ts';
 import { KeyedSerial } from '../../../daemon/lib/lanes/index.ts';
 import { StackKeeper } from '../../../daemon/lib/work/stack-keeper.ts';
+import { INTEGRATION_BRANCH, STACK_ROW_NOTE } from '../../../daemon/lib/work/stack.ts';
 import { FakeLanes, MACHINE, world } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 import { workTask } from '../../support/work.ts';
@@ -28,7 +29,11 @@ afterEach(async () => {
 const owner = { kind: 'owner' } as const;
 const act = (request: object) => CardActionRequestSchema.parse(request);
 const url = (number: number): string => `https://github.com/o/r/pull/${String(number)}`;
-const pr = (number: number, state: PrLink['state'] = 'open'): PrLink => ({
+interface Refs {
+  readonly head?: string;
+  readonly base?: string;
+}
+const pr = (number: number, state: PrLink['state'] = 'open', refs: Refs = {}): PrLink => ({
   url: url(number),
   number,
   repo: 'o/r',
@@ -39,11 +44,19 @@ const pr = (number: number, state: PrLink['state'] = 'open'): PrLink => ({
   mergeSha: state === 'merged' ? String(number).repeat(40).slice(0, 40) : null,
   releasedIn: null,
   polledAt: '2026-12-01T00:00:00.000Z',
+  ...(refs.head === undefined ? {} : { headRefName: refs.head }),
+  ...(refs.base === undefined ? {} : { baseRefName: refs.base }),
 });
 const spec = (repos: string, version = 1) =>
   workSpecOf({ version, markdown: `# Make spec\n\n## Goal\n\nx\n\n## Repos\n\n${repos}\n` });
-const made = (id: string, repos: string, branch: string | null, number: number, state: PrLink['state'] = 'open') =>
-  workTask({ spec: spec(repos) }, { id, links: { prs: [pr(number, state)], branch, commits: [], docs: [] } });
+const made = (
+  id: string,
+  repos: string,
+  branch: string | null,
+  number: number,
+  state: PrLink['state'] = 'open',
+  refs: Refs = {},
+) => workTask({ spec: spec(repos) }, { id, links: { prs: [pr(number, state, refs)], branch, commits: [], docs: [] } });
 
 const open = async () => {
   const rig = await boardDbRig();
@@ -71,16 +84,35 @@ const open = async () => {
     return await keeper.reconcile(id as TaskId);
   };
   /** What the watcher does when a PR merges. */
-  const merge = async (id: string, number: number) => {
+  const merge = async (id: string, number: number, refs: Refs = {}) => {
     await rig.store.write(id as TaskId, async current => {
       const task = current as Task;
-      return { task: { ...task, links: { ...task.links, prs: [pr(number, 'merged')] } }, result: null };
+      return { task: { ...task, links: { ...task.links, prs: [pr(number, 'merged', refs)] } }, result: null };
     });
   };
+  /** What the watcher does when a PR is retargeted or moved: the open PR now says these branches. */
+  const repoint = async (id: string, number: number, refs: Refs) => {
+    await rig.store.write(id as TaskId, async current => {
+      const task = current as Task;
+      return { task: { ...task, links: { ...task.links, prs: [pr(number, 'open', refs)] } }, result: null };
+    });
+  };
+  /** What the lead does when the build passes: the `builtAt` milestone. */
+  const built = async (id: string) => {
+    await rig.store.write(id as TaskId, async current => {
+      const task = current as Task;
+      const work = task.work as NonNullable<Task['work']>;
+      return {
+        task: { ...task, work: { ...work, milestones: { ...work.milestones, builtAt: '2026-12-01T00:00:00.000Z' } } },
+        result: null,
+      };
+    });
+  };
+  const notes = async (id: string) => (await view(id)).history.filter(event => event.type === 'note');
   const view = async (id: string) => (await service.card(id as TaskId)).card as TaskView;
   const gate = async (number: number) =>
     (await service.mergeGate(url(number))).waits.map(wait => [wait.card.id, wait.on.id, wait.until]);
-  return { service, keeper, seed, saveSpec, merge, view, gate, warnings };
+  return { service, keeper, seed, saveSpec, merge, repoint, built, notes, view, gate, warnings };
 };
 
 describe('a spec that names another task’s branch', () => {
@@ -102,7 +134,7 @@ describe('a spec that names another task’s branch', () => {
     should(stacked.blockedBy).eql([{ id: 'F1' }]);
     should(stacked.dependsOn).have.length(1);
     should(stacked.dependsOn[0]).containEql({ until: 'stack-after', freedBy: 'merged' });
-    should(stacked.dependsOn[0]?.note).equal('stack: retarget onto the integration branch');
+    should(stacked.dependsOn[0]?.note).equal(STACK_ROW_NOTE);
     should(events).equal(stacked.history.length - 0);
   });
 
@@ -240,5 +272,151 @@ describe('a spec that names another task’s branch', () => {
 
     // Assert
     should((await view('F2')).blockedBy).eql([{ id: 'F1' }]);
+  });
+});
+
+describe('a stack whose tasks also clash on a file', () => {
+  const clashing = async () => {
+    const world = await open();
+    await world.seed(made('F1', 'o/r', 'feature/a', 41));
+    await world.seed(made('F2', 'o/r', 'feature/b', 42));
+    // Both claim x.ts BEFORE the spec is saved: the daemon queues F2 behind F1 with its own claim-time wait.
+    await world.service.act('F1', act({ action: 'file', path: 'x.ts' }), owner);
+    await world.service.act('F2', act({ action: 'file', path: 'x.ts' }), owner);
+    return world;
+  };
+
+  it('should replace the claim wait with the stack wait, so the PR is held until the task below MERGED, not merely built', async () => {
+    // Arrange
+    const { keeper, saveSpec, built, merge, view, gate, notes } = await clashing();
+    should((await view('F2')).dependsOn.map(each => each.until)).eql(['shipped']);
+
+    // Act
+    const report = await saveSpec('F2', 'o/r into feature/a', 2);
+    await built('F1');
+    await keeper.tick();
+    await keeper.tick();
+
+    // Assert: built, not merged: the gate still holds on the stack row, and nothing else stands on the target
+    should(report).eql({ added: ['F1'], removed: [], problems: [] });
+    should((await view('F2')).dependsOn.map(each => each.until)).eql(['stack-after']);
+    should((await view('F2')).blockedBy).eql([{ id: 'F1' }]);
+    should(await gate(42)).eql([['F2', 'F1', 'stack-after']]);
+    should(await notes('F2')).have.length(1);
+
+    // Act: the task below merges
+    await merge('F1', 41);
+    await keeper.tick();
+    await keeper.tick();
+
+    // Assert: freed, and exactly one retarget note
+    should(await gate(42)).eql([]);
+    const told = (await notes('F2')).filter(event => 'text' in event && event.text.startsWith('Retarget'));
+    should(told).have.length(1);
+    should(told[0]).containEql({ text: `Retarget ${url(42)} onto ${INTEGRATION_BRANCH}: &F1 merged.` });
+  });
+
+  it('should keep a wait a person wrote on the target, say so once, and write the stack wait when that wait is freed', async () => {
+    // Arrange
+    const { service, keeper, saveSpec, view, gate, warnings } = await clashing();
+    await service.act('F2', act({ action: 'block', kind: 'conflict', on: { id: 'F1' }, reason: 'by hand' }), owner);
+
+    // Act
+    const report = await saveSpec('F2', 'o/r into feature/a', 2);
+    await keeper.tick();
+    await keeper.tick();
+
+    // Assert: the person's wait stands, untouched, and is said once
+    should(report.added).eql([]);
+    should(report.problems).have.length(1);
+    should(report.problems[0]).containEql('already waits on it for conflict');
+    should((await view('F2')).dependsOn.map(each => each.until)).eql(['conflict']);
+    should(warnings.filter(warning => warning.includes('conflict'))).have.length(1);
+    should((await gate(42)).map(wait => wait[2])).containEql('conflict');
+
+    // Act: the person frees it
+    await service.act('F2', act({ action: 'unblock', kind: 'conflict', on: { id: 'F1' } }), owner);
+    await keeper.tick();
+
+    // Assert: the stack wait takes its place
+    should((await view('F2')).dependsOn.map(each => each.until)).eql(['stack-after']);
+  });
+});
+
+describe('a stack found the way the normal flow records it', () => {
+  it('should find the task below by the head of its open PR when no branch was ever linked', async () => {
+    // Arrange: the watcher recorded the PR head; nobody ran "task link --branch"
+    const { seed, saveSpec, view, gate } = await open();
+    await seed(made('F1', 'o/r', null, 41, 'open', { head: 'feature/a', base: 'main' }));
+    await seed(made('F2', 'o/r', null, 42, 'open', { head: 'feature/b', base: 'feature/a' }));
+
+    // Act
+    const report = await saveSpec('F2', 'o/r into feature/a', 2);
+
+    // Assert
+    should(report).eql({ added: ['F1'], removed: [], problems: [] });
+    should((await view('F2')).blockedBy).eql([{ id: 'F1' }]);
+    should(await gate(42)).eql([['F2', 'F1', 'stack-after']]);
+  });
+
+  it('should not stack on the head of a PR that already merged', async () => {
+    // Arrange
+    const { seed, saveSpec } = await open();
+    await seed(made('F1', 'o/r', null, 41, 'merged', { head: 'feature/a' }));
+    await seed(made('F2', 'o/r', null, 42));
+
+    // Act / Assert
+    should(await saveSpec('F2', 'o/r into feature/a', 2)).eql({ added: [], removed: [], problems: [] });
+  });
+
+  it('should not stack a child on its parent’s epic branch, nor on a shared branch', async () => {
+    // Arrange: F2 is a child of F1, whose branch is the epic branch
+    const { seed, saveSpec, view } = await open();
+    await seed(made('F1', 'o/r', 'feature/epic', 41, 'open', { head: 'main' }));
+    await seed({ ...made('F2', 'o/r', 'feature/b', 42), parent: { id: 'F1' } } as Task);
+
+    // Act
+    const epic = await saveSpec('F2', 'o/r into feature/epic', 2);
+    const shared = await saveSpec('F2', 'o/r into main', 3);
+
+    // Assert
+    should(epic).eql({ added: [], removed: [], problems: [] });
+    should(shared).eql({ added: [], removed: [], problems: [] });
+    should((await view('F2')).dependsOn).eql([]);
+  });
+});
+
+describe('where a stacked PR is retargeted', () => {
+  it('should tell the top task of a three-task stack the base the middle one really merged into, in its note and its brief', async () => {
+    // Arrange: F1 -> F2 -> F3, each PR into the branch of the one below
+    const { keeper, seed, saveSpec, merge, repoint, notes, view } = await open();
+    await seed(made('F1', 'o/r', 'b1', 41, 'open', { head: 'b1', base: 'integration' }));
+    await seed(made('F2', 'o/r', 'b2', 42, 'open', { head: 'b2', base: 'b1' }));
+    await seed(made('F3', 'o/r', 'b3', 43, 'open', { head: 'b3', base: 'b2' }));
+    await saveSpec('F2', 'o/r into b1', 2);
+    await saveSpec('F3', 'o/r into b2', 3);
+    await keeper.tick();
+    // The brief of each stacked task names where its PR goes after the one below: that task's real base now
+    should((await keeper.mergeTarget('F2' as TaskId)).stacked).eql([{ task: { id: 'F1' }, retarget: 'integration' }]);
+    should((await keeper.mergeTarget('F3' as TaskId)).stacked).eql([{ task: { id: 'F2' }, retarget: 'b1' }]);
+
+    // Act: F1 merges; F2's lead retargets its PR onto the integration branch and saves its spec; then F2 merges
+    await merge('F1', 41, { head: 'b1', base: 'integration' });
+    await keeper.tick();
+    await repoint('F2', 42, { head: 'b2', base: 'integration' });
+    await saveSpec('F2', 'o/r', 4);
+    await keeper.tick();
+    const brief = (await keeper.mergeTarget('F3' as TaskId)).stacked;
+    await merge('F2', 42, { head: 'b2', base: 'integration' });
+    await keeper.tick();
+    await keeper.tick();
+
+    // Assert: F2 was told the integration branch, and so was F3 (never b1, which is merged and gone)
+    const told = async (id: string) =>
+      (await notes(id)).flatMap(event => ('text' in event && event.text.startsWith('Retarget') ? [event.text] : []));
+    should(await told('F2')).eql([`Retarget ${url(42)} onto integration: &F1 merged.`]);
+    should(await told('F3')).eql([`Retarget ${url(43)} onto integration: &F2 merged.`]);
+    should(brief).eql([{ task: { id: 'F2' }, retarget: 'integration' }]);
+    should((await view('F3')).dependsOn).eql([]);
   });
 });

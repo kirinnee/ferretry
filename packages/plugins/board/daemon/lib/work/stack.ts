@@ -3,9 +3,10 @@
  * stack merges bottom up"). Pure: the caller hands over the tasks and what it read of their specs.
  *
  * A task is STACKED on another when a repo line of its spec (`<repo> into <branch>`, `contract/work/repos.ts`) names the
- * branch the OTHER open task of the project has recorded as its work branch (`links.branch`). The stack is a stored block, not a
- * second rule: a `stack-after` dependency on the lower task, freed by the event `merged` (the lower task's PR merging). That one
- * row is everything else the board already does with a wait:
+ * branch the OTHER open task of the project works on: its recorded work branch (`links.branch`) or the head of its open PR in
+ * that repo (`headRefName`, which the watcher keeps: the normal flow links a PR and never a branch). The stack is a stored block,
+ * not a second rule: a `stack-after` dependency on the lower task, freed by the event `merged` (the lower task's PR merging).
+ * That one row is everything else the board already does with a wait:
  *
  * - `blockedBy` shows it, and `undepend` waives it (the lead's way out);
  * - the merge gate lists it as a wait of the stacked task's PR, so a stack merges bottom up with no gate rule of its own;
@@ -14,10 +15,18 @@
  *
  * WHY the spec owns the row: the lead edits the base in the spec, and a second place to say it would disagree. A row the keeper
  * wrote carries {@link STACK_NOTE} in its note; a `stack-after` block a person wrote by hand has no such mark and is never
- * touched here.
+ * touched here. The note is a MARKER only: where the PR goes is decided when it is told ({@link retargetBase}), because the lower
+ * task's base moves as the stack merges (the top task of a three-task stack goes to what the middle one was retargeted to, not to
+ * what the middle one named when this row was written).
+ *
+ * ONE wait per (task, target) is the board's rule (the schema, the `card_links` key and `depend` all say it), so the row cannot sit
+ * BESIDE another wait on the same target. A claim-time wait (`factsOf(task).claimWaits`: the daemon's placeholder for the live clash
+ * order) is REPLACED by it (merged is the stronger event, and the gate derives the clash order live anyway); a wait a person wrote is
+ * left alone and reported ({@link StackChange.shadowed}) until it is freed.
  */
 import {
   endedUnbuilt,
+  factsOf,
   formatTaskRef,
   kindOfUntil,
   type BoardDependency,
@@ -26,6 +35,7 @@ import {
   type TaskRef,
 } from '../../../contract/index.ts';
 import type { BoardIndex } from '../board/graph.ts';
+import { SHARED_BRANCHES } from '../github/plan.ts';
 
 /** The block kind of a stacked task's wait on the task below it. */
 export const STACK_KIND = 'stack-after';
@@ -33,6 +43,8 @@ export const STACK_KIND = 'stack-after';
 export const STACK_EVENT = 'merged';
 /** What the note of a row the keeper wrote starts with. */
 const STACK_NOTE = 'stack:';
+/** How a lead is told a PR goes to the project's own branch, which no spec or PR names. */
+export const INTEGRATION_BRANCH = 'the integration branch';
 
 /** One task the spec's repos say this one is stacked on. */
 export interface StackTarget {
@@ -55,17 +67,38 @@ const isOpenBelow = (task: Task): boolean =>
 
 const ref = (task: Pick<Task, 'id'>): string => `&${task.id}`;
 
+const sameRepo = (left: string, right: string): boolean => left.toLowerCase() === right.toLowerCase();
+
+/** Whether the task's work is on this branch of this repo: its recorded work branch, or the head of one of its OPEN PRs there. */
+const worksOn = (task: Task, repo: string, branch: string): boolean =>
+  task.links.branch === branch ||
+  task.links.prs.some(pr => pr.state === 'open' && pr.headRefName === branch && sameRepo(pr.repo, repo));
+
+const parentOf = (task: Task, index: BoardIndex): Task | undefined =>
+  task.parent === null || task.parent === undefined ? undefined : index.get(task.parent);
+
+/** The tasks above this one in the tree. A loop in the tree ends the walk. */
+const ancestorsOf = (task: Task, index: BoardIndex): ReadonlySet<string> => {
+  const found = new Set<string>([task.id]);
+  for (let above = parentOf(task, index); above !== undefined && !found.has(above.id); above = parentOf(above, index))
+    found.add(above.id);
+  return found;
+};
+
 /**
- * The open tasks of this task's project whose recorded work branch a repo line names as its base. A branch two open tasks hold is
- * no base to stack on (which one?): it is refused with a sentence naming both, never picked.
+ * The open tasks of this task's project whose work a repo line's branch names as its base. A branch two open tasks hold is
+ * no base to stack on (which one?): it is refused with a sentence naming both, never picked. Never a base: a shared branch
+ * (`main`, `develop`: the integration branch, which every task merges into), and a task above this one in the tree (the
+ * epic-branch pattern: a child merging into its parent's branch is not stacked on the parent, whose own PR merges last).
  */
 export const stackTargets = (task: Task, repos: readonly RepoLine[], index: BoardIndex): StackRead => {
   const targets: StackTarget[] = [];
+  const above = ancestorsOf(task, index);
   for (const { repo, base } of repos) {
-    if (base === null) continue;
+    if (base === null || SHARED_BRANCHES.has(base)) continue;
     const holders = index.cards.filter(
       other =>
-        other.id !== task.id && other.projectId === task.projectId && other.links.branch === base && isOpenBelow(other),
+        !above.has(other.id) && other.projectId === task.projectId && isOpenBelow(other) && worksOn(other, repo, base),
     );
     const [only, second] = holders;
     if (only === undefined) continue;
@@ -79,39 +112,52 @@ export const stackTargets = (task: Task, repos: readonly RepoLine[], index: Boar
   return { ok: true, targets };
 };
 
-/** The note of a row the keeper writes: where the PR goes once the task below merged (that task's own base). */
-export const stackNote = (lowerBase: string | null): string =>
-  `${STACK_NOTE} retarget onto ${lowerBase ?? 'the integration branch'}`;
+/** The note of a row the keeper writes: a marker only (where the PR goes is decided when the lead is told). */
+export const STACK_ROW_NOTE = `${STACK_NOTE} the spec names the branch of the task below`;
 
-const RETARGET = /retarget onto (.+)$/;
+/** Whether a dependency is a row the keeper wrote (a `stack-after` wait carrying its marker), whatever became of it since. */
+export const isStackRow = (dependency: Pick<BoardDependency, 'until' | 'note'>): boolean =>
+  kindOfUntil(dependency.until) === STACK_KIND && dependency.note?.startsWith(STACK_NOTE) === true;
 
-/** Where a stacked task's PR goes once the task below merged, read back from the row's note; `null` for a row that is not the keeper's. */
-export const retargetBaseOf = (dependency: Pick<BoardDependency, 'until' | 'note'>): string | null => {
-  if (kindOfUntil(dependency.until) !== STACK_KIND || dependency.note?.startsWith(STACK_NOTE) !== true) return null;
-  return RETARGET.exec(dependency.note)?.[1] ?? null;
+/**
+ * Where a stacked task's PR goes once the lower task merged: the base the lower task's own PR REALLY had (`baseRefName`: GitHub's
+ * word, after every retarget), a merged PR before an open one and the repo's before any other; else the base its CURRENT spec
+ * names for that repo; else the integration branch. Read when the lead is told, never kept in a row.
+ */
+export const retargetBase = (lower: Pick<Task, 'links'>, repo: string | null, specBase: string | null): string => {
+  const prs = lower.links.prs.filter(pr => repo === null || sameRepo(pr.repo, repo));
+  const real = (state: string): string | undefined =>
+    prs.find(pr => pr.state === state && pr.baseRefName !== undefined)?.baseRefName;
+  return real('merged') ?? real('open') ?? specBase ?? INTEGRATION_BRANCH;
 };
 
 /** The rows of a task the keeper wrote and nobody freed or overrode: the stack the task stands in now. */
 export const ownedStackRows = (task: Task): readonly BoardDependency[] =>
   task.dependsOn.filter(
-    dependency =>
-      kindOfUntil(dependency.until) === STACK_KIND &&
-      dependency.note?.startsWith(STACK_NOTE) === true &&
-      dependency.freedAt === undefined &&
-      dependency.override === undefined,
+    dependency => isStackRow(dependency) && dependency.freedAt === undefined && dependency.override === undefined,
   );
+
+/** A stack target whose row could not be written because the task already waits on it for another reason. */
+interface ShadowedTarget {
+  readonly target: StackTarget;
+  /** The kind of the wait that stands there. */
+  readonly kind: string;
+}
 
 /** What to write so the task's rows say what its spec says. */
 export interface StackChange {
   readonly add: readonly StackTarget[];
   readonly remove: readonly TaskRef[];
+  /** Targets a person's own wait stands on (a build-after, a release-after, a conflict): the row cannot be written beside it, so it is reported. */
+  readonly shadowed: readonly ShadowedTarget[];
 }
 
 /**
- * The rows to add and take out. A target is added unless the task already waits on it (any kind: one block per task and target) or its
- * lead waived it on purpose (`undepend` leaves `released` in the task's facts, and a waiver is never undone by an edit). A row goes
- * only when the spec no longer names the branch of the task it waits on: a lower task that merged is no target any more, and its
- * freed row stays as history.
+ * The rows to add and take out. A target is added unless its lead waived it on purpose (`undepend` leaves `released` in the
+ * task's facts, and a waiver is never undone by an edit) or the task already holds a stack wait on it. The daemon's claim-time
+ * wait on the target does not stop it: the row replaces that wait. Any other open wait on the target is a person's: it stays,
+ * and the target is reported as shadowed. A row goes only when the spec no longer names the branch of the task it waits on: a
+ * lower task that merged is no target any more, and its freed row stays as history.
  */
 export const stackChange = (
   task: Task,
@@ -121,12 +167,18 @@ export const stackChange = (
   waived: readonly TaskRef[],
 ): StackChange => {
   const named = new Set(repos.flatMap(({ base }) => (base === null ? [] : [base])));
-  const waits = new Set(
-    task.dependsOn.filter(dependency => dependency.freedAt === undefined).map(each => each.task.id),
+  const open = new Map(
+    task.dependsOn.filter(dependency => dependency.freedAt === undefined).map(each => [each.task.id, each] as const),
   );
-  const add = targets.filter(
-    target => !waits.has(target.on.id) && !waived.some(released => released.id === target.on.id),
-  );
+  const claimTime = new Set(factsOf(task).claimWaits.map(wait => wait.id));
+  const add: StackTarget[] = [];
+  const shadowed: ShadowedTarget[] = [];
+  for (const target of targets) {
+    if (waived.some(released => released.id === target.on.id)) continue;
+    const standing = open.get(target.on.id);
+    if (standing === undefined || claimTime.has(target.on.id)) add.push(target);
+    else if (kindOfUntil(standing.until) !== STACK_KIND) shadowed.push({ target, kind: kindOfUntil(standing.until) });
+  }
   const remove = ownedStackRows(task)
     .filter(row => {
       const lower = index.get(row.task);
@@ -134,23 +186,20 @@ export const stackChange = (
       return lower !== undefined && lower.links.branch !== null && !named.has(lower.links.branch);
     })
     .map(row => row.task);
-  return { add, remove };
+  return { add, remove, shadowed };
 };
+
+/** A stacked task's wait on the task below, with where its PR goes once that one merged. */
+export interface StackedOn {
+  readonly task: TaskRef;
+  readonly retarget: string;
+}
 
 /**
  * The lines of a ferret's brief that say where its change merges (the spec's `Repos`, one line per repo) and, for a stacked task,
  * what must merge first and where the PR goes after. Empty when the spec names no repo and the task waits on no stack.
  */
-export const mergeTargetBrief = (
-  repos: readonly RepoLine[],
-  dependsOn: readonly Pick<BoardDependency, 'task' | 'until' | 'note' | 'freedAt' | 'override'>[],
-): readonly string[] => {
-  const stacked = dependsOn.flatMap(dependency => {
-    const retarget = retargetBaseOf(dependency);
-    return retarget === null || dependency.freedAt !== undefined || dependency.override !== undefined
-      ? []
-      : [`${formatTaskRef(dependency.task)} merges first; when it has, retarget your PR onto ${retarget}.`];
-  });
+export const mergeTargetBrief = (repos: readonly RepoLine[], stacked: readonly StackedOn[]): readonly string[] => {
   if (repos.length === 0 && stacked.length === 0) return [];
   return [
     '',
@@ -160,6 +209,8 @@ export const mergeTargetBrief = (
         ? `- ${repo}: the integration branch`
         : `- ${repo}: open your PR against ${base}, not the integration branch`,
     ),
-    ...stacked.map(line => `- ${line}`),
+    ...stacked.map(
+      ({ task, retarget }) => `- ${formatTaskRef(task)} merges first; when it has, retarget your PR onto ${retarget}.`,
+    ),
   ];
 };

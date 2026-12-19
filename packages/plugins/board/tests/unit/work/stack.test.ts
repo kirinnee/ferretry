@@ -1,24 +1,30 @@
 import { describe, expect, test } from 'bun:test';
-import type { BoardDependency, PrLink, Task } from '../../../contract/index.ts';
+import { NO_FACTS, type BoardDependency, type PrLink, type Task } from '../../../contract/index.ts';
 import { BoardIndex, blockedBy, danglingBy, type LaneSets } from '../../../daemon/lib/board/index.ts';
 import { mergeGateOf } from '../../../daemon/lib/board/merge-gate.ts';
 import {
+  INTEGRATION_BRANCH,
   STACK_KIND,
+  STACK_ROW_NOTE,
+  isStackRow,
   mergeTargetBrief,
   ownedStackRows,
-  retargetBaseOf,
+  retargetBase,
   stackChange,
-  stackNote,
   stackTargets,
 } from '../../../daemon/lib/work/stack.ts';
 import { MACHINE, OTHER_PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 
 const NO_LANES: LaneSets = new Map();
-const pr = (number: number, state: PrLink['state'] = 'open'): PrLink => ({
-  url: `https://github.com/o/r/pull/${String(number)}`,
+const pr = (
+  number: number,
+  state: PrLink['state'] = 'open',
+  refs: { readonly head?: string; readonly base?: string; readonly repo?: string } = {},
+): PrLink => ({
+  url: `https://github.com/${refs.repo ?? 'o/r'}/pull/${String(number)}`,
   number,
-  repo: 'o/r',
+  repo: refs.repo ?? 'o/r',
   state,
   draft: false,
   checks: 'passing',
@@ -26,9 +32,11 @@ const pr = (number: number, state: PrLink['state'] = 'open'): PrLink => ({
   mergeSha: state === 'merged' ? 'a'.repeat(40) : null,
   releasedIn: null,
   polledAt: '2026-12-01T00:00:00.000Z',
+  ...(refs.head === undefined ? {} : { headRefName: refs.head }),
+  ...(refs.base === undefined ? {} : { baseRefName: refs.base }),
 });
 const links = (branch: string | null, ...prs: PrLink[]): Task['links'] => ({ prs, branch, commits: [], docs: [] });
-const row = (id: string, note = stackNote('main'), extra: Partial<BoardDependency> = {}): BoardDependency =>
+const row = (id: string, note = STACK_ROW_NOTE, extra: Partial<BoardDependency> = {}): BoardDependency =>
   ({ task: { id }, until: STACK_KIND, freedBy: 'merged', note, ...extra }) as BoardDependency;
 const task = (id: string, over: Partial<Task> = {}): Task => workTask({}, { id, ...over });
 const index = (...tasks: Task[]): BoardIndex => new BoardIndex(tasks, MACHINE);
@@ -81,6 +89,65 @@ describe('stackTargets', () => {
       );
   });
 
+  test('a task whose own branch nobody linked is found by the head of its open PR in that repo', () => {
+    const lower = task('F1', { links: links(null, pr(1, 'open', { head: 'feature/a' })) });
+    const upper = task('F2');
+    const read = stackTargets(upper, [{ repo: 'o/r', base: 'feature/a' }], index(lower, upper));
+    expect(read).toEqual({ ok: true, targets: [{ on: { id: 'F1' }, repo: 'o/r', branch: 'feature/a' }] });
+    const spelt = stackTargets(upper, [{ repo: 'O/R', base: 'feature/a' }], index(lower, upper));
+    expect(spelt.ok && spelt.targets).toHaveLength(1);
+  });
+
+  test('the head of a merged or closed PR, of a PR in another repo, or one nobody read is no base', () => {
+    const upper = task('F9');
+    const lowers = [
+      task('F1', { links: links(null, pr(1, 'merged', { head: 'b' })) }),
+      task('F2', { links: links(null, pr(2, 'closed', { head: 'b' })) }),
+      task('F3', { links: links(null, pr(3, 'open', { head: 'b', repo: 'o/other' })) }),
+      task('F4', { links: links(null, pr(4, 'open')) }),
+    ];
+    expect(stackTargets(upper, [{ repo: 'o/r', base: 'b' }], index(upper, ...lowers))).toEqual({
+      ok: true,
+      targets: [],
+    });
+  });
+
+  test('a task holding the branch by both its link and its PR head is one holder', () => {
+    const lower = task('F1', { links: links('b', pr(1, 'open', { head: 'b' })) });
+    const upper = task('F2');
+    const read = stackTargets(upper, [{ repo: 'o/r', base: 'b' }], index(lower, upper));
+    expect(read.ok && read.targets).toHaveLength(1);
+  });
+
+  test('a shared branch (the integration branch) is never a base, whatever task recorded it', () => {
+    const umbrella = task('F1', { links: links('main', pr(1, 'open', { head: 'develop' })) });
+    const upper = task('F2');
+    const repos = [
+      { repo: 'o/r', base: 'main' },
+      { repo: 'o/r', base: 'develop' },
+    ];
+    expect(stackTargets(upper, repos, index(umbrella, upper))).toEqual({ ok: true, targets: [] });
+  });
+
+  test('a task above this one in the tree is never a base: a child into its parent’s epic branch is not stacked', () => {
+    const epic = task('F1', { links: links('feature/epic') });
+    const middle = task('F2', { parent: { id: 'F1' } as never });
+    const child = task('F3', { parent: { id: 'F2' } as never });
+    const repos = [{ repo: 'o/r', base: 'feature/epic' }];
+    expect(stackTargets(child, repos, index(epic, middle, child))).toEqual({ ok: true, targets: [] });
+    // A sibling, with no line of parents to the holder, is stacked as before.
+    const sibling = task('F4');
+    expect(stackTargets(sibling, repos, index(epic, middle, child, sibling))).toMatchObject({ ok: true });
+    const read = stackTargets(sibling, repos, index(epic, sibling));
+    expect(read.ok && read.targets).toHaveLength(1);
+  });
+
+  test('a loop in the tree ends the walk instead of hanging it', () => {
+    const one = task('F1', { parent: { id: 'F2' } as never });
+    const two = task('F2', { parent: { id: 'F1' } as never, links: links('b') });
+    expect(stackTargets(one, [{ repo: 'o/r', base: 'b' }], index(one, two))).toEqual({ ok: true, targets: [] });
+  });
+
   test('two repo lines on the same lower task make one target', () => {
     const lower = task('F1', { links: links('b') });
     const upper = task('F2');
@@ -96,17 +163,38 @@ describe('stackTargets', () => {
   });
 });
 
-describe('stackNote and retargetBaseOf', () => {
-  test('the note says where the PR goes once the task below merged, and reads back', () => {
-    expect(retargetBaseOf(row('F1', stackNote('release/1')))).toBe('release/1');
-    expect(retargetBaseOf(row('F1', stackNote(null)))).toBe('the integration branch');
+describe('the row marker', () => {
+  test('is on a stack-after row the keeper wrote, and on nothing else', () => {
+    expect(isStackRow(row('F1'))).toBe(true);
+    expect(isStackRow(row('F1', 'by hand'))).toBe(false);
+    expect(isStackRow(row('F1', undefined, { note: undefined }))).toBe(false);
+    expect(isStackRow({ ...row('F1'), until: 'build-after' })).toBe(false);
+  });
+});
+
+describe('retargetBase', () => {
+  const lower = (...prs: PrLink[]) => ({ links: links('b', ...prs) });
+
+  test('is the base the merged PR really had, whatever the spec says now', () => {
+    expect(retargetBase(lower(pr(1, 'merged', { base: 'release/1' })), 'o/r', 'main')).toBe('release/1');
   });
 
-  test('a block a person wrote, another kind, and a note without a base read as no stack row of the keeper', () => {
-    expect(retargetBaseOf(row('F1', 'by hand'))).toBeNull();
-    expect(retargetBaseOf(row('F1', undefined, { note: undefined }))).toBeNull();
-    expect(retargetBaseOf({ ...row('F1'), until: 'build-after' })).toBeNull();
-    expect(retargetBaseOf(row('F1', 'stack: nothing here'))).toBeNull();
+  test('prefers a merged PR, then an open one, and the repo asked for', () => {
+    const prs = [
+      pr(1, 'open', { base: 'open-base' }),
+      pr(2, 'merged', { base: 'merged-base' }),
+      pr(3, 'merged', { base: 'other-repo-base', repo: 'o/other' }),
+    ];
+    expect(retargetBase(lower(...prs), 'o/r', null)).toBe('merged-base');
+    expect(retargetBase(lower(...prs), 'o/other', null)).toBe('other-repo-base');
+    expect(retargetBase(lower(...prs), null, null)).toBe('merged-base');
+    expect(retargetBase(lower(pr(1, 'open', { base: 'open-base' })), 'o/r', 'spec')).toBe('open-base');
+  });
+
+  test('falls back to the base the lower task’s current spec names, then to the integration branch', () => {
+    expect(retargetBase(lower(pr(1, 'merged')), 'o/r', 'spec-base')).toBe('spec-base');
+    expect(retargetBase(lower(pr(1, 'merged')), 'o/r', null)).toBe(INTEGRATION_BRANCH);
+    expect(retargetBase(lower(), null, null)).toBe(INTEGRATION_BRANCH);
   });
 });
 
@@ -116,8 +204,8 @@ describe('ownedStackRows', () => {
       dependsOn: [
         row('F1'),
         row('F2', 'by hand'),
-        row('F3', stackNote('x'), { freedAt: '2026-12-01T00:00:00.000Z' }),
-        row('F4', stackNote('x'), { override: { by: 'owner', reason: 'go', at: '2026-12-01T00:00:00.000Z' } }),
+        row('F3', STACK_ROW_NOTE, { freedAt: '2026-12-01T00:00:00.000Z' }),
+        row('F4', STACK_ROW_NOTE, { override: { by: 'owner', reason: 'go', at: '2026-12-01T00:00:00.000Z' } }),
         { task: { id: 'F5' }, until: 'shipped' } as BoardDependency,
       ],
     });
@@ -133,12 +221,46 @@ describe('stackChange', () => {
     expect(stackChange(upper, [target], [{ repo: 'o/r', base: 'b' }], index(upper), [])).toEqual({
       add: [target],
       remove: [],
+      shadowed: [],
     });
   });
 
-  test('adds nothing when the task already waits on the target, whatever the kind', () => {
-    const upper = task('F2', { dependsOn: [{ task: { id: 'F1' }, until: 'build-after' } as BoardDependency] });
-    expect(stackChange(upper, [target], [{ repo: 'o/r', base: 'b' }], index(upper), []).add).toEqual([]);
+  test('adds the row over the daemon’s claim-time wait on the target: merged is the stronger event', () => {
+    const upper = task('F2', {
+      dependsOn: [{ task: { id: 'F1' }, until: 'shipped' } as BoardDependency],
+      facts: { ...NO_FACTS, claimWaits: [{ id: 'F1' as never }] },
+    });
+    expect(stackChange(upper, [target], [{ repo: 'o/r', base: 'b' }], index(upper), [])).toMatchObject({
+      add: [target],
+      shadowed: [],
+    });
+  });
+
+  test('keeps a wait a person wrote on the target and reports the target as shadowed, whatever the kind', () => {
+    for (const until of ['build-after', 'release-after', 'conflict']) {
+      const upper = task('F2', { dependsOn: [{ task: { id: 'F1' }, until } as BoardDependency] });
+      expect(stackChange(upper, [target], [{ repo: 'o/r', base: 'b' }], index(upper), [])).toMatchObject({
+        add: [],
+        shadowed: [{ target, kind: until }],
+      });
+    }
+  });
+
+  test('adds nothing, and says nothing, when the task already holds a stack wait on the target', () => {
+    for (const note of [STACK_ROW_NOTE, 'by hand']) {
+      const upper = task('F2', { dependsOn: [row('F1', note)] });
+      expect(stackChange(upper, [target], [{ repo: 'o/r', base: 'b' }], index(upper), [])).toMatchObject({
+        add: [],
+        shadowed: [],
+      });
+    }
+  });
+
+  test('a wait that was freed is history: the row is added', () => {
+    const upper = task('F2', {
+      dependsOn: [{ task: { id: 'F1' }, until: 'build-after', freedAt: '2026-12-01T00:00:00.000Z' } as BoardDependency],
+    });
+    expect(stackChange(upper, [target], [{ repo: 'o/r', base: 'b' }], index(upper), []).add).toEqual([target]);
   });
 
   test('adds nothing for a wait the lead waived on purpose (undepend)', () => {
@@ -211,7 +333,7 @@ describe('mergeTargetBrief', () => {
         { repo: 'o/r', base: 'feature/a' },
         { repo: 'o/s', base: null },
       ],
-      [row('F1', stackNote('main'))],
+      [{ task: { id: 'F1' as never }, retarget: 'main' }],
     );
     expect(lines.join('\n')).toBe(
       [
@@ -222,13 +344,5 @@ describe('mergeTargetBrief', () => {
         '- &F1 merges first; when it has, retarget your PR onto main.',
       ].join('\n'),
     );
-  });
-
-  test('a stack row that is freed or overridden is no longer told', () => {
-    const freed = row('F1', stackNote('main'), { freedAt: '2026-12-01T00:00:00.000Z' });
-    const over = row('F2', stackNote('main'), {
-      override: { by: 'owner', reason: 'go', at: '2026-12-01T00:00:00.000Z' },
-    });
-    expect(mergeTargetBrief([], [freed, over])).toEqual([]);
   });
 });

@@ -24,4 +24,4 @@ export {
   type SchedulerState,
 } from './types.ts';
 export { StackKeeper, type StackKeeperPorts, type StackReport } from './stack-keeper.ts';
-export { STACK_KIND, retargetBaseOf, stackChange, stackTargets } from './stack.ts';
+export { STACK_KIND, retargetBase, stackChange, stackTargets } from './stack.ts';

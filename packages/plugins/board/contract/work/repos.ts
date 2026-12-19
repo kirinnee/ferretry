@@ -61,7 +61,7 @@ export const parseRepos = (markdown: string): ReposRead => {
   return { ok: true, repos };
 };
 
-/** The sentence that refuses a spec whose `Repos` section cannot be read, or `null` when it can. The one check a spec save calls. */
+/** The sentence that refuses a spec whose `Repos` section cannot be read, or `null` when it can. The one check a spec save will call (E3 wires it; today the sweep reports it). */
 export const reposProblem = (markdown: string): string | null => {
   const read = parseRepos(markdown);
   return read.ok ? null : read.problem;

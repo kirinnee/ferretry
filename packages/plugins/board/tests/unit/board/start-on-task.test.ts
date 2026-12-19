@@ -85,7 +85,10 @@ describe('starting a ferret on a card', () => {
 
   it('should put the repos the spec names into the brief of the new ferret', async () => {
     // Arrange
-    const { ports, started } = world({}, { reposOf: async () => [{ repo: 'o/r', base: 'feature/a' }] });
+    const { ports, started } = world(
+      {},
+      { mergeTargetOf: async () => ({ repos: [{ repo: 'o/r', base: 'feature/a' }], stacked: [] }) },
+    );
 
     // Act
     await startOnTask(ports, ID, OWNER);
@@ -633,17 +636,16 @@ describe('the brief of a ferret started on a card', () => {
 
   it('should tell the ferret where the spec says its change merges, and for a stacked task what merges first', () => {
     // Arrange
-    const row = boardTask({
-      dependsOn: [
-        { task: { id: 'F7' }, until: 'stack-after', freedBy: 'merged', note: 'stack: retarget onto main' },
-      ] as never,
-    });
+    const row = boardTask();
 
     // Act
-    const brief = startOnTaskBrief(row as unknown as TaskView, lanes(), 'fy', [
-      { repo: 'o/r', base: 'feature/a' },
-      { repo: 'o/s', base: null },
-    ]);
+    const brief = startOnTaskBrief(row as unknown as TaskView, lanes(), 'fy', {
+      repos: [
+        { repo: 'o/r', base: 'feature/a' },
+        { repo: 'o/s', base: null },
+      ],
+      stacked: [{ task: { id: 'F7' as never }, retarget: 'main' }],
+    });
 
     // Assert
     should(brief).containEql(

@@ -106,6 +106,7 @@ describe('parseRepositoryAnswer', () => {
       draft: false,
       checks: 'passing',
       createdAt: '2026-10-30T08:00:00Z',
+      headRef: 'feat/pr-1',
       mergedAt: null,
       mergeSha: null,
     });
@@ -122,6 +123,24 @@ describe('parseRepositoryAnswer', () => {
     should(parsed?.prs.get(3)?.observation).match({ state: 'closed', draft: true, checks: 'failing' });
     should(parsed?.prs.get(3)?.headRefName).equal('feat/pr-3');
     should(parsed?.releases).be.null();
+  });
+
+  it('should carry the head and the base branch of a PR, and leave the base unread when GitHub gave none', () => {
+    const parsed = parseRepositoryAnswer(
+      answer({
+        prs: {
+          1: prNode(1, { head: 'feat/a', base: 'feat/base' }),
+          2: prNode(2, { base: null }),
+          3: { ...prNode(3), baseRefName: 7 },
+        },
+      }),
+      poll({ numbers: [1, 2, 3] }),
+    );
+    should(parsed?.prs.get(1)?.observation).match({ headRef: 'feat/a', baseRef: 'feat/base' });
+    should(parsed?.prs.get(2)?.observation.baseRef).be.undefined();
+    should(parsed?.prs.get(3)?.observation.baseRef).be.undefined();
+    should(parsed?.prs.get(3)?.observation.headRef).equal('feat/pr-3');
+    should(pollArguments(poll({ numbers: [1] }))?.join(' ')).containEql('headRefName baseRefName');
   });
 
   it('should leave unobserved a PR that is missing, malformed, from another repository, or a merge it cannot name', () => {

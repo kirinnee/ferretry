@@ -1576,25 +1576,37 @@ Owner decision (17 Dec): **each task merges into the branch its spec names under
 
 - **The `Repos` section** has one line per repository: `<repo> into <branch>`, or a plain `<repo>` (the project's integration
   branch). A list mark is allowed. A spec written before the `into` form has only plain lines and reads as it did. A line the
-  parser cannot read is refused with a sentence naming it (`parseRepos`, `reposProblem`: the one check a spec save calls); the stack
-  is never guessed from a typo. A spec with no `Repos` section names no repos.
-- **Stacked** means a repo line's branch is the recorded work branch (`links.branch`) of ANOTHER open task of the same project (not
-  dropped, failed, done or merged). A branch two open tasks hold is refused with a sentence naming both: say which is the base.
+  parser cannot read is refused with a sentence naming it (`parseRepos`, `reposProblem`); the stack is never guessed from a typo.
+  **Today the SWEEP is the only caller**: no spec save path exists yet (E3 builds it and will call the keeper), so nothing is refused
+  at a save. The keeper writes the row, and warns of an unreadable line, an ambiguous base or a refused cycle (once per task and
+  problem until it changes), within a minute. A spec with no `Repos` section names no repos.
+- **Stacked** means a repo line's branch is the recorded work branch (`links.branch`) of ANOTHER open task of the same project, or the
+  head (`headRefName`, which the watcher keeps on the PR link) of its OPEN PR in that repo (not dropped, failed, done or merged; the
+  head of a merged or closed PR is no base). A branch two open tasks hold is refused with a sentence naming both: say which is the
+  base. **Never a base:** a shared branch (`main`, `master`, `trunk`, `develop`) and a task above this one in the tree (a child merging
+  into its parent's epic branch is not stacked on the parent).
 - **The stack is a stored block**, not a second rule: a `stack-after` dependency on the lower task, freed by the event `merged`
-  (the lower task's PR merged). The spec owns it: the keeper (`daemon/lib/work/stack-keeper.ts`) writes it after a spec save and on
+  (the lower task's PR merged). The spec owns it: the keeper (`daemon/lib/work/stack-keeper.ts`) writes it on
   every sweep tick, and takes it out when the spec stops naming the base. A `stack-after` a person wrote (no `stack:` note) is never
-  touched. `blockedBy` shows it, `undepend` waives it (and a later save never writes a waived wait back), and a lower task that
+  touched. **One wait per (task, target)** is the board's rule, so the row cannot sit beside another wait on the same target: the
+  daemon's **claim-time wait** on it is REPLACED by the stack wait (merged is the stronger event, and the gate derives the clash
+  order live anyway), while a wait a person wrote (a `build-after`, `release-after` or `conflict`) stays, is reported once as
+  standing in the way, and the stack wait is written as soon as it is freed. (A typed block of a kind replaces a claim-time wait on its
+  target for anyone; `unblock` of one is still refused.) `blockedBy` shows it, `undepend` waives it (and a later save never writes a waived wait back), and a lower task that
   is dropped, superseded or failed leaves it **dangling**, never silently open.
 - **The merge gate** lists the wait on the stacked task's PR, so a stack of any depth merges only bottom up. It needs no gate rule
   of its own: the wait is a stored row, so the clash queue and the gate read it through `queueView` like every other.
-- **When the lower task merges** the stacked task's lead gets one note on the task, `Retarget <PR> onto <the lower task's base>: &F1 merged.`
-  (once per merge, keyed by the merge). **Nothing retargets automatically in this part.** The ferret's start brief also tells the lead
-  where each repo merges, and what merges first.
+- **When the lower task merges** the stacked task's lead gets one note on the task, `Retarget <PR> onto <base>: &F1 merged.`
+  (once per merge, keyed by the merge). The base is decided **when the note is sent**, never kept in the row (the row's note is a
+  marker): the merged PR's real base (`baseRefName`, which the watcher keeps on the PR link), else the base the lower task's
+  current spec names, else the integration branch. So the top task of a three-task stack is told the base the middle one was
+  retargeted to, not the branch that already merged. **Nothing retargets automatically in this part.** The ferret's start brief also
+  tells the lead where each repo merges, and what merges first, with the same live base.
 - **The daemon may `block`, `unblock` and `depend`** (it writes this wait); it still may not `undepend`. Its `stack-after` write is
   **not a claim-time wait**: only a SHIP wait the daemon wrote counts as one (`claimWaits`).
-- **Declared gaps.** A PR's head branch is not stored on the board, so a task is found by its recorded work branch
-  (`fy task link --branch`) only. A repo name is told apart from another's by the project, not the repo: two repos of one project
-  that use one branch name need distinct names. The wait is per task, not per repo.
+- **Declared gaps.** A project's own integration branch is not recorded on the board, so a base equal to it is ignored only when it
+  is one of the shared names above. A branch name is told apart by repo for a PR head but not for `links.branch`: two repos of one
+  project that use one branch name need distinct names. The wait is per task, not per repo.
 
 ## Dependencies
 

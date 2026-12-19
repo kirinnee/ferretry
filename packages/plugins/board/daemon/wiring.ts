@@ -25,7 +25,6 @@ import {
   type OrphanedTasks,
   BoardQuerySchema,
   parseGateReference,
-  parseRepos,
   parseLaneProposalReference,
   type SweepFile,
   type AnswersFile,
@@ -428,14 +427,16 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   gateItems = gates;
 
   // ── starting a ferret on a task ───────────────────────────────────────────────────────────────────────────────
+  const stack = new StackKeeper({
+    store,
+    machineId: () => machineId() ?? '',
+    act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, undefined, requestId),
+    diagnostics,
+  });
   const startResults = new Map<string, import('../contract/index.ts').TaskStartResponse>();
   const startPorts: StartOnTaskPorts = {
     card: async id => await service.card(id),
-    reposOf: async id => {
-      const markdown = (await store.get(id))?.work?.spec?.markdown;
-      const read = markdown === undefined ? undefined : parseRepos(markdown);
-      return read?.ok === true ? read.repos : [];
-    },
+    mergeTargetOf: async id => await stack.mergeTarget(id),
     folderOf: async task => {
       const project = ProjectIdSchema.safeParse(task.projectId);
       return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
@@ -558,12 +559,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     board: service,
     sessions: liveness,
     guard: liveness,
-    stack: new StackKeeper({
-      store,
-      machineId: () => machineId() ?? '',
-      act: async (id, request, requestId) => await service.act(id, request, { kind: 'daemon' }, undefined, requestId),
-      diagnostics,
-    }),
+    stack,
     memory: sweepMemory,
     nudges: {
       send: async (ferret, message) => {
