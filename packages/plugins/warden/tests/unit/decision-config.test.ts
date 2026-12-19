@@ -10,15 +10,17 @@ import {
   WardenFileSchema,
   WardenSettingsPatchSchema,
   wardenLoosens,
+  wardenNamesJevKey,
 } from '../../contract/index.ts';
 
-const named = { key: WARDEN_JEV_KEY_REFERENCE } as const;
+const named = { enabled: true } as const;
 
 describe('decisionApi in warden.yaml', () => {
-  test('every key is optional; the defaults are Jev, 0.8, 3 s, 60 an hour, unnamed', () => {
+  test('every key is optional; the defaults are Jev, 0.8, 3 s, 60 an hour, off', () => {
     expect(DecisionApiFileSchema.parse({})).toEqual({});
-    expect(effectiveDecisionApi(undefined)).toEqual({
+    expect(effectiveDecisionApi(undefined, false)).toEqual({
       named: false,
+      enabled: false,
       provider: 'jev',
       endpoint: 'https://api.typesafe.ai/v1/systemone',
       model: 'jev-latest',
@@ -27,15 +29,28 @@ describe('decisionApi in warden.yaml', () => {
       timeoutMs: 3000,
       callsPerHour: 60,
     });
-    expect(effectiveDecisionApi(named).named).toBe(true);
+    expect(effectiveDecisionApi(named, false)).toMatchObject({ named: false, enabled: true });
+    expect(effectiveDecisionApi({}, true)).toMatchObject({ named: true, enabled: false });
+    expect(effectiveDecisionApi(named, true)).toMatchObject({ named: true, enabled: true });
   });
 
-  test('a raw key, another secret, a plain-http endpoint, a low handoff or a wild count is refused', () => {
+  test('the Jev key is named in ONE place: `jev.key`, and the block has no key of its own', () => {
+    expect(wardenNamesJevKey(undefined)).toBe(false);
+    expect(wardenNamesJevKey({})).toBe(false);
+    expect(wardenNamesJevKey({ decisionApi: named })).toBe(false);
+    expect(wardenNamesJevKey({ jev: { key: WARDEN_JEV_KEY_REFERENCE } })).toBe(true);
+    expect(DecisionApiFileSchema.safeParse({ key: WARDEN_JEV_KEY_REFERENCE }).success).toBe(false);
+    expect(WardenFileSchema.safeParse({ decisionApi: { key: WARDEN_JEV_KEY_REFERENCE } }).success).toBe(false);
+  });
+
+  test('a key of its own, a plain-http endpoint, a handoff under 0.8 or a wild count is refused', () => {
     for (const bad of [
       { key: 'sk-raw' },
       { key: '${secret:OTHER}' },
+      { enabled: 'yes' },
       { endpoint: 'http://api.typesafe.ai/x' },
-      { handoffConfidence: 0.4 },
+      { handoffConfidence: 0.79 },
+      { handoffConfidence: 0.5 },
       { timeoutMs: 100_000 },
       { callsPerHour: 0 },
       { provider: 'other' },
@@ -52,8 +67,9 @@ describe('decisionApi in warden.yaml', () => {
 });
 
 describe('what loosens', () => {
-  test('naming the key, another address or model, a lower handoff and more asks are each held', () => {
+  test('turning it on, another address or model, a lower handoff and more asks are each held', () => {
     expect(decisionApiLoosens(undefined, named)).toEqual(['the decision API may spend the Jev key']);
+    expect(decisionApiLoosens({}, { enabled: false })).toEqual([]);
     expect(decisionApiLoosens(named, { ...named, endpoint: 'https://example.test/a' })).toEqual([
       'the decision API is aimed at another address',
     ]);
@@ -61,7 +77,7 @@ describe('what loosens', () => {
     expect(decisionApiLoosens(named, { ...named, cheapModel: 'small' })).toEqual([
       'the decision API asks another model',
     ]);
-    expect(decisionApiLoosens(named, { ...named, handoffConfidence: 0.7 })).toEqual([
+    expect(decisionApiLoosens({ ...named, handoffConfidence: 0.9 }, { ...named, handoffConfidence: 0.85 })).toEqual([
       'the decision API answers at a lower confidence',
     ]);
     expect(decisionApiLoosens(named, { ...named, callsPerHour: 61 })).toEqual([
@@ -69,7 +85,7 @@ describe('what loosens', () => {
     ]);
   });
 
-  test('un-naming, a higher bar, fewer asks and a slower timeout never loosen', () => {
+  test('turning it off, a higher bar, fewer asks and a slower timeout never loosen', () => {
     expect(decisionApiLoosens(named, undefined)).toEqual([]);
     expect(decisionApiLoosens(named, { ...named, handoffConfidence: 0.9, callsPerHour: 10, timeoutMs: 9000 })).toEqual(
       [],

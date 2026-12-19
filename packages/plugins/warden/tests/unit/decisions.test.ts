@@ -4,12 +4,13 @@
  * of any kind is `null` (no answer), never a verdict.
  */
 import { describe, expect, test } from 'bun:test';
-import { type DecisionApiFile, type DecisionRequest, WARDEN_JEV_KEY_REFERENCE } from '../../contract/index.ts';
+import type { DecisionApiFile, DecisionRequest } from '../../contract/index.ts';
 import { CallBudget, WardenDecisions } from '../../daemon/lib/decisions.ts';
 import type { AuthorizedOutcome, OutboundAuthorizerPort } from '../../daemon/lib/jev-ports.ts';
 
 const HOUR = 60 * 60 * 1000;
-const NAMED: DecisionApiFile = { key: WARDEN_JEV_KEY_REFERENCE, cheapModel: 'jev-small' };
+/** The block as an owner who turned the port on writes it; `jev.key` is the rig's own switch (`jev`, default named). */
+const NAMED: DecisionApiFile = { enabled: true, cheapModel: 'jev-small' };
 
 const request = (over: Partial<DecisionRequest> = {}): DecisionRequest => ({
   case: 'watch',
@@ -23,11 +24,10 @@ const reply = (choice: string, confidence: number): AuthorizedOutcome => ({
   payload: { model: 'jev-latest', answers: { wake: { choice, confidence } }, usage: { input_tokens: 10 } },
 });
 
-function rig(
-  options: { file?: DecisionApiFile | undefined; outcome?: AuthorizedOutcome | Error; limit?: number } = {},
-) {
+function rig(options: { file?: DecisionApiFile | undefined; jev?: boolean; outcome?: AuthorizedOutcome | Error } = {}) {
   const sent: { name: string; hosts: readonly string[]; url: string; body: string; model: unknown }[] = [];
   const warned: string[] = [];
+  const warnedDetail: Record<string, string>[] = [];
   let now = 0;
   const authorizer: OutboundAuthorizerPort = {
     send: async (name, hosts, call) => {
@@ -39,13 +39,17 @@ function rig(
   };
   const decisions = new WardenDecisions({
     config: () => ('file' in options ? options.file : NAMED),
+    jevKeyNamed: () => options.jev ?? true,
     authorizer,
     stopwatch: { monotonicMs: () => 0 },
     redactor: { batch: async work => await work({ text: async text => text.replaceAll('SECRET-1', '[masked]') }) },
     budget: new CallBudget(() => now),
-    warn: what => warned.push(what),
+    warn: (what, detail) => {
+      warned.push(what);
+      warnedDetail.push({ ...detail });
+    },
   });
-  return { decisions, sent, warned, advance: (ms: number) => (now += ms) };
+  return { decisions, sent, warned, warnedDetail, advance: (ms: number) => (now += ms) };
 }
 
 describe('the decision port: what is asked', () => {
@@ -76,8 +80,13 @@ describe('the decision port: what is asked', () => {
 });
 
 describe('the decision port: no answer is null', () => {
-  test('no decisionApi block, or a block that does not name the key, sends nothing', async () => {
-    for (const file of [undefined, {}, { cheapModel: 'jev-small' }] as const) {
+  test('no decisionApi block, or one the owner did not turn on, sends nothing even with the key named', async () => {
+    for (const file of [
+      undefined,
+      {},
+      { cheapModel: 'jev-small' },
+      { enabled: false, cheapModel: 'jev-small' },
+    ] as const) {
       const { decisions, sent } = rig({ file });
       expect(await decisions.decide(request())).toBeNull();
       expect(await decisions.decideCheap(request())).toBeNull();
@@ -85,11 +94,29 @@ describe('the decision port: no answer is null', () => {
     }
   });
 
-  test('a request that does not parse (text over the bound, an unknown case) sends nothing', async () => {
-    const { decisions, sent } = rig();
+  test('decisionApi enabled but jev.key not named: no answer and nothing sent (the key is named in one place only)', async () => {
+    const { decisions, sent } = rig({ file: NAMED, jev: false });
+    expect(await decisions.decide(request())).toBeNull();
+    expect(await decisions.decideCheap(request())).toBeNull();
+    expect(sent).toEqual([]);
+  });
+
+  test('jev.key named and decisionApi off: no answer; both: it asks', async () => {
+    const off = rig({ file: undefined, jev: true });
+    expect(await off.decisions.decide(request())).toBeNull();
+    expect(off.sent).toEqual([]);
+    const on = rig({ file: { enabled: true }, jev: true });
+    expect(await on.decisions.decide(request())).toEqual({ verdict: 'wake', confidence: 0.95 });
+    expect(on.sent).toHaveLength(1);
+  });
+
+  test('a request that does not parse (text over the bound, an unknown case) sends nothing and is warned once, without its text', async () => {
+    const { decisions, sent, warned, warnedDetail } = rig();
     expect(await decisions.decide(request({ text: 'x'.repeat(16 * 1024 + 1) }))).toBeNull();
     expect(await decisions.decide({ ...request(), case: 'other' } as unknown as DecisionRequest)).toBeNull();
     expect(sent).toEqual([]);
+    expect(warned).toEqual(['a decision request was refused', 'a decision request was refused']);
+    expect(warnedDetail).toEqual([{ paths: 'text' }, { paths: 'case' }]);
   });
 
   test('an answer below the handoff confidence is handed on; at it is kept', async () => {
@@ -98,8 +125,8 @@ describe('the decision port: no answer is null', () => {
       verdict: 'wake',
       confidence: 0.8,
     });
-    const lowered = rig({ file: { ...NAMED, handoffConfidence: 0.6 }, outcome: reply('no', 0.7) });
-    expect(await lowered.decisions.decide(request())).toEqual({ verdict: 'quiet', confidence: 0.7 });
+    const raised = rig({ file: { ...NAMED, handoffConfidence: 0.9 }, outcome: reply('no', 0.85) });
+    expect(await raised.decisions.decide(request())).toBeNull();
   });
 
   test('a refusal, a status, a timeout, an unreadable or a half answer is null', async () => {
@@ -127,6 +154,7 @@ describe('the decision port: no answer is null', () => {
     let sent = 0;
     const decisions = new WardenDecisions({
       config: () => NAMED,
+      jevKeyNamed: () => true,
       authorizer: {
         send: async () => {
           sent += 1;
@@ -156,7 +184,7 @@ describe('the cheap model', () => {
   });
 
   test('with no cheap model named it answers nothing and sends nothing', async () => {
-    const { decisions, sent } = rig({ file: { key: WARDEN_JEV_KEY_REFERENCE } });
+    const { decisions, sent } = rig({ file: { enabled: true } });
     expect(await decisions.decideCheap(request())).toBeNull();
     expect(sent).toEqual([]);
   });

@@ -1735,16 +1735,20 @@ key**, which writes that one reference (`POST /v1/warden/jev-key`, no body, no v
 when the caller is the owner, otherwise held for the owner and shown as "Waiting for your approval". The settings read
 says only `jevKey: named | not_named`.
 
-**The decision API is the same key.** Work's watches ask the Warden's decision port ([config-files.md](config-files.md#the-decision-api))
-a yes/no question when their fixed rules leave a doubt. It spends the same `JEV_API_KEY` on the same host, named by the
-owner in the same way:
+**The decision API is the same key, named once.** Work's watches ask the Warden's decision port ([config-files.md](config-files.md#the-decision-api))
+a yes/no question when their fixed rules leave a doubt. It spends the same `JEV_API_KEY` on the same host, and the key is
+named in one place only, `jev.key`. The port has its own switch:
 
 ```yaml
+jev:
+  key: ${secret:JEV_API_KEY} # names the key (and lets the triage guard spend it)
 decisionApi:
-  key: ${secret:JEV_API_KEY}
+  enabled: true # lets the decision port spend it
 ```
 
-Without that line the port answers "no answer" and nothing leaves the machine. Naming it, aiming it at another address,
+The port needs both lines; without either it answers "no answer" and nothing leaves the machine. `decisionApi` has no key
+line, so switching the port on never names the key for the triage guard, and naming the key never switches the port on.
+Turning it on, aiming it at another address,
 asking another model, answering at a lower confidence and allowing more asks an hour are each held for the owner. The
 reading is masked by the Vault before it is sent, and the caller never sees the key.
 

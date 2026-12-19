@@ -3,7 +3,8 @@
  * watches). It CALLS the Warden's own Jev client (`JevTriageGuard.judge`) and the Warden's own snapshot redactor; it adds only
  * the order of the checks and the three bounds a shared spender needs:
  *
- *  - NOT NAMED, NOT ASKED: until the owner named the key (`decisionApi.key`), nothing is sent;
+ *  - NOT NAMED, NOT ENABLED, NOT ASKED: nothing is sent unless the owner named the key (`jev.key`) AND turned the port on
+ *    (`decisionApi.enabled`); the key has no second reference, so naming it can never switch this on by itself;
  *  - the text is MASKED before it leaves (a redactor that fails sends nothing) and bounded (the tail is kept);
  *  - an hour's allowance of asks ({@link CallBudget}, all callers together), so a watch every 30 s is never an open bill.
  *
@@ -48,6 +49,8 @@ export class CallBudget {
 export interface DecisionDeps {
   /** `decisionApi` of the `warden.yaml` in effect. */
   readonly config: () => DecisionApiFile | undefined;
+  /** Whether the `warden.yaml` in effect names the Jev key (`jev.key`). */
+  readonly jevKeyNamed: () => boolean;
   readonly authorizer: OutboundAuthorizerPort;
   readonly stopwatch: TriageStopwatch;
   readonly redactor: WardenTextRedactor;
@@ -83,14 +86,18 @@ export class WardenDecisions implements DecisionApi {
   constructor(private readonly deps: DecisionDeps) {}
 
   async decide(request: DecisionRequest): Promise<DecisionAnswer | null> {
-    const settings = effectiveDecisionApi(this.deps.config());
+    const settings = this.settings();
     const answer = await this.ask(request, settings, settings.model);
     return answer !== null && answer.confidence >= settings.handoffConfidence ? answer : null;
   }
 
   async decideCheap(request: DecisionRequest): Promise<DecisionAnswer | null> {
-    const settings = effectiveDecisionApi(this.deps.config());
+    const settings = this.settings();
     return settings.cheapModel === undefined ? null : await this.ask(request, settings, settings.cheapModel);
+  }
+
+  private settings(): DecisionApiSettings {
+    return effectiveDecisionApi(this.deps.config(), this.deps.jevKeyNamed());
   }
 
   private async ask(
@@ -99,7 +106,14 @@ export class WardenDecisions implements DecisionApi {
     model: string,
   ): Promise<DecisionAnswer | null> {
     const parsed = DecisionRequestSchema.safeParse(asked);
-    if (!parsed.success || !settings.named) return null;
+    if (!settings.named || !settings.enabled) return null;
+    if (!parsed.success) {
+      // Only where it failed, never the text: a refused request is a caller's bug, and it is said once per ask.
+      this.deps.warn('a decision request was refused', {
+        paths: parsed.error.issues.map(issue => issue.path.join('.')).join(','),
+      });
+      return null;
+    }
     if (!this.deps.budget.take(settings.callsPerHour)) return null;
     try {
       const set = await questionSet(parsed.data, this.deps.redactor);

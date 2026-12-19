@@ -1,7 +1,7 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { HARNESS_DIALOG_RULES_KEY, WardenDialogRulesClaude, WardenDialogRulesCodex } from '../contract/dialog-rules.ts';
 import { WARDEN_CONFIG } from '../contract/state.ts';
-import type { WardenFile } from '../contract/wire.ts';
+import { type WardenFile, wardenNamesJevKey } from '../contract/wire.ts';
 import manifest from '../manifest.ts';
 import { isLaunchChange } from './lib/launch-change.ts';
 import { wardenSignalTrigger } from './lib/triggers.ts';
@@ -95,6 +95,7 @@ export default implementDaemon(manifest, {
       provides: {
         decisions: new WardenDecisions({
           config: () => ((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile).decisionApi,
+          jevKeyNamed: () => wardenNamesJevKey((kernel.config.file(WARDEN_CONFIG) ?? {}) as WardenFile),
           authorizer: kernelSecretSender(kernel.secrets),
           stopwatch,
           redactor: maskedRedactor(kernel.redaction),

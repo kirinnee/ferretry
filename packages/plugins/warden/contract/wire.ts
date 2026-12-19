@@ -156,6 +156,8 @@ export type WardenConfig = z.infer<typeof WardenConfigSchema>;
  * setting: it is not part of {@link WardenConfig}, and a settings save never writes it.
  */
 export const WardenJevFileSchema = z.strictObject({ key: z.literal(WARDEN_JEV_KEY_REFERENCE).optional() });
+/** Whether a `warden.yaml` names the Jev key (`jev.key`): the ONE place the key is named, for the guard and the decision port alike. */
+export const wardenNamesJevKey = (file: WardenFile | undefined): boolean => file?.jev?.key === WARDEN_JEV_KEY_REFERENCE;
 /** `warden.yaml` as written: every setting optional, the nested sections too; what it leaves out is the default's. */
 export const WardenFileSchema = z.strictObject({
   jev: WardenJevFileSchema.optional(),
