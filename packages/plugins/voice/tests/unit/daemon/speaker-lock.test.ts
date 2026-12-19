@@ -73,7 +73,7 @@ describe('speaker lock: learning the caller from windows', () => {
 });
 
 describe('speaker lock: labelling a window', () => {
-  test('me at 0.40 and above, other under 0.30, unsure between', () => {
+  test('me at 0.40 and above, other under 0.36, unsure between', () => {
     const lock = locked();
     expect(window_(lock, scoring(SPEAKER_THRESHOLDS.meScore + 0.01)).label).toBe('me');
     expect(window_(lock, scoring(SPEAKER_THRESHOLDS.meScore - 0.02)).label).toBe('unsure');
@@ -99,9 +99,9 @@ describe('speaker lock: the voiceprint adapts, but only from clean turns', () =>
     for (const each of voices) window_(lock, each, seconds);
     lock.judge(turn());
   };
-  const drifted = scoring(0.6); // 53 degrees from the caller: a me window, and over the update bar
+  const drifted = scoring(0.7); // 46 degrees from the caller: a me window, and over the update bar
 
-  test('a clean turn of me windows scoring 0.55 or more pulls it', () => {
+  test('a clean turn of me windows scoring 0.65 or more pulls it', () => {
     const pulled = locked();
     turnOf(pulled, [drifted, drifted, drifted]);
     expect(probe(pulled, drifted)).toBeGreaterThan(probe(locked(), drifted));
@@ -114,7 +114,7 @@ describe('speaker lock: the voiceprint adapts, but only from clean turns', () =>
   });
 
   test('a turn with an other window in it, or an unsure one, adapts nothing: that is how a TV got in', () => {
-    for (const mixed of [B, scoring(0.35)]) {
+    for (const mixed of [B, scoring(0.38)]) {
       const lock = locked();
       turnOf(lock, [drifted, drifted, mixed, drifted]);
       expect(probe(lock, drifted)).toBeCloseTo(probe(locked(), drifted), 6);
@@ -125,7 +125,7 @@ describe('speaker lock: the voiceprint adapts, but only from clean turns', () =>
     const lock = locked();
     const before = probe(lock, drifted);
     for (let index = 0; index < 100; index += 1) turnOf(lock, [drifted, drifted, drifted, drifted]);
-    // Halfway between the caller and the drifted voice at the very most (26.5 degrees), never all the way (53 degrees).
+    // Halfway between the caller and the drifted voice at the very most (23 degrees), never all the way (46 degrees).
     expect(probe(lock, drifted)).toBeGreaterThan(before);
     expect(probe(lock, A)).toBeGreaterThan(0.85);
   });
@@ -150,17 +150,17 @@ describe('speaker lock: judging a turn', () => {
   test('a short turn is accepted within 8 s of the end of the last accepted turn, and not after', () => {
     const lock = locked();
     const end = clock;
-    expect(lock.judge(turn({ seconds: 0.5, best: 0.35, atMs: end + 7_900 }))).toEqual({ verdict: 'me' });
-    expect(lock.judge(turn({ seconds: 0.5, best: 0.35, atMs: end + 8_100 }))).toMatchObject({ verdict: 'unsure' });
+    expect(lock.judge(turn({ seconds: 0.5, best: 0.37, atMs: end + 7_900 }))).toEqual({ verdict: 'me' });
+    expect(lock.judge(turn({ seconds: 0.5, best: 0.37, atMs: end + 8_100 }))).toMatchObject({ verdict: 'unsure' });
   });
 
   test("a short turn let through by the clock does not move the clock: a video's blips cannot keep themselves in", () => {
     const lock = locked();
     const end = clock;
-    expect(lock.judge(turn({ seconds: 0.5, best: 0.35, atMs: end + 5_000 }))).toEqual({ verdict: 'me' });
+    expect(lock.judge(turn({ seconds: 0.5, best: 0.37, atMs: end + 5_000 }))).toEqual({ verdict: 'me' });
     // A short turn that scores as another voice is not let through by the clock: the end of a cut-off TV is a short turn too.
     expect(lock.judge(turn({ seconds: 0.5, best: 0.1, atMs: end + 5_500 }))).toMatchObject({ verdict: 'unsure' });
-    expect(lock.judge(turn({ seconds: 0.5, best: 0.35, atMs: end + 10_000 }))).toMatchObject({ verdict: 'unsure' });
+    expect(lock.judge(turn({ seconds: 0.5, best: 0.37, atMs: end + 10_000 }))).toMatchObject({ verdict: 'unsure' });
   });
 
   test("a stop word said over the reply is accepted in a voice that scores as the caller's (bareStopScore); the same word with no reply playing is not", () => {
@@ -386,31 +386,31 @@ describe('speaker lock: a continuation is not a second dropped turn', () => {
 describe('speaker lock: stage 2, the turn as one stretch against the current print', () => {
   const stretched = (score: number, seconds: number) => ({ stretch: { seconds, embedding: scoring(score) } });
 
-  test('a stretch of 3 s or more must score 0.47: a lookalike that passed window by window is dropped', () => {
+  test('a stretch of 3 s or more must score 0.46: a lookalike that passed window by window is dropped', () => {
     const lock = locked();
-    expect(lock.judge(turn(stretched(0.46, 3)))).toEqual({
+    expect(lock.judge(turn(stretched(0.45, 3)))).toEqual({
       verdict: 'other',
       code: 'other_speaker',
       stage: expect.any(Number),
     });
-    expect(lock.judge(turn(stretched(0.48, 3)))).toMatchObject({ verdict: 'me' });
-    expect(lock.judge(turn(stretched(0.48, 6)))).toMatchObject({ verdict: 'me' });
+    expect(lock.judge(turn(stretched(0.47, 3)))).toMatchObject({ verdict: 'me' });
+    expect(lock.judge(turn(stretched(0.47, 6)))).toMatchObject({ verdict: 'me' });
   });
 
-  test('a stretch of 1.5 to 3 s must score 0.40', () => {
+  test('a stretch of 1.5 to 3 s must score 0.42', () => {
     const lock = locked();
     expect(lock.judge(turn(stretched(0.45, 2.9)))).toMatchObject({ verdict: 'me' });
     expect(lock.judge(turn(stretched(0.45, 3)))).toMatchObject({ verdict: 'other' });
     expect(lock.judge(turn(stretched(0.39, 1.5)))).toMatchObject({ verdict: 'other', code: 'other_speaker' });
-    expect(lock.judge(turn(stretched(0.41, 1.5)))).toMatchObject({ verdict: 'me' });
+    expect(lock.judge(turn(stretched(0.43, 1.5)))).toMatchObject({ verdict: 'me' });
   });
 
   test('the bars are the thresholds file, in one place', () => {
     expect(SPEAKER_THRESHOLDS).toMatchObject({
       stageTwoLongSeconds: 3,
-      stageTwoLongScore: 0.47,
+      stageTwoLongScore: 0.46,
       stageTwoMidSeconds: 1.5,
-      stageTwoMidScore: 0.4,
+      stageTwoMidScore: 0.42,
       stageTwoMaxSeconds: 6,
     });
   });
@@ -432,14 +432,14 @@ describe('speaker lock: stage 2, the turn as one stretch against the current pri
 
   test('the score is taken against the CURRENT print, the one the windows are judged against, not the enrolment', () => {
     const lock = locked();
-    const drifted = scoring(0.6);
+    const drifted = scoring(0.7);
     for (let index = 0; index < 20; index += 1) {
       windows(lock, drifted, 3);
       lock.judge(turn());
     }
     // The adapted print has moved toward the drifted voice (the enrolment stays at least half of it).
     expect(lock.label(drifted).score).toBeGreaterThan(0.6);
-    // A stretch 0.45 from the enrolment (under its 0.47 bar) is near the adapted print: it is the caller.
+    // A stretch 0.45 from the enrolment (under its 0.46 bar) is near the adapted print: it is the caller.
     expect(lock.judge(turn(stretched(0.45, 4)))).toMatchObject({ verdict: 'me' });
     // A voice on the far side of the enrolment (0.5 to it, over the bar) is far from the adapted print: dropped.
     const farSide = voice(-60);

@@ -26,11 +26,11 @@ const word = (text: string, startMs: number, endMs = startMs + 300): HeardWord =
 });
 
 describe('window labels', () => {
-  test('me at 0.40, other under 0.30, unsure between', () => {
+  test('me at 0.40, other under 0.36, unsure between', () => {
     expect(labelOf(0.4)).toBe('me');
     expect(labelOf(0.39)).toBe('unsure');
-    expect(labelOf(0.3)).toBe('unsure');
-    expect(labelOf(0.29)).toBe('other');
+    expect(labelOf(0.36)).toBe('unsure');
+    expect(labelOf(0.35)).toBe('other');
   });
 
   test('an unsure run takes its neighbours: me wins when it touches one', () => {

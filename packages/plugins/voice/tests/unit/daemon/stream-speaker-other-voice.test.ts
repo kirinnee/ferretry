@@ -106,8 +106,8 @@ describe("P0-1: another voice's short phrase is never sent as the owner's turn",
     expect(r.sent).toHaveLength(2);
   });
 
-  test('outside the reply, a short phrase of another voice 2 s after the owner (>= 0.30) is still sent: the declared GAP', async () => {
-    const r = await lockedThen(scoring(0.35), 'come on now', 600, 'idle', 2_000);
+  test('outside the reply, a short phrase of another voice 2 s after the owner (>= 0.36) is still sent: the declared GAP', async () => {
+    const r = await lockedThen(scoring(0.37), 'come on now', 600, 'idle', 2_000);
     expect(r.snapshot().last).toMatchObject({ outcome: 'sent' });
   });
 
