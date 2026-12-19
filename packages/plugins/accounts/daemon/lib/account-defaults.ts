@@ -67,6 +67,14 @@ export class AccountSwitchUnknown extends Error {
   }
 }
 
+/** The switch is for an archived account: unarchive it first. */
+export class AccountSwitchArchived extends Error {
+  constructor(readonly account: string) {
+    super(`${account} is archived, so ferrets never use it; unarchive it first`);
+    this.name = 'AccountSwitchArchived';
+  }
+}
+
 /** The line cannot be written: the account does not exist, or has no sign-in on that key. */
 export class AccountDefaultNotUsable extends Error {
   constructor(
@@ -106,6 +114,8 @@ export interface AccountDefaultsDeps {
   readonly listing: () => Promise<AccountListing>;
   /** The registered board projects, to say which `projects:` line names none or more than one. */
   readonly projects?: () => Promise<readonly ProjectInfo[]>;
+  /** The handles of ARCHIVED accounts (W3-1): they read as Never whatever the file says. Absent: none is archived. */
+  readonly archived?: () => Promise<ReadonlySet<AccountId>>;
 }
 
 export class AccountDefaults {
@@ -135,8 +145,10 @@ export class AccountDefaults {
    * Gate's judge holds the write without it; turning it down is never held.
    */
   async setSwitch(account: AccountId, value: AccountSwitch): Promise<AccountSwitchesView> {
-    if (!(await this.deps.listing()).accounts.some(each => each.id === account))
+    if (!(await this.deps.listing()).accounts.some(each => each.id === account)) {
+      if ((await this.archivedSet()).has(account)) throw new AccountSwitchArchived(account);
       throw new AccountSwitchUnknown(account);
+    }
     await this.deps.writer.amend(file => withAccountSwitch(file, account, value), 'refuse');
     return await this.switches();
   }
@@ -163,21 +175,48 @@ export class AccountDefaults {
   /** Every account's switch in effect (the owner's entry, else Ask first), by handle. */
   async switches(): Promise<AccountSwitchesView> {
     const listing = await this.deps.listing();
+    const archived = await this.archivedSet();
     return {
-      switches: accountSwitchesOf(
-        this.deps.inEffect(),
-        listing.accounts.map(each => each.id),
-      ),
+      switches: {
+        ...accountSwitchesOf(
+          this.deps.inEffect(),
+          listing.accounts.map(each => each.id),
+        ),
+        ...Object.fromEntries([...archived].map(handle => [handle, 'never' as const])),
+      },
     };
   }
 
-  /** The switch in effect for one account: what the just-in-time matcher consults. Total: an unreadable file is Ask first. */
-  switchOf(account: AccountId): AccountSwitch {
+  /**
+   * The switch in effect for one account: what the just-in-time matcher consults. An ARCHIVED account is Never whatever
+   * the file says, and one the store cannot be read for is Never too (nothing could be filled from it anyway). Total:
+   * an unreadable file is Ask first.
+   */
+  async switchOf(account: AccountId): Promise<AccountSwitch> {
+    try {
+      if ((await this.archivedSet()).has(account)) return 'never';
+    } catch {
+      return 'never';
+    }
     try {
       return accountSwitchesOf(this.deps.inEffect(), [account])[account] ?? 'ask-first';
     } catch {
       return 'ask-first';
     }
+  }
+
+  private async archivedSet(): Promise<ReadonlySet<AccountId>> {
+    return (await this.deps.archived?.()) ?? new Set();
+  }
+
+  /**
+   * Archiving or unarchiving an account never leaves it Use automatically: an explicit Use automatically is written down
+   * to Ask first (a tightening, so never held, no passkey). Archive does it so no path keeps the account automatic;
+   * unarchive does it again so the account comes back to Ask first, and re-enabling automatic is the owner's passkey act.
+   */
+  async stepDown(account: AccountId): Promise<void> {
+    if (this.deps.inEffect()?.switches?.[account] !== 'auto') return;
+    await this.deps.writer.amend(file => withAccountSwitch(file, account, 'ask-first'), 'refuse');
   }
 
   /**

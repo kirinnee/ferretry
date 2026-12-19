@@ -71,7 +71,7 @@ export interface AccountsCore {
   /** How strong a just-in-time grant's yes is now (`accounts.yaml`, W1-8): read on each use, so a change applies at once. */
   readonly signInApproval: () => SignInApprovalStrength;
   /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
-  readonly switchOf: (account: AccountId) => AccountSwitch;
+  readonly switchOf: (account: AccountId) => Promise<AccountSwitch>;
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -117,6 +117,8 @@ export function buildAccounts(
     inEffect,
     writer: new KernelAccountDefaultsWriter(kernel.config, configDef),
     listing: async () => await logins.accounts.list(),
+    archived: async () =>
+      new Set((await logins.accounts.listAll()).accounts.filter(each => each.archived === true).map(each => each.id)),
   });
   const logins: LoginDirectory = new LoginDirectory(index, sealed, cipher, kernel.clock, {
     hostName: machineName(),
@@ -304,7 +306,7 @@ export function buildAccounts(
     relink,
     identities,
     signInApproval: () => signInApprovalStrength(inEffect()),
-    switchOf: account => defaults.switchOf(account),
+    switchOf: async account => await defaults.switchOf(account),
     ...(vault === undefined ? {} : { vault }),
   };
   return {

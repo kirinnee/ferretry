@@ -204,6 +204,26 @@ export default definePlugin({
         naturallyIdempotent:
           'the merged-away account is gone after the first call; a repeat finds it missing, is refused and changes nothing',
       }),
+      // Archive and unarchive only ever NARROW what ferrets may do (an archived account reads as Never; unarchive returns to
+      // Ask first), so neither takes a passkey; both are the owner's own acts.
+      route('POST /v1/accounts/:id/archive', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'archiving an archived account changes nothing',
+      }),
+      route('POST /v1/accounts/:id/unarchive', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: CONFIGURE.secrets,
+        noStore: true,
+        audit: { record: AUDIT.secretsChanged },
+        guard: GUARD_NONE,
+        naturallyIdempotent: 'unarchiving an account that is not archived changes nothing',
+      }),
       route('POST /v1/accounts/:id/rename', {
         minimum: 'operator',
         caller: 'person',
