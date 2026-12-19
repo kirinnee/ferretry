@@ -114,9 +114,16 @@ contract is [relay-protocol.md](relay-protocol.md) §13.
 
 **A newly paired device can do anything on this machine — once it unlocks it with its passkey**
 (owner decision 2026-10-14; [design/zero-trust.md](design/zero-trust.md) B1 and B5; [grants.md](grants.md)).
-Before its first unlock it can do nothing but unlock and register its first passkey. Every unlock lasts the
+Before its first unlock it can do nothing but unlock and register its first passkey (a device paired as a **phone** is asked for no unlock at all, [below](#what-a-new-device-may-do)). Every unlock lasts the
 machine's unlock period (8 hours unless the owner changed it), for every page of that device, and a revoke
 ends it at once.
+
+**Phone or laptop** (owner ruling 2026-12-17). The person who mints a code says what the device is — `POST /v1/pair/code`
+takes `{ "form": "phone" | "laptop" }`, and a mint that says nothing is a `laptop`. The machine cannot tell them apart and
+what a redeeming device says about itself is untrusted, so the choice is the minter's, held with the code (the QR and the
+link carry nothing extra). A **phone** starts with the machine unlock OFF (its own screen lock is the check); a **laptop**
+with it ON. The mint answers `form`, so the host's screen says which it drew. Turning the unlock off later is a loosening
+that needs a passkey ([grants](grants.md#the-unlock-is-per-device)). The screens and `fy pair`'s flag come with W0-11.
 
 **`fy pair --limited`** mints a code whose redemption gives the device `fleet.use` only: it can read the
 fleet and work with sessions (send, stop, resume, rename, signal, pin), and terminals, files, the browser, secrets,
