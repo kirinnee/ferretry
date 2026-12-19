@@ -30,6 +30,7 @@ const shellWithInputOwner = (drawn: Record<string, unknown>[], plugin = 'vault',
   ({
     runtime: {
       surfaces: [{ id: plugin, manifest: { ui: { renderers: [{ key }] } } }],
+      uiHidden: () => false,
       appHook: (): unknown => undefined,
       subscribe: () => () => undefined,
       version: () => 0,

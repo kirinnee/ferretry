@@ -1,0 +1,56 @@
+import { headerValue, type RouteHandler } from '@ferretry/kernel/contract';
+import {
+  parseTaskRef,
+  type TaskId,
+  type WorkMoveResponse,
+  type WorkStageRequest,
+  WorkStageRequestSchema,
+  type WorkTriageRequest,
+  WorkTriageRequestSchema,
+  workWire,
+} from '../../contract/index.ts';
+import type { BoardCaller } from '../lib/board/index.ts';
+import { answer, boardCaller, FY_REQUEST_ID_HEADER, parseBody, pathParameter } from './http.ts';
+import { ApiError } from '@ferretry/kernel/contract';
+
+/** The Work writes of a task over HTTP (Work wiring E2): triage and stage moves. */
+export interface WorkSubsystem {
+  triage(id: TaskId, request: WorkTriageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
+  move(id: TaskId, request: WorkStageRequest, caller: BoardCaller, requestId?: string): Promise<WorkMoveResponse>;
+}
+
+type WorkRoutes = {
+  readonly [Key in 'POST /v1/board/tasks/:taskId/triage' | 'POST /v1/board/tasks/:taskId/stage']: RouteHandler;
+};
+
+const pathTaskId = (call: Parameters<RouteHandler>[0]): TaskId => {
+  const parsed = parseTaskRef(pathParameter(call, 'taskId', 'task id'));
+  if (!parsed.ok) throw new ApiError(400, 'the task id in the path is not usable', 'invalid');
+  return parsed.value.id;
+};
+
+const requestIdOf = (call: Parameters<RouteHandler>[0]): string | undefined => {
+  const key = headerValue(call.request, FY_REQUEST_ID_HEADER)?.trim();
+  return key === '' ? undefined : key;
+};
+
+/**
+ * `operator` throughout, plus the `fleet` capability (the manifest), like every other write of a task. WHO may write WHICH
+ * task is the board's decision, made inside the service: the caller comes from the credential, never from the body.
+ */
+export function workRoutes(work: WorkSubsystem): WorkRoutes {
+  return {
+    'POST /v1/board/tasks/:taskId/triage': async call => {
+      const caller = boardCaller(call);
+      const id = pathTaskId(call);
+      const request = await parseBody(call, WorkTriageRequestSchema);
+      return await answer(async () => workWire(await work.triage(id, request, caller, requestIdOf(call))));
+    },
+    'POST /v1/board/tasks/:taskId/stage': async call => {
+      const caller = boardCaller(call);
+      const id = pathTaskId(call);
+      const request = await parseBody(call, WorkStageRequestSchema);
+      return await answer(async () => workWire(await work.move(id, request, caller, requestIdOf(call))));
+    },
+  };
+}

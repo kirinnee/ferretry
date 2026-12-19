@@ -74,7 +74,7 @@ Skipped, so the rule never deadlocks:
 - a card it already depends on (no second entry), and a card it took out of its queue with `fy task undepend`
   (a re-claim does not put back what the lead removed on purpose);
 - a card past the most dependencies a card may hold (128): noted, not added;
-- a wait that would close a cycle, between cards (`dependencyCycle`) or between shipping units (one unit's PR already
+- a wait that would close a cycle, between cards (`blockCycle`, the one cycle rule over the recorded Work holds too) or between shipping units (one unit's PR already
   waits, through any card riding it, on this card's unit — two helpers of two PRs crossing their claims): the history
   notes the clash instead, so a lead still sees it. The waits a claim adds count for its next clash.
 

@@ -183,6 +183,11 @@ export const CodexLaunchSettingsRecordSchema = z.strictObject({
    * Absent on a record written before it existed: nothing is then known, and the message is typed.
    */
   sqlite: z.enum(['pooled', 'own']).optional(),
+  /**
+   * The channel this launch ran on, read from the runtime at THIS launch (`resolveChannel`): `protocol` is an app-server in
+   * the pane with the TUI joined to it, `typed` the plain TUI. Absent on a record written before it existed: typed.
+   */
+  channel: z.enum(['typed', 'protocol']).optional(),
 });
 export type CodexLaunchSettingsRecord = z.infer<typeof CodexLaunchSettingsRecordSchema>;
 export const CODEX_LAUNCH_SETTINGS = defineState({
