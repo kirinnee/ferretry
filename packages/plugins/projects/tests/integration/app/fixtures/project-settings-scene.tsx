@@ -80,6 +80,10 @@ const client = scripted({
     return held;
   },
   'POST /v1/projects/:id/repos/scan': () => scanJob('scanning'),
+  // The merge order: the daemon answers the order it now keeps.
+  'PUT /v1/projects/:id/repo-order': (call: { body?: unknown }) => ({
+    order: (call.body as { order: string[] }).order,
+  }),
   'GET /v1/projects/jobs/:id': () => {
     if (unscanned === 'scanning') return scanJob('scanning');
     held = ProjectInfoSchema.parse({ ...held, repos: repoRecords });
@@ -95,10 +99,20 @@ const client = scripted({
       ? {
           path: call.query?.path,
           exists: done,
-          text: done ? 'setup:\n  completedAt: "2026-12-12T10:00:00.000Z"\ndefaults:\n  runtime: "claude-opus"\n' : '',
+          text: done
+            ? 'setup:\n  completedAt: "2026-12-12T10:00:00.000Z"\ndefaults:\n  runtime: "claude-opus"\nbrowser:\n  homeProfile: "work"\n'
+            : '',
           etag: 'e1',
         }
       : { path: call.query?.path, exists: false, text: '', etag: 'absent' },
+  'GET /v1/browser/identities': {
+    identities: [
+      { identity: 'agent', builtIn: true },
+      { identity: 'work', builtIn: false },
+      { identity: 'client-a', builtIn: false },
+    ],
+    maxRunning: 4,
+  },
   'GET /v1/runtimes': catalog,
   'GET /v1/runtimes/machine': { defaultRuntime: 'claude-opus' },
   'GET /v1/worktrees': { worktrees: [], managedRoot: '/home/fake/.ferretry-worktrees' },

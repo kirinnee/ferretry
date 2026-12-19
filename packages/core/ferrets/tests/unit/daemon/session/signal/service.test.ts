@@ -60,6 +60,11 @@ class FakeRepository implements SignalRepository {
           ? { waiting: undefined }
           : { waiting: change.waiting }),
       ...(change.waitingCreditSeconds === undefined ? {} : { waitingCreditSeconds: change.waitingCreditSeconds }),
+      ...(change.working === undefined
+        ? {}
+        : change.working === 'clear'
+          ? { working: undefined }
+          : { working: change.working }),
     };
     return this.current;
   }
@@ -707,5 +712,119 @@ describe('holding the status of a session that is still parked', () => {
     should(await parked.service.holdWait(ID)).be.false();
     should(await absent.service.holdWait(ID)).be.false();
     should(parked.repository.transitions).be.empty();
+  });
+});
+
+describe('a session saying honest long work is under way (`signal working --for`)', () => {
+  const HOUR_LATER = '2026-08-01T13:00:00.000Z';
+
+  it('should record the expected-until and its reason without parking or touching the pane', async () => {
+    // Arrange
+    const { service, repository, terminal } = parts();
+
+    // Act
+    const result = await service.signal({ id: ID, kind: 'working', for: '1h', why: ' full test run ' });
+
+    // Assert
+    should(repository.transitions).deepEqual([
+      {
+        event: 'session.working_declared',
+        reason: `long work until ${HOUR_LATER} — full test run`,
+        working: { since: NOW, until: HOUR_LATER, why: 'full test run' },
+        data: { until: HOUR_LATER, why: 'full test run' },
+      },
+    ]);
+    should(result.status).equal('running');
+    should(result.waiting).be.undefined();
+    should(terminal.calls).deepEqual([]);
+  });
+
+  it('should refuse more than four hours with a sentence, writing nothing', async () => {
+    // Arrange
+    const { service, repository } = parts();
+
+    // Act
+    const refused = service.signal({ id: ID, kind: 'working', for: '4h1m' });
+
+    // Assert
+    await should(refused).be.rejectedWith({
+      name: 'InvalidDeadlineRefused',
+      message: '--for 4h1m is longer than the 4 hour limit; ask for 4h or less and say working again when it runs out',
+    });
+    should(repository.transitions).deepEqual([]);
+  });
+
+  it('should accept exactly four hours', async () => {
+    // Arrange
+    const { service, repository } = parts();
+
+    // Act
+    await service.signal({ id: ID, kind: 'working', for: '4h' });
+
+    // Assert
+    should(repository.transitions[0]?.working).deepEqual({ since: NOW, until: '2026-08-01T16:00:00.000Z' });
+  });
+
+  it.each(['soon', '2026-08-01T13:00:00Z', '0m', ''])('should refuse %j as a length of work', async value => {
+    // Arrange
+    const { service, repository } = parts();
+
+    // Act
+    const refused = service.signal({ id: ID, kind: 'working', for: value });
+
+    // Assert
+    await should(refused).be.rejectedWith(InvalidDeadlineRefused);
+    should(repository.transitions).deepEqual([]);
+  });
+
+  it('should refuse from a stopped session, since that verdict was reached by another path', async () => {
+    // Arrange
+    const { service, repository } = parts(target({ status: 'stopped' }));
+
+    // Act
+    const refused = service.signal({ id: ID, kind: 'working', for: '30m' });
+
+    // Assert
+    await should(refused).be.rejectedWith(SignalRefused);
+    should(repository.transitions).deepEqual([]);
+  });
+
+  it('should end a park first, crediting the parked time, and then declare the work', async () => {
+    // Arrange
+    const parked = target({ status: 'waiting', waiting: { since: '2026-08-01T11:58:00.000Z' } });
+    const { service, repository } = parts(parked);
+
+    // Act
+    await service.signal({ id: ID, kind: 'working', for: '20m' });
+
+    // Assert
+    should(repository.events).deepEqual(['session.waiting_cleared', 'session.working_declared']);
+  });
+
+  it('should drop declared work on a plain `working`, and write nothing when none was declared', async () => {
+    // Arrange
+    const declared = parts(target({ working: { since: NOW, until: HOUR_LATER } }));
+    const none = parts();
+
+    // Act
+    await declared.service.signal({ id: ID, kind: 'working' });
+    await none.service.signal({ id: ID, kind: 'working' });
+
+    // Assert
+    should(declared.repository.transitions).deepEqual([
+      { event: 'session.working_cleared', reason: 'signalled working', working: 'clear' },
+    ]);
+    should(none.repository.transitions).deepEqual([]);
+  });
+
+  it('should drop declared work when the session parks, since a parked session is not working long', async () => {
+    // Arrange
+    const { service, repository } = parts(target({ working: { since: NOW, until: HOUR_LATER } }));
+
+    // Act
+    await service.signal({ id: ID, kind: 'waiting', condition: 'review lands' });
+
+    // Assert
+    should(repository.transitions[0]?.working).equal('clear');
   });
 });

@@ -17,6 +17,9 @@ export const KIRO_HOME_ENV = {
 /** Plain switches every Kiro process of a ferret gets: no telemetry, and no self-update under its siblings. */
 const FIXED = { KIRO_DISABLE_TELEMETRY: '1', KIRO_NO_AUTO_UPDATE: '1' } as const;
 
+/** The variables the ACP runner may be told to set on a launch (it accepts an assignment only of a name a harness registered). */
+export const KIRO_SETTABLE_NAMES: readonly string[] = [...Object.keys(KIRO_HOME_ENV), ...Object.keys(FIXED)];
+
 /** Every Kiro process gets the same private storage, so it never reads or writes the person's own `~/.kiro`. */
 export function isolatedEnvironment(home: string): Readonly<Record<string, string>> {
   if (

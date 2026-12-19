@@ -16,6 +16,7 @@ import { useDaemonClient } from '../../lib/voice-store.tsx';
 import { PauseRow } from './pause-row.tsx';
 import { SlotOutlet, voiceModeSettingsRows } from '../../lib/voice-mode/slots.tsx';
 import { MachineEngineChoice, saveMachineEngine } from './machine-engine-choice.tsx';
+import { ModelNotice } from './model-notice.tsx';
 import { ReplyVoiceSourceRow, type ReplyVoiceSourceState, useReplyVoiceSource } from './elevenlabs-voice.tsx';
 import { type HearItProps, ReplyVoiceRow, type ReplyVoiceState, useReplyVoice } from './reply-voice.tsx';
 import type { SpeedupClientFactory } from '../speedups/key-row.tsx';
@@ -137,11 +138,18 @@ function VoiceModePanel({
                 : 'uses up to about 1.8 GB of memory'}{' '}
               only while you are talking: it lets go of it after 10 idle minutes.
             </p>
+            {view.speaker !== undefined && (
+              <p className="m-0" data-voice-engine-speaker-size="">
+                That includes {megabytes(view.speaker.sizeBytes)} for the speaker recognition model, which keeps voice
+                mode on your voice.
+              </p>
+            )}
           </div>
         }
       >
         <div className="fy-vs-body">
           <p className="fy-vs-note text-fg">{view.label}</p>
+          {view.speaker !== undefined && <ModelNotice speaker={view.speaker} />}
           {view.choice !== undefined && view.state !== 'installing' && (
             <MachineEngineChoice choice={view.choice} busy={busy} onChoose={onChoose} />
           )}

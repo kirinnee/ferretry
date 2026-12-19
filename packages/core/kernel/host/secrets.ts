@@ -22,11 +22,13 @@ import {
   type OwnSecretRefusal,
   type SecretsPort,
 } from '../contract/secrets.ts';
-import type { PermissionEntry } from '../manifest/types.ts';
+import type { PermissionEntry, Permissions } from '../manifest/types.ts';
 import { WILDCARD } from '../manifest/reach.ts';
 import type { OutboundSecretTransport } from './adapters/outbound-secret.ts';
 
 const WHOLE_NAME = /^[A-Z][A-Z0-9_]{0,63}$/u;
+/** A declared prefix: letters, digits and `_`, starts with a letter, ends in `_`, 3 to 32 characters. Anything else is no prefix. */
+const PREFIX = /^[A-Z][A-Z0-9_]{1,30}_$/u;
 
 export { secretReferencesIn };
 
@@ -83,14 +85,34 @@ function echoes(payload: unknown, value: string): boolean {
 
 const refused = (why: OutboundSecretRefusal): OutboundSecretOutcome => ({ kind: 'refused', refused: why });
 
+/** What a manifest declares for `kernel.secrets`: whole names, and prefixes (`permissions.secretPrefixes`). */
+export interface DeclaredSecrets {
+  readonly names: readonly string[];
+  readonly prefixes: readonly string[];
+}
+
+/** The one place a manifest's `permissions` become what `ownSecretsPort` checks a name against. */
+export const declaredSecrets = (
+  permissions: Pick<Permissions, 'secrets' | 'secretPrefixes'> | undefined,
+): DeclaredSecrets => ({
+  names: permissions?.secrets ?? [],
+  prefixes: permissions?.secretPrefixes ?? [],
+});
+
 export function ownSecretsPort(
-  declared: readonly string[],
+  declared: readonly string[] | DeclaredSecrets,
   references: () => ReadonlySet<string> | Promise<ReadonlySet<string>>,
   resolver: () => SecretResolver | undefined,
   sending?: OwnSecretSending,
 ): SecretsPort {
-  const names = new Set(declared);
-  const isDeclared = (name: string): boolean => WHOLE_NAME.test(name) && names.has(name);
+  const { names: listed, prefixes } =
+    'names' in declared ? declared : { names: declared, prefixes: [] as readonly string[] };
+  const names = new Set<string>(listed);
+  // A malformed prefix (`_`, `A_`, `proxy_`, ``) names nothing: it never widens, and it never throws at boot.
+  const prefixed = prefixes.filter(prefix => PREFIX.test(prefix));
+  const isDeclared = (name: string): boolean =>
+    WHOLE_NAME.test(name) &&
+    (names.has(name) || prefixed.some(prefix => name.startsWith(prefix) && name.length > prefix.length));
   const isConfigured = async (name: string): Promise<boolean> => {
     try {
       return (await references()).has(name);

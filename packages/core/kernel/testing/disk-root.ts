@@ -5,7 +5,7 @@ import type { FerretId } from '../contract/ids.ts';
 import type { PathsPort, RootHandle } from '../contract/ports.ts';
 import { type HostFs, nodeFs } from '../host/adapters/node-fs.ts';
 import { checkDirectory } from '../host/paths.ts';
-import { ensureInternalRootBases, rootsPortFor } from '../host/roots.ts';
+import { ensureInternalRootBases, type RootsOptions, rootsPortFor } from '../host/roots.ts';
 
 /** A real-disk root for a test: the handle, and the folder it is rooted at. */
 export interface DiskRoot {
@@ -18,9 +18,14 @@ export interface DiskRoot {
  * A REAL root over `<parent>/files` (the kernel's own fenced implementation, `work` root), for the tests of an adapter
  * that stores its files through `RootHandle`. `parent` is the test's own temp folder: the home the fence is judged
  * against and the worktrees folder are made beside the root inside it, so removing `parent` removes everything.
- * `observe` may wrap the disk adapter (never replace it) to see or fail one step.
+ * `observe` may wrap the disk adapter (never replace it) to see or fail one step. `declared` stands for what a plugin's manifest
+ * declares to the roots port (`permissions.setMode`), for the adapter that needs it.
  */
-export async function diskRoot(parent: string, observe: (disk: HostFs) => HostFs = disk => disk): Promise<DiskRoot> {
+export async function diskRoot(
+  parent: string,
+  observe: (disk: HostFs) => HostFs = disk => disk,
+  declared: Pick<RootsOptions, 'setMode'> = {},
+): Promise<DiskRoot> {
   const folder = `${parent}/files`;
   await mkdir(folder, { recursive: true });
   await mkdir(`${parent}/home/state/vault`, { recursive: true });
@@ -36,6 +41,7 @@ export async function diskRoot(parent: string, observe: (disk: HostFs) => HostFs
     ['work'],
     () => folders,
     {
+      ...declared,
       random: () => {
         counter += 1;
         return `t${String(counter)}`;

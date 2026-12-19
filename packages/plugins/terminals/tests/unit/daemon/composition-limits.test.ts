@@ -1,5 +1,5 @@
 import { unarmedHostFacts } from '../../support/daemon/host-facts.ts';
-import { afterEach, describe, expect, it, mock, spyOn } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it, mock, spyOn } from 'bun:test';
 import type { LimitsFile } from '@ferretry/core-ferrets/contract';
 import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { implementDaemon } from '@ferretry/kernel/manifest';
@@ -13,7 +13,16 @@ import { GIBIBYTE, LimitsViewSchema } from '../../../daemon/lib/protocol/limits.
 import manifest from '../../../manifest.ts';
 import { ALL_ON, fakeFerrets, fakeVault, FERRET, ScriptedTmux } from '../../support/daemon/half.ts';
 
-afterEach(() => mock.restore());
+// The daemon names the user manager's bus to `busctl` from its own environment, which a CI runner may not have.
+const BUS = process.env.DBUS_SESSION_BUS_ADDRESS;
+beforeEach(() => {
+  process.env.DBUS_SESSION_BUS_ADDRESS = 'unix:path=/run/user/1000/bus';
+});
+afterEach(() => {
+  mock.restore();
+  if (BUS === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS;
+  else process.env.DBUS_SESSION_BUS_ADDRESS = BUS;
+});
 
 async function subject(
   effectiveLimits?: () => Promise<LimitsFile>,
@@ -182,7 +191,7 @@ describe('production Terminals resource composition', () => {
     const { host, tmux } = await subject(
       undefined,
       'linux',
-      args => (args[0] === 'list-sessions' && args[2] === '#{pid}' ? { stdout: '4242\n' } : {}),
+      args => (args[0] === 'display-message' && args[2] === '#{pid}' ? { stdout: '4242\n' } : {}),
       daemon,
     );
 
@@ -193,7 +202,42 @@ describe('production Terminals resource composition', () => {
     const asked = execute.mock.calls.map(([argv]) => argv).filter(argv => argv.includes('StartTransientUnit'));
     expect(asked).toHaveLength(1);
     expect(asked[0]).toContain('4242');
-    expect(tmux.calls.some(call => call[0] === 'list-sessions' && call[2] === '#{pid}')).toBe(true);
+    expect(tmux.calls.some(call => call[0] === 'display-message' && call[2] === '#{pid}')).toBe(true);
+    await host.stop();
+  });
+
+  it('moves the terminal server into its own scope BEFORE the command that makes the first pane runs', async () => {
+    // Arrange: the server reads as the daemon's until the manager has run the move, then as the scope's (FT-15a).
+    const daemon = '/user.slice/user-1000.slice/user@1000.service/app.slice/fyd.service';
+    const moved = '/user.slice/user-1000.slice/user@1000.service/app.slice/x-tmux-1.scope';
+    const events: string[] = [];
+    let at = daemon;
+    spyOn(ProcCgroupPlacements.prototype, 'placement').mockImplementation(async () => `0::${at}\n`);
+    spyOn(SpawnCgroupCommands.prototype, 'execute').mockImplementation(async argv => {
+      if (argv.includes('StartTransientUnit')) {
+        events.push(`move ${argv.slice(0, 2).join(' ')}`);
+        at = moved;
+      }
+      return { code: 0, stdout: 'o "/job/1"\n', stderr: '' };
+    });
+    const { host, tmux } = await subject(
+      async () => ({ enabled: false }),
+      'linux',
+      args => {
+        if (args[0] === 'display-message') return { stdout: '4242\n' };
+        if (args[0] === 'new-session') events.push('new-session');
+        return {};
+      },
+      daemon,
+    );
+
+    // Act
+    const result = await host.tool('terminal_open', { name: 'dev' });
+
+    // Assert
+    expect(result.isError).not.toBe(true);
+    expect(events).toEqual(['move busctl --address=unix:path=/run/user/1000/bus', 'new-session']);
+    expect(tmux.calls.some(call => call[0] === 'new-session')).toBe(true);
     await host.stop();
   });
 

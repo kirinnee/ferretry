@@ -86,12 +86,13 @@ describe('runtime.start catalog? through the composed daemon', () => {
       expect(byId).toEqual(byName);
       expect(RuntimeModelCatalogSchema.safeParse(byName).success).toBe(true);
       expect(byName?.harness).toBe('claude');
-      // Its model set's two models, the set's default marked, each with a window.
+      // Its model set's two models, the set's default marked. Neither lists its window, so neither has one: unknown stays
+      // unknown (#3571), never a guessed 200,000.
       expect(byName?.choices.map(choice => [choice.value, choice.isDefault === true])).toEqual([
         ['claude-opus-5-5', true],
         ['claude-sonnet-5-5', false],
       ]);
-      expect(byName?.choices.every(choice => typeof choice.context === 'number')).toBe(true);
+      expect(byName?.choices.map(choice => choice.context)).toEqual([undefined, undefined]);
     } finally {
       await host.stop();
     }

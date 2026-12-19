@@ -1,5 +1,12 @@
 import { milliseconds } from '@ferretry/std';
-import { COMPACTION_HISTORY_KEY, CompactionHistoryHook, type FerretId } from '../../contract/index.ts';
+import {
+  COMPACTION_HISTORY_KEY,
+  CompactionHistoryHook,
+  type FerretId,
+  Harnesses,
+  REPLY_DRAFTS_KEY,
+  ReplyDraftsHook,
+} from '../../contract/index.ts';
 import { fleetEventsAccept, followableFerret } from '../modules/fleet-events.ts';
 import { buildLiveEvents } from '../modules/live-events.ts';
 import { tryParseSessionId } from '../lib/session-id.ts';
@@ -18,6 +25,17 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     clock: { now: () => kernel.clock.now() },
     every: (intervalMs, tick) => kernel.clock.every(milliseconds(intervalMs), tick),
     redaction: kernel.redaction,
+    // `?draft=1`: the ferret's harness, by the key the registry holds for it (as the transcript reader resolves it).
+    harness: ferret => {
+      const key = registry.get(ferret)?.harness;
+      const found = key === undefined ? 'unavailable' : hooks.provider(Harnesses, key);
+      return found === 'unavailable' ? undefined : found;
+    },
+    // The Live replies plugin's source while it is on; off, nothing provides it and no draft frame ever goes out.
+    drafts: () => {
+      const found = hooks.provider(ReplyDraftsHook, REPLY_DRAFTS_KEY);
+      return found === 'unavailable' ? undefined : found;
+    },
     history: () => {
       const found = hooks.provider(CompactionHistoryHook, COMPACTION_HISTORY_KEY);
       return found === 'unavailable' ? undefined : found;

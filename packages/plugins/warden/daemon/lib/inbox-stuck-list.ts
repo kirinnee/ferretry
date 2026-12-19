@@ -90,7 +90,6 @@ export class StuckInboxList {
           'is resent or deleted for you. A ferret leaves this list once its queue moves again.',
         waitingSince: since,
         notice: true,
-        ping: true,
         kind: 'info',
       },
       ids,

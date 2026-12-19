@@ -70,6 +70,8 @@ export interface ProjectGitFactSource {
 /** The registered projects (Projects, when it is on; none when it is off, so only the Unfiled board exists). */
 export interface ProjectRegistry {
   projects(): Promise<readonly ProjectInfo[]>;
+  /** The order the project's repos merge in (saved first, then found); empty for an id Projects does not know. */
+  repoOrder(projectId: string): Promise<readonly string[]>;
 }
 
 /** Registers a folder, or answers with the project already registered for its path or its repository. Rejects when it cannot. */

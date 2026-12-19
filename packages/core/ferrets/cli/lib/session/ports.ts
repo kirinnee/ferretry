@@ -1,3 +1,4 @@
+import type { CauseRecord } from '../../../contract/causes.ts';
 import type { FerretLiveRead, FerretSummary, StartOptions } from '../../../contract/index.ts';
 
 /**
@@ -56,6 +57,8 @@ export interface SignalOptions {
   readonly until?: string;
   readonly condition?: string;
   readonly peer?: string;
+  readonly for?: string;
+  readonly why?: string;
 }
 
 /** What `POST /v1/ferrets/:ferretId/signal` answers about a declared wait. */
@@ -66,6 +69,7 @@ export interface SignalAnswer {
     readonly peer?: string;
     readonly peerName?: string;
   };
+  readonly working?: { readonly until: string; readonly why?: string };
 }
 
 /**
@@ -84,6 +88,8 @@ export interface ISessionApi {
   get(reference: string): Promise<FerretSummary>;
   /** The ferret's stored last screen (the gated, re-masked read), or `undefined` when none can be read. */
   lastScreen?(reference: string): Promise<string | undefined>;
+  /** The latest causes of the ferret's starts, stops and revives, oldest first, or `undefined` when they cannot be read. */
+  causes?(reference: string): Promise<readonly CauseRecord[] | undefined>;
   /** The ferret's turn count and context fill as its state document stands now, or `undefined` when it cannot be read. */
   live?(reference: string): Promise<FerretLiveRead | undefined>;
   suggestNames(count: number): Promise<string[]>;

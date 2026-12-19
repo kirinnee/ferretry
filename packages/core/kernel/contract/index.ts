@@ -23,6 +23,7 @@ export * from './kernel.ts';
 export * from './notification-filter.ts';
 export * from './once.ts';
 export * from './pacer.ts';
+export * from './plugin-switch.ts';
 export * from './policy.ts';
 export * from './pinned.ts';
 export * from './ports.ts';

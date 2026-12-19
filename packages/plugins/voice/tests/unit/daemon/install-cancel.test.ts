@@ -3,7 +3,7 @@ import { createHash } from 'node:crypto';
 import { ReplyVoiceViewSchema, VoiceEngineError, VoiceEngineViewSchema } from '../../../contract/index.ts';
 import type { EngineFile } from '../../../daemon/lib/engine/catalog.ts';
 import { SpeechEngine } from '../../../daemon/lib/engine/engine.ts';
-import type { EnginePathsPort, ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
+import type { EngineCompanion, EnginePathsPort, ReplyThread, SpeechThread } from '../../../daemon/lib/engine/ports.ts';
 import { LOAD_ROLES, type SpeechCall } from '../../../daemon/lib/engine/protocol.ts';
 import { NATIVE_ADDON_ROLE, type NativeParts, type NativeTarget } from '../../../daemon/lib/native/catalog.ts';
 import { asUnavailable, NativeUnavailable } from '../../../daemon/lib/native/install.ts';
@@ -176,6 +176,7 @@ function speech(
     withNative?: boolean;
     held?: readonly EngineFile[];
     afterInstall?: () => void;
+    companion?: () => EngineCompanion | undefined;
   } = {},
 ) {
   const files = new Files();
@@ -201,6 +202,7 @@ function speech(
     catalog: SPEECH,
     ...(options.withNative === true ? { native } : {}),
     ...(options.afterInstall === undefined ? {} : { afterInstall: options.afterInstall }),
+    ...(options.companion === undefined ? {} : { companion: options.companion }),
   });
   return { engine, files, net };
 }
@@ -254,6 +256,99 @@ describe('the speech engine tells the speaker model to fetch once an Install has
     await cancelled.engine.install();
     await untilDownloading(() => cancelled.engine.view());
     await within(cancelled.engine.cancelInstall());
+    expect(told).toBe(1);
+  });
+});
+
+describe('the speaker model rides with the native speech engine', () => {
+  const MODEL = pin('titanet-small', 'the voiceprint model');
+  const NOTICE = 'TitaNet-small by NVIDIA, CC-BY-4.0 (https://creativecommons.org/licenses/by/4.0/).';
+  /** A companion whose file lives in the same fake folder under its own role. */
+  const companionOn = (files: Files, removed: string[] = []): EngineCompanion => ({
+    model: MODEL,
+    notice: NOTICE,
+    bytesOnDisk: async () => (files.held.get(MODEL.role)?.byteLength === MODEL.bytes ? MODEL.bytes : 0),
+    remove: async () => {
+      removed.push(MODEL.role);
+      files.held.delete(MODEL.role);
+    },
+  });
+  const nativeInstalled = (files: Files): void => {
+    for (const file of SPEECH) files.held.set(file.role, body(`speech ${file.role}`));
+    files.held.set(NATIVE_ADDON_ROLE, body('the addon'));
+    files.held.set('libsherpa-onnx-c-api.so', body('the c api'));
+    files.held.set('libonnxruntime.so', body('the runtime'));
+  };
+
+  test('the Install size counts the speaker model, the view carries its notice, and the progress reaches it', async () => {
+    const bare = speech({ withNative: true });
+    const files = new Files();
+    const withIt = speech({ withNative: true, companion: () => companionOn(files) });
+    const before = await bare.engine.view();
+    const after = VoiceEngineViewSchema.parse(await withIt.engine.view());
+    expect(before.speaker).toBeUndefined();
+    expect(after.sizeBytes).toBe(before.sizeBytes + MODEL.bytes);
+    expect(after.speaker).toEqual({ label: MODEL.label, sizeBytes: MODEL.bytes, notice: NOTICE });
+    expect(after.doneBytes).toBe(0);
+  });
+
+  test('a machine with no native build (the built-in engine) has no speaker model in its size or its view', async () => {
+    const files = new Files();
+    const { engine } = speech({ companion: () => companionOn(files) });
+    const view = await engine.view();
+    expect(view.speaker).toBeUndefined();
+    expect(view.sizeBytes).toBe(SPEECH.reduce((sum, file) => sum + file.bytes, 0));
+  });
+
+  test('a model already on disk counts as done, and a ready native engine still names it', async () => {
+    const files = new Files();
+    const { engine, files: held } = speech({ withNative: true, companion: () => companionOn(held) });
+    nativeInstalled(held);
+    held.held.set(MODEL.role, body('the voiceprint model'));
+    void files;
+    const view = await engine.view();
+    expect(view.state).toBe('ready');
+    expect(view.speaker?.sizeBytes).toBe(MODEL.bytes);
+    expect(view.doneBytes).toBe(view.sizeBytes);
+  });
+
+  test('Remove deletes the speaker model with the engine', async () => {
+    const removed: string[] = [];
+    const rig = speech({ withNative: true, companion: () => companionOn(rig.files, removed) });
+    nativeInstalled(rig.files);
+    rig.files.held.set(MODEL.role, body('the voiceprint model'));
+    const view = await rig.engine.remove();
+    expect(view.state).toBe('not_installed');
+    expect(removed).toEqual([MODEL.role]);
+    expect(rig.files.held.size).toBe(0);
+  });
+
+  test('a cancelled upgrade of a working engine does not fetch the speaker model; a finished one does', async () => {
+    let told = 0;
+    const served = (url: string): Serve => (roleOf(url, TARGET.files) === NATIVE_ADDON_ROLE ? 'whole' : 'goes-quiet');
+    const cancelled = speech({
+      serve: served,
+      withNative: true,
+      held: SPEECH,
+      afterInstall: () => {
+        told += 1;
+      },
+    });
+    await cancelled.engine.install();
+    for (let turn = 0; turn < 200 && !cancelled.files.held.has(NATIVE_ADDON_ROLE); turn += 1)
+      await new Promise(resolve => setTimeout(resolve, 5));
+    const view = await within(cancelled.engine.cancelInstall());
+    expect(view.state).toBe('ready');
+    expect(told).toBe(0);
+    const done = speech({
+      withNative: true,
+      held: SPEECH,
+      afterInstall: () => {
+        told += 1;
+      },
+    });
+    await done.engine.install();
+    await done.engine.settled();
     expect(told).toBe(1);
   });
 });

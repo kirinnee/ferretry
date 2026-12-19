@@ -17,6 +17,9 @@ import {
   type GitApiCall,
 } from '@ferretry/plugin-git-accounts/contract';
 
+/** How many commits GitHub's compare lists when no paging is asked for. */
+export const COMPARE_UNPAGED = 250;
+
 export const FAKE_ACCOUNT = 'github-4242' as GitAccountId;
 
 export interface FakeSeen {
@@ -41,6 +44,8 @@ interface Resource {
   readonly value: unknown;
   readonly version: number;
   readonly perPage: number | undefined;
+  /** A compare: GitHub's own order, whatever the caller asks. See {@link FakeGithub.setCompare}. */
+  readonly compare?: { readonly commits: readonly unknown[]; readonly aheadBy: number };
 }
 
 export class FakeGithub {
@@ -68,6 +73,20 @@ export class FakeGithub {
   /** Serves a list at `path`, `perPage` to a page, with `Link: rel="next"` between pages. */
   setPaged(path: string, items: readonly unknown[], perPage: number): void {
     this.#resources.set(this.#key(path), { value: items, version: this.#bump(), perPage });
+  }
+
+  /**
+   * Serves a compare at `path` the way GitHub orders it: given any paging parameter (`per_page` or `page`) a page holds the
+   * OLDEST commits first (`commits` is oldest first); given none it holds the newest {@link COMPARE_UNPAGED} ending at the
+   * head. `aheadBy` is GitHub's own total, which can be larger than the commits held here.
+   */
+  setCompare(path: string, commits: readonly unknown[], aheadBy: number = commits.length): void {
+    this.#resources.set(this.#key(path), {
+      value: undefined,
+      version: this.#bump(),
+      perPage: undefined,
+      compare: { commits, aheadBy },
+    });
   }
 
   /** Registers a handler for a method and a path; it answers instead of the stored resources. */
@@ -193,12 +212,20 @@ export class FakeGithub {
       return { status: 404, body: { message: 'Not Found' }, headers: rate(true) };
 
     const page = Math.max(1, Number(url.searchParams.get('page') ?? '1') || 1);
-    const etag = `W/"${resource.version}-${page}"`;
+    const paged = url.searchParams.has('per_page') || url.searchParams.has('page');
+    const etag = `W/"${resource.version}-${page}${paged ? 'p' : ''}"`;
     if (call.ifNoneMatch === etag) return { status: 304, body: undefined, headers: { ...rate(false), etag } };
 
     const headers: Record<string, string> = { ...rate(true), etag };
     let body = resource.value;
-    if (resource.perPage !== undefined && Array.isArray(resource.value)) {
+    if (resource.compare !== undefined) {
+      const { commits, aheadBy } = resource.compare;
+      const size = Math.max(1, Number(url.searchParams.get('per_page') ?? '30') || 30);
+      body = {
+        ahead_by: aheadBy,
+        commits: paged ? commits.slice((page - 1) * size, page * size) : commits.slice(-COMPARE_UNPAGED),
+      };
+    } else if (resource.perPage !== undefined && Array.isArray(resource.value)) {
       const from = (page - 1) * resource.perPage;
       body = resource.value.slice(from, from + resource.perPage);
       if (from + resource.perPage < resource.value.length) {

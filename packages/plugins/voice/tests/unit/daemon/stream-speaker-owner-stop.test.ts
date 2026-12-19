@@ -73,3 +73,58 @@ describe('speaker lock: the owner stops the reply', () => {
     expect(outcome.on).toBe(outcome.off);
   });
 });
+
+describe('speaker lock: a spotter-only stop is not the caller’s', () => {
+  const portFake = () => {
+    const port = {
+      hit: undefined as { keyword: string; agoS: number } | undefined,
+      async feed() {
+        const hit = port.hit;
+        port.hit = undefined;
+        return hit;
+      },
+      async reset() {},
+      close() {},
+    };
+    return port;
+  };
+  /** Locked on the caller, a long reply playing, the keyword spotter on; `said` is what the engine writes for every turn. */
+  const lockedWithSpotter = async (said: string) => {
+    const fake = new FakeEmbedder();
+    const port = portFake();
+    const r = await rig({ speaker: fake, reply: spoken().reply, words: () => said, spotter: async () => port });
+    r.start({ ...chat, reply: 'machine', speaker: 'on' });
+    await r.talk(1_500);
+    await turn(r, fake, CALLER);
+    expect(r.snapshot().speaker?.lock).toBe('locked');
+    r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id: 0, text: LONG }));
+    await r.talk(1_000);
+    return { r, fake, port };
+  };
+
+  test('another voice over the reply with a WAIT heard just after its turn opens cuts nothing: no stop word reaches the snapshot', async () => {
+    const { r, fake, port } = await lockedWithSpotter('the weight will change tomorrow');
+    fake.voice = OTHER;
+    const from = r.snapshots().length;
+    await r.talk(200, true);
+    port.hit = { keyword: 'WAIT', agoS: 0.1 };
+    await r.talk(2_000, true);
+    await r.talk(3_000);
+    const words = r
+      .snapshots()
+      .slice(from)
+      .map(snapshot => snapshot.words?.text ?? '');
+    expect(words.some(text => /wait/iu.test(text))).toBe(false);
+    expect(r.snapshot().last?.code).not.toBe('stop_word');
+  });
+
+  test('the caller’s own recognised "Stop." still cuts as before, with the spotter on', async () => {
+    const { r, fake } = await lockedWithSpotter('Stop.');
+    fake.voice = CALLER;
+    const from = r.snapshots().length;
+    await r.talk(600, true);
+    await r.talk(2_500);
+    expect(unitsToWords(r, from, 'Stop')).toBeGreaterThanOrEqual(0);
+    expect(r.snapshot().last).toMatchObject({ outcome: 'dropped', code: 'stop_word' });
+  });
+});

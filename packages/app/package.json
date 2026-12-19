@@ -17,11 +17,12 @@
     "./fy-render": "./src/fy-render/index.ts",
     "./references/grammar": "./src/references/grammar.ts",
     "./testing/browser": "./tests/support/browser/index.ts",
-    "./testing/settings-shell": "./tests/support/browser/settings-shell.tsx"
+    "./testing/settings-shell": "./tests/support/browser/settings-shell.tsx",
+    "./pair-client": "./src/connect/pair-client.ts"
   },
   "scripts": {
     "dev": "bun run build:fy-render-shell && vite",
-    "build:fy-render-shell": "bun run scripts/build-fy-render-libs.ts",
+    "build:fy-render-shell": "bun run scripts/build-fy-render-libs.ts && bun run scripts/build-plugin-frame.ts",
     "build": "bun run build:fy-render-shell && vite build && bun run --cwd ../plugins/logins publish:model-catalog ../../app/dist && bun run scripts/build-release.ts",
     "preview": "vite preview"
   },
@@ -55,5 +56,9 @@
     "react-test-renderer": "^19.0.0",
     "tailwindcss": "^3.4.16",
     "vite": "^8.2.0"
-  }
+  },
+  "sideEffects": [
+    "**/*.css",
+    "./src/security/zod-jitless.ts"
+  ]
 }

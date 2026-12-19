@@ -18,7 +18,8 @@ const askedRig = async (deviceLines: readonly string[] = []) => {
   await turn(made.r, made.fake, CALLER);
   // The ferret has spoken since the person's last message (the usual case): the device's own counter, from 0, names these lines.
   for (const [id, text] of deviceLines.entries()) made.r.stream.fromClient(encodeSpeakFrame({ t: 'speak', id, text }));
-  await made.r.talk(1_500);
+  // The reply has played out (and its echo tail passed) before the other voice talks: a turn heard over or near the reply never opens the question.
+  await made.r.talk(deviceLines.length === 0 ? 1_500 : 8_000);
   await turn(made.r, made.fake, OTHER, 2_500);
   await turn(made.r, made.fake, OTHER, 2_500);
   return { ...made, voice };

@@ -1,7 +1,11 @@
+import type { WardenAction } from '../lib/protocol.ts';
+import { recordWardenAction, wardenActionKey } from '../lib/record-action.ts';
+import { parseWardenRuntimeState, WARDEN_HISTORY_LIMIT } from '../lib/state.ts';
 import type { StatePort } from '@ferretry/kernel/contract';
 import { WARDEN_STATE } from '../../contract/index.ts';
 import type {
   AutoMoveMemory,
+  LeadToldMemory,
   ListedNoticesStore,
   MachineMembersStore,
   WardenRuntimeState,
@@ -9,6 +13,9 @@ import type {
 } from '../lib/index.ts';
 
 const AUTO_MOVE_KEY = 'autoMoveMemory';
+/** What the Warden told each ferret's lead, by cause (`lead-teller.ts`): kept in the same file under its own key. */
+const LEAD_TOLD_KEY = 'leadTold';
+const LEAD_ANSWERS_KEY = 'leadAnswersCursor';
 /** The members each machine notice listed (`machine-notices.ts`), by notice ref: kept in the same file under its own key. */
 const NOTICE_KEY = 'machineNotices';
 /** What each machine notice last raised, by ref (`machine-notices.ts`), so a notice the owner closed stays closed after a restart. */
@@ -27,7 +34,10 @@ class WardenStateDamaged extends Error {
  * the same file under its own key, so a sweep write keeps it and a ledger write keeps the sweep's.
  */
 export class StateWardenStateStore implements WardenStateStore {
-  constructor(private readonly state: StatePort) {}
+  constructor(
+    private readonly state: StatePort,
+    private readonly outbox?: StateLeadTold,
+  ) {}
 
   async read(): Promise<unknown> {
     const read = await this.state.read(WARDEN_STATE);
@@ -36,6 +46,8 @@ export class StateWardenStateStore implements WardenStateStore {
     const {
       format: _format,
       [AUTO_MOVE_KEY]: _ledger,
+      [LEAD_TOLD_KEY]: _told,
+      [LEAD_ANSWERS_KEY]: _answers,
       [NOTICE_KEY]: _notices,
       [LISTED_KEY]: _listed,
       ...sweep
@@ -47,11 +59,39 @@ export class StateWardenStateStore implements WardenStateStore {
     const written = await this.state.update(WARDEN_STATE, current => {
       const kept = current as Record<string, unknown> | undefined;
       const ledger = kept?.[AUTO_MOVE_KEY];
+      const told = this.outbox?.includePending(kept?.[LEAD_TOLD_KEY]) ?? kept?.[LEAD_TOLD_KEY];
+      const answers = kept?.[LEAD_ANSWERS_KEY];
       const notices = kept?.[NOTICE_KEY];
       const listed = kept?.[LISTED_KEY];
+      // A ledger update may have committed a row after the sweep read its snapshot. Preserve it
+      // together with its marker; bounded history may evict old rows, but a stale writer must not.
+      const remaining = new Map<string, number>();
+      for (const action of state.actions ?? []) {
+        const key = wardenActionKey(action);
+        remaining.set(key, (remaining.get(key) ?? 0) + 1);
+      }
+      const foreign = (parseWardenRuntimeState(current).actions ?? []).filter(action => {
+        const key = wardenActionKey(action);
+        const count = remaining.get(key) ?? 0;
+        if (count === 0) return true;
+        remaining.set(key, count - 1);
+        return false;
+      });
+      const retained = [
+        ...(state.actions ?? []).map(action => ({ action, foreign: false })),
+        ...foreign.map(action => ({ action, foreign: true })),
+      ]
+        .toSorted((left, right) => Date.parse(right.action.at) - Date.parse(left.action.at))
+        .slice(0, WARDEN_HISTORY_LIMIT);
+      let next = state;
+      for (const entry of retained.toReversed()) if (entry.foreign) next = recordWardenAction(next, entry.action);
+      const actions = retained.map(entry => entry.action);
       return {
-        ...state,
+        ...next,
+        ...(actions.length === 0 ? {} : { actions }),
         ...(ledger === undefined ? {} : { [AUTO_MOVE_KEY]: ledger }),
+        ...(told === undefined ? {} : { [LEAD_TOLD_KEY]: told }),
+        ...(answers === undefined ? {} : { [LEAD_ANSWERS_KEY]: answers }),
         ...(notices === undefined ? {} : { [NOTICE_KEY]: notices }),
         ...(listed === undefined ? {} : { [LISTED_KEY]: listed }),
         format: 1 as const,
@@ -63,7 +103,10 @@ export class StateWardenStateStore implements WardenStateStore {
 
 /** The move's own ledger: what it moved and when, kept in the same file. */
 export class StateAutoMoveLedger {
-  constructor(private readonly state: StatePort) {}
+  constructor(
+    private readonly state: StatePort,
+    private readonly outbox?: StateLeadTold,
+  ) {}
 
   async read(): Promise<unknown> {
     const read = await this.state.read(WARDEN_STATE);
@@ -71,13 +114,55 @@ export class StateAutoMoveLedger {
     return (read.value as Record<string, unknown> | undefined)?.[AUTO_MOVE_KEY];
   }
 
-  async write(memory: AutoMoveMemory): Promise<void> {
+  async write(memory: AutoMoveMemory, actions: readonly WardenAction[] = []): Promise<void> {
+    const written = await this.state.update(WARDEN_STATE, current => {
+      // Row and dedup marker share ONE durable update: neither can survive without the other.
+      let next = parseWardenRuntimeState(current);
+      for (const action of actions) next = recordWardenAction(next, action);
+      return {
+        ...(current as Record<string, unknown> | undefined),
+        ...(actions.length === 0 ? {} : next),
+        [AUTO_MOVE_KEY]: memory,
+        ...(this.outbox === undefined
+          ? {}
+          : {
+              [LEAD_TOLD_KEY]: this.outbox.includePending(
+                (current as Record<string, unknown> | undefined)?.[LEAD_TOLD_KEY],
+              ),
+            }),
+        format: 1 as const,
+      };
+    });
+    if (!written.ok) throw new WardenStateDamaged(written.error.sentence);
+  }
+}
+
+/** What each lead was told about each cause, kept in the sweep's file under `leadTold`. */
+export class StateLeadTold {
+  private pending?: LeadToldMemory;
+  constructor(private readonly state: StatePort) {}
+
+  /** A failed first outbox write rides the action/hold's next atomic Warden state write. */
+  includePending(current: unknown): LeadToldMemory | undefined {
+    if (this.pending === undefined) return current as LeadToldMemory | undefined;
+    return { ...(current as LeadToldMemory | undefined), ...this.pending };
+  }
+
+  async read(): Promise<unknown> {
+    const read = await this.state.read(WARDEN_STATE);
+    if (!read.ok) throw new WardenStateDamaged(read.error.sentence);
+    return this.includePending((read.value as Record<string, unknown> | undefined)?.[LEAD_TOLD_KEY]);
+  }
+
+  async write(memory: LeadToldMemory): Promise<void> {
+    this.pending = memory;
     const written = await this.state.update(WARDEN_STATE, current => ({
       ...(current as Record<string, unknown> | undefined),
-      [AUTO_MOVE_KEY]: memory,
+      [LEAD_TOLD_KEY]: memory,
       format: 1 as const,
     }));
     if (!written.ok) throw new WardenStateDamaged(written.error.sentence);
+    this.pending = undefined;
   }
 }
 
@@ -135,6 +220,25 @@ export class StateListedNotices implements ListedNoticesStore {
         format: 1 as const,
       };
     });
+    if (!written.ok) throw new WardenStateDamaged(written.error.sentence);
+  }
+}
+
+/** Cursor of committed owner answers consumed by the independent lead-report drain. */
+export class StateLeadAnswerCursor {
+  constructor(private readonly state: StatePort) {}
+  async read(): Promise<string | undefined> {
+    const read = await this.state.read(WARDEN_STATE);
+    if (!read.ok) throw new WardenStateDamaged(read.error.sentence);
+    const cursor = (read.value as Record<string, unknown> | undefined)?.[LEAD_ANSWERS_KEY];
+    return typeof cursor === 'string' ? cursor : undefined;
+  }
+  async write(cursor: string): Promise<void> {
+    const written = await this.state.update(WARDEN_STATE, current => ({
+      ...(current as Record<string, unknown> | undefined),
+      [LEAD_ANSWERS_KEY]: cursor,
+      format: 1 as const,
+    }));
     if (!written.ok) throw new WardenStateDamaged(written.error.sentence);
   }
 }

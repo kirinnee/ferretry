@@ -11,7 +11,7 @@
 // replacement with the same id (`landedIdsShown`). Pure decisions: no clock, no network.
 
 import type { OutboxEntry } from '../composer/send-outbox.ts';
-import { placeLedgerRows } from './ledger-placement.ts';
+import { isSpokenSend, placeLedgerRows } from './ledger-placement.ts';
 import type { LedgerSendRecord } from './send-ledger.ts';
 import { effectiveQueueState } from '../queue/send-queue.ts';
 import type { TranscriptEntry } from './transcript-entries.ts';
@@ -25,6 +25,8 @@ export const isWaitingSend = (record: LedgerSendRecord): boolean => {
   if (record.unread !== undefined || record.typedNotSent === true || record.withdrawn === true) return false;
   // Held by this device: the person's own send, drawn from the tap (sending, queued on this phone, sent, refused).
   if (record.outbox !== undefined) return false;
+  // Voice is sent by the daemon, so it has no browser outbox. Its own ledger row is the grey bubble's replacement.
+  if (isSpokenSend(record)) return false;
   const state = effectiveQueueState(record);
   if (state !== undefined) return state === 'queued';
   // No queue view (a daemon from before the queue): the ledger's own word — held for a revive, or in the

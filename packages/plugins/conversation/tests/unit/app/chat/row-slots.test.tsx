@@ -317,3 +317,15 @@ describe('the shell commands a tool row offers a slot', () => {
     expect(offered?.entry?.tools).toEqual([{ key: 'k', name: 'Bash', command: 'fy new x' }]);
   });
 });
+
+describe('the reply draft a row replaced', () => {
+  test('a covering message offers its speech id; any other row offers none', () => {
+    expect(rowSlotEntry({ id: 'a1', kind: 'assistant', text: 'hi', speechId: 'draft:d1' })).toEqual({
+      id: 'a1',
+      kind: 'assistant',
+      text: 'hi',
+      speechId: 'draft:d1',
+    });
+    expect(rowSlotEntry({ id: 'a2', kind: 'assistant', text: 'hi' })).not.toHaveProperty('speechId');
+  });
+});

@@ -2,12 +2,12 @@
 import { existsSync } from 'node:fs';
 import { lstat } from 'node:fs/promises';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
-import { isLocalDaemonUrl } from '../lib/address.ts';
+import { addressOrAbsence, isLocalDaemonUrl } from '../lib/address.ts';
 import { AS_OWNER_NOTE, credentialPlan, type Environment, ownFerretId } from '../lib/credential.ts';
 import { ShellError } from '../lib/errors.ts';
 import { adminTokenPath, daemonRunPath, resolveHome } from '../lib/home.ts';
 import type { CommandRegistry } from '../lib/registry.ts';
-import type { CliWorld, Connection, Identity } from '../lib/world.ts';
+import type { CliWorld, Connection, Identity, Probe } from '../lib/world.ts';
 import {
   daemonAddressing,
   inventoryCache,
@@ -51,9 +51,16 @@ export function createWorld(inputs: WorldInputs): CliWorld {
   const home = resolveHome(inputs.userHome, environment.FY_HOME, inputs.product);
   const fetcher: Fetcher = inputs.fetcher ?? ((url, init) => fetch(url, init));
   /** The kernel's run record, read each time: a daemon that has just started decides its own port and records it. */
-  const addressing = daemonAddressing(environment, home);
+  const addressing = daemonAddressing(environment, home, identity.binary);
   const { pinned, baseUrl } = addressing;
-  const probe = async () => probeHealth(await baseUrl(), fetcher);
+  // A named home whose daemon has recorded nothing has no address to dial: that is the answer "down" (the launcher then
+  // waits for the record to appear), never a throw, and never the well-known port. `baseUrl` names the home instead.
+  const probe = async (): Promise<Probe> => {
+    const address = await addressOrAbsence(baseUrl);
+    return typeof address === 'string'
+      ? probeHealth(address, fetcher)
+      : { state: 'down', baseUrl: address.home, why: 'it has recorded no address' };
+  };
   const launch = async () =>
     launchDaemon({
       selfPath: inputs.selfPath,
@@ -143,12 +150,15 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       // A ferret never starts a daemon: it exists because one ran. Its connection is the same one the slim `mcp serve` opens.
       if (plan.kind === 'ferret')
         return await openFerretConnection({ environment, addressing, restart, fetcher, bearer: plan.bearer });
-      const address = await baseUrl();
-      if (plan.kind !== 'explicit' && !isLocalDaemonUrl(address)) throw new ShellError(remoteRefusal(address));
-      // The daemon starts itself on the first command of a person's shell.
-      if (!pinned && isLocalDaemonUrl(address) && (await probe()).state === 'down') {
+      let address = await addressOrAbsence(baseUrl);
+      if (typeof address === 'string' && plan.kind !== 'explicit' && !isLocalDaemonUrl(address))
+        throw new ShellError(remoteRefusal(address));
+      // The daemon starts itself on the first command of a person's shell. A named home that has recorded no address
+      // has no daemon: THAT home's daemon is started (the launcher waits for the record it writes), never the one at 7457.
+      if (typeof address !== 'string' || (!pinned && isLocalDaemonUrl(address) && (await probe()).state === 'down')) {
         const launched = await launch();
         if (!launched.started) throw new ShellError(launched.why);
+        address = launched.baseUrl;
       }
       const transport = new HttpTransport({
         baseUrl,

@@ -245,6 +245,89 @@ describe('planOrphanEscalations', () => {
     should(result.memory).eql({});
   });
 
+  describe('a ghost-owned card goes to its lead, never the owner’s phone', () => {
+    const under = (id: string, parent: string | undefined, status: 'running' | 'stopped' = 'running') => {
+      const base = session({ id, status });
+      return { ...base, config: { ...base.config, ...(parent === undefined ? {} : { parent }) } };
+    };
+
+    it('should tell the lead of the owner ferret when the owner ferret is gone too', () => {
+      // Arrange: the card's owner and its ferret both finished; the owner's lead is alive.
+      const fleet = [worker, under('lead', 'boss', 'stopped'), under('boss', undefined)];
+
+      // Act
+      const result = plan({ board: boardOf(orphanView()), fleet });
+
+      // Assert
+      should(result.list).be.empty();
+      should(result.tell).have.length(1);
+      should(result.tell[0]?.sessionId).equal('boss');
+      should(result.tell[0]?.message).startWith('The task lead owned &F1');
+      should(result.tell[0]?.message).containEql('You lead its owner, so pick it up');
+    });
+
+    it('should go to that lead’s lead when the lead is gone as well', () => {
+      const fleet = [
+        worker,
+        under('lead', 'boss', 'stopped'),
+        under('boss', 'top', 'stopped'),
+        under('top', undefined),
+      ];
+
+      const result = plan({ board: boardOf(orphanView()), fleet });
+
+      should(result.tell.map(tell => tell.sessionId)).eql(['top']);
+      should(result.list).be.empty();
+    });
+
+    it('should tell the lead of a card the ferret that left it owns itself', () => {
+      const fleet = [under('worker', 'boss', 'stopped'), under('boss', undefined)];
+
+      const result = plan({ board: boardOf(orphanView({ owner: 'worker', assignee: null })), fleet });
+
+      should(result.tell.map(tell => tell.sessionId)).eql(['boss']);
+    });
+
+    it('should keep the owner ferret’s own wording when the owner ferret is the one told', () => {
+      const result = plan({
+        board: boardOf(orphanView()),
+        fleet: [worker, under('lead', 'boss'), under('boss', undefined)],
+      });
+
+      should(result.tell.map(tell => tell.sessionId)).eql(['lead']);
+      should(result.tell[0]?.message).startWith('Your task &F1');
+    });
+
+    it('should move a card on to the next lead once the lead it was told has finished, not to the list', () => {
+      const fleet = [worker, under('lead', 'boss', 'stopped'), under('boss', undefined)];
+
+      const result = plan({ board: boardOf(orphanView()), fleet, memory: told('owner', 'lead') });
+
+      should(result.tell.map(tell => tell.sessionId)).eql(['boss']);
+      should(result.list).be.empty();
+    });
+
+    it('should not tell a lead twice in one episode while it is alive', () => {
+      const fleet = [worker, under('lead', 'boss', 'stopped'), under('boss', undefined)];
+
+      const result = plan({ board: boardOf(orphanView()), fleet, memory: told('owner', 'boss') });
+
+      should(result.tell).be.empty();
+      should(result.list).be.empty();
+      should(result.memory).eql(told('owner', 'boss'));
+    });
+
+    it('should reach the owner silently on the list when the line ends at the owner’s own chat', () => {
+      const chat = session({ id: 'boss', status: 'running', mode: 'interactive' });
+      const fleet = [worker, under('lead', 'boss', 'stopped'), chat];
+
+      const result = plan({ board: boardOf(orphanView()), fleet });
+
+      should(result.tell).be.empty();
+      should(result.list.map(task => task.id)).eql(['F1']);
+    });
+  });
+
   it('should treat a card another ferret left as a new episode, closing the old per-card ask', () => {
     // Arrange
     const memory = told('notice', 'lead', 'earlier');

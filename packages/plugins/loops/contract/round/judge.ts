@@ -22,6 +22,12 @@ import { BreakerTripSchema, type BreakerTrip } from './breaker.ts';
 /** A canonical commit id: lower-case hex, 40 (SHA-1) or 64 (SHA-256) digits. "unknown", a prefix or a branch name is refused. */
 export const ShaSchema = z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u, 'a full lower-case commit sha');
 const Name = z.string().trim().min(1);
+/**
+ * A check's name EXACTLY as CI reports it and as the spec or branch protection names it (after its `ci:` / `local:` namespace).
+ * It is never trimmed or case-folded: `lint` and `lint ` are two different checks on GitHub, and trimming them to one name
+ * would turn two honest results into a "duplicate" that wedges judging on every tick.
+ */
+const CheckName = z.string().min(1);
 
 const unique = (values: readonly string[]): boolean => new Set(values).size === values.length;
 
@@ -36,15 +42,15 @@ export const JudgeInputSchema = z
      * (or never ran on this head) pass for free. At least one: a task with no required check proves nothing.
      */
     requiredChecks: z
-      .array(Name)
+      .array(CheckName)
       .min(1, 'a task needs at least one required check')
       .refine(unique, 'required checks must be unique'),
     /**
      * Each check result and the commit it ran on, as the pulls reader reports CI by head sha. The LATEST result per
-     * name per commit: a re-run is the engine's to collapse, never the judge's to order. Results on other commits and
+     * name per commit, names exact: a re-run is the engine's to collapse (`latestPerName`), never the judge's to order. Results on other commits and
      * checks nobody requires are ignored.
      */
-    checks: z.array(z.strictObject({ name: Name, sha: ShaSchema, status: z.enum(['pass', 'fail', 'pending']) })),
+    checks: z.array(z.strictObject({ name: CheckName, sha: ShaSchema, status: z.enum(['pass', 'fail', 'pending']) })),
     /** Each goal id from the spec's `Done when` (at least one), and the commit it was proved on (null: not proved yet). */
     goals: z
       .array(z.strictObject({ id: Name, provedOn: ShaSchema.nullable() }))

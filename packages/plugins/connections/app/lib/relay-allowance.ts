@@ -10,9 +10,9 @@
  */
 
 /** Renders an instant as a short local clock time. A parameter so a test can pin the locale. */
-type ClockTimeFormat = (epochMilliseconds: number) => string;
+export type ClockTimeFormat = (epochMilliseconds: number) => string;
 
-const localClockTime: ClockTimeFormat = epochMilliseconds =>
+export const localClockTime: ClockTimeFormat = epochMilliseconds =>
   new Date(epochMilliseconds).toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
 
 const DIRECT_STILL_WORKS = 'Direct connections still work.';

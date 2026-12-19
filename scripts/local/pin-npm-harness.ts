@@ -223,6 +223,9 @@ async function pinCodex(version: string): Promise<void> {
   const out = join(import.meta.dir, '..', '..', 'packages', 'plugins', 'codex', 'daemon', 'lib', 'release.ts');
   writeFileSync(out, renderCodex(version, rows));
   console.error(`wrote ${out}`);
+  console.error(
+    'the Codex wire types follow this pin: run `bun scripts/local/codex-wire.ts generate` and commit the result',
+  );
 }
 
 async function main(): Promise<void> {

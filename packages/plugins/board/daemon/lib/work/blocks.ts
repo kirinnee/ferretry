@@ -14,6 +14,7 @@ export const BUILT_IN_BLOCK_KINDS: Readonly<Record<string, string>> = {
   'spec-after': 'approved',
   'build-after': 'built',
   'proven-after': 'proven',
+  'done-after': 'done',
   'release-after': 'released',
   conflict: 'merged',
   decision: 'owner-decision',

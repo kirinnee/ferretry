@@ -27,6 +27,7 @@ import {
   type BoardViewOptions,
   buildAdoptAction,
   buildAssignAction,
+  type BlockKindOptions,
   buildBlockAction,
   buildBoardCreateRequest,
   buildBoardQuery,
@@ -419,18 +420,21 @@ export class BoardController {
     );
   }
 
-  async block(idText: string, why: readonly string[], options: BoardCommonOptions) {
-    await this.perform('block', requireTaskRef(idText), options, buildBlockAction(why));
+  async block(idText: string, why: readonly string[], options: BoardCommonOptions & BlockKindOptions) {
+    await this.perform('block', requireTaskRef(idText), options, buildBlockAction(why, options));
   }
 
-  async unblock(idText: string, options: BoardCommonOptions & { readonly reason?: string }) {
-    await this.perform('unblock', requireTaskRef(idText), options, buildUnblockAction(options.reason));
+  async unblock(
+    idText: string,
+    options: BoardCommonOptions & { readonly reason?: string; readonly kind?: string; readonly on?: string },
+  ) {
+    await this.perform('unblock', requireTaskRef(idText), options, buildUnblockAction(options.reason, options));
   }
 
   async depend(
     idText: string,
     dependency: string,
-    options: BoardCommonOptions & { readonly until?: string; readonly override?: string },
+    options: BoardCommonOptions & { readonly until?: string; readonly freedBy?: string; readonly override?: string },
   ) {
     await this.perform('depend', requireTaskRef(idText), options, buildDependAction(dependency, options));
   }

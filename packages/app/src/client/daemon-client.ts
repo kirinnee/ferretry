@@ -9,6 +9,8 @@ import {
 } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import type { PairedDaemon } from '../daemons/daemon-list.ts';
+import { isFetchedMethod, ownPath } from '../loading/path-guard.ts';
+import type { FetchedPluginPort } from '../loading/wall.ts';
 import { type PasskeyHandler, type PasskeyNeed, type PromptOrigin, requestOrigin } from '../passkey/passkey.ts';
 import { backoffKey, StepUpBackoff } from './step-up-backoff.ts';
 import { confirmedSocket } from './confirmed-socket.ts';
@@ -360,6 +362,13 @@ export class DaemonClient {
   /** The passkey a read nobody caused was last refused for, until a confirm: what the shell offers a press for. */
   #unasked: PasskeyNeed | undefined;
   readonly #unaskedListeners = new Set<() => void>();
+  /**
+   * The ADDED plugins whose client half this app is running for this daemon (set by the plugin loader from the verified
+   * list), and who listens to each one's raw events. An added plugin is in no compiled manifest, so its standing here is
+   * "the daemon's signed list says it runs", never the contract-hash inventory's.
+   */
+  readonly #fetched = new Set<string>();
+  readonly #rawListeners = new Map<string, Set<(event: string, payload: unknown) => void>>();
 
   constructor(options: DaemonClientOptions) {
     this.#backoff = new StepUpBackoff(options.now);
@@ -656,6 +665,87 @@ export class DaemonClient {
   onChange(listener: () => void): () => void {
     this.#changeListeners.add(listener);
     return () => this.#changeListeners.delete(listener);
+  }
+
+  /**
+   * WHICH ADDED PLUGINS RUN HERE: the ids the verified plugin list says are running and whose client half the app loaded.
+   * Only these may send a request or hear an event through {@link fetchedPort}.
+   */
+  setFetched(ids: Iterable<string>): void {
+    this.#fetched.clear();
+    for (const id of ids) this.#fetched.add(id);
+  }
+
+  /** The body of `GET /v1/plugins/list` (the signed list), unparsed: the loader verifies it. Rejects on a refusal. */
+  async readPluginList(signal?: AbortSignal): Promise<unknown> {
+    const answer = await this.#sent({
+      method: 'GET',
+      path: '/v1/plugins/list',
+      ...(signal === undefined ? {} : { signal }),
+    });
+    if (answer.status >= 400) throw refusal(answer);
+    return answer.body;
+  }
+
+  /** One client half's bytes by its address on this daemon; `undefined` when it answered no. */
+  async readClientHalf(url: string, signal?: AbortSignal): Promise<Uint8Array | undefined> {
+    const answer = await this.#sent({ method: 'GET', path: url, ...(signal === undefined ? {} : { signal }) });
+    if (answer.status >= 400) return undefined;
+    if (answer.body instanceof Uint8Array) return answer.body;
+    return typeof answer.body === 'string' ? new TextEncoder().encode(answer.body) : undefined;
+  }
+
+  /**
+   * THE ONE DOOR A WALLED FRAME'S GATE USES to this daemon (`loading/wall.ts`). A request is sent only for a plugin the
+   * loader marked running here, only under that plugin's own `/v1/<id>/` prefix, and goes through the same unlock /
+   * step-up path as any call: the person is asked as for any other act, and a read nobody caused never opens a prompt.
+   */
+  fetchedPort(): FetchedPluginPort {
+    return {
+      request: async (pluginId, request) => {
+        const path = ownPath(pluginId, request.path);
+        if (path === undefined || !isFetchedMethod(request.method) || !this.#fetched.has(pluginId))
+          throw new DaemonCallError(0, KERNEL_REFUSALS.pluginPaused.code, `${pluginId} is not running on this daemon.`);
+        while ((this.#inventory === undefined || this.#provisional) && !this.#stopped) await this.#ready;
+        if (this.#stopped) throw stopped();
+        if (this.#refused) throw deviceRefused();
+        const sent = {
+          method: request.method,
+          path,
+          ...(request.query === undefined ? {} : { query: request.query }),
+          ...(request.body === undefined ? {} : { body: request.body }),
+        };
+        // A frame is sealed code the person did not write, and a hidden describe frame can send a write nobody caused.
+        // A write counts as the person's own act ('explicit') only while a person is acting on the page; otherwise it
+        // is a background request, and no passkey prompt opens for it — its step-up refusal is its answer.
+        const acting = this.#personActing();
+        const origin: PromptOrigin =
+          requestOrigin(request.method) === 'background' || !acting ? 'background' : 'explicit';
+        const unasked = !acting;
+        const answer = await this.#confirmed(
+          origin,
+          await this.#sent(sent),
+          async () => await this.#sent(sent),
+          undefined,
+          unasked,
+          unasked,
+        );
+        return { status: answer.status, body: answer.body };
+      },
+      listen: (pluginId, listener) => {
+        let listeners = this.#rawListeners.get(pluginId);
+        if (listeners === undefined) {
+          listeners = new Set();
+          this.#rawListeners.set(pluginId, listeners);
+        }
+        listeners.add(listener);
+        this.#ensureEvents();
+        return () => {
+          listeners.delete(listener);
+          if (listeners.size === 0) this.#rawListeners.delete(pluginId);
+        };
+      },
+    };
   }
 
   /**
@@ -1110,7 +1200,7 @@ export class DaemonClient {
   /** The event stream opens only after the bootstrap read, and only while something listens. */
   #ensureEvents(): void {
     if (this.#stopEvents !== undefined || this.#inventory === undefined || this.#provisional || this.#stopped) return;
-    if (this.#subscriptions.size === 0) return;
+    if (this.#subscriptions.size === 0 && this.#rawListeners.size === 0) return;
     this.#clearFeedTimers();
     const dial = ++this.#feedDial;
     this.#feedDialledAt = this.#clock();
@@ -1119,6 +1209,9 @@ export class DaemonClient {
     this.#stopEvents = this.#transport.events(
       raw => {
         const owner = eventOwner(raw.name);
+        const heard = this.#rawListeners.get(owner);
+        if (heard !== undefined && this.#fetched.has(owner))
+          for (const listener of [...heard]) listener(raw.name, raw.payload);
         const subscription = this.#subscriptions.get(raw.name);
         // No decoder for an event nobody subscribed to, or whose package is blocked: dropped UNPARSED.
         if (subscription === undefined) return;

@@ -10,7 +10,7 @@
     "-c"
     "sandbox_mode=\"workspace-write\""
     "-c"
-    "projects={\"/golden/launch-folder\"={trust_level=\"trusted\"}}"
+    "projects={\"/golden/launch-folder\"={trust_level=\"trusted\"},\"/golden\"={trust_level=\"untrusted\"}}"
     "--no-alt-screen"
     "-c"
     "notice={hide_full_access_warning=true,hide_world_writable_warning=true,hide_rate_limit_model_nudge=true,hide_gpt5_1_migration_prompt=true,\"hide_gpt-5.1-codex-max_migration_prompt\"=true}"
@@ -274,5 +274,7 @@
     "hide_gpt5_1_migration_prompt": true
     "hide_rate_limit_model_nudge": true
     "hide_world_writable_warning": true
-  "projects": "/golden/launch-folder": "trust_level": "trusted"
+  "projects":
+    "/golden": "trust_level": "untrusted"
+    "/golden/launch-folder": "trust_level": "trusted"
   "sandbox_mode": "workspace-write"

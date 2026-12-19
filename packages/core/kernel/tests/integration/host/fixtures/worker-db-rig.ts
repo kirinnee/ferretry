@@ -1,4 +1,5 @@
 /** Wires a real worker thread to a real state folder the way the daemon does: the grant, then the worker. */
+import { sliceClockMs } from '@ferretry/std/testing/slice-clock';
 import { mkdtemp, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { systemClock } from '../../../../host/adapters/clock.ts';
@@ -23,6 +24,7 @@ export interface Rig {
     queueMax?: number;
     maxAttempts?: number;
     watchdogDeadlines?: number;
+    sliceNowMs?: () => number;
   }): Promise<SettlingWorkerDb>;
   dispose(): Promise<void>;
 }
@@ -52,6 +54,8 @@ export async function rig(existingHome?: string): Promise<Rig> {
         url: WORKER_URL,
         def: WorkerDbStore,
         clock: systemClock(),
+        // Slice budgets exclude scheduler run-queue wait; row timestamps and deadlines keep their real clock.
+        sliceNowMs: sliceClockMs,
         observe: slice => slices.push(slice),
         ...options,
       });

@@ -240,6 +240,46 @@ describe('FleetCredentialCatalog — what a sign-in launches', () => {
   });
 });
 
+describe('FleetCredentialCatalog — a harness child runs inside its login folder’s cache sweeps', () => {
+  const guarded = () => {
+    const folders: string[] = [];
+    const world = catalogOf({
+      aroundChild: async (folder, run) => {
+        folders.push(folder);
+        return await run();
+      },
+    });
+    return { ...world, folders };
+  };
+
+  it('should run an owned login’s child through the guard with that login’s own folder, and hand back what the child returned', async () => {
+    const { catalog, folders } = guarded();
+    const resolution = (await entryOf(catalog, 'claude-work')).resolution as never;
+    should(await catalog.aroundChild(resolution, async () => 7)).equal(7);
+    should(folders).eql(['/fy/fleet/credentials/claude-work']);
+  });
+
+  it('should send a sign-in child through the same guard, so its whole life is swept around', async () => {
+    const { catalog, folders } = guarded();
+    const target = catalog.signInTarget(await entryOf(catalog, 'codex-team'));
+    if (target.kind !== 'store') throw new Error('expected a store target');
+    should(await target.around(async () => 'exited')).equal('exited');
+    should(folders).have.length(1);
+  });
+
+  it('should just run the child for a host login, which has no folder of ours to sweep', async () => {
+    const { catalog, folders } = guarded();
+    const resolution = (await entryOf(catalog, 'claude-you')).resolution as never;
+    should(await catalog.aroundChild(resolution, async () => 'ran')).equal('ran');
+    should(folders).eql([]);
+  });
+
+  it('should just run the child when the build supplies no guard', async () => {
+    const { catalog } = catalogOf();
+    const resolution = (await entryOf(catalog, 'claude-work')).resolution as never;
+    should(await catalog.aroundChild(resolution, async () => 'ran')).equal('ran');
+  });
+});
 // ── The service ──────────────────────────────────────────────────────────────────────────────────
 
 const statusOf = (id: string, word: 'ready' | 'needs_sign_in' = 'ready'): CredentialStatusView =>
@@ -445,6 +485,45 @@ describe('FleetCredentialsService — listing', () => {
     });
   });
 
+  it('should show the owner’s mark “allowed for automatic moves” only for a login marked true whose file is in effect', async () => {
+    const marked = files({
+      on: { harness: 'claude-code', allowAutoMove: true },
+      off: { harness: 'claude-code', allowAutoMove: false },
+      unset: { harness: 'claude-code' },
+      broken: { harness: 'claude-code', allowAutoMove: true },
+    });
+    const { service } = serviceOf({ fileInEffect: id => id !== 'broken' }, {}, marked);
+
+    const rows = (await service.list()).logins;
+
+    should(Object.fromEntries(rows.map(row => [row.id, row.allowAutoMove]))).deepEqual({
+      broken: undefined,
+      off: undefined,
+      on: true,
+      unset: undefined,
+    });
+  });
+
+  it('should show the mark when nothing says a file is out of effect, and never answer a mark from before it was taken away', async () => {
+    let allowed = true;
+    let inEffect = true;
+    const now = 1_000;
+    const { service } = serviceOf(
+      { listCache: { now: () => now, freshMs: 60_000 }, fileInEffect: () => inEffect },
+      { logins: () => files({ work: { harness: 'claude-code', ...(allowed ? { allowAutoMove: true } : {}) } }) },
+    );
+
+    const before = (await service.list()).logins[0]?.allowAutoMove;
+    // The file breaks (its last good version stays in effect): the catalogue is the same, the mark is not.
+    inEffect = false;
+    const broken = (await service.list()).logins[0]?.allowAutoMove;
+    inEffect = true;
+    allowed = false;
+    const off = (await service.list()).logins[0]?.allowAutoMove;
+
+    should([before, broken, off]).deepEqual([true, undefined, undefined]);
+  });
+
   it('should lay an environment login’s provider quota over its usage', async () => {
     const reading: ProviderQuotaReading = {
       source: 'zai-coding-plan',
@@ -541,6 +620,34 @@ describe('FleetCredentialsService — signing out', () => {
       PATH: '/usr/bin',
       [CLAUDE_SECURE_STORAGE_VARIABLE]: '/fy/fleet/credentials/claude-work',
     });
+  });
+
+  it('should run the harness’s logout inside the login folder’s cache sweeps, around that one child only', async () => {
+    const order: string[] = [];
+    const world = serviceOf(
+      {
+        run: async () => {
+          order.push('logout');
+          return 0;
+        },
+      },
+      {
+        aroundChild: async (folder, run) => {
+          order.push(`before ${folder}`);
+          try {
+            return await run();
+          } finally {
+            order.push(`after ${folder}`);
+          }
+        },
+      },
+    );
+    await world.service.signOut('claude-work');
+    should(order).eql([
+      'before /fy/fleet/credentials/claude-work',
+      'logout',
+      'after /fy/fleet/credentials/claude-work',
+    ]);
   });
 
   it('should say a Codex login is signed out with codex logout, in its own home', async () => {

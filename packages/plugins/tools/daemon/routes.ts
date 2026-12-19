@@ -1,0 +1,89 @@
+/**
+ * The `/v1/tools` routes: thin. Each parses its input at the edge (a typo is a 400) and hands it to the service, which owns the
+ * rules; a refusal is the service's own sentence with its own status.
+ */
+import {
+  ApiError,
+  type ApiResponse,
+  type CallContext,
+  decodeParameter,
+  jsonResponse,
+  queryValue,
+} from '@ferretry/kernel/contract';
+import type { ZodType } from 'zod';
+import {
+  InstallNameSchema,
+  isToolHeld,
+  ToolAddRequestSchema,
+  ToolNameSchema,
+  ToolUseRequestSchema,
+} from '../contract/index.ts';
+import { ToolsRefused } from './lib/ports.ts';
+import type { ToolsService } from './lib/service.ts';
+
+async function body<T>(call: Pick<CallContext, 'request'>, schema: ZodType<T>): Promise<T> {
+  let raw: unknown;
+  try {
+    const text = await call.request.text();
+    raw = text === '' ? {} : JSON.parse(text);
+  } catch {
+    throw new ApiError(400, 'the request body is not JSON', 'invalid');
+  }
+  const parsed = schema.safeParse(raw);
+  if (!parsed.success) {
+    const issue = parsed.error.issues[0];
+    throw new ApiError(
+      400,
+      `the request body is not usable: ${issue?.path.join('.') ?? ''} ${issue?.message ?? ''}`.trim(),
+      'invalid',
+    );
+  }
+  return parsed.data;
+}
+
+/** A path name the schema accepts, or a 400 that names the part. */
+function named<T>(call: Pick<CallContext, 'params'>, key: string, schema: ZodType<T>): T {
+  const parsed = schema.safeParse(decodeParameter(call.params.get(key) ?? ''));
+  if (!parsed.success) throw new ApiError(400, `the ${key} in the path is not usable`, 'invalid');
+  return parsed.data;
+}
+
+const CODES = { 400: 'invalid', 404: 'not-found', 409: 'conflict', 503: 'unavailable' } as const;
+
+/** A service refusal as its response; anything else is the defect it is. A change the writer HELD for the owner answers 202: kept, not done. */
+async function answer(work: () => Promise<object>): Promise<ApiResponse> {
+  try {
+    const result = await work();
+    return jsonResponse(result, isToolHeld(result) ? 202 : 200);
+  } catch (error) {
+    if (error instanceof ToolsRefused) throw new ApiError(error.status, error.message, CODES[error.status]);
+    throw error;
+  }
+}
+
+const projectQuery = (call: Pick<CallContext, 'request'>): string | undefined => {
+  const value = queryValue(call.request, 'project');
+  return value === undefined || value === '' ? undefined : value;
+};
+
+export function toolRoutes(service: ToolsService) {
+  return {
+    'GET /v1/tools': async (call: CallContext) => await answer(async () => await service.list(projectQuery(call))),
+    'GET /v1/tools/sign-ins': async () => await answer(async () => ({ rows: await service.signInRows() })),
+    'GET /v1/tools/:tool': async (call: CallContext) =>
+      await answer(async () => await service.show(named(call, 'tool', ToolNameSchema), projectQuery(call))),
+    'POST /v1/tools/installs': async (call: CallContext) =>
+      await answer(async () => await service.add(await body(call, ToolAddRequestSchema))),
+    'POST /v1/tools/use': async (call: CallContext) =>
+      await answer(async () => await service.use(await body(call, ToolUseRequestSchema))),
+    'DELETE /v1/tools/installs/:tool/:install': async (call: CallContext) =>
+      await answer(
+        async () =>
+          await service.remove(
+            named(call, 'tool', ToolNameSchema),
+            named(call, 'install', InstallNameSchema),
+            projectQuery(call),
+          ),
+      ),
+  };
+}
