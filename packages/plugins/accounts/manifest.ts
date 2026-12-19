@@ -1183,6 +1183,8 @@ export default definePlugin({
       defineState({ name: 'identity-links', path: 'identity-links.json', store: 'json', format: 1, mode: 0o600 }),
       /** Whether the one-time account-switch upgrade ran (W1-10): a marker only, kept out of `accounts.yaml`. */
       defineState({ name: 'switch-upgrade', path: 'switch-upgrade.json', store: 'json', format: 1 }),
+      /** Whether the one-time account-kinds upgrade ran (W3-1): a marker only. */
+      defineState({ name: 'kinds-upgrade', path: 'kinds-upgrade.json', store: 'json', format: 1 }),
       defineState({ name: 'sign-in-rules', path: 'sign-in-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-rules', path: 'copy-rules.json', store: 'json', format: 1 }),
       defineState({ name: 'copy-plans', path: 'copy-plans/*.json', store: 'json', format: 1 }),

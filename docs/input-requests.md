@@ -1179,9 +1179,9 @@ The index keeps these rules on every read, so a hand-edited file is damaged, nev
 - a `totp` key keeps its code parameters exactly when it keeps a seed, and only a key with a seed is checked
   by use.
 
-`sealedNamesOf(account)` lists every sealed name an account points at: its password's and each key's seed. A
-sweep of the sealed document must keep everything it lists. **A sweep that skipped the keys would delete every
-saved seed.**
+`sealedNamesOf(account)` lists every sealed name an account points at: its password's, each key's seed, each sealed
+extra field, each recovery code and a private note ([kinds](#kinds-of-account)). A sweep of the sealed document must keep everything it lists.
+**A sweep that skipped the keys would delete every saved seed.**
 
 **The migration moves today's seed; it does not rewrite it.** A saved login's `seals.totp` and its parameters
 become the account's first key, `{ kind: 'totp', label: 'Authenticator app', seal: <the same name>, params,
@@ -1778,6 +1778,30 @@ sign-in rules and task plans (their removal is the next two pieces; until then t
   so a chain whose Never account is already signed in clears as signed-in.
 - **Not here:** "this host only" matching, the 60-day pause and "Lock all" (later pieces), and the other fill paths (an input request's saved
   login) that do not go through the just-in-time grant: they still ask the owner's tap and do not yet read `never`.
+
+### Kinds of account
+
+Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#kinds) (W3-1, part 1: the daemon and the contract; the list, tags,
+favourites, archive, search and the screens are part 2). An account has a **kind**: `login`, `api-key`, `authenticator` (a 2FA seed on
+its own), `recovery-codes` or `secure-note`. SSH key and passkey note come later; payment, identity and bank items are not planned. An API key
+can live ON a login account as a sealed extra field.
+
+- **The record.** `kind`, `extras` (up to 16: an id `xf_…`, the owner's label, and a plain `value` or a `seal`, never both), `recoveryCodes`
+  (up to 24: one seal each and `usedAt` once typed) and `note` (plain `text`, or a `seal` when marked private). A sealed value rests in the
+  Vault under `<key>_EXTRA_…`, `_CODE_…` or `_NOTE_…`, claimed by its own account exactly as a password is, and is swept when it leaves the record.
+- **A sealed value is only said to exist.** The owner's list says `sealed: true`, how many recovery codes are `left` and whether a note is
+  private; a plain extra field's `text` is the owner's own text and is shown to the owner. A ferret's `account_hint` carries none of it, not even
+  the kind. Search (part 2) matches names, labels, tags and hosts only.
+- **A write.** `PUT /v1/accounts/:id` takes `kind`, `extras` (the list replaces the fields; an `id` with no `value` keeps what the field holds), `recoveryCodes`
+  (the list replaces every code, none crossed off) and `note`; `null` removes a part. A new account is a login. A merge that would drop one of these
+  from the account folded in is refused; move them first.
+- **A recovery code is typed once.** `AccountVault.useRecoveryCode` takes the next code not yet used, under the store's lock, and writes
+  `usedAt` BEFORE it hands the value on, so a failure loses a code rather than allowing a second use. **GAP: nothing calls it yet.** The input
+  request's typing path asks for a username, password or code role only; a recovery-code role arrives with the input work (W4), as does revealing a sealed value.
+- **Upgrade step (one-time, nothing dropped).** An account with no `kind` reads as a login. At the first boot after this change the daemon writes the kind
+  down for every such account (`accounts.kinds-upgrade`, a boot job): `api-key` when it holds a password and nothing else (no username, no 2FA key, no
+  sign-in), `login` otherwise; an account that already has a kind keeps it. Only the `kind` word is added, so a sealed field stays sealed and the sealed
+  document is untouched. The marker is `state/accounts/kinds-upgrade.json`, set only after the write, so a failed boot tries again and a second boot writes nothing.
 
 ## Who reads the terminal
 

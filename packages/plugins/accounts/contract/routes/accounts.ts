@@ -56,6 +56,21 @@ import {
   recipeReferences,
 } from './login-recipes.ts';
 import { sha256Hex } from './sha256.ts';
+import {
+  AccountKindSchema,
+  DEFAULT_ACCOUNT_KIND,
+  ExtraFieldInputSchema,
+  ExtraFieldRecordSchema,
+  ExtraFieldSummarySchema,
+  MAX_EXTRA_FIELDS,
+  MAX_RECOVERY_CODES,
+  NoteInputSchema,
+  NoteRecordSchema,
+  NoteSummarySchema,
+  RecoveryCodeRecordSchema,
+  RecoveryCodesSummarySchema,
+  RecoveryCodeValueSchema,
+} from './account-kinds.ts';
 
 /**
  * ACCOUNTS AND SIGN-INS: the saved login split in two (docs/input-requests.md, "Accounts and sign-ins").
@@ -360,6 +375,13 @@ const AccountRecordSchema = z.strictObject({
    * The account's 2FA keys, in the owner's order. A seed's seal is the key's own commit point.
    */
   factors: z.array(TwoFactorKeyRecordSchema).max(MAX_FACTORS_PER_ACCOUNT).optional(),
+  /** What the account is. Absent on an account written before kinds existed: it reads as a login until the upgrade writes it down. */
+  kind: AccountKindSchema.optional(),
+  /** The owner's own labelled fields, plain or sealed. */
+  extras: z.array(ExtraFieldRecordSchema).max(MAX_EXTRA_FIELDS).optional(),
+  /** A recovery-code list: one seal each, crossed off (`usedAt`) when typed and never typed again. */
+  recoveryCodes: z.array(RecoveryCodeRecordSchema).max(MAX_RECOVERY_CODES).optional(),
+  note: NoteRecordSchema.optional(),
   /** Accounts the owner said are NOT one account ("these look like one account" → "Keep apart"), by key. */
   apartFrom: z.array(AccountKeySchema).max(MAX_LOGIN_ENTRIES).optional(),
   createdAt: z.string().min(1),
@@ -375,9 +397,14 @@ export type AccountRecord = z.infer<typeof AccountRecordSchema>;
  * from a walk of its own. A new field that holds a seal goes here AND in {@link accountIndexProblems}' `claim`; a
  * structural test in accounts.test.ts fails if either misses one.
  */
-export function sealedNamesOf(account: Pick<AccountRecord, 'seals' | 'factors'>): readonly string[] {
+export function sealedNamesOf(
+  account: Pick<AccountRecord, 'seals' | 'factors'> & Partial<Pick<AccountRecord, 'extras' | 'recoveryCodes' | 'note'>>,
+): readonly string[] {
   return [
     ...(account.seals.password === undefined ? [] : [account.seals.password]),
+    ...(account.extras ?? []).flatMap(field => (field.seal === undefined ? [] : [field.seal])),
+    ...(account.recoveryCodes ?? []).map(code => code.seal),
+    ...(account.note?.seal === undefined ? [] : [account.note.seal]),
     ...(account.factors ?? []).flatMap(key => (key.kind === 'totp' && key.seal !== undefined ? [key.seal] : [])),
   ];
 }
@@ -423,6 +450,15 @@ export interface AccountIndexProblem {
   readonly message: string;
 }
 
+/** What each sealed field is called when a sentence says it is not its account's own. */
+const CLAIMED_WORDS = {
+  PASSWORD: 'password',
+  TOTP: '2FA key',
+  EXTRA: 'extra field',
+  CODE: 'recovery code',
+  NOTE: 'note',
+} as const;
+
 /**
  * THE STORE'S RULES, as problems: every sign-in's account exists; one account never has two sign-ins naming the same
  * key (so "this account's sign-in here" is one or none); `via` names another account that signs in on a site, and
@@ -449,12 +485,15 @@ export function accountIndexProblems(document: {
   const factorOwner = new Map<string, string>();
   // A seal is the account's own, for its own field, and nobody else's: a hand-edit cannot point one account (or a
   // 2FA key) at another's secret, or a 2FA key at a password. Every field {@link sealedNamesOf} lists is claimed here.
-  const claim = (seal: string, handle: string, key: string, field: 'PASSWORD' | 'TOTP', path: AccountIndexPath) => {
+  const claim = (
+    seal: string,
+    handle: string,
+    key: string,
+    field: 'PASSWORD' | 'TOTP' | 'EXTRA' | 'CODE' | 'NOTE',
+    path: AccountIndexPath,
+  ) => {
     if (!seal.startsWith(`${key}_${field}_`))
-      problems.push({
-        path,
-        message: `${handle}'s ${field === 'PASSWORD' ? 'password' : '2FA key'} is not its own seal`,
-      });
+      problems.push({ path, message: `${handle}'s ${CLAIMED_WORDS[field]} is not its own seal` });
     const holder = sealOwner.get(seal);
     if (holder !== undefined) problems.push({ path, message: `${handle} and ${holder} share one seal` });
     else sealOwner.set(seal, handle);
@@ -466,6 +505,13 @@ export function accountIndexProblems(document: {
     else handleOfKey.set(account.key, handle);
     if (account.seals.password !== undefined)
       claim(account.seals.password, handle, account.key, 'PASSWORD', ['accounts', handle, 'seals', 'password']);
+    for (const [index, field] of (account.extras ?? []).entries())
+      if (field.seal !== undefined)
+        claim(field.seal, handle, account.key, 'EXTRA', ['accounts', handle, 'extras', index]);
+    for (const [index, code] of (account.recoveryCodes ?? []).entries())
+      claim(code.seal, handle, account.key, 'CODE', ['accounts', handle, 'recoveryCodes', index]);
+    if (account.note?.seal !== undefined)
+      claim(account.note.seal, handle, account.key, 'NOTE', ['accounts', handle, 'note']);
     const labels = new Set<string>();
     let seeds = 0;
     (account.factors ?? []).forEach((factor, index) => {
@@ -602,6 +648,11 @@ export const AccountSummarySchema = z.strictObject({
   username: oneLine(LOGIN_USERNAME_MAX_LENGTH).optional(),
   /** OWNER VIEW ONLY: which secret fields exist. Never in a hint. A seed shows on its 2FA key (`automatic`). */
   fields: z.strictObject({ password: z.boolean() }),
+  /** What the account is, and the kind-specific parts: a sealed value is only ever said to exist. */
+  kind: AccountKindSchema.default(DEFAULT_ACCOUNT_KIND),
+  extras: z.array(ExtraFieldSummarySchema).max(MAX_EXTRA_FIELDS).readonly().optional(),
+  recoveryCodes: RecoveryCodesSummarySchema.optional(),
+  note: NoteSummarySchema.optional(),
   /** The account's 2FA keys, in the owner's order: kind, label and plain facts, and whether Ferretry makes the codes. */
   factors: z.array(TwoFactorKeySummarySchema).max(MAX_FACTORS_PER_ACCOUNT).readonly(),
   signIns: z.array(SignInIdSchema).max(MAX_SIGN_INS_PER_ACCOUNT).readonly(),
@@ -649,6 +700,13 @@ export const PutAccountRequestSchema = z.strictObject({
   label: oneLine(LOGIN_LABEL_MAX_LENGTH).optional(),
   username: oneLine(LOGIN_USERNAME_MAX_LENGTH).nullable().optional(),
   password: LoginPasswordSchema.nullable().optional(),
+  /** Changing the kind never touches what the account holds. */
+  kind: AccountKindSchema.optional(),
+  /** The list replaces the account's extra fields; `null` removes them all. */
+  extras: z.array(ExtraFieldInputSchema).max(MAX_EXTRA_FIELDS).nullable().optional(),
+  /** The list replaces ALL recovery codes (every one fresh, none crossed off); `null` removes them. Sealed on arrival. */
+  recoveryCodes: z.array(RecoveryCodeValueSchema).min(1).max(MAX_RECOVERY_CODES).nullable().optional(),
+  note: NoteInputSchema.nullable().optional(),
 });
 export type PutAccountRequest = z.infer<typeof PutAccountRequestSchema>;
 
