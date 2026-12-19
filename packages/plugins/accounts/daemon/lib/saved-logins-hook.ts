@@ -49,11 +49,28 @@ export interface SavedLoginsDeps {
   readonly identities?: Pick<IdentityObserver, 'noticed'>;
 }
 
+/**
+ * What a sign-in's summary says that the Vault's own strict copy of the listing does not read: the hosts its recipe is bound to
+ * (W1-15). The Vault refuses a listing with a key it does not know ("Accounts answered a listing Ferretry cannot read"), and
+ * a card needs none of these, so they are left behind here and the Vault's schema stays as strict as it was.
+ */
+const SIGN_IN_KEYS_THE_VAULT_DOES_NOT_READ: ReadonlySet<string> = new Set(['recipeHosts', 'recipeNeedsApproval']);
+
 export class AccountsSavedLogins implements SavedLoginsProvider {
   constructor(private readonly deps: SavedLoginsDeps) {}
 
+  /** The accounts and sign-ins as the Vault reads them: the owner's listing less what only the owner's screens use. */
   async listing(): Promise<Pick<AccountList, 'accounts' | 'signIns'>> {
-    return await this.deps.logins.accounts.list();
+    const { accounts, signIns } = await this.deps.logins.accounts.list();
+    return {
+      accounts,
+      signIns: signIns.map(
+        signIn =>
+          Object.fromEntries(
+            Object.entries(signIn).filter(([key]) => !SIGN_IN_KEYS_THE_VAULT_DOES_NOT_READ.has(key)),
+          ) as unknown as AccountList['signIns'][number],
+      ),
+    };
   }
 
   async fill(
