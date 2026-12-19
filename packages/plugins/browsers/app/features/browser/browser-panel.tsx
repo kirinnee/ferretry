@@ -15,6 +15,7 @@ import { useCallback, useId, useMemo, useState } from 'react';
 import { useBrowserControl } from '../../hooks/use-browser-control.ts';
 import { useBrowserLogin } from '../../hooks/use-browser-login.ts';
 import type { DaemonBrowserLoginStore } from '../../lib/browser-login.ts';
+import { browserPageInstance } from '../../lib/browser-page-instance.ts';
 import { browserPageForKey, useSessionBrowser } from './use-session-browser.ts';
 import { type BrowserDaemon, browserSessionScope, browserViewerSlot } from '../../lib/scope.ts';
 import { BrowserSurfaceList, browserPageLabel } from './browser-surface-list.tsx';
@@ -70,7 +71,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
     'browsers.browser',
     (status?.pages ?? [])
       .filter(candidate => candidate.ownerSessionId === undefined || candidate.ownerSessionId === sessionId)
-      .map(candidate => ({ id: candidate.id, label: browserPageLabel(candidate) })),
+      .map(candidate => browserPageInstance(candidate, control.driverFor(candidate.name ?? candidate.id))),
     {
       select: pageId => setFocused({ request: owner?.nextRequest() ?? 0, pageId }),
       close: async id => {
