@@ -105,7 +105,7 @@ export async function prepareHomeFrom(
   // server the person disabled among them), and a launch must not undo them (today's wrapper seed).
   const claudeJson = await claudeJsonText(home, text.claudeJson, version);
   if (claudeJson !== undefined) await write(HOME_FILES.claudeJson, claudeJson);
-  if (text.mcp !== undefined) await write(HOME_FILES.mcp, text.mcp);
+  await write(HOME_FILES.mcp, text.mcp);
   return { files, args: [] };
 }
 

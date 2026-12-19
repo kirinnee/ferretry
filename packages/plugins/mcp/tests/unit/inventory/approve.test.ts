@@ -7,7 +7,7 @@ import {
   type McpCatalogStateFile,
   type McpInventoryServer,
 } from '../../../contract/index.ts';
-import { McpCatalog } from '../../../daemon/lib/catalog/service.ts';
+import { RepoApprovingCatalog, trustDeps } from '../../support/trust.ts';
 import { McpProjectApproval } from '../../../daemon/lib/inventory/approve.ts';
 import { McpInventoryRefusal, McpInventoryService } from '../../../daemon/lib/inventory/service.ts';
 import { documents, inventoryWorld, PROJECT, session, variable } from './support.ts';
@@ -19,6 +19,8 @@ import { documents, inventoryWorld, PROJECT, session, variable } from './support
  * Ferretry's own record (`catalog.json`), so it is the same for a Claude and a Codex ferret.
  */
 
+type RepoFactsOf = ReturnType<typeof trustDeps>['facts'];
+
 interface Harness {
   readonly service: McpInventoryService;
   readonly approval: McpProjectApproval;
@@ -27,10 +29,12 @@ interface Harness {
   readonly files: Map<string, unknown>;
 }
 
-function harness(files = documents()): Harness {
+function harness(files = documents(), facts: RepoFactsOf = trustDeps().facts): Harness {
   const world = inventoryWorld(files);
   let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;
-  const catalog = new McpCatalog({
+  const catalog = new RepoApprovingCatalog({
+    ...trustDeps(),
+    facts,
     folders: world.deps.folders,
     project: async () => undefined,
     documents: world.deps.documents,
@@ -56,7 +60,7 @@ function harness(files = documents()): Harness {
   return {
     service,
     files,
-    trusted: () => state.trust,
+    trusted: () => Object.fromEntries(Object.values(state.grants).flatMap(grant => Object.entries(grant.servers))),
     approval: new McpProjectApproval({
       inventory: service,
       trust: catalog,
@@ -104,6 +108,9 @@ describe('McpProjectApproval', () => {
         loaderEnv: [],
         root: PROJECT,
         digest: preview.digest,
+        // A folder with no origin is known by its folder alone: it can be trusted as a repository, never as an organization.
+        // `npx` is a stdio server, which runs in the folder and reads its files: place-only whatever it is given.
+        trust: { scopes: ['repo'], defaultScope: 'repo', defaultRides: true, placeOnly: true },
       });
       should(JSON.stringify(preview)).not.containEql(variable('HOME'));
     });
@@ -119,6 +126,26 @@ describe('McpProjectApproval', () => {
       should(preview.url).equal('https://docs.example.com/mcp');
       should(preview.urlHasQuery).equal(true);
       should(JSON.stringify(preview)).not.containEql('team=1');
+    });
+
+    it('should say a stdio server (it runs a program in the folder) is good only where it is approved, and keep its approval as such', async () => {
+      // Arrange
+      const files = documents();
+      files.set(`${PROJECT}/.mcp.json`, { mcpServers: { local: { command: 'node', args: ['mcp/server.js'] } } });
+      const h = harness(files);
+      const id = await idOf(h, 'local');
+
+      // Act
+      const preview = await h.approval.preview('s1', id);
+      const answer = await h.approval.approve('s1', id, preview.digest);
+
+      // Assert — the ask names it; the approval is kept as a placed one, never as a digest that rides.
+      should(preview.trust.placeOnly).equal(true);
+      should(answer).containEql({ name: 'local', approval: 'approved', changed: true });
+      should(h.trusted()).deepEqual({});
+      should((await h.service.ferret('s1')).servers.find(server => server.name === 'local')?.runtimes).deepEqual([
+        { runtime: 'claude-work', approval: 'approved' },
+      ]);
     });
 
     it('should read an entry with both a command and a url as the program Claude Code runs, and refuse to approve it', async () => {
@@ -362,15 +389,21 @@ describe('McpProjectApproval', () => {
     it('should approve that one server, in the folder the daemon derived, and say where it stands now', async () => {
       // Arrange
       const h = harness();
-      const id = await idOf(h, 'lint');
+      const id = await idOf(h, 'linear');
       const { digest } = await h.approval.preview('s1', id);
 
       // Act
       const answer: McpApproved = await h.approval.approve('s1', id, digest);
 
       // Assert — one approval, for the folder's root and the server's name, at the digest shown.
-      should(h.trusted()).deepEqual({ [`${PROJECT}\nlint`]: digest });
-      should(answer).deepEqual({ name: 'lint', approval: 'approved', awaitingTrust: false, changed: true });
+      should(h.trusted()).deepEqual({ linear: digest });
+      should(answer).deepEqual({
+        name: 'linear',
+        approval: 'approved',
+        awaitingTrust: false,
+        changed: true,
+        scope: 'repo',
+      });
       should((await h.service.ferret('s1')).servers.find(server => server.id === id)).containEql({ enabled: true });
       should((await h.approval.approve('s1', id, digest)).changed).equal(false);
     });
@@ -476,7 +509,13 @@ describe('McpProjectApproval', () => {
       const answer = await h.approval.approve('s1', id, digest);
 
       // Assert
-      should(answer).deepEqual({ name: 'search', approval: 'approved', awaitingTrust: false, changed: true });
+      should(answer).deepEqual({
+        name: 'search',
+        approval: 'approved',
+        awaitingTrust: false,
+        changed: true,
+        scope: 'repo',
+      });
     });
 
     it('should refuse to approve a Codex table that sets both a url and a command: Codex refuses to load it at all', async () => {

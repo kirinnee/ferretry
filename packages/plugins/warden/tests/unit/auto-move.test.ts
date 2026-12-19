@@ -551,6 +551,17 @@ describe('the move ledger', () => {
     should(pruned.sessions.live?.moves).deepEqual([iso(NOW - 60_000)]);
   });
 
+  it('should drop a live ferret that has nothing left to remember', () => {
+    // Arrange: its only move is older than an hour, and it holds no stay, ask, hold, approval, resume or wait.
+    const memory = recordMove(EMPTY_AUTO_MOVE_MEMORY, 'idle', NOW - 2 * 3_600_000);
+
+    // Act
+    const pruned = pruneAutoMoveMemory(memory, new Set(['idle']), NOW);
+
+    // Assert
+    should(pruned.sessions).deepEqual({});
+  });
+
   it('should keep a ferret that has only its resume at a reset to remember, and read it back from storage', () => {
     // Arrange
     const stored = { sessions: { s1: { moves: [], resumed: iso(NOW) } } };
@@ -727,8 +738,8 @@ describe('a login with no fresh reading', () => {
     should(names(ready)).deepEqual(['claude-d', 'claude-b', 'claude-c']);
   });
 
-  it('should be the same for a verdict’s named login and its fallback', () => {
-    // Arrange: the verdict names b (no fresh reading); c is measured.
+  it('should prefer a measured login with room over a verdict’s named login that has no fresh reading', () => {
+    // Arrange: the verdict names b (no fresh reading); c is measured and has room.
     const known = world([credential('claude-b-login', stale(10)), credential('claude-c-login', fresh(50))]);
 
     // Act
@@ -739,6 +750,47 @@ describe('a login with no fresh reading', () => {
       minHeadroomPercent: 20,
       named: 'claude-b',
     });
+
+    // Assert: c is taken with no reading to hedge; b is on the record as turned down, and why.
+    should(named.kind === 'chosen' ? named.runtime.name : undefined).equal('claude-c');
+    should(named.kind === 'chosen' ? named.reading : 'x').equal(undefined);
+    should('refusedNamed' in named ? named.refusedNamed?.runtime : undefined).equal('claude-b');
+    should('refusedNamed' in named ? named.refusedNamed?.why : undefined).match(
+      /^no fresh reading: unknown \(last read .*a measured login with room was preferred/,
+    );
+  });
+
+  it('should still take a verdict’s named login that has no fresh reading when no measured login can take the ferret', () => {
+    // Arrange: b has no fresh reading; c is measured but below the 20 % floor.
+    const known = world([credential('claude-b-login', stale(10)), credential('claude-c-login', fresh(95))]);
+
+    // Act
+    const named = chooseFailoverTarget({
+      source,
+      facts: known,
+      targets: [],
+      minHeadroomPercent: 20,
+      named: 'claude-b',
+    });
+
+    // Assert: chosen, and the reading is said (the owner is asked, never moved without asking).
+    should(named.kind === 'chosen' ? named.runtime.name : undefined).equal('claude-b');
+    should(named.kind === 'chosen' ? named.reading : undefined).match(/^no fresh reading: unknown \(last read /);
+    should('refusedNamed' in named).be.false();
+  });
+
+  it('should keep a verdict’s named login that is measured, and replace a refused one by the best measured login', () => {
+    // Arrange
+    const known = world([credential('claude-b-login', fresh(10)), credential('claude-c-login', fresh(50))]);
+
+    // Act
+    const named = chooseFailoverTarget({
+      source,
+      facts: known,
+      targets: [],
+      minHeadroomPercent: 20,
+      named: 'claude-c',
+    });
     const other = chooseFailoverTarget({
       source,
       facts: known,
@@ -747,11 +799,34 @@ describe('a login with no fresh reading', () => {
       named: 'claude-a',
     });
 
-    // Assert: a named login the rules allow is taken, with the reason; a refused one is replaced by the best measured one.
-    should(named.kind === 'chosen' ? named.runtime.name : undefined).equal('claude-b');
-    should(named.kind === 'chosen' ? named.reading : undefined).match(/^no fresh reading: unknown \(last read /);
-    should(other.kind === 'chosen' ? other.runtime.name : undefined).equal('claude-c');
+    // Assert
+    should(named.kind === 'chosen' ? named.runtime.name : undefined).equal('claude-c');
+    should(other.kind === 'chosen' ? other.runtime.name : undefined).equal('claude-b');
     should(other.kind === 'chosen' ? other.reading : 'x').equal(undefined);
+  });
+
+  it('should keep to the owner’s list when it prefers a measured login over an unread named one', () => {
+    // Arrange: the list holds b (named, unread) and c (measured); d is measured but NOT listed.
+    const known = world(
+      [
+        credential('claude-b-login', stale(10)),
+        credential('claude-c-login', fresh(50)),
+        credential('claude-d-login', fresh(5)),
+      ],
+      ['claude-d'],
+    );
+
+    // Act
+    const named = chooseFailoverTarget({
+      source,
+      facts: known,
+      targets: ['claude-b', 'claude-c'],
+      minHeadroomPercent: 20,
+      named: 'claude-b',
+    });
+
+    // Assert
+    should(named.kind === 'chosen' ? named.runtime.name : undefined).equal('claude-c');
   });
 
   it('should carry the reason of a fallback with no fresh reading, once the named login is refused', () => {
@@ -815,5 +890,31 @@ describe('a login with no fresh reading', () => {
     // Assert
     should(noFreshReading(runtime('claude-b'), { ...base, staleAfterMs: 60_000 })).equal(undefined);
     should(noFreshReading(runtime('claude-c'), { ...base, staleAfterMs: 1_000 })).match(/^no fresh reading/);
+  });
+});
+
+describe('approval ledger identity', () => {
+  it('should preserve the exact approval, stay and quiet Activity episode through parsing', () => {
+    const ledger = {
+      sessions: {
+        s1: {
+          moves: [],
+          stay: { from: 'claude-a-wrapper', since: iso(NOW) },
+          vetoTold: 'rate_limited|claude-a-wrapper|limit|rejected',
+          proposed: {
+            at: iso(NOW),
+            from: 'claude-a-wrapper',
+            trigger: 'verdict',
+            askId: 'A17',
+            rejected: true,
+            rejectedAt: iso(NOW + 1),
+          },
+        },
+      },
+    };
+    should(parseAutoMoveMemory(ledger)).deepEqual(ledger);
+    should(
+      parseAutoMoveMemory({ sessions: { s1: { proposed: { ...ledger.sessions.s1.proposed, rejected: false } } } }),
+    ).be.undefined();
   });
 });

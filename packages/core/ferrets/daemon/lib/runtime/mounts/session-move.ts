@@ -145,6 +145,8 @@ export interface SessionMoveSubsystem {
       readonly model?: string;
       readonly allowContextDowngrade: boolean;
       readonly forceInflight: boolean;
+      /** The validated source; checked under the same serial lock as manual moves. Never set by the route. */
+      readonly expectedAgent?: string;
       /** The `fy` process that made the request, when it sent its pid: see `requesterCall`. Honoured only for a self-move (`movedBy` is `session:<this session>`). */
       readonly requesterPid?: number;
       /** Omitted, the bound conversation is resumed or the move refused. */

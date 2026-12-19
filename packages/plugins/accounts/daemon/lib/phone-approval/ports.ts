@@ -43,13 +43,9 @@ export interface PhoneApprovalAsksPort {
   open(): Promise<readonly { readonly ferret: string; readonly id: string }[]>;
 }
 
-/** The phone's buzz for a card: one at the raise and one per new number, under the tag `pa-<id>`. Total. */
+/** The phone's buzz for a card: one at the raise, plain words, under the tag `pa-<id>`. Total. */
 export interface PhoneApprovalPushPort {
-  push(
-    ferret: string,
-    askId: string,
-    approval: { readonly id: string; readonly body: string; readonly sequence: number; readonly secondsLeft: number },
-  ): Promise<void>;
+  push(ferret: string, askId: string, approval: { readonly id: string; readonly secondsLeft: number }): Promise<void>;
   /** Takes the approval's push down on every device: it lasts no longer than its card (I208). Total. */
   clear(ferret: string, approvalId: string): Promise<void>;
 }

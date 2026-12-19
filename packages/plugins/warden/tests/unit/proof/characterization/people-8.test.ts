@@ -28,6 +28,7 @@ const limited = (): WardenFleetSession => {
 function mover(moved: string[]): AutoMoveBasePorts {
   let memory: unknown;
   return {
+    approvals: async () => ({ open: 0, rejected: false }),
     facts: async () =>
       facts({
         runtimes: [runtime('claude-a'), runtime('claude-b')],

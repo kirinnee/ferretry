@@ -21,6 +21,7 @@ import {
   MCP_CATALOG_STATE,
   MCP_CONFIG,
   MCP_EVENING_STATE,
+  MCP_TRUST_CONFIG,
   MCP_INVENTORY_STATE,
   MCP_OAUTH_SECRETS,
   MCP_OAUTH_STATE,
@@ -133,6 +134,36 @@ export default definePlugin({
         guard: {
           none: 'the server name, whether it is approved now, and whether Claude Code still asks to trust the folder',
         },
+      }),
+
+      // ── what the person approved, by scope (REG-W1c): read with fleet.use, narrow or take back with fleet.configure ────
+      route('GET /v1/mcp/trust', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a read; nothing is written' },
+        guard: {
+          none: 'the repositories and organizations approved and the server names; no command, address or value',
+        },
+      }),
+      route('POST /v1/mcp/trust/revoke', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.trustChange),
+        guard: { none: 'the approval id; no command, address or value' },
+        naturallyIdempotent: 'taking an approval back twice leaves it gone; the second answers that it is already gone',
+      }),
+      route('POST /v1/mcp/trust/narrow', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.trustChange),
+        guard: { none: 'the approval id and the scope it is narrowed to; no command, address or value' },
+        naturallyIdempotent: 'narrowing to a scope it already is refuses; it never widens',
       }),
 
       // ── on/off for one row, per ferret or per project (REG-W1): a setting of the fleet, so fleet.configure ───────────
@@ -411,7 +442,7 @@ export default definePlugin({
       MCP_PAYLOADS_STATE,
       MCP_EVENING_STATE,
     ],
-    config: [MCP_CONFIG, MCP_WRAPPER_CONFIG],
+    config: [MCP_CONFIG, MCP_TRUST_CONFIG, MCP_WRAPPER_CONFIG],
     readModels: MCP_READ_MODELS,
     publishes: [McpSignInChanged, McpServerAdded],
     // A ferret that ended no longer holds a wrapper credential.
@@ -442,7 +473,7 @@ export default definePlugin({
     // `mcp-sign-in` resolver (`daemon/lib/reach.ts`). A check reaches the same hosts.
     network: [{ resolver: 'mcp-sign-in' }],
     // A check's stdio command: the one being checked, while it is checked (`mcp-check`).
-    spawn: [{ resolver: 'mcp-check' }, '$daemon'],
+    spawn: [{ resolver: 'mcp-check' }, 'git', '$daemon'],
     // A check starts a command for a runtime: the secrets that runtime's profile references may go into that one child
     // (`VaultApi.childEnvironmentForRuntime`), and nothing else beyond this plugin's own server entries.
     profileSecrets: true,

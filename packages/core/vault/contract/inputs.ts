@@ -14,6 +14,7 @@ export const INPUT_DEFAULT_EXPIRY_SECONDS = 600;
 export const INPUT_MAX_EXPIRY_SECONDS = 3_600;
 export const INPUT_DEFAULT_REDACTION_SECONDS = 600;
 export const INPUT_MAX_REDACTION_SECONDS = 3_600;
+/** The ceiling of a card's lock seconds and the unsubmitted-password clear window. It is not a read barrier: nothing is quarantined after an answer. */
 export const INPUT_QUARANTINE_SECONDS = 120;
 /** Submitted browser grant-field cleanup deadline; terminal/unsubmitted windows stay independent. */
 export const INPUT_BROWSER_HOLD_SECONDS = 5;
@@ -142,34 +143,6 @@ export const InputRaiseSchema = z
       context.addIssue({ code: 'custom', path: ['fields'], message: 'each field needs its own id' });
   });
 export type InputRaise = z.infer<typeof InputRaiseSchema>;
-
-/** One line of `state/vault/holds.jsonl`: evidence of a hold, never a value (today's quarantine events). */
-export const HoldEvidenceSchema = z.strictObject({
-  format: z.literal(1),
-  /** Durable ownership: holds survive a missing or damaged mutable request record. */
-  ferret: z.string().min(1).max(128),
-  hold: z.string().min(1).max(128),
-  names: z.array(z.string().min(1).max(128)).min(1).max(32),
-  unresolved: z.boolean().optional(),
-  at: InstantSchema,
-  target: z.strictObject({ kind: z.string().min(1).max(32), key: z.string().min(1).max(128) }),
-  event: z.enum(['began', 'ended', 'revealed']),
-  request: InputRequestIdSchema.optional(),
-  until: InstantSchema.optional(),
-  reason: InputHoldReasonSchema.optional(),
-});
-export type HoldEvidence = z.infer<typeof HoldEvidenceSchema>;
-
-export const HoldsFile = defineState({
-  name: 'holds',
-  path: 'holds.jsonl',
-  store: 'jsonl',
-  format: 1,
-  schema: HoldEvidenceSchema,
-  mode: 0o600,
-  // Evidence is never rewritten (§9.3): a format change here waits for a major release, not for an upgrade step.
-  upgrade: { none: 'hold evidence is never rewritten; its format changes only in a major release' },
-});
 
 /** `state/vault/input-requests/<id>.json`: the request without any value (values are RAM only). */
 export const InputRequestRecordSchema = z.strictObject({

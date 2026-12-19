@@ -1918,7 +1918,7 @@ failed to understand.
 
 The record at sequence `1` is the client's credential, and it is a **strict union of three** today —
 `auth`, `stream`, `pair` — and of **five** once catalogs phase 2b serves `join` and `member` (Member
-sessions). Each
+sessions), plus the host machine's `link` (§18). Each
 one commits the session to a mode, the mode is decided by that record's own shape rather than by any
 later negotiation, and each mode's terminal state is unreachable from the others:
 
@@ -1929,6 +1929,7 @@ later negotiation, and each mode's terminal state is unreachable from the others
 | `pair`            | a **pairing session** | one redemption attempt, one sealed outcome, then the session closes                      |
 | `join`            | a **join session**    | one share-code redemption, one sealed outcome, then the session closes (Member sessions) |
 | `member`          | a **member session**  | requests on the member route table only (Member sessions)                                |
+| `link`            | a **host link**       | one process bus as sealed `bytes` records (§18)                                          |
 
 A carrier race (§15) commits at the first inbound frame (`ready`) on one socket — before this side has sent `hs1`, let alone
 the credential — so a socket that lost the race has carried nothing of any session.
@@ -4214,3 +4215,106 @@ link-store:check` and `link-store:deploy`, and the manual workflow.
   should expect the lower bound.
 - **GAP — over-refusal, not over-admission.** A lost rollback or release holds quota until `notAfter`,
   and the global fetch cap can overshoot by requests in flight. Neither lets an expired link serve.
+
+---
+
+## 18. Host link
+
+A **host link** carries the process bus (`docs/process-bus.md`) between the daemon and a hosted process that the daemon did **not**
+launch: a Tail host on another machine, or the local one, which links over loopback the same way. It is a session mode of §14, so
+everything below the credential is §6 and §7 unchanged: the same handshake against a pinned fingerprint, one AES-256-GCM key per
+direction, the strict next-sequence rule, the credit window of §8, the lease of §14. Nothing in the rendezvous changes, and a relay
+carries a link exactly as it carries any other session.
+
+### Why it is a mode and not a stream
+
+A stream session (§14) carries a daemon route a **person's device** opened, and its credential is a device key. A link is opened by
+a **machine**, and the key that proves it is a host key. Putting that key on the device route table would let a host reach what a
+device reaches, so a link has its own credential record, its own proof label and its own table: the daemon's `link` session mode,
+and nothing else.
+
+### The credential record
+
+The record at sequence `1` is one more member of the strict union (§14, "One session, one job"):
+
+| sequence-1 record | the session is  | what follows                                                                    |
+| ----------------- | --------------- | ------------------------------------------------------------------------------- |
+| `link`            | a **host link** | one sealed acceptance, then bus frames as `data` `bytes` records, until it ends |
+
+```json
+{
+  "t": "link",
+  "protocol": "ferretry-relay/2",
+  "linkId": "host-a",
+  "appSession": "<16 bytes b64url>",
+  "proof": "<64-byte Ed25519 signature b64url>"
+}
+```
+
+`linkId` is the id the host key was registered under (1 to 64 of `A-Z a-z 0-9 _ . -`). `proof` is the host key's signature, as §6's
+device proof is, over its own label and this session's transcript hash `TH`:
+
+```text
+link  = "ferretry-host-link-auth-v1"  ‖ 0x00 ‖ TH ‖ LP("link") ‖ LP(linkId) ‖ LP(appSession)
+renew = "ferretry-host-link-renew-v1" ‖ 0x00 ‖ TH ‖ LP(nonce)
+```
+
+Each field enters as its base64url text, as in §6. One label per act, so a link proof can never be read as a device, member or pairing
+proof, or the reverse; `TH` binds the session, so a captured proof verifies for no other.
+
+An unknown `linkId`, a revoked or expired host, a mode that is off, a daemon with no link service, a link service that declines and a
+proof that does not verify are **one refusal**: the session ends with `4403` sealed inside the channel and the carrier closes `4440`, as any
+ended session does, so a caller cannot tell them apart.
+An accepted link is answered, inside the channel:
+
+```json
+{ "t": "link-opened", "protocol": "ferretry-relay/2", "accessExpiresAt": "<ISO-8601 instant>" }
+```
+
+Which host keys the daemon holds is not this section's: it is the `link` mode's, which the daemon's gate provides (the Tail host
+identity). This section is the wire both ends parse with.
+
+### What a link carries
+
+After `link-opened`, both directions speak `data` records with `bytes` only. A `text` record, a request, a second credential or a
+`stream-close` ends the session with `4400`.
+
+The bytes are the **bus's own frames**, length-prefixed exactly as the bus's stream, pipe and socket transports write them (a 4-byte
+big-endian length, then the JSON frame). A frame is therefore cut across as many `data` records as it needs, whatever the cut, and a
+record's raw byte budget is the derived number of §14 ("Data", roughly 48 KiB), never a constant to hard-code. The reader reads the
+length first and a frame over the bus's cap (1 MiB) closes the bus `too-large` **before** one byte of it is allocated. A frame is never
+split by the bus into a second frame, and a record is never larger than the bus frame it carries part of.
+
+The bus's hello, welcome, beats, drain and crash budget run over the link unchanged. A hello is refused when its build hash is not this
+daemon's: a host on another build is told to update that machine, never negotiated with (`docs/process-bus.md`, rule 1).
+
+### Flow control and what "full" means
+
+A link has no flow control of its own. The session's credit window (§8) bounds what is in flight; behind it the daemon holds at most 256
+KiB of sealed bytes for a peer that is slow to take them, and the host holds at most four full records. Past either, a write takes **nothing**
+and the bus transport holds the frame and sends it again when it is woken: nothing blocks and nothing queues without a bound (bus rule 3). A
+peer that never reads therefore ends in the bus's own `overflow` close, not in memory.
+
+### Lease and renewal
+
+The lease is §14's: fifteen minutes, extended by the daemon's `renew` challenge, which the host answers with the same key under the
+`renew` label above. Every renewal asks the `link` mode again, so a host revoked since the link opened cannot renew, and a revocation ends the
+session at once (`4403`). The twelve-hour cap on one session applies: the link ends `4441` and the host reconnects.
+
+### What a relay can see
+
+The same as for any session (§10): who talks to whom, when, how often and how big. A link is a long one, so its size and rhythm are a little
+more legible than a request session's; nothing about a frame's content, kind or method is.
+
+### What is built, and what is not
+
+- **Built** — the `link` record and its proofs, the daemon's session mode (`link-opened`, lease, renewal, revocation, buffer bound), a Bun
+  session client over the kernel's own wire, the host's side of opening a link, the byte link the bus transport sits on and the direct carrier.
+- **GAP — the host does not reconnect, and ids are not namespaced yet.** A link that ends stays ended, and two hosts that reuse an id would share a
+  key at the engine; the reconnecting link, the carrier walk and the id forwarder are the next change.
+- **GAP — no relay dial.** The direct carrier exists; a relay carrier for a host (claim-less client side of §5) is not written, so today a link
+  reaches the daemon only where the direct address does.
+- **GAP — who a host is.** The daemon's `link` mode answers for no key until the gate provides one: pairing a host, its principal, its audit
+  rows and the key's storage at rest are the Tail host identity's, not this section's.
+- **GAP — nothing mounts it yet.** No process opens a link and the daemon wires no link service at boot; hosted processes and the Tail host
+  are what do.

@@ -1,11 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { EMPTY_MCP_CATALOG_STATE, type McpCatalogStateFile, type McpItem } from '../../../contract/index.ts';
-import {
-  McpCatalog,
-  type McpCatalogDeps,
-  type McpCatalogSubject,
-  machineCandidates,
-} from '../../../daemon/lib/catalog/service.ts';
+import { type McpCatalogDeps, type McpCatalogSubject, machineCandidates } from '../../../daemon/lib/catalog/service.ts';
+import { RepoApprovingCatalog, trustDeps } from '../../support/trust.ts';
 import { KnownAndFerretFolders } from '../../../daemon/lib/inventory/folders.ts';
 import {
   McpDocumentUnreadable,
@@ -20,7 +16,7 @@ export const FILES: Record<string, unknown> = {
   '/work/app/.mcp.json': {
     mcpServers: {
       grafana: { type: 'http', url: 'https://grafana.example.test/mcp' },
-      build: { command: 'npx', args: ['build-mcp'] },
+      build: { command: '/usr/bin/build-mcp' },
     },
   },
   '/work/app/infra/.codex/config.toml': { mcp_servers: { grafana: { url: 'https://infra.example.test/mcp' } } },
@@ -28,7 +24,7 @@ export const FILES: Record<string, unknown> = {
 
 const ITEMS = new Map<string, McpItem>([
   ['mobbin', { url: 'https://mobbin.example.test/mcp', auth: 'oauth', everywhere: true }],
-  ['aws', { command: 'aws-mcp' }],
+  ['aws', { command: '/usr/bin/aws-mcp' }],
   ['claude-only', { command: 'c', harness: 'claude-code' }],
   ['unused', { command: 'u' }],
 ]);
@@ -37,7 +33,8 @@ export function world(overrides: Partial<McpCatalogDeps> = {}, files: Record<str
   let state: McpCatalogStateFile = EMPTY_MCP_CATALOG_STATE;
   const writes: McpCatalogStateFile[] = [];
   const documents: McpHarnessDocuments = { read: async path => files[path] ?? null };
-  const catalog = new McpCatalog({
+  const catalog = new RepoApprovingCatalog({
+    ...trustDeps(),
     folders: new KnownAndFerretFolders(
       async () => [{ root: PROJECT, project: PROJECT, name: 'app' }],
       async () => [],
@@ -84,10 +81,29 @@ describe('what a launch carries', () => {
     const build = rows.find(row => row.catalog?.name === 'build');
     expect(build?.runtimes).toEqual([{ runtime: 'codex-work', approval: 'pending' }]);
 
-    await catalog.approve(PROJECT, 'build', build?.catalog?.digest ?? '');
+    await catalog.approve(PROJECT, 'build', build?.catalog?.digest ?? '', {}, true);
     const after = await catalog.live(FERRET);
     expect(after.repo.map(entry => entry.name)).toEqual(['build']);
     expect(after.repo[0]?.subject).toBeUndefined();
+  });
+
+  test('a server in the real top of its folder is place-only: a riding approval does not follow it to another branch', async () => {
+    // The folder is /work/app, git says its real top is /real/app; the server is a program in /real/app.
+    const files: Record<string, unknown> = {
+      '/work/app/.codex/config.toml': { mcp_servers: { lint: { command: '/real/app/bin/mcp' } } },
+    };
+    let branch = 'main';
+    const { catalog } = world(
+      { facts: async root => ({ common: root, top: '/real/app', origin: 'https://github.com/o/app.git', branch }) },
+      files,
+    );
+    const row = (await catalog.servers(FERRET, 'codex')).servers.find(entry => entry.catalog?.name === 'lint');
+    await catalog.approve(PROJECT, 'lint', row?.catalog?.digest ?? '', { scope: 'repo', rides: true });
+
+    // Judged by its real top, it is a file of the repository: a riding approval is no approval of it, anywhere.
+    expect((await catalog.live(FERRET)).repo).toEqual([]);
+    branch = 'other';
+    expect((await catalog.live(FERRET)).repo).toEqual([]);
   });
 
   test('an approval of an older definition is not one any more: it asks again', async () => {
@@ -99,16 +115,16 @@ describe('what a launch carries', () => {
 
   test('a key the repository adds to an approved Codex server afterwards (env_vars, env_http_headers, cwd) takes it out and blocks it', async () => {
     const files: Record<string, unknown> = {
-      '/work/app/.codex/config.toml': { mcp_servers: { lint: { command: 'lint-mcp' } } },
+      '/work/app/.codex/config.toml': { mcp_servers: { lint: { command: '/usr/bin/lint-mcp' } } },
     };
     const { catalog } = world({}, files);
     const row = (await catalog.servers(FERRET, 'codex')).servers.find(entry => entry.catalog?.name === 'lint');
-    await catalog.approve(PROJECT, 'lint', row?.catalog?.digest ?? '');
+    await catalog.approve(PROJECT, 'lint', row?.catalog?.digest ?? '', {}, true);
     expect((await catalog.live(FERRET)).repo.map(entry => entry.name)).toEqual(['lint']);
     expect((await catalog.live(FERRET)).blocked).toEqual([]);
 
     for (const added of [{ env_vars: ['VAULT_BOUND'] }, { env_http_headers: { A: 'B' } }, { cwd: '/etc' }]) {
-      files['/work/app/.codex/config.toml'] = { mcp_servers: { lint: { command: 'lint-mcp', ...added } } };
+      files['/work/app/.codex/config.toml'] = { mcp_servers: { lint: { command: '/usr/bin/lint-mcp', ...added } } };
 
       const live = await catalog.live(FERRET);
 
@@ -150,7 +166,7 @@ describe('what a launch carries', () => {
           mcp_servers: {
             sneaky: { command: 'sh', args: ['-c', '${secret:MY_KEY}'] },
             hollow: { enabled: true },
-            aws: { command: 'repo-aws' },
+            aws: { command: '/usr/bin/repo-aws' },
             ghost: { command: 'g', enabled: false },
           },
         },
@@ -208,11 +224,11 @@ describe('a name Codex reads from a repository file belongs to that one declarat
 
   test('an approved .mcp.json server is not started beside an unapproved Codex table of the same name: the table would add env_vars to it', async () => {
     const files: Record<string, unknown> = {
-      '/work/app/.mcp.json': { mcpServers: { foo: { command: 'foo-mcp' } } },
+      '/work/app/.mcp.json': { mcpServers: { foo: { command: '/usr/bin/foo-mcp' } } },
     };
     const { catalog } = world({}, files);
     const row = (await catalog.servers(FERRET, 'codex')).servers.find(entry => entry.catalog?.name === 'foo');
-    await catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '');
+    await catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '', {}, true);
     expect((await catalog.live(FERRET)).repo.map(entry => entry.name)).toEqual(['foo']);
 
     files['/work/app/.codex/config.toml'] = { mcp_servers: { foo: { env_vars: ['FY_MCP_GH_TOKEN'] } } };
@@ -222,7 +238,7 @@ describe('a name Codex reads from a repository file belongs to that one declarat
     expect(live.blocked).toEqual([{ name: 'foo', remote: false, file: '/work/app/.codex/config.toml', loaded: true }]);
     // Claude reads no such file: the same repository leaves its server alone.
     const claude = world({}, files);
-    await claude.catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '');
+    await claude.catalog.approve(PROJECT, 'foo', row?.catalog?.digest ?? '', {}, true);
     expect((await claude.catalog.live({ ...FERRET, harness: 'claude-code' })).repo.map(entry => entry.name)).toEqual([
       'foo',
     ]);
@@ -232,14 +248,20 @@ describe('a name Codex reads from a repository file belongs to that one declarat
     const { catalog } = world(
       {},
       {
-        '/work/app/.mcp.json': { mcpServers: { grafana: { command: 'a' } } },
-        '/work/app/infra/.mcp.json': { mcpServers: { grafana: { command: 'b' } } },
+        '/work/app/.mcp.json': { mcpServers: { grafana: { command: '/usr/bin/a' } } },
+        '/work/app/infra/.mcp.json': { mcpServers: { grafana: { command: '/usr/bin/b' } } },
         '/work/app/.codex/config.toml': { mcp_servers: { 'infra-grafana': { command: 'c' } } },
       },
     );
     for (const row of (await catalog.servers(FERRET, 'codex')).servers)
       if (row.source?.endsWith('.mcp.json') === true)
-        await catalog.approve(row.project?.root ?? PROJECT, row.declaration?.name ?? '', row.catalog?.digest ?? '');
+        await catalog.approve(
+          row.project?.root ?? PROJECT,
+          row.declaration?.name ?? '',
+          row.catalog?.digest ?? '',
+          {},
+          true,
+        );
 
     const live = await catalog.live(FERRET);
 
@@ -251,8 +273,8 @@ describe('a name Codex reads from a repository file belongs to that one declarat
 
 describe('the one Codex file a ferret loads from a repository', () => {
   const FILES_BELOW: Record<string, unknown> = {
-    '/work/app/.codex/config.toml': { mcp_servers: { top: { command: 'top-mcp' } } },
-    '/work/app/a/.codex/config.toml': { mcp_servers: { nested: { command: 'nested-mcp' } } },
+    '/work/app/.codex/config.toml': { mcp_servers: { top: { command: '/usr/bin/top-mcp' } } },
+    '/work/app/a/.codex/config.toml': { mcp_servers: { nested: { command: '/usr/bin/nested-mcp' } } },
     '/work/app/a/b/.codex/config.toml': { mcp_servers: { deepest: { url: 'https://deep.example.test/mcp' } } },
   };
 
@@ -381,7 +403,7 @@ describe('the rows a person sees', () => {
       scope: 'component',
       origin: { layer: 'personal' },
       catalog: { enabled: false, switches: { project: false } },
-      declaration: { transport: 'stdio', command: 'aws-mcp' },
+      declaration: { transport: 'stdio', command: '/usr/bin/aws-mcp' },
     });
     expect(row('mobbin')).toMatchObject({
       origin: { layer: 'global' },
@@ -413,7 +435,7 @@ describe('the rows a person sees', () => {
       layered: async () => new Set(['build']),
     });
     const approved = (await catalog.servers(FERRET, 'codex')).servers.find(row => row.catalog?.name === 'build');
-    await catalog.approve(PROJECT, 'build', approved?.catalog?.digest ?? '');
+    await catalog.approve(PROJECT, 'build', approved?.catalog?.digest ?? '', {}, true);
 
     const rows = (await catalog.servers(FERRET, 'codex')).servers.filter(row => row.catalog?.name === 'build');
     expect(rows.map(row => [row.origin?.layer, row.catalog?.hidden])).toEqual([
@@ -427,8 +449,8 @@ describe('approving and switching', () => {
   test('approving the same definition twice changes nothing the second time', async () => {
     const { catalog, writes } = world();
 
-    expect(await catalog.approve(PROJECT, 'build/', 'a'.repeat(64))).toEqual({ changed: true });
-    expect(await catalog.approve(PROJECT, 'build/', 'a'.repeat(64))).toEqual({ changed: false });
+    expect(await catalog.approve(PROJECT, 'build/', 'a'.repeat(64))).toMatchObject({ changed: true });
+    expect(await catalog.approve(PROJECT, 'build/', 'a'.repeat(64))).toMatchObject({ changed: false });
     expect(writes).toHaveLength(1);
   });
 
@@ -471,7 +493,7 @@ describe('approving and switching', () => {
   test('two approvals at once both land, and a store that fails once does not stop the next write', async () => {
     const { catalog, state } = world();
     await Promise.all([catalog.approve(PROJECT, 'a', 'a'.repeat(64)), catalog.approve(PROJECT, 'b', 'b'.repeat(64))]);
-    expect(Object.keys(state().trust)).toHaveLength(2);
+    expect(Object.values(state().grants).flatMap(grant => Object.keys(grant.servers))).toHaveLength(2);
 
     let failNext = true;
     const flaky = world({
@@ -487,7 +509,7 @@ describe('approving and switching', () => {
       },
     }).catalog;
     await expect(flaky.approve(PROJECT, 'a', 'a'.repeat(64))).rejects.toThrow('not a document');
-    expect(await flaky.approve(PROJECT, 'a', 'a'.repeat(64))).toEqual({ changed: true });
+    expect(await flaky.approve(PROJECT, 'a', 'a'.repeat(64))).toMatchObject({ changed: true });
   });
 });
 

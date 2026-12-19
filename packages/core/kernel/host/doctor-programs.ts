@@ -1,4 +1,6 @@
 import type { DoctorFinding } from '../contract/kernel.ts';
+import { type CoreDumpState, readCoreDumpState } from './adapters/core-dumps.ts';
+import { coreDumpLine } from './core-dump-line.ts';
 import type { DoctorLine } from './host.ts';
 
 /**
@@ -16,6 +18,8 @@ export interface ProgramFacts {
   readonly platform: string;
   /** The client binary's name (`fy`), for the sentences that name a command. */
   readonly binary: string;
+  /** What the kernel says about core dumps now (adapters/core-dumps.ts); absent: the real read of this process. */
+  readonly coreDumps?: () => CoreDumpState;
 }
 
 type Requirement = NonNullable<DoctorFinding['requirement']>;
@@ -100,5 +104,6 @@ export async function hostProgramLines(facts: ProgramFacts): Promise<readonly Do
       'optional',
       "The board's GitHub watcher cannot read PR state, link PRs or find releases; tasks keep their PR state unknown.",
     ),
+    coreDumpLine((facts.coreDumps ?? readCoreDumpState)()),
   ];
 }

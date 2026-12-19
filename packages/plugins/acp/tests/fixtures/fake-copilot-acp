@@ -1,0 +1,5 @@
+#!/usr/bin/env bash
+# A stand-in for `copilot --acp`: it takes only the flag mode and its few options, as the runner's `cli-flag-acp` shape allows, then runs the fake ACP agent.
+set -euo pipefail
+[[ ${1:-} == --acp ]] || { echo "not the ACP flag mode" >&2; exit 2; }
+exec bun "$(dirname "$0")/fake-acp-agent.ts"

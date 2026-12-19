@@ -7,7 +7,6 @@ import { definePlugin, renderer, route, settingsTab, tool, verb } from '@ferretr
 import {
   ChildEnvironmentPort,
   HoldsChanged,
-  HoldsFile,
   InputAnswersCursorFile,
   InputHoldsPort,
   InputPhoneApprovals,
@@ -96,18 +95,6 @@ export default definePlugin({
       route('POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver', {
         naturallyIdempotent:
           "deliveries are keyed on the body's deliveryId: a repeat returns the first delivery and types nothing again",
-        ...INPUT_PERSON,
-        capability: INPUT_USE_TERMINAL,
-        audit: INPUT_BY_SERVICE,
-      }),
-      route('GET /v1/ferrets/:ferretId/input-quarantines', {
-        ...INPUT_PERSON,
-        capability: INPUT_USE_TERMINAL,
-        audit: INPUT_READ,
-      }),
-      route('POST /v1/ferrets/:ferretId/input-quarantines/:key/end', {
-        naturallyIdempotent:
-          'ending a quarantine that is already ended is refused (not quarantined) and changes nothing',
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_BY_SERVICE,
@@ -258,7 +245,7 @@ export default definePlugin({
   data: {
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast Gate, Asks and Ferrets use for a typed config def
     config: [VaultConfigFile as ConfigDef<any>],
-    state: [VaultFile, VaultKeyFile, MintsFile, HoldsFile, InputRequestFiles, InputAnswersCursorFile, ScriptRecordFile],
+    state: [VaultFile, VaultKeyFile, MintsFile, InputRequestFiles, InputAnswersCursorFile, ScriptRecordFile],
     publishes: [SecretsChanged, HoldsChanged],
     subscribes: [AsksChangedV2, AskAnsweredV2, FerretsChanged],
   },

@@ -84,14 +84,14 @@ let coldAsk: { readonly daemon: string; readonly ask: string } | 'none' | undefi
 
 /**
  * The ask a notification named by opening the app COLD: with no window open the worker opens the routed address itself
- * (`/d/<machine>/…/chat?ask=A7`), so no tap is ever told to the page (`notificationOpened` only hears a running app).
+ * (`/d/<machine>?ask=A7` for a Request, `/d/<machine>/…/chat?ask=A7` for an agenda ask), so no tap is ever told to the page (`notificationOpened` only hears a running app).
  * Read once, the first time any machine's host mounts, and handed only to the machine the address names. It is taken
  * out of the address the moment it is handed over, so a reload or a copied link does not open the card again.
  */
 export function takeColdAsk(daemon: string): string | undefined {
   if (coldAsk === undefined) {
     const place = typeof window === 'undefined' ? undefined : window.location;
-    const named = place === undefined ? null : /(?:^|\/)d\/([^/]+)\//u.exec(place.pathname)?.[1];
+    const named = place === undefined ? null : /(?:^|\/)d\/([^/]+)(?:\/|$)/u.exec(place.pathname)?.[1];
     const ask = place === undefined ? undefined : askFromUrl(place.href);
     let machine: string | undefined;
     try {
