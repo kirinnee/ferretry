@@ -56,6 +56,29 @@ describe('D2 #12 Board talks to ferrets through Conversation', () => {
   });
 });
 
+describe('a ferret that started, changed or STOPPED wakes the planner at once (a freed slot)', () => {
+  const kicks = async (hook: string, payload: unknown): Promise<number> => {
+    const world = await boot();
+    const job = world.jobs.get('board-work-plan') as { run: (signal: AbortSignal) => Promise<void> };
+    let ran = 0;
+    const real = job.run;
+    job.run = async signal => {
+      ran += 1;
+      await real(signal);
+    };
+    await world.observe(hook, payload);
+    await world.host.settle();
+    return ran;
+  };
+
+  test('ferret.changed with change: stopped kicks the plan job, as a start does', async () => {
+    expect(await kicks('ferret.changed', { ferret: 'f1', state: 'stopped', change: 'stopped' })).toBe(1);
+    expect(
+      await kicks('ferret.started', { ferret: 'f1', name: 'f1', role: 'lead', folder: '/work', by: 'owner' }),
+    ).toBe(1);
+  });
+});
+
 describe('ferret.started makes the started ferret’s card (today’s SessionCards)', () => {
   test('a ferret started with a brief on a board that is on gets its card: the brief its ask, the ferret its holder', async () => {
     const world = await boot();

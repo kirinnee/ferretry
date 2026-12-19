@@ -75,6 +75,18 @@ export interface BoardWrite<T> {
 export type BoardScope = 'all' | 'open';
 
 /**
+ * What a write that rests on a picture of the whole board carries (Work wiring E5), tested by the commit itself:
+ * - `revision`: the board's ONE change counter as the decision read it. The commit holds only while the board is still at it
+ *   (any other commit in between makes it a `version-conflict` and nothing is written): one predicate inside the worker's
+ *   transaction, whatever the decision read.
+ * - `committed`: told the counter the commit left the board at, so a caller's NEXT guarded write can stand on it.
+ */
+export interface WriteGuard {
+  readonly revision?: number;
+  readonly committed?: (revision: number) => void;
+}
+
+/**
  * A write's request: who asked, the id they sent and a digest of what they asked. The same caller, id and digest
  * answers the first write's stored answer and writes nothing (`decide` is not run again); the same id with another
  * digest is refused. The stored answer is small — the card id and the version it reached — never the card.
@@ -191,6 +203,11 @@ export interface BoardStore {
     ferrets: readonly string[],
     page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
   ): Promise<TaskPage<TaskId>>;
+  /**
+   * One Work task per named ferret that is ASSIGNED any, closed, dropped or archived ones included (the roster read: a ferret holds
+   * its slot until it stops, whatever became of its task). Assignee-only, one probe per ferret, and never a partial answer.
+   */
+  workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]>;
   /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
   laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
   /** How many of those cards are snoozed (and so read as Parked) as of `nowMs`, by the lane each is stored in. */
@@ -208,8 +225,18 @@ export interface BoardStore {
    * create (the same stamp) answers the first one's id and makes no second card and burns no second id.
    */
   create<T>(kind: TaskKind, make: (id: TaskId) => Promise<BoardWrite<T>>, stamp?: WriteStamp): Promise<BoardCreated<T>>;
-  /** One task's read-decide-write, inside that task's serial section. `current` is undefined for a new id. */
-  write<T>(id: TaskId, decide: (current: Task | undefined) => Promise<BoardWrite<T>>, stamp?: WriteStamp): Promise<T>;
+  /**
+   * One task's read-decide-write, inside that task's serial section. `current` is undefined for a new id.
+   *
+   * `guard` carries what the decision read BESIDES its own task, as evidence the commit tests: see {@link WriteGuard}. A
+   * guard that no longer holds makes the write `version-conflict` and nothing is written.
+   */
+  write<T>(
+    id: TaskId,
+    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+    stamp?: WriteStamp,
+    guard?: WriteGuard,
+  ): Promise<T>;
   /** Leases up to `limit` effects that are due. */
   claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]>;
   /** The effect was delivered: forget it. */

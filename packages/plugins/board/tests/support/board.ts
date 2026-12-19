@@ -39,6 +39,7 @@ import {
   type LeasedBoardEffect,
   BoardError,
   type BoardStore,
+  type WriteGuard,
   type WriteStamp,
   type BoardWrite,
   type DoneNotice,
@@ -418,6 +419,15 @@ export class MemoryBoardStore implements BoardStore {
     );
   }
 
+  async workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]> {
+    return [...new Set(ferrets)].flatMap(ferret => {
+      const held = [...this.cards.values()]
+        .filter(task => task.assignee === ferret && task.work !== undefined)
+        .sort((left, right) => left.id.localeCompare(right.id))[0];
+      return held === undefined ? [] : [held];
+    });
+  }
+
   private byId(tasks: readonly Task[], page: { readonly limit: number; readonly after?: TaskId }): TaskPage<TaskId> {
     const ordered = [...tasks].sort((left, right) => left.id.localeCompare(right.id));
     const rest =
@@ -545,18 +555,22 @@ export class MemoryBoardStore implements BoardStore {
     id: TaskId,
     decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
+    guard: WriteGuard = {},
   ): Promise<T> {
     if (stamp !== undefined && (await this.answered(stamp)) !== undefined) {
       stamp.onReplay?.();
       return undefined as T;
     }
     const decision = await decide(this.cards.get(id));
+    if (decision.task !== null && guard.revision !== undefined && guard.revision !== this.feed.length)
+      throw new BoardError('version-conflict', 'the board moved after the decision read it');
     if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
     if (decision.task !== null) {
       this.cards.set(id, decision.task);
       this.writes.push(decision.task);
       this.mark(id);
       this.enqueue(decision.effects);
+      guard.committed?.(this.feed.length);
     }
     return decision.result;
   }

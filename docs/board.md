@@ -1569,6 +1569,128 @@ its Work facts, any other from the category of its lane). A task with an open bl
   as `fy task depend <id> <task> --until <k>`; without it, a block on the world), `fy task unblock <id> --kind <k> [--on <task>]`.
   One open block of a kind per task on the world. With no `--kind` the old external wait is untouched.
 
+## The scheduler: who would run, who waits (Work wiring E5)
+
+The board looks at its Work tasks every 30 seconds, and at once on any board write or ferret start or stop, and asks the
+scheduler who could run. **This build starts nothing.** The plan is written down and shown (`fy board plan`,
+`GET /v1/board/work/plan`), so it can be watched on a real board before a ferret is ever started from it (that is the next Work
+piece). Two things ARE written onto the tasks, both only by this job:
+
+**Deadline sweep.** Before any planning read, the same job reads the open Work rows once and fails each overdue task in triage, discovery, spec, plans, work or stalled (whatever its resume target). Built, proven, done, parked, failed, dropped and superseded tasks stay unchanged. Each independent write rechecks the current row and its deadline, uses the shared move table without requiring triage, and records `Deadline <deadline> passed; failed as of <now>.` A finished task or postponed deadline is skipped; one write error is reported and the sweep continues. Roster, asks, lanes, holdings and spend cannot delay these commits. The stage route still refuses `failed`.
+
+**An overdue task plans nothing.** The plan still reads each task's deadline: the scheduler (Part D) owns "an overdue row plans nothing" and lists the task in `plan.failed` (`deadline passed`), so a task past its deadline is never assigned, stalled or resumed, even when the sweep's fail was refused or the deadline lapsed between the sweep's clock and the planner's. The planner writes no fail. A stall or a resume also re-checks the CURRENT row at write time and refuses an overdue one. **The preview IS the tick**, run with a recording instead of a store (`GET /v1/board/work/plan`, `fy board plan`): the same pipeline (the deadline sweep, then the plan with its stalls and resumes) on the same clock and roster, its writes kept in memory and read back by the plan that follows, so it returns exactly the report the next tick would: the sweep's fails in `failed` (the plan then sees them as finished, so `plan.failed` lists only an overdue row the sweep did not fail), the stalls and resumes it would write in `stalled` and `resumed`, and the stalls it would leave under unknown spend in `kept`. `fy board plan` prints every one of those lists whether or not the capacity plan exists, and the capacity problem beside them (a plan that hides a fail or starts a task the tick keeps stalled would be a lie).
+
+- **`stalled`** when a ready task does not fit: the project or the machine is at capacity, or a spend limit would be passed. A note says
+  why (`waiting for a slot: project is at capacity (6 of 6 running)`). It keeps its place in the queue and returns to `work` the moment
+  it fits again, or is blocked (a stalled task is never held by anything but a slot). A late (overdue) stalled task is never resumed: the deadline sweep fails it. Waiting is not a fault. Only a stall that returns to
+  `work` is this job's to clear.
+
+**Stalls and resumes are reversible, so one counter guards them.** Each commits only while the board's ONE change counter (the `changes`
+sequence the worker bumps inside every board commit) still equals the counter its plan was read at: a single predicate, tested by the same transaction
+that stores the write, so any other commit in between (a block, a dependency, a drop, a started ferret's assignment) writes nothing. The board, the
+roster's holdings and that counter are one snapshot (read between two looks at the counter; a board that keeps changing is refused, `problem`: roster
+unknown). Writes in one pass are chained: each stands on the counter the one before left. A write the board moved under is reported ("the board
+changed under it") and the pass is planned again from the board as it now is, up to three passes a tick, then the next tick takes over. Nothing
+else guards them: a ferret that starts or stops, a lane file that is edited or a spend figure that moves between the read and the commit can at worst
+make a decision that the NEXT tick corrects (a task resumed into a slot a ferret has since taken is stalled again). The fails are written BEFORE the
+stalls and resumes and take no part in the counter; the board is then read again, at the counter they left, for the writes that do.
+
+**One project never stops the planner.** Lane sets are read ONE PROJECT AT A TIME. A damaged lane file, or a money figure the scheduler cannot
+hold (a spend figure from Usage that is no whole number of micro-dollars), leaves THAT project alone for the pass: nothing starts, stalls or
+resumes there, a dependency on one of its tasks waits (whatever kind of task it is, a lane-only legacy task included), a warning names the
+project once, and the report lists it (`closed`, with why; `fy board plan` prints it). **Left alone is never "its slots are free":** its running
+tasks still hold their slots in the project and machine ceilings, and the scheduler is told they are not preemptible (an input set, not a filter
+on the plan), so an emergency never takes a slot from a project the pass could not read. A lead of such a project holds its slot and **lends none of it**: it
+counts as working, so a helper of another project (an emergency under a parent reparented across projects) cannot ride on it, while a waiting lead of an
+open project lends its slot to the helpers of its own tree as before. A deadline is still the task's own fact: an overdue task fails there too. Every other project plans on.
+
+Both are idempotent: a second tick over the same board writes nothing, and a reason is a note written when the wait began, not on every
+tick. A stall or resume still requires a triage record; a missing record is reported. Deadline failures do not require triage. A task with no `work` block (an
+unmarked legacy task) is not in the plan.
+
+**What a task is to the scheduler** (`daemon/lib/work/to-scheduler.ts`, one pure mapping): its state is derived from its stage and is
+never `blocked` (the blocks themselves decide, so a stored flag cannot drift); an emergency flag on a finished task counts for nothing;
+a decision block waits on its ask (`ask:<ferret>/<id>`), so one question that gates several tasks is one decision; its topic is the one
+stored on the top task; its project has a capacity of its own or the default. A task is a parent only when a task of THIS machine names it
+(a parent reference to another machine's task, which may share the id, makes nothing here a parent). **ONE RULE: capacity is the LIVE FERRET ROSTER.** A slot is one live ferret (a session) working in the project. It
+counts from the roster of live ferrets, mapped to tasks to learn the project, never from tasks to assignees: a ferret assigned to two tasks
+holds ONE slot, and a ferret whose task was closed, failed, dropped, finished or even ARCHIVED still holds its slot until it stops. The open
+board shows every ferret assigned an open task; a live ferret it does not show stands in by one Work task it is assigned, read by assignee alone
+(`tasks_work_assignee`, one task per ferret PER PROJECT it holds Work in, archived and failed rows included), so a ferret that owns thousands of finished
+tasks costs nothing and cannot hide another's slot, and a ferret in two projects fills a slot in each. The pick of each representative and its row are
+ONE statement (one snapshot), so a reassignment between the two can never drop a live ferret from the roster; a roster of more than one statement
+(over 25 ferrets, or a read halved because it was too large) is answered only when the board's change counter did not move across all of them (else it
+is read again, and refused after three tries). The roster is read ONCE per tick and every
+capacity read (who holds a slot, who runs) comes from that one snapshot. A roster that cannot be read whole, or a ferret whose projects do not fit one
+bounded read (more than 64), makes capacity unknown for that tick: nothing is assigned, resumed or stalled (`problem`: roster unknown) and
+none of those is written; a deadline fail does not wait for capacity and is still written. The stage LABEL is separate: a task with a live assigned ferret reads as running whatever else is true, a spend outage included, so a
+stalled task a ferret was started on returns to `work` in the same tick. A long-lived lead assigned a finished task is a live ferret and holds one
+slot until it stops. A running task is never one an emergency may pause unless it is really running. A topic shared across projects counts as a new lead in each project (accepted,
+B14). A dependency cycle is refused when it is written (E4), so the plan has no cycle badge to show.
+
+**Capacity counts every ferret, from ONE occupancy list.** Each tick builds one list of `{ferret, task, project}` rows from the tick's ONE roster:
+every live ferret that works a task, that is the task's assignee (a lead or a helper, whatever state its task is in) and each live ferret of a round
+(the builder or fixer and the reviewers). The rounds are read from the board's own hook `board.round-roles` (Board declares it, Loops contributes it
+from the roles its round runner has not seen end; Board never imports Loops): the source is handed the roster and answers `{task, ferret, project}`
+rows for the role ferrets in it, never a bare count. The scheduler counts the DISTINCT ferrets of the list: a ferret in two projects counts once on the
+machine and once in each project, a ferret named by two sources, or by an assignment and a round, counts once. Then `usage(tree) = max(L, H + W)`: L
+the leads in the tree (two different ferrets are two leads), H the ferrets its helpers run, W the leads that are working. **A round ferret is a
+worker (weight 1, a helper) on a leaf or a parent alike; only the assignee of a parent is a lead that may lend its slot.** A task with ANY live
+holder in the list is running (a leaf or a parent, whatever its assignee's state), and a stalled task that holder works RESUMES even when spend is unknown
+(one fact, read by the plan, the stage label and the resume rule). **A holder of a closed or archived task counts** (placed in the project the hook's
+row names; fix-8: a live holder counts whatever state its project is in). **Capacity is UNKNOWN for the tick** (`problem`: nothing assigned,
+stalled or resumed; the weight never falls back to 1) only when a source throws or answers a row that is no `{task, ferret, project}`. Loops' own
+`concurrentRuns` stays an extra ceiling. Every end in `UNBUILT_ENDS` (failed, dropped, superseded) counts as finished, so an emergency flag on a
+failed ancestor lifts nothing. A stalled task that must STAY stalled (a spend limit applies, today's spend is unknown, and nobody works it) is read as
+absent before any task is assigned or paused for: it reserves no slot and nominates no victim.
+
+```yaml
+# config/board.yaml
+work:
+  capacity:
+    machine: { maxRunning: 12 } # usdPerDay: optional
+    defaultProject: { maxRunning: 6 } # every project without an entry holds this
+    projects:
+      <board project id>: { maxRunning: 4, usdPerDay: 10 }
+  minCostUsd: 0.5 # what a task is expected to cost, read only where a limit is set
+```
+
+**One bound on every money figure.** A spend limit and `minCostUsd` may be at most `MAX_USD_FIGURE` (1,000,000,000 USD; defined once in
+`contract/work-config.ts`, read by the schema and by the conversion to micros): the config refuses a larger figure with a sentence, so a figure the file
+accepts is always one the scheduler can hold, and sums of many figures stay exact.
+
+**Spend is unlimited by default.** `usdPerDay` is optional on the machine and on each project, and absent means no limit: it is never filled
+in with a number, Usage is not asked, and nothing stalls for money. Over a set limit the project's tasks stall with `spend limit: $X of
+$Y today` (X is what the day would hold once the task's cost is in); when the machine's and the project's are both passed, the lower
+limit is the one named. "Today" is the calendar day in the machine's own zone, as Usage reads it; a project's spend is the cost of the
+sessions whose folder is the project's folder or lies under `folder/` (never a sibling that only shares the prefix, such as `/work/p` and
+`/work/project2`), the machine's is every session's, and the cost is Usage's equivalent API
+cost (not a bill). **Money is whole micro-dollars from Usage to the scheduler** (the config's dollars are turned into micros once, at the
+mapping), so sums are exact and a total exactly at the limit is not over it (three tasks of $0.10 fit a $0.30 limit). A task's expected cost
+is `minCostUsd` while no per-task estimate exists. When Usage cannot say what was spent, the plan is made without that figure and says
+**spend unknown** (`spendUnread`): a stall under a limit that applies is KEPT, never cleared on a guess (`kept` in the report), while
+deadlines and capacity are still decided. Dispatch must refuse to start on it.
+
+**How the spend is read.** Board writes no Usage query. It asks ONE typed question per scope, `UsageApi.spentToday({ folders?, tz })`, and Usage
+answers whole micros (`{ micros, unpriced }`, `unpriced` the matched sessions with no cost, so `micros` is then a lower bound) or `{ unknown: reason }`
+(`packages/plugins/usage/contract/spend.ts`). **Usage owns the match**, in code and bounded (at most 64 folders, one pass over the rows, no grouped
+read and so no group cap): a session counts when its folder's path SEGMENTS start with the project's, so a sibling that shares a prefix, a folder
+holding `*`, `?` or a line break, and a hundred worktrees below it are all read exactly. **Unknown is never zero**: a Usage that is off, an answer of
+`unknown`, a project whose folder the Projects lookup cannot give (the port is absent or the project is not registered) are each `unread` for that
+scope, keep the last spend stall and say **spend unknown**. Zero is reserved for the Unfiled board, which deliberately has no folder. Every scope (the
+machine, each project) is read and fails on its own, and the report's `spendUnread` and `kept` follow the scope a task's limit applies to (the machine
+limit survives a project read error). A task a live ferret works is never kept: it runs.
+
+**Declared gap: Usage undercounts today's spend.** Usage's Insights hold one row per STOPPED ferret and put a session's whole cost on the day it
+was created, so `spentUsdToday` leaves out every running lead and helper, spend after midnight in an older session, and sessions it could not
+price. That is harmless while this job starts nothing; the job that starts ferrets (E6) must add the running sessions' live cost before it
+enforces a limit on this figure. The day is read in the host's zone; a zone set in Usage's own budget is a second owner of "the owner's day"
+that is not yet reconciled.
+
+**Who may loosen it** (docs/config-files.md): setting or lowering a limit, or lowering a cap, is a tightening and applies at once.
+Raising a cap, raising or removing a spend limit, or lowering `minCostUsd` is a loosening and is held until the owner confirms it; the tighter value
+stays in force meanwhile.
+
 ## Dependencies
 
 A task waits on another with `dependsOn`, stored on the dependent. `blocks` is the inverse and is derived, never
@@ -1779,6 +1901,7 @@ Every `fy task` verb takes `--session <id>` (act as that session instead of the 
 | `fy task skip "<why>"`                            | record that this work needs no task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task block` / `unblock`                       | mark or clear a block; `--kind`, `--on`, `--freed-by`, `--nudge` (Work block kinds)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `fy task depend` / `undepend`                     | add or remove a dependency; `--until <kind>`, `--freed-by`, `--override <why>` (owner)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `fy board plan`                                   | what the scheduler would start, pause or leave waiting now; reads only, `--json` ([The scheduler](#the-scheduler-who-would-run-who-waits-work-wiring-e5))                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 | `fy task merge-gate <pr-url>`                     | whether a PR may merge as far as the queue goes: exit 0 free, 1 a task it ships waits on another, 2 cannot tell ([Clashing claims](#clashing-claims-queue-the-later-task))                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | `fy task drop --reason`                           | drop a task                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 | `fy task reopen <id> --to <lane> --ask "<words>"` | reopen a finished task with the owner's new ask                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |

@@ -11,6 +11,7 @@ import {
   BoardProjectIdSchema,
   CardMoved,
   CardMoving,
+  RoundRoles,
   CardProgressToolInputSchema,
   TaskProgressToolInputSchema,
   type TaskView,
@@ -26,6 +27,9 @@ import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
 import { type BoardCaller, BoardError, BOARD_SWEEP_INTERVAL_MS } from './lib/board/index.ts';
 import { boardRoutes } from './routes/board.ts';
 import { findRoutes } from './routes/find.ts';
+import { workPlanRoutes } from './routes/work-plan.ts';
+import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
+import { workPlanner } from './work-wiring.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
 import { reraiseBoardError } from './routes/http.ts';
 
@@ -71,6 +75,8 @@ export default implementDaemon(manifest, {
       answers: stateOf('answers') as BoardDefs['answers'],
       config: manifest.data.config[0] as unknown as ConfigFileDef<BoardConfig>,
     };
+    // The planner is built after the world (it reads its store); a write before then has nothing to wake.
+    let kickPlanner = (): void => undefined;
     const world = assemble({
       kernel,
       asks: ctx.needs.asks,
@@ -84,6 +90,8 @@ export default implementDaemon(manifest, {
       product: 'ferretry',
       version: manifest.version,
       defs,
+      // Any board write wakes the planner: a freed block or a new task may let something start.
+      onChanged: () => kickPlanner(),
     });
     const { service } = world;
     // An owner's answer to an ask the board raised (a gate, a lane proposal) reaches the board BEFORE Asks marks it answered
@@ -132,6 +140,23 @@ export default implementDaemon(manifest, {
       projectOf: async ferret => await world.lanes.projectOf(ferret),
     };
 
+    // ── the planner: who would run, and who waits or failed (E5: it starts nothing) ─────────────────────────────
+    const planner = workPlanner({
+      kernel,
+      store: world.store,
+      service,
+      obligations: world.obligations,
+      ferrets: ctx.needs.ferrets,
+      machineId: () => machineIdOf(kernel),
+      config: () => kernel.config.file(defs.config),
+      usage: () => ctx.uses.usage.current(),
+      projects: () => ctx.uses.projects.current(),
+      // Loops (the round runner) contributes the live round ferrets through Board's own hook `board.round-roles`; Board never imports it.
+      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+      zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+    });
+    kickPlanner = () => kernel.jobs.kick(WORK_PLAN_JOB);
+
     // ── jobs: the sweep, the gates' reconcile, the GitHub watch ─────────────────────────────────────────────────
     kernel.jobs.add({
       id: 'board-sweep',
@@ -147,6 +172,13 @@ export default implementDaemon(manifest, {
       schedule: { onceAfterStart: true },
       run: async () => {
         world.kickSearchIndex();
+      },
+    });
+    kernel.jobs.add({
+      id: WORK_PLAN_JOB,
+      schedule: { every: milliseconds(WORK_PLAN_INTERVAL_MS) },
+      run: async () => {
+        await planner.tick();
       },
     });
     kernel.jobs.add({
@@ -199,6 +231,7 @@ export default implementDaemon(manifest, {
           history: (id, query) => world.find.history(id, query),
         }),
         ...lanes,
+        ...workPlanRoutes(planner),
       },
       tools: {
         task_progress: writeProgress,
@@ -233,9 +266,11 @@ export default implementDaemon(manifest, {
         // A ferret was archived (Ferrets, once CORE-21 emits it): its steps are archived with it.
         'ferret.changed': async payload => {
           await world.ferretArchived(payload);
+          kickPlanner();
         },
         'ferret.started': async payload => {
           await world.ferretStarted(payload);
+          kickPlanner();
         },
       },
       subscribers: {

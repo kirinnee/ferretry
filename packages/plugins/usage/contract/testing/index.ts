@@ -9,6 +9,7 @@ import { type LoginId, LoginIdSchema } from '../ids.ts';
 import type { LoginPause } from '../pause.ts';
 import type { UsageApi } from '../port.ts';
 import { type UsageFeedView, UsageFeedViewSchema } from '../feed.ts';
+import { SpentTodaySchema } from '../spend.ts';
 
 const AT = '2026-11-07T09:00:00.000Z' as Instant;
 
@@ -59,6 +60,8 @@ export function fakeUsage(options: { readonly paused?: readonly LoginPause[] } =
     budgets: async () => ({ budgets: [] }),
     quota: async () => undefined,
     insights: async request => emptyInsights(request.query ?? ''),
+    spentToday: async request =>
+      request.folders?.length === 0 ? { unknown: 'no folder was named' } : { micros: 0, unpriced: 0 },
     pricing: async () => view(),
     patchPricing: async (patch: AnalyticsPricingPatch) => {
       if (patch.expectedCatalogFingerprint !== view().catalogFingerprint) throw new Error('stale_catalog');
@@ -98,6 +101,11 @@ export function usageConformance(name: string, make: () => UsageApi): void {
     });
     test('an insight query answers the wire shape', async () => {
       expect(AnalyticsResponseSchema.safeParse(await make().insights({ query: 'sum by (day)' })).success).toBe(true);
+    });
+    test('what was spent today answers the wire shape, and a read that names no folder is unknown, never zero', async () => {
+      const api = make();
+      expect(SpentTodaySchema.safeParse(await api.spentToday({ tz: 'UTC' })).success).toBe(true);
+      expect(await api.spentToday({ folders: [], tz: 'UTC' })).toEqual({ unknown: expect.any(String) });
     });
     test('the rate catalog starts empty, so nothing is priced and a zero never reads as free', async () => {
       const view = AnalyticsPricingViewSchema.parse(await make().pricing());

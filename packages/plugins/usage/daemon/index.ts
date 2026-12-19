@@ -65,6 +65,7 @@ import { performanceHandlers } from './routes/performance.ts';
 import { deviceTimeZoneHandler } from './routes/time-zone.ts';
 import { pricingHandlers } from './routes/pricing.ts';
 import { insightsAnswer, insightsForPort } from './routes/insights.ts';
+import { spentToday } from './lib/analytics/spent-today.ts';
 
 const PROMETHEUS_CONTENT_TYPE = 'text/plain; version=0.0.4; charset=utf-8';
 
@@ -528,6 +529,10 @@ export default implementDaemon(manifest, {
               request,
               (await needs.logins.list().catch(() => undefined))?.machine ?? null,
             ),
+          spentToday: async request => {
+            const read = ingestion.read();
+            return spentToday(read.rows, request, read.now);
+          },
           pricing: async () => await pricing.view(),
           patchPricing: async patch => await pricing.patch(patch),
           previewPricing: async request => await pricing.preview(request),

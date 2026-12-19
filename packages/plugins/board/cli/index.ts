@@ -2,6 +2,7 @@ import { implementCli, type TerminalIo, type VerbHandler, type VerbInvocation } 
 import manifest from '../manifest.ts';
 import { BoardController } from './lib/board-controller.ts';
 import { checkMergeGate } from './lib/merge-gate.ts';
+import { boardPlan } from './lib/plan-command.ts';
 import { extrasOf, filesOf, ownFerretOf } from './lib/context.ts';
 import { CliInputError } from './lib/errors.ts';
 import { ClientBoardGateway, ClientLaneGateway } from './lib/gateway.ts';
@@ -262,6 +263,9 @@ export default implementCli(manifest, {
             remove: on(invocation, 'remove'),
             reason: text(invocation, 'reason'),
           });
+        }),
+        'board plan': verb(async invocation => {
+          await boardPlan(client, output, { json: json(invocation) });
         }),
         'task merge-gate': verb(
           async invocation =>
