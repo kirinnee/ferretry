@@ -331,4 +331,96 @@ describe('who is handed the marked environment: Terminals alone', () => {
 
     expect(await of(EVERY_TERMINAL_READER).everyTerminalEnvironment?.()).toEqual({ ok: true, value: {} });
   });
+  test('a really damaged marks file: opens refuse, the listing and removals work, and turning a mark off repairs it', async () => {
+    const { host, core, of } = await open();
+    await core.put('GITHUB_TOKEN' as SecretName, TOKEN);
+    await core.put('OTHER_KEY' as SecretName, 'other-value-0123456789');
+    await host.request('PUT', '/v1/secrets/GITHUB_TOKEN/every-terminal');
+    const path = [...host.state('vault').files.keys()].find(file => file.endsWith('every-terminal.json'));
+    host.state('vault').files.set(path ?? '', '{ not json');
+
+    expect(await of(EVERY_TERMINAL_READER).everyTerminalEnvironment?.()).toEqual({
+      ok: false,
+      error: { kind: 'unreadable' },
+    });
+    const listing = SecretListSchema.parse(JSON.parse((await host.request('GET', '/v1/secrets')).body));
+    expect(listing.secrets.map(secret => secret.name)).toEqual(['GITHUB_TOKEN', 'OTHER_KEY']);
+    expect(listing.marksProblem).toBeDefined();
+    expect((await host.request('DELETE', '/v1/secrets/OTHER_KEY')).status).toBe(200);
+
+    expect((await host.request('DELETE', '/v1/secrets/GITHUB_TOKEN/every-terminal')).status).toBe(200);
+
+    expect(await of(EVERY_TERMINAL_READER).everyTerminalEnvironment?.()).toEqual({ ok: true, value: {} });
+    expect(JSON.parse(host.state('vault').files.get(path ?? '') ?? '')).toMatchObject({ names: [] });
+  });
+});
+
+describe('a damaged marks file never blocks the way back', () => {
+  const unreadable = () => new MemoryEveryTerminalStore(new Error('the every-terminal marks could not be read'));
+
+  it('still lists every secret, marks none, and says the marks could not be read (S141)', async () => {
+    const { directory, handlers } = world(unreadable());
+    await directory.put('GITHUB_TOKEN' as SecretName, TOKEN);
+    await directory.put('OTHER_KEY' as SecretName, 'other-value-0123456789');
+
+    const listing = SecretListSchema.parse(JSON.parse((await handlers['GET /v1/secrets']()).body));
+
+    expect(listing.health).toBe('ready');
+    expect(listing.secrets.map(secret => secret.name)).toEqual(['GITHUB_TOKEN', 'OTHER_KEY']);
+    expect(listing.secrets.some(secret => secret.everyTerminal === true)).toBe(false);
+    expect(listing.marksProblem).toContain('state/vault/every-terminal.json');
+  });
+
+  it('removes a secret anyway: the removal never depends on reading the marks', async () => {
+    const { directory, handlers, marks } = world(unreadable());
+    await directory.put('GITHUB_TOKEN' as SecretName, TOKEN);
+
+    const answer = await handlers['DELETE /v1/secrets/:name'](call(ownerStanding(), 'GITHUB_TOKEN'));
+
+    expect(JSON.parse(answer.body)).toEqual({ name: 'GITHUB_TOKEN', removed: true });
+    expect(await directory.list()).toEqual([]);
+    await expect(marks.forget('GITHUB_TOKEN' as SecretName)).resolves.toBeUndefined();
+  });
+
+  it('turning a mark off writes a fresh empty document, with no passkey, and the next read works', async () => {
+    const store = unreadable();
+    const { handlers, marks, changes } = world(store);
+    await expect(marks.names()).rejects.toThrow();
+
+    const answer = await handlers['DELETE /v1/secrets/:name/every-terminal'](call(ownerStanding(), 'GITHUB_TOKEN'));
+
+    expect(JSON.parse(answer.body)).toEqual({ name: 'GITHUB_TOKEN', everyTerminal: false });
+    expect(store.document).toEqual({ format: 1, names: [] });
+    expect([...(await marks.names())]).toEqual([]);
+    expect(changes()).toBe(1);
+  });
+
+  it('a failed write over a READABLE file clears nothing and is raised as it was', async () => {
+    const document = { format: 1 as const, names: ['GITHUB_TOKEN' as SecretName] };
+    let reset = false;
+    const marks = new EveryTerminalMarks(
+      {
+        read: async () => document,
+        update: async () => {
+          throw new Error('disk full');
+        },
+        reset: async () => {
+          reset = true;
+        },
+      },
+      async () => undefined,
+    );
+
+    await expect(marks.unmark('GITHUB_TOKEN' as SecretName)).rejects.toThrow('disk full');
+    expect(reset).toBe(false);
+  });
+
+  it('keeps refusing every open until the owner acts: the environment stays unreadable, then empty after the reset', async () => {
+    const { marks } = world(unreadable());
+    expect(await marks.environment()).toEqual({ ok: false, error: { kind: 'unreadable' } });
+
+    await marks.unmark('GITHUB_TOKEN' as SecretName);
+
+    expect(await marks.environment()).toEqual({ ok: true, value: {} });
+  });
 });

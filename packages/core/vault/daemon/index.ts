@@ -170,6 +170,11 @@ export default implementDaemon(manifest, {
           );
           if (!done.ok) throw new Error('the every-terminal marks could not be written');
         },
+        // A damaged file is removed (which clears the damage note) and a fresh empty document written in its place.
+        reset: async () => {
+          await kernel.state.remove(EveryTerminalFile);
+          await kernel.state.write(EveryTerminalFile, { format: 1, names: [] });
+        },
       },
       async name => await vault.openEntry(name),
     );

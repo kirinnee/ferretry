@@ -100,11 +100,16 @@ export class RecordingTransport implements OutboundTransport {
 export class MemoryEveryTerminalStore implements EveryTerminalStore {
   document: EveryTerminalDocument | undefined;
 
-  constructor(private readonly failure?: Error) {}
+  constructor(private failure?: Error) {}
 
   async read(): Promise<EveryTerminalDocument | undefined> {
     if (this.failure !== undefined) throw this.failure;
     return this.document;
+  }
+
+  async reset(): Promise<void> {
+    this.document = { format: 1, names: [] };
+    this.failure = undefined;
   }
 
   async update(change: (current: EveryTerminalDocument) => EveryTerminalDocument): Promise<void> {

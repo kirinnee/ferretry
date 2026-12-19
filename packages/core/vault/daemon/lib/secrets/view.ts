@@ -37,6 +37,10 @@ export function combinedReferences(...sources: readonly SecretReferenceSource[])
   };
 }
 
+/** What the listing says when the marks file cannot be read: every secret is still listed, none is shown as marked. */
+const MARKS_UNREADABLE =
+  'The "In every terminal" marks could not be read, so none is shown. New terminals and jobs are refused until they can be. Turn the marks off here, or remove state/vault/every-terminal.json.';
+
 /** Why the store cannot answer, in terms an operator can act on. */
 function diagnose(error: SecretStoreError): string {
   switch (error.failure) {
@@ -66,7 +70,14 @@ export async function secretListView(
 ): Promise<SecretList> {
   const configured = await references.references();
   try {
-    const everyTerminal = await marked();
+    // The marks are their own file: one that cannot be read is "unknown" and never takes the listing down with it (S141).
+    let everyTerminal: ReadonlySet<string> = new Set();
+    let marksProblem: string | undefined;
+    try {
+      everyTerminal = await marked();
+    } catch {
+      marksProblem = MARKS_UNREADABLE;
+    }
     const secrets = (await directory.list()).map(secret =>
       everyTerminal.has(secret.name) ? { ...secret, everyTerminal: true as const } : secret,
     );
@@ -74,6 +85,7 @@ export async function secretListView(
     return {
       v: SECRET_SCHEMA_VERSION,
       health: 'ready',
+      ...(marksProblem === undefined ? {} : { marksProblem }),
       secrets,
       references: configured.map(
         (reference): SecretReferenceView => ({ ...reference, resolved: held.has(reference.name) }),

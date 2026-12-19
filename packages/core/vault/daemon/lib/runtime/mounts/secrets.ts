@@ -247,7 +247,7 @@ export function secretRouteHandlers(subsystem: SecretSubsystem) {
     'DELETE /v1/secrets/:name/every-terminal': async (call: CallContext): Promise<ApiResponse> => {
       ownerOnly(call, 'take a secret out of every terminal');
       const name = pathSecretName(call);
-      if (await everyTerminal.mark(name, false)) changed();
+      if (await everyTerminal.unmark(name)) changed();
       return jsonResponse({ name, everyTerminal: false } satisfies EveryTerminalAnswer);
     },
 

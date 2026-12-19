@@ -51,6 +51,9 @@ describe('openEnvironment: what every open carries', () => {
     const refused = await openEnvironment({}, read, 'terminal', refuse).catch((error: Error) => error);
     expect((refused as Error).message).toContain('could not be read');
     expect((refused as Error).message).toContain('this terminal was not opened');
+    expect((refused as Error).message).toContain(
+      'turn the marks off in Settings › Secrets, or remove state/vault/every-terminal.json',
+    );
   });
 
   it('refuses a marked name no terminal may carry, and a value an environment cannot hold, without printing the value', async () => {

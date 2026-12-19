@@ -8,6 +8,8 @@ export type OpenEntry = (name: SecretName) => Promise<{ readonly value: string }
 export interface EveryTerminalStore {
   read(): Promise<EveryTerminalDocument | undefined>;
   update(change: (current: EveryTerminalDocument) => EveryTerminalDocument): Promise<void>;
+  /** Replaces the file, readable or not, with a fresh document that marks no name. */
+  reset(): Promise<void>;
 }
 
 /**
@@ -41,9 +43,36 @@ export class EveryTerminalMarks {
     return changed;
   }
 
-  /** The name's secret is gone: its mark goes with it, so a removed secret never leaves a terminal refusing to open. */
+  /**
+   * Turns one mark off, whatever state the file is in. A file that cannot be read is replaced by a fresh one with no
+   * names: clearing every mark only tightens, so it needs no passkey, and it is the owner's way back from a damaged file.
+   * A failure with a readable file (a write that did not land) is raised as it was, and nothing is cleared.
+   */
+  async unmark(name: SecretName): Promise<boolean> {
+    try {
+      return await this.mark(name, false);
+    } catch (error) {
+      try {
+        await this.names();
+      } catch {
+        await this.store.reset();
+        return true;
+      }
+      throw error;
+    }
+  }
+
+  /**
+   * The name's secret is gone: its mark goes with it, so a removed secret never leaves a terminal refusing to open.
+   * BEST EFFORT: a removal never depends on reading the marks. A mark left behind (an unreadable file) already refuses
+   * the open by name, and the owner can turn it off.
+   */
   async forget(name: SecretName): Promise<void> {
-    await this.mark(name, false);
+    try {
+      await this.mark(name, false);
+    } catch {
+      // see above
+    }
   }
 
   /** The marked secrets as one open's environment, each opened by its own name; a refusal when one cannot be had. */

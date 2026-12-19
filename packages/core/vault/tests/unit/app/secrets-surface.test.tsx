@@ -350,6 +350,25 @@ describe('the Secrets page', () => {
       await mounted.unmount();
     }
   });
+
+  it('says when the "In every terminal" marks could not be read, and still lists the secrets', async () => {
+    const stamp = '2026-01-01T00:00:00.000Z';
+    const { client } = recordingClient(async () => ({
+      v: 1,
+      health: 'ready',
+      marksProblem: 'The "In every terminal" marks could not be read, so none is shown.',
+      secrets: [{ name: 'GITHUB_TOKEN', createdAt: stamp, updatedAt: stamp }],
+      references: [],
+    }));
+    const mounted = await mount(<SecretsSurface client={client} />);
+    await settle();
+    try {
+      expect(mounted.container.textContent).toContain('marks could not be read');
+      expect(mounted.container.querySelector('[data-secret="GITHUB_TOKEN"]')).not.toBeNull();
+    } finally {
+      await mounted.unmount();
+    }
+  });
 });
 
 describe('the Secrets page: In every terminal', () => {

@@ -25,7 +25,7 @@ export async function openEnvironment(
     throw refuse(
       outcome.error.kind === 'missing'
         ? `The secret ${outcome.error.name} is marked "In every terminal" but the Vault no longer holds it, so this ${what} was not opened. The owner can set it again or turn it off in Settings › Secrets.`
-        : `The secrets marked "In every terminal" could not be read, so this ${what} was not opened. The owner can check Settings › Secrets.`,
+        : `The secrets marked "In every terminal" could not be read, so this ${what} was not opened. The owner can turn the marks off in Settings › Secrets, or remove state/vault/every-terminal.json.`,
     );
   }
   for (const [name, value] of Object.entries(outcome.value)) {

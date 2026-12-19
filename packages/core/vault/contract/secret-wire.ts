@@ -43,6 +43,8 @@ export const SecretListSchema = z
     health: SecretStoreHealthSchema,
     /** Why the store is damaged, in terms an operator can act on. Present only when damaged. */
     diagnosis: z.string().min(1).optional(),
+    /** Present when the "In every terminal" marks could not be read: the secrets are still listed, none shown as marked. */
+    marksProblem: z.string().min(1).optional(),
     secrets: z.array(SecretListEntrySchema).max(MAX_SECRETS_PER_DAEMON).readonly(),
     references: z.array(SecretReferenceViewSchema).readonly(),
   })

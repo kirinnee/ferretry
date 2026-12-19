@@ -51,7 +51,8 @@ comes back, scrubbed. There is nothing in the agent's own process to echo into i
 **There is no route, command or API that returns a secret value** (one named, narrow exception: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token); and, by the owner's own mark, [In every terminal](#in-every-terminal-a-secret-you-mark-is-in-every-terminal-and-job), a port member handed to Terminals alone). Not to an agent, not to `fy`, not
 to the browser, not to a debug endpoint. This is enforced by the types rather than by a check: the
 route table is handed a `SecretDirectory`, which has no method that opens ciphertext. Only six
-things hold a `SecretVault` — the redactor, the use executor, the fleet launch environment that
+things hold a `SecretVault` (plus the [every-terminal opener](#in-every-terminal-a-secret-you-mark-is-in-every-terminal-and-job),
+which opens one entry per marked name for Terminals alone) — the redactor, the use executor, the fleet launch environment that
 resolves a runtime's credential and profile into the pane being started, the [MCP sign-in](mcp-oauth.md)
 service, which opens an access token only to revoke it at sign-out (and alone holds a second vault over
 its own sealed document of refresh tokens and client secrets), the
@@ -1940,6 +1941,11 @@ grant_step_up_required` otherwise) and the owner at the machine is asked nothing
   every terminal" but the Vault no longer holds it, so this terminal was not opened. The owner can set it again or turn it off
   in Settings › Secrets."). It reaches an agent as a tool error and the app as `upstream_failed` (a job: 502). A marked secret
   wins a name `terminals.yaml`'s environment also sets; the machine proxy's environment (an agent's open) is added after both.
+- **A damaged marks file never blocks the way back.** The refusal above stays (no terminal or job opens), and its sentence
+  says what the owner can do: turn the marks off in Settings › Secrets, or remove `state/vault/every-terminal.json`. The
+  listing still shows every secret (none marked, with a `marksProblem` note); deleting a secret does not read the marks
+  (its mark is dropped best effort, and one left behind refuses by name); turning a mark off over an unreadable file
+  writes a fresh empty one (clearing marks only tightens, so no passkey). `SecretsChanged` carries a generation number only.
 - **Scope: the machine's.** A marked secret reaches every terminal and job of every project and ferret on the machine. The
   per-project and per-ferret scopes of the Scopes design are a separate piece (the scope seam, `secrets/w2-1-scope-seam`); until
   it lands there is one flat list and this mark is a machine-wide one. **GAP:** a marked secret cannot yet be limited to one

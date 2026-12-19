@@ -127,6 +127,12 @@ export function SecretsCard({ list, busy = null, error = null, onPut, onRemove, 
       <p className="m-0 text-cell leading-base text-muted">{SECRET_PROMISE}</p>
       <p className="m-0 text-meta leading-base text-faint">{SECRET_LIMIT}</p>
 
+      {list.marksProblem !== undefined && (
+        <p role="alert" className="m-0 rounded-control bg-warn-bg px-3 py-2 text-cell leading-base text-fg">
+          {list.marksProblem}
+        </p>
+      )}
+
       {list.health === 'damaged' ? (
         <div role="alert" className="flex gap-2 rounded-control bg-warn-bg px-3 py-2" data-testid="secrets-damaged">
           <AlertTriangle size={16} className="mt-0.5 shrink-0 text-warn" aria-hidden="true" />
