@@ -18,6 +18,7 @@ import type { ProjectRegistry } from '../../lib/registry.ts';
 import { belowHome } from '../folders/fence.ts';
 import { folderPolicy } from '../folders/policy.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
+import { folderClash } from './common-clash.ts';
 import { isScannableRepoName, type ScanDeps, scanRepos } from './scan.ts';
 
 export const projectId = (raw: string | undefined) => {
@@ -117,6 +118,8 @@ export const keepScan = async (
   gate: () => Promise<void>,
   cloned?: string,
   discovered?: (paths: readonly string[]) => void,
+  /** Asked of what the scan found before anything is kept: true leaves the record exactly as it was (a result the caller does not trust). */
+  discard?: (result: Awaited<ReturnType<typeof scanRepos>>) => boolean,
 ): Promise<ProjectReposAnswer> => {
   const id = project.id;
   // Only the gate's own refusal means "saved results only"; a daemon that cannot decide (503) stays an error.
@@ -142,6 +145,12 @@ export const keepScan = async (
     if (cloned !== undefined) throw refusal;
     return savedOnly(refusal);
   }
+  if (discard?.(result) === true)
+    return {
+      repos: [...(project.repos ?? []), ...extraEntries(project)],
+      truncated: true,
+      truncatedBy: result.truncatedBy ?? 'time',
+    };
   discovered?.(result.checkoutPaths);
   if (cloned !== undefined && !result.checkoutPaths.includes(cloned))
     throw cloneRefused(
@@ -256,10 +265,17 @@ const extraRefusal = (refusal: ProjectRefusal): ApiError =>
 
 /** `POST /v1/projects/:id/repos/extra` `{path}`: adds a repository from elsewhere. Answers the project. */
 export const addExtraRoute =
-  (registry: ProjectRegistry, listChanged: (id: ProjectId) => void = () => undefined): RouteHandler =>
+  (
+    registry: ProjectRegistry,
+    listChanged: (id: ProjectId) => void = () => undefined,
+    folders?: Pick<ProjectFolders, 'canonical' | 'gitCommonDirectory'>,
+  ): RouteHandler =>
   async call => {
     const id = projectId(call.params.get('id'));
     const body = await parseBody(call.request, ExtraRepoRequestSchema);
+    // A repository has one owner whatever its checkouts: a clone or work tree another project's scan recorded counts.
+    const clash = folders === undefined ? undefined : await folderClash(await registry.list(), id, folders, body.path);
+    if (clash !== undefined) throw extraRefusal(clash);
     const added = await registry.addExtraRepo(id, body.path);
     if (!added.ok) throw extraRefusal(added.error);
     listChanged(id);

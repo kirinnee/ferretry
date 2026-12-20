@@ -1,5 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { encodeFrame, FrameError, FrameReader, MAX_FRAME_BYTES } from '../../../daemon/lib/native/frames.ts';
+import {
+  encodeFrame,
+  encodeFrameParts,
+  FrameError,
+  FrameReader,
+  MAX_FRAME_BYTES,
+} from '../../../daemon/lib/native/frames.ts';
 
 /** The frames a native host and the daemon speak (daemon/lib/native/frames.ts): exact, bounded, and never guessed at. */
 describe('frames', () => {
@@ -10,6 +16,20 @@ describe('frames', () => {
     files: { vad: new Uint8Array([1, 2, 3]).buffer, 'ort-wasm': new Uint8Array(100).fill(9).buffer },
     samples: Float32Array.from([0.5, -0.25, 1]),
   };
+
+  test("the parts of a frame, written one after another, are the frame, and a payload is a view of the caller's bytes (not a copy)", () => {
+    const payload = new Uint8Array(1000).fill(5);
+    const parts = encodeFrameParts({ id: 1, kind: 'bulk.put.chunk', data: payload });
+    expect(parts).toHaveLength(2);
+    expect(parts[1]?.buffer).toBe(payload.buffer);
+    const joined = new Uint8Array(parts.reduce((sum, part) => sum + part.byteLength, 0));
+    let at = 0;
+    for (const part of parts) {
+      joined.set(part, at);
+      at += part.byteLength;
+    }
+    expect([...joined]).toEqual([...encodeFrame({ id: 1, kind: 'bulk.put.chunk', data: payload })]);
+  });
 
   test('round-trips text, byte-runs and audio, each back as the type it went in', () => {
     const [frame] = new FrameReader().push(encodeFrame(message));
