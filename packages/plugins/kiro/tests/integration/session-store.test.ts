@@ -241,6 +241,60 @@ describe('the transcript is the launch’s own session in the ferret’s own hom
     expect(await texts(w, f1)).toEqual(['old']);
   });
 
+  test('a read in flight across a relaunch never restores the old launch’s binding: the new pane reads its own chat', async () => {
+    let gate: (() => void) | undefined;
+    let reached: (() => void) | undefined;
+    const holding = new Promise<void>(resolve => (reached = resolve));
+    const released = new Promise<void>(resolve => (gate = resolve));
+    let armed = true;
+    const w = await world({
+      roots: real => ({
+        ...real,
+        root: (...args: Parameters<typeof real.root>) =>
+          new Proxy(real.root(...args), {
+            get(target, property) {
+              const value = Reflect.get(target, property) as unknown;
+              if (typeof value !== 'function') return value;
+              if (property !== 'readText') return value.bind(target);
+              return async (...call: Parameters<typeof target.readText>) => {
+                // The first look at a session.json stops here, AFTER the launch record was read.
+                if (armed && String(call[0]).endsWith('session.json')) {
+                  armed = false;
+                  reached?.();
+                  await released;
+                }
+                return await target.readText(...call);
+              };
+            },
+          }),
+      }),
+    });
+    await bind(w, f1);
+    await w.plant('f1', 'sess_a', '2026-12-17T09:00:00.000Z', reply('a', 'first launch chat'));
+    const inFlight = texts(w, f1);
+    await holding;
+    // The pane is relaunched while that read is still looking at the first launch's session.
+    await bind(w, f1);
+    gate?.();
+    expect(await inFlight).toEqual([]);
+    const record = JSON.parse(await readFile(join(w.homeOf('f1'), 'launch.json'), 'utf8')) as {
+      session?: string;
+      known: string[];
+    };
+    expect(record.session).toBeUndefined();
+    expect(record.known).toEqual(['sess_a']);
+    expect(await texts(w, f1)).toEqual([]);
+    await w.plant('f1', 'sess_b', '2026-12-17T09:30:00.000Z', reply('b', 'second launch chat'), 'bbbbbbbbbbbbbbbb');
+    expect(await texts(w, f1)).toEqual(['second launch chat']);
+  });
+
+  test('two reads of one launch pin the session once and agree', async () => {
+    const w = await world();
+    await bind(w, f1);
+    await w.plant('f1', 'sess_a', '2026-12-17T09:00:00.000Z', reply('a', 'chat'));
+    expect(await Promise.all([texts(w, f1), texts(w, f1)])).toEqual([['chat'], ['chat']]);
+  });
+
   test('a launch is refused with a plain sentence when the fence cannot place the record', async () => {
     const w = await world({
       roots: real => ({

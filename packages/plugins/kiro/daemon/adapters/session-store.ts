@@ -23,6 +23,8 @@ const MAX_BINDING_BYTES = 1024 * 1024;
  */
 const BindingSchema = z.object({
   folder: z.string().min(1),
+  /** Which launch this record is: a pin is written only to the record of the SAME launch (a later launch has a different one). */
+  launch: z.string().min(1).optional(),
   resume: z.string().regex(PLAIN).optional(),
   known: z.array(z.string().regex(PLAIN)),
   session: z
@@ -113,6 +115,36 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'clock' | 'reda
       return undefined;
     }
   };
+  /**
+   * One queue per ferret for every write of its binding (a pin and a commit), so a pin's look-then-write can never straddle a commit.
+   * A read that proved a session for a launch that has since been replaced pins nothing and answers nothing.
+   */
+  const queues = new Map<string, Promise<unknown>>();
+  const serial = <T>(ferret: FerretId, work: () => Promise<T>): Promise<T> => {
+    const run = (queues.get(ferret) ?? Promise.resolve()).then(work, work);
+    const tail = run.then(
+      () => undefined,
+      () => undefined,
+    );
+    queues.set(ferret, tail);
+    void tail.then(() => {
+      if (queues.get(ferret) === tail) queues.delete(ferret);
+    });
+    return run;
+  };
+  const pin = async (
+    ferret: FerretId,
+    root: RootHandle,
+    seen: KiroBinding,
+    found: string,
+  ): Promise<string | undefined> =>
+    await serial(ferret, async () => {
+      const live = await bindingOf(root);
+      if (live === undefined || live.launch !== seen.launch) return undefined;
+      if (live.session !== undefined) return live.session;
+      await root.writeText(place(root, BINDING), JSON.stringify({ ...live, session: found }), { mode: 0o600 });
+      return found;
+    });
   /** The folder of the session THIS launch is in, or `undefined` while that is not proven. Pins it the moment it is. */
   const current = async (ferret: FerretId): Promise<string | undefined> => {
     if (!PLAIN.test(ferret)) return undefined;
@@ -142,8 +174,7 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'clock' | 'reda
       if (!waiting) found = first?.folder;
     }
     if (found === undefined) return undefined;
-    await root.writeText(place(root, BINDING), JSON.stringify({ ...binding, session: found }), { mode: 0o600 });
-    return found;
+    return await pin(ferret, root, binding, found);
   };
   const mask = async (entry: MessageEntry): Promise<MessageEntry> =>
     await kernel.redaction.read(async scope => ({ ...entry, text: await asyncMask(scope)(entry.text) }));
@@ -193,12 +224,15 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'clock' | 'reda
    */
   const prepare = async (ferret: FerretId, folder: string, resume?: string): Promise<KiroBinding> => {
     const known = (await folders(homeOf(ferret))).map(session => session.name);
-    return { folder, ...(resume === undefined ? {} : { resume }), known };
+    return { folder, launch: crypto.randomUUID(), ...(resume === undefined ? {} : { resume }), known };
   };
   /** Makes a prepared binding the ferret's own, once the runner has started it; a later launch replaces it. */
   const commit = async (ferret: FerretId, binding: KiroBinding): Promise<void> => {
     const root = homeOf(ferret);
-    await root.writeText(place(root, BINDING), JSON.stringify(binding), { mode: 0o600 });
+    await serial(
+      ferret,
+      async () => await root.writeText(place(root, BINDING), JSON.stringify(binding), { mode: 0o600 }),
+    );
   };
   /** Whether a pane launch of this ferret has been committed: the ferret is on the pane route, whatever else is running. */
   const bound = async (ferret: FerretId): Promise<boolean> => (await bindingOf(homeOf(ferret))) !== undefined;

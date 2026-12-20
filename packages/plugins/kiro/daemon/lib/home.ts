@@ -56,6 +56,8 @@ function mcpServer(value: JsonValue): JsonValue {
  */
 const EARLIER_SESSION_FOLDERS = ['home/.kiro/sessions', 'sessions'] as const;
 const SESSIONS = `${KIRO_CONFIG_FOLDER}/sessions`;
+/** Where a session is copied to before it is published: beside `sessions`, never inside it, so Kiro never lists a half copy. */
+const STAGING = `${KIRO_CONFIG_FOLDER}/session-copies`;
 const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
 
 export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
@@ -86,14 +88,21 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
           const to = `${SESSIONS}/${workspace}/${session}`;
           if (!PLAIN_NAME.test(session) || (await kind(home, from)) !== 'directory') continue;
           if ((await kind(home, to)) !== undefined) continue;
+          // Copied whole into a staging folder and only then renamed into place, so a name at `to` always means a COMPLETE session:
+          // a copy that died half way leaves its staging folder, which the next launch discards and copies again.
+          const stage = `${STAGING}/${workspace}.${session}`;
+          if ((await kind(home, stage)) !== undefined) await home.remove(resolve(home, stage));
+          await home.makeDirectory(resolve(home, STAGING), { mode: 0o700 });
+          await home.copyTree(home, resolve(home, from), resolve(home, stage));
           await home.makeDirectory(resolve(home, `${SESSIONS}/${workspace}`), { mode: 0o700 });
-          await home.copyTree(home, resolve(home, from), resolve(home, to));
+          await home.rename(resolve(home, stage), resolve(home, to));
         }
       }
     }
   };
   return {
     homeFor,
+    carryEarlierSessions,
     /** `acp`: the ferret runs `kiro-cli acp`, which reads its engine from the `acp.agentEngine` setting (the docs' alternative to `--agent-engine`). */
     async prepareHome(spec: LaunchSpec, options: { readonly acp?: boolean } = {}) {
       if (spec.home !== (await homeFor(spec.ferret)))
