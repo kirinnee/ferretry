@@ -97,7 +97,7 @@ const harness = (
     spendHeld?: (login: string) => string | undefined;
     ownerHold?: (id: string) => string | undefined;
     withoutGuard?: 'spend' | 'hold';
-    cutCommand?: () => { command: string } | undefined;
+    cutCommand?: () => { program: string } | undefined;
   } = {},
 ): Harness => {
   const leads: LeadRequest[] = [];
@@ -1217,7 +1217,7 @@ describe('reporting an interrupted command on reboot revival', () => {
         {
           cutCommand: () => {
             if (!readable) throw new Error('transcript unreadable');
-            return { command: 'make the-project' };
+            return { program: 'make' };
           },
         },
       );

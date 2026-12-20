@@ -162,7 +162,9 @@ describe('the command cut off by a reboot, through the real pending-call reader'
     w.conversation.setEvents(ferretId('dead'), [...prior, call('build', 'build --token canary-value')]);
     await w.mount().run(false);
     const message = w.ferrets.resumes[0]?.message;
-    expect(message).toContain('it was cut off: build --token [masked]');
+    expect(message).toContain('A shell call to build was open');
+    expect(message).not.toContain('--token');
+    expect(message).not.toContain('[masked]');
     expect(message).toContain('check what it already changed');
     expect(message).not.toContain('canary-value');
     expect(JSON.stringify([w.logged, w.published, await w.asks.find({ state: ['open'] })])).not.toContain(
