@@ -277,6 +277,34 @@ describe('the next step of a login page', () => {
     should(await guide.next(ask('work', 'plain.example', page('plain.example')))).eql({ do: 'none' });
   });
 
+  it('should hand the page to the owner when the step reader could not read its form (W1-16), and raise when it could', async () => {
+    const { guide } = recovery([edge(3, 'work')]);
+    const form = (step: BrowserLoginFacts['step']) =>
+      page('plain.example', {
+        passwordForm: true,
+        fields: [{ selector: 'input:nth-of-type(1)', role: 'password' }],
+        ...(step === undefined ? {} : { step }),
+      });
+    const read = { kind: 'password', fields: [{ selector: 'input:nth-of-type(1)', role: 'password' }] } as const;
+
+    should(await guide.next(ask('work', 'plain.example', form({ kind: 'unknown', why: 'unclear-box' })))).eql({
+      do: 'hand-over',
+      stop: { step: 'unknown', why: 'a box on the page is not one this sign-in can tell the purpose of' },
+    });
+    should(await guide.next(ask('work', 'plain.example', form({ kind: 'unknown', why: 'signup' })))).eql({
+      do: 'hand-over',
+      stop: { step: 'unknown', why: 'the page asks to create a password, not to sign in' },
+    });
+    // A confident step: the card asks for exactly the boxes the reader proved.
+    should(await guide.next(ask('work', 'plain.example', form(read)))).eql({
+      do: 'raise',
+      signIn: SI(3),
+      fields: read.fields,
+    });
+    // A page that gave no reading is what it was: the login facts decide.
+    should(await guide.next(ask('work', 'plain.example', form(undefined)))).eql({ do: 'raise', signIn: SI(3) });
+  });
+
   it('should leave a signed-in site’s unrelated provider link alone', async () => {
     const { guide, presses } = recovery([edge(1, 'work')]);
     const link = { ...providerButton, label: 'Star us on GitHub' };

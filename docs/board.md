@@ -1624,6 +1624,21 @@ first write, the board's lane-move hook is asked of every lane change, and the c
   out of the watch so its repositories stop being polled). The clash settler, a lane relocation and a return to the lead say `maintain`: they keep the queue
   and the roster consistent on any board, so a write on one project never answers 403 about another and the queue is never wedged at an
   archived task. A recorded Work hold whose holder is at a terminal stage holds nothing.
+- **A quiet watch window proves a make task (Work wiring E14).** A watch is a `watch` task, usually a child of the `make` task it
+  guards. When its window ends (the window passes, or somebody stops it) the loops daemon tells the board HOW it ended
+  (`BoardApi.work.windowEnded`: the state, Part D's `canProve`, the checks made and the checks the schedule held), and the BOARD decides
+  (`daemon/lib/work/prove-service.ts`; a watch never moves a task itself). It does at most two things: the watch task goes `work → done`,
+  and, only when the window **passed quiet and covered** (not one wake, and at least 80% of the grid's checks: `windowState`), the watch's
+  parent is a make task at `built` (or `proven`, a call that stopped half way) whose **approved** spec's `Proven check` names the watch as
+  `&F12`, the parent goes `built → proven → done` through the same stage table as any move (`stagedWork`), so a wait it still holds on another
+  task refuses it. The watch is finished first, so a wait the parent holds on its own watch is already freed. Every other end (a stop, a
+  wake, short coverage, a spec that names another watch, a parent not at `built`) proves nothing and the lead is told why in a sentence.
+  Each move is idempotent by the task's own stage, so a repeated call moves nothing twice. The end is written with the watch's own end
+  (loops table `window_ends`) and delivered until the board has answered, then the lead is messaged once (an hour of a board out of reach
+  is the limit; the lead is then told it could not be). `hasProvenCheck` for the stage table is read from the spec's `Proven check`
+  (a section that says only `none` has none). **One probe error voids the proof**: a failed or timed-out check always wakes (`probe-error`,
+  or `probe-broken` after `brokenAfter` in a row), and one wake makes the window `passed-with-wakes`, so a transient failure means no
+  proof even when the fix held. The lead can still move the task by hand.
 
 ## Block kinds (Work wiring E4)
 
@@ -1646,6 +1661,7 @@ blocks on the world per task).
 | `done-after`    | `done`     | `event`        | a person  |
 | `release-after` | `released` | `access`       | a person  |
 | `conflict`      | `merged`   | `approval`     | a person  |
+| `stack-after`   | `merged`   |                |           |
 
 Two homes, one meaning: a block on another task is a `dependsOn` entry (so "who waits on X" stays one indexed lookup; the stored
 words `shipped` and `released` read as `build-after` and `release-after`, nothing is rewritten), and a block on the world is a
@@ -1710,6 +1726,57 @@ on every read, so they cannot drift from them.
 - **Declared gaps.** A task cannot be made on a topic with `--thread <topic>` until Work triage gives new tasks their `work`
   block (E2); it is refused up front. The topic is chosen by title, not id: the lead makes the target first and the owner's yes names
   it by the title the split's words carry. The ranking maps a task to the few facts it reads (finished, priority, blocks); E5's scheduler mapping will share it.
+
+### Stacked work merges bottom up (Work wiring E23)
+
+Owner decision (17 Dec): **each task merges into the branch its spec names under `Repos`, and a stack merges bottom up.**
+
+- **The `Repos` section** has one line per repository: `<repo> into <branch>`, or a plain `<repo>` (the project's integration
+  branch). A list mark is allowed. A spec written before the `into` form has only plain lines and reads as it did. A line the
+  parser cannot read is refused with a sentence naming it (`parseRepos`, `reposProblem`); the stack is never guessed from a typo.
+  **Today the SWEEP is the only caller**: no spec save path exists yet (E3 builds it and will call the keeper), so nothing is refused
+  at a save. The keeper writes the row, and warns of an unreadable line, an ambiguous base or a refused cycle (once per task and
+  problem until it changes), within a minute. A spec with no `Repos` section names no repos.
+- **Stacked** means a repo line's branch is the recorded work branch (`links.branch`) of ANOTHER open task of the same project, or the
+  head (`headRefName`, which the watcher keeps on the PR link) of its OPEN PR in that repo (not dropped, failed, done or merged; the
+  head of a merged or closed PR is no base). A branch two open tasks hold is refused with a sentence naming both: say which is the
+  base. **Never a base:** a shared branch (`main`, `master`, `trunk`, `develop`) and a task above this one in the tree (a child merging
+  into its parent's epic branch is not stacked on the parent).
+- **One predicate decides it** (`stackedOn`, `daemon/lib/work/stack.ts`): the open lower tasks the base branches of the task's OWN spec
+  name. Only the keeper calls it (the sweep and the merge gate's reconcile, add and remove) and nothing else decides "is stacked", so they cannot
+  disagree. A row is taken out only when no repo line names a branch its lower task works on any more (a lower task found by its PR head
+  only is taken out the same way it was put in; a linked branch that differs from the PR head stays while either is named); one whose
+  lower task merged is the retarget note's, not removed here.
+- **The stack is a stored block**, not a second rule: a `stack-after` dependency on the lower task, freed by the event `merged`
+  (the lower task's PR merged). The spec owns it: the keeper (`daemon/lib/work/stack-keeper.ts`) writes it on
+  every sweep tick, and takes it out when the spec stops naming the base. A `stack-after` a person wrote (no `stack:` note) is never
+  touched. **One wait per (task, target)** is the board's rule, so the row cannot sit beside another wait on the same target: the
+  daemon's **claim-time wait** on it is REPLACED by the stack wait (merged is the stronger event, and the gate derives the clash
+  order live anyway), while a wait a person wrote (a `build-after`, `release-after` or `conflict`) stays, is reported once as
+  standing in the way, and the stack wait is written as soon as it is freed, which includes a wait whose own event already happened
+  (a `build-after` once the task below is `built`): the sweep frees it and writes the stack wait in its place. (A typed block of a kind replaces a claim-time wait on its
+  target for anyone; `unblock` of one is still refused.) `blockedBy` shows it, `undepend` waives it (and a later save never writes a waived wait back), and a lower task that
+  is dropped, superseded or failed leaves it **dangling**, never silently open.
+- **The merge gate holds only what the board stores.** `BoardService.mergeGate` first runs `StackKeeper.reconcile` for every task of the PR's
+  merge unit (idempotent: the same `stackedOn` predicate, the keeper's filters, make work that is live, and the graph's cycle refusal), and
+  THEN derives every wait from STORED rows only, so a person freeing a wait by hand, a `build-after` freed by `built` or a row the sweep has
+  not written yet can never open a stacked PR early, and a stack of any depth merges only bottom up. What the keeper refuses stores nothing
+  and so holds nothing: a loop of stacks (the keeper's warning stays), or a lower task that is not make work. Every wait the gate holds is
+  a row `blockedBy` shows and `undepend` waives, and a dropped lower task leaves the row dangling (E4 rule), never silently open. A row the
+  spec stopped naming keeps holding until the next reconcile takes it out (the safe direction). The gate is therefore a write path for the
+  stack rows, and stays safe to repeat.
+- **When the lower task merges** the stacked task's lead gets one note on the task, `Retarget <PR> onto <base>: &F1 merged.`
+  (once per merge, keyed by the merge). The base is decided **when the note is sent**, never kept in the row (the row's note is a
+  marker): the merged PR's real base (`baseRefName`, which the watcher keeps on the PR link), else the base the lower task's
+  current spec names, else the integration branch. So the top task of a three-task stack is told the base the middle one was
+  retargeted to, not the branch that already merged. **Nothing retargets automatically in this part.** The ferret's start brief also
+  tells the lead where each repo merges, and what merges first, with the same live base.
+- **The daemon may `block`, `unblock` and `depend`** (it writes this wait); it still may not `undepend`. Its `stack-after` write is
+  **not a claim-time wait**: only a SHIP wait the daemon wrote counts as one (`claimWaits`).
+- **Declared gaps.** A project's own integration branch is not recorded on the board, so a base equal to it is ignored only when it
+  is one of the shared names above. A branch name is told apart by repo for a PR head but not for `links.branch`: two repos of one
+  project that use one branch name need distinct names. The wait is per task, not per repo: a two-repo lower task is stacked (and
+  retargeted) as one task. A lead and a helper that link the same PR head make the base ambiguous, so no stack is written.
 
 ## The scheduler: who would run, who waits (Work wiring E5)
 
