@@ -377,3 +377,19 @@ test('the hosted fallback keeps one choice for a bare id and the same id already
     default: 'zai-coding-plan/o',
   });
 });
+
+test('a preset login whose OpenCode half sets a variable its provider does not read lists nothing', async () => {
+  const f = fixture();
+  f.logins.setTemplates([
+    {
+      id: 'zai',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('claude-code'),
+      preset: 'zai-glm',
+      opencode: { env: { OTHER_API_KEY: '${secret:ZAI_API_KEY}' } },
+    },
+  ]);
+  f.sources.presets = [{ id: 'zai-glm', catalog: 'zai', variables: {} }];
+  f.sources.discovery!.providers = zaiProviders;
+  expect(await opencodeModels(f.logins, 'zai', now)).toEqual({ choices: [] });
+});
