@@ -105,7 +105,39 @@ no longer has is 404, and so is one of yours for a caller who may not read them.
 - **Still reading is said beside the rows.** While the index, or any list, is read for the first time, a line says so
   and the count reads "found so far". A refused read drops the list names it held and a list that is no longer allowed.
 
-**Declared gaps.** No public list is built in yet (the MCP Registry one is RG-4). Registries joined with a code live on
+### The MCP Registry list (RG-4)
+
+The official MCP Registry is the first public list: its own small plugin (`packages/plugins/registry-mcp`) on the
+`registry.find-sources` hook, list id `mcp-registry`, shown as "MCP Registry · not signed by a person".
+
+- **One fixed address**: `https://registry.modelcontextprotocol.io/v0.1/servers`, declared as the plugin's only network
+  host. Every request asks for `version=latest` (the newest version of each server, one row per server), 100 at a time.
+- **Off until added.** Settings › Registries › Add › MCP Registry calls `PUT /v1/registry-mcp/added` `{ "added": true }`
+  (`GET /v1/registry-mcp` says where it stands). The switch is the plugin's own file, `state/registry-mcp/switch.json`
+  (absent or damaged reads as off). The route is a **person's** (a ferret cannot) on `sharing.use`, the same grant, passkey
+  step-up and `registry.changed` audit line as making any other registry. Off, the list is not in Find and nothing is asked.
+- **Read in the background, gently.** Find reads it at boot and hourly, never during a search. A first read is the whole
+  list, a pause of 100 ms between pages. After that it asks only for what changed since the last read began
+  (`updated_since`, minus five minutes of overlap), merges it into the kept rows (a server the registry marks deleted or
+  deprecated leaves) and hands Find the whole set. No new ask comes sooner than 55 minutes after the last; a `429`/`503`
+  or a `Retry-After` is waited out; a read that cannot reach it waits five minutes. The whole list is read again once
+  a week, as a check on what incremental reads cannot see.
+- **The kept rows are a cache**, in parts (`state/registry-mcp/cache/<part>.json`, at most 1,000 rows each, at most 150,000
+  rows) with a small head file (`cache-head.json`) written LAST that names them: a set of parts with no head is never
+  read and is removed by the next save, and only the parts that changed are written. Each part is encoded, written, read
+  and handed to Find on its own with the thread given back between two, so no step holds the daemon for long. A page of
+  more than 100 servers is refused before any entry of it is looked at. Delete the cache any time: the list is read in
+  full again. A damaged part or head reads as no cache.
+- **A read belongs to one activation of the list.** Taking the list away aborts its reads and deletes the cache; adding
+  it again starts a new activation. A read of an older one can neither save nor hand Find a page (checked right before
+  each write and each page), and its end is never shown as the list failing.
+- **Late or failed, in words.** A read that does not work leaves the older rows and Find calls the list `failed` (an
+  answer that is not the registry's list, a refusal, no connection); one not read for three hours is `late`.
+- **Never signed.** Every row is `signed: false`. A row says `mcp` because the list is of MCP servers, and carries no
+  `screens` flag, because the list says nothing about screens.
+
+**Declared gaps.** The first read of the whole list is about 99,000 rows over roughly a thousand requests. The MCP Registry list's rows open
+a `public-item` sheet (list and key) whose install is RG-5. Registries joined with a code live on
 the phone, which merges them itself. A search for a rare word reads every row: about 75 ms at 150,000 items on a test
 server, over the design's 50 ms target.
 
