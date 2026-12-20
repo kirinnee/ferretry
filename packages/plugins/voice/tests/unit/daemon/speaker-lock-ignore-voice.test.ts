@@ -57,3 +57,20 @@ describe('speaker lock: ignore is for the voice that was asked about', () => {
     expect(drop(lock).asked).toBe(1);
   });
 });
+
+describe('speaker lock: ignore round 2 (end-to-end review)', () => {
+  test('nine seconds of the ignored voice then three of a distinct one: the distinct one still asks', () => {
+    const lock = ignoringTheTv();
+    windows(lock, TV, 12); // 9 s of the ignored voice swamp any rolling mean
+    windows(lock, OTHER_TV, 4); // 3 s of a different voice
+    drop(lock);
+    expect(drop(lock).asked).toBe(1);
+  });
+
+  test('the ignored voice alone, however long, still never asks', () => {
+    const lock = ignoringTheTv();
+    windows(lock, TV, 16);
+    drop(lock);
+    expect(drop(lock).asked).toBeUndefined();
+  });
+});

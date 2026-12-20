@@ -406,7 +406,7 @@ export class SpeakerLock {
       this.learned = 0;
       this.lastAcceptedEnd = undefined;
     } else if (this.state === 'locked') {
-      const recent = this.rejectedSince(nowMs);
+      const recent = this.unignoredSince(nowMs);
       const unit = weightedMean(recent.map(each => ({ vector: each.embedding, weight: each.seconds })));
       if (unit !== undefined && this.voiceprints.length < this.t.voiceprintsMax)
         this.voiceprints.push(
@@ -427,14 +427,14 @@ export class SpeakerLock {
     if (dropped)
       this.droppedTurns = [...this.droppedTurns.filter(at => at >= atMs - t.askWindowMs), atMs].slice(-TURNS_KEPT);
     const turns = this.droppedTurns.filter(at => at >= atMs - t.askWindowMs).length;
-    const seconds = this.rejectedSince(atMs).reduce((sum, each) => sum + each.seconds, 0);
+    const heard = this.unignoredSince(atMs); // the voices already ignored add nothing to a question about another one
+    const seconds = heard.reduce((sum, each) => sum + each.seconds, 0);
     if (this.openAsk !== undefined || this.voiceprints.length >= t.voiceprintsMax) return undefined;
     if (this.coolUntil !== undefined && atMs < this.coolUntil) return undefined;
     if (turns < t.askTurns && seconds < t.askSeconds) return undefined;
-    // Ignore is for the voice that was asked about: a different one asks, and an ignored one never does.
-    const voice = this.rejectedVoice(atMs)[0];
-    if (voice !== undefined ? this.ignored.some(each => cosine(each, voice) >= t.thrownScore) : this.ignored.length > 0)
-      return undefined;
+    // Ignore is for the voice that was asked about: an ignored one never asks again (judged window by window against its own print,
+    // never by a mean its own windows swamp), and another voice still does.
+    if (this.ignored.length > 0 && heard.length === 0) return undefined;
     this.openAsk = this.nextAsk;
     this.askEpoch = this.epoch;
     this.nextAsk += 1;
@@ -487,9 +487,9 @@ export class SpeakerLock {
     into.unit = normalised(into.base.map((value, index) => value + (into.adapt[index] ?? 0)));
   }
 
-  /** The mean voice of the `other` windows of the last minute (none: nothing to tell it by). */
+  /** The mean voice of the `other` windows of the last minute that are not an ignored voice (none: nothing to tell it by). */
   private rejectedVoice(nowMs: number): Float32Array[] {
-    const recent = this.rejectedSince(nowMs);
+    const recent = this.unignoredSince(nowMs);
     const unit = weightedMean(recent.map(each => ({ vector: each.embedding, weight: each.seconds })));
     return unit === undefined ? [] : [normalised(unit)];
   }
@@ -497,6 +497,13 @@ export class SpeakerLock {
   /** The `other` windows of the last `askWindowMs` before `nowMs`. */
   private rejectedSince(nowMs: number): RejectedWindow[] {
     return this.rejectedWindows.filter(each => each.atMs >= nowMs - this.t.askWindowMs);
+  }
+
+  /** {@link rejectedSince} without the windows of a voice the person said to ignore. */
+  private unignoredSince(nowMs: number): RejectedWindow[] {
+    return this.rejectedSince(nowMs).filter(
+      each => !this.ignored.some(voice => cosine(voice, each.embedding) >= this.t.thrownScore),
+    );
   }
 
   private nearest(unit: Float32Array): Voiceprint | undefined {
