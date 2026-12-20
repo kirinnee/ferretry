@@ -80,6 +80,7 @@ const machine = (state: { failure?: () => Error; log: string }, held: HeldStore)
     generation: 0,
     status: 'loading',
     value: undefined,
+    version: undefined,
     asOf: 0,
     more: false,
     gaps: [],
