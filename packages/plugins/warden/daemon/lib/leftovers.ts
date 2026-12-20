@@ -70,9 +70,9 @@ export function leftoverBrowserCandidates(
 export const TRASH_RETENTION_MS = 7 * 24 * 60 * 60_000;
 
 /** Free disk below which the guard also clears folders it would otherwise leave. */
-export const DISK_CLEAR_BELOW = 0.1;
+const DISK_CLEAR_BELOW = 0.1;
 /** Free disk below which new starts are held. */
-export const DISK_HOLD_BELOW = 0.05;
+const DISK_HOLD_BELOW = 0.05;
 
 /** A ferret that ended this recently may still be revived or resumed, so its folder is left for now. */
 const ENDED_GRACE_MS = 60 * 60_000;
@@ -93,10 +93,10 @@ export function diskPressure(freeFraction: number | undefined): DiskPressure {
 }
 
 /** A fact the port could not read. It refuses; it never passes. */
-export type Known<T> = T | 'unknown';
+type Known<T> = T | 'unknown';
 
 /** One ferret that worked in a folder, as Ferrets records it. */
-export interface WorkFolderOwner {
+interface WorkFolderOwner {
   readonly sessionId: string;
   /** Whether the ferret has ended for good. A ferret that could not be read is `unknown`, which is not ended. */
   readonly ended: Known<boolean>;

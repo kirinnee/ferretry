@@ -21,6 +21,7 @@ export * from './lead.ts';
 export * from './lead-report.ts';
 export * from './lead-teller.ts';
 export * from './leftovers.ts';
+export * from './trash.ts';
 export * from './liveness.ts';
 export * from './ladder-steps.ts';
 export * from './liveness-monitor.ts';
