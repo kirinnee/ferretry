@@ -1,7 +1,8 @@
 # ACP runner
 
-The runner that speaks the Agent Client Protocol to an agent child (the Ferretry harness and dsh, Antigravity or Kiro
-when their `acp` switch is on, and Copilot or OpenCode when the runtime's `channel` resolves to `protocol`). One child per ferret, one session per child, JSON-RPC over stdin and stdout.
+The runner that speaks the Agent Client Protocol to an agent child (the Ferretry harness and dsh always, and Antigravity,
+Copilot, Kiro or OpenCode when the runtime's `channel` resolves to `protocol`; none of the four has an `acp` switch of its own
+any more). One child per ferret, one session per child, JSON-RPC over stdin and stdout.
 
 ## What it speaks
 
