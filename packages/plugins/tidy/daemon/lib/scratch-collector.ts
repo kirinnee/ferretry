@@ -4,7 +4,7 @@ import type { FencedPath } from '@ferretry/kernel/contract';
 import type { ScratchEntry, ScratchPlanView, ScratchSweepView } from '../../contract/index.ts';
 import type { ScratchFolders } from './scratch-folders.ts';
 import type { ScratchTrash } from './scratch-trash.ts';
-import { inspectScratchTree } from './scratch-tree.ts';
+import { inspectScratchTree, protectedScratchName } from './scratch-tree.ts';
 import { scratchEligibility } from './scratch-policy.ts';
 
 export interface ScratchConfig {
@@ -116,7 +116,7 @@ export class ScratchCollector {
     const entries: ScratchEntry[] = [];
     let bytes = 0,
       newest: number | undefined;
-    let gitWorktree = names.some(name => name.toLowerCase() === '.git' || name.startsWith('.fy-remove-'));
+    let gitWorktree = names.some(protectedScratchName);
     for (const name of names) {
       const child = worktrees.resolve(`${directory}/${name}`);
       if (!child.ok) {

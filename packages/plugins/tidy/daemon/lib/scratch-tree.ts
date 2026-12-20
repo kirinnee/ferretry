@@ -17,6 +17,10 @@ const unknown = (kind: ScratchTree['kind']): ScratchTree => ({
   gitWorktree: true,
 });
 
+/** Whole entry names: a nested trash belongs to its existing owner just like a checkout or quarantine. */
+export const protectedScratchName = (name: string): boolean =>
+  ['.git', '.fy-trash'].includes(name.toLowerCase()) || name.toLowerCase().startsWith('.fy-remove-');
+
 /** Never follows links. Unknown descendants protect the whole entry, as do Core's checkout/quarantine markers. */
 export async function inspectScratchTree(folders: ScratchFolders, at: FencedPath): Promise<ScratchTree> {
   let info: ScratchLstat | undefined;
@@ -45,7 +49,7 @@ export async function inspectScratchTree(folders: ScratchFolders, at: FencedPath
   let bytes = info.size,
     newest = modified,
     newestFile: number | undefined;
-  let gitWorktree = names.some(name => name.toLowerCase() === '.git' || name.startsWith('.fy-remove-'));
+  let gitWorktree = names.some(protectedScratchName);
   for (const name of names) {
     const child = folders.resolve(`${at}/${name}`);
     if (!child.ok) return unknown('directory');

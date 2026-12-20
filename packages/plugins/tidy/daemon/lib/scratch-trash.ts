@@ -3,7 +3,7 @@ import type { FencedPath, RootIdentity } from '@ferretry/kernel/contract';
 import type { Housekeeping } from '../../contract/index.ts';
 import type { ScratchTrashRecord } from '../../contract/scratch-trash.ts';
 import type { ScratchFolders } from './scratch-folders.ts';
-import { inspectScratchTree } from './scratch-tree.ts';
+import { inspectScratchTree, protectedScratchName } from './scratch-tree.ts';
 import { removeInFolderLease } from './scratch-purge-lease.ts';
 
 export interface ScratchTrashState {
@@ -27,7 +27,7 @@ const validRelative = (relative: string): boolean => {
         part !== '..' &&
         !part.includes('\\') &&
         !part.includes('\0') &&
-        !['.git', '.fy-trash'].includes(part.toLowerCase()),
+        !protectedScratchName(part),
     )
   );
 };

@@ -29,7 +29,7 @@ export function scratchEligibility(input: ScratchEligibilityInput): ScratchEligi
   if (!input.stopped) return { eligible: false, reason: 'not stopped' };
   if (input.sharedWithLive) return { eligible: false, reason: 'another ferret is still working in this folder' };
   if (input.gitWorktree)
-    return { eligible: false, reason: 'a git worktree: its branch may hold work that is not pushed' };
+    return { eligible: false, reason: 'a git worktree or protected/unreadable data: collection cannot be proved safe' };
   const settledAt = input.stoppedAtMs ?? input.newestMtimeMs;
   if (settledAt === undefined || !Number.isFinite(settledAt))
     return { eligible: false, reason: 'no stop time and no file time to age from' };
