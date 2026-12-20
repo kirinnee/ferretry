@@ -108,9 +108,11 @@ describe('a summary through a row', () => {
 });
 
 describe('the link chip in a row', () => {
-  const chip = { show: 'unreachable', since: '2026-12-20T09:00:00.000Z', held: 3 } as const;
+  const chip = { show: 'unreachable', since: '2026-12-20T09:00:00.000Z', held: 3 } as unknown as NonNullable<
+    FerretSummary['link']
+  >;
   test('crosses as it is, so the list sees the same chip by either route; a ferret that is reachable has none', () => {
-    const there = ferretSummary('a', { link: chip as FerretSummary['link'] });
+    const there = ferretSummary('a', { link: chip });
     expect(toFleetRow(there).link).toEqual(chip);
     expect(viaRow(there)).toEqual(listedOf(there));
     expect(toFleetRow(ferretSummary('b'))).not.toHaveProperty('link');
