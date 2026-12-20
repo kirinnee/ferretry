@@ -229,7 +229,6 @@ async function pair(harness: 'claude' | 'codex', initialFrame: string): Promise<
     };
     return ports;
   };
-  const watcher = testTurnWatcher(turnPorts(reference));
   const referenceSerial = new KeyedSerialExecutor();
   const referenceProject = async (session: SessionId): Promise<void> => {
     const storage = reference.storage;
