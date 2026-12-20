@@ -25,8 +25,8 @@ describe('the notice for a send that could not be proven', () => {
     expect(sendFailureNotice('hadi', record({ unaccountedReason: 'transcript_unreadable' }), 'fy')).toMatch(
       /may still have landed.*twice.*`fy send hadi …`/su,
     );
-    expect(sendFailureNotice('hadi', record({ fate: 'timed_out', attempt: 3 }), 'fy')).toMatch(
-      /not delivered \(not delivered\) after 3 attempt\(s\)/u,
+    expect(sendFailureNotice('hadi', record({ fate: 'timed_out', attempt: 2 }), 'fy')).toMatch(
+      /not read by hadi.*sent 2 time\(s\)/u,
     );
     expect(sendFailureNotice('hadi', record({ fate: 'timed_out', unaccountedReason: 'ferret_ended' }), 'fy')).toMatch(
       /\(ferret ended\) after 1 attempt\(s\)/u,
