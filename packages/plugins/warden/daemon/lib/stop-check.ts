@@ -88,7 +88,7 @@ interface Watch {
   readonly launch: string;
 }
 
-/** The check of one watch while it runs: a newer stop or a launch of the ferret flips `superseded`. */
+/** The check of one watch while it runs: a newer stop, a launch of the ferret, or Ferrets' own answer flips `superseded`. */
 interface Flight {
   superseded: boolean;
 }
@@ -175,6 +175,10 @@ export class WardenStopCheck {
     } catch (error) {
       failure = reasonOf(error);
     }
+    // Ferrets has answered: a `confirm` still reading (it ran past Ferrets' deadline) can no longer spend this launch, and one whose yes
+    // was dropped did not stop it, so a later stop of the same launch is watched again.
+    flight.superseded = true;
+    if (outcome === 'declined' && said.verdict === undefined) this.spent.delete(ferret);
     if (failure === undefined && outcome === 'moved') {
       this.ports.journal.record('fleet.warden_stop_check_moved', { sessionId: ferret });
       return;
