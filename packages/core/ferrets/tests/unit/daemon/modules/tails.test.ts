@@ -1,6 +1,5 @@
 import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
-import { instantFromEpochMs } from '@ferretry/std';
 import { type TailsDeps, wireTails } from '../../../../daemon/modules/tails.ts';
 
 type HostState = Parameters<Parameters<TailsDeps['kernel']['hosted']['onState']>[1]>[0];
@@ -148,7 +147,7 @@ describe('the tails wiring', () => {
   });
   test('hands the turn watch look to the host as `tails.look` once the roster names the ferret and the host is up', async () => {
     // Arrange
-    const { tails, state, calls, clock } = world();
+    const { tails, state, calls } = world();
     const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
     tails.look('live', look);
     tails.refresh('live');
@@ -169,7 +168,7 @@ describe('the tails wiring', () => {
   });
 
   test('forgets what it sent of a ferret that left the roster', async () => {
-    const { tails, state, calls, clock, ferrets } = world();
+    const { tails, state, calls, ferrets } = world();
     const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
     tails.refresh('live');
     state.listener?.('up');
