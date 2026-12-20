@@ -174,6 +174,8 @@ export async function kernelTrash(input: {
             const stat = await root.lstat(at(path));
             if (stat === undefined) return true;
             const identity = (await root.fileIdentity(at(path))) ?? fail('the old trash changed');
+            // A mount (another device) is never emptied: leave it, and what is inside it, alone.
+            if (identity.device !== own.device) return true;
             if (stat.kind === 'directory') {
               const children = await list(path);
               for (const child of children.entries) {
