@@ -109,8 +109,8 @@ test('the held code review binds its operation and digest, survives a proof retr
   const other = await subject.service.create({ name: 'Other' });
   const input = { source: { kind: 'plugin' as const, plugin: 'standup' } };
   let preview = await subject.service.previewItem(registry.id, input);
-  const held: string[] = [];
-  const wait = (id: string) => {
+  const held: `pcp_${string}`[] = [];
+  const wait = (id: `pcp_${string}`) => {
     held.push(id);
     throw new Error('waiting for proof');
   };
@@ -164,7 +164,7 @@ test('unanswered code reviews are bounded and evict the oldest preview', async (
   const source = sourceProvider();
   const subject = await rig({ parts: () => source.provider });
   const registry = await subject.service.create({ name: 'Team' });
-  const held: string[] = [];
+  const held: `pcp_${string}`[] = [];
   const attempt = async (plugin: string) => {
     const input = { source: { kind: 'plugin' as const, plugin } };
     const preview = await subject.service.previewItem(registry.id, input);
