@@ -24,20 +24,29 @@ import type {
   UnifiedRecord,
 } from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
+import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
 import { type Masker, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
 import { type LaneFailure, type LaneLimits, type LaneName, LANE_LIMITS, createLanes } from './lanes.ts';
 import { createRegisterTable, savedRegisters } from './registers.ts';
 
 export const BODY_KEEP_OVER = 64 * 1024;
 const KEEP_EDGE = 4 * 1024;
+const SOURCE_UNREADABLE_TEXT = 'the end of the earlier transcript could not be read';
 const offsetSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER);
 const cursorSchema = z.string().max(16 * 1024);
 const checkpointSchema = z.object({
   version: z.literal(1),
+  selection: offsetSchema.optional(),
   transcriptOffset: offsetSchema,
   sources: z.record(
     z.string().regex(/^(protocol|pane|transcript:[a-f0-9]{64})$/),
-    z.object({ offset: offsetSchema, cursor: cursorSchema }),
+    z.object({
+      offset: offsetSchema,
+      cursor: cursorSchema,
+      identity: z.string().max(128).optional(),
+      file: z.string().max(4096).optional(),
+      discarding: z.boolean().optional(),
+    }),
   ),
 });
 type Checkpoint = z.infer<typeof checkpointSchema>;
@@ -140,7 +149,13 @@ export interface TailRuntime<E> extends SendPort {
    * have moved. A file the checkpoint never read starts at 0 (and its translator is handed the previous file's cursor, so it says
    * `source-rotated`); only a checkpoint that knows no transcript file at all answers its bare offset, the log's resume point.
    */
-  position(file: string): number;
+  position(file: string, identity?: string): number;
+  /** The selected transcript in the saved checkpoint, recovered before following a different desired path. */
+  currentFile(): string | undefined;
+  /** Durably selects a source even before its first bytes exist. Selecting the current source is a no-op. */
+  select(file: string): Promise<Result<void, IngestFailure>>;
+  /** The saved offset is inside a line over the cap: continue bounded discard until its newline. */
+  skipping(file: string, identity?: string): boolean;
   /** Saves progress an ingest left waiting (see {@link CHECKPOINT_COALESCE_MS}); answers when the log has it or refused it. */
   flush(): Promise<void>;
   run<T>(lane: EffectLane, task: (signal: AbortSignal) => Promise<T>): Promise<Result<T, LaneFailure>>;
@@ -199,9 +214,13 @@ async function prepared(masker: Masker, texts: readonly string[]): Promise<boole
 }
 
 /** Every text one translator output sends through the masker: record and gap texts, approval summaries, partials, cursors. */
-function textsToMask(out: TranslatorOutput, next: string): string[] {
+function textsToMask(out: TranslatorOutput, next: string, unreadable = false): string[] {
   const texts: string[] = [];
-  for (const record of out.records) if (record.text !== undefined) texts.push(record.text);
+  if (unreadable) texts.push(SOURCE_UNREADABLE_TEXT);
+  for (const record of out.records) {
+    if (record.text !== undefined) texts.push(record.text);
+    if (record.tool !== undefined) texts.push(record.tool.name);
+  }
   for (const [index, gap] of out.gaps.entries()) texts.push(gapRecord(gap, '', index).text ?? '');
   for (const op of out.registers) {
     if (op.register === 'approvals' && op.upsert !== undefined) texts.push(op.upsert.summary);
@@ -217,6 +236,36 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     clock: deps.clock,
     limits: { ...limits, translate: { ...limits.translate, running: 1 } },
   });
+  // A lane deadline answers its caller before uncancellable work ends. Detach must join the actual work,
+  // including queued inputs, before a replacement runtime can change the same durable source selection.
+  // These joins end at the database request/batching deadlines or redaction.mask request deadline. The tap
+  // joins its own bounded read (10 s) before flushing; translators are pure over the bounded input.
+  const translations = new Set<Promise<void>>();
+  const runTranslate = <T>(task: (signal: AbortSignal) => Promise<T>): Promise<Result<T, LaneFailure>> => {
+    const settled = Promise.withResolvers<void>();
+    translations.add(settled.promise);
+    let started = false;
+    const finish = (): void => {
+      translations.delete(settled.promise);
+      settled.resolve();
+    };
+    return lanes
+      .run('translate', async signal => {
+        started = true;
+        try {
+          return await task(signal);
+        } finally {
+          try {
+            deps.masker.done?.();
+          } finally {
+            finish();
+          }
+        }
+      })
+      .finally(() => {
+        if (!started) finish();
+      });
+  };
   const conversation = createConversation(deps.remember);
   let table = createRegisterTable(deps.boot, deps.restored);
   const settledListeners = new Set<(settled: AttemptSettled) => void>();
@@ -234,9 +283,14 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   // Progress an input left without a row to carry it: saved once, after {@link CHECKPOINT_COALESCE_MS}, or by `flush`.
   let dirty = false;
   let flushTimer: Cancel | undefined;
-  const flush = async (): Promise<void> => {
+  const cancelFlush = (): void => {
     flushTimer?.();
     flushTimer = undefined;
+  };
+  const flush = async (): Promise<void> => {
+    cancelFlush();
+    while (translations.size > 0) await Promise.all(translations);
+    cancelFlush();
     if (!dirty) return;
     dirty = false;
     const saved = await deps.log.checkpoint({
@@ -254,6 +308,52 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     flushTimer ??= deps.clock.after(milliseconds(deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS), () => void flush());
   };
 
+  const select = async (file: string, signal: AbortSignal): Promise<Result<void, IngestFailure>> => {
+    const current = Object.entries(checkpoint.sources)
+      .filter(([name]) => isTranscriptKey(name))
+      .at(-1)?.[1].file;
+    if (current === file) return ok(undefined);
+    const key = transcriptKey(file);
+    const held = checkpoint.sources[key];
+    const selected = { ...(held ?? { offset: 0, cursor: '' }), file };
+    const next = withinBudget(
+      {
+        version: 1,
+        selection: (checkpoint.selection ?? 0) + 1,
+        transcriptOffset: selected.offset,
+        sources: withSource(checkpoint.sources, key, selected),
+      },
+      key,
+    );
+    const serialized = JSON.stringify(next);
+    if (!(await prepared(deps.masker, cursorStrings(serialized, ENVELOPE_LIMIT_BYTES) ?? [])))
+      return err({ kind: 'masks-unavailable' });
+    if (
+      !checkpointSchema.safeParse(next).success ||
+      bodyBytes(serialized) > ENVELOPE_LIMIT_BYTES ||
+      !safeCursor(deps.masker, serialized, ENVELOPE_LIMIT_BYTES)
+    )
+      return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
+    if (signal.aborted) return timedOut();
+    // An older coalesced checkpoint may already be queued, but cannot be queued AFTER this selection.
+    flushTimer?.();
+    flushTimer = undefined;
+    const saved = await deps.log.checkpoint({
+      ferret: deps.ferret,
+      sourceOffset: next.transcriptOffset,
+      cursors: serialized,
+      registers: savedRegisters(table.snapshot()),
+      records: [],
+    });
+    if (!saved.ok) {
+      if (dirty) waiting();
+      return logFailure();
+    }
+    checkpoint = next;
+    dirty = false;
+    return ok(undefined);
+  };
+
   const shorten = (
     record: UnifiedRecord,
     via: RecordSourceKind,
@@ -262,12 +362,13 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     cutFrom?: number,
   ): UnifiedRecord => {
     const text = record.text;
-    if (text === undefined || (cutFrom === undefined && JSON.stringify(record).length <= BODY_KEEP_OVER)) return record;
+    if (text === undefined || (cutFrom === undefined && bodyBytes(JSON.stringify(record)) <= BODY_KEEP_OVER))
+      return record;
     return {
       ...record,
       // A text the masker could only mask in part is already the safe part of a prefix: it is marked, and cut again only if it is long.
       text:
-        JSON.stringify(record).length <= BODY_KEEP_OVER
+        bodyBytes(JSON.stringify(record)) <= BODY_KEEP_OVER
           ? text
           : `${text.slice(0, KEEP_EDGE)}\n…\n${text.slice(-KEEP_EDGE)}`,
       source: { via, ...(file === undefined ? {} : { file }), offset: at, length: cutFrom ?? text.length },
@@ -292,6 +393,10 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const file = source.source === 'transcript' ? source.file : undefined;
     const key = source.source === 'transcript' ? transcriptKey(source.file) : via;
     const held = checkpoint.sources[key];
+    const identity =
+      source.source === 'transcript'
+        ? (source.identity ?? (source.lost?.why === 'source-unreadable' ? held?.identity : undefined))
+        : undefined;
     // A NEW transcript file has no cursor of its own: it is handed the previous file's, so its translator can see that
     // the file changed and say `source-rotated` (the entries keep insertion order, the newest file last).
     const previous = Object.entries(checkpoint.sources)
@@ -303,8 +408,30 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     if (cursor !== undefined && !safeCursor(deps.masker, cursor))
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     let out: TranslatorOutput;
+    const lost = source.source === 'transcript' ? source.lost : undefined;
+    if (
+      source.source === 'transcript' &&
+      lost?.why === 'line-too-large' &&
+      (!offsetSchema.safeParse(lost.bytes).success || lost.bytes === 0 || lost.bytes !== source.bytes.length)
+    )
+      return err({ kind: 'translator', message: 'the skipped transcript progress is invalid' });
     try {
-      out = deps.translator.translate({ ...input, cursor });
+      out =
+        lost !== undefined
+          ? {
+              records: [],
+              registers: [],
+              proofs: [],
+              gaps:
+                lost.why === 'source-unreadable' || held?.identity !== identity || held?.discarding !== true
+                  ? [{ reason: lost.why === 'source-unreadable' ? 'source-rotated' : 'too-large' }]
+                  : [],
+              // Missing bytes or an unreadable source invalidate the harness's turn context. The explicit gap replaces it;
+              // a fresh translator cursor avoids reporting the same omission again on the next complete line.
+              cursor: '',
+              consumed: lost.why === 'source-unreadable' ? 0 : lost.bytes,
+            }
+          : deps.translator.translate({ ...input, cursor });
     } catch {
       return err({ kind: 'translator', message: 'the translator could not read this input' });
     }
@@ -317,19 +444,38 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const next: Checkpoint = withinBudget(
       {
         version: 1,
+        ...(checkpoint.selection === undefined ? {} : { selection: checkpoint.selection }),
         transcriptOffset: via === 'transcript' ? end : checkpoint.transcriptOffset,
-        sources: withSource(checkpoint.sources, key, { offset: end, cursor: out.cursor }),
+        sources: withSource(checkpoint.sources, key, {
+          offset: end,
+          cursor: out.cursor,
+          ...(identity === undefined ? {} : { identity }),
+          ...(source.source === 'transcript' ? { file: source.file } : {}),
+          ...(source.source === 'transcript' && lost?.why === 'line-too-large' && source.bytes.at(-1) !== 10
+            ? { discarding: true }
+            : {}),
+        }),
       },
       key,
     );
     const serialized = JSON.stringify(next);
     // A masker that asks elsewhere is told every text this input will mask before it masks any (fail closed when it cannot).
-    if (!(await prepared(deps.masker, textsToMask(out, serialized)))) return err({ kind: 'masks-unavailable' });
+    if (
+      !(await prepared(
+        deps.masker,
+        textsToMask(out, serialized, source.source === 'transcript' && source.lost?.why === 'source-unreadable'),
+      ))
+    )
+      return err({ kind: 'masks-unavailable' });
     if (signal.aborted) return timedOut();
     if (!safeCursor(deps.masker, out.cursor))
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     // Bytes, not units: a cursor of CJK text weighs three bytes a unit, and the budget above was met in bytes.
-    if (byteLength(serialized) > ENVELOPE_LIMIT_BYTES || !safeCursor(deps.masker, serialized, ENVELOPE_LIMIT_BYTES))
+    if (
+      !checkpointSchema.safeParse(next).success ||
+      byteLength(serialized) > ENVELOPE_LIMIT_BYTES ||
+      !safeCursor(deps.masker, serialized, ENVELOPE_LIMIT_BYTES)
+    )
       return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
     const finished = (): Result<Ingested, IngestFailure> => {
       for (const proof of out.proofs) notify(proofListeners, proof);
@@ -346,8 +492,18 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     };
     const staged = table.fork();
     const changed = staged.apply(maskOps(deps.masker, out.registers));
-    const anchor = JSON.stringify([key, source.source === 'transcript' ? start : (input.cursor ?? start)]);
-    const masked = [...out.gaps.map((gap, index) => gapRecord(gap, anchor, index)), ...out.records].map(record =>
+    const anchor = JSON.stringify(
+      source.source === 'transcript' ? [key, identity ?? null, start] : [key, input.cursor ?? start],
+    );
+    const masked = [
+      ...out.gaps.map((gap, index) => {
+        const record = gapRecord(gap, anchor, index);
+        return source.source === 'transcript' && source.lost?.why === 'source-unreadable'
+          ? { ...record, text: SOURCE_UNREADABLE_TEXT }
+          : record;
+      }),
+      ...out.records,
+    ].map(record =>
       shorten(
         maskRecord(deps.masker, record),
         via,
@@ -357,11 +513,17 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       ),
     );
     const { fresh, merged } = conversation.classify(masked, via);
+    // Include provenance and shortening metadata in the final size. Invalid non-text metadata is refused before
+    // any row is offered, so the writer can never reject a later row for size after committing an earlier one.
+    const entries = fresh.map(entryOf);
+    if (entries.some(entry => bodyBytes(entry.body) > MAX_BODY_BYTES))
+      return err({ kind: 'translator', message: 'the translator record metadata is too large' });
     let stored = 0;
     let duplicates = 0;
-    // Keep the writer's batching: no row carries the new cursor or offset. Even a later successful batch cannot
-    // checkpoint past an earlier failed batch; every acknowledgement is checked before submitting the checkpoint.
-    const written = await Promise.allSettled(fresh.map(async record => deps.log.append(entryOf(record))));
+    // Keep batching, but fence every row of this ingest together: once one batch fails, the writer refuses its
+    // later batches too. What is committed is always a prefix, and a replay fills its suffix in file order.
+    const group = {};
+    const written = await Promise.allSettled(entries.map(async entry => deps.log.append(entry, group)));
     // The signal is this ingest's token. Late completions cannot checkpoint or publish state/proofs.
     if (signal.aborted) return timedOut();
     for (const write of written) {
@@ -414,12 +576,25 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   return {
     ingest: async input => {
       // What the ingest asked a masker that asks elsewhere is let go the moment it is over, whichever way it ended.
-      const ran = await lanes.run('translate', signal => translate(input, signal).finally(() => deps.masker.done?.()));
+      const ran = await runTranslate(signal => translate(input, signal));
       return ran.ok ? ran.value : err(ran.error);
     },
     registers: () => table.snapshot(),
-    position: file => {
+    select: async file => {
+      const ran = await runTranslate(signal => select(file, signal));
+      return ran.ok ? ran.value : err(ran.error);
+    },
+    currentFile: () =>
+      Object.entries(checkpoint.sources)
+        .filter(([key]) => isTranscriptKey(key))
+        .at(-1)?.[1].file,
+    skipping: (file, identity) => {
       const held = checkpoint.sources[transcriptKey(file)];
+      return held?.discarding === true && (identity === undefined || held.identity === identity);
+    },
+    position: (file, identity) => {
+      const held = checkpoint.sources[transcriptKey(file)];
+      if (identity !== undefined && held?.identity !== identity) return 0;
       if (held !== undefined) return held.offset;
       return Object.keys(checkpoint.sources).some(isTranscriptKey) ? 0 : checkpoint.transcriptOffset;
     },

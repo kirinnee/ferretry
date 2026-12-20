@@ -102,6 +102,10 @@ const refused = (reason: string): BusResult<never> => ({
   error: { code: 'refused', reason, sentence: 'The Tail host refused this request.' },
 });
 
+/** A durable source selection has no conversation head until its first row commits. */
+const recordHead = (head: HeadWire | undefined): HeadWire | null =>
+  head === undefined || head.seq === 0 ? null : head;
+
 export function createTailHost(deps: TailHostDeps): TailHost {
   const sync: TailSync = createTailSync({
     reader: deps.reader,
@@ -131,20 +135,22 @@ export function createTailHost(deps: TailHostDeps): TailHost {
   const attach = async (ferret: string, harness: string, file: string): Promise<BusResult<HeadWire | null>> => {
     const held = tails.get(ferret);
     if (held !== undefined) {
+      if (!(await held.tap.follow(file))) return refused('transcript-unreadable');
       held.file = file;
-      held.tap.follow(file);
       // A log that did not answer is not an empty one: the daemon is told so and asks again.
       const head = await sync.head(ferret);
-      return head.ok ? { ok: true, value: head.value ?? null } : refused('log-unreadable');
+      return head.ok ? { ok: true, value: recordHead(head.value) } : refused('log-unreadable');
     }
     const translator = deps.translators(harness);
     if (translator === undefined) return refused('unknown-harness');
     const id = ferret as FerretId;
+    if (!(await deps.writer.ensureFormat(id))) return refused('log-unreadable');
     const [resume, head] = await Promise.all([deps.reader.resume(id), deps.reader.head(id)]);
     if (!resume.ok || !head.ok) return refused('log-unreadable');
     // The saved cursors are checked against the masks like any other text: with none to check them against, nothing starts.
     const masker = deps.masker.forFerret?.(ferret) ?? deps.masker;
     let runtime: TailRuntime<never>;
+    let restoredFile: string | undefined;
     let prepared = false;
     try {
       if (
@@ -166,25 +172,35 @@ export function createTailHost(deps: TailHostDeps): TailHost {
           ? {}
           : { cursor: head.value.cursors, restored: parseSavedRegisters(head.value.registers) }),
       });
+      restoredFile = runtime.currentFile();
+      if (restoredFile === undefined) {
+        const selected = await runtime.select(file);
+        if (!selected.ok) {
+          await runtime.flush();
+          return refused(selected.error.kind === 'masks-unavailable' ? 'masks-unavailable' : 'log-unreadable');
+        }
+      }
       prepared = true;
     } finally {
       masker.done?.();
       // Refused preparation never owns a live tail either.
       if (!prepared) deps.masker.releaseFerret?.(ferret);
     }
-    sync.attach(ferret, head.value?.version);
+    sync.attach(ferret, recordHead(head.value?.version) ?? undefined);
+    const previousFile = restoredFile ?? file;
     const tail: Tail = {
       runtime,
-      file,
+      file: previousFile,
       told: savedRegisters(runtime.registers()),
       unhook: [
         runtime.onSettled(settled => deps.send.settled(wireOfSettled(ferret, settled))),
         runtime.onProof(proof => deps.send.proof(wireOfProof(ferret, proof))),
       ],
       tap: createTap({
-        file,
+        file: previousFile,
         files: deps.files,
         runtime,
+        clock: deps.clock,
         onIngest: () => {
           const held = tails.get(ferret);
           if (held !== undefined) announce(ferret, held);
@@ -194,8 +210,12 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       }),
     };
     tails.set(ferret, tail);
-    tail.tap.poke();
-    return { ok: true, value: head.value?.version ?? null };
+    if (previousFile === file) tail.tap.poke();
+    else {
+      if (!(await tail.tap.follow(file))) return refused('transcript-unreadable');
+      tail.file = file;
+    }
+    return { ok: true, value: recordHead(head.value?.version) };
   };
 
   const detach = async (ferret: string): Promise<BusResult<HeadWire | null>> => {
@@ -215,7 +235,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     }
     // Read after the tap settled and the runtime flushed. A retry gets the same durable head without retaining a tombstone.
     const head = await sync.head(ferret);
-    return head.ok ? { ok: true, value: head.value ?? null } : refused('log-unreadable');
+    return head.ok ? { ok: true, value: recordHead(head.value) } : refused('log-unreadable');
   };
 
   const serial = (
@@ -260,7 +280,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
         if (tail === undefined) continue;
         // Named, never left out: a ferret missing from the answer reads as "the host lost it" and an empty log alike.
         if (!head.ok) unreadable.push(ferret);
-        else if (head.value !== undefined)
+        else if (head.value !== undefined && head.value.seq > 0)
           ferrets.push({
             ferretId: ferret,
             epoch: head.value.epoch,

@@ -22,6 +22,11 @@ const record = (recordId: string, over: Partial<UnifiedRecord> = {}): UnifiedRec
 });
 
 describe('masking', () => {
+  test('transcript tool display names are masked like record text', () => {
+    expect(
+      maskRecord(masker, record('tool', { kind: 'tool-call', tool: { name: 'run-sk-secret', id: 'call' } })),
+    ).toMatchObject({ tool: { name: 'run-***', id: 'call' } });
+  });
   test('a record text is masked and nothing else about it changes', () => {
     const tool = { name: 'bash', id: 't1' };
     const masked = maskRecord(masker, record('r', { text: 'key sk-secret ok', tool, kind: 'tool-result' }));

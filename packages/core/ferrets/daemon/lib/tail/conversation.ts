@@ -46,6 +46,7 @@ export interface Masker {
 export const maskRecord = (masker: Masker, record: UnifiedRecord): UnifiedRecord => ({
   ...record,
   text: record.text === undefined ? undefined : masker.mask(record.text),
+  ...(record.tool === undefined ? {} : { tool: { ...record.tool, name: masker.mask(record.tool.name) } }),
 });
 
 /** The last L − 1 ORIGINAL characters stay private, even when a replacement expands. */
