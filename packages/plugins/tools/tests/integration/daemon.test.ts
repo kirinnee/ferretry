@@ -269,3 +269,15 @@ describe('a daemon with tools', () => {
     expect(await readdir(join(home, 'state/tools/packages'))).toEqual(['aws']);
   }, 60_000);
 });
+
+describe('tool search on a daemon', () => {
+  test('a search that does not check is a 400 before any network is touched, and the route is not mistaken for a tool name', async () => {
+    const host = await boot(await newHome());
+    const refused = await call(host, 'GET', '/v1/tools/search', undefined, [
+      ['q', 'jq'],
+      ['limit', '500'],
+    ]);
+    expect(refused.status).toBe(400);
+    expect((await call(host, 'GET', '/v1/tools/search')).status).toBe(400);
+  });
+});

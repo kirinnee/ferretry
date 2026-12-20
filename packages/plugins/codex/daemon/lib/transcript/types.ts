@@ -150,6 +150,7 @@ interface TranscriptErrorEvent extends TranscriptEventMetadata {
   };
 }
 
+/** The meaning of the token counts is one fact, stated on `TurnUsage`: `inputTokens` is the uncached input only. */
 interface TranscriptUsageEvent extends TranscriptEventMetadata {
   readonly kind: 'usage';
   readonly usage: {

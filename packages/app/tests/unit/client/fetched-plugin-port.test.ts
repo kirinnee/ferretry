@@ -36,6 +36,47 @@ describe('the plugin list and client-half reads', () => {
 });
 
 describe('fetchedPort', () => {
+  test('caller headers stay on the closed SDK list, and the caller signal reaches the transport', async () => {
+    const { transport, client } = daemon({ 'GET /v1/hello/time': () => json({ now: 'x' }) });
+    await client.start();
+    client.setFetched(['hello']);
+    const controller = new AbortController();
+    const headers = {
+      'x-fy-request-id': 'example-request',
+      'x-fy-agenda-channel': '2' as const,
+      range: 'bytes=0-20',
+      ignored: 'discard',
+    };
+    await client.fetchedPort().request('hello', {
+      method: 'GET',
+      path: '/v1/hello/time',
+      signal: controller.signal,
+      headers,
+    });
+    const sent = transport.requests.find(request => request.path === '/v1/hello/time');
+    expect(sent?.signal).toBe(controller.signal);
+    expect(sent?.headers).toEqual({
+      'x-fy-request-id': 'example-request',
+      'x-fy-agenda-channel': '2',
+      range: 'bytes=0-20',
+    });
+    client.stop();
+  });
+
+  test('a caller can abort before the bootstrap answers without sending its request', async () => {
+    const { transport, client } = daemon();
+    client.setFetched(['hello']);
+    const controller = new AbortController();
+    const pending = client
+      .fetchedPort()
+      .request('hello', { method: 'GET', path: '/v1/hello/time', signal: controller.signal })
+      .catch(error => error);
+    controller.abort(new Error('screen closed'));
+    expect(await pending).toMatchObject({ message: 'screen closed' });
+    expect(transport.requests).toEqual([]);
+    client.stop();
+  });
+
   test('a request is sent only for a plugin the loader marked running, and only under its own prefix', async () => {
     const { transport, client } = daemon({ 'GET /v1/hello/time': () => json({ now: 'x' }) });
     await client.start();
@@ -171,5 +212,16 @@ describe('fetchedPort and the passkey prompt', () => {
     const sent = await acting.client.fetchedPort().request('hello', { method: 'GET', path: '/v1/hello/time' });
     expect(sent.status).toBe(200);
     expect(acting.asked).toEqual(['background']);
+  });
+
+  test('a quiet read never opens a step-up even while the person is acting', async () => {
+    const acting = guarded(true);
+    await acting.client.start();
+    const sent = await acting.client
+      .fetchedPort()
+      .request('hello', { method: 'GET', path: '/v1/hello/time', quiet: true });
+    expect(sent.status).toBe(403);
+    expect(acting.asked).toEqual([]);
+    acting.client.stop();
   });
 });

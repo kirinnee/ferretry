@@ -48,6 +48,7 @@ describe('commands parity', () => {
     expect((manifest.actions.cli ?? []).map(verb => verb.verb).toSorted()).toEqual([
       'daemon setup',
       'onboard',
+      'onboard mcp scan',
       'onboard reset',
       'onboard status',
     ]);

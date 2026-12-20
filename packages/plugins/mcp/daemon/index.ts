@@ -36,6 +36,7 @@ import { StateMcpCatalogStore } from './adapters/catalog-store.ts';
 import { gitRepoFacts } from './adapters/git-repo-facts.ts';
 import { repoFilesFeature } from './features/repo-files/index.ts';
 import { harnessFacts } from './features/harness-facts/index.ts';
+import { neutralMachine } from './features/neutral-launch/index.ts';
 import { ConfigTrustOrgs } from './adapters/trust-orgs.ts';
 import { McpCatalog } from './lib/catalog/service.ts';
 import { REPO_MCP_FILE_SUFFIXES, projectRootMcpFile } from './adapters/project-root-files.ts';
@@ -46,7 +47,8 @@ import {
   managedWorktreeRows,
   mcpInventoryFolders,
 } from './lib/inventory/folders.ts';
-import { McpDocumentUnreadable, type McpInventoryAccount, McpInventoryService } from './lib/inventory/service.ts';
+import { McpDocumentUnreadable, type McpInventoryAccount } from './lib/inventory/service.ts';
+import { inventoryFeature } from './features/inventory/index.ts';
 import { CheckSpawnReach, ReachedProbe } from './lib/check-reach.ts';
 import { SignInReach } from './lib/reach.ts';
 import { combinedMcpOAuthServers, ProjectMcpOAuthServers } from './lib/inventory/project-sign-in.ts';
@@ -92,8 +94,7 @@ const NOT_YET = (what: string): never => {
  *   the repository it was forked from, and every other folder is its own project. The `.mcp.json` at each of those
  *   known roots — that one file, read-only — is read through the kernel's `imports` root scoped to the root and
  *   anchored at it (`adapters/project-root-files.ts`), so a ferret in a subfolder reads it with no ferret in the
- *   project root. A `.mcp.json` that is a link is refused; a root that is (or sits under) a link is read as the
- *   folder it names.
+ *   project root. A `.mcp.json` that is a link is refused; a linked root (or parent) is read as the folder it names.
  * - The Vault has no value getter (use, never read). Sign-in writes the ACCESS token by name through `VaultApi.put`;
  *   the refresh token and a registered client secret (the "internal" store) rest in MCP's own sealed document,
  *   `state/mcp/oauth-secrets.json` (today's `mcp-oauth-secrets.json`), opened through the Vault's sealed-document
@@ -262,9 +263,8 @@ export default implementDaemon(manifest, {
     // ── every launch: renew the sign-ins it uses, then name them (today's launch environment, `modules/mcp.ts`) ──
     const accounts = async (): Promise<readonly McpInventoryAccount[]> =>
       accountsOf((await runtimes.current()?.homes()) ?? []);
-    // A folder's real path (links resolved), through a root handle. Neither a folder that cannot be resolved nor one whose real
-    // path cannot be found is answered with the folder as named: the catalog refuses a Codex launch on a throw, and a worktree
-    // that cannot be resolved is none.
+    // A folder's real path (links resolved), through a root handle. A folder that cannot be resolved, or whose real path cannot
+    // be found, is never answered as named: the catalog refuses a Codex launch on a throw, and a worktree that fails is none.
     const realFolder = async (folder: string): Promise<string> => {
       const handle = kernel.roots.root('imports', { subfolder: folder, within: folder });
       const at = handle.resolve('');
@@ -320,12 +320,14 @@ export default implementDaemon(manifest, {
       mcpEnvVariables: harness => ferrets.harnessFacts(harness)?.mcp.envVariables === true,
       mcpAcp: harness => ferrets.harnessFacts(harness)?.mcp.acp === true,
       layered: async runtime => await layeredMcp(runtimes.current(), runtime),
+      neutral: neutralMachine(kernel),
       client: kernel.identity.binaries.client,
       wrappers,
+      log: kernel.log,
     });
 
     // ── inventory and check ────────────────────────────────────────────────────────────────────────────────────────
-    const inventory = new McpInventoryService({
+    const inventory = inventoryFeature({
       ...harnessFacts({
         claudeCode,
         harnessTrust: () => ctx.hooks.contributions(McpHarnessTrust).map(contribution => contribution.item),
@@ -336,22 +338,7 @@ export default implementDaemon(manifest, {
       folders,
       connections,
       documents,
-      ferrets: {
-        get: async id => {
-          const ferret = await ferrets.get(id as FerretId);
-          // Any harness that declares an MCP document is listed (every ferret is handed the catalog); the add and approve
-          // routes below still serve only the harnesses whose own files they write.
-          return ferret === undefined || ferrets.harnessFacts(ferret.harness) === undefined
-            ? undefined
-            : {
-                id: ferret.id,
-                harness: ferret.harness,
-                runner: ferret.runner,
-                folder: ferret.folder,
-                ...(ferret.runtime === undefined ? {} : { runtime: ferret.runtime }),
-              };
-        },
-      },
+      ferrets,
     });
     /**
      * A held sign-in for a check, renewed first when it is about to expire (as a launch renews it): the NAME of the
