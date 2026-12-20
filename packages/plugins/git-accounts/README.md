@@ -57,9 +57,12 @@ An org may also restrict classic tokens by policy; then only an org owner can al
   - **The default branch is read fast and kept.** The read waits 3 seconds, and an answer is kept 3 minutes per repository
     and account (simultaneous pushes share one read). A default branch renamed on GitHub is protected under its new name
     from the next read, up to 3 minutes later; until then the old name stays protected.
-  - **When GitHub cannot say, the push is refused.** A read that fails or runs out of time refuses a ferret's push without
-    the grant, with a sentence saying why and to retry. Nothing is guessed (guessing main, master, trunk and develop left a
-    repository with another default open). Fetches and a granted lead's pushes are not affected. Like the repository fence, this is the one
+  - **When GitHub cannot say, a push may only create branches.** A read that fails or runs out of time lets a ferret's push
+    without the grant go on only if every command creates a ref (its old id is all zeros and its new one is not): a new branch cannot be the
+    current default. An update or a delete of an existing ref is ended with a sentence. A 401, 403 or 404 is permanent (the
+    token expired or cannot see the repository), so that sentence says to reconnect the account; any other failure says to
+    try again. Nothing is guessed (guessing main, master, trunk and develop left a repository with another default open).
+    Fetches and a granted lead's pushes are not affected. Like the repository fence, this is the one
     place the check can stand; it is not a defence against a ferret that runs ssh itself with the project's agent socket. The
     repository's own branch protection is the second lock.
 

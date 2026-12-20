@@ -103,7 +103,7 @@ export function SideTabRow({
           role="tablist"
           aria-label={label}
           aria-orientation="horizontal"
-          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none] max-md:-my-2 max-md:py-2"
+          className="flex min-w-0 flex-1 items-center gap-0.5 overflow-x-auto [scrollbar-width:none]"
           data-tab-list=""
           ref={row}
         >
@@ -156,12 +156,12 @@ export function SideTabRow({
                   type="button"
                   aria-label={`Close ${tab.label}`}
                   disabled={closing.has(tab.key)}
-                  className={`kt-tab w-6 shrink-0 justify-center !px-0 max-md:-my-2 max-md:!h-11 max-md:!w-11 ${tab.key === active ? '!rounded-l-none' : ''}`}
+                  className={`kt-tab w-6 shrink-0 justify-center !px-0 ${tab.key === active ? '!rounded-l-none' : ''}`}
                   style={tab.key === active ? { background: 'var(--select-fill)' } : undefined}
                   onClick={() => void close(tab.key)}
                   data-close-instance={tab.key}
                 >
-                  <X size={12} aria-hidden="true" />
+                  <X size={10} aria-hidden="true" />
                 </button>
               )}
             </div>
@@ -170,7 +170,7 @@ export function SideTabRow({
         {grid ? (
           <button
             type="button"
-            className="kt-tab shrink-0 gap-1 !px-2 max-md:-my-2 max-md:!h-11 max-md:!min-w-11"
+            className="kt-tab shrink-0 gap-1 !px-2"
             aria-label={`Show all ${tabs.length} tabs`}
             aria-haspopup="dialog"
             aria-expanded={gridOpen}
@@ -184,7 +184,7 @@ export function SideTabRow({
         {choices.length === 0 ? null : (
           <button
             type="button"
-            className="kt-tab sticky right-0 shrink-0 !px-2 max-md:-my-2 max-md:!h-11 max-md:!min-w-11"
+            className="kt-tab sticky right-0 shrink-0 !px-2"
             aria-label="New tab"
             aria-haspopup="menu"
             aria-expanded={anchor !== null}

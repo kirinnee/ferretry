@@ -99,6 +99,7 @@ async function world() {
         ),
       });
     },
+    launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async () => agent,
     ownerHold: async () => undefined,
     blockingJobs: async () => [],
@@ -150,7 +151,7 @@ async function world() {
       nowMs: now,
       fleet: [
         {
-          config: { id: 'f1', mode: 'auto', agent: snapshotAgent, harness: 'claude' },
+          config: { id: 'f1', mode: 'auto', agent: snapshotAgent, harness: 'claude', model: 'exact-model' },
           state: { status },
           hasLiveMonitor: true,
         } as WardenSessionView,

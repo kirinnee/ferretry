@@ -32,7 +32,7 @@ import {
   cacheNamesOf,
   type CredentialFolderCount,
 } from '../../lib/credentials/credential-folder.ts';
-import { isHarness } from '../../lib/shared/harness.ts';
+import { isHarness, isKind } from '../../lib/shared/harness.ts';
 import type { FleetTokenRefreshPort } from '../../lib/credentials/token-refresh.ts';
 import { PassiveUsageRecordSchema, type PassiveUsageRecord } from '../../lib/credentials/usage.ts';
 import { classifyCredential, type CredentialMaterial } from '../../lib/shared/identity.ts';
@@ -44,7 +44,11 @@ import type { CodexUsageProbe } from './codex-usage-probe.ts';
 
 /** Said for a login kept in the terminal's own folder (store: host): it starts ferrets as it does in v4, and Ferretry neither reads nor signs it in. */
 const hostTerminal = (harness: string): string =>
-  `this login uses the sign-in in your terminal (store: host); Ferretry does not read or change it, so sign in or out with ${harness} in your terminal`;
+  `this login uses the sign-in in your terminal (store: host); Ferretry ${
+    isKind(harness, 'claude')
+      ? 'only checks that it has not expired and never changes it'
+      : 'does not read or change it'
+  }, so sign in or out with ${harness} in your terminal`;
 
 /** The calls this store makes on the kernel's `credentials` root. No host-home or keychain authority exists here. */
 export type OwnedLoginRoot = Pick<
@@ -382,6 +386,8 @@ export class OwnedLoginStore {
     readonly usageIntervalMs: number;
     /** The vault's secret NAMES (never a value): an environment login is Ready only when each name it holds is there. */
     readonly secretNames?: () => Promise<ReadonlySet<string> | undefined>;
+    /** The person's own Claude sign-in file, for a `store: host` login (expiry and shape only; absent judges nothing). */
+    readonly hostFacts?: CredentialStatusPorts['hostFacts'];
   }): CredentialStatusPorts {
     return {
       local: resolution => this.local(resolution),
@@ -406,6 +412,7 @@ export class OwnedLoginStore {
       },
       heads: new InMemoryCredentialStatusStore(),
       ...(options.secretNames === undefined ? {} : { secretNames: options.secretNames }),
+      ...(options.hostFacts === undefined ? {} : { hostFacts: options.hostFacts }),
       now: this.now,
       usageIntervalMs: options.usageIntervalMs,
     };

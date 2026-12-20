@@ -226,8 +226,13 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
     remedies,
     stopIf: async (ferret, launch, reason, confirm) => {
       try {
-        await ferrets.stop(ferret as FerretId, 'polite', reason, { launch, confirm });
-        acted(ferret, 'stop', 'done');
+        let confirmed = false;
+        await ferrets.stop(ferret as FerretId, 'polite', reason, {
+          launch,
+          confirm: async () => (confirmed = await confirm()),
+        });
+        // An already-ended ferret returns OK without confirming: it was no Warden act.
+        if (confirmed) acted(ferret, 'stop', 'done');
         return 'stopped';
       } catch (error) {
         const code = (error as { code?: unknown } | null)?.code;

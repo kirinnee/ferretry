@@ -34,7 +34,7 @@ const config = (changes: Partial<WardenConfig['autoMove']> = {}, enabled = true)
 
 function session(id: string, overrides: Partial<WardenSessionView['config']> = {}, status = 'rate_limited') {
   return {
-    config: { id, mode: 'auto', agent: 'claude-a-wrapper', harness: 'claude', ...overrides },
+    config: { id, mode: 'auto', agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model', ...overrides },
     state: { status },
     hasLiveMonitor: true,
   } as WardenSessionView;
@@ -74,6 +74,7 @@ describe('rateLimitedSubjects', () => {
         id: 'limited',
         agent: 'claude-a-wrapper',
         harness: 'claude',
+        model: 'exact-model',
         mode: 'auto',
         trigger: 'rate_limited',
       },
@@ -106,12 +107,128 @@ describe('rateLimitedSubjects', () => {
     // Assert
     should(subjects).deepEqual([]);
   });
+
+  it('should preserve the recorded model in every move subject', () => {
+    const view = session('limited', { model: 'exact-model' });
+    should(subjectOf(view, 'rate_limited')?.model).equal('exact-model');
+  });
+});
+
+describe('same-model move targets', () => {
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' };
+  const input = {
+    source,
+    facts: facts({
+      runtimes: [
+        runtime('claude-a'),
+        runtime('claude-b', {
+          modelSet: { source: 'model-set', models: [{ id: 'other-model', available: true }] },
+        }),
+        runtime('claude-c', {
+          modelSet: { source: 'model-set', models: [{ id: 'exact-model', available: true }] },
+        }),
+      ],
+      credentials: ['a', 'b', 'c'].map(id => credential(`claude-${id}-login`)),
+      tools: [tool('claude', true)],
+    }),
+    targets: [],
+    minHeadroomPercent: 0,
+  };
+
+  it('should skip another model even when its login was explicitly named', () => {
+    const choice = chooseMoveTarget({ ...input, targets: ['claude-b'] });
+    should(choice.kind).equal('none');
+    should(choice.tried[0]?.why).containEql('does not offer exact-model');
+  });
+
+  it('should choose a same-model login and refuse a verdict naming another model', () => {
+    for (const choice of [chooseMoveTarget(input), chooseFailoverTarget({ ...input, named: 'claude-b' })]) {
+      should(choice.kind).equal('chosen');
+      should(choice.kind === 'chosen' ? choice.runtime.name : undefined).equal('claude-c');
+    }
+  });
+});
+
+describe('a login offers the model only on positive evidence', () => {
+  const pick = (runtimes: ReturnType<typeof runtime>[], model: string | undefined) =>
+    chooseMoveTarget({
+      source: { agent: 'claude-a-wrapper', harness: 'claude', ...(model === undefined ? {} : { model }) },
+      facts: facts({
+        runtimes: [runtime('claude-a'), ...runtimes],
+        credentials: ['a', 'b'].map(id => credential(`claude-${id}-login`)),
+        tools: [tool('claude', true)],
+      }),
+      targets: [],
+      minHeadroomPercent: 0,
+    });
+  const listing = (id: string, available: boolean) =>
+    ({
+      modelSet: { source: 'model-set', models: [{ id, available }] },
+    }) as const;
+
+  it('should refuse every login while the model the ferret runs on is not known', () => {
+    const choice = pick([runtime('claude-b')], undefined);
+    should(choice.kind).equal('none');
+    should(choice.tried[0]?.why).containEql('is not known');
+  });
+
+  it('should refuse a row that is listed but not available', () => {
+    const choice = pick([runtime('claude-b', listing('exact-model', false))], 'exact-model');
+    should(choice.kind).equal('none');
+  });
+
+  it('should not take customIds, or an unlisted id, for evidence', () => {
+    const custom = runtime('claude-b', {
+      catalogId: 'zai',
+      customIds: true,
+      choices: [{ id: 'other', label: 'other', efforts: [], available: true }],
+    });
+    should(pick([custom], 'exact-model').kind).equal('none');
+    should(pick([runtime('claude-b', { modelSet: { source: 'harness-default' } })], 'exact-model').kind).equal('none');
+  });
+
+  it('should match the exact id, so a [1m] variant is not its plain model', () => {
+    should(pick([runtime('claude-b', listing('opus', true))], 'opus[1m]').kind).equal('none');
+    should(pick([runtime('claude-b', listing('opus[1m]', true))], 'opus[1m]').kind).equal('chosen');
+    should(
+      pick(
+        [
+          runtime('claude-b', {
+            catalogId: 'anthropic',
+            choices: [{ id: 'opus[1m]', label: 'Opus 1M', efforts: [], available: true }],
+          }),
+        ],
+        'opus[1m]',
+      ).kind,
+    ).equal('chosen');
+  });
+
+  for (const customIds of [false, true]) {
+    it(`should require exact, available catalog evidence with customIds=${customIds}`, () => {
+      const catalog = (id: string, available: boolean) =>
+        runtime('claude-b', {
+          catalogId: 'anthropic',
+          customIds,
+          choices: [{ id, label: id, efforts: ['high'], available }],
+        });
+      should(pick([catalog('exact-model', false)], 'exact-model').kind).equal('none');
+      should(pick([catalog('exact-model', true)], 'exact-model').kind).equal('chosen');
+      should(pick([catalog('opus', true)], 'opus[1m]').kind).equal('none');
+      should(pick([catalog('opus[1m]', false)], 'opus[1m]').kind).equal('none');
+      should(pick([catalog('opus[1m]', true)], 'opus[1m]').kind).equal('chosen');
+    });
+  }
 });
 
 describe('providerOf', () => {
   it('should read a catalog as its provider, a native login as its harness provider, and nothing else as shared', () => {
     // Act
-    const catalogued = providerOf(runtime('glm', { catalogId: 'zai' }));
+    const catalogued = providerOf(
+      runtime('glm', {
+        catalogId: 'zai',
+        choices: [{ id: 'exact-model', label: 'Exact model', efforts: [], available: true }],
+      }),
+    );
     const nativeClaude = providerOf(runtime('claude-a'));
     const nativeCodex = providerOf(runtime('codex-a', { harness: 'codex' }));
     const handMade = providerOf(runtime('proxy', { credential: { id: 'proxy-login', store: 'environment' } }));
@@ -126,7 +243,7 @@ describe('providerOf', () => {
 
 describe('chooseMoveTarget', () => {
   const claudeTool = tool('claude', true);
-  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const };
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' };
   const exhausted = credential('claude-a-login', {
     usage: { fiveHour: { usedPercent: 100, resetsAt: iso(NOW + 3_600_000) }, weekly: {} },
   });
@@ -139,7 +256,10 @@ describe('chooseMoveTarget', () => {
         runtime('claude-b'),
         runtime('claude-c'),
         runtime('codex-a', { harness: 'codex' }),
-        runtime('glm', { catalogId: 'zai' }),
+        runtime('glm', {
+          catalogId: 'zai',
+          choices: [{ id: 'exact-model', label: 'Exact model', efforts: [], available: true }],
+        }),
       ],
       credentials: [
         exhausted,
@@ -223,7 +343,14 @@ describe('chooseMoveTarget', () => {
   it("should follow the owner's list in order, crossing provider only for a login it names", () => {
     // Arrange
     const known = facts({
-      runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('glm', { catalogId: 'zai' })],
+      runtimes: [
+        runtime('claude-a'),
+        runtime('claude-b'),
+        runtime('glm', {
+          catalogId: 'zai',
+          choices: [{ id: 'exact-model', label: 'Exact model', efforts: [], available: true }],
+        }),
+      ],
       credentials: [
         credential('claude-a-login'),
         credential('claude-b-login', { usage: { fiveHour: { usedPercent: 1 }, weekly: {} } }),
@@ -277,7 +404,7 @@ describe('chooseMoveTarget', () => {
     const listedClaude = rankMoveTargets({ source, facts: claude, targets: ['personal-a'], minHeadroomPercent: 5 });
     const tightClaude = rankMoveTargets({ source, facts: claude, targets: ['personal-a'], minHeadroomPercent: 20 });
     const listedCodex = rankMoveTargets({
-      source: { agent: 'codex-a-wrapper', harness: 'codex' },
+      source: { agent: 'codex-a-wrapper', harness: 'codex', model: 'exact-model' },
       facts: codex,
       targets: ['codex-personal'],
       minHeadroomPercent: 20,
@@ -330,13 +457,13 @@ describe('chooseMoveTarget', () => {
 
     // Act
     const any = chooseMoveTarget({
-      source: { agent: 'gone', harness: 'claude' },
+      source: { agent: 'gone', harness: 'claude', model: 'exact-model' },
       facts: known,
       targets: [],
       minHeadroomPercent: 20,
     });
     const named = chooseMoveTarget({
-      source: { agent: 'gone', harness: 'claude' },
+      source: { agent: 'gone', harness: 'claude', model: 'exact-model' },
       facts: known,
       targets: ['claude-b'],
       minHeadroomPercent: 20,
@@ -350,7 +477,7 @@ describe('chooseMoveTarget', () => {
 
 describe('the headroom floor', () => {
   const claudeTool = tool('claude', true);
-  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const };
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' };
   const used = (percent: number) => ({ usage: { fiveHour: { usedPercent: percent }, weekly: {} } });
   const known = facts({
     runtimes: [runtime('claude-a'), runtime('claude-b'), runtime('claude-c'), runtime('claude-d')],
@@ -402,7 +529,7 @@ describe('the headroom floor', () => {
 
 describe('chooseFailoverTarget', () => {
   const claudeTool = tool('claude', true);
-  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const };
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' };
   const used = (percent: number) => ({ usage: { fiveHour: { usedPercent: percent }, weekly: {} } });
   const known = facts({
     runtimes: [
@@ -410,7 +537,10 @@ describe('chooseFailoverTarget', () => {
       runtime('claude-b'),
       runtime('claude-c'),
       runtime('claude-spent'),
-      runtime('glm', { catalogId: 'zai' }),
+      runtime('glm', {
+        catalogId: 'zai',
+        choices: [{ id: 'exact-model', label: 'Exact model', efforts: [], available: true }],
+      }),
     ],
     credentials: [
       credential('claude-a-login', used(100)),
@@ -490,7 +620,7 @@ describe('chooseFailoverTarget', () => {
       named: 'claude-spent',
     });
     const unknown = chooseFailoverTarget({
-      source: { agent: 'gone', harness: 'claude' },
+      source: { agent: 'gone', harness: 'claude', model: 'exact-model' },
       facts: bare,
       targets: [],
       minHeadroomPercent: 20,
@@ -586,7 +716,7 @@ describe('the move ledger', () => {
 
 describe('a login with no fresh reading', () => {
   const claudeTool = tool('claude', true);
-  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const };
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' };
   const fresh = (percent: number) => ({
     usage: { at: iso(NOW - 5_000), fiveHour: { usedPercent: percent }, weekly: {} },
   });

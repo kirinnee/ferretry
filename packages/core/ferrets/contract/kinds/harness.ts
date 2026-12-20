@@ -11,6 +11,12 @@ import type { HarnessRuntimeDescriptor } from './runtime-descriptor.ts';
 
 // ─── harness (§4.3) ───────────────────────────────────────────────────────────────────────────────────────────────
 
+/** One protocol hand-over. Only unavailable proves nothing left; uncertain must never fall through to typing. */
+export type HarnessProtocolSendResult =
+  | { readonly outcome: 'handed'; readonly key?: string }
+  | { readonly outcome: 'unavailable'; readonly reason: string }
+  | { readonly outcome: 'uncertain'; readonly reason: string; readonly key?: string };
+
 /** Whose copy a detected program is: the runtime's configured `binary`, the copy Ferretry itself installed and pinned, or one found on PATH. */
 export type HarnessInstallSource = 'configured' | 'pinned' | 'path' | 'builtin';
 export type HarnessInstall = {
@@ -459,6 +465,12 @@ export interface Harness {
    * Its presence is also what tells the Vault to refuse such a credential for this launch. Absent: nothing is refused.
    */
   readonly subscriptionRefusal?: string;
+  /**
+   * The environment variables only the ferret's LOGIN may set for this harness (Copilot's bring-your-own-provider variables).
+   * A launch part, a plugin's pane variable or a shell cannot add, redirect or override one: the child gets the login's value,
+   * or none. Absent: no name is reserved.
+   */
+  readonly loginOwnedEnv?: (name: string) => boolean;
   readonly runtime?: HarnessRuntimeDescriptor;
   /** Binary and version; never reads its sign-in files. */
   discover(): Promise<HarnessInstall | HarnessMissing>;
@@ -582,6 +594,11 @@ export interface Harness {
    * (Claude Code): every message is typed.
    */
   inject?(ferret: FerretId, text: string): Promise<'handed' | 'unavailable' | 'uncertain'>;
+  /**
+   * The same send path as inject, retaining the harness's proof key for the Tail ledger. Codex uses its per-message
+   * client id, so a queued message can be proved when its own UserMessage appears in the rollout. Never types.
+   */
+  sendProtocol?(ferret: FerretId, text: string): Promise<HarnessProtocolSendResult>;
   /**
    * Additive (U3, today's `RuntimeSupervisedLauncher` explanation): the sentence a person can act on for a start whose
    * first turn could not be typed or whose pane died while starting, read off what the pane last showed
