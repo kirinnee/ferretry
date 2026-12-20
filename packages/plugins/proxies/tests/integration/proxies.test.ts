@@ -6,6 +6,7 @@
 import { describe, expect, test } from 'bun:test';
 import { createConfigFiles } from '../../../../core/kernel/host/config/service.ts';
 import { createMemoryHostFs } from '../../../../core/kernel/host/state/memory-fs.ts';
+import { fakeAccess } from '@ferretry/plugin-access/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { testHost } from '../../../../core/kernel/testing/index.ts';
 import type { Clock, ConfigFileDef, Log } from '@ferretry/kernel/contract';
@@ -83,7 +84,7 @@ describe('the Proxies port', () => {
       plugins: [daemon],
       ...(config === undefined ? {} : { config: { 'proxies.yaml': config } }),
       vault,
-      fakes: { vault: new FakeVault() },
+      fakes: { vault: new FakeVault(), access: fakeAccess() },
     });
     return { host, api: host.provided(ProxiesPort) };
   }

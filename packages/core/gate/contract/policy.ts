@@ -281,6 +281,7 @@ export const STEP_UP_ACT_NAMES = [
   'approve-plugin',
   'approve-account-default',
   'relocate-ferret',
+  'approve-worker-proxy',
 ] as const;
 export type StepUpActName = (typeof STEP_UP_ACT_NAMES)[number];
 
@@ -319,6 +320,7 @@ export const STEP_UP_ACTS = {
   approvePlugin: act('approve-plugin'),
   approveAccountDefault: act('approve-account-default'),
   relocateFerret: act('relocate-ferret'),
+  approveWorkerProxy: act('approve-worker-proxy'),
 } as const;
 export type StepUpAct = (typeof STEP_UP_ACTS)[keyof typeof STEP_UP_ACTS];
 
@@ -336,6 +338,7 @@ export const STEP_UP_ACTS_EVERY_CALLER = [
   STEP_UP_ACTS.allowProfileTargets,
   STEP_UP_ACTS.approvePlugin,
   STEP_UP_ACTS.approveAccountDefault,
+  STEP_UP_ACTS.approveWorkerProxy,
 ] as const;
 export type EveryCallerStepUpAct = (typeof STEP_UP_ACTS_EVERY_CALLER)[number];
 /** An act the machine itself (its admin token, local) is never asked to prove. */
@@ -386,6 +389,11 @@ export const STEP_UP_SUBJECTS = {
   'allow-profile-targets': PasteRuleStageIdSchema,
   'approve-plugin': PluginApprovalSubjectSchema,
   'approve-account-default': AccountDefaultSubjectSchema,
+  'approve-worker-proxy': z
+    .string()
+    .min(1)
+    .max(256)
+    .regex(/^wp_[a-f0-9]{64}:/u),
 } as const;
 type SubjectSchemas = typeof STEP_UP_SUBJECTS;
 /** The stage id an every-caller act's proof is bound to. */

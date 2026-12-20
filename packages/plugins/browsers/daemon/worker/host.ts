@@ -102,7 +102,7 @@ export async function startHost(
   try {
     launch = RemoteBrowserLaunchSchema.parse(JSON.parse(launchText));
   } catch {
-    return fatal(ports, 'The daemon sent a launch this machine could not read.');
+    return fatal(ports, 'The daemon sent a launch this machine could not read; update this worker.');
   }
   // A stealth identity is a real window, whatever Browser mode says; Linux has no private display here, so it needs the user's own.
   const window = launch.mode === 'window' || launch.stealth !== undefined;
@@ -132,19 +132,26 @@ export async function startHost(
 
   let relay: ProxySignInRelay | undefined;
   let chrome: HostChild | undefined;
+  const retire = (): void => {
+    void relay?.close().catch(() => undefined);
+  };
+  abort.addEventListener('abort', retire, { once: true });
   const release = async (): Promise<void> => {
+    abort.removeEventListener('abort', retire);
     await relay?.close().catch(() => undefined);
     // The profile is freed only once Chrome is CONFIRMED gone: a second Chrome over a live profile corrupts it.
-    if (chrome === undefined || (await reaped(chrome, ports))) await leased.release();
+    if (chrome !== undefined && !(await reaped(chrome, ports))) await chrome.exited;
+    await leased.release();
   };
   const stopped = (): void => {
     if (abort.aborted) throw new BrowserControlError('launch_failed', STOPPED);
   };
   try {
     stopped();
-    if (launch.proxy?.credentials !== undefined)
+    if (launch.proxy !== null && (launch.proxy.credentials !== undefined || launch.proxy.onDown !== undefined))
       relay = await ProxySignInRelay.start(proxyEndpoint(launch.proxy.url), launch.proxy.credentials, undefined, {
         holder: async () => undefined,
+        onDown: launch.proxy.onDown,
       });
     stopped();
     const port = await ports.freePort();
@@ -160,7 +167,7 @@ export async function startHost(
       {
         ...(userAgent === undefined ? {} : { userAgent }),
         ...(launch.stealth === undefined ? {} : { stealth: launch.stealth }),
-        ...(launch.proxy === undefined
+        ...(launch.proxy === null
           ? {}
           : {
               proxy: {
@@ -193,11 +200,18 @@ export async function startHost(
     })().catch(() => undefined);
     // Either one ending is the end of the browser: the worker without Chrome drives nothing, Chrome without it is unreachable.
     const ended = Promise.race([worker.exited, chrome.exited]).then(async code => {
-      worker.kill('SIGTERM');
+      if (!(await reaped(worker, ports))) await worker.exited;
       await release();
       return code ?? 1;
     });
-    return { toWorker: text => worker.write(text), ended, stop: () => worker.kill('SIGTERM') };
+    return {
+      toWorker: text => worker.write(text),
+      ended,
+      stop: () => {
+        retire();
+        worker.kill('SIGTERM');
+      },
+    };
   } catch (error) {
     await release();
     return fatal(

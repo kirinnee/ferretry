@@ -273,3 +273,17 @@ describe('channels to a worker machine', () => {
     void manualClock;
   });
 });
+
+test('a proxy decision changed while its audit was pending sends no launch bytes', async () => {
+  // Arrange
+  const { hub, worker } = rig();
+  const audit = Promise.withResolvers<void>();
+  let valid = true;
+  // Act
+  const actual = hub.open('mac-mini', 'browser', LAUNCH, { before: () => audit.promise, valid: () => valid });
+  valid = false;
+  audit.resolve();
+  // Assert
+  expect(await actual).toMatchObject({ ok: false, sentence: expect.stringContaining('proxy choice changed') });
+  expect(worker.heard).toEqual([]);
+});

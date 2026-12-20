@@ -70,7 +70,12 @@ class LinkChannels {
     return this.#pending.size + this.#live.size;
   }
 
-  async open(kind: ChannelKind, launch: string, before?: RemoteOpenOptions['before']): Promise<RemoteOpen> {
+  async open(
+    kind: ChannelKind,
+    launch: string,
+    before?: RemoteOpenOptions['before'],
+    valid?: () => boolean,
+  ): Promise<RemoteOpen> {
     const name = this.worker.name;
     if (!this.worker.capabilities.includes(kind))
       return {
@@ -89,6 +94,11 @@ class LinkChannels {
         sentence: `Nothing was sent to "${name}": the record of what would be sent could not be written.`,
       };
     }
+    if (valid?.() === false)
+      return {
+        ok: false,
+        sentence: 'The browser proxy choice changed; start the browser again from Settings › Proxies.',
+      };
     const ch = this.#next++;
     return await new Promise<RemoteOpen>(resolve => {
       const cancel = this.clock.after(milliseconds(OPEN_DEADLINE_MS), () => {
@@ -221,7 +231,7 @@ export class RemoteChannels {
         ok: false,
         sentence: `Two workers call themselves "${machine}". Rename one (FYW_NAME), then try again.`,
       };
-    return await only.open(kind, launch, options.before);
+    return await only.open(kind, launch, options.before, options.valid);
   }
 
   /** The links whose device id is exactly `machine`. */

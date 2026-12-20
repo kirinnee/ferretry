@@ -892,6 +892,7 @@
       "name": "@ferretry/plugin-proxies",
       "version": "5.0.0",
       "dependencies": {
+        "@ferretry/plugin-access": "workspace:*",
         "@ferretry/app": "workspace:*",
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",

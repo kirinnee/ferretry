@@ -59,6 +59,7 @@ process.stdin.on('end', () => process.exit(0));
 
 const LAUNCH = JSON.stringify({
   v: REMOTE_BROWSER_LAUNCH_VERSION,
+  proxy: null,
   identity: 'work',
   viewport: { width: 800, height: 600 },
   mode: 'headless',
@@ -102,7 +103,8 @@ async function world(mode = 'serve'): Promise<World> {
 
 /** Starts the host over the stand-in stdio; the returned promise rejects with the exit it asked for. */
 function start(): Promise<void> {
-  const settled = runBrowserHost();
+  // The process-level protection is proved in a child by core-dumps.test.ts; this fixture lends its own stdin to the host.
+  const settled = runBrowserHost(() => undefined);
   settled.catch(() => undefined);
   return settled;
 }
@@ -372,3 +374,51 @@ describe('browser host — each real port', () => {
     expect(directory.endsWith(join('browsers', '.stage', 'work'))).toBe(true);
   });
 });
+
+test('dump protection is confirmed before the host reads any stdin, and refusal has a sentence', async () => {
+  const previous = process.exitCode;
+  const reason = 'Crash dumps are not confirmed off; the sign-in was refused.';
+  let reads = 0;
+  Object.defineProperty(process, 'stdin', {
+    configurable: true,
+    get: () => {
+      reads += 1;
+      throw new Error('must not read a sign-in');
+    },
+  });
+  try {
+    await runBrowserHost(() => reason);
+    expect(reads).toBe(0);
+    expect(said.join('')).toContain(reason);
+    expect(process.exitCode).toBe(2);
+  } finally {
+    process.exitCode = previous;
+  }
+});
+
+test.skipIf(process.platform !== 'linux')(
+  'the real browser-host entry closes piped dumps before its first stdin access',
+  () => {
+    const entry = new URL('../../../daemon/worker/adapters/host-main.ts', import.meta.url).href;
+    const child = Bun.spawnSync(
+      [
+        process.execPath,
+        '--eval',
+        `
+    import { dlopen, FFIType } from 'bun:ffi';
+    import { runBrowserHost } from ${JSON.stringify(entry)};
+    let dumpable;
+    Object.defineProperty(process,'stdin',{configurable:true,get(){
+      const lib=dlopen('libc.so.6',{prctl:{args:[FFIType.i32,FFIType.u64,FFIType.u64,FFIType.u64,FFIType.u64],returns:FFIType.i32}});
+      dumpable=lib.symbols.prctl(3,0n,0n,0n,0n);lib.close();throw new Error('stop after the protected read');
+    }});
+    try { await runBrowserHost(); } catch {}
+    console.log(JSON.stringify({dumpable}));
+  `,
+      ],
+      { stdout: 'pipe', stderr: 'pipe' },
+    );
+    expect(child.exitCode).toBe(0);
+    expect(JSON.parse(child.stdout.toString())).toEqual({ dumpable: 0 });
+  },
+);

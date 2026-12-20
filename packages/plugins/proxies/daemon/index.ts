@@ -1,4 +1,7 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
+import { ApiError } from '@ferretry/kernel/contract';
+import { workerApprovalRoutes } from './worker-approval.ts';
+import { WorkerProxyApprovals } from './lib/worker-approvals.ts';
 import { PROXIES_CONFIG, type ProxiesFile, ProxiesFileSchema } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { proxiesRoutes } from './routes.ts';
@@ -13,17 +16,61 @@ import { ProxyResolver } from './lib/resolver.ts';
  * nothing here ever acts on a file the owner has not confirmed.
  */
 export default implementDaemon(manifest, {
-  build: ({ kernel }) => {
+  build: ({ kernel, needs }) => {
     const fallback = ProxiesFileSchema.parse({});
     const file = (): ProxiesFile => (kernel.config.file(PROXIES_CONFIG) as ProxiesFile | undefined) ?? fallback;
     const proxies = new ProxyResolver(file, kernel.secrets);
+    const approvals = new WorkerProxyApprovals({ file, workers: () => needs.access.devices(), state: kernel.state });
+    const unwatch = kernel.config.watch(PROXIES_CONFIG, () => approvals.changed());
+    const unwatchState = kernel.config.watchState(PROXIES_CONFIG, change => {
+      if (change.state !== 'valid') approvals.changed(true);
+    });
+    kernel.lifecycle.onStop(async () => {
+      unwatch();
+      unwatchState();
+      await approvals.stop();
+    });
     const forwarder = new ForwarderHost(proxies, kernel.state);
     kernel.lifecycle.onStop(() => forwarder.close());
     return {
-      routes: proxiesRoutes(proxies),
+      routes: { ...proxiesRoutes(proxies, () => approvals.view()), ...workerApprovalRoutes(approvals) },
+      subscribers: {
+        'access.devices-changed': async ({ device, change }) => {
+          if (change === 'revoked' || change === 'expired') approvals.removedWorker(String(device));
+        },
+      },
       provides: {
         proxies: {
           machine: () => proxies.machine(),
+          onWorkerProxyChange: listener => approvals.onChange(listener),
+          workerProxy: async worker => {
+            const machine = proxies.machine();
+            if (machine.via === 'off') {
+              const choice = JSON.stringify(machine);
+              return { onDown: machine.onDown, valid: () => JSON.stringify(proxies.machine()) === choice };
+            }
+            const pair = await approvals.pair(worker, machine.via);
+            if (!pair.approved)
+              throw new ApiError(
+                403,
+                'This worker is not approved for this proxy sign-in. Approve it with your passkey in Settings › Proxies.',
+                'proxy_not_approved',
+              );
+            const found = await proxies.resolve(machine.via);
+            if (found === undefined || !found.ok)
+              throw new ApiError(
+                409,
+                'The selected machine proxy cannot be resolved. Check Settings › Proxies; this browser will not go direct.',
+                'proxy_unresolved',
+              );
+            if (!pair.valid())
+              throw new ApiError(
+                409,
+                'The proxy changed while it was being resolved. Start the browser again.',
+                'proxy_changed',
+              );
+            return { proxy: found.proxy, onDown: machine.onDown, valid: pair.valid };
+          },
           resolve: name => proxies.resolve(name),
           pool: () => proxies.pool(),
           ferretEnvironment: () =>

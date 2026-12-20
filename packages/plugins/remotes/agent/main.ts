@@ -6,6 +6,7 @@ import { basename, dirname, resolve } from 'node:path';
 import { directDial, pairOnLeg, WebCryptoRelayCrypto, type SocketLike } from '@ferretry/app/pair-client';
 import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '@ferretry/plugin-connections/contract';
 import { readHostedRelayFallback } from '@ferretry/plugin-connections/discovery';
+import { secretMemoryRefusal } from '@ferretry/kernel/worker';
 import { advertise } from './advertise.ts';
 import { createAndroidDriver } from './drivers/android/driver.ts';
 import { serveBrowserChannels } from './drivers/browser/driver.ts';
@@ -32,7 +33,7 @@ import { register, RegisterRefusal } from './register.ts';
 
 const USAGE = [
   `Usage: ${WORKER_BIN} register <pairing link>       register this machine with a daemon, once`,
-  `       ${WORKER_BIN} run --offer <what it can run>  stay connected to that daemon (browser, proxy, android, ios, ipados, watchos)`,
+  `       ${WORKER_BIN} run --offer <what it can run>  stay connected to that daemon (browser, android, ios, ipados, watchos)`,
   `       ${WORKER_BIN} install --offer <…>            keep \`run\` going across logins and reboots, as you`,
   `       ${WORKER_BIN} uninstall                      undo install`,
 ].join('\n');
@@ -248,6 +249,8 @@ async function run(argv: readonly string[], env: Env): Promise<number> {
 }
 
 try {
+  const refusal = secretMemoryRefusal();
+  if (refusal !== undefined) throw new InstallRefusal(refusal);
   process.exitCode = await run(process.argv.slice(2), process.env);
 } catch (reason) {
   // Only sentences written for a person reach the screen; anything else is a bug and says so without a payload.

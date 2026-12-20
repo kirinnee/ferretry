@@ -1,0 +1,102 @@
+import { describe, expect, test } from 'bun:test';
+import { STEP_UP_ACTS, type ClaimFreshStepUp } from '@ferretry/core-gate/contract';
+import { WorkerProxyApprovals } from '../../daemon/lib/worker-approvals.ts';
+import { ProxiesFileSchema } from '../../contract/index.ts';
+
+const worker = `fy_device_id_${'a'.repeat(22)}`;
+const entry = { url: 'http://proxy.test:8080', username: '${secret:PROXY_U}', password: '${secret:PROXY_P}' };
+function world() {
+  let file = ProxiesFileSchema.parse({ pool: { home: entry }, machine: { via: 'home' } });
+  let saved: unknown;
+  const subject = new WorkerProxyApprovals({
+    file: () => file,
+    workers: async () => [{ id: worker, name: 'W'.repeat(64), platform: 'worker' }],
+    state: {
+      read: async () => ({ ok: true, value: undefined }),
+      write: async (_def, value) => {
+        saved = value;
+      },
+    },
+  });
+  return {
+    subject,
+    saved: () => saved,
+    set: (raw: unknown) => {
+      file = ProxiesFileSchema.parse(raw);
+      subject.changed();
+    },
+  };
+}
+
+describe('worker proxy consent', () => {
+  test('host token, unlock or unbound proof cannot approve; a current exact pair can', async () => {
+    // Arrange
+    const { subject } = world();
+    const pair = await subject.pair(worker, 'home');
+    // Act + assert
+    expect(pair.approved).toBe(false);
+    expect(await subject.approve(worker, 'home')).toBe(pair.subject);
+    expect(await subject.approve(worker, 'home', (() => false) as ClaimFreshStepUp)).toBe(pair.subject);
+    const claim = ((act, bound) =>
+      act === STEP_UP_ACTS.approveWorkerProxy && bound === pair.subject) as ClaimFreshStepUp;
+    expect(await subject.approve(worker, 'home', claim)).toBeUndefined();
+    expect((await subject.pair(worker, 'home')).approved).toBe(true);
+    expect(JSON.parse(pair.subject.slice(68))).toEqual(['W'.repeat(64), 'home']);
+  });
+  for (const change of ['delete', 'rename', 'url', 'username', 'password'] as const)
+    test(`${change} destroys approval; restoring identical values cannot revive it`, async () => {
+      // Arrange
+      const { subject, set } = world();
+      await subject.approve(worker, 'home', (() => true) as ClaimFreshStepUp);
+      const prior = await subject.pair(worker, 'home');
+      // Act
+      const pool =
+        change === 'delete'
+          ? {}
+          : change === 'rename'
+            ? { other: entry }
+            : { home: { ...entry, [change]: change === 'url' ? 'http://other.test:8080' : '${secret:PROXY_OTHER}' } };
+      set({ pool });
+      set({ pool: { home: entry }, machine: { via: 'home' } });
+      // Assert
+      expect(prior.valid()).toBe(false);
+      expect((await subject.pair(worker, 'home')).approved).toBe(false);
+    });
+  test('revoke is permanent; a proxy without sign-in needs no approval', async () => {
+    // Arrange
+    const { subject, set } = world();
+    await subject.approve(worker, 'home', (() => true) as ClaimFreshStepUp);
+    // Act
+    await subject.remove(worker);
+    // Assert
+    expect((await subject.pair(worker, 'home')).approved).toBe(false);
+    set({ pool: { home: { url: entry.url } } });
+    expect((await subject.pair(worker, 'home')).approved).toBe(true);
+    subject.removedWorker(worker);
+    await expect(subject.pair(worker, 'home')).rejects.toThrow('current worker');
+    await expect(subject.view()).resolves.toHaveLength(1);
+  });
+  test('switch edits and changes during the proof invalidate an already resolved launch', async () => {
+    // Arrange
+    const { subject, set, saved } = world();
+    const pair = await subject.pair(worker, 'home');
+    let changed = 0;
+    const cancel = subject.onChange(() => {
+      changed++;
+    });
+    // Act
+    set({ pool: { home: entry }, machine: { via: 'off' } });
+    // Assert
+    expect(pair.valid()).toBe(false);
+    expect(changed).toBe(1);
+    expect(
+      await subject.approve(
+        worker,
+        'home',
+        ((act, bound) => act === STEP_UP_ACTS.approveWorkerProxy && bound === pair.subject) as ClaimFreshStepUp,
+      ),
+    ).not.toBeUndefined();
+    expect(saved()).toBeDefined();
+    cancel();
+  });
+});

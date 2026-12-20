@@ -188,15 +188,16 @@ describe('where the browser program is', () => {
 
 describe('the hello offers a browser only where one can run', () => {
   const ports = (refusal: string | undefined, said: string[]) => ({
-    requested: ['browser', 'proxy'] as const,
+    requested: ['browser', 'ios'] as const,
+    appleCounts: async () => ({ counts: { ios: 1 } }),
     androidCount: async () => ({ count: 0 }),
     browserRefusal: () => refusal,
     say: (line: string) => void said.push(line),
   });
   test('offers it with a program, and leaves it out with one line saying why without', async () => {
     const said: string[] = [];
-    expect((await advertise(ports(undefined, said))).offers).toEqual(['browser', 'proxy']);
-    expect((await advertise(ports('no program', said))).offers).toEqual(['proxy']);
+    expect((await advertise(ports(undefined, said))).offers).toEqual(['browser', 'ios']);
+    expect((await advertise(ports('no program', said))).offers).toEqual(['ios']);
     expect(said).toEqual(['Not offering browser: no program']);
   });
 });

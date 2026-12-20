@@ -47,6 +47,7 @@ function fakeChild(onSignal: (signal: string, child: ReturnType<typeof fakeChild
 
 const LAUNCH: RemoteBrowserLaunch = {
   v: REMOTE_BROWSER_LAUNCH_VERSION,
+  proxy: null,
   identity: 'work',
   viewport: { width: 800, height: 600 },
   mode: 'headless',
@@ -238,9 +239,16 @@ describe('the browser host on a worker machine', () => {
     };
     const host = await startHost(w.ports, go());
     w.workers[0]?.child.exit(0);
-    await host?.ended;
+    let ended = false;
+    void host?.ended.then(() => {
+      ended = true;
+    });
+    for (let turn = 0; turn < 20; turn++) await Promise.resolve();
+    expect(ended).toBe(false);
     expect(stubborn.signals).toEqual(['SIGTERM', 'SIGKILL']);
     expect(w.released).toEqual([]);
+    stubborn.exit(0);
+    await host?.ended;
   });
 
   test('a stop during Chrome’s startup cuts the wait short, reaps Chrome, and frees the profile only after it is gone', async () => {
@@ -305,4 +313,22 @@ describe('the browser host on a worker machine', () => {
     expect(await host?.ended).toBe(0);
     expect(w.workers[0]?.child.signals).toContain('SIGTERM');
   });
+});
+
+test('a host cannot end before the delayed browser program and Chrome have exited', async () => {
+  // Arrange
+  const w = world();
+  const running = await startHost(w.ports, go());
+  let ended = false;
+  void running?.ended.then(() => {
+    ended = true;
+  });
+  // Act
+  running?.stop();
+  await Promise.resolve();
+  // Assert: a signal alone is not an exit.
+  expect(ended).toBe(false);
+  w.workers[0]?.child.exit(0);
+  await running?.ended;
+  expect(w.released).toHaveLength(1);
 });

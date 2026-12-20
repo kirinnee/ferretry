@@ -43,6 +43,8 @@ export interface RemoteOpenOptions {
    * nothing (the audit record of a secret sent is written here, so no secret goes unrecorded).
    */
   readonly before?: (worker: string) => Promise<void>;
+  /** Synchronous final admission check after auditing, immediately before sending launch bytes. */
+  readonly valid?: () => boolean;
 }
 
 /** One worker whose link is up, with the way to talk to it. The id is the device id the session proved. */
