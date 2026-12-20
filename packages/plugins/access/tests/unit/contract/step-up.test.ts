@@ -292,9 +292,11 @@ describe('the passkey step-up wire', () => {
       'allow-profile-targets',
       'approve-plugin',
       'approve-account-default',
+      'publish-code',
     ]);
     // Every other act is one the machine itself is never asked to prove; these, every caller is.
     should(Object.values(stepUp.STEP_UP_ACTS).filter(act => !stepUp.stepUpSkippableAtMachine(act))).deepEqual([
+      'publish-code',
       'add-2fa-key',
       'allow-profile-targets',
       'approve-task-plan',

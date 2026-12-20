@@ -156,7 +156,7 @@ export default implementCli(manifest, {
         }),
         'registry add': verb(
           1,
-          'registry add <registry> --skill <source> | --mcp <source> | --tool <source.json> | --item <item> [--summary <text>] [--yes]',
+          'registry add <registry> --skill <source> | --mcp <source> | --tool <source.json> | --plugin <id> | --item <item> [--summary <text>] [--yes]',
           async ([registry], invocation) => {
             await registries.add(
               String(registry),
@@ -164,6 +164,7 @@ export default implementCli(manifest, {
                 ...confirmed(invocation),
                 skill: text(invocation, 'skill'),
                 mcp: text(invocation, 'mcp'),
+                plugin: text(invocation, 'plugin'),
                 tool:
                   text(invocation, 'tool') === undefined
                     ? undefined

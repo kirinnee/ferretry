@@ -73,6 +73,7 @@ export function RegistrySheet({
         </div>
         <div
           ref={bodyRef}
+          data-registry-sheet-body={name}
           className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto p-panel"
           onFocusCapture={event => {
             if (!hasFooter) return;

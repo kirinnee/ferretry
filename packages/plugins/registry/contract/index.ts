@@ -7,3 +7,4 @@ export * from './items/index.ts';
 export * from './find.ts';
 export * from './config.ts';
 export * from './slots.ts';
+export { holdsCredential } from './wire/shared-registry.ts';
