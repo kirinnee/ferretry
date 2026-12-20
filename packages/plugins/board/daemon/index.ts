@@ -32,7 +32,8 @@ import { workRoutes } from './routes/work.ts';
 import { findRoutes } from './routes/find.ts';
 import { workPlanRoutes } from './routes/work-plan.ts';
 import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
-import { workPlanner } from './work-wiring.ts';
+import { ConversationMessages } from './adapters/messages.ts';
+import { boardTell, workPlanner } from './work-wiring.ts';
 import { dispatchLine } from './lib/work/dispatch.ts';
 import { KickGate } from './lib/work/kick-gate.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
@@ -167,7 +168,11 @@ export default implementDaemon(manifest, {
         focus: async (ferret, task) => {
           await world.focus.setFocus(ferret, { id: task.id } as TaskRef, task.title, { anchor: true });
         },
-        tell: world.tell,
+        tell: boardTell(
+          new ConversationMessages(() => ctx.uses.conversation.current(), ctx.needs.ferrets, world.helpers, {
+            warn: message => kernel.log.warn(message),
+          }),
+        ),
         // Loops (the round runner, the watch timer) contributes the takers of the orders for work no single ferret holds.
         takers: () => ctx.hooks.contributions(WorkDispatch).map(contribution => contribution.item),
         bin: 'fy',

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { BoardConfigSchema, type RoundRolesSource, type Task, type WorkBlock } from '../../../contract/index.ts';
-import { workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
+import { boardTell, workPlanner, type WorkDispatchNeeds, type WorkPlannerNeeds } from '../../../daemon/work-wiring.ts';
 import { MemoryBoardStore, MACHINE, PROJECT, lanes } from '../../support/board.ts';
 import { TOPIC, workTask } from '../../support/work.ts';
 import { triage } from './fixtures.ts';
@@ -236,4 +236,14 @@ test('the wired planner asks the takers how many ferrets a start runs, and the p
   expect(asked).toEqual(['F3']);
   expect(out.dispatch?.started).toEqual([]);
   expect(out.plan?.assign.map(each => each.card)).not.toContain('F3');
+});
+
+test('what the board says to a ferret is sent through its messenger under a board key, so a resend is one message', async () => {
+  const sent: [string, string, string][] = [];
+  await boardTell({ send: async (ferret, message, key) => void sent.push([ferret, message, key]) })(
+    'fy-1',
+    'hello',
+    'work-restart:F1',
+  );
+  expect(sent).toEqual([['fy-1', 'hello', 'board-work-restart:F1']]);
 });

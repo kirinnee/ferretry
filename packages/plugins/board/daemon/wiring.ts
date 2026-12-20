@@ -211,8 +211,6 @@ export interface BoardWorld {
   readonly asksChanged: () => void;
   /** `ferret.started` (Ferrets): the started ferret's task (today's `SessionCards`). Never rejects. */
   readonly ferretStarted: (started: FerretStartedPayload) => Promise<void>;
-  /** Says something to a ferret as the board (Conversation when it is on, held with a warning when it is off); `key` makes a resend one message. */
-  readonly tell: (ferret: string, message: string, key: string) => Promise<void>;
 }
 
 /**
@@ -942,8 +940,5 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       askLinks.invalidate();
     },
     ferretStarted,
-    tell: async (ferret, message, key) => {
-      await messages.send(ferret, message, `board-${key}`);
-    },
   };
 };

@@ -17,6 +17,7 @@ import {
   type Task,
   type TaskId,
 } from '../contract/index.ts';
+import type { ConversationMessages } from './adapters/messages.ts';
 import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
 import { UsageSpend } from './adapters/usage-spend.ts';
 import { type BoardService, type BoardStore, readAtOneRevision, type TaskObligations } from './lib/board/index.ts';
@@ -56,6 +57,16 @@ export interface WorkDispatchNeeds {
   readonly takers: () => readonly WorkDispatchTaker[];
   readonly bin: string;
 }
+
+/**
+ * What the board says to a ferret, as the dispatch's `tell` (Conversation when it is on, held with a warning when it is off): `key` makes a
+ * resend one message. Built here, from the messenger Board already has, so the composition root `wiring.ts` is not touched.
+ */
+export const boardTell =
+  (messages: Pick<ConversationMessages, 'send'>): WorkDispatchNeeds['tell'] =>
+  async (ferret, message, key) => {
+    await messages.send(ferret, message, `board-${key}`);
+  };
 
 /** The most parents a topic lookup climbs: a task tree is never this deep, and a loop in `parent` ends the walk long before. */
 const MAX_TOPIC_DEPTH = 64;
