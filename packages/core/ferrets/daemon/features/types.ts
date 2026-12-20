@@ -57,6 +57,8 @@ export interface LateBindings {
   wakeTurnWatch?: (ferret: FerretId) => void;
   /** Opens once the auto-resume boot pass has closed its recorder; the turn watch's vanished-pane observers wait on it. */
   bootPass?: BootPassGate;
+  /** The link chip over the fleet list and view (the remote-machines feature). */
+  linkMarks?: OutdatedMark;
   /** The managed worktrees (the worktrees feature). */
   worktrees?: BuiltWorktrees;
   /** The moves and forks (the moves feature). */

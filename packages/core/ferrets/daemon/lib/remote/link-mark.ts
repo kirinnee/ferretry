@@ -40,10 +40,16 @@ export function linkMark(ports: LinkMarkPorts): Marks {
   };
 }
 
-/** Two marks over one read: the second sees what the first made, and a summary neither touches comes back as it was. */
-export function chainMarks(first: Marks, second: Marks): Marks {
+/** Two marks over one read: the second (asked for when it is read, so a feature may bind it late) sees what the first made. */
+export function chainMarks(first: Marks, second: () => Marks | undefined): Marks {
   return {
-    list: async summaries => await second.list(await first.list(summaries)),
-    one: async summary => await second.one(await first.one(summary)),
+    list: async summaries => {
+      const marked = await first.list(summaries);
+      return (await second()?.list(marked)) ?? marked;
+    },
+    one: async summary => {
+      const marked = await first.one(summary);
+      return (await second()?.one(marked)) ?? marked;
+    },
   };
 }

@@ -22,8 +22,6 @@ import { createTailSupervisor } from '../tail/lib/supervisor.ts';
 
 /** How often every live ferret is asked again which transcript file it writes (a harness proves its file a moment after it starts). */
 const TAIL_ROSTER_SWEEP_MS = 5_000;
-/** How often a linked host's link is looked at (the kernel drops a link's registry entry, listeners with it, when it ends). */
-const REMOTE_LINK_SWEEP_MS = 1_000;
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
@@ -75,16 +73,6 @@ import { archivedNameClaims } from './lib/names/session-names.ts';
 import { ferretsPort } from './lib/ferrets/port.ts';
 import { turnWatchFailureFields } from './modules/turn-watch.ts';
 import { outdatedMark } from './lib/fleet-list/outdated-mark.ts';
-import { createLinkState } from './lib/link-state/index.ts';
-import {
-  chainMarks,
-  createHostBus,
-  createRemoteFerrets,
-  kindOfHost,
-  linkMark,
-  unbuiltNeighbours,
-  type HostPeer,
-} from './lib/remote/index.ts';
 import { deadlineOn, startModelRefusal } from './lib/ferrets/model-refusal.ts';
 import { FerretsService, type FerretsPorts } from './lib/ferrets/service.ts';
 import { helperDecision, noHelperAdmission } from './lib/ferrets/helper-admission.ts';
@@ -232,42 +220,6 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     sweepTails();
     stopTailState();
     tailSupervisor.stop();
-  });
-  // Ferrets on another machine (FT-24 a): a linked Tail host is the bus peer `tails@<hostId>`, which exists only while its link
-  // does. link-state holds a send while a host is down and releases it once on return; the neighbours it needs from the attempt
-  // ledger, the approvals lane and the mirror are not built, so they say what they could not do instead of doing nothing.
-  const hostBus = createHostBus({
-    peerOf: host => {
-      const peer = kernel.hosted.peer<TailsApi>(kindOfHost(host));
-      return peer === undefined
-        ? undefined
-        : ({
-            call: async (id, method, body, options) =>
-              await peer.call(id, method as never, body as never, options as never),
-          } as HostPeer);
-    },
-    newId: nextTailRequest,
-  });
-  const linkState = createLinkState({
-    clock: kernel.clock,
-    hand: hostBus.send,
-    ...unbuiltNeighbours(line => log.warn(line)),
-    say: line => log.warn(line),
-  });
-  const remoteFerrets = createRemoteFerrets({
-    link: linkState,
-    bus: hostBus,
-    machineOf: ferret => registry.get(ferret)?.machine,
-    machines: () => registry.list().flatMap(ferret => (ferret.machine === undefined ? [] : [ferret.machine])),
-    present: host => kernel.hosted.peer<TailsApi>(kindOfHost(host)) !== undefined,
-    onState: (kind, listener) => kernel.hosted.onState(kind, listener),
-    clock: kernel.clock,
-    say: line => log.warn(line),
-  });
-  const sweepRemote = kernel.clock.every(milliseconds(REMOTE_LINK_SWEEP_MS), remoteFerrets.tick);
-  kernel.lifecycle.onStop(async () => {
-    sweepRemote();
-    remoteFerrets.close();
   });
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
@@ -762,7 +714,6 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       return decision;
     },
     mutationAllowed: id => relocations.assert(id),
-    remote: remoteFerrets,
     // Bounds Runtimes' answers below on the kernel clock (RUNTIME_START_DEADLINE_MS).
     after: (delayMs, fire) => kernel.clock.after(milliseconds(delayMs), fire),
     // Which harness and login a runtime starts with: Runtimes alone answers. With no Runtimes a start that names a
@@ -1175,7 +1126,6 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   };
   // The same answer as a MARK on the list and the view (today's `withOutdated`, 5 s): advice, never a restart decision.
   const outdatedMarks = outdatedMark({ outdated: outdatedFor, nowMs: () => kernel.clock.nowMs(), ttlMs: 5_000 });
-  const linkMarks = linkMark({ chip: summary => remoteFerrets.chip(summary.id) });
   /** Whether the archive took this ferret out of the live set (a read: it writes nothing and revives nothing). */
   const isArchived = (ferret: string): boolean => sessionStore.isArchived(ferret as unknown as SessionId);
   /** Brings an archived ferret back into the live set; nothing for one that is live. */
@@ -1224,7 +1174,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     sessionGit,
     displayModelOf,
     ingestEvidenceOf,
-    outdated: { sections: outdatedFor, marks: chainMarks(outdatedMarks, linkMarks) },
+    outdated: { sections: outdatedFor, marks: outdatedMarks },
     resolveFerret,
     reviveForWrite,
     // Reads its own writes: what the index holds in memory is committed before the database is asked who is due.

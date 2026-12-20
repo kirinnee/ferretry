@@ -71,13 +71,30 @@ describe('two marks over one read', () => {
       one: async (item: FerretSummary) => ({ ...item, notice: 'first' }),
     };
     const second = linkMark({ chip: () => down(0) });
-    const chained = chainMarks(first, second);
+    const chained = chainMarks(first, () => second);
     const [listed] = await chained.list([summary('there', 'h1')]);
     expect(listed?.notice).toBe('first');
     expect(listed?.link).toEqual(down(0));
     const one = await chained.one(summary('there', 'h1'));
     expect(one.notice).toBe('first');
     expect(one.link).toEqual(down(0));
+  });
+});
+
+describe('a second mark that is not bound yet', () => {
+  test('is simply not applied, and applies once it is bound', async () => {
+    const first = {
+      list: async (items: readonly FerretSummary[]) => items,
+      one: async (item: FerretSummary) => item,
+    };
+    let second: ReturnType<typeof linkMark> | undefined;
+    const chained = chainMarks(first, () => second);
+    const input = summary('there', 'h1');
+    expect(await chained.one(input)).toBe(input);
+    expect(await chained.list([input])).toEqual([input]);
+    second = linkMark({ chip: () => down(1) });
+    expect((await chained.one(input)).link).toEqual(down(1));
+    expect((await chained.list([input]))[0]?.link).toEqual(down(1));
   });
 });
 

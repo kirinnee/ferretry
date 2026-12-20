@@ -38,7 +38,7 @@ import type { FerretLaunchLeases } from './launch-leases.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
 import { paneEnvironment } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
-import type { RemoteFerrets } from '../remote/index.ts';
+import { REMOTE_START_REFUSAL, restartOnMachine, stopOnMachine, type RemoteFerrets } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
 import { withEffectiveSecureBrowser } from './secure-browser.ts';
 import { relocatedRefusal, unpackRelocated, conversationForLaunch } from './start-conversation.ts';
@@ -126,7 +126,7 @@ import { chooseRunner, noteRunnerFallback } from './runner-choice.ts';
 import { runnerRefusal } from './runner-refusal.ts';
 import { resumeUnderCutOff } from '../session/resume/cut-off.ts';
 import { resumeTurnAuthor } from '../session/resume/policy.ts';
-import type { LaunchGate, ResumeActor } from '../session/resume/types.ts';
+import type { LaunchGate } from '../session/resume/types.ts';
 import type { SessionId } from '../session-id.ts';
 import type { SessionEffectAdmission } from '../session/effects/types.ts';
 import type { StartAdmission } from './start-admission.ts';
@@ -167,8 +167,6 @@ const DEFAULT_STOP_REASON = 'stopped by client';
 /** Everything the service reaches outside its own memory. The daemon half binds these to kernel ports. */
 export interface FerretsPorts {
   readonly mutationAllowed?: (ferret: FerretId) => void;
-  /** Ferrets that live on another machine (FT-24): a stop and a restart of one go to its machine, never to a local pane. Unbound: there are none. */
-  readonly remote?: RemoteFerrets;
   /** Resolves once the held ferret records are loaded (a read before then would see no ferret). */
   ready?(): Promise<void>;
   /** Whether the held records have finished loading AND every one was read whole: a synchronous flag, `false` until the load settles (never waits). Unbound: it is. */
@@ -612,13 +610,6 @@ const START_ASKERS = {
 const START_ASKER_REFUSAL =
   'a start is asked for by the owner, a ferret, a pack, the board, a loop or the Warden; a resume is asked for through resume';
 
-/** Why a start on another machine is refused until the host runs ferrets (FT-24 part b). */
-export const REMOTE_START_REFUSAL = 'starting a ferret on another machine is not available yet';
-
-/** "That machine is unreachable since 3:42 PM; nothing was stopped": the instant is the owner's to read in their own zone. */
-const unreachableSentence = (since: Instant | undefined, act: 'stopped' | 'restarted'): string =>
-  `that machine is unreachable${since === undefined ? '' : ` since ${since}`}; nothing was ${act}`;
-
 const failed = (code: StartFailure['code'], reason: string): Result<never, StartFailure> =>
   err({ code, reason } as StartFailure);
 
@@ -643,75 +634,8 @@ function withLogin(record: FerretRecord, login: string | undefined): FerretRecor
 /** A valid ferret id that is never minted (minted ids are `<base36>-<8 hex>`): the harness is asked for its home. */
 const PROBE_FERRET = 'home-probe' as FerretId;
 
-/**
- * Where a move relaunches a ferret: everything the move restamps — the runtime it moved onto, the harness that runtime
- * is, the conversation it resumes and the model it runs. The previous login never carries over (a runtime is one
- * credential, and the moves module records none): the target runtime is resolved by the SAME `resolveRuntime` a start
- * uses, which gives it its own login (or refuses before the live pane is released).
- */
-export interface ResumeTarget {
-  readonly runtime: string;
-  readonly harness: HarnessKey;
-  /**
-   * The harness conversation the relaunch resumes. Absent means a fresh start: the previous conversation belongs to the
-   * runtime moved off and is never resumed by the target.
-   */
-  readonly conversation?: string;
-  /** The model the relaunch runs; absent leaves the start options' model as it is. */
-  readonly model?: string;
-  /**
-   * The effort the relaunch runs on, as the move recorded it. Absent means none: the target starts on its own login's
-   * setting (effort vocabularies differ between harnesses), never the previous runtime's effort.
-   */
-  readonly effort?: string;
-}
-
-/**
- * The port's resume options plus what only this service's callers set (never on the port): the owner's confirmation a
- * route supplies for a cut-off ferret, and what a MOVE sets — replacing a live pane, and the {@link ResumeTarget} the
- * relaunch is on.
- */
-export interface ServiceResumeOptions extends Omit<ResumeOptions, 'actor' | 'queued'> {
-  readonly confirmRestore?: () => void;
-  /**
-   * Who the revive's cause names, decided by the consumer's PORT from who the consumer is (never from the origin a plugin
-   * states). Absent: the service decides from the admitted origin, for its own routes.
-   */
-  readonly causeActor?: CauseActor;
-  /**
-   * Replace a LIVE pane instead of keeping the ferret running as it is: the pane is stopped and the ferret relaunched
-   * through the ordinary launch (new token, harness home, environment). A move sets it, and so does the Warden's own
-   * resume (`ResumeOptions.replaceLiveTerminal`, checked at the port).
-   */
-  readonly replaceLiveTerminal?: boolean;
-  /**
-   * The caller delivers the ferret's turn itself (the lifecycle's first turn): the relaunch invents none, writes no
-   * revive document and records no `session.resumed` (the lifecycle journals its own events).
-   */
-  readonly noTurn?: true;
-  /**
-   * The runtime, login and harness the relaunch is on, written onto the ferret's record before it launches (the record is
-   * their one owner), so the start gate and the launch both see the target and never the previous runtime.
-   */
-  readonly target?: ResumeTarget;
-  /**
-   * Who asked, for the author recorded beside the revive's turn document (today's `resumeTurnAuthor`): ATTRIBUTION only,
-   * never authority. Absent: `unknown`, so the turn names no author.
-   */
-  readonly actor?: ResumeActor;
-  /**
-   * The state the ferret must STILL be in, judged under its own queue before anything is decided (today's auto-resume
-   * `expectedStatus: 'failed'`): false refuses the resume with nothing written or launched. The auto-resume sets it, so
-   * a person who stopped, resumed or archived the ferret in the meantime wins (W2-a).
-   */
-  readonly expect?: (record: FerretRecord) => boolean;
-  /**
-   * Called once everything that can refuse WITHOUT launching has passed (the target, the start gate, the launch's own
-   * preconditions) and BEFORE the live pane is released or anything is written to the record: a move writes its own
-   * documents here, so a refusal leaves them as they were, byte for byte. A throw refuses the resume with the pane unchanged.
-   */
-  readonly committed?: () => Promise<void>;
-}
+export type { ResumeTarget, ServiceResumeOptions } from './resume-options.ts';
+import type { ResumeTarget, ServiceResumeOptions } from './resume-options.ts';
 
 /** Why a resume that found the ferret no longer in the state its caller expected was refused (W2-a). */
 const NO_LONGER_OWED = 'it is no longer owed this resume: it was stopped, resumed or ended by something else first';
@@ -805,6 +729,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
 
   /** The guards the service owns (the conversation lease): never registered by a feature, so they run innermost. */
   private readonly builtInGuards: readonly LaunchGuard[];
+  /** Where a ferret that lives on another machine is stopped and restarted (FT-24); bound by its feature, never by a port. */
+  private remote: RemoteFerrets | undefined;
 
   constructor(
     private readonly registry: FerretRegistry,
@@ -859,6 +785,10 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
    */
   async rosterComplete(): Promise<boolean> {
     return this.ports.wholeRoster?.() ?? true;
+  }
+
+  bindRemote(remote: RemoteFerrets): void {
+    this.remote = remote;
   }
 
   async list(filter?: FerretFilter): Promise<readonly FerretSummary[]> {
@@ -1397,7 +1327,11 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
       await this.ports.history?.(ferret, 'session.cause_unrecorded', { act: 'stop' }).catch(() => undefined);
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
     this.ports.stopping?.(ferret);
-    if (record.machine !== undefined) return await this.stopOnMachine(record, how, reason, cause);
+    if (record.machine !== undefined) {
+      await stopOnMachine(this.remote, record.id, how);
+      await this.settle(record, 'stopped', 'stopped', cause);
+      return await this.ports.history?.(ferret, 'session.stopped', { reason: said });
+    }
     const harness = this.ports.harness(record.harness);
     const runner = this.ports.runner(ferret);
     if (record.handle !== undefined && (harness === undefined || runner === undefined))
@@ -1417,44 +1351,6 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     // resume asks for it. Best effort: a stop never fails over it.
     const stopped = this.registry.get(ferret);
     if (stopped !== undefined) await this.withProvedConversation(stopped).catch(() => undefined);
-  }
-
-  /**
-   * A stop of a ferret that lives on another machine (FT-24): asked of that machine's Tail host, never done to a local pane. A
-   * machine that cannot be reached is not waited for: the owner who pressed Stop is told it did not happen. A machine Gate
-   * revoked will never answer, so its ferret is settled here, the only way the owner can clear it.
-   */
-  private async stopOnMachine(
-    record: FerretRecord,
-    how: 'polite' | 'now',
-    reason: string | undefined,
-    cause: FerretEndCause,
-  ): Promise<void> {
-    const outcome = await this.remoteOf().stop(record.id, how);
-    if (outcome.outcome === 'unreachable')
-      throw new ApiError(503, unreachableSentence(outcome.since, 'stopped'), 'machine_unreachable');
-    if (outcome.outcome === 'refused') throw new ApiError(409, outcome.reason, 'machine_refused');
-    await this.settle(record, 'stopped', 'stopped', cause);
-    await this.ports.history?.(record.id, 'session.stopped', { reason: reason?.trim() || DEFAULT_STOP_REASON });
-  }
-
-  /** A restart of a ferret on another machine: its Tail host starts it again there, on the logins that live there. */
-  private async restartOnMachine(record: FerretRecord): Promise<Result<FerretId, StartFailure>> {
-    const outcome = await this.remoteOf().restart(record.id);
-    if (outcome.outcome === 'done') {
-      await this.write({ ...record, state: 'starting', stateAt: this.ports.now() }, record.state, 'started');
-      return ok(record.id);
-    }
-    if (outcome.outcome === 'unreachable') return failed('refused', unreachableSentence(outcome.since, 'restarted'));
-    if (outcome.outcome === 'removed')
-      return failed('refused', 'that machine was removed, so this ferret cannot be restarted');
-    return failed('refused', outcome.reason);
-  }
-
-  private remoteOf(): RemoteFerrets {
-    if (this.ports.remote === undefined)
-      throw new ApiError(503, 'ferrets on other machines are not available on this daemon', 'plugin_unavailable');
-    return this.ports.remote;
   }
 
   /**
@@ -1694,7 +1590,12 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     const found = this.registry.get(ferret);
     if (found === undefined) return failed('refused', `no ferret ${ferret}`);
     if (options.expect !== undefined && !options.expect(found)) return failed('refused', NO_LONGER_OWED);
-    if (found.machine !== undefined) return await this.restartOnMachine(found);
+    if (found.machine !== undefined) {
+      const asked = await restartOnMachine(this.remote, found.id);
+      if (!asked.ok) return asked;
+      await this.write({ ...found, state: 'starting', stateAt: this.ports.now() }, found.state, 'started');
+      return ok(ferret);
+    }
     const unconfirmed = await this.stopUnconfirmedRefusal(ferret);
     if (unconfirmed !== undefined) return failed('refused', unconfirmed);
     // A plain resume of a running ferret is the send shortcut: nothing to relaunch. Only a move gives it up, and then

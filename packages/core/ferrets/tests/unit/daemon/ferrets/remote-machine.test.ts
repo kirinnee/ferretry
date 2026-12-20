@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { ApiError } from '@ferretry/kernel/contract';
 import { PERSON_ORIGIN, type FerretRecord } from '../../../../contract/index.ts';
-import { REMOTE_START_REFUSAL } from '../../../../daemon/lib/ferrets/service.ts';
+import { REMOTE_START_REFUSAL } from '../../../../daemon/lib/remote/index.ts';
 import type { RemoteFerrets, RemoteOutcome } from '../../../../daemon/lib/remote/index.ts';
 import { fixture } from '../../../support/daemon/last-snapshot-stop-fixture.ts';
 
@@ -12,7 +12,7 @@ function onMachine(outcome: RemoteOutcome | undefined) {
   const base = f.registry.get(f.id) as FerretRecord;
   f.registry.put({ ...base, machine: 'h1', state: 'idle' });
   if (outcome !== undefined)
-    (f.ports as { remote?: RemoteFerrets }).remote = {
+    f.service.bindRemote({
       stop: async (ferret: string, how: string) => {
         asked.push(`stop ${ferret} ${how}`);
         return outcome;
@@ -21,7 +21,7 @@ function onMachine(outcome: RemoteOutcome | undefined) {
         asked.push(`restart ${ferret}`);
         return outcome;
       },
-    } as unknown as RemoteFerrets;
+    } as unknown as RemoteFerrets);
   return { ...f, asked };
 }
 
@@ -126,7 +126,7 @@ describe('start on another machine', () => {
 
 describe('a remote ferret is stopped by the same service as a local one', () => {
   test('the cause is written before the machine is asked, so a stop sticks the same way', async () => {
-    const f = onMachine({ outcome: 'done' });
+    const f = onMachine(undefined);
     const order: string[] = [];
     f.ports.causes = {
       stopped: async () => {
@@ -134,11 +134,12 @@ describe('a remote ferret is stopped by the same service as a local one', () => 
         return true;
       },
     } as never;
-    const ask = (f.ports.remote as RemoteFerrets).stop.bind(f.ports.remote);
-    (f.ports.remote as { stop: unknown }).stop = async (ferret: never, how: never) => {
-      order.push('machine');
-      return await ask(ferret, how);
-    };
+    f.service.bindRemote({
+      stop: async () => {
+        order.push('machine');
+        return { outcome: 'done' };
+      },
+    } as unknown as RemoteFerrets);
     await f.service.stop(f.id, 'now', 'because');
     expect(order).toEqual(['cause', 'machine']);
   });
