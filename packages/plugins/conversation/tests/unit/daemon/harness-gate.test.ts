@@ -56,7 +56,7 @@ describe('the harness gate is OPEN, and the mapping it opened on cannot drift fr
         '  readonly questionOpen?: true;',
         '}',
       ].join('\n'),
-      '  deliver(delivery: RunnerDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>>;',
+      '  deliver(delivery: HarnessPaneDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>>;',
       '  queue(text: string, options?: HarnessQueueOptions): Promise<Result<QueueOutcome, HarnessDeliveryFailure>>;',
       '  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessRefusal>>;',
     ])

@@ -26,6 +26,8 @@ export interface EditRow {
   /** A plain value, or what the person typed. Empty for a secret or hidden one that is kept as it is. */
   readonly value: string;
   readonly removed: boolean;
+  /** The tool half (`copilot`, `opencode`) this variable belongs to; absent for a shared or CLI-half variable. */
+  readonly tool?: 'copilot' | 'opencode';
   /**
    * The person typed a value into this masked row and it was emptied since (the page was hidden, or a held change
    * took it). Such a row is refused at Save, never sent as "keep": the person meant to replace it.
@@ -44,18 +46,21 @@ const POSIX_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
 /** The rows the editor starts from: every variable the login has, a plain one with its value. */
 export const editRows = (environment: LoginEnvironment): readonly EditRow[] =>
   environment.variables.map(variable => ({
-    key: `variable:${variable.name}`,
+    key: variable.tool === undefined ? `variable:${variable.name}` : `variable:${variable.tool}:${variable.name}`,
     name: variable.name,
     kind: variable.kind,
     value: variable.kind === 'plain' ? variable.value : '',
     removed: false,
+    ...(variable.tool === undefined ? {} : { tool: variable.tool }),
   }));
 
 /** Whether the rows differ from where the editor started. */
 export const rowsChanged = (before: readonly EditRow[], after: readonly EditRow[]): boolean =>
   before.length !== after.length ||
   after.some(row => {
-    const first = before.find(candidate => candidate.name === row.name && candidate.kind === row.kind);
+    const first = before.find(
+      candidate => candidate.name === row.name && candidate.kind === row.kind && candidate.tool === row.tool,
+    );
     return first === undefined || first.value !== row.value || first.removed !== row.removed;
   });
 
@@ -71,6 +76,11 @@ const refused = (sentence: string): EnvEdit => ({ kind: 'refused', sentence });
 export function envChange(loginId: string, rows: readonly EditRow[]): EnvEdit {
   // A Map, not a literal: a variable may be called `__proto__` or `constructor`, and a plain object would lose or misjudge it.
   const env = new Map<string, string | { readonly keep: true }>();
+  // A tool half's variables are its own: never merged by name with the shared ones, so two halves may set one name.
+  const tools = {
+    copilot: new Map<string, string | { readonly keep: true }>(),
+    opencode: new Map<string, string | { readonly keep: true }>(),
+  };
   for (const row of rows) {
     if (row.removed) continue;
     const name = row.kind === 'new' ? row.name.trim() : row.name;
@@ -87,16 +97,28 @@ export function envChange(loginId: string, rows: readonly EditRow[]): EnvEdit {
       );
     if ((RESERVED_LOGIN_ENV_NAMES as readonly string[]).includes(name))
       return refused(`${name} is reserved: Ferretry sets it for the runtime itself.`);
-    if (env.has(name)) return refused(`${name} is listed twice.`);
+    const into = row.tool === undefined ? env : tools[row.tool];
+    if (into.has(name)) return refused(`${name} is listed twice.`);
     if (row.wiped === true && row.value === '') return refused(`${name} needs a value.`);
     if (row.kind === 'new' && row.value.trim() === '') return refused(`${name} needs a value.`);
     if ((row.kind === 'secret' || row.kind === 'hidden') && row.value === '') {
-      env.set(name, { keep: true });
+      into.set(name, { keep: true });
       continue;
     }
     const issue = storedEnvironmentIssue(name, row.value);
     if (issue !== undefined) return refused(issueSentence(name, issue));
-    env.set(name, row.value);
+    into.set(name, row.value);
   }
-  return { kind: 'change', change: { kind: 'login.env', id: loginId, env: Object.fromEntries(env) } };
+  const named = (['copilot', 'opencode'] as const).filter(tool => rows.some(row => row.tool === tool));
+  return {
+    kind: 'change',
+    change: {
+      kind: 'login.env',
+      id: loginId,
+      env: Object.fromEntries(env),
+      ...(named.length === 0
+        ? {}
+        : { tools: Object.fromEntries(named.map(tool => [tool, Object.fromEntries(tools[tool])])) }),
+    },
+  };
 }

@@ -1,7 +1,7 @@
 /**
  * T6: THE SHELL'S INSTANCE TABS in a real browser over fake data (`fixtures/instance-tabs-scene.tsx`), 390 and 1280, light and
  * dark: running, in-use and ended tabs share one thin row that scrolls inside itself (the page never scrolls sideways); ✕ is
- * a 44 px target on a phone; a click on ✕ removes the tab; the phone's grid shows two cards to a row inside the screen, each
+ * a 24 px box on a phone (owner, 19 Dec: small tabs, never under WCAG 2.5.8); a click on ✕ removes the tab; the phone's grid shows two cards to a row inside the screen, each
  * with its own ✕, and it closes a tab without leaving the grid.
  *
  * Set `FY_INSTANCE_TABS_SHOTS_DIR` to keep `<variant>-<case>.png` (fake data only).
@@ -100,7 +100,7 @@ describe('T6 instance tabs', () => {
           pills: document.querySelectorAll('[data-instance-pill]').length,
         }));
         expect(facts.pageOverflow, 'no sideways page scroll').toBeLessThanOrEqual(0);
-        expect(facts.rowHeight, 'a thin row').toBeLessThanOrEqual(variant.phone ? 56 : 40);
+        expect(facts.rowHeight, 'a thin row').toBeLessThanOrEqual(40);
         expect(facts.ended).toBe('ended');
         expect(facts.inUse).toBe(1);
         expect(facts.pills).toBe(6);
@@ -109,14 +109,14 @@ describe('T6 instance tabs', () => {
         await close();
       }
     });
-    it(`${variant.name}: ✕ ${variant.phone ? 'is a 44 px target and ' : ''}removes the tab`, async () => {
+    it(`${variant.name}: ✕ ${variant.phone ? 'keeps a 24 px box and ' : ''}removes the tab`, async () => {
       const { tab, close } = await open(variant);
       try {
         const x = tab.locator('[data-close-instance="terminals.processes:a"]');
         await x.scrollIntoViewIfNeeded();
         const box = await x.boundingBox();
         expect(box).not.toBeNull();
-        if (variant.phone) expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(43.5);
+        if (variant.phone) expect(Math.min(box?.width ?? 0, box?.height ?? 0)).toBeGreaterThanOrEqual(23.5);
         await x.click();
         await tab.waitForFunction(
           () => document.querySelector('[data-instance-pill="terminals.processes:a"]') === null,

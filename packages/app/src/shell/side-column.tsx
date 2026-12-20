@@ -45,10 +45,12 @@ export function useSideHolds(daemon: string | undefined, route: Route, overlay =
  * panels) keeps the edge the layout saved, so a right-hand Inbox stays on the right whatever the drawer is doing.
  */
 export function drawerHoldsSide(side: FramePlan['side']): boolean {
-  return (
-    side.at === 'left' ||
-    (side.holds.kind === 'screen' && side.holds.screen.plugin === 'ferrets' && side.holds.screen.id === 'ferrets')
-  );
+  return side.at === 'left' || holdsFerretList(side.holds);
+}
+
+/** Whether a side column holds THE FERRET LIST (`ferrets.ferrets`), the one view that lays out its own pinned footer. */
+export function holdsFerretList(holds: FramePlan['side']['holds']): boolean {
+  return holds.kind === 'screen' && holds.screen.plugin === 'ferrets' && holds.screen.id === 'ferrets';
 }
 
 /**
