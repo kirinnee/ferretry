@@ -115,13 +115,22 @@ const downstreamOf = (socket: ServerWebSocket<SocketData>): import('../contract/
   // Bun says when a backed-up socket can take more (`drain`); one with nothing buffered has nothing to wait for.
   drained: listener => {
     if (socket.getBufferedAmount() === 0) {
-      queueMicrotask(listener);
+      queueMicrotask(() => tell(listener));
       return () => {};
     }
     socket.data.drained.add(listener);
     return () => socket.data.drained.delete(listener);
   },
 });
+/** A drain listener is application code: one that throws is its own failure, never the socket's or another listener's. */
+function tell(listener: () => void): void {
+  try {
+    listener();
+  } catch {
+    // Nothing the listener did reaches the socket.
+  }
+}
+
 export const socketBehaviour: WebSocketHandler<SocketData> = {
   maxPayloadLength: SOCKET_MAX_FRAME_BYTES,
   open: socket => {
@@ -149,7 +158,7 @@ export const socketBehaviour: WebSocketHandler<SocketData> = {
   drain: socket => {
     const listeners = [...socket.data.drained];
     socket.data.drained.clear();
-    for (const listener of listeners) listener();
+    for (const listener of listeners) tell(listener);
   },
   close: (socket, code, reason) => {
     socket.data.drained.clear();
