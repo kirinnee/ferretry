@@ -1,17 +1,24 @@
-import type { ConfigCollectionDef, ConfigFileDef, ConfigPort } from '@ferretry/kernel/contract';
+import type {
+  ConfigCollectionDef,
+  ConfigFileDef,
+  ConfigFileStatus,
+  ConfigPort,
+  ConfigWriteOutcome,
+} from '@ferretry/kernel/contract';
 
-/** A patch of top-level keys: an `undefined` value removes the key. */
-type DoorResult =
-  | { readonly kind: 'applied' }
-  | { readonly kind: 'held'; readonly sentences: readonly string[] }
-  | { readonly kind: 'refused'; readonly reason: string; readonly issues: readonly { readonly message: string }[] };
-
+/**
+ * What a route needs of its own config file: the disk version (`etag`) and its standing (`state`) to read a coherent
+ * snapshot, and `write` pinned to the version it read (`ifMatch`), which answers `conflict` when the file moved since.
+ */
 export interface ConfigDoor {
+  etag(def: ConfigFileDef<any> | ConfigCollectionDef<any>, name?: string): Promise<string>;
+  state(def: ConfigFileDef<any> | ConfigCollectionDef<any>, name?: string): ConfigFileStatus;
   write(
     def: ConfigFileDef<any> | ConfigCollectionDef<any>,
     name: string | undefined,
     edit: { readonly patch: Readonly<Record<string, unknown>> },
-  ): Promise<DoorResult>;
+    options?: { readonly ifMatch?: string },
+  ): Promise<ConfigWriteOutcome>;
 }
 
 /**
@@ -23,5 +30,9 @@ export function configDoorOf(port: ConfigPort): ConfigDoor | undefined {
   const maybe = port as ConfigPort & Partial<ConfigDoor>;
   const { write } = maybe;
   if (typeof write !== 'function') return undefined;
-  return { write: (def, name, edit) => write.call(port, def, name, edit) };
+  return {
+    etag: async (def, name) => await port.etag(def, name),
+    state: (def, name) => port.fileState(def, name),
+    write: (def, name, edit, options) => write.call(port, def, name, edit, options),
+  };
 }

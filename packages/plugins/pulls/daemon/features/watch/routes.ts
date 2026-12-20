@@ -11,11 +11,9 @@ import { ferretOf, isFerretCall } from '@ferretry/core-gate/contract';
 import type { GitAccount } from '@ferretry/plugin-git-accounts/contract';
 import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import {
-  nextSetting,
   PULLS_CODES,
   PokeAnswerSchema,
   PokeRequestSchema,
-  PullsConfigDef,
   settingsOf,
   WatchOverviewSchema,
   WatchPatchSchema,
@@ -23,11 +21,11 @@ import {
   type PullsConfig,
 } from '../../../contract/index.ts';
 import type { ConfigDoor } from './config-door.ts';
+import { PULLS_FILE, saveProjectSetting } from './save.ts';
 import { hasReader } from './repos.ts';
 import type { WatchService } from './service.ts';
 
 const BODY_LIMIT = { maxBytes: 4 * 1024 } as const;
-
 export interface WatchRouteDeps {
   readonly service: WatchService;
   readonly door: ConfigDoor | undefined;
@@ -71,13 +69,20 @@ export function watchRoutes(deps: WatchRouteDeps) {
       const patch = await parseBody(call.request, WatchPatchSchema, BODY_LIMIT);
       if (deps.door === undefined)
         return errorResponse(503, 'this daemon cannot change its settings yet', PULLS_CODES.refused);
-      const config = deps.config();
-      const own = config?.projects[id.data];
-      // Only what the patch names changes: a notify-only patch keeps the stored watch (absent stays the default).
-      const next = nextSetting(own, patch);
-      const written = await deps.door.write(PullsConfigDef, undefined, {
-        patch: { projects: { ...(config?.projects ?? {}), [id.data]: next } },
-      });
+      const saved = await saveProjectSetting(deps.door, deps.config, id.data, patch);
+      if (saved.kind === 'damaged')
+        return errorResponse(
+          422,
+          `${PULLS_FILE} does not check, so nothing was written and the file was left as it is: fix it at the machine first`,
+          PULLS_CODES.refused,
+        );
+      if (saved.kind === 'busy')
+        return errorResponse(
+          409,
+          `${PULLS_FILE} kept changing while this was saved, so nothing was written; try again`,
+          PULLS_CODES.refused,
+        );
+      const { next, written } = saved;
       if (written.kind === 'refused')
         return errorResponse(422, `the setting was refused: ${written.reason}`, PULLS_CODES.refused, {
           issues: written.issues,
