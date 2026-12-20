@@ -661,7 +661,7 @@ describe('the liveness reflex', () => {
     const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })], ladder });
 
     // Act
-    const actual = await subject.service.reflex([{ sessionId: 's1', kind: 'interrupt' }]);
+    const actual = await subject.service.reflex([{ sessionId: 's1', kind: 'interrupt', launch: 'L0' }]);
     const interrupted = await subject.service.interrupted();
 
     // Assert

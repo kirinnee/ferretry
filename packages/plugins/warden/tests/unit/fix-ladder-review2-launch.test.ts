@@ -92,7 +92,7 @@ function world() {
       w.generation++;
       w.changeBeforeResume = false;
     }
-    return '/work';
+    return { folder: '/work' };
   };
   const stop = async () => {
     w.calls.push('stop');

@@ -139,21 +139,6 @@ export class WardenStuckLadder {
     const now = this.timer.now;
     const next = {
       ...state,
-      ...(state.recoveryEpisodes === undefined
-        ? {}
-        : {
-            recoveryEpisodes: Object.fromEntries(
-              Object.entries(state.recoveryEpisodes).map(([id, row]) => [
-                id,
-                {
-                  ...row,
-                  ...(row.restartAt !== undefined && Date.parse(row.restartAt) > now
-                    ? { restartAt: isoFromMs(now) }
-                    : {}),
-                },
-              ]),
-            ),
-          }),
       recoveryDelays: Object.fromEntries(
         Object.entries(state.recoveryDelays ?? {}).map(([id, row]) => [id, clampRetry(row, now)]),
       ),

@@ -147,3 +147,19 @@ test.each(['refused', 'unknown'] as const)('E: a %s final stop is never called a
     ]);
   expect(stops).toBe(1);
 });
+
+test.each([undefined, 'the cause ledger is unreadable'])(
+  'E: an unknown stop report keeps its uncertainty in lead and owner words (%s)',
+  async reason => {
+    const { buildLeadReport, leadMessage, leadOwnerNotice } = await import('../../daemon/lib/lead-report.ts');
+    const report = buildLeadReport(
+      { id: 'f', name: 'ferret' },
+      { kind: 'unanswered', stopped: false, stopUnknown: true, ...(reason === undefined ? {} : { stopWhy: reason }) },
+    );
+    expect(report.happened).toContain('unknown');
+    expect(report.happened).toContain('will not claim it stopped');
+    expect(report.why).toContain(reason ?? 'could not both be confirmed');
+    expect(leadMessage(report)).toContain(report.happened);
+    expect(leadOwnerNotice(report).subject).toContain('unknown');
+  },
+);

@@ -108,3 +108,42 @@ test('D: a second nudge re-anchors silence and earns its own later frozen proof'
   expect(events.some(event => event.kind === 'interrupt')).toBe(true);
   expect(events.some(event => event.kind === 'answered')).toBe(false);
 });
+
+test('A: discarding an earlier episode clears its silence proof and earns a fresh courtesy nudge', async () => {
+  let now = NOW;
+  const monitor = new WardenLivenessMonitor(
+    {
+      nowMs: () => now,
+      monotonicMs: () => now - NOW,
+      targets: async () => [
+        {
+          id: 'f',
+          status: 'running',
+          mode: 'auto',
+          turn: 1,
+          waiting: false,
+          turnState: 'working',
+          nudgeAfterSeconds: 1,
+          killAfterSeconds: 2,
+        },
+      ],
+      sample: async () => ({ paneHash: 'same', transcriptHash: 'same', model: {} }),
+    },
+    1,
+  );
+  const interrupted = new Map<string, InterruptWatch>([
+    ['f', { phase: 'pressed', at: iso(NOW - 3000), pressedAt: iso(NOW - 3000), messaged: 'delivered' }],
+  ]);
+  for (let i = 0; i < 5; i++) {
+    await monitor.tick({ nudgeAllowed: true, interrupted });
+    now += 1000;
+  }
+  interrupted.clear();
+  const events = [];
+  for (let i = 0; i < 5; i++) {
+    events.push(...(await monitor.tick({ nudgeAllowed: true, interrupted })));
+    now += 1000;
+  }
+  expect(events.some(event => event.kind === 'nudge')).toBe(true);
+  expect(events.some(event => event.kind === 'interrupt' || event.kind === 'unanswered')).toBe(false);
+});
