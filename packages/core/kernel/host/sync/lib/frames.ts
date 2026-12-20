@@ -1,5 +1,12 @@
 import { z } from 'zod';
-import type { SyncFrame, SyncSubscribeFrame, SyncUnsubscribeFrame } from '../../session/wire/sync-frames.ts';
+import { recordBytes, streamDataRecord } from '../../session/wire/records.ts';
+import type {
+  SyncFrame,
+  SyncGoneFrame,
+  SyncIdleFrame,
+  SyncSubscribeFrame,
+  SyncUnsubscribeFrame,
+} from '../../session/wire/sync-frames.ts';
 import { SYNC_FRAME_MAX_BYTES, SYNC_MAX_ID_BYTES, SYNC_MAX_OBJECTS } from './limits.ts';
 
 const VersionSchema = z.strictObject({ epoch: z.number().int().min(0), seq: z.number().int().min(0) });
@@ -35,13 +42,27 @@ export function parseClientFrame(text: string): SyncSubscribeFrame | SyncUnsubsc
   return unsubscribe.success ? unsubscribe.data : undefined;
 }
 
-/** A frame as the one text record it travels in, or `undefined` when it would not fit. Never compressed (§14: the length would leak). */
-export function encodeFrame(frame: SyncFrame): string | undefined {
-  const text = JSON.stringify(frame);
-  return new TextEncoder().encode(text).length > SYNC_FRAME_MAX_BYTES ? undefined : text;
+/** A frame as the one text record it travels in, and what that record takes ONCE CARRIED. */
+export interface EncodedFrame {
+  readonly text: string;
+  /** The bytes of the stream's `data` record that carries `text`: what the downstream buffers and the reader takes. */
+  readonly bytes: number;
 }
 
-/** How many bytes a frame's text takes on the wire. */
-export function frameBytes(text: string): number {
-  return new TextEncoder().encode(text).length;
+/**
+ * A frame as the one text record it travels in, or `undefined` when the data record that carries it would not fit one
+ * session record. The size is the CARRIED record's, which escapes the frame's JSON a second time, and the fit check is
+ * the stream's own (`streamDataRecord`), so a frame this accepts is never one the stream closes over. Never compressed
+ * (§14: the length would leak).
+ */
+export function encodeFrame(frame: SyncFrame): EncodedFrame | undefined {
+  const text = JSON.stringify(frame);
+  const record = streamDataRecord(text);
+  return record === null ? undefined : { text, bytes: recordBytes(record) };
+}
+
+/** A frame that is small by construction (an id of at most {@link SYNC_MAX_ID_BYTES}, two versions): it always fits one record. */
+export function smallFrame(frame: SyncIdleFrame | SyncGoneFrame): EncodedFrame {
+  const text = JSON.stringify(frame);
+  return { text, bytes: recordBytes({ t: 'data', text }) };
 }

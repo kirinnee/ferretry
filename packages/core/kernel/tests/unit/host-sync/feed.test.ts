@@ -4,17 +4,31 @@ import {
   SYNC_CATCH_UP_MAX_CHANGES,
   SYNC_CATCH_UP_MAX_BYTES,
   SYNC_FRAME_MAX_BYTES,
+  SYNC_MAX_PENDING_CHANGES,
 } from '../../../host/sync/lib/limits.ts';
 import { FakeSource, append, text } from './support.ts';
 
-function follow(source: FakeSource): { feed: ObjectFeed; frames: Record<string, unknown>[]; guarded: boolean[] } {
+function follow(source: FakeSource): {
+  feed: ObjectFeed;
+  frames: Record<string, unknown>[];
+  guarded: boolean[];
+  ended: { count: number };
+} {
   const frames: Record<string, unknown>[] = [];
   const guarded: boolean[] = [];
-  const feed = new ObjectFeed('thing:a', source, (frame, isGuarded) => {
-    frames.push(JSON.parse(frame));
-    guarded.push(isGuarded);
-  });
-  return { feed, frames, guarded };
+  const ended = { count: 0 };
+  const feed = new ObjectFeed(
+    'thing:a',
+    source,
+    (frame, isGuarded) => {
+      frames.push(JSON.parse(frame.text));
+      guarded.push(isGuarded);
+    },
+    () => {
+      ended.count += 1;
+    },
+  );
+  return { feed, frames, guarded, ended };
 }
 const kinds = (frames: Record<string, unknown>[]): unknown[] => frames.map(frame => frame.t);
 
@@ -280,4 +294,51 @@ test('a change that arrives after the feed ended during its own catch-up is igno
   feed.start('none');
   expect(frames).toEqual([]);
   expect(source.listeners.size).toBe(0);
+});
+
+test('a feed that ends itself tells its owner once; a stop or a caller-asked stop does not', () => {
+  const source = new FakeSource();
+  source.exists = false;
+  const gone = follow(source);
+  gone.feed.start('none');
+  gone.feed.end();
+  expect(kinds(gone.frames)).toEqual(['sync-gone']);
+  expect(gone.ended.count).toBe(1);
+  const stopped = follow(new FakeSource());
+  stopped.feed.start('none');
+  stopped.feed.stop();
+  expect(stopped.ended.count).toBe(0);
+});
+
+test('live changes held during the catch-up are capped: past the cap a reset supersedes them', () => {
+  const source = new FakeSource();
+  const stale = { epoch: 1, seq: 0 };
+  let flooded = false;
+  // The source's page is older than every held change, so each held change would otherwise follow it.
+  source.overrides.snapshot = () => {
+    if (!flooded) {
+      flooded = true;
+      for (let n = 0; n <= SYNC_MAX_PENDING_CHANGES; n += 1) source.push(append(`${n}`));
+    }
+    return { version: stale, page: 'old', more: false };
+  };
+  const { feed, frames } = follow(source);
+  feed.start('none');
+  expect(kinds(frames)).toEqual(['sync-reset', 'sync-reset']);
+});
+
+test('a catch-up is budgeted in carried bytes: frames that fit as JSON but not as records are one reset', () => {
+  const source = new FakeSource();
+  for (let n = 0; n < 31; n += 1) source.push(append('"'.repeat(16_000)));
+  const { feed, frames } = follow(source);
+  feed.start({ epoch: 1, seq: 0 });
+  expect(kinds(frames)).toEqual(['sync-reset']);
+});
+
+test('a live change that fits as JSON but not as a record becomes a reset', () => {
+  const source = new FakeSource();
+  const { feed, frames } = follow(source);
+  feed.start('none');
+  source.push(append('"'.repeat(20_000)));
+  expect(kinds(frames)).toEqual(['sync-reset', 'sync-reset']);
 });

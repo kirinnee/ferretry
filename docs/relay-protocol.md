@@ -2760,8 +2760,8 @@ device keeps the last version it applied and resumes from it.
 1. `from` is `none`, another epoch, or ahead of the head → one `sync-reset`.
 2. `from` equals the head → one `sync-idle`.
 3. Otherwise the source is asked for the changes after `from`. If it cannot honour that (the version is older than it keeps),
-   or more than **128** changes lie between, or their frames would pass **1 MiB**, or they do not form an unbroken run, or one
-   does not fit a frame → one `sync-reset`. Never a replay of thousands and never a silent hole.
+   or more than **128** changes lie between, or their frames would pass **1 MiB** (counted as the stream carries them, see
+   "Frame size"), or they do not form an unbroken run, or one does not fit a frame → one `sync-reset`. Never a replay of thousands and never a silent hole.
 4. Else the changes are sent in order, **skipping the stale**: of a run of consecutive `text` changes only the last is sent (a
    `text` replaces the whole text), and the versions of the skipped ones are never sent. Then one `sync-idle` at the last
    version sent. A held change is delivered after, once, in order; one at or under what was sent is dropped.
@@ -2769,17 +2769,33 @@ device keeps the last version it applied and resumes from it.
 A live change that does not follow the last one sent (a hole, another epoch) or does not fit one frame becomes a
 `sync-reset`: a device is never left to guess.
 
-**A reset page is cut to one frame.** The process bus's reset page is 256 KiB; a socket frame is 64 KiB, so a reset
-page here is at most **48 KiB** of JSON and `more: true` says older state exists. It is read by a request and never
-pushed.
+**Frame size.** A frame is sized by the `data` record that CARRIES it, never by its own JSON: the record
+(`{"t":"data","text":"<frame>"}`) escapes every quote and backslash of the frame a second time, and the whole record must
+fit one session record (`MAX_PLAINTEXT_BYTES`, 65,492 bytes). A frame that does not fit is not sent as it is: a change
+becomes a `sync-reset`, and a reset that does not fit ends the object with `sync-gone`. The same measure budgets the catch-up
+(the 1 MiB above), so what the daemon decides to replay is what the reader takes off the stream.
+
+**A reset page is cut to one record.** The process bus's reset page is 256 KiB; one record is under 64 KiB and a page is
+escaped again when carried (a page of quotes doubles), so a reset page here is at most **32,234 bytes** of JSON
+(`(65,492 − 1,024) / 2`, the 1,024 being the widest envelope) and `more: true` says older state exists. It is read by a
+request and never pushed.
 
 **The per-object guard.** The owning source answers whether THIS caller may see THIS object, asked at `sync-subscribe`,
 **immediately before every frame is written**, and whenever Gate says a grant changed (`gate.policy-changed`). A lease renewal re-asks the route as a whole, as for every stream; an object that is idle when a person loses it is told `sync-gone` on that grant change, not by the clock (a declared gap: a change Gate does not announce is caught at the object's next frame). A "no" ends the object
-with `sync-gone`; a source that throws is a "no". An object that does not exist answers as one the caller may not see.
+with `sync-gone`; a source that throws is a "no".
+**A denial belongs to its object.** The check just before a write is the final authorization and fails closed: a frame
+it denies is never sent. It drops only that object: its other queued frames are dropped, its `sync-gone` is sent, and every
+other object keeps flowing. A device that lost its standing altogether (revoked, or the machine locked) still ends the whole
+stream. An object that ends itself (a source that failed while serving) stops counting toward the 64. An object that does not exist answers as one the caller may not see.
 A source that fails while serving (a throw, a snapshot that does not fit) ends that object with `sync-gone` and takes
 nothing else down.
 
-**Flow control.** The stream's own credit window carries it. A reader whose un-credited backlog passes 1 MiB is closed
+**Flow control.** The stream's own credit window carries it, and the daemon PACES to it: it writes a frame down only while
+the stream holds less than 256 KiB, starts one object's catch-up only when its own queue has room, and keeps the rest
+waiting, so a long replay or a batch of reset pages is delivered in order on a fast link instead of arriving at once. Live
+changes held while a catch-up is worked out are capped at 4,096; past that a reset supersedes them. The catch-up bounds (128
+changes, 1 MiB, 4,096 held, 1 MiB buffer) are the event stream's one policy, shared, not copied. A reader the daemon is
+still holding more than 2 MiB for (one catch-up plus a buffer) is closed
 with `1013 sync reader fell behind`, like the event stream; a frame that is not understood is `1008 sync frame not
 understood`, a binary one `1003`, and a sixty-fifth object `1008 too many sync objects followed at once`.
 

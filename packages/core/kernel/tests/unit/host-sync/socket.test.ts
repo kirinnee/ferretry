@@ -3,16 +3,21 @@ import type { CallContext } from '../../../contract/route.ts';
 import type { SocketHandler } from '../../../contract/socket.ts';
 import { syncAccept, type SyncSources } from '../../../host/sync/lib/socket.ts';
 import { syncSources } from '../../../host/sync/lib/sources.ts';
-import { SYNC_CLOSES, SYNC_MAX_BUFFER_BYTES, SYNC_MAX_OBJECTS } from '../../../host/sync/lib/limits.ts';
+import {
+  SYNC_CLOSES,
+  SYNC_MAX_BUFFER_BYTES,
+  SYNC_MAX_OBJECTS,
+  SYNC_PACE_BYTES,
+} from '../../../host/sync/lib/limits.ts';
 import { request } from '../host/fixtures.ts';
-import { append, FakeDownstream, FakeSource, text } from './support.ts';
+import { append, FakeDownstream, FakeSource, PacedDownstream, text } from './support.ts';
 
 async function attach(
   sources: SyncSources,
+  down: FakeDownstream = new FakeDownstream(),
 ): Promise<{ handler: SocketHandler; down: FakeDownstream; send(frame: unknown): void }> {
   const accept = syncAccept(sources);
   const attachment = await accept({ request: request('GET', '/v1/sync') } as unknown as CallContext);
-  const down = new FakeDownstream();
   const handler = await attachment(down);
   await handler.open();
   return { handler, down, send: frame => handler.fromClient(JSON.stringify(frame)) };
@@ -56,8 +61,11 @@ test('the guard is asked again just before each frame is written: a lost grant w
   send(sub('thing:1'));
   source.allowed = false;
   source.push(append('secret'));
-  expect(down.frames).toHaveLength(1);
+  // The denied frame's bytes never leave; only its object is told it is gone.
+  expect(down.frames.map(frame => (frame as { t: string }).t)).toEqual(['sync-reset', 'sync-gone']);
+  expect(JSON.stringify(down.frames)).not.toContain('secret');
   expect(down.refused).toBe(1);
+  expect(down.closes).toEqual([]);
 });
 
 test('a recheck (lease renewal or grant change) ends every object the caller lost, with gone', async () => {
@@ -202,4 +210,150 @@ test('sources come from the hook, and a grant change on the bus is a recheck; wi
   cancel?.();
   expect(listeners.size).toBe(0);
   expect(syncSources(undefined, bus).sources()).toEqual([]);
+});
+
+test('a feed that ends itself leaves the map: 64 followers gone, a replacement is still followed', async () => {
+  const source = new FakeSource();
+  source.overrides.snapshot = () => undefined;
+  const { down, send } = await attach({ sources: () => [source] });
+  for (let n = 0; n < SYNC_MAX_OBJECTS; n += 1) send(sub(`thing:${n}`, { epoch: 1, seq: 0 }));
+  // A hole in the live run makes every follower ask for a reset, which the source cannot give: each ends itself.
+  for (const listener of [...source.listeners]) listener({ version: { epoch: 1, seq: 99 }, change: append('hole') });
+  expect(down.of('sync-gone')).toHaveLength(SYNC_MAX_OBJECTS);
+  source.overrides.snapshot = undefined;
+  send(sub('thing:replacement'));
+  expect(down.closes).toEqual([]);
+  expect(down.of('sync-reset')).toHaveLength(1);
+});
+
+test('a feed that ends during its own subscription is not kept either', async () => {
+  const source = new FakeSource();
+  source.exists = false;
+  const { down, send } = await attach({ sources: () => [source] });
+  for (let n = 0; n <= SYNC_MAX_OBJECTS; n += 1) send(sub(`thing:${n}`));
+  expect(down.closes).toEqual([]);
+  expect(down.of('sync-gone')).toHaveLength(SYNC_MAX_OBJECTS + 1);
+});
+
+/** Each object's reset page is about this big, so a handful of them fill the pace window. */
+const paged = (source: FakeSource, bytes: number): void => {
+  source.overrides.snapshot = () => ({
+    version: source.head() ?? { epoch: 1, seq: 0 },
+    page: 'x'.repeat(bytes),
+    more: false,
+  });
+};
+const objects = (n: number): string[] => Array.from({ length: n }, (_, i) => `thing:${i}`);
+
+test('a paced downstream is written to only while it has room; the rest waits for its drain', async () => {
+  const source = new FakeSource();
+  paged(source, 30_000);
+  const down = new PacedDownstream();
+  const { send } = await attach({ sources: () => [source] }, down);
+  send({ t: 'sync-subscribe', objects: objects(12).map(id => ({ id, from: 'none' })) });
+  // 30 KB pages: eight fit under the 256 KiB window, the ninth waits, and no catch-up is started past what is queued.
+  const first = down.frames.length;
+  expect(first).toBeGreaterThan(0);
+  expect(first).toBeLessThan(12);
+  expect(down.waiters).toHaveLength(1);
+  for (let round = 0; round < 12 && down.of('sync-reset').length < 12; round += 1) down.release();
+  expect(down.of('sync-reset').map(frame => (frame as { object: string }).object)).toEqual(objects(12));
+  expect(down.closes).toEqual([]);
+});
+
+test('catch-ups start one window at a time: a slow reader is asked of only what it can hold', async () => {
+  const source = new FakeSource();
+  let snapshots = 0;
+  source.overrides.snapshot = () => {
+    snapshots += 1;
+    return { version: source.head() ?? { epoch: 1, seq: 0 }, page: 'x'.repeat(30_000), more: false };
+  };
+  const down = new PacedDownstream();
+  const { send } = await attach({ sources: () => [source] }, down);
+  send({ t: 'sync-subscribe', objects: objects(SYNC_MAX_OBJECTS).map(id => ({ id, from: 'none' })) });
+  expect(snapshots).toBeLessThan(SYNC_MAX_OBJECTS);
+  expect(down.buffered).toBeLessThanOrEqual(SYNC_PACE_BYTES + 30_100);
+});
+
+test('an object denied while it waits to start is told gone, and one unsubscribed is never started', async () => {
+  const kept = Object.assign(new FakeSource(), { kind: 'kept' });
+  const lost = Object.assign(new FakeSource(), { kind: 'lost' });
+  const dropped = Object.assign(new FakeSource(), { kind: 'dropped' });
+  paged(kept, 60_000);
+  let recheck: (() => void) | undefined;
+  const down = new PacedDownstream();
+  const { send } = await attach(
+    {
+      sources: () => [kept, lost, dropped],
+      rechecks: listener => {
+        recheck = listener;
+        return () => {};
+      },
+    },
+    down,
+  );
+  const ids = Array.from({ length: 14 }, (_, n) => `kept:${n}`);
+  send({ t: 'sync-subscribe', objects: [...ids, 'lost:1', 'dropped:1'].map(id => ({ id, from: 'none' })) });
+  expect(down.of('sync-reset').length).toBeLessThan(14);
+  lost.allowed = false;
+  send({ t: 'sync-unsubscribe', objects: ['dropped:1'] });
+  recheck?.();
+  for (let round = 0; round < 30; round += 1) down.release();
+  expect(down.of('sync-reset').map(frame => (frame as { object: string }).object)).toEqual(ids);
+  expect(down.of('sync-gone')).toEqual([{ t: 'sync-gone', object: 'lost:1' }]);
+  expect(JSON.stringify(down.frames)).not.toContain('dropped:1');
+});
+
+test('an object that is denied by the time its catch-up would start is told gone instead', async () => {
+  const source = new FakeSource();
+  paged(source, 30_000);
+  const down = new PacedDownstream();
+  const { send } = await attach({ sources: () => [source] }, down);
+  send({ t: 'sync-subscribe', objects: objects(14).map(id => ({ id, from: 'none' })) });
+  source.allowed = false;
+  for (let round = 0; round < 20; round += 1) down.release();
+  expect(down.of('sync-gone').length).toBeGreaterThan(0);
+  expect(down.of('sync-reset').length + down.of('sync-gone').length).toBe(14);
+});
+
+test('frames queued for an object that was dropped are never written', async () => {
+  const source = new FakeSource();
+  paged(source, 30_000);
+  const down = new PacedDownstream();
+  const { send } = await attach({ sources: () => [source] }, down);
+  send({ t: 'sync-subscribe', objects: [{ id: 'thing:a', from: 'none' }] });
+  for (let n = 0; n < 6; n += 1) source.push(append(`live-${n}`));
+  send({ t: 'sync-unsubscribe', objects: ['thing:a'] });
+  const before = down.frames.length;
+  down.release();
+  expect(down.frames).toHaveLength(before);
+});
+
+test('a reader that falls behind the queue is closed 1013, and closing cancels its wait for the drain', async () => {
+  const source = new FakeSource();
+  paged(source, 1_000);
+  const down = new PacedDownstream();
+  const { send, handler } = await attach({ sources: () => [source] }, down);
+  send(sub('thing:a'));
+  down.buffered = SYNC_PACE_BYTES;
+  let n = 0;
+  while (down.closes.length === 0 && n < 400) {
+    source.push(append('y'.repeat(30_000)));
+    n += 1;
+  }
+  expect(down.closes).toEqual([SYNC_CLOSES.slowReader]);
+  expect(down.cancelled).toBe(1);
+  handler.close();
+});
+
+test('a denied frame in a stale feed (already replaced) says nothing; the current feed is the one that is ended', async () => {
+  const source = new FakeSource();
+  const down = new PacedDownstream();
+  const { send } = await attach({ sources: () => [source] }, down);
+  send(sub('thing:a'));
+  send(sub('thing:a'));
+  source.allowed = false;
+  source.push(append('secret'));
+  expect(down.of('sync-gone')).toHaveLength(1);
+  expect(JSON.stringify(down.frames)).not.toContain('secret');
 });
