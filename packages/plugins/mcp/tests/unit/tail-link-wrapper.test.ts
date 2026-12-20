@@ -1,9 +1,8 @@
 import { describe, expect, test } from 'bun:test';
-import type { BusResult, ProcessState } from '@ferretry/kernel/contract/bus';
+import type { BusResult } from '@ferretry/kernel/contract/bus';
 import { MCP_TAIL_QUEUE_MAX, type McpWrapperCommand } from '../../contract/index.ts';
 import {
   HostOrSpawnLauncher,
-  LinkWrapperLauncher,
   MCP_LINK_END_WAIT_MS,
   NO_TAIL_HOST,
   TOKEN_STAYS_HERE,
@@ -23,7 +22,8 @@ const configure: McpWrapperCommand = {
 };
 const token: McpWrapperCommand = { type: 'token', token: TOKEN };
 const methods = (calls: readonly Call[]) => calls.map(call => call.method);
-const exitOf = (p: { exited: Promise<number | null> }) => Promise.race([p.exited, Promise.resolve('pending' as const)]);
+const exitOf = (p: { exited: Promise<number | null | 'unconfirmed'> }) =>
+  Promise.race([p.exited, Promise.resolve('pending' as const)]);
 
 describe('the wrapper launcher over the Tail host link', () => {
   test('starts the wrapper in the host, feeds its commands in order, and hears its events and its exit', async () => {

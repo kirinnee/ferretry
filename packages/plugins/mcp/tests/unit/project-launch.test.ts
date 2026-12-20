@@ -1,6 +1,6 @@
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { NO_HOSTED_PORT, type FerretId, FencedPath, RootHandle } from '@ferretry/kernel/contract';
+import { NO_HOSTED_PORT, type FencedPath, type FerretId, type RootHandle } from '@ferretry/kernel/contract';
 import {
   LaunchPartsRefusal,
   LaunchRefusal,

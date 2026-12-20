@@ -1,6 +1,6 @@
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { expect, test } from 'bun:test';
-import { NO_HOSTED_PORT, type ApiRequest, CallContext } from '@ferretry/kernel/contract';
+import { NO_HOSTED_PORT, type ApiRequest, type CallContext } from '@ferretry/kernel/contract';
 import type { DaemonContext } from '@ferretry/kernel/manifest';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { FakeSealedDocuments, FakeVault } from '@ferretry/core-vault/contract/testing';
