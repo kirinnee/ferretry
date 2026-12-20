@@ -76,7 +76,7 @@ export interface StartPorts {
   readonly say: (line: string) => void;
 }
 
-export interface HeldLaunch {
+interface HeldLaunch {
   readonly ferretId: string;
   readonly launch: number;
   readonly state: LaunchEntry['state'];

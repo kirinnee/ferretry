@@ -49,8 +49,10 @@ describe('a ferret on a linked machine has a folder name there and no folder her
   const linked = { ...here, machine: 'h1', machineFolder: 'work', machineLedger: 'L1' };
 
   test('the file holds exactly one of the two, never both and never neither', () => {
-    expect(FerretFiles.schema.safeParse(record).success).toBe(true);
-    expect(FerretFiles.schema.safeParse(linked).success).toBe(true);
+    const file = FerretFiles.schema;
+    if (file === undefined) throw new Error('the ferret file has no schema');
+    expect(file.safeParse(record).success).toBe(true);
+    expect(file.safeParse(linked).success).toBe(true);
     for (const wrong of [
       here,
       { ...linked, folder: '/work' },
@@ -58,7 +60,7 @@ describe('a ferret on a linked machine has a folder name there and no folder her
       { ...record, machineFolder: 'work' },
       { ...here, machine: 'h1' },
     ])
-      expect(FerretFiles.schema.safeParse(wrong).success).toBe(false);
+      expect(file.safeParse(wrong).success).toBe(false);
   });
 
   test('a reader of folders asks first', () => {

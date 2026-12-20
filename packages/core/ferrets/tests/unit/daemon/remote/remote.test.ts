@@ -49,6 +49,8 @@ function rig() {
       await behaviour.wait;
       return behaviour.returned;
     },
+    start: async () => ({ answer: 'unknown' }),
+    held: async () => undefined,
     control: async (host, method, body) => {
       calls.push(`${method} ${host} ${JSON.stringify(body)}`);
       return behaviour.control;

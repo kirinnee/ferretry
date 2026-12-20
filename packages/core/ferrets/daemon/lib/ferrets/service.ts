@@ -1597,10 +1597,10 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       account.value === undefined ? record : withLogin(record, account.value.login);
     const retargeted = onAccount(retargetedRecord);
     // Bind and judge the folder now: later verification alone cannot catch an earlier swap into the state home.
-    const bound = await this.bindLaunchFolder(retargeted.folder, options.origin, found.birth);
+    const bound = await this.bindLaunchFolder(found.folder, options.origin, found.birth);
     if (!bound.ok) return bound;
     return await this.worktreeFolders.launch(
-      bound.value?.realPath ?? retargeted.folder,
+      bound.value?.realPath ?? found.folder,
       () => failed('refused', 'a worktree move is in progress in this folder'),
       async () => {
         const { decision, fast, notice } = await decideResume(
@@ -1614,7 +1614,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
             harness: retargeted.harness,
             ...(retargeted.runtime === undefined ? {} : { runtime: retargeted.runtime }),
             ...(retargeted.login === undefined ? {} : { login: retargeted.login }),
-            folder: retargeted.folder,
+            folder: found.folder,
             by: 'resume',
           },
           target === undefined

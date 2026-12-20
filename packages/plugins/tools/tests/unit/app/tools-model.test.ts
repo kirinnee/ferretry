@@ -10,7 +10,7 @@ import {
   toolsOfProject,
   unseenAsks,
 } from '../../../app/lib/tools-model.ts';
-import { ferret, install, OTHER, PROJECT, summary } from './support.tsx';
+import { ferret, install, OTHER, PROJECT, project, summary } from './support.tsx';
 
 describe('the tools of a project', () => {
   test('splits what the project has from what it could ask for, and hides a package that waits to be confirmed', () => {
@@ -135,6 +135,7 @@ describe('the words that ask', () => {
 
 describe('a ferret on a linked machine, which has no folder here', () => {
   test('is in no project', () => {
-    expect(ferretsOfProject([{ ...ferret('far', '/x'), folder: undefined }], PROJECT, [PROJECT])).toEqual([]);
+    const projects = [project(PROJECT, 'one', '/x')];
+    expect(ferretsOfProject([{ ...ferret('far', '/x'), folder: undefined }], projects[0]!, projects)).toEqual([]);
   });
 });
