@@ -11,13 +11,13 @@ import { z } from 'zod';
  */
 const text = (value: unknown) => (typeof value === 'string' ? value : undefined);
 const count = z.number().finite().nonnegative();
-const line = z.object({
+export const EventLineSchema = z.object({
   id: z.string().min(1),
   type: z.string().min(1),
   timestamp: z.string().refine(value => Number.isFinite(Date.parse(value))),
   data: z.record(z.string(), z.unknown()).default({}),
 });
-type EventLine = z.infer<typeof line>;
+export type EventLine = z.infer<typeof EventLineSchema>;
 
 /** The events of one file, in order. A line that is not a complete, well-shaped event is left out. */
 export function decodeEvents(source: string): readonly EventLine[] {
@@ -31,7 +31,7 @@ export function decodeEvents(source: string): readonly EventLine[] {
     } catch {
       continue;
     }
-    const parsed = line.safeParse(json);
+    const parsed = EventLineSchema.safeParse(json);
     if (!parsed.success || seen.has(parsed.data.id)) continue;
     seen.add(parsed.data.id);
     events.push(parsed.data);
@@ -105,7 +105,7 @@ const usageRecord = (event: EventLine): Record<string, unknown> | undefined => {
 };
 
 /** One event as a model call's figures, or `undefined` when it is not a usage event or its figures are not well-formed. */
-const reported = (event: EventLine): Omit<TurnUsage, 'turn'> | undefined => {
+export const reported = (event: EventLine): Omit<TurnUsage, 'turn'> | undefined => {
   const data =
     event.type === 'assistant.usage'
       ? event.data
@@ -122,7 +122,10 @@ const reported = (event: EventLine): Omit<TurnUsage, 'turn'> | undefined => {
   return {
     at: at(event),
     ...(model === undefined ? {} : { model }),
-    inputTokens: input.data,
+    inputTokens: Math.max(
+      0,
+      input.data - (cacheRead.success ? cacheRead.data : 0) - (cacheWrite.success ? cacheWrite.data : 0),
+    ),
     outputTokens: output.data,
     ...(cacheRead.success ? { cacheReadTokens: cacheRead.data } : {}),
     ...(cacheWrite.success ? { cacheWriteTokens: cacheWrite.data } : {}),
@@ -141,9 +144,9 @@ const reported = (event: EventLine): Omit<TurnUsage, 'turn'> | undefined => {
  * for one call would be counted twice until the shared id is measured (declared GAP). `decodeEvents` already drops a repeated
  * event id.
  *
- * `inputTokens` is GROSS, exactly as Copilot reports it: cache reads and writes are subsets of it (vendor doc: copilot-sdk
- * `docs/features/usage-and-billing.md`, "Per-call token counts"), which is the convention the analytics turn fold reads
- * today (`turnTokenUsage`). When the usage plugin changes that meaning (#3536), the one subtraction happens there, not here.
+ * ONE MEANING (`TurnUsage`): `inputTokens` is the UNCACHED input. Copilot reports everything sent, cache reads and writes
+ * included (vendor doc: copilot-sdk `docs/features/usage-and-billing.md`, "Per-call token counts"), so both are subtracted in
+ * `reported`, here and nowhere else, never below zero, and the cache counts stand beside the result.
  */
 export function eventUsage(events: readonly EventLine[]): readonly TurnUsage[] {
   return events.flatMap(event => reported(event) ?? []).map((call, index) => ({ turn: index + 1, ...call }));

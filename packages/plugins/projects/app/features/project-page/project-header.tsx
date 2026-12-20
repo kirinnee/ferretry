@@ -1,0 +1,86 @@
+import { ArrowLeft } from 'lucide-react';
+import type { ProjectInfo } from '../../../contract/index.ts';
+import type { ProjectsClient } from '../../lib/client.ts';
+import { projectLanesPath, projectPath, projectSettingsScreenPath, projectsPath } from '../../lib/paths.ts';
+import { startFerretHref } from '../../lib/start-href.ts';
+import { isArchived } from '../archive/archive-model.ts';
+import { ProjectSwitchHeading } from '../project-switch/project-switch-heading.tsx';
+import { HeaderFacts } from './header-facts.tsx';
+
+/**
+ * THE HEAD OF A PROJECT'S PAGE: the way back, the name (with the pin and the switch sheet), the facts under it and the
+ * three things you do from here: Settings, Edit lanes, Start a ferret. Pure drawing over what the page read.
+ */
+export function ProjectHeader({
+  client,
+  daemon,
+  project,
+  runtime,
+  onNavigate,
+  onBack,
+}: {
+  readonly client: ProjectsClient;
+  readonly daemon: string;
+  readonly project: ProjectInfo;
+  /** The runtime a start begins with (the project's settings file), when it names one. */
+  readonly runtime: string | undefined;
+  readonly onNavigate: (to: string) => void;
+  readonly onBack: (to: string) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-start justify-between gap-md border-b border-border-strong pb-panel">
+      <div className="grid min-w-0 gap-xs">
+        <button
+          className="w-fit text-meta text-muted hover:text-fg"
+          type="button"
+          onClick={() => onBack(projectsPath(daemon))}
+        >
+          <ArrowLeft size={14} aria-hidden="true" /> Back to Projects
+        </button>
+        <ProjectSwitchHeading
+          client={client}
+          daemon={daemon}
+          project={project}
+          target={id => projectPath(daemon, id)}
+          onNavigate={onNavigate}
+          className="m-0 font-display text-display font-bold tracking-display"
+        />
+        <HeaderFacts project={project} />
+      </div>
+      <div className="flex flex-wrap items-start gap-md">
+        <button
+          className="kt-btn kt-btn--sm"
+          type="button"
+          data-project-settings-link={project.id}
+          onClick={() => onNavigate(projectSettingsScreenPath(daemon, project.id))}
+        >
+          Settings
+        </button>
+        <button
+          className="kt-btn kt-btn--sm"
+          type="button"
+          data-project-lanes-link={project.id}
+          onClick={() => onNavigate(projectLanesPath(daemon, project.id))}
+        >
+          Edit lanes
+        </button>
+        <div className="grid shrink-0 justify-items-start gap-1">
+          <button
+            className="kt-btn min-h-[44px] max-w-full justify-center"
+            style={{ height: 'auto' }}
+            data-project-start=""
+            data-variant="primary"
+            disabled={isArchived(project)}
+            type="button"
+            onClick={() => onNavigate(startFerretHref(daemon, project.path, runtime))}
+          >
+            Start a ferret here
+          </button>
+          <p className="m-0 text-meta text-muted">
+            {isArchived(project) ? 'Unarchive it to start a ferret' : 'Starts in this project’s folder'}
+          </p>
+        </div>
+      </div>
+    </div>
+  );
+}

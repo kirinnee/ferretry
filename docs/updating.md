@@ -295,10 +295,47 @@ keeps a signature made for this file from meaning anything anywhere else. The up
 1. downloads `fy_<os>_<arch>.tar.gz`, `checksums.txt` and `checksums.txt.sig`;
 2. verifies the signature against a key compiled into `fy` (`packages/plugins/updates/contract/keys.ts`);
 3. verifies the archive's SHA-256 against its line in `checksums.txt`;
-4. unpacks `fy`, `fyd` and `fyd-browser-worker` next to the current ones as `*.new`;
-5. renames each current binary to `*.previous` and each `*.new` into place (a rename is atomic on one
-   filesystem);
-6. restarts and health-checks; on failure renames `*.previous` back.
+4. unpacks `fy` and `fyd` next to the current ones as `*.new`, and `fyw` and `fyd-browser-worker` too **when they are already installed beside `fy`**
+   (a worker machine; an update never puts a worker where there was none), each verified by the same signature and checksum.
+   Every extracted executable's contents are fsynced, then its executable mode is set and fsynced, before any live replacement.
+   A sync failure is a staging failure: the installed set stays unchanged;
+5. hard-links each current binary as `*.previous`, then atomically renames each `*.new` over its live name on the same
+   filesystem; every executable, including `fy` itself, remains callable throughout activation;
+6. restarts and health-checks; on failure renames `*.previous` back; only after the new daemon serves does it mark the update **committed**.
+
+**A stopped daemon stays stopped.** To prove its new executable serves, the updater launches it directly once in its own empty temporary
+`FY_HOME`, with a temporary user home and an OS-assigned loopback port. It installs no service, disables discovery and update checks,
+and waits for the same `/healthz` answer as the normal restart path. It stops that probe and removes its home before committing.
+The owner's home, configuration, listener and stopped state are untouched. A failed probe restores the previous binaries and says why.
+
+Every required binary, including each installed worker component, must be present in the archive before staging begins. Activation records a
+durable `.update-transaction.json` undo journal before touching live paths. A rename failure restores the complete old set within that attempt. Rollback itself records its intent before restoring anything. A prior committed generation's journal is removed before its backups
+are cleaned, so a failed second update cannot undo only part of an earlier generation. One stable-inode OS lock per installation is held from preflight and recovery through health verification. A refused preflight owns no undo, and only the attempt that changed the installation can roll it back. Recovery runs only while holding that lock.
+
+**Committed means verified.** The journal reads `swapping` while live names are replaced, `activated` once all are, and `committed` only after the
+health check passed. Anything short of `committed` — a crash during activation, after it, during the restart or before the verdict — is an update nobody
+verified: the next updater invocation, under the lock and before version planning, puts the whole old set back (even if the next build cannot verify a
+new download), and the backups of an uncommitted activation are never discarded. When that restores files while the unverified build still runs,
+the journal becomes **restored**: the old files are back, but the running daemon may still be the new one. Under the same lock, recovery
+uses the original daemon's running state and state-home path, durably recorded before activation can stop anything. If it was running,
+recovery starts or restarts that home's daemon through the normal lifecycle and checks it reports the restored version before clearing
+the journal or looking up a release. If it was stopped, recovery leaves it stopped. A failure leaves `restored` for the next invocation.
+Recovery restores a previously running daemon even if the owner deliberately stopped it after the crash: the journal preserves the
+state before the interrupted update, and cannot distinguish a later owner stop from that interruption; the command says so before starting it.
+Journals from earlier builds of this change without that field retain the health-probe behavior: restart only if a daemon answers now.
+Standalone version planning always
+uses the version installed on disk, including later invocations after a failed lookup.
+
+**A healthy set is never undone because recording failed.** The final commit write or sync is retried once. If it still fails, the new
+set and its backups remain, with the sentence: installed and healthy, but not recorded; the next update may first put the old version back.
+Every undo first records `swapping` durably, regardless of the journal phase it finds; if that transition fails, no executable or backup is touched.
+
+`fy update --check` is read-only: it takes no lock, creates no lock file, repairs nothing and works on a read-only install. It names the
+waiting state: `swapping` or `activated` needs file restoration and daemon reconciliation; `restored` still needs daemon reconciliation;
+an unreadable journal needs investigation. JSON keeps `unfinishedUpdate: true` and adds `unfinishedUpdateState` with that state.
+The waiting state is still shown if the installed daemon cannot answer `--version` (JSON uses `current: null` and names that failure).
+
+**First upgrade from a build without this journal:** that first update runs the older updater, so it has none of the transaction or recovery guarantees above. Stop the daemon and worker, install one complete matching release with the installer, then restart them. Later updates run this journal-aware updater and have the guarantee described here.
 
 **No key, no self-update.** A build that carries no release key refuses the standalone update and
 prints the `install.sh` command, which verifies checksums only. Signing is set up once by the owner:

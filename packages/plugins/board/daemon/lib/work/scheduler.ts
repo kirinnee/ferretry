@@ -19,6 +19,11 @@
  *   its own helpers: under cap 1 the lead would hold the only slot and its leaf could never run). Starting a new
  *   lead (its tree has none running) always needs one free slot; a helper needs one only if it raises its tree's
  *   usage. Totals are the sum over trees. A project with no capacity entry has none: its cards stall, never run.
+ * - RUNS RESERVE (one rule, keyed by RUN): the places an ACTIVE make run has not launched yet (`ScheduleInput.rounds`: its start weight
+ *   less its ferrets that are live) are taken in the project and on the machine until the run ends, whoever holds the task and
+ *   whether it has children. A lead that holds a run's task is working: it lends no slot. Nothing else adds or frees a place.
+ * - A card with `waits` (nothing can start it yet) is stalled with that reason and takes NO place; the cards behind it are judged on
+ *   their own.
  * - SPEND is optional. A scope (a project, the machine) with no `usdPerDay` has no limit and never stalls a card for
  *   money. Over a set limit the card STALLS with "spend limit: $X of $Y today"; when both scopes are over, the TIGHTER
  *   limit (the lower `usdPerDay`) is the one named.
@@ -33,6 +38,7 @@
  *   is counted, but is never chosen as the victim.
  */
 import { epochMs, type Instant } from '@ferretry/std';
+import type { StalledCode } from '../../../contract/work-plan.ts';
 import { openBlocks } from './blocks.ts';
 import { isFinished } from './finished.ts';
 import { transitiveDependents, waitedOnBy } from './graph.ts';
@@ -44,7 +50,6 @@ export interface Assignment {
   readonly to: 'helper' | 'lead';
 }
 /** Why a card waits, as a code a caller can switch on (the sentence in `why` is for people, never matched). */
-type StalledCode = 'capacity' | 'spend' | 'no-capacity';
 export interface Stalled {
   readonly card: CardId;
   readonly code: StalledCode;
@@ -122,6 +127,8 @@ interface UsageContext {
   readonly failed: ReadonlySet<CardId>;
   /** The input's `notPreemptible`: cards of a project the caller left alone. A lead among them holds its slot and lends none of it. */
   readonly keep: ReadonlySet<CardId>;
+  /** The input's `rounds`: the pending ferrets of each ACTIVE make run, by the run's task. */
+  readonly rounds: ReadonlyMap<CardId, number>;
 }
 
 /**
@@ -131,7 +138,7 @@ interface UsageContext {
  * slot a lead of an unreadable project holds.
  */
 function isWaitingLead(entry: Held, helpers: ReadonlySet<CardId>, at: UsageContext): boolean {
-  return !at.keep.has(entry.card.id) && hasInFlightBelow(entry.card, helpers, at);
+  return !at.keep.has(entry.card.id) && !at.rounds.has(entry.card.id) && hasInFlightBelow(entry.card, helpers, at);
 }
 
 /**
@@ -148,7 +155,8 @@ function hasInFlightBelow(card: SchedulerCard, helpers: ReadonlySet<CardId>, at:
     const below = at.tree.index.get(id);
     if (below === undefined) continue;
     if (helpers.has(id)) return true;
-    if (isWaitingForSlot(below) && openBlocks(below).length === 0 && !at.failed.has(id)) return true;
+    if (isWaitingForSlot(below) && below.waits === undefined && openBlocks(below).length === 0 && !at.failed.has(id))
+      return true;
     todo.push(...(at.tree.children.get(id) ?? []));
   }
   return false;
@@ -219,6 +227,11 @@ function usageIn(scope: string | null, held: readonly Held[], paused: ReadonlySe
     }
     if (leads.length > 0) leadTrees.add(key);
     total += Math.max(leads.length, found.helpers + leads.filter(lead => lead.working).length);
+  }
+  // The places the ACTIVE runs of this scope have not launched yet: keyed by run, never by holder or tree shape.
+  for (const [id, pending] of at.rounds) {
+    const run = at.tree.index.get(id);
+    if (run !== undefined && (scope === null || run.project === scope)) total += pending;
   }
   return { total, leadTrees };
 }
@@ -395,6 +408,7 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   });
   const reserved = new Map<string | null, number>();
   const keep = new Set(input.notPreemptible ?? []);
+  const rounds = new Map((input.rounds ?? []).map(run => [run.card, run.pending] as const));
 
   const assign: Assignment[] = [];
   const stalled: Stalled[] = [];
@@ -402,9 +416,13 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   const paused = new Set<CardId>();
   for (const card of candidates) {
     const as: Held['as'] = card.leaf ? 'helper' : 'lead';
-    const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds, keep });
+    const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds, keep, rounds });
+    if (card.waits !== undefined) {
+      stalled.push({ card: card.id, code: card.waitsCode ?? 'lead', why: card.waits });
+      continue;
+    }
     let unfit = whyNotFit(card, as, at());
-    if (unfit !== null && isSlotShortage(unfit) && priorityOf(card) === 'emergency') {
+    if (unfit !== null && input.preemption !== false && isSlotShortage(unfit) && priorityOf(card) === 'emergency') {
       const victim = victimFor(card, as, at());
       if (victim !== null) {
         // `victimFor` chose it by trial: with it paused, `whyNotFit` already returned null on this very state, so

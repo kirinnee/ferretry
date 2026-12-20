@@ -64,6 +64,7 @@ import {
 import { queueBehindClashes } from './clash-queue.ts';
 import { settleBoard } from './clash-settler.ts';
 import { queueMoved } from './queue-view.ts';
+import { type FollowUps, heldThenFollowed, leftOrRun } from './section-followups.ts';
 import { relocationTarget } from './relocation-target.ts';
 import { deriveView, gatherDerivation, neighbourhoodOf, type SweepScope } from './derive.ts';
 import { gateAfterReconcile, readMergeGate, type GateReads, type StackReconciler } from './merge-gate.ts';
@@ -98,7 +99,7 @@ import type {
   FerretParents,
 } from './ports.ts';
 import { githubUpdated } from '../work/github-moves.ts';
-import type { PrUpdate, PrUpdateOutcome } from './pr-cache.ts';
+import type { PrBatch, PrUpdate, PrUpdateOutcome } from './pr-cache.ts';
 import { countsOf, inScope, pageOf, passesFilters } from './query.ts';
 import { returnTask, returnLead } from './return-to-lead.ts';
 import { doneLane, doneMove, doneNote } from './signal-done.ts';
@@ -191,6 +192,8 @@ export interface BoardServiceDependencies {
   readonly moved?: (input: Omit<TaskMoveInput, 'by'>) => void;
   /** Which boards are archived, so read-only (`archived.ts`). */
   readonly archived?: ArchivedBoards;
+  /** Whether dispatch is on (`work.dispatch`): only then does the scheduler own the holder of a Work task at work. Absent: off. */
+  readonly schedulerOwns?: () => boolean;
   readonly stack?: StackReconciler;
 }
 
@@ -287,6 +290,8 @@ export const requireValidTask = (task: Task): Task => {
 export class BoardService {
   private readonly outbox: BoardOutbox;
   private readonly reads: BoardReads;
+  /** A write inside the dependency section left the clash queue to a settle that has not succeeded yet: the next queue-dependent admission settles FIRST ({@link settlePending}). */
+  private pending = false;
 
   constructor(private readonly ports: BoardServiceDependencies) {
     this.outbox = new BoardOutbox(ports, projects => this.laneSetsOf(projects));
@@ -335,17 +340,23 @@ export class BoardService {
       }
     }
     // THE one place the clash queue's invariant is triggered: from what this write changed, whichever path made it.
+    if (changed && inSection) this.pending = true;
     if (changed && !inSection) await this.settleAfterWrite();
     return result;
   }
 
   /** Settles the whole board's clash queue, one at a time board-wide (a write that moved what the queue judges; an archive). */
   async settleAfterWrite(): Promise<void> {
-    await this.ports.serial.run(DEPENDENCY_SECTION, async () => await this.settleBoard());
+    await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => await this.settleBoard(follow));
+  }
+
+  /** Settles the queue inside the dependency section when a write there left it owed: a queue-dependent admission asks this first and is refused if it fails. */
+  async settlePending(follow: FollowUps): Promise<void> {
+    if (this.pending) await this.settleBoard(follow);
   }
 
   /** The clash settler (`clash-settler.ts`) on this service's ports; call it inside the dependency section. */
-  private async settleBoard(): Promise<void> {
+  private async settleBoard(follow: FollowUps): Promise<void> {
     await settleBoard({
       store: this.ports.store,
       machineId: this.requireMachine(),
@@ -365,8 +376,10 @@ export class BoardService {
           { archived: 'maintain' },
           true,
         ),
-      written: async task => await this.afterWrite({ kind: 'daemon' }, task, [task.projectId]),
+      written: async task =>
+        void follow.push(async () => await this.afterWrite({ kind: 'daemon' }, task, [task.projectId])),
     });
+    this.pending = false;
   }
 
   // -------------------------------------------------------------------------------------------------
@@ -423,6 +436,11 @@ export class BoardService {
     return await this.laneSetsOf(projects);
   }
 
+  /** Whether the scheduler owns the holder of a Work task at work: the effective `work.dispatch` switch, read afresh. */
+  schedulerOwns(): boolean {
+    return this.ports.schedulerOwns?.() === true;
+  }
+
   async sweepBoard(signal?: AbortSignal, scope: SweepScope = 'open') {
     return await this.reads.sweepBoard(signal, scope);
   }
@@ -447,7 +465,7 @@ export class BoardService {
       async current => {
         if (current === undefined) return { task: null, result: null };
         const context = await this.context(current, caller);
-        const reason = helperCloseReason(current, context.laneSet);
+        const reason = helperCloseReason(current, context.laneSet, this.schedulerOwns());
         const task = reason === null ? null : closeAsDaemon(current, reason, context);
         return { task: task === null ? null : requireValidTask(task), result: task };
       },
@@ -536,7 +554,7 @@ export class BoardService {
             await refuseArchived(this.ports.archived, current.projectId);
             const context = await this.context(current, caller);
             const category = categoryOf(context.laneSet, current.laneId);
-            const lead = returnLead(current, category.ok ? category.value : undefined, fresh);
+            const lead = returnLead(current, category.ok ? category.value : undefined, fresh, this.schedulerOwns());
             if (lead !== plan.lead) return { task: null, result: null };
             const task = requireValidTask(returnTask(current, plan.lead, plan.from, context));
             return { task, result: task };
@@ -631,9 +649,9 @@ export class BoardService {
     // A task born with claims settles the board in the section that made it; one born without waits settles after (the same trigger).
     const created =
       request.files.length > 0
-        ? await this.ports.serial.run(DEPENDENCY_SECTION, async () => {
+        ? await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
             const made = await build();
-            if (!made.replayed && made.result !== undefined) await this.settleBoard();
+            if (!made.replayed && made.result !== undefined) await this.settleBoard(follow);
             return made;
           })
         : await build();
@@ -793,7 +811,7 @@ export class BoardService {
       const context = await this.context(current, caller);
       const noted = applyAction(current, { action: 'note', text: doneNote(message) }, context).task as Task;
       // A helper (a sub-card with no PR to ship) closes with its ferret's done; the owner never tests it.
-      const closing = helperCloseReason(noted, context.laneSet);
+      const closing = helperCloseReason(noted, context.laneSet, this.schedulerOwns());
       if (closing !== null) {
         const closed = closeAsDaemon(noted, closing, context);
         const lane =
@@ -878,11 +896,11 @@ export class BoardService {
         inSection,
       );
     const written = writesDependencyGraph(request)
-      ? await this.ports.serial.run(DEPENDENCY_SECTION, async () => {
+      ? await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, async follow => {
           const done = await write(undefined, true);
           // The queue's invariant holds for every task the write reaches, inside the same section.
           if (!replayed && done.outcome.task !== null && queueMoved(done.card, done.outcome.task)) {
-            await this.settleBoard();
+            await this.settleBoard(follow);
           }
           return done;
         })
@@ -960,6 +978,34 @@ export class BoardService {
    * send, because who hears them is not the board's to decide.
    */
   async recordPullRequests(id: TaskId, update: PrUpdate, seen?: number): Promise<PrUpdateOutcome> {
+    return await this.recordWithin(id, update, seen, false);
+  }
+
+  /**
+   * The watcher's batch: its PR-cache writes, the ONE clash settle and the build checks run as ONE dependency section, the one every
+   * other queue-dependent write takes, so nothing is admitted on waits not yet stored. The GitHub reads happen before it starts.
+   */
+  async githubBatch<T>(work: (batch: PrBatch) => Promise<T>): Promise<T> {
+    return await heldThenFollowed(
+      this.ports.serial,
+      DEPENDENCY_SECTION,
+      async follow =>
+        await work({
+          recordPullRequests: async (id, update, seen, cacheOnly) =>
+            await this.recordWithin(id, update, seen, cacheOnly, follow),
+          settle: async () => await this.settleBoard(follow),
+        }),
+    );
+  }
+
+  /** One task's update. `follow`: the caller holds the dependency section, settles the queue itself and runs what is left there. `cacheOnly`: no stage move, no build check. */
+  private async recordWithin(
+    id: TaskId,
+    update: PrUpdate,
+    seen: number | undefined,
+    cacheOnly: boolean,
+    follow?: FollowUps,
+  ): Promise<PrUpdateOutcome> {
     const caller: BoardCaller = { kind: 'daemon' };
     // Named by the edge: the update built from the task as read (`seen` = its revision), applied twice, is one write.
     // archived: skip — a Work task's stage change waits for the unarchive (the typed skip; a later poll tries again). A card without Work still
@@ -972,14 +1018,17 @@ export class BoardService {
       async current => {
         const boardTask = this.requireCard(current, id);
         if (boardTask.work !== undefined) await refuseArchived(this.ports.archived, boardTask.projectId);
-        const context = await this.context(boardTask, caller);
-        const applied = await githubUpdated(boardTask, update, context, this.ports);
+        const context = await this.context(boardTask, caller, undefined, [], false);
+        const applied = await githubUpdated(boardTask, update, context, this.ports, cacheOnly);
         const task = applied.task === null ? null : requireValidTask(applied.task);
-        return { task, result: { ...applied, task } };
+        const queue = task !== null && queueMoved(boardTask, task);
+        return { task, result: { ...applied, task, ...(queue ? { queueMoved: true as const } : {}) } };
       },
       'skip',
+      follow !== undefined,
     );
-    if (outcome.task !== null) await this.afterWrite(caller, outcome.task, [outcome.task.projectId]);
+    const task = outcome.task;
+    if (task !== null) await leftOrRun(follow, async () => await this.afterWrite(caller, task, [task.projectId]));
     return outcome;
   }
 
@@ -1075,7 +1124,7 @@ export class BoardService {
   private async insert(id: TaskId, request: TaskCreateRequest, facts: NewTaskFacts): Promise<Task> {
     // With claims it runs in the dependency section and settles there itself (`write` would wait for the section it is in).
     const claiming = request.files.length > 0;
-    const persist = async (): Promise<Task> => {
+    const persist = async (follow: FollowUps): Promise<Task> => {
       const ready = await this.prepare(id, request, facts);
       // archived: refuse (default) — moot for a NEW row (nothing to read), `create` has already refused an archived project above.
       await this.write(
@@ -1089,11 +1138,11 @@ export class BoardService {
         undefined,
         claiming,
       );
-      if (claiming) await this.settleBoard();
+      if (claiming) await this.settleBoard(follow);
       return ready;
     };
     // A task born with claims queues behind clashes (docs/design/clash-queue.md), inside the dependency section.
-    return claiming ? await this.ports.serial.run(DEPENDENCY_SECTION, persist) : await persist();
+    return claiming ? await heldThenFollowed(this.ports.serial, DEPENDENCY_SECTION, persist) : await persist([]);
   }
 
   /** The task a request makes, ready to store: its lane, its asker, its visibility and its place in the clash queue. */
@@ -1595,14 +1644,15 @@ export class BoardService {
     ifReplayed: T,
     decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
     archived: DaemonArchived,
+    inSection = false,
   ): Promise<T> {
     // 'refuse': the write is turned away. 'maintain': it lands. 'skip': it lands, but a refusal `decide` raises is the typed skip, answered `ifReplayed`.
     const options: WriteOptions = { archived: archived === 'refuse' ? 'refuse' : 'maintain' };
     const attempt = async (): Promise<T> => {
-      if (key === undefined) return await this.write(id, decide, undefined, options);
+      if (key === undefined) return await this.write(id, decide, undefined, options, inSection);
       let replayed = false;
       const stamp = daemonStamp(key, asked, () => (replayed = true));
-      const result = await this.write(id, decide, stamp, options);
+      const result = await this.write(id, decide, stamp, options, inSection);
       return replayed ? ifReplayed : result;
     };
     return archived === 'skip' ? await skipArchived(attempt, ifReplayed) : await attempt();

@@ -149,7 +149,7 @@ const readTree = (tree: Tree, source: string): boolean => {
  * is one. Green is read only with the head commit it was read for (`checksRevision`): a link that carries none (an older
  * one, or a rollup of another commit) is not green.
  */
-const mergedGreen = (task: Task): boolean => {
+export const mergedGreen = (task: Pick<Task, 'links'>): boolean => {
   const open = task.links.prs.filter(pr => pr.state !== 'closed');
   return (
     open.length > 0 &&
@@ -195,12 +195,17 @@ export const githubMoved = async (
 
 /**
  * What the watcher's poll does to a task: the PR cache and its lane moves (`applyPrUpdate`), then the stage move a green merge
- * makes ({@link githubMoved}), asking what the task waits on of the task as the write holds it.
+ * makes ({@link githubMoved}), asking what the task waits on of the task as the write holds it. `cacheOnly` is a write whose
+ * clash queue is not settled yet (the watcher's batch): it only caches, never moves a stage or runs a build check, because that
+ * check reads the STORED waits; the watcher asks for the build once the queue is settled, on the live row.
  */
 export const githubUpdated = async (
   task: Task,
   update: PrUpdate,
   context: TaskContext,
   ports: DependencyPorts,
-): Promise<PrUpdateOutcome> =>
-  await githubMoved(task, applyPrUpdate(task, update, context), context, held => waitingOn(held, ports));
+  cacheOnly = false,
+): Promise<PrUpdateOutcome> => {
+  const applied = applyPrUpdate(task, update, context);
+  return cacheOnly ? applied : await githubMoved(task, applied, context, held => waitingOn(held, ports));
+};

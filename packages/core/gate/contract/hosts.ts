@@ -50,7 +50,13 @@ export type LinkedHost = z.infer<typeof LinkedHostSchema>;
 /** At most this many hosts are paired at once. Past it a pairing is refused until one is revoked. */
 export const HOSTS_MAX = 16;
 
-export const HostsFileSchema = z.strictObject({ hosts: z.array(LinkedHostSchema).max(HOSTS_MAX) });
+/** How many revoked ids are remembered, the newest: a host is told it was revoked only while its id is one of them. */
+export const HOSTS_REVOKED_KEPT = 256;
+
+export const HostsFileSchema = z.strictObject({
+  hosts: z.array(LinkedHostSchema).max(HOSTS_MAX),
+  revoked: z.array(HostIdSchema).max(HOSTS_REVOKED_KEPT).optional(),
+});
 export type HostsFileValue = z.infer<typeof HostsFileSchema>;
 
 /** `state/gate/hosts.json` (`0600`): the public keys of the hosts this daemon trusts. Names, ids and public keys only. */

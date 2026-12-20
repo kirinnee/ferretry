@@ -6,16 +6,23 @@ import {
   type AuditDraft,
   type Enrolled,
   HOSTS_MAX,
+  HOSTS_REVOKED_KEPT,
   isReservedActorPhrase,
   type LinkedHost,
   type LinkedHostView,
 } from '../../../contract/index.ts';
 
 /** Where the paired hosts are kept: read whole, replaced whole (the file is at most {@link HOSTS_MAX} short records). */
+/** What is saved: the paired hosts, and the ids revoked here (oldest first), which is all a revoke is ever told by. */
+export interface HostList {
+  readonly hosts: readonly LinkedHost[];
+  readonly revoked: readonly string[];
+}
+
 export interface HostStore {
-  read(): Promise<readonly LinkedHost[]>;
+  read(): Promise<HostList>;
   /** Replaces the list; rejects when it could not be saved, and then nothing changed. */
-  write(hosts: readonly LinkedHost[]): Promise<void>;
+  write(list: HostList): Promise<void>;
 }
 
 export interface HostRegistryDeps {
@@ -24,6 +31,8 @@ export interface HostRegistryDeps {
   /** A fresh host id (1 to 64 of `A-Z a-z 0-9 _ . -`). Never a value the peer chose. */
   readonly newId: () => string;
   readonly audit: (draft: AuditDraft) => Promise<void>;
+  /** Told once a host is revoked, after its record is removed and its links told: whoever kept its id learns it is gone. */
+  readonly revoked?: (host: string) => void;
 }
 
 /** The log's name for a host on ANOTHER machine: never `host`, which means this computer. */
@@ -53,6 +62,8 @@ export type RevokeOutcome = 'revoked' | 'unknown';
 export class HostRegistry {
   #hosts: Map<string, LinkedHost> | undefined;
   #loading: Promise<Map<string, LinkedHost>> | undefined;
+  /** The ids this daemon remembers revoking, oldest first. */
+  #revokedIds: readonly string[] = [];
   /** Serialises writes so two pairings cannot both pass the bound or the key check. */
   #queue: Promise<unknown> = Promise.resolve();
   readonly #open = new Map<string, OpenLink>();
@@ -63,13 +74,23 @@ export class HostRegistry {
   async #table(): Promise<Map<string, LinkedHost>> {
     if (this.#hosts !== undefined) return this.#hosts;
     this.#loading ??= this.deps.store.read().then(
-      hosts => (this.#hosts = new Map(hosts.map(host => [host.id, host]))),
+      list => {
+        this.#revokedIds = list.revoked;
+        const table = new Map(list.hosts.map(host => [host.id, host]));
+        this.#hosts = table;
+        return table;
+      },
       (error: unknown) => {
         this.#loading = undefined;
         throw error;
       },
     );
     return await this.#loading;
+  }
+
+  async #save(hosts: readonly LinkedHost[], revoked = this.#revokedIds): Promise<void> {
+    await this.deps.store.write({ hosts, revoked });
+    this.#revokedIds = revoked;
   }
 
   /** Runs `change` after every earlier change, so a check and its write are one step. */
@@ -87,6 +108,15 @@ export class HostRegistry {
   async holderFor(id: string): Promise<{ readonly holder: HolderId; readonly key: string } | undefined> {
     const host = (await this.#table().catch(() => undefined))?.get(id);
     return host === undefined ? undefined : { holder: host.id as HolderId, key: host.key };
+  }
+
+  /**
+   * Whether this daemon remembers revoking that host. Not "there is no record": a lost or older file, an unknown id and a
+   * list that cannot be read all say no, because a yes ends the ferrets on that machine.
+   */
+  async wasRevoked(id: string): Promise<boolean> {
+    const table = await this.#table().catch(() => undefined);
+    return table !== undefined && this.#revokedIds.includes(id);
   }
 
   async isLive(id: string): Promise<boolean> {
@@ -115,7 +145,7 @@ export class HostRegistry {
       local: input.local === true,
     };
     try {
-      await this.deps.store.write([...table.values(), host]);
+      await this.#save([...table.values(), host]);
     } catch {
       return { ok: false, refusal: 'not-saved' };
     }
@@ -155,10 +185,12 @@ export class HostRegistry {
     const host = table.get(id);
     if (host === undefined) return 'unknown';
     const rest = [...table.values()].filter(other => other.id !== id);
-    await this.deps.store.write(rest);
+    await this.#save(rest, [...this.#revokedIds, id].slice(-HOSTS_REVOKED_KEPT));
     table.delete(id);
     for (const link of [...this.#open.values()]) if (link.host === id) link.watch.revoked();
     await this.#record('host.revoked', by, host.name, { host: host.id });
+    // After the record, and for a replaced local host too: whoever kept the id learns it is gone.
+    this.deps.revoked?.(host.id);
     return 'revoked';
   }
 
@@ -182,8 +214,12 @@ export class HostRegistry {
     return link === undefined ? undefined : `${link.host}.${link.incarnation}`;
   }
 
-  /** A link was admitted: the host's last link moves and the log says so. */
+  /** The refusal each host was last answered, so one that keeps walking back is recorded once per reason, not per try. */
+  readonly #refusals = new Map<string, string>();
+
+  /** A host's hello was accepted: its last link moves and the log says so. */
   async linked(id: string): Promise<void> {
+    this.#refusals.delete(id);
     await this.#serial(async () => {
       const table = await this.#table();
       const host = table.get(id);
@@ -191,7 +227,7 @@ export class HostRegistry {
       const next: LinkedHost = { ...host, lastLinkedAt: this.deps.clock.now() };
       const all = [...table.values()].map(other => (other.id === id ? next : other));
       // A write that fails only loses the "last linked" time; the link and its log row stand.
-      await this.deps.store.write(all).then(
+      await this.#save(all).then(
         () => table.set(id, next),
         () => undefined,
       );
@@ -202,7 +238,8 @@ export class HostRegistry {
   /** A hello the daemon refused (another build, another identity): recorded, so the owner sees why a host is not linking. */
   async refused(id: string, reason: string): Promise<void> {
     const host = (await this.#table().catch(() => undefined))?.get(id);
-    if (host === undefined) return;
+    if (host === undefined || this.#refusals.get(id) === reason) return;
+    this.#refusals.set(id, reason);
     await this.#record('host.linked', linkedHostActor(host), host.name, { reason }, 'refused');
   }
 

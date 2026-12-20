@@ -62,7 +62,7 @@ cli/src/adapters/reads/tmux-attacher.ts
 cli/src/adapters/work-search/fy-work-search-gateway.ts
 cli/src/lib/analytics/render.ts
 cli/src/lib/audit/render.ts
-cli/src/lib/catalog-install/render.ts
+cli/src/lib/registry-install/render.ts
 cli/src/lib/catalog-share/render.ts
 cli/src/lib/catalog/render.ts
 cli/src/lib/component/render.ts
@@ -125,7 +125,7 @@ cli/tests/integration/work-search/fy-work-search-gateway.test.ts
 cli/tests/sit/history-claim.sit.test.ts
 cli/tests/sit/import-conversations.sit.test.ts
 cli/tests/unit/analytics/render.test.ts
-cli/tests/unit/catalog-install/render.test.ts
+cli/tests/unit/registry-install/render.test.ts
 cli/tests/unit/catalog-share/render.test.ts
 cli/tests/unit/catalog/render.test.ts
 cli/tests/unit/daemon/render.test.ts

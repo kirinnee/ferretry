@@ -27,6 +27,7 @@ import {
   type LaneCategory,
   type BoardQuarantinedTask,
   CardEventSchema,
+  type CardStage,
   CardSchema,
   factsFromHistory,
   type Task,
@@ -36,6 +37,7 @@ import {
   TASK_KIND_PREFIX,
 } from '../../../contract/index.ts';
 import type { DbFailure, DbResult } from '@ferretry/kernel/worker-db';
+import { readClosedCount } from './closed-count.ts';
 import type { BoardDb } from './lazy-db.ts';
 import {
   type BoardChanges,
@@ -74,6 +76,8 @@ import { readDropped, readSnoozed } from './snoozed-lanes.ts';
 import { requireRowBudget } from './row-budget.ts';
 import { SPEC_COLUMNS, type SpecText, specStatements, withSpecText } from './work-rows.ts';
 import { workHeldBy } from './work-held.ts';
+import { workAtSql } from './work-at.ts';
+import { readWorkAt } from '../../lib/work/work-at.ts';
 import { WorkTree } from './work-tree.ts';
 import { MAX_COUNTER, type TaskWriteHost, writeTask } from './task-write.ts';
 import {
@@ -553,6 +557,18 @@ export class SqliteTaskStore implements BoardStore {
     return await this.idPage(rows, limit, page.tail);
   }
 
+  /** The Work tasks standing at these stages (see `work-at.ts`). */
+  async workAt(stages: readonly CardStage[]): Promise<readonly Task[]> {
+    if (stages.length === 0) return [];
+    return await readWorkAt({
+      rows: async (after, limit) => {
+        const read = await this.db.read<StoredCard>(workAtSql(stages.length, limit), [...stages, after]);
+        return !read.ok && read.error.kind === 'too-large' ? 'too-large' : this.unwrap(read);
+      },
+      join: async rows => (await this.joinRows(rows, OPEN_WINDOW)).tasks,
+    });
+  }
+
   /** One Work task per live ferret per project it holds Work in, whatever became of it (see `work-held.ts`). */
   async workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]> {
     return await workHeldBy(ferrets, {
@@ -643,27 +659,7 @@ export class SqliteTaskStore implements BoardStore {
   }
 
   /** How many closed cards the scope holds (not dropped, not archived): one indexed count, nothing read. */
-  async closedCount(scope: ClosedCountScope): Promise<number> {
-    const where = [
-      "category = 'closed'",
-      'dropped = 0',
-      'archived_at IS NULL',
-      ...(scope.project === undefined ? [] : ['project = ?']),
-      ...(scope.visibility === undefined ? [] : ['visibility = ?']),
-      ...(scope.ferret === undefined ? [] : ['(owner = ? OR assignee = ?)']),
-      ...(scope.kind === undefined ? [] : ['substr(id, 1, 1) = ?']),
-    ];
-    const params = [
-      ...(scope.project === undefined ? [] : [scope.project]),
-      ...(scope.visibility === undefined ? [] : [scope.visibility]),
-      ...(scope.ferret === undefined ? [] : [scope.ferret, scope.ferret]),
-      ...(scope.kind === undefined ? [] : [TASK_KIND_PREFIX[scope.kind]]),
-    ];
-    const row = this.unwrap(
-      await this.db.read<{ n: number }>(`SELECT count(*) AS n FROM tasks WHERE ${where.join(' AND ')} LIMIT 1`, params),
-    )[0];
-    return row?.n ?? 0;
-  }
+  closedCount = async (scope: ClosedCountScope) => this.unwrap(await readClosedCount(this.db, scope));
 
   // ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
 

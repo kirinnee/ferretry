@@ -115,6 +115,12 @@ export interface VaultApi {
    * {@link putNew}, to a non-core plugin that declares `permissions.createSecrets`.
    */
   filedSame?(name: SecretName, value: string): Promise<boolean>;
+  /**
+   * Takes back what THIS caller's own {@link putNew} filed, by name: removes the entry only while its current write is
+   * still this caller's, and answers whether it did. No value is read out, and it grants no read of the name. Handed
+   * only with {@link putNew}.
+   */
+  takeBackNew?(name: SecretName): Promise<boolean>;
   run(command: SecretUseCommand, ferret?: FerretId): Promise<Result<SecretUseResult, SecretUseRefusal>>;
   authorizeFetch(
     name: SecretName,

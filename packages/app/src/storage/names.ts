@@ -62,6 +62,8 @@ export const APP_STORAGE = {
   density: localKey(APP_OWNER, 'density'),
   /** localStorage: whether the left drawer is collapsed to its rail on this device. */
   drawer: localKey(APP_OWNER, 'drawer'),
+  /** localStorage: the one machine allowed to change the whole app, and whether this device uses its plugin layout. */
+  homeMachine: localKey(APP_OWNER, 'home-machine'),
   /** localStorage: how wide each resizable panel is on this device (side column, drawer, settings nav). */
   panelWidths: localKey(APP_OWNER, 'panel-widths'),
 } as const;

@@ -5,6 +5,7 @@ import { ACTIONS_ROW_SLOT, type ActionsRowOffer, type ActionsRowSlotProps } from
 import type { ReactElement } from 'react';
 import type { ReactTestInstance, ReactTestRenderer } from 'react-test-renderer';
 import { ActionsPanel } from '../../../../app/features/header/actions-panel.tsx';
+import { ActionToast } from '../../../../app/features/header/action-toast.tsx';
 import { DetailedFailure } from '../../../../app/features/header/ferret-operations.ts';
 import { ContextActionsMenu } from '../../../../app/features/list/context-actions-menu.tsx';
 import {
@@ -155,6 +156,28 @@ describe('the row actions host', () => {
 
     run(() => offeredTo(renderer as ReactTestRenderer).offer('mcp-add', null));
     expect(rowItems(renderer)).not.toContain('mcp-add');
+  });
+
+  it('hands a plugin row the menu\u2019s toast: what it notifies is the toast', () => {
+    const h = harness();
+    renderer = render(inRouter(<FerretRowActionsHost {...hostProps(h)} />));
+    const toastText = (): unknown => (renderer as ReactTestRenderer).root.findByType(ActionToast).props.notice;
+    expect(toastText()).toBeNull();
+    run(() => offeredTo(renderer as ReactTestRenderer).notify?.('Could not load the thing.'));
+    expect(toastText()).toBe('Could not load the thing.');
+  });
+
+  it('the header\u2019s Actions panel hands a plugin row a toast too (its own is drawn on the floating surface)', async () => {
+    const headerClient: LiveFerretsClient = {
+      call: async <Answer = unknown>(): Promise<Answer> => ferretSummary('a1', { name: 'hadi' }) as unknown as Answer,
+    };
+    renderer = render(inRouter(<ActionsPanel client={headerClient} subject="a1" />));
+    await settle();
+    const notify = offeredTo(renderer).notify;
+    expect(notify).toBeInstanceOf(Function);
+    // The same state setter the toast reads: saying a sentence neither throws nor changes what the slot is handed.
+    run(() => notify?.('Could not load the thing.'));
+    expect(offeredTo(renderer).notify).toBe(notify);
   });
 
   it('press A then B: only B’s offered rows', () => {
@@ -389,5 +412,31 @@ describe('the row actions host', () => {
     // A press outside leaves focus where the press put it.
     expect(focused).toEqual([true]);
     expect(closes).toEqual([true, true]);
+  });
+
+  describe('a row drawn from the lean fleet document', () => {
+    const lean = { id: ferretA.id, name: 'hadi', state: 'idle', stateAt: ferretA.stateAt, folder: '/work/a1' } as never;
+
+    it('reads the whole ferret once when its menu opens, then offers the same actions', async () => {
+      const h = harness();
+      h.answers.set('GET /v1/ferrets/:ferretId', ferretA);
+      const root = await mountHost(hostProps(h, { ferret: lean }));
+      expect(h.calls.filter(call => call === 'GET /v1/ferrets/:ferretId')).toHaveLength(1);
+      expect(items(root).length).toBeGreaterThan(0);
+    });
+
+    it('says why when the whole ferret cannot be read, and offers no action', async () => {
+      const h = harness();
+      h.refuse.set('GET /v1/ferrets/:ferretId', new Error('the ferret is gone'));
+      const root = await mountHost(hostProps(h, { ferret: lean }));
+      expect(root.querySelector('[data-ferret-alert]')?.textContent).toContain('the ferret is gone');
+      expect(items(root)).toEqual([]);
+    });
+
+    it('a whole summary needs no read', async () => {
+      const h = harness();
+      await mountHost(hostProps(h));
+      expect(h.calls).not.toContain('GET /v1/ferrets/:ferretId');
+    });
   });
 });

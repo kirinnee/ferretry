@@ -1,19 +1,20 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
 import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
-import { isolatedEnvironment } from './environment.ts';
+import { isolatedEnvironment, KIRO_CONFIG_FOLDER } from './environment.ts';
 
-/** Where Kiro reads each thing below `KIRO_HOME` (which is the ferret's private home): its documented global paths. */
-const INSTRUCTIONS = 'steering/AGENTS.md';
-const MCP_FILE = 'settings/mcp.json';
-const SETTINGS_FILE = 'settings/cli.json';
+/** Where Kiro reads each thing below `KIRO_HOME` (the `kiro` folder of the ferret's private home): its documented global paths. */
+const INSTRUCTIONS = `${KIRO_CONFIG_FOLDER}/steering/AGENTS.md`;
+const MCP_FILE = `${KIRO_CONFIG_FOLDER}/settings/mcp.json`;
+const SETTINGS_FILE = `${KIRO_CONFIG_FOLDER}/settings/cli.json`;
 export const KIRO_FACTS: HarnessFacts = {
   displayName: 'Kiro',
   instructionFile: 'AGENTS.md',
   skillsDir: 'skills',
   // Kiro expands `${VARIABLE}` in a server's env from its own environment, so a vault reference reaches it as a variable.
   mcp: { format: 'json' as const, file: 'mcp.json', envVariables: true as const },
-  // The signed-in conversation store is a SQLite database whose layout has not been captured, so no byte parser exists.
+  // Kiro's conversation is read by the harness's own `transcript` (daemon/adapters/session-store.ts: `messages.jsonl` in the
+  // ferret's KIRO_HOME), not by a raw-byte parser, so no byte format is named.
   transcriptFormat: 'kiro-none',
   catalogHalf: 'kiro',
   // MEASURED, not assumed: `kiro-cli acp` delivered a 1047-character reply as 9 chunks over time (kiro-cli 3.11.1, 2026-12-17, the host's
@@ -48,6 +49,14 @@ function mcpServer(value: JsonValue): JsonValue {
   return { command: value.command, args, ...env } as JsonValue;
 }
 
+/**
+ * The ferret's private Kiro home. **Declared GAP:** a ferret made before `KIRO_HOME` became the `kiro` folder keeps its saved
+ * sessions under `<home>/home/.kiro/sessions` or `<home>/sessions`; they are NOT carried to `<home>/kiro/sessions`, so such a
+ * ferret starts a fresh Kiro session, its earlier chat is not shown in the transcript either and Kiro cannot resume it (the old
+ * folders are left where they are, never read or removed). A plugin cannot confine
+ * its own copy (the held-parent create/rename/unlink a safe one needs is not in the `RootHandle` contract), and the one sanctioned
+ * copier, Runtimes' provisioning, holds the `fleet` and `harness-home` roots, not `agent-homes`.
+ */
 export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
   const root = (ferret: FerretId): RootHandle => {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret)) throw new LaunchRefusal('Kiro needs a plain ferret ID');
@@ -70,10 +79,16 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
       const home = root(spec.ferret);
       const all = kernel.roots.root('agent-homes');
       await all.ensurePrivateDirectory(resolve(all, spec.ferret));
-      for (const directory of Object.values(isolatedEnvironment(spec.home)).filter(path => path !== spec.home))
+      for (const directory of Object.values(isolatedEnvironment(spec.home)))
         await home.makeDirectory(resolve(home, directory.slice(spec.home.length + 1)), { mode: 0o700 });
-      for (const folder of ['steering', 'settings']) await home.makeDirectory(resolve(home, folder), { mode: 0o700 });
-      await materializeSkills(home, spec.parts, []);
+      for (const folder of ['steering', 'settings'])
+        await home.makeDirectory(resolve(home, `${KIRO_CONFIG_FOLDER}/${folder}`), { mode: 0o700 });
+      // Skills go where Kiro reads them: `<KIRO_HOME>/skills`, so the handle is scoped to the `kiro` folder.
+      await materializeSkills(
+        kernel.roots.root('agent-homes', { ferret: spec.ferret, subfolder: `${spec.ferret}/${KIRO_CONFIG_FOLDER}` }),
+        spec.parts,
+        [],
+      );
       const instruction = resolve(home, INSTRUCTIONS);
       const text = [
         ...spec.instructions.map(item => item.text),
@@ -86,6 +101,8 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
       const mcp = resolve(home, MCP_FILE);
       await home.writeText(mcp, `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`);
       // Quiet for a pane no person is watching. Names are settings the 3.8.1 binary defines; values are plain booleans.
+      // `chat.disableTrustAllConfirmation` is the "don't ask again" of the warning `--trust-all-tools` raises: Ferretry
+      // passes that flag only when the owner chose `permissionMode: skip`, and a start cannot answer a dialog.
       const settings = resolve(home, SETTINGS_FILE);
       await home.writeText(
         settings,
@@ -94,6 +111,7 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
             'app.disableAutoupdates': true,
             'chat.greeting.enabled': false,
             'chat.enableNotifications': false,
+            'chat.disableTrustAllConfirmation': true,
             ...(options.acp === true ? { 'acp.agentEngine': 'v3' } : {}),
           },
           null,

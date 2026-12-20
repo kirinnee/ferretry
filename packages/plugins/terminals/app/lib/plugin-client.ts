@@ -10,7 +10,7 @@
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import type { z } from 'zod';
-import { TerminalIdSchema } from '../../contract/index.ts';
+import { TerminalChanged, TerminalIdSchema } from '../../contract/index.ts';
 import type { TerminalDeckDependencies, TerminalDeckHost } from '../components/session-terminal-deck.tsx';
 import type { TerminalSlotsClient } from '../features/settings/terminal-slots-api.ts';
 import {
@@ -41,6 +41,14 @@ const recoveredOn =
       if (live) listener();
     });
 
+/** A shell of THIS ferret ended: the daemon's `terminals.changed` event, change `closed` (closed, reclaimed or its shell exited). */
+const endedOn =
+  (client: PluginClient): NonNullable<TerminalDeckDependencies['onTerminalEnded']> =>
+  (_daemon, scope, listener) =>
+    client.subscribe(TerminalChanged, event => {
+      if (event.change === 'closed' && event.ferret === scope.sessionId) listener(event.terminal);
+    });
+
 /** Today's deck dependencies, over the shell client. */
 export const pluginTerminalDeckDependencies = (
   client: PluginClient,
@@ -52,6 +60,7 @@ export const pluginTerminalDeckDependencies = (
   close: (daemon, scope, id) => closeSessionTerminal(client, daemon, scope, id),
   attach: async (_daemon, scope, terminalId, handlers) =>
     openPluginStream(client, scope.sessionId, TerminalIdSchema.parse(terminalId), handlers),
+  onTerminalEnded: endedOn(client),
   ...(client.feed === undefined ? {} : { onRecovered: recoveredOn(client.feed) }),
   ...host,
 });

@@ -31,7 +31,7 @@ const build = (contributions: readonly FerretActionContribution<Ctx>[], flag = t
 
 describe('FERRET_ACTION_GROUPS / FERRET_ACTION_GROUP_LABEL', () => {
   it('names every group drawn, in the order the menu draws them', () => {
-    expect(FERRET_ACTION_GROUPS).toEqual(['ferret', 'move', 'danger']);
+    expect(FERRET_ACTION_GROUPS).toEqual(['ferret', 'move', 'plugins', 'danger']);
     expect(FERRET_ACTION_GROUPS.every(group => typeof FERRET_ACTION_GROUP_LABEL[group] === 'string')).toBe(true);
   });
 });

@@ -1,4 +1,3 @@
-import { stat } from 'node:fs/promises';
 import { createMachineLoopMeter as createLoopMeter, type MachineLoopHealth } from './machine-loop.ts';
 import { join, relative } from 'node:path';
 import type {
@@ -48,6 +47,7 @@ import type { ConfigDef, PortToken } from '../contract/define.ts';
 import { ApiError, type ApiRequest, type ApiResponse, errorResponse } from '../contract/http.ts';
 import { BUILD_TIME } from '../contract/build-time.ts';
 import { bootBuild } from './build-identity.ts';
+import { hostLinksAtBoot } from './link/lib/boot.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
@@ -119,6 +119,7 @@ import {
 } from './kernel-half.ts';
 import { JobRunner } from './jobs.ts';
 import { claimedSegmentsOf } from './router.ts';
+import { inventoryEntry } from './plugin-inventory.ts';
 import { createPacer, createSliceLog } from './pacer.ts';
 import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
@@ -166,14 +167,10 @@ import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
 import { type StateCheckHandle, wireStateCheck } from './state-check.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
+import { type HostedAdapters, hostedAtBoot } from './hosted/index.ts';
+import { receiptDoctorLines } from './receipts/doctor-lines.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
-import {
-  OLD_RECEIPT_FILE_NAME,
-  oldReceiptsSentence,
-  RECEIPT_FILE_NAME,
-  RECEIPTS_WORKER_URL,
-  ReceiptsFile,
-} from './receipts/receipts-db.ts';
+import { OLD_RECEIPT_FILE_NAME, RECEIPT_FILE_NAME, RECEIPTS_WORKER_URL, ReceiptsFile } from './receipts/receipts-db.ts';
 import { openWorkerDb, type SettlingWorkerDb } from '../worker-db/index.ts';
 import { composePrivateFiles, privacyRefusals } from '../manifest/privacy.ts';
 import { ensureInternalRootBases, ensureWorktreesBase, ownFolderSpellings, rootsPortFor } from './roots.ts';
@@ -183,6 +180,7 @@ import { dedupedWarnings, describeRefusal, onceEach, type RefusalNote } from './
 import { describeFailure, failureKey, type FailureNote } from './responses.ts';
 import { FsError, type SessionRootPinner, unsupportedPlatform } from '../contract/pinned.ts';
 import type { PathsPort, ScratchPort } from '../contract/ports.ts';
+import { publicWebFor } from './public-web/index.ts';
 
 const NO_PINNER: SessionRootPinner = {
   pin: async () => {
@@ -270,6 +268,8 @@ export interface HostAdapters {
     /** The key of every config etag, derived from the daemon's identity (`config/etag.ts`); absent, a per-service one. */
     etagKey?: Uint8Array,
   ) => HostConfig;
+  /** Starts the hosted processes (the Tail host) at boot; absent, none starts. */
+  readonly hosted?: HostedAdapters;
   /** Unrestricted; the host narrows each to the manifest's `permissions`. */
   readonly spawn: SpawnPort;
   readonly fetch: FetchPort;
@@ -326,6 +326,7 @@ export interface HostAdapters {
    * Throws {@link StateHomeLockedError} when another daemon holds it.
    */
   readonly homeLock: (home: string) => Promise<HomeLockLease>;
+  readonly publicWeb?: import('../contract/ports/public-web.ts').PublicWebPort;
 }
 
 export interface Listening {
@@ -351,6 +352,8 @@ export interface HostOptions {
   readonly contractHash?: (id: string, surface?: ContractSurface) => string;
   /** The hash of a plugin's client half as this release compiled it (the generated registry), for the plugins port. */
   readonly clientHash?: (id: string) => string | undefined;
+  /** The packages a package consumes (the generated registry), for the bridges the plugins port describes. */
+  readonly clientConsumes?: (id: string) => readonly string[] | undefined;
   readonly instructionText?: (plugin: string, path: string) => string | undefined;
   /** The local listener (Unix socket + loopback port); started at step 7. */
   readonly listen?: (host: RunningHost) => Promise<Listening>;
@@ -1002,6 +1005,17 @@ async function bootLocked(
       (
         records.get(id)?.half?.resolvers as Readonly<Record<string, (() => readonly string[]) | undefined>> | undefined
       )?.[name];
+  // Only a plugin of the accepted graph can own the Tail host, and only while it is serving: one that is off, refused or left out by
+  // Simple mode owns nothing, and ambiguity (two owners) still starts nothing.
+  const hosted = hostedAtBoot(
+    adapters.hosted,
+    order,
+    home,
+    clock,
+    log,
+    redaction,
+    plugin => records.get(plugin)?.status === 'serving',
+  );
   const portsFor = (manifest: Manifest, lifecycle: PluginLifecycle): KernelPorts => {
     const rootsPort = rootsPortFor(
       adapters.fs,
@@ -1026,6 +1040,7 @@ async function bootLocked(
           ? {}
           : { shareCredentials: manifest.permissions.shareCredentials }),
         // The person's own Codex home for a host sign-in: `CODEX_HOME` (absolute) else `~/.codex`, named here and nowhere else.
+        ownerHome: ownerPaths.home,
         hostCodexHome: () => hostCodexHomeOf(process.env.CODEX_HOME, ownerPaths.home()),
         hostAntigravityHome: () => join(ownerPaths.home(), '.gemini', 'antigravity-cli'),
         // The history-pool door (`RootHandle.linkHistory`): only a manifest that declares it links, and only to its own pool.
@@ -1043,6 +1058,7 @@ async function bootLocked(
     return {
       clock,
       log: scopedLog(adapters.logSink, manifest.id),
+      hosted: hosted.registry.portFor(manifest.id as PluginId),
       state: records.get(manifest.id)?.state?.port as StatePort,
       config: config.port(manifest.id),
       roots: rootsPort,
@@ -1175,18 +1191,7 @@ async function bootLocked(
         // the first segment a built-in plugin owns, because turning that plugin on later would put two owners on one name.
         claimedSegments: () =>
           claimedSegmentsOf([...routes, ...manifests.flatMap(entry => entry.actions?.routes ?? [])]),
-        inventory: () =>
-          manifests.map(entry => {
-            const status = records.get(entry.id)?.status;
-            const clientHash = options.clientHash?.(entry.id);
-            return {
-              id: entry.id,
-              version: entry.version,
-              core: entry.core,
-              on: status === 'serving' || status === 'skeleton' || status === 'damaged',
-              ...(clientHash === undefined ? {} : { clientHash }),
-            };
-          }),
+        inventory: () => manifests.map(entry => inventoryEntry(entry, records.get(entry.id)?.status, options)),
       },
       lifecycle,
       contract: {
@@ -1196,6 +1201,7 @@ async function bootLocked(
           return options.contractHash?.(manifest.id, surface) ?? 'unhashed';
         },
       },
+      publicWeb: publicWebFor(manifest, adapters.publicWeb),
     };
   };
 
@@ -1452,9 +1458,8 @@ async function bootLocked(
     bus: {
       subscribe: listener => events.onAny(listener),
       publisher: name => eventPublishers.get(name),
-      // The projection `GET /v1/plugins` answers with: what the caller may discover. With no Gate bound that is the core
-      // pieces only; when Gate IS bound and its projection throws (an undetermined device, a provider error) the answer
-      // is no frame at all: a live feed fails closed, where the plugin list falls back to core.
+      // What `GET /v1/plugins` shows this caller. No Gate: the core pieces only; a Gate projection that throws (undetermined
+      // device, provider error) is no frame at all: a live feed fails closed, where the plugin list falls back to core.
       admits: (request, plugin) => {
         const admission = bound.admission;
         if (admission === undefined) return isCore(plugin);
@@ -1468,6 +1473,7 @@ async function bootLocked(
       frame: (request, name, payload) =>
         name !== ConfigChanged.name || configFrameShown(bound.admission, request, payload, CONFIG_FILE_READ),
     },
+    sync: { hooks },
     snapshot: () => frozen as PostBuildSnapshot,
     switching: {
       manifests: () => manifests,
@@ -1625,30 +1631,9 @@ async function bootLocked(
     troubled: cause => log.warn(cause),
   });
   void receipts.warm();
-  const oldReceiptFile = join(home, OLD_RECEIPT_FILE_NAME);
   /** The receipt store's standing doctor lines: a store that cannot be used, a file grown too big, an old file left behind. */
-  const receiptLines = async (): Promise<readonly DoctorLine[]> => [
-    ...storeWatch.lines(),
-    ...(receipts.trouble === undefined
-      ? []
-      : [{ plugin: 'kernel', state: 'fail' as const, name: 'receipts', detail: receipts.trouble }]),
-    ...(receipts.warning === undefined
-      ? []
-      : [{ plugin: 'kernel', state: 'warn' as const, name: 'receipts', detail: receipts.warning }]),
-    ...((await stat(oldReceiptFile).then(
-      () => true,
-      () => false,
-    ))
-      ? [
-          {
-            plugin: 'kernel',
-            state: 'warn' as const,
-            name: 'old-receipts',
-            detail: oldReceiptsSentence(OLD_RECEIPT_FILE_NAME),
-          },
-        ]
-      : []),
-  ];
+  const receiptLines = (): Promise<readonly DoctorLine[]> =>
+    receiptDoctorLines(storeWatch.lines(), receipts, join(home, OLD_RECEIPT_FILE_NAME));
   const dispatcher = new Dispatcher({ ...bindings, receipts }, { routes, sockets, memberRoutes });
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
@@ -1713,6 +1698,7 @@ async function bootLocked(
     identity,
     modes: mode => liveMode(hooks, mode),
     linkMode: () => liveMode(hooks, 'link'),
+    ...hostLinksAtBoot(adapters.hosted, hosted.registry, clock, redaction, boundValue, own),
     dispatch: request => dispatcher.dispatch(request),
     sockets: {
       upgrade: request => dispatcher.upgrade(request),
@@ -1789,6 +1775,7 @@ async function bootLocked(
     )
       sessionLayer.close();
     dispatcher.reauthorizeStreams();
+    hosted.reconcile();
   };
   servingChanged = reconcileServing;
   reconcileServing();
@@ -1862,6 +1849,7 @@ async function bootLocked(
   // The members of every collection, which boot did not look at (CORE-70): a page at a time under the Pacer, after listen.
   stateCheck.start(order.map(m => [m.id, records.get(m.id)?.state] as const));
   jobs.start();
+  hosted.start();
   phase = 'started';
   serving = true;
   events.publish(PluginsChanged, { generation: 1 });
@@ -1880,8 +1868,11 @@ async function bootLocked(
         stopWatching?.();
         watched?.cancel();
         watched = undefined;
+        // Ended alongside the jobs, not before them: an await here would put the jobs' stop deadline a turn later.
+        const endHosted = hosted.stop();
         trace.push('stop:jobs');
         await jobs.stop();
+        await endHosted;
         receipts.close();
         // An open still in progress is waited for, so no worker thread outlives the host.
         await receiptOpening?.then(

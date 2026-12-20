@@ -1759,7 +1759,7 @@ route, command or API still returns one, and `SecretDirectory` still has no gett
 
 **The download-link key file is the seventh vault holder.** `link-keys.json` seals each public link's key
 (AES-256-GCM under the vault's own `FileSecretKey`, AAD `catalog-link:<linkId>`) so the owner can Copy the link
-again ([catalogs.md](catalogs.md#the-daemon-3f-4)). It keeps the rule: it is not a secret _value_ of the vault, no
+again ([registry.md](registry.md#the-daemon-3f-4)). It keeps the rule: it is not a secret _value_ of the vault, no
 route returns a key but the owner's own Copy answer for their own public link, a one-time link's key is never
 written, and the file is 0600. A ferret is refused Copy. `links.json`, the audit and every list answer hold no key,
 URL or fetch token. `links.json` DOES hold each link's bundle id (the store names a link by it, so a link cannot be
@@ -1795,6 +1795,35 @@ It does NOT protect against:
   run `fy secret use --with KEY -- sh -c 'echo $KEY'`, so this opens no new door; the receiving daemon id is in
   the bundle and the import id in both security logs.
 - **The receiving machine.** Once copied, a secret is that machine's, under that machine's threat model.
+
+### A proxy's sign-in on a worker machine: a declared gap
+
+A browser identity placed on a worker machine (`machine:` in `browsers.yaml`, [browser-mode.md](browser-mode.md#an-identity-on-a-worker-machine))
+that goes through a proxy with a user name and password needs that sign-in ON the worker, because the relay that answers the proxy's challenge
+runs there and Chrome never holds it. So this is a **copy of a secret to another machine**, and it is allowed only with all of:
+
+1. **Only after the owner placed the identity on that worker.** Putting an identity on a machine is a loosening held for the owner's passkey;
+   until it is confirmed the identity stays where it was. The sign-in is sent on no other trigger than a launch of that identity there.
+2. **Only to that worker's device id.** A worker's name is text it chose, so a launch that carries the sign-in reaches only the worker whose
+   device id is `machine:`; a name is refused with a sentence that says so. It rides the end-to-end session to that worker's device key and nothing else.
+3. **On the worker, memory only, inside the proxy relay.** It arrives on the browser program's stdin, never an argument, an environment
+   variable, a file or a log line; the program's whole state dies with it when the link drops or the browser ends. **It also leaves when
+   the identity does:** when `browsers.yaml` (the version in effect, so a held edit counts for nothing) moves an identity off its worker, changes its
+   machine or its proxy, or removes it, the daemon closes that identity's browser over the link and its pages end with a sentence.
+4. **Recorded before it is sent, by names and ids.** `browser.proxy-credential.sent` carries the identity name and the worker's device id and
+   has no field for a value; if it cannot be written, nothing is sent.
+5. **The residual, stated plainly:** on the worker the value lives in the memory of a process of the same user the worker's ferrets run as,
+   so a same-user process there could read it, as with "In every terminal". The worker machine is inside this trust.
+
+A proxy that answers with a challenge (Digest, NTLM) could be answered daemon-side and not sent at all; Basic cannot. That is not built.
+
+**What the owner types into a remote page crosses too.** A page of an identity on a worker runs on the worker, so a value the owner
+types into it (`browser_request_input`, `secure_paste`) must reach that machine to be typed. It travels the same way (only to the
+worker whose device id `machine:` names, inside the end-to-end session, never written to the worker's disk by Ferretry) and carries the same
+residual: on the worker it passes through the memory of a process of the same user the worker's ferrets run as, and a same-user process
+there could read it. Putting an identity on a worker is putting the pages the owner types into on that machine.
+
+Who the secret goes to: the owner names the worker (by name or id); the daemon resolves it once and sends only to that worker's PROVED device id. Details: [remotes.md](remotes.md).
 
 ## Speed-up keys: the fifth holder
 
@@ -1986,7 +2015,7 @@ Claude ferret the renewed access token of an MCP server its own launch already h
   `permissions.revealMinted`, which only MCP and the ChatGPT sign-in may declare. The kernel enforces that at boot, from the manifest alone and before
   the plugin builds, so it holds whether the other plugin needs the Vault, only uses it (optional) or names no Vault at all:
   any such plugin is marked failed, naming the permission (the Vault builds a port only for a plugin that asks for one, so
-  it could not be the place that refuses the optional and absent cases). The getter itself reads only what MCP's own ledger entries say MCP wrote. It answers only a secret the Vault's own mint ledger says THAT plugin wrote the
+  it could not be the place that refuses the optional and absent cases). The getter itself reads only what MCP's own ledger entries say MCP wrote. It answers only a name the plugin's `mintedSecrets` covers, and only when the Vault's own mint ledger says THAT plugin wrote the
   current value of (the same word `fetchMinted` takes, [above](#a-secret-a-plugin-minted-placed-on-its-request-by-the-vault)).
   An owner's value, another plugin's, one replaced since and a name merely declared answer nothing; a plugin without the
   permission, and the core, are handed no such method. It gives MCP back a token MCP itself received from the provider and
@@ -2460,7 +2489,11 @@ could not apply. The write it gets is **create-only**, and nothing wider:
   is full, raises and writes nothing.
 - **Handed only to a core caller and to a non-core plugin whose manifest declares `permissions.createSecrets`** (Runtimes).
   Every other needer has no `putNew`. The permission does not widen `put` or `remove`, which stay the names a plugin MINTS
-  (`mintedSecrets`); Runtimes declares none, so it can add a key and never replace, remove or read one.
+  (`mintedSecrets`); Runtimes declares none, so it can add a key, remove only its own fresh create (below), and never replace or read one.
+- **Undoing a create (`VaultApi.takeBackNew`)** is handed with `putNew`: it removes a name only while its current write is
+  this caller's own, reads nothing out and records `import-take-back`. MCP uses it when a server it filed keys for is not
+  written. It declares `createSecrets` for those `MCPKEY_*` names and leaves them out of `mintedSecrets`, and the getter
+  and `fetchMinted` answer minted names only, so MCP can add and take back such a key and never read or place it.
 - **The write is recorded as the caller's** in the mint ledger (as any plugin's `put`), with ids and a write nonce, never a
   value. Runtimes declares no `network`, so a name it created is not placeable on any request; an owner's later replacement
   is another write and is not its mint either.
@@ -3164,6 +3197,13 @@ a ferret goes through the daemon, and **the ferret's own shell never holds a val
   again shortly", naming the tool), a failed build is said in the same style and started again, and a built path that stops
   working (a nix garbage collection) is forgotten so the next run builds it again. The kernel may start that one path only while the run
   lasts (the `tool-programs` spawn resolver); the plugin can otherwise start `nix` and nothing else.
+- **A project may run a later nixpkgs (update and undo).** A tool whose flake is one attribute of nixpkgs can be updated per
+  project: the project's tools file pins a nixpkgs revision and its hash, never an address, and the address is built from the
+  package's own attribute. A pin changes which program is handed the secrets, so one that a person did not make through the daemon
+  (a ferret editing the file) is HELD for the owner. The version before keeps running until the new one has built, and
+  `fy tool undo` goes back to it. A ferret asks (`fy tool need <tool> --update`) on the same ask as below. GAP: a revision is
+  checked only for being 40 hex characters; GitHub serves commits of forks through the parent repository, so an owner who
+  confirms a hand-written pin trusts that revision.
 - **A run lasts at most 240 s** (`MAX_RUN_MS`; 120 s unless the caller asks for more). A run is answered inside one HTTP request,
   and the daemon's loopback listener resets a request idle for 255 s (its Unix socket, 10 s: `fy` does not use it) with the output
   lost, so the cap stays under that limit.
