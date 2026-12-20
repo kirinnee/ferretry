@@ -133,7 +133,10 @@ export default implementDaemon(manifest, {
           if (isLaunchChange(payload)) subsystem.launched(payload.ferret);
         },
         // A harness's own hook said so (docs/launch-settings.md): sweep now, not at the next minute.
-        'ferret.signal': payload => subsystem.nudgeSweep(wardenSignalTrigger(payload.kind)),
+        'ferret.signal': payload => {
+          subsystem.nudgeSweep(wardenSignalTrigger(payload.kind));
+          subsystem.hookReported(payload.ferret);
+        },
         'turn.ended': () => subsystem.nudgeSweep('turnEnd'),
       },
     };

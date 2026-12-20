@@ -100,6 +100,8 @@ export interface WardenBindings {
   syncMachineReading: () => Promise<void>;
   /** The one door of every act (`remedies.ts`): why it must not be done now, or nothing (`190-offline.feature.ts`). */
   door: (ferret: string) => Promise<string | undefined>;
+  /** Codex's "Hooks need review" screen was seen on this ferret (or declined by its rule): the login is asked once (`200-hooks-trust.feature.ts`). */
+  hooksSeen: (ferret: string) => void;
 }
 
 export function createWardenShared(host: WardenHost) {
