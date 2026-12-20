@@ -345,3 +345,13 @@ test('an event the app did not compile is never listened to, and a port that thr
   expect(one.heard).toEqual([['close', 'This plugin view has closed.']]);
   s.close();
 });
+
+test('a socket frame over one MiB is dropped before it reaches the daemon', () => {
+  const s = setup();
+  const socket = s.subject.client.socket?.(SOCKET, {}, listenersOf().listeners);
+  socket?.send('x'.repeat(1024 * 1024 + 1));
+  socket?.send(new Uint8Array(1024 * 1024 + 1));
+  socket?.send('fine');
+  expect(s.sockets[0]?.sent).toEqual(['fine']);
+  s.close();
+});

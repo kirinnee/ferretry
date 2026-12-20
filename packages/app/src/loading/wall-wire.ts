@@ -30,7 +30,7 @@ const DescribedSchema = z.strictObject({
 export type Described = z.infer<typeof DescribedSchema>;
 
 /** The largest frame a plugin's socket carries either way. */
-export const MAX_SOCKET_FRAME = 1024 * 1024;
+const MAX_SOCKET_FRAME = 1024 * 1024;
 const SocketFrameSchema = z.union([
   z.string().max(MAX_SOCKET_FRAME),
   z.instanceof(Uint8Array).refine(bytes => bytes.byteLength <= MAX_SOCKET_FRAME),

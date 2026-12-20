@@ -7,7 +7,7 @@
  * Pure and total. Every refusal is a plain `undefined`: the caller says one fixed sentence, never the path back.
  */
 
-export const FETCHED_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
+const FETCHED_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type FetchedMethod = (typeof FETCHED_METHODS)[number];
 
 /** The most a half may send in one request body, as JSON text. */
