@@ -660,3 +660,38 @@ test('nothing continues while the plan is not one to act on (a problem, spend un
   expect((await r.dispatcher.run(continues('F2', 'h1'), [])).continued).toEqual([]);
   expect(r.tasks.get('F2')?.assignee).toBeNull();
 });
+
+test('a step that moved between the plan and the hand-over is refused and left as it is, and a failed focus or write is said and never stops the pass', async () => {
+  const raced = dispatchRig([named('F2')]);
+  raced.live.add('h1');
+  raced.set.write = () => {
+    raced.set.write = undefined;
+    raced.tasks.set('F2', {
+      ...(raced.tasks.get('F2') as Task),
+      work: { ...(raced.tasks.get('F2') as Task).work, stage: 'built' } as never,
+    });
+  };
+  const racedOut = await raced.dispatcher.run(continues('F2', 'h1'), []);
+  expect(racedOut.continued).toEqual([]);
+  expect(racedOut.refused).toEqual([{ task: 'F2', why: expect.stringContaining('changed before') }]);
+  expect(raced.tasks.get('F2')?.assignee).toBeNull();
+
+  const unfocused = dispatchRig([named('F2')]);
+  unfocused.live.add('h1');
+  unfocused.set.focus = () => {
+    throw new Error('no focus');
+  };
+  const unfocusedOut = await unfocused.dispatcher.run(continues('F2', 'h1'), []);
+  expect(unfocusedOut.continued).toEqual([{ task: 'F2', ferret: 'h1' }]);
+  expect(unfocused.warnings.join(' ')).toContain('could not focus h1');
+
+  const broken = dispatchRig([named('F2')]);
+  broken.live.add('h1');
+  broken.set.write = () => {
+    broken.set.write = undefined;
+    throw new Error('the daemon died before the write');
+  };
+  const brokenOut = await broken.dispatcher.run(continues('F2', 'h1'), []);
+  expect(brokenOut.refused[0]?.why).toContain('the daemon died');
+  expect(broken.warnings.join(' ')).toContain('could not continue');
+});
