@@ -1,6 +1,7 @@
 import { type BigIntStats, constants } from 'node:fs';
 import type { FileHandle } from 'node:fs/promises';
 import { chmod, lstat, mkdir, open, readdir, rename, rm, rmdir } from 'node:fs/promises';
+import { dirname } from 'node:path';
 import { AtomicFileWriter } from './atomic-file.ts';
 import type { FileOperations, TempNameSource } from './file-operations.ts';
 import { NodeFileOperations, RandomTempNameSource } from './file-operations.ts';
@@ -265,12 +266,33 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
       await writer.write(path, data, mode);
     },
     async appendLine(path, line, mode) {
-      await files.ensureDirectory(path.slice(0, path.lastIndexOf('/')), 0o700);
-      const handle = await open(
-        path,
-        constants.O_RDWR | constants.O_APPEND | constants.O_CREAT | constants.O_NOFOLLOW,
-        mode,
-      );
+      const parent = dirname(path);
+      const newParents: string[] = [];
+      // Recursive mkdir does not report its created levels through FileOperations. Remember their parents before it
+      // runs; a racing creator is conservatively synced too. No existing ancestor is walked past the first one found.
+      for (let directory = parent; ; directory = dirname(directory)) {
+        try {
+          await lstat(directory);
+          break;
+        } catch (error) {
+          if (!isMissing(error)) throw error;
+          const above = dirname(directory);
+          if (above === directory) throw error;
+          newParents.push(above);
+        }
+      }
+      await files.ensureDirectory(parent, 0o700);
+      const flags = constants.O_RDWR | constants.O_APPEND | constants.O_NOFOLLOW;
+      let handle: FileHandle;
+      let created = false;
+      try {
+        handle = await open(path, flags | constants.O_CREAT | constants.O_EXCL, mode);
+        created = true;
+      } catch (error) {
+        if (typeof error !== 'object' || error === null || (error as { code?: string }).code !== 'EEXIST') throw error;
+        // Only the exclusive creator owns the new name's flush. A zero-length existing file is still an old name.
+        handle = await open(path, flags);
+      }
       try {
         const { size, mode: found } = await handle.stat();
         // A file somebody loosened by hand is tightened back to what this log asks for (bits only ever removed).
@@ -295,6 +317,8 @@ export function createNodeHostFs(options: NodeHostFsOptions = {}): HostFs {
         }
         await handle.appendFile(`${prefix}${line}\n`, 'utf8');
         await handle.sync();
+        if (created || newParents.length > 0)
+          for (const directory of new Set([parent, ...newParents])) await files.syncDirectory(directory);
         return { offset: start + prefix.length, length: Buffer.byteLength(line, 'utf8') };
       } finally {
         await handle.close();
