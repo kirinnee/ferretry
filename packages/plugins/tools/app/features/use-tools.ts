@@ -3,7 +3,7 @@ import { isStepUpRefusal, useDocumentVisible } from '@ferretry/app/ui';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { readTools, reasonOf, type ToolsClient, type ToolsRead } from '../lib/tools-api.ts';
 
-export const REFRESH_MS = 10_000;
+const REFRESH_MS = 10_000;
 
 export interface ToolsState {
   readonly data: ToolsRead | undefined;

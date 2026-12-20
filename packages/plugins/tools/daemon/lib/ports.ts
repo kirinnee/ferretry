@@ -1,3 +1,4 @@
+import type { ProjectInfo } from '@ferretry/plugin-projects/contract';
 import type { ChildEnvironment, SharedTree } from '@ferretry/kernel/contract';
 import type { ProjectToolsFile, SkillFile, ToolPackage } from '../../contract/index.ts';
 
@@ -42,10 +43,12 @@ export interface InstallFiles {
   onChange(listener: () => void): () => void;
 }
 
-export interface KnownProject {
+/** A registered project as Tools reads it: what installing needs, plus the facts the shared folder resolver matches a folder on. */
+export interface KnownProject extends Pick<ProjectInfo, 'repos' | 'git'> {
   readonly id: string;
   readonly name: string;
   readonly path: string;
+  readonly extraRepos?: ProjectInfo['extraRepos'];
 }
 /** The registered projects; empty when the Projects plugin is off. */
 export type ProjectDirectory = () => Promise<readonly KnownProject[] | undefined>;

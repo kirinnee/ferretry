@@ -547,7 +547,11 @@ export class AccessRuntime {
       );
       if (result.kind !== 'paired') return 'refused';
       this.#changed(result.response.deviceId, 'paired');
-      return { outcome: 'paired', fields: { response: result.response } };
+      // A host key is flagged so the session never lets its redeemer name an unnamed machine.
+      return {
+        outcome: 'paired',
+        fields: { response: result.response, ...(result.host === true ? { host: true } : {}) },
+      };
     },
   };
 
