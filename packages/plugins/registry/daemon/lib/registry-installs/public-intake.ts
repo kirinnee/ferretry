@@ -1,7 +1,7 @@
 /** Obtains fresh public bytes; installation and held-preview lifetime remain the existing installer's jobs. */
 import { canonicalJson } from '@ferretry/std';
 import type { PublicWebPort, PublicWebResponse } from '@ferretry/kernel/contract';
-import type { RegistryFindSource } from '../../../contract/find.ts';
+import type { RegistryFindSource, RegistryFindRead } from '../../../contract/find.ts';
 import { GitHubCommitSchema, GitHubReadRequestSchema, GitHubResolveRequestSchema } from '../../../contract/github.ts';
 import {
   RegistryItemNameSchema,
@@ -30,6 +30,13 @@ const refuse = (message: string): never => {
   throw new RegistryInstallRefusalError('registry_not_installable', message);
 };
 const bytesOf = (text: string) => new TextEncoder().encode(text);
+const active = (source: RegistryFindSource): boolean => {
+  try {
+    return source.active?.() !== false;
+  } catch {
+    return false;
+  }
+};
 const hex = (bytes: Uint8Array) => Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
 
 export class RegistryPublicIntake implements RegistryPublicReader {
@@ -81,8 +88,7 @@ export class RegistryPublicIntake implements RegistryPublicReader {
     if (owner === undefined)
       return refuse('This public list is unavailable or comes from an added plugin; choose a compiled-in list.');
     const { source, hosts } = owner;
-    if (source.active?.() === false || source.read === undefined)
-      return refuse('This list is off or cannot open an exact setup.');
+    if (!active(source) || source.read === undefined) return refuse('This list is off or cannot open an exact setup.');
     let answer: PublicWebResponse;
     try {
       const address = source.read.address(locator.key, locator.version);
@@ -98,11 +104,16 @@ export class RegistryPublicIntake implements RegistryPublicReader {
         'This version could not be read from its public list; nothing changed, so try again when it is reachable.',
       );
     }
-    if (source.active?.() === false) return refuse('This list was switched off while the version was being read.');
+    if (!active(source)) return refuse('This list was switched off while the version was being read.');
     if (answer.status === 404 || answer.status === 410)
       return refuse('This version was removed, so it cannot be installed.');
     if (answer.status !== 200) return refuse('This public version is unreachable; nothing changed.');
-    const read = source.read.parse(answer.body);
+    let read: RegistryFindRead;
+    try {
+      read = source.read.parse(answer.body);
+    } catch {
+      return refuse('This public entry cannot be read as one exact setup.');
+    }
     if (read.kind !== 'setup') return refuse(read.sentence);
     if (read.name !== locator.key || read.version !== locator.version || read.source.revision !== locator.version)
       return refuse(

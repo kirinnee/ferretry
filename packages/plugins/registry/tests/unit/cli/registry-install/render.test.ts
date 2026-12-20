@@ -4,6 +4,24 @@ import { renderInstalls, renderPreview } from '../../../../cli/lib/registry-inst
 import { installOf, previewOf } from './support.ts';
 
 describe('registry install rendering', () => {
+  it('prints the full public GitHub pin in both the review and the installed list without naming a publisher', () => {
+    const commit = 'a'.repeat(40);
+    const origin = {
+      source: 'public' as const,
+      url: `https://github.com/example/project/tree/${commit}/example`,
+      namespace: 'example/project',
+      revision: commit,
+      signedByPerson: false as const,
+      sourceKey: 'github:example/project/example',
+      kind: 'skill' as const,
+      name: 'example',
+      digest: `sha256:${'b'.repeat(64)}`,
+    };
+    const line = `From github.com/example/project at ${commit}. Nobody signed this.`;
+    should(renderPreview({ ...previewOf(), provenance: origin, publisher: undefined })).containEql(line);
+    should(renderPreview({ ...previewOf(), provenance: origin, publisher: undefined })).not.containEql('Published by');
+    should(renderInstalls([{ ...installOf(), provenance: origin }])).containEql(line);
+  });
   it('should say a first install pins the publisher, and show every part of an item', () => {
     const text = renderPreview(
       previewOf({

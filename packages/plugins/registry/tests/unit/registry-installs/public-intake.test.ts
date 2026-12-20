@@ -27,6 +27,7 @@ function world(
     mime?: string;
     fail?: boolean;
     noReader?: boolean;
+    parseThrows?: boolean;
   } = {},
 ) {
   const calls: { url: string; limits: PublicWebLimits }[] = [];
@@ -38,7 +39,15 @@ function world(
     ...(options.active === undefined ? {} : { active: options.active }),
     ...(options.noReader
       ? {}
-      : { read: { address: () => 'https://registry.example/entry', parse: () => options.read ?? setup } }),
+      : {
+          read: {
+            address: () => 'https://registry.example/entry',
+            parse: () => {
+              if (options.parseThrows) throw new Error('unreadable input');
+              return options.read ?? setup;
+            },
+          },
+        }),
   };
   const intake = new RegistryPublicIntake({
     crypto,
@@ -130,6 +139,20 @@ test('taking a list away during the read refuses the setup', async () => {
   let asked = 0;
   const w = world({ active: () => ++asked === 1 });
   await expect(w.intake.read(locator)).rejects.toThrow('switched off');
+});
+
+test('a throwing active check is off and makes no network call', async () => {
+  const w = world({
+    active: () => {
+      throw new Error('state unavailable');
+    },
+  });
+  await expect(w.intake.read(locator)).rejects.toThrow('This list is off');
+  expect(w.calls).toEqual([]);
+});
+
+test('an unreadable parser response is one refusal without implementation details', async () => {
+  await expect(world({ parseThrows: true }).intake.read(locator)).rejects.toThrow('cannot be read as one exact setup');
 });
 
 test('a named GitHub ref is resolved, only a full commit is read, and executable labels survive', async () => {
