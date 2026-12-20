@@ -17,7 +17,7 @@ import {
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { commandLines, namesRoot, rootNames } from './leak-sweep.ts';
-import { abandonedRoots, ownedRoot, recordsFolder, startOf, STATUS, startWatcher, watchRun } from './leak-watch.ts';
+import { abandonedRoots, ownedRoot, recordsFolder, startOf, startWatcher, watchRun } from './leak-watch.ts';
 import { namespaceToken } from './process-identity.ts';
 
 const ROOT = resolve(import.meta.dir, '../..');
@@ -31,9 +31,11 @@ const base = (): string => {
 };
 
 const alive = (pid: number): boolean => startOf(pid) !== undefined;
-const here = namespaceToken();
+const here = namespaceToken() ?? '';
 /** What a record in ANOTHER pid namespace of this boot reads: the same boot id, a table that is not this one. */
 const otherTable = `pid:[1]/${here.slice(here.lastIndexOf('/') + 1)}`;
+/** A boot that is not this one. */
+const earlierBoot = 'pid:[1]/00000000-0000-0000-0000-000000000000';
 
 const until = async (what: () => boolean, withinMs: number): Promise<boolean> => {
   for (const end = Date.now() + withinMs; Date.now() < end; ) {
@@ -243,24 +245,30 @@ describe('an owner that cannot be read', () => {
   test('is not a dead owner: a record from another pid namespace is left alone, one from another boot is gone', () => {
     const at = base();
     for (const name of ['fyt.aaaaaa', 'fyt.bbbbbb', 'fyt.cccccc']) mkdirSync(join(at, name));
-    const gone = 'pid-that-is-not-running';
     // Same boot, another namespace: this table cannot say, so nobody sweeps it.
     writeFileSync(join(recordsFolder(at), 'fyt.aaaaaa'), `${process.pid} delete 1 ${otherTable}\n`);
     // Another boot: nothing from it runs now.
     writeFileSync(
       join(recordsFolder(at), 'fyt.bbbbbb'),
-      `${process.pid} delete ${startOf(process.pid)} pid:[1]/${gone}\n`,
+      `${process.pid} delete ${startOf(process.pid)} ${earlierBoot}\n`,
     );
     // This table, this pid, another start time: a recycled pid, gone.
     writeFileSync(join(recordsFolder(at), 'fyt.cccccc'), `${process.pid} delete 1 ${here}\n`);
     expect([...abandonedRoots(at)].sort()).toEqual([join(at, 'fyt.bbbbbb'), join(at, 'fyt.cccccc')]);
   });
 
-  test('the watcher’s own reader says running, gone or unknown, and only the same table can say gone', async () => {
+  test('the question the watcher asks is the scan’s own rule, boot change included', async () => {
     const owner = run(tmpdir(), ['sleep', '300']);
     const start = startOf(owner);
     const status = (pid: number, want: string, table: string): string =>
-      Bun.spawnSync(['/bin/sh', '-c', `${STATUS}\nstatus "$1" "$2" "$3"`, 'sh', String(pid), want, table])
+      Bun.spawnSync([
+        process.execPath,
+        join(import.meta.dir, 'process-identity.ts'),
+        'status',
+        String(pid),
+        want,
+        table,
+      ])
         .stdout.toString()
         .trim();
     expect(await until(() => start !== undefined, 5_000)).toBe(true);
@@ -269,7 +277,40 @@ describe('an owner that cannot be read', () => {
     expect(status(999_999_999, '1', here)).toBe('gone');
     expect(status(owner, start ?? '', otherTable)).toBe('unknown');
     expect(status(999_999_999, '1', otherTable)).toBe('unknown');
+    expect(status(owner, start ?? '', earlierBoot)).toBe('gone');
+    // A table nobody established is nobody's to judge, on either side.
+    expect(status(999_999_999, '1', 'none/none')).toBe('unknown');
+    expect(status(999_999_999, '1', 'host')).toBe('unknown');
   });
+
+  test('a watcher of a record from an earlier boot sweeps it, as a scan says it may', async () => {
+    const at = base();
+    const root = join(at, 'fyt.aaaaaa');
+    mkdirSync(root);
+    writeFileSync(join(recordsFolder(at), 'fyt.aaaaaa'), `999999999 delete 1 ${earlierBoot}\n`);
+    expect(abandonedRoots(at)).toEqual([root]);
+
+    startWatcher(root, { pid: 999_999_999, start: '1', keep: false, space: earlierBoot });
+
+    expect(await until(() => !existsSync(root), 30_000)).toBe(true);
+    expect(await until(() => readdirSync(recordsFolder(at)).length === 0, 5_000)).toBe(true);
+  }, 60_000);
+
+  test('a sweep that is refused keeps the root and its record', async () => {
+    const at = base();
+    const root = join(at, 'fyt.aaaaaa');
+    mkdirSync(root);
+    writeFileSync(join(root, 'kept.txt'), 'kept');
+    // The record the watcher is told of, and none that the sweep can read back: its ownership marker is missing.
+    const record = join(recordsFolder(at), 'fyt.aaaaaa');
+    writeFileSync(record, 'damaged\n');
+
+    startWatcher(root, { pid: 999_999_999, start: '1', keep: false, space: here });
+    await Bun.sleep(5_000);
+
+    expect(existsSync(join(root, 'kept.txt'))).toBe(true);
+    expect(existsSync(record)).toBe(true);
+  }, 40_000);
 
   test('a watcher that reads another namespace’s owner leaves the root and what runs under it alone', async () => {
     const at = base();

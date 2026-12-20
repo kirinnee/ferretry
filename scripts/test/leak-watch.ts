@@ -114,51 +114,36 @@ export const abandonedRoots = (base: string, status: typeof ownerStatus = ownerS
  * record is removed last, so a sweep cut short is done again by the next run. A sweep that fails, is refused or leaves
  * something alone for want of proof keeps BOTH the root and the record.
  *
- * `status` answers running, gone or unknown, and only `gone` sweeps: it mirrors `ownerStatus` in `process-identity.ts`
- * (the same table, "no such process" or another start time is gone, anything it cannot read is unknown). A watcher that
- * reads `unknown` for {@link UNKNOWN_LOOKS} looks in a row ends and leaves the root and its record for a reader that can tell.
+ * THE WATCHER HAS NO RULE OF ITS OWN FOR "GONE". While `/proc` shows the owner's pid with the recorded start time it simply
+ * waits (that answer sweeps nothing). Anything else it asks `ownerStatus` (`process-identity.ts status …`), the same
+ * function a scan calls, and only `gone` sweeps: a question that fails is `unknown`. A watcher that reads `unknown` for
+ * {@link UNKNOWN_LOOKS} looks in a row ends and leaves the root and its record for a reader that can tell.
  */
-/** The shell function that reads an owner: `status <pid> <start> <process table>` prints running, gone or unknown. */
-export const STATUS = `status() {
-  pid=$1 want=$2 table=$3
-  if [ -r /proc/self/stat ]; then
-    here=$(readlink /proc/self/ns/pid 2>/dev/null) boot=
-    { read -r boot < /proc/sys/kernel/random/boot_id; } 2>/dev/null
-    [ "\${here:-none}/\${boot:-none}" = "$table" ] || { echo unknown; return; }
-    line=
-    if { read -r line < "/proc/$pid/stat"; } 2>/dev/null; then
-      set -f; set -- \${line##*) }
-      case "$1" in Z|X) echo gone; return ;; esac
-      if [ "\${20}" = "$want" ]; then echo running; else echo gone; fi
-    elif [ -e "/proc/$pid" ]; then echo unknown
-    else echo gone; fi
-  else
-    [ "$table" = host ] && [ -x /bin/ps ] || { echo unknown; return; }
-    out=$(/bin/ps -o stat= -o lstart= -p "$pid" 2>/dev/null); rc=$?
-    if [ -z "$out" ]; then
-      if [ "$rc" -eq 1 ]; then echo gone; else echo unknown; fi
-      return
-    fi
-    set -f; set -- $out
-    case "$1" in Z*) echo gone; return ;; esac
-    shift; now=$(IFS=_; echo "$*")
-    if [ "$now" = "$want" ]; then echo running; else echo gone; fi
-  fi
+/** Succeeds when `/proc` shows pid `$1` with start time `$2`: the cheap look that only ever means "keep waiting". */
+const SAME = `same() {
+  line=
+  { read -r line < "/proc/$1/stat"; } 2>/dev/null || return 1
+  want=$2
+  set -f; set -- \${line##*) }
+  case "$1" in Z|X) return 1 ;; esac
+  [ "\${20}" = "$want" ]
 }`;
 
 const WATCH = `trap '' HUP INT TERM
 cd /
-${STATUS}
+${SAME}
 unknown=0
 while :; do
-  state=$(status "$4" "$5" "$8")
-  [ "$state" = gone ] && break
-  if [ "$state" = unknown ]; then
-    unknown=$((unknown + 1))
-    [ "$unknown" -ge ${String(UNKNOWN_LOOKS)} ] && exit 0
-  else
-    unknown=0
+  if same "$4" "$5"; then state=running
+  else state=$("$1" "$2/process-identity.ts" status "$4" "$5" "$8" 2>/dev/null) || state=unknown
   fi
+  case "$state" in
+    gone) break ;;
+    running) unknown=0 ;;
+    *)
+      unknown=$((unknown + 1))
+      [ "$unknown" -ge ${String(UNKNOWN_LOOKS)} ] && exit 0 ;;
+  esac
   sleep ${String(WATCH_SECONDS)} || exit 1
 done
 if [ -d "$3" ] && [ ! -L "$3" ]; then
@@ -183,16 +168,20 @@ export function startWatcher(root: string, owner: RunOwner): void {
   }).unref();
 }
 
-/** Records who owns `root`, watches it, and has every abandoned root beside it swept. */
+/**
+ * Records who owns `root`, watches it, and has every abandoned root beside it swept. Where the owner or the process table
+ * cannot be established nothing is recorded or watched: a record nobody can judge would sweep nothing.
+ */
 export function watchRun(root: string, pid: number, files: 'keep' | 'delete'): void {
   if (!RUN_ROOT.test(root)) throw new Error(`${root} is not a run root`);
   const start = processStart(pid);
-  if (start === undefined) return;
+  const space = namespaceToken();
+  if (start === undefined || space === undefined) return;
   for (const abandoned of abandonedRoots(dirname(root))) {
     const owner = readOwner(abandoned);
     if (owner !== undefined) startWatcher(abandoned, owner);
   }
-  const owner: RunOwner = { pid, start, keep: files === 'keep', space: namespaceToken() };
+  const owner: RunOwner = { pid, start, keep: files === 'keep', space };
   writeFileSync(join(recordsFolder(dirname(root)), basename(root)), `${pid} ${files} ${start} ${owner.space}\n`, {
     mode: 0o600,
   });

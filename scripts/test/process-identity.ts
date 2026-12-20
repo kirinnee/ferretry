@@ -11,8 +11,11 @@
  * - {@link signalIfSame}: reads the identity again, right before the signal, and sends it only to the process it was
  *   found as. GAP (declared): between that read and the `kill` there is a window of microseconds in which the process
  *   could exit and its pid be reused; Node and Bun have no `pidfd`, so nothing closes it. The window is one syscall wide.
- * - {@link namespaceToken}: the process table a pid is meaningful in (`/proc/self/ns/pid` and the boot id on Linux; one
- *   host-wide token elsewhere). A record made in another table says nothing about a pid here.
+ * - {@link namespaceToken}: the process table a pid is meaningful in (pid namespace and boot id on Linux; `darwin` and
+ *   the boot session on macOS), or nothing when either cannot be read: there is no stand-in value two unreadable tables
+ *   could share. A record made in another table says nothing about a pid here.
+ * - {@link ownerStatus}: the ONE rule for whether a recorded owner is gone. `leak-watch.ts`'s scan calls it and its shell
+ *   watcher asks it by command line (`process-identity.ts status <pid> <start> <table>`).
  */
 import { existsSync, readdirSync, readFileSync, readlinkSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -23,6 +26,9 @@ export type Lookup =
   | { readonly state: 'unknown' };
 
 const procfs = (): boolean => existsSync('/proc/self/stat');
+
+/** `ps` writes a start time in the reader's language and zone; every reader of one must write it the same way. */
+const psEnv = (): NodeJS.ProcessEnv => ({ ...process.env, LC_ALL: 'C', TZ: 'UTC0' });
 
 /** The state and start time of the process under `pid`. */
 export function lookup(pid: number): Lookup {
@@ -46,6 +52,7 @@ export function lookup(pid: number): Lookup {
   }
   const listed = spawnSync('/bin/ps', ['-o', 'ppid=', '-o', 'stat=', '-o', 'lstart=', '-p', String(pid)], {
     encoding: 'utf8',
+    env: psEnv(),
   });
   if (listed.error !== undefined || listed.status === null) return { state: 'unknown' };
   const words = (listed.stdout ?? '').trim().split(/\s+/u).filter(Boolean);
@@ -94,6 +101,7 @@ export function processTable(): readonly TableRow[] {
       .flatMap(entry => procRow(Number(entry)) ?? []);
   const listed = spawnSync('/bin/ps', ['-A', '-ww', '-o', 'pid=', '-o', 'ppid=', '-o', 'lstart=', '-o', 'args='], {
     encoding: 'utf8',
+    env: psEnv(),
     maxBuffer: 64 * 1024 * 1024,
   });
   if (listed.error !== undefined || listed.status !== 0) throw new UnreadableTableError('ps could not list processes');
@@ -143,52 +151,63 @@ export function startOf(pid: number): string | undefined {
   return found.state === 'running' ? found.start : undefined;
 }
 
-/** The process table this process's pids belong to: pid namespace and boot on Linux, one token for the host elsewhere. */
-export function namespaceToken(): string {
-  if (!procfs()) return 'host';
-  let space = 'none';
-  let boot = 'none';
+/** `<table>/<boot>`, each positively read: a Linux pid namespace or `darwin`, and a boot's own id. */
+const TOKEN = /^(pid:\[\d+\]|darwin)\/([0-9A-Fa-f][0-9A-Za-z-]+)$/u;
+
+/** What the token is read from; the real host by default. */
+export interface TableFacts {
+  readonly platform: string;
+  readonly namespace: () => string;
+  readonly boot: () => string;
+}
+
+const hostFacts: TableFacts = {
+  platform: process.platform,
+  namespace: () => readlinkSync('/proc/self/ns/pid'),
+  boot: () => {
+    if (process.platform === 'linux') return readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim();
+    const asked = spawnSync('/usr/sbin/sysctl', ['-n', 'kern.bootsessionuuid'], { encoding: 'utf8' });
+    return asked.status === 0 ? asked.stdout.trim() : '';
+  },
+};
+
+/**
+ * The process table this process's pids belong to, or `undefined` when it cannot be established (another platform, a
+ * sandbox that hides the namespace, no boot id): then no record is made and no record is judged.
+ */
+export function namespaceToken(facts: TableFacts = hostFacts): string | undefined {
   try {
-    space = readlinkSync('/proc/self/ns/pid');
+    const space = facts.platform === 'linux' ? facts.namespace() : facts.platform === 'darwin' ? 'darwin' : '';
+    const token = `${space}/${facts.boot()}`;
+    return TOKEN.test(token) ? token : undefined;
   } catch {
-    // A sandbox that hides it: every reader in it sees the same table, so 'none' still compares equal.
+    return undefined;
   }
-  try {
-    boot = readFileSync('/proc/sys/kernel/random/boot_id', 'utf8').trim() || 'none';
-  } catch {
-    // No boot id: the namespace alone is the token.
-  }
-  return `${space}/${boot}`;
 }
 
 /** What a record made in `recorded`'s table says about its owner, read from the table `current` names. */
 export type OwnerStatus = 'running' | 'gone' | 'unknown';
 
 /**
- * Whether the owner a record names still runs. `gone` only when this table can PROVE it: the same table answered "no such
- * process" (or a process with another start time). A record from another table, or a table that cannot be read, is
- * `unknown`, and an `unknown` owner's root is left alone.
+ * Whether the owner a record names still runs. `gone` only when it can be PROVEN: the record's boot is over, or this very
+ * table answered "no such process" (or a process with another start time). Either table not established, another
+ * namespace of this boot, or a pid that cannot be read, is `unknown`, and an `unknown` owner's root is left alone.
  */
 export function ownerStatus(
   owner: { readonly pid: number; readonly start: string; readonly space: string },
   look: (pid: number) => Lookup = lookup,
-  current: string = namespaceToken(),
+  current: string = namespaceToken() ?? '',
 ): OwnerStatus {
-  if (owner.space !== current) {
-    // Another boot: nothing from that boot runs now, so its owner is certainly gone. Another namespace of this boot proves nothing.
-    const [, was = ''] = splitToken(owner.space);
-    const [, now = ''] = splitToken(current);
-    return was !== '' && now !== '' && was !== 'none' && now !== 'none' && was !== now ? 'gone' : 'unknown';
-  }
+  const recorded = TOKEN.exec(owner.space);
+  const read = TOKEN.exec(current);
+  if (recorded === null || read === null) return 'unknown';
+  // Another boot: nothing from that boot runs now, so its owner is certainly gone.
+  if (recorded[2] !== read[2]) return 'gone';
+  if (recorded[1] !== read[1]) return 'unknown';
   const found = look(owner.pid);
   if (found.state === 'unknown') return 'unknown';
   return found.state === 'running' && found.start === owner.start ? 'running' : 'gone';
 }
-
-const splitToken = (token: string): readonly [string, string] => {
-  const at = token.lastIndexOf('/');
-  return at === -1 ? [token, ''] : [token.slice(0, at), token.slice(at + 1)];
-};
 
 /** A process as it was found: the number and the start time it had then. */
 export interface Identified {
@@ -223,4 +242,13 @@ export function signalIfSame(
   } catch {
     return 'changed';
   }
+}
+
+if (import.meta.main) {
+  const [command, pid, start, space] = process.argv.slice(2);
+  if (command !== 'status' || pid === undefined || start === undefined || space === undefined) {
+    console.error('usage: process-identity.ts status <pid> <start time> <process table>');
+    process.exit(2);
+  }
+  console.log(ownerStatus({ pid: Number(pid), start, space }));
 }

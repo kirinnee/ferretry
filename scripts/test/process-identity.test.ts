@@ -151,8 +151,32 @@ describe('the socket a tmux argument list names', () => {
   });
 });
 
+describe('the process table token', () => {
+  const linux = { platform: 'linux', namespace: () => 'pid:[4026531836]', boot: () => 'ab12-cd' };
+  const unreadable = () => {
+    throw new Error('EACCES');
+  };
+
+  test('names a table only when both its parts were read', () => {
+    expect(namespaceToken(linux)).toBe('pid:[4026531836]/ab12-cd');
+    expect(namespaceToken({ ...linux, platform: 'darwin', namespace: unreadable })).toBe('darwin/ab12-cd');
+    expect(namespaceToken({ ...linux, namespace: unreadable })).toBeUndefined();
+    expect(namespaceToken({ ...linux, boot: unreadable })).toBeUndefined();
+    expect(namespaceToken({ ...linux, boot: () => '' })).toBeUndefined();
+    expect(namespaceToken({ ...linux, platform: 'freebsd' })).toBeUndefined();
+  });
+
+  test('two records nobody could read are never the same table', () => {
+    const owner = { pid: 77, start: 's', space: 'none/none' };
+    const gone = () => ({ state: 'gone' }) as const;
+    expect(ownerStatus(owner, gone, 'none/none')).toBe('unknown');
+    expect(ownerStatus({ ...owner, space: 'host' }, gone, 'host')).toBe('unknown');
+    expect(ownerStatus({ ...owner, space: 'pid:[1]/ab12' }, gone, '')).toBe('unknown');
+  });
+});
+
 describe('an owner', () => {
-  const space = namespaceToken();
+  const space = namespaceToken() ?? '';
   const boot = space.slice(space.lastIndexOf('/') + 1);
   const owner = { pid: 77, start: 's', space };
 
@@ -170,6 +194,6 @@ describe('an owner', () => {
     const elsewhere = { ...owner, space: `pid:[1]/${boot}` };
     // Neither table's answer about the pid is read: it would be the wrong table's.
     expect(ownerStatus(elsewhere, () => ({ state: 'gone' }), space)).toBe('unknown');
-    expect(ownerStatus({ ...owner, space: 'pid:[1]/an-earlier-boot' }, () => running('s'), space)).toBe('gone');
+    expect(ownerStatus({ ...owner, space: 'pid:[1]/0000-earlier' }, () => running('s'), space)).toBe('gone');
   });
 });
