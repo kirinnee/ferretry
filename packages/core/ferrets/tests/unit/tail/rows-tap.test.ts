@@ -61,10 +61,18 @@ function source(name: string, log: string[]) {
       } satisfies Polled & { identity: string });
     },
     close: async () => {
+      log.push(`close ${name}`);
       state.closed += 1;
     },
   };
-  return { state, polls, expects, made };
+  /** How many times the version was asked for (a look does it once). */
+  const asked = { versions: 0 };
+  const lookedAt = made.version;
+  made.version = async () => {
+    asked.versions += 1;
+    return lookedAt();
+  };
+  return { state, polls, expects, made, asked };
 }
 
 function rig(
@@ -106,6 +114,7 @@ function rig(
       reader: () => saved,
       ingest: async input => {
         const reader = (input.input as { reader?: string }).reader;
+        log.push((input.input as { lost?: unknown }).lost === undefined ? 'ingest' : 'ingest lost');
         ingests.push({
           events: (input.input as { events: readonly unknown[] }).events,
           ...(reader === undefined ? {} : { reader }),
@@ -617,7 +626,7 @@ describe('following another session, draining, stopping', () => {
     });
   });
 
-  test('drain reads to the end: true when whole, false when the read failed, true when there is no file to read', async () => {
+  test('drain reads to the end: true only when whole, false when the read failed or there is no file to read', async () => {
     const r = rig();
     r.first().state.truncated = [true, false];
     expect(await r.tap.drain()).toBe(true);
@@ -625,7 +634,7 @@ describe('following another session, draining, stopping', () => {
     r.first().state.failure = 'busy';
     expect(await r.tap.drain()).toBe(false);
     r.first().state.failure = 'missing';
-    expect(await r.tap.drain()).toBe(true);
+    expect(await r.tap.drain()).toBe(false);
     const endless = rig();
     endless.first().state.truncated = Array.from({ length: 20 }, () => true);
     expect(await endless.tap.drain()).toBe(false);
@@ -658,6 +667,90 @@ describe('following another session, draining, stopping', () => {
     await r.tap.settled();
     await Promise.resolve();
     expect(r.first().state.closed).toBe(1);
+  });
+});
+
+describe('switching to another session never abandons the old one without a word', () => {
+  const at = (log: readonly string[], prefix: string): number => log.findIndex(line => line.startsWith(prefix));
+
+  test('an old source that could not be read to its end: a gap row is committed BEFORE it is let go, then the new one is read', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    r.first().state.failure = 'busy';
+    expect(await r.tap.follow(rowsTarget('db', 'ses_b'))).toBe(true);
+    const lost = at(r.log, 'ingest lost');
+    expect(lost).toBeGreaterThan(-1);
+    expect(lost).toBeLessThan(at(r.log, 'close'));
+    expect(at(r.log, 'close')).toBeLessThan(r.log.lastIndexOf('open ses_b\ndb'));
+    expect(r.ingests.find(ingest => ingest.lost !== undefined)).toMatchObject({ events: [], incident: 1 });
+    // The gap row is one incident of its own: the new source's first read is not part of it.
+    expect(decodeReader(r.ingests.find(ingest => ingest.lost !== undefined)?.reader).open).toBe(false);
+  });
+
+  test('a clean drain says nothing: no gap row', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    expect(await r.tap.follow(rowsTarget('db', 'ses_b'))).toBe(true);
+    expect(r.ingests.filter(ingest => ingest.lost !== undefined)).toEqual([]);
+  });
+
+  test('when the gap row cannot be committed the old source is KEPT: nothing is closed or opened, and the switch is refused', async () => {
+    let down = false;
+    const r = rig({ ingest: () => (down ? err({ kind: 'masks-unavailable' }) : ok({})) });
+    r.tap.poke();
+    await r.tap.settled();
+    down = true;
+    r.first().state.failure = 'timeout';
+    expect(await r.tap.follow(rowsTarget('db', 'ses_b'))).toBe(false);
+    expect(r.first().state.closed).toBe(0);
+    expect(r.log.filter(line => line.startsWith('open'))).toHaveLength(1);
+    // It still reads the old one, and the next try, when the log answers, switches.
+    down = false;
+    r.first().state.failure = undefined;
+    r.first().state.version = 5;
+    await r.advance(LOOK_MS);
+    expect(r.first().polls.length).toBeGreaterThan(1);
+    r.first().state.failure = 'timeout';
+    expect(await r.tap.follow(rowsTarget('db', 'ses_b'))).toBe(true);
+    expect(r.first().state.closed).toBe(1);
+  });
+
+  test('a missing database is a gap, never "drained": drain says false and a switch writes the row', async () => {
+    const r = rig();
+    r.first().state.failure = 'missing';
+    expect(await r.tap.drain()).toBe(false);
+    expect(await r.tap.follow(rowsTarget('db', 'ses_b'))).toBe(true);
+    expect(r.ingests.filter(ingest => ingest.lost !== undefined)).toHaveLength(1);
+  });
+
+  test('background looks are parked while the switch is made', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    const before = r.first().asked.versions;
+    let release: () => void = () => undefined;
+    const gate = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const looked = r.first().made.version;
+    r.first().made.version = async () => {
+      r.first().asked.versions += 1;
+      await gate;
+      return looked();
+    };
+    const following = r.tap.follow(rowsTarget('db', 'ses_b'));
+    for (let look = 0; look < 3; look += 1) await r.advance(LOOK_MS);
+    r.tap.poke();
+    // Only the drain's own look has asked: no timer and no poke started another.
+    expect(r.first().asked.versions - before).toBeLessThanOrEqual(2);
+    release();
+    expect(await following).toBe(true);
+    // And the new source is read again afterwards.
+    const next = r.sources.get(rowsTarget('db', 'ses_b')) as ReturnType<typeof source>;
+    await r.advance(LOOK_MS);
+    expect(next.polls.length).toBeGreaterThan(0);
   });
 });
 

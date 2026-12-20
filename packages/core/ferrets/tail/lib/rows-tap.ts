@@ -88,13 +88,15 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   /** The next ingest starts the translator afresh (a replaced database, another session). */
   let fresh = false;
   let cancel: Cancel | undefined;
+  /** A switch to another source is being made: nothing else reads, so no look overtakes the drain or the gap row. */
+  let parked = false;
 
-  /** A database that cannot be read for good is said in the log, once per incident (a busy one is not an incident). */
-  const reportLost = async (): Promise<void> => {
+  /**
+   * One gap row for a new incident, with the number of its own the id carries, saved with the marker: a second row and not the first
+   * one's id again. `open` keeps the incident open (a look that fails again says nothing more) until a read works.
+   */
+  const sayLost = async (open: boolean): Promise<boolean> => {
     const held = decodeReader(deps.runtime.reader('protocol'));
-    if (held.open) return;
-    // A new incident has a number of its own, saved with the marker: the gap row's id carries it, so this is a second row and
-    // not the first one's id again, and a restarted tap that finds the incident open says nothing more.
     const incident = held.incident + 1;
     const said = await deps.runtime.ingest({
       input: {
@@ -102,10 +104,17 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
         events: [],
         lost: { why: 'source-unreadable' },
         incident,
-        reader: encodeReader({ ...held, incident, open: true }),
+        reader: encodeReader({ ...held, incident, open }),
       },
     });
     if (said.ok) deps.onIngest();
+    return said.ok;
+  };
+
+  /** A database that cannot be read for good is said in the log, once per incident (a busy one is not an incident). */
+  const reportLost = async (): Promise<void> => {
+    if (decodeReader(deps.runtime.reader('protocol')).open) return;
+    await sayLost(true);
   };
 
   /**
@@ -255,7 +264,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   };
 
   function poke(): void {
-    if (stopped) return;
+    if (stopped || parked) return;
     if (running !== undefined) {
       again = true;
       return;
@@ -271,18 +280,33 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
     poke,
     follow: async next => {
       if (next === target) return true;
-      // The old session's last rows first, then the new one from its start.
-      await running;
-      const drained = await drain();
+      // Nothing else reads while the switch is made, and the timer is let go until it is over.
+      parked = true;
       cancel?.();
-      await source.close();
-      target = next;
-      source = deps.open(next);
-      fresh = true;
-      readAt = undefined;
-      state = 'idle';
-      poke();
-      return drained;
+      cancel = undefined;
+      let switched = false;
+      try {
+        // The old session's last rows first. The old source is kept until its drain was whole OR a gap row says it was not (a
+        // source already reported unreadable has said so): a log that does not answer keeps the old source, and the switch is refused.
+        await running;
+        const drained = await drain();
+        if (!drained && !decodeReader(deps.runtime.reader('protocol')).open && !(await sayLost(false))) {
+          state = 'waiting';
+          return false;
+        }
+        await source.close();
+        target = next;
+        source = deps.open(next);
+        fresh = true;
+        readAt = undefined;
+        state = 'idle';
+        switched = true;
+        return true;
+      } finally {
+        parked = false;
+        if (switched) poke();
+        else schedule();
+      }
     },
     drain,
     state: () => state,
@@ -305,8 +329,9 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       const version = await source.version().catch(() => undefined);
       if (version === undefined) return false;
       if (!version.ok) {
+        // A database that is not there is not a drained one: whatever it still held is a gap, never "nothing more".
         if (await fail(version.error)) continue;
-        return version.error === 'missing';
+        return false;
       }
       const result = await read(version.value);
       if (result === 'failed') return false;
