@@ -1,10 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 import type { BusResult, ProcessState } from '@ferretry/kernel/contract/bus';
-import type { McpWrapperCommand } from '../../contract/index.ts';
+import { MCP_TAIL_QUEUE_MAX, type McpWrapperCommand } from '../../contract/index.ts';
 import {
   HostOrSpawnLauncher,
   LinkWrapperLauncher,
-  MCP_LINK_QUEUE_MAX,
   NO_TAIL_HOST,
   TOKEN_STAYS_HERE,
 } from '../../daemon/lib/tail/link-wrapper.ts';
@@ -154,7 +153,7 @@ describe('the wrapper launcher over the Tail host link', () => {
   test('a wrapper whose commands pile up past the bound is stopped, said in words', async () => {
     const t = rig({ state: 'stopped' });
     const process = t.start();
-    for (let at = 0; at < MCP_LINK_QUEUE_MAX; at += 1) process.send(configure);
+    for (let at = 0; at < MCP_TAIL_QUEUE_MAX; at += 1) process.send(configure);
     expect(await exitOf(process)).toBe('pending');
     process.send(token);
     expect(await process.exited).toBeNull();

@@ -2,6 +2,8 @@ import type { BusResult, HostedHandler, HostedMethod, TailService } from '@ferre
 import type { z } from 'zod';
 import {
   MCP_TAIL_MAX_WRAPPERS,
+  MCP_TAIL_QUEUE_BYTES,
+  MCP_TAIL_QUEUE_MAX,
   McpTailKillSchema,
   type McpTailEventBody,
   type McpTailExitBody,
@@ -10,9 +12,6 @@ import {
   type McpWrapperCommand,
   type McpWrapperEvent,
 } from '../../contract/index.ts';
-
-/** The most commands one wrapper may have waiting to be written to it. The wrapper reads them as fast as they come; a full queue is a wrapper that is not reading. */
-export const MCP_TAIL_QUEUE_MAX = 32;
 
 /** One wrapper process as the host holds it. */
 export interface HostedWrapper {
@@ -60,7 +59,9 @@ const COULD_NOT_START = 'The Tail host could not start the wrapper.';
 interface Held {
   readonly child: HostedWrapper;
   /** Commands in order. A `token` sits here only until it is written to the wrapper, and is dropped with it. */
-  readonly queue: McpWrapperCommand[];
+  readonly queue: Array<{ readonly command: McpWrapperCommand; readonly size: number }>;
+  /** The bytes waiting in the queue. */
+  queued: number;
   writing: boolean;
 }
 
@@ -70,7 +71,7 @@ interface Held {
  * daemon says so, when it exits, or when the host stops. A wrapper also ends when the host does, however the host ends: its
  * stdin closes with the host's own, and the wrapper leaves when stdin closes.
  *
- * Bounded: {@link MCP_TAIL_MAX_WRAPPERS} wrappers, {@link MCP_TAIL_QUEUE_MAX} waiting commands each. Every handler answers once
+ * Bounded: {@link MCP_TAIL_MAX_WRAPPERS} wrappers, {@link MCP_TAIL_QUEUE_MAX} waiting commands (and {@link MCP_TAIL_QUEUE_BYTES} bytes) each. Every handler answers once
  * the work is queued, so a tool call served in another lane never waits behind a wrapper's control.
  *
  * TOKENS: only the daemon of this machine speaks here (`from: 'host'` and the plugin's own id), and a host that runs LINKED
@@ -92,6 +93,7 @@ export function createWrapperHost(deps: WrapperHostDeps): TailService {
     if (held.get(wrapper) !== entry) return;
     held.delete(wrapper);
     entry.queue.length = 0;
+    entry.queued = 0;
     deps.announce('mcp.wrapper.exit', { wrapper, code });
   };
 
@@ -100,8 +102,10 @@ export function createWrapperHost(deps: WrapperHostDeps): TailService {
     if (entry.writing) return;
     entry.writing = true;
     try {
-      for (let command = entry.queue.shift(); command !== undefined; command = entry.queue.shift())
-        if (!entry.child.write(`${JSON.stringify(command)}\n`)) await entry.child.drained();
+      for (let next = entry.queue.shift(); next !== undefined; next = entry.queue.shift()) {
+        entry.queued -= next.size;
+        if (!entry.child.write(`${JSON.stringify(next.command)}\n`)) await entry.child.drained();
+      }
     } finally {
       entry.writing = false;
     }
@@ -118,7 +122,7 @@ export function createWrapperHost(deps: WrapperHostDeps): TailService {
         deps.say('the Tail host could not start an MCP wrapper');
         return refused('cannot-start', COULD_NOT_START);
       }
-      const entry: Held = { child, queue: [], writing: false };
+      const entry: Held = { child, queue: [], queued: 0, writing: false };
       held.set(wrapper, entry);
       void child.exited.then(code => end(wrapper, entry, code));
       return { ok: true, value: null };
@@ -127,8 +131,11 @@ export function createWrapperHost(deps: WrapperHostDeps): TailService {
       const entry = held.get(wrapper);
       if (entry === undefined) return refused('no-wrapper', NO_WRAPPER);
       if (command.type === 'token' && deps.linked) return refused('token-not-here', TOKEN_NOT_HERE);
-      if (entry.queue.length >= MCP_TAIL_QUEUE_MAX) return refused('busy', BUSY);
-      entry.queue.push(command);
+      const size = JSON.stringify(command).length;
+      if (entry.queue.length >= MCP_TAIL_QUEUE_MAX || entry.queued + size > MCP_TAIL_QUEUE_BYTES)
+        return refused('busy', BUSY);
+      entry.queue.push({ command, size });
+      entry.queued += size;
       void flush(entry);
       return { ok: true, value: null };
     }),
@@ -136,6 +143,7 @@ export function createWrapperHost(deps: WrapperHostDeps): TailService {
       const entry = held.get(wrapper);
       if (entry !== undefined) {
         entry.queue.length = 0;
+        entry.queued = 0;
         entry.child.kill();
       }
       return { ok: true, value: null };
@@ -152,6 +160,7 @@ export function createWrapperHost(deps: WrapperHostDeps): TailService {
       const ending = [...held.values()];
       for (const entry of ending) {
         entry.queue.length = 0;
+        entry.queued = 0;
         entry.child.kill();
       }
       held.clear();

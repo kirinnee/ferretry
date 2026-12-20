@@ -6,10 +6,10 @@ import {
   type McpTailExitBody,
   type McpWrapperEvent,
 } from '../../contract/index.ts';
+import { MCP_TAIL_QUEUE_BYTES, MCP_TAIL_QUEUE_MAX } from '../../contract/tail-wrapper.ts';
 import {
   createWrapperHost,
   type HostedWrapper,
-  MCP_TAIL_QUEUE_MAX,
   NOT_THE_DAEMON,
   TOKEN_NOT_HERE,
   TOO_MANY,
@@ -23,6 +23,7 @@ interface Child extends HostedWrapper {
   readonly lines: string[];
   readonly onEvent: (event: McpWrapperEvent) => void;
   killed: number;
+  drain(): void;
   exit(code: number | null): void;
 }
 
@@ -41,6 +42,7 @@ function rig(options: { linked?: boolean; pipeFull?: boolean; failToStart?: bool
           lines: [],
           onEvent,
           killed: 0,
+          drain: () => release(),
           exited,
           write: line => {
             child.lines.push(line);
@@ -247,5 +249,47 @@ describe('the mcp tail half', () => {
       ]);
       await service?.stop();
     }
+  });
+});
+
+describe('the host holds what a daemon sends in a burst while the wrapper’s pipe is full', () => {
+  test('300 grants into a pipe that is full the whole time are all written, in order, and never refused busy', async () => {
+    const t = rig({ pipeFull: true });
+    await t.call('mcp.wrapper.start', { wrapper: 'w1' });
+    const answers = [];
+    for (let at = 0; at < 300; at += 1)
+      answers.push(
+        await t.call('mcp.wrapper.send', {
+          wrapper: 'w1',
+          command: { type: 'grant', credential: `g${String(at).padStart(42, '0')}` },
+        }),
+      );
+    expect(answers.every(answer => answer.ok)).toBe(true);
+    const [child] = t.children;
+    // The pipe took the first line and then said "full": the rest wait, then drain together.
+    expect(child?.lines).toHaveLength(1);
+    child?.drain();
+    await t.settle();
+    await t.settle();
+    expect(child?.lines).toHaveLength(300);
+    expect(child?.lines.map(line => (JSON.parse(line) as { credential: string }).credential)).toEqual(
+      Array.from({ length: 300 }, (_, at) => `g${String(at).padStart(42, '0')}`),
+    );
+  });
+
+  test('refuses busy past the same bounds the daemon holds, by count and by bytes', async () => {
+    const t = rig({ pipeFull: true });
+    await t.call('mcp.wrapper.start', { wrapper: 'w1' });
+    const big = {
+      type: 'configure',
+      upstream: `https://example.invalid/${'p'.repeat(60_000)}`,
+      host: '127.0.0.1',
+      port: 0,
+    };
+    const sent = [];
+    for (let at = 0; at < 40; at += 1) sent.push(await t.call('mcp.wrapper.send', { wrapper: 'w1', command: big }));
+    const refused = sent.filter(answer => !answer.ok);
+    expect(refused.length).toBeGreaterThan(0);
+    expect(sent.filter(answer => answer.ok).length * 60_000).toBeLessThanOrEqual(MCP_TAIL_QUEUE_BYTES + 120_000);
   });
 });

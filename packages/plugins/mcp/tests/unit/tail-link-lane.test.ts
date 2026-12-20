@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { HostOrSpawnLauncher, MCP_LINK_QUEUE_BYTES, MCP_LINK_QUEUE_MAX } from '../../daemon/lib/tail/link-wrapper.ts';
+import { MCP_TAIL_QUEUE_BYTES, MCP_TAIL_QUEUE_MAX } from '../../contract/index.ts';
+import { HostOrSpawnLauncher } from '../../daemon/lib/tail/link-wrapper.ts';
 import { WrapperLane, type WrapperLauncher } from '../../daemon/lib/wrapper/lane.ts';
 import { linkRig, refusedBy } from '../support/tail-link-rig.ts';
 
@@ -65,7 +66,7 @@ describe('a server used by many ferrets, through the host', () => {
   test('the queue is bounded by count and by bytes, and a wrapper past either is stopped surely', async () => {
     const byCount = linkRig({ state: 'stopped' });
     const process = byCount.start();
-    for (let at = 0; at < MCP_LINK_QUEUE_MAX; at += 1) process.send({ type: 'grant', credential: 'g'.repeat(43) });
+    for (let at = 0; at < MCP_TAIL_QUEUE_MAX; at += 1) process.send({ type: 'grant', credential: 'g'.repeat(43) });
     expect(await Promise.race([process.exited, Promise.resolve('pending')])).toBe('pending');
     process.send({ type: 'grant', credential: 'g'.repeat(43) });
     expect(await process.exited).toBeNull();
@@ -73,7 +74,7 @@ describe('a server used by many ferrets, through the host', () => {
     const byBytes = linkRig({ state: 'stopped' });
     const heavy = byBytes.start();
     const each = JSON.stringify({ type: 'token', token: 't'.repeat(16_000) }).length;
-    for (let at = 0; at * each + each <= MCP_LINK_QUEUE_BYTES; at += 1)
+    for (let at = 0; at * each + each <= MCP_TAIL_QUEUE_BYTES; at += 1)
       heavy.send({ type: 'token', token: 't'.repeat(16_000) });
     expect(await Promise.race([heavy.exited, Promise.resolve('pending')])).toBe('pending');
     heavy.send({ type: 'token', token: 't'.repeat(16_000) });

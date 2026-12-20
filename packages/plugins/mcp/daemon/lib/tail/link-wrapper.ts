@@ -1,5 +1,7 @@
 import type { BusPeer, BusRequestId, ProcessState } from '@ferretry/kernel/contract/bus';
 import {
+  MCP_TAIL_QUEUE_BYTES,
+  MCP_TAIL_QUEUE_MAX,
   type McpTailApi,
   McpTailEventSchema,
   McpTailExitSchema,
@@ -9,14 +11,6 @@ import {
 } from '../../../contract/index.ts';
 import type { WrapperLauncher, WrapperProcess } from '../wrapper/lane.ts';
 import type { WrapperClock } from '../wrapper/proxy.ts';
-
-/**
- * What one wrapper may have waiting for the host (the start not answered yet, or an earlier send in flight): this many commands
- * AND this many bytes. The lane sends one `grant` per ferret in a loop at every (re)start, so the bound is for a server used by
- * hundreds of ferrets (a grant is about 80 bytes), never for a handful.
- */
-export const MCP_LINK_QUEUE_MAX = 2_048;
-export const MCP_LINK_QUEUE_BYTES = 1024 * 1024;
 
 /** The wait between two tries to end a wrapper the host would not end. */
 export const MCP_LINK_KILL_RETRY_MS = 1_000;
@@ -221,7 +215,7 @@ export class LinkWrapperLauncher implements WrapperLauncher {
     )
       return;
     const size = JSON.stringify(command).length;
-    if (live.queue.length >= MCP_LINK_QUEUE_MAX || live.queued + size > MCP_LINK_QUEUE_BYTES) {
+    if (live.queue.length >= MCP_TAIL_QUEUE_MAX || live.queued + size > MCP_TAIL_QUEUE_BYTES) {
       this.deps.say(QUEUE_FULL);
       this.kill(live);
       return;

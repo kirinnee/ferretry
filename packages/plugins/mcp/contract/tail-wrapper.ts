@@ -30,6 +30,14 @@ export const MCP_TAIL_LANE = 'mcp';
 /** The most wrappers one host runs at once: one per signed-in server, so this is generous. */
 export const MCP_TAIL_MAX_WRAPPERS = 64;
 
+/**
+ * The most commands one wrapper may have waiting, by count and by bytes, on the daemon's side AND the host's: the daemon sends one
+ * grant per ferret in a loop at every restart, and a wrapper that gets no CPU for a moment must not turn that burst into a refusal
+ * (a refusal stops the wrapper, and its restart sends the burst again). One constant, so the two sides can never disagree.
+ */
+export const MCP_TAIL_QUEUE_MAX = 2_048;
+export const MCP_TAIL_QUEUE_BYTES = 1024 * 1024;
+
 /** The name the daemon gives one running wrapper: the server's access name plus a start counter, so a restart never reuses it. */
 export const McpTailWrapperIdSchema = z.string().regex(/^[A-Za-z0-9._-]{1,96}$/u);
 export type McpTailWrapperId = z.infer<typeof McpTailWrapperIdSchema>;
