@@ -33,5 +33,7 @@ export const TAIL_LOG_SCHEMA: readonly string[] = [
 export const PAGE_RECORDS = 50;
 /** The body one record may carry: a page of 50 may be refused by the worker's 256 KiB answer cap, but one record never is. */
 export const MAX_BODY_BYTES = 128 * 1024;
+/** The writer and runtime weigh the final serialized row in exactly the same units. */
+export const bodyBytes = (body: string): number => Buffer.byteLength(body, 'utf8');
 /** What one ferret keeps (N3): past it the oldest rows go. */
 export const RETAIN_BYTES = 256 * 1024 * 1024;

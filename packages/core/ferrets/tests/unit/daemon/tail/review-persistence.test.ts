@@ -112,6 +112,40 @@ describe('review fixes through the real writer transaction', () => {
     expect(await subject.reader.resume(ferret('oak'))).toMatchObject({ ok: true, value: { sourceOffset: 0 } });
   });
 
+  test('CJK and emoji rows are shortened in UTF-8 before writing and the following row stays in order', async () => {
+    for (const text of ['森'.repeat(50_000), '🌲'.repeat(30_000)]) {
+      const subject = rig();
+      const runtime = createTailRuntime({
+        ...subject.deps,
+        translator: {
+          harness: 'fake',
+          translate: () => ({
+            ...out(),
+            records: [{ recordId: 'wide', kind: 'assistant-text', text }, ...out(['after']).records],
+          }),
+        },
+      });
+      expect((await runtime.ingest(input('transcript'))).ok).toBe(true);
+      const page = await subject.reader.page(ferret('oak'), 1, 0);
+      expect(page.ok && page.value.rows.map(row => row.recordId)).toEqual(['wide', 'after']);
+      const first = page.ok && JSON.parse(page.value.rows[0]!.body);
+      expect(first.source?.length).toBe(text.length);
+      expect(Buffer.byteLength(JSON.stringify(first))).toBeLessThan(64 * 1024);
+      subject.db.raw.close();
+    }
+  });
+
+  test('invalid non-text metadata is refused before any row can commit or reach the writer size cap', async () => {
+    const subject = rig();
+    const runtime = createTailRuntime({
+      ...subject.deps,
+      translator: { harness: 'fake', translate: () => out(['first', 'x'.repeat(130 * 1024)]) },
+    });
+    expect(await runtime.ingest(input('transcript'))).toMatchObject({ ok: false, error: { kind: 'translator' } });
+    expect(subject.db.posted).toHaveLength(0);
+    subject.db.raw.close();
+  });
+
   test('a receipt conflict proves only its own batch durable and does not skip the unwritten suffix', async () => {
     const subject = rig();
     await subject.runtime.ingest(input('protocol'));

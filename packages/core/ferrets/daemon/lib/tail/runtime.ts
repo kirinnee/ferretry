@@ -24,6 +24,7 @@ import type {
   UnifiedRecord,
 } from '../../../contract/index.ts';
 import type { TailEntry, TailLogWriter } from '../tail-log/writer.ts';
+import { MAX_BODY_BYTES, bodyBytes } from '../tail-log/schema.ts';
 import { type Masker, createConversation, gapRecord, maskOps, maskRecord } from './conversation.ts';
 import { type LaneFailure, type LaneLimits, type LaneName, LANE_LIMITS, createLanes } from './lanes.ts';
 import { createRegisterTable, savedRegisters } from './registers.ts';
@@ -262,12 +263,13 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     cutFrom?: number,
   ): UnifiedRecord => {
     const text = record.text;
-    if (text === undefined || (cutFrom === undefined && JSON.stringify(record).length <= BODY_KEEP_OVER)) return record;
+    if (text === undefined || (cutFrom === undefined && bodyBytes(JSON.stringify(record)) <= BODY_KEEP_OVER))
+      return record;
     return {
       ...record,
       // A text the masker could only mask in part is already the safe part of a prefix: it is marked, and cut again only if it is long.
       text:
-        JSON.stringify(record).length <= BODY_KEEP_OVER
+        bodyBytes(JSON.stringify(record)) <= BODY_KEEP_OVER
           ? text
           : `${text.slice(0, KEEP_EDGE)}\n…\n${text.slice(-KEEP_EDGE)}`,
       source: { via, ...(file === undefined ? {} : { file }), offset: at, length: cutFrom ?? text.length },
@@ -357,12 +359,17 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       ),
     );
     const { fresh, merged } = conversation.classify(masked, via);
+    // Include provenance and shortening metadata in the final size. Invalid non-text metadata is refused before
+    // any row is offered, so the writer can never reject a later row for size after committing an earlier one.
+    const entries = fresh.map(entryOf);
+    if (entries.some(entry => bodyBytes(entry.body) > MAX_BODY_BYTES))
+      return err({ kind: 'translator', message: 'the translator record metadata is too large' });
     let stored = 0;
     let duplicates = 0;
     // Keep batching, but fence every row of this ingest together: once one batch fails, the writer refuses its
     // later batches too. What is committed is always a prefix, and a replay fills its suffix in file order.
     const group = {};
-    const written = await Promise.allSettled(fresh.map(async record => deps.log.append(entryOf(record), group)));
+    const written = await Promise.allSettled(entries.map(async entry => deps.log.append(entry, group)));
     // The signal is this ingest's token. Late completions cannot checkpoint or publish state/proofs.
     if (signal.aborted) return timedOut();
     for (const write of written) {

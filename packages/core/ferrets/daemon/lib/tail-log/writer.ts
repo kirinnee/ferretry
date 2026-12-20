@@ -23,7 +23,7 @@ import {
 } from '@ferretry/kernel/worker-db';
 import { err, milliseconds, ok } from '@ferretry/std';
 import type { FerretId, RecordSourceKind, TailRecordKind, TailVersion } from '../../../contract/index.ts';
-import { MAX_BODY_BYTES } from './schema.ts';
+import { MAX_BODY_BYTES, bodyBytes } from './schema.ts';
 
 /** When a batch is written: the first of these reached. */
 export interface BatchLimits {
@@ -99,8 +99,6 @@ interface Pending {
 
 const failed = (message: string): DbFailure => ({ kind: 'failed', message });
 
-const sizeOf = (text: string): number => Buffer.byteLength(text, 'utf8');
-
 /** A new head row for a ferret seen for the first time; the epoch counts from 1 and the first record is version 1. */
 const OPEN_VIEW =
   "INSERT OR IGNORE INTO tail_view (ferret, epoch, v, registers, cursors, bytes) VALUES (?, 1, 0, '{}', '{}', 0)";
@@ -167,7 +165,7 @@ export function batchOf(entries: readonly TailEntry[]): {
   for (const entry of entries) {
     const { ferret } = entry;
     if (entry.newEpoch === true) statements.push({ sql: NEW_EPOCH, params: [ferret, ferret, entry.recordId] });
-    const size = sizeOf(entry.body);
+    const size = bodyBytes(entry.body);
     inserts.push(statements.length);
     statements.push({
       sql: INSERT_RECORD,
@@ -201,7 +199,7 @@ export function batchOf(entries: readonly TailEntry[]): {
       caller: SELF_CALLER,
       requestId: `tail-${requestDigest(ids).slice(0, 32)}`,
       digest: requestDigest(
-        entries.map(entry => [entry.ferret, entry.recordId, entry.sourceOffset, sizeOf(entry.body)]),
+        entries.map(entry => [entry.ferret, entry.recordId, entry.sourceOffset, bodyBytes(entry.body)]),
       ),
       result: JSON.stringify({ records: entries.length }),
     },
@@ -280,7 +278,7 @@ export function createTailLogWriter(deps: TailLogWriterDeps): TailLogWriter {
   return {
     append: (entry, group) => {
       if (stopped) return Promise.resolve(err(failed('the tail log is stopped')));
-      const size = sizeOf(entry.body);
+      const size = bodyBytes(entry.body);
       if (size > MAX_BODY_BYTES) return Promise.resolve(err({ kind: 'too-large', bytes: size, cap: MAX_BODY_BYTES }));
       return new Promise(settle => {
         queue.push({ entry, settle, group });
