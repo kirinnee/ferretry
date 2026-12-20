@@ -29,6 +29,7 @@ import { launchFlagsLoosen } from './launch-flags.ts';
 
 export * from './wire.ts';
 export type * from './link.ts';
+export type * from './protocol-route.ts';
 export { launchFlagsKept } from './launch-flags.ts';
 
 /** The harness key and plugin id. */
