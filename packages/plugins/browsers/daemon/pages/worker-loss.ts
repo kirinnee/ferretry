@@ -41,7 +41,8 @@ export class WorkerLoss {
     run.undriven = true;
     this.ports.settle(run);
     // Nobody can watch one that is not driven, so a screen is no reason to keep it any more. What else protects it is.
-    await this.recover(run).catch(() => this.endScreens(run));
+    await this.recover(run).catch(() => undefined);
+    if (run.undriven) this.endScreens(run);
     await this.ports.gate.reclaim(run, 'lost', { held: this.ports.held() });
   }
 

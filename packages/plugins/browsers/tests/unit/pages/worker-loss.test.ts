@@ -146,6 +146,31 @@ describe('a browser whose worker died', () => {
     should(made.service.overview()).match({ state: 'running' });
   });
 
+  it('ends its screens when the new worker dies too while it takes over, so none is left watching nothing', async () => {
+    const made = world();
+    await made.service.openPage('s1', 'app', { person: true });
+    const ends: number[] = [];
+    await made.service.attachViewer(
+      's1',
+      () => undefined,
+      end => void ends.push(end.code),
+      'admin',
+    );
+    const { location } = made.tabs.automation;
+    made.tabs.automation.location = async page => {
+      made.tabs.automation.location = location;
+      made.tabs.loseWorker();
+      return await location(page);
+    };
+
+    made.tabs.loseWorker();
+    await settled();
+
+    should(ends).deepEqual([1011]);
+    should(made.count('reattach')).equal(1);
+    should(made.service.overview()).match({ state: 'running' });
+  });
+
   it('is reclaimed when a screen was all that kept it and no worker starts (J-0130)', async () => {
     const made = world();
     await made.service.openPage('s1', 'app');
