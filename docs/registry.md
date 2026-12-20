@@ -1379,10 +1379,13 @@ ACTIVE in this session … the add button is too overloaded").
     3c-4)](#the-app-registries-3c-4)), or **Publish in a registry…**, which opens the Add to registry sheet. Once a registry
     here holds the item, **Publish in another registry…** too. Only for items this machine could share, never for what
     someone else's registry installed;
+  - **Share…**, for this machine's own items: **Send a copy** makes a download link; where a registry holds it,
+    **Invite** opens that registry's existing invitation. Neither choice gives access until the owner confirms it;
   - **Uninstall**, for registry installs only, with the same confirm ("Uninstall ‹item› from ‹place›?"). With several
     installs there is one per registry, "Uninstall (from ‹registry›)". The daemon removes exactly the files the install
     recorded and refuses one changed since, so a skill somebody wrote by hand never gets the item.
-- **Sharing a registry with people and its versions live in Sharing › My registries**, not on the row.
+- **Registry versions live in Sharing › My registries**. The row's Share choice can also open an invitation to a
+  registry that holds it; an invitation grants every item in that registry, which the choice says before opening it.
 - **Show details** (MCP) opens a few plain lines under the row from the inventory the list already read: what it runs
   or its address, where it is declared, its project, the harness, and which runtimes see it with their approval. The
   address has no query and the program no arguments by construction, and hidden characters are marked.
@@ -1543,8 +1546,8 @@ Four things the document follow still leaves, declared:
 
 > **PARTLY BUILT.** The libraries below (3f-1), the store Worker (3f-2) and the daemon's owner side (3f-4 and 3f-5,
 > [The daemon](#the-daemon-3f-4)) exist, and the daemon reports `registries.links.1`. The Worker is bound behind the
-> hosted relay (3f-3, merged at `f59c89df`; its relay deploy succeeded and `LINK_STORE` is bound), and no built-in app or CLI flow
-> exists yet (3f-6 is the installer, 3f-8 the app), though an authorized owner API client can mint a link. Whether the store answers is a separate operator runtime control (the
+> hosted relay (3f-3, merged at `f59c89df`; its relay deploy succeeded and `LINK_STORE` is bound). The app makes and manages
+> download links; opening and installing a download link, and a CLI flow, are still separate work. Whether the store answers is a separate operator runtime control (the
 > `available` and `serving` switches, [relay-protocol.md](relay-protocol.md#operator-routes-and-the-kill-switches)),
 > not a release. Where a
 > sentence says "the store", it means the link store of [relay-protocol.md](relay-protocol.md), a Worker of its own
@@ -1672,7 +1675,9 @@ could Copy would read a public link's key.
 relay advertisement names), `{ "url": "https://…" }` (a self-hosted store; links then carry `s=`) or
 `{ "enabled": false }`. The daemon signs only for the **host of the origin it discovered or was configured with**; the
 client uses `redirect: "error"`, `cache: "no-store"` and a 20 s timeout, and reports no store body: a closed refusal
-code, or `unreachable`. Nothing is deployed by this slice; 3f-3 (merged) bound the Worker behind the hosted relay. **On the 5.0 branch the daemon cannot reach any store yet: see the first declared gap, "Link fetches fail closed".**
+code, or `unreachable`. The manifest declares the `link-store` network resolver and the daemon supplies its hosts from
+the configured, discovered and remembered stores; the kernel applies that resolver to every fetch. 3f-3 (merged)
+bound the Worker behind the hosted relay. Runtime availability is reported before the app asks for a preview.
 
 **Mint**, in this order: locate the store → daemon identity → quota (50 live) → `linkSubject` (the item frozen as a
 shared item, **kept only after the upload succeeds**) → digest check against the preview → sign and envelope → seal the
@@ -1740,13 +1745,24 @@ the list sentence says how many are stranded. Turning one off remains the slow r
 route answers `409 version_linked`. `usedBy.linkIds` on the item's versions lists those links. The retire check sees a
 version whose link is still `pending`, so a Mint cannot race a retire either.
 
-**Reported.** The feature `registries.links.1` is reported by the daemon (`NOT_YET_REPORTED` is empty). There is no built-in app
-or CLI flow for links yet (3f-6 is the installer, 3f-8 the app). The Worker is bound behind the hosted relay (`LINK_STORE` in `packages/plugins/connections/worker/wrangler.hosted.json`); the operator `available` and
-`serving` switches are a separate runtime control that can still turn the store off. **The daemon side cannot use it on the 5.0 branch** (declared gap "Link fetches fail closed" below).
+**Reported.** The feature `registries.links.1` is reported by the daemon (`NOT_YET_REPORTED` is empty). The app's Share
+choice on an owned skill or MCP item offers **Send a copy** and, where it belongs to a registry, the existing invitation.
+A registry's Share offers only an invitation: a whole registry cannot be a public download. Send a copy previews every
+file and command, secret names and warnings, the encrypted size and store, then asks who can open it and how long.
+**Opens once** defaults to one day and means the first holder, not a named recipient; **Anyone with the link** has its
+own expiry choices and optional maximum opens. **Never ends** has a separate warning. The carrier keeps the mint's
+fresh `share-link` passkey confirmation. The result holds the address only while open, draws its QR locally, and offers
+Copy plus the system share sheet where supported. A one-time address cannot be recovered after closing.
+
+Sharing › My registries also lists **Your links**: state, kind, version, opens (fetches, not installs), end time and cap.
+Public live addresses are copied only on an explicit press; End now confirms that new opens stop while existing
+copies stay. The list holds no address. Opening and installing download links and their CLI flow remain unbuilt.
+The Worker is bound behind the hosted relay (`LINK_STORE` in `packages/plugins/connections/worker/wrangler.hosted.json`);
+the operator `available` and `serving` switches are separate runtime controls that can still turn the store off.
 
 **Built in 3f-4 and left to later slices:**
 
-- 3f-6 (the installer), 3f-7 and 3f-8 (the app). (3f-3, the Worker binding, merged at `f59c89df` and its relay deploy succeeded with `LINK_STORE` bound.)
+- Download-link opening and installation; app controls for moving or changing existing public links; CLI flows.
 - Preview returns no `matches`, and it needs no summary, so a skill that needs one is `source_refused` at preview.
   `link_kind_unsupported` is unreachable today. A stored link carries the item's name and kind.
 - **A new item whose upload answer never came is never kept**, so its `pending` public link reconciles to `ended`
@@ -1758,12 +1774,6 @@ or CLI flow for links yet (3f-6 is the installer, 3f-8 the app). The Worker is b
 
 ### Declared gaps
 
-- **Link fetches fail closed (5.0 branch).** The registries manifest still carries the link-store network entry as a to-do
-  (`packages/plugins/registry/manifest.ts`: `permissions: { network: [{ resolver: 'link-store' }] }` and the half's
-  `resolvers['link-store']` wait for the kernel's `ResolverEntry`). Until that is built, `kernel.fetch` refuses every
-  link-store host, so **making, refreshing or deleting a download link fails closed** and nothing is sent. This is a
-  declared GAP, stated here so no reader takes the Worker being deployed to mean links work; the fix is not part of the
-  docs change that wrote this line.
 - **A link cannot be recalled from what was already downloaded.** Turning it off stops new fetches; a copy already
   fetched stays with whoever has it.
 - **A malicious store can withhold or replay until `notAfter`.** It cannot read or alter an item (it holds no key and
@@ -1839,4 +1849,4 @@ What this does **not** protect against, said plainly (more in design §4.8):
 | **0. The contract**: items, manifests, files, canonical JSON, signing and checking, the review, the warnings | **Built.**                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | **1. Signed registry files**: make registries, export a file, install it on another machine with the review  | **Built**: the publisher side (`fy registry`, the owner routes, the `sharing` capability), the installer side (`fy registry install`, the install routes, a passkey per install), and the app screens (Add to registry, Sharing › My registries, Install from a file). The next phase is 2 (members, live), once decided.                                                                                                                                                                                                                                                                                                                                                                                |
 | **2. Members, live**: shares and codes, joining, member passkeys, the member route table, revoke             | **2a contract written** ([Members](#members-phase-2), relay-protocol §14 "Member sessions"). **2b-1 built**: shares, members, the owner routes and `fy registry share` / `fy member` ([Built in 2b-1](#built-in-2b-1-shares-and-members-on-the-publisher)). **2b-2 built**: relay `join`/`member` records, the member route table, member passkeys, closing sessions on revoke ([Built in 2b-2](#built-in-2b-2-join-and-member-sessions-on-the-publisher)). **2c built**: the app for owners and members ([Built in 2c](#built-in-2c-the-app-for-members)). **2d built**: the end-to-end test of join, passkey, install, join again and revoke in Chromium (`tests/e2e/registries-members.e2e.test.ts`). |
-| 3–7. The offline library, public registries, revoke clean-up, hosted artifacts, passkey-locked ones          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), no Worker deploy or app yet.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
+| 3–7. The offline library, public registries, revoke clean-up, hosted artifacts, passkey-locked ones          | Designed ([design/catalogs.md](design/catalogs.md) §6), not started. **Download links (3f)**: the daemon side is built ([The daemon](#the-daemon-3f-4)), the Worker is bound behind the hosted relay and the owner app makes and manages links; download opening and installation remain unbuilt.                                                                                                                                                                                                                                                                                                                                                                                                        |

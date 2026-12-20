@@ -19,7 +19,8 @@ const seen = window as unknown as { __registryReads: (false | null)[] };
 seen.__registryReads = [];
 
 const client = {
-  request: async (_path: string, _schema: unknown, init?: { quiet?: false }) => {
+  request: async (path: string, _schema: unknown, init?: { quiet?: false }) => {
+    if (path === '/v1/registry-links') return { links: [], max: 50 };
     const pressed = init?.quiet === false;
     seen.__registryReads.push(pressed ? false : null);
     if (!pressed) throw new DaemonCallError(500, 'unreadable', 'This machine did not answer the list of registries.');
