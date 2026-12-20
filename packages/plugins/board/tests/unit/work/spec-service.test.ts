@@ -1018,6 +1018,15 @@ describe('a task not started from a topic is put on its project’s one standing
     await own.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
     should(stored(own, F1).work?.topic).eql({ ferret: 'lead', id: 'A9' });
 
+    const down = workWorld([owned(record)], { standingTopics: 'throws' });
+    await down.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
+    should(down.raised.approvals).have.length(0);
+    should(stored(down, F1).work?.topic).equal(undefined);
+
+    const raced = workWorld([owned(record)], { standingTopics: 'raced' });
+    await raced.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
+    should(stored(raced, F1).work?.topic).eql({ ferret: 'lead', id: 'A9' });
+
     const none = workWorld([owned(record)]);
     await none.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
     should(none.raised.approvals).have.length(0);

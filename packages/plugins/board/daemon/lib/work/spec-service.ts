@@ -674,29 +674,28 @@ export class SpecService {
   private async putOnStandingTopic(task: Task, caller: BoardCaller): Promise<boolean> {
     try {
       const top = await this.topTask(task);
-      if (top.work === undefined) return false;
-      if (top.work.topic !== undefined) return true;
-      const standing = await this.topics.standing(top.projectId);
+      const standing = top.work === undefined ? undefined : await this.topics.standing(top.projectId);
       if (standing === undefined) return false;
       const actor = await this.ports.actorOf(caller);
       let attached = false;
       await this.host.write(top.id, async current => {
-        if (current?.work === undefined || current.work.topic !== undefined) {
-          attached = current?.work?.topic !== undefined;
-          return { task: null, result: undefined };
-        }
-        attached = true;
+        // The row this write holds decides: a topic that arrived meanwhile stays, and counts as put on one.
+        const held = current?.work;
+        attached = held !== undefined;
         return {
-          task: this.ports.valid(
-            withEvent(
-              { ...current, work: { ...current.work, topic: standing } },
-              {
-                type: 'note',
-                text: 'put on the project’s approvals topic: it was not started from a topic of its own',
-              },
-              { now: this.ports.clock.now(), actor },
-            ),
-          ),
+          task:
+            current === undefined || held === undefined || held.topic !== undefined
+              ? null
+              : this.ports.valid(
+                  withEvent(
+                    { ...current, work: { ...held, topic: standing } },
+                    {
+                      type: 'note',
+                      text: 'put on the project’s approvals topic: it was not started from a topic of its own',
+                    },
+                    { now: this.ports.clock.now(), actor },
+                  ),
+                ),
           result: undefined,
         };
       });

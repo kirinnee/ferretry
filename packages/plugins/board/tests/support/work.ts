@@ -48,7 +48,7 @@ export const workWorld = (
     /** The first withdrawal of an ask is lost (the process ended after the write, before its follow-up). */
     readonly firstWithdrawalLost?: boolean;
     /** The build has topics: a task with none is put on its project's ONE standing approvals topic. */
-    readonly standingTopics?: boolean;
+    readonly standingTopics?: boolean | 'throws' | 'raced';
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
   } = {},
@@ -104,6 +104,14 @@ export const workWorld = (
     fieldsOf: async topic => options.topics?.[topic.id],
     // A build with standing topics makes ONE per project and hands the same one back.
     standing: async project => {
+      if (options.standingTopics === 'throws') throw new Error('asks is down');
+      if (options.standingTopics === 'raced') {
+        // Another writer put the task on a topic of its own between the read and this write.
+        for (const [id, task] of store.cards)
+          if (task.work !== undefined && task.work.topic === undefined)
+            store.cards.set(id, { ...task, work: { ...task.work, topic: { ferret: 'lead', id: 'A9' } } });
+        return { ferret: 'board', id: 'A900' };
+      }
       if (options.standingTopics !== true) return undefined;
       if (!standingMade.includes(project)) standingMade.push(project);
       return { ferret: 'board', id: `A${String(900 + standingMade.indexOf(project))}` };
