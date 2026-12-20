@@ -28,6 +28,31 @@ export const ClientHalfSchema = z.strictObject({
 });
 export type ClientHalf = z.infer<typeof ClientHalfSchema>;
 
+/** A route or socket key as a manifest declares it (`GET /v1/board/:boardId`). */
+export const RouteKeySchema = z
+  .string()
+  .max(300)
+  .regex(/^(?:GET|POST|PUT|PATCH|DELETE|HEAD|OPTIONS) \/\S*$/u);
+
+/**
+ * THE CLIENT-CAPABILITY DESCRIPTOR: what one built-in package declares, at the version THIS daemon runs, for a client half
+ * to reach. An app built before that version has no manifest for it; this is inside the signed list, so the app can open
+ * the declared bridges to the fetched half and nothing else.
+ *
+ * Each package lists only its OWN keys. A half's authority is its own package's keys plus those of every id in
+ * `consumes`, each read from that id's entry in the same list; an id the list does not describe means no bridge at all.
+ * It grants nothing on the daemon, which still checks the device's grants on every call. An added plugin never carries one.
+ */
+export const ClientBridgesSchema = z.strictObject({
+  /** The packages whose contracts this package consumes, by id. */
+  consumes: z.array(PluginHostIdSchema).max(200),
+  routes: z.array(RouteKeySchema).max(1000),
+  sockets: z.array(RouteKeySchema).max(100),
+  /** Names of the events it publishes or subscribes to. */
+  events: z.array(z.string().min(1).max(128)).max(200),
+});
+export type ClientBridges = z.infer<typeof ClientBridgesSchema>;
+
 export const PluginListEntrySchema = z.strictObject({
   id: PluginHostIdSchema,
   version: z.string().min(1).max(64),
@@ -38,6 +63,8 @@ export const PluginListEntrySchema = z.strictObject({
   state: PluginStateSchema,
   reason: z.string().min(1).max(500).optional(),
   client: ClientHalfSchema.optional(),
+  /** Built-in packages only; absent for an added plugin, and for one this daemon cannot describe. */
+  bridges: ClientBridgesSchema.optional(),
 });
 export type PluginListEntry = z.infer<typeof PluginListEntrySchema>;
 

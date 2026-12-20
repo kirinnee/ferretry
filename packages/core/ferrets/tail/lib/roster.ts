@@ -2,38 +2,64 @@
  * WHICH FERRETS HAVE A TAIL, and which transcript file each one writes: the daemon's answer to the Tail host. It reads the
  * ferret registry and asks each ferret's harness for the file it proves (`transcriptStamp`), so Ferrets opens no transcript
  * path of its own. The answer is kept so the supervisor can read it at once; a ferret whose harness has proved no file yet
- * has no tail yet and is looked at again on the next `refresh`.
+ * has no tail yet and is looked at again on every tick.
+ *
+ * THE COST OF LOOKING. A look is one stat through the harness's pinned root (2-4 ms, a sweep of 300 ferrets 560-1270 ms), and
+ * a ferret's file almost never moves, so nothing looks at every ferret every 5 s. A look happens when something about ONE ferret
+ * changed (`refreshFerret`: it started, stopped, was handed a message), and the 5 s `tick` looks only at the ferrets that have no
+ * proven file yet, those a change touched in the last {@link HOT_MS} (a new transcript after `/clear` or a resume shows up a
+ * moment after the message that caused it), and a rotating slice of the rest so that each is seen at least once a minute.
  */
 import type { Cancel } from '@ferretry/kernel/contract';
 import type { RosterItem } from './supervisor.ts';
+
+/** How long a ferret a change touched is looked at on every tick (the harness proves a new file a moment after the message). */
+export const HOT_MS = 15_000;
+/** The ticks (5 s each) in which every ferret is seen at least once, whatever changed: a minute. */
+export const ROTATION_TICKS = 12;
 
 export interface RosterSource {
   /** Every ferret that is not stopped, with the harness it runs. */
   live(): readonly { readonly ferretId: string; readonly harness: string | undefined }[];
   /** The transcript file the ferret's harness proves right now, or `undefined`. Never rejects. */
   transcript(ferretId: string): Promise<string | undefined>;
+  /** The time now, in milliseconds (the clock the daemon runs on). */
+  nowMs(): number;
 }
 
 export interface TailRoster {
   list(): readonly RosterItem[];
   onChange(listener: () => void): Cancel;
-  /** Looks at every live ferret again (a ferret started, stopped, or its harness wrote a new file). */
+  /** Looks at every live ferret again: for a start, or to be sure. Costs one look per live ferret. */
   refresh(): Promise<void>;
+  /** Looks at this one ferret now (it started, stopped, was handed a message) and keeps looking at it every tick for {@link HOT_MS}. */
+  refreshFerret(ferretId: string): Promise<void>;
+  /** The 5 s look: ferrets with no proven file, ferrets a change touched lately, and the next slice of the rest. */
+  tick(): Promise<void>;
 }
 
 export function createTailRoster(source: RosterSource): TailRoster {
   let items: readonly RosterItem[] = [];
   const listeners = new Set<() => void>();
   let signature = '[]';
-  let running: Promise<void> | undefined;
-  let again = false;
+  /** What each ferret's harness last proved (`undefined`: nothing yet). */
+  const proved = new Map<string, string | undefined>();
+  /** Until when a ferret is looked at on every tick. */
+  const hotUntil = new Map<string, number>();
+  let cursor = 0;
+  let chain: Promise<void> = Promise.resolve();
+  let fullQueued: Promise<void> | undefined;
+  const queued = new Set<string>();
 
-  const pass = async (): Promise<void> => {
+  const publish = (): void => {
+    const live = source.live();
+    const liveIds = new Set(live.map(ferret => ferret.ferretId));
+    for (const id of [...proved.keys()]) if (!liveIds.has(id)) proved.delete(id);
+    for (const id of [...hotUntil.keys()]) if (!liveIds.has(id)) hotUntil.delete(id);
     const next: RosterItem[] = [];
-    for (const { ferretId, harness } of source.live()) {
-      if (harness === undefined) continue;
-      const file = await source.transcript(ferretId).catch(() => undefined);
-      if (file !== undefined) next.push({ ferretId, harness, file });
+    for (const { ferretId, harness } of live) {
+      const file = proved.get(ferretId);
+      if (harness !== undefined && file !== undefined) next.push({ ferretId, harness, file });
     }
     const moved = JSON.stringify(next);
     if (moved === signature) return;
@@ -46,6 +72,23 @@ export function createTailRoster(source: RosterSource): TailRoster {
         // The other listeners still hear the change.
       }
   };
+  /** Looks at these ferrets, one at a time, then says what changed. */
+  const look = async (ids: readonly string[]): Promise<void> => {
+    const harnessOf = new Map(source.live().map(ferret => [ferret.ferretId, ferret.harness]));
+    for (const id of ids) {
+      if (harnessOf.get(id) === undefined) {
+        proved.delete(id);
+        continue;
+      }
+      proved.set(id, await source.transcript(id).catch(() => undefined));
+    }
+    publish();
+  };
+  /** Jobs run one at a time, in the order they were asked. */
+  const serial = (job: () => Promise<void>): Promise<void> => {
+    chain = chain.then(job, job);
+    return chain;
+  };
 
   return {
     list: () => items,
@@ -53,19 +96,37 @@ export function createTailRoster(source: RosterSource): TailRoster {
       listeners.add(listener);
       return () => void listeners.delete(listener);
     },
-    // One pass at a time; a refresh asked for during a pass runs once more after it, so no change is missed.
-    refresh: async () => {
-      if (running !== undefined) {
-        again = true;
-        return await running;
-      }
-      do {
-        again = false;
-        running = pass().finally(() => {
-          running = undefined;
-        });
-        await running;
-      } while (again);
+    // One pass at a time; one asked for while another waits is that one (it reads the live list when it runs, so no change is missed).
+    refresh: () => {
+      fullQueued ??= serial(async () => {
+        fullQueued = undefined;
+        await look(source.live().map(ferret => ferret.ferretId));
+      });
+      return fullQueued;
     },
+    refreshFerret: ferretId => {
+      hotUntil.set(ferretId, source.nowMs() + HOT_MS);
+      queued.add(ferretId);
+      return serial(async () => {
+        const ids = [...queued];
+        queued.clear();
+        if (ids.length > 0) await look(ids);
+      });
+    },
+    tick: () =>
+      serial(async () => {
+        const now = source.nowMs();
+        const live = source.live().map(ferret => ferret.ferretId);
+        const chosen = new Set(live.filter(id => proved.get(id) === undefined || (hotUntil.get(id) ?? 0) > now));
+        // The rotation walks the whole live list in order, a twelfth of it a tick, so each ferret is seen once a minute.
+        const all = [...live].sort();
+        const size = Math.ceil(all.length / ROTATION_TICKS);
+        for (let at = 0; at < size; at += 1) {
+          const id = all[(cursor + at) % all.length];
+          if (id !== undefined) chosen.add(id);
+        }
+        cursor = all.length === 0 ? 0 : (cursor + size) % all.length;
+        await look([...chosen]);
+      }),
   };
 }

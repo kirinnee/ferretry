@@ -49,7 +49,7 @@ const device: Credential = { tokenClass: 'device', principal: { holder: 'fy_devi
 describe('the device routes', () => {
   test('GET /v1/devices lists every phone with the worker it is on and whether a screen of it is open', async () => {
     const { routes } = await routed();
-    const answer = body(await routes['GET /v1/devices']()) as {
+    const answer = body(await routes['GET /v1/devices'](call({}))) as {
       phones: { id: string; open: boolean; worker: string }[];
     };
     expect(answer.phones.map(p => [p.worker, p.id, p.open])).toEqual([['w1', 'p0', false]]);
@@ -90,6 +90,28 @@ describe('the device routes', () => {
       routes['POST /v1/devices/:worker/:phone/control'](call(phone0, { act: 'explode' }, device)),
     ).rejects.toThrow();
     expect(audited).toHaveLength(2);
+  });
+
+  test('the list tells only the device that took a phone over that it holds it, and a second device cannot take it or hand it back', async () => {
+    const { routes, w, open } = await routed();
+    await open(w, 'p0');
+    const other: Credential = { tokenClass: 'device', principal: { holder: 'fy_device_id_y' } };
+    const control = (act: string, as: Credential) =>
+      routes['POST /v1/devices/:worker/:phone/control'](call(phone0, { act }, as));
+    const held = async (as: Credential) =>
+      (body(await routes['GET /v1/devices'](call({}, undefined, as))) as { phones: { heldByYou: boolean }[] }).phones[0]
+        ?.heldByYou;
+    await control('take-over', device);
+    expect([await held(device), await held(other)]).toEqual([true, false]);
+    for (const act of ['take-over', 'hand-back']) {
+      const refused = await refusal(control(act, other));
+      expect([refused.status, refused.code]).toEqual([
+        PHONE_REFUSALS.heldByOther.status,
+        PHONE_REFUSALS.heldByOther.code,
+      ]);
+    }
+    await control('hand-back', device);
+    expect([await held(device), await held(other)]).toEqual([false, false]);
   });
 
   test('the tree is read inside one redaction scope: a secret on the phone’s screen is masked in its labels', async () => {

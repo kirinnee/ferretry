@@ -145,6 +145,8 @@ export interface WardenDetectOptions {
   readonly susThinkingSeconds: number;
   /** Sus: a continuous subprocess episode this long (seconds). */
   readonly susSubprocessSeconds: number;
+  /** How loaded the host is (`loadFactor` in `sus.ts`): the sus thresholds are stretched by it. Absent: 1. */
+  readonly loadFactor?: number;
 }
 
 /** When an open-ended declared wait is force-woken by the daemon. Single
@@ -394,6 +396,7 @@ export function detectAnomalies(
       for (const finding of susFindings(ledger, nowMs, {
         susThinkingSeconds: options.susThinkingSeconds,
         susSubprocessSeconds: options.susSubprocessSeconds,
+        ...(options.loadFactor === undefined ? {} : { loadFactor: options.loadFactor }),
         tickSeconds: config.intervalSeconds,
         anchorMs: susAnchorMs(state.startedAt, view.observedSince),
         ...(state.turnState === undefined ? {} : { turnState: state.turnState }),

@@ -48,6 +48,9 @@ export function antigravityLoginEnded(visible: string): string | undefined {
   return undefined;
 }
 
+/** Whether any of these screen lines is one of agy's question panels (a file edit, a file creation, a y/n): the frame is then not an idle prompt. */
+export const antigravityAsking = (lines: readonly string[]): boolean => lines.some(line => QUESTION.test(line));
+
 /**
  * Best effort from agy's DOCUMENTED prompt box (antigravity.google/docs/cli/prompting, `modes`): a sticky panel drawn between
  * two horizontal rules whose first row starts `> `, with the status line below it. No real screen was captured (the CLI needs
@@ -72,7 +75,7 @@ function readPromptBox({
   cursorY,
 }: Parameters<HarnessScreenReader['read']>[0]): HarnessScreenReading {
   const lines = visible.replaceAll('\r\n', '\n').split('\n');
-  if (lines.some(line => QUESTION.test(line))) return UNKNOWN;
+  if (antigravityAsking(lines)) return UNKNOWN;
   const closing = lines.findLastIndex(line => RULE.test(line));
   const opening = closing < 1 ? -1 : lines.findLastIndex((line, index) => index < closing && RULE.test(line));
   if (opening < 0 || closing - opening < 2) return UNKNOWN;
