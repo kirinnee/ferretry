@@ -26,7 +26,8 @@
  *    while locked (rule: another voice never stops the ferret's work, and the person's own stop always does): the page cuts the reply
  *    AUDIO (item 4) and nothing more, whatever the verdict (none, `me`, `unsure`, `other`), so a verdict that is late, stale or for a
  *    turn that has since ended can never stop work. The machine's judge owns it: a bare stop vouched at the bare-stop score goes as
- *    stop-and-wait, sent as a SEND-NOW so it ends the active turn at once (`ownsWorkStop`; `daemon/lib/stream/conversation-send.ts`).
+ *    stop-and-wait, sent as a SEND-NOW so it ends the active turn at once, but ONLY when a speaker reading vouches for it (`ownsWorkStop`; `SpeakerGate.vouchesStop`;
+ *    `daemon/lib/stream/conversation-send.ts`): an unverified stop goes plain and never interrupts, and with the lock not `locked` the page's own interrupt is the only one.
  *    A SENTENCE with a stop word ("Stop, use the other file") is speech and speech wins, so it is not item 6's: the page interrupts the
  *    work for it exactly as it did before the lock (items 4 and 5 still keep another voice's turn out). Not locked: as before the lock.
  * The turn a verdict belongs to is the snapshot's `turn`, numbered as `barge-confirm`'s `began` is.

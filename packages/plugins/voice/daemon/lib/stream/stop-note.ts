@@ -9,6 +9,8 @@ export class StopNote {
   private hushed = false;
   /** The waiting note goes alone with the instruction to wait (a spoken bare stop; a mute or a tap does not). */
   private waits = false;
+  /** The stop that waits is VOUCHED by a reading of the speaker (`SpeakerGate.vouchesStop`): only then may its send end the ferret's active turn (a send-now). */
+  private vouched = false;
   /** The turn last dropped as a bare stop: a cut the page names it in is that stop's own (never a later tap's, which names none). */
   private turn: number | undefined;
   /** The stop the machine's own send has taken (in flight): given back when that send fails, gone once words went out or another stop came. */
@@ -28,6 +30,11 @@ export class StopNote {
     return this.waits;
   }
 
+  /** Whether the stop owed or waiting is vouched by a speaker reading: the ONE predicate a work-stop send asks before it picks `now`. */
+  get vouchedStop(): boolean {
+    return this.vouched;
+  }
+
   /** A turn is over (sent, dropped, cancelled or failed; never a held one): a hush in it never makes a LATER turn's bare stop a stop. */
   turnOver(): void {
     this.hushed = false;
@@ -39,9 +46,10 @@ export class StopNote {
    * so the page's cut of the reply's audio sends a plain cut note and no stop and wait. `idle`: a bare stop with nothing playing (never
    * dropped, so its own turn carries it) is theirs too: it goes as the stop-and-wait message, not as the words.
    */
-  stopped(turn: number, callers: boolean, noteWaits: boolean, idle = false): void {
+  stopped(turn: number, callers: boolean, noteWaits: boolean, idle = false, vouched = false): void {
     if (idle) this.hushed = true;
     if (!callers) return;
+    this.vouched = vouched;
     this.turn = turn;
     this.taken = undefined;
     this.waits = noteWaits;
@@ -89,6 +97,7 @@ export class StopNote {
       return owed;
     }
     this.waits = false;
+    this.vouched = false;
     this.turn = undefined;
     this.taken = undefined;
     return undefined;

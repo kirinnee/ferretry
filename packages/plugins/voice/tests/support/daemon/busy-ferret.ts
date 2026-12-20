@@ -24,6 +24,13 @@ export function busyFerret() {
   return {
     conversation,
     state,
+    /** The PAGE's own interrupt of the ferret's work (`interruptWork`): ends the active turn, once, like a send-now does. */
+    interrupt: (): void => {
+      if (state.active) {
+        state.active = false;
+        state.interrupts += 1;
+      }
+    },
     /** The ferret starts a turn of work. */
     work: (): void => {
       state.active = true;

@@ -78,12 +78,19 @@ const lap = (from: number, to: number): number => Math.max(0, Math.round(to - fr
 
 export class Deliverer {
   private readonly sentTurns = new Set<number>();
+  /** The turn whose stop word a speaker reading vouches for while the lock is locked (`SpeakerGate.vouchesStop`): the only turn whose send may be a send-now. */
+  private vouchedTurn: number | undefined;
   private readonly stop: StopNote;
   private readonly alone: StopAlone;
 
   constructor(private readonly host: DeliverHost) {
     this.stop = new StopNote(host.out, host.idle);
     this.alone = new StopAlone(host, this.stop);
+  }
+
+  /** Whether a speaker reading vouches for turn `turn`'s stop while the lock is locked (asked once, when the turn ends, before the lock judges it). */
+  vouch(turn: number, vouched: boolean): void {
+    this.vouchedTurn = vouched ? turn : undefined;
   }
 
   async deliver(text: string, turn: number, marks?: TurnMarks): Promise<void> {
@@ -134,10 +141,12 @@ export class Deliverer {
     let result: SendResult;
     const sendStartMs = parts.clock.nowMs();
     try {
-      // A turn that is only a stop word, here because the lock vouched for it (or none runs), is the person stopping the ferret: it
-      // ends the ferret's turn NOW, whether it goes as the stop-and-wait instruction or as the words ("Wait."). A sentence is not asked
-      // to: the page stops the work for it (speech wins), and it queues behind nothing the person did not choose.
-      result = await parts.send(ferretId, message, sendId, isStopWordOnly(text) ? { now: true } : undefined);
+      // THE ONE PREDICATE for a send-now (here, in StopAlone and in noteSoon): the lock is `locked` (so the page does NOT interrupt the work,
+      // or the work would be stopped twice) AND the stop is vouched by an actual speaker reading. A stop word alone that is both ends the
+      // ferret's turn NOW, whether it goes as the stop-and-wait instruction or as the words ("Wait."). Anything else (a sentence, lock off,
+      // learning, unavailable, no reading, a score under the bar) goes plain exactly as before: the page stopped the work, or nobody did.
+      const now = isStopWordOnly(text) && this.vouchedTurn === turn;
+      result = await parts.send(ferretId, message, sendId, now ? { now: true } : undefined);
     } catch {
       result = { ok: false, code: 'send_refused' };
     }
@@ -189,8 +198,8 @@ export class Deliverer {
   }
 
   /** Turn `turn` was a bare stop over the reply (or `idle`: nothing playing): any stop may cut the AUDIO, only one the lock vouches for (`callers`) stops the WORK ({@link StopNote.stopped}). */
-  bareStopped(turn: number, callers: boolean, idle = false): void {
-    this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined, idle);
+  bareStopped(turn: number, callers: boolean, idle = false, vouched = false): void {
+    this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined, idle, vouched);
     if (callers) this.alone.arm(turn); // the page cuts for it, or the machine sends the stop itself
   }
 
@@ -227,12 +236,13 @@ export class Deliverer {
       if (sending === undefined) return;
       const { text, n } = sending.note;
       const waits = this.stop.waitsToGo;
+      const vouchedWait = this.stop.vouchedStop;
       void parts
         .send(
           ferretId,
           waits ? formatCutOnlyTurn(text) : text,
           `${parts.streamId}:heard:${n}`,
-          waits ? { now: true } : undefined,
+          waits && vouchedWait ? { now: true } : undefined,
         )
         .catch(() => undefined)
         .then(sent => {

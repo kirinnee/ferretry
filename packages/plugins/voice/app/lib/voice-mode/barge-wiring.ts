@@ -169,8 +169,10 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   /** Words that may count (not the reply's echo, and, while the lock is on, the person's or too short to tell apart): decide. */
   const deliver = (turn: number, text: string): void => {
     act(confirm.words(turn, text), turn);
-    // A turn another voice opened never interrupts the work from here, whoever it moved to, and while the lock is locked no stop word
-    // does: the WORK stop for a stop word is the machine's judge (stop-and-wait); the page only cut the reply above.
+    // A turn another voice opened never interrupts the work from here, whoever it moved to, and while the lock is locked a BARE stop
+    // word (a stop word alone, or under two real words) does not either: its WORK stop is the machine's judge (stop-and-wait, sent
+    // now only when a speaker reading vouches for it); the page only cut the reply above. A SENTENCE with a stop word is speech and
+    // speech wins: it still reaches speech-wins here.
     if (!speaker.everOther(turn) && !speaker.ownsWorkStop(text)) wins.words(turn, text);
   };
   return {
