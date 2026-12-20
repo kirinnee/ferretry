@@ -6,7 +6,8 @@ import { hasRealTurn, type Json, recordMover, sourceFolders } from '../../lib/ha
 import { type ClaudeCore, claudeHome, type Serves } from './core.ts';
 import { includesSubagent, type Line, linesOf, MAX_FORK_BYTES, sourceBytes } from './fork.ts';
 import { historyPart } from './history.ts';
-import { ensureHome, poolHistory, requirePrivateChain } from './home.ts';
+import { requirePrivateChain } from '../../lib/harness/home-files.ts';
+import { ensureHome, poolHistory } from './home.ts';
 import { resolveTranscriptFile } from './transcript.ts';
 
 /**

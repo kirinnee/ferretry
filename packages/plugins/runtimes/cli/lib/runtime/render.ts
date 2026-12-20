@@ -39,6 +39,9 @@ export function renderStack(stack: StackView): string[] {
 /** How its replies are talked to: what runs now, what was asked for, and the plain line when there is nothing to switch. */
 const repliesLine = (channel: ChannelView): string => {
   if (channel.replies.control === 'line') return `Replies: ${channel.replies.line}`;
+  // A conditional default is not "Live (default)": the launch has a gate the view cannot see, so say the condition.
+  if (channel.asked === 'default' && channel.replies.defaultCondition !== undefined)
+    return `Replies: default — ${channel.replies.defaultCondition}`;
   const now = channel.resolved === 'protocol' ? 'Live' : 'Normal';
   const asked = channel.asked === 'default' ? 'default' : `set to ${channel.asked}`;
   return `Replies: ${now} (${asked})${channel.why === undefined ? '' : ` — ${channel.why}`}`;
