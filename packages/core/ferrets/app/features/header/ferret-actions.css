@@ -371,11 +371,11 @@
   color: var(--syn-deletion, var(--err));
 }
 
-/* The toast an Actions form leaves behind: centred above the composer, clear of a phone's home bar. */
+/* The toast an Actions form leaves behind: centred above the composer, clear of a phone's home bar. It is drawn in `document.body` (a `Floating` portal), outside the shell's frame, so what lifts it is read from the DOCUMENT: with the phone's Bottom bar the bar publishes its own height as `--bottom-nav-h` on the root (it already pays the home inset), and the toast rises by it, clearing the bar and a bar of keys above it (the terminal's), never covering a key. With no Bottom bar nothing is published and the home inset is what lifts it. */
 .fy-action-toast {
   position: fixed;
   z-index: 40;
-  bottom: calc(96px + var(--safe-bottom));
+  bottom: calc(96px + var(--bottom-nav-h, var(--safe-bottom)));
   left: 50%;
   display: flex;
   align-items: center;
@@ -391,10 +391,6 @@
   font-family: var(--font-ui);
   font-size: var(--text-sm);
   transform: translateX(-50%);
-}
-/* With the phone's Bottom bar the bar sits under the page, so the toast rises by the bar's own height (`--bottom-nav-h`, published by the bar; it already pays the home inset): it clears the bar and a bar of keys above it (the terminal's), never covering a key. */
-.fy-frame--nav-bottom .fy-action-toast {
-  bottom: calc(96px + var(--bottom-nav-h, 0px));
 }
 .fy-action-toast__text {
   margin: 0;
