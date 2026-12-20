@@ -8,6 +8,7 @@ export * from './control-wire.ts';
 export * from './delivery.ts';
 export * from './feed.ts';
 export * from './link.ts';
+export * from './record-fields.ts';
 export * from './registers.ts';
 export * from './send.ts';
 export * from './send-wire.ts';

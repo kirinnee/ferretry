@@ -182,8 +182,8 @@ describe('a record too large to mask whole (review of part 2)', () => {
     expect((await runtime.ingest(input)).ok).toBe(true);
     expect((await runtime.ingest(input)).ok).toBe(true);
     expect(entries.map(entry => entry.recordId)).toEqual(['r1', 'r2']);
-    const first = JSON.parse(entries[0]?.body ?? '{}') as { text: string; source?: { length: number } };
-    expect(first.source?.length).toBe(big.length);
+    const first = JSON.parse(entries[0]?.body ?? '{}') as { text: string; clipped?: number };
+    expect(first.clipped).toBe(big.length);
     expect(first.text.length).toBeLessThan(MASK_CUT_BYTES);
     expect(first.text).not.toContain('sk-live');
     expect(entries[0]?.body).not.toContain(SECRET);
@@ -209,8 +209,8 @@ describe('a record too large to mask whole (review of part 2)', () => {
       output({ records: [{ recordId: 'r1', kind: 'assistant-text', text }] }),
     );
     expect((await runtime.ingest(input)).ok).toBe(true);
-    const stored = JSON.parse(entries[0]?.body ?? '{}') as { text: string; source?: { length: number } };
-    expect(stored.source?.length).toBe(text.length);
+    const stored = JSON.parse(entries[0]?.body ?? '{}') as { text: string; clipped?: number };
+    expect(stored.clipped).toBe(text.length);
     expect(stored.text.length).toBeGreaterThan(1024);
     expect(stored.text.length).toBeLessThanOrEqual(40 * 1024);
     expect(stored.text).not.toContain('…');
