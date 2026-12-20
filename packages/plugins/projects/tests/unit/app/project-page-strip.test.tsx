@@ -4,7 +4,7 @@ import { interact, type Mounted, mount, must, RouterProvider, settleUntil, WithA
 import {
   PROJECTS_NEEDS_ASKS_HOOK,
   PROJECTS_NEEDS_CHECKS_HOOK,
-  type ProjectNeed,
+  type ProjectNeedReading,
   type ProjectsNeedsSourceProps,
 } from '../../../contract/index.ts';
 import { type ProjectInfo, ProjectInfoSchema } from '../../../contract/index.ts';
@@ -29,15 +29,16 @@ const page = (hooks: Record<string, unknown>, project: ProjectInfo = PROJECT) =>
   </WithAppHooks>
 );
 
-/** A source that says what it found as soon as it is drawn, as a store-backed one does on its first read. */
-const source = (need: ProjectNeed | null) => ({
+/** A source that says what it knows as soon as it is drawn, as a store-backed one does on its first read. */
+const source = (reading: ProjectNeedReading) => ({
   source: function Source({ report }: ProjectsNeedsSourceProps) {
     useEffect(() => {
-      report(need);
+      report(reading);
     }, [report]);
     return null;
   },
 });
+const ready = (count: number, to: string): ProjectNeedReading => ({ state: 'ready', need: { count, to } });
 
 const shown = async (mounted: Mounted): Promise<void> =>
   await settleUntil(
@@ -76,8 +77,8 @@ describe('the needs-you strip', () => {
   it('says the asks and the red checks, and a tap goes to where each is', async () => {
     const mounted = await mount(
       page({
-        [PROJECTS_NEEDS_ASKS_HOOK]: source({ count: 2, to: '/d/workstation/agenda' }),
-        [PROJECTS_NEEDS_CHECKS_HOOK]: source({ count: 1, to: '/d/workstation/pulls' }),
+        [PROJECTS_NEEDS_ASKS_HOOK]: source(ready(2, '/d/workstation/agenda')),
+        [PROJECTS_NEEDS_CHECKS_HOOK]: source(ready(1, '/d/workstation/pulls')),
       }),
     );
     await settleUntil(() => mounted.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
@@ -90,22 +91,50 @@ describe('the needs-you strip', () => {
     await mounted.unmount();
   });
 
-  it('is not on the page when nothing needs the owner, no source answers, or none is provided', async () => {
+  it('is not on the page when every source it has is ready and zero (or hidden), or none is provided', async () => {
     const quiet = await mount(
-      page({ [PROJECTS_NEEDS_ASKS_HOOK]: source({ count: 0, to: '/x' }), [PROJECTS_NEEDS_CHECKS_HOOK]: source(null) }),
+      page({
+        [PROJECTS_NEEDS_ASKS_HOOK]: source(ready(0, '/x')),
+        [PROJECTS_NEEDS_CHECKS_HOOK]: source({ state: 'hidden' }),
+      }),
     );
     await shown(quiet);
     expect(quiet.container.querySelector('[data-project-needs]')).toBeNull();
     await quiet.unmount();
 
-    const alone = await mount(page({ [PROJECTS_NEEDS_ASKS_HOOK]: source({ count: 1, to: '/x' }) }));
-    await settleUntil(() => alone.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
-    expect(alone.container.querySelector('[data-project-need="checks"]')).toBeNull();
-    await alone.unmount();
-
     const none = await mount(page({}));
     await shown(none);
     expect(none.container.querySelector('[data-project-needs]')).toBeNull();
     await none.unmount();
+  });
+
+  it('is on the page while a source has not answered, and for one that failed, beside its last count', async () => {
+    const waiting = await mount(
+      page({
+        [PROJECTS_NEEDS_ASKS_HOOK]: source({ state: 'loading' }),
+        [PROJECTS_NEEDS_CHECKS_HOOK]: source(ready(0, '/x')),
+      }),
+    );
+    await settleUntil(() => waiting.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
+    expect(waiting.container.querySelector('[data-project-need-note="asks"]')?.textContent).toBe('Checking asks…');
+    await waiting.unmount();
+
+    const failed = await mount(
+      page({
+        [PROJECTS_NEEDS_ASKS_HOOK]: source({ state: 'ready', need: { count: 1, to: '/ask' } }),
+        [PROJECTS_NEEDS_CHECKS_HOOK]: source({ state: 'failed', last: { count: 3, to: '/prs' } }),
+      }),
+    );
+    await settleUntil(() => failed.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
+    expect(failed.container.querySelector('[data-project-need-note="checks"]')?.textContent).toBe('Couldn’t check PRs');
+    expect(failed.container.querySelector('[data-project-need="checks"]')?.textContent).toBe('3 red checks');
+    expect(failed.container.querySelector('[data-project-need="asks"]')?.textContent).toBe('1 ask');
+    await failed.unmount();
+
+    const bare = await mount(page({ [PROJECTS_NEEDS_CHECKS_HOOK]: source({ state: 'failed' }) }));
+    await settleUntil(() => bare.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
+    expect(bare.container.querySelector('[data-project-need]')).toBeNull();
+    expect(bare.container.querySelector('[data-project-need-note="checks"]')).not.toBeNull();
+    await bare.unmount();
   });
 });

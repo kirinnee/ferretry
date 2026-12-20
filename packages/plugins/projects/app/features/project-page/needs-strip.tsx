@@ -3,16 +3,17 @@ import { AlertCircle } from 'lucide-react';
 import { createElement, useCallback, useState } from 'react';
 import {
   isProjectsNeedsSource,
-  type ProjectNeed,
+  type ProjectNeedReading,
   PROJECTS_NEEDS_ASKS_HOOK,
   PROJECTS_NEEDS_CHECKS_HOOK,
 } from '../../../contract/index.ts';
-import { asksWords, checksWords, countedNeed, NO_NEEDS, type NeedsReading } from './needs-model.ts';
+import { type NeedKind, needItems, NO_NEEDS, type NeedsReading } from './needs-model.ts';
 
 /**
  * THE "NEEDS YOU" STRIP (Projects design, "Project page"): this project's asks and red checks, one tap each to where they
  * are. Each count comes from the plugin that owns it, through its source hook: Projects reads no other plugin's store.
- * The sources draw nothing, so while none has answered, or all answered "nothing", the strip is not on the page.
+ * Every source says which of four it is (ready, failed, hidden, loading), so a read that failed never looks like "nothing":
+ * the strip is off the page only when every source it has is ready and zero.
  */
 export function NeedsStrip({
   daemon,
@@ -26,14 +27,12 @@ export function NeedsStrip({
   const asks = useAppHook(daemon, PROJECTS_NEEDS_ASKS_HOOK);
   const checks = useAppHook(daemon, PROJECTS_NEEDS_CHECKS_HOOK);
   const [reading, setReading] = useState<NeedsReading>(NO_NEEDS);
-  const reportAsks = useCallback(
-    (need: ProjectNeed | null) => setReading(r => ({ ...r, asks: countedNeed(need) })),
-    [],
-  );
-  const reportChecks = useCallback(
-    (need: ProjectNeed | null) => setReading(r => ({ ...r, checks: countedNeed(need) })),
-    [],
-  );
+  const reportAsks = useCallback((next: ProjectNeedReading) => setReading(r => ({ ...r, asks: next })), []);
+  const reportChecks = useCallback((next: ProjectNeedReading) => setReading(r => ({ ...r, checks: next })), []);
+  const offered: readonly NeedKind[] = [
+    ...(isProjectsNeedsSource(asks) ? (['asks'] as const) : []),
+    ...(isProjectsNeedsSource(checks) ? (['checks'] as const) : []),
+  ];
   const sources = [
     ...(isProjectsNeedsSource(asks)
       ? [createElement(asks.source as never, { key: 'asks', project, daemon, report: reportAsks })]
@@ -42,12 +41,7 @@ export function NeedsStrip({
       ? [createElement(checks.source as never, { key: 'checks', project, daemon, report: reportChecks })]
       : []),
   ];
-  const shown = [
-    ...(reading.asks === null ? [] : [{ id: 'asks', words: asksWords(reading.asks.count), to: reading.asks.to }]),
-    ...(reading.checks === null
-      ? []
-      : [{ id: 'checks', words: checksWords(reading.checks.count), to: reading.checks.to }]),
-  ];
+  const shown = needItems(offered, reading);
   return (
     <>
       {sources}
@@ -61,16 +55,24 @@ export function NeedsStrip({
             <AlertCircle size={16} aria-hidden="true" className="text-warn" />
             Needs you
           </span>
-          {shown.map(item => (
-            <button
-              className="kt-btn min-h-[44px]"
-              data-project-need={item.id}
-              key={item.id}
-              type="button"
-              onClick={() => onNavigate(item.to)}
-            >
-              {item.words}
-            </button>
+          {shown.map(({ id, button, note }) => (
+            <span className="flex flex-wrap items-center gap-xs" key={id}>
+              {button !== undefined && (
+                <button
+                  className="kt-btn min-h-[44px]"
+                  data-project-need={id}
+                  type="button"
+                  onClick={() => onNavigate(button.to)}
+                >
+                  {button.words}
+                </button>
+              )}
+              {note !== undefined && (
+                <span className="text-meta text-muted" data-project-need-note={id} role="status">
+                  {note}
+                </span>
+              )}
+            </span>
           ))}
         </nav>
       )}

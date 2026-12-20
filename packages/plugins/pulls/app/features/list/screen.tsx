@@ -16,7 +16,16 @@ export const createPullsScreen = (client: ListClient): AppComponent<ScreenProps>
           Open a paired daemon to see its pull requests.
         </p>
       );
-    return <PullsList client={client} daemon={daemon} onNavigate={navigate} />;
+    // `?project=<id>`: the project page's "red checks" link names the project whose PRs it means.
+    const project = new URLSearchParams(globalThis.location?.search ?? '').get('project') ?? undefined;
+    return (
+      <PullsList
+        client={client}
+        daemon={daemon}
+        onNavigate={navigate}
+        {...(project === undefined ? {} : { project })}
+      />
+    );
   };
 
 /**

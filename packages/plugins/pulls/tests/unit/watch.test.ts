@@ -169,6 +169,33 @@ describe('watch: what is asked, and when', () => {
     expect(looks(github)).toBe(6);
   });
 
+  test('a passive read (?passive=1) never speeds a quiet repository up; any other parameter is refused', async () => {
+    const github = new FakeGithub();
+    servePull(github, { ci: passed });
+    const host = await boot(github);
+    await host.runJob('pulls-watch');
+    github.set(LIST, []);
+    github.set(`${BASE}/pulls/7`, closedPull);
+    await host.clock.advance(21_000);
+    await host.runJob('pulls-watch');
+    await host.clock.advance(STEP);
+    await host.runJob('pulls-watch');
+    const quiet = looks(github);
+    const passive = await host.request('GET', '/v1/pulls/watch', { query: { passive: '1' } });
+    expect(passive.status).toBe(200);
+    expect(passive.json<WatchOverview>().projects).toHaveLength(1);
+    await host.clock.advance(61_000);
+    await host.runJob('pulls-watch');
+    expect(looks(github)).toBe(quiet);
+    // The default read still counts as a screen that is open.
+    await host.request('GET', '/v1/pulls/watch');
+    await host.clock.advance(61_000);
+    await host.runJob('pulls-watch');
+    expect(looks(github)).toBe(quiet + 1);
+    for (const query of [{ passive: '0' }, { passive: ['1', '1'] }, { other: '1' }, { passive: '1', other: '1' }])
+      expect((await host.request('GET', '/v1/pulls/watch', { query })).status).toBe(400);
+  });
+
   test("one project's hot repository is looked at on its own cadence while its quiet one is left alone", async () => {
     const github = new FakeGithub();
     servePull(github, { ci: running });

@@ -1,6 +1,6 @@
 /**
  * Browser entry for the project page header and the "needs you" strip: Projects' REAL detail page over a scripted daemon
- * with two scripted need sources. Fake names, no network. `?needs=none|both|asks|checks` is what the sources report;
+ * with two scripted need sources. Fake names, no network. `?needs=none|both|asks|checks|failed` is what the sources report;
  * `?account=0` leaves the project with no linked account. `?theme=<palette>-<mode>`.
  */
 import { WithAppHooks } from '@ferretry/app/testing/settings-shell';
@@ -11,7 +11,7 @@ import {
   ProjectInfoSchema,
   PROJECTS_NEEDS_ASKS_HOOK,
   PROJECTS_NEEDS_CHECKS_HOOK,
-  type ProjectNeed,
+  type ProjectNeedReading,
   type ProjectsNeedsSourceProps,
 } from '../../../../contract/index.ts';
 import { ProjectDetailPage } from '../../../../app/views/project-detail.tsx';
@@ -34,16 +34,23 @@ const project = ProjectInfoSchema.parse({
   lastActivity: new Date(Date.now() - 3 * 3_600_000).toISOString(),
 });
 
-const source = (need: ProjectNeed | null) => ({
+const source = (reading: ProjectNeedReading) => ({
   source: function Source({ report }: ProjectsNeedsSourceProps) {
     useEffect(() => {
-      report(need);
+      report(reading);
     }, [report]);
     return null;
   },
 });
-const asks = needs === 'both' || needs === 'asks' ? { count: 2, to: '/board' } : null;
-const checks = needs === 'both' || needs === 'checks' ? { count: 1, to: '/pulls' } : null;
+const ready = (count: number, to: string): ProjectNeedReading => ({ state: 'ready', need: { count, to } });
+const asks = needs === 'both' || needs === 'asks' || needs === 'failed' ? ready(2, '/board') : ready(0, '/board');
+// `failed`: the PRs read failed (no count known), beside a real count of asks.
+const checks: ProjectNeedReading =
+  needs === 'failed'
+    ? { state: 'failed' }
+    : needs === 'both' || needs === 'checks'
+      ? ready(1, '/pulls')
+      : ready(0, '/pulls');
 
 const client = scripted({
   ...projectPageRoutes(project),

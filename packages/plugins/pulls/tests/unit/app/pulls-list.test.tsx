@@ -6,7 +6,7 @@ import { EVENT_ORDER } from '../../../app/features/list/model.ts';
 import { PullsList } from '../../../app/features/list/pulls-list.tsx';
 import { ProjectPulls } from '../../../app/features/list/project-section.tsx';
 import type { WatchOverview } from '../../../contract/index.ts';
-import { mixed, NOW, overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
+import { mixed, NOW, OTHER, overview, PROJECT, pull, REPO, view } from '../../fixtures/pulls-list-views.ts';
 
 interface Call {
   readonly route: string;
@@ -335,6 +335,65 @@ describe('the PRs section on a project page', () => {
     await mounted.unmount();
     mounted = await mount(section('99999999-9999-4999-8999-999999999999', fake(mixed)));
     await shown(mounted, '[data-pulls-empty="unknown-project"]');
+    await mounted.unmount();
+  });
+});
+
+describe('the PRs screen scoped to one project (the project page’s red-checks link)', () => {
+  const two = (): WatchOverview =>
+    overview(
+      view({
+        repos: [
+          {
+            repo: REPO,
+            account: 'github-1',
+            login: 'me',
+            checkedAt: '2026-02-03T11:59:00Z',
+            pulls: [pull(1, { mine: true, ci: 'failing' })],
+          },
+        ],
+      }),
+      view({
+        project: OTHER,
+        repos: [
+          {
+            repo: REPO,
+            account: 'github-1',
+            login: 'me',
+            checkedAt: '2026-02-03T11:59:00Z',
+            pulls: [pull(7, { mine: true })],
+          },
+        ],
+      }),
+    );
+  const scoped = (project: string) => (
+    <RouterProvider>
+      <ScreenHrefProvider href={href}>
+        <PullsList client={fake(two)} daemon="workstation" nowMs={NOW} onNavigate={() => undefined} project={project} />
+      </ScreenHrefProvider>
+    </RouterProvider>
+  );
+  const sections = (mounted: Mounted): string[] =>
+    [...mounted.container.querySelectorAll('[data-pulls-section]')].map(
+      el => el.getAttribute('data-pulls-section') ?? '',
+    );
+
+  it('draws only that project, says so, and "Show every project" brings the rest back', async () => {
+    const mounted = await mount(scoped(PROJECT));
+    await shown(mounted, '[data-pulls-scope]');
+    expect(sections(mounted)).toEqual([PROJECT]);
+    expect(chip(mounted, 'all').textContent).toContain('1');
+    await click(must(mounted.container.querySelector('[data-pulls-scope] button'), 'show every project'));
+    expect(sections(mounted).sort()).toEqual([OTHER, PROJECT].sort());
+    expect(mounted.container.querySelector('[data-pulls-scope]')).toBeNull();
+    await mounted.unmount();
+  });
+
+  it('shows every project, with no notice, when the address names a project this daemon does not list', async () => {
+    const mounted = await mount(scoped('99999999-9999-4999-8999-999999999999'));
+    await shown(mounted, '[data-pulls-section]');
+    expect(sections(mounted).length).toBe(2);
+    expect(mounted.container.querySelector('[data-pulls-scope]')).toBeNull();
     await mounted.unmount();
   });
 });

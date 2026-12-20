@@ -78,18 +78,31 @@ export interface ProjectNeed {
   readonly to: string;
 }
 
-/** What the page gives a source: the project, its daemon, and where to say what it found (`null`: nothing needs you). */
+/**
+ * What one source knows right now, and it is always one of four (a failed read never looks like "nothing"):
+ *  - `ready`: it read, and `need.count` is how many (zero included: a zero is a real answer);
+ *  - `failed`: it could not read; `last` is what it knew before, when it knew anything;
+ *  - `hidden`: it has nothing to say on this machine for this device (its plugin is off, or this device lacks the grant);
+ *  - `loading`: it has not answered yet.
+ */
+export type ProjectNeedReading =
+  | { readonly state: 'loading' }
+  | { readonly state: 'ready'; readonly need: ProjectNeed }
+  | { readonly state: 'failed'; readonly last?: ProjectNeed }
+  | { readonly state: 'hidden' };
+
+/** What the page gives a source: the project, its daemon, and where to say what it knows (whenever that changes). */
 export interface ProjectsNeedsSourceProps {
   readonly project: string;
   readonly daemon: string;
-  readonly report: (need: ProjectNeed | null) => void;
+  readonly report: (reading: ProjectNeedReading) => void;
 }
 
 /**
  * `projects.needs-asks` (the Board's asks for the owner) and `projects.needs-checks` (red checks on this project's
  * PRs): the two things the "needs you" strip counts. A source is a component that draws nothing and calls `report`
- * whenever its count moves, so it can stay live from its own plugin's store. With no provider the strip leaves that
- * kind out.
+ * whenever what it knows moves, so it can stay live from its own plugin's store. With no provider the strip leaves that
+ * kind out. The strip hides only when every source it has is `ready` and zero.
  */
 export const PROJECTS_NEEDS_ASKS_HOOK = 'projects.needs-asks' as const;
 export const PROJECTS_NEEDS_CHECKS_HOOK = 'projects.needs-checks' as const;

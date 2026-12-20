@@ -47,6 +47,17 @@ describe('the red checks a project page reads', () => {
 });
 
 describe('the red-checks source', () => {
+  interface Read {
+    readonly route: string;
+    readonly query?: Record<string, string>;
+  }
+  const record = (client: ListClient, reads: Read[]): ListClient => ({
+    ...client,
+    call: (async (route: string, init?: { query?: Record<string, string> }) => {
+      reads.push({ route, ...(init?.query === undefined ? {} : { query: init.query }) });
+      return await client.call(route as never, init as never);
+    }) as ListClient['call'],
+  });
   const source = (client: ListClient, seen: unknown[]) => (
     <RouterProvider>
       <ScreenHrefProvider href={href}>
@@ -54,8 +65,10 @@ describe('the red-checks source', () => {
       </ScreenHrefProvider>
     </RouterProvider>
   );
+  const lastState = (seen: unknown[]): string => (seen.at(-1) as { state: string } | undefined)?.state ?? 'none';
+  const refused = Object.assign(new Error('forbidden'), { status: 403 });
 
-  it('reports the count, and the PR itself when there is exactly one', async () => {
+  it('starts as loading, then reports the count, and the PR itself when there is exactly one', async () => {
     const seen: unknown[] = [];
     const mounted = await mount(
       source(
@@ -63,12 +76,13 @@ describe('the red-checks source', () => {
         seen,
       ),
     );
-    await settleUntil(() => seen.some(each => each !== null), 'a report', interact);
-    expect(seen.at(-1)).toEqual({ count: 1, to: '/d/box/pull-ci/1' });
+    await settleUntil(() => lastState(seen) === 'ready', 'a report', interact);
+    expect(seen[0]).toEqual({ state: 'loading' });
+    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/pull-ci/1' } });
     await mounted.unmount();
   });
 
-  it('sends a tap to the project’s page when several are red', async () => {
+  it('sends a tap to this project’s PRs in the daemon’s PR list when several are red', async () => {
     const seen: unknown[] = [];
     const two = overview(withRepo(pull(1, { mine: true, ci: 'failing' }), pull(2, { mine: true, ci: 'failing' })));
     const mounted = await mount(
@@ -77,12 +91,12 @@ describe('the red-checks source', () => {
         seen,
       ),
     );
-    await settleUntil(() => seen.some(each => each !== null), 'a report', interact);
-    expect(seen.at(-1)).toEqual({ count: 2, to: `/d/box/projects/${PROJECT}` });
+    await settleUntil(() => lastState(seen) === 'ready', 'a report', interact);
+    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 2, to: `/d/box/pulls/?project=${PROJECT}` } });
     await mounted.unmount();
   });
 
-  it('reports nothing when nothing is red, and before the overview is read', async () => {
+  it('says ready and zero (a real answer) when nothing is red', async () => {
     const seen: unknown[] = [];
     const mounted = await mount(
       source(
@@ -90,8 +104,58 @@ describe('the red-checks source', () => {
         seen,
       ),
     );
-    await settleUntil(() => seen.length > 0, 'a report', interact);
-    expect(seen.every(each => each === null)).toBe(true);
+    await settleUntil(() => lastState(seen) === 'ready', 'a report', interact);
+    expect((seen.at(-1) as { need: { count: number } }).need.count).toBe(0);
+    await mounted.unmount();
+  });
+
+  it('says failed, never ready and zero, when the first read fails; and hidden when this device is refused', async () => {
+    const seen: unknown[] = [];
+    let mounted = await mount(
+      source(
+        fake(() => new Error('daemon unreachable')),
+        seen,
+      ),
+    );
+    await settleUntil(() => lastState(seen) === 'failed', 'a failure', interact);
+    expect(seen.at(-1)).toEqual({ state: 'failed' });
+    await mounted.unmount();
+
+    const denied: unknown[] = [];
+    mounted = await mount(
+      source(
+        fake(() => refused as never),
+        denied,
+      ),
+    );
+    await settleUntil(() => lastState(denied) === 'hidden', 'hidden', interact);
+    await mounted.unmount();
+  });
+
+  it('keeps the last count beside "failed" when a later read fails, and never speeds up the watcher', async () => {
+    const seen: unknown[] = [];
+    const reads: Read[] = [];
+    let answer: WatchOverview | Error = mixed();
+    let wake: (() => void) | undefined;
+    const client: ListClient = {
+      ...record(
+        fake(() => answer),
+        reads,
+      ),
+      subscribe: ((_event: unknown, handler: () => void) => {
+        wake = handler;
+        return () => undefined;
+      }) as never,
+    };
+    const mounted = await mount(source(client, seen));
+    await settleUntil(() => lastState(seen) === 'ready', 'a report', interact);
+    answer = new Error('daemon unreachable');
+    await interact(() => wake?.());
+    await settleUntil(() => lastState(seen) === 'failed', 'the failure', interact);
+    expect(seen.at(-1)).toEqual({ state: 'failed', last: { count: 1, to: '/d/box/pull-ci/1' } });
+    const overviews = reads.filter(read => read.route === 'GET /v1/pulls/watch');
+    expect(overviews.length).toBeGreaterThanOrEqual(2);
+    expect(overviews.every(read => read.query?.passive === '1')).toBe(true);
     await mounted.unmount();
   });
 });

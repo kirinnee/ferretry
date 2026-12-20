@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { accountHandle, headerFacts } from '../../../app/features/project-page/header-model.ts';
-import { asksWords, checksWords, countedNeed } from '../../../app/features/project-page/needs-model.ts';
+import { asksWords, checksWords, needItems } from '../../../app/features/project-page/needs-model.ts';
 import { ProjectInfoSchema } from '../../../contract/index.ts';
 import { PROJECT } from './support/client.ts';
 
@@ -12,10 +12,33 @@ describe('the needs-you words', () => {
     expect(checksWords(3)).toBe('3 red checks');
   });
 
-  it('counts a source only when it counts something', () => {
-    expect(countedNeed(null)).toBeNull();
-    expect(countedNeed({ count: 0, to: '/x' })).toBeNull();
-    expect(countedNeed({ count: 1, to: '/x' })).toEqual({ count: 1, to: '/x' });
+  const ready = (count: number) => ({ state: 'ready' as const, need: { count, to: '/x' } });
+
+  it('draws a ready count to tap, and nothing for a ready zero or a hidden source', () => {
+    expect(needItems(['asks', 'checks'], { asks: ready(2), checks: ready(0) })).toEqual([
+      { id: 'asks', button: { words: '2 asks', to: '/x' } },
+    ]);
+    expect(needItems(['asks', 'checks'], { asks: ready(0), checks: { state: 'hidden' } })).toEqual([]);
+    expect(needItems([], {})).toEqual([]);
+  });
+
+  it('says a source is still being checked until it has answered', () => {
+    expect(needItems(['asks', 'checks'], { checks: { state: 'loading' } })).toEqual([
+      { id: 'asks', note: 'Checking asks…' },
+      { id: 'checks', note: 'Checking PRs…' },
+    ]);
+  });
+
+  it('says a failed source could not be checked, beside the last count it knew when it knew one', () => {
+    expect(needItems(['checks'], { checks: { state: 'failed' } })).toEqual([
+      { id: 'checks', note: 'Couldn’t check PRs' },
+    ]);
+    expect(needItems(['checks'], { checks: { state: 'failed', last: { count: 2, to: '/x' } } })).toEqual([
+      { id: 'checks', note: 'Couldn’t check PRs', button: { words: '2 red checks', to: '/x' } },
+    ]);
+    expect(needItems(['asks'], { asks: { state: 'failed', last: { count: 0, to: '/x' } } })).toEqual([
+      { id: 'asks', note: 'Couldn’t check asks' },
+    ]);
   });
 });
 

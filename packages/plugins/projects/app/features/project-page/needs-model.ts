@@ -1,19 +1,47 @@
-import type { ProjectNeed } from '../../../contract/index.ts';
+import type { ProjectNeed, ProjectNeedReading } from '../../../contract/index.ts';
 
-/** What each source has said so far. A kind that is absent has not answered (or has nothing). */
-export interface NeedsReading {
-  readonly asks: ProjectNeed | null;
-  readonly checks: ProjectNeed | null;
-}
+/** The kinds of thing the strip counts, in the order it shows them. */
+export const NEED_KINDS = ['asks', 'checks'] as const;
+export type NeedKind = (typeof NEED_KINDS)[number];
 
-export const NO_NEEDS: NeedsReading = { asks: null, checks: null };
+/** What each source has said so far. A kind that has not said anything yet is read as `loading`. */
+export type NeedsReading = Readonly<Partial<Record<NeedKind, ProjectNeedReading>>>;
 
-/** A source's answer counts only when it counts something: a zero is "nothing needs you". */
-export const countedNeed = (need: ProjectNeed | null): ProjectNeed | null =>
-  need !== null && need.count > 0 ? need : null;
+export const NO_NEEDS: NeedsReading = {};
 
 /** `1 ask`, `2 asks`. */
 export const asksWords = (count: number): string => `${count} ${count === 1 ? 'ask' : 'asks'}`;
 
 /** `1 red check`, `3 red checks`. */
 export const checksWords = (count: number): string => `${count} red ${count === 1 ? 'check' : 'checks'}`;
+
+const COUNT_WORDS: Readonly<Record<NeedKind, (count: number) => string>> = { asks: asksWords, checks: checksWords };
+const SOURCE_WORDS: Readonly<Record<NeedKind, string>> = { asks: 'asks', checks: 'PRs' };
+
+/** What the strip draws for one kind: a count to tap, and/or one short line saying what could not be read yet. */
+export interface NeedItem {
+  readonly id: NeedKind;
+  readonly button?: { readonly words: string; readonly to: string };
+  readonly note?: string;
+}
+
+const counted = (kind: NeedKind, need: ProjectNeed | undefined) =>
+  need !== undefined && need.count > 0 ? { words: COUNT_WORDS[kind](need.count), to: need.to } : undefined;
+
+/**
+ * The strip's items. Every offered source is one of four (ready, failed, hidden, loading): a ready zero and a hidden source
+ * draw nothing, a loading one says it is checking, a failed one says it could not check (beside the last count it knew), and
+ * a ready count is a button. No items at all means every offered source is ready and zero, and the strip is not on the page.
+ */
+export const needItems = (offered: readonly NeedKind[], reading: NeedsReading): readonly NeedItem[] =>
+  offered.flatMap((id): readonly NeedItem[] => {
+    const source = reading[id] ?? { state: 'loading' as const };
+    if (source.state === 'hidden') return [];
+    if (source.state === 'loading') return [{ id, note: `Checking ${SOURCE_WORDS[id]}…` }];
+    if (source.state === 'failed') {
+      const last = counted(id, source.last);
+      return [{ id, note: `Couldn’t check ${SOURCE_WORDS[id]}`, ...(last === undefined ? {} : { button: last }) }];
+    }
+    const button = counted(id, source.need);
+    return button === undefined ? [] : [{ id, button }];
+  });
