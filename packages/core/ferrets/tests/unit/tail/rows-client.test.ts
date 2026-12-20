@@ -483,24 +483,6 @@ describe('close is never lost to a full queue', () => {
       r.started[0]?.reply(answer(entry.id, index));
     await Promise.all(asks);
   });
-
-  test('a close of a ferret that was left out for a hang is still posted: the connection is not kept', async () => {
-    const r = rig({ hangs: new Set(['1']) });
-    const bad = r.client.source('/bad', descriptor);
-    const healthy = r.client.source('/ok', descriptor);
-    const first = bad.version();
-    await posted();
-    r.advance(ROWS_DEADLINE_MS);
-    await first;
-    await tick();
-    // A fresh thread now runs (the healthy one starts it); the left-out ferret's close is for ITS connection, which the new thread never had.
-    const ok = healthy.version();
-    await posted();
-    r.started[1]?.reply(answer(r.started[1].posted[0]?.id ?? 0, 1));
-    await ok;
-    void bad.close();
-    expect(r.started[1]?.posted.at(-1)).toMatchObject({ op: 'close', key: '1' });
-  });
 });
 
 describe('the object a poll expects', () => {
@@ -639,5 +621,93 @@ describe('the source generation is part of the object (N3)', () => {
     r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, { ok: true, rows: [], truncated: false, scan: {} }));
     const done = await answered;
     expect(done.ok && done.value.identity).toBe('obj:/db');
+  });
+});
+
+describe('a close is settled only by the thread that holds the connection (N5)', () => {
+  /** A hung ferret ("/bad", key 1) whose thread was replaced by a fresh one that a healthy ferret ("/ok", key 2) started. */
+  async function replaced() {
+    const r = rig({ hangs: new Set(['1']) });
+    const bad = r.client.source('/bad', descriptor);
+    const healthy = r.client.source('/ok', descriptor);
+    const first = bad.version();
+    await posted();
+    r.advance(ROWS_DEADLINE_MS);
+    await first;
+    await tick();
+    const ok = healthy.version();
+    await posted();
+    r.started[1]?.reply(answer(r.started[1].posted[0]?.id ?? 0, 1));
+    await ok;
+    return { r, bad, healthy };
+  }
+
+  test('the replacement thread never had the connection: its ack does not settle the close, the old thread’s exit does', async () => {
+    const { r, bad } = await replaced();
+    let result: boolean | undefined;
+    const closing = bad.close().then(released => {
+      result = released;
+      return released;
+    });
+    await tick();
+    // Nothing was asked of the replacement, and nothing is settled while the old thread still owns the database.
+    expect(r.started[1]?.posted.some(entry => entry.op === 'close')).toBe(false);
+    expect(result).toBeUndefined();
+    r.started[0]?.exit({ code: 0 });
+    expect(await closing).toBe(true);
+  });
+
+  test('a thread that never ends is reported: the close says the connection was not released, after one deadline', async () => {
+    const { r, bad } = await replaced();
+    const closing = bad.close();
+    await tick();
+    r.advance(ROWS_DEADLINE_MS);
+    expect(await closing).toBe(false);
+  });
+
+  test('a ferret whose connection is on the live thread is closed by that thread’s own ack', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const asked = source.version();
+    await posted();
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, 1));
+    await asked;
+    const closing = source.close();
+    const post = r.started[0]?.posted.at(-1);
+    expect(post).toMatchObject({ op: 'close', key: '1' });
+    r.started[0]?.reply({ id: post?.id ?? 0, ok: true, value: null });
+    expect(await closing).toBe(true);
+  });
+
+  test('a close the live thread never answers is not released unless that thread is seen to end', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const asked = source.version();
+    await posted();
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, 1));
+    await asked;
+    const closing = source.close();
+    r.advance(ROWS_DEADLINE_MS);
+    await tick();
+    // The unanswered close ended that thread (it is stuck); until its exit is seen the file may still be held.
+    r.advance(ROWS_DEADLINE_MS);
+    expect(await closing).toBe(false);
+  });
+
+  test('a thread that crashed holds nothing: closing what it held is released at once, with nothing asked', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const asked = source.version();
+    await posted();
+    r.started[0]?.exit({ code: 1 });
+    await asked;
+    expect(await source.close()).toBe(true);
+    expect(r.started).toHaveLength(1);
+  });
+
+  test('a ferret that never read anything has nothing to release', async () => {
+    const r = rig();
+    expect(await r.client.source('/db', descriptor).close()).toBe(true);
+    expect(r.started).toHaveLength(0);
   });
 });

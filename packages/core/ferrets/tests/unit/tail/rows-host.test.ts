@@ -44,9 +44,17 @@ const half: RowsHalf = {
 
 /** The databases the host opened, by file, and what each answers. */
 function sources() {
-  const opened: { file: string; closed: number; session: string[]; rows: string[]; version: number }[] = [];
+  const opened: {
+    file: string;
+    closed: number;
+    session: string[];
+    rows: string[];
+    version: number;
+    /** What its close answers: whether the connection was confirmed let go. */
+    released: boolean;
+  }[] = [];
   const open = (file: string): RowsSource => {
-    const mine = { file, closed: 0, session: [] as string[], rows: [] as string[], version: 1 };
+    const mine = { file, closed: 0, session: [] as string[], rows: [] as string[], version: 1, released: true };
     opened.push(mine);
     return {
       version: async () => ok(mine.version),
@@ -57,6 +65,7 @@ function sources() {
       },
       close: async () => {
         mine.closed += 1;
+        return mine.released;
       },
     };
   };
@@ -149,6 +158,21 @@ describe('a ferret whose tail file is a database', () => {
     await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
     await catchUp();
     expect(db.opened[0]?.closed).toBe(1);
+  });
+
+  test('a detach whose database connection was not confirmed let go is reported unread, a confirmed one is not', async () => {
+    const clean = await connected();
+    await attachDb(clean.peer, '/h/oak/opencode.db', 'ses_1');
+    await catchUp();
+    const done = await clean.peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+    expect(done.ok && done.value.unread).toBeUndefined();
+    const held = await connected();
+    await attachDb(held.peer, '/h/oak/opencode.db', 'ses_1');
+    await catchUp();
+    const opened = held.db.opened[0];
+    if (opened !== undefined) opened.released = false;
+    const detached = await held.peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+    expect(detached.ok && detached.value.unread).toBe(true);
   });
 
   test('a ferret that was a file and is now a database is drained by the file’s own translator, then read as rows', async () => {

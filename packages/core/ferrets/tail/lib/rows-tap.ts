@@ -40,8 +40,11 @@ export interface RowsSource {
     request: PollRequest,
     expect: string | undefined,
   ): Promise<Result<Extract<PollRead, { ok: true }> & { readonly identity: string }, RowsFailure>>;
-  /** Lets go of the file (at detach, at a ferret's end and before its home is deleted). Resolves when it is released. */
-  close(): Promise<void>;
+  /**
+   * Lets go of the file (at detach, at a ferret's end and before its home is deleted). Resolves `true` when the thread that held the
+   * connection has said so (its own ack, or its exit seen), `false` when that could not be known: the file may still be held.
+   */
+  close(): Promise<boolean>;
 }
 
 export interface RowsTapDeps {
@@ -94,6 +97,8 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   let cancel: Cancel | undefined;
   /** The close at stop: the tap is not settled until the source has let go of the file. */
   let closing: Promise<void> | undefined;
+  /** A close that could not say the file was let go (its thread did not answer and was not seen to end): the file may still be held. */
+  let unreleased = false;
   /** A switch to another source is being made: nothing else reads, so no look overtakes the drain or the gap row. */
   let parked = false;
 
@@ -300,7 +305,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
           state = 'waiting';
           return false;
         }
-        await source.close();
+        if (!(await source.close().catch(() => false))) unreleased = true;
         target = next;
         source = deps.open(next);
         fresh = true;
@@ -316,6 +321,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
     },
     drain,
     state: () => state,
+    unreleased: () => unreleased,
     // Settled means the looks are over AND the file is let go (a close that failed is still a close).
     settled: async () => {
       while (running !== undefined) await running;
@@ -326,7 +332,14 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       cancel?.();
       cancel = undefined;
       const last = source;
-      closing = (running ?? Promise.resolve()).then(() => last.close()).catch(() => undefined);
+      closing = (running ?? Promise.resolve())
+        .then(() => last.close())
+        .then(released => {
+          if (!released) unreleased = true;
+        })
+        .catch(() => {
+          unreleased = true;
+        });
     },
   };
 

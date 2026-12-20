@@ -17,6 +17,10 @@
  *   - A thread that exits (a crash included) answers everything it held \`timeout\` (the outcome is unknown) and the next request starts
  *     another. The tap's one-second look is the backoff.
  *   - At most {@link MAX_IN_FLIGHT} requests wait at once; one more answers \`busy\` at once. A close has room of its own and no leave.
+ *   - A CLOSE IS SETTLED ONLY BY THE THREAD THAT HOLDS THE CONNECTION: every thread a read of a source was posted to may hold one, so
+ *     the close is acknowledged by that thread itself, or settled by that thread's exit being seen (a replaced thread is ended, and its
+ *     files are let go only when it has ended). A fresh thread's ack says nothing about what the old one still owns. When neither
+ *     happens inside one deadline the answer is `false`: the connection may still be held, and the detach is reported incomplete.
  *   - The thread starts with the FIRST request and ends with {@link RowsClient.stop}: a machine with no OpenCode ferret never starts one.
  *   - Each \`source\` has a key of its own, so closing one ferret's source lets go of its file and no other.
  */
@@ -77,6 +81,16 @@ interface Proof {
 const objectOf = (proof: Proof): string =>
   proof.generation === undefined ? proof.identity : `${proof.identity}#${proof.generation}`;
 
+/** One worker thread, and whether it has been SEEN to end: only then has it let go of every database it opened. */
+interface Thread {
+  readonly handle: WorkerHandle;
+  ended: boolean;
+  /** Resolves when the thread's exit was observed. */
+  readonly ends: Promise<void>;
+  readonly end: () => void;
+  off: (() => void)[];
+}
+
 interface Waiting {
   readonly key: string;
   /** The fence walk: the object the name means NOW. Made for every post, and again for every post again. */
@@ -85,13 +99,16 @@ interface Waiting {
   readonly build: (proof: Proof) => Posted;
   readonly resolve: (reply: RowsReply | undefined) => void;
   cancel: () => void;
+  /** The thread it was posted to; an answer from any other is stale. */
+  thread: Thread | undefined;
   /** Where it stands in the thread's order once posted; `undefined` while its proof is still being made. */
   order: number | undefined;
 }
 
 export function createRowsClient(deps: RowsClientDeps): RowsClient {
-  let worker: WorkerHandle | undefined;
-  let hear: (() => void)[] = [];
+  let worker: Thread | undefined;
+  /** The threads that may hold each source's connection: every thread a read of it was posted to, until each is released. */
+  const holders = new Map<string, Set<Thread>>();
   /** In the order they were posted: the thread answers in this order. */
   const waiting = new Map<number, Waiting>();
   /** Ferrets left out until a time, and how long the next leave is. */
@@ -113,28 +130,33 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
     for (const id of [...waiting.keys()]) finish(id, undefined);
   };
 
-  const unhook = (): void => {
-    for (const off of hear) off();
-    hear = [];
-  };
-
-  const running = (): WorkerHandle => {
+  const running = (): Thread => {
     if (worker !== undefined) return worker;
-    const started = deps.workers.start(deps.url, { name: 'tail-rows' });
+    const handle = deps.workers.start(deps.url, { name: 'tail-rows' });
+    let end = (): void => undefined;
+    const ends = new Promise<void>(resolve => {
+      end = resolve;
+    });
+    const started: Thread = { handle, ended: false, ends, end, off: [] };
     worker = started;
-    hear = [
-      started.onMessage(message => {
+    started.off = [
+      handle.onMessage(message => {
         const reply = message as RowsReply;
         const entry = waiting.get(reply.id);
-        if (entry === undefined) return;
+        // Only the thread a request was posted to answers it: a thread that was replaced says nothing for the new one.
+        if (entry === undefined || entry.thread !== started) return;
         // A reply forgives: this ferret's database answered.
         held.delete(entry.key);
         finish(reply.id, reply);
       }),
-      started.onExit(exit => {
+      handle.onExit(exit => {
+        // The exit of ANY thread is seen: that is when it has let go of the databases it opened.
+        started.ended = true;
+        for (const off of started.off) off();
+        started.off = [];
+        started.end();
         if (worker !== started) return;
         worker = undefined;
-        unhook();
         answerAll();
         deps.warn?.(
           `the Tail host's database reader ended (${exit.reason ?? `code ${exit.code}`}); it starts again with the next look`,
@@ -149,6 +171,7 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
   /** Proves the path, then posts. The deadline (set by the caller) is already running, so a proof that never answers is a miss. */
   const send = (id: number, entry: Waiting): void => {
     entry.order = undefined;
+    entry.thread = undefined;
     entry.cancel();
     // The PROOF has a deadline of its own: a walk that never answers is only that ferret's miss.
     entry.cancel = deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id));
@@ -159,11 +182,15 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
         // The WORKER's deadline starts when the request reaches the thread, never earlier: a slow proof is not a slow thread.
         entry.cancel();
         entry.cancel = deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id));
-        running().post({ ...entry.build(proof), id, key: entry.key });
+        const thread = running();
+        const posted = { ...entry.build(proof), id, key: entry.key };
+        thread.handle.post(posted);
+        entry.thread = thread;
+        // Whatever it read for this source, the thread may now hold a connection for it.
+        if (posted.op !== 'close') holders.set(entry.key, (holders.get(entry.key) ?? new Set()).add(thread));
       } catch {
         finish(id, undefined);
         worker = undefined;
-        unhook();
         deps.warn?.("the Tail host's database reader could not be started");
       }
     };
@@ -191,7 +218,6 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
   const restart = async (culprit: string): Promise<void> => {
     const old = worker;
     worker = undefined;
-    unhook();
     deps.warn?.(
       `the Tail host's database reader did not answer for ${culprit}; it was ended, that ferret is left out for a while, and the others are read again`,
     );
@@ -202,7 +228,7 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
       // when the first post was made may be another one now) and fresh deadlines.
       send(id, entry);
     }
-    await old?.terminate().catch(() => undefined);
+    await old?.handle.terminate().catch(() => undefined);
   };
 
   function missed(id: number): void {
@@ -241,6 +267,7 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
         prove,
         build,
         resolve,
+        thread: undefined,
         order: undefined,
         cancel: () => undefined,
       };
@@ -248,6 +275,18 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
       send(id, entry);
     });
   };
+
+  /** Whether the thread's exit is seen, waiting one deadline for it: a thread that is stuck cannot be assumed to have let go. */
+  const exited = (thread: Thread): Promise<boolean> =>
+    thread.ended
+      ? Promise.resolve(true)
+      : new Promise(resolve => {
+          const cancel = deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => resolve(false));
+          void thread.ends.then(() => {
+            cancel();
+            resolve(true);
+          });
+        });
 
   const failure = (reply: RowsReply | undefined): RowsFailure =>
     reply === undefined ? 'timeout' : reply.ok ? 'unreadable' : reply.error;
@@ -290,10 +329,23 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
             ? ok({ ...reply.value, identity: read })
             : err(failure(reply));
         },
-        close: async () => {
+        close: async (): Promise<boolean> => {
           held.delete(key);
-          if (worker === undefined) return;
-          await call(key, undefined, () => ({ op: 'close' }), true);
+          let released = true;
+          for (const thread of [...(holders.get(key) ?? [])]) {
+            // Only the thread that holds the connection settles it: its own ack, or its exit seen. The thread that replaced it never
+            // had this connection, and its ack would say nothing about the database the old one still owns.
+            if (!thread.ended && thread === worker) {
+              const reply = await call(key, undefined, () => ({ op: 'close' }), true);
+              if (reply?.ok === true) {
+                holders.get(key)?.delete(thread);
+                continue;
+              }
+            }
+            if (await exited(thread)) holders.get(key)?.delete(thread);
+            else released = false;
+          }
+          return released;
         },
       };
     },
@@ -301,9 +353,8 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
       stopped = true;
       const old = worker;
       worker = undefined;
-      unhook();
       answerAll();
-      await old?.terminate().catch(() => undefined);
+      await old?.handle.terminate().catch(() => undefined);
     },
   };
 }

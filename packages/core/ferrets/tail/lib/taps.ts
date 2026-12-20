@@ -34,6 +34,8 @@ export interface Tap {
   /** Reads the current EOF through the same bounded drain; true only when no bytes remain unread. */
   drain(): Promise<boolean>;
   state(): TapState;
+  /** True when a source this tap read could not be confirmed let go (a database connection that may still be held); the file tap holds nothing. */
+  unreleased?(): boolean;
   settled(): Promise<void>;
   stop(): void;
 }

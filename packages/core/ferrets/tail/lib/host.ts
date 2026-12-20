@@ -290,7 +290,8 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       tail.tap.stop();
       await tail.tap.settled();
       await tail.runtime.flush();
-      rememberOutcome(ferret, unread);
+      // A database connection that was not confirmed let go is reported as an incomplete detach, never as a clean one.
+      rememberOutcome(ferret, unread || tail.tap.unreleased?.() === true);
       for (const stop of tail.unhook) stop();
       sync.detach(ferret);
       deps.masker.releaseFerret?.(ferret);

@@ -38,6 +38,8 @@ function source(name: string, log: string[]) {
     scan: {} as Scan,
     failure: undefined as RowsFailure | undefined,
     closed: 0,
+    /** What a close answers: whether the thread that held the connection said it was let go. */
+    released: true,
     /** The object the database is (what the host's fence proves); a poll that expects another is a replacement. */
     identity: 'obj:1',
   };
@@ -63,6 +65,7 @@ function source(name: string, log: string[]) {
     close: async () => {
       log.push(`close ${name}`);
       state.closed += 1;
+      return state.released;
     },
   };
   /** How many times the version was asked for (a look does it once). */
@@ -676,8 +679,8 @@ describe('stopping is settled when the file is let go', () => {
     await r.tap.settled();
     let release: () => void = () => undefined;
     r.first().made.close = () =>
-      new Promise<void>(resolve => {
-        release = resolve;
+      new Promise<boolean>(resolve => {
+        release = () => resolve(true);
       });
     r.tap.stop();
     let settled = false;
@@ -695,8 +698,8 @@ describe('stopping is settled when the file is let go', () => {
     const r = rig();
     let release: () => void = () => undefined;
     r.first().made.close = () =>
-      new Promise<void>(resolve => {
-        release = resolve;
+      new Promise<boolean>(resolve => {
+        release = () => resolve(true);
       });
     r.tap.poke();
     r.tap.stop();
@@ -717,6 +720,32 @@ describe('stopping is settled when the file is let go', () => {
     };
     r.tap.stop();
     await r.tap.settled();
+    expect(r.tap.unreleased?.()).toBe(true);
+  });
+
+  test('a close the thread could not confirm is reported by the tap, a confirmed one is not', async () => {
+    const clean = rig();
+    clean.tap.poke();
+    await clean.tap.settled();
+    clean.tap.stop();
+    await clean.tap.settled();
+    expect(clean.tap.unreleased?.()).toBe(false);
+    const stuck = rig();
+    stuck.tap.poke();
+    await stuck.tap.settled();
+    stuck.first().state.released = false;
+    stuck.tap.stop();
+    await stuck.tap.settled();
+    expect(stuck.tap.unreleased?.()).toBe(true);
+  });
+
+  test('a switch to another session whose old connection could not be confirmed let go says so, and still switches', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    r.first().state.released = false;
+    expect(await r.tap.follow(rowsTarget('db', 'ses_b'))).toBe(true);
+    expect(r.tap.unreleased?.()).toBe(true);
   });
 });
 
