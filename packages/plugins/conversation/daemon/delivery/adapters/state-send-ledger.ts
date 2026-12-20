@@ -84,10 +84,18 @@ export class StateSendLedger implements SendLedger {
     return { records: [...latest.values()], size };
   }
 
-  async settle(id: SessionId, sendId: string, patch: SendSettlement): Promise<SendRecord | undefined> {
+  async settle(
+    id: SessionId,
+    sendId: string,
+    patch: SendSettlement,
+    expected?: Pick<SendRecord, 'attempt' | 'attemptAt'>,
+  ): Promise<SendRecord | undefined> {
     return await this.transaction(id, async () => {
       const current = (await this.all(id)).get(sendId);
-      if (current === undefined || current.fate === 'withdrawn') return undefined;
+      if (current === undefined) return undefined;
+      if (expected && (current.attempt !== expected.attempt || current.attemptAt !== expected.attemptAt))
+        return current;
+      if (current.fate === 'withdrawn') return undefined;
       if (current.fate === 'cancelled' && patch.fate !== 'delivered') return undefined;
       const merged: Record<string, unknown> = { ...current, ...patch };
       for (const [key, value] of Object.entries(patch)) if (value === undefined) delete merged[key];

@@ -156,6 +156,7 @@ class World {
   readonly timers = fixedClock(at(0));
   readOverride: ((index: number) => Promise<SendEvidenceReading>) | undefined;
   readonly judged: Array<Pick<SendRecord, 'attempt' | 'attemptAt'>> = [];
+  onRetype: (() => void) | undefined;
   target: SendTarget | undefined = { id: ID, status: 'running', mode: 'auto', turn: 4 };
   pane: SendPaneObservation | undefined = pane();
   inPane: SendHeldAt | false | undefined = false;
@@ -198,11 +199,13 @@ class World {
             if (this.holdLooks) await new Promise<void>(resolve => this.holds.push(resolve));
             return [...this.records.values()];
           },
-          settle: async (_id, sendId, patch: SendSettlement) => {
+          settle: async (_id, sendId, patch: SendSettlement, expected) => {
             if (Object.keys(patch).join() === 'noticesOwed' && ++this.crossOffs === this.crashOnCrossOff)
               throw new Error('daemon died');
             const current = this.records.get(sendId);
             if (current === undefined) return undefined;
+            if (expected && (current.attempt !== expected.attempt || current.attemptAt !== expected.attemptAt))
+              return current;
             const merged: Record<string, unknown> = { ...current, ...patch };
             for (const [key, value] of Object.entries(patch)) if (value === undefined) delete merged[key];
             const next = merged as unknown as SendRecord;
@@ -254,6 +257,7 @@ class World {
         attempts: {
           reattempt: async (_id, sendId, expected) => {
             this.judged.push(expected);
+            this.onRetype?.();
             if (this.draftRefused) throw new SendDraftRefused('the composer holds a draft', 'owner draft');
             if (this.retypeFails) throw new Error('pane went away');
             if (this.withhold !== undefined) throw new SendRetypeWithheld('the pane said no', this.withhold);
@@ -689,6 +693,67 @@ describe('an agent-to-agent send', () => {
     }
   });
 
+  it('withholds a resend after a torn merged settlement or an indistinguishable equal message', async () => {
+    for (const mode of ['merged', 'equal', 'short'] as const) {
+      const first = mode === 'short' ? 'hi' : 'first long message';
+      const a = { ...agentSend(), message: first, matchText: first };
+      const text = mode === 'equal' ? a.message : mode === 'short' ? 'hello' : 'second long message';
+      const b = { ...agentSend(), sendId: 'send-2', message: text, matchText: text };
+      const inputs = observe(new CodexObservedInputObserver(), [
+        codex.user(mode === 'equal' ? text : a.message + text, 1),
+      ]);
+      const landed = new World(a, b);
+      landed.reading = { readable: true, inputs };
+      await landed.checkAt(2_000);
+      const deliveredA = landed.records.get(a.sendId);
+      if (deliveredA?.evidence === undefined) throw new Error('fixture has no receipt');
+      const world = new World(deliveredA, b);
+      world.reading = { readable: true, inputs };
+      await world.checkAt(15_000);
+      should(world.records.get(b.sendId)).match({ fate: 'accepted', attempt: 1 });
+      should(world.retyped).be.empty();
+      await world.checkAt(defaultSendTrackerSettings.holdLimitMs);
+      should(world.records.get(b.sendId)).match({ fate: 'unaccounted', attempt: 1, retryable: false });
+      should(world.retyped).be.empty();
+    }
+  });
+
+  it('does not write or notify over a forced Retry during a timed-out read, below or at the ceiling', async () => {
+    for (const now of [15_000, defaultSendTrackerSettings.holdLimitMs]) {
+      const world = new World(agentSend());
+      world.readOverride = async index =>
+        index === 2 ? await new Promise<SendEvidenceReading>(() => {}) : { readable: true, inputs: [] };
+      const checking = world.checkAt(now);
+      for (let i = 0; i < 100 && world.sinces.length < 2; i++) await Promise.resolve();
+      should(world.sinces).have.length(2);
+      const newer = { ...world.only, attempt: 2, attemptAt: at(now), deadlineAt: at(now + 900_000) };
+      world.records.set('send-1', newer);
+      await world.timers.advance(5_000);
+      await checking;
+      should(world.only).eql(newer);
+      should(world.journal).be.empty();
+      should(world.notices).be.empty();
+      should(world.retyped).be.empty();
+    }
+  });
+
+  it('does not apply stale error settlement or hold-off after a newer attempt takes the retry lane', async () => {
+    for (const outcome of ['throw', 'unreadable', 'busy'] as const) {
+      const world = new World(agentSend());
+      let newer = world.only;
+      world.onRetype = () => {
+        newer = { ...world.only, attempt: 2, attemptAt: at(15_000), deadlineAt: at(900_000) };
+        world.records.set('send-1', newer);
+      };
+      world.retypeFails = outcome === 'throw';
+      world.withhold = outcome === 'throw' ? undefined : outcome;
+      await world.checkAt(15_000);
+      should(world.only).eql(newer);
+      should(world.journal).be.empty();
+      should(world.notices).be.empty();
+    }
+  });
+
   it('passes the exact attempt whose absence it judged to the send lock', async () => {
     const world = new World(agentSend());
     await world.checkAt(15_000);
@@ -714,7 +779,8 @@ describe('an agent-to-agent send', () => {
   it('bounds a fresh read at five seconds, proceeds with the next send and ignores a late answer', async () => {
     const a = agentSend();
     const b = { ...agentSend(), sendId: 'send-2', message: 'hello', matchText: 'hello' };
-    const world = new World(a, b);
+    const c = { ...b, sendId: 'send-3', message: 'third message', matchText: 'third message' };
+    const world = new World(a, b, c);
     let late: (value: SendEvidenceReading) => void = () => should.fail('', '', 'fresh read never started');
     world.readOverride = async index =>
       index === 2
@@ -730,13 +796,19 @@ describe('an agent-to-agent send', () => {
     await world.timers.advance(1);
     await checking;
     should(world.records.get(a.sendId)).match({ fate: 'accepted', attempt: 1, deadlineAt: at(75_000) });
-    should(world.retyped).eql(['send-2']);
+    should(world.retyped).be.empty();
+    should(world.sinces).have.length(2);
+    should(world.records.get(b.sendId)).match({ fate: 'accepted', attempt: 1 });
+    should(world.records.get(c.sendId)).match({ fate: 'accepted', attempt: 1 });
     const before = [...world.records.values()];
     late({ readable: true, inputs: observe(new CodexObservedInputObserver(), [codex.user(a.message, 14_999)]) });
     await Promise.resolve();
     await Promise.resolve();
     should([...world.records.values()]).eql(before);
     should(world.notices).be.empty();
+    await world.checkAt(75_000);
+    should(world.sinces.length).be.above(3);
+    should(world.retyped).eql(['send-1', 'send-2', 'send-3']);
   });
 
   it('refuses a resend from a vanished or changed ledger row and waits when the final read throws', async () => {
@@ -844,24 +916,23 @@ describe('an agent-to-agent send', () => {
     should(world.notices[0]?.record).match({ fate: 'unaccounted', unaccountedReason: 'transcript_unreadable' });
   });
 
-  it('never calls a resend absent when its keys went but its answer was lost, including after restart', async () => {
+  it('leaves a changed attempt untouched after a lost resend answer and lets fresh proof judge it after restart', async () => {
     const world = new World(agentSend());
     world.retypeFailsAfterKeys = true;
     await world.checkAt(15_000);
     should(world.only).match({
-      fate: 'unaccounted',
-      unaccountedReason: 'landing_unconfirmed',
+      fate: 'accepted',
       attempt: 2,
-      retryable: false,
     });
     should(world.retyped).eql(['send-1']);
-    should(world.notices).have.length(1);
-    should(world.notices[0]?.record.fate).equal('unaccounted');
+    should(world.notices).be.empty();
     const boot = new World(world.only);
+    boot.reading = { readable: false, inputs: [] };
     await boot.checkAt(30_000);
     await boot.checkAt(60_000);
     should(boot.retyped).be.empty();
-    should(boot.notices).be.empty();
+    should(boot.notices).have.length(1);
+    should(boot.only).match({ fate: 'unaccounted', retryable: false });
     should(boot.only.message).equal(world.only.message);
   });
 });

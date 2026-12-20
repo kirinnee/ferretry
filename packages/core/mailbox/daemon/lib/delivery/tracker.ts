@@ -27,6 +27,7 @@ import {
   type SendTarget,
   type SendTerminal,
   type SendTracking,
+  type SendSettlement,
   TERMINAL_SEND_STATUSES,
 } from '../../../contract/index.ts';
 
@@ -158,6 +159,7 @@ type PaneHold = SendHeldAt | 'nowhere' | 'unreadable';
 export const OWED_NOTICE_RETRY_LIMIT = 6;
 
 export class SendTracker implements SendTracking, SendTrackingLoop {
+  private readonly freshReads = new Map<SessionId, Promise<SendEvidenceReading>>();
   /** Sessions whose failure notices a look in this process could not send, so its own settling is retried too. */
   private readonly unpaid = new Set<SessionId>();
   /** Consecutive looks that left a debt unpaid, per session; the backoff and its cap. Cleared when the debt is. */
@@ -339,25 +341,25 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     const verdicts = judgeWatchedSends(watched, claimed, reading.inputs, this.settings.matchSlackMs);
     const freshProofs = new Map<string, SendVerdict>();
     let next: number | undefined;
-    for (const record of watched) {
+    const lookAt = async (record: SendRecord): Promise<void> => {
       // A fresh read for an earlier send may have proved this one in the same look.
-      if (freshProofs.get(record.sendId)?.delivered !== undefined) continue;
+      if (freshProofs.get(record.sendId)?.delivered !== undefined) return;
       const verdict = freshProofs.get(record.sendId) ?? verdicts.get(record.sendId);
       if (verdict?.delivered !== undefined) {
         await this.deliver(id, record, verdict);
-        continue;
+        return;
       }
       if (!isOpenSend(record)) {
         // An UNCONFIRMED send may still be sitting typed in the composer: its keys reached a stalled pane
         // after the fill stopped looking (B144). Its Enter is finished here, like an open send's.
         const look = await this.unconfirmedInComposer(id, record, now);
         if (look !== undefined) next = next === undefined ? look : Math.min(next, look);
-        continue;
+        return;
       }
       if (record.path === 'channel') {
         const look = await this.channelStep(id, record, verdict, claimed, now);
         if (look !== undefined) next = next === undefined ? look : Math.min(next, look);
-        continue;
+        return;
       }
       const proven =
         verdict?.queuedAt !== undefined && record.fate === 'accepted'
@@ -374,7 +376,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
           const look = now + this.settings.busyExtensionMs;
           next = next === undefined ? look : Math.min(next, look);
         }
-        continue;
+        return;
       }
       // A send this look re-typed is looked at again soon, like any fresh transport.
       const due = deadlineOf(after, this.settings);
@@ -386,6 +388,15 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
             ? due
             : Math.min(due, composerLook);
       next = next === undefined ? at : Math.min(next, at);
+    };
+    for (const record of watched) {
+      try {
+        await lookAt(record);
+      } catch (error) {
+        if (!(error instanceof ChangedSendAttempt)) throw error;
+        const at = now + this.settings.firstCheckMs;
+        if (isOpenSend(error.record)) next = Math.min(next ?? at, at);
+      }
     }
     return next === undefined ? undefined : Math.max(0, next - now);
   }
@@ -482,7 +493,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
 
   private async deliver(id: SessionId, record: SendRecord, verdict: SendVerdict): Promise<void> {
     if (record.path === 'channel') this.ports.channel.received(id, record.sendId);
-    await this.ports.ledger.settle(id, record.sendId, {
+    await this.patch(id, record, {
       fate: 'delivered',
       fateAt: this.ports.clock.now(),
       evidence: verdict.delivered,
@@ -507,7 +518,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     queuedAt: string,
     proof: 'transcript' | 'pane',
   ): Promise<SendRecord> {
-    const next = await this.ports.ledger.settle(id, record.sendId, {
+    const next = await this.patch(id, record, {
       fate: 'queued',
       fateAt: this.ports.clock.now(),
       queuedAt,
@@ -545,7 +556,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       hold === 'composer' &&
       (record.typedNotSent === true || now - this.typedSince(record) >= this.typedAfterMs(record));
     if (hold === 'unreadable' || typed === (record.typedNotSent === true)) return record;
-    const next = await this.ports.ledger.settle(id, record.sendId, { typedNotSent: typed ? true : undefined });
+    const next = await this.patch(id, record, { typedNotSent: typed ? true : undefined });
     if (typed) await this.ports.repository.journal(id, 'control.send_typed_not_sent', { sendId: record.sendId });
     return next ?? record;
   }
@@ -631,14 +642,14 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     if (hold === 'unreadable') return now + this.settings.busyExtensionMs;
     if (hold !== 'composer') {
       // Gone from the composer: the flag the app and the Warden read is dropped, so neither calls it stuck.
-      if (seen) await this.ports.ledger.settle(id, record.sendId, { typedNotSent: undefined });
+      if (seen) await this.patch(id, record, { typedNotSent: undefined });
       this.pressedAt.delete(record.sendId);
       return seen ? undefined : now + this.unseenLookDelay(age);
     }
     // There: said so on the record, so the Warden reads a fresh fact rather than a guess from the turn clock.
     let current = record;
     if (!seen) {
-      current = (await this.ports.ledger.settle(id, record.sendId, { typedNotSent: true })) ?? record;
+      current = (await this.patch(id, record, { typedNotSent: true })) ?? record;
       await this.ports.repository.journal(id, 'control.send_typed_not_sent', { sendId: record.sendId });
     }
     // Seen past its whole Enter schedule, it has one Enter, not the overdue three.
@@ -666,7 +677,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     const pressed = this.pressedAt.get(record.sendId);
     if (pressed !== undefined && now - pressed < this.settings.typedStableMs)
       return pressed + this.settings.typedStableMs;
-    await this.ports.ledger.settle(id, record.sendId, { unaccountedReason: 'typed_not_submitted' });
+    await this.patch(id, record, { unaccountedReason: 'typed_not_submitted' });
     await this.ports.repository.journal(id, 'control.send_stranded', { sendId: record.sendId });
     return now + this.settings.busyExtensionMs;
   }
@@ -771,13 +782,15 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       const since = new Date(
         Math.min(...watching.map(row => Date.parse(row.acceptedAt))) - this.settings.matchSlackMs,
       ).toISOString();
+      if (this.freshReads.has(id)) return await this.holdOff(id, current, now);
+      const pending = this.ports.evidence.read(id, since).catch(() => UNREADABLE);
+      this.freshReads.set(id, pending);
+      void pending.then(() => this.freshReads.delete(id));
       let cancel = (): void => {};
       const timeout = new Promise<SendEvidenceReading>(resolve => {
         cancel = this.ports.after(milliseconds(5_000), () => resolve(UNREADABLE));
       });
-      const fresh = await Promise.race([this.ports.evidence.read(id, since).catch(() => UNREADABLE), timeout]).finally(
-        () => cancel(),
-      );
+      const fresh = await Promise.race([pending, timeout]).finally(() => cancel());
       const claimed = new Set(latest.flatMap(row => (row.evidence === undefined ? [] : [row.evidence.key])));
       const verdicts = judgeWatchedSends(watching, claimed, fresh.inputs, this.settings.matchSlackMs);
       for (const row of watching) {
@@ -790,6 +803,16 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
         return { ...current, fate: 'delivered', evidence: again.delivered };
       }
       if (!fresh.readable || again?.holding === true) return await this.holdOff(id, current, now);
+      // A claimed receipt cannot prove delivery twice, but its words still rule out absence.
+      const alone = judgeWatchedSends([current], new Set(), fresh.inputs, this.settings.matchSlackMs).get(
+        record.sendId,
+      );
+      const words = (text: string): string => text.normalize('NFC').replace(/\s+/gu, '');
+      const needle = words(current.matchText ?? current.message);
+      const found = fresh.inputs.some(
+        input => Date.parse(input.observedAt) >= Date.parse(current.acceptedAt) && words(input.text).includes(needle),
+      );
+      if (alone?.delivered !== undefined || found) return await this.holdOff(id, current, now);
       const retried = await this.ports.attempts.reattempt(id, record.sendId, current).then(
         (next): SendRecord | SendRetypeWithheld | undefined => next,
         (error: unknown) =>
@@ -877,8 +900,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   private async raiseStuck(id: SessionId, record: SendRecord, now: number): Promise<SendRecord> {
     const waited = now - Date.parse(record.acceptedAt);
     if (record.stuckAt !== undefined || waited < this.settings.stuckAlarmMs) return record;
-    const marked =
-      (await this.ports.ledger.settle(id, record.sendId, { stuckAt: new Date(now).toISOString() })) ?? record;
+    const marked = (await this.patch(id, record, { stuckAt: new Date(now).toISOString() })) ?? record;
     await this.ports.repository.journal(id, 'control.send_stuck', {
       sendId: record.sendId,
       outcome: 'untyped',
@@ -892,7 +914,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
   /** A stuck send that a try finally typed: the mark comes off, and the journal says how long it waited. */
   private async unstuck(id: SessionId, record: SendRecord, now: number): Promise<SendRecord> {
     if (record.stuckAt === undefined) return record;
-    const cleared = (await this.ports.ledger.settle(id, record.sendId, { stuckAt: undefined })) ?? record;
+    const cleared = (await this.patch(id, record, { stuckAt: undefined })) ?? record;
     await this.ports.repository.journal(id, 'control.send_unstuck', {
       sendId: record.sendId,
       outcome: 'typed',
@@ -920,12 +942,20 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       return record.untyped === true
         ? await this.settle(id, record, 'timed_out', 'not_delivered')
         : await this.settle(id, record, 'unaccounted', 'timeout');
-    const extended = await this.ports.ledger.settle(id, record.sendId, {
+    const extended = await this.patch(id, record, {
       deadlineAt: new Date(
         now + (record.untyped === true ? this.settings.untypedLookMs : this.settings.busyExtensionMs),
       ).toISOString(),
     });
     return extended ?? record;
+  }
+
+  /** A changed attempt ends this row's work before any journal or notice can use stale proof. */
+  private async patch(id: SessionId, record: SendRecord, patch: SendSettlement): Promise<SendRecord | undefined> {
+    const next = await this.ports.ledger.settle(id, record.sendId, patch, record);
+    if (next && (next.attempt !== record.attempt || next.attemptAt !== record.attemptAt))
+      throw new ChangedSendAttempt(next);
+    return next;
   }
 
   /** A final fate, journalled, and handed back to an agent that sent it. */
@@ -940,7 +970,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
     // the fate can leave a final record that forgot whom it still had to tell.
     const audience = record.senderKind === 'agent' ? failureAudience(record) : [];
     const next =
-      (await this.ports.ledger.settle(id, record.sendId, {
+      (await this.patch(id, record, {
         fate,
         fateAt: this.ports.clock.now(),
         unaccountedReason: reason,
@@ -981,7 +1011,7 @@ export class SendTracker implements SendTracking, SendTrackingLoop {
       if (!sent) continue;
       remaining = remaining.filter(entry => entry !== member);
       current =
-        (await this.ports.ledger.settle(id, record.sendId, {
+        (await this.patch(id, current, {
           noticesOwed: remaining.length > 0 ? remaining : undefined,
         })) ?? current;
     }
@@ -1053,4 +1083,10 @@ export async function lookBeforeReading(
 ): Promise<void> {
   if (!(await tracker.watching(id))) return;
   await Promise.race([tracker.check(id).catch(() => undefined), wait(budgetMs)]);
+}
+
+class ChangedSendAttempt extends Error {
+  constructor(readonly record: SendRecord) {
+    super('the send attempt changed');
+  }
 }

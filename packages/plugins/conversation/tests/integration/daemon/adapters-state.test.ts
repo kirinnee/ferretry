@@ -141,6 +141,25 @@ describe('the durable send ledger', () => {
     }) as SendRecord;
   const ledger = (state: StatePort = world()) => new StateSendLedger(state, fixedClock(AT));
 
+  test('compares the judged attempt inside the append transaction and returns newer rows without another line', async () => {
+    for (const field of ['attempt', 'attemptAt'] as const) {
+      const state = world();
+      const sends = ledger(state);
+      const initial = record('guarded', { attempt: 1, attemptAt: AT });
+      await sends.accept(F1, initial);
+      const patch = field === 'attempt' ? { attempt: 2 } : { attemptAt: '2026-11-07T09:00:01.000Z' };
+      const writing = sends.settle(F1, 'guarded', patch);
+      const stale = sends.settle(F1, 'guarded', { fate: 'unaccounted', deadlineAt: undefined }, initial);
+      const newer = await writing;
+      expect(await stale).toEqual(newer);
+      expect(await lines(state.lines(SENDS_STATE, F1))).toHaveLength(2);
+      if (newer === undefined) throw new Error('new attempt was not stored');
+      const applied = await sends.settle(F1, 'guarded', { deadlineAt: AT }, newer);
+      expect(applied).toMatchObject({ ...patch, deadlineAt: AT, fate: 'accepted' });
+      expect(await lines(state.lines(SENDS_STATE, F1))).toHaveLength(3);
+    }
+  });
+
   test('a secret crossing the stored preview cut is never returned, and settling never upgrades unknown completeness', async () => {
     const state = world();
     const sends = ledger(state);
