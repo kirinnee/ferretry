@@ -26,7 +26,7 @@ export interface StoredAttempt extends AttemptRecord {
   readonly orderedTyped?: boolean;
 }
 
-/** One send and every try of it. `text` is kept only while a try may still need it, and dropped at the end. */
+/** One send and every try of it. A word claim keeps its actual outbound text for the positive own-words probe. */
 export interface SendEntry {
   readonly sendId: string;
   readonly text?: string;
@@ -154,4 +154,8 @@ export function moveAttempt(
   return ok(isFinished(next) ? withoutText(next) : next);
 }
 
-const withoutText = ({ text: _text, matchWords: _matchWords, ...rest }: SendEntry): SendEntry => rest;
+const withoutText = (entry: SendEntry): SendEntry => {
+  if (entry.words !== undefined) return entry;
+  const { text: _text, matchWords: _matchWords, ...rest } = entry;
+  return rest;
+};

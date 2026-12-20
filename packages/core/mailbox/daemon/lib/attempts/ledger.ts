@@ -17,6 +17,7 @@ import {
 import { ambiguousReason, cohortsOf, wordKey } from './words.ts';
 import { exactCohorts, type PossibleRecord } from './exact-cohorts.ts';
 import { compatibleProcess, withIdleFence } from './process-proof.ts';
+import { EventRetry } from './event-retry.ts';
 
 /** Arrival order is local evidence: a record cached before hand-over cannot prove a later typed send. */
 export interface BufferedProof extends SendProof {
@@ -48,6 +49,7 @@ export interface AttemptStore {
     readonly entries: readonly SendEntry[];
     readonly wordsUntrusted: number | null;
     readonly wordBarrier?: WordBarrier | null;
+    readonly proofGapUntil?: Instant | null;
     readonly proofs: readonly BufferedProof[];
     readonly consumedRecords?: readonly string[];
   }>;
@@ -56,6 +58,7 @@ export interface AttemptStore {
     entries: readonly SendEntry[],
     wordsUntrusted?: number | null,
     wordBarrier?: WordBarrier | null,
+    proofGapUntil?: Instant | null,
   ): Promise<void>;
   updateProofs(add: readonly BufferedProof[], remove: readonly string[]): Promise<void>;
 }
@@ -162,21 +165,49 @@ export class AttemptLedger {
   private readonly records = new Set<string>();
   private restored = false;
   private sequence = 0;
+  /** Before the first checked replay, local receipt orders are relative to the durable history still to be read. */
+  private sequenceBase: number | undefined;
   private wordsUntrusted: number | null = null;
   private wordBarrier: WordBarrier | null = null;
+  /** An evicted unidentified receipt forbids negative ordering evidence for its remaining window, also after restart. */
+  private proofGapUntil: Instant | null = null;
   private dirty = false;
   private readonly persistedProofs = new Map<string, BufferedProof>();
   private readonly unsubscribe: readonly (() => void)[];
+  private readonly events: EventRetry;
+  private insideEvent = false;
+  private readonly deferredOvertaking = new Map<string, BufferedProof>();
 
   constructor(private readonly deps: AttemptLedgerDeps) {
+    this.events = new EventRetry(
+      deps.clock,
+      () => deps.onAnomaly?.('an attempt ledger event could not be committed; it remains queued for retry'),
+      async () => {
+        const pending = await this.run(async () => {
+          if ((await deps.store.pending()).length === 0) return false;
+          const until = instantFromEpochMs(deps.clock.nowMs() + deps.proofWindowMs);
+          await deps.store.putGroup([], undefined, undefined, until);
+          this.proofGapUntil = until;
+          return true;
+        });
+        if (pending) await this.recover();
+      },
+      () => this.recheckOvertaken(),
+    );
     this.unsubscribe = [
-      deps.port.onSettled(settled => void this.settled(settled)),
-      deps.port.onProof(proof => void this.proof(proof)),
+      deps.port.onSettled(settled => this.events.enqueue(retrying => this.settled(settled, retrying))),
+      deps.port.onProof(proof => {
+        const heard = { ...proof, seenOrder: ++this.sequence };
+        const beforeReplay = this.sequenceBase === undefined;
+        const receivedAt = deps.clock.nowMs();
+        this.events.enqueue(() => this.proof(heard, receivedAt, beforeReplay));
+      }),
     ];
   }
 
   /** Stops listening and cancels every proof timer. An unfinished send stays on disk for the next start. */
   dispose(): void {
+    this.events.dispose();
     for (const stop of this.unsubscribe) stop();
     for (const cancel of this.timers.values()) cancel();
     this.timers.clear();
@@ -449,10 +480,18 @@ export class AttemptLedger {
 
   // ---- what the tail says ----------------------------------------------------------------------------------------
 
-  private settled(settled: AttemptSettled): Promise<void> {
+  private settled(settled: AttemptSettled, retrying = false): Promise<void> {
     return this.run(async () => {
       const entry = await this.deps.store.get(settled.sendId);
       const last = entry === undefined ? undefined : lastAttempt(entry);
+      if (retrying && entry !== undefined && last !== undefined && last.n >= settled.n && last.phase !== 'handed') {
+        // A previous write may have committed before later bookkeeping failed. Resume from disk, never replay bytes.
+        if (last.phase === 'acked') await this.afterAck(entry);
+        else if (last.phase === 'unknown') await this.unknown(entry);
+        else if (last.phase === 'refused') await this.refused(entry);
+        else if (last.phase === 'prepared') await this.hand(entry);
+        return;
+      }
       if (entry === undefined || last === undefined || last.n !== settled.n || last.phase !== 'handed') {
         this.deps.onAnomaly?.(`an answer for ${settled.sendId} attempt ${settled.n} was not for a handed attempt`);
         return;
@@ -468,7 +507,7 @@ export class AttemptLedger {
             ...('key' in result && typeof result.key === 'string' ? { key: result.key } : {}),
           }),
         );
-    });
+    }, true);
   }
 
   /** S-4: the next channel, same send. When none is left the send is refused and nothing is kept of its words. */
@@ -501,9 +540,16 @@ export class AttemptLedger {
   /** The channel took it, so it is never sent again (S-5). Now it waits for the harness to show it. */
   private async acked(entry: SendEntry, key: string | undefined, proof?: SendProof): Promise<void> {
     const n = (lastAttempt(entry) as StoredAttempt).n;
-    const sharer = key === undefined ? undefined : this.keys.get(key);
     const ackedOrder = ++this.sequence;
     const moved = await this.move(entry, n, 'acked', { ackedOrder, ...(key === undefined ? {} : { key }) });
+    await this.afterAck(moved, proof);
+  }
+
+  private async afterAck(moved: SendEntry, proof?: SendProof): Promise<void> {
+    const attempt = lastAttempt(moved) as StoredAttempt;
+    const { n, key, ackedOrder } = attempt;
+    const entry = moved;
+    const sharer = key === undefined ? undefined : this.keys.get(key);
     if (sharer !== undefined && sharer !== entry.sendId) {
       // One proof per turn: this send can never be proven, so the person decides now, not after the window.
       this.deps.onAnomaly?.(`${entry.sendId} shares a turn key with ${sharer}`);
@@ -513,21 +559,31 @@ export class AttemptLedger {
     this.remember(moved, lastAttempt(moved) as StoredAttempt);
     if (proof !== undefined) await this.cache(proof);
     if (key === undefined && lastAttempt(moved)?.channel === 'typed' && this.wordsUntrusted !== null) {
-      this.wordsUntrusted = ackedOrder;
       await this.deps.store.putGroup([], ackedOrder);
+      this.wordsUntrusted = ackedOrder ?? this.wordsUntrusted;
       await this.move(moved, n, 'unconfirmed', { reason: WORDS_UNTRUSTED });
       return;
     }
-    this.arm(entry.sendId, n, this.deps.proofWindowMs);
+    const left = epochMs(attempt.at) + this.deps.proofWindowMs - this.deps.clock.nowMs();
+    if (left <= 0) await this.move(moved, n, 'unconfirmed', { reason: NO_PROOF });
+    else this.arm(entry.sendId, n, left);
   }
 
   // ---- what the harness shows ------------------------------------------------------------------------------------
 
-  private proof(proof: SendProof): Promise<void> {
-    return this.run(async () => this.cache(proof));
+  private proof(proof: BufferedProof, receivedAt: number, beforeReplay: boolean): Promise<void> {
+    return this.run(
+      async () =>
+        this.cache(
+          { ...proof, seenOrder: (proof.seenOrder ?? 0) + (beforeReplay ? (this.sequenceBase ?? 0) : 0) },
+          false,
+          receivedAt,
+        ),
+      true,
+    );
   }
 
-  private async cache(proof: BufferedProof, restored = false): Promise<void> {
+  private async cache(proof: BufferedProof, restored = false, receivedAt = this.deps.clock.nowMs()): Promise<void> {
     if (this.records.has(proof.recordId)) return;
     const duplicate = this.seen.find(candidate => candidate.recordId === proof.recordId && candidate.key === proof.key);
     const prior = this.seen.find(candidate => candidate.recordId === proof.recordId);
@@ -562,6 +618,7 @@ export class AttemptLedger {
       )
         return;
       this.seen.splice(this.seen.indexOf(duplicate), 1);
+      this.dirty = true;
     }
     const cached = {
       key: proof.key,
@@ -570,6 +627,8 @@ export class AttemptLedger {
       ...(words === undefined ? {} : { words }),
       ...source,
     };
+    const seenOrder = prior?.seenOrder ?? proof.seenOrder ?? (restored ? 0 : ++this.sequence);
+    const candidate = { ...cached, seenOrder };
     const handed = pending.some(entry => lastAttempt(entry)?.phase === 'handed');
     if (
       !(
@@ -578,14 +637,36 @@ export class AttemptLedger {
         ['acked', 'unknown', 'unconfirmed'].includes(lastAttempt(owned)?.phase ?? '')
       ) &&
       !this.relevant(cached, pending) &&
+      !this.awaitsText(candidate, pending) &&
       !handed
     )
       return;
-    const seenOrder = prior?.seenOrder ?? (restored ? (proof.seenOrder ?? 0) : ++this.sequence);
     this.sequence = Math.max(this.sequence, seenOrder);
-    this.seen.push({ ...cached, seenOrder, receivedAt: prior?.receivedAt ?? this.deps.clock.nowMs() });
-    if (this.seen.length > SEEN_LIMIT) this.seen.shift();
+    if (this.seen.length >= SEEN_LIMIT) {
+      const until = instantFromEpochMs(this.deps.clock.nowMs() + this.deps.proofWindowMs);
+      await this.deps.store.putGroup([], undefined, undefined, until);
+      this.proofGapUntil = until;
+      this.seen.shift();
+    }
+    this.seen.push({ ...candidate, receivedAt: prior?.receivedAt ?? receivedAt });
+    this.seen.sort((a, b) => (a.seenOrder ?? 0) - (b.seenOrder ?? 0));
     this.dirty = true;
+  }
+
+  private awaitsText(proof: BufferedProof, pending: readonly SendEntry[]): boolean {
+    return (
+      proof.words === undefined &&
+      pending.some(entry => {
+        const attempt = lastAttempt(entry);
+        return (
+          attempt?.channel === 'typed' &&
+          ['handed', 'acked', 'unknown'].includes(attempt.phase) &&
+          (proof.seenOrder ?? 0) > (attempt.handedOrder ?? 0) &&
+          // Missing source metadata is doubt, never grounds for closing a candidate.
+          (proof.at === undefined || compatibleProcess(attempt, proof))
+        );
+      })
+    );
   }
 
   private relevant(proof: BufferedProof, pending: readonly SendEntry[]): boolean {
@@ -700,8 +781,16 @@ export class AttemptLedger {
   }
 
   private async closeOvertaken(entry: SendEntry, proof: SendProof): Promise<void> {
+    if (this.events.hasPending(this.insideEvent)) {
+      this.deferredOvertaking.set(entry.sendId, { ...proof, ...this.source(proof) });
+      if (this.deferredOvertaking.size > SEEN_LIMIT)
+        this.deferredOvertaking.delete(this.deferredOvertaking.keys().next().value as string);
+      return;
+    }
     // A proof heard before its mirrored words may still be the older send's own receipt.
     if (
+      this.seen.length >= SEEN_LIMIT ||
+      (this.proofGapUntil !== null && this.deps.clock.nowMs() < epochMs(this.proofGapUntil)) ||
       this.seen.some(
         candidate =>
           candidate.words === undefined &&
@@ -797,6 +886,17 @@ export class AttemptLedger {
       const last = entry === undefined ? undefined : lastAttempt(entry);
       if (entry === undefined || last?.n !== n || last.phase !== 'acked') return;
       await this.move(entry, n, 'unconfirmed', { reason: NO_PROOF });
+    }, true);
+  }
+
+  private recheckOvertaken(): Promise<void> {
+    if (this.deferredOvertaking.size === 0) return Promise.resolve();
+    return this.run(async () => {
+      for (const [sendId, proof] of [...this.deferredOvertaking]) {
+        const entry = await this.deps.store.get(sendId);
+        if (entry !== undefined) await this.closeOvertaken(entry, proof);
+        if (!this.events.hasPending(false)) this.deferredOvertaking.delete(sendId);
+      }
     });
   }
 
@@ -809,17 +909,28 @@ export class AttemptLedger {
     for (let at = this.seen.length - 1; at >= 0; at -= 1) {
       const proof = this.seen[at] as CachedProof;
       const stale = proof.words === undefined && this.deps.clock.nowMs() - proof.receivedAt >= this.deps.proofWindowMs;
-      if (stale || this.records.has(proof.recordId) || (!handed && !this.relevant(proof, pending)))
+      if (
+        stale ||
+        this.records.has(proof.recordId) ||
+        (!handed && !this.relevant(proof, pending) && !this.awaitsText(proof, pending))
+      )
         this.seen.splice(at, 1);
     }
     const wanted = new Map<string, BufferedProof>();
+    for (const proof of this.seen) {
+      if (!this.awaitsText(proof, pending)) continue;
+      const { receivedAt: _receivedAt, ...persistable } = proof;
+      wanted.set(proof.recordId, persistable);
+    }
     if (this.wordsUntrusted === null) {
       for (const members of cohortsOf(pending)) {
         if (members.length < 2) continue;
         for (const member of members) for (const proof of this.wordProofs(member)) wanted.set(proof.recordId, proof);
       }
     }
-    const add = [...wanted.values()].filter(proof => !this.persistedProofs.has(proof.recordId));
+    const add = [...wanted.values()].filter(
+      proof => JSON.stringify(proof) !== JSON.stringify(this.persistedProofs.get(proof.recordId)),
+    );
     const remove = [...this.persistedProofs.keys()].filter(recordId => !wanted.has(recordId));
     if (add.length > 0 || remove.length > 0) {
       await this.deps.store.updateProofs(add, remove);
@@ -829,20 +940,29 @@ export class AttemptLedger {
     this.dirty = false;
   }
 
-  private run<T>(work: () => Promise<T>): Promise<T> {
+  private run<T>(work: () => Promise<T>, event = false): Promise<T> {
     return this.deps.serial.runExclusive(async () => {
       if (!this.restored) {
         const snapshot = await this.deps.store.snapshot();
         this.wordsUntrusted = snapshot.wordsUntrusted;
         this.wordBarrier = snapshot.wordBarrier ?? null;
+        this.proofGapUntil = snapshot.proofGapUntil ?? null;
         for (const recordId of snapshot.consumedRecords ?? []) this.noteRecord(recordId);
+        let replaySequence = 0;
         for (const entry of snapshot.entries) {
           for (const recordId of entry.discardedRecords ?? []) this.noteRecord(recordId);
           for (const attempt of entry.attempts) {
-            this.sequence = Math.max(this.sequence, attempt.handedOrder ?? 0, attempt.ackedOrder ?? 0);
+            replaySequence = Math.max(replaySequence, attempt.handedOrder ?? 0, attempt.ackedOrder ?? 0);
             if (attempt.key !== undefined && attempt.reason !== SHARED_TURN) this.note(attempt.key, entry.sendId);
             if (attempt.phase === 'proven' && attempt.recordId !== undefined) this.noteRecord(attempt.recordId);
           }
+        }
+        if (this.sequenceBase === undefined) {
+          this.sequenceBase = snapshot.proofs.reduce(
+            (order, proof) => Math.max(order, proof.seenOrder ?? 0),
+            replaySequence,
+          );
+          this.sequence += this.sequenceBase;
         }
         for (const proof of snapshot.proofs) {
           this.persistedProofs.set(proof.recordId, proof);
@@ -851,11 +971,16 @@ export class AttemptLedger {
         this.dirty = snapshot.proofs.length > 0;
         this.restored = true;
       }
-      const result = await work();
-      await this.drainProofs();
-      await this.finishDrained();
-      if (this.dirty) await this.syncProofs();
-      return result;
+      this.insideEvent = event;
+      try {
+        const result = await work();
+        await this.drainProofs();
+        await this.finishDrained();
+        if (this.dirty) await this.syncProofs();
+        return result;
+      } finally {
+        this.insideEvent = false;
+      }
     });
   }
 
@@ -879,7 +1004,7 @@ export class AttemptLedger {
     this.cancel(sendId);
     this.timers.set(
       sendId,
-      this.deps.clock.after(milliseconds(afterMs), () => void this.expire(sendId, n)),
+      this.deps.clock.after(milliseconds(afterMs), () => this.events.enqueue(() => this.expire(sendId, n))),
     );
   }
 

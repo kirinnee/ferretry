@@ -10,6 +10,7 @@ import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
+import { wardenBootRecoveryExemption } from './warden-boot-recovery-exemption.ts';
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 
 /**
@@ -57,6 +58,16 @@ const ROWS: readonly Row[] = [
     inside(edge) === 'tests/unit/tail/data-unreadable-gap.test.ts' &&
     toPkg.name === '@ferretry/plugin-codex' &&
     resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, 'tail/lib/translator.ts'),
+  // FT-13 R1: this adapter proof needs the real state port's per-member damage policy; the testing port cannot report subsystem damage.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-mailbox' &&
+    inside(edge) === 'tests/integration/adapters/attempt-damage.test.ts' &&
+    toPkg.name === '@ferretry/kernel' &&
+    ['host/state/memory-fs.ts', 'host/state/state-port.ts'].some(
+      file => resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file),
+    ),
+
   // Codex's pinned send SIT composes the real Mailbox executor, mutation lane and harness facade. Only these
   // three exact imports can show whether a protocol send waits on the exclusive lane it already holds.
   ({ edge, from, to, toPkg }) =>
@@ -223,6 +234,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
+  ({ edge }) => wardenBootRecoveryExemption(edge), // Warden's boot handoff proof drives core's real boot job
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test
 ];
 

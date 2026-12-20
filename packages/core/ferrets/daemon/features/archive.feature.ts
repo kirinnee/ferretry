@@ -1,5 +1,5 @@
 import { milliseconds } from '@ferretry/std';
-import { ArchiveKeeps, FerretChanged, FerretPurged, type FerretId } from '../../contract/index.ts';
+import { ArchiveKeeps, FerretChanged, type FerretId } from '../../contract/index.ts';
 import { sessionArchiveRoutes } from '../lib/runtime/mounts/session-archive.ts';
 import { tryParseSessionId } from '../lib/session-id.ts';
 import { ferretRemover } from '../lib/registry/ferret-purge.ts';
@@ -54,7 +54,6 @@ function register(f: FerretsContext): FeatureContribution | undefined {
         roots: kernel.roots,
       }),
       warn: (message, fields) => log.warn(message, fields),
-      purged: ferret => hooks.observe(FerretPurged, { ferret }),
     }),
     nowMs: () => kernel.clock.nowMs(),
     pinned: async () => await agentPins.pinnedAt(),

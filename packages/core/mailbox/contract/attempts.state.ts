@@ -60,6 +60,7 @@ const AttemptLineSchema = z.union([
     entries: z.array(SendEntrySchema).readonly(),
     wordsUntrusted: z.number().int().positive().nullable().optional(),
     wordBarrier: z.object({ processIdentity: z.string().optional(), at: InstantSchema }).nullable().optional(),
+    proofGapUntil: InstantSchema.nullable().optional(),
     /** Only compaction writes the snapshot; live proof writes are deltas. */
     proofs: z.array(BufferedProofSchema).readonly().optional(),
     addProofs: z.array(BufferedProofSchema).readonly().optional(),
@@ -67,6 +68,8 @@ const AttemptLineSchema = z.union([
     consumedRecords: z.array(z.string()).readonly().optional(),
   }),
 ]);
+
+export type AttemptLine = z.infer<typeof AttemptLineSchema>;
 
 /**
  * One ferret's attempt file (`state/mailbox/<ferret>/attempts.jsonl`, `0600`): one JSON line per move, written before the move is
@@ -80,4 +83,5 @@ export const AttemptsFile = defineState({
   format: 1,
   schema: AttemptLineSchema,
   mode: 0o600,
+  onDamaged: { narrower: 'a damaged attempt file disables Tail admission and purge only for this ferret' },
 });
