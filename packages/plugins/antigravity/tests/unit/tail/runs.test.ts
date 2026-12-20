@@ -170,11 +170,12 @@ describe('a long title', () => {
     const events = checked(foldAll(frames, freshFrames('r')).events);
     expect(events.map(event => event.t)).toEqual(['prompt-sent', 'tool', 'tool', 'asked']);
     const [, call, result, asked] = events;
-    expect<unknown>([call, result, asked].map(event => event && 'name' in event && event.name?.length)).toEqual([
-      2000,
-      2000,
-      false,
+    const lengthOf = (event: unknown, key: string): number | undefined => {
+      const value: unknown = (event as Record<string, unknown>)[key];
+      return typeof value === 'string' ? value.length : undefined;
+    };
+    expect<unknown>([lengthOf(call, 'name'), lengthOf(result, 'name'), lengthOf(asked, 'title')]).toEqual([
+      2000, 2000, 2000,
     ]);
-    expect<unknown>(asked && 'title' in asked && asked.title?.length).toBe(2000);
   });
 });
