@@ -146,7 +146,7 @@ test('a reconnect catches up healthy windows while another detach is unanswered'
     }).peer,
   );
   await turns();
-  const healthy = mirror.view('elm')?.head();
+  const healthy = mirror.view('elm')?.all().at(-1)?.version;
   gate.resolve(okay({ epoch: 1, seq: 1 }));
   await linking;
   mirror.unlink();

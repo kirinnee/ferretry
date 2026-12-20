@@ -98,7 +98,7 @@ async function healthyBound(seed: number): Promise<void> {
   await settle();
   await time.advance(1_000);
   await settle();
-  const caught = healthy.map(id => mirror.view(id)?.head()?.seq);
+  const caught = healthy.map(id => mirror.view(id)?.all().at(-1)?.version.seq);
   gate.resolve({ ok: true, value: { epoch: 1, seq: 1 } });
   await linking;
   mirror.unlink();
