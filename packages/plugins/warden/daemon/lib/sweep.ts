@@ -1734,9 +1734,7 @@ export class WardenSweepService {
         if (target === undefined || isTerminalStatus(target.state.status)) continue;
       }
       const capability = this.ports.capabilities();
-      // Per spawn, so round-robin rotates across targets and fallback re-checks
-      // the preferred account every time; a login that fails to start hands the
-      // same spawn to the next one, within this sweep.
+      // Rotate accounts per spawn; a refused start falls back within this sweep.
       const result = await this.spawnOnAnyAccount(
         input.login.accounts,
         input.config,
@@ -1766,8 +1764,7 @@ export class WardenSweepService {
       const { facts, selection } = result.started;
       const investigator = result.started.investigator;
       await this.writeProvenance(reportPath, facts, selection, targetId, investigator);
-      // Only the kind this warden was actually shown. A sibling kind it was never
-      // asked about stays visibly unjudged rather than borrowing its verdict.
+      // Only the kind shown to this investigator may borrow its verdict.
       nextAssignments = {
         ...nextAssignments,
         [targetId]: {
@@ -1971,26 +1968,13 @@ export class WardenSweepService {
   }
 
   /**
-   * Put one flag to Jev, the first responder, and do what its answer allows (`triage.ts`
-   * {@link firstResponse}).
-   *
-   * `outcome` is `undefined` when the Jev cap is already reached: Jev is not called, and the flag is
-   * handed on unasked. While Jev is backing off, the flag is handed on without a call. A snapshot the
-   * vault redactor cannot scrub is NEVER sent: that flag is handed on instead. `decided` is true only
-   * for a real answer, which is the only one worth remembering. `settled` is true when nothing is left
-   * to hand on: Jev left the flag, or its act took.
-   *
-   * - LEAVE clears the flag's kind for a lifetime that grows with each clear in a row, and holds its
-   *   subject until it changes — as an investigation's LEAVE does.
-   * - An ACT goes through the same remedies, journal and actions list as an investigation's verdict,
-   *   as Jev's; its subject is remembered so Jev never acts on it twice. An act that does not take is
-   *   handed on.
-   * - Anything else is handed on; a recommendation Jev was sure of but could not carry out is put in
-   *   front of the owner as held when no investigation can follow.
+   * Put one flag to Jev under its cap/backoff; never send a snapshot the redactor cannot scrub.
+   * Capture the launch before fresh facts. LEAVE grows the clear; ACT uses shared remedies and dedupe.
+   * Decided means a real answer; settled means LEAVE or a completed act. Hand everything else on,
+   * or hold it for the owner when no investigation can follow.
    */
   private async askGuard(
     anomaly: WardenAnomaly,
-    /** The flagged ferret, as the sweep sees it: where the tree's facts are read from. */
     target: WardenFleetSession,
     config: WardenConfig,
     state: WardenRuntimeState,
@@ -2000,9 +1984,7 @@ export class WardenSweepService {
     readonly outcome?: WardenGuardOutcome;
     readonly decided?: boolean;
     readonly settled?: boolean;
-    /** The decision tree's path, when one was walked. */
     readonly path?: readonly WardenJevPathStep[];
-    /** The node Jev was not sure enough of. */
     readonly node?: string;
   }> {
     const nowMs = this.ports.nowMs();
@@ -2612,11 +2594,7 @@ export class WardenSweepService {
     return done.state;
   }
 
-  /**
-   * Carry out one act the owner let the Warden do alone — THE one remedy path, for an investigation's
-   * verdict and for Jev alike: the same remedies, the same journal events (naming who decided) and the
-   * same Recent actions row. The caller has already applied `mayActAlone`.
-   */
+  /** Shared verdict route: retain attribution and guard restart by the saved launch and rolling budget. */
   private async carryOut(
     state: WardenRuntimeState,
     targetId: string,
@@ -2630,8 +2608,7 @@ export class WardenSweepService {
       readonly targetLaunch?: string;
     },
   ): Promise<{ readonly state: WardenRuntimeState; readonly done: boolean }> {
-    // Read the fleet afresh: the sweep's snapshot is older than the verdict, and nothing else stands in
-    // front of these remedies, so a ferret gone or finished since is never restarted, resumed or stopped.
+    // Read the fleet afresh: a gone or finished ferret receives no recovery.
     const target = (await this.ports.fleet.fleet()).find(session => session.config.id === targetId);
     if (target === undefined || isTerminalStatus(target.state.status)) return { state, done: false };
     let routed: { readonly agent: string; readonly note?: string } | undefined;
@@ -2639,11 +2616,9 @@ export class WardenSweepService {
       if (act.action === 'failover') routed = await this.routeFailover(target, act.agent);
       else if (act.action === 'nudge') await this.ports.remedies.nudge(targetId, words.nudge);
       else if (act.action === 'resume' || act.action === 'restart') {
-        // The ferret started again carries on with its task (`focus-task.ts`). Only an auto one is handed
-        // a turn: an interactive one is somebody's terminal, and keeps the resume domain's own behaviour.
+        // Only an auto ferret receives a task turn; interactive resumes keep their own turn.
         const task = target.config.mode === 'auto' ? await this.focusCard(targetId) : undefined;
         const message = task === undefined ? undefined : wardenResumeMessage(act.action, words.resumeReason, task);
-        // No person is behind a sweep's act: it runs as the Warden's own, an agent's origin.
         if (act.action === 'resume') await this.ports.remedies.resume(targetId, message, WARDEN_SWEEP_ORIGIN);
         else {
           const pass = await this.ports.ladder?.restartReviewed(
