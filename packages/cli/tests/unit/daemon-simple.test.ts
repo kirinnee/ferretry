@@ -41,7 +41,7 @@ const HELD: DaemonReply = {
 /** The ids a daemon in simple mode keeps on: the core ids the registry holds and the chat set. */
 const kept = (id: string): boolean => {
   const entry = registry.plugins.find(plugin => plugin.id === id);
-  return entry === undefined || entry.manifest.core || entry.manifest.chatSet === true;
+  return entry === undefined || entry.facts.core || entry.facts.chatSet === true;
 };
 
 const world = (
@@ -73,7 +73,12 @@ const world = (
   const controller = {
     restart: async (given: unknown) => void restarts.push(JSON.stringify(given)),
   } as unknown as DaemonController;
-  return { ...made, world: { ...made.world, daemon: () => ({ controller, exitCode: () => 0 }) }, transport, restarts };
+  return {
+    ...made,
+    world: { ...made.world, daemon: async () => ({ controller, exitCode: () => 0 }) },
+    transport,
+    restarts,
+  };
 };
 
 const puts = (transport: RecordingTransport) => transport.sent.filter(request => request.method === 'PUT');
@@ -82,7 +87,7 @@ describe('the chat set is the plugins the registry marks', () => {
   it('names exactly the owner’s chat set', () => {
     should(
       registry.plugins
-        .filter(plugin => plugin.manifest.chatSet === true)
+        .filter(plugin => plugin.facts.chatSet === true)
         .map(plugin => plugin.id)
         .sort(),
     ).eql(

@@ -53,6 +53,8 @@ import {
 } from './wire.ts';
 
 export * from './quota-notes.ts';
+export * from './renewal-wire.ts';
+export * from './renewal-words.ts';
 export * from './wire.ts';
 export type { ProviderPlan, ProviderWire } from './provider-plan.ts';
 export { ModelDiscoverySchema, type ModelDiscovery } from './model-discovery.ts';

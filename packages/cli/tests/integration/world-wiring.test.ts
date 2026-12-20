@@ -162,7 +162,7 @@ describe('the daemon verbs a person’s shell wires up', () => {
     const daemon = serving();
     await recordRun(h.home, daemon.port);
     const { world, io } = worldIn(h);
-    const { controller } = must(world.daemon)(NOT_ASKED);
+    const { controller } = await must(world.daemon)(NOT_ASKED);
     await controller.which({});
     should(io.stdout())
       .containEql(`installed: ${join(h.bin, 'fyd')} (`)
@@ -179,7 +179,7 @@ describe('the daemon verbs a person’s shell wires up', () => {
     await dead.stop(true);
     await recordRun(h.home, port);
     const { world, io } = worldIn(h);
-    await must(world.daemon)(NOT_ASKED).controller.which({ json: true });
+    await (await must(world.daemon)(NOT_ASKED)).controller.which({ json: true });
     const shape = JSON.parse(io.stdout()) as {
       installed: { state: string; version: string };
       running: { state: string };
@@ -191,7 +191,7 @@ describe('the daemon verbs a person’s shell wires up', () => {
   it('should say where the log would be when there is none yet, show it when there is, and carry a failing reader’s code', async () => {
     const h = await aHome();
     const { world, io } = worldIn(h);
-    const wired = must(world.daemon)(NOT_ASKED);
+    const wired = await must(world.daemon)(NOT_ASKED);
     await wired.controller.logs({});
     const warning = /no .* log at (.*) yet/u.exec(io.stderr());
     const logFile = warning?.[1] ?? '';

@@ -182,6 +182,7 @@ export default implementCli(manifest, {
                 ...confirmed(invocation),
                 item: text(invocation, 'item'),
                 project: text(invocation, 'project'),
+                machine: on(invocation, 'machine') || undefined,
                 harness: text(invocation, 'harness'),
                 runtime: text(invocation, 'runtime'),
                 profile: text(invocation, 'profile'),
