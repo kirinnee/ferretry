@@ -450,10 +450,27 @@ describe('an interactive ferret is never typed into without a screen it can prov
     should(run.acts).eql([]);
   });
 
-  it('does not even read a transcript for another harness', async () => {
-    const run = stand();
-    await run.prompts.handle([{ ...run.watched, harness: 'codex' } as WatchedDialog]);
-    should(run.world.readsOfPending).equal(0);
+  it('does not even read a transcript for another harness: a Codex request is read as the pane, whatever tool it names', async () => {
+    let reads = 0;
+    const conversation = {
+      pendingToolUse: async () => {
+        reads += 1;
+        return { toolUseId: 'x', tool: 'Bash', input: { command: 'ls' } };
+      },
+    };
+    for (const tool of ['Shell', 'Bash'])
+      should(
+        await transcriptCommandPrompt(
+          {
+            prompt: async () => ({
+              permissionRequest: { id: 'a'.repeat(16), harness: 'codex', tool, what: 'ls', question: 'Q?' },
+            }),
+          } as never,
+          conversation as never,
+          's1',
+        ),
+      ).containEql({ provenance: 'pane', harness: 'codex', command: 'ls' });
+    should(reads).equal(0);
   });
 });
 

@@ -42,11 +42,20 @@
  *
  * A key press cannot prove the command. Yes approves what the prompt SHOWED when it was judged, not what then runs.
  *
+ * CODEX is read the same way with one difference, on purpose: its shell prompt is read off the pane only (its rollout carries no
+ * message id, so Conversation cannot prove a call), and a pane command is never approved. So a Codex shell prompt is only ever
+ * DECLINED (Escape, then the hint): refuse is the default and no Yes is pressed on one until a trusted source exists.
+ *
  * Every Yes and every refusal is journalled and handed to {@link CommandPromptPorts.acted} (Warden Activity). Later
  * deciders (a decision API, then the smart model) plug in through {@link CommandPromptPorts.later}, asked only where the
  * rules have no opinion (`other`). Pure but for its ports.
  */
-import { FAMILY_OF_KEY, type FormKey } from '@ferretry/core-ferrets/contract';
+import {
+  byRecordedHarness,
+  type FormKey,
+  isRecordedHarness,
+  type RecordedFamily,
+} from '@ferretry/core-ferrets/contract';
 import {
   type CommandJudgement,
   UNTRUSTED,
@@ -79,6 +88,8 @@ const SETTLE_MS = 300;
 export interface CommandPromptRead {
   /** The id Ferrets recorded: it must be the dialog the look saw. */
   readonly id: string;
+  /** Which harness drew the prompt; absent reads as Claude Code (the only one with a trusted source). */
+  readonly harness?: RecordedFamily | undefined;
   /**
    * Where the command came from. Only `transcript` (the exact input of Claude's own tool call) can ever be approved; a
    * command read off the pane is `pane` and is refused, however plain it looks.
@@ -110,8 +121,11 @@ export interface CommandPromptPorts {
   read(sessionId: string): Promise<CommandPromptRead | undefined>;
   /** The ferret's task, for the deciders that read it. */
   task?(sessionId: string): Promise<string | undefined>;
-  /** A decision API or smart model, asked only when the rules have no opinion. `undefined`: no opinion either. */
-  later?(input: CommandPromptInput): Promise<CommandJudgement | undefined>;
+  /**
+   * A decision API or smart model, asked only when the rules have no opinion. `undefined`: no opinion either. A verdict may say
+   * who made it (`by`), which Activity then shows; one that does not is the fixed rules' (`auto`).
+   */
+  later?(input: CommandPromptInput): Promise<(CommandJudgement & { readonly by?: 'jev' | 'llm' }) | undefined>;
   frame(sessionId: string): Promise<ClearFrame | undefined>;
   /** Presses one key only if `stillOn` accepts the pane read immediately before it; `false` when nothing was pressed. */
   key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean): Promise<boolean>;
@@ -135,6 +149,8 @@ export interface CommandPromptPorts {
     action: 'approve_command' | 'refuse_command',
     outcome: 'done' | 'failed',
     detail: string,
+    /** Who decided: absent is the fixed rules (`auto`). */
+    by?: 'jev' | 'llm',
   ): void;
   record(type: string, data: Readonly<Record<string, string>>): void;
 }
@@ -161,6 +177,20 @@ export const episodeOf = async (
   fingerprint: CommandPromptPorts['fingerprint'],
 ): Promise<string> =>
   await fingerprint(`${read.tool}\u0000${read.command ?? ''}\u0000${withoutCountdown(read.question)}`);
+
+/** The tool name each harness gives its shell prompt in Ferrets' record. */
+/** The tool a harness family's shell prompt is recorded under, or `undefined` for a harness this answers nothing for. */
+const shellToolOf = (family: string | undefined): string | undefined =>
+  family !== undefined && isRecordedHarness(family)
+    ? byRecordedHarness(family, { claude: () => 'Bash', codex: () => 'Shell' })
+    : undefined;
+
+/** The prompt's own harness (Claude when the record says none): each reads its own frame and has its own source. */
+const harnessOf = (read: CommandPromptRead): RecordedFamily => read.harness ?? 'claude';
+
+/** Whether a command read off the pane may be waited on for its transcript: only Claude's transcript can prove a call. */
+export const hasTranscriptSource = (read: CommandPromptRead): boolean =>
+  byRecordedHarness(harnessOf(read), { claude: () => true, codex: () => false });
 
 /** The full-width rule Claude draws above a dialog, and how far above its question a dialog's header may sit. */
 const RULE = /^[─━]{20,}$/u;
@@ -250,6 +280,14 @@ function locate(frame: ClearFrame, read: CommandPromptRead) {
  * a newly shown two-line prompt `cat` / `git push origin main` once the lines are joined. A Yes is never pressed on that.
  */
 export function showsPrompt(frame: ClearFrame, read: CommandPromptRead, approve = false): boolean {
+  return byRecordedHarness(harnessOf(read), {
+    claude: () => showsClaudePrompt(frame, read, approve),
+    codex: () => !approve && showsCodexPrompt(frame, read),
+  });
+}
+
+/** {@link showsPrompt} for a Claude Bash dialog. */
+function showsClaudePrompt(frame: ClearFrame, read: CommandPromptRead, approve: boolean): boolean {
   const at = locate(frame, read);
   if (at === undefined) return false;
   if (approve && !hasOneHeader(at.shown, at.questionAt)) return false;
@@ -260,12 +298,40 @@ export function showsPrompt(frame: ClearFrame, read: CommandPromptRead, approve 
   return collapse(body.join(' ')) === collapse(read.command);
 }
 
+const CODEX_QUESTION = 'would you like to run the following command?';
+const CODEX_ROW = /^[›>]?\s*\d+[.)]\s/u;
+
+/**
+ * Whether the frame is the Codex shell prompt the command was read for: its question is on it, and the `$ ` line under it is
+ * the command (whitespace collapsed, never deleted); a `Reason:` line is the description. Codex is only ever DECLINED, so
+ * this proves no more than "that prompt is up" (a decline needs no command); it is never asked for a Yes.
+ */
+function showsCodexPrompt(frame: ClearFrame, read: CommandPromptRead): boolean {
+  if (frame.blocking !== 'permission') return false;
+  const shown = lines(frame.visible);
+  const questionAt = shown.findLastIndex(line => line.toLowerCase() === CODEX_QUESTION);
+  if (questionAt < 0) return false;
+  const rows = shown.slice(questionAt + 1);
+  const body = rows.slice(
+    0,
+    Math.max(
+      0,
+      rows.findIndex(line => CODEX_ROW.test(line)),
+    ),
+  );
+  if (read.command === undefined) return true;
+  const typed = body.find(line => line.startsWith('$ '));
+  if (typed === undefined || collapse(typed.slice(2)) !== collapse(read.command)) return false;
+  return read.detail === undefined || body.some(line => squash(line) === squash(`Reason:${read.detail}`));
+}
+
 /**
  * Whether Enter alone would pick a plain "Yes": among the option rows AFTER the question line there is exactly one cursor
  * row, it is the row right under the question, and it is exactly `1. Yes` (not "Yes, and don't ask again"). Text above the
  * question, a description or scrollback drawn like a cursor row counts for nothing.
  */
 export function yesIsSelected(frame: ClearFrame, read: CommandPromptRead): boolean {
+  if (!hasTranscriptSource(read)) return false;
   const at = locate(frame, read);
   if (at === undefined) return false;
   const below = at.shown.slice(at.questionAt + 1);
@@ -312,13 +378,13 @@ export class WardenCommandPrompts {
   ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
     const { sessionId } = watched;
     const mine = { tell: false, pressed: 0 };
-    if (watched.harness !== FAMILY_OF_KEY['claude-code'] || watched.dialog.kind !== 'permission')
+    if (shellToolOf(watched.harness) === undefined || watched.dialog.kind !== 'permission')
       return { ...mine, tell: true };
     // The owner's terminal (or one not known to be autonomous): a Yes on a safe command while idle, nothing else.
     const driven = isDriven(watched.mode);
     const read = await this.ports.read(sessionId);
-    // Not a shell prompt, or the record is of another prompt than the look saw: the notice's, or the next look's.
-    if (read === undefined || read.tool !== 'Bash') return { ...mine, tell: true };
+    // Not a shell prompt of this harness, or the record is of another prompt than the look saw: the notice's, or the next look's.
+    if (read === undefined || read.tool !== shellToolOf(watched.harness)) return { ...mine, tell: true };
     if (read.id !== watched.dialog.id) return mine;
     const episode = await episodeOf(read, this.ports.fingerprint);
     const toldBefore = kept?.[0] === episode && kept[1] === TOLD;
@@ -338,6 +404,7 @@ export class WardenCommandPrompts {
     // call, so ONE look is waited out (nothing pressed, nothing said). The next look, still no transcript, declines it.
     if (
       read.provenance === 'pane' &&
+      hasTranscriptSource(read) &&
       kept?.[0] !== episode &&
       judgeCommand(read.command, read.detail, 'transcript').safe
     ) {
@@ -388,7 +455,11 @@ export class WardenCommandPrompts {
     return (await this.ports.screenState?.(sessionId).catch(() => undefined)) ?? 'unknown';
   }
 
-  private async judge(sessionId: string, read: CommandPromptRead, task: string | undefined): Promise<CommandJudgement> {
+  private async judge(
+    sessionId: string,
+    read: CommandPromptRead,
+    task: string | undefined,
+  ): Promise<CommandJudgement & { readonly by?: 'jev' | 'llm' }> {
     const ruled = judgeCommand(read.command, read.detail, read.provenance);
     // A command with a byte outside plain printable ASCII is never put to a later decider: it judged text it cannot see whole.
     if (ruled.safe || ruled.kind !== 'other' || read.command === undefined || !isPlainCommand(read.command))
@@ -401,13 +472,13 @@ export class WardenCommandPrompts {
   private async answer(
     watched: WatchedDialog,
     read: CommandPromptRead,
-    verdict: CommandJudgement,
+    verdict: CommandJudgement & { readonly by?: 'jev' | 'llm' },
     episode: string,
     next: Record<string, readonly string[]>,
     driven: boolean,
   ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
     const { sessionId } = watched;
-    let judged = verdict;
+    let judged: CommandJudgement & { readonly by?: 'jev' | 'llm' } = verdict;
     let result = await this.press(sessionId, read, judged.safe, driven);
     // A command the rules judged safe, on a frame that fails only the Yes checks (a rule or a `Bash command` line in the
     // scrollback, a tall command): left alone it would be parked on in silence every look until Claude's timer refuses it.
@@ -427,6 +498,7 @@ export class WardenCommandPrompts {
         action,
         'failed',
         'The key for a command prompt did not take; the prompt is still up.',
+        judged.by,
       );
       this.ports.record('fleet.warden_command_prompt_failed', { sessionId, action, kind });
       return { tell: true, pressed: 0 };
@@ -438,8 +510,9 @@ export class WardenCommandPrompts {
       action,
       'done',
       judged.safe
-        ? 'Pressed Yes on a command prompt: a plain read-only command.'
+        ? `Pressed Yes on a command prompt: ${judged.by === undefined ? 'a plain read-only command' : 'the smart model judged it safe'}.`
         : `Declined a command prompt (${judged.kind}) and told the ferret how to send it again.`,
+      judged.by,
     );
     this.ports.record(judged.safe ? 'fleet.warden_command_approved' : 'fleet.warden_command_refused', {
       sessionId,

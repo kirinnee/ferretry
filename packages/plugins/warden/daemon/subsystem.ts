@@ -80,6 +80,8 @@ import {
   WardenAutoMoveService,
   WardenLeadTeller,
   COMMAND_PROMPT_REF,
+  type CommandPromptInput,
+  decideCommand,
   WardenCommandPrompts,
   WardenDialogClear,
   WardenDialogWatch,
@@ -99,6 +101,7 @@ import {
 } from './lib/index.ts';
 import { parseStoredWardenConfig, parseWardenConfigPatch } from './lib/config.ts';
 import { JevTriageGuard } from './lib/jev.ts';
+import type { WardenDecisions } from './lib/decisions.ts';
 import type {
   WardenAgendaView,
   WardenInvestigateView,
@@ -127,6 +130,8 @@ export interface WardenHost {
   readonly runtimes?: () => RuntimesApi | undefined;
   /** Board, when it is on: read at each sweep, never during build. */
   readonly board: () => BoardApi | undefined;
+  /** The Warden's own decision API and smart model, asked only for a command prompt the fixed rules have no opinion on. Absent: rules only. */
+  readonly decisions?: Pick<WardenDecisions, 'decideAs'>;
   /** Terminals, when it is on: the liveness look at each ferret's own pane. Off, the liveness checks do not run. */
   readonly terminals?: () => TerminalsApi | undefined;
   /** Browsers, when it is on: it closes the browsers left under a ferret's pane. Off, that check does not run. */
@@ -768,6 +773,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
     record: (type, data) => kernel.log.info(type, data),
   });
+  const decisions = host.decisions;
   const commandPrompts = new WardenCommandPrompts({
     ...ferretCommandPrompt(ferrets, conversation),
     screenState: screenStateOf,
@@ -776,10 +782,24 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     nowMs,
     fingerprint: episodeFingerprint(kernel.state),
     memory: new StateMachineMembers(kernel.state, COMMAND_PROMPT_REF),
-    acted: (sessionId, action, outcome, detail) => {
+    // The ferret's task is its focus card's title, when the board is on and has one: a title, never the brief.
+    task: async sessionId =>
+      (
+        await host
+          .board()
+          ?.focusOf(sessionId as FerretId)
+          .catch(() => undefined)
+      )?.card.title,
+    ...(decisions === undefined
+      ? {}
+      : {
+          later: async (input: CommandPromptInput) =>
+            await decideCommand({ ask: async (request, tier) => await decisions.decideAs(request, tier) }, input),
+        }),
+    acted: (sessionId, action, outcome, detail, by) => {
       acted(sessionId, action, outcome);
       void service
-        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: 'auto', detail })
+        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: by ?? 'auto', detail })
         .catch(error =>
           kernel.log.info('fleet.warden_command_prompt_unlisted', { reason: String(error).slice(0, 200) }),
         );

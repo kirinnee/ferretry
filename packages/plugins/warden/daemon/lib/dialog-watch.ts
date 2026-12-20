@@ -137,6 +137,8 @@ export type DialogEpisodes = Readonly<Record<string, readonly string[]>>;
 export interface DialogPlan {
   /** Dialogs whose episode is new: raise their notice. */
   readonly raise: readonly WatchedDialog[];
+  /** Prompts of an autonomous ferret whose episode is new: recorded, and never carded (see {@link isPromptWithoutCard}). */
+  readonly held: readonly WatchedDialog[];
   /** Episodes that ended (the dialog is gone for good or another stands): close their notices. */
   readonly clear: readonly { readonly sessionId: string; readonly dialogId: string }[];
   /** The memory after this look, once the raises and clears land. */
@@ -147,6 +149,17 @@ export interface DialogPlan {
 const dialogsToTell = (dialogs: readonly WatchedDialog[]): readonly WatchedDialog[] =>
   dialogs.filter(each => each.dialog.kind !== USAGE_LIMIT);
 
+/** The third memory field of an episode that stands without a notice. */
+const NO_CARD = 'no-card';
+
+/**
+ * A tool-permission prompt of an AUTONOMOUS ferret never makes a card (design: "Prompts make no cards at all now"): Warden
+ * answers it (Yes if safe, else Esc and a hint), and one it could not answer is in the log, not on the owner's list. A prompt of
+ * a ferret the owner drives, or of one not known to be autonomous, still stands as the one notice it always was.
+ */
+const isPromptWithoutCard = (watched: WatchedDialog): boolean =>
+  watched.dialog.kind === 'permission' && watched.mode === 'auto';
+
 /** What to do this look: which notices to raise, which to close, and the memory that stands without them. */
 export function planDialogNotices(input: {
   readonly dialogs: readonly WatchedDialog[];
@@ -154,6 +167,7 @@ export function planDialogNotices(input: {
 }): DialogPlan {
   const standing = new Map(dialogsToTell(input.dialogs).map(each => [each.sessionId, each]));
   const raise: WatchedDialog[] = [];
+  const held: WatchedDialog[] = [];
   const clear: { sessionId: string; dialogId: string }[] = [];
   const next: Record<string, readonly string[]> = {};
   for (const [sessionId, entry] of Object.entries(input.memory)) {
@@ -161,23 +175,28 @@ export function planDialogNotices(input: {
     if (told === undefined) continue;
     const now = standing.get(sessionId);
     if (now?.dialog.id === told) {
-      next[sessionId] = [told, '0'];
+      next[sessionId] = entry[2] === NO_CARD ? [told, '0', NO_CARD] : [told, '0'];
       continue;
     }
     if (now !== undefined) {
       // Another dialog: the old episode is over.
-      clear.push({ sessionId, dialogId: told });
+      if (entry[2] !== NO_CARD) clear.push({ sessionId, dialogId: told });
       continue;
     }
     const misses = Number(entry[1] ?? '0') + 1;
-    if (misses >= GONE_LOOKS) clear.push({ sessionId, dialogId: told });
-    else next[sessionId] = [told, String(misses)];
+    if (misses < GONE_LOOKS)
+      next[sessionId] = entry[2] === NO_CARD ? [told, String(misses), NO_CARD] : [told, String(misses)];
+    else if (entry[2] !== NO_CARD) clear.push({ sessionId, dialogId: told });
   }
   for (const [sessionId, watched] of standing) {
     const told = input.memory[sessionId]?.[0];
-    if (told !== watched.dialog.id) raise.push(watched);
+    if (told === watched.dialog.id) continue;
+    if (isPromptWithoutCard(watched)) {
+      held.push(watched);
+      next[sessionId] = [watched.dialog.id, '0', NO_CARD];
+    } else raise.push(watched);
   }
-  return { raise, clear, next };
+  return { raise, held, clear, next };
 }
 
 /** What the Warden's agenda does for this module. */
@@ -242,6 +261,11 @@ export class WardenDialogWatch {
         await this.ports.notices.clear(sessionId, dialogNoticeRef(dialogId));
         this.ports.record('fleet.warden_dialog_cleared', { sessionId, dialogId });
       }
+      for (const watched of plan.held)
+        this.ports.record('fleet.warden_prompt_unanswered', {
+          sessionId: watched.sessionId,
+          dialogId: watched.dialog.id,
+        });
       for (const watched of plan.raise) {
         const written = await this.ports.notices.raise(dialogNotice(watched));
         if (written === 'rejected') {

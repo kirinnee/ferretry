@@ -246,6 +246,92 @@ describe('planning one look', () => {
   });
 });
 
+/** A tool-permission prompt of a ferret in the given mode. */
+const prompt = (sessionId: string, mode: WatchedDialog['mode'], id = 'bbbbbbbbbbbbbbbb'): WatchedDialog => ({
+  ...watched(sessionId, { id, kind: 'permission' }),
+  ...(mode === undefined ? {} : { mode }),
+});
+
+describe('a prompt makes no card for an autonomous ferret', () => {
+  it('should hold the prompt of an auto ferret, once, and raise nothing for it', () => {
+    // Act
+    const first = planDialogNotices({ dialogs: [prompt('f1', 'auto')], memory: {} });
+    const again = planDialogNotices({ dialogs: [prompt('f1', 'auto')], memory: first.next });
+
+    // Assert
+    should(first.raise).eql([]);
+    should(first.held.map(each => each.sessionId)).eql(['f1']);
+    should(first.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card'] });
+    should(again.held).eql([]);
+    should(again.next).eql(first.next);
+  });
+
+  it('should still raise the notice for an interactive ferret, and for one not known to be autonomous', () => {
+    // Act
+    const plan = planDialogNotices({ dialogs: [prompt('f1', 'interactive'), prompt('f2', undefined)], memory: {} });
+
+    // Assert
+    should(plan.raise.map(each => each.sessionId)).eql(['f1', 'f2']);
+    should(plan.held).eql([]);
+  });
+
+  it("should never raise for an auto ferret's OTHER dialogs: a screen of another kind keeps its notice", () => {
+    // Act
+    const plan = planDialogNotices({ dialogs: [{ ...watched('f1'), mode: 'auto' }], memory: {} });
+
+    // Assert
+    should(plan.raise.map(each => each.sessionId)).eql(['f1']);
+  });
+
+  it('should end a held episode after the misses, with no notice to close, and keep it through one miss', () => {
+    // Arrange
+    const memory = { f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card'] };
+
+    // Act
+    const missed = planDialogNotices({ dialogs: [], memory });
+    const gone = planDialogNotices({
+      dialogs: [],
+      memory: { f1: ['bbbbbbbbbbbbbbbb', String(GONE_LOOKS - 1), 'no-card'] },
+    });
+
+    // Assert
+    should(missed.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card'] });
+    should(gone.clear).eql([]);
+    should(gone.next).eql({});
+  });
+
+  it('should keep the held mark through a look that sees the same prompt after a miss, and drop it for another dialog', () => {
+    // Act
+    const same = planDialogNotices({
+      dialogs: [prompt('f1', 'auto')],
+      memory: { f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card'] },
+    });
+    const other = planDialogNotices({
+      dialogs: [watched('f1', { id: 'dddddddddddddddd' })],
+      memory: { f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card'] },
+    });
+
+    // Assert
+    should(same.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card'] });
+    should(other.clear).eql([]);
+    should(other.raise.map(each => each.dialog.id)).eql(['dddddddddddddddd']);
+  });
+
+  it('should record the unanswered prompt once and write no notice across many looks', async () => {
+    // Arrange
+    const { watch, state, log } = stand();
+    state.dialogs = [prompt('f1', 'auto')];
+
+    // Act
+    for (let look = 0; look < 4; look += 1) await watch.look(true);
+
+    // Assert
+    should(log.raised).eql([]);
+    should(log.cleared).eql([]);
+    should(log.events.filter(type => type === 'fleet.warden_prompt_unanswered')).have.length(1);
+  });
+});
+
 describe('the dialog watch', () => {
   it('should raise ONE notice per ferret per dialog episode across many looks', async () => {
     // Arrange

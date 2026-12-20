@@ -72,6 +72,25 @@ const shown = (command: string, options?: Parameters<typeof paneOf>[1]): ClearFr
   visible: paneOf(command, options),
   blocking: 'permission',
 });
+/** The pane Codex draws for a shell approval (`tests/fixtures/codex-permission-prompts/codex-0.164.0-shell.txt` in Claude Code's plugin). */
+const CODEX_QUESTION = 'Would you like to run the following command?';
+function codexPaneOf(command: string, detail?: string): string {
+  return [
+    '• Running ' + command,
+    '',
+    `  ${CODEX_QUESTION}`,
+    '',
+    '  Environment: local',
+    ...(detail === undefined ? [] : [`  Reason: ${detail}`]),
+    `  $ ${command}`,
+    '',
+    '› 1. Yes, proceed (y)',
+    "  2. Yes, and don't ask again for commands that start with `ls` (p)",
+    '  3. No, and tell Codex what to do differently (esc)',
+    '',
+    '  Press enter to confirm or esc to cancel',
+  ].join('\n');
+}
 const IDLE: ClearFrame = { visible: '\n ❯ \n', blocking: false };
 
 const watched = (over: Partial<WatchedDialog> = {}): WatchedDialog => ({
@@ -84,6 +103,8 @@ const watched = (over: Partial<WatchedDialog> = {}): WatchedDialog => ({
 });
 
 interface Setup {
+  /** The prompt is Codex's: its pane, its tool, its record. */
+  codex?: boolean;
   command: string | undefined;
   /** What the pane shows when it is not what the record says (the record is a cached observation that can lag). */
   paneCommand?: string;
@@ -130,11 +151,13 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
   let writes = 0;
   const pressed: FormKey[] = [];
   const nudges: { sessionId: string; text: string }[] = [];
-  const acts: { action: string; outcome: string; detail: string }[] = [];
+  const acts: { action: string; outcome: string; detail: string; by?: string }[] = [];
   const events: { type: string; data: Readonly<Record<string, string>> }[] = [];
   const currentFrame = (): ClearFrame | undefined => {
     if (setup.frameUnreadable) return undefined;
     if (setup.gone) return IDLE;
+    if (setup.codex === true)
+      return { visible: codexPaneOf(setup.paneCommand ?? setup.command ?? '', setup.detail), blocking: 'permission' };
     return shown(setup.paneCommand ?? setup.command ?? '', {
       cursor: setup.cursor,
       ...(setup.detail === undefined ? {} : { detail: setup.detail }),
@@ -147,7 +170,8 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
     recordReads += 1;
     if (recordReads > 1 && setup.laterId === 'none') return undefined;
     return {
-      provenance: setup.provenance ?? 'transcript',
+      provenance: setup.provenance ?? (setup.codex === true ? 'pane' : 'transcript'),
+      ...(setup.codex === true ? { harness: 'codex' as const } : {}),
       id: recordReads > 1 && setup.laterId !== undefined ? setup.laterId : ID,
       tool: setup.tool,
       question: `${QUESTION}${setup.countdown === undefined ? '' : ` (auto-refuse in ${setup.countdown})`}`,
@@ -185,8 +209,8 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
         memory = next;
       },
     },
-    acted: (_session, action, outcome, detail) => {
-      acts.push({ action, outcome, detail });
+    acted: (_session, action, outcome, detail, by) => {
+      acts.push({ action, outcome, detail, ...(by === undefined ? {} : { by }) });
     },
     record: (type, data) => {
       events.push({ type, data });
@@ -847,6 +871,148 @@ describe('the later deciders', () => {
   });
 });
 
+describe('Activity says who decided', () => {
+  const later = (verdict: CommandJudgement & { by?: 'jev' | 'llm' }) => async () => verdict;
+
+  it('lists a Yes by the smart model as llm, with its own words', async () => {
+    const run = stand({ command: 'cargo test' }, { later: later({ safe: true, by: 'llm' }) });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Enter']);
+    should(run.acts).eql([
+      {
+        action: 'approve_command',
+        outcome: 'done',
+        detail: 'Pressed Yes on a command prompt: the smart model judged it safe.',
+        by: 'llm',
+      },
+    ]);
+  });
+
+  it('lists a refusal by the decision API as jev', async () => {
+    const run = stand(
+      { command: 'frobnicate' },
+      { later: later({ safe: false, kind: 'other', hint: 'Use plain read-only commands.', by: 'jev' }) },
+    );
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Escape']);
+    should(run.acts[0]).containEql({ action: 'refuse_command', outcome: 'done', by: 'jev' });
+  });
+
+  it('lists a failed key by whoever decided, and never lets a model Yes through on a pane command', async () => {
+    const stuck = stand({ command: 'cargo test', stuck: true }, { later: later({ safe: true, by: 'llm' }) });
+    await stuck.prompts.handle([watched()]);
+    should(stuck.acts[0]).containEql({ outcome: 'failed', by: 'llm' });
+    const pane = stand({ command: 'frobnicate', provenance: 'pane' }, { later: later({ safe: true, by: 'llm' }) });
+    await pane.prompts.handle([watched()]);
+    should(pane.pressed).eql(['Escape']);
+    should(pane.acts[0]).containEql({ action: 'refuse_command' });
+  });
+});
+
+describe('a Codex shell prompt is read, and only ever declined', () => {
+  const codex = (over: Partial<Setup> = {}) => stand({ codex: true, tool: 'Shell', ...over });
+  const codexWatched = watched({ harness: 'codex', dialog: { id: ID, harness: 'codex', kind: 'permission' } });
+
+  it('presses Escape and sends the hint of its own kind on a delete, and records a refusal', async () => {
+    const run = codex({ command: 'rm -rf build' });
+    const result = await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Escape']);
+    should(result).eql({ toTell: [], pressed: 1 });
+    should(run.nudges[0]?.text).match(/safe delete/u);
+    should(run.acts.map(act => `${act.action}/${act.outcome}`)).eql(['refuse_command/done']);
+  });
+
+  it('never presses Yes on a command the rules would allow: its source is the pane, so it is declined the gentle way, at once', async () => {
+    const run = codex({ command: 'ls -la' });
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Escape']);
+    should(run.nudges[0]?.text).match(/can't approve this one yet/u);
+    should(run.memory()).eql({});
+  });
+
+  it('declines a prompt with a Reason line, whose description is read as the second line', async () => {
+    const run = codex({ command: 'ls', detail: 'Look at the folder' });
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Escape']);
+    should(run.nudges[0]?.text).match(/can't approve this one yet/u);
+  });
+
+  it('declines a prompt whose command could not be read, and says to send it again', async () => {
+    const run = codex({ command: undefined });
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Escape']);
+    should(run.nudges[0]?.text).match(/Send it again in plain commands/u);
+  });
+
+  it('presses nothing when the screen shows another command than the record, and tells the notice path', async () => {
+    const run = codex({ command: 'ls', paneCommand: 'ls; rm -rf ~' });
+    const result = await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql([]);
+    should(result.toTell).have.length(1);
+  });
+
+  it('presses nothing when the pane shows no Codex approval, or a reason the record does not have', async () => {
+    const idle = codex({ command: 'rm x' });
+    idle.setup.gone = true;
+    should((await idle.prompts.handle([codexWatched])).pressed).equal(0);
+    const quiet = codex({ command: 'rm x' });
+    const view = codexPaneOf('rm x', 'Why');
+    quiet.setup.paneCommand = 'rm x';
+    should(
+      showsPrompt(
+        { visible: view, blocking: 'permission' },
+        { id: ID, harness: 'codex', provenance: 'pane', tool: 'Shell', question: CODEX_QUESTION, command: 'rm x' },
+      ),
+    ).equal(true);
+    should(
+      showsPrompt(
+        { visible: codexPaneOf('rm x'), blocking: 'permission' },
+        {
+          id: ID,
+          harness: 'codex',
+          provenance: 'pane',
+          tool: 'Shell',
+          question: CODEX_QUESTION,
+          command: 'rm x',
+          detail: 'Why',
+        },
+      ),
+    ).equal(false);
+    should(
+      showsPrompt(
+        { visible: view, blocking: 'dialog' },
+        { id: ID, harness: 'codex', provenance: 'pane', tool: 'Shell', question: CODEX_QUESTION },
+      ),
+    ).equal(false);
+    should(
+      showsPrompt(
+        { visible: 'no question here', blocking: 'permission' },
+        { id: ID, harness: 'codex', provenance: 'pane', tool: 'Shell', question: CODEX_QUESTION },
+      ),
+    ).equal(false);
+    should(
+      showsPrompt(
+        { visible: view, blocking: 'permission' },
+        { id: ID, harness: 'codex', provenance: 'pane', tool: 'Shell', question: CODEX_QUESTION },
+        true,
+      ),
+    ).equal(false);
+    should(
+      yesIsSelected(
+        { visible: view, blocking: 'permission' },
+        { id: ID, harness: 'codex', provenance: 'pane', tool: 'Shell', question: CODEX_QUESTION },
+      ),
+    ).equal(false);
+  });
+
+  it("does not take a Claude ferret's Bash record for a Codex prompt, nor a Codex one for Claude", async () => {
+    const wrongTool = codex({ command: 'rm x', tool: 'Bash' });
+    should((await wrongTool.prompts.handle([codexWatched])).toTell).have.length(1);
+    const other = stand({ command: 'rm x', tool: 'Shell' });
+    should((await other.prompts.handle([watched()])).toTell).have.length(1);
+  });
+});
+
 describe('the memory', () => {
   it('is written only when it changed', async () => {
     const run = stand();
@@ -857,6 +1023,26 @@ describe('the memory', () => {
 });
 
 describe('the recorded prompt, as the adapter reads it', () => {
+  it('reads a Codex shell request as a pane read of the codex harness', async () => {
+    const request = {
+      id: ID,
+      harness: 'codex',
+      tool: 'Shell',
+      what: 'rm -rf build',
+      detail: 'Clean',
+      question: CODEX_QUESTION,
+    };
+    should(await recordedCommandPrompt({ prompt: async () => ({ permissionRequest: request }) } as never, 's1')).eql({
+      id: ID,
+      harness: 'codex',
+      provenance: 'pane',
+      tool: 'Shell',
+      question: CODEX_QUESTION,
+      command: 'rm -rf build',
+      detail: 'Clean',
+    });
+  });
+
   const prompt = (permissionRequest: unknown) => ({ prompt: async () => ({ permissionRequest }) });
   it('reads a Bash request and its command', async () => {
     const request = { id: ID, tool: 'Bash', what: 'ls -la', question: QUESTION };
@@ -971,13 +1157,15 @@ describe('the dialog watch asks the command prompt before it tells anyone', () =
     should(run.raised).eql([]);
   });
 
-  it('raises the notice for a prompt it hands back, and when it is absent', async () => {
+  it("makes NO card for an autonomous ferret's prompt it hands back, or when it is absent: the log says it stands unanswered", async () => {
     const back = watch({ handle: async dialogs => ({ toTell: dialogs }) });
     await back.look.look(true);
-    should(back.raised).eql([ID]);
+    should(back.raised).eql([]);
+    should(back.events).containEql('fleet.warden_prompt_unanswered');
     const absent = watch(undefined);
     await absent.look.look(true);
-    should(absent.raised).eql([ID]);
+    should(absent.raised).eql([]);
+    should(absent.events).containEql('fleet.warden_prompt_unanswered');
   });
 
   it('falls back to the notice, and says why, when the command prompt throws; and is not asked while the Warden is off', async () => {
@@ -987,7 +1175,7 @@ describe('the dialog watch asks the command prompt before it tells anyone', () =
       },
     });
     await broken.look.look(true);
-    should(broken.raised).eql([ID]);
+    should(broken.raised).eql([]);
     should(broken.events).containEql('fleet.warden_command_prompt_unavailable');
     let asked = 0;
     const off = watch({
@@ -1035,7 +1223,7 @@ describe('a damaged episode key approves nothing', () => {
     await look.look(true);
     should(run.pressed).eql([]);
     should(run.nudges).eql([]);
-    should(raised).eql([ID]);
+    should(raised).eql([]);
   });
 });
 
