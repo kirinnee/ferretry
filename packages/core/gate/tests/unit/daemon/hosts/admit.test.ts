@@ -55,8 +55,7 @@ describe('admitting a linked host', () => {
     // Arrange
     const { subject, admission } = await paired();
     const stale = hello({ build: 'b'.repeat(64) as BuildHash });
-    const rows = () =>
-      subject.audit.filter(row => row.event === 'host.linked').map(row => [row.outcome, row.detail?.reason]);
+    const rows = () => subject.audit.filter(row => row.event === 'host.linked').map(row => [row.outcome, row.detail]);
     const tryTimes = async (times: number, said: ReturnType<typeof hello>) => {
       for (let at = 0; at < times; at += 1) {
         await admission.admit(open('host-1'));
@@ -72,13 +71,9 @@ describe('admitting a linked host', () => {
     await tryTimes(2, stale);
 
     // Assert
-    expect(afterTen).toEqual([['refused', 'host-build-mismatch']]);
-    expect(rows()).toEqual([
-      ['refused', 'host-build-mismatch'],
-      ['refused', 'protocol-mismatch'],
-      ['succeeded', undefined],
-      ['refused', 'host-build-mismatch'],
-    ]);
+    const build = ['refused', { reason: 'host-build-mismatch' }];
+    expect(afterTen).toEqual([build]);
+    expect(rows()).toEqual([build, ['refused', { reason: 'protocol-mismatch' }], ['succeeded', undefined], build]);
   });
 
   test('its hello is welcomed as the host the KEY proved, whatever the hello claims about itself', async () => {
