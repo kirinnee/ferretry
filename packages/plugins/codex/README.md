@@ -1,6 +1,6 @@
 # Codex
 
-The Codex harness: it launches `codex` for a ferret, reads its rollout as the transcript, and supports an explicit protocol launch with an app-server in its pane. **The production daemon does not construct the link yet** (P6/P7).
+The Codex harness: it launches `codex` for a ferret, reads its rollout as the transcript, and supports an explicit protocol launch with an app-server in its pane. The production daemon joins that server for live reply drafts.
 
 ## Live or Normal
 
@@ -14,11 +14,16 @@ A Codex ferret follows its runtime's `channel` at **every** launch (a start, a r
 
 - One launch builder (`daemon/lib/launch.ts`); the protocol launch (`daemon/lib/app-server/launch.ts`) only wraps its argv.
   The server takes separate and attached `-c` overrides; workspace flags move off the remote TUI and merge with the correlation root on the server.
-- The link adapter (`daemon/adapters/app-server-link.ts`), exercised by the SIT but not constructed by the production daemon yet, joins through `codex app-server proxy --sock`. It never answers a
+- The production daemon shares one link (`daemon/adapters/app-server-link.ts`) per proved protocol launch thread, joining through `codex app-server proxy --sock`. It never answers a
   server request (the TUI answers approvals), and it tells a dead server from a quiet one by pinging.
 - A TUI joined with `--remote` refuses `--add-dir` and `sandbox_workspace_write.writable_roots`: the correlation root that
   proves a rollout is the ferret's is declared on the **server** (`codexCorrelationServerArguments`).
 - The launch record (`CODEX_LAUNCH_SETTINGS`) names the `channel` the launch ran on.
+- Protocol reply drafts join `item/agentMessage/delta` under a stable `<thread>:<item>` id. Item/turn completion or a gap
+  ends the draft; an item whose start was missed is left to the rollout. Typed launches keep the pane draft. Live replies
+  off reads neither source. Relaunch, stop, credential release and daemon shutdown dispose only the daemon's proxy.
+- `CodexHarnessOptions.protocol.threads` is the shared link/view seam for drafts and protocol turn operations; the route
+  types live in `contract/protocol-route.ts`. Send/stop integration remains a separate step; Codex still defaults to Normal.
 - Remote resumes take approval/sandbox settings from the server: Codex 0.174 refuses permission overrides on a resumed remote TUI.
 
 ## Measured
@@ -35,5 +40,5 @@ Re-run it: `CODEX_SIT_BINARY=<the pinned codex> bun test packages/plugins/codex/
 
 ## Not built
 
-Production link construction and reply drafts (P6), and send and stop over the protocol (P7) (they still use `codex queue` and Escape). macOS (the
-socket path, the `sh` launcher, the proxy) is unmeasured. The claim that a turn cut by server death reads `interrupted` is also unmeasured; the restart SIT kills an idle server. `default` stays typed until P6 connects drafts.
+Send and stop over the protocol (P7) (they still use `codex queue` and Escape). macOS (the
+socket path, the `sh` launcher, the proxy) is unmeasured. The claim that a turn cut by server death reads `interrupted` is also unmeasured; the restart SIT kills an idle server. `default` stays typed; selecting `protocol` enables protocol drafts.
