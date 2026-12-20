@@ -43,7 +43,7 @@ export const SERVE_SLICE = 1_000;
 /** An incremental read asks from a little before the last one began, so a change made while it ran is not missed. */
 export const OVERLAP_MS = 5 * 60_000;
 /** A first read that stopped part way goes on from where it was for this long; after it, it starts again. */
-export const RESUME_WITHIN_MS = 24 * 60 * 60_000;
+const RESUME_WITHIN_MS = 24 * 60 * 60_000;
 
 const FULL = 'f:';
 const KEPT = 'k:';
