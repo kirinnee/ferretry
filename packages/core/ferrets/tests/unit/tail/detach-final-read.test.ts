@@ -173,3 +173,27 @@ for (const malformed of [null, { epoch: 1, seq: 0 }, { head: null, unread: false
     mirror.unlink();
   });
 }
+
+test('detach refuses an unavailable final head and its retry returns the durable final row', async () => {
+  let down = false;
+  const rig = tailRig({}, reader => ({
+    ...reader,
+    head: async ferret =>
+      down ? { ok: false, error: { kind: 'failed', message: 'invented unavailable head' } } : reader.head(ferret),
+  }));
+  rig.files.append(FILE, line('final'));
+  await call(rig.host, 'tails.attach', attach());
+  await settle();
+  down = true;
+  expect(await call(rig.host, 'tails.detach', { ferretId: 'oak' })).toMatchObject({
+    ok: false,
+    error: { code: 'refused', reason: 'log-unreadable' },
+  });
+  down = false;
+  expect(await call(rig.host, 'tails.detach', { ferretId: 'oak' })).toEqual({
+    ok: true,
+    value: { head: { epoch: 1, seq: 1 } },
+  });
+  expect(ids(rig)).toEqual(['final']);
+  await rig.host.stop();
+});
