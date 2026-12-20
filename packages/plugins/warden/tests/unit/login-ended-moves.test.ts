@@ -984,7 +984,7 @@ describe('the login-ended screen', () => {
       dialogs: async () =>
         watchable
           ? await watchableDialogs(showing(kind), fleet)
-          : await (await import('../../daemon/dialogs.ts')).ferretDialogs(showing(kind), fleet),
+          : await (await import('../../daemon/dialogs.ts')).ferretInventory(showing(kind), fleet),
       memory: { read: async () => ({}), write: async () => undefined },
       notices: {
         raise: async notice => {

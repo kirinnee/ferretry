@@ -92,6 +92,8 @@ import {
   WardenAutoMoveService,
   WardenLeadTeller,
   COMMAND_PROMPT_REF,
+  type CommandPromptInput,
+  decideCommand,
   WardenCommandPrompts,
   WardenDialogClear,
   WardenDialogWatch,
@@ -116,6 +118,7 @@ import {
 import { hostLoad } from './host-load.ts';
 import { parseStoredWardenConfig, parseWardenConfigPatch } from './lib/config.ts';
 import { JevTriageGuard } from './lib/jev.ts';
+import type { WardenDecisions } from './lib/decisions.ts';
 import type {
   WardenAgendaView,
   WardenInvestigateView,
@@ -145,6 +148,8 @@ export interface WardenHost {
   readonly runtimes?: () => RuntimesApi | undefined;
   /** Board, when it is on: read at each sweep, never during build. */
   readonly board: () => BoardApi | undefined;
+  /** The Warden's own decision API, asked only for a command prompt the fixed rules have no opinion on; it may only refuse. Absent: rules only. */
+  readonly decisions?: Pick<WardenDecisions, 'decide'>;
   /** Terminals, when it is on: the liveness look at each ferret's own pane. Off, the liveness checks do not run. */
   readonly terminals?: () => TerminalsApi | undefined;
   /** Browsers, when it is on: it closes the browsers left under a ferret's pane. Off, that check does not run. */
@@ -797,17 +802,11 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
   const screenStateOf = ferretScreenState(ferrets, {
     accountsHold: id => host.accounts?.()?.ownerHold?.(id),
-    // SIDE terminals only (shells the ferret opened). GAP: Terminals' `of` swallows a failed read to `[]`, so an unreadable
-    // list counts as no side terminal; the ferret's own pane below is the read that fails closed.
-    viewers: async id => {
-      const open = await terminals()?.of(id as FerretId);
-      return open?.reduce((sum, terminal) => sum + terminal.viewers, 0);
-    },
-    // The ferret's OWN pane: the app's Console polling it, or a `tmux attach` client. Unreadable (or no Terminals): undefined, held.
-    ownPane: async id => {
-      const read = await terminals()?.paneWatchers(id as FerretId);
-      return read?.kind === 'read' ? read.watchers : undefined;
-    },
+    // SIDE terminals the ferret opened, and its OWN pane (the app's Console, a `tmux attach`): the same two reads the stuck ladder makes
+    // (`terminal-holds.ts`). A read that cannot be proved is `undefined`, which is held.
+    viewers: async id => await sideTerminalViewers(terminals(), id as FerretId),
+    ownPane: async id =>
+      await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret)),
     // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
     pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
   });
@@ -822,6 +821,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
     record: (type, data) => kernel.log.info(type, data),
   });
+  const decisions = host.decisions;
   const commandPrompts = new WardenCommandPrompts({
     ...ferretCommandPrompt(ferrets, conversation),
     screenState: screenStateOf,
@@ -830,10 +830,16 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     nowMs,
     fingerprint: episodeFingerprint(kernel.state),
     memory: new StateMachineMembers(kernel.state, COMMAND_PROMPT_REF),
-    acted: (sessionId, action, outcome, detail) => {
+    ...(decisions === undefined
+      ? {}
+      : {
+          later: async (input: CommandPromptInput) =>
+            await decideCommand({ ask: async request => await decisions.decide(request) }, input),
+        }),
+    acted: (sessionId, action, outcome, detail, by) => {
       acted(sessionId, action, outcome);
       void service
-        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: 'auto', detail })
+        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: by ?? 'auto', detail })
         .catch(error =>
           kernel.log.info('fleet.warden_command_prompt_unlisted', { reason: String(error).slice(0, 200) }),
         );
@@ -846,6 +852,15 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     notices: agendaDialogNotices(agenda),
     clear: dialogClear,
     prompts: commandPrompts,
+    // A prompt of an autonomous ferret that Warden cannot answer and that has stood: its LEAD hears once (never an owner card).
+    // The lead is told through the teller's LEAD-ONLY delivery: it is kept and retried until a lead takes it, never put on the owner's list.
+    episode: () => String(nowMs()),
+    lead: async (watched, episode) =>
+      (await leadTeller.tell({
+        sessionId: watched.sessionId,
+        causeKey: `prompt:${watched.dialog.id}:${episode}`,
+        cause: { kind: 'prompt_stuck', why: { code: 'standing' } },
+      })) !== 'unsent',
     record: (type, data) => kernel.log.info(type, data),
   });
 

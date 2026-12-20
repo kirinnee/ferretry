@@ -3,12 +3,13 @@ import should from 'should';
 import { fakeAsks } from '../support/asks.ts';
 import type { FerretsApi } from '@ferretry/core-ferrets/contract';
 import { AsksWardenAgenda, NoticeEntries } from '../../daemon/asks.ts';
-import { agendaDialogNotices, ferretDialogs } from '../../daemon/dialogs.ts';
+import { agendaDialogNotices, ferretDialogs, ferretInventory } from '../../daemon/dialogs.ts';
 import {
   type DialogNotice,
   dialogNotice,
   dialogNoticeRef,
   GONE_LOOKS,
+  PROMPT_STANDING_LOOKS,
   permissionAsDialog,
   planDialogNotices,
   WardenDialogWatch,
@@ -36,14 +37,22 @@ const watched = (sessionId: string, over: Partial<WatchedDialogWords> = {}): Wat
 });
 
 /** The watch over fakes: what the fleet shows now, what the memory holds, and every notice raised or closed. */
-function stand(initial: Record<string, readonly string[]> = {}) {
+function stand(
+  initial: Record<string, readonly string[]> = {},
+  lead?: (watched: WatchedDialog, episode: string) => Promise<boolean>,
+) {
   let memory: Record<string, readonly string[]> = initial;
   const log = { raised: [] as DialogNotice[], cleared: [] as string[], events: [] as string[] };
-  const state = { dialogs: [] as readonly WatchedDialog[], refuse: false, unreadable: false };
+  const state = {
+    dialogs: [] as readonly WatchedDialog[],
+    refuse: false,
+    unreadable: false,
+    unreadablePrompts: [] as readonly string[],
+  };
   const watch = new WardenDialogWatch({
     dialogs: async () => {
       if (state.unreadable) throw new Error('the fleet could not be read');
-      return state.dialogs;
+      return { dialogs: state.dialogs, unreadable: state.unreadablePrompts };
     },
     memory: {
       read: async () => memory,
@@ -61,6 +70,7 @@ function stand(initial: Record<string, readonly string[]> = {}) {
         log.cleared.push(`${sessionId}|${ref}`);
       },
     },
+    ...(lead === undefined ? {} : { lead }),
     record: type => {
       log.events.push(type);
     },
@@ -246,6 +256,238 @@ describe('planning one look', () => {
   });
 });
 
+/** A tool-permission prompt of a ferret in the given mode. */
+const prompt = (sessionId: string, mode: WatchedDialog['mode'], id = 'bbbbbbbbbbbbbbbb'): WatchedDialog => ({
+  ...watched(sessionId, { id, kind: 'permission' }),
+  ...(mode === undefined ? {} : { mode }),
+});
+
+describe('a prompt makes no card for an autonomous ferret', () => {
+  it('should hold the prompt of an auto ferret, once, and raise nothing for it', () => {
+    // Act
+    const first = planDialogNotices({ dialogs: [prompt('f1', 'auto')], memory: {} });
+    const again = planDialogNotices({ dialogs: [prompt('f1', 'auto')], memory: first.next });
+
+    // Assert
+    should(first.raise).eql([]);
+    should(first.held.map(each => each.sessionId)).eql(['f1']);
+    should(first.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1', 'bbbbbbbbbbbbbbbb', '-'] });
+    should(again.held).eql([]);
+    should(again.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '2', 'bbbbbbbbbbbbbbbb', '-'] });
+  });
+
+  it('should still raise the notice for an interactive ferret, and for one not known to be autonomous', () => {
+    // Act
+    const plan = planDialogNotices({ dialogs: [prompt('f1', 'interactive'), prompt('f2', undefined)], memory: {} });
+
+    // Assert
+    should(plan.raise.map(each => each.sessionId)).eql(['f1', 'f2']);
+    should(plan.held).eql([]);
+  });
+
+  it("should never raise for an auto ferret's OTHER dialogs: a screen of another kind keeps its notice", () => {
+    // Act
+    const plan = planDialogNotices({ dialogs: [{ ...watched('f1'), mode: 'auto' }], memory: {} });
+
+    // Assert
+    should(plan.raise.map(each => each.sessionId)).eql(['f1']);
+  });
+
+  it('should end a held episode after the misses, with no notice to close, and keep it through one miss', () => {
+    // Arrange
+    const memory = { f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '1', 'bbbbbbbbbbbbbbbb', '-'] };
+
+    // Act
+    const missed = planDialogNotices({ dialogs: [], memory });
+    const gone = planDialogNotices({
+      dialogs: [],
+      memory: { f1: ['bbbbbbbbbbbbbbbb', String(GONE_LOOKS - 1), 'no-card', '1', 'bbbbbbbbbbbbbbbb', '-'] },
+    });
+
+    // Assert
+    should(missed.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '1', 'bbbbbbbbbbbbbbbb', '-'] });
+    should(gone.clear).eql([]);
+    should(gone.next).eql({});
+  });
+
+  it('should keep the held mark through a look that sees the same prompt after a miss, and drop it for another dialog', () => {
+    // Act
+    const same = planDialogNotices({
+      dialogs: [prompt('f1', 'auto')],
+      memory: { f1: ['bbbbbbbbbbbbbbbb', '1', 'no-card', '2', 'bbbbbbbbbbbbbbbb', '-'] },
+    });
+    const other = planDialogNotices({
+      dialogs: [watched('f1', { id: 'dddddddddddddddd' })],
+      memory: { f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card'] },
+    });
+
+    // Assert
+    should(same.next).eql({ f1: ['bbbbbbbbbbbbbbbb', '0', 'no-card', '3', 'bbbbbbbbbbbbbbbb', '-'] });
+    should(other.clear).eql([]);
+    should(other.raise.map(each => each.dialog.id)).eql(['dddddddddddddddd']);
+  });
+
+  it('should give a new prompt with the very same words a new episode, and keep the episode while the same prompt stands', () => {
+    // Arrange
+    let minted = 0;
+    const mint = () => {
+      minted += 1;
+      return `ep${minted}`;
+    };
+
+    // Act
+    const first = planDialogNotices({ dialogs: [prompt('f1', 'auto')], memory: {}, mint });
+    const standing = planDialogNotices({ dialogs: [prompt('f1', 'auto')], memory: first.next, mint });
+    const gone = planDialogNotices({
+      dialogs: [],
+      memory: { f1: ['bbbbbbbbbbbbbbbb', String(GONE_LOOKS - 1), 'no-card', '4', 'ep1'] },
+      mint,
+    });
+    const again = planDialogNotices({ dialogs: [prompt('f1', 'auto')], memory: gone.next, mint });
+
+    // Assert
+    should(first.next.f1?.[4]).equal('ep1');
+    should(standing.next.f1?.[4]).equal('ep1');
+    should(minted).equal(2);
+    should(again.next.f1?.[4]).equal('ep2');
+  });
+
+  it('should tell the lead of BOTH when two identical screens with different request ids replace each other between looks', async () => {
+    // Arrange: the pane digest is the same (same words); only the transcript's call id differs.
+    const told: string[] = [];
+    const { watch, state } = stand({}, async (_dialog, episode) => {
+      told.push(episode);
+      return true;
+    });
+    const first = { ...prompt('f1', 'auto'), requestId: 'toolu_1' };
+    const second = { ...prompt('f1', 'auto'), requestId: 'toolu_2' };
+
+    // Act: the first stands until the lead hears; then an identical screen of a NEW call replaces it with no miss in between.
+    state.dialogs = [first];
+    for (let look = 0; look < PROMPT_STANDING_LOOKS; look += 1) await watch.look(true);
+    state.dialogs = [second];
+    for (let look = 0; look < PROMPT_STANDING_LOOKS; look += 1) await watch.look(true);
+
+    // Assert
+    should(told).have.length(2);
+    should(told[0]).not.equal(told[1]);
+  });
+
+  it('should keep one episode while the same request stands, and when a look carries no request id at all', async () => {
+    // Arrange
+    const told: string[] = [];
+    const { watch, state } = stand({}, async (_dialog, episode) => {
+      told.push(episode);
+      return true;
+    });
+
+    // Act
+    state.dialogs = [{ ...prompt('f1', 'auto'), requestId: 'toolu_1' }];
+    await watch.look(true);
+    state.dialogs = [prompt('f1', 'auto')];
+    await watch.look(true);
+    state.dialogs = [{ ...prompt('f1', 'auto'), requestId: 'toolu_1' }];
+    for (let look = 0; look < PROMPT_STANDING_LOOKS; look += 1) await watch.look(true);
+
+    // Assert
+    should(told).have.length(1);
+  });
+
+  it('should pass the episode to the lead port, so a durable incident id is per episode', async () => {
+    // Arrange
+    const seen: string[] = [];
+    const { watch, state } = stand({}, async (_dialog, episode) => {
+      seen.push(episode);
+      return true;
+    });
+    state.dialogs = [prompt('f1', 'auto')];
+
+    // Act
+    for (let look = 0; look < PROMPT_STANDING_LOOKS; look += 1) await watch.look(true);
+
+    // Assert
+    should(seen).eql(['bbbbbbbbbbbbbbbb']);
+  });
+
+  it('should tell the lead ONCE when a held prompt has stood for PROMPT_STANDING_LOOKS looks, never raising a card', async () => {
+    // Arrange
+    const told: string[] = [];
+    const { watch, state, log } = stand({}, async dialog => {
+      told.push(dialog.sessionId);
+      return true;
+    });
+    state.dialogs = [prompt('f1', 'auto')];
+
+    // Act
+    for (let look = 0; look < PROMPT_STANDING_LOOKS + 3; look += 1) await watch.look(true);
+
+    // Assert
+    should(told).eql(['f1']);
+    should(log.raised).eql([]);
+    should(log.events.filter(type => type === 'fleet.warden_prompt_lead_told')).have.length(1);
+  });
+
+  it('should try the lead again next look when it could not be told, and never before the prompt has stood long enough', async () => {
+    // Arrange
+    const answers = [false, true];
+    let asked = 0;
+    const { watch, state, log } = stand({}, async () => {
+      asked += 1;
+      return answers.shift() ?? true;
+    });
+    state.dialogs = [prompt('f1', 'auto')];
+
+    // Act
+    for (let look = 0; look < PROMPT_STANDING_LOOKS - 1; look += 1) await watch.look(true);
+    const early = asked;
+    await watch.look(true);
+    await watch.look(true);
+    await watch.look(true);
+
+    // Assert
+    should(early).equal(0);
+    should(asked).equal(2);
+    should(log.events).containEql('fleet.warden_prompt_lead_untold');
+    should(log.events.filter(type => type === 'fleet.warden_prompt_lead_told')).have.length(1);
+  });
+
+  it('should leave a held prompt alone when there is no way to tell a lead, and when telling throws', async () => {
+    // Arrange
+    const none = stand();
+    none.state.dialogs = [prompt('f1', 'auto')];
+    const broken = stand({}, async () => {
+      throw new Error('mailbox down');
+    });
+    broken.state.dialogs = [prompt('f1', 'auto')];
+
+    // Act
+    for (let look = 0; look < PROMPT_STANDING_LOOKS + 1; look += 1) {
+      await none.watch.look(true);
+      await broken.watch.look(true);
+    }
+
+    // Assert
+    should(none.log.events).containEql('fleet.warden_prompt_lead_untold');
+    should(broken.log.events).containEql('fleet.warden_prompt_lead_untold');
+    should(none.log.raised).eql([]);
+    should(broken.log.raised).eql([]);
+  });
+
+  it('should record the unanswered prompt once and write no notice across many looks', async () => {
+    // Arrange
+    const { watch, state, log } = stand();
+    state.dialogs = [prompt('f1', 'auto')];
+
+    // Act
+    for (let look = 0; look < 4; look += 1) await watch.look(true);
+
+    // Assert
+    should(log.raised).eql([]);
+    should(log.cleared).eql([]);
+    should(log.events.filter(type => type === 'fleet.warden_prompt_unanswered')).have.length(1);
+  });
+});
+
 describe('the dialog watch', () => {
   it('should raise ONE notice per ferret per dialog episode across many looks', async () => {
     // Arrange
@@ -399,6 +641,26 @@ describe('reading the ferrets that are parked on a dialog', () => {
 
     // Assert
     should(found.map(each => each.harness)).eql(['claude', 'codex', undefined]);
+  });
+
+  it('should name a ferret whose prompt read failed apart from one that showed none', async () => {
+    // Arrange
+    const fleet = fleetOf({}, {});
+    const [broken, quiet] = fleet.map(session => session.config.id);
+    const prompts = {
+      prompt: async (id: string) => {
+        if (id === broken) throw new Error('state unreadable');
+        return undefined;
+      },
+    } as unknown as Pick<FerretsApi, 'prompt'>;
+
+    // Act
+    const inventory = await ferretInventory(prompts, async () => fleet);
+
+    // Assert
+    should(inventory.dialogs).eql([]);
+    should(inventory.unreadable).eql([broken]);
+    should(inventory.unreadable).not.containEql(quiet);
   });
 
   it('should read none from a Ferrets that offers no prompt read', async () => {
