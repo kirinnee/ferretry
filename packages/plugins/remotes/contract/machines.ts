@@ -40,6 +40,7 @@ export interface Machine {
 export const CAPABILITY_LABELS: Readonly<Record<RemoteCapability, string>> = {
   android: 'Android',
   ios: 'iPhone and iPad',
+  ipados: 'iPad',
   watchos: 'Watch',
   browser: 'Browsers',
   proxy: 'Proxy',

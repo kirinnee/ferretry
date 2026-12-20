@@ -71,4 +71,15 @@ describe('the registry of live workers', () => {
     expect(registry.admit(worker('a'), () => undefined).ok).toBe(true);
     expect(heard).toEqual(['a']);
   });
+
+  test('live() hands back the workers whose links are up, with their links, in the order they came up, and not one that went', () => {
+    const registry = new WorkerRegistry();
+    const a = worker('a');
+    const b = worker('b');
+    const admitted = registry.admit(a, () => undefined);
+    registry.admit(b, () => undefined);
+    expect(registry.live()).toEqual([a, b]);
+    if (admitted.ok) admitted.release();
+    expect(registry.live()).toEqual([b]);
+  });
 });
