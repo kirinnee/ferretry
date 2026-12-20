@@ -63,7 +63,7 @@ async function fixture() {
     },
   };
   const processes = new Supervisor({
-    launcher: new BunLauncher(spawn, new RuntimePrograms(root)),
+    launcher: new BunLauncher(spawn, new RuntimePrograms(root), systemClock()),
     clock: systemClock(),
     log: quietLog,
     changed: () => {},
@@ -213,18 +213,21 @@ export default { routes: {} };`),
 
 test('leader exit is observed after a separate bounded drain even when a pipe cannot finish', async () => {
   let kills = 0;
-  const channel = new StdioChannel({
-    pid: 1,
-    stdout: new ReadableStream(),
-    stderr: new ReadableStream(),
-    exited: Promise.resolve(7),
-    write: () => {},
-    kill: () => {
-      kills += 1;
+  const channel = new StdioChannel(
+    {
+      pid: 1,
+      stdout: new ReadableStream(),
+      stderr: new ReadableStream(),
+      exited: Promise.resolve(7),
+      write: () => {},
+      kill: () => {
+        kills += 1;
+      },
+      pipes: [],
+      closePipes: () => {},
     },
-    pipes: [],
-    closePipes: () => {},
-  });
+    systemClock(),
+  );
   let closed = '';
   channel.listen({
     message: () => {},

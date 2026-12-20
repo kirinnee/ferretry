@@ -14,6 +14,8 @@ export interface LaunchSpec {
   readonly entry: string;
   /** The approved copy's folder: where the process starts, so no config or `.env` is read from anywhere else. */
   readonly cwd: FencedPath;
+  /** Re-read durable approval and return a private snapshot of its exact built executable. */
+  readonly load: () => Promise<Uint8Array>;
   readonly hooks?: AddedDaemonHooks;
   /** Re-read the durable approval for this hash before every hook, including scheduled jobs. */
   readonly approved?: () => Promise<boolean>;
@@ -21,7 +23,8 @@ export interface LaunchSpec {
 
 /** Starts a plugin's process and hands back its channel. The Bun child is one adapter; a test's fake is another. */
 export interface Launcher {
-  start(spec: LaunchSpec): Promise<PluginChannel>;
+  /** Prepare the trusted host, then authorize immediately before releasing executable bytes to it. */
+  start(spec: LaunchSpec, authorize: () => Promise<Uint8Array>): Promise<PluginChannel>;
 }
 
 export interface SupervisorDeps {
@@ -50,6 +53,8 @@ export interface RuntimeStatus {
 }
 
 interface Slot {
+  generation: number;
+  wanted?: string;
   current?: { readonly spec: LaunchSpec; readonly version: RunningVersion };
   error?: string;
   parked?: string;
@@ -89,15 +94,14 @@ export class Supervisor {
   #slot(id: string): Slot {
     let slot = this.#slots.get(id);
     if (slot === undefined) {
-      slot = { crashedAt: [], queue: Promise.resolve() };
+      slot = { generation: 0, crashedAt: [], queue: Promise.resolve() };
       this.#slots.set(id, slot);
     }
     return slot;
   }
 
   /** Runs `work` after this plugin's earlier starts and stops. */
-  #serial(id: string, work: () => Promise<void>): Promise<void> {
-    const slot = this.#slot(id);
+  #serial(slot: Slot, work: () => Promise<void>): Promise<void> {
     const next = slot.queue.then(work, work);
     slot.queue = next.catch(() => undefined);
     return next;
@@ -124,20 +128,44 @@ export class Supervisor {
    * code. Resolves when the switch is done or the start failed (the failure is on {@link status}, not thrown).
    */
   activate(spec: LaunchSpec, switched?: () => void): Promise<void> {
-    return this.#serial(spec.id, async () => {
-      const slot = this.#slot(spec.id);
+    const slot = this.#slot(spec.id);
+    this.#invalidate(slot);
+    const generation = slot.generation;
+    slot.wanted = spec.hash;
+    return this.#serial(slot, async () => {
+      if (!this.#wanted(slot, spec, generation)) return;
       if (slot.current?.spec.hash === spec.hash) return;
       slot.parked = undefined;
       slot.crashedAt = slot.current === undefined ? [] : slot.crashedAt;
-      await this.#start(slot, spec, switched);
+      await this.#start(slot, spec, generation, switched);
     });
   }
 
-  async #start(slot: Slot, spec: LaunchSpec, switched?: () => void): Promise<void> {
+  #invalidate(slot: Slot): void {
+    slot.generation += 1;
+    slot.restart?.();
+    slot.restart = undefined;
+  }
+
+  #wanted(slot: Slot, spec: LaunchSpec, generation: number): boolean {
+    return this.#slots.get(spec.id) === slot && slot.generation === generation && slot.wanted === spec.hash;
+  }
+
+  async #start(slot: Slot, spec: LaunchSpec, generation: number, switched?: () => void): Promise<void> {
     let candidate: RunningVersion | undefined;
     try {
-      candidate = new RunningVersion(await this.#deps.launcher.start(spec), this.#deps.clock, this.#deps.running);
+      // The one launch gate, including automatic retries. Adapters call it after their asynchronous preparation.
+      const channel = await this.#deps.launcher.start(spec, async () => {
+        const bytes = await spec.load();
+        if (!this.#wanted(slot, spec, generation)) throw new Error('this plugin launch was superseded');
+        return bytes;
+      });
+      candidate = new RunningVersion(channel, this.#deps.clock, this.#deps.running);
       await candidate.ready();
+      if (!this.#wanted(slot, spec, generation)) {
+        candidate.kill();
+        return;
+      }
       if (!candidate.running) throw new Error('the plugin ended as it became ready');
       const ready = candidate;
       this.#deps.hooks?.replace(
@@ -153,15 +181,19 @@ export class Supervisor {
       );
     } catch (error) {
       candidate?.kill();
+      if (!this.#wanted(slot, spec, generation)) return;
       const message = error instanceof Error ? error.message : String(error);
       slot.error = `version ${spec.version} did not start: ${message}`;
       this.#deps.log.warn('plugin version failed to start', { plugin: spec.id, version: spec.version });
       // A start that fails with nothing running is a crash for the window; with an old version still serving it is not.
       if (slot.current === undefined) this.#crashed(slot, spec, message);
+      else slot.wanted = slot.current.spec.hash;
       this.#deps.changed();
       return;
     }
     const previous = slot.current;
+    slot.restart?.();
+    slot.restart = undefined;
     slot.current = { spec, version: candidate };
     slot.error = undefined;
     // The service publishes the same version's routes/client bytes in this turn, before any list-changed event.
@@ -173,7 +205,7 @@ export class Supervisor {
 
   #ended(slot: Slot, spec: LaunchSpec, version: RunningVersion, reason: string): void {
     // Replaced or stopped on purpose: nothing to restart.
-    if (slot.current?.version !== version) return;
+    if (this.#slots.get(spec.id) !== slot || slot.current?.version !== version) return;
     this.#deps.hooks?.remove(spec.id);
     slot.current = undefined;
     slot.error = `the plugin ended: ${reason}`;
@@ -182,6 +214,8 @@ export class Supervisor {
   }
 
   #crashed(slot: Slot, spec: LaunchSpec, reason: string): void {
+    const generation = slot.generation;
+    if (!this.#wanted(slot, spec, generation)) return;
     const now = this.#deps.clock.nowMs();
     slot.crashedAt = [...slot.crashedAt.filter(at => now - at < this.#crashes.windowMs), now];
     if (slot.crashedAt.length >= this.#crashes.limit) {
@@ -192,22 +226,26 @@ export class Supervisor {
     }
     slot.restart = this.#deps.clock.after(milliseconds(this.#crashes.restartDelayMs), () => {
       slot.restart = undefined;
-      if (slot.parked === undefined && slot.current === undefined)
-        void this.#serial(spec.id, async () => await this.#start(slot, spec));
+      void this.#serial(slot, async () => {
+        // A timer may already have queued this behind a swap or stop. Recheck AT THE FRONT, not just at enqueue.
+        if (this.#wanted(slot, spec, generation) && slot.parked === undefined && slot.current === undefined)
+          await this.#start(slot, spec, generation);
+      });
     });
   }
 
   /** Stops the plugin and forgets it (removal, or an approval taken back). */
   stop(id: string): Promise<void> {
-    return this.#serial(id, async () => {
-      const slot = this.#slots.get(id);
-      if (slot === undefined) return;
+    const slot = this.#slots.get(id);
+    if (slot === undefined) return Promise.resolve();
+    this.#invalidate(slot);
+    const generation = slot.generation;
+    slot.wanted = undefined;
+    return this.#serial(slot, async () => {
       this.#deps.hooks?.remove(id);
-      slot.restart?.();
-      slot.restart = undefined;
       const running = slot.current;
       slot.current = undefined;
-      this.#slots.delete(id);
+      if (slot.generation === generation && this.#slots.get(id) === slot) this.#slots.delete(id);
       await running?.version.stop();
       this.#deps.changed();
     });
@@ -218,9 +256,15 @@ export class Supervisor {
     await Promise.all([...this.#slots.keys()].map(async id => await this.stop(id)));
   }
 
-  async request(id: string, request: ProxyRequest): Promise<ProxyResponse> {
+  async request(id: string, request: ProxyRequest, hash?: string): Promise<ProxyResponse> {
     const running = this.#slots.get(id)?.current;
     if (running === undefined) throw new NotRunningError(`the plugin ${id} is not running`);
+    if (hash !== undefined && running.spec.hash !== hash)
+      throw new NotRunningError(`the plugin ${id} changed while the request was read`);
+    if (running.spec.approved !== undefined && !(await running.spec.approved()))
+      throw new NotRunningError(`the plugin ${id} is no longer approved`);
+    if (this.#slots.get(id)?.current !== running)
+      throw new NotRunningError(`the plugin ${id} changed while approval was checked`);
     return await running.version.request(request);
   }
 }

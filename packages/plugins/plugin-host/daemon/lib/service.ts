@@ -13,6 +13,7 @@ import {
 import { diffFolders } from './diff.ts';
 import { contentHash, countedPaths, type FileSet, type Sha256, toHex } from './files.ts';
 import { listEntries } from './list.ts';
+import { LaunchGate } from './launch-gate.ts';
 import { type AddedManifest, checkAddedManifest } from './manifest.ts';
 import { readManifest } from './manifest-source.ts';
 import { pluginYaml } from './plugin-yaml.ts';
@@ -465,6 +466,12 @@ export class PluginHost {
       ...(made.client === undefined ? {} : { client: { hash: made.client.hash, bytes: made.client.bytes } }),
     };
     if (target.hasDaemon) {
+      const gate = new LaunchGate(this.#deps.approvals, this.#deps.copies, this.#deps.sha256, {
+        id,
+        version: target.version,
+        hash: target.hash,
+        daemonHash: (made.daemon as Extract<HalfResult, { ok: true }>).hash,
+      });
       await this.#deps.processes.activate(
         {
           id,
@@ -473,11 +480,8 @@ export class PluginHost {
           entry: this.#deps.copies.builtPath(id, target.hash, 'daemon'),
           cwd: directory,
           hooks: target.manifest?.daemonHooks,
-          approved: async () => {
-            const record = (await this.#deps.approvals.all())[id];
-            // A failed update preserves the last proven, previously approved version.
-            return record !== undefined && (record.hash === target.hash || record.running?.hash === target.hash);
-          },
+          load: async () => await gate.load(),
+          approved: async () => await gate.approved(),
         },
         () => {
           entry.running = running;
@@ -649,27 +653,40 @@ export class PluginHost {
     const records = await this.#deps.approvals.all();
     for (const [id, record] of Object.entries(records)) {
       const entry = this.#entry(id);
-      const proven = record.running;
-      let ready = false;
-      if (proven !== undefined && proven.hash !== record.hash) {
-        const first = await this.#copyOf(id, proven.version, proven.hash, record.approvedAt);
-        if (first.usable)
-          ready = await this.#bring(id, first.approved, this.#deps.copies.dir(id, proven.hash), {
+      try {
+        const proven = record.running;
+        let ready = false;
+        if (proven !== undefined && proven.hash !== record.hash) {
+          const first = await this.#copyOf(id, proven.version, proven.hash, record.approvedAt);
+          if (first.usable)
+            ready = await this.#bring(id, first.approved, this.#deps.copies.dir(id, proven.hash), {
+              kind: 'recorded',
+              hashes: builtHashes(proven.clientHash, proven.daemonHash),
+            });
+        }
+        const next = await this.#copyOf(id, record.version, record.hash, record.approvedAt);
+        entry.approved = next.approved;
+        if (next.usable) {
+          const same = proven?.hash === record.hash ? proven : record;
+          const nextReady = await this.#bring(id, next.approved, this.#deps.copies.dir(id, record.hash), {
             kind: 'recorded',
-            hashes: builtHashes(proven.clientHash, proven.daemonHash),
+            hashes: builtHashes(same.clientHash, same.daemonHash),
           });
+          ready = ready || nextReady;
+        }
+        if (ready) await this.#pruneCopies(id);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        entry.approved = {
+          version: record.version,
+          hash: record.hash,
+          at: record.approvedAt,
+          hasDaemon: false,
+          hasClient: false,
+          problem: `version ${record.version} could not be read or started: ${message}`,
+        };
+        this.#deps.log.warn('approved plugin failed at boot', { plugin: id });
       }
-      const next = await this.#copyOf(id, record.version, record.hash, record.approvedAt);
-      entry.approved = next.approved;
-      if (next.usable) {
-        const same = proven?.hash === record.hash ? proven : record;
-        const nextReady = await this.#bring(id, next.approved, this.#deps.copies.dir(id, record.hash), {
-          kind: 'recorded',
-          hashes: builtHashes(same.clientHash, same.daemonHash),
-        });
-        ready = ready || nextReady;
-      }
-      if (ready) await this.#pruneCopies(id);
     }
     this.#changed();
   }
@@ -695,9 +712,11 @@ export class PluginHost {
     if (running === undefined || !running.hasDaemon) return undefined;
     if (matchRoute(running.manifest.routes, request.method, request.path) === undefined) return undefined;
     const text = await body();
+    if (this.#entries.get(id)?.running !== running) return undefined;
     return await this.#deps.processes.request(
       id,
       text === undefined || text === '' ? request : { ...request, body: text },
+      running.hash,
     );
   }
 

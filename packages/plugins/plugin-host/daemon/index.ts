@@ -47,7 +47,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
         kernel.events.publish(PluginListChanged, { generation });
       };
       const supervisor = new Supervisor({
-        launcher: options.launcher ?? new BunLauncher(kernel.spawn, programs),
+        launcher: options.launcher ?? new BunLauncher(kernel.spawn, programs, kernel.clock),
         hooks: liveHooks,
         clock: kernel.clock,
         log: kernel.log,

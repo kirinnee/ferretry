@@ -34,21 +34,28 @@ export default {
       env: {},
     },
   );
-  const channel = new StdioChannel({
-    pid: child.pid,
-    stdout: child.stdout,
-    stderr: child.stderr,
-    exited: child.exited,
-    write: chunk => {
-      child.stdin.write(chunk);
-      child.stdin.flush();
+  const channel = new StdioChannel(
+    {
+      pid: child.pid,
+      stdout: child.stdout,
+      stderr: child.stderr,
+      exited: child.exited,
+      write: chunk => {
+        child.stdin.write(chunk);
+        child.stdin.flush();
+      },
+      kill: () => {
+        child.kill();
+      },
+      pipes: [],
+      closePipes: () => {},
     },
-    kill: () => {
-      child.kill();
-    },
-    pipes: [],
-    closePipes: () => {},
-  });
+    systemClock(),
+  );
+  child.stdin.write(
+    `${JSON.stringify({ source: Buffer.from(await Bun.file(join(folder, 'entry.mjs')).arrayBuffer()).toString('base64') })}\n`,
+  );
+  child.stdin.flush();
   const subject = new RunningVersion(channel, systemClock(), {
     startMs: 2000,
     requestMs: 2000,

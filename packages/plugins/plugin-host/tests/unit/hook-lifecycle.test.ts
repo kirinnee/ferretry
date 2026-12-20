@@ -14,6 +14,7 @@ const spec = (hash: string) => ({
   hash,
   entry: `/approved/${hash}.js`,
   cwd: `/approved/${hash}` as never,
+  load: async () => new Uint8Array(),
   hooks,
   approved: async () => true,
 });

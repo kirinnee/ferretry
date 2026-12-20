@@ -473,8 +473,7 @@ describe('the proxy', () => {
   test('serves only a route the approved manifest declared', async () => {
     await running();
     const asked = w.host.proxy('standup', { method: 'GET', path: '/v1/standup/hello', query: '', headers: {} });
-    await Promise.resolve();
-    await Promise.resolve();
+    for (let turn = 0; turn < 12; turn += 1) await Promise.resolve();
     w.launcher.started[0]!.channel.answerNext(200, 'hi');
     expect((await asked)?.body).toBe('hi');
     expect(
@@ -1116,10 +1115,10 @@ describe('blocker 4: a restart brings back the version that PROVED itself', () =
     const restarted = build({ reuse: w });
     const original = restarted.launcher.start.bind(restarted.launcher);
     let calls = 0;
-    restarted.launcher.start = async spec => {
+    restarted.launcher.start = async (spec, authorize) => {
       calls += 1;
       if (calls === nth) throw new Error('exit 1');
-      return await original(spec);
+      return await original(spec, authorize);
     };
     return restarted;
   };

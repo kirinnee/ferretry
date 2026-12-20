@@ -1,7 +1,7 @@
 import type { Cancel } from '@ferretry/kernel/contract';
 import type { Duration, Instant } from '@ferretry/std';
 import { InstantSchema } from '@ferretry/std';
-import { type ChannelListener, type HostMessage, type PluginChannel } from '../../daemon/lib/channel.ts';
+import type { ChannelListener, HostMessage, PluginChannel } from '../../daemon/lib/channel.ts';
 import type { FileSet } from '../../daemon/lib/files.ts';
 import { contentHash, toHex } from '../../daemon/lib/files.ts';
 import type {
@@ -105,7 +105,8 @@ export class FakeLauncher implements Launcher {
   /** Per start, in order: what the next process does. */
   readonly plan: ((channel: FakeChannel) => void)[] = [];
   failWith: string | undefined;
-  async start(spec: LaunchSpec): Promise<PluginChannel> {
+  async start(spec: LaunchSpec, authorize: () => Promise<Uint8Array>): Promise<PluginChannel> {
+    await authorize();
     if (this.failWith !== undefined) throw new Error(this.failWith);
     const channel = new FakeChannel();
     this.plan.shift()?.(channel);
