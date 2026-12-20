@@ -18,6 +18,7 @@ it('hands a sticky refused move to the next lead once without attempting the mov
       mode: 'auto' as const,
       agent: 'claude-a-wrapper',
       harness: 'claude' as const,
+      model: 'exact-model',
     },
   };
   let fleet = [

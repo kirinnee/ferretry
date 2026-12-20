@@ -68,6 +68,7 @@ function world(
     mode: 'auto',
     state: 'working',
     runtime: LIMITED,
+    model: 'exact-model',
     ...(options.lead === true ? { parent: ferretId('boss') } : {}),
   });
   ferrets.setPaneLimits([
@@ -220,6 +221,9 @@ describe('the warden moving a ferret whose login hit its limit', () => {
     should(w.ferrets.moves.map(move => [move.ferret, move.runtime])).eql([['f1', 'claude-b-wrapper']]);
     should(w.ferrets.moves[0]?.options.actor).equal('warden');
     should(w.ferrets.moves[0]?.options.forceInflight).be.undefined();
+    // The exact model rides with the move, for Ferrets to hold under its own lock (nothing is substituted).
+    should(w.ferrets.moves[0]?.options.keep).eql({ model: 'exact-model' });
+    should(w.ferrets.moves[0]?.options.model).equal('exact-model');
   });
 
   it('should tell the lead once why it was only proposed, and again when the owner says No', async () => {
