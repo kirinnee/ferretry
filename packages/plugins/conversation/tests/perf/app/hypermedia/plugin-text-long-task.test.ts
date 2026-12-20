@@ -98,7 +98,11 @@ const walk = async (plugin: 'on' | 'off', width: number): Promise<Walk> => {
     .catch(error => {
       throw new Error(`the scene never drew: ${String(error)}\n${seen.slice(0, 8).join('\n')}`);
     });
-  // Quiet first: the page's own first draw of 2,000 rows is not the walk.
+  // Quiet first: the page's own first draw of 2,000 rows is not the walk. Every message is read in the Durian worker before the
+  // walk starts (two paragraphs each), so a row reached by the walk is a drawn document and never a still-pending plain text.
+  await page.waitForFunction(() => document.querySelectorAll('.dh-doc p').length >= 2_000, undefined, {
+    timeout: 120_000,
+  });
   await page.waitForTimeout(2_500);
   const before = await page.evaluate(
     () => (window as unknown as { fyScene: { longTasks: number[] } }).fyScene.longTasks.length,
