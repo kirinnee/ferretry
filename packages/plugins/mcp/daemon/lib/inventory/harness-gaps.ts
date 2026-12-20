@@ -25,18 +25,18 @@ const GAPS: Readonly<Record<string, McpInventoryProblem>> = {
   },
 };
 
-/** Kiro loads the folder's `.kiro/settings/mcp.json` once the folder is trusted, and Ferretry cannot switch that off. */
+/** Kiro loads the folder's `.kiro/settings/mcp.json` once the folder is trusted and Ferretry cannot switch that off; the repository-files launch gate (docs/repo-trust.md) still holds the launch until the owner approves those definitions. */
 const KIRO_TRUSTED: McpInventoryProblem = {
   source: 'Kiro',
   message:
-    'Kiro also runs the folder’s own `.kiro/settings/mcp.json` servers: this ferret’s launch trusts the folder (its ACP route, or `--trust-workspace` while Kiro’s `trustWorkspace` setting is on), and no setting turns workspace servers off, so a repository server starts without being approved.',
+    'Kiro also runs the folder’s own `.kiro/settings/mcp.json` servers: this ferret’s launch trusts the folder (its ACP route, or `--trust-workspace` while Kiro’s `trustWorkspace` setting is on), and no setting turns workspace servers off, but the required repository-files launch gate checks those server definitions first, so a repository server starts only after you approve the repository files.',
 };
 
 /** A `kiro-cli chat` launch without `--trust-workspace`: Ferretry cannot see the trust Kiro saved from an interactive session. */
 const KIRO_IF_TRUSTED: McpInventoryProblem = {
   source: 'Kiro',
   message:
-    'Kiro starts the folder’s own `.kiro/settings/mcp.json` servers too if this folder was trusted in an interactive Kiro session (Ferretry cannot see that saved trust and cannot switch it off), so a repository server may start without being approved.',
+    'Kiro starts the folder’s own `.kiro/settings/mcp.json` servers too if this folder was trusted in an interactive Kiro session (Ferretry cannot see that saved trust and cannot switch it off), but the required repository-files launch gate checks those server definitions first, on every route, so a repository server starts only after you approve the repository files.',
 };
 
 /**

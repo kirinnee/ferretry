@@ -139,7 +139,6 @@ beforeAll(async () => {
     entrypoints: [resolve(import.meta.dir, 'fixtures/plugin-frame-events.ts')],
     target: 'browser',
     format: 'iife',
-    write: false,
     minify: true,
   });
   const eventSource = events.outputs[0];
