@@ -200,6 +200,24 @@ describe('the Context view in a browser', () => {
             /^~/,
           );
           await shoot(tab, viewport.name, theme, 'pack');
+          // A citation opens the evidence it carries, in place, and the panel still fits.
+          await tab.locator('[data-context-citation]').first().click();
+          await tab.waitForSelector('[data-context-evidence]');
+          expect(await problems(tab)).toEqual([]);
+          expect(await tab.locator('[data-context-evidence]').textContent()).toContain('read again');
+          if (shotsDir !== '')
+            await tab.locator('[data-context-insights]').screenshot({
+              animations: 'disabled',
+              path: join(shotsDir, `${viewport.name}-${theme}-pack-citation.png`),
+            });
+          // The fixed-load table says what it cannot know, in words.
+          expect(await tab.locator('[data-context-fixed] .ctx-cap').last().textContent()).toContain('unknown');
+          if (shotsDir !== '')
+            await tab.locator('[data-context-fixed]').screenshot({
+              animations: 'disabled',
+              path: join(shotsDir, `${viewport.name}-${theme}-pack-fixed.png`),
+            });
+          await tab.locator('[data-context-citation]').first().click();
           // Suggest lesson opens a dialog that fits the screen, holds the editable sentence and sends nothing by itself.
           await tab.locator('[data-suggest-lesson]').first().click();
           await tab.waitForSelector('[role="dialog"] textarea');

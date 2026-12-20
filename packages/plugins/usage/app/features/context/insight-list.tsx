@@ -69,9 +69,9 @@ export function InsightList({
                   {insight.evidence.map(item =>
                     cited === `${insight.id}|${item.ferret}#${String(item.turn)}` ? (
                       <p key={`ev-${item.ferret}#${String(item.turn)}`} className="ctx-evbody" data-context-evidence="">
-                        <b>
+                        <strong>
                           {name(item.ferret)} turn {item.turn}:
-                        </b>{' '}
+                        </strong>{' '}
                         {citationText(item)}
                       </p>
                     ) : null,
