@@ -31,8 +31,8 @@ import {
 } from '@ferretry/plugin-runtimes/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
-  addedNames,
   hostImportChange,
+  importedServer,
   type McpChoice,
   type McpChoices,
   mcpChoices,
@@ -200,14 +200,6 @@ async function adoptOne(
   }
 }
 
-/** The added server a tool's pick became. */
-function importedRow(list: McpAdoptList | undefined, choice: McpChoice<Tool>): McpAdoptCandidate | undefined {
-  const added = list?.candidates.filter(candidate => candidate.from === 'added') ?? [];
-  return addedNames(choice.harness ?? '', choice.name)
-    .map(name => added.find(candidate => candidate.name === name))
-    .find(candidate => candidate !== undefined);
-}
-
 export async function runMcpImport(deps: McpSetupDeps): Promise<number> {
   const { prompt, out, bin } = deps;
   if (prompt === undefined) {
@@ -241,7 +233,10 @@ export async function runMcpImport(deps: McpSetupDeps): Promise<number> {
   const now = fromHost.length > 0 ? await readList(deps.client) : undefined;
   let failed = false;
   for (const pick of picks) {
-    const added = pick.choice.harness === undefined ? undefined : importedRow(now, pick.choice);
+    const added =
+      pick.choice.harness === undefined
+        ? undefined
+        : importedServer(now?.candidates ?? [], pick.choice.harness, pick.choice.name);
     const id = pick.choice.adoptId ?? added?.id;
     if (id === undefined) {
       out.warn(`${pick.choice.name}: the import did not bring it in under this name. Look in Settings › MCP servers.`);

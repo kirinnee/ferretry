@@ -103,6 +103,18 @@ export const addedNames = (tool: string, name: string): readonly string[] => [
   name,
 ];
 
+/** The added server a tool's pick became, in a list read after the import. */
+export const importedServer = <Server extends Pick<McpListedServer, 'name' | 'from'>>(
+  candidates: readonly Server[],
+  tool: string,
+  name: string,
+): Server | undefined => {
+  const added = candidates.filter(server => server.from === 'added');
+  return addedNames(tool, name)
+    .map(possible => added.find(server => server.name === possible))
+    .find(server => server !== undefined);
+};
+
 /**
  * Everything that can still be picked. `tools` is absent when the caller may not read them; `runtimes` names the tool of
  * every runtime here, since a tool's own setup is imported into one.

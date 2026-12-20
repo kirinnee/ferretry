@@ -170,6 +170,8 @@ export default definePlugin({
       // The tools this machine lacks (tmux, git, Chrome, ...): shown only when one is missing.
       panel('onboarding.step', { id: 'host-tools-step', order: 7 }),
       panel('onboarding.step', { id: 'appearance-step', order: 1 }),
+      // The MCP servers this machine already declares: pick, add, sign in and test (the page skips itself when none).
+      panel('onboarding.step', { id: 'mcp-step', order: 55 }),
     ],
   },
 
@@ -187,6 +189,8 @@ export default definePlugin({
       stepHost: true,
       informational: true,
     },
+    // After "Bring your setup over?": it holds nothing back, so a finished setup is never reopened by it.
+    { id: 'mcp', title: 'Your MCP servers', order: 55, group: 'Your setup', stepHost: true, informational: true },
     {
       id: 'appearance',
       title: 'Appearance',

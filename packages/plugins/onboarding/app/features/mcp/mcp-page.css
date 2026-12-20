@@ -1,0 +1,65 @@
+/* The first-run "Your MCP servers" page body. The shell owns the page frame (columns, footer). */
+.fy-mcp,
+.fy-mcp-detail,
+.fy-mcp-list,
+.fy-mcp-paste,
+.fy-mcp-signin {
+  display: flex;
+  flex-direction: column;
+  gap: var(--gap-md, 12px);
+  min-width: 0;
+}
+.fy-mcp p {
+  font-size: var(--text-md);
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.fy-mcp-quiet {
+  color: var(--muted);
+}
+/* The whole command or address is shown before the yes: it wraps, and is never cut. */
+.fy-mcp-runs {
+  font-family: var(--font-mono);
+  font-size: var(--text-sm);
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+}
+.fy-mcp-profiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--gap-md, 12px);
+}
+.fy-mcp-profile {
+  align-items: center;
+  display: inline-flex;
+  gap: 8px;
+  min-height: 44px;
+  overflow-wrap: anywhere;
+}
+.fy-mcp-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+.fy-mcp-row {
+  background: var(--surface-2);
+  border-radius: var(--radius-control);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 8px 12px;
+}
+.fy-mcp-name {
+  font-weight: 600;
+}
+.fy-mcp-paste,
+.fy-mcp-signin {
+  align-items: flex-start;
+}
+.fy-mcp-paste .kt-input {
+  width: 100%;
+}
+.fy-mcp-problem {
+  color: var(--err);
+}
