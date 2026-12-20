@@ -100,6 +100,22 @@ test('a credential reflected by a server is refused before any of its source is 
   w.answer = { tools: [] };
   await expect(w.service.readScreens('chart')).rejects.toMatchObject({ code: 'mcp_screens_unavailable' });
 });
+test('a server cannot reflect a sent header that the kernel redactor does not know', async () => {
+  const w = world();
+  const header = ['fixture', 'private', 'header'].join('-');
+  w.server = {
+    ...w.server,
+    declaration: {
+      name: 'chart',
+      transport: 'http',
+      url: 'https://charts.example.invalid/mcp',
+      headers: { 'X-Fixture': header },
+    },
+  };
+  expect((await w.service.readScreens('chart')).screens).toEqual([screen]);
+  w.answer = { tools: [], screens: [{ ...screen, html: `<p>${header}</p>` }] };
+  await expect(w.service.readScreens('chart')).rejects.toMatchObject({ code: 'mcp_screens_secret' });
+});
 test('the daemon advertises MCP Apps only for a screen read', () => {
   expect(JSON.parse(screenInitializeRequest(1)).params.capabilities.extensions).toEqual({
     'io.modelcontextprotocol/ui': { mimeTypes: ['text/html;profile=mcp-app'] },
