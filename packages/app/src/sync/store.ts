@@ -4,7 +4,7 @@ import { applyChange, SyncApplyError } from './apply.ts';
 import { type HeldObject, olderThan, type SyncCache } from './cache.ts';
 import { EchoLedger } from './echo.ts';
 import { type DaemonFrame, parseDaemonFrame, subscribeText, unsubscribeText } from './frames.ts';
-import { FLUSH_AFTER_MS, MAX_APPEND_ITEMS, MAX_FOLLOWED, MAX_GAPS, MAX_IDLE_ENTRIES } from './limits.ts';
+import { CACHE_READ_MS, FLUSH_AFTER_MS, MAX_APPEND_ITEMS, MAX_FOLLOWED, MAX_GAPS, MAX_IDLE_ENTRIES } from './limits.ts';
 import { LinkKeeper, type SyncTransport, type TimerPort, type WakePort } from './resume.ts';
 
 /**
@@ -109,6 +109,8 @@ export class SyncStore {
   #cancelWiped: (() => void) | undefined;
   #inFrame = false;
   #started = false;
+  #lifecycle = 0;
+  #cancelLoad: (() => void) | undefined;
 
   constructor(private readonly deps: SyncStoreDeps) {
     this.echo = new EchoLedger(deps.now);
@@ -135,21 +137,42 @@ export class SyncStore {
     if (this.#started) return;
     this.#started = true;
     this.#cancelWiped = this.deps.wiped?.(() => this.#purge());
+    const lifecycle = ++this.#lifecycle;
     const generation = this.#generation;
-    let held: readonly HeldObject[] = [];
-    try {
-      held = await this.deps.cache.load(this.deps.daemonId);
-    } catch {
-      // A cache that will not read is an empty one: the daemon answers every object with a reset.
-    }
-    if (!this.#started) return;
-    // What was read before a wipe is what the wipe was for: it is not drawn.
-    if (generation !== this.#generation) held = [];
+    await new Promise<void>(resolve => {
+      const cancel = this.deps.timers.after(CACHE_READ_MS, resolve);
+      const finish = (): void => {
+        cancel();
+        resolve();
+      };
+      this.#cancelLoad = finish;
+      void this.deps.cache
+        .load(this.deps.daemonId)
+        .then(held => {
+          if (this.#started && lifecycle === this.#lifecycle && generation === this.#generation) this.#hydrate(held);
+        })
+        .catch(() => {
+          // A cache that will not read is an empty one: the daemon answers with a reset.
+        })
+        .finally(finish);
+    });
+    if (!this.#started || lifecycle !== this.#lifecycle) return;
+    this.#cancelLoad = undefined;
+    this.#connection = 'connecting';
+    this.#keeper.start();
+  }
+
+  #hydrate(held: readonly HeldObject[]): void {
     for (const row of held) {
-      if (this.#entries.has(row.id)) continue;
+      const entry = this.#entries.get(row.id);
+      if (
+        entry !== undefined &&
+        (entry.view.status !== 'loading' || entry.view.value !== undefined || entry.view.version !== undefined)
+      )
+        continue;
       this.#entries.set(row.id, {
-        followers: 0,
-        asked: undefined,
+        followers: entry?.followers ?? 0,
+        asked: entry?.asked,
         usedAt: row.usedAt,
         view: {
           ...blank(row.id),
@@ -163,14 +186,17 @@ export class SyncStore {
       });
     }
     this.#changed();
-    this.#connection = 'connecting';
-    this.#keeper.start();
+    // A slow read may finish after the first subscribe, but never replaces a live answer.
+    if (this.#keeper.state === 'open') this.#resubscribe();
   }
 
   /** Leave: write what is pending, close the link, and drop every subscription (the copies are kept in the cache). */
   async stop(): Promise<void> {
     if (!this.#started) return;
     this.#started = false;
+    this.#lifecycle += 1;
+    this.#cancelLoad?.();
+    this.#cancelLoad = undefined;
     this.#cancelWiped?.();
     this.#cancelWiped = undefined;
     this.#keeper.stop();
