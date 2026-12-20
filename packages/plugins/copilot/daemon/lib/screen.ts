@@ -5,11 +5,13 @@ import type { HarnessScreenReader, HarnessScreenReading } from '@ferretry/core-f
 const UNKNOWN: HarnessScreenReading = { working: true, atPrompt: false, composer: null };
 
 /**
- * Best-effort composer reading until the owner captures a signed-in TUI. Require Copilot's banner and
- * the cursor on a prompt row at its input column (empty) or at the end of the typed text (filled), with
- * nothing drawn below; never infer a placeholder from words. Filled composers are what composer-fill
- * must read to prove a typed task landed. Trust/dialog screens stay unreadable. The real CLI's layout
- * remains an owner-sign-in validation gap.
+ * Composer reading. A screen is readable only on POSITIVE evidence: the cursor on a prompt row at its input column
+ * (empty) or at the end of the typed text (filled), and either Copilot's 1.0 frame (two rules around the composer and a
+ * footer line this file recognises as an idle one) or, for the older layout, its banner with nothing drawn below. Filled
+ * composers are what composer-fill must read to prove a typed task landed. A footer, dialog or status this file has not
+ * been shown stays unreadable; no placeholder is ever inferred from words. Measured on the pinned 1.0.121: the idle frames,
+ * the working frame and the folder-trust dialog. NOT yet measured (declared gap): a tool-permission request screen and
+ * every other dialog; they are unreadable by this rule, never matched by name.
  */
 const TRUST = /confirm folder trust|do you trust the files in this folder/iu;
 /** One border row of a framed block: a full-width rule, or a box's top or bottom edge. */
@@ -24,17 +26,26 @@ const BANNER = /GitHub Copilot|Copilot v\d+\.\d+\.\d+/u;
 const RULE = /^─{8,}$/u;
 /** 1.0's footer while a turn runs (measured, 1.0.121: `● Working · 154 B ctrl+c interrupt`). */
 const WORKING = /\bWorking\b.*ctrl\+c interrupt/u;
+/**
+ * The footer of an idle composer (measured, 1.0.121): the interaction mode, the permission mode the CLI was started in and
+ * the keys offered, e.g. `↑ open sidebar · Interactive · Allow All · / commands · ? help · tab next tab`, `… · @ files/sessions
+ * · # issues` once something is typed, or `Update: v1.0.129 · … · Interactive · Manual Approval · / commands …` at start-up.
+ * A footer outside these (another mode, a request being asked) is not evidence the composer is live.
+ */
+const IDLE_FOOTER = /\bInteractive · (?:Allow All|Manual Approval) · (?:\/ commands|@ files\/sessions · # issues)/u;
 
 /**
  * Measured, 1.0.121 (`tests/fixtures/tui-1.0.121-*.txt`): the composer sits between two rules, with the footer below the
  * second. The frame is the proof that the composer is live, so it is read even after the banner has scrolled away.
- * `undefined` when the screen is not that frame around the composer.
+ * `undefined` when the screen is not that frame around the composer, or its footer is neither the working nor a known idle
+ * one.
  */
 function framed(lines: readonly string[], first: number, cursorY: number): 'working' | 'ready' | undefined {
   if (!RULE.test(lines[first - 1] ?? '') || !RULE.test(lines[cursorY + 1] ?? '')) return undefined;
   const footer = lines.slice(cursorY + 2).filter(line => line.trim() !== '');
   if (footer.length !== 1) return undefined;
-  return WORKING.test(footer[0] ?? '') ? 'working' : 'ready';
+  if (WORKING.test(footer[0] ?? '')) return 'working';
+  return IDLE_FOOTER.test(footer[0] ?? '') ? 'ready' : undefined;
 }
 
 /**

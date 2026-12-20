@@ -42,8 +42,8 @@ test('usage is one turn per well-formed assistant.usage event, numbered in order
     {
       turn: 1,
       model: 'claude-sonnet-5.5',
-      // Copilot's 1200 includes the 900 read from cache: the turn's own input is the 300 left.
-      inputTokens: 300,
+      // GROSS, as Copilot reports it: the 1200 still includes the 900 read from cache (the analytics fold reads it so).
+      inputTokens: 1200,
       outputTokens: 40,
       cacheReadTokens: 900,
       cacheWriteTokens: 0,
@@ -71,7 +71,7 @@ test('1.0.121: each session.usage_record is one turn (real capture; the file has
       turn: 2,
       at: '2026-12-17T04:36:18.677Z',
       model: 'glm-4.7',
-      inputTokens: 102,
+      inputTokens: 15910,
       outputTokens: 8,
       cacheReadTokens: 15808,
       cacheWriteTokens: 0,
@@ -113,35 +113,58 @@ test('one malformed new record neither suppresses valid older ones nor is itself
   ]);
 });
 
-test('the older and the new record of the same model call are one turn; two equal calls of one format stay two', () => {
+test('equal records are separate calls: no merge across formats, repeated calls or timestamps, and prior turn numbers stay', () => {
   const same = { model: 'm', inputTokens: 50, outputTokens: 4, cacheReadTokens: 10, cacheWriteTokens: 0 };
-  const turns = eventUsage(
-    decodeEvents(
-      [
-        usageLine('a', 'assistant.usage', same),
-        usageLine('b', 'session.usage_record', { usage: same }),
-        usageLine('c', 'session.usage_record', { usage: same }),
-        usageLine('d', 'assistant.usage', { ...same, model: 'other' }),
-      ].join('\n'),
-    ),
-  );
-  expect(turns.map(turn => [turn.turn, turn.model])).toEqual([
-    [1, 'm'],
-    [2, 'm'],
-    [3, 'other'],
+  const events = (lines: readonly string[]) => eventUsage(decodeEvents(lines.join('\n')));
+  const older = [
+    usageLine('a', 'assistant.usage', same, '2026-12-17T04:00:00.000Z'),
+    usageLine('b', 'assistant.usage', same, '2026-12-17T04:00:09.000Z'),
+  ];
+  const before = events(older);
+  // A session resumed under the new CLI appends records of the other format with the same figures: three calls, then four.
+  const after = events([
+    ...older,
+    usageLine('c', 'session.usage_record', { usage: same }, '2026-12-17T05:00:00.000Z'),
+    usageLine('d', 'session.usage_record', { usage: same }, '2026-12-17T05:00:00.000Z'),
+    usageLine('e', 'assistant.usage', { ...same, model: 'other' }, '2026-12-17T05:00:01.000Z'),
   ]);
+  expect(before.map(turn => turn.turn)).toEqual([1, 2]);
+  expect(after.map(turn => [turn.turn, turn.model, turn.at])).toEqual([
+    [1, 'm', '2026-12-17T04:00:00.000Z'],
+    [2, 'm', '2026-12-17T04:00:09.000Z'],
+    [3, 'm', '2026-12-17T05:00:00.000Z'],
+    [4, 'm', '2026-12-17T05:00:00.000Z'],
+    [5, 'other', '2026-12-17T05:00:01.000Z'],
+  ]);
+  expect(after.slice(0, 2)).toEqual([...before]);
+  // The same event id twice is one event (a re-read of an appended file), never two calls.
+  expect(events([older[0] ?? '', older[0] ?? '']).map(turn => turn.turn)).toEqual([1]);
 });
 
-test('input is the uncached part only: Copilot counts cache reads and writes inside inputTokens', () => {
+test('records with negative, non-finite or missing figures are skipped one by one', () => {
+  const usage = (data: unknown) => usageOf(usageLine('a', 'session.usage_record', { usage: data }));
+  expect(usage({ inputTokens: -1, outputTokens: 2 })).toEqual([]);
+  expect(usage({ inputTokens: 1, outputTokens: Number.NaN })).toEqual([]);
+  expect(usage({ inputTokens: 1 })).toEqual([]);
+  expect(usage({ outputTokens: 1 })).toEqual([]);
+  expect(usage({ inputTokens: 1, outputTokens: 2 })).toEqual([[1, 2]]);
+});
+
+test('input is GROSS, as reported: the real capture keeps cache reads and writes as subsets of it', async () => {
   const turn = (data: unknown) => eventUsage(decodeEvents(usageLine('a', 'assistant.usage', data)))[0];
   expect(turn({ inputTokens: 100, outputTokens: 1, cacheReadTokens: 60, cacheWriteTokens: 30 })).toMatchObject({
-    inputTokens: 10,
+    inputTokens: 100,
     cacheReadTokens: 60,
     cacheWriteTokens: 30,
   });
-  // A report whose cache exceeds its input cannot make the uncached count negative.
-  expect(turn({ inputTokens: 20, outputTokens: 1, cacheReadTokens: 60 })?.inputTokens).toBe(0);
   expect(turn({ inputTokens: 20, outputTokens: 1 })?.inputTokens).toBe(20);
+  // The analytics turn fold (usage plugin, `foldTurnUsage`) refuses a turn whose cache reads and writes exceed its input
+  // as "ambiguous token accounting". This is that predicate, held on the real second call (cache 15808, input 15910).
+  const real = eventUsage(
+    decodeEvents(await readFile(new URL('../fixtures/events-1.0.121-usage.jsonl', import.meta.url), 'utf8')),
+  );
+  for (const call of real)
+    expect((call.cacheReadTokens ?? 0) + (call.cacheWriteTokens ?? 0)).toBeLessThanOrEqual(call.inputTokens);
 });
 
 test('the session folder and title come from the start and title events, the update time from the last event', async () => {

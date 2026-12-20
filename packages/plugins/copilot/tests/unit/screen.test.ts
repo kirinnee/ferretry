@@ -13,7 +13,7 @@ const WAITING = { working: false, atPrompt: false, composer: null };
 const RULE = '─'.repeat(80);
 const BOX_TOP = `╭${'─'.repeat(78)}╮`;
 const BOX_BOTTOM = `╰${'─'.repeat(78)}╯`;
-/** The folder-trust dialog as a framed block at the bottom of the screen (hand-built: no recording of it exists yet). */
+/** The folder-trust dialog's layout as a framed block at the bottom of the screen (hand-built variants; the recorded dialog is tui-1.0.121-trust.txt). */
 const dialog = (top: readonly string[], border: readonly [string, string] = [BOX_TOP, BOX_BOTTOM]): string =>
   [
     ...top,
@@ -181,4 +181,78 @@ test('1.0.121: a frame broken below the composer, or a second footer row, is unr
     copilotScreen.read({ visible: noUpperRule.replace(/Copilot v1\.0\.121/u, 'Some tool'), cursorX: 2, cursorY: 37 })
       .atPrompt,
   ).toBe(false);
+});
+
+test('1.0.121: the recorded folder-trust dialog is waiting for a person, never a prompt', async () => {
+  // Captured from the pinned binary at 120x40 in a private tmux with an isolated home and no login (the path is replaced).
+  const visible = await frame('trust');
+  expect(copilotScreen.read({ visible, cursorX: 8, cursorY: 6 })).toEqual(WAITING);
+  expect(copilotScreen.read({ visible })).toEqual(WAITING);
+  expect(copilotStartFailure(visible)).toContain('trust this folder');
+});
+
+test('1.0.121: the first idle frame (banner, update notice, manual approval) is ready, with the cursor on the prompt', async () => {
+  const visible = await frame('start');
+  expect(copilotScreen.read({ visible, cursorX: 2, cursorY: 37 })).toEqual({
+    working: false,
+    atPrompt: true,
+    composer: { text: '', placeholder: false, pasted: false },
+  });
+});
+
+const UNREADABLE = { working: true, atPrompt: false, composer: null };
+
+test('1.0.121: only a footer this reader has seen is evidence of an idle composer', async () => {
+  const lines = (await frame('idle')).split('\n');
+  const withFooter = (footer: string) => [...lines.slice(0, -1), footer].join('\n');
+  for (const footer of [
+    ' ↑ open sidebar · Interactive · Allow All · / commands · ? help · tab next tab    glm-4.7',
+    ' Update: v1.0.129 · run /  ·  ← open sidebar · Interactive · Manual Approval · / commands · tab next tab   fake-model',
+    ' Interactive · Allow All · @ files/sessions · # issues   glm-4.7',
+  ])
+    expect(copilotScreen.read({ visible: withFooter(footer), cursorX: 2, cursorY: 37 }).atPrompt).toBe(true);
+  for (const footer of [
+    '',
+    ' Do you want to allow this command? ↑/↓ to navigate · enter to select · esc to cancel',
+    ' Interactive · Plan · / commands',
+    ' Interactive · Allow All · 1. Yes  2. No',
+    ' ↑ open sidebar · Allow All · / commands',
+    ' Autopilot · Allow All · / commands',
+    ' something nobody has seen',
+  ])
+    expect(copilotScreen.read({ visible: withFooter(footer), cursorX: 2, cursorY: 37 })).toEqual(UNREADABLE);
+});
+
+test('1.0.121: a dialog that replaced the composer inside the frame is unreadable, whatever it says', async () => {
+  const lines = (await frame('idle')).split('\n');
+  const asked = [
+    ...lines.slice(0, 37),
+    '❯ Yes, allow once',
+    lines[38] ?? '',
+    ' Allow Copilot to run `rm -rf build`?  ↑/↓ to navigate · enter to select',
+  ].join('\n');
+  expect(copilotScreen.read({ visible: asked, cursorX: 2, cursorY: 37 })).toEqual(UNREADABLE);
+});
+
+test('1.0.121: a wrapped composer and a narrower terminal read the same; a mismatched capture does not', async () => {
+  const lines = (await frame('filled')).split('\n');
+  const rules = lines.map(line => (/^─+$/u.test(line) ? '─'.repeat(40) : line));
+  const narrow = rules.join('\n');
+  expect(
+    copilotScreen.read({ visible: narrow, cursorX: 2 + 'open the pull request'.length, cursorY: 37 }).atPrompt,
+  ).toBe(true);
+  const wrapped = [...rules.slice(0, 37), '❯ open the', '  pull request', ...rules.slice(38)].join('\n');
+  expect(copilotScreen.read({ visible: wrapped, cursorX: 2 + 'pull request'.length, cursorY: 38 }).composer?.text).toBe(
+    'open the\npull request',
+  );
+  // The frame row above the composer moved (a resize mid-capture): the rule is no longer where the composer says.
+  expect(copilotScreen.read({ visible: wrapped, cursorX: 2 + 'pull request'.length, cursorY: 37 })).toEqual(UNREADABLE);
+  // The attributed capture is another frame than the plain one: never trusted.
+  const visible = await frame('idle');
+  expect(copilotScreen.read({ visible, attributed: `\u001b[1m${visible}x`, cursorX: 2, cursorY: 37 })).toEqual(
+    UNREADABLE,
+  );
+  expect(
+    copilotScreen.read({ visible, attributed: `\u001b[1m${visible}\u001b[0m`, cursorX: 2, cursorY: 37 }).atPrompt,
+  ).toBe(true);
 });
