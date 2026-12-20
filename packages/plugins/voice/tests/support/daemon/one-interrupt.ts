@@ -1,3 +1,4 @@
+import { afterStopped } from '../../../app/lib/voice-mode/interrupt-turn.ts';
 import { encodeHushFrame, encodeInterruptedFrame, encodeSpeakFrame } from '../../../contract/index.ts';
 import { conversationSend } from '../../../daemon/lib/stream/conversation-send.ts';
 import { STOP_ALONE_MS } from '../../../daemon/lib/stream/stop-alone.ts';
@@ -7,14 +8,17 @@ import { page } from './tv-turn.ts';
 
 /**
  * ONE SPOKEN TURN, AT MOST ONE WORK INTERRUPT. The REAL page barge wiring reads the REAL `VoiceStream`'s downlink frame by frame; the
- * page's `interruptWork` does what the panel does (ends the ferret's active turn, tells the machine with an `interrupted` frame, and the
- * ferret at once starts replacement work); the machine's send goes through the REAL Conversation send adapter into a ferret that stays
+ * page's `interruptWork` does what the panel does (asks to end the ferret's active turn and, once that is answered as done, tells the machine with an
+ * `interrupted` frame; the ferret at once starts replacement work); the machine's send goes through the REAL Conversation send adapter into a ferret that stays
  * busy. The assertion is on the ferret: its turn ended ONCE, and the replacement work it started afterwards is still running.
  */
 export const ENROL_FULL = 4_000;
 /** An enrolment turn too short to lock the voice (3 s of voiced speech are learned): the next words complete it. */
 export const ENROL_SHORT = 1_800;
 const LONG = 'x'.repeat(900);
+
+/** What the page's interrupt request does: the machine stops the turn, the request FAILS, or no hook is offered (nothing to ask). */
+export type Request = 'ok' | 'fails' | 'absent';
 
 /** Where the stop falls: in silent work, over the reply (the page never cuts it), or over the reply the page cut (a hush names the turn). */
 export type Scene = 'silent' | 'over' | 'cut';
@@ -27,6 +31,8 @@ export async function oneTurn(options: {
   scene?: Scene;
   /** The page reads the downlink only after the machine's own decision for the turn (a page behind the machine). */
   late?: boolean;
+  /** How the page's interrupt request goes (default: the machine stops the turn). */
+  request?: Request;
 }) {
   const ferret = busyFerret();
   const fake = new FakeEmbedder();
@@ -53,10 +59,19 @@ export async function oneTurn(options: {
   const told: number[] = [];
   const driver = page(r, true, {
     interrupt: interrupted => {
-      ferret.interrupt();
       told.push(interrupted);
-      r.stream.fromClient(encodeInterruptedFrame({ t: 'interrupted', turn: interrupted }));
-      ferret.work(); // replacement work starts right behind the interrupt
+      // What the panel does: ask, and tell the machine only once the request was answered as done (the REAL `afterStopped`).
+      const request = options.request ?? 'ok';
+      const stop =
+        request === 'absent'
+          ? undefined
+          : (async () => {
+              if (request === 'fails') throw new Error('the request failed');
+              ferret.interrupt();
+              ferret.work(); // replacement work starts right behind the interrupt
+              return { interrupted: true } as const;
+            })();
+      afterStopped(stop, () => r.stream.fromClient(encodeInterruptedFrame({ t: 'interrupted', turn: interrupted })));
     },
     stop: spoken => {
       if (scene === 'cut' && spoken !== undefined)

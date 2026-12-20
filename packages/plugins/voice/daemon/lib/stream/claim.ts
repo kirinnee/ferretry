@@ -18,8 +18,12 @@ function claimTurn(speaker: SpeakerGate, deliverer: Deliverer, turn: number): vo
   void deliverer.claim(found.words, turn, settled).then(sent => (sent ? undefined : speaker.claimReopen(turn)));
 }
 
-/** A text frame of the open stream: whether it is a claim or "the page interrupted the work" (and was taken as one). */
-export function onClaimFrame(text: string, speaker: SpeakerGate, deliverer: Deliverer): boolean {
+/**
+ * A text frame of the open stream: whether it is a claim or "the page interrupted the work" (and was taken as one). A well-formed
+ * interrupted report is only believed for the voice turn `current` or the one just before it (a frame can trail the next turn's
+ * opening by a round trip): a stale or future turn is taken and ignored, so a stray frame cannot make another turn's stop a plain send.
+ */
+export function onClaimFrame(text: string, speaker: SpeakerGate, deliverer: Deliverer, current: number): boolean {
   const claim = decodeClaimFrame(text);
   if (claim !== undefined) {
     claimTurn(speaker, deliverer, claim.turn);
@@ -27,6 +31,7 @@ export function onClaimFrame(text: string, speaker: SpeakerGate, deliverer: Deli
   }
   const interrupted = decodeInterruptedFrame(text);
   if (interrupted === undefined) return false;
-  deliverer.interrupts.pageInterrupted(interrupted.turn);
+  if (interrupted.turn === current || interrupted.turn === current - 1)
+    deliverer.interrupts.pageInterrupted(interrupted.turn);
   return true;
 }

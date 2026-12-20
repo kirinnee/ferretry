@@ -54,13 +54,16 @@ closes an open stream at once** (4401). `contract/stream.ts` is the wire; `daemo
 - **One spoken turn, at most one work interrupt.** Two actors can end the ferret's work for the words of one turn: the page (speech wins,
   on the turn's interim words) and the machine (the vouched bare stop, sent as a send-now). Both on one turn would end the REPLACEMENT work
   the first interrupt let start, so whichever acts first owns the turn, whatever the lock says when each decides. The page tells the machine
-  with a `{t:'interrupted', turn}` text frame (`speaker.ts`, the claim frame's fixed size; a wrong size is a protocol error) the moment it
-  interrupts the work for turn `turn`, and the machine then sends that turn's work stop plain, never as a send-now (the turn's send, the
+  with a `{t:'interrupted', turn}` text frame (`speaker.ts`, the claim frame's fixed size; a wrong size is a protocol error) only AFTER its
+  interrupt request was answered as done (no hook offered, a refusal, a failed or thrown request send no frame, so the machine's vouched stop
+  for that turn still goes as a send-now and the owner's stop is never lost). The machine believes the report only for the voice turn that is
+  open or the one just before it; a stale or future turn is ignored. Once told, the machine sends that turn's work stop plain, never as a send-now (the turn's send, the
   stop sent alone and the cut note alike). The machine tells the page in the snapshot's `speaker.stoppedNow` (one turn number, only while
   that turn is the snapshot's `turn`) that it already sent turn N's work stop as a send-now, and the page then never interrupts the work for
   turn N or an earlier one (it still cuts the reply's audio). Declared gap: the two decisions cross on the wire when the page's frame is
   still in flight as the machine's send-now goes out (or the marker is, as the page interrupts), about one round trip; the frame leaves the
-  page the moment it interrupts, on interim words, long before the turn's final words, so only a decision made inside that one round trip can still cross.
+  page when its request is answered, on interim words, normally before the turn's final words; the request's own round trip widens the window
+  (a slow request can still be in flight when the machine's send-now goes out, and then both interrupt).
   A page newer than its machine would send a frame the machine does not know (a protocol error): page and machine ship together.
 - **Opus, constant shape, one size per class (V-2).** Both directions carry 16 kHz mono Opus, **constant bitrate, no DTX**, one
   40 ms packet per frame, so silence, muted time and speech are the same length on the wire and a relay never sees when anyone

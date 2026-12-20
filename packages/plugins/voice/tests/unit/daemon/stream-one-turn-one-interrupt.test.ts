@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { encodeInterruptedFrame } from '../../../contract/index.ts';
 import { ENROL_FULL, ENROL_SHORT, oneTurn, SCENES } from '../../support/daemon/one-interrupt.ts';
 
 /**
@@ -43,5 +44,51 @@ describe('the machine first: a vouched bare "Stop." is its one interrupt, and th
     // A bare stop word is never the page's work stop while locked; the sentence case (page reads `stoppedNow` first) is `work-gate.test.ts`.
     t.driver.pump();
     expect(t.told).toEqual([]);
+  });
+});
+
+describe('review round 5: the page tells the machine it interrupted only AFTER its request was answered as done', () => {
+  // Locked, an interim sentence then the final bare "Stop.", a healthy voice stream, and the page's interrupt request did nothing: the
+  // page's `interrupted` frame used to go FIRST, so the machine sent the vouched Stop plain and the owner's stop was lost.
+  test.each(['fails', 'absent'] as const)(
+    'the interrupt request %s: no frame, and the vouched "Stop." interrupts the work ONCE',
+    async request => {
+      const t = await oneTurn({
+        said: call => (call === 0 ? 'Stop, wait there.' : 'Stop.'),
+        enrolMs: ENROL_FULL,
+        request,
+      });
+      await t.speak(1_800);
+      expect(t.r.snapshot().speaker?.lock).toBe('locked');
+      expect(t.told).toHaveLength(1); // the page did try (speech wins)
+      expect(t.ferret.state.interrupts).toBe(1); // the machine's send-now stopped the work
+      expect(t.ferret.state.active).toBe(false);
+      expect(t.r.snapshot().speaker?.stoppedNow).toBe(t.r.snapshot().turn);
+    },
+  );
+
+  test('the request succeeds: the frame follows it, and the turn is interrupted ONCE in total (the round-4 outcome)', async () => {
+    const t = await oneTurn({
+      said: call => (call === 0 ? 'Stop, wait there.' : 'Stop.'),
+      enrolMs: ENROL_FULL,
+      request: 'ok',
+    });
+    await t.speak(1_800);
+    expect(t.told).toHaveLength(1);
+    expect(t.ferret.state.interrupts).toBe(1);
+    expect(t.ferret.state.active).toBe(true); // the replacement work survives
+  });
+});
+
+describe('review round 5: a stray `interrupted` frame for a turn that is not the current one changes nothing', () => {
+  test('a frame naming the NEXT turn, sent before it opens, does not make its vouched "Stop." a plain send', async () => {
+    const t = await oneTurn({ said: () => 'Stop.', enrolMs: ENROL_FULL, request: 'absent' });
+    const next = t.r.snapshot().turn + 1;
+    t.r.stream.fromClient(encodeInterruptedFrame({ t: 'interrupted', turn: next }));
+    t.r.stream.fromClient(encodeInterruptedFrame({ t: 'interrupted', turn: next + 5 }));
+    await t.speak(1_000);
+    expect(t.r.snapshot().turn).toBe(next);
+    expect(t.ferret.state.interrupts).toBe(1);
+    expect(t.ferret.state.active).toBe(false);
   });
 });
