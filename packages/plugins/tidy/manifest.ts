@@ -90,7 +90,7 @@ export default definePlugin({
     ],
     cli: [
       verb('gc', {
-        summary: 'reclaim the files stopped ferrets left behind, once past the wait (daemon data is never touched)',
+        summary: 'move stopped ferrets’ scratch files into trash kept 7 days, once past the wait',
         args: [],
         options: [
           { flag: '--dry-run', help: 'print what would be freed and why, without deleting anything' },

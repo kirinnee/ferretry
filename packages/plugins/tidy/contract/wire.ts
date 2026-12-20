@@ -7,6 +7,7 @@ import { z } from 'zod';
 import { InstantSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { AskIdSchema } from '@ferretry/core-asks/contract/v2';
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
+import { ScratchTrashRecordSchema } from './scratch-trash.ts';
 
 // ─── tidy plan (`POST /v1/tidy/plan`) ─────────────────────────────────────────────────────────────────────────────
 
@@ -163,7 +164,8 @@ export type TidyConfig = z.infer<typeof TidyConfigSchema>;
 
 /** `state/tidy/housekeeping.json`: what the sweeps have reclaimed so far (today's lifetime counters). */
 export const HousekeepingSchema = z.strictObject({
-  format: z.literal(1),
+  format: z.literal(2),
+  trash: z.array(ScratchTrashRecordSchema),
   reclaimedFerrets: NonNegativeIntegerSchema,
   reclaimedBytes: NonNegativeIntegerSchema,
   lastSweepAt: InstantSchema.optional(),

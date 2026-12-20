@@ -62,13 +62,15 @@ describe('fy gc', () => {
     const t = run({ 'POST /v1/gc': { ferrets: 2, bytes: 3_500_000, failures: 1 } });
     expect(await t.verb('gc')).toBe(0);
     expect(t.calls[0]?.init?.body).toEqual({ force: false });
-    expect(t.out[0]).toBe('reclaimed 3.5 MB from 2 ferret(s); 1 entr(ies) could not be removed (see daemon log)');
+    expect(t.out[0]).toBe(
+      'moved 3.5 MB from 2 ferret(s) into trash kept 7 days; 1 entr(ies) could not be moved (see daemon log)',
+    );
   });
   test('--dry-run reads the plan with a limit and deletes nothing', async () => {
     const t = run({ 'GET /v1/gc': [] });
     expect(await t.verb('gc', { 'dry-run': true, limit: '5' })).toBe(0);
     expect(t.calls).toEqual([{ route: 'GET /v1/gc', init: { query: { limit: '5' } } }]);
-    expect(t.out[0]).toBe('would free 0 kB from 0 ferret(s) — nothing was deleted');
+    expect(t.out[0]).toBe('would move 0 kB from 0 ferret(s) into trash kept 7 days — nothing was moved');
   });
   test('--limit without --dry-run, and a bad limit, are usage errors that reach no daemon', async () => {
     const t = run({});
@@ -196,7 +198,7 @@ describe('render', () => {
     expect(text).toContain('Nothing to tidy: no task to drop and no ask to close.');
     expect(text).toContain('Kept (1)');
   });
-  test('a scratch plan marks FREE and keep with the reason', () => {
+  test('a scratch plan marks TRASH and keep with the reason', () => {
     const text = renderScratchPlan([
       {
         ferret: 'a' as never,
@@ -208,11 +210,13 @@ describe('render', () => {
       },
       { ferret: 'b' as never, directory: '/y', bytes: 10, entries: [], eligible: false, reason: 'not stopped' },
     ]);
-    expect(text).toContain('FREE  a');
+    expect(text).toContain('TRASH  a');
     expect(text).toContain('keep  b');
     expect(text).toContain('(not stopped)');
-    expect(text).toContain('would free 2.0 MB from 1 ferret(s)');
-    expect(renderScratchSweep({ ferrets: 0, bytes: 0, failures: 0 })).toBe('reclaimed 0 kB from 0 ferret(s)');
+    expect(text).toContain('would move 2.0 MB from 1 ferret(s)');
+    expect(renderScratchSweep({ ferrets: 0, bytes: 0, failures: 0 })).toBe(
+      'moved 0 kB from 0 ferret(s) into trash kept 7 days',
+    );
   });
 });
 

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
 import { scratchFolderLease, worktreePortFor } from '../../../../daemon/features/worktrees.feature.ts';
+import { FerretFolderGuard } from '../../../../daemon/lib/worktrees/ferret-folders.ts';
 
 const whole = {
   withFolderLease: async (_path: string, move: () => Promise<void>) => await move(),
@@ -70,4 +71,26 @@ it('holds the existing lease only for a resolved child, including callback failu
       }),
     ).rejects.toThrow('child');
   expect(events).toEqual([]);
+});
+
+it('the scoped port keeps a new start outside the rename and releases admission afterwards', async () => {
+  const guard = new FerretFolderGuard();
+  const root = { resolve: (path: string) => ({ ok: true, value: path === '' ? '/wt' : '/wt/f1' }) } as never;
+  const f = { relocations: { assertFolder: () => {} }, service: { withWorktreeMove: guard.move.bind(guard) } } as never;
+  await scratchFolderLease(root, f, '/wt/f1', async () => {
+    expect(
+      await guard.launch(
+        '/wt/f1/child',
+        () => 'refused',
+        async () => 'launched',
+      ),
+    ).toBe('refused');
+  });
+  expect(
+    await guard.launch(
+      '/wt/f1/child',
+      () => 'refused',
+      async () => 'launched',
+    ),
+  ).toBe('launched');
 });

@@ -1,14 +1,11 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
-import { hours } from '@ferretry/std';
-import {
-  HousekeepingFile,
-  SCRATCH_DEFAULTS,
-  TidyConfigFile,
-  TidyConfigSchema,
-  type TidyTotals,
-} from '../contract/index.ts';
+import { hours, milliseconds } from '@ferretry/std';
+import { SCRATCH_DEFAULTS, TidyConfigFile, TidyConfigSchema, type TidyTotals } from '../contract/index.ts';
 import manifest from '../manifest.ts';
-import { rootAsFolders, ScratchCollector } from './lib/scratch-collector.ts';
+import { ScratchCollector } from './lib/scratch-collector.ts';
+import { rootAsFolders } from './adapters/scratch-folders.ts';
+import { StateScratchTrash } from './adapters/scratch-state.ts';
+import { ScratchTrash } from './lib/scratch-trash.ts';
 import { tidyRoutes } from './lib/routes.ts';
 import { TidyService } from './lib/service.ts';
 import { TidyWorktreesService } from './lib/worktrees/service.ts';
@@ -26,21 +23,32 @@ const SWEEP_JOB = 'scratch-sweep';
 export default implementDaemon(manifest, {
   build: ({ needs, uses, kernel }) => {
     const settings = () => kernel.config.file(TidyConfigFile) ?? TidyConfigSchema.parse({});
+    const folders = rootAsFolders(kernel.roots.root('worktrees'));
+    const state = new StateScratchTrash(kernel.state);
+    const trash = new ScratchTrash({
+      folders,
+      state,
+      nowMs: () => kernel.clock.nowMs(),
+      seed: () => String(kernel.ids.mint('scratch')),
+      withFolderLease: async (folder, run) => await needs.ferrets.withFolderLease!(folder, run),
+      cooperate: async () => await kernel.clock.sleep(milliseconds(0)),
+      monotonicMs: () => performance.now(),
+      inUse: async folder =>
+        (await needs.ferrets.list()).some(
+          ferret =>
+            ferret.state !== 'stopped' &&
+            (ferret.folder === folder ||
+              ferret.folder.startsWith(`${folder}/`) ||
+              folder.startsWith(`${ferret.folder}/`)),
+        ),
+    });
     const collector = new ScratchCollector({
       ferrets: needs.ferrets,
-      worktrees: rootAsFolders(kernel.roots.root('worktrees')),
+      worktrees: folders,
       nowMs: () => kernel.clock.nowMs(),
       config: () => settings().scratch ?? SCRATCH_DEFAULTS,
-      record: async ({ ferrets, bytes }) => {
-        const at = kernel.clock.now();
-        const done = await kernel.state.update(HousekeepingFile, current => ({
-          format: 1 as const,
-          reclaimedFerrets: (current?.reclaimedFerrets ?? 0) + ferrets,
-          reclaimedBytes: (current?.reclaimedBytes ?? 0) + bytes,
-          lastSweepAt: at,
-        }));
-        if (!done.ok) kernel.log.warn('could not record a scratch sweep', { file: done.error.file });
-      },
+      trash,
+      withFolderLease: async (folder, move) => await needs.ferrets.withFolderLease!(folder, move),
     });
     const planner = new TidyService({ ferrets: needs.ferrets, asks: needs.asks, board: () => uses.board.current() });
     const worktrees = new TidyWorktreesService({
@@ -63,12 +71,11 @@ export default implementDaemon(manifest, {
       provides: {
         tidy: {
           totals: async (): Promise<TidyTotals> => {
-            const kept = await kernel.state.read(HousekeepingFile);
-            const value = kept.ok ? kept.value : undefined;
+            const value = await state.read();
             return {
               enabled: settings().scratch.enabled,
-              reclaimedFerrets: value?.reclaimedFerrets ?? 0,
-              reclaimedBytes: value?.reclaimedBytes ?? 0,
+              reclaimedFerrets: value.reclaimedFerrets,
+              reclaimedBytes: value.reclaimedBytes,
             };
           },
         },

@@ -112,7 +112,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
   };
 }
 
-/** The start/rename fence is held through Tidy's final fresh-owner proof and native rename. */
+/** The start/rename fence holds through Tidy's fresh-owner proof and native rename or purge chunk. */
 export async function scratchFolderLease(
   root: Pick<RootHandle, 'resolve'>,
   f: Pick<FerretsContext, 'relocations' | 'service'>,

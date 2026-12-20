@@ -15,7 +15,7 @@ export function renderScratchPlan(plan: readonly ScratchPlanView[]): string {
   const eligible = plan.filter(item => item.eligible);
   const total = eligible.reduce((sum, item) => sum + item.bytes, 0);
   for (const item of plan) {
-    const mark = item.eligible ? 'FREE' : 'keep';
+    const mark = item.eligible ? 'TRASH' : 'keep';
     lines.push(
       `${mark}  ${item.ferret}  ${humanBytes(item.bytes).padStart(8)}  ${item.name ?? ''}${
         item.eligible ? '' : `  (${item.reason})`
@@ -27,14 +27,16 @@ export function renderScratchPlan(plan: readonly ScratchPlanView[]): string {
           `        ${humanBytes(entry.bytes).padStart(8)}  ${entry.name}${entry.kind === 'directory' ? '/' : ''}`,
         );
   }
-  lines.push(`would free ${humanBytes(total)} from ${eligible.length} ferret(s) — nothing was deleted`);
+  lines.push(
+    `would move ${humanBytes(total)} from ${eligible.length} ferret(s) into trash kept 7 days — nothing was moved`,
+  );
   return lines.join('\n');
 }
 
 /** The result of a real sweep; partial deletion failures remain visible. */
 export function renderScratchSweep(result: ScratchSweepView): string {
-  const failures = result.failures === 0 ? '' : `; ${result.failures} entr(ies) could not be removed (see daemon log)`;
-  return `reclaimed ${humanBytes(result.bytes)} from ${result.ferrets} ferret(s)${failures}`;
+  const failures = result.failures === 0 ? '' : `; ${result.failures} entr(ies) could not be moved (see daemon log)`;
+  return `moved ${humanBytes(result.bytes)} from ${result.ferrets} ferret(s) into trash kept 7 days${failures}`;
 }
 
 const clip = (text: string, width: number): string => {

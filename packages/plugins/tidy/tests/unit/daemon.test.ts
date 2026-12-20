@@ -17,7 +17,7 @@ import { ScratchCollector } from '../../daemon/lib/scratch-collector.ts';
 import { tidyRoutes } from '../../daemon/lib/routes.ts';
 import { SCRATCH_DEFAULTS } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
-import { at, HOUR, MemoryFolders, NOW, ROOT } from './support.ts';
+import { at, HOUR, MemoryFolders, NOW, ROOT, scratchTrash } from './support.ts';
 
 const call = (opts: { body?: unknown; query?: Record<string, string[]>; raw?: string } = {}): CallContext =>
   ({
@@ -38,7 +38,8 @@ function routes() {
     worktrees: folders,
     nowMs: () => NOW,
     config: () => SCRATCH_DEFAULTS,
-    record: async () => {},
+    trash: scratchTrash(folders).trash,
+    withFolderLease: async (_folder, move) => await move(),
   });
   const planner = {
     plan: async () => ({ ok: false as const, message: 'unused' }),
@@ -130,7 +131,8 @@ describe('POST /v1/tidy/close answers an ask it could not close', () => {
       worktrees: new MemoryFolders(),
       nowMs: () => NOW,
       config: () => SCRATCH_DEFAULTS,
-      record: async () => {},
+      trash: scratchTrash(new MemoryFolders()).trash,
+      withFolderLease: async (_folder, move) => await move(),
     });
     const r = tidyRoutes(collector, planner);
     const owner = { ...call({ body: { id: 'A1', ferret: 'lead' } }), standing: ownerStanding() } as CallContext;
@@ -336,7 +338,10 @@ describe('tidy on the test host', () => {
     const ferrets = new FakeFerrets();
     const h = await testHost({ plugins: [daemon], fakes: { ferrets, asks: new StubAsksV2() } });
     expect(await h.provided(TidyPort).totals()).toEqual({ enabled: true, reclaimedFerrets: 0, reclaimedBytes: 0 });
-    h.state('tidy').plant(HousekeepingFile, JSON.stringify({ format: 1, reclaimedFerrets: 3, reclaimedBytes: 900 }));
+    h.state('tidy').plant(
+      HousekeepingFile,
+      JSON.stringify({ format: 2, trash: [], reclaimedFerrets: 3, reclaimedBytes: 900 }),
+    );
     const totals = await h.provided(TidyPort).totals();
     expect(TidyTotalsSchema.safeParse(totals).success).toBe(true);
     expect(totals).toEqual({ enabled: true, reclaimedFerrets: 3, reclaimedBytes: 900 });

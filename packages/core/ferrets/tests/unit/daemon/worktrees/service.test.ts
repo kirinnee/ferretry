@@ -439,7 +439,7 @@ describe('in-place adoption lifecycle', () => {
       },
     });
     for (const suffix of ['.fy-trash', '.fy-trash/123/f1/child', '.FY-TRASH/child'])
-      should(await thrown(subject.adopt(`${MANAGED_ROOT}/${suffix}`))).match({ code: 'unsafe_checkout' });
+      should(await thrown(subject.adopt(`${MANAGED_ROOT}/${suffix}`))).match({ code: 'unsafe_remove' });
     should(registry.history).eql([]);
     should((await subject.list()).worktrees).eql([]);
   });

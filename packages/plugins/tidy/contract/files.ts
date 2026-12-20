@@ -6,7 +6,8 @@ export const HousekeepingFile = defineState({
   name: 'housekeeping',
   path: 'housekeeping.json',
   store: 'json',
-  format: 1,
+  format: 2,
+  upgrade: { none: 'Preview housekeeping must be reset; old counters cannot authorize retained scratch deletion.' },
   schema: HousekeepingSchema,
 });
 

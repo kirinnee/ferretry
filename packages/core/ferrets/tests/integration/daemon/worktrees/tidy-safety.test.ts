@@ -1,6 +1,6 @@
 import { afterAll, describe, expect, test } from 'bun:test';
 import path from 'node:path';
-import { cp, rename } from 'node:fs/promises';
+import { cp, mkdir, rename } from 'node:fs/promises';
 import * as contract from '@ferretry/core-ferrets/contract';
 import type { WorktreeRemovalRequest } from '@ferretry/core-ferrets/contract';
 import * as worktreeFeature from '../../../../daemon/features/worktrees.feature.ts';
@@ -36,6 +36,22 @@ async function fixture(label: string) {
 afterAll(cleanupTempDirectories);
 
 describe('Tidy data-loss regressions', () => {
+  test('retained scratch on disk is neither listed as work nor adoptable', async () => {
+    const w = await worktreeRouteWorld('scratch-trash-reserved');
+    const retained = path.join(
+      w.io.managedRoot,
+      '.fy-trash',
+      '1800000000000-0123456789abcdef0123456789abcdef',
+      'f1',
+      'child',
+    );
+    await mkdir(retained, { recursive: true });
+    await Bun.write(path.join(retained, 'keep'), 'retained');
+    expect((await w.built.service.list()).worktrees).toEqual([]);
+    await expect(w.built.service.adopt(retained)).rejects.toMatchObject({ code: 'unsafe_remove' });
+    expect(await Bun.file(path.join(retained, 'keep')).text()).toBe('retained');
+  });
+
   test('MUST 1: the plugin removal contract requires a head and identity and accepts no loss flags', () => {
     const removeWorktree = async () => ({
       path: '/synthetic',

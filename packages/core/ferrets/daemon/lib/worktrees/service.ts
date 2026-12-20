@@ -475,7 +475,7 @@ export class ManagedWorktreeService {
     return await this.runExclusive(async () => {
       const root = this.#managedRoot();
       if (isWithinDirectory(`${root}/.fy-trash`.toLowerCase(), path.toLowerCase()))
-        throw new WorktreeError('unsafe_checkout', 'trash is retained data and cannot be adopted');
+        throw new WorktreeError('unsafe_remove', 'trash is retained data and cannot be adopted');
       const state = await this.#settled();
       const existing = state.worktrees.find(row => row.path === path && row.removedAt === undefined);
       if (state.intents.some(row => row.path === path) || (existing !== undefined && isRemovalInterrupted(existing)))
