@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { WorktreeTrash } from '../../../../daemon/lib/worktrees/trash.ts';
 import type { ManagedWorktree, WorktreeRemovalIdentity } from '../../../../daemon/lib/worktrees/types.ts';
-import type { ManagedWorktreeRegistryState } from '../../../../daemon/lib/worktrees/registry.ts';
+import { withFolderMoved, type ManagedWorktreeRegistryState } from '../../../../daemon/lib/worktrees/registry.ts';
 import type { WorktreeSessionFact } from '../../../../daemon/lib/worktrees/service.ts';
 import { WORKTREE_TRASH_KEEP_MS } from '../../../../daemon/lib/worktrees/trash-policy.ts';
 const at = '2026-11-16T00:00:00.000Z';
@@ -156,6 +156,7 @@ function world() {
 test('trash journal precedes the retained move, retry is idempotent, and purge journals each deletion phase', async () => {
   const w = world();
   expect((await w.guard.trash(request)).phase).toBe('held');
+  expect(() => withFolderMoved(w.state, '/work', '/moved')).toThrow('restore or purge');
   expect(w.moves).toBe(1);
   await w.guard.trash(request);
   expect(w.moves).toBe(1);

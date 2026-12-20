@@ -680,6 +680,7 @@ export class ManagedWorktreeAdapter {
               quarantine,
               identity.checkout,
               async () => await verifyRemovalMetadata(this.fileSystem, input.managed, identity, true, false, lock),
+              input.retainQuarantine ? true : undefined,
             );
             if (input.retainQuarantine) return;
             await verifyRemovalMetadata(this.fileSystem, input.managed, identity);

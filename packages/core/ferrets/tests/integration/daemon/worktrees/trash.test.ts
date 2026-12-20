@@ -68,6 +68,11 @@ async function fixture() {
 
 test('trash locks registration, retains ignored bytes, survives prune, and one command restores everything', async () => {
   const f = await fixture();
+  const move = f.io.fileSystem.quarantineRename;
+  f.io.fileSystem.quarantineRename = async (...args) => {
+    expect(args[4]).toBe(true);
+    await move(...args);
+  };
   await mkdir(path.join(f.target, 'node_modules'));
   await Bun.write(path.join(f.target, 'node_modules', 'retained'), 'all bytes');
   const before = f.row();
@@ -459,4 +464,42 @@ test('a failed checkout identity read releases both the child and held directory
     expect(heldClosed).toBe(1);
     expect(childClosed).toBe(broken === 'open' ? 0 : 1);
   }
+  let identityRead = 0;
+  let vetoes = 0;
+  const changed = {
+    resolve: (name: string) => ({ ok: true, value: name === '.' ? '/managed' : name }),
+    lstat: async () => ({ kind: 'file' }),
+    fileIdentity: async () => ({ device: 1n, inode: BigInt(++identityRead) }),
+    remove: async (_name: string, options: { beforeDelete: () => Promise<void> }) => {
+      await options.beforeDelete();
+    },
+  };
+  const io = createKernelWorktreeHostIo({
+    worktrees: changed,
+    work: () => changed,
+    ferrets: () => [],
+    spawn: {},
+  } as unknown as Parameters<typeof createKernelWorktreeHostIo>[0])!;
+  await expect(
+    io.fileSystem.removeFile!('/managed/locked', async () => {
+      vetoes++;
+    }),
+  ).rejects.toThrow('metadata file changed');
+  expect(vetoes).toBe(0);
+});
+
+test('automatic trash refuses malformed Git metadata before recording any move', async () => {
+  const f = await fixture();
+  const request = await f.request();
+  const run = f.io.git.runBytes;
+  let statusRead = false;
+  f.io.git.runBytes = async (program, args, options) => {
+    const result = await run(program, args, options);
+    if (args.includes('status')) statusRead = true;
+    if (statusRead && args.includes('--absolute-git-dir') && args.includes('--git-common-dir'))
+      return { ...result, stdout: new TextEncoder().encode('malformed\n') };
+    return result;
+  };
+  await expect(f.built.trash!.trash(request)).rejects.toThrow();
+  expect(f.row().trash).toBeUndefined();
 });
