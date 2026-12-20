@@ -24,7 +24,7 @@ import { peekFerretList, readFerretList } from './list-wire.ts';
 /** What the list says when a re-read failed but earlier rows are still drawn. */
 export const STALE_LIST = 'the ferret list could not be refreshed — these ferrets may be out of date';
 
-export type FerretListState =
+type FerretListState =
   | { readonly kind: 'loading' }
   | { readonly kind: 'failed'; readonly sentence: string }
   /** `heldAt`: the rows are the ones this device held (saved at that epoch ms) and the daemon has not yet answered. */

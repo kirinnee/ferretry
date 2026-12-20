@@ -13,7 +13,7 @@ import { LinkKeeper, type LinkState, type SyncTransport, type TimerPort, type Wa
  * echo in the SAME update that publishes the row, so a screen never draws the act twice. A kind with no entry here settles
  * no echo by itself.
  */
-export interface ObjectKind {
+interface ObjectKind {
   requestIds(row: JsonValue): readonly string[];
 }
 

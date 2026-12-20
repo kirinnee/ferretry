@@ -79,7 +79,7 @@ export function useFleetRows(sync: DeviceSync | undefined, enabled: boolean, wan
   const good = useRef<{ readonly read: FleetRead; readonly view: ObjectView } | undefined>(undefined);
   if (parsed !== undefined && fleet !== undefined) good.current = { read: parsed, view: fleet };
   const outside = useMemo(() => {
-    const inside = new Set(parsed?.ferrets.map(ferret => ferret.id));
+    const inside = new Set<string>(parsed?.ferrets.map(ferret => ferret.id));
     const ids = wantedKey === '' ? [] : wantedKey.split('\n');
     return fleet?.more === true ? ids.filter(id => !inside.has(id)).slice(0, MAX_EXTRA) : [];
   }, [parsed, fleet?.more, wantedKey]);

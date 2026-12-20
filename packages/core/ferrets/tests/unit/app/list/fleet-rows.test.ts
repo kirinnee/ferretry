@@ -17,7 +17,7 @@ describe('readFleet', () => {
   test('reads each row under its key, in the document order, and adds the id the key carries', () => {
     const read = readFleet({ b: row({ title: 'Second' }), a: row() });
     expect(read?.skipped).toBe(0);
-    expect(read?.ferrets.map(ferret => ferret.id)).toEqual(['b', 'a']);
+    expect(read?.ferrets.map(ferret => String(ferret.id))).toEqual(['b', 'a']);
     expect(read?.ferrets[0]).toMatchObject({ id: 'b', title: 'Second', folder: '/work/alpha', state: 'working' });
   });
 
@@ -61,7 +61,7 @@ describe('readFleet', () => {
       notARow: 'x',
       'bad id!': row(),
     });
-    expect(read?.ferrets.map(ferret => ferret.id)).toEqual(['good']);
+    expect(read?.ferrets.map(ferret => String(ferret.id))).toEqual(['good']);
     expect(read?.skipped).toBe(4);
   });
 
