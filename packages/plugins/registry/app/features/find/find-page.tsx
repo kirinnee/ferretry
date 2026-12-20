@@ -51,7 +51,8 @@ import {
 import { DEFAULT_POLL_MS, useFind } from './use-find.ts';
 
 const GUTTER_CLASS = 'px-4 sm:px-5';
-const COLUMN_CLASS = 'w-full max-w-[720px]';
+/** The width of the app's other list pages (Add skills). */
+const COLUMN_CLASS = 'w-full max-w-[680px]';
 /** The footer holds this height whatever it shows, so a page arriving never moves the list. */
 const FOOTER_CLASS = 'flex min-h-9 items-center';
 const SEARCH_DEBOUNCE_MS = 250;
@@ -225,7 +226,7 @@ export function FindPage({
               extra={
                 <button
                   type="button"
-                  className="kt-tab !px-xs"
+                  className="kt-tab shrink-0 justify-center !px-xs aria-pressed:font-semibold aria-pressed:text-fg"
                   aria-pressed={filter.downloaded}
                   onClick={() => setFilter(previous => ({ ...previous, downloaded: !previous.downloaded }))}
                   data-find-downloaded=""
@@ -295,39 +296,40 @@ export function FindPage({
                 >
                   {rows.map(row => (
                     <li key={row.id} className="min-w-0" data-find-row={row.id}>
-                      <article className="kt-panel flex min-w-0 items-start gap-xs px-control-x py-2">
-                        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                          <h2 className="m-0 break-words text-cell font-semibold text-fg">
+                      <article className="kt-panel grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-end gap-x-xs gap-y-1 px-control-x py-2">
+                        <div className="col-span-2 flex min-w-0 flex-col gap-0.5 sm:col-span-1">
+                          <h2 className="m-0 truncate text-cell font-semibold text-fg">
                             {row.name}
                             {row.version === undefined ? null : (
                               <span className="font-normal text-muted"> {row.version}</span>
                             )}
                           </h2>
                           {row.summary === undefined ? null : (
-                            <p className="m-0 break-words text-meta text-muted">{row.summary}</p>
+                            <p className="m-0 line-clamp-2 break-words text-meta text-muted">{row.summary}</p>
                           )}
-                          <p className="m-0 break-words text-meta text-muted">
-                            {row.kind} · from {row.listName} ({row.listType})
-                          </p>
-                          <ul className="m-0 flex list-none flex-wrap gap-xs p-0" aria-label="Status">
-                            {row.badges.map(badge => (
-                              <li key={badge}>
-                                <span className="kt-badge" data-tone={tone(badge)}>
-                                  <span className="kt-badge__text">{badge}</span>
-                                </span>
-                              </li>
-                            ))}
-                          </ul>
+                          <p className="m-0 truncate text-meta text-muted">{row.from}</p>
                         </div>
+                        <ul
+                          className="m-0 flex min-w-0 list-none flex-wrap items-center gap-xs p-0"
+                          aria-label="Status"
+                        >
+                          {row.badges.map(badge => (
+                            <li key={badge}>
+                              <span className="kt-badge" data-tone={tone(badge)}>
+                                <span className="kt-badge__text">{badge}</span>
+                              </span>
+                            </li>
+                          ))}
+                        </ul>
                         {row.action === undefined ? null : (
                           <Button
                             type="button"
                             size="sm"
-                            variant="primary"
                             busy={opening === row.id}
                             busyLabel={OPENING}
                             disabled={opening !== null && opening !== row.id}
                             onClick={() => void download(row.item)}
+                            className="col-start-2 sm:row-span-2 sm:row-start-1 sm:self-start"
                             data-find-download=""
                           >
                             {row.action}
@@ -386,10 +388,10 @@ export function FindPage({
   );
 }
 
-/** Update and Downloaded read green and amber; unsigned reads amber; the rest stay neutral. Words carry the meaning, never the colour. */
+/** Only what is unusual is a badge: Downloaded reads green, Not signed amber. Words carry the meaning, never the colour. */
 function tone(badge: string): 'ok' | 'warn' | undefined {
-  if (badge === 'Signed' || badge === 'Downloaded') return 'ok';
-  if (badge === 'Update' || badge === 'Not signed') return 'warn';
+  if (badge === 'Downloaded') return 'ok';
+  if (badge === 'Not signed') return 'warn';
   return undefined;
 }
 
@@ -407,17 +409,21 @@ function Chips<K extends string>({
   readonly extra?: ReactNode;
 }) {
   return (
-    <div aria-label={label} className="flex min-w-0 flex-wrap gap-xs" role="toolbar">
+    <div
+      aria-label={label}
+      className="scroll-thin -mx-1 flex min-w-0 flex-nowrap gap-xs overflow-x-auto px-1 pb-1"
+      role="toolbar"
+    >
       {chips.map(chip => (
         <button
           key={chip.key}
           type="button"
-          className="kt-tab !px-xs min-w-0"
+          className="kt-tab shrink-0 justify-center !px-xs aria-pressed:font-semibold aria-pressed:text-fg"
           aria-pressed={chip.key === value}
           onClick={() => onChange(chip.key)}
           data-find-chip={chip.key}
         >
-          <span className="truncate">{chip.label}</span>
+          <span className="whitespace-nowrap">{chip.label}</span>
         </button>
       ))}
       {extra}

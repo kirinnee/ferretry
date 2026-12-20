@@ -106,6 +106,7 @@ describe('Ctrl+K at rest', () => {
       'Board',
       'Projects',
       'PRs & CI',
+      'Find',
       'Sharing',
       'Subscriptions',
       'Publish skills…',

@@ -53,23 +53,28 @@ describe('pages', () => {
 
   it('says a count to a screen reader', () => {
     expect(resultsSummary(1, false)).toBe('1 result');
-    expect(resultsSummary(50, true)).toBe('50 results, more available');
+    expect(resultsSummary(50, true)).toBe('Showing the first 50');
   });
 });
 
 describe('a row', () => {
-  it('says signed or not, screens, downloaded and update, and offers Download, Update or nothing', () => {
-    const fresh = findRow(item(1, { signed: false, screens: true, kind: 'mcp' }));
+  it('badges only what is unusual, and offers Download, Update or nothing', () => {
+    const fresh = findRow(
+      item(1, { signed: false, screens: true, kind: 'mcp', list: { id: 'mcp', name: 'MCP Registry', type: 'public' } }),
+    );
     expect(fresh.badges).toEqual(['Not signed', 'Has screens']);
     expect(fresh.action).toBe('Download');
-    expect(fresh.kind).toBe('MCP server');
+    expect(fresh.from).toBe('MCP server · from MCP Registry');
     const have = findRow(item(2, { installed: true }));
-    expect(have.badges).toEqual(['Signed', 'Downloaded']);
+    expect(have.badges).toEqual(['Downloaded']);
     expect(have.action).toBeUndefined();
     const newer = findRow(item(3, { installed: true, update: true, version: '2.0.0' }));
-    expect(newer.badges).toEqual(['Signed', 'Downloaded', 'Update']);
+    expect(newer.badges).toEqual(['Downloaded']);
     expect(newer.action).toBe('Update');
-    expect(newer.listType).toBe('your registry');
+    expect(newer.from).toBe('Skill · from Mine (your registry)');
+    expect(findRow(item(5, { list: { id: 't', name: 'Team', type: 'joined' } })).from).toBe(
+      'Skill · from Team (joined registry)',
+    );
   });
 
   it('keeps what a list wrote as text', () => {

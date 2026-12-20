@@ -862,7 +862,7 @@ export default definePlugin({
     screens: [
       screen('sharing', { path: 'sharing/:tab?', nav: { label: 'Sharing', icon: 'share-2', order: 20 } }),
       // One search over every list; a row's Download opens the existing review sheet.
-      screen('find', { path: 'find', nav: { label: 'Find', order: 21 } }),
+      screen('find', { path: 'find', nav: { label: 'Find', icon: 'search', order: 21 } }),
       // Reached from Skills' `skills.add` slot (the panel above); the ferret's place rides in the query.
       screen('add-skills', { path: 'ferrets/:ferret/add-skills' }),
       // Daemon-less on purpose: a share link lands here, and what is shared with this browser spans daemons.
