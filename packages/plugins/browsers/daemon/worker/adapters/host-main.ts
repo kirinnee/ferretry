@@ -1,0 +1,190 @@
+import { spawn } from 'node:child_process';
+import { existsSync } from 'node:fs';
+import { mkdir, open, rm } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { arch, homedir, platform } from 'node:os';
+import { basename, join } from 'node:path';
+import { createInterface } from 'node:readline';
+import { type HostChild, type HostPorts, type RunningHost, startHost } from '../host.ts';
+
+/** The real ports of the browser host: this machine's processes, files, clock and stdio. The only place that names them. */
+
+const env = process.env as Readonly<Record<string, string | undefined>>;
+
+/** Where this machine keeps browser profiles and staged files: the worker's own state, never the daemon's. */
+const stateDirectory = (): string =>
+  join(
+    env.FYW_STATE ??
+      (platform() === 'darwin'
+        ? join(homedir(), 'Library', 'Application Support', 'fyw')
+        : join(env.XDG_STATE_HOME ?? join(homedir(), '.local', 'state'), 'fyw')),
+    'browsers',
+  );
+
+function child(
+  program: string,
+  args: readonly string[],
+  environment: Readonly<Record<string, string>>,
+  stdout: boolean,
+  group = false,
+): HostChild {
+  // A group leader: a signal then reaches every process Chrome started, not only its first.
+  const run = spawn(program, [...args], {
+    env: { ...environment },
+    stdio: ['pipe', 'pipe', 'pipe'],
+    detached: group,
+  });
+  const stream = stdout ? run.stdout : run.stderr;
+  // The pipe nobody reads is drained, or a chatty child would block on it.
+  (stdout ? run.stderr : run.stdout).resume();
+  stream.setEncoding('utf8');
+  const exited = new Promise<number | null>(resolve => run.once('close', code => resolve(code)));
+  run.once('error', () => undefined);
+  return {
+    output: stream as unknown as AsyncIterable<string>,
+    write: text => void run.stdin.write(text),
+    exited,
+    kill: signal => {
+      try {
+        if (group && run.pid !== undefined) process.kill(-run.pid, signal);
+        else run.kill(signal);
+      } catch {
+        // The group is already gone.
+      }
+    },
+  };
+}
+
+/** This program as the browser worker: the compiled worker is its own command; a source checkout runs the script under the same runtime. */
+const workerCommand = (): readonly string[] =>
+  basename(process.execPath).startsWith('fyd-browser-worker')
+    ? [process.execPath]
+    : [process.execPath, ...process.execArgv, process.argv[1] ?? ''];
+
+/** The lock file holds the pid of the process that owns the profile: a few digits, so a bounded read. */
+const LOCK_READ_BYTES = 32;
+
+const alive = (pid: number): boolean => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+
+/** Takes the identity's profile: one process at a time, a lock whose owner is gone is taken over. */
+async function lease(directory: string): ReturnType<HostPorts['lease']> {
+  await mkdir(directory, { recursive: true, mode: 0o700 });
+  const lock = join(directory, '.fyw-lock');
+  const taken = 'This browser identity is already running on this machine.';
+  const take = async (): Promise<boolean> => {
+    try {
+      const file = await open(lock, 'wx', 0o600);
+      await file.writeFile(String(process.pid));
+      await file.close();
+      return true;
+    } catch {
+      return false;
+    }
+  };
+  if (!(await take())) {
+    // A lock whose owner is gone is stale; one whose owner lives is a Chrome that may be on this profile.
+    const file = await open(lock, 'r').catch(() => undefined);
+    const read = await file?.read(Buffer.alloc(LOCK_READ_BYTES), 0, LOCK_READ_BYTES, 0);
+    await file?.close();
+    const owner = Number(read?.buffer.subarray(0, read.bytesRead).toString('utf8'));
+    if (Number.isInteger(owner) && owner > 0 && alive(owner)) return taken;
+    await rm(lock, { force: true });
+    if (!(await take())) return taken;
+  }
+  return { path: directory, release: async () => await rm(lock, { force: true }) };
+}
+
+export async function runBrowserHost(): Promise<void> {
+  const lines = createInterface({ input: process.stdin, crlfDelay: Infinity });
+  const iterator = lines[Symbol.asyncIterator]();
+  const first = await iterator.next();
+  const ports: HostPorts = {
+    environment: env,
+    platform: platform(),
+    arch: arch(),
+    stateDirectory: stateDirectory(),
+    exists: existsSync,
+    which: (name, path) =>
+      (path ?? env.PATH ?? '')
+        .split(':')
+        .filter(directory => directory !== '')
+        .map(directory => join(directory, name))
+        .find(candidate => existsSync(candidate)),
+    version: async program =>
+      await new Promise<string>((resolve, reject) => {
+        const run = spawn(program, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] });
+        let out = '';
+        run.stdout.on('data', chunk => (out += String(chunk)));
+        run.once('error', reject);
+        run.once('close', code =>
+          code === 0 && out.trim() !== '' ? resolve(out.trim()) : reject(new Error('Chrome did not report a version')),
+        );
+      }),
+    lease,
+    stage: async identity => {
+      const directory = join(stateDirectory(), '.stage', identity);
+      await mkdir(directory, { recursive: true, mode: 0o700 });
+      return directory;
+    },
+    startChrome: (program, args, environment) => child(program, args, environment, false, true),
+    startWorker: (args, environment) =>
+      child(workerCommand()[0] ?? '', [...workerCommand().slice(1), ...args], environment, true),
+    freePort: async () =>
+      await new Promise<number>((resolve, reject) => {
+        const server = createServer();
+        server.once('error', reject);
+        server.listen(0, '127.0.0.1', () => {
+          const address = server.address();
+          server.close(() =>
+            typeof address === 'object' && address ? resolve(address.port) : reject(new Error('no port')),
+          );
+        });
+      }),
+    debuggerUrl: async port => {
+      try {
+        const answer = (await (await fetch(`http://127.0.0.1:${port}/json/version`)).json()) as {
+          webSocketDebuggerUrl?: unknown;
+        };
+        return typeof answer.webSocketDebuggerUrl === 'string' ? answer.webSocketDebuggerUrl : undefined;
+      } catch {
+        return undefined;
+      }
+    },
+    sleep: async ms => void (await new Promise(resolve => setTimeout(resolve, ms))),
+    now: Date.now,
+    say: record => void process.stdout.write(`${JSON.stringify(record)}\n`),
+    pass: text => void process.stdout.write(text),
+  };
+  // The stop handling exists BEFORE Chrome does: a stop during the up-to-20 s startup must reach it, or Chrome is left running.
+  const abort = new AbortController();
+  let running: RunningHost | undefined;
+  const stop = (): void => {
+    abort.abort();
+    running?.stop();
+  };
+  for (const signal of ['SIGINT', 'SIGTERM'] as const) process.on(signal, stop);
+  // The daemon going away (stdin ending) and a broken stdout pipe are both the end of the browser, never a crash that leaves Chrome.
+  lines.once('close', stop);
+  process.stdout.on('error', stop);
+  const host = first.done ? undefined : await startHost(ports, first.value, abort.signal);
+  if (host === undefined) {
+    process.exitCode = 2;
+    process.exit();
+  }
+  running = host;
+  if (abort.signal.aborted) host.stop();
+  // What the daemon sends next are the worker's own request lines, passed on untouched; its end is the browser's end.
+  void (async () => {
+    for await (const line of { [Symbol.asyncIterator]: () => iterator }) host.toWorker(`${line}\n`);
+    host.stop();
+  })();
+  process.exitCode = await host.ended;
+  process.exit();
+}
