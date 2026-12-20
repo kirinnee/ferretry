@@ -32,7 +32,7 @@ export interface CauseStore {
 }
 
 /** What {@link CauseStore.checked} found. */
-export type CheckedCauses =
+type CheckedCauses =
   | { readonly kind: 'absent' }
   | { readonly kind: 'read'; readonly records: readonly CauseRecord[]; readonly unreadable: number };
 
