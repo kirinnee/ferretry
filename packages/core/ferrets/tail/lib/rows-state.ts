@@ -4,7 +4,8 @@
  * Ids and times only, never words (the runtime checks the saved envelope against the masks like any cursor).
  *
  * - `scan`: the exact continuation key of each timed table, the last row the forward read took (see `daemon/lib/tail-rows/read.ts`).
- * - `db` and `session`: which database object (device and inode, as the host's descriptor walk proved it) and which session the position
+ * - `db` and `session`: which database object (device, inode and, where the host reports a creation time, the birth-based generation, as the
+ *   host's descriptor walk proved it: a database recreated under the same inode is another one) and which session the position
  *   belongs to. A read that finds another of either does not go on from this position: it starts the new one from its first row and
  *   says so with a gap row.
  * - `incident`: how many incidents (a source that could not be read, a source that was replaced) this one has had. It only goes up:

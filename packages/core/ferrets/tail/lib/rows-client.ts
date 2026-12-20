@@ -56,22 +56,33 @@ export interface RowsClient {
 
 /** What is posted, before its id and key: a request without them. */
 type Posted =
-  | { readonly op: 'version'; readonly file: string; readonly identity: string }
+  | { readonly op: 'version'; readonly file: string; readonly identity: string; readonly generation?: string }
   | {
       readonly op: 'poll';
       readonly file: string;
       readonly identity: string;
+      readonly generation?: string;
       readonly descriptor: RowsDescriptor;
       readonly request: PollRequest;
     }
   | { readonly op: 'close' };
 
+/** What the fence walk proved: the object (device and inode) and, where the host reports a creation time, which generation of it. */
+interface Proof {
+  readonly identity: string;
+  readonly generation?: string;
+}
+
+/** The one string the tap saves and compares: the generation is part of it, so a database recreated under the same inode is another. */
+const objectOf = (proof: Proof): string =>
+  proof.generation === undefined ? proof.identity : `${proof.identity}#${proof.generation}`;
+
 interface Waiting {
   readonly key: string;
   /** The fence walk: the object the name means NOW. Made for every post, and again for every post again. */
-  readonly prove: (() => Promise<Result<string, RowsFailure>>) | undefined;
+  readonly prove: (() => Promise<Result<Proof, RowsFailure>>) | undefined;
   /** The request for that object. */
-  readonly build: (identity: string) => Posted;
+  readonly build: (proof: Proof) => Posted;
   readonly resolve: (reply: RowsReply | undefined) => void;
   cancel: () => void;
   /** Where it stands in the thread's order once posted; `undefined` while its proof is still being made. */
@@ -141,14 +152,14 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
     entry.cancel();
     // The PROOF has a deadline of its own: a walk that never answers is only that ferret's miss.
     entry.cancel = deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id));
-    const post = (identity: string): void => {
+    const post = (proof: Proof): void => {
       try {
         posts += 1;
         entry.order = posts;
         // The WORKER's deadline starts when the request reaches the thread, never earlier: a slow proof is not a slow thread.
         entry.cancel();
         entry.cancel = deps.clock.after(milliseconds(ROWS_DEADLINE_MS), () => missed(id));
-        running().post({ ...entry.build(identity), id, key: entry.key });
+        running().post({ ...entry.build(proof), id, key: entry.key });
       } catch {
         finish(id, undefined);
         worker = undefined;
@@ -158,12 +169,12 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
     };
     // A request that names no file (close) has nothing to prove.
     if (entry.prove === undefined) {
-      post('');
+      post({ identity: '' });
       return;
     }
     void entry
       .prove()
-      .catch((): Result<string, RowsFailure> => err('unreadable'))
+      .catch((): Result<Proof, RowsFailure> => err('unreadable'))
       .then(proof => {
         if (waiting.get(id) !== entry) return;
         if (proof.ok) post(proof.value);
@@ -246,13 +257,18 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
       keys += 1;
       const key = String(keys);
       /** The fence walk: the object the name means now, or why it is not read. */
-      const proved = async (): Promise<Result<string, RowsFailure>> => {
+      const proved = async (): Promise<Result<Proof, RowsFailure>> => {
         const seen = await deps.files.read(file, PROVE_AT, 0).catch(() => undefined);
-        return seen?.ok === true ? ok(seen.value.identity) : err(seen?.error ?? 'unreadable');
+        return seen?.ok === true
+          ? ok({
+              identity: seen.value.identity,
+              ...(seen.value.sourceId === undefined ? {} : { generation: seen.value.sourceId }),
+            })
+          : err(seen?.error ?? 'unreadable');
       };
       return {
         version: async (): Promise<Result<number, RowsFailure>> => {
-          const reply = await call(key, proved, identity => ({ op: 'version', file, identity }));
+          const reply = await call(key, proved, proof => ({ op: 'version', file, ...proof }));
           return reply?.ok === true && typeof reply.value === 'number' ? ok(reply.value) : err(failure(reply));
         },
         poll: async (
@@ -262,13 +278,13 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
           // The object the last post was proved on: what the answer was read from (a post again proves again).
           let read = '';
           // Every proof, the first and each made again, is held to the object the caller's position was taken on.
-          const same = async (): Promise<Result<string, RowsFailure>> => {
+          const same = async (): Promise<Result<Proof, RowsFailure>> => {
             const proof = await proved();
-            return proof.ok && expect !== undefined && proof.value !== expect ? err('replaced') : proof;
+            return proof.ok && expect !== undefined && objectOf(proof.value) !== expect ? err('replaced') : proof;
           };
-          const reply = await call(key, same, identity => {
-            read = identity;
-            return { op: 'poll', file, identity, descriptor, request };
+          const reply = await call(key, same, proof => {
+            read = objectOf(proof);
+            return { op: 'poll', file, ...proof, descriptor, request };
           });
           return reply?.ok === true && typeof reply.value === 'object' && reply.value !== null
             ? ok({ ...reply.value, identity: read })

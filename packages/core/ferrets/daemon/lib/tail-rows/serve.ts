@@ -5,7 +5,8 @@
  * test runs it on the main thread over a real file and the worker program is three lines around it.
  *
  *   - The MAIN thread proved the path (the fence walk of the Tail host's own file reader) and says which object it is
- *     (`identity`: device and inode): this end only compares. A name that now means another object closes the connection, opens the new
+ *     (`identity`: device and inode, and `generation`: the birth-based one where the host reports it, which tells a database
+ *     recreated at the same path under the same device and inode from the old one): this end only compares. A name that now means another object closes the connection, opens the new
  *     file, and answers `replaced` ONCE, so the tap starts its translator afresh. It touches the file system for nothing but SQLite's open.
  *   - Nothing is ever written, and nothing is asked to be: the handle is opened read-only with `query_only`, a short `busy_timeout`,
  *     and no checkpoint or journal pragma is ever issued. A busy file is `busy` (the next look tries again); a missing table or
@@ -29,6 +30,7 @@ export type RowsRequest =
       readonly op: 'version';
       readonly file: string;
       readonly identity: string;
+      readonly generation?: string;
     }
   | {
       readonly id: number;
@@ -36,6 +38,7 @@ export type RowsRequest =
       readonly op: 'poll';
       readonly file: string;
       readonly identity: string;
+      readonly generation?: string;
       readonly descriptor: RowsDescriptor;
       readonly request: PollRequest;
     }
@@ -64,7 +67,7 @@ const busy = (error: unknown): boolean => /locked|busy/iu.test(error instanceof 
 /** One key's connection: the open file, and what it was when it was opened. */
 function createConnection(deps: RowsServerDeps) {
   let handle: RowsHandle | undefined;
-  let opened: { readonly file: string; readonly identity: string } | undefined;
+  let opened: { readonly file: string; readonly identity: string; readonly generation: string | undefined } | undefined;
 
   const release = (): void => {
     const held = handle;
@@ -81,13 +84,16 @@ function createConnection(deps: RowsServerDeps) {
   const connect = (
     file: string,
     identity: string,
+    generation: string | undefined,
   ): { readonly ok: true; readonly handle: RowsHandle } | { readonly ok: false; readonly error: RowsFailure } => {
-    const replaced = opened !== undefined && (opened.file !== file || opened.identity !== identity);
+    const replaced =
+      opened !== undefined &&
+      (opened.file !== file || opened.identity !== identity || opened.generation !== generation);
     if (replaced) release();
     if (handle === undefined) {
       try {
         handle = deps.open(file);
-        opened = { file, identity };
+        opened = { file, identity, generation };
       } catch (error) {
         return { ok: false, error: busy(error) ? 'busy' : 'unreadable' };
       }
@@ -104,7 +110,7 @@ function createConnection(deps: RowsServerDeps) {
   };
 
   const answer = (request: Exclude<RowsRequest, { op: 'close' }>): RowsReply => {
-    const connected = connect(request.file, request.identity);
+    const connected = connect(request.file, request.identity, request.generation);
     if (!connected.ok) return { id: request.id, ok: false, error: connected.error };
     try {
       if (request.op === 'version') return { id: request.id, ok: true, value: connected.handle.dataVersion() };

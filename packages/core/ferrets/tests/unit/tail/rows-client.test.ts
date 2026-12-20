@@ -39,6 +39,8 @@ function rig(
   const warns: string[] = [];
   const fence = new Map<string, 'missing' | 'unreadable' | 'throws' | 'hang' | string>();
   const proofs: string[] = [];
+  /** The birth-based generation the walk reports for a file, where the host reports one. */
+  const births = new Map<string, string>();
   /** A walk that answers only when the test lets it (a slow one). */
   const gates = new Map<string, () => void>();
   const files: Pick<TranscriptFiles, 'read'> = {
@@ -52,7 +54,13 @@ function rig(
       }
       if (verdict === 'throws') throw new Error('walk failed');
       if (verdict === 'missing' || verdict === 'unreadable') return err(verdict);
-      return ok({ bytes: new Uint8Array(), size: 1, identity: verdict });
+      const sourceId = births.get(file);
+      return ok({
+        bytes: new Uint8Array(),
+        size: 1,
+        identity: verdict,
+        ...(sourceId === undefined ? {} : { sourceId }),
+      });
     },
   };
   const client = createRowsClient({
@@ -122,7 +130,7 @@ function rig(
       timer.fn();
     }
   };
-  return { client, started, warns, advance, fence, proofs, release: (file: string) => gates.get(file)?.() };
+  return { client, started, warns, advance, fence, proofs, release: (file: string) => gates.get(file)?.(), births };
 }
 const answer = (id: number, value: Extract<RowsReply, { ok: true }>['value']): RowsReply => ({ id, ok: true, value });
 const tick = () => new Promise<void>(resolve => setTimeout(resolve, 0));
@@ -595,5 +603,41 @@ describe('the proof deadline is not the worker deadline (N1)', () => {
     expect(r.started[1]?.posted[0]).toMatchObject({ key: '2' });
     r.started[1]?.reply(answer(r.started[1].posted[0]?.id ?? 0, 5));
     expect(await second).toEqual({ ok: true, value: 5 });
+  });
+});
+
+describe('the source generation is part of the object (N3)', () => {
+  test('the object the answer names carries the generation, and the thread is told both', async () => {
+    const r = rig();
+    r.births.set('/db', 'born-1');
+    const source = r.client.source('/db', descriptor);
+    const answered = source.poll(request, undefined);
+    await posted();
+    const post = r.started[0]?.posted[0];
+    expect(post).toMatchObject({ op: 'poll', identity: 'obj:/db', generation: 'born-1' });
+    r.started[0]?.reply(answer(post?.id ?? 0, { ok: true, rows: [], truncated: false, scan: {} }));
+    const done = await answered;
+    expect(done.ok && done.value.identity).toBe('obj:/db#born-1');
+  });
+
+  test('a database recreated at the same path with the same device and inode is another object: replaced, nothing posted', async () => {
+    const r = rig({ auto: true });
+    r.births.set('/db', 'born-2');
+    const source = r.client.source('/db', descriptor);
+    expect(await source.poll(request, 'obj:/db#born-1')).toEqual({ ok: false, error: 'replaced' });
+    // A checkpoint written before generations existed names no generation: it is a rotation too.
+    expect(await source.poll(request, 'obj:/db')).toEqual({ ok: false, error: 'replaced' });
+    expect(r.started.flatMap(thread => thread.posted)).toEqual([]);
+  });
+
+  test('a host that reports no birth names the device and inode alone', async () => {
+    const r = rig();
+    const source = r.client.source('/db', descriptor);
+    const answered = source.poll(request, 'obj:/db');
+    await posted();
+    expect(r.started[0]?.posted[0]?.generation).toBeUndefined();
+    r.started[0]?.reply(answer(r.started[0].posted[0]?.id ?? 0, { ok: true, rows: [], truncated: false, scan: {} }));
+    const done = await answered;
+    expect(done.ok && done.value.identity).toBe('obj:/db');
   });
 });
