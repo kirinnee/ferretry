@@ -612,6 +612,28 @@ export default definePlugin({
       }),
     ],
     cli: [
+      verb('item ls', {
+        summary: 'search every list, one page at a time: the same rows as the Find screen',
+        args: [],
+        options: [
+          { flag: '--type <kind>', help: 'only mcp, skill, tool or plugin' },
+          { flag: '--search <text>', help: 'exact name first, then starts-with, then text matches' },
+          { flag: '--list <id>', help: 'only one list' },
+          { flag: '--downloaded', help: 'only what is already downloaded here' },
+          { flag: '--limit <n>', help: 'rows in a page (1 to 200, default 50)' },
+          { flag: '--cursor <cursor>', help: 'the cursor a page gave for the next one' },
+          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
+        ],
+      }),
+      verb('item show', {
+        summary: 'one item: what it is, which list it is from, signed or not, and whether it can be reviewed',
+        args: [{ name: 'id', help: 'an item id from "item ls"' }],
+        options: [{ flag: '--json', help: 'print the protocol payload instead of the human rendering' }],
+      }),
+      verb('item get', {
+        summary: 'say where to review and download an item; nothing is installed from here',
+        args: [{ name: 'id', help: 'an item id from "item ls"' }],
+      }),
       verb('registry install', {
         summary: 'install one skill or MCP setup from a signed registry file, after you review all of it',
         args: [{ name: 'file', help: 'a registry file' }],
