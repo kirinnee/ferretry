@@ -1,4 +1,5 @@
 import type { MachineHold, MachinePressure } from '../../contract/ports/loop.ts';
+import { DiskStartHold } from './disk-start-hold.ts';
 
 const LOAD_GUARD_LIMITS = {
   shedLagMs: 500,
@@ -11,6 +12,7 @@ const LOAD_GUARD_LIMITS = {
 
 /** Pure state driven by a monotonic clock. No stop, interrupt or restart capability. */
 export class MachineLoadGuard {
+  private readonly disk = new DiskStartHold();
   private slowSince: number | undefined;
   private lastAt: number | undefined;
   private reading: MachinePressure | undefined;
@@ -22,7 +24,8 @@ export class MachineLoadGuard {
 
   constructor(private readonly limits = LOAD_GUARD_LIMITS) {}
 
-  sample(atMs: number, lagMs: number, pressure: MachinePressure | undefined): MachineHold {
+  sample(atMs: number, lagMs: number, pressure: MachinePressure | undefined, freeDiskFraction?: number): MachineHold {
+    const disk = this.disk.sample(freeDiskFraction);
     if (
       pressure === undefined ||
       [atMs, lagMs, pressure.loadPerCpu, pressure.freeMemoryRatio, pressure.daemonRssBytes].some(
@@ -33,7 +36,12 @@ export class MachineLoadGuard {
     ) {
       this.slowSince = undefined;
       this.reading = undefined;
-      this.current = Object.freeze({ shedOptional: true, holdStarts: false, reason: 'unknown' });
+      this.current = Object.freeze({
+        shedOptional: true,
+        holdStarts: disk,
+        reason: disk ? 'disk' : 'unknown',
+        ...(disk ? { pressureMissing: true as const } : {}),
+      });
       return this.current;
     }
     this.lastAt = atMs;
@@ -47,13 +55,13 @@ export class MachineLoadGuard {
       pressure.freeMemoryRatio < this.limits.minFreeMemoryRatio ||
       pressure.daemonRssBytes >= this.limits.maxDaemonRssBytes;
     const load = pressure.loadPerCpu >= this.limits.maxLoadPerCpu;
-    const holdStarts = memory || load || lagMs > this.limits.holdLagMs;
+    const holdStarts = memory || load || disk || lagMs > this.limits.holdLagMs;
     const shedOptional =
       holdStarts || (this.slowSince !== undefined && atMs - this.slowSince >= this.limits.shedAfterMs);
     this.current = Object.freeze({
       shedOptional,
       holdStarts,
-      reason: memory ? 'memory' : load ? 'load' : shedOptional ? 'delay' : 'healthy',
+      reason: memory ? 'memory' : load ? 'load' : disk ? 'disk' : shedOptional ? 'delay' : 'healthy',
     });
     return this.current;
   }

@@ -4,6 +4,7 @@ import { armMachineLoadGuard } from './machine-load-guard.ts';
 
 /** The host opts into measurement; test hosts can supply a private pressure reader or leave it absent. */
 export interface MachineLoopHealth {
+  readonly disk?: () => Promise<number | undefined>;
   readonly ioPressure?: IoPressureSource;
   readonly watchdog?: () => LoopWatchdogPort;
   readonly pressure?: () => MachinePressure;
@@ -19,7 +20,7 @@ export function createMachineLoopMeter(options: Parameters<typeof createLoopMete
   return {
     ...meter,
     port: (health, work, log) => {
-      machine ??= armMachineLoadGuard(meter, health?.pressure, options.monoMs ?? options.nowMs, log);
+      machine ??= armMachineLoadGuard(meter, health?.pressure, options.monoMs ?? options.nowMs, log, health?.disk);
       return {
         blockedMs: () => (health === undefined ? 0 : meter.blockedMs()),
         observe: observer => (health === undefined ? () => undefined : meter.observe(observer)),
