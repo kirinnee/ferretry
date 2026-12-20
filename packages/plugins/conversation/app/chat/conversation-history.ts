@@ -174,13 +174,22 @@ export class ConversationHistory {
         if (!this.#holes.has(id)) return;
         const down = hole.direction === 'down';
         const previous = down ? hole.query.after : hole.query.before;
+        const anchorId = down ? hole.query.afterId : hole.query.beforeId;
+        const anchor = this.#view.rows.find(row => row.id === anchorId)?.version;
         this.#say(this.#insert(page.rows));
         if (!this.#holes.has(id)) return;
         // A byte-limited page may report head before sync's known right boundary.
         // Keep its last advancing cursor even when this automatic burst ends.
-        if (page.next !== null) {
-          if (previous === page.next) throw new Error('The conversation page did not advance.');
-          hole.query = down ? { after: page.next } : { before: page.next };
+        const boundary = (down ? page.rows.at(-1) : page.rows[0])?.version;
+        const next = boundary === undefined ? page.next : `${boundary.epoch}.${boundary.seq}`;
+        if (next !== null) {
+          const [epoch = 0, seq = 0] = next.split('.').map(Number);
+          const [oldEpoch, oldSeq] =
+            previous === undefined ? [anchor?.epoch, anchor?.seq] : previous.split('.').map(Number);
+          const change = oldEpoch === undefined || oldSeq === undefined ? undefined : epoch - oldEpoch || seq - oldSeq;
+          if (change !== undefined && (down ? change <= 0 : change >= 0))
+            throw new Error('The conversation page did not advance.');
+          hole.query = down ? { after: next } : { before: next };
         }
         if (page.below !== 'more' || page.next === null) return;
       }

@@ -131,3 +131,19 @@ test('X10 unreadable ids keep independent proved versions and older paging uses 
   await history.loadOlder();
   expect(queries).toEqual([{ before: '1.10' }]);
 });
+
+test('X7 a forward page without next still saves its advancing row boundary', async () => {
+  const queries: unknown[] = [];
+  const history = new ConversationHistory({
+    page: async query => {
+      queries.push(query);
+      return page([query.after === '1.12' ? 13 : 12]);
+    },
+    around: async () => around(1),
+  });
+  history.accept(view([40]));
+  await history.reach(1, source.identity);
+  await history.fillGap(history.get().rows[1]!.id);
+  await history.fillGap(history.get().rows.find(r => history.get().holes.has(r.id))!.id);
+  expect(queries).toEqual([{ afterId: 'r1' }, { after: '1.12' }]);
+});
