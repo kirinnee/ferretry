@@ -1,0 +1,428 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import {
+  doneFacts,
+  doneLast,
+  doneFresh,
+  doneTaskOf,
+  liveHelpersOf,
+  type DoneFactsDeps,
+} from '../../daemon/done-check.ts';
+import type { WardenFocusTask, WardenSessionView } from '../../daemon/lib/index.ts';
+import { session } from './sweep-harness.ts';
+
+const view = (id: string, parent?: string, status: 'running' | 'stopped' = 'running'): WardenSessionView => {
+  const base = session({ id, status, state: { turnState: 'your-turn', turnStateAt: '2026-12-20T19:40:00.000Z' } });
+  return { ...base, config: { ...base.config, teammate: `name-${id}`, ...(parent === undefined ? {} : { parent }) } };
+};
+
+const created = { seq: 1, type: 'created', laneId: 'review', at: '2026-12-19T10:00:00.000Z' };
+
+const focus = (overrides: Record<string, unknown> = {}, history: readonly unknown[] = [created]): WardenFocusTask =>
+  ({
+    task: {
+      id: 'F7',
+      laneId: 'review',
+      history,
+      links: {
+        prs: [{ number: 12, state: 'merged', mergedAt: '2026-12-20T10:00:00.000Z' }],
+        docs: ['https://example.test/review.md'],
+      },
+    },
+    laneSet: { lanes: [{ id: 'review', category: 'review' }] },
+    ...overrides,
+  }) as unknown as WardenFocusTask;
+
+describe('liveHelpersOf', () => {
+  it('should count live ferrets started under it, however deep, and not the stopped ones', () => {
+    // Arrange
+    const fleet = [
+      view('lead'),
+      view('a', 'lead'),
+      view('b', 'a'),
+      view('c', 'a', 'stopped'),
+      view('d', 'c'),
+      view('other'),
+    ];
+
+    // Assert
+    should(liveHelpersOf('lead', fleet)).equal(3);
+    should(liveHelpersOf('b', fleet)).equal(0);
+    should(liveHelpersOf('other', fleet)).equal(0);
+  });
+
+  it('should end on a loop in the records', () => {
+    // Assert
+    should(liveHelpersOf('x', [view('x', 'y'), view('y', 'x')])).equal(1);
+  });
+});
+
+describe('doneTaskOf', () => {
+  it('should read the lane category, each PR with its merge date, and whether a document is linked', () => {
+    // Act
+    const task = doneTaskOf(focus());
+
+    // Assert
+    should(task).eql({
+      id: 'F7',
+      category: 'review',
+      prs: [{ number: 12, state: 'merged', mergedAtMs: Date.parse('2026-12-20T10:00:00.000Z') }],
+      sentBackAtMs: undefined,
+      docLinked: true,
+      complete: true,
+    });
+  });
+
+  it('should fold when Board last sent the task back from the history window with Board’s own rule', () => {
+    // Arrange: a person moved it backwards, and the daemon moved it forwards again
+    const history = [
+      created,
+      {
+        seq: 2,
+        type: 'moved',
+        from: 'review',
+        to: 'plan',
+        backward: true,
+        at: '2026-12-20T11:00:00.000Z',
+        actor: { kind: 'owner' },
+      },
+      {
+        seq: 3,
+        type: 'moved',
+        from: 'plan',
+        to: 'review',
+        backward: false,
+        at: '2026-12-20T12:00:00.000Z',
+        actor: { kind: 'daemon' },
+      },
+    ];
+
+    // Act
+    const task = doneTaskOf(focus({}, history));
+
+    // Assert
+    should(task.sentBackAtMs).equal(Date.parse('2026-12-20T11:00:00.000Z'));
+    should(task.complete).be.true();
+  });
+
+  it('should call the reading incomplete without a lane set, an unknown lane, or a window that does not open at creation', () => {
+    // Assert
+    should(doneTaskOf(focus({ laneSet: null })).complete).be.false();
+    should(doneTaskOf(focus({ laneSet: { lanes: [{ id: 'other', category: 'closed' }] } })).complete).be.false();
+    should(
+      doneTaskOf(focus({}, [{ seq: 5, type: 'note', text: 'x', at: '2026-12-20T11:00:00.000Z' }])).complete,
+    ).be.false();
+    should(doneTaskOf(focus({}, [])).complete).be.false();
+  });
+
+  it('should say no document is linked when there are none', () => {
+    // Arrange
+    const bare = focus();
+    (bare.task.links as { docs: unknown[] }).docs = [];
+
+    // Assert
+    should(doneTaskOf(bare).docLinked).be.false();
+  });
+});
+
+describe('doneLast', () => {
+  const last = (prompt: unknown) =>
+    doneLast({ ferrets: { prompt: async () => prompt }, held: async () => 'held' } as unknown as DoneFactsDeps);
+
+  it('should answer the idle turn only for a prompt that says so with nothing asked, and pass the hold on', async () => {
+    const at = '2026-12-20T19:40:00.000Z';
+    should(await last({ turnState: 'your-turn', turnStateAt: at }).idleSince('f1')).equal(at);
+    for (const prompt of [
+      undefined,
+      {},
+      { turnState: 'working', turnStateAt: at },
+      { turnState: 'your-turn', turnStateAt: at, dialog: {} },
+      { turnState: 'your-turn', turnStateAt: at, permissionRequest: {} },
+      { turnState: 'your-turn', turnStateAt: at, prompt: {} },
+    ])
+      should(await last(prompt).idleSince('f1')).be.undefined();
+    should(await last({}).held('f1')).equal('held');
+  });
+});
+
+describe('doneFacts', () => {
+  const found = { state: 'idle', mode: 'auto', purpose: 'review' } as Record<string, unknown>;
+
+  const deps = (
+    overrides: {
+      readonly found?: Record<string, unknown> | undefined;
+      readonly prompt?: Record<string, unknown> | undefined;
+      readonly handle?: string | undefined;
+      readonly queue?: () => Promise<{ messages: unknown[] }>;
+      readonly sends?: () => Promise<{ sends: Record<string, unknown>[]; nextCursor: string | null }>;
+      readonly passiveRead?: ((ferret: string, sendId: string) => Promise<string>) | null;
+      readonly held?: () => Promise<string | undefined>;
+      readonly focus?: () => Promise<WardenFocusTask | undefined>;
+    } = {},
+  ): DoneFactsDeps =>
+    ({
+      ferrets: {
+        get: async () => ('found' in overrides ? overrides.found : found),
+        prompt: async () =>
+          'prompt' in overrides
+            ? overrides.prompt
+            : { turnState: 'your-turn', turnStateAt: '2026-12-20T19:40:00.000Z' },
+        handle: async () => ('handle' in overrides ? overrides.handle : 'pane-1'),
+      },
+      conversation: {
+        queue: overrides.queue ?? (async () => ({ messages: [] })),
+        sends: overrides.sends ?? (async () => ({ sends: [], nextCursor: null })),
+        ...(overrides.passiveRead === null ? {} : { passiveRead: overrides.passiveRead ?? (async () => 'absent') }),
+      },
+      focusTask: overrides.focus ?? (async () => focus()),
+      held: overrides.held ?? (async () => undefined),
+    }) as unknown as DoneFactsDeps;
+
+  const read = async (o: Parameters<typeof deps>[0] = {}, s = view('f1', 'lead')) =>
+    await doneFacts(deps(o))(s, [s, view('lead')]);
+
+  const delivered = (over: Record<string, unknown> = {}) => ({
+    sendId: 's1',
+    fate: 'delivered',
+    acceptedAt: '2026-12-20T19:00:00.000Z',
+    ...over,
+  });
+
+  it('should read a reviewer positively idle at its prompt with its task, no helpers and nothing pending', async () => {
+    // Act
+    const facts = await read();
+
+    // Assert
+    should(facts).containDeep({
+      sessionId: 'f1',
+      name: 'name-f1',
+      launch: 'pane-1',
+      handle: 'pane-1',
+      state: 'idle',
+      mode: 'auto',
+      reviewer: true,
+      waiting: false,
+      finished: false,
+      idleSince: '2026-12-20T19:40:00.000Z',
+      liveHelpers: 0,
+      pending: 'none',
+      task: { id: 'F7', category: 'review', complete: true },
+    });
+    should(facts?.held).be.undefined();
+  });
+
+  it('should carry a declared wait, declared long work and a done signal, and read a missing mode as interactive', async () => {
+    // Act
+    const facts = await read({
+      found: {
+        state: 'idle',
+        waiting: { since: 'x' },
+        working: { until: '2026-12-20T21:00:00.000Z' },
+        finishedAt: '2026-12-20T19:00:00.000Z',
+      },
+    });
+
+    // Assert
+    should(facts).containDeep({
+      mode: 'interactive',
+      reviewer: false,
+      waiting: true,
+      workingUntil: '2026-12-20T21:00:00.000Z',
+      finished: true,
+    });
+  });
+
+  it('should answer nothing when the ferret, its prompt or its launch cannot be read, and leave the handle unknown without one', async () => {
+    // Assert
+    should(await read({ found: undefined })).be.undefined();
+    should(await read({ prompt: undefined })).be.undefined();
+    should(await read({ handle: undefined })).be.undefined();
+  });
+
+  const notAtPrompt: readonly (readonly [string, Record<string, unknown>])[] = [
+    ['an idle prompt without its own turn stamp', { turnState: 'your-turn' }],
+    ['an empty prompt, which is how Ferrets answers when it cannot read', {}],
+    ['a working turn', { turnState: 'working' }],
+    ['a question open', { turnState: 'needs-input' }],
+    ['a permission request', { turnState: 'your-turn', permissionRequest: { id: 'p' } }],
+    ['a dialog', { turnState: 'your-turn', dialog: { id: 'd' } }],
+    ['a prompt', { turnState: 'your-turn', prompt: 'Continue?' }],
+  ];
+  for (const [name, prompt] of notAtPrompt) {
+    it(`should say it is not provably at its prompt with ${name}`, async () => {
+      // Assert
+      should(await read({ prompt })).not.have.property('idleSince');
+    });
+  }
+
+  it('should use the observer turn stamp even while the roster still has the previous idle turn', async () => {
+    const stamp = '2026-12-20T19:59:00.000Z';
+    should((await read({ prompt: { turnState: 'your-turn', turnStateAt: stamp } }))?.idleSince).equal(stamp);
+  });
+
+  it('should say it is not at its prompt when Ferrets says working, or the fleet does not say when its turn ended', async () => {
+    // Arrange
+    const noStamp = { ...view('f1'), state: { status: 'running', turnState: 'your-turn' } } as WardenSessionView;
+    const working = {
+      ...view('f1'),
+      state: { status: 'running', turnState: 'working', turnStateAt: 'x' },
+    } as WardenSessionView;
+
+    // Assert
+    should((await read({}, noStamp))?.idleSince).equal('2026-12-20T19:40:00.000Z');
+    should(await read({}, working)).not.have.property('idleSince');
+    should(await read({ found: { ...found, state: 'working' } })).not.have.property('idleSince');
+  });
+
+  it('should say a message is pending for a queued one, a send not yet delivered, a draft typed and not sent or a held one', async () => {
+    // Assert
+    should((await read({ queue: async () => ({ messages: [{ id: 'm' }] }) }))?.pending).equal('some');
+    for (const send of [
+      { fate: 'accepted' },
+      { fate: 'queued' },
+      { fate: 'delivered', typedNotSent: true },
+      { fate: 'delivered', held: true },
+    ])
+      should((await read({ sends: async () => ({ sends: [send], nextCursor: null }) }))?.pending).equal('some');
+    should(
+      (await read({ sends: async () => ({ sends: [delivered({ fate: 'cancelled' })], nextCursor: null }) }))?.pending,
+    ).equal('none');
+  });
+
+  it('should say a message is pending when Mailbox says a delivered notice was not read, and none once every one was read or is no notice', async () => {
+    // Arrange
+    const sends = async () => ({
+      sends: [delivered({ sendId: 'a' }), delivered({ sendId: 'b' }), delivered({ sendId: 'c' })],
+      nextCursor: null,
+    });
+
+    // Assert
+    should((await read({ sends, passiveRead: async (_f, id) => (id === 'b' ? 'unread' : 'read') }))?.pending).equal(
+      'some',
+    );
+    should((await read({ sends, passiveRead: async (_f, id) => (id === 'c' ? 'absent' : 'read') }))?.pending).equal(
+      'none',
+    );
+  });
+
+  it('should refuse an unread passive notice even after it is more than a week old', async () => {
+    // Arrange
+    const sends = async () => ({ sends: [delivered({ acceptedAt: '2026-12-01T00:00:00.000Z' })], nextCursor: null });
+
+    // Assert: unread receipts never expire
+    should((await read({ sends, passiveRead: async () => 'unread' }))?.pending).equal('some');
+  });
+
+  it('should ask about a send whose time does not read: it is not known to be old', async () => {
+    // Arrange
+    const sends = async () => ({ sends: [delivered({ acceptedAt: 'garbled' })], nextCursor: null });
+
+    // Assert
+    should((await read({ sends, passiveRead: async () => 'unread' }))?.pending).equal('some');
+  });
+
+  it('should say a pending message is unknown when Mailbox cannot be asked: no passiveRead, a failing read, too many sends, or an unreadable ledger', async () => {
+    // Arrange
+    const one = async () => ({ sends: [delivered()], nextCursor: null });
+    const many = async () => ({
+      sends: Array.from({ length: 101 }, (_, i) => delivered({ sendId: `s${i}` })),
+      nextCursor: null,
+    });
+
+    // Assert
+    should((await read({ sends: one, passiveRead: null }))?.pending).equal('unknown');
+    should((await read({ sends: one, passiveRead: async () => Promise.reject(new Error('down')) }))?.pending).equal(
+      'unknown',
+    );
+    should((await read({ sends: many, passiveRead: async () => 'read' }))?.pending).equal('unknown');
+    should((await read({ queue: async () => Promise.reject(new Error('down')) }))?.pending).equal('unknown');
+    should((await read({ sends: async () => Promise.reject(new Error('down')) }))?.pending).equal('unknown');
+  });
+
+  it('should refuse an unavailable or invalid passive-read answer', async () => {
+    const sends = async () => ({ sends: [delivered()], nextCursor: null });
+    for (const status of [undefined, null, 'unknown', '']) {
+      should((await read({ sends, passiveRead: async () => status as string }))?.pending).equal('unknown');
+    }
+  });
+
+  it('should refuse a truncated ledger even when every page read looks empty', async () => {
+    let pages = 0;
+    const sends = async () => ({ sends: [], nextCursor: String(++pages) });
+    should((await read({ sends }))?.pending).equal('unknown');
+    should(pages).equal(64);
+  });
+
+  it('should read notices on later pages, and ignore ordinary sends when bounding passive probes', async () => {
+    let pages = 0;
+    const sends = async () =>
+      ++pages === 1
+        ? {
+            sends: Array.from({ length: 101 }, () => delivered({ senderKind: 'agent', path: 'direct' })),
+            nextCursor: 'next',
+          }
+        : {
+            sends: [delivered({ senderKind: 'daemon', path: 'direct', acceptedAt: '2020-01-01T00:00:00.000Z' })],
+            nextCursor: null,
+          };
+    const probed: string[] = [];
+    should(
+      (
+        await read({
+          sends,
+          passiveRead: async (_f, id) => {
+            probed.push(id);
+            return 'unread';
+          },
+        })
+      )?.pending,
+    ).equal('some');
+    should(probed).eql(['s1']);
+    should(pages).equal(2);
+    const ordinary = async () => ({
+      sends: [delivered({ senderKind: 'daemon', path: 'turn-file' })],
+      nextCursor: null,
+    });
+    should((await read({ sends: ordinary, passiveRead: null }))?.pending).equal('none');
+  });
+
+  it('should give the hold reason, and a reason of its own when the hold cannot be read', async () => {
+    // Assert
+    should((await read({ held: async () => 'someone has a terminal of it open' }))?.held).equal(
+      'someone has a terminal of it open',
+    );
+    should((await read({ held: async () => Promise.reject(new Error('down')) }))?.held).equal(
+      'whether a person holds it could not be read',
+    );
+  });
+
+  it('should have no task when there is none or it cannot be read', async () => {
+    // Assert
+    should((await read({ focus: async () => undefined }))?.task).be.undefined();
+    should((await read({ focus: async () => Promise.reject(new Error('down')) }))?.task).be.undefined();
+  });
+});
+
+describe('doneFresh', () => {
+  const fleet = [view('f1')];
+
+  it('should answer the roster when Ferrets says it is complete before and after the read', async () => {
+    // Assert
+    should(await doneFresh({ rosterComplete: async () => true, fleet: async () => fleet })()).equal(fleet);
+  });
+
+  it('should answer nothing for a roster that is incomplete, that turned incomplete during the read, or that cannot be read', async () => {
+    // Arrange
+    let calls = 0;
+
+    // Assert
+    should(await doneFresh({ rosterComplete: async () => false, fleet: async () => fleet })()).be.undefined();
+    should(await doneFresh({ rosterComplete: async () => calls++ === 0, fleet: async () => fleet })()).be.undefined();
+    should(
+      await doneFresh({ rosterComplete: async () => true, fleet: async () => Promise.reject(new Error('down')) })(),
+    ).be.undefined();
+    should(
+      await doneFresh({ rosterComplete: async () => Promise.reject(new Error('down')), fleet: async () => fleet })(),
+    ).be.undefined();
+  });
+});

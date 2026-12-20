@@ -146,6 +146,11 @@ export interface StartRequest {
   readonly login?: string;
   readonly folder: string;
   /**
+   * The linked Tail host to start it on (FT-24). Starting on another machine is not built yet (the host does not run ferrets):
+   * a start that names one is refused with a plain sentence, so the field can be read before the machine picker exists.
+   */
+  readonly machine?: string;
+  /**
    * The folder the ferret WORKS in, when it is not `folder` (a Warden investigator's own folder): an absolute, canonical
    * path (no `.`, `..` or empty segment, no trailing `/`) that the folder check accepts, or the start is refused with
    * `{ code: 'folder' }`. It is recorded as the ferret's folder in place of `folder`. Its report is read back with
@@ -256,6 +261,12 @@ export interface MoveOptions {
    */
   readonly origin: LaunchOrigin;
   readonly model?: string;
+  /**
+   * The model (its exact selector, `[1m]` included) and the effort the move must NOT change: under the move lock the planner
+   * refuses, with `keep_changed` and before anything is stopped, when the ferret is no longer on exactly these or the plan
+   * would land on another. Absent: the plan decides, as ever.
+   */
+  readonly keep?: { readonly model: string; readonly effort?: string };
   readonly allowContextDowngrade?: boolean;
   readonly forceInflight?: boolean;
   /** Refuse under the move lock if the ferret has left the source the caller validated. */

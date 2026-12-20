@@ -21,7 +21,9 @@ import {
   isolatedEnvironment,
   OPENCODE_HOME_ENV,
   OPENCODE_SETTABLE_NAMES,
+  providerOwnership,
 } from './lib/environment.ts';
+import { providerCatalog, type ProviderCatalog } from './lib/provider-catalog.ts';
 import { opencodeRunnerFor } from './lib/channel.ts';
 import { OPENCODE_FACTS, OPENCODE_PROTOCOL, opencodeHomes } from './lib/home.ts';
 import { sessionStore } from './adapters/session-store.ts';
@@ -61,8 +63,15 @@ export function opencodeHarness(
   acpOf?: () => AcpApi | undefined,
   /** Where a runtime's `channel` is read. Without it every ferret is a pane. */
   channel?: OpencodeChannelSource,
+  /** The provider key variables the model catalog knows (models.dev's `env` lists), so a launch can strip the ones its login does not give. */
+  providers: ProviderCatalog = providerCatalog(async () => []),
 ): Harness {
   const acp = () => acpOf?.();
+  /**
+   * The catalog's provider variables for THIS launch: the one snapshot its own start decision took (spent here), never a read of the
+   * shared catalog, so a decision of another ferret between the reservation and this launch cannot change what the launch strips.
+   */
+  const knownProviders = (spec: LaunchSpec): readonly string[] => providers.launchSnapshot(spec.ferret);
   const homes = opencodeHomes(kernel);
   const acpReaders = acpHarnessReaders(kernel, acp);
   /** The ferrets this process started on the ACP runner (a ferret the runner holds records for is one too, so a restart forgets nothing). */
@@ -134,7 +143,7 @@ export function opencodeHarness(
     await homes.prepareHome(spec);
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: isolatedAcpCommand(spec.home, installed.binary),
+      command: isolatedAcpCommand(spec.home, installed.binary, env.names, knownProviders(spec)),
       cwd: spec.folder,
       env,
       harness: 'opencode',
@@ -173,7 +182,7 @@ export function opencodeHarness(
     const args = ['--session', session, ...(config().permissionMode === 'skip' ? ['--auto'] : [])];
     const run: RunSpec = {
       ferret: spec.ferret,
-      command: isolatedCommand(spec.home, installed.binary, args),
+      command: isolatedCommand(spec.home, installed.binary, args, env.names, knownProviders(spec)),
       cwd: spec.folder,
       env,
       harness: 'opencode',
@@ -222,6 +231,9 @@ export function opencodeHarness(
     // Both of OpenCode's launch rules: prepare a replacement before releasing the live pane, and refuse an Anthropic subscription.
     stagesRelaunch: true,
     subscriptionRefusal: OPENCODE_SUBSCRIPTION_REFUSAL,
+    // OpenCode's provider keys and its own selectors are the LOGIN's alone: no launch part, plugin or shell may add, redirect or outrank one.
+    // The same policy the launch strips by (`providerOwnership`): reserved by the last catalog read, and by shape whatever it said.
+    loginOwnedEnv: name => providerOwnership(providers.names()).owns(name),
     accepts: ['api-key', 'proxy', 'endpoint'],
     runtime: {
       get binary() {

@@ -260,7 +260,7 @@ describe('the other Warden reads are deny by default too', () => {
           at: AT,
           target: MINE,
           name: 'Victim Vera',
-          label: 'billing for ' + STRANGER,
+          label: `billing for ${STRANGER}`,
           anomalyKind: 'sus_thinking',
           verdict: 'needs_human',
           explicitNeedsHuman: true,

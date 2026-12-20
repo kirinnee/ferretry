@@ -38,12 +38,14 @@ const NOT_SERVED = [
   'adoptConversation',
   'exportConversation',
   'inject',
+  'sendProtocol',
   'provedConversation',
   'runner',
   'runtime',
   'startFailure',
   'stagesRelaunch',
   'subscriptionRefusal',
+  'loginOwnedEnv',
 ] as const satisfies readonly (keyof Harness)[];
 
 const core = { deps: {} as never, delivered: new Set<string>() } satisfies ClaudeCore;
@@ -89,6 +91,7 @@ describe('the Claude harness parts', () => {
       homeFor: true,
       importConversation: true,
       inject: true,
+      sendProtocol: true,
       key: true,
       launchSettings: true,
       prepareHome: true,
@@ -103,6 +106,7 @@ describe('the Claude harness parts', () => {
       stagesRelaunch: true,
       stop: true,
       subscriptionRefusal: true,
+      loginOwnedEnv: true,
       transcript: true,
       transcriptBytes: true,
       transcriptStamp: true,

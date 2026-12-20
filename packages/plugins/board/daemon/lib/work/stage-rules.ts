@@ -180,7 +180,7 @@ export interface StageChange {
 const PHASES_WITH_OUTCOME: readonly CardStage[] = ['discovery'];
 
 /** The stages whose entry needs every dependency done: the work itself and what follows it. */
-const NEEDS_UNBLOCKED: readonly CardStage[] = ['work', 'built', 'proven', 'done'];
+export const NEEDS_UNBLOCKED: readonly CardStage[] = ['work', 'built', 'proven', 'done'];
 
 /**
  * The tracked list a move starts from: what is stored, or (a task whose block never held one) triage's own assumptions,
