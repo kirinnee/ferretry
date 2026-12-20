@@ -146,7 +146,7 @@ export class HttpGitHubReader implements GitHubReadPort {
         }
         let text: string;
         try {
-          text = new TextDecoder('utf-8', { fatal: true }).decode(bytes);
+          text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
         } catch {
           throw new GitHubIntakeError('github_text_invalid', 'This folder contains a file that is not UTF-8 text.');
         }

@@ -98,7 +98,7 @@ describe('anonymous bounded GitHub transport', () => {
     expect(seen).toHaveLength(2);
   });
   test('bounds redirect count and refuses an absent destination', async () => {
-    for (const headers of [{ location: RAW }, {}]) {
+    for (const headers of [new Headers({ location: RAW }), new Headers()]) {
       const { subject, deadline, seen } = fixture(() => new Response(null, { status: 302, headers }));
       await expect(subject.text(RAW, 100, deadline())).rejects.toThrow('redirected too many');
       expect(seen.length).toBeLessThanOrEqual(4);
@@ -176,10 +176,9 @@ describe('anonymous bounded GitHub transport', () => {
       signal = init?.signal ?? undefined;
       return new Promise<Response>(() => undefined);
     });
-    const result = subject.text(RAW, 10, deadline());
-    const assertion = expect(result).rejects.toMatchObject({ code: 'github_timeout', status: 504 });
+    const result = subject.text(RAW, 10, deadline()).catch(error => error);
     await clock.advance(60_000);
-    await assertion;
+    expect(await result).toMatchObject({ code: 'github_timeout', status: 504 });
     expect(signal?.aborted).toBe(true);
     expect(clock.pending()).toBe(0);
     await expect(subject.text(RAW, 10, clock.nowMs())).rejects.toThrow('Stopped after 60 s');
@@ -223,11 +222,10 @@ test('a stalled body is cancelled when its operation expires', async () => {
         }),
       ),
   );
-  const result = f.subject.text(RAW, 10, f.deadline());
-  const assertion = expect(result).rejects.toMatchObject({ code: 'github_timeout' });
+  const result = f.subject.text(RAW, 10, f.deadline()).catch(error => error);
   await ready;
   await f.clock.advance(60_000);
-  await assertion;
+  expect(await result).toMatchObject({ code: 'github_timeout' });
   expect(cancelled).toBe(true);
   expect(f.clock.pending()).toBe(0);
 });

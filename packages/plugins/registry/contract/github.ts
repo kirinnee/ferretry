@@ -27,14 +27,13 @@ export const GitHubPinSchema = z.strictObject({
   committedAt: z.iso.datetime({ offset: true }),
   signedByPerson: z.literal(false),
 });
-export type GitHubPin = z.infer<typeof GitHubPinSchema>;
 export const GitHubListRequestSchema = z.strictObject({
   repository: GitHubRepositorySchema,
   commit: GitHubCommitSchema,
   kind: z.enum(['skills', 'claude-marketplace']),
 });
 export type GitHubListRequest = z.infer<typeof GitHubListRequestSchema>;
-export const GitHubEntrySchema = z.strictObject({
+const GitHubEntrySchema = z.strictObject({
   name: z.string().min(1).max(256),
   kind: z.enum(['skill', 'claude-plugin']),
   repository: GitHubRepositorySchema,
