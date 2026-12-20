@@ -176,7 +176,7 @@ describe('McpAppHost', () => {
 });
 
 test('a changed screen keeps the tool answer and offers the daemon review remedy', async () => {
-  const error = Object.assign(new Error('This screen changed since you approved it.'), { code: 'mcp_screen_refused' });
+  const error = Object.assign(new Error('This screen is not the one you approved.'), { code: 'mcp_screen_refused' });
   const tree = await mountHost(
     host({
       reviewHref: '/d/fixture/settings/mcp',
@@ -190,7 +190,7 @@ test('a changed screen keeps the tool answer and offers the daemon review remedy
   );
   should(tree.root.findAllByType('iframe')).have.length(0);
   should(tree.root.findByProps({ 'data-mcp-app-note': '' }).children.join('')).equal(
-    'This screen changed since you approved it.',
+    'This screen is not the one you approved.',
   );
   should(tree.root.findByProps({ 'data-mcp-screen-review-link': '' }).props.href).equal('/d/fixture/settings/mcp');
   should(JSON.stringify(tree.toJSON())).containEql('three bars');

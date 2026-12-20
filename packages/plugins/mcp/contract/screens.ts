@@ -16,8 +16,6 @@ export const McpScreenApprovalSchema = z.strictObject({
   on: z.boolean(),
   pins: McpScreenPinsSchema,
   at: z.iso.datetime({ offset: true }),
-  /** A served page changed: only a fresh approval can turn this definition's screens on again. */
-  changed: z.boolean().optional(),
 });
 export const McpScreenSchema = z.strictObject({
   uri: McpScreenUriSchema,
@@ -62,7 +60,6 @@ export const McpScreensStatusSchema = z.strictObject({
         server: z.string().min(1).max(256),
         on: z.boolean(),
         approved: z.boolean(),
-        changed: z.boolean().default(false),
       }),
     )
     .max(1000),
@@ -78,4 +75,4 @@ export interface McpScreenUse {
   readonly html: string;
 }
 export type McpScreenDecision = { readonly allowed: true } | { readonly allowed: false; readonly reason: string };
-export const MCP_SCREEN_CHANGED = 'This screen changed since you approved it.';
+export const MCP_SCREEN_CHANGED = 'This screen is not the one you approved.';

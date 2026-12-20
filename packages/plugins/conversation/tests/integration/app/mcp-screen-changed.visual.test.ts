@@ -54,7 +54,7 @@ for (const width of [390, 1280])
             window.__mcp.mount({
               app,
               html,
-              refusal: 'This screen changed since you approved it.',
+              refusal: 'This screen is not the one you approved.',
               reviewHref: '/d/fixture/settings/mcp',
               resultText: 'Revenue is 42. The text answer stays available.',
             });
@@ -63,7 +63,7 @@ for (const width of [390, 1280])
         );
         await page.locator('[data-mcp-screen-review-link]').waitFor();
         expect(await page.locator('[data-mcp-app-note]').textContent()).toBe(
-          'This screen changed since you approved it.',
+          'This screen is not the one you approved.',
         );
         expect(await page.locator('body').textContent()).toContain('Revenue is 42');
         expect(await page.locator('iframe').count()).toBe(0);

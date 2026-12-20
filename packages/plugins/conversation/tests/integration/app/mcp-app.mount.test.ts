@@ -83,7 +83,7 @@ const newPage = async (): Promise<Page> => {
 
 const show = async (
   page: Page,
-  config: { log?: string; screensOn?: boolean; unavailable?: boolean; unreviewed?: boolean; changed?: boolean },
+  config: { log?: string; screensOn?: boolean; unavailable?: boolean; unreviewed?: boolean },
 ): Promise<void> => {
   await page.evaluate(value => window.__mount.show(value as never), {
     screensOn: false,

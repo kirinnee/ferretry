@@ -43,7 +43,7 @@ afterAll(() => server?.stop(true));
 
 for (const width of [390, 1280])
   for (const theme of ['studio-light', 'studio-dark'])
-    for (const view of ['unreviewed', 'off', 'changed'])
+    for (const view of ['unreviewed', 'off'])
       test(`screen ${view} keeps its text at ${width} in ${theme}`, async () => {
         const context = await browser.newContext({
           viewport: { width, height: 900 },
@@ -61,7 +61,6 @@ for (const width of [390, 1280])
                 html,
                 screensOn: false,
                 unreviewed: view === 'unreviewed',
-                changed: view === 'changed',
               });
             },
             { theme, log, html, view },
@@ -69,9 +68,7 @@ for (const width of [390, 1280])
           if (view !== 'off') {
             await page.locator('[data-mcp-screen-hint]').waitFor();
             expect(await page.locator('[data-mcp-screen-hint]').count()).toBe(1);
-            expect(await page.locator('[data-mcp-screen-hint]').textContent()).toContain(
-              view === 'changed' ? 'This screen changed since you approved it.' : 'This tool has a screen.',
-            );
+            expect(await page.locator('[data-mcp-screen-hint]').textContent()).toContain('This tool has a screen.');
             expect(await page.locator('[data-mcp-screen-review-link]').getAttribute('href')).toBe(
               '/d/daemon-1/settings/mcp?ferretId=ferret-1&server=chart',
             );

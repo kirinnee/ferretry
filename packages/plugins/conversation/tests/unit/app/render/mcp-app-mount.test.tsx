@@ -56,7 +56,6 @@ const scope = (over: Partial<McpAppMountContext> = {}): McpAppMountContext => ({
   enabled: true,
   enabledServers: new Set(['chart']),
   unreviewedServers: new Set(),
-  changedServers: new Set(),
   ferretActive: true,
   ferretId: 'f1',
   grants: new McpAppGrants(),

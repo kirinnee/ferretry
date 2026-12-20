@@ -22,7 +22,6 @@ interface Config {
   /** The state the kernel reports for that file (`ok`; `pending` while an edit of it is held). */
   readonly unavailable?: boolean;
   readonly unreviewed?: boolean;
-  readonly changed?: boolean;
   /** What `GET …/apps/:sha256` serves. */
   readonly html: string;
   readonly status?: string;
@@ -70,7 +69,6 @@ const client = {
             server: 'chart',
             on: current?.screensOn === true,
             approved: current?.unreviewed !== true,
-            changed: current?.changed === true,
           },
         ],
       };

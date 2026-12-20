@@ -109,7 +109,7 @@ existing egress and resource-limit residuals below still apply to previews; “n
 
 `POST /v1/mcp/screens/approve` requires `fleet.configure` and the same passkey step as the server’s switch. The hashes must
 match the daemon’s own unexpired read snapshot. The only approval store is the existing `state/mcp/catalog.json`:
-`screens[definitionDigest] = { on, pins: { [uri]: sha256 }, at, changed? }`. “Allow and turn on” pins the reviewed bytes and sets `on` true in the same write. The later `POST /v1/mcp/screens/switch` turns unchanged pins off and on without another review. A changed page sets screens off and requires fresh approval before they can turn on again.
+`screens[definitionDigest] = { on, pins: { [uri]: sha256 }, at }`. “Allow and turn on” pins the reviewed bytes and sets `on` true in the same write. The later `POST /v1/mcp/screens/switch` turns unchanged pins off and on without another review. The gate never writes: an unpinned page is refused without changing the switch or pins, so old rows cannot undo a newer approval and other matching screens keep working. Allowing a new review replaces the pins.
 Audit answers contain names/counts/booleans, never source, arguments or credentials.
 
 The MCP launch source records `screenBindings[ferret][harnessVisibleServerName] = originalDefinitionDigest` in that same
@@ -119,8 +119,7 @@ removed on deletion/archive and for missing ferrets at boot; ended ferrets that 
 
 Both the HTML-serving and app-call routes ask MCP’s daemon policy before returning bytes or invoking the agent. Missing MCP,
 an unknown launch binding, a failed read, screens off, no pin, or different bytes fails closed. The gate checks the exact
-HTML it will return, with no second read or repeat script scan; UTF-8 byte order marks are preserved. A mismatch says **“This screen changed since
-you approved it.”**, with a Review screens link. The tool’s text answer remains. The two serving harnesses are
+HTML it will return, with no second read or repeat script scan; UTF-8 byte order marks are preserved. A mismatch says **“This screen is not the one you approved.”**, with a Review screens link. The tool’s text answer remains. The two serving harnesses are
 `ferretry-free` and `ferretry-strict`; Claude Code, Codex and other harnesses have no equivalent serving route here.
 Registry items may point to this review in a later change; they cannot approve screens by themselves.
 

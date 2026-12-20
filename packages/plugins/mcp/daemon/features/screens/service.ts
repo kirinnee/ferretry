@@ -39,7 +39,6 @@ export interface ScreensDeps {
   readonly state: { read(): Promise<McpCatalogStateFile>; update: McpCatalog['update'] };
   readonly refusal: (html: string) => Promise<string | undefined>;
   readonly now: () => number;
-  readonly changed?: () => void;
 }
 const refuse = (sentence: string): never => {
   throw new McpInventoryRefusal(409, 'mcp_screens_review', sentence);
@@ -53,7 +52,6 @@ const samePins = (left: Readonly<Record<string, string>>, right: Readonly<Record
 /** Ephemeral reads are never approvals. The existing catalog write queue owns every durable decision. */
 export class McpScreens {
   readonly #snapshots = new Map<string, Snapshot>();
-  readonly #changed = new Set<string>();
   constructor(private readonly deps: ScreensDeps) {}
 
   async read(id: string, ferretId?: string): Promise<McpScreensReview> {
@@ -129,7 +127,6 @@ export class McpScreens {
       },
       result: undefined,
     }));
-    this.#changed.delete(server.digest);
     this.#snapshots.delete(request.snapshot);
     return { server: server.name, count: review.screens.length };
   }
@@ -143,9 +140,8 @@ export class McpScreens {
     return {
       servers: entries.map(server => ({
         server: server.name,
-        on: file.screens[server.digest]?.on === true && !this.#changed.has(server.digest),
+        on: file.screens[server.digest]?.on === true,
         approved: Object.keys(file.screens[server.digest]?.pins ?? {}).length > 0,
-        changed: file.screens[server.digest]?.changed === true || this.#changed.has(server.digest),
       })),
     };
   }
@@ -157,8 +153,6 @@ export class McpScreens {
       const approval = file.screens[server.digest];
       if (on && (approval === undefined || Object.keys(approval.pins).length === 0))
         refuse('Review and approve this server’s screens before turning them on.');
-      if (on && (approval?.changed === true || this.#changed.has(server.digest)))
-        refuse('This screen changed since you approved it. Review and allow it again before turning screens on.');
       const identities = on
         ? [server.digest]
         : [
@@ -183,30 +177,9 @@ export class McpScreens {
       if (server === undefined)
         return { allowed: false, reason: 'This server is not available. Review it in Settings › MCP.' };
       const approval = (await this.deps.state.read()).screens[server.digest];
-      if (this.#changed.has(server.digest)) return { allowed: false, reason: MCP_SCREEN_CHANGED };
-      if (approval?.on !== true)
-        return {
-          allowed: false,
-          reason: approval?.changed === true ? MCP_SCREEN_CHANGED : 'Screens are off for this server.',
-        };
-      if (approval.pins[use.resourceUri] !== use.sha256 || screenHash(use.html) !== use.sha256) {
-        try {
-          await this.deps.state.update(file => {
-            const held = file.screens[server.digest];
-            if (held?.on !== true || !samePins(held.pins, approval.pins)) return { result: undefined };
-            this.#changed.add(server.digest);
-            return {
-              file: { ...file, screens: { ...file.screens, [server.digest]: { ...held, on: false, changed: true } } },
-              result: undefined,
-            };
-          });
-          this.deps.changed?.();
-        } catch {
-          this.#changed.add(server.digest);
-          // A failed off write never releases changed bytes or changes the fixed refusal below.
-        }
+      if (approval?.on !== true) return { allowed: false, reason: 'Screens are off for this server.' };
+      if (approval.pins[use.resourceUri] !== use.sha256 || screenHash(use.html) !== use.sha256)
         return { allowed: false, reason: MCP_SCREEN_CHANGED };
-      }
       return { allowed: true };
     } catch {
       return { allowed: false, reason: 'Screen approval could not be checked. Review it in Settings › MCP.' };

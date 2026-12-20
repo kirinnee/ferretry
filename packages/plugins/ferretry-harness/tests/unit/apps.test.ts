@@ -190,7 +190,7 @@ describe('GET an app', () => {
     const answer = await host.request('GET', get(OTHER), { as: owner() });
     expect(answer.status).toBe(422);
     expect(answer.json()).toMatchObject({ code: 'app_hash_mismatch' });
-    expect(answer.body).toContain('This screen changed since you approved it.');
+    expect(answer.body).toContain('This screen is not the one you approved.');
     expect(answer.body).not.toContain('stolen');
     await host.stop();
   });
@@ -470,7 +470,7 @@ test('missing, throwing or refusing screen policy releases no bytes and runs no 
         throw new Error('fixture unavailable');
       },
     },
-    { screenPolicy: async () => ({ allowed: false as const, reason: 'This screen changed since you approved it.' }) },
+    { screenPolicy: async () => ({ allowed: false as const, reason: 'This screen is not the one you approved.' }) },
   ]) {
     const w = await fixture(options);
     try {

@@ -28,7 +28,6 @@ describe('ToolGroup with an MCP App', () => {
           enabled: false,
           enabledServers: new Set(),
           unreviewedServers: new Set(),
-          changedServers: new Set(),
           ferretActive: true,
           ferretId: 'f1',
           grants: new McpAppGrants(),

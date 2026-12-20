@@ -135,8 +135,8 @@ test('the shipped sealed preview blocks computed HTTPS, data and blob imports an
   const context = await browser.newContext({ viewport: { width: 390, height: 900 } });
   const page = await context.newPage();
   const requests: string[] = [];
-  page.on('request', request => {
-    if (request.url().startsWith('https://imports.example.invalid/')) requests.push(request.url());
+  page.on('response', response => {
+    if (response.url().startsWith('https://imports.example.invalid/')) requests.push(response.url());
   });
   try {
     await page.goto(`${server?.url.origin}/?view=imports&theme=studio-light`);

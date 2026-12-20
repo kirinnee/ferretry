@@ -12,7 +12,6 @@ import type { ToolCall } from '../chat/transcript-entries.ts';
 import { resultText } from '../chat/tool-extract.ts';
 import type { McpAppGrants } from './mcp-app-grants.ts';
 import './mcp-app.css';
-import { MCP_SCREEN_CHANGED } from '@ferretry/plugin-mcp/contract';
 import type { McpAppPorts } from './mcp-app-ports.ts';
 
 export interface McpAppMountContext {
@@ -24,7 +23,6 @@ export interface McpAppMountContext {
   readonly enabled: boolean;
   readonly enabledServers: ReadonlySet<string>;
   readonly unreviewedServers: ReadonlySet<string>;
-  readonly changedServers: ReadonlySet<string>;
   readonly reviewHref?: string;
   /** The ferret is running (false once it stopped: its run's "Allow this tool" answers end). */
   readonly ferretActive: boolean;
@@ -76,11 +74,10 @@ export function McpAppMount({ call }: { readonly call: ToolCall }) {
       ? undefined
       : `${scope.reviewHref}${scope.reviewHref.includes('?') ? '&' : '?'}server=${encodeURIComponent(app.server)}`;
   if (!scope.enabled || !scope.enabledServers.has(app.server)) {
-    if (reviewHref === undefined || (!scope.unreviewedServers.has(app.server) && !scope.changedServers.has(app.server)))
-      return null;
+    if (reviewHref === undefined || !scope.unreviewedServers.has(app.server)) return null;
     return (
       <p className="m-0 text-meta text-muted" data-mcp-screen-hint="">
-        {scope.changedServers.has(app.server) ? MCP_SCREEN_CHANGED : 'This tool has a screen.'}{' '}
+        This tool has a screen.{' '}
         <a className="text-accent underline underline-offset-2" href={reviewHref} data-mcp-screen-review-link="">
           Review
         </a>

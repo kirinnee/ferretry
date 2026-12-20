@@ -22,7 +22,7 @@ const imports = `<!doctype html><h1>Import policy probe</h1><script>
 (async()=>{
   const blocked=[];
   document.addEventListener('securitypolicyviolation',event=>{
-    if(event.effectiveDirective.startsWith('script-src')){
+    if(event.disposition==='enforce'&&event.effectiveDirective.startsWith('script-src')){
       blocked.push(event.blockedURI.startsWith('https:')?'https':event.blockedURI.startsWith('data')?'data':event.blockedURI.startsWith('blob')?'blob':event.blockedURI);
       document.body.dataset.blockedImports=[...new Set(blocked)].sort().join(',');
     }

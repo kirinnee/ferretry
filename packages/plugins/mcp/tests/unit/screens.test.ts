@@ -26,7 +26,7 @@ function world() {
   let screens = [source()];
   let available = true;
   let scans = 0;
-  let saveFailed = false;
+  let writes = 0;
   const service = new McpScreens({
     now: () => now,
     refusal: async html => {
@@ -41,7 +41,7 @@ function world() {
     state: {
       read: async () => state,
       update: async change => {
-        if (saveFailed) throw new Error('fixture storage is read-only');
+        writes++;
         const result = change(state);
         if (result.file !== undefined) state = result.file;
         return result.result;
@@ -53,8 +53,8 @@ function world() {
     get scans() {
       return scans;
     },
-    set saveFailed(value: boolean) {
-      saveFailed = value;
+    get writes() {
+      return writes;
     },
     get state() {
       return state;
@@ -168,51 +168,26 @@ test('inert HTML parsing refuses external executable dependencies, preserves inl
   );
 });
 
-test('changed bytes turn screens off until a fresh allow, with no repeat import scan in the gate', async () => {
+test('an old row is refused without changing the switch or pins, while matching screens still work', async () => {
   const w = world();
+  const old = source();
   await w.service.approve(approval(await w.service.read('charts')));
-  const use = {
-    ferretId: 'f1',
-    server: 'Charts',
-    resourceUri: 'ui://chart',
-    html: source().html,
-    sha256: screenHash(source().html),
-  };
-  expect(await w.service.allowed(use)).toEqual({ allowed: true });
-  expect(w.scans).toBe(1);
-  const changed = source('<h1>New chart</h1>');
-  const nextUse = { ...use, html: changed.html, sha256: screenHash(changed.html) };
-  expect(await w.service.allowed(nextUse)).toEqual({
-    allowed: false,
-    reason: 'This screen changed since you approved it.',
+  const next = source('<h1>New chart</h1>');
+  const other = { ...source('<p>Other screen</p>'), uri: 'ui://other' };
+  w.screens = [next, other];
+  await w.service.approve(approval(await w.service.read('charts')));
+  const before = JSON.stringify(w.state);
+  const use = { ferretId: 'f1', server: 'Charts', resourceUri: old.uri, html: old.html, sha256: screenHash(old.html) };
+  expect(await w.service.allowed(use)).toEqual({ allowed: false, reason: 'This screen is not the one you approved.' });
+  expect(await w.service.allowed({ ...use, html: next.html, sha256: screenHash(next.html) })).toEqual({
+    allowed: true,
   });
-  expect((await w.service.status('charts')).servers[0]).toMatchObject({ on: false, changed: true });
-  await expect(w.service.switch('charts', true)).rejects.toThrow('Review and allow');
-  w.screens = [changed];
-  await w.service.approve(approval(await w.service.read('charts')));
-  expect((await w.service.status('charts')).servers[0]).toMatchObject({ on: true, changed: false });
-  expect(await w.service.allowed(nextUse)).toEqual({ allowed: true });
-  expect(w.scans).toBe(2);
-});
-
-test('an off-write failure still keeps a changed screen refused until fresh approval', async () => {
-  const w = world();
-  await w.service.approve(approval(await w.service.read('charts')));
-  w.saveFailed = true;
-  const use = {
-    ferretId: 'f1',
-    server: 'Charts',
-    resourceUri: 'ui://chart',
-    html: source().html,
-    sha256: screenHash(source().html),
-  };
-  expect((await w.service.allowed({ ...use, html: `${use.html} ` })).allowed).toBe(false);
-  expect(w.state.screens[w.server.digest]?.on).toBe(true);
-  expect((await w.service.status('charts')).servers[0]).toMatchObject({ on: false, changed: true });
-  expect((await w.service.allowed(use)).allowed).toBe(false);
-  w.saveFailed = false;
-  await w.service.approve(approval(await w.service.read('charts')));
-  expect((await w.service.allowed(use)).allowed).toBe(true);
+  expect(
+    await w.service.allowed({ ...use, resourceUri: other.uri, html: other.html, sha256: screenHash(other.html) }),
+  ).toEqual({ allowed: true });
+  expect(JSON.stringify(w.state)).toBe(before);
+  expect(w.writes).toBe(2);
+  expect(w.scans).toBe(3);
   w.screens = [];
   await expect(w.service.approve(approval(await w.service.read('charts')))).rejects.toThrow('no screens');
 });
@@ -280,7 +255,7 @@ test('screen status is a body-free GET read and rejects ambiguous query paramete
     }) as unknown as CallContext;
   const response = await routes['GET /v1/mcp/screens/status'](call([['id', ['charts']]]));
   expect(JSON.parse(response.body as string)).toEqual({
-    servers: [{ server: 'Charts', on: false, approved: false, changed: false }],
+    servers: [{ server: 'Charts', on: false, approved: false }],
   });
   expect(w.state).toBe(before);
   await expect(routes['GET /v1/mcp/screens/status'](call([]))).rejects.toMatchObject({ status: 400 });
