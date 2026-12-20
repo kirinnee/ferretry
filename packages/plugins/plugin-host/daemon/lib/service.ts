@@ -28,7 +28,7 @@ import type {
   SourceFolders,
 } from './ports.ts';
 import { matchRoute } from './route-match.ts';
-import { type ProxyRequest, type ProxyResponse } from './running.ts';
+import type { ProxyRequest, ProxyResponse } from './running.ts';
 import { reviewAsk, type ReviewFacts } from './review.ts';
 import { sourceAdvice, sourceProblem } from './source-checks.ts';
 import { starterFiles, type StarterShape } from './starter.ts';
@@ -456,21 +456,7 @@ export class PluginHost {
     // Recorded with the approval the moment the build succeeded, so a restart serves THESE bytes, never a rebuild.
     if (readiness.kind === 'build' && (made.client !== undefined || made.daemon !== undefined))
       await this.#deps.approvals.markBuilt(id, target.hash, builtHashes(made.client?.hash, made.daemon?.hash));
-    if (target.hasDaemon) {
-      await this.#deps.processes.activate({
-        id,
-        version: target.version,
-        hash: target.hash,
-        entry: this.#deps.copies.builtPath(id, target.hash, 'daemon'),
-        cwd: directory,
-      });
-      const status = this.#deps.processes.status(id);
-      if (status.running?.hash !== target.hash) {
-        target.problem = `version ${target.version} was approved but did not start: ${status.error ?? status.parked ?? 'it ended'}${kept}`;
-        return false;
-      }
-    } else await this.#deps.processes.stop(id);
-    entry.running = {
+    const running = {
       version: target.version,
       hash: target.hash,
       manifest: target.manifest as AddedManifest,
@@ -478,6 +464,32 @@ export class PluginHost {
       ...(made.daemon === undefined ? {} : { daemonHash: made.daemon.hash }),
       ...(made.client === undefined ? {} : { client: { hash: made.client.hash, bytes: made.client.bytes } }),
     };
+    if (target.hasDaemon) {
+      await this.#deps.processes.activate(
+        {
+          id,
+          version: target.version,
+          hash: target.hash,
+          entry: this.#deps.copies.builtPath(id, target.hash, 'daemon'),
+          cwd: directory,
+          hooks: target.manifest?.daemonHooks,
+          approved: async () => {
+            const record = (await this.#deps.approvals.all())[id];
+            // A failed update preserves the last proven, previously approved version.
+            return record !== undefined && (record.hash === target.hash || record.running?.hash === target.hash);
+          },
+        },
+        () => {
+          entry.running = running;
+        },
+      );
+      const status = this.#deps.processes.status(id);
+      if (status.running?.hash !== target.hash) {
+        target.problem = `version ${target.version} was approved but did not start: ${status.error ?? status.parked ?? 'it ended'}${kept}`;
+        return false;
+      }
+    } else await this.#deps.processes.stop(id);
+    entry.running = running;
     // Proven: remembered next to the approval, so a restart starts THIS version before it tries anything newer.
     await this.#deps.approvals.markRunning(id, {
       version: target.version,

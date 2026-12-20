@@ -221,6 +221,16 @@ describe('the owner approves', () => {
     expect(w.launcher.started).toHaveLength(1);
     expect(w.launcher.started[0]!.spec.entry).toBe(`/approved/standup/${hash}.daemon.js`);
     expect(w.approvals.record.standup?.hash).toBe(hash);
+    const allowed = w.launcher.started[0]!.spec.approved!;
+    expect(await allowed()).toBe(true);
+    const record = w.approvals.record.standup!;
+    w.approvals.record.standup = { ...record, hash: 'different-approved-hash' };
+    expect(await allowed()).toBe(true); // The last proven version survives a failed update.
+    w.approvals.record.standup = { ...record, hash: 'different-approved-hash', running: undefined };
+    expect(await allowed()).toBe(false);
+    delete w.approvals.record.standup;
+    expect(await allowed()).toBe(false);
+    w.approvals.record.standup = record;
     expect(w.folders.generated.get('standup/plugin.yaml')).toContain('id: "standup"');
     expect(w.asks.closed.at(-1)).toEqual({ ref: 'A7', reason: 'withdrawn' });
     expect(view.shapes).toEqual(['daemon']);
