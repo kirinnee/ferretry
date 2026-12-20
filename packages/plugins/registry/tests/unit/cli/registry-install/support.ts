@@ -179,7 +179,7 @@ export class FakeGateway implements IRegistryInstallGateway {
   async removeRegistryInstall(scope: RegistryInstallScope, installId: string): Promise<RegistryInstallRemoved> {
     this.removes.push({ scope, installId });
     if (this.failure !== undefined) throw this.failure;
-    return { installId: INSTALL_ID, provenance: provenance(), destination: 'gone' };
+    return { installId: INSTALL_ID, provenance: provenance(), destination: 'gone', notes: this.notes };
   }
 }
 

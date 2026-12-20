@@ -21,6 +21,7 @@
 import { posix } from 'node:path';
 import type { RegistryPartInstalls } from './parts.ts';
 import { judgeProvenance, rememberOrigin } from './provenance.ts';
+import { removalNotes } from './removal-notes.ts';
 import { priorComponentOrigins } from './component-origin.ts';
 import { sourceAddress, sourceQueryNotice, type RegistryPublicReader } from './public-read.ts';
 import type { RegistryPublicInstallPreviewRequest, RegistryReviewEntry } from '../boundary.ts';
@@ -639,10 +640,11 @@ export class RegistryInstallService {
         return refuse('registry_install_unknown', `There is no ${scope} install ${installId} on this machine.`);
       const persist = async () =>
         await this.deps.store.write({ ...state, installs: state.installs.filter(install => install !== record) });
+      let notes: readonly string[] = [];
       if (record.parts !== undefined) await this.#parts().remove(record.parts, persist);
       else {
         if (record.target.scope === 'project') await this.#removeProject(record);
-        else await this.#removeRuntime(record, governance, freshStepUp);
+        else notes = await this.#removeRuntime(record, governance, freshStepUp);
         await persist();
       }
       await this.#dropPrefs(record.installId);
@@ -650,6 +652,7 @@ export class RegistryInstallService {
         installId: record.installId,
         provenance: RegistryProvenanceSchema.parse(record.provenance),
         destination: record.destination,
+        ...(notes.length === 0 ? {} : { notes: [...notes] }),
       };
     });
   }
@@ -1366,7 +1369,8 @@ export class RegistryInstallService {
     record: RegistryInstallRecord,
     governance: CallerGovernance | undefined,
     freshStepUp: FreshStepUpContext,
-  ): Promise<void> {
+  ): Promise<readonly string[]> {
+    let notes: readonly string[] = [];
     const kind = record.provenance.kind === 'mcp' ? 'mcp' : 'skills';
     const name = record.provenance.name;
     const component = await this.deps.fleet.storedComponent(kind, name);
@@ -1387,10 +1391,11 @@ export class RegistryInstallService {
         name,
         removeFromProfiles: true,
       });
-      await this.deps.fleet.apply(change.id, governance, freshStepUp);
+      notes = removalNotes(await this.deps.fleet.apply(change.id, governance, freshStepUp));
     }
     if (removal !== undefined && removal.remove.length > 0)
       await this.deps.runtimeSkills.remove(name, removal.expected);
+    return notes;
   }
 
   // ── Small things ────────────────────────────────────────────────────────────────────────────────

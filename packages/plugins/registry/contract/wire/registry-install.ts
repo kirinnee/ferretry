@@ -217,6 +217,7 @@ export const RegistryInstallRemovedSchema = z.strictObject({
   installId: RegistryInstallIdSchema,
   provenance: RegistryProvenanceSchema,
   destination: z.string().min(1),
+  notes: z.array(z.string().min(1).max(500)).max(16).optional(),
 });
 export type RegistryInstallRemoved = z.infer<typeof RegistryInstallRemovedSchema>;
 

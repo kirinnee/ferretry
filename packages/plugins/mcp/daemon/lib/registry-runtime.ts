@@ -12,7 +12,7 @@ import type { McpItem } from '../../contract/index.ts';
 type InstallRuntimes = Pick<RuntimesApi, 'list' | 'profiles' | 'changeProfileLayers'>;
 
 export interface McpRegistryRuntimeDeps {
-  /** Runtimes, when that plugin is on; `undefined` makes every install refuse in words and writes nothing. */
+  /** Runtimes, when that plugin is on; stored-only setups and removals also work while it is off. */
   readonly runtimes: () => InstallRuntimes | undefined;
   /** The server items this machine has, live. */
   readonly items: () => ReadonlyMap<string, McpItem>;
@@ -99,14 +99,19 @@ export function mcpRegistryRuntime(deps: McpRegistryRuntimeDeps): RegistryRuntim
       removals.delete(id);
       if (name === undefined)
         throw new RegistryItemRefusal('fleet_change_unknown', 'The server removal proposal is no longer held.');
-      const layers = await runtimes().changeProfileLayers(
-        { kind: 'remove-everywhere', layer: layerOf(name) },
-        governance,
-      );
-      if (layers.kind !== 'written') throw layerRefusal(layers);
+      const held = deps.runtimes();
+      if (held !== undefined) {
+        const layers = await held.changeProfileLayers({ kind: 'remove-everywhere', layer: layerOf(name) }, governance);
+        if (layers.kind !== 'written') throw layerRefusal(layers);
+      }
       const removed = await deps.removeItem(name);
       if (removed.kind !== 'written') throw itemRefusal(removed);
-      return { removed: name };
+      return {
+        removed: name,
+        ...(held === undefined
+          ? { notes: ['The server was removed. Runtimes is off, so a profile may still name it.'] }
+          : {}),
+      };
     },
     installRegistryItem: async (change: RegistryInstallChange, governance) => {
       if ('storeOnly' in change && (change.storeOnly !== true || 'profile' in change))
