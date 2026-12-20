@@ -34,6 +34,7 @@ import { workPlanRoutes } from './routes/work-plan.ts';
 import { workUnitsRoutes } from './routes/work-units.ts';
 import { WorkUnitsRead } from './lib/work/units-read.ts';
 import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
+import { HandOverSender } from './adapters/hand-over-send.ts';
 import { ConversationMessages } from './adapters/messages.ts';
 import { boardTell, workPlanner } from './work-wiring.ts';
 import { dispatchLine } from './lib/work/dispatch.ts';
@@ -175,6 +176,12 @@ export default implementDaemon(manifest, {
           new ConversationMessages(() => ctx.uses.conversation.current(), ctx.needs.ferrets, world.helpers, {
             warn: message => kernel.log.warn(message),
           }),
+        ),
+        // A unit's next step goes straight to its agent as one durable send, followed to Ferrets' own fate (E6h item 7).
+        handOver: new HandOverSender(
+          () => ctx.uses.conversation.current(),
+          () => Date.parse(kernel.clock.now()),
+          { warn: message => kernel.log.warn(message) },
         ),
         // Loops (the round runner, the watch timer) contributes the takers of the orders for work no single ferret holds.
         takers: () => ctx.hooks.contributions(WorkDispatch).map(contribution => contribution.item),

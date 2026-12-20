@@ -130,13 +130,19 @@ export interface WorkPlanReport {
   readonly dispatchMode: 'off' | 'on';
   /** Failed tasks whose work a live ferret still holds: the next tick stops it again. */
   readonly stopping: readonly TaskId[];
+  /** Leaf tasks at work a live non-lead ferret holds: a unit hand-over sent to it is followed until delivered. */
+  readonly delivering: readonly TaskId[];
   /** A ready step whose unit's idle agent takes it (W1); only while dispatch is on. */
   readonly continues: readonly { readonly task: TaskId; readonly ferret: string }[];
 }
 
-const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept' | 'continues' | 'stopping'> = {
+const EMPTY: Pick<
+  WorkPlanReport,
+  'stalled' | 'resumed' | 'refused' | 'kept' | 'continues' | 'stopping' | 'delivering'
+> = {
   continues: [],
   stopping: [],
+  delivering: [],
   kept: [],
   stalled: [],
   resumed: [],
@@ -328,6 +334,7 @@ export class WorkPlanner {
       dispatchMode: computed.mode,
       continues: computed.continues,
       stopping: computed.stopping,
+      delivering: computed.delivering,
     };
   }
 
@@ -430,6 +437,7 @@ export class WorkPlanner {
     // The ONE occupancy list: who works what, from the roster and the rounds. The plan, the resume rule and a task's state all read it.
     const holdings = occupancyOf(tasks, roles, live);
     const held = new Set(holdings.map(row => row.task));
+    const parentIds = parentsOf(tasks);
     const facts: PlanFacts = {
       index,
       laneSets: lanes.sets,
@@ -465,6 +473,15 @@ export class WorkPlanner {
       mode,
       // A failed task a live ferret still holds is stopped again by the next dispatch: a stop that failed once is never dropped (E6h, r8 5).
       stopping: workTasks.filter(task => task.work.stage === 'failed' && held.has(task.id)).map(task => task.id),
+      delivering: workTasks
+        .filter(
+          task =>
+            task.work.stage === 'work' &&
+            !parentIds.has(task.id) &&
+            held.has(task.id) &&
+            !isOrderedKind(task.work.kind),
+        )
+        .map(task => task.id),
       continues: continues.filter(each => open(each.task)),
       facts,
       revision,

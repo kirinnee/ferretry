@@ -26,7 +26,7 @@ import { openWorking } from './lib/board/working-index.ts';
 import { BoardIndex } from './lib/board/graph.ts';
 import { rosterHolds } from './lib/work/roster-holds.ts';
 import { DeadlineSweep } from './lib/work/deadline-sweep.ts';
-import { WorkDispatcher } from './lib/work/dispatch.ts';
+import { type HandOverDelivery, WorkDispatcher } from './lib/work/dispatch.ts';
 import { effectiveTopicOf } from './lib/work/view-facts.ts';
 import { WorkPlanJob } from './lib/work/plan-job.ts';
 import { WorkPlanner } from './lib/work/planner.ts';
@@ -54,6 +54,8 @@ export interface WorkDispatchNeeds {
   readonly focus: (ferret: string, task: Task) => Promise<void>;
   /** Says something to a ferret as the board. */
   readonly tell: (ferret: string, message: string, key: string) => Promise<void>;
+  /** The hand-over of a unit's next step to its agent: one durable send straight to that helper, followed to Ferrets' fate (E6h). Absent: `tell`. */
+  readonly handOver?: HandOverDelivery;
   /** Who takes the orders for work no single ferret holds (Loops, through Board's `board.work-dispatch` hook), asked afresh each time. */
   readonly takers: () => readonly WorkDispatchTaker[];
   readonly bin: string;
@@ -206,6 +208,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
       stop: async (ferret, how, reason) => await ferrets.stop(ferret, how, reason),
     },
     told: dispatch.tell,
+    ...(dispatch.handOver === undefined ? {} : { delivery: dispatch.handOver }),
     focus: dispatch.focus,
     write: async (id, decide) => await needs.store.write(id, decide),
     changed: shared.changed,

@@ -787,3 +787,121 @@ test('a transient refusal keeps its key (the same start is tried again), and sti
   expect(out.freed).toBe(true);
   expect(r.tasks.get('F1')?.work?.starts ?? 0).toBe(0);
 });
+
+// ── E6h item 7: the hand-over is ONE durable send to the helper, followed to Ferrets' own fate ───────────────────
+const delivery = (fates: { send?: string; fateOf?: string; retry?: string } = {}) => {
+  const calls: string[] = [];
+  const ports = {
+    send: async (ferret: string, message: string, key: string) => {
+      calls.push(`send ${ferret} ${key} ${message.includes('next step') ? 'next-step' : message}`);
+      return (fates.send ?? 'pending') as never;
+    },
+    fateOf: async (ferret: string, key: string) => {
+      calls.push(`fateOf ${ferret} ${key}`);
+      return (fates.fateOf ?? 'none') as never;
+    },
+    retry: async (ferret: string, key: string) => {
+      calls.push(`retry ${ferret} ${key}`);
+      return (fates.retry ?? 'pending') as never;
+    },
+  };
+  return { calls, ports };
+};
+
+test('a hand-over goes through the durable delivery (never the plain told), under its own key, BEFORE the task is handed over', async () => {
+  const d = delivery();
+  const r = dispatchRig([named('F1', { stage: 'built' }, { assignee: 'h1' }), named('F2')], { delivery: d.ports });
+  r.live.add('h1');
+  const out = await r.dispatcher.run(continues('F2', 'h1'), []);
+  expect(out.continued).toEqual([{ task: 'F2', ferret: 'h1' }]);
+  expect(d.calls).toEqual(['send h1 work-next:work:F2:0 next-step']);
+  expect(r.told).toEqual([]);
+  expect(r.tasks.get('F2')?.assignee).toBe('h1');
+});
+
+test('a helper the delivery says is gone is refused in words and is handed nothing: the step starts a new helper by the holder rule', async () => {
+  const d = delivery({ send: 'gone' });
+  const r = dispatchRig([named('F1', { stage: 'built' }, { assignee: 'h1' }), named('F2')], { delivery: d.ports });
+  r.live.add('h1');
+  const out = await r.dispatcher.run(continues('F2', 'h1'), []);
+  expect(out.continued).toEqual([]);
+  expect(out.refused[0]?.why).toContain('cannot be reached');
+  expect(r.tasks.get('F2')?.assignee).toBeNull();
+});
+
+test('a failed send does not undo the hand-over: the message is in the ledger and is retried by the next ticks', async () => {
+  const r = dispatchRig([named('F1', { stage: 'built' }, { assignee: 'h1' }), named('F2')], {
+    delivery: delivery({ send: 'failed' }).ports,
+  });
+  r.live.add('h1');
+  expect((await r.dispatcher.run(continues('F2', 'h1'), [])).continued).toEqual([{ task: 'F2', ferret: 'h1' }]);
+});
+
+test('a delivery that throws is said and read as failed: the hand-over still stands', async () => {
+  const r = dispatchRig([named('F1', { stage: 'built' }, { assignee: 'h1' }), named('F2')], {
+    delivery: {
+      send: async () => {
+        throw new Error('ledger down');
+      },
+      fateOf: async () => 'none',
+      retry: async () => 'failed',
+    },
+  });
+  r.live.add('h1');
+  expect((await r.dispatcher.run(continues('F2', 'h1'), [])).continued).toEqual([{ task: 'F2', ferret: 'h1' }]);
+  expect(r.warnings.join(' ')).toContain('ledger down');
+});
+
+const delivering = (...ids: string[]) => readable({ plan: planOf(), delivering: ids as never });
+
+test('a held task is retried ONLY while its hand-over fate is failed: pending, delivered or no hand-over at all leave it alone', async () => {
+  for (const [fate, retried] of [
+    ['failed', true],
+    ['pending', false],
+    ['delivered', false],
+    ['none', false],
+  ] as const) {
+    const d = delivery({ fateOf: fate });
+    const r = dispatchRig([named('F2', {}, { assignee: 'h1' })], { delivery: d.ports });
+    r.live.add('h1');
+    await r.dispatcher.run(delivering('F2'), []);
+    expect(d.calls.some(call => call.startsWith('retry'))).toBe(retried);
+    if (retried) expect(d.calls).toEqual(['fateOf h1 work-next:work:F2:0', 'retry h1 work-next:work:F2:0']);
+  }
+});
+
+test('a hand-over given up on after its retries is said and leaves the task with its agent (the holder rule replaces it when it ends)', async () => {
+  const r = dispatchRig([named('F2', {}, { assignee: 'h1' })], {
+    delivery: delivery({ fateOf: 'failed', retry: 'gone' }).ports,
+  });
+  r.live.add('h1');
+  await r.dispatcher.run(delivering('F2'), []);
+  expect(r.warnings.join(' ')).toContain('could not be delivered after retries');
+  expect(r.tasks.get('F2')?.assignee).toBe('h1');
+});
+
+test('following a delivery skips a task that is gone, not held by a live ferret, or no Work task, and says a delivery that throws', async () => {
+  const d = delivery({ fateOf: 'failed' });
+  const r = dispatchRig([named('F2', {}, { assignee: 'dead' }), named('F3')], { delivery: d.ports });
+  await r.dispatcher.run(delivering('F2', 'F3', 'F9'), []);
+  expect(d.calls).toEqual([]);
+  const broken = dispatchRig([named('F2', {}, { assignee: 'h1' })], {
+    delivery: {
+      send: async () => 'pending',
+      fateOf: async () => {
+        throw new Error('ledger down');
+      },
+      retry: async () => 'failed',
+    },
+  });
+  broken.live.add('h1');
+  await broken.dispatcher.run(delivering('F2'), []);
+  expect(broken.warnings.join(' ')).toContain('ledger down');
+});
+
+test('without a delivery wired nothing is followed, and the hand-over is the plain told', async () => {
+  const r = dispatchRig([named('F2', {}, { assignee: 'h1' })]);
+  r.live.add('h1');
+  await r.dispatcher.run(delivering('F2'), []);
+  expect(r.warnings).toEqual([]);
+});

@@ -50,6 +50,8 @@ export const WorkPlanReportSchema = z.strictObject({
   refused: z.array(z.strictObject({ task: CardIdSchema, why: z.string() })),
   /** Failed tasks whose work a live ferret still holds: the next tick stops it again (E6h: a stop that failed once is never dropped). */
   stopping: TaskIdList.default([]),
+  /** Tasks held by a live helper that the dispatch handed a next step to: their hand-over message is followed until Ferrets reports it delivered. */
+  delivering: TaskIdList.default([]),
   /** A ready step whose unit's idle agent takes it (W1): no new ferret and no new place. */
   continues: z.array(z.strictObject({ task: CardIdSchema, ferret: z.string().min(1) })).default([]),
   /** Projects this pass left alone (nothing started, stalled or resumed there; the sweep still fails an overdue task there), each with why: one project never stops the others. */

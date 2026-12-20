@@ -14,6 +14,7 @@ const report = (over: Partial<WorkPlanReport> = {}): WorkPlanReport => ({
   dispatchMode: 'off',
   continues: [],
   stopping: [],
+  delivering: [],
   ...over,
 });
 

@@ -75,9 +75,24 @@ export interface Dispatchable {
   readonly kept: readonly TaskId[];
   /** The dispatch mode the plan was made under (the planner reads the config ONCE for both). Absent: on. */
   readonly dispatchMode?: 'off' | 'on' | undefined;
+  /** Leaf tasks at work a live helper holds: a hand-over message sent to it is followed to its fate (E6h item 7). Absent: none. */
+  readonly delivering?: readonly TaskId[] | undefined;
   /** A ready step and the idle agent of its unit that takes it (W1). Absent: none. */
   readonly continues?: readonly { readonly task: TaskId; readonly ferret: string }[] | undefined;
   readonly closed: readonly { readonly project: string; readonly why: string }[];
+}
+
+/** What became of one hand-over message, as FERRETS' own send ledger says it: `gone` is a helper that cannot be reached for good (or whose retries ran out). */
+export type DeliveryFate = 'delivered' | 'pending' | 'failed' | 'gone';
+
+/** How a unit's next step reaches its agent: ONE durable send straight to that helper, never to its lead, followed to its fate (E6h item 7). */
+export interface HandOverDelivery {
+  /** Sends `message` as the one durable send `key` (the same key twice is one message). */
+  readonly send: (ferret: string, message: string, key: string) => Promise<DeliveryFate>;
+  /** The fate of an earlier send of `key`; `none` when none was made. */
+  readonly fateOf: (ferret: string, key: string) => Promise<DeliveryFate | 'none'>;
+  /** Retries a failed send of `key` once more: backed off and bounded by the adapter. */
+  readonly retry: (ferret: string, key: string) => Promise<DeliveryFate>;
 }
 
 export interface DispatchPorts {
@@ -111,6 +126,8 @@ export interface DispatchPorts {
     readonly isHelper: (ferret: string) => Promise<boolean>;
     readonly stop: (ferret: string, how: 'polite' | 'now', reason: string) => Promise<void>;
   };
+  /** The hand-over of a unit's next step to its agent. Absent: the plain `told` (best effort). */
+  readonly delivery?: HandOverDelivery;
   /** Says something to a ferret (best effort: never the truth, never a start). */
   readonly told: (ferret: string, message: string, key: string) => Promise<void>;
   /** Makes the ferret's focus the task. */
@@ -231,6 +248,7 @@ export class WorkDispatcher {
     try {
       const live = await this.ports.live();
       for (const id of new Set(failed)) await this.stopFailed(id, live, tally);
+      for (const id of new Set(report.delivering ?? [])) await this.followDelivery(id, live);
       const startable = startablePlan(report);
       if ('held' in startable) {
         tally.held = startable.held;
@@ -322,11 +340,18 @@ export class WorkDispatcher {
         return;
       }
       if (this.blocked(tally)) return;
+      // The message is made durable in Ferrets' send ledger BEFORE the hand-over is written: a crash between the two sends the same message again, never none.
+      if ((await this.deliverNext(each.ferret, task)) === 'gone') {
+        tally.refused.push({
+          task: each.task,
+          why: `its unit's agent ${each.ferret} cannot be reached: nothing starts on it`,
+        });
+        return;
+      }
       if (!(await this.handOver(task, each.ferret))) {
         tally.refused.push({ task: each.task, why: 'it changed before its unit’s agent was given it' });
         return;
       }
-      await this.say(each.ferret, unitNextStep(task), `work-next:${startKeyOf(task)}`);
       await this.ports.focus(each.ferret, task).catch(error => {
         this.ports.diagnostics.warn(`could not focus ${each.ferret} on &${task.id}: ${wordsOf(error)}`);
       });
@@ -334,6 +359,45 @@ export class WorkDispatcher {
     } catch (error) {
       this.ports.diagnostics.warn(`the dispatch could not continue &${each.task}: ${wordsOf(error)}`);
       tally.refused.push({ task: each.task, why: `it could not be continued: ${wordsOf(error)}` });
+    }
+  }
+
+  /** Sends the next-step message to the unit's agent: through the durable delivery when it is wired, else the plain told. */
+  private async deliverNext(ferret: string, task: WorkTask): Promise<DeliveryFate> {
+    const key = `work-next:${startKeyOf(task)}`;
+    const delivery = this.ports.delivery;
+    if (delivery === undefined) {
+      await this.say(ferret, unitNextStep(task), key);
+      return 'pending';
+    }
+    try {
+      return await delivery.send(ferret, unitNextStep(task), key);
+    } catch (error) {
+      this.ports.diagnostics.warn(`could not hand &${task.id} over to ${ferret}: ${wordsOf(error)}`);
+      return 'failed';
+    }
+  }
+
+  /**
+   * One held task whose hand-over message may not have arrived: retried ONLY while Ferrets' own fate for it is failed (backed off and bounded by the
+   * delivery), left alone while it is pending or delivered, and ignored when no hand-over was sent for this start. A helper given up on is not
+   * stopped here: when it ends, the ordinary holder rule starts a new helper for the step.
+   */
+  private async followDelivery(id: TaskId, live: ReadonlySet<string>): Promise<void> {
+    const delivery = this.ports.delivery;
+    if (delivery === undefined) return;
+    try {
+      const task = await this.ports.task(id);
+      if (task === undefined || !isWorkTask(task) || task.assignee === null || !live.has(task.assignee)) return;
+      const key = `work-next:${startKeyOf(task)}`;
+      if ((await delivery.fateOf(task.assignee, key)) !== 'failed') return;
+      const fate = await delivery.retry(task.assignee, key);
+      if (fate === 'gone')
+        this.ports.diagnostics.warn(
+          `the hand-over of &${id} to ${task.assignee} could not be delivered after retries: it stays with the agent`,
+        );
+    } catch (error) {
+      this.ports.diagnostics.warn(`could not follow the hand-over of &${id}: ${wordsOf(error)}`);
     }
   }
 
