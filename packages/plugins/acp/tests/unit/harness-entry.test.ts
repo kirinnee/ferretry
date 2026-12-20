@@ -1,11 +1,12 @@
 import { describe, expect, test } from 'bun:test';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { AcpCommandRegistrationSchema, AcpHarnessEntrySchema } from '../../contract/harness-entry.ts';
 
 const input = {
   key: 'new-agent',
   title: 'New Agent',
   version: '1.2.3',
-  command: ['new-agent', '--stdio'],
+  command: ['new-agent', '--stdio'] as [string, ...string[]],
 };
 
 describe('a registry ACP harness entry', () => {
@@ -51,7 +52,7 @@ describe('a registry ACP harness entry', () => {
         ferret: 'f1',
         command: ['/opt/agent', '--stdio'],
       }),
-    ).toEqual({ harness: 'acp:new-agent', ferret: 'f1', command: ['/opt/agent', '--stdio'] });
+    ).toEqual({ harness: 'acp:new-agent', ferret: ferretId('f1'), command: ['/opt/agent', '--stdio'] });
     expect(
       AcpCommandRegistrationSchema.safeParse({
         harness: 'acp:new-agent',
