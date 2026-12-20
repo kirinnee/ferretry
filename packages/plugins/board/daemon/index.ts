@@ -20,7 +20,7 @@ import type { BoardConfig } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { boardArchiveKeeps } from './adapters/archive-keeps.ts';
 import { BOARD_DB_WORKER_URL } from './adapters/store/lazy-db.ts';
-import { boardCompactionParts } from './lib/compaction.ts';
+import { boardLaunchParts } from './launch-wiring.ts';
 import { BoardReferenceCatalog } from './adapters/reference-catalog.ts';
 import { boardAgendaContext } from './adapters/agenda-context.ts';
 import { assemble, type BoardDefs, machineIdOf } from './wiring.ts';
@@ -261,7 +261,7 @@ export default implementDaemon(manifest, {
         // Off until the owner names an age; a read that fails keeps every ferret live.
         'session.archive-keeps': () => [{ id: 'board', item: boardArchiveKeeps(service) }],
         // What a launch's compaction texts say of the ferret's task (core's frame, Board's words), only while Board is on.
-        'launch.parts': () => [{ id: 'board-compaction', item: boardCompactionParts() }],
+        'launch.parts': () => boardLaunchParts(kernel, stateOf('planning-skill')),
         // A turn ended (Conversation): the turn-end and gate checks of today (fyd.ts:10727-10783).
         'turn.ended': async payload => {
           await world.turnEnded(payload.ferret);

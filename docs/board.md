@@ -12,6 +12,8 @@ subject; the pages it links own their own facts.
 | The agenda and its items        | [agenda.md](agenda.md)                         |
 | Who may call the board's routes | [grants.md](grants.md)                         |
 
+The skill every ferret gets for planning and splitting work is [planning-skill.md](planning-skill.md).
+
 Where the board is on, most of it is automatic: a start makes the task, a PR and a release move it. The sections
 below are the whole contract; the last ones are the part a ferret must do itself, and the backstop that catches it
 when it does not.
