@@ -1,5 +1,6 @@
+import { harnessFrom } from '../lib/harnesses.ts';
 import { milliseconds } from '@ferretry/std';
-import { Harnesses, RUNTIME_START_KEY, RuntimeStart, type FerretId } from '../../contract/index.ts';
+import { RUNTIME_START_KEY, RuntimeStart, type FerretId } from '../../contract/index.ts';
 import { createSessionDirectory } from '../lib/session/directory/index.ts';
 import { FerretRuntimeControl, runtimeQuarantineState } from '../lib/session/runtime-control/index.ts';
 import type { FeatureContribution, FerretsContext, FerretsFeature } from './types.ts';
@@ -34,8 +35,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     seam: async (ferret: FerretId, caller) => await service.harness(ferret, caller),
     runtimeSwitchOf: ferret => {
       const key = registry.get(ferret)?.harness;
-      const found = key === undefined ? 'unavailable' : hooks.provider(Harnesses, key);
-      return found === 'unavailable' ? undefined : found.runtimeSwitch?.bind(found);
+      const found = key === undefined ? undefined : harnessFrom(hooks, key);
+      return found?.runtimeSwitch?.bind(found);
     },
     view: async id => await directory.get(id),
     journal: async (id, event, data) => {

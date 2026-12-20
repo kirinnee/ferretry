@@ -6,6 +6,7 @@ import {
   type BoardProjectId,
   type BoardQuarantinedTask,
   type BoardSkip,
+  type CardStage,
   type Task,
   type TaskId,
   defaultLaneTargets,
@@ -420,6 +421,12 @@ export class MemoryBoardStore implements BoardStore {
         task => ferrets.includes(task.owner) || (task.assignee !== null && ferrets.includes(task.assignee)),
       ),
       page,
+    );
+  }
+
+  async workAt(stages: readonly CardStage[]): Promise<readonly Task[]> {
+    return [...this.cards.values()].filter(
+      task => task.work !== undefined && stages.includes(task.work.stage) && task.dropped === null,
     );
   }
 

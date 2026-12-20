@@ -4,6 +4,13 @@
 # (a cloud flag, an unknown option, a flag with no value) fails loudly here.
 set -euo pipefail
 if [[ ${1:-} == --version ]]; then echo "kiro-cli 3.8.1"; exit 0; fi
+# `kiro-cli login` leaves `<XDG_DATA_HOME>/kiro-cli/signed-in` (the real one keeps it in data.sqlite3): the machine sign-in the host mode shares in place.
+# `whoami` is the exit-only probe: it prints the account (a synthetic one) and exits 0 when signed in, 1 when not.
+signed_in_on_host() { [[ -n ${XDG_DATA_HOME:-} && -f ${XDG_DATA_HOME}/kiro-cli/signed-in ]]; }
+if [[ ${1:-} == whoami ]]; then
+  if signed_in_on_host; then echo "Logged in as synthetic@example.test"; exit 0; fi
+  echo "Not logged in" >&2; exit 1
+fi
 [[ ${1:-} == chat ]] || { echo "error: unknown command" >&2; exit 2; }
 shift
 resume="" model="" effort="" trust_all=no trust_ws=no
@@ -26,5 +33,5 @@ done
 mkdir -p "$XDG_DATA_HOME/kiro-cli" "$XDG_RUNTIME_DIR/kiro-log"
 printf 'synthetic data\n' > "$XDG_DATA_HOME/kiro-cli/data.sqlite3"
 # Measured on the real binary 3.8.1: signed out, the TUI asks to log in and the plain chat refuses.
-[[ ${KIRO_API_KEY:-} == kiro-SYNTHETIC-vault-canary-0001 ]] || { printf '  You are not logged in. Login now?\n❯ Yes\n  No\n'; exit 4; }
+[[ ${KIRO_API_KEY:-} == kiro-SYNTHETIC-vault-canary-0001 ]] || signed_in_on_host || { printf '  You are not logged in. Login now?\n❯ Yes\n  No\n'; exit 4; }
 printf 'trust_workspace=%s trust_all=%s model=%s effort=%s resume=%s\n' "$trust_ws" "$trust_all" "$model" "$effort" "$resume"

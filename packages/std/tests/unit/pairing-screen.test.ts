@@ -34,19 +34,19 @@ describe('the shared pairing-screen marker', () => {
 
 describe('the catalog share mint address', () => {
   it('names the route that mints a join invite, and anything under it, and nothing that merely looks alike', () => {
-    should(CATALOG_SHARE_MINT_PATH).equal('/v1/catalog-shares');
+    should(CATALOG_SHARE_MINT_PATH).equal('/v1/registry-shares');
     for (const address of [
-      'https://daemon.example.test/v1/catalog-shares',
-      'https://daemon.example.test/v1/catalog-shares/shr_abc',
-      '/v1/catalog-shares?x=1#y',
+      'https://daemon.example.test/v1/registry-shares',
+      'https://daemon.example.test/v1/registry-shares/shr_abc',
+      '/v1/registry-shares?x=1#y',
     ]) {
       should(isShareMintAddress(address)).be.true();
       should(isCredentialMintAddress(address)).be.true();
     }
     for (const address of [
-      'https://daemon.example.test/v1/catalog-sharesx',
-      'https://daemon.example.test/v1/catalogs',
-      'https://daemon.example.test/x/v1/catalog-shares',
+      'https://daemon.example.test/v1/registry-sharesx',
+      'https://daemon.example.test/v1/registries',
+      'https://daemon.example.test/x/v1/registry-shares',
     ]) {
       should(isShareMintAddress(address)).be.false();
       should(isCredentialMintAddress(address)).be.false();

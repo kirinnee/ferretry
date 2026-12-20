@@ -41,3 +41,11 @@ test('a view refuses another section, extra authority and non-transferable panel
   ])
     expect(FrameViewSchema.safeParse(input).success).toBe(false);
 });
+
+test('an overlay is a view with no props that a half draws from its hooks', () => {
+  const overlay = FrameViewSchema.parse({ section: 'overlays', id: 'cat', props: {} });
+  expect(frameViewElement(half, overlay)).toBeUndefined();
+  const drawn = frameViewElement({ ...half, hooks: { overlays: { cat: View } } }, overlay);
+  expect(drawn?.type).toBe(View);
+  expect(FrameViewSchema.safeParse({ section: 'overlays', id: 'cat', props: { size: 4 } }).success).toBe(false);
+});

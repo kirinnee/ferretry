@@ -62,6 +62,7 @@ own transcript lives outside every folder named here and is never touched.
 
 ### Declared gaps
 
+- Mailbox's `state/mailbox/<ferret>/attempts.jsonl` outlives a purged ferret until Mailbox hears of the purge. It retains ids, times, fingerprints of unresolved words, and text only for unfinished sends; tail-send wiring must register unfinished attempts as `in_use` and clean up after `ferret.purged`.
 - "Unfinished" (`in_use`) reads the ferret's effect ledger, its moves, and a pending or unknown receipt of the kernel's
   exactly-once store (CORE-6d) whose caller is that ferret (`ferret:<id>`). The Mailbox's own outbox rows and the
   auto-resume record are still not read: they do not answer by ferret yet.

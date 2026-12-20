@@ -5,6 +5,7 @@ import { useRouter } from '../router/router.tsx';
 import { Loading } from '../ui/loading.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { AskBeforeClosingSetting } from './device-ask-before-closing.tsx';
+import { HomeMachineSettings } from './device-home-machine.tsx';
 import { CachedDataSetting } from './device-cached-data.tsx';
 import { DeviceAppearance } from './device-appearance.tsx';
 import { APPEARANCE_PANELS, DevicePanels } from './device-panels.tsx';
@@ -84,6 +85,7 @@ export function DeviceSettingsBody() {
     <>
       {/* Panels plugins declare in device.settings (S4, M3): no machine needed, by order. */}
       <DevicePanels slot="device.settings" except={APPEARANCE_PANELS} />
+      <HomeMachineSettings />
       <SettingGroup label="Closing tabs">
         <AskBeforeClosingSetting />
       </SettingGroup>
