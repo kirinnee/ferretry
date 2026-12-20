@@ -12,6 +12,11 @@ export interface DeadlineSweepPorts {
   /** The store re-reads this row under its write lock and commits against that row's version. */
   readonly write: Effects['write'];
   readonly now: () => string;
+  /**
+   * The digest of the work config a stop is committed against, while a dispatcher is wired AND dispatch is on; `undefined` otherwise (then a
+   * fail commits no stop: nothing acts on it, as before dispatch existed).
+   */
+  readonly stopConfig?: () => string | undefined;
   readonly changed: Effects['changed'];
   readonly diagnostics: BoardDiagnostics;
 }
@@ -67,7 +72,12 @@ export class DeadlineSweep {
       try {
         await effects.write(row.id, async current => {
           if (current === undefined || !isWorkTask(current)) return { task: null, result: false };
-          const next = failWrite(current, InstantSchema.parse(this.ports.now()));
+          const config = this.ports.stopConfig?.();
+          const next = failWrite(
+            current,
+            InstantSchema.parse(this.ports.now()),
+            config === undefined ? undefined : { config },
+          );
           if (next === null) return { task: null, result: false };
           changed = CardSchema.parse(next);
           return { task: changed, result: true };

@@ -69,6 +69,8 @@ export interface CardRow {
   readonly stage: string | null;
   /** The agenda item a TOP task belongs to (`<ferret>/<ask id>`); `null` for a child or a task with none. */
   readonly topic: string | null;
+  /** 1 while the task holds an open dispatcher intent, else `null` (the reconciler's read, `tasks_intent`). */
+  readonly intent: 1 | null;
 }
 
 export const CARD_COLUMNS = [
@@ -92,6 +94,7 @@ export const CARD_COLUMNS = [
   'body',
   'stage',
   'topic',
+  'intent',
 ] as const satisfies readonly (keyof CardRow)[];
 
 /** What `localParent` needs to tell a parent on this machine from one on another. */
@@ -145,6 +148,7 @@ export function cardRow(
     }),
     stage: task.work?.stage ?? null,
     topic: task.parent === null && task.work?.topic !== undefined ? topicKey(task.work.topic) : null,
+    intent: task.work?.intent !== undefined && task.work.intent.outcome === undefined ? 1 : null,
   };
 }
 

@@ -430,6 +430,12 @@ export class MemoryBoardStore implements BoardStore {
     );
   }
 
+  async openIntents(): Promise<readonly Task[]> {
+    return [...this.cards.values()].filter(
+      task => task.work?.intent !== undefined && task.work.intent.outcome === undefined,
+    );
+  }
+
   async workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]> {
     return [...new Set(ferrets)].flatMap(ferret => {
       const held = [...this.cards.values()]

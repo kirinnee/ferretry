@@ -39,7 +39,7 @@ import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
 import { HandOverSender } from './adapters/hand-over-send.ts';
 import { ConversationMessages } from './adapters/messages.ts';
 import { boardTell, workPlanner } from './work-wiring.ts';
-import { dispatchLine } from './lib/work/dispatch.ts';
+import { dispatchLine } from './lib/work/reconciler.ts';
 import { KickGate } from './lib/work/kick-gate.ts';
 import { boardProjectRoutes } from './routes/lanes.ts';
 import { reraiseBoardError } from './routes/http.ts';
@@ -179,12 +179,10 @@ export default implementDaemon(manifest, {
             warn: message => kernel.log.warn(message),
           }),
         ),
-        // A unit's next step goes straight to its agent as one durable send, followed to Ferrets' own fate (E6h item 7).
-        handOver: new HandOverSender(
-          () => ctx.uses.conversation.current(),
-          () => Date.parse(kernel.clock.now()),
-          { warn: message => kernel.log.warn(message) },
-        ),
+        // A unit's next step goes straight to its agent as one durable send, read back from the Mailbox's own ledger (E6h item 7).
+        handOver: new HandOverSender(() => ctx.uses.conversation.current(), {
+          warn: message => kernel.log.warn(message),
+        }),
         // Loops (the round runner, the watch timer) contributes the takers of the orders for work no single ferret holds.
         takers: () => ctx.hooks.contributions(WorkDispatch).map(contribution => contribution.item),
         bin: 'fy',

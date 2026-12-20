@@ -109,4 +109,9 @@ export const BOARD_DB_SCHEMA: readonly string[] = [
   // stops, whatever became of its task (`tasks_assignee` holds the unarchived only), and the planner asks for one such task
   // per live ferret by (assignee, id). Only Work tasks are held, so a ferret with thousands of legacy cards costs nothing.
   'CREATE INDEX tasks_work_assignee ON tasks (assignee, id) WHERE assignee IS NOT NULL AND stage IS NOT NULL',
+  // Work dispatch E6h-v2 (appended): 1 while a Work task holds an OPEN dispatcher intent (`work.intent` with no outcome), else NULL. The
+  // reconciler reads every open intent by this index, whatever became of the task (dropped and archived rows included): an intent
+  // is only ever closed by the reconciler, so no row can hide an effect it still owes.
+  'ALTER TABLE tasks ADD COLUMN intent INTEGER',
+  'CREATE INDEX tasks_intent ON tasks (idk) WHERE intent = 1',
 ];
