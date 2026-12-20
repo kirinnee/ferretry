@@ -1,4 +1,9 @@
 import type { AnalyticsAggregateResult, AnalyticsRawSession, AnalyticsResponse } from '../../contract/index.ts';
+import {
+  ANALYTICS_INCOMPLETE_RANKING,
+  analyticsRankingIncomplete,
+  normalizeAnalyticsResponse,
+} from '../../contract/analytics-token-schema.ts';
 import { compactNumber, DASH, duration, measure, percent, renderTable, usdMicros } from './format.ts';
 
 /**
@@ -151,7 +156,8 @@ function body(response: AnalyticsResponse): string[] {
 }
 
 /** The stable, colour-free terminal form. `--json` callers get the protocol object verbatim instead. */
-export function renderAnalytics(response: AnalyticsResponse): string {
+export function renderAnalytics(answer: AnalyticsResponse): string {
+  const response = normalizeAnalyticsResponse(answer);
   const lines = [
     `All sessions: ${response.scope.indexed} indexed, ${response.scope.matched} matched`,
     `Query: ${response.query === '' ? '(none)' : response.query}`,
@@ -160,6 +166,7 @@ export function renderAnalytics(response: AnalyticsResponse): string {
     '',
     indexFooter(response.index),
   ];
+  if (analyticsRankingIncomplete(response)) lines.push(ANALYTICS_INCOMPLETE_RANKING);
   if (response.index.refreshing) lines.push('Token backfill is running in the daemon.');
   lines.push(COVERAGE_LEGEND, EQUIVALENT_API_COST_CAVEAT);
   return lines.join('\n');

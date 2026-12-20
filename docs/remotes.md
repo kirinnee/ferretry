@@ -15,9 +15,13 @@ again that the session proved a device; the worker's id is **the device id the s
 | Frame                          | Meaning                                                                                                                          |
 | ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
 | worker → daemon, text, first   | `{"t":"hello","protocol":"ferretry-remotes/1","name":"…","capabilities":[…]}`; within 10 s of the stream opening                 |
-| daemon → worker, text          | `{"t":"welcome","protocol":"ferretry-remotes/1","worker":"<device id>"}`                                                         |
+| daemon → worker, text          | `{"t":"welcome","protocol":"ferretry-remotes/1","worker":"<device id>"}` (plus `"notes":[…]` when it changed the hello)          |
 | either way, binary, after it   | the [worker capability channel](#the-worker-capability-channel): length-prefixed frames, in `data` frames, read once and bounded |
 | a text frame after the welcome | a protocol error: the link closes                                                                                                |
+
+**Counts** (`counts`, e.g. `android` × 3) are listed at most `MAX_COUNT` (64). A hello that says more is **capped, never refused**: the daemon lists 64,
+logs it and sends the worker one sentence in the welcome `notes`, which the worker prints (a worker also says so when it clips its own advertisement). Only a count past
+1,000,000, or one for a capability the hello did not offer, is refused.
 
 **Capabilities** are `android`, `ios`, `ipados`, `watchos`, `browser` and `proxy` (`REMOTE_CAPABILITIES`). A hello that offers any other
 name, repeats one, is malformed, names another protocol or carries a field it does not know is refused **with one sentence**:
@@ -104,6 +108,8 @@ the kernel's framed transport: a plugin does not import the kernel's engine.
 - **Bounded at the edge.** A frame over 193 KiB, an empty or unreadable one, or a frame of the wrong direction ends the link with a
   sentence (the worker's session is ended too); a reader that stops reading ends it at 8 MiB of unsent bytes; a worker carries at most 8
   channels; an `open` not answered in 10 s is a refusal.
+- **The owner names the worker; the daemon resolves it once and sends only to that worker's PROVED device id.** A name or an id the owner gives is
+  looked up one time, at the moment of the send, among the live links, and the secret rides to the device id that link's session proved, never to anything a worker said.
 - **A machine is named by what its worker calls itself, or by its device id.** A reference shaped like a device id (`fy_device_id_…`) is
   read as an id and **never as a name**, and a hello whose name is shaped like one (or equals another live worker's id) is refused, so a
   worker cannot take another's launches by saying its id. The name is display text, not an identity: two live
@@ -239,7 +245,19 @@ offered); **one plugin reads the lane** (Devices today).
   stream (the app tab is its own piece) or answers the worker's side (the Android and Apple drivers are theirs): the contract and a fake worker
   over a real link are what is proved.
 
-## Key rotation (the worker's half)
+## Key rotation
+
+### The route (Access's half)
+
+`POST /v1/workers/key` is the one route a worker can replace its key on (a browser rotates inside a passkey ceremony, which a worker holds none of). **Access owns it**; **Gate's own admission decides who may call it**: the route declares `principal: 'worker'`, so a registered worker is admitted with no unlock, and a browser device (however granted or unlocked), the admin token and a ferret are refused before Access runs (`worker_only`, `owner_only`); a worker is refused on every other route (`worker_not_admitted`). Access asks the worker rule a second time (`not-a-worker`) because a wrong answer on a key swap is a stolen machine.
+
+- **Proof of the current key.** The request is carried by a session the CURRENT key opened, so a caller without it has no session to send on. The NEW key signs `deviceRotateMessage(transcriptHash, deviceId, newKey)` over that same session, so the proof names one session, one worker and one key.
+- **Refusals, in order, with nothing changed:** `not-a-worker` 403, `no-session` 400, `gone` 404, `bad-proof` 403, `same-key` 409 (`worker_key_<reason>`). A proof replayed in another session or for another worker is `bad-proof`; the same proof sent again in its own session is `same-key`.
+- **The old key is dead at once.** The new key is written first and adopted once written; the old key opens no session from then on and every OTHER session the worker holds lapses and reopens on the new key. The carrying session is spared so the answer reaches the worker; its next lease renewal is checked against the new key.
+- **Audit: ids only.** The `device.key-rotated` lines name the worker's id; no key, proof or transcript is written anywhere, and the answer carries only the instant.
+- The contract is `packages/plugins/access/contract/worker-rotation.ts`.
+
+### The worker's half
 
 A key a daemon wants replaced is replaced without a moment where the worker has no key or two. The replacement is **kept beside** the
 identity (`identity.pending.json`, `0600`, written under a temporary name and renamed) until the daemon's answer settles it:
@@ -294,10 +312,6 @@ fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all
 
 ## Declared gaps
 
-- **Nothing asks a worker to rotate yet.** Rotation rides a passkey ceremony (`POST /v1/unlock`, `/v1/step-up`) and Gate refuses a worker
-  on every route but its link, so there is no route a worker could carry a rotation on. The worker's half above is built and tested
-  (`agent/rotate.ts`); the worker-principal route that accepts a rotation (an Access change) is its own security-reviewed piece. Until
-  then the daemon never forces a worker to rotate, so a worker's key lives until it is removed.
 - **A standalone `fy` update does not replace `fyw`.** The updater swaps `fy` and `fyd` today; a worker is updated by installing the new
   release (its service picks up the new binary on its next start).
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
