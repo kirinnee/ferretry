@@ -17,8 +17,8 @@ import { generateEd25519 } from './openssh.ts';
 export type FolderClaims = Map<string, string>;
 
 /** Only the interface's methods, bound: nothing else of the class (fields, helpers) is reachable from a borrower. */
-const scoped = (supervisor: AgentSupervisor): SshAgentSupervisor =>
-  Object.freeze({
+const scoped = (supervisor: AgentSupervisor): SshAgentSupervisor => {
+  const methods: SshAgentSupervisor = {
     socketFor: (id, privateKey) => supervisor.socketFor(id, privateKey),
     stop: id => supervisor.stop(id),
     release: id => supervisor.release(id),
@@ -26,11 +26,13 @@ const scoped = (supervisor: AgentSupervisor): SshAgentSupervisor =>
     socketPath: id => supervisor.socketPath(id),
     publicKeyFile: (id, publicKey) => supervisor.publicKeyFile(id, publicKey),
     knownHostsFile: () => supervisor.knownHostsFile(),
-  });
+  };
+  return Object.freeze(methods);
+};
 
 /** The loan built for `borrower` (the kernel's id of the plugin that uses the port). */
 export function sshAgentsFor(borrower: string, claims: FolderClaims): SshAgentsApi {
-  return Object.freeze({
+  const loan: SshAgentsApi = {
     supervise: options => {
       const owner = claims.get(options.folder.path);
       if (owner !== undefined && owner !== borrower)
@@ -48,5 +50,6 @@ export function sshAgentsFor(borrower: string, claims: FolderClaims): SshAgentsA
       );
     },
     generateKey: generateEd25519,
-  });
+  };
+  return Object.freeze(loan);
 }
