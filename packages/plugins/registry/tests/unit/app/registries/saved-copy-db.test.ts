@@ -135,4 +135,12 @@ describe('saved-copy IndexedDB transactions', () => {
     db.failOpen = true;
     await expect(new IndexedDbSavedCopyDatabase(db).index()).rejects.toThrow('saved storage unavailable');
   });
+
+  it('replaces a partial index only when the invalid version still matches', async () => {
+    const db = new Database();
+    const store = new IndexedDbSavedCopyDatabase(db);
+    await store.index();
+    db.stores.get('index')?.set('library', 'partial');
+    expect(await store.commit(-1, { version: 0, copies: [] }, new Map(), [])).toBe(true);
+  });
 });

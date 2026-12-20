@@ -6,8 +6,8 @@
  *
  * Install is the EXISTING item review and hand-off (`SharedItemSheet` → `InstallFromFileSheet`): the review, the
  * warnings and the passkey are the ones a registry install always has. The only new thing is the first choice of place,
- * handed in as `preferredTarget` (this project, else this account). Nothing is kept offline: a publisher that cannot be
- * reached says so in one line. Copied from today's `add-skills-page.tsx`, less its group of skills on this machine.
+ * handed in as `preferredTarget` (this project, else this account). Signed saved copies remain usable while a publisher
+ * cannot be reached; an item not yet opened names the publisher it needs.
  */
 
 import { Button, ContextFilterChips, usePullToSearch } from '@ferretry/app/ui';
@@ -24,7 +24,15 @@ import type { SharedController } from '../shared/shared-controller.ts';
 import { installedNames } from '../shared/shared-installs.ts';
 import { type OpenedSharedItem, SharedItemSheet } from '../shared/shared-item-sheet.tsx';
 import { ONLINE_ONLY, publisherLine, UNLOCK_BUTTON } from '../shared/shared-model.ts';
-import { type CardState, cardState, isRefused, TRY_AGAIN, WORKING } from '../shared/shared-screens-model.ts';
+import {
+  type CardState,
+  cardState,
+  isRefused,
+  TRY_AGAIN,
+  WORKING,
+  withoutSavedCopy,
+} from '../shared/shared-screens-model.ts';
+import { SavedCopyInfo } from '../shared/saved-copy-info.tsx';
 import { secondTicker, type Ticker, useClock } from '../shared/use-clock.ts';
 import {
   ADD_SKILLS_BACK,
@@ -55,7 +63,8 @@ import {
   updatedLine,
 } from './add-skills-model.ts';
 
-type SharedPort = Pick<SharedController, 'list' | 'browse' | 'unlock' | 'openItem'>;
+type SharedPort = Pick<SharedController, 'list' | 'browse' | 'unlock' | 'openItem'> &
+  Partial<Pick<SharedController, 'removeSavedCopy' | 'closeItem'>>;
 
 const GUTTER_CLASS = 'px-4 sm:px-5';
 const COLUMN_CLASS = 'w-full max-w-[680px]';
@@ -115,6 +124,12 @@ export function AddSkillsPage({
   const [updatedAt, setUpdatedAt] = useState<number | null>(null);
   const [unreached, setUnreached] = useState<readonly string[]>([]);
   const [shown, setShown] = useState<Shown | null>(null);
+  useEffect(
+    () => () => {
+      if (shown !== null) members.closeItem?.(shown.sub.daemonId, shown.item.item.registryId, shown.item.item.itemId);
+    },
+    [members, shown],
+  );
   const before = useRef<readonly RegistryInstall[] | null>(null);
   const live = useRef(true);
   // True while any read of every list is under way, so a tab coming back never starts a second one on top of it.
@@ -153,7 +168,7 @@ export function AddSkillsPage({
     async (sub: MemberSubscription, again: boolean): Promise<CardState> => {
       if (!again) setState(sub, { kind: 'loading' });
       const next = cardState(await members.browse(sub));
-      const lost = again && (next.kind === 'offline' || next.kind === 'failed');
+      const lost = again && next.kind === 'offline';
       if (live.current)
         setStates(previous =>
           lost && previous[sub.daemonId]?.kind === 'ok' ? previous : { ...previous, [sub.daemonId]: next },
@@ -252,7 +267,9 @@ export function AddSkillsPage({
   };
 
   const closeItem = async (): Promise<void> => {
+    const previous = shown;
     setShown(null);
+    if (previous !== null) await browse(previous.sub, true);
     const after = await readInstalls();
     if (after === null) return;
     setInstalls(after);
@@ -390,6 +407,13 @@ export function AddSkillsPage({
                 </div>
               )}
               <div className="flex min-w-0 flex-col gap-md" data-add-skills-registries="">
+                {groups.map(({ sub, state }) =>
+                  state.kind !== 'ok' || state.notice === undefined ? null : (
+                    <p key={sub.daemonId} className="m-0 text-meta text-muted" role="status">
+                      {state.notice}
+                    </p>
+                  ),
+                )}
                 {groups.flatMap(({ sub, label, state }) =>
                   state.kind === 'ok'
                     ? registries
@@ -407,6 +431,25 @@ export function AddSkillsPage({
                                 {group.rows.length === 1 ? 'skill' : 'skills'}
                               </span>
                             </div>
+                            {group.rows[0] === undefined ? null : (
+                              <SavedCopyInfo
+                                view={group.rows[0].view}
+                                publisherLabel={label}
+                                {...(members.removeSavedCopy === undefined
+                                  ? {}
+                                  : {
+                                      remove: () =>
+                                        members.removeSavedCopy!(sub.daemonId, group.rows[0]!.view.registryId),
+                                    })}
+                                onRemoved={() =>
+                                  setStates(previous => ({
+                                    ...previous,
+                                    [sub.daemonId]: withoutSavedCopy(state, group.rows[0]!.view.registryId),
+                                  }))
+                                }
+                                onAgain={() => void browse(sub, false)}
+                              />
+                            )}
                             <ul
                               className="m-0 flex list-none flex-col gap-xs p-0"
                               aria-label={`Skills in ${group.name}`}
@@ -549,13 +592,16 @@ function SkillRowView({
   readonly refused: boolean;
   readonly onInstall: () => void;
 }) {
+  const needsPublisher = row.view.offline === true && row.view.saved?.itemIds.includes(row.entry.itemId) !== true;
   return (
     <div className="kt-panel flex min-w-0 items-start gap-xs px-control-x py-2" data-add-skills-row={row.entry.itemId}>
       <div className="flex min-w-0 flex-1 flex-col gap-0.5">
         <span className="break-words text-cell font-semibold text-fg">
           {row.name} <span className="font-normal text-muted">{row.version}</span>
         </span>
-        <span className="break-words text-meta text-muted">{row.summary}</span>
+        <span className="break-words text-meta text-muted">
+          {needsPublisher ? `Needs ${row.publisher}` : row.summary}
+        </span>
       </div>
       {row.installed ? (
         <span className="shrink-0 text-cell text-ok" data-add-skills-installed="">
@@ -566,7 +612,7 @@ function SkillRowView({
           type="button"
           size="sm"
           variant="primary"
-          disabled={busy || refused}
+          disabled={busy || refused || needsPublisher}
           onClick={onInstall}
           data-add-skills-install=""
         >

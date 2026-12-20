@@ -400,7 +400,7 @@ export class SharedController {
       return { kind: 'failed', problem: { kind: 'gone', sentence: NOT_SHOWN_SENTENCE } };
     }
     if (view.offline === true) return await this.#savedItem(subscription, view, entry);
-    const attempt = await this.#attempt(subscription, async client => {
+    const attempt = await this.#attempt<OpenedItemValue>(subscription, async client => {
       let item: SharedRegistryItem;
       try {
         item = await readSharedItem(client, view.registryId, entry.itemId, entry.version);

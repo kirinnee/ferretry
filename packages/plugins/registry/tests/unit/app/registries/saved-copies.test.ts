@@ -44,6 +44,7 @@ describe('saved registry copies', () => {
     expect(db.bodies.size).toBe(0);
     expect((await copies.remember(publisher.daemonId, file.signedManifest, item)).kind).toBe('saved');
     expect(db.bodies.size).toBe(1);
+    await copies.remember(publisher.daemonId, file.signedManifest);
     expect([...db.bodies.keys()][0]).toContain(publisher.daemonId);
     expect((await copies.list(publisher.daemonId)).value[0]?.itemIds).toEqual([item.itemId]);
     expect((await copies.item(publisher.daemonId, item.registryId, item.itemId)).value?.item).toEqual(item);
@@ -151,5 +152,61 @@ describe('saved registry copies', () => {
     expect((await copies.list(publisher.daemonId)).notice).toBe(COPY_UNAVAILABLE);
     expect(await copies.remove(publisher.daemonId)).toBe(COPY_UNAVAILABLE);
     expect(db.value).toEqual(previous);
+    expect((await copies.item(publisher.daemonId, item.registryId, item.itemId)).notice).toBe(COPY_UNAVAILABLE);
+  });
+
+  it('drops a malformed index and refuses repeated concurrent writes without exposing a partial copy', async () => {
+    const { publisher, copies, db } = await world();
+    db.value = 'partial';
+    expect((await copies.list(publisher.daemonId)).notice).toBe(COPY_DAMAGED);
+    db.commit = async () => false;
+    expect((await copies.list(publisher.daemonId)).notice).toBe(COPY_UNAVAILABLE);
+  });
+
+  it('evicts the oldest closed item to meet the per-registry bound, keeps its signed list, and protects an open item', async () => {
+    const publisher = await newIdentity();
+    const first = {
+      ...skillItem(publisher.daemonId),
+      skill: { files: [{ path: 'SKILL.md', content: 'a'.repeat(3000) }] },
+    };
+    const second = {
+      ...first,
+      itemId: `itm_${'b'.repeat(22)}`,
+      name: 'second',
+      skill: { files: [{ path: 'SKILL.md', content: 'b'.repeat(3000) }] },
+    };
+    const file = await signedFile(publisher, [first, second]);
+    const db = new MemorySavedCopyDatabase();
+    const copies = new SavedCopies(db, crypto, () => new Date(NOW), { total: 50_000, registry: 6500 });
+    expect((await copies.remember(publisher.daemonId, file.signedManifest, first)).kind).toBe('saved');
+    expect((await copies.remember(publisher.daemonId, file.signedManifest, second)).notice).toBe(COPY_FULL);
+    copies.closeItem(publisher.daemonId, first.registryId, first.itemId);
+    expect((await copies.remember(publisher.daemonId, file.signedManifest, second)).kind).toBe('saved');
+    expect(db.bodies.size).toBe(1);
+    expect((await copies.item(publisher.daemonId, first.registryId, first.itemId)).value).toBeUndefined();
+    expect((await copies.list(publisher.daemonId)).value[0]?.itemIds).toEqual([second.itemId]);
+  });
+
+  it('evicts by oldest unopened across publishers when the overall bound is reached', async () => {
+    const db = new MemorySavedCopyDatabase();
+    let tick = 0;
+    const copies = new SavedCopies(db, crypto, () => new Date(Date.parse(NOW) + tick++ * 60_000), {
+      total: 14000,
+      registry: 10000,
+    });
+    const publishers: string[] = [];
+    for (let n = 0; n < 4; n += 1) {
+      const identity = await newIdentity();
+      publishers.push(identity.daemonId);
+      const item = {
+        ...skillItem(identity.daemonId),
+        skill: { files: [{ path: 'SKILL.md', content: 'a'.repeat(3000) }] },
+      };
+      const file = await signedFile(identity, [item]);
+      expect((await copies.remember(identity.daemonId, file.signedManifest, item)).kind).toBe('saved');
+      copies.closeItem(identity.daemonId, item.registryId, item.itemId);
+    }
+    expect((await copies.list(publishers[0] ?? '')).value[0]?.itemIds).toEqual([]);
+    expect((await copies.list(publishers[3] ?? '')).value[0]?.itemIds.length).toBe(1);
   });
 });
