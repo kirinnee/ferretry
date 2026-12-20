@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { WorkUnitsReportSchema } from '../../../contract/index.ts';
+import { WorkUnitsReportSchema } from '../../../contract/work-units.ts';
 import { WorkUnitsRead } from '../../../daemon/lib/work/units-read.ts';
 import { workUnitsRoutes } from '../../../daemon/routes/work-units.ts';
 import { workTask } from '../../support/work.ts';

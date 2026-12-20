@@ -1,5 +1,6 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { type WorkUnitsReport, WorkUnitsReportSchema, formatTaskRef } from '../../contract/index.ts';
+import { formatTaskRef } from '../../contract/index.ts';
+import { type WorkUnitsReport, WorkUnitsReportSchema } from '../../contract/work-units.ts';
 import type { BoardOutput } from './ports.ts';
 
 const ref = (id: string): string => formatTaskRef({ id });

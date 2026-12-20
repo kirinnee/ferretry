@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { type WorkUnit, WorkUnitSchema, WorkUnitsReportSchema } from '../../../contract/index.ts';
+import { type WorkUnit, WorkUnitSchema, WorkUnitsReportSchema } from '../../../contract/work-units.ts';
 
 const unit: WorkUnit = {
   id: 'unit-F11693',

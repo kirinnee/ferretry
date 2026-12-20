@@ -14,8 +14,9 @@
  * Every function is total and deterministic: ties break by task id, so two reads of one board answer the same.
  */
 import { claimsClash, normaliseClaim } from '../board/clash-queue.ts';
-import type { BoardProjectId, CardStage, Task, TaskId, WorkUnit, WorkUnitLink } from '../../../contract/index.ts';
-import { factsOf, workUnitIdOf } from '../../../contract/index.ts';
+import type { BoardProjectId, CardStage, Task, TaskId } from '../../../contract/index.ts';
+import { factsOf } from '../../../contract/index.ts';
+import { type WorkUnit, type WorkUnitLink, workUnitIdOf } from '../../../contract/work-units.ts';
 
 /** The stages a task stands in once it is shaped and not finished: ready or running, built or proving, or stalled for room. */
 const LIVE_STAGES: ReadonlySet<CardStage> = new Set<CardStage>(['plans', 'work', 'built', 'proven', 'stalled']);

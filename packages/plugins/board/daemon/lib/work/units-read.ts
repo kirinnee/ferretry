@@ -3,7 +3,8 @@
  * A read: it writes nothing, so looking at the units never changes them. The board is read the way every whole-board derivation reads
  * it (`openWorking`: the open tasks and what they name), so a wait on a task that closed a moment ago still resolves.
  */
-import type { Task, WorkUnitsReport } from '../../../contract/index.ts';
+import type { Task } from '../../../contract/index.ts';
+import type { WorkUnitsReport } from '../../../contract/work-units.ts';
 import { deriveUnits, unitTasksOf } from './units.ts';
 
 export interface WorkUnitsPorts {
