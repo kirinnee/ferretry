@@ -50,7 +50,10 @@ test('R5: registered CLI previews a verified lead replacement of disjoint work t
     lanes: ports.lanes,
     machineId: () => MACHINE,
     now: () => JOIN_AT,
-    running: async () => new Set(),
+    running: async () => new Set(['reviewer']),
+    roundRoles: () => [
+      { liveRoles: async () => [{ task: 'F1', ferret: 'reviewer', project: store.cards.get('F1')!.projectId }] },
+    ],
     standing: (caller, task) => service.standing(caller, task),
   });
   const handler = workJoinRoutes(read)[route];
@@ -69,6 +72,12 @@ test('R5: registered CLI previews a verified lead replacement of disjoint work t
     },
   });
   expect(result.code).toBe(0);
-  expect(JSON.parse(result.out).invalidations[0]).toMatchObject({ task: 'F1', by: 'F3', source: 'lead' });
+  expect(JSON.parse(result.out).invalidations[0]).toMatchObject({
+    task: 'F1',
+    by: 'F3',
+    source: 'lead',
+    running: true,
+  });
+  expect(JSON.parse(result.out).approval).toBe('owner');
   expect(store.cards.get('F1')?.work?.stage).toBe('work');
 });

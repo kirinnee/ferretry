@@ -104,3 +104,54 @@ describe('async canonical W3 projection on a no-write snapshot', () => {
     expect(view.positions.get('example/second#3')?.train).toBe('train-2');
   });
 });
+
+test.each([false, true])(
+  'r2 R1: a release absorbs conflict without losing the release gate (reverse=%s)',
+  async reverse => {
+    const { dependencyStatus, BoardIndex } = await import('../../../daemon/lib/board/graph.ts');
+    const { convergeWaits } = await import('../../../daemon/lib/board/converge-waits.ts');
+    const { CardSchema } = await import('../../../contract/index.ts');
+    const { MACHINE } = await import('../../support/board.ts');
+    const rows = [
+      { task: { id: 'F1' }, until: 'released' },
+      { task: { id: 'F3' }, until: 'conflict' },
+    ];
+    const tasks = [
+      joinGreen('F1'),
+      joinGreen('F2', { projectId: OTHER_PROJECT, files: ['other'], dependsOn: reverse ? rows.reverse() : rows }),
+      joinGreen('F3'),
+    ];
+    const snapshots: import('../../../contract/index.ts').Task[][] = [];
+    const report = await joinReader(tasks, async (board, at) => {
+      if (board.index.get({ id: 'F3' })) snapshots.push([...board.index.cards]);
+      return joinTrainsOf(board, at);
+    }).read('F3', ['F1'], 'new goal', { kind: 'owner' });
+    expect(report.refused).toEqual([]);
+    expect(report.trains.some(move => move.pr === 'example/work#2' && move.after !== null)).toBe(false);
+    expect(snapshots[0]?.find(task => task.id === 'F2')?.dependsOn).toEqual([
+      { task: { id: 'F3' }, until: 'released' },
+    ]);
+    const base = joinGreen('F3');
+    const merged = CardSchema.parse({
+      ...base,
+      work: { ...base.work, stage: 'built', milestones: { builtAt: JOIN_AT } },
+      links: {
+        ...base.links,
+        prs: base.links.prs.map(pr => ({ ...pr, state: 'merged', mergedAt: JOIN_AT, mergeSha: 'a'.repeat(40) })),
+      },
+    });
+    const release = { task: { id: 'F3' }, until: 'released' },
+      conflict = { task: { id: 'F3' }, until: 'conflict' };
+    const index = new BoardIndex([merged], MACHINE),
+      lanes = joinBoard([merged]).laneSets;
+    expect(dependencyStatus(release, index, lanes)).toBe('open');
+    expect(dependencyStatus(conflict, index, lanes)).toBe('freed');
+    const kept = reverse ? convergeWaits(conflict, release, merged) : convergeWaits(release, conflict, merged);
+    expect(kept).toEqual([release]);
+    expect(dependencyStatus(kept[0]!, index, lanes)).toBe('open');
+    const waiter = joinGreen('F2', { projectId: OTHER_PROJECT, files: ['other'], dependsOn: [...kept] });
+    expect((await joinTrainsOf(joinBoard([waiter, merged]), JOIN_AT)).positions.has('example/work#2')).toBe(false);
+    merged.links.prs[0]!.releasedIn = { version: '1.0.0', tag: 'v1.0.0', at: JOIN_AT };
+    expect((await joinTrainsOf(joinBoard([waiter, merged]), JOIN_AT)).positions.has('example/work#2')).toBe(true);
+  },
+);

@@ -87,6 +87,7 @@ export const joinReader = (tasks: readonly Task[], trains: JoinTrains = noJoinTr
   new WorkJoinRead({
     board: async () => joinBoard(tasks),
     running: async () => new Set(),
+    roles: async () => [],
     now: () => JOIN_AT,
     standing: async () => 'owner',
     trains,

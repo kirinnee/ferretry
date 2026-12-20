@@ -1,5 +1,5 @@
 /** W4: simulate a shaped intent on a full board copy, then diff the canonical rules' answers. */
-import type { TaskId, WorkBlock } from '../../../contract/index.ts';
+import type { RoundRole, TaskId, WorkBlock } from '../../../contract/index.ts';
 import type {
   WorkJoinImpact,
   WorkJoinInvalidation,
@@ -12,6 +12,7 @@ import { type BoardIndex, type LaneSets } from '../board/graph.ts';
 import { copyBoard, joinCycles, joinQueue, joinWaits, retarget } from './join-copy.ts';
 import { joinFinished, joinMembers, joinPlacement } from './join-shaping.ts';
 import { deriveUnits, unitTasksOf } from './units.ts';
+import { occupancyOf } from './occupancy.ts';
 
 export interface JoinBoard {
   readonly index: BoardIndex;
@@ -31,6 +32,7 @@ export interface JoinInput {
   readonly intent: TaskId;
   readonly board: JoinBoard;
   readonly running: ReadonlySet<string>;
+  readonly roles?: readonly RoundRole[];
   readonly replaces: readonly WorkJoinReplacement[];
   readonly now: string;
 }
@@ -79,6 +81,7 @@ export async function joinIntent(input: JoinInput, trains: JoinTrains): Promise<
   const before = copyBoard(board, old);
   const units = deriveUnits(unitTasksOf(old.filter(task => board.unitIds.has(task.id))));
   const invalidations: WorkJoinInvalidation[] = [];
+  const held = new Set(occupancyOf(board.index.cards, input.roles ?? [], input.running).map(row => row.task));
   for (const mark of input.replaces) {
     const victim = before.index.get({ id: mark.task });
     const author = board.index.get({ id: mark.by });
@@ -109,23 +112,23 @@ export async function joinIntent(input: JoinInput, trains: JoinTrains): Promise<
       ...mark,
       reason: mark.reason.trim(),
       unit: unit.id,
-      running: unit.tasks.some(id => {
-        const task = before.index.get({ id });
-        return task?.assignee != null && input.running.has(task.assignee);
-      }),
+      running: unit.tasks.some(id => held.has(id)),
     });
   }
   const removed = new Set(invalidations.map(item => item.task));
   const changed = new Set(members);
+  const retargeted = board.index.cards
+    .filter(task => !removed.has(task.id))
+    .map(task => {
+      if (task.dependsOn.some(row => board.index.isLocal(row.task) && removed.has(row.task.id))) changed.add(task.id);
+      return retarget(task, invalidations, board);
+    });
   let after = copyBoard(
     board,
-    board.index.cards
-      .filter(task => !removed.has(task.id))
-      .map(task => {
-        if (task.dependsOn.some(row => board.index.isLocal(row.task) && removed.has(row.task.id))) changed.add(task.id);
-        return retarget(task, invalidations, board);
-      }),
+    retargeted.map(row => row.task),
   );
+  const convergenceRefused = retargeted.flatMap(row => row.refused);
+  if (convergenceRefused.length > 0) return { ...result, refused: convergenceRefused };
   const refused = joinCycles(after, changed);
   if (refused.length > 0) return { ...result, refused };
   const queued = joinQueue(after, before, input.now);

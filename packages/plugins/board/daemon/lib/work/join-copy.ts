@@ -15,19 +15,48 @@ export const copyBoard = (board: JoinBoard, cards: readonly Task[]): JoinBoard =
   index: new BoardIndex(cards, board.index.machineId),
 });
 
+/** Re-ask the canonical implication rule after each absorption: a third condition can absorb both previous ones. */
+const collapseWaits = (rows: BoardDependency[], target: Task | undefined): readonly BoardDependency[] => {
+  for (let i = 0; i < rows.length; i += 1)
+    for (let j = i + 1; j < rows.length; j += 1) {
+      const joined = convergeWaits(rows[i]!, rows[j]!, target);
+      if (joined.length === 1) {
+        rows[i] = joined[0]!;
+        rows.splice(j, 1);
+        return collapseWaits(rows, target);
+      }
+    }
+  return rows.sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
+};
+
 /** Normalize only local references. A remote task with the same id is a different target. */
-export function retarget(task: Task, marks: readonly WorkJoinInvalidation[], board: JoinBoard): Task {
+export function retarget(
+  task: Task,
+  marks: readonly WorkJoinInvalidation[],
+  board: JoinBoard,
+): { task: Task; refused: WorkJoinImpact['refused'] } {
   if (!task.dependsOn.some(row => board.index.isLocal(row.task) && marks.some(mark => mark.task === row.task.id)))
-    return task;
-  const rows = new Map<string, BoardDependency>();
+    return { task, refused: [] };
+  const rows = new Map<string, BoardDependency[]>();
   for (const row of task.dependsOn) {
     const mark = board.index.isLocal(row.task) ? marks.find(item => item.task === row.task.id) : undefined;
     const next = board.index.isLocal(row.task) ? { ...row, task: { id: mark?.by ?? row.task.id } } : row;
     const key = `${next.task.machineId ?? board.index.machineId}:${next.task.id}`;
-    const previous = rows.get(key);
-    rows.set(key, previous === undefined ? next : convergeWaits(previous, next));
+    rows.set(key, [...(rows.get(key) ?? []), next]);
   }
-  return { ...task, dependsOn: [...rows.values()] };
+  const refused: WorkJoinImpact['refused'] = [];
+  const dependsOn = [...rows.values()].flatMap(group => {
+    const target = group[0]!.task;
+    const kept = collapseWaits(group, board.index.get(target));
+    if (kept.length > 1)
+      refused.push({
+        task: task.id,
+        reason: 'refused',
+        message: `${kept.length === 2 ? 'two' : String(kept.length)} independent conditions on ${target.id}; resolve them before replacing`,
+      });
+    return kept;
+  });
+  return { task: { ...task, dependsOn }, refused };
 }
 
 /** The canonical whole-graph cycle rule, including spec-stage/cross-project/derived-freed/recorded holds. */

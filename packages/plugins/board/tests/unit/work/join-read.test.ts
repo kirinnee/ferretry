@@ -30,6 +30,7 @@ describe('join readiness and trusted replacement sources', () => {
       const reader = new WorkJoinRead({
         board: async () => joinBoard(tasks),
         running: async () => new Set(['worker']),
+        roles: async () => [],
         now: () => JOIN_AT,
         trains: noJoinTrains,
         standing: async () => standing,
@@ -58,6 +59,7 @@ describe('join readiness and trusted replacement sources', () => {
       const reader = new WorkJoinRead({
         board: async () => joinBoard(tasks),
         running: async () => new Set(),
+        roles: async () => [],
         now: () => JOIN_AT,
         trains: noJoinTrains,
         standing: async () => standing,

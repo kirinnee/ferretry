@@ -1,5 +1,5 @@
 /** W4 composition: the existing indexed board read and roster feed a pure join preview. */
-import type { Task, TaskId } from '../contract/index.ts';
+import { RoundRoleSchema, type RoundRolesSource, type Task, type TaskId } from '../contract/index.ts';
 import type { BoardCaller, BoardStanding } from './lib/board/authority.ts';
 import type { BoardStore, LaneSetSource } from './lib/board/ports.ts';
 import { BoardIndex, type LaneSets } from './lib/board/graph.ts';
@@ -16,6 +16,7 @@ interface WorkJoinNeeds {
   readonly standing: (caller: BoardCaller, task: Task) => Promise<BoardStanding>;
   readonly machineId: () => string | undefined;
   readonly running: () => Promise<ReadonlySet<string>>;
+  readonly roundRoles: () => readonly RoundRolesSource[];
   readonly now: () => string;
   readonly trains?: JoinTrains;
 }
@@ -53,6 +54,12 @@ export const workJoinRead = (needs: WorkJoinNeeds): WorkJoinRead =>
       };
     },
     running: needs.running,
+    roles: async live => {
+      const rows = [];
+      for (const source of needs.roundRoles())
+        for (const row of await source.liveRoles(live)) rows.push(RoundRoleSchema.parse(row));
+      return rows;
+    },
     standing: needs.standing,
     now: needs.now,
     trains: needs.trains ?? joinTrainsOf,
