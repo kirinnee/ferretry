@@ -9,6 +9,8 @@ import {
   INPUT_PROMPT_MAX_LENGTH,
   InputSubmitModeSchema,
   SecretNameSchema,
+  ScopeIdSchema,
+  SecretScopeSchema,
   SurfaceKeySchema,
 } from '@ferretry/core-vault/contract';
 
@@ -248,7 +250,21 @@ export type CopyRouteFrom = z.infer<typeof CopyRouteFromSchema>;
 export const CopyRouteToSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('terminal'), program: ProgramSchema }),
   z.strictObject({ kind: z.literal('browser'), origin: OriginSchema }),
-  z.strictObject({ kind: z.literal('secret'), name: SecretStoreNameSchema }),
+  z
+    .strictObject({
+      kind: z.literal('secret'),
+      name: SecretStoreNameSchema,
+      /** Absent is the MACHINE: a rule never covers a place it does not name (a project or one ferret, with its id). */
+      scope: z.enum(['project', 'ferret']).optional(),
+      scopeId: ScopeIdSchema.optional(),
+    })
+    .superRefine((to, context) => {
+      if ((to.scope === undefined) !== (to.scopeId === undefined))
+        context.addIssue({
+          code: 'custom',
+          message: 'a project or ferret rule names its id; a machine rule names neither',
+        });
+    }),
 ]);
 export type CopyRouteTo = z.infer<typeof CopyRouteToSchema>;
 
@@ -411,7 +427,7 @@ export const pasteToWords = (to: CopyRouteTo): string =>
     ? `${to.program} in a terminal`
     : to.kind === 'browser'
       ? `a field on ${to.origin}`
-      : `the secret ${to.name}`;
+      : `the secret ${to.name}${to.scope === undefined ? '' : to.scope === 'project' ? ` in project ${to.scopeId ?? ''}` : ` for ferret ${to.scopeId ?? ''}`}`;
 
 /** Who a paste rule covers: any ferret, or one session. */
 const pasteWhoWords = (sessionId: string | undefined): string =>
@@ -690,7 +706,13 @@ export const SecurePasteInputSchema = z.strictObject({
         if ((to.ref === undefined) === (to.selector === undefined))
           context.addIssue({ code: 'custom', message: 'name the field by ref or by selector, exactly one' });
       }),
-    z.strictObject({ kind: z.literal('secret'), name: SecretNameSchema }),
+    z.strictObject({
+      kind: z.literal('secret'),
+      /** Absent: the name suggested from where the copy came from (`suggestedSecretName`); a command copy has none. */
+      name: SecretNameSchema.optional(),
+      /** Absent: the ferret's project if it has one, else the machine. Which project is never the ferret's word. */
+      scope: SecretScopeSchema.optional(),
+    }),
   ]),
   /** What the paste is for, shown to the owner as the agent's words. */
   prompt: z.string().trim().min(1).max(INPUT_PROMPT_MAX_LENGTH),

@@ -418,7 +418,7 @@ export class InputRequestService {
         seen.reason === 'target_gone' ? 'not_found' : 'bad_request',
         seen.reason === 'target_gone'
           ? `there is no ${target.kind} named ${target.key} in this session, or a field you named is not on it`
-          : 'that target cannot take an input request',
+          : (seen.sentence ?? 'that target cannot take an input request'),
       );
     }
     // A place that took three refused codes in ten minutes is asked for NOTHING until the window ends: every raise at it
@@ -2089,6 +2089,10 @@ export class InputRequestService {
             actor: by,
             name: seen.facts.name,
             replaced: seen.facts.exists,
+            ...(seen.facts.scope === undefined || seen.facts.scopeId === undefined
+              ? {}
+              : { scope: seen.facts.scope, scopeId: seen.facts.scopeId }),
+            ...(request.source?.from.origin === undefined ? {} : { from: hostOf(request.source.from.origin) }),
             ...(uncertain ? { uncertain: true as const } : {}),
           })
           .catch(() => undefined);
@@ -3254,7 +3258,10 @@ function riskOf(
   if (facts.kind === 'secret')
     return facts.exists
       ? { level: 'amber', reason: 'This replaces the value the secret holds now; the old value is gone for good.' }
-      : { level: 'green', reason: 'Saved encrypted on this machine; ferrets can use it by name and never read it.' };
+      : {
+          level: 'green',
+          reason: `Saved encrypted${scopeWords(facts)}; ferrets can use it by name and never read it.`,
+        };
   if (facts.kind === 'page') return pageRiskOf(field, facts, seen.steered);
   if (sensitivity === 'private') return { level: 'amber', reason: PRIVATE_FLAG };
   // A code may echo, so the echo checks are skipped, but WHO reads it is checked first: "the ferret never sees it" is
@@ -3427,6 +3434,15 @@ function auditDetail(request: InputRequest): InputAuditDetail {
 
 const PASTE_TITLE = 'Wants to paste a secure copy';
 
+/** Where a secret applies, as the card and the agenda say it: a machine save says so too. */
+function scopeWords(facts: Extract<InputTargetFacts, { readonly kind: 'secret' }>): string {
+  return facts.scope === undefined
+    ? ' on this machine'
+    : facts.scope === 'project'
+      ? ` in project ${facts.scopeId ?? ''}`
+      : ' for this ferret only';
+}
+
 /** A paste's ask: what is pasted and where it came from, in the daemon's words. There is nothing to type. */
 function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
   const from = copy.from.origin ?? copy.from.path ?? copy.from.program ?? copy.from.kind;
@@ -3434,7 +3450,7 @@ function pasteAskOf(copy: CopyMeta, facts: InputTargetFacts): string {
     facts.kind === 'terminal'
       ? 'the terminal'
       : facts.kind === 'secret'
-        ? `the secret ${facts.name}${facts.exists ? ', replacing its value' : ''}`
+        ? `the secret ${facts.name}${scopeWords(facts)}${facts.exists ? ', replacing its value' : ''}`
         : `a field on ${hostOf(facts.origin)}`;
   return `Allow pasting ${copy.handle} (${String(copy.length)} characters from ${from}) into ${into}. You type nothing.`;
 }

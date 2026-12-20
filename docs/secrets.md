@@ -93,6 +93,11 @@ fy secret rm STRIPE_KEY --project <project-id>
   worked out: a ferret with no project, an unfiled one, a malformed project id or a project Ferrets cannot name reaches its
   own ferret scope and the machine's, in the listing exactly as in a lookup. A stored key is also refused before a limit is
   read on every by-name door (the kernel resolver's `mayGoTo`, the minted exchange).
+- **A secure copy can be saved at a scope.** `secure.paste` with `to: { kind: "secret", scope }` asks the owner to save
+  the copy into the ferret's own project or the ferret itself (`docs/secure-copy.md` › Into the secret store); the ferret never
+  sees the value and never names the project. Only the owner's Allow writes it, and it is filed under the scoped key.
+  **A key saved from a page starts with its source host as its only host** (`Per-secret limits`, below) is the next slice
+  (W2-4a2): the limits exist, but this save does not write one yet.
 - **Audit.** A value that applied from a narrower scope than the machine is written to the security log by name and scope
   (`secrets.used` with `detail.scope`; `secrets.changed` for a scoped put and Keep, `detail.action` `put` / `keep`); a scoped
   delete's subject is the scoped key. Never a value.

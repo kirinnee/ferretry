@@ -143,7 +143,14 @@ export default implementDaemon(manifest, {
       const state = ferretStates.get(ferret);
       return state === 'stopped' || state === 'gone';
     };
-    const inputs = buildInputs(ctx, { values, redact, secretStore, ferretEnded });
+    // The project a ferret was started in, asked of Ferrets (which stamped it) and of nobody else. Absent, unavailable or
+    // throwing: no project, so the caller reaches the machine's secrets only (docs/secrets.md › Scopes).
+    const projectOf = async (ferret: string): Promise<string | undefined> => {
+      if (ctx.hooks.declaredProvider(SecretScopes, 'ferrets') === undefined) return undefined;
+      const provider = ctx.hooks.provider(SecretScopes, 'ferrets');
+      return provider === 'unavailable' ? undefined : await provider.projectOf(ferret);
+    };
+    const inputs = buildInputs(ctx, { values, redact, secretStore, ferretEnded, projectOf });
     // The operator's `secretEnvironment` recipes are `config/vault.yaml` (`VaultConfigFile`), read on every use so an
     // edit lands without a restart; the one adapter is both the recipe source and the listing's references, so the two
     // never disagree. GAP (for the lead): the fleet accounts' references (Accounts' and Logins' code) are not offered
@@ -222,13 +229,6 @@ export default implementDaemon(manifest, {
       }
     };
 
-    // The project a ferret was started in, asked of Ferrets (which stamped it) and of nobody else. Absent, unavailable or
-    // throwing: no project, so the caller reaches the machine's secrets only (docs/secrets.md › Scopes).
-    const projectOf = async (ferret: string): Promise<string | undefined> => {
-      if (ctx.hooks.declaredProvider(SecretScopes, 'ferrets') === undefined) return undefined;
-      const provider = ctx.hooks.provider(SecretScopes, 'ferrets');
-      return provider === 'unavailable' ? undefined : await provider.projectOf(ferret);
-    };
     const callerFor = async (ferret: string | undefined): Promise<SecretCaller> => await callerOf(ferret, projectOf);
     // A name that resolved from a narrower scope than the machine is written to the security log by NAME and SCOPE, never a value.
     const auditScope =

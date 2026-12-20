@@ -823,7 +823,7 @@ const TERMINAL_AND_BROWSER_TOOLS: readonly McpToolDefinition[] = [
         to: {
           type: 'object',
           description:
-            '{"kind":"terminal","name":"dev"}, {"kind":"browser","name":"app","ref":"e3"} or {"kind":"secret","name":"VERCEL_TOKEN"}',
+            '{"kind":"terminal","name":"dev"}, {"kind":"browser","name":"app","ref":"e3"} or {"kind":"secret","name":"VERCEL_TOKEN","scope":"project"} (scope: machine, project or ferret, default your project else the machine; name may be left out for a page copy of a known site)',
         },
         prompt: { type: 'string' },
       },

@@ -283,6 +283,22 @@ value comes from the copy (`InputRaise.source`), so the input, the daemon-observ
 ([secrets](secrets.md)), so a minted token outlives the copy and the ferret uses it as `${secret:VERCEL_TOKEN}`
 without ever reading it. It is the same input request, with the store as the destination:
 
+- **Where it lands: a scope.** `to` may carry `scope: "machine" | "project" | "ferret"`. Absent, the secret goes to the
+  ferret's **project** if it has one, else the machine. `project` is the project Ferrets stamped on the ferret when it
+  started (the Vault asks Ferrets; the ferret's words never name one), and a ferret outside any project that asks for it is
+  refused in words and nothing is raised. `ferret` is the caller's OWN id and nothing else, so a ferret in project A cannot
+  save into project B or into another ferret. A ferret secret ends with the ferret unless the owner taps **Keep**
+  ([secrets › Scopes](secrets.md#scopes-machine-project-ferret)); it is stored at the scoped key
+  (`project:<id>:NAME`, `ferret:<id>:NAME`) and its exists check and its write are on that key, so a machine `NAME` never
+  makes a project paste "replace". A paste rule names the PLACE as well as the name: `to.scope` and `to.scopeId` (absent: the machine). A rule matches only a
+  save to the same name, scope and id, so a rule approved when pastes went to the machine never covers a project or ferret
+  save (and the reverse): a save to a place no rule names raises the owner's request. Rules stay add-only at any scope.
+- **The name is a suggestion.** `name` is optional: left out, it comes from where the DAEMON saw the copy (the page's
+  host, never the ferret's words) through a small table (`platform.openai.com` → `OPENAI_API_KEY`, `vercel.com` →
+  `VERCEL_TOKEN`, `github.com` → `GITHUB_TOKEN`, …; `daemon/lib/secure-copy/suggested-names.ts`). A name the ferret gave wins
+  over the table's. A copy from a command has no host, so with no name there is nothing to suggest and the ferret is told to
+  name it. The machine checks the shape (`SecretNameSchema`) either way. GAP: the request does not yet offer an editable name or
+  a scope picker; the owner changes either by declining and having the ferret raise it again.
 - **Only a paste writes the store.** An ordinary input request naming the store is refused: the owner adds
   other secrets in Settings or with `fy secret set`.
 - **The daemon observes the store, never a value**: the name and whether it exists. A new name is green; an
@@ -301,7 +317,12 @@ without ever reading it. It is the same input request, with the store as the des
 - **Nothing is shown**, so there is no quarantine, and a rule naming the exact NAME pastes unasked, but only
   to ADD that secret: replacing a value the store holds now always waits for the owner.
 - **Audit**: `input.delivered` as for any paste, and `secrets.changed` with the name, `paste` or
-  `paste-replace`, the request and the rule if one allowed it; never the value. A write that was cut off is
+  `paste-replace`, the request, the scope and its id when it is not the machine, the host the copy came from, and the rule
+  if one allowed it; never the value. The tool's own record (`agent.tool`) names the secret, the scope asked and the host.
+- **A key from a page starts limited to that page's host. NOT BUILT YET: it is the next slice (W2-4a2).** The per-secret
+  limits are in this base (`config/vault-limits/<key>.yaml`, docs/secrets.md › Per-secret limits), but this save does not
+  write one yet: until W2-4a2 a pasted secret has no host limit, from a page or a command. The design writes
+  `hosts: [<source host>]` for the new secret in the same store turn as the value, as a narrowing. A write that was cut off is
   kept as `paste-uncertain` (outcome `failed`), because the store may hold the copy now.
 - **GAP: a replaced value stops being masked.** The live redactor masks what the store holds, so after a paste
   replaces a secret the OLD value (often still valid after minting a new token) is no longer masked in old

@@ -233,6 +233,29 @@ describe('PasteRuleService: matching a paste', () => {
     should(service.reserve('s1', GH_COPY, into('VERCEL_TOKEN'))).equal(rule.id);
   });
 
+  it('should never let a rule approved for the machine cover a project or a ferret save, nor the reverse', async () => {
+    const { service } = rules();
+    await service.load();
+    const machine = await service.create(OWNER, { from: GH, to: { kind: 'secret', name: 'VERCEL_TOKEN' } });
+    const at = (place: { scope?: 'project' | 'ferret'; scopeId?: string }) =>
+      ({ kind: 'secret', name: 'VERCEL_TOKEN', exists: false, ...place }) as InputTargetFacts;
+
+    should(service.reserve('s1', GH_COPY, at({ scope: 'project', scopeId: 'shop' }))).be.undefined();
+    should(service.reserve('s1', GH_COPY, at({ scope: 'ferret', scopeId: 's1' }))).be.undefined();
+    should(service.reserve('s1', GH_COPY, at({}))).equal(machine.id);
+    service.release(machine.id);
+    await service.revoke(OWNER, machine.id);
+
+    const shop = await service.create(OWNER, {
+      from: GH,
+      to: { kind: 'secret', name: 'VERCEL_TOKEN', scope: 'project', scopeId: 'shop' },
+    });
+    should(service.reserve('s1', GH_COPY, at({}))).be.undefined();
+    should(service.reserve('s1', GH_COPY, at({ scope: 'ferret', scopeId: 'shop' }))).be.undefined();
+    should(service.reserve('s1', GH_COPY, at({ scope: 'project', scopeId: 'other' }))).be.undefined();
+    should(service.reserve('s1', GH_COPY, at({ scope: 'project', scopeId: 'shop' }))).equal(shop.id);
+  });
+
   it("should hand out a counted rule's last use once, give it back on release, and drop the rule once spent", async () => {
     const { service, stored } = rules();
     await service.load();

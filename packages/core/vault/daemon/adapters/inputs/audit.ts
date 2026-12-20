@@ -77,6 +77,10 @@ export class InputGateAudit implements InputAudit {
         action: entry.uncertain === true ? 'paste-uncertain' : entry.replaced ? 'paste-replace' : 'paste',
         requestId: entry.requestId,
         session: entry.sessionId,
+        ...(entry.scope === undefined || entry.scopeId === undefined
+          ? {}
+          : { scope: entry.scope, scopeId: entry.scopeId }),
+        ...(entry.from === undefined ? {} : { from: entry.from }),
         ...(entry.actor.kind === 'rule' ? { by: 'rule', rule: entry.actor.ruleId } : {}),
       },
     });
