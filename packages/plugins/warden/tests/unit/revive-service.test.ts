@@ -97,6 +97,7 @@ const harness = (
     spendHeld?: (login: string) => string | undefined;
     ownerHold?: (id: string) => string | undefined;
     withoutGuard?: 'spend' | 'hold';
+    cutCommand?: () => { command: string } | undefined;
   } = {},
 ): Harness => {
   const leads: LeadRequest[] = [];
@@ -151,6 +152,7 @@ const harness = (
         }),
     ...(options.withoutGuard === 'spend' ? {} : { spendHeld: async (login: string) => options.spendHeld?.(login) }),
     ...(options.withoutGuard === 'hold' ? {} : { ownerHold: async (id: string) => options.ownerHold?.(id) }),
+    ...(options.cutCommand === undefined ? {} : { cutCommand: async () => options.cutCommand?.() }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -1204,5 +1206,25 @@ describe('the card a revived ferret carries on', () => {
     // Assert
     should([...result.revived]).eql(['a']);
     should(h.resumed[0]?.message).endWith('Re-read your last turn, then continue from where you stopped.');
+  });
+});
+
+describe('reporting an interrupted command on reboot revival', () => {
+  it('should add a proved command only to the revive message and omit a command it cannot read', async () => {
+    for (const readable of [true, false]) {
+      const h = rebootHarness(
+        { a: [gone()] },
+        {
+          cutCommand: () => {
+            if (!readable) throw new Error('transcript unreadable');
+            return { command: 'make the-project' };
+          },
+        },
+      );
+      await run(h, [rebootView('a')]);
+      should(h.resumed).have.length(1);
+      should(h.resumed[0]?.message.includes('it was cut off: make the-project')).equal(readable);
+      should(JSON.stringify([h.journal, h.emitted, h.notices])).not.containEql('make the-project');
+    }
   });
 });
