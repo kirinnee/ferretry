@@ -29,7 +29,12 @@ function disk() {
   const files = new Map<string, string>();
   const made: string[] = [];
   let key: TailsLinkKey | undefined;
-  const state = { keyError: undefined as Error | undefined, readError: false, paired: undefined as string | undefined };
+  const state = {
+    keyError: undefined as Error | undefined,
+    readError: false,
+    folderError: false,
+    paired: undefined as string | undefined,
+  };
   const fake = async (): Promise<TailsLinkKey> => {
     const pair = (await crypto.subtle.generateKey({ name: 'Ed25519' }, true, [
       'sign',
@@ -65,7 +70,10 @@ function disk() {
       return files.get(path);
     },
     write: async (path, text) => void files.set(path, text),
-    makeStateFolder: async path => void made.push(path),
+    makeStateFolder: async path => {
+      if (state.folderError) throw new Error('the state folder is not private');
+      made.push(path);
+    },
   };
   return { files: ports, saved: files, made, state, keyNow: () => key };
 }
@@ -253,6 +261,14 @@ describe('`fyd tails link`', () => {
     expect(await runTailsLink(ports(['WRONG', '--url', URL, '--fingerprint', rig.daemonId]))).toBe(64);
     expect(said.at(-1)).toContain('did not accept the code');
     expect(machine.saved.size).toBe(0);
+  });
+
+  test('says why when the state folder is not private, and builds no program', async () => {
+    const { ports, said, rig, machine, program } = await world();
+    machine.state.folderError = true;
+    expect(await runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId]))).toBe(64);
+    expect(said.at(-1)).toBe('the state folder is not private');
+    expect(program.built).toEqual([]);
   });
 
   test('pairs with a code, keeps what it needs to link again, then runs the Tail host linked to the daemon', async () => {
