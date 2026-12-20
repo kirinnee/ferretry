@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
 import { WardenLivenessMonitor, type LivenessTarget } from '../../daemon/lib/liveness-monitor.ts';
-import type { LivenessSample } from '../../daemon/lib/liveness.ts';
 import { liveGate } from '../../daemon/lib/stuck-gate.ts';
 import feature from '../../daemon/features/024-three-checks.feature.ts';
 
