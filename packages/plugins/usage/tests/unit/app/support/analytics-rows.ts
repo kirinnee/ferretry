@@ -30,7 +30,7 @@ export const rawRow = (overrides: Partial<AnalyticsRawSession> & { readonly id: 
   pricingModel: 'claude-opus-5-5',
   equivalentApiCostUsdMicros: 1_000_000,
   tokens: 1_000,
-  inputTokens: 800,
+  inputTokens: 700,
   outputTokens: 200,
   cachedInputTokens: 100,
   cacheWriteInputTokens: 0,

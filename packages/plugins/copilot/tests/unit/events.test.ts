@@ -11,6 +11,31 @@ import {
 
 const fixture = async () => decodeEvents(await readFile(new URL('../fixtures/events.jsonl', import.meta.url), 'utf8'));
 
+test('pinned Copilot 1.0.121 calls keep 102 uncached input beside 15,808 cache reads', async () => {
+  const events = decodeEvents(
+    await readFile(new URL('../fixtures/events-1.0.121-usage.jsonl', import.meta.url), 'utf8'),
+  );
+  expect(eventUsage(events)).toMatchObject([
+    { turn: 1, inputTokens: 15_843, outputTokens: 49, cacheReadTokens: 0 },
+    { turn: 2, inputTokens: 102, outputTokens: 8, cacheReadTokens: 15_808, cacheWriteTokens: 0 },
+  ]);
+});
+
+test('a resumed file reads both usage formats, skipping malformed nested records without moving earlier turns', () => {
+  const data = { inputTokens: 1200, outputTokens: 50, cacheReadTokens: 900, cacheWriteTokens: 100 };
+  const source = [
+    wire('legacy', 'assistant.usage', data),
+    ...[undefined, null, [], 'invalid', {}, { inputTokens: -1, outputTokens: 5 }, { inputTokens: 1 }].map(
+      (usage, index) => wire(`bad-${index}`, 'session.usage_record', { usage }),
+    ),
+    wire('modern', 'session.usage_record', { usage: data }),
+  ].join('\n');
+  expect(eventUsage(decodeEvents(source))).toMatchObject([
+    { turn: 1, inputTokens: 200, cacheReadTokens: 900, cacheWriteTokens: 100 },
+    { turn: 2, inputTokens: 200, cacheReadTokens: 900, cacheWriteTokens: 100 },
+  ]);
+});
+
 test('a half-written last line, a non-JSON line and a repeated id never become events', async () => {
   const events = await fixture();
   expect(events.map(event => event.id)).toEqual(['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'e8', 'e9', 'e10']);
@@ -42,8 +67,7 @@ test('usage is one turn per well-formed assistant.usage event, numbered in order
     {
       turn: 1,
       model: 'claude-sonnet-5.5',
-      // GROSS, as Copilot reports it: the 1200 still includes the 900 read from cache (the analytics fold reads it so).
-      inputTokens: 1200,
+      inputTokens: 300, // 1,200 sent in all, 900 of them read from the cache: ONE meaning, uncached only
       outputTokens: 40,
       cacheReadTokens: 900,
       cacheWriteTokens: 0,
@@ -71,7 +95,7 @@ test('1.0.121: each session.usage_record is one turn (real capture; the file has
       turn: 2,
       at: '2026-12-17T04:36:18.677Z',
       model: 'glm-4.7',
-      inputTokens: 15910,
+      inputTokens: 102, // 15,910 sent in all, 15,808 of them read from the cache
       outputTokens: 8,
       cacheReadTokens: 15808,
       cacheWriteTokens: 0,
@@ -150,21 +174,18 @@ test('records with negative, non-finite or missing figures are skipped one by on
   expect(usage({ inputTokens: 1, outputTokens: 2 })).toEqual([[1, 2]]);
 });
 
-test('input is GROSS, as reported: the real capture keeps cache reads and writes as subsets of it', async () => {
-  const turn = (data: unknown) => eventUsage(decodeEvents(usageLine('a', 'assistant.usage', data)))[0];
-  expect(turn({ inputTokens: 100, outputTokens: 1, cacheReadTokens: 60, cacheWriteTokens: 30 })).toMatchObject({
-    inputTokens: 100,
-    cacheReadTokens: 60,
-    cacheWriteTokens: 30,
-  });
-  expect(turn({ inputTokens: 20, outputTokens: 1 })?.inputTokens).toBe(20);
-  // The analytics turn fold (usage plugin, `foldTurnUsage`) refuses a turn whose cache reads and writes exceed its input
-  // as "ambiguous token accounting". This is that predicate, held on the real second call (cache 15808, input 15910).
-  const real = eventUsage(
-    decodeEvents(await readFile(new URL('../fixtures/events-1.0.121-usage.jsonl', import.meta.url), 'utf8')),
-  );
-  for (const call of real)
-    expect((call.cacheReadTokens ?? 0) + (call.cacheWriteTokens ?? 0)).toBeLessThanOrEqual(call.inputTokens);
+test('a reported input that includes the cache has the cache subtracted in both formats, never below zero', () => {
+  const turn = (type: string, data: unknown) => eventUsage(decodeEvents(usageLine('a', type, data)))[0];
+  for (const [type, wrap] of [
+    ['assistant.usage', (data: unknown) => data],
+    ['session.usage_record', (data: unknown) => ({ usage: data })],
+  ] as const) {
+    expect(
+      turn(type, wrap({ inputTokens: 1000, outputTokens: 5, cacheReadTokens: 600, cacheWriteTokens: 250 })),
+    ).toMatchObject({ inputTokens: 150, cacheReadTokens: 600, cacheWriteTokens: 250 });
+    expect(turn(type, wrap({ inputTokens: 100, outputTokens: 5, cacheReadTokens: 900 }))?.inputTokens).toBe(0);
+    expect(turn(type, wrap({ inputTokens: 20, outputTokens: 1 }))?.inputTokens).toBe(20);
+  }
 });
 
 test('the session folder and title come from the start and title events, the update time from the last event', async () => {
