@@ -89,15 +89,21 @@ export class HeldPipes implements HeldPipesApi {
     return err('not-started');
   }
 
-  reattach(ferret: FerretId, generation: string, offset: number): Promise<Result<HeldPipe | undefined, 'writer-busy'>> {
+  reattach(
+    ferret: FerretId,
+    at: Parameters<HeldPipesApi['reattach']>[1],
+  ): Promise<Result<HeldPipe | undefined, 'writer-busy'>> {
+    const offset = at === 'start' ? 0 : at.offset;
     if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError('invalid held-pipe offset');
     return this.#serial(ferret, async () => {
-      if ((await this.files.current(ferret)) !== generation) return ok(undefined);
+      const generation = await this.files.current(ferret);
+      if (generation === undefined || (at !== 'start' && generation !== at.generation)) return ok(undefined);
       const name = `${ferret}/${generation}`;
       const pid = await this.files.number(name, HELD_FILES.pid);
       const start = await this.files.number(name, HELD_FILES.start);
       const pane = await this.#pane(ferret, generation);
       if (pid === undefined || start === undefined || !(await this.files.hasPipe(name))) return ok(undefined);
+      if (at === 'start' && (await this.proof.startOf(pid)) !== start) return ok(undefined);
       const child = await this.#child(ferret, generation, pid, start, pane, offset);
       return child === undefined ? err('writer-busy') : ok(child);
     });

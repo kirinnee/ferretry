@@ -100,7 +100,7 @@ export async function heldWorld(
 }
 export async function reattached(w: Held, generation: string, offset: number): Promise<HeldPipe> {
   return await waitForValue(async () => {
-    const result = await w.pipes.reattach(w.ferret, generation, offset);
+    const result = await w.pipes.reattach(w.ferret, { generation, offset });
     if (!result.ok) return undefined;
     if (result.value === undefined) throw new Error('no held generation');
     return result.value;

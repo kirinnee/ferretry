@@ -11,6 +11,10 @@ files live in `<state>/terminals/held-pipes/<ferret>/<generation>/`. Each launch
 Arguments must contain no secrets: process lists expose them. Executable lookup resolves argv's first word before launch;
 the child shell executes quoted argv, so reserved words and assignment-like names never become shell syntax.
 
+A caller without a saved generation can use reattach(ferret, 'start') to discover a persisted, proved-live launch and replay
+its records from zero; it must be idempotent by run. Strict { generation, offset } resume never crosses generations. Discovery
+uses the same proof and single-writer lock and never launches or guesses when proof is unavailable.
+
 The pane shell records its generation and exact pane id. Its child records its own pid and Linux start ticks before executing
 the agent. A daemon killed after pane startup therefore leaves recoverable identity without a later daemon write. Missing or
 malformed proc proof never proves a process live; a readable live incarnation takes precedence over an exit file. A surviving

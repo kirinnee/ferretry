@@ -104,9 +104,9 @@ test('unreadable output never yields a writable reattachment', async () => {
     () => Bun.spawnSync(['flock', '-n', join(w.folder(pipe.generation), 'lock'), 'true']).exitCode === 0,
     'old writer released',
   );
-  const result = await w.pipes.reattach(w.ferret, pipe.generation, 0);
+  const result = await w.pipes.reattach(w.ferret, { generation: pipe.generation, offset: 0 });
   expect(result).toEqual({ ok: false, error: 'writer-busy' });
-  expect(() => w.pipes.reattach(w.ferret, pipe.generation, -1)).toThrow('offset');
+  expect(() => w.pipes.reattach(w.ferret, { generation: pipe.generation, offset: -1 })).toThrow('offset');
   expect(await w.pipes.alive(w.ferret)).toBe(true);
 });
 test('kill requests terminate the owned agent without fabricating an exit', async () => {

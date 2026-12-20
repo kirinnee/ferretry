@@ -27,7 +27,7 @@ const service = new HeldPipes(
 );
 let pipe: HeldPipe | undefined;
 for (;;) {
-  const result = await service.reattach(ferret, generation, 0);
+  const result = await service.reattach(ferret, { generation, offset: 0 });
   if (result.ok) {
     pipe = result.value;
     break;

@@ -57,11 +57,16 @@ export interface HeldPipesApi {
   /** Starts the child. Refused when this ferret already holds a live one. */
   launch(launch: HeldPipeLaunch): Promise<Result<HeldPipe, HeldPipeRefusal>>;
   /**
-   * Finds this ferret's held child again after the daemon (or the caller) restarted, and follows its output from `offset`.
-   * A missing or different generation is ok(undefined). A live writer holding the lock is err('writer-busy').
+   * Resume a saved generation/offset strictly; a missing or different generation is ok(undefined).
+   * 'start' is discovery only for a caller with no saved generation. It requires live proof and replays the run from
+   * its beginning, so the caller must be idempotent by run. It never launches or guesses a generation.
+   * A live writer holding the lock is err('writer-busy') on either path.
    * A child that exited while detached still exposes its remaining records and recorded status.
    */
-  reattach(ferret: FerretId, generation: string, offset: number): Promise<Result<HeldPipe | undefined, 'writer-busy'>>;
+  reattach(
+    ferret: FerretId,
+    at: 'start' | { readonly generation: string; readonly offset: number },
+  ): Promise<Result<HeldPipe | undefined, 'writer-busy'>>;
   /** Whether the ferret has a held child that has not ended. Read only. */
   alive(ferret: FerretId): Promise<boolean>;
 }

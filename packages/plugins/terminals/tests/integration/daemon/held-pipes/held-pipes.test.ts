@@ -84,7 +84,7 @@ describe('generation-owned pane pipes', () => {
     );
     let next: HeldPipe | undefined;
     await waitFor(async () => {
-      const result = await service.reattach(w.ferret, first.generation, before.offset);
+      const result = await service.reattach(w.ferret, { generation: first.generation, offset: before.offset });
       if (result.ok) next = result.value;
       return next !== undefined;
     }, 'new daemon writer');
@@ -130,7 +130,10 @@ describe('generation-owned pane pipes', () => {
   test('refuses a competing writer before a send and later takes large messages whole', async () => {
     const w = await world();
     const first = await launch(w);
-    expect(await w.pipes.reattach(w.ferret, first.generation, 0)).toEqual({ ok: false, error: 'writer-busy' });
+    expect(await w.pipes.reattach(w.ferret, { generation: first.generation, offset: 0 })).toEqual({
+      ok: false,
+      error: 'writer-busy',
+    });
     first.detach();
     const next = await resume(w, first, 0);
     const lines = new Lines(next);
@@ -183,7 +186,10 @@ describe('generation-owned pane pipes', () => {
     await waitFor(async () => !(await w.pipes.alive(w.ferret)), 'first pane ended');
     const second = await launch(w);
     expect(second.generation).not.toBe(first.generation);
-    expect(await w.pipes.reattach(w.ferret, first.generation, 10)).toEqual({ ok: true, value: undefined });
+    expect(await w.pipes.reattach(w.ferret, { generation: first.generation, offset: 10 })).toEqual({
+      ok: true,
+      value: undefined,
+    });
     await first.stop();
     const lines = new Lines(second);
     send(second, { id: 5 });
@@ -195,9 +201,15 @@ describe('generation-owned pane pipes', () => {
     first.detach();
     const input = join(w.folder(first.generation), 'in');
     await rm(input);
-    expect(await w.pipes.reattach(w.ferret, first.generation, 0)).toEqual({ ok: true, value: undefined });
+    expect(await w.pipes.reattach(w.ferret, { generation: first.generation, offset: 0 })).toEqual({
+      ok: true,
+      value: undefined,
+    });
     await writeFile(input, 'invented ordinary file');
-    expect(await w.pipes.reattach(w.ferret, first.generation, 0)).toEqual({ ok: true, value: undefined });
+    expect(await w.pipes.reattach(w.ferret, { generation: first.generation, offset: 0 })).toEqual({
+      ok: true,
+      value: undefined,
+    });
   });
   test('reports an oversized record with its range and keeps reading afterwards', async () => {
     const w = await world({ maxLineBytes: 4 });
@@ -269,7 +281,10 @@ describe('generation-owned pane pipes', () => {
       ok: false,
       error: 'not-started',
     });
-    expect(await w.pipes.reattach(w.ferret, '0'.repeat(24), 0)).toEqual({ ok: true, value: undefined });
+    expect(await w.pipes.reattach(w.ferret, { generation: '0'.repeat(24), offset: 0 })).toEqual({
+      ok: true,
+      value: undefined,
+    });
   });
 });
 
