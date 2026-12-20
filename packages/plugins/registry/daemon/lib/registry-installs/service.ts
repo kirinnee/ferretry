@@ -22,7 +22,7 @@ import { posix } from 'node:path';
 import type { RegistryPartInstalls } from './parts.ts';
 import { judgeProvenance, rememberOrigin } from './provenance.ts';
 import { priorComponentOrigins } from './component-origin.ts';
-import type { RegistryPublicReader } from './public-read.ts';
+import { sourceAddress, sourceQueryNotice, type RegistryPublicReader } from './public-read.ts';
 import type { RegistryPublicInstallPreviewRequest, RegistryReviewEntry } from '../boundary.ts';
 import {
   RegistryApprovedPartSchema,
@@ -33,6 +33,7 @@ import { RegistryPartKindSchema } from '../../../contract/items/package.ts';
 import type { RegistryRuntimeTarget } from '../../../contract/items/index.ts';
 import {
   REGISTRY_INSTALL_PREVIEW_TTL_SECONDS,
+  RegistryProvenanceSchema,
   type RegistryInstall,
   type RegistryInstalled,
   type RegistryInstallList,
@@ -303,7 +304,7 @@ export class RegistryInstallService {
     return {
       installId: record.installId,
       installedAt: record.installedAt,
-      provenance: record.provenance,
+      provenance: RegistryProvenanceSchema.parse(record.provenance),
       target: record.target,
       destination: record.destination,
       secretBindings: record.secretBindings,
@@ -328,7 +329,7 @@ export class RegistryInstallService {
     scope: RegistryInstallScope,
     request: RegistryInstallPreviewRequest,
     caller: RegistryCaller,
-    publicDoor?: { readonly fetchedFrom?: string },
+    publicDoor?: { readonly fetchedFrom?: string; readonly queryOmitted?: true },
   ): Promise<RegistryInstallPreview> {
     const { item } = request;
     if (request.target.scope !== scope)
@@ -371,7 +372,7 @@ export class RegistryInstallService {
           ...(request.replaceEdited === undefined ? {} : { replaceEdited: true }),
         },
         caller,
-        { fetchedFrom: read.fetchedFrom },
+        { fetchedFrom: read.fetchedFrom, ...(read.queryOmitted === true ? { queryOmitted: true } : {}) },
       );
     return await this.#preparePreview(scope, request, caller, read.item, read.provenance, 0, { review: read.review });
   }
@@ -383,8 +384,18 @@ export class RegistryInstallService {
     item: RegistryReviewItem,
     provenance: RegistryProvenance,
     revision: number,
-    publicDoor?: { readonly fetchedFrom?: string; readonly review?: readonly RegistryReviewEntry[] },
+    publicDoor?: {
+      readonly fetchedFrom?: string;
+      readonly review?: readonly RegistryReviewEntry[];
+      readonly queryOmitted?: true;
+    },
   ): Promise<RegistryInstallPreview> {
+    const fetched = publicDoor?.fetchedFrom === undefined ? undefined : sourceAddress(publicDoor.fetchedFrom);
+    const queryOmitted =
+      publicDoor?.queryOmitted === true ||
+      fetched?.queryOmitted === true ||
+      (provenance.source === 'public' && sourceAddress(provenance.url).queryOmitted);
+    provenance = RegistryProvenanceSchema.parse(provenance);
     if (request.target.scope !== scope)
       return refuse('registry_target_unknown', 'The review and its target must have the same scope.');
     if (publicDoor !== undefined && item.kind === 'mcp' && request.target.scope !== 'machine')
@@ -461,9 +472,8 @@ export class RegistryInstallService {
       destination: resolved.destination.words,
       review: [
         ...(publicDoor?.review ?? registryItemReview(item)),
-        ...(publicDoor?.fetchedFrom === undefined
-          ? []
-          : [{ label: 'Fetched from', text: publicDoor.fetchedFrom, document: false }]),
+        ...(fetched === undefined ? [] : [{ label: 'Fetched from', text: fetched.url, document: false }]),
+        ...(queryOmitted ? [sourceQueryNotice()] : []),
         ...(parts?.parts.flatMap(part => [
           { label: `Part ${part.part.id} destination`, text: part.view.destination, document: false },
           ...part.view.review.map(entry => ({ ...entry, label: `Part ${part.part.id}: ${entry.label}` })),
@@ -636,7 +646,11 @@ export class RegistryInstallService {
         await persist();
       }
       await this.#dropPrefs(record.installId);
-      return { installId: record.installId, provenance: record.provenance, destination: record.destination };
+      return {
+        installId: record.installId,
+        provenance: RegistryProvenanceSchema.parse(record.provenance),
+        destination: record.destination,
+      };
     });
   }
 

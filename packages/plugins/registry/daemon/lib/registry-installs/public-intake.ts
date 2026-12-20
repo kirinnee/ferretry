@@ -17,7 +17,7 @@ import {
 import { verifySharedRegistryFile, type RelayCrypto } from '../relay-wire/index.ts';
 import type { GitHubIntake } from '../share/github.ts';
 import { RegistryInstallRefusalError } from './ports.ts';
-import type { RegistryPublicRead, RegistryPublicReader } from './public-read.ts';
+import { sourceAddress, sourceQueryNotice, type RegistryPublicRead, type RegistryPublicReader } from './public-read.ts';
 
 interface PublicIntakeDeps {
   readonly web: PublicWebPort;
@@ -90,8 +90,10 @@ export class RegistryPublicIntake implements RegistryPublicReader {
     const { source, hosts } = owner;
     if (!active(source) || source.read === undefined) return refuse('This list is off or cannot open an exact setup.');
     let answer: PublicWebResponse;
+    let requestedQuery = false;
     try {
       const address = source.read.address(locator.key, locator.version);
+      requestedQuery = sourceAddress(address).queryOmitted;
       answer = await this.deps.web.get(address, {
         maxBytes: 2 * 1024 * 1024,
         maxHeaderBytes: 16_384,
@@ -134,7 +136,16 @@ export class RegistryPublicIntake implements RegistryPublicReader {
       ['list', locator.list, locator.key],
       { list: locator.list, name: source.name, key: locator.key },
     );
-    return { kind: 'public', item, provenance, review: [...registryItemReview(item), ...read.review] };
+    return {
+      kind: 'public',
+      item,
+      provenance,
+      review: [
+        ...registryItemReview(item),
+        ...read.review,
+        ...(requestedQuery || sourceAddress(answer.url).queryOmitted ? [sourceQueryNotice()] : []),
+      ],
+    };
   }
 
   async #github(locator: Extract<RegistryPublicLocator, { type: 'github' }>): Promise<RegistryPublicRead> {
@@ -161,7 +172,12 @@ export class RegistryPublicIntake implements RegistryPublicReader {
       skill: RegistrySkillSchema.parse({ files: folder.files }),
     };
     const provenance = await this.#provenance(item, folder.source, ['github', repository.toLowerCase(), locator.path]);
-    return { kind: 'public', item, provenance, review: folder.review };
+    return {
+      kind: 'public',
+      item,
+      provenance,
+      review: [...folder.review, ...(sourceAddress(folder.source.url).queryOmitted ? [sourceQueryNotice()] : [])],
+    };
   }
 
   async #https(locator: Extract<RegistryPublicLocator, { type: 'https' }>): Promise<RegistryPublicRead> {
@@ -177,6 +193,8 @@ export class RegistryPublicIntake implements RegistryPublicReader {
       return refuse('This public address could not be read; nothing changed, so try again when it is reachable.');
     }
     if (answer.status !== 200) return refuse('This public address did not return an item; nothing changed.');
+    const fetched = sourceAddress(answer.url);
+    const queryOmitted = fetched.queryOmitted || sourceAddress(locator.url).queryOmitted;
     let text: string;
     try {
       text = new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(answer.body);
@@ -205,7 +223,12 @@ export class RegistryPublicIntake implements RegistryPublicReader {
             : undefined
           : file.data.items.find(item => item.itemId === locator.itemId);
       if (item === undefined) return refuse('Choose one item from this signed export before reviewing an install.');
-      return { kind: 'registry', signed: { signedManifest: file.data.signedManifest, item }, fetchedFrom: answer.url };
+      return {
+        kind: 'registry',
+        signed: { signedManifest: file.data.signedManifest, item },
+        fetchedFrom: fetched.url,
+        ...(queryOmitted ? { queryOmitted: true } : {}),
+      };
     }
     const url = new URL(answer.url);
     if (!url.pathname.endsWith('/SKILL.md'))
@@ -229,6 +252,7 @@ export class RegistryPublicIntake implements RegistryPublicReader {
         { url: answer.url, namespace: url.host, revision: await this.#digest(answer.body) },
         ['https', new URL(locator.url).href],
       ),
+      ...(queryOmitted ? { review: [...registryItemReview(item), sourceQueryNotice()] } : {}),
     };
   }
 }

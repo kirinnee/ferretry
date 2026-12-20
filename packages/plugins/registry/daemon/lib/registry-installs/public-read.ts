@@ -18,7 +18,22 @@ export type RegistryPublicRead =
       readonly kind: 'registry';
       readonly signed: Pick<RegistryInstallPreviewRequest, 'signedManifest' | 'item'>;
       readonly fetchedFrom: string;
+      readonly queryOmitted?: true;
     };
 export interface RegistryPublicReader {
   read(locator: RegistryPublicLocator): Promise<RegistryPublicRead>;
 }
+
+/** Source metadata may be displayed and persisted; download queries may contain credentials. */
+export function sourceAddress(address: string): { readonly url: string; readonly queryOmitted: boolean } {
+  const url = new URL(address);
+  const queryOmitted = url.search !== '';
+  url.search = '';
+  return { url: url.href, queryOmitted };
+}
+
+export const sourceQueryNotice = (): RegistryReviewEntry => ({
+  label: 'Source address',
+  text: 'Address shown without its query.',
+  document: false,
+});

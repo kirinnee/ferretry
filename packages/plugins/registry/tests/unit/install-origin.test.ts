@@ -92,6 +92,11 @@ for (const [name, schema] of [
     },
   ],
 ] as const) {
+  test(`${name} drops query values when reading public source metadata`, () => {
+    expect<unknown>(schema.parse({ ...publicItem, url: `${publicItem.url}?download=private-marker` })).toEqual(
+      publicItem,
+    );
+  });
   test(`${name} reads the same two source-tagged provenance samples without changing their facts`, () => {
     expect<unknown>(schema.parse(registry)).toEqual(registry);
     expect<unknown>(schema.parse(publicItem)).toEqual(publicItem);

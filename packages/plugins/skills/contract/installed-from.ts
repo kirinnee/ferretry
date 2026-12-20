@@ -23,7 +23,12 @@ const publicOrigin = z.strictObject({
     .refine(value => {
       const url = new URL(value);
       return url.username === '' && url.password === '' && url.hash === '' && url.port === '';
-    }, 'a public source is HTTPS on 443 without credentials or a fragment'),
+    }, 'a public source is HTTPS on 443 without credentials or a fragment')
+    .transform(value => {
+      const url = new URL(value);
+      url.search = '';
+      return url.href;
+    }),
   namespace: z.string().min(1).max(256),
   revision: z.string().min(1).max(256),
   signedByPerson: z.literal(false),

@@ -30,6 +30,51 @@ const item: RegistryReviewItem = {
 const publicLocator = { type: 'list' as const, list: 'example', key: 'weather', version: '1.2.3' };
 const machine = { scope: 'machine' as const };
 
+test('public source queries never reach a preview, installed metadata, or a list response', async () => {
+  const raw = { ...origin(), url: `${origin().url}?download=private-marker` };
+  const r = rig({ publicReader: { read: async () => ({ kind: 'public', item, provenance: raw }) } });
+  const preview = await r.service.previewPublic('machine', { public: publicLocator, target: machine });
+  expect(preview.provenance).toMatchObject({ url: origin().url });
+  expect(preview.review.some(entry => entry.text === 'Address shown without its query.')).toBe(true);
+  const installed = await r.service.apply(
+    'machine',
+    { previewId: preview.previewId, secretBindings: { WEATHER_KEY: null } },
+    GOVERNANCE,
+  );
+  expect(JSON.stringify([preview, installed, r.store.state])).not.toContain('private-marker');
+  const record = r.store.state.installs[0];
+  if (record === undefined) throw new Error('expected install');
+  record.provenance = raw;
+  const listed = await r.service.list();
+  expect(JSON.stringify(listed)).not.toContain('private-marker');
+  const removed = await r.service.remove('machine', installed.install.installId, GOVERNANCE, STEP_UP);
+  expect(JSON.stringify(removed)).not.toContain('private-marker');
+});
+
+test.each([false, true])(
+  'a signed fetched address is shown without its query, preserving registry provenance: %s',
+  async alreadyOmitted => {
+    const identity = await newIdentity();
+    const signed = await request(identity, mcpItem(identity.daemonId), machine);
+    const url = 'https://example.org/export.json';
+    const r = rig({
+      publicReader: {
+        read: async () => ({
+          kind: 'registry',
+          signed,
+          fetchedFrom: alreadyOmitted ? url : `${url}?download=private-marker`,
+          ...(alreadyOmitted ? { queryOmitted: true } : {}),
+        }),
+      },
+    });
+    const preview = await r.service.previewPublic('machine', { public: publicLocator, target: machine });
+    expect(preview.provenance.source).toBe('registry');
+    expect(preview.review).toContainEqual({ label: 'Fetched from', text: url, document: false });
+    expect(preview.review.some(entry => entry.text === 'Address shown without its query.')).toBe(true);
+    expect(JSON.stringify(preview)).not.toContain('private-marker');
+  },
+);
+
 test('a stored signed MCP setup can be reviewed and updated from a new signed file without choosing a profile', async () => {
   const identity = await newIdentity();
   const r = rig();

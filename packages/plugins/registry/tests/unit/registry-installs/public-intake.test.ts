@@ -28,6 +28,7 @@ function world(
     fail?: boolean;
     noReader?: boolean;
     parseThrows?: boolean;
+    finalUrl?: string;
   } = {},
 ) {
   const calls: { url: string; limits: PublicWebLimits }[] = [];
@@ -56,7 +57,7 @@ function world(
         calls.push({ url, limits });
         if (options.fail) throw new Error('unreachable');
         return {
-          url,
+          url: options.finalUrl ?? url,
           status: options.status ?? 200,
           headers: { 'content-type': options.mime ?? 'text/plain' },
           body: new TextEncoder().encode(options.body ?? '# Instructions\nRead everything.'),
@@ -80,7 +81,7 @@ function world(
           kind: 'skill',
           source: {
             type: 'public',
-            url: `https://github.com/example/project/tree/${full}/example`,
+            url: options.finalUrl ?? `https://github.com/example/project/tree/${full}/example`,
             namespace: 'example/project',
             revision: full,
             signedByPerson: false,
@@ -94,6 +95,58 @@ function world(
   });
   return { intake, calls, githubReads };
 }
+
+test.each(['list', 'github', 'https'] as const)(
+  'the %s door returns no source query, and explains its omission',
+  async type => {
+    const url =
+      type === 'github'
+        ? `https://github.com/example/project/tree/${full}/example`
+        : type === 'list'
+          ? 'https://registry.example/entry'
+          : 'https://example.org/example/SKILL.md';
+    const w = world({ finalUrl: `${url}?download=private-marker` });
+    const result = await w.intake.read(
+      type === 'list'
+        ? locator
+        : type === 'github'
+          ? { type, owner: 'example', repo: 'project', ref: full, path: 'example' }
+          : { type, url: `${url}?download=private-marker` },
+    );
+    if (result.kind !== 'public') throw new Error('expected public');
+    expect(result.provenance.url).toBe(url);
+    expect(result.review?.some(entry => entry.text === 'Address shown without its query.')).toBe(true);
+    expect(JSON.stringify(result)).not.toContain('private-marker');
+  },
+);
+
+test('a query used only to fetch remains hashed into source identity, even when a redirect omits it', async () => {
+  const url = 'https://example.org/example/SKILL.md';
+  const first = await world({ finalUrl: url }).intake.read({ type: 'https', url: `${url}?download=first-marker` });
+  const second = await world({ finalUrl: url }).intake.read({ type: 'https', url: `${url}?download=second-marker` });
+  if (first.kind !== 'public' || second.kind !== 'public') throw new Error('expected public');
+  expect(first.provenance.url).toBe(url);
+  expect(second.provenance.url).toBe(url);
+  expect(first.provenance.sourceKey).not.toBe(second.provenance.sourceKey);
+  expect(first.review?.some(entry => entry.text === 'Address shown without its query.')).toBe(true);
+  expect(JSON.stringify([first, second])).not.toContain('-marker');
+});
+
+test('a signed export drops its fetched query without changing any signed facts', async () => {
+  const identity = await newIdentity();
+  const signed = await publish(identity, [skillItem(identity.daemonId)]);
+  const file = { format: 'ferretry-catalog-file', version: 1, exportedAt: '2026-12-01T00:00:00Z', ...signed };
+  const url = 'https://example.org/export.json';
+  const result = await world({ body: JSON.stringify(file), mime: 'application/json' }).intake.read({
+    type: 'https',
+    url: `${url}?download=private-marker`,
+  });
+  if (result.kind !== 'registry') throw new Error('expected registry');
+  expect(result.fetchedFrom).toBe(url);
+  expect(result).toHaveProperty('queryOmitted', true);
+  expect(result.signed).toEqual({ signedManifest: signed.signedManifest, item: signed.items[0] });
+  expect(JSON.stringify(result)).not.toContain('private-marker');
+});
 
 test('Registry fetches one exact setup with the owner host limit, then records a public origin', async () => {
   const w = world();
