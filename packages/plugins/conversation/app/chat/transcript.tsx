@@ -145,13 +145,14 @@ export function Transcript({
   const clearCount = useCallback(() => setNewCount(0), []);
   // A new daemon or session is a newly opened transcript; a bumped `pinSignal` is the reader having
   // just sent something. Either lands at the latest message and follows.
-  const { viewportRef, contentRef, following, gap, jumpShown, onScroll, jumpToLatest, scrollTo } = useStickToBottom({
-    resetKey: `${daemonId}\u0000${sessionId}\u0000${pinSignal}`,
-    // Staged rows going on screen are new content too: a following reader is re-pinned in that commit.
-    contentKeys: [shown.entries, shown.busy, stagedBefore],
-    onFollow: clearCount,
-    ...(readingPosition === undefined ? {} : { memory: readingPosition }),
-  });
+  const { viewportRef, contentRef, following, gap, jumpShown, onScroll, jumpToLatest, scrollTo, layoutChanged } =
+    useStickToBottom({
+      resetKey: `${daemonId}\u0000${sessionId}\u0000${pinSignal}`,
+      // Staged rows going on screen are new content too: a following reader is re-pinned in that commit.
+      contentKeys: [shown.entries, shown.busy, stagedBefore],
+      onFollow: clearCount,
+      ...(readingPosition === undefined ? {} : { memory: readingPosition }),
+    });
 
   // ---- DETACHED: count the rows that arrived at the tail, for the pill -----------------------------
   // Declared after the hook, so a reset in the same commit has already re-engaged follow.
@@ -234,6 +235,7 @@ export function Transcript({
           )}
           <TranscriptWindow
             key={`${daemonId}\u0000${sessionId}`}
+            onLayout={layoutChanged}
             items={items}
             runs={runs}
             lastAssistantIndex={lastAssistantIndex}

@@ -66,6 +66,8 @@ export interface StickToBottom {
    * tail never toggles it). A host renders the pill from this and keeps its box the same either way.
    */
   readonly jumpShown: boolean;
+  /** A virtual piece changed its measured layout without changing the rows. Preserve follow before paint. */
+  readonly layoutChanged: () => void;
   readonly onScroll: () => void;
   readonly jumpToLatest: () => void;
   /** Move the viewport for a reason of the host's own (a prepend), recorded so it is never read as the reader. */
@@ -341,5 +343,20 @@ export function useStickToBottom({ resetKey, contentKeys, onFollow, memory }: St
     lastScrollTop.current = element.scrollTop;
   }, []);
 
-  return { viewportRef, contentRef, following, gap, detached, jumpShown, onScroll, jumpToLatest: follow, scrollTo };
+  const layoutChanged = useCallback(() => {
+    if (following.current) pin();
+    else restore(false);
+  }, [pin, restore]);
+  return {
+    viewportRef,
+    contentRef,
+    following,
+    gap,
+    detached,
+    jumpShown,
+    onScroll,
+    jumpToLatest: follow,
+    scrollTo,
+    layoutChanged,
+  };
 }
