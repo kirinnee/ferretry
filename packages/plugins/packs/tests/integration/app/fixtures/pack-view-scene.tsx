@@ -2,24 +2,39 @@
  * The browser entry for the Pack view over a FAKE client (no daemon, no real data): the real panel and the stylesheet that
  * ships. Every figure and name is invented (`tests/unit/support/pack-fixtures.ts`).
  *
- *   ?theme=<family>-<mode>   ?pack=mockup|big|empty   ?w=<panel width in px>
+ *   ?theme=<family>-<mode>   ?style=<style pack>   ?mode=light|dark   ?pack=mockup|priced|big|empty   ?w=<panel width in px>
+ *
+ * `mockup` is the pack as it really is today (Usage prices a finished session only); `priced` is every ferret priced, as live
+ * cost will make it.
  */
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ComponentType } from 'react';
 import { createRoot } from 'react-dom/client';
 import type { PacksClient } from '../../../../app/lib/client.ts';
 import { createPanel } from '../../../../app/views/pack-panel.tsx';
-import { bigPack, mockupEvents, mockupPack, PACK_NOW } from '../../../unit/support/pack-fixtures.ts';
+import { bigPack, mockupEvents, mockupPack, PACK_NOW, pricedMockupPack } from '../../../unit/support/pack-fixtures.ts';
 
 // A fixed clock, so "1m" and "2h 11m" read the same on every run and every machine.
 Date.now = () => PACK_NOW;
 
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
+// The style pack and the colour mode the shell sets on the root: a style may add a bevel or a border to a control, never shrink it.
+const style = params.get('style');
+if (style !== null) document.documentElement.dataset.style = style;
+const mode = params.get('mode');
+if (mode !== null) document.documentElement.dataset.mode = mode;
 const which = params.get('pack') ?? 'mockup';
 const width = params.get('w');
 
-const table = which === 'big' ? bigPack(60, 300) : which === 'empty' ? { ...mockupPack(), rows: [] } : mockupPack();
+const table =
+  which === 'big'
+    ? bigPack(60, 300)
+    : which === 'empty'
+      ? { ...mockupPack(), rows: [] }
+      : which === 'priced'
+        ? pricedMockupPack()
+        : mockupPack();
 
 const client = {
   call: async (route: string) => {

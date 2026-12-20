@@ -5,6 +5,9 @@ import type { PackEvents, PackRow, PackSelfRow, PackTable } from '../../../contr
 export const PACK_NOW = Date.parse('2026-12-20T12:00:00.000Z');
 export const instantAgo = (minutes: number): Instant => new Date(PACK_NOW - minutes * 60_000).toISOString() as Instant;
 
+/** The daemon's own sentence for a ferret that is not ended (`daemon/lib/figures.ts`). */
+const LIVE_COST_WHY = 'Priced after the ferret ends; Usage prices a finished session, not a running one.';
+
 type Extra = Partial<Omit<PackRow, 'id' | 'name'>>;
 
 const spend = (
@@ -20,9 +23,7 @@ const spend = (
     outputTokens: Math.round(outK * 1_000),
     cachedInputTokens: Math.round((input * cachePct) / 100),
     turns,
-    ...(cost === undefined
-      ? { costWhy: 'Priced after the ferret ends; Usage prices a finished session, not a running one.' }
-      : { costUsd: cost }),
+    ...(cost === undefined ? { costWhy: LIVE_COST_WHY } : { costUsd: cost }),
   };
 };
 
@@ -109,8 +110,24 @@ export const ODO = row('f-odo', 'odo', {
 
 const base = { root: { id: 'f-mara', name: 'mara' }, at: instantAgo(0), endedWindowMs: 7_200_000 } as const;
 
-/** The mockup's pack: mara, tobi, ines, wren, odo. */
-export const mockupPack = (): PackTable => ({ ...base, self: MARA, rows: [TOBI, INES, WREN, ODO] });
+/** The mockup's pack as it was drawn: EVERY ferret priced, running ones too. Live cost is coming (Usage will price a running session). */
+export const pricedMockupPack = (): PackTable => ({ ...base, self: MARA, rows: [TOBI, INES, WREN, ODO] });
+
+/**
+ * The same pack as it really is today: Usage prices only a FINISHED session, so a ferret that is not ended shows a dash and the
+ * sentence that says why (the daemon's own); only odo, who finished, has a price.
+ */
+export const unpricedWhileRunning = <Row extends PackRow>(member: Row): Row => {
+  const { spend: figures } = member;
+  if (member.state === 'ended' || figures === undefined) return member;
+  const { costUsd: _price, ...measured } = figures;
+  return { ...member, spend: { ...measured, costWhy: LIVE_COST_WHY } };
+};
+export const mockupPack = (): PackTable => ({
+  ...base,
+  self: unpricedWhileRunning(MARA),
+  rows: [TOBI, INES, WREN, ODO].map(unpricedWhileRunning),
+});
 
 export const mockupEvents = (): PackEvents => ({
   root: base.root,

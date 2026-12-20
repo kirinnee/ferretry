@@ -67,8 +67,9 @@ const VIEWPORTS = [
 const open = async (
   viewport: (typeof VIEWPORTS)[number],
   scheme: 'light' | 'dark',
-  pack: 'mockup' | 'big' | 'empty',
+  pack: 'mockup' | 'priced' | 'big' | 'empty',
   width: number = viewport.panel,
+  style = '',
 ) => {
   const context = await browser.newContext({
     viewport: { width: viewport.width, height: viewport.height },
@@ -82,7 +83,9 @@ const open = async (
     new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
   );
   const tab = await context.newPage();
-  await tab.goto(`${origin}/?theme=studio-${scheme}&pack=${pack}&w=${width}`);
+  await tab.goto(
+    `${origin}/?theme=studio-${scheme}&pack=${pack}&w=${width}${style === '' ? '' : `&style=${style}&mode=${scheme}`}`,
+  );
   await tab.waitForSelector('[data-pack-summary]');
   await tab.evaluate(() => new Promise<void>(done => requestAnimationFrame(() => requestAnimationFrame(() => done()))));
   return { context, tab };
@@ -106,6 +109,50 @@ const shoot = async (
   await tab.screenshot({ path: join(shotsDir, name) });
 };
 
+/** The style packs a control must keep its size in: every one the shell ships, Retro and Accessible among them. */
+const STYLES = [
+  'accessible',
+  'antiposh',
+  'briefing',
+  'exaggerated',
+  'geist',
+  'genz',
+  'glass',
+  'hud',
+  'lucid',
+  'mission',
+  'neo',
+  'neumorphism',
+  'pixel',
+  'raw',
+  'retro',
+  'studio',
+  'swiss',
+] as const;
+
+const controlHeights = async (tab: Awaited<ReturnType<typeof open>>['tab']): Promise<number[]> =>
+  await tab
+    .locator('.fy-pk-tool')
+    .evaluateAll(nodes => nodes.map(node => Math.round(node.getBoundingClientRect().height)));
+
+/** A big tree opens at a readable size (0.7 or more) with the lead's card whole inside the canvas. */
+const expectReadableOpening = async (tab: Awaited<ReturnType<typeof open>>['tab']): Promise<void> => {
+  const opening = await tab.evaluate(() => {
+    const layer = document.querySelector('.fy-pk-layer') as HTMLElement;
+    const lead = document.querySelector('[data-pack-node="f-mara"]') as HTMLElement;
+    const frame = document.querySelector('.fy-pk-canvas') as HTMLElement;
+    const matrix = new DOMMatrix(getComputedStyle(layer).transform);
+    const a = lead.getBoundingClientRect();
+    const f = frame.getBoundingClientRect();
+    return {
+      scale: matrix.a,
+      inside: a.left >= f.left && a.right <= f.right && a.top >= f.top && a.bottom <= f.bottom,
+    };
+  });
+  expect(opening.scale).toBeGreaterThanOrEqual(0.7);
+  expect(opening.inside, 'the lead is in view').toBe(true);
+};
+
 const sideways = async (tab: Awaited<ReturnType<typeof open>>['tab']): Promise<number> =>
   await tab.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth);
 
@@ -118,7 +165,7 @@ describe('the Pack view', () => {
           const text = (await tab.evaluate(() => document.body.innerText)).toLowerCase();
           for (const word of [
             '5 ferrets',
-            '$19.53',
+            '$0.70',
             'ledger',
             'last reported',
             'state changes',
@@ -174,24 +221,108 @@ describe('the Pack view', () => {
     it(`bounds a pack of 60 live and 300 ended ferrets and says how many it holds back (${viewport.name})`, async () => {
       const { context, tab } = await open(viewport, 'light', 'big');
       try {
-        expect(await tab.locator('[data-pack-hidden]').innerText()).toBe('300 ended hidden');
-        expect(await tab.locator('[data-pack-list] [data-pack-row]').count()).toBe(viewport.phone ? 60 : 60);
+        expect(await tab.locator('[data-pack-hide-ended]').innerText()).toBe('Show 300 ended');
+        expect(await tab.locator('[data-pack-list] [data-pack-row]').count()).toBe(60);
         expect(await tab.locator('[data-pack-held="list"]').innerText()).toContain('more ferrets not shown');
         expect(await sideways(tab)).toBeLessThanOrEqual(0);
         await shoot(tab, `${viewport.name}-light-big-list.png`, viewport);
         if (!viewport.phone) {
-          await tab.getByRole('radio', { name: 'Tree' }).click();
+          await tab.locator('[data-pack-switch] button', { hasText: 'Tree' }).click();
           await tab.waitForSelector('[data-pack-node]');
           expect(await tab.locator('[data-pack-node]').count()).toBe(61);
-          await tab.getByRole('button', { name: 'Show ended' }).click();
+          await expectReadableOpening(tab);
+          await shoot(tab, `${viewport.name}-light-big-tree.png`, viewport);
+          await tab.locator('[data-pack-hide-ended]').click();
+          expect(await tab.locator('[data-pack-hide-ended]').innerText()).toBe('Hide ended');
           await tab.waitForFunction(() => document.querySelectorAll('[data-pack-node]').length === 150);
           expect(await tab.locator('[data-pack-held="canvas"]').innerText()).toContain('211 more ferrets not shown');
-          await shoot(tab, `${viewport.name}-light-big-tree.png`, viewport);
+          await shoot(tab, `${viewport.name}-light-big-tree-ended-shown.png`, viewport);
         }
       } finally {
         await context.close();
       }
     });
+
+  it('keeps the summary to one line at 1280 and the states on one line on a phone, needs-you first, with compact controls', async () => {
+    for (const viewport of VIEWPORTS) {
+      const { context, tab } = await open(viewport, 'light', 'big');
+      try {
+        const lines = await tab.evaluate(() => {
+          const summary = document.querySelector('[data-pack-summary]') as HTMLElement;
+          const counts = document.querySelector('[data-pack-counts]') as HTMLElement;
+          const spans = [...counts.children] as HTMLElement[];
+          return {
+            summary: summary.getBoundingClientRect().height,
+            countsTop: new Set(spans.map(span => Math.round(span.getBoundingClientRect().top))).size,
+            first: spans[0]?.textContent ?? '',
+          };
+        });
+        if (viewport.phone) expect(lines.countsTop, 'the states share one line').toBe(1);
+        else expect(lines.summary, 'one line of facts and controls').toBeLessThanOrEqual(44);
+        expect(await controlHeights(tab)).toEqual(
+          await tab.locator('.fy-pk-tool').evaluateAll(nodes => nodes.map(() => 28)),
+        );
+      } finally {
+        await context.close();
+      }
+    }
+    const { context, tab } = await open(VIEWPORTS[1], 'light', 'mockup');
+    try {
+      const counts = await tab.locator('[data-pack-counts] > span').allInnerTexts();
+      expect(counts[0]).toBe('1 needs you');
+      expect(await tab.locator('[data-pack-price-note]').innerText()).toContain('Usage prices a finished session');
+      const lineCount = await tab.locator('[data-pack-counts]').evaluate(node => {
+        const spans = [...node.children] as HTMLElement[];
+        return new Set(spans.map(span => Math.round(span.getBoundingClientRect().top))).size;
+      });
+      expect(lineCount).toBe(1);
+    } finally {
+      await context.close();
+    }
+  });
+
+  // THE CONTROLS KEEP THEIR SIZE IN EVERY STYLE: a style may bevel, border or shadow a control, never shrink its hit area below 24 px.
+  for (const style of STYLES)
+    it(`draws the summary controls 28 px tall, never under 24, in the ${style} style`, async () => {
+      for (const viewport of VIEWPORTS) {
+        const { context, tab } = await open(viewport, 'light', 'big', viewport.panel, style);
+        try {
+          const boxes = await tab.locator('.fy-pk-tool').evaluateAll(nodes =>
+            nodes.map(node => {
+              const r = node.getBoundingClientRect();
+              return { h: Math.round(r.height * 10) / 10, w: r.width };
+            }),
+          );
+          // The pack really is applied (else this proves nothing): its own control height is on the root.
+          const own = await tab.evaluate(() =>
+            getComputedStyle(document.documentElement).getPropertyValue('--control-h-desktop').trim(),
+          );
+          if (style === 'lucid') expect(own).toBe('36px');
+          if (style === 'mission') expect(own).toBe('26px');
+          expect(own).not.toBe('');
+          expect(boxes.length).toBeGreaterThanOrEqual(1);
+          for (const box of boxes) {
+            expect(box.h, `${style} ${viewport.name}: height`).toBeGreaterThanOrEqual(24);
+            expect(box.h, `${style} ${viewport.name}: compact`).toBeLessThanOrEqual(30);
+            expect(box.w).toBeGreaterThanOrEqual(24);
+          }
+        } finally {
+          await context.close();
+        }
+      }
+    });
+
+  it('draws the priced scene too (every ferret priced, for when live cost lands)', async () => {
+    const { context, tab } = await open(VIEWPORTS[0], 'light', 'priced');
+    try {
+      const text = await tab.locator('[data-pack-summary]').innerText();
+      expect(text).toContain('$19.53');
+      expect(await tab.locator('[data-pack-price-note]').count()).toBe(0);
+      await shoot(tab, '1280-light-priced.png', VIEWPORTS[0]);
+    } finally {
+      await context.close();
+    }
+  });
 
   it('says plainly that a lead with no sub-ferrets has none', async () => {
     const { context, tab } = await open(VIEWPORTS[0], 'light', 'empty');

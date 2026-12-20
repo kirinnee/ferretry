@@ -116,8 +116,8 @@ export interface View {
 }
 
 export const MIN_SCALE = 0.15;
-/** "Fit" never goes below this: a tree too tall to fit is shown from its top at a size that can be read, and panned. */
-export const FIT_FLOOR = 0.45;
+/** A tree opens no smaller than this, so a card is readable at once; a bigger tree is panned, and "Fit" shows it whole. */
+export const READ_SCALE = 0.7;
 export const MAX_SCALE = 1.6;
 
 const clampScale = (scale: number): number => Math.min(MAX_SCALE, Math.max(MIN_SCALE, scale));
@@ -125,13 +125,31 @@ const clampScale = (scale: number): number => Math.min(MAX_SCALE, Math.max(MIN_S
 /** The view that shows the whole layout inside `viewport`, centred, never larger than life (1). */
 export function fitView(layout: TreeLayout, viewport: { readonly width: number; readonly height: number }): View {
   if (layout.width === 0 || viewport.width <= 0 || viewport.height <= 0) return { x: 0, y: 0, scale: 1 };
-  const scale = clampScale(
-    Math.max(FIT_FLOOR, Math.min(1, viewport.width / layout.width, viewport.height / layout.height)),
-  );
+  const scale = clampScale(Math.min(1, viewport.width / layout.width, viewport.height / layout.height));
   return {
     scale,
     x: Math.round(Math.max(0, (viewport.width - layout.width * scale) / 2)),
     y: Math.round(Math.max(0, (viewport.height - layout.height * scale) / 2)),
+  };
+}
+
+/**
+ * The view a tree OPENS at: the whole tree when it fits at a readable size, else the readable size (`READ_SCALE`) with the lead
+ * (`rootId`) in view — at the left edge, in the middle of the window's height — for the reader to pan from.
+ */
+export function openView(
+  layout: TreeLayout,
+  viewport: { readonly width: number; readonly height: number },
+  rootId: string | undefined,
+): View {
+  const whole = fitView(layout, viewport);
+  if (whole.scale >= READ_SCALE) return whole;
+  const lead = layout.nodes.find(node => node.id === rootId);
+  const scale = READ_SCALE;
+  return {
+    scale,
+    x: Math.round(Math.max(0, (viewport.width - layout.width * scale) / 2)),
+    y: Math.round(lead === undefined ? 0 : viewport.height / 2 - (lead.y + NODE_H / 2) * scale),
   };
 }
 

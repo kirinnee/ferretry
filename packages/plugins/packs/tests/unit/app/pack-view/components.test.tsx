@@ -8,6 +8,7 @@ import {
   MARA,
   mockupEvents,
   mockupPack,
+  pricedMockupPack,
   ODO,
   PACK_NOW,
   TOBI,
@@ -42,7 +43,7 @@ beforeEach(() => {
 const draw = (component: unknown) => component as ComponentType<{ subject?: string }>;
 const drawRow = (component: unknown) => component as ComponentType<Record<string, unknown>>;
 
-const members = membersOf(mockupPack());
+const members = membersOf(pricedMockupPack());
 const depths = depthsOf(members);
 const totals = totalsOf(members);
 const click = async (element: Element | null): Promise<void> => {
@@ -481,7 +482,7 @@ const settle = async (): Promise<void> => {
 
 describe('the Pack panel', () => {
   it('reads the table and the log once each for the whole pack, and draws every part', async () => {
-    const fake = client(mockupPack());
+    const fake = client(pricedMockupPack());
     const Panel = draw(createPanel(fake as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
@@ -505,7 +506,7 @@ describe('the Pack panel', () => {
     expect(view.container.querySelector('[data-pack-list]')).toBeNull();
   });
   it('reads again every ten seconds, with two reads and never one per ferret', async () => {
-    const fake = client(mockupPack());
+    const fake = client(pricedMockupPack());
     const Panel = draw(createPanel(fake as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
@@ -516,28 +517,30 @@ describe('the Pack panel', () => {
     expect(fake.calls).toHaveLength(4);
   });
   it('switches between the tree and the list', async () => {
-    const Panel = draw(createPanel(client(mockupPack()) as never));
+    const Panel = draw(createPanel(client(pricedMockupPack()) as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
     await click(
-      [...view.container.querySelectorAll('[data-segmented] button')].find(node => node.textContent === 'List') ?? null,
+      [...view.container.querySelectorAll('[data-pack-switch] button')].find(node => node.textContent === 'List') ??
+        null,
     );
     expect(view.container.querySelector('[data-pack-list]')).not.toBeNull();
     expect(view.container.querySelector('[data-pack-canvas]')).toBeNull();
     await click(
-      [...view.container.querySelectorAll('[data-segmented] button')].find(node => node.textContent === 'Tree') ?? null,
+      [...view.container.querySelectorAll('[data-pack-switch] button')].find(node => node.textContent === 'Tree') ??
+        null,
     );
     expect(view.container.querySelector('[data-pack-canvas]')).not.toBeNull();
   });
   it('is an indented list with a compact ledger in a narrow column, and the long-press sheet opens', async () => {
     await withWidth(390, async () => {
-      const Panel = draw(createPanel(client(mockupPack()) as never));
+      const Panel = draw(createPanel(client(pricedMockupPack()) as never));
       view = await mount(<Panel subject="f-mara" />);
       const root = view;
       await settle();
       expect(view.container.querySelector('[data-pack-panel]')?.getAttribute('data-layout')).toBe('narrow');
       expect(view.container.querySelector('[data-pack-list]')).not.toBeNull();
-      expect(view.container.querySelector('[data-segmented]')).toBeNull();
+      expect(view.container.querySelector('[data-pack-switch]')).toBeNull();
       expect(view.container.querySelectorAll('[data-pack-ledger] thead th')).toHaveLength(4);
       await act(async () => {
         root.container
@@ -553,22 +556,20 @@ describe('the Pack panel', () => {
     const Panel = draw(createPanel(client(bigPack(60, 300)) as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
-    expect(view.container.querySelector('[data-pack-hidden]')?.textContent).toBe('300 ended hidden');
     expect(view.container.querySelector('[data-pack-list]')).not.toBeNull();
     expect(view.container.querySelectorAll('[data-pack-list] [data-pack-row]')).toHaveLength(60);
-    const toggle = [...view.container.querySelectorAll('button')].find(
-      node => node.textContent === 'Show ended',
-    ) as HTMLElement;
-    expect(toggle.getAttribute('aria-pressed')).toBe('true');
+    // The button says what a tap does: "Show 300 ended" while they are hidden, "Hide ended" while they are shown.
+    const toggle = view.container.querySelector('[data-pack-hide-ended]') as HTMLElement;
+    expect(toggle.textContent).toBe('Show 300 ended');
     await click(toggle);
-    expect(view.container.querySelector('[data-pack-hidden]')).toBeNull();
+    expect(toggle.textContent).toBe('Hide ended');
     expect(view.container.querySelectorAll('[data-pack-list] [data-pack-row]')).toHaveLength(60);
     expect(view.container.querySelector('[data-pack-held="list"]')?.textContent).toContain(
       '301 more ferrets not shown',
     );
   });
   it('says so when the lead has no sub-ferrets, and why it cannot read', async () => {
-    const Panel = draw(createPanel(client({ ...mockupPack(), rows: [] }) as never));
+    const Panel = draw(createPanel(client({ ...pricedMockupPack(), rows: [] }) as never));
     view = await mount(<Panel subject="f-mara" />);
     await settle();
     expect(view.container.querySelector('[data-pack-empty]')?.textContent).toContain('mara has no sub-ferrets yet');
@@ -584,7 +585,7 @@ describe('the Pack panel', () => {
     const flaky = {
       call: async (route: string) => {
         if (fail) throw new Error('This machine did not answer.');
-        return route.endsWith('/pack/events') ? mockupEvents() : mockupPack();
+        return route.endsWith('/pack/events') ? mockupEvents() : pricedMockupPack();
       },
     };
     const Panel = draw(createPanel(flaky as never));
@@ -598,13 +599,13 @@ describe('the Pack panel', () => {
     expect(view.container.querySelector('[role="status"]')?.textContent).toContain('Showing the last reading');
     expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(5);
     await view.unmount();
-    const LogDown = draw(createPanel(client(mockupPack(), new Error('no log')) as never));
+    const LogDown = draw(createPanel(client(pricedMockupPack(), new Error('no log')) as never));
     view = await mount(<LogDown subject="f-mara" />);
     await settle();
     expect(view.container.textContent).toContain('State changes could not be read');
   });
   it('draws nothing without a ferret', async () => {
-    const Panel = draw(createPanel(client(mockupPack()) as never));
+    const Panel = draw(createPanel(client(pricedMockupPack()) as never));
     view = await mount(<Panel />);
     await settle();
     expect(view.container.querySelector('[data-pack-panel]')).toBeNull();
@@ -634,5 +635,27 @@ describe('Open Pack in the ferret menu', () => {
     const Row = drawRow(createRowPanel({ call: async () => ({}) } as never));
     view = await mount(<Row subject="f-mara" />);
     expect(view.container.textContent).toBe('');
+  });
+  it('draws the pack as it really is: a ferret still running shows a dash, with why in one line under the list', async () => {
+    await withWidth(390, async () => {
+      const Panel = draw(createPanel(client(mockupPack()) as never));
+      view = await mount(<Panel subject="f-mara" />);
+      await settle();
+      const summary = view.container.querySelector('[data-pack-summary]')?.textContent ?? '';
+      expect(summary).toContain('$0.70 so far');
+      expect(summary).toContain('4 not priced yet');
+      const counts = [...view.container.querySelectorAll('[data-pack-counts] > span')].map(node => node.textContent);
+      expect(counts).toEqual(['1 needs you', '2 working', '1 at its prompt', '1 done']);
+      expect(view.container.querySelector('[data-pack-price-note]')?.textContent).toContain(
+        'Usage prices a finished session, not a running one.',
+      );
+    });
+  });
+  it('keeps the priced scene as the second fixture, for when live cost lands', async () => {
+    const Panel = draw(createPanel(client(pricedMockupPack()) as never));
+    view = await mount(<Panel subject="f-mara" />);
+    await settle();
+    expect(view.container.querySelector('[data-pack-summary]')?.textContent).toContain('$19.53 so far');
+    expect(view.container.querySelector('[data-pack-price-note]')).toBeNull();
   });
 });

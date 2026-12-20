@@ -12,41 +12,106 @@
   min-width: 0;
   padding: 0 var(--space-unit, 4px) 24px;
 }
+/* The summary is ONE line of facts — the count, what it cost, how many are in each state — and its two small controls at the right.
+   Wide: all on one line. A phone: the count, the cost and the controls on the first line, the states (needs you first) on the
+   second, never wrapped. */
 .fy-pk-summary {
+  align-items: center;
   border-bottom: 1px solid var(--border);
   color: var(--fg-soft);
   display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 6px 12px;
-}
-.fy-pk-line1,
-.fy-pk-line2 {
-  align-items: center;
-  display: flex;
   flex-wrap: wrap;
-  gap: 4px 12px;
+  gap: 2px 12px;
+  padding: 6px 12px;
 }
 .fy-pk-summary b {
   color: var(--fg);
   font-weight: 600;
 }
-.fy-pk-line1 > span,
-.fy-pk-line2 > span {
+.fy-pk-summary > span {
   align-items: center;
   display: inline-flex;
   gap: 5px;
   white-space: nowrap;
 }
-.fy-pk-line2 > span.fy-pk-line2-tools,
-.fy-pk-line2 > [role='radiogroup'] {
-  white-space: normal;
+.fy-pk-counts {
+  gap: 12px !important;
+}
+.fy-pk-counts > span {
+  align-items: center;
+  display: inline-flex;
+  gap: 5px;
+}
+.fy-pk[data-layout='narrow'] .fy-pk-counts {
+  flex-basis: 100%;
+  font-size: var(--text-xs);
+  gap: 10px !important;
+  order: 5;
+}
+/* A phone keeps the line for the count, the cost and the controls: "N not priced yet" is said, in full, under the list. */
+.fy-pk[data-layout='narrow'] .fy-pk-floor {
+  display: none;
+}
+.fy-pk[data-layout='narrow'] .fy-pk-grow {
+  flex: 1;
+}
+/* COMPACT CONTROLS: 28 px tall, never under 24 px in any style (a style may add a bevel, a border or a shadow, not shrink the
+   hit area), so they cost a line of the summary and not 44 px of it. The coarse-pointer 44 px floor (`:root button`) is lifted for
+   these two controls only, as for the phone's chat / console switch: an invisible 44 px-tall hit area sits over each instead, so
+   a thumb still lands. Radius, padding and colour are the design system's tokens. */
+:root .fy-pk-tool {
+  align-items: center;
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius-control);
+  color: var(--fg);
+  cursor: pointer;
+  display: inline-flex;
+  font: inherit;
+  font-size: var(--text-xs);
+  height: 28px;
+  justify-content: center;
+  line-height: 1;
+  margin: 0;
+  min-height: 24px;
+  min-width: 24px;
+  padding: 0 var(--pad-control-x);
+  position: relative;
+  white-space: nowrap;
+}
+.fy-pk-tool::after {
+  content: '';
+  inset: -8px -2px;
+  position: absolute;
+}
+.fy-pk-tool:hover {
+  background: var(--hover-fill);
+}
+.fy-pk-tool[aria-pressed='true'] {
+  background: var(--select-fill);
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.fy-pk-switch {
+  border: 0;
+  display: inline-flex;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}
+.fy-pk-switch .fy-pk-tool + .fy-pk-tool {
+  margin-left: -1px;
+}
+.fy-pk-switch .fy-pk-tool:not(:first-child) {
+  border-bottom-left-radius: 0;
+  border-top-left-radius: 0;
+}
+.fy-pk-switch .fy-pk-tool:not(:last-child) {
+  border-bottom-right-radius: 0;
+  border-top-right-radius: 0;
 }
 .fy-pk-needs {
   color: var(--warn);
-}
-.fy-pk-held {
-  color: var(--muted);
 }
 .fy-pk-grow {
   flex: 1;
