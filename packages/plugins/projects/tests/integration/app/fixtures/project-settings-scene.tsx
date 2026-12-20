@@ -94,6 +94,17 @@ const client = scripted({
   },
   'GET /v1/ferrets': [],
   'GET /v1/board/projects/:projectId/switch': { projectId: PROJECT.id, on: false, setBy: 'default', setAt: null },
+  // Pulls' watch overview: the PR-alerts panel reads this project's row.
+  'GET /v1/pulls/watch': {
+    projects: [
+      {
+        project: PROJECT.id,
+        watch: true,
+        watchedBy: 'you',
+        notify: { ciFailed: true, approved: true, comment: false },
+      },
+    ],
+  },
   [FILES]: (call: { query?: Readonly<Record<string, string>> }) =>
     answerFor(summaryOf(), call.query?.q, Number(call.query?.limit ?? 50)),
   'GET /v1/git-accounts': [{ id: 'github-1', login: 'fake-octocat', keys: { ssh: { id: 1 } } }],

@@ -89,7 +89,9 @@ const STATES: readonly {
     query: 'view=settings&setup=done',
     waitFor: phone => (phone ? '[data-settings-summary="defaults"]' : '[data-defaults-runtime] button'),
     check: async (page, phone) => {
-      expect(await page.locator('[data-settings-section]').count()).toBe(9);
+      expect(await page.locator('[data-settings-section]').count()).toBe(12);
+      for (const id of ['loops', 'pulls', 'board'])
+        expect(await page.locator(`[data-settings-section="${id}"]`).count(), `the ${id} file panel`).toBe(1);
       expect(await page.locator('[data-settings-section="archive"]').count(), 'the archive section').toBe(1);
       expect(await page.locator('[data-settings-section="merging"]').count(), 'the merge-consent section').toBe(1);
       expect(await page.locator('[data-settings-section="browser"]').count(), 'the home-profile section').toBe(1);
@@ -100,6 +102,23 @@ const STATES: readonly {
         expect(await page.locator('[data-settings-name]').count()).toBe(1);
         await page.waitForSelector('[data-github-accounts]');
       }
+    },
+  },
+  {
+    name: 'domain-files',
+    query: 'view=settings&setup=done',
+    act: async (page, phone) => {
+      await page.waitForSelector(phone ? '[data-settings-toggle="pulls"]' : '[data-domain-panel="pulls"]');
+      await open(page, phone, 'pulls');
+    },
+    waitFor: () => '[data-domain-summary="pulls"]',
+    check: async page => {
+      expect(await page.locator('[data-domain-summary="pulls"]').innerText()).toBe(
+        'Watching. Alerts: CI failed, approved. You chose this.',
+      );
+      expect(await page.locator('[data-domain-file="pulls"]').innerText()).toContain('pulls.yaml');
+      expect(await page.locator('[data-domain-editor="screen"]').count(), 'the owner’s screen is linked').toBe(1);
+      expect(await page.locator('[data-domain-files-gap]').count(), 'the domains with no file are named').toBe(1);
     },
   },
   {
