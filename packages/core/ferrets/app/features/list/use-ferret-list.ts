@@ -109,15 +109,24 @@ export function useFerretList(
   // What was drawn last stays while the next source is read (a window that stops holding every running ferret, a stream set
   // aside): the list is never replaced by a wait.
   const shown = useRef<
-    | { readonly daemon: string | undefined; readonly sync: object | undefined; readonly read: FerretListRead }
+    | {
+        readonly daemon: string | undefined;
+        readonly sync: object | undefined;
+        readonly generation: number;
+        readonly read: FerretListRead;
+      }
     | undefined
   >(undefined);
   const answer = (read: FerretListRead): UseFerretList => {
-    if (read.kind === 'ready') shown.current = { daemon, sync, read };
+    if (read.kind === 'ready') shown.current = { daemon, sync, generation: fleet.generation, read };
     const kept = shown.current;
     return {
       read:
-        read.kind === 'loading' && kept !== undefined && kept.daemon === daemon && kept.sync === sync
+        read.kind === 'loading' &&
+        kept !== undefined &&
+        kept.daemon === daemon &&
+        kept.sync === sync &&
+        kept.generation === fleet.generation
           ? kept.read
           : read,
       retry,

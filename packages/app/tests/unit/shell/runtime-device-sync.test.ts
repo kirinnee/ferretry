@@ -96,3 +96,33 @@ test('a machine that refuses this device (4403) has its stream stopped', async (
   await settle();
   expect(runtime.isRefused('d1')).toBe(true);
 });
+
+const reset = (object: string, snapshot: unknown) =>
+  JSON.stringify({ t: 'sync-reset', object, version: { epoch: 1, seq: 1 }, snapshot, more: false });
+
+test('a machine that refuses this device leaves no row of before, held or drawn, and a late frame of the old stream brings none back', async () => {
+  let refuse = false;
+  const { runtime, transport } = rig(request => {
+    if (refuse && request.path !== '/v1/plugins') throw new RelaySessionError('no', RELAY_CLOSE_CODES.authRejected);
+    return live(request);
+  });
+  runtime.connection('d1');
+  await settle();
+  const sync = runtime.deviceSync('d1');
+  sync?.acquire();
+  sync?.store.follow('fleet:rows');
+  await settle();
+  const socket = syncSockets(transport)[0];
+  socket?.listeners.onOpen?.();
+  socket?.listeners.onFrame(reset('fleet:rows', { a: { name: 'ada' } }));
+  expect(sync?.store.get('fleet:rows')?.value).toEqual({ a: { name: 'ada' } });
+  const generation = sync?.store.get('fleet:rows')?.generation ?? 0;
+  refuse = true;
+  transport.dropFeed(4403);
+  await settle();
+  expect(runtime.isRefused('d1')).toBe(true);
+  expect(sync?.store.get('fleet:rows')?.value).toBeUndefined();
+  expect(sync?.store.get('fleet:rows')?.generation).toBeGreaterThan(generation);
+  socket?.listeners.onFrame(reset('fleet:rows', { a: { name: 'ada' } }));
+  expect(sync?.store.get('fleet:rows')?.value).toBeUndefined();
+});

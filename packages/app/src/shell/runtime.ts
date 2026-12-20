@@ -939,11 +939,12 @@ export class ShellRuntime {
   #refuse(daemon: string, held: Extract<Connection, { kind: 'connected' }>, why: RefusedWhy): void {
     held.client.stop();
     held.transport.close?.();
-    void this.#syncs.get(daemon)?.stop();
     this.#connections.set(daemon, why === 'replaced' ? { kind: 'refused', replaced: true } : { kind: 'refused' });
     this.#shape?.clear(daemon);
     // A refusal (`4403`, or "not the daemon paired") is not proof of an unpair, but what this machine said is not drawn again.
     void this.#held?.for(daemon).wipe();
+    // The wipe first, then the stop: the store hears the wipe while it still holds anything, and nothing of before is kept or drawn.
+    void this.#syncs.get(daemon)?.stop();
     this.#grants.drop(daemon);
     this.#places.delete(daemon);
     this.loading.detach(daemon);

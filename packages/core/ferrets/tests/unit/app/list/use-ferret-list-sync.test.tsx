@@ -121,14 +121,40 @@ describe('the list from Device Sync', () => {
     expect(rowsOf()).toEqual(['a-1']);
   });
 
-  it('keeps the rows when a document it cannot read arrives, and drops the link so it is redialled', async () => {
+  it('registers what it can read before it follows, and keeps the rows while the store asks again for a document it could not read', async () => {
     const fake = fakeSync();
     fake.setFleet([F('a-1')]);
     await open(fake, listDaemon([]));
-    await interact(() => fake.put('fleet:rows', { value: ['not', 'rows'] as never }));
-    await settle();
+    expect(fake.registered).toEqual(['fleet', 'ferret']);
+    // The store keeps the last readable value as a copy, and asks for the document again from nothing.
+    await interact(() => fake.put('fleet:rows', { status: 'unreadable', value: fleetDocument([F('a-1')]) as never }));
     expect(rowsOf()).toEqual(['a-1']);
-    expect(fake.calls.drops).toHaveLength(1);
+    expect(fake.calls.fallBack).toBe(0);
+  });
+
+  it('reads the old way for this connection once the store says the list is unsupported, rows on screen until it answers', async () => {
+    const fake = fakeSync();
+    fake.setFleet([F('a-1')]);
+    const daemon = listDaemon([F('old-1')]);
+    await open(fake, daemon);
+    await interact(() => fake.put('fleet:rows', { status: 'unsupported', value: fleetDocument([F('a-1')]) as never }));
+    await settle();
+    expect(fake.calls.fallBack).toBe(1);
+    expect(rowsOf()).toEqual(['old-1']);
+  });
+
+  it('draws nothing of before once a wipe moves the generation or the store holds no value, and not for another store', async () => {
+    const fake = fakeSync();
+    fake.setFleet([F('a-1')], { generation: 0 });
+    await open(fake, listDaemon([]));
+    expect(rowsOf()).toEqual(['a-1']);
+    await interact(() => fake.put('fleet:rows', { generation: 1, status: 'loading', value: undefined }));
+    expect(latest?.read.kind).toBe('loading');
+    // A late value of the old generation brings nothing back; the new one draws.
+    await interact(() => fake.setFleet([F('b-1')], { generation: 1 }));
+    expect(rowsOf()).toEqual(['b-1']);
+    await interact(() => fake.setFleet([F('c-1')], { generation: 2 }));
+    expect(rowsOf()).toEqual(['c-1']);
   });
 
   it('says the link is lost, or locked, beside the rows it still draws', async () => {

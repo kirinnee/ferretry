@@ -14,6 +14,7 @@
  * the machine changes (a grant widened).
  */
 
+import type { JsonValue } from '@ferretry/std';
 import type { SocketListeners, TransportSocket } from '../client/transport.ts';
 import { browserHeldStores, type HeldStores } from '../storage/held-store.ts';
 import { IndexedDbSyncCache, MemorySyncCache, type SyncCache } from '../sync/cache.ts';
@@ -50,6 +51,12 @@ export interface DeviceSync {
   readonly store: SyncStore;
   mode(): SyncMode;
   subscribeMode(listener: () => void): () => void;
+  /**
+   * What this app can read of a kind of object (the text before the first `:` of its id): a document that does not pass never
+   * moves the resume version (the object is `unreadable`, then `unsupported`). Set before the first follow of the kind; the
+   * first one stands.
+   */
+  register(kind: string, validate: (value: JsonValue) => boolean): void;
   /** A screen wants the stream: starts it if nobody else has. Returns the release. */
   acquire(): () => void;
   /** The screen found the stream unusable for what it needs (a refused or gone object): ask the old way from now on. */
@@ -67,6 +74,8 @@ export interface DeviceSync {
 }
 
 export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
+  const kinds: Record<string, { requestIds(row: JsonValue): readonly string[]; validate(value: JsonValue): boolean }> =
+    {};
   const transport: SyncTransport = { socket: (_path, listeners) => deps.socket(listeners) };
   const store = new SyncStore({
     daemonId: deps.daemonId,
@@ -77,6 +86,7 @@ export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
     now: deps.ports.now,
     random: deps.ports.random,
     needsUnlock: deps.needsUnlock,
+    kinds,
     ...(deps.wiped === undefined ? {} : { wiped: deps.wiped }),
   });
   const listeners = new Set<() => void>();
@@ -98,6 +108,9 @@ export function createDeviceSync(deps: DeviceSyncDeps): DeviceSync {
   };
   return {
     store,
+    register: (kind, validate) => {
+      kinds[kind] ??= { requestIds: () => [], validate };
+    },
     mode: () => mode,
     subscribeMode: listener => {
       listeners.add(listener);

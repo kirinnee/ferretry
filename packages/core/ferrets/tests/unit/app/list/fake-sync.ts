@@ -11,6 +11,7 @@ export interface FakeSync {
   readonly sync: DeviceSync;
   readonly acquired: { count: number; released: number };
   readonly followed: string[];
+  readonly registered: string[];
   readonly calls: { fallBack: number; retry: number; drops: string[] };
   /** Puts an object in (a new view each time, as the store makes one on every change). */
   readonly put: (id: string, over?: Partial<ObjectView>) => void;
@@ -33,6 +34,7 @@ export function fakeSync(): FakeSync {
   let told = 0;
   const acquired = { count: 0, released: 0 };
   const followed: string[] = [];
+  const registered: string[] = [];
   const calls = { fallBack: 0, retry: 0, drops: [] as string[] };
   const tell = (listeners: ReadonlySet<() => void>): void => {
     told += 1;
@@ -45,9 +47,6 @@ export function fakeSync(): FakeSync {
       followed.push(id);
       return () => undefined;
     },
-    dropLink: (reason: string) => {
-      calls.drops.push(reason);
-    },
     subscribe: (listener: () => void) => {
       storeListeners.add(listener);
       return () => storeListeners.delete(listener);
@@ -55,6 +54,9 @@ export function fakeSync(): FakeSync {
   };
   const sync = {
     store,
+    register: (kind: string) => {
+      registered.push(kind);
+    },
     mode: () => mode,
     subscribeMode: (listener: () => void) => {
       modeListeners.add(listener);
@@ -82,6 +84,7 @@ export function fakeSync(): FakeSync {
   const put = (id: string, over: Partial<ObjectView> = {}): void => {
     views.set(id, {
       id,
+      generation: 0,
       status: 'live',
       value: undefined,
       version: undefined,
@@ -96,6 +99,7 @@ export function fakeSync(): FakeSync {
     sync,
     acquired,
     followed,
+    registered,
     calls,
     put,
     setFleet: (ferrets, over = {}) =>

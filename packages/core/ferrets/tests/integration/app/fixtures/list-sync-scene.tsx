@@ -54,6 +54,7 @@ const ROWS: Record<string, unknown> = {
 const listeners = new Set<() => void>();
 const fleet: ObjectView = {
   id: 'fleet:rows',
+  generation: 0,
   status: state === 'live' || state === 'empty' || state === 'more' ? 'live' : 'stale',
   value: (state === 'empty' ? {} : ROWS) as ObjectView['value'],
   version: undefined,
@@ -67,12 +68,12 @@ const sync = {
     get: (id: string) => (id === 'fleet:rows' ? fleet : undefined),
     link: () => link,
     follow: () => () => undefined,
-    dropLink: () => undefined,
     subscribe: (listener: () => void) => {
       listeners.add(listener);
       return () => listeners.delete(listener);
     },
   },
+  register: () => undefined,
   mode: () => 'sync',
   subscribeMode: () => () => undefined,
   acquire: () => () => undefined,

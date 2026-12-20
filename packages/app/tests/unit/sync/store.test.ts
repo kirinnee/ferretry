@@ -304,14 +304,14 @@ test('a stop that lands while the cache is still loading dials nothing', async (
   expect(transport.links).toHaveLength(0);
 });
 
-test('link says why the link is not live, and dropLink loses an open one on the backoff', async () => {
+test('link says why the link is not live: an unreadable frame loses an open one on the backoff', async () => {
   const { store, transport, timers } = await rig();
   await store.start();
   store.follow('a:1');
   expect(store.link()).toBe('connecting');
   transport.last.open();
   expect(store.link()).toBe('open');
-  store.dropLink('the document was not one this page can read');
+  transport.last.frame('this is not a frame');
   expect(store.link()).toBe('waiting');
   expect(store.connection()).toBe('offline');
   timers.advance(1000);

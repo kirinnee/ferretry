@@ -24,9 +24,11 @@ export const MAX_EXTRA = 8;
 
 /** What the list reads of the synced document. */
 export type FleetState =
-  | { readonly kind: 'loading' }
+  | { readonly kind: 'loading'; readonly generation: number }
   | {
       readonly kind: 'ready';
+      /** Which generation of the store's memory these rows belong to (a wipe starts another). */
+      readonly generation: number;
       readonly ferrets: readonly ListedFerret[];
       /** The window leaves ferrets out: the stopped ones it ranks last. */
       readonly more: boolean;
@@ -75,9 +77,23 @@ export function useFleetRows(sync: DeviceSync | undefined, enabled: boolean, wan
     drawn.current = stableRows(drawn.current, read.ferrets);
     return { ...read, ferrets: drawn.current };
   }, [fleet?.value]);
-  // What was last drawn: a document that cannot be read leaves it on screen.
-  const good = useRef<{ readonly read: FleetRead; readonly view: ObjectView } | undefined>(undefined);
-  if (parsed !== undefined && fleet !== undefined) good.current = { read: parsed, view: fleet };
+  // What was last drawn: a document that cannot be read leaves it on screen. It belongs to ONE store and ONE generation of it:
+  // another store, a wipe (the generation moves) or a value the store no longer holds takes it away with them.
+  const good = useRef<
+    { readonly read: FleetRead; readonly view: ObjectView; readonly sync: DeviceSync | undefined } | undefined
+  >(undefined);
+  const kept = good.current;
+  if (
+    kept !== undefined &&
+    (kept.sync !== sync ||
+      fleet === undefined ||
+      fleet.value === undefined ||
+      fleet.generation !== kept.view.generation)
+  ) {
+    good.current = undefined;
+    drawn.current = [];
+  }
+  if (parsed !== undefined && fleet !== undefined) good.current = { read: parsed, view: fleet, sync };
   const outside = useMemo(() => {
     const inside = new Set<string>(parsed?.ferrets.map(ferret => ferret.id));
     const ids = wantedKey === '' ? [] : wantedKey.split('\n');
@@ -91,6 +107,9 @@ export function useFleetRows(sync: DeviceSync | undefined, enabled: boolean, wan
   );
   useEffect(() => {
     if (!enabled || sync === undefined) return undefined;
+    // What this screen can read, before the first follow: a document that fails it never moves the resume version.
+    sync.register('fleet', value => readFleet(value) !== undefined);
+    sync.register('ferret', value => FerretSummarySchema.safeParse(value).success);
     const release = sync.acquire();
     const leave = sync.store.follow(FLEET_OBJECT);
     return () => {
@@ -111,22 +130,21 @@ export function useFleetRows(sync: DeviceSync | undefined, enabled: boolean, wan
       outside.map(id => `ferret:${id}`),
     ),
   );
-  // A machine that says it has no such object, or a document this page cannot read.
-  const gone = fleet?.status === 'gone';
-  const unreadable = fleet?.value !== undefined && parsed === undefined;
+  // A machine that says it has no such object, or that sent a list twice that this page cannot read (it asks again once, and
+  // then this connection is read the old way: \`unsupported\`): the list is asked for the way it always was.
+  const setAside = fleet?.status === 'gone' || fleet?.status === 'unsupported';
   useEffect(() => {
-    if (!enabled || sync === undefined) return;
-    if (gone) sync.fallBack();
-    else if (unreadable) sync.store.dropLink('the machine sent a ferret list this page cannot read');
-  }, [enabled, sync, gone, unreadable]);
+    if (enabled && sync !== undefined && setAside) sync.fallBack();
+  }, [enabled, sync, setAside]);
 
   const shown = good.current;
-  if (!enabled || shown === undefined) return { kind: 'loading' };
+  if (!enabled || shown === undefined) return { kind: 'loading', generation: fleet?.generation ?? 0 };
   const inside = new Set(shown.read.ferrets.map(ferret => ferret.id));
   const ferrets = [...shown.read.ferrets, ...extras.filter(ferret => !inside.has(ferret.id))];
   const more = shown.view.more;
   return {
     kind: 'ready',
+    generation: shown.view.generation,
     ferrets,
     more,
     holdsLive: holdsEveryLive(shown.read.ferrets, more),
