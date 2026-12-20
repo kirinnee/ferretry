@@ -105,7 +105,8 @@ export class WorktreeTrash {
           automaticTrash: true,
           retainQuarantine: true,
           refreshEvidence,
-          recordRemovalIdentity: async identity => await this.save(entry, { phase: 'moving', trashedAt, identity }),
+          recordRemovalIdentity: async identity =>
+            await this.save(entry, { phase: 'moving', trashedAt, head: request.expectedHead, identity }),
         });
         const moving = await this.row(entry.path);
         await this.settle(moving);

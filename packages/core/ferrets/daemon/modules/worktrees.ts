@@ -25,6 +25,7 @@ import { InPlaceWorktrees } from '../adapters/worktrees/in-place.ts';
 import { ProjectWorktreeMoves } from '../adapters/worktrees/project-move.ts';
 import { RetainedQuarantine } from '../adapters/worktrees/retained-quarantine.ts';
 import { WorktreeTrash } from '../lib/worktrees/trash.ts';
+import { verifyTrashStatus } from '../adapters/worktrees/trash-status.ts';
 import type { ProjectListPaths, RepoListScope } from '../lib/runtime/mounts/repo-list-gate.ts';
 
 /**
@@ -178,7 +179,9 @@ export function buildWorktrees(needs: WorktreesNeeds): BuiltWorktrees {
             ...(needs.withTerminalRemoval === undefined ? {} : { withRemoval: needs.withTerminalRemoval }),
           },
           processInUse: needs.processInUse ?? (async () => undefined),
-          disk: new RetainedQuarantine(io.fileSystem, needs.processInUse ?? (async () => undefined)),
+          disk: new RetainedQuarantine(io.fileSystem, needs.processInUse ?? (async () => undefined), entry =>
+            verifyTrashStatus(gateway!, io.pinner, entry),
+          ),
           exclusive: act => service.runExclusive(act),
         });
   // The repository listing reads the managed list's own inspection, the registry and the fleet, and writes nothing.

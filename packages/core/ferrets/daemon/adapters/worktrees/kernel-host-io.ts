@@ -175,7 +175,24 @@ export function createKernelWorktreeHostIo(input: KernelWorktreeHostInputs): Ker
     pin: async cwd => {
       const { root, fenced } = route(cwd);
       const held = await root.pin(fenced);
-      return { rootReal: held.rootReal, policyCwd: held.policyCwd, close: async () => await held.close() };
+      try {
+        const own = await held.open('');
+        try {
+          const identity = own.identities.at(-1);
+          if (identity === undefined || own.metadata.type !== 'dir') throw new Error('checkout identity unavailable');
+          return {
+            rootReal: held.rootReal,
+            identity: `${identity.dev}:${identity.ino}`,
+            policyCwd: held.policyCwd,
+            close: async () => await held.close(),
+          };
+        } finally {
+          await own.close();
+        }
+      } catch (error) {
+        await held.close();
+        throw error;
+      }
     },
   };
 

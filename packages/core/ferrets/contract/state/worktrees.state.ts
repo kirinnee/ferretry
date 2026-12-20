@@ -14,6 +14,7 @@ export const ManagedWorktreeRecordSchema = z.strictObject({
     .strictObject({
       phase: z.enum(['moving', 'held', 'restoring', 'purging']),
       trashedAt: z.string().datetime(),
+      head: z.string().regex(/^[0-9a-f]{40}(?:[0-9a-f]{24})?$/u),
       identity: AdoptionIdentitySchema.extend({
         checkoutRemoved: z.literal(true).optional(),
         metadataCleanupStarted: z.literal(true).optional(),

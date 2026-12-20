@@ -75,6 +75,7 @@ export interface ManagedWorktree {
   readonly trash?: {
     readonly phase: 'moving' | 'held' | 'restoring' | 'purging';
     readonly trashedAt: string;
+    readonly head: string;
     readonly identity: WorktreeRemovalIdentity;
   };
   readonly origin?: 'managed' | 'adopted';
