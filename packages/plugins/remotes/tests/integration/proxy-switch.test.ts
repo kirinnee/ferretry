@@ -94,6 +94,7 @@ describe('the machine proxy switch on a worker, over a real link', () => {
       proxy: {
         url: 'http://proxy.example:8080',
         bypass: [],
+        machine: { generation: 1, onDown: 'stop' },
         credentials: { username: 'carol', password: 'hunter2-value' },
       },
     });

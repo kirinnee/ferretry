@@ -100,6 +100,24 @@ afterEach(async () => {
 });
 
 describe('ProxySignInRelay', () => {
+  it('retiring a generation closes an in-flight handshake and drops the held sign-in immediately', async () => {
+    const reached = Promise.withResolvers<void>();
+    const proxy = await listen(createServer(socket => socket.once('data', () => reached.resolve())));
+    const started = await ProxySignInRelay.start(
+      { scheme: 'http', host: '127.0.0.1', port: proxy },
+      { username: 'user', password: 'pass' },
+      undefined,
+      { holder: noHolder, generation: 7 },
+    );
+    relays.push(started);
+    should(started.generation).equal(7);
+    const request = exchange(started.port, 'CONNECT example.test:443 HTTP/1.1\r\nHost: x\r\n\r\n', undefined);
+    await reached.promise;
+    await started.close();
+    await request;
+    should((started as unknown as { credentials: unknown }).credentials).be.undefined();
+    await started.close();
+  });
   it('should tunnel a CONNECT through an HTTP proxy that wants a sign-in', async () => {
     const proxy = await httpProxy(await origin(), []);
     const started = await relay('http', proxy);

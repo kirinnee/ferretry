@@ -46,6 +46,7 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
   /** Browser opens waiting for this machine's proxy to be asked, and the `proxy` channels held (each with what lets go of its switch). */
   const starting = new Set<number>();
   const switches = new Map<number, () => void>();
+  const dependent = new Map<number, number>();
   let over = false;
   const frames = new FrameLink<HostFrame, WorkerFrame>(pipe, HostFrameSchema);
 
@@ -55,10 +56,30 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
     void child.exited.then(cancel);
   };
 
+  const unsubscribe = ports.proxy?.onRetire?.(generation => {
+    for (const [ch, inherited] of dependent) {
+      if (inherited !== generation) continue;
+      dependent.delete(ch);
+      if (starting.delete(ch))
+        frames.send({
+          t: 'refused',
+          ch,
+          sentence:
+            'The machine proxy policy ended while this browser was starting. Retry after the worker receives its current policy.',
+        });
+      const child = running.get(ch);
+      if (child === undefined) continue;
+      running.delete(ch);
+      stop(child);
+      frames.send({ t: 'ended', ch, code: null });
+    }
+  });
+
   /** Starts the browser program for `ch` with the launch text (already prepared). */
   const start = (ch: number, launch: string): void => {
     const command = ports.command();
     if (typeof command === 'string') {
+      dependent.delete(ch);
       frames.send({ t: 'refused', ch, sentence: command });
       return;
     }
@@ -66,6 +87,7 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
     try {
       child = ports.spawn(command);
     } catch {
+      dependent.delete(ch);
       frames.send({ t: 'refused', ch, sentence: 'This machine could not start its browser program.' });
       return;
     }
@@ -76,12 +98,15 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
     void (async () => {
       try {
         for await (const text of child.output)
-          for (const chunk of chunksOf(text)) frames.send({ t: 'data', ch, text: chunk });
+          for (const chunk of chunksOf(text))
+            if (!over && running.get(ch) === child) frames.send({ t: 'data', ch, text: chunk });
       } catch {
         // The pipe closing with the program is the normal end of this stream.
       }
       const code = await child.exited;
+      if (over || running.get(ch) !== child) return;
       running.delete(ch);
+      dependent.delete(ch);
       frames.send({ t: 'ended', ch, code });
     })();
   };
@@ -122,12 +147,34 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
         return;
       }
       starting.add(frame.ch);
-      void proxy.prepare(frame.launch).then(prepared => {
-        // A close that came while the proxy was being asked for ends this open without starting anything.
-        if (!starting.delete(frame.ch) || over) return;
-        if ('refused' in prepared) frames.send({ t: 'refused', ch: frame.ch, sentence: prepared.refused });
-        else start(frame.ch, prepared.launch);
-      });
+      void proxy
+        .prepare(frame.launch, generation => dependent.set(frame.ch, generation))
+        .then(
+          prepared => {
+            // A close that came while the proxy was being asked for ends this open without starting anything.
+            if (!starting.delete(frame.ch) || over) return;
+            if ('refused' in prepared) {
+              dependent.delete(frame.ch);
+              frames.send({ t: 'refused', ch: frame.ch, sentence: prepared.refused });
+            } else if (prepared.generation !== undefined && proxy.current?.(prepared.generation) === false) {
+              dependent.delete(frame.ch);
+              frames.send({
+                t: 'refused',
+                ch: frame.ch,
+                sentence: 'The machine proxy policy changed. Retry this browser.',
+              });
+            } else start(frame.ch, prepared.launch);
+          },
+          () => {
+            dependent.delete(frame.ch);
+            if (starting.delete(frame.ch) && !over)
+              frames.send({
+                t: 'refused',
+                ch: frame.ch,
+                sentence: 'The machine proxy policy could not be checked. Reconnect this worker and retry.',
+              });
+          },
+        );
       return;
     }
     const release = switches.get(frame.ch);
@@ -139,7 +186,10 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
       }
       return;
     }
-    if (frame.t === 'close' && starting.delete(frame.ch)) return;
+    if (frame.t === 'close' && starting.delete(frame.ch)) {
+      dependent.delete(frame.ch);
+      return;
+    }
     const child = running.get(frame.ch);
     if (child === undefined) return;
     if (frame.t === 'data') child.write(frame.text);
@@ -147,6 +197,9 @@ export function serveBrowserChannels(ports: BrowserDriverPorts, pipe: ByteLink):
   });
   frames.onEnd(reason => {
     over = true;
+    starting.clear();
+    dependent.clear();
+    unsubscribe?.();
     for (const release of switches.values()) release();
     switches.clear();
     ports.say(`The link ended (${reason}); stopping ${String(running.size)} browser(s).`);

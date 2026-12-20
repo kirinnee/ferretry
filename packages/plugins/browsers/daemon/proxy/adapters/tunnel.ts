@@ -74,7 +74,7 @@ export class Reader {
   }
 }
 
-export function dial(upstream: ProxyEndpoint, timeoutMs: number): Promise<Socket> {
+export function dial(upstream: ProxyEndpoint, timeoutMs: number, track?: (socket: Socket) => void): Promise<Socket> {
   return new Promise((resolve, reject) => {
     const socket =
       upstream.scheme === 'https'
@@ -85,6 +85,9 @@ export function dial(upstream: ProxyEndpoint, timeoutMs: number): Promise<Socket
             ...(isIP(upstream.host) === 0 ? { servername: upstream.host } : {}),
           })
         : tcpConnect({ host: upstream.host, port: upstream.port });
+    const closed = (): void => reject(new Error('the connection closed'));
+    socket.once('close', closed);
+    track?.(socket);
     // The connect deadline is the socket's own inactivity timeout (nothing arrives before it connects), so no global
     // timer is armed; it is switched off once connected, where the caller's own deadlines take over.
     socket.setTimeout(timeoutMs, () => {
@@ -92,6 +95,7 @@ export function dial(upstream: ProxyEndpoint, timeoutMs: number): Promise<Socket
       reject(new Error('timed out'));
     });
     socket.once(upstream.scheme === 'https' ? 'secureConnect' : 'connect', () => {
+      socket.off('close', closed);
       socket.setTimeout(0);
       socket.setNoDelay(true);
       resolve(socket);
@@ -125,11 +129,10 @@ export async function openTunnel(options: {
   const { upstream, credentials, destination } = options;
   let socket: Socket;
   try {
-    socket = await dial(upstream, options.connectTimeoutMs);
+    socket = await dial(upstream, options.connectTimeoutMs, options.track);
   } catch (error) {
     return failed(classifyNetworkError(error), proxyUnreachable(upstream));
   }
-  options.track?.(socket);
   try {
     const result =
       upstream.scheme === 'socks5'

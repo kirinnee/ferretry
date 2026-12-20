@@ -21,6 +21,7 @@ const CONNECT_TIMEOUT_MS = 15_000;
 
 /** Where the relay listens. */
 export interface SignInRelayListen {
+  readonly generation?: number;
   /** A loopback port to take; absent (or `0`) lets the kernel pick a free one, which nobody can race. */
   readonly port?: number;
   /** Who holds a port the bind found taken, for the refusal. Required: the refusal names the holder from real evidence. */
@@ -40,12 +41,14 @@ export interface SignInRelayListen {
  */
 export class ProxySignInRelay {
   private readonly sockets = new Set<Socket>();
+  private closed = false;
 
   private constructor(
     private readonly server: Server,
     private readonly upstream: ProxyEndpoint,
-    private readonly credentials: ProxyCredentials,
+    private credentials: ProxyCredentials | undefined,
     private readonly connectTimeoutMs: number,
+    readonly generation?: number,
   ) {}
 
   static async start(
@@ -56,7 +59,7 @@ export class ProxySignInRelay {
   ): Promise<ProxySignInRelay> {
     const port = listen.port ?? 0;
     const server = createServer();
-    const relay = new ProxySignInRelay(server, upstream, credentials, connectTimeoutMs);
+    const relay = new ProxySignInRelay(server, upstream, credentials, connectTimeoutMs, listen.generation);
     server.on('connection', socket => {
       relay.track(socket);
       void relay.serve(socket);
@@ -82,11 +85,18 @@ export class ProxySignInRelay {
   }
 
   async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.credentials = undefined;
     for (const socket of this.sockets) socket.destroy();
     await new Promise<void>(resolve => this.server.close(() => resolve()));
   }
 
   private track(socket: Socket): void {
+    if (this.closed) {
+      socket.destroy();
+      return;
+    }
     this.sockets.add(socket);
     socket.once('close', () => this.sockets.delete(socket));
     socket.on('error', () => socket.destroy());
@@ -142,9 +152,13 @@ export class ProxySignInRelay {
       this.splice(client, reader, opened);
       return;
     }
-    const socket = await dial(this.upstream, this.connectTimeoutMs);
-    this.track(socket);
-    const auth = basicProxyAuthorization(this.credentials.username, this.credentials.password);
+    const socket = await dial(this.upstream, this.connectTimeoutMs, socket => this.track(socket));
+    const credentials = this.credentials;
+    if (this.closed || credentials === undefined) {
+      socket.destroy();
+      return;
+    }
+    const auth = basicProxyAuthorization(credentials.username, credentials.password);
     socket.write(forwardedHead(head, head.target, auth));
     this.splice(client, reader, { socket, leftover: new Uint8Array(0) });
   }
@@ -161,6 +175,7 @@ export class ProxySignInRelay {
 
   /** A tunnel to `destination` through the upstream proxy, or the sentence saying why it could not be made. */
   private async open(destination: Destination): Promise<{ socket: Socket; leftover: Uint8Array } | string> {
+    if (this.closed) return 'The machine proxy policy ended. Reconnect the worker and retry.';
     const tunnel = await openTunnel({
       upstream: this.upstream,
       credentials: this.credentials,
@@ -168,6 +183,10 @@ export class ProxySignInRelay {
       connectTimeoutMs: this.connectTimeoutMs,
       track: socket => this.track(socket),
     });
+    if (tunnel.ok && this.closed) {
+      tunnel.socket.destroy();
+      return 'The machine proxy policy ended. Reconnect the worker and retry.';
+    }
     return tunnel.ok ? { socket: tunnel.socket, leftover: tunnel.leftover } : tunnel.sentence;
   }
 }

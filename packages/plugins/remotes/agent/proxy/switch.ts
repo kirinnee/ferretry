@@ -23,10 +23,15 @@ export type SwitchAccepted =
 export interface ProxySwitchPort {
   /** A policy belongs only to the link that delivered it. A new link starts with no policy. */
   reset?(): void;
+  onRetire?(listener: (generation: number) => void): () => void;
+  current?(generation: number): boolean;
   /** Holds the switch the text says until `release` is called; a newer switch replaces it, and an older release then changes nothing. */
   accept(text: string): SwitchAccepted;
   /** A browser launch text, with this machine's proxy applied, or the sentence that stops the launch. */
-  prepare(launch: string): Promise<{ readonly launch: string } | { readonly refused: string }>;
+  prepare(
+    launch: string,
+    bind?: (generation: number) => void,
+  ): Promise<{ readonly launch: string; readonly generation?: number } | { readonly refused: string }>;
 }
 
 const DEFAULT_PORTS = { http: 80, socks5: 1080 } as const;
@@ -42,12 +47,27 @@ function endpoint(url: string): { readonly host: string; readonly port: number }
 }
 
 export class ProxySwitch implements ProxySwitchPort {
-  #held: { readonly switch: WorkerSwitch } | undefined;
+  #held: { switch: WorkerSwitch | undefined } | undefined;
+  readonly #listeners = new Set<(generation: number) => void>();
 
   constructor(private readonly probe: ProxyProbe) {}
 
   reset(): void {
+    const generation = this.#held?.switch?.generation;
+    if (this.#held !== undefined) this.#held.switch = undefined;
     this.#held = undefined;
+    if (generation !== undefined) for (const listener of [...this.#listeners]) listener(generation);
+  }
+
+  onRetire(listener: (generation: number) => void): () => void {
+    this.#listeners.add(listener);
+    return () => {
+      this.#listeners.delete(listener);
+    };
+  }
+
+  current(generation: number): boolean {
+    return this.#held?.switch?.generation === generation;
   }
 
   accept(text: string): SwitchAccepted {
@@ -58,18 +78,23 @@ export class ProxySwitch implements ProxySwitchPort {
       // Nothing of the text is echoed: it may hold a sign-in.
       return { ok: false, sentence: 'This machine could not read the proxy switch the daemon sent.' };
     }
-    const mine = { switch: parsed };
+    const mine: { switch: WorkerSwitch | undefined } = { switch: parsed };
+    this.reset();
     this.#held = mine;
     return {
       ok: true,
       release: () => {
-        if (this.#held === mine) this.#held = undefined;
+        if (this.#held === mine) this.reset();
       },
     };
   }
 
-  async prepare(launch: string): Promise<{ readonly launch: string } | { readonly refused: string }> {
-    const held = this.#held?.switch;
+  async prepare(
+    launch: string,
+    bind?: (generation: number) => void,
+  ): Promise<{ readonly launch: string; readonly generation?: number } | { readonly refused: string }> {
+    const mine = this.#held;
+    const held = mine?.switch;
     let body: unknown;
     try {
       body = JSON.parse(launch);
@@ -87,12 +112,18 @@ export class ProxySwitch implements ProxySwitchPort {
         refused:
           'This link has not delivered its machine proxy policy. Reconnect this worker or retry the proxy settings before starting an inherited browser.',
       };
-    if (held.state === 'off') return { launch };
     if ('blocked' in held) return { refused: held.blocked };
+    bind?.(held.generation);
+    if (held.state === 'off') return { launch, generation: held.generation };
     const { host, port } = endpoint(held.url);
-    if (!(await this.probe(host, port))) {
+    const up = await this.probe(host, port);
+    if (this.#held !== mine)
+      return {
+        refused: 'The machine proxy policy changed while this browser was starting. Retry it with the current policy.',
+      };
+    if (!up) {
       return held.onDown === 'direct'
-        ? { launch }
+        ? { launch, generation: held.generation }
         : {
             refused: `The proxy "${held.name}" is not answering, so this machine's browser did not start. Bring the proxy back, or set onDown: direct in proxies.yaml.`,
           };
@@ -100,8 +131,9 @@ export class ProxySwitch implements ProxySwitchPort {
     const proxy = {
       url: held.url,
       bypass: [],
+      machine: { generation: held.generation, onDown: held.onDown },
       ...(held.credentials === undefined ? {} : { credentials: held.credentials }),
     };
-    return { launch: JSON.stringify({ ...body, proxy }) };
+    return { launch: JSON.stringify({ ...body, proxy }), generation: held.generation };
   }
 }

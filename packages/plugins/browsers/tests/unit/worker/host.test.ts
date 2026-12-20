@@ -143,6 +143,7 @@ describe('the browser host on a worker machine', () => {
           url: 'http://proxy.example:8080',
           bypass: ['<local>'],
           credentials: { username: 'alice', password: 'hunter2' },
+          machine: { generation: 7, onDown: 'stop' },
         },
       }),
     );
@@ -153,6 +154,28 @@ describe('the browser host on a worker machine', () => {
     expect(everything).not.toContain('alice');
     w.workers[0]?.child.exit(0);
     await host?.ended;
+  });
+
+  test('a running host retires its relay when the generation is stopped, including through the abort signal', async () => {
+    const w = world();
+    const abort = new AbortController();
+    const host = await startHost(
+      w.ports,
+      go({
+        proxy: {
+          url: 'http://proxy.example:8080',
+          bypass: [],
+          credentials: { username: 'test', password: 'test-value' },
+          machine: { generation: 8, onDown: 'stop' },
+        },
+      }),
+      abort.signal,
+    );
+    expect(host).toBeDefined();
+    abort.abort();
+    host?.stop();
+    await host?.ended;
+    expect(w.workers[0]?.child.signals).toContain('SIGTERM');
   });
 
   test('a real window on a Linux machine with no display is refused in a sentence, before anything starts', async () => {

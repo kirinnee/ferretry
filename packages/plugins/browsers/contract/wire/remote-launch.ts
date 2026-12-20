@@ -39,6 +39,10 @@ export const RemoteBrowserLaunchSchema = z.strictObject({
       url: BrowserProxySettingSchema.shape.url,
       bypass: z.array(z.string().max(255)).max(BROWSER_PROXY_MAX_BYPASS),
       credentials: z.strictObject({ username: z.string().max(512), password: z.string().max(512) }).optional(),
+      /** The inherited switch generation; the worker ends its dependent channel when this generation retires. */
+      machine: z
+        .strictObject({ generation: z.number().int().nonnegative(), onDown: z.enum(['stop', 'direct']) })
+        .optional(),
     })
     .optional(),
 });

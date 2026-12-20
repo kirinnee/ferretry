@@ -37,7 +37,7 @@ describe('the worker’s proxy switch', () => {
   test('only an explicit off state permits inherited direct traffic; reconnect resets it, while explicit direct and own proxies are independent', async () => {
     const r = rig();
     hold(r, { v: 2, state: 'off', generation: 1, scope: ['browsers'] });
-    expect(await r.proxy.prepare(LAUNCH)).toEqual({ launch: LAUNCH });
+    expect(await r.proxy.prepare(LAUNCH)).toEqual({ launch: LAUNCH, generation: 1 });
     r.proxy.reset();
     expect(await r.proxy.prepare(LAUNCH)).toHaveProperty('refused');
     expect(await r.proxy.prepare('{"v":1,"identity":"work","proxy":"direct"}')).toEqual({ launch: LAUNCH });
@@ -56,6 +56,7 @@ describe('the worker’s proxy switch', () => {
       proxy: {
         url: 'http://proxy.example:8080',
         bypass: [],
+        machine: { generation: 1, onDown: 'stop' },
         credentials: { username: 'carol', password: 'hunter2-value' },
       },
     });
@@ -74,7 +75,11 @@ describe('the worker’s proxy switch', () => {
       scope: ['browsers'],
     });
     const answer = await r.proxy.prepare(LAUNCH);
-    expect(JSON.parse('launch' in answer ? answer.launch : '{}').proxy).toEqual({ url: 'socks5://[::1]', bypass: [] });
+    expect(JSON.parse('launch' in answer ? answer.launch : '{}').proxy).toEqual({
+      url: 'socks5://[::1]',
+      bypass: [],
+      machine: { generation: 1, onDown: 'stop' },
+    });
     hold(r, {
       v: 2,
       state: 'configured',
@@ -109,7 +114,7 @@ describe('the worker’s proxy switch', () => {
     expect(JSON.stringify(refused)).not.toContain('hunter2');
     const direct = rig(false);
     hold(direct, { ...ON, onDown: 'direct' });
-    expect(await direct.proxy.prepare(LAUNCH)).toEqual({ launch: LAUNCH });
+    expect(await direct.proxy.prepare(LAUNCH)).toEqual({ launch: LAUNCH, generation: 1 });
   });
 
   test('a blocked switch stops launches with the daemon’s sentence and never asks the proxy; an own proxy still passes', async () => {

@@ -132,7 +132,12 @@ export async function startHost(
 
   let relay: ProxySignInRelay | undefined;
   let chrome: HostChild | undefined;
+  const retire = (): void => {
+    void relay?.close().catch(() => undefined);
+  };
+  abort.addEventListener('abort', retire, { once: true });
   const release = async (): Promise<void> => {
+    abort.removeEventListener('abort', retire);
     await relay?.close().catch(() => undefined);
     // The profile is freed only once Chrome is CONFIRMED gone: a second Chrome over a live profile corrupts it.
     if (chrome === undefined || (await reaped(chrome, ports))) await leased.release();
@@ -145,6 +150,7 @@ export async function startHost(
     if (launch.proxy?.credentials !== undefined)
       relay = await ProxySignInRelay.start(proxyEndpoint(launch.proxy.url), launch.proxy.credentials, undefined, {
         holder: async () => undefined,
+        ...(launch.proxy.machine === undefined ? {} : { generation: launch.proxy.machine.generation }),
       });
     stopped();
     const port = await ports.freePort();
@@ -197,7 +203,14 @@ export async function startHost(
       await release();
       return code ?? 1;
     });
-    return { toWorker: text => worker.write(text), ended, stop: () => worker.kill('SIGTERM') };
+    return {
+      toWorker: text => worker.write(text),
+      ended,
+      stop: () => {
+        retire();
+        worker.kill('SIGTERM');
+      },
+    };
   } catch (error) {
     await release();
     return fatal(
