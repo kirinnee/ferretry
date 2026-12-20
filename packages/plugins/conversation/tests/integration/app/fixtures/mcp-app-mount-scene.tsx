@@ -60,7 +60,7 @@ const client = {
       ...(init?.params === undefined ? {} : { params: init.params }),
       ...(init?.body === undefined ? {} : { body: init.body }),
     });
-    if (key === 'POST /v1/mcp/screens/status') {
+    if (key === 'GET /v1/mcp/screens/status') {
       if (current?.unavailable) throw new Error('screen state unavailable');
       return { servers: [{ server: 'chart', on: current?.screensOn === true, approved: true }] };
     }

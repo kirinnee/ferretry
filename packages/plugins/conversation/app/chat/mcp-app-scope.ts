@@ -30,7 +30,7 @@ function useMcpAppServers(
       const at = ++revision;
       try {
         const answer = McpScreensStatusSchema.parse(
-          await client.call('POST /v1/mcp/screens/status', { body: { ferretId } }),
+          await client.call('GET /v1/mcp/screens/status', { query: { ferretId }, quiet: true }),
         );
         if (live && at === revision)
           setOn(new Set(answer.servers.filter(server => server.on).map(server => server.server)));

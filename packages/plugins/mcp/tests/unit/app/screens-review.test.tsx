@@ -63,7 +63,7 @@ test('the per-server switch calls the daemon, leaves other servers alone, and fo
   const calls: Call[] = [];
   const client = scriptedClient(
     {
-      'POST /v1/mcp/screens/status': () => ({ servers: [{ server: 'Charts', on, approved: true }] }),
+      'GET /v1/mcp/screens/status': () => ({ servers: [{ server: 'Charts', on, approved: true }] }),
       'POST /v1/mcp/screens/switch': (call: Call) => {
         on = (call.body as { on: boolean }).on;
         return { server: 'Charts', on };

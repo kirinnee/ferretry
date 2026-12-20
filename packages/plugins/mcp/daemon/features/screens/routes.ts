@@ -37,9 +37,17 @@ async function answer(work: () => Promise<unknown>): Promise<PlainApiResponse> {
 }
 export function screenRoutes(screens: McpScreens, changed: () => void = () => undefined) {
   return {
-    'POST /v1/mcp/screens/status': async (call: CallContext) => {
-      const request = await body(call, McpScreensStatusRequestSchema);
-      return await answer(async () => McpScreensStatusSchema.parse(await screens.status(request.id, request.ferretId)));
+    'GET /v1/mcp/screens/status': async (call: CallContext) => {
+      const request = McpScreensStatusRequestSchema.safeParse(
+        Object.fromEntries(
+          [...call.request.query].map(([key, values]) => [key, values.length === 1 ? values[0] : values]),
+        ),
+      );
+      if (!request.success)
+        throw new ApiError(400, 'Name a server or a ferret to read its screen switches.', 'invalid_request');
+      return await answer(async () =>
+        McpScreensStatusSchema.parse(await screens.status(request.data.id, request.data.ferretId)),
+      );
     },
     'POST /v1/mcp/screens/switch': async (call: CallContext) => {
       const request = await body(call, McpScreensSwitchRequestSchema);

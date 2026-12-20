@@ -28,8 +28,9 @@ export function McpScreensPanel({
   const status = useCallback(async () => {
     try {
       const answer = McpScreensStatusSchema.parse(
-        await client.call('POST /v1/mcp/screens/status', {
-          body: { id, ...(ferretId === undefined ? {} : { ferretId }) },
+        await client.call('GET /v1/mcp/screens/status', {
+          query: { id, ...(ferretId === undefined ? {} : { ferretId }) },
+          quiet: true,
         }),
       );
       const first = answer.servers[0];

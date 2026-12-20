@@ -3,7 +3,7 @@ import { audit, cap } from '@ferretry/core-gate/contract';
 
 /** Reads can start a server, exactly like Check. Approval uses the server switch's configure/passkey gate. */
 export const screenRouteDescriptors = [
-  route('POST /v1/mcp/screens/status', {
+  route('GET /v1/mcp/screens/status', {
     minimum: 'operator',
     caller: 'person',
     capability: cap('fleet', 'use'),

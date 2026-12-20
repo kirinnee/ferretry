@@ -189,3 +189,27 @@ test('routes reject oversized/bad JSON and do not leak failures from the read tr
   await expect(routes['POST /v1/mcp/screens/read'](bad)).rejects.toMatchObject({ status: 400 });
   expect(await routes['POST /v1/mcp/screens/read'](call({ id: 'charts' }))).toBeDefined();
 });
+
+test('screen status is a body-free GET read and rejects ambiguous query parameters', async () => {
+  const w = world();
+  const before = w.state;
+  const routes = screenRoutes(w.service);
+  const call = (entries: [string, string[]][]) =>
+    ({
+      request: {
+        query: new Map(entries),
+        text: async () => {
+          throw new Error('A passive read must not read a request body.');
+        },
+      },
+    }) as unknown as CallContext;
+  const response = await routes['GET /v1/mcp/screens/status'](call([['id', ['charts']]]));
+  expect(JSON.parse(response.body as string)).toEqual({
+    servers: [{ server: 'Charts', on: false, approved: false }],
+  });
+  expect(w.state).toBe(before);
+  await expect(routes['GET /v1/mcp/screens/status'](call([]))).rejects.toMatchObject({ status: 400 });
+  await expect(routes['GET /v1/mcp/screens/status'](call([['id', ['charts', 'other']]]))).rejects.toMatchObject({
+    status: 400,
+  });
+});
