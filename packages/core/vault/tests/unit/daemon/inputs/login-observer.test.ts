@@ -120,6 +120,23 @@ describe('what is seen at the write', () => {
   });
 });
 
+describe('the owner says yes to the picture of a form (W1-12c)', () => {
+  it('should keep the form as shown at its place, never as a tap, and keep nothing for a terminal', async () => {
+    const { observer, seen } = world({});
+
+    await observer.shown(SI_GOOGLE, page(), undefined);
+    await observer.shown(SI_GOOGLE, terminal(), 'sudo@kirin-box');
+
+    should(seen).have.length(1);
+    should(seen[0]?.observation).eql({
+      at: 'accounts.google.com',
+      surface: 'page',
+      identity: identityOf(page(), 'accounts.google.com'),
+      shown: true,
+    });
+  });
+});
+
 describe('what is seen after a submit', () => {
   it('should record no echo, moving on and no 2FA when the page left the sign-in hosts at once', async () => {
     const w = world({

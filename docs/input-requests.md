@@ -591,6 +591,9 @@ What is different is how the daemon looks and types, and what it holds back afte
 - **A picture of the fields** is taken at raise, before anything is typed, and kept in RAM for the input
   (`GET /v1/ferrets/:ferretId/input-requests/:requestId/shot`, owner only; `request.pictured` says there is one). The
   input draws each field's box on it from the browser's facts. It is let go when the request ends.
+- **The first automatic fill of a form asks once, on that picture** (`POST /v1/ferrets/:ferretId/input-requests/:requestId/approve-form`, owner only,
+  needs the browser permission as the picture does, takes no body): see
+  [the first automatic fill of a form](#the-account-switch).
 - **An input left open is looked at again** (`POST /v1/ferrets/:ferretId/input-requests/:requestId/observe`, owner only,
   governed like the list): the daemon takes the same look the Send guard takes, and a target that is still the same
   but redrawn replaces the held facts (counted nowhere); a target that is gone or changed is left for the Send to
@@ -826,8 +829,7 @@ facts are `packages/daemon/src/lib/input-requests/login-observer.ts`.
   whole new `recipe`, `why`). It is keyed by the **sign-in**: the older `{ login }` (and `login.propose`) is
   accepted by the same one schema and resolved to that account's **only** sign-in before any check runs; an account
   that signs in at several places is refused ("That account signs in at 2 places; name one as signIn (si*…, si*…)."),
-  and one that signs in nowhere too. A rule suggestion (`preapprove`) resolves the sign-in with the same decision,
-  codes and words, so the two halves of one call never answer differently. The audit names the sign-in it resolved to. The proposal waits on that sign-in (three at most;
+  and one that signs in nowhere too. The audit names the sign-in it resolved to. The proposal waits on that sign-in (three at most;
   a fourth pushes out the oldest and closes its input) and on an agenda item, "Recipe change on github.com" (the place only: agenda text is every ferret's to
   read, so no daemon input names an account's label or username) whose context is ONE FIXED sentence ("A ferret proposed a sign-in recipe change — review it here"): the changed lines and the ferret's reason are never in the ask, because non-Warden asks pass through ferret reads, and are shown only from the owner-only accounts read below. **The input's generic answer approves nothing.** The item names the proposal (`recipe-proposal`: a sign-in id and a proposal id, kept
   on the item as `askRef` by the daemon's Asks port when it raises the ask; a ferret's own raise cannot carry one), so the Accounts app draws the proposal's own form on it, in the chat's
@@ -1632,16 +1634,16 @@ through the same matcher, the same write and ONE ledger (`sign-in-grants/rules.t
 counts plan and rule fills of a sign-in together, and neither source forgets the other's attempts or pins. Every check
 in the table above holds for a rule too, plus these:
 
-| #   | Check (a standing rule only)                                                                                                                                                                                                                                                                                                                      | Miss                                             |
-| --- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------ |
-| 1   | Not suspended, revoked or expired; its uses are row 9 (a rule may have no cap)                                                                                                                                                                                                                                                                    | `suspended` · `expired` · `used-up`              |
-| 1b  | Its scope covers the session: any ferret (the default; sub-ferrets too), exactly one session (never its children), or the sessions STAMPED with one board project (never a project read from a folder, never Unfiled)                                                                                                                             | `out-of-scope` (no suspension)                   |
-| 2b  | The account's handle and username are the ones approved                                                                                                                                                                                                                                                                                           | `account-changed` (suspends)                     |
-| 8   | The account's 2FA keys are as approved (any change), and a code comes only from the key the rule PINNED, still one Ferretry makes codes for; never the first key by `verified` order, which a ferret can steer                                                                                                                                    | `factor-changed` (suspends)                      |
-| 9   | A code-only step types only as the NEXT STEP of the sign-in whose password this rule typed: the same session, the same tab, the same place (the daemon-observed host), on a document that tab navigated to since, within three minutes, with no act of the ferret on its pages in between                                                         | `code-without-sign-in`                           |
-| 15b | No page script ran on any of its login domains since it was approved, in ANY session (the machine-wide taint below)                                                                                                                                                                                                                               | `scripted-origin` (suspends)                     |
-| 17  | EVERY field set it fills is a form the owner's own taps have history with: a rule never pins a new form. A password form outside it suspends; a username-only step asks. One exception: a lone code box (field set exactly `totp`, one field, the code ticked) outside the history fills ONLY as row 9's join, pins nothing and starts no attempt | `form-changed` (suspends) · `no-history`         |
-| —   | Right before the second match, its stored passkey proof is checked again offline against the registry, and its pinned facts against the accounts now                                                                                                                                                                                              | `proof-invalid` or the drift's reason (suspends) |
+| #   | Check (a standing rule only)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                   | Miss                                                                                           |
+| --- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| 1   | Not suspended, revoked or expired; its uses are row 9 (a rule may have no cap)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 | `suspended` · `expired` · `used-up`                                                            |
+| 1b  | Its scope covers the session: any ferret (the default; sub-ferrets too), exactly one session (never its children), or the sessions STAMPED with one board project (never a project read from a folder, never Unfiled)                                                                                                                                                                                                                                                                                                                                                                                          | `out-of-scope` (no suspension)                                                                 |
+| 2b  | The account's handle and username are the ones approved                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        | `account-changed` (suspends)                                                                   |
+| 8   | The account's 2FA keys are as approved (any change), and a code comes only from the key the rule PINNED, still one Ferretry makes codes for; never the first key by `verified` order, which a ferret can steer                                                                                                                                                                                                                                                                                                                                                                                                 | `factor-changed` (suspends)                                                                    |
+| 9   | A code-only step types only as the NEXT STEP of the sign-in whose password this rule typed: the same session, the same tab, the same place (the daemon-observed host), on a document that tab navigated to since, within three minutes, with no act of the ferret on its pages in between                                                                                                                                                                                                                                                                                                                      | `code-without-sign-in`                                                                         |
+| 15b | No page script ran on any of its login domains since it was approved, in ANY session (the machine-wide taint below)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | `scripted-origin` (suspends)                                                                   |
+| 17  | EVERY field set it fills is a form the sign-in has history with: the owner's own taps (a terminal rule needs them; a page rule pins none) or, on a page, a form the owner said yes to on its picture (W1-12c). A rule never pins a new form: a page form outside both **asks once, on the machine's picture** (`form-unseen`, no suspension); a terminal one outside the history misses (`form-changed` suspends, `no-history` asks). One exception: a lone code box (field set exactly `totp`, one field, the code ticked) outside the history fills ONLY as row 9's join, pins nothing and starts no attempt | `form-unseen` (asks, once) · `form-changed` (a terminal: suspends) · `no-history` (a terminal) |
+| —   | Right before the second match, its stored passkey proof is checked again offline against the registry, and its pinned facts against the accounts now                                                                                                                                                                                                                                                                                                                                                                                                                                                           | `proof-invalid` or the drift's reason (suspends)                                               |
 
 - **Checked twice, then once more with nothing awaited.** The matcher runs at the raise and again at the write; before
   the second run the rule's proof and pinned facts are re-checked (a registry or account store that can't be read
@@ -1714,10 +1716,8 @@ in the table above holds for a rule too, plus these:
   (ssh, npm, passwd) can never have a rule (`tool-not-covered`). Its history is the owner's own taps into a proved
   setuid sudo, su or doas ([secrets › What can have a rule](secrets.md#what-can-have-a-rule)), and a miss leaves the
   ferret's view byte-identical to sudo with no rule, as for a page.
-- **A ferret can only suggest one.** `account.propose` takes `preapprove: true` (then `recipe` is optional). It raises a
-  input that opens the owner's sheet with nothing ticked, and creates, stages and widens nothing
-  ([agent tools › Suggesting a standing rule](agent-tools.md#suggesting-a-standing-rule)). A daemon with no suggestion
-  port refuses such a call whole (`unavailable`) and files no recipe from it.
+- **A ferret cannot suggest one (W1-12b).** `account_propose` takes a recipe and/or a browser identity only; a `preapprove`
+  field is refused as an unknown key. A website account's one automatic fill is its switch, and a ferret never asks for it.
 - **Audited, never a value.** `input.delivered` carries `by: 'rule'`, `signInRule` and `revision` beside the sign-in,
   the account handle and the 2FA key id; a miss is `input.requested` with `preapproval: 'did-not-apply'`, the rule and
   `because`. Each suspension is `sign-in-rule-suspended` with its reason.
@@ -1737,7 +1737,7 @@ What it does NOT do, said plainly:
   It never pins the code form and never starts an attempt. So a "confirm with 2FA" form in another tab, or one the
   ferret steered to, asks you (`code-without-sign-in`), and a page script on the place in between still suspends the
   rule. A site that shows its code step without loading a new document asks you too.
-- **A username-only page asks you** (`no-history`, no suspension): it is no password box either. So does a form that
+- **A username-only page asks you, once, on its picture** (`form-unseen`, no suspension): it is no password box either. So does a form that
   asks for the password and the code together when its code box is a plain text box.
 - **Every ferret is honest-client** (`SIGN_IN_RULE_HONEST_LIMIT`):
 
@@ -1917,7 +1917,10 @@ queue and Accounts draws and answers it). Design: [The modal](https://ferretry-s
 
 Design: [Accounts](https://ferretry-secrets.pages.dev/accounts/#switch) and [Just-in-time grant](https://ferretry-secrets.pages.dev/grant/)
 (owner rulings 17 Dec 2026). Every account has **one switch** that says what a ferret may do with it. It replaces the standing
-sign-in rules and task plans (their removal is the next two pieces; until then their checks stay).
+sign-in rules and task plans. **Use automatically IS a standing rule, made only by the switch (W1-12)**: the rule service stays as the
+engine and every check below stays on it. **Since W1-12b no route, screen, `fy` verb or tool makes, lists, edits or ends any OTHER page
+rule**: the public rule routes answer a website sign-in `409 use_the_switch` (stage), "not there" (narrow, revoke) or `use-switch`
+(eligibility), and a hand-made page rule a file still holds is retired at boot. Task plans go in W1-11.
 
 | Switch                    | What happens                                                                                                                          | Words in the app                                                          |
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
@@ -1931,14 +1934,64 @@ sign-in rules and task plans (their removal is the next two pieces; until then t
   applies at once): any `never` → verdict `refused` (the words name the site, never an account); an `auto` account is left off
   the request and, when every account on the chain is `auto`, the verdict is `clear` because `automatic`; the rest ask as before.
   A grant the owner already gave does not outlive a later `never`.
-- **Use automatically always takes the owner's passkey; turning it down never does.** It is the SAME lasting act as a default
-  account line, the `approve-account-default` proof, bound to that one account (`ad_` + the digest of `switch`, the handle and
-  `auto`) and claimed by the route before it writes: asked of EVERY caller, so the machine's admin token is refused in words that say
-  to use the app. Ask first and Never only narrow, and are in effect at once for the owner. Setting an account to what it already is
-  changes nothing and asks nothing. `accountSwitchDifferences` is the file's loosening check: a direct edit of `accounts.yaml`
-  to `auto` is HELD like any default line. It compares the switch **in effect** before and after for every handle either side names,
-  so removing an entry (a ferret's `config_write` with no `switches`) or moving a default line can never reach Use automatically
-  unseen: an account that was not `auto` and now reads `auto` is held, whatever way it got there.
+- **Use automatically is the account's ONE page rule, approved with ONE passkey; turning it down never asks one (W1-12).**
+  `POST /v1/accounts/:id/switch/stage` has the daemon build the rule from the account (nothing is ticked by the caller): its username
+  and password, its code only when Ferretry already makes that account's codes, every ferret, and **no fixed end** (signed for ten years
+  because the schema needs a bound; it pauses at 60 days unused instead). It needs the account's ONE password sign-in on a web page
+  (none or several: refused; one through another account is that account's own switch). **It needs no hand sign-ins** (W1-12c): the
+  rule pins no form, and the first automatic fill of each form asks once, on a picture (below). Then the ordinary bind and commit take it: ONE `approve-sign-in-rule` passkey bound to the
+  staged bytes (the proof the daemon keeps and re-checks offline before every fill). The stage changes **nothing** (it only refuses Never);
+  an owner's Ask first entry that would shadow the rule is dropped **inside the commit, after the passkey proof and before the rule is
+  written** (and the commit fails, approving nothing, if it cannot be dropped). **`PUT /v1/accounts/:id/switch` to `auto` is
+  refused** (`409 rule_required`): there is no bare write of Use automatically. A `Never` account is changed to Ask first first
+  (`409 switch_is_never`). Turning Ask first or Never on **ends the account's page rule first, in one write, and writes nothing if that
+  fails** (a repeat of the same value still ends a paused rule left behind); the machine's admin token may do it, since it only narrows. A terminal rule (sudo, su, doas) is no switch's: it keeps its
+  own 7-day cap and its own rows, untouched.
+- **What the switch reads.** The owner's `never` wins over everything; an owner's `ask-first` entry wins over a rule (a file edited by
+  hand fails closed); **`auto` is read only from an active, unpaused rule that is the switch's own** (signed for the switch's lifetime): a
+  bare `auto` entry with no rule (the upgrade, or a held edit the owner confirmed) reads `ask-first` and the `paused` note says it needs
+  the passkey; every page record of the account is considered (any paused one pauses the switch); a **paused** rule reads `ask-first` and `GET /v1/accounts/switches` says why
+  (`paused: { <ACCOUNT>: "Paused: …" }`). A page rule **fills only while its account reads `auto`** (`RuleSignInGrants.switchAuto`, at
+  every look and at the last check before typing); **no rule stays on disk under an account the config in effect turns down**: when
+  `accounts.yaml` in effect reads Ask first or Never for an account (a hand edit, `fy config`, a `config_write`, a confirmed held
+  edit; and once at boot), the account's page rule ends in one write. An account turned down stays noted until its rule is gone, so an
+  edit that then removes the entry reads Ask first with no rule: it can never revive one.
+- **The kept checks, all on this path** (each has a test in `switch-path.test.ts`): the pins (account, the sign-in's **exact** hosts,
+  every ferret or the sessions stamped with one project, codes made here only from the pinned key); the passkey bound to the exact
+  bytes; frame origin equals page origin; no script the ferret ran on that host in any session; the rate caps (10 fills an hour per
+  sign-in, 30 per session); the form pin (a page form the sign-in has not seen asks once, on a picture, and a terminal form outside the tapped history suspends); and the pauses
+  — the form, host list or 2FA keys changed, a rename or merge, **60 days unused** (from the last fill, checked at every fill and by
+  the sweep: reason `unused`), and a revoked phone's passkey (`passkey-removed`). A pause is sticky: only a new passkey turns the
+  switch back on (the next revision of the same rule).
+- **Dropped:** the 30–90 day cap, "one rule per sign-in" as a screen, the rule sheet's ticks for a website, the ferrets' rule suggestions and the
+  public page-rule routes (W1-12b). **Replaced (W1-12c):** "sign in by hand twice first" is one tap on a picture (below). **No data
+  migration:** 0 standing rules are in use on this machine; a hand-made page rule (not signed for the switch's lifetime) is **retired at boot**
+  (never loaded, removed from the file, audited, and named once in the daemon log: "a standing rule for <account> was removed; turn on Use
+  automatically to keep signing in"), so `switchState` only ever sees the switch's own record. A terminal rule (sudo, su, doas) is untouched.
+- **The first automatic fill of a form (W1-12c): one tap on a picture, then never again.** A Use-automatically page rule fills only
+  a form the owner has seen once. When a fill meets a page form it has never filled (every other check held: only the form is new),
+  nothing is typed and the SAME request the ferret raised is the one request the owner sees, in the Requests modal. It carries the
+  machine's picture of the page (taken by the daemon before anything was typed, never by the ferret) with a box on each field that
+  would be filled, and `preapproval: { by: 'rule', outcome: 'did-not-apply', reason: 'form-unseen' }`; the screen draws "First time
+  on this form" with **Fill this form** and **Not now**.
+  - **Yes** sends `POST …/approve-form` (owner only; the owner's act: no passkey, because it widens nothing the switch's passkey did
+    not already approve: it only names which page the rule may fill). The daemon looks at the page again; it must still be the form
+    the owner was shown (same observed digest AND same form identity), else `409 conflict` and nothing is recorded. Then the form's
+    identity is kept as **one entry in the sign-in's form history**: `shown` on that sign-in's observed fact at the page's host (up to
+    8 identities, newest last; it survives the place's identity being replaced, so a two-step sign-in asks once per form). It is
+    NEVER a tap (`tapped` and its count are untouched), and no ferret reads it (`ferretObserved` and the hint omit it). Then the
+    fill runs again through every check, the second match included.
+  - **No** (Not now) sends nothing: nothing is typed, nothing is recorded, the account's switch and rule are untouched (a
+    `form-unseen` miss never suspends), and the request stays an ordinary input to fill by hand or cancel. The next raise on that form asks again.
+  - **Later fills of a form that was said yes to never ask**: the matcher reads `shown` beside the pinned tapped identities.
+  - **The picture is not stored.** It lives in RAM beside the request and is dropped when the request ends. It is taken before anything
+    is typed, so it shows no value; the request carries no value either (an input never does).
+  - A ferret is told nothing: a rule's miss changes nothing it reads. A terminal rule (sudo, su, doas) is no part of this: it keeps its
+    own tapped history, and a page rule's `identities` pin may be empty where a terminal rule's may not.
+- **A direct edit of `accounts.yaml` to `auto` is HELD** like any default line (`accountSwitchDifferences` compares the switch **in
+  effect** before and after for every handle either side names, so removing an entry or moving a default line can never reach Use
+  automatically unseen). An `auto` entry written that way, or by the one-time upgrade below, has **no rule**: it reads **Ask first**
+  (the just-in-time chain and the app both), and nothing is filled without the account's rule.
 - **A default line grants nothing by itself.** The switch in effect is the owner's entry and nothing else: no entry reads **Ask first**.
 - **Upgrade step (one-time write, nothing is asked again).** An account the owner had already marked "always use" (a default line names
   it) was passed with its own `approve-account-default` passkey. At the first boot after this change the daemon writes an explicit
@@ -1949,14 +2002,12 @@ sign-in rules and task plans (their removal is the next two pieces; until then t
 - **A rename, merge or removal never hands a switch to a different account.** A rename keeps the explicit state (Never, Ask first) and writes
   a Use automatically down to an explicit Ask first; a merge keeps Never if either side had it and writes the kept account's Use
   automatically down to an explicit Ask first (a moved default line can no longer make it `auto`); a removed or newly made handle starts clean.
-- **GAP: the switch is read by the matcher, and the matcher is reached by `sign_in` only.** [`sign_in`](#the-sign_in-tool) (W1-13) is the one
-  production caller of `JustInTimeGrants.need`, so Use automatically and Never are honoured for a ferret that signs in THROUGH IT.
-  Every other fill path (an input request's saved login, a standing rule, a task plan) does not go through the matcher: it still asks the
-  owner's tap and does not yet read `never`, until W1-12a / W1-12 fold them in. The app says so under the list ("Saved now; ferrets
-  start following it in a coming update"). The passkey for `auto` stays. Never is checked on the sign-ins the chain must ask for
-  (`ask.covers`), so a chain whose Never account is already signed in clears as signed-in.
-- **Not here:** "this host only" matching, the 60-day pause and "Lock all" (later pieces), and the other fill paths (an input request's saved
-  login) that do not go through the just-in-time grant: they still ask the owner's tap and do not yet read `never`.
+- **GAP (W1-10, narrowed by W1-12a and W1-13): which paths read the switch.** Use automatically FILLS a page sign-in through the account's rule
+  and the shared matcher, and [`sign_in`](#the-sign_in-tool) (W1-13) is the one production caller of `JustInTimeGrants.need`: Never and Ask first
+  stop the rule from filling, and Never refuses a chain a ferret signs in through `sign_in`. A chain whose Never account is already signed in
+  clears as signed-in (`ask.covers`). The other fill paths (an input request's saved login) still ask the owner's tap and do not yet read
+  `never`; the app says "Saved now; ferrets start following it in a coming update". The passkey for `auto` stays.
+- **Not here:** "this host only" matching, the 60-day pause and "Lock all" (later pieces).
 
 ### The `sign_in` tool
 

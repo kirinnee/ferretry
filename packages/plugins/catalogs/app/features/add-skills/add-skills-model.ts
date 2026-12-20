@@ -299,6 +299,7 @@ export function readsPlace(
   harness: InstallHarness | undefined,
 ): boolean {
   const { target } = install;
+  if (target.scope === 'machine') return false;
   if (target.scope === 'project')
     return (
       plan.projectRoot !== undefined && sameFolder(target.projectRoot, plan.projectRoot) && target.harness === harness
@@ -307,15 +308,18 @@ export function readsPlace(
 }
 
 const placeName = (install: Pick<CatalogInstall, 'target'>): string =>
-  install.target.scope === 'project'
-    ? `the project ${install.target.projectRoot}`
-    : `the account ${install.target.runtime}`;
+  install.target.scope === 'machine'
+    ? 'this machine'
+    : install.target.scope === 'project'
+      ? `the project ${install.target.projectRoot}`
+      : `the account ${install.target.runtime}`;
 
 /**
  * Whether this install probably made the skills folder it went into: the ferret saw no skill of that kind before. The
  * daemon does not say, so this is a hint, worded as one. `scopes` is where the skills it saw came from.
  */
 export function likelyNewFolder(install: Pick<CatalogInstall, 'target'>, scopes: readonly string[]): boolean {
+  if (install.target.scope === 'machine') return false;
   const kind = install.target.scope === 'project' ? 'project' : 'user';
   return !scopes.includes(kind);
 }
@@ -333,6 +337,7 @@ export function landedSentence(
   harness: InstallHarness | undefined,
 ): string {
   const name = revealHidden(install.provenance.name);
+  if (install.target.scope === 'machine') return `Installed ${name} on this machine.`;
   if (!readsPlace(install, plan, harness)) return `Installed ${name} on ${placeName(install)}. ${NOT_HERE}`;
   const where = install.target.scope === 'project' ? PROJECT_SENTENCE : plan.sentence;
   // A harness this page has no layout for says nothing about when the skill becomes active.
