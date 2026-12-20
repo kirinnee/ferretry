@@ -221,7 +221,7 @@ export function useAutoRead(input: AutoReadInput): AutoReadHandle {
         const words = unfinished ? `${before.words}\n\n${owed}` : owed;
         mine.current = pick.key;
         fallback.current = { key: pick.key, words };
-        controller.read(pick.key, words, readOptionsOf(current.settings));
+        controller.read(pick.key, words, { ...readOptionsOf(current.settings), restarts: unfinished });
       };
       return latest.current.unsaid?.(pick, again) ?? pick.markdown;
     },

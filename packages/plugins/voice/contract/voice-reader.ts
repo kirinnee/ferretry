@@ -54,6 +54,12 @@ export interface LiveRow {
    * `speechId ?? id`, so a draft and the message that covered it are ONE row: lines the draft already closed are not said again.
    */
   readonly speechId?: string;
+  /**
+   * The row is the transcript's finished message of a reply that was a draft (it carries a `speechId`): a `<voice>` block it leaves
+   * unclosed is its spoken answer and is said NOW, not once something comes after it. Absent on a draft, on a row that may still be
+   * growing and on the tail host's growing records.
+   */
+  readonly landed?: true;
   /** When the row was logged (ms): the voice compares it with the turn state's date. */
   readonly at?: number;
   readonly sent?: unknown;
@@ -167,7 +173,7 @@ export function createReader(closedLines: ClosedLines, silencesTurn?: (message: 
       const finishedBefore = Math.max(lastOwn, lastPerson);
       held.forEach((row, index) => {
         if (!isAssistantWords(row)) return;
-        const lines = closedLines(row.text, index < finishedBefore);
+        const lines = closedLines(row.text, index < finishedBefore || row.landed === true);
         const followed = rowKey(row);
         const from = consumed.get(followed) ?? 0;
         consumed.set(followed, Math.max(from, lines.length));
