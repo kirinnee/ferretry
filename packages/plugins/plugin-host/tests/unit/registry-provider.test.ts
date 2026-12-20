@@ -106,6 +106,43 @@ test('adoption rechecks an approval made after preview and never acquires the lo
   await rig.host.stop();
 });
 
+test('an approval overlapping adoption waits until its origin write and source check finish', async () => {
+  const rig = registryRig();
+  await rig.install();
+  const hash = (await rig.host.view('standup')).pending!.hash;
+  const retry = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+  let release!: () => void;
+  const wait = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  let entered!: () => void;
+  const writing = new Promise<void>(resolve => {
+    entered = resolve;
+  });
+  const set = rig.origins.set.bind(rig.origins);
+  rig.origins.set = async origin => {
+    entered();
+    await wait;
+    await set(origin);
+  };
+  const applying = retry.apply({ provenance, bindings: {}, governance: undefined });
+  await writing;
+  let reads = 0;
+  const read = rig.source.read.bind(rig.source);
+  rig.source.read = async id => {
+    reads += 1;
+    return await read(id);
+  };
+  const approving = rig.host.approve('standup', hash);
+  await Promise.resolve();
+  const overlappingReads = reads;
+  release();
+  await Promise.all([applying, approving]);
+  expect(overlappingReads).toBe(0);
+  expect(rig.approvals.record.standup?.hash).toBe(hash);
+  await rig.host.stop();
+});
+
 test('rollback cannot reclaim an identical local folder after the owner removed its registry origin', async () => {
   const rig = registryRig();
   const operation = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
