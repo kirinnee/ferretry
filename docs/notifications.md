@@ -123,7 +123,7 @@ Read at start; a change needs a restart.
 
 ### What a push says
 
-- **A stop:** the title is "<ferret> is stopped · 3 need you" (a lone item: "1 needs you"). The count
+- **A stop:** the title is "<ferret> is stopped · 3 need you" (a lone item: "1 needs you"). (Not when the first item is a Request: see below.) The count
   always survives a lock screen: a long ferret name is trimmed to 24 characters first. The body is the
   title of the item the owner most likely wants first.
 - **A deadline or a ping:** the item's title as the heading and its ask as the text, nothing else. The
@@ -137,8 +137,9 @@ Read at start; a change needs a restart.
   screen**, and there are no action buttons: the owner's only acts there are tap and swipe away. The detail is in
   the Requests modal a tap opens. This is the owner's ruling of 17 Dec 2026; it **reverses !A171**, which put the
   number first on the lock screen. A Request is told apart by what raised it: an `input` ask, or one raised under
-  the Vault's `vault.input:` or Accounts' `accounts.` key (`isRequestAsk`). A stop that waits on a Request shows
-  the same fixed body, never the Request's own words. The push carries `kind: "request"`.
+  the Vault's `vault.input:` or Accounts' `accounts.` key (`isRequestAsk`). A stop whose first waiting item is a
+  Request makes the same plain push, title and body, never "<ferret> is stopped" or the Request's own words; every other stop
+  keeps its ferret title. The push carries `kind: "request"`.
 
 A title is an agent's own words, so it must never read as one of the daemon's own: the new-device alert or a
 Request push ("A ferret needs your approval"). Only a name that reads as one of those is labelled, as `Ferret “…”`: any spelling, case or

@@ -268,6 +268,7 @@ describe('MCP launch renewal through the daemon half', () => {
         usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
+        kiro: { current: () => undefined },
         logins: { current: () => undefined },
         projects: { current: () => undefined },
         // The launch's runtime carries both items, so the sign-in is renewed.
@@ -300,7 +301,7 @@ describe('MCP launch renewal through the daemon half', () => {
     const parts = await launch.parts(SPEC);
 
     // Assert — the refresh reached the issuer through the kernel's fetch, with the carried refresh token…
-    expect(contributions.map(contribution => contribution.id)).toEqual(['mcp']);
+    expect(contributions.map(contribution => contribution.id)).toEqual(['mcp', 'mcp-repo-files']);
     expect(fetched).toEqual([record.tokenEndpoint]);
     expect(w.provider.tokenRequests).toHaveLength(2);
     expect(w.provider.tokenRequests[1]?.get('grant_type')).toBe('refresh_token');

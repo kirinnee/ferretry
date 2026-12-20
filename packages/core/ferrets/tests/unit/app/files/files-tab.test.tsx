@@ -85,8 +85,11 @@ const setViewport = (width: number): void => {
 const DESKTOP_WIDTH = 1_280;
 /** Below `DRAWER_MAX`, where the tree starts collapsed. */
 const PHONE_WIDTH = 390;
-/** Handed back afterwards: the DOM is shared with every other suite. */
-const ORIGINAL_WIDTH = typeof window === 'undefined' ? DESKTOP_WIDTH : window.innerWidth;
+/** Handed back afterwards: the DOM is shared with every other suite. The window's own `innerWidth` is happy-dom's
+ * viewport getter, so the descriptor is put back, not a number: a plain value left behind would hide every later file's
+ * viewport change (a later "phone" would run at this width). */
+const ORIGINAL_WIDTH =
+  typeof window === 'undefined' ? undefined : Object.getOwnPropertyDescriptor(window, 'innerWidth');
 
 beforeEach(() => {
   fixture = {};
@@ -98,7 +101,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
-  setViewport(ORIGINAL_WIDTH);
+  if (ORIGINAL_WIDTH !== undefined) Object.defineProperty(window, 'innerWidth', ORIGINAL_WIDTH);
 });
 
 /** Lets every queued daemon read and its follow-up render settle. */

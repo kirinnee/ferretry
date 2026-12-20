@@ -105,6 +105,11 @@ export const ToolPackageSchema = z
     title: z.string().trim().min(1).max(80).optional(),
     describe: z.string().trim().min(1).max(500).optional(),
     flake: FlakeSchema,
+    /** The program the flake's `bin/` holds that this tool is run as, and the name of the wrapper on a ferret's path. Default: the tool's name. */
+    bin: z
+      .string()
+      .regex(/^[A-Za-z0-9][A-Za-z0-9._+-]{0,63}$/u, 'a plain program name such as aws')
+      .optional(),
     /** The folder, inside the package, that holds the skill (`SKILL.md` and what it points at). */
     skill: z.string().max(200).refine(plainRelativePath, { message: 'a plain folder path inside the package' }),
     setup: SetupSchema,
@@ -128,6 +133,9 @@ export const ToolPackageSchema = z
     }
   });
 export type ToolPackage = z.infer<typeof ToolPackageSchema>;
+
+/** The program a tool is run as: its `bin`, else its name. */
+export const binOf = (pkg: Pick<ToolPackage, 'name' | 'bin'>): string => pkg.bin ?? pkg.name;
 
 /** One file of a package's skill folder, as it travels (text only: a skill is read by a ferret). */
 export const SkillFileSchema = z.strictObject({

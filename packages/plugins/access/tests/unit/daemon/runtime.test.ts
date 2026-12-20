@@ -151,6 +151,7 @@ function world(
   const runtime = new AccessRuntime({
     kernel,
     gate,
+    hosts: { enroll: async () => ({ ok: false, refusal: 'not-saved' }) },
     connections: options.connections ?? (() => undefined),
     host,
     ...(options.stages === undefined ? {} : { stages: options.stages }),
@@ -526,7 +527,7 @@ describe('the pair session mode', () => {
     const w = world();
     const { pairing } = await w.runtime.ready();
     const key = await newDeviceKey();
-    const outcome = await redeem(w, { code: pairing.mint('full', 'worker').code, deviceKey: key });
+    const outcome = await redeem(w, { code: pairing.mint('full', undefined, 'worker').code, deviceKey: key });
     if (outcome === 'refused') throw new Error('the worker registration was refused');
     const { deviceId } = PairingResponseSchema.parse(outcome.fields.response);
     expect(w.runtime.credentials.standing(deviceId as HolderId, w.clock.now())).toEqual({

@@ -1,7 +1,7 @@
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { definePlugin, panel, screen, verb } from '@ferretry/kernel/manifest';
 import { GitAccountDisconnected, GitAccountRetirers, GitAccountsPort } from '@ferretry/plugin-git-accounts/contract';
-import { ProjectsPort, ProjectRemoved } from '@ferretry/plugin-projects/contract';
+import { ProjectsPort, ProjectChanged, ProjectRemoved } from '@ferretry/plugin-projects/contract';
 import { AccessPort } from './contract/others.ts';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
@@ -89,7 +89,7 @@ export default definePlugin({
     config: [PullsConfigDef],
     publishes: [PullsChanged],
     // A removed project or account takes its cache with it, at once (not on the next sweep).
-    subscribes: [ProjectRemoved, GitAccountDisconnected],
+    subscribes: [ProjectRemoved, ProjectChanged, GitAccountDisconnected],
   },
 
   // Private code: no ferret reaches the cache through any root.

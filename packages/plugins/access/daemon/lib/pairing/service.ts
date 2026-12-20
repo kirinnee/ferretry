@@ -1,3 +1,5 @@
+import type { HostEnroller } from '@ferretry/core-gate/contract';
+import { pairHost } from './host-grant.ts';
 import {
   type Advertisement,
   type CapabilityGrants,
@@ -6,7 +8,11 @@ import {
   type DaemonId,
   DaemonIdSchema,
   DaemonNameSchema,
+  DEFAULT_DEVICE_FORM,
   DEVICE_IDLE_EXPIRY_DAYS,
+  type DeviceForm,
+  deviceUnlockOn,
+  formStartsUnlocked,
   FULL_DEVICE_GRANTS,
   HOSTED_APP_ORIGIN,
   LIMITED_DEVICE_GRANTS,
@@ -109,6 +115,10 @@ export interface PairingDeviceRecord {
    * or `LIMITED_DEVICE_GRANTS` (`fleet.use` only) when its code was minted `--limited`.
    */
   readonly grants: CapabilityGrants;
+  /** What the minter said this device is. Absent on a record from before it was kept: read as `laptop`. */
+  readonly form?: DeviceForm;
+  /** Whether the machine asks this device to unlock with a passkey. ABSENT READS AS ON (owner ruling 2026-12-17). */
+  readonly unlock?: boolean;
   /**
    * When `publicKey` replaced an earlier key (`docs/design/zero-trust.md` B6). Absent until the first
    * rotation, when the key's age is counted from `createdAt`.
@@ -134,6 +144,8 @@ export interface PairingDeviceStore {
   rotateKey(id: string, publicKey: string, keyRotatedAt: string): Promise<boolean>;
   /** Replaces one device's grants, reporting whether the device was still there to change. */
   setGrants(id: string, grants: CapabilityGrants): Promise<boolean>;
+  /** Replaces one device's form and unlock, reporting whether the device was still there to change. */
+  setUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean>;
 }
 
 /**
@@ -225,6 +237,8 @@ interface ActivePairing {
    * so the link carries nothing extra and a redemption cannot ask for more than was minted.
    */
   readonly grants: PairingMintGrants;
+  /** What the redeeming device is — chosen at the mint, held here with the code, NEVER read from the device (untrusted). Meaningless for a worker, which has no form and is never written one. */
+  readonly form: DeviceForm;
   /** What redeeming registers: fixed at the mint, like `grants`, so a redemption cannot ask for a different record. */
   readonly kind: PairingKind;
   attempts: number;
@@ -407,6 +421,8 @@ interface PairingServiceOptions {
   readonly connections?: DeviceConnectionRevoker;
   /** See {@link PairingGrantObserver}. */
   readonly onGranted?: PairingGrantObserver;
+  /** Gate's host registry: where a `--host` code's redemption pairs the host instead of a device. */
+  readonly hosts?: HostEnroller;
   /**
    * Where a revocation somebody ASKED for is written down, in the owner's grant journal.
    *
@@ -522,7 +538,11 @@ export class PairingService {
    * device already paired. The code itself is single-use and
    * short-lived, so there is no machine-level precondition left for this method to check.
    */
-  mint(grants: PairingGrantSet = 'full', kind: PairingKind = 'device'): PairingCodeMintResponse {
+  mint(
+    grants: PairingGrantSet = 'full',
+    form: DeviceForm = DEFAULT_DEVICE_FORM,
+    kind: PairingKind = 'device',
+  ): PairingCodeMintResponse {
     // A worker holds nothing, and the code says so: whatever set was named beside that kind is not carried.
     const minted: PairingMintGrants = kind === 'worker' ? 'none' : grants;
     if (this.active !== undefined) this.expire(this.active);
@@ -546,6 +566,7 @@ export class PairingService {
       relayAttempts: 0,
       relayClosed: false,
       grants: minted,
+      form,
       kind,
     };
     this.observations.set(pairingId, { pairingId, status: 'pending', expiresAt });
@@ -559,6 +580,9 @@ export class PairingService {
       daemonName: this.daemonName,
       ...this.#link(code),
       grants: minted,
+      // A worker has no form, and neither has a host (not a device: no record, no unlock): nothing is promised to the
+      // caller that no record will hold.
+      ...(kind === 'worker' || minted === 'host' ? {} : { form }),
       kind,
     });
   }
@@ -660,6 +684,8 @@ export class PairingService {
         lastSeenAt: instant(lastSeenMs),
         idleExpiresAt: instant(lastSeenMs + this.#idleExpiryMs()),
         grants: record.grants,
+        form: record.form ?? DEFAULT_DEVICE_FORM,
+        unlock: deviceUnlockOn(record),
         ...(record.pairedOver === undefined ? {} : { pairedOver: record.pairedOver }),
       });
     });
@@ -797,6 +823,33 @@ export class PairingService {
    */
   deviceGrants(id: string): CapabilityGrants | undefined {
     return this.options.credentials.get(id)?.grants;
+  }
+
+  /**
+   * Whether the machine asks this device to unlock with a passkey, or nothing for a device that is unknown or revoked.
+   * A record from before the field was kept asks (owner ruling 2026-12-17). Read from the LIVE registry, synchronously.
+   */
+  deviceUnlock(id: string): boolean | undefined {
+    const record = this.options.credentials.get(id);
+    return record === undefined ? undefined : deviceUnlockOn(record);
+  }
+
+  /** One device's form, or nothing for a device that is unknown or revoked. */
+  deviceForm(id: string): DeviceForm | undefined {
+    const record = this.options.credentials.get(id);
+    return record === undefined ? undefined : (record.form ?? DEFAULT_DEVICE_FORM);
+  }
+
+  /**
+   * Replaces one device's form and unlock: the document first, then the live registry (the order
+   * {@link setDeviceGrants} keeps). Who may make the change is decided by the caller; this only records it.
+   */
+  async setDeviceUnlock(id: string, form: DeviceForm, unlock: boolean): Promise<boolean> {
+    if (this.options.credentials.get(id) === undefined) return false;
+    if (!(await this.options.devices.setUnlock(id, form, unlock))) return false;
+    const latest = this.options.credentials.get(id);
+    if (latest !== undefined) this.options.credentials.refresh({ ...latest, form, unlock });
+    return true;
   }
 
   /**
@@ -964,6 +1017,8 @@ export class PairingService {
     // concurrent call therefore sees no active code and cannot enter the successful branch.
     this.active = undefined;
     this.liveWindow.close(active.pairingId);
+    const hostId = active.grants === 'host' ? await pairHost(this.options.hosts, deviceName, publicKey) : undefined;
+    if (active.grants === 'host' && hostId === undefined) return REFUSED;
     const createdAt = instant(now);
     const record: PairingDeviceRecord = {
       id: this.options.cryptography.deviceId(),
@@ -976,18 +1031,21 @@ export class PairingService {
       publicKey,
       // Full access behind the unlock, by default (owner decision 2026-10-14): the device can do nothing
       // until it unlocks, and then anything its grants allow. A `--limited` code narrows it to the fleet.
-      // A WORKER's code says `none` and gets every grant OFF, which no later patch may change (`isWorker`).
-      grants:
-        active.kind === 'worker'
-          ? NO_DEVICE_GRANTS
-          : active.grants === 'limited'
-            ? LIMITED_DEVICE_GRANTS
-            : FULL_DEVICE_GRANTS,
+      // A WORKER's code says `none` and gets every grant OFF, which no later patch may change (`isWorker`), and no form
+      // or unlock (it has no screen to unlock). A device's form is the minter's word, never the device's: a phone starts
+      // with the unlock off, a laptop with it on (owner ruling 2026-12-17).
+      ...(active.kind === 'worker'
+        ? { grants: NO_DEVICE_GRANTS }
+        : {
+            grants: active.grants === 'limited' ? LIMITED_DEVICE_GRANTS : FULL_DEVICE_GRANTS,
+            form: active.form,
+            unlock: formStartsUnlocked(active.form),
+          }),
     };
 
     try {
-      await this.options.devices.add(record);
-      this.options.credentials.add(record);
+      if (hostId === undefined) await this.options.devices.add(record);
+      if (hostId === undefined) this.options.credentials.add(record);
     } catch {
       this.expire(active);
       return REFUSED;
@@ -1002,21 +1060,21 @@ export class PairingService {
     });
     // After the grant is persisted, and unable to undo it: see {@link PairingGrantObserver}.
     try {
-      await this.options.onGranted?.({ deviceId: record.id, deviceName, carrier, createdAt, kind: active.kind });
+      // A host key is not a device: no device record exists, so there is no grant to tell the observer about.
+      if (hostId === undefined) {
+        await this.options.onGranted?.({ deviceId: record.id, deviceName, carrier, createdAt, kind: active.kind });
+      }
     } catch {
       // The observer reports its own failures; the device is paired either way.
     }
     return {
       kind: 'paired',
       response: PairingResponseSchema.parse({
-        deviceId: record.id,
+        deviceId: hostId ?? record.id,
         daemonId: this.daemonId,
         daemonName: this.daemonName,
         capabilities: this.capabilities,
-        // The one set this daemon resolved at boot, projected for the wire — the same reference the
-        // refresh route holds, so a device's first answer and its next one cannot disagree. It cannot
-        // fail this parse: the constructor already refused a set this schema would reject, which is
-        // what keeps a bad carrier from being discovered after the code has been spent.
+        // The one set resolved at boot, the same reference the refresh route holds; the constructor already checked it.
         carriers: this.options.carriers.current(),
         idleExpiryDays: this.options.idleExpiryDays?.() ?? DEVICE_IDLE_EXPIRY_DAYS,
       }),

@@ -55,6 +55,23 @@ describe('importing a bundle on the target', () => {
     expect(done.movedFrom).toEqual({ daemonId: w.sourceIdentity.daemonId, ferretId: FERRET });
   });
 
+  test('a secure source imports as secure, and a plain one does not ask for it', async () => {
+    const secure = await world({ secureBrowser: true });
+    const target = await targetWorld({}, secure.fixture.remote);
+    const sent = await target.carry(secure);
+    await target.importer.import(sent.offerId, { header: sent.header, sourceDaemonId: sent.header.sourceDaemonId });
+    expect(target.started[0]?.options?.secureBrowser).toBe(true);
+
+    const plain = await world();
+    const other = await targetWorld({}, plain.fixture.remote);
+    const carried = await other.carry(plain);
+    await other.importer.import(carried.offerId, {
+      header: carried.header,
+      sourceDaemonId: carried.header.sourceDaemonId,
+    });
+    expect(other.started[0]?.options).not.toHaveProperty('secureBrowser');
+  });
+
   test('no secret value and no ignored file reaches the target', async () => {
     const known = new Map<string, string>();
     const w = await world({ knownSecrets: known });
@@ -88,7 +105,7 @@ describe('what is refused before anything is written', () => {
   test('a project with no matching remote and no git account is refused at preflight, and at import', async () => {
     const w = await world();
     const t = await targetWorld({ project: false, accounts: 0 }, w.fixture.remote);
-    const needs = (await w.relocation.preflight(FERRET, t.daemonId)).needs;
+    const needs = (await w.relocation.preflight(FERRET, (await w.offer()).offer)).needs;
     const offer = await t.offers.open();
     const looked = await t.importer.preflight(offer.offerId, { needs });
     expect(looked.ok).toBe(false);
@@ -114,7 +131,7 @@ describe('what is refused before anything is written', () => {
   test('with an account but no folder to clone into it says so; with one, the preflight offers the clone', async () => {
     const w = await world();
     const t = await targetWorld({ project: false, accounts: 1 }, w.fixture.remote);
-    const needs = (await w.relocation.preflight(FERRET, t.daemonId)).needs;
+    const needs = (await w.relocation.preflight(FERRET, (await w.offer()).offer)).needs;
     const offer = await t.offers.open();
     const asked = await t.importer.preflight(offer.offerId, { needs });
     expect(asked.ok).toBe(false);
@@ -125,7 +142,10 @@ describe('what is refused before anything is written', () => {
 
   test('a missing ${secret:NAME} is refused at preflight, naming it', async () => {
     const w = await world();
-    const needs = { ...(await w.relocation.preflight(FERRET, 'x')).needs, secrets: ['API_TOKEN', 'DB_URL'] };
+    const needs = {
+      ...(await w.relocation.preflight(FERRET, (await w.offer()).offer)).needs,
+      secrets: ['API_TOKEN', 'DB_URL'],
+    };
     const without = await targetWorld({ secrets: ['DB_URL'] }, w.fixture.remote);
     const offer = await without.offers.open();
     const looked = await without.importer.preflight(offer.offerId, { needs });
@@ -140,7 +160,7 @@ describe('what is refused before anything is written', () => {
 
   test('a harness that is not installed, and a runtime with no login, are refused', async () => {
     const w = await world();
-    const needs = (await w.relocation.preflight(FERRET, 'x')).needs;
+    const needs = (await w.relocation.preflight(FERRET, (await w.offer()).offer)).needs;
     const noHarness = await targetWorld({ harnesses: [] }, w.fixture.remote);
     const a = await noHarness.importer.preflight((await noHarness.offers.open()).offerId, { needs });
     expect(a.refusals.join(' ')).toContain('harness is not installed');
@@ -152,7 +172,7 @@ describe('what is refused before anything is written', () => {
   test('presence is asked for the resolved target runtime, never Relocate’s own secret scope', async () => {
     const w = await world();
     const needs = {
-      ...(await w.relocation.preflight(FERRET, 'x')).needs,
+      ...(await w.relocation.preflight(FERRET, (await w.offer()).offer)).needs,
       runtime: 'source-only',
       secrets: ['API_TOKEN'],
     };
@@ -182,7 +202,7 @@ describe('what is refused before anything is written', () => {
   test('a folder with no remote cannot be matched, so it is refused', async () => {
     const w = await world();
     const target = await targetWorld({}, w.fixture.remote);
-    const needs = (await w.relocation.preflight(FERRET, 'x')).needs;
+    const needs = (await w.relocation.preflight(FERRET, (await w.offer()).offer)).needs;
     const { remote: _gone, ...bare } = needs;
     const looked = await target.importer.preflight((await target.offers.open()).offerId, { needs: bare });
     expect(looked.ok).toBe(false);

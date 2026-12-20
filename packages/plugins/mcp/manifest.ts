@@ -8,6 +8,7 @@ import { CatalogItems } from '@ferretry/plugin-catalogs/contract';
 import { ClaudeCodePort } from '@ferretry/plugin-claude-code/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
+import { KiroPort } from '@ferretry/plugin-kiro/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { CHANNEL_LAUNCH_ENV } from '@ferretry/plugin-runtimes/contract';
 import {
@@ -69,11 +70,12 @@ export default definePlugin({
   // that say which items a runtime carries, a launch's runtime, and a login add's runtime and profile (it also takes
   // the one `mcp/<name>` layer). Off = no accounts and no item on any launch. Logins answers the account (email or plan)
   // that tells two look-alike runtimes apart in "Seen by" (the app half reads `GET /v1/logins`; off = the profile words).
-  // Conversation supplies the "Show MCP apps in chat" switch; Usage supplies the live owner zone for the evening job.
-  // Neither depends on MCP, so these reads keep the graph acyclic. With Usage off the evening job does nothing.
+  // Conversation supplies the "Show MCP apps in chat" switch (the app half edits its file and key); Usage supplies the live owner zone for the evening job.
+  // Kiro answers one fact (whether its chat launch trusts the folder); it does not use MCP either. None of these uses MCP, so the graph stays acyclic. With Usage off the evening job does nothing.
   uses: {
     claudeCode: ClaudeCodePort,
     conversation: ConversationPort,
+    kiro: KiroPort,
     logins: LoginsPort,
     projects: ProjectsPort,
     runtimes: RuntimesPort,
@@ -164,6 +166,30 @@ export default definePlugin({
         audit: audit(MCP_AUDIT.trustChange),
         guard: { none: 'the approval id and the scope it is narrowed to; no command, address or value' },
         naturallyIdempotent: 'narrowing to a scope it already is refuses; it never widens',
+      }),
+
+      // ── a repository's harness files (hooks, env, status line, helpers, rules) behind the same approval (REG-W1d) ──────
+      route('GET /v1/ferrets/:ferretId/mcp/repo-files', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('filesystem', 'use'),
+        noStore: true,
+        audit: { skip: 'a read; nothing is written' },
+        guard: {
+          none: "the repository files are the person's own text, shown in full on purpose (a command must be read to be approved); a stored secret in them is masked",
+        },
+      }),
+      route('POST /v1/ferrets/:ferretId/mcp/repo-files/approve', {
+        minimum: 'operator',
+        caller: 'person',
+        // What it approves is code that runs as the ferret, durably, and the tap starts the ferrets that were refused for it: a
+        // setting of the FLEET, so fleet.configure (with the ordinary passkey step-up of a governed device), never filesystem.configure.
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.approveRepoFiles),
+        guard: { none: 'whether it is approved now and how many ferrets started again; no command' },
+        naturallyIdempotent:
+          'approving a digest that is already approved changes nothing and starts no ferret twice; a changed digest refuses with repo_files_changed',
       }),
 
       // ── on/off for one row, per ferret or per project (REG-W1): a setting of the fleet, so fleet.configure ───────────

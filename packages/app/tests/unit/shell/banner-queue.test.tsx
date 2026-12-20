@@ -40,8 +40,26 @@ const storage = () => {
 };
 
 describe('the queue: one banner at a time, in one written order', () => {
-  test('the order is security before comforts: locked, passkey, new device, slow link, notifications, name, update', () => {
-    expect(BANNER_ORDER).toEqual(['unlock', 'passkey', 'new-device', 'slow-link', 'notifications', 'name', 'update']);
+  test('the order is security before comforts: locked, confirm, passkey, new device, slow link, notifications, name, update', () => {
+    expect(BANNER_ORDER).toEqual([
+      'unlock',
+      'confirm',
+      'passkey',
+      'new-device',
+      'slow-link',
+      'notifications',
+      'name',
+      'update',
+    ]);
+  });
+
+  test('a part of a page that wants one confirmation waits behind a lock and is in front of every other banner', () => {
+    const queue = new BannerQueue(storage);
+    queue.claim('d1', 'passkey');
+    queue.claim('d1', 'confirm');
+    expect(queue.current('d1')).toBe('confirm');
+    queue.claim('d1', 'unlock');
+    expect(queue.current('d1')).toBe('unlock');
   });
 
   test('a device banner takes its turn against every machine, and a dismissal can be taken back', () => {
