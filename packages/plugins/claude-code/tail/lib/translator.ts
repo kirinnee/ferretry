@@ -72,7 +72,9 @@ function fromTranscript(
     }
     const read = interpretLine(parsed, input.from + line.offset);
     if (read === undefined) continue;
-    records.push(...read.records);
+    // Every record of a line says where the line is: where it starts in the file and its own bytes.
+    const source = { via: 'transcript' as const, offset: input.from + line.offset, length: line.length };
+    records.push(...read.records.map(record => ({ ...record, source })));
     proofs.push(...read.proofs);
     if (read.at !== undefined) latest = read.at;
     if (read.turn !== undefined) turn = { state: read.turn.state, at: read.turn.at ?? latest };
