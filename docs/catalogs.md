@@ -1,5 +1,45 @@
 # Catalogs: sharing skills and MCP setups, signed
 
+## Package parts (RG-0 / RG-0b)
+
+An item can carry a tool or code-plugin package alongside the existing skill and MCP forms.
+[`CatalogPackageSchema`](../packages/plugins/catalogs/contract/items/package.ts) owns its source,
+immutable pin, licence and bounded list of parts. A public source is explicitly unsigned by a person;
+code plugins from public lists are refused. The existing signed-manifest and item-digest checks run
+before any part provider is called. Protocol format literals and signing labels retain their existing
+bytes when the feature is renamed.
+
+Each part names a provider through the open `CatalogParts` hook (`catalog.parts`). Adding a provider
+key does not add another branch to the transaction. Providers parse their own JSON payload and
+prepare a complete review plus a destination fingerprint without writing anything. Apply re-resolves
+every provider and prepares every destination again; a changed provider, review or fingerprint needs
+a new review. The caller binds secret **names** through the existing picker; values never enter this
+contract. Registered project and runtime targets are read independently of Skills and MCP being on.
+
+The transaction records the rollback operation **before** calling each part's apply. A failed part,
+an invalid receipt or a failed install-ledger write restores all attempted parts in reverse order,
+including a part that threw after a partial write. Providers must restore the exact prior state and
+make rollback idempotent. A rollback failure is reported together with the original failure; the
+transaction still tries every other rollback. This is compensating rollback, not an OS transaction:
+intermediate writes can be visible, and a provider that cannot restore its own bytes cannot promise
+all-or-nothing installation.
+
+Successful installs persist one record with every provider's JSON removal receipt. Updates remove
+stale parts within the same transaction, and removal forgets the install only after every part is
+removed. A failed removal or ledger write restores removed parts. Concrete program/skill providers
+are supplied by their owning plugins (TL-6); the registry owns the transaction and signed review.
+Code plugins install only on the whole machine and always require a fresh passkey, including a
+request from the machine's own shell.
+`CatalogsPort.approvedParts(kind)` is the live approved source for consumers such as ACP. It returns
+`{installId, part, target, provenance}` from committed install records only. Preparation and staged
+provider writes never grant approval; a consumer reads this port on every launch and resolves the
+payload it returns, so a failed install cannot become an active entry and removal ends approval.
+A provider can set `view.requiresPasskey: true` to require that same proof regardless of the outer
+item kind, and `view.trustedSourceOnly: true` to refuse public-list sources. Code-capable part
+providers must set both. Machine packages use `{scope: 'machine'}` and the `/v1/catalog-installs/machine` routes
+(preview, apply, removal and stay/skip), under the fleet capability. The CLI selects this target with
+`--machine`; project, runtime and machine target options cannot be mixed.
+
 A **catalog** is a named list of skills and MCP setups on one machine, the **publisher**. Someone who
 is not one of your devices can install an item from it on **their own** machine, the **installer**.
 Every catalog is **signed by the publisher's daemon identity**, so the installer checks where it came

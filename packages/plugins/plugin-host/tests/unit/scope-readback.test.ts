@@ -74,6 +74,30 @@ test('root controllers or a scope name alone are never evidence of an effective 
   await expect(f.gate.check(target)).rejects.toThrow('not effective');
 });
 
+test('refuses any additional membership record, even when the process reports exactly the same text', async () => {
+  const f = fixture();
+  for (const cgroup of [
+    target.cgroup + target.cgroup,
+    target.cgroup + '1:cpu:/other.scope\n',
+    '1:cpu:/other.scope\n' + target.cgroup,
+    target.cgroup + '\n',
+    target.cgroup + 'extra text\n',
+  ]) {
+    f.current(cgroup);
+    await expect(f.gate.check({ ...target, cgroup })).rejects.toThrow('expected user scope');
+  }
+});
+
+test('refuses a scope containing two processes matching the waiting child', async () => {
+  const gate = new ScopeReadback({
+    procFile: async (_pid, file) =>
+      file === 'cmdline' ? '/bin/bun\0/host/child.mjs\0--limits-scope\0' : target.cgroup,
+    cgroupFile: async (_path, file) =>
+      file === 'memory.max' ? '134217728' : file === 'memory.swap.max' ? '0' : '13\n14\n',
+  });
+  await expect(gate.check(target)).rejects.toThrow('more than one waiting limited child');
+});
+
 test('refuses missing, malformed, departed or moved children', async () => {
   const f = fixture();
   f.members('bad\n0\n-1\n9007199254740992\n');

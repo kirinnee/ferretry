@@ -15,6 +15,7 @@ import { click, typeInto } from '../../support/app/dom-form.ts';
 import { pickOption } from '../../support/app/select-box.ts';
 import {
   codeRule,
+  handRule,
   pageRule,
   SITE_SIGN_IN,
   sitePlace,
@@ -101,7 +102,7 @@ describe('narrowing a rule', () => {
   });
 
   it('has nothing to apply until something is narrowed, and Cancel puts the form away', async () => {
-    const mounted = await mount(card(pageRule()));
+    const mounted = await mount(card(handRule()));
     try {
       await click(q(mounted.container, '[data-rule-narrow]'));
       expect(q<HTMLButtonElement>(mounted.container, '[data-rule-narrow-apply]').disabled).toBe(true);
@@ -116,7 +117,7 @@ describe('narrowing a rule', () => {
   });
 
   it('shows a failure under the card as an alert', async () => {
-    const mounted = await mount(card(pageRule(), { failure: 'could not narrow' }));
+    const mounted = await mount(card(handRule(), { failure: 'could not narrow' }));
     try {
       expect(q(mounted.container, '[data-rule-failure]').textContent).toBe('could not narrow');
     } finally {
@@ -260,7 +261,7 @@ describe('the page sheet shows its facts as rows', () => {
     expect(await note(0)).toBeNull();
     expect(await note(undefined)).toBeNull();
     expect(await note(undefined, false)).toBeNull();
-    const rule = await mount(card(pageRule()));
+    const rule = await mount(card(handRule()));
     try {
       expect(rule.container.querySelector('[data-rule-note]')).toBeNull();
     } finally {
@@ -311,7 +312,7 @@ describe('a narrowing whose end stops being earlier while the form is open', () 
     const start = realNow();
     const narrowed: unknown[] = [];
     const mounted = await mount(
-      card(pageRule({ expiresAt: new Date(start + 3_600_000 + 1_000).toISOString(), uses: 5, remaining: 5 }), {
+      card(handRule({ expiresAt: new Date(start + 3_600_000 + 1_000).toISOString(), uses: 5, remaining: 5 }), {
         onNarrow: narrow => narrowed.push(narrow),
       }),
     );
@@ -336,7 +337,7 @@ describe('a narrowing whose end stops being earlier while the form is open', () 
 describe('changing a live rule', () => {
   it('asks to change an active rule with a passkey, as a widen', async () => {
     const asked: string[] = [];
-    const mounted = await mount(card(pageRule(), { onReapprove: why => asked.push(why) }));
+    const mounted = await mount(card(handRule(), { onReapprove: why => asked.push(why) }));
     try {
       await click(q(mounted.container, '[data-rule-widen]'));
       expect(asked).toEqual(['widen']);
@@ -346,7 +347,7 @@ describe('changing a live rule', () => {
   });
 
   it('cannot change a rule from a device with no passkey, and offers nothing for a suspended one', async () => {
-    const without = await mount(card(pageRule(), { canUsePasskey: false }));
+    const without = await mount(card(handRule(), { canUsePasskey: false }));
     const suspended = await mount(card(suspendedRule()));
     try {
       expect(q<HTMLButtonElement>(without.container, '[data-rule-widen]').disabled).toBe(true);

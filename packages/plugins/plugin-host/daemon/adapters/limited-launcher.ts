@@ -4,7 +4,7 @@ import { milliseconds } from '@ferretry/std';
 import type { PluginChannel } from '../lib/channel.ts';
 import { limitedPluginArgs, PLUGIN_RUNTIME_FOLDERS, type PluginLimits } from '../lib/os-limits.ts';
 import type { LaunchSpec, Launcher } from '../lib/supervisor.ts';
-import { BUN_NO_INSTALL } from './bun-command.ts';
+import { BUN_CHILD_FLAGS } from './bun-command.ts';
 import type { RuntimePrograms } from './programs.ts';
 import { StdioChannel } from './stdio-channel.ts';
 import type { ScopeReadback } from '../lib/scope-readback.ts';
@@ -44,28 +44,31 @@ export class LimitedPluginLauncher implements Launcher {
       if (source === undefined) throw new Error('a declared plugin limits folder is unavailable');
       folderSources.set(folder.path, source);
     }
-    const { child } = await this.programs.paths();
+    const { child, cwd } = await this.programs.paths();
     const unit = `fy-plugin-${randomUUID()}.scope`;
     const args = limitedPluginArgs({
       executable,
-      args: [BUN_NO_INSTALL, 'run', '--no-env-file', '--no-macros', child, spec.entry, '--limits-scope'],
+      args: [...BUN_CHILD_FLAGS, child, '--', '--limits-scope'],
       scope: unit,
-      cwd: spec.cwd,
+      cwd,
       limits,
       runtimeFolders,
       path: this.host.path(),
-      files: [executable, child, spec.entry],
+      files: [executable],
       folderSources,
       bubblewrap: this.bubblewrap,
     });
     // The kernel gives systemd-run only its base and the two user-manager address names. The scope runs env -i.
-    const handle = this.spawn.start('systemd-run', args, { cwd: spec.cwd, ownGroup: true });
+    const handle = this.spawn.start('systemd-run', args, { cwd, ownGroup: true });
     const channel = new StdioChannel(handle, this.clock);
     try {
       const cgroup = await this.#prepared(channel);
-      await this.host.verifyScope({ unit, cgroup, executable, child, memoryMiB: limits.memoryMiB });
+      const target = { unit, cgroup, executable, child, memoryMiB: limits.memoryMiB };
+      await this.host.verifyScope(target);
       // Re-read approval and executable bytes only after the actual waiting child has proven its effective caps.
       const bytes = await authorize();
+      // This is the final asynchronous step before release, after all durable approval and executable reads.
+      await this.host.verifyScope(target);
       handle.write(`${JSON.stringify({ source: Buffer.from(bytes).toString('base64') })}\n`);
       return channel;
     } catch (error) {

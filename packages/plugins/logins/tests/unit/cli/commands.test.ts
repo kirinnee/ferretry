@@ -151,6 +151,27 @@ describe('fy login ls / check / test / presets', () => {
     await should(loginCheck(world.deps, { args: [], options: {} })).be.rejectedWith(LoginsCommandError);
   });
 
+  it('should print the checked login as JSON and still exit 1, with no hint line, when it needs sign-in', async () => {
+    const world = fakeWorld({
+      gateway: {
+        check: () =>
+          login({
+            status: {
+              word: 'needs_sign_in',
+              label: 'Needs sign-in',
+              reason: 'access_current',
+              explanation: 'Gone.',
+              lastCheckInconclusive: false,
+            },
+          }),
+      },
+    });
+    await loginCheck(world.deps, { args: ['claude-you'], options: { json: true } });
+    should(JSON.parse(world.out.text('report')).status.word).equal('needs_sign_in');
+    should(world.out.text('error')).equal('');
+    should(world.out.exitCode).equal(1);
+  });
+
   it('should print a test result, ask for consent when the provider needs one token, and exit 1 on failure', async () => {
     const world = fakeWorld({
       gateway: {

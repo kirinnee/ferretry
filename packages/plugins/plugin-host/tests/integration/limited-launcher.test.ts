@@ -98,7 +98,7 @@ function fixture() {
         },
       },
       spawn,
-      { paths: async () => ({ child: '/runtime/child.mjs' }) },
+      { paths: async () => ({ child: '/* embedded host */', cwd: '/runtime/empty' as never }) },
       facts,
       clock,
     );
@@ -148,12 +148,20 @@ describe('optional OS-limited process adapter', () => {
         f.clock,
       );
       const channel = await launcher.start({ ...spec, limits: undefined }, spec.load);
-      const { child } = await programs.paths();
+      const { child, cwd } = await programs.paths();
       expect(f.started).toEqual([
         {
           program: 'bun',
-          args: ['--no-install', 'run', '--no-env-file', '--no-macros', child, spec.entry],
-          options: { cwd: spec.cwd, sealed: true, ownGroup: true },
+          args: [
+            '--no-install',
+            '--config=/dev/null',
+            '--tsconfig-override=/dev/null',
+            '--no-env-file',
+            '--no-macros',
+            '--eval',
+            child,
+          ],
+          options: { cwd, sealed: true, ownGroup: true },
         },
       ]);
       expect(f.written).toEqual([`${JSON.stringify({ source: Buffer.from(await spec.load()).toString('base64') })}\n`]);
@@ -213,26 +221,30 @@ describe('optional OS-limited process adapter', () => {
     f.prepared();
     const channel = await pending;
     expect(authorizations).toBe(1);
+    expect(f.verified).toHaveLength(2);
     expect(f.verified[0]).toMatchObject({
       memoryMiB: 128,
       executable: '/nix/store/bun/bin/bun',
-      child: '/runtime/child.mjs',
+      child: '/* embedded host */',
     });
     expect(f.verified[0]!.unit).toMatch(/^fy-plugin-[a-f0-9-]+\.scope$/u);
     const args = f.started[0]!.args;
-    expect(f.started[0]).toMatchObject({ program: 'systemd-run', options: { cwd: spec.cwd, ownGroup: true } });
+    expect(f.started[0]).toMatchObject({ program: 'systemd-run', options: { cwd: '/runtime/empty', ownGroup: true } });
     expect(args).toContain('--property=MemoryMax=128M');
     expect(args).toContain('--property=MemorySwapMax=0');
     expect(args).toContain('--die-with-parent');
     expect(args).not.toContain('/lib64');
-    expect(args.slice(-8)).toEqual([
+    expect(args).not.toContain(spec.entry);
+    expect(args.slice(-10)).toEqual([
       '/nix/store/bun/bin/bun',
       '--no-install',
-      'run',
+      '--config=/dev/null',
+      '--tsconfig-override=/dev/null',
       '--no-env-file',
       '--no-macros',
-      '/runtime/child.mjs',
-      spec.entry,
+      '--eval',
+      '/* embedded host */',
+      '--',
       '--limits-scope',
     ]);
     expect(f.written).toEqual([`${JSON.stringify({ source: Buffer.from(await spec.load()).toString('base64') })}\n`]);
@@ -272,6 +284,33 @@ describe('optional OS-limited process adapter', () => {
     expect(f.written).toEqual([]);
     expect(f.kills).toEqual(['SIGKILL']);
   });
+  test.each(['memory', 'swap'] as const)(
+    'a %s cap changed during approval refuses the snapshot at the final readback',
+    async cap => {
+      const f = fixture();
+      let changed = false;
+      let reads = 0;
+      const pending = f
+        .build({
+          ...f.host,
+          verifyScope: async () => {
+            reads += 1;
+            if (changed) throw new Error(`${cap} cap changed`);
+          },
+        })
+        .start(spec, async () => {
+          expect(reads).toBe(1);
+          changed = true;
+          return await spec.load();
+        });
+      await settle();
+      f.prepared();
+      await expect(pending).rejects.toThrow(`${cap} cap changed`);
+      expect(reads).toBe(2);
+      expect(f.written).toEqual([]);
+      expect(f.kills).toEqual(['SIGKILL']);
+    },
+  );
   test('an approval withdrawn during scope preparation never reaches import', async () => {
     const f = fixture();
     const pending = f.build().start(spec, async () => {

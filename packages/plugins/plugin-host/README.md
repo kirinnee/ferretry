@@ -84,8 +84,8 @@ limits: {
 
 `osLimits: true` without `limits` means 512 MiB and no extra folders. Linux's cgroup-v2 memory
 controller and a user systemd manager enforce the memory ceiling, with swap disabled. Bubblewrap
-creates mount and PID namespaces. Approved built files, the child host and installed runtime
-directories are read-only; `/proc`, a minimal `/dev` and a private `/tmp` support the runtime.
+creates mount and PID namespaces. The host runner is embedded code and the approved entry arrives as a checked in-memory
+snapshot. The empty host working folder and installed runtime directories are read-only; `/proc`, a minimal `/dev` and a private `/tmp` support the runtime.
 Extra folders are read-only unless `write: true`. The namespace retains ordinary network access.
 
 A missing runtime, controller, manager, namespace facility or declared folder fails startup; requested

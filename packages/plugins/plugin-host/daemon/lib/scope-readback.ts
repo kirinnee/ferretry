@@ -15,12 +15,18 @@ interface ScopeProof {
   readonly swapMax: string;
 }
 
+/** Exactly one cgroup-v2 membership line, with only the kernel's optional final newline. */
+function scopePath(cgroup: string): string | undefined {
+  const record = /^0::(\/[^\r\n]*)\n?$/u.exec(cgroup);
+  return record?.[0] === cgroup ? record[1] : undefined;
+}
+
 /** The trusted child is still waiting for its executable. Read its REAL host scope before releasing any plugin bytes. */
 export class ScopeReadback {
   constructor(private readonly facts: Pick<HostFactsPort, 'procFile' | 'cgroupFile'>) {}
 
   async check(target: ScopeTarget): Promise<ScopeProof> {
-    const path = /^0::(\/[^\r\n]*)$/mu.exec(target.cgroup.trim())?.[1];
+    const path = scopePath(target.cgroup);
     if (path === undefined || !path.endsWith(`/${target.unit}`))
       throw new Error('the limited child is not in its expected user scope');
     const members = (await this.facts.cgroupFile(path, 'cgroup.procs')).trim().split(/\s+/u);
@@ -36,23 +42,23 @@ export class ScopeReadback {
       } // A trusted wrapper may already have exited; the actual waiting child must still be present.
       const args = command.split('\0');
       if (args[0] === target.executable && args.includes(target.child) && args.includes('--limits-scope')) {
+        if (childPid !== undefined) throw new Error('more than one waiting limited child matches its real scope');
         childPid = pid;
-        break;
       }
     }
     if (childPid === undefined) throw new Error('the waiting limited child was not found in its real scope');
-    const memoryMax = (await this.facts.cgroupFile(path, 'memory.max')).trim();
-    const swapMax = (await this.facts.cgroupFile(path, 'memory.swap.max')).trim();
-    if (memoryMax !== String(target.memoryMiB * 1024 * 1024) || swapMax !== '0')
-      throw new Error('the requested plugin memory and swap caps are not effective in its real scope');
     // Bind the readback to that child, not just to the name of a scope found earlier.
     const stillThere = (await this.facts.cgroupFile(path, 'cgroup.procs'))
       .trim()
       .split(/\s+/u)
       .includes(String(childPid));
-    const current = (await this.facts.procFile(childPid, 'cgroup')).trim();
-    if (!stillThere || current !== target.cgroup.trim())
-      throw new Error('the limited child changed scope while its caps were checked');
+    const current = scopePath(await this.facts.procFile(childPid, 'cgroup'));
+    if (!stillThere || current !== path) throw new Error('the limited child changed scope while its caps were checked');
+    // Caps are the last reads: the launcher repeats this entire check after approval and executable reads finish.
+    const memoryMax = (await this.facts.cgroupFile(path, 'memory.max')).trim();
+    const swapMax = (await this.facts.cgroupFile(path, 'memory.swap.max')).trim();
+    if (memoryMax !== String(target.memoryMiB * 1024 * 1024) || swapMax !== '0')
+      throw new Error('the requested plugin memory and swap caps are not effective in its real scope');
     return { pid: childPid, path, memoryMax, swapMax };
   }
 }

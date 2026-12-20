@@ -52,7 +52,7 @@ export interface LimitedLaunch {
   /** Only runtime directories actually present on this host. */
   readonly runtimeFolders: readonly string[];
   readonly path: string;
-  /** The generated child host and built entry live beside the approved copy, so expose just those files. */
+  /** Runtime executable files only; the host runner and approved entry are supplied in memory. */
   readonly files: readonly string[];
   /** Canonical sources, checked by the host immediately before launch; targets keep the approved spelling. */
   readonly folderSources?: ReadonlyMap<string, string>;

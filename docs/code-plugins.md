@@ -211,9 +211,15 @@ nothing has proven itself yet, the approved version is simply tried, and a failu
 
 ## Own process
 
-A daemon half runs as **its own Bun process** (`kernel.spawn.start`, never a worker thread), started on the **built daemon file**
-(`<hash>.daemon.js`, checked against the hash the approval recorded) through a small host program Plugin Host writes into its own
-state folder at start, with the approved copy as its working directory. It leads its own process
+A daemon half runs as **its own Bun process** (`kernel.spawn.start`, never a worker thread). The host rereads approval and checks
+the **built daemon file** (`<hash>.daemon.js`) against its recorded hash before releasing a private byte snapshot. Bun runs the
+daemon's embedded host program directly with `--eval`, never a runner read from disk, in an empty daemon-owned working folder.
+Explicit `--config=/dev/null`, `--tsconfig-override=/dev/null` and `--no-env-file` disable implicit bunfig, preload, tsconfig and
+dotenv loading from that folder and its ancestors. The entry imports through a data URL containing only the checked snapshot;
+it has no filesystem identity and cannot fall back to an entry on disk. Static dependencies are bundled. Files the plugin
+loads itself at run time are **outside this snapshot guarantee**; relative module paths no longer name the approved copy.
+Everything still runs as the **same operating-system user**: daemon-owned folders and read-only modes are not a boundary
+against another program with that user's rights (see [Declared gaps](#declared-gaps)). It leads its own process
 group, sees only the sealed environment (`PATH`, `HOME`, …: no credential the daemon holds), and speaks **JSON lines over
 stdio** behind a `PluginChannel` port, so it can move to the process bus (`docs/process-bus.md`) later. Its default export is
 `{ routes: { 'GET /v1/<id>/x': handler } }`; a handler gets `{ method, path, query, params, headers, body, json() }` and
@@ -222,6 +228,8 @@ answers `{ status?, headers?, json? | text? }`. Its console is its log (`fy plug
 - **Live reload.** An approved new version starts **beside** the old one; only when it says `ready` (within 10 s) is it switched in and
   the old one stopped (3 s to end, then killed). A version that fails to start leaves the old one running, with the error on the
   row and no crash counted (see [Approved is not running](#approved-is-not-running)).
+  If the proven child dies while a replacement waits and that replacement fails, the retained proven launch specification
+  is retried through the same durable approval and byte-snapshot gate, including publication of its routes and client bytes.
 - **Crashes.** A process that ends by itself restarts after a second. The third end in ten minutes **parks** the plugin with a
   sentence and a `plugin.parked` audit entry; it stays parked until the owner approves a newer version or removes it.
 - **At boot** every copy that will start (the proven one, then the approved one) is read back and must still hash to its name, hold
@@ -280,6 +288,7 @@ are in [audit.md](audit.md): plugin ids only, never source.
 
 ## Declared gaps
 
+- **A same-user program can change scope limits through systemd at any time.** The cap protects against a runaway plugin, not an attacker already running as the same user; that needs a root-owned scope, which Ferretry does not install.
 - **No jail.** An approved daemon half runs with the owner's rights: it can read any file the owner can, **the secret store's
   files included**. Approving means trusting the code; the ask says so. A client half sees what the app shows it.
 - **`osLimits` is recorded and enforced nowhere** in this build (a request for cgroups or namespaces is shown on the ask).

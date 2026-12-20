@@ -98,7 +98,7 @@ async function status(scene: Scene, ...flags: string[]) {
         ? { state: 'down', baseUrl: 'http://127.0.0.1:7431', why: 'connection refused' }
         : { state: 'up', baseUrl: 'http://127.0.0.1:7431', health: { protocol: PROTOCOL, version: '5.0.0' } },
   });
-  const world = { ...made.world, daemon: () => ({ controller, exitCode: () => 0 }) } as typeof made.world;
+  const world = { ...made.world, daemon: async () => ({ controller, exitCode: () => 0 }) } as typeof made.world;
   const code = await runFy(['daemon', 'status', ...flags], world);
   const out = made.io.stdout();
   return {

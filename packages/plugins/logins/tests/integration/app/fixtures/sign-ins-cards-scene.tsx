@@ -79,8 +79,27 @@ const slugList = loginList(
   }),
 );
 
+// ?renewal=1: the refresher's status on three cards: renewed, a due Claude login that needs a person, and a failed Codex renewal.
+const RENEWALS: Record<string, unknown> = {
+  'claude-personal': {
+    nextAt: '2026-11-01T10:30:00.000Z',
+    last: { at: '2026-11-01T09:00:00.000Z', result: 'renewed' },
+  },
+  'claude-work': { nextAt: '2026-11-01T09:50:00.000Z', last: { at: '2026-11-01T09:50:00.000Z', result: 'needs_you' } },
+  'codex-main': { nextAt: '2026-11-01T10:05:00.000Z', last: { at: '2026-11-01T09:55:00.000Z', result: 'failed' } },
+};
+const withRenewals =
+  params.get('renewal') === '1'
+    ? {
+        ...list,
+        logins: list.logins.map(entry =>
+          RENEWALS[entry.id] === undefined ? entry : { ...entry, renewal: RENEWALS[entry.id] },
+        ),
+      }
+    : list;
+
 const client = scripted({
-  'GET /v1/logins': names ? slugList : list,
+  'GET /v1/logins': names ? slugList : withRenewals,
   'GET /v1/grants': OPEN,
   'POST /v1/logins/changes': (call: { body: unknown }) => ({
     id: 'chg1',

@@ -6,14 +6,14 @@ import type { AddedDaemonHooks } from './daemon-hooks.ts';
 import type { LiveDaemonHooks } from './live-hooks.ts';
 import type { PluginLimits } from './os-limits.ts';
 
-/** What starting one approved version needs: the folder it runs from is the approved copy, never the editable one. */
+/** What starting one approved version needs; the launcher hosts its checked snapshot in an empty daemon-owned folder. */
 export interface LaunchSpec {
   readonly id: string;
   readonly version: string;
   readonly hash: string;
   /** The BUILT daemon file of the approved copy (`<hash>.daemon.js`), an absolute path: the one file the process runs. */
   readonly entry: string;
-  /** The approved copy's folder: where the process starts, so no config or `.env` is read from anywhere else. */
+  /** The approved copy's folder, retained for policy/build context; never used as the child's working folder. */
   readonly cwd: FencedPath;
   /** Re-read durable approval and return a private snapshot of its exact built executable. */
   readonly load: () => Promise<Uint8Array>;
@@ -58,6 +58,8 @@ interface Slot {
   generation: number;
   wanted?: string;
   current?: { readonly spec: LaunchSpec; readonly version: RunningVersion };
+  /** Retained across a crash while an unproven replacement is starting. */
+  proven?: { readonly spec: LaunchSpec; readonly switched?: () => void };
   error?: string;
   parked?: string;
   /** When each crash in the window happened. */
@@ -188,8 +190,12 @@ export class Supervisor {
       slot.error = `version ${spec.version} did not start: ${message}`;
       this.#deps.log.warn('plugin version failed to start', { plugin: spec.id, version: spec.version });
       // A start that fails with nothing running is a crash for the window; with an old version still serving it is not.
-      if (slot.current === undefined) this.#crashed(slot, spec, message, switched);
-      else slot.wanted = slot.current.spec.hash;
+      if (slot.current !== undefined) slot.wanted = slot.current.spec.hash;
+      else {
+        const fallback = slot.proven ?? { spec, switched };
+        slot.wanted = fallback.spec.hash;
+        this.#crashed(slot, fallback.spec, message, fallback.switched);
+      }
       this.#deps.changed();
       return;
     }
@@ -197,6 +203,7 @@ export class Supervisor {
     slot.restart?.();
     slot.restart = undefined;
     slot.current = { spec, version: candidate };
+    slot.proven = { spec, switched };
     slot.error = undefined;
     // The service publishes the same version's routes/client bytes in this turn, before any list-changed event.
     switched?.();
@@ -247,6 +254,7 @@ export class Supervisor {
       this.#deps.hooks?.remove(id);
       const running = slot.current;
       slot.current = undefined;
+      slot.proven = undefined;
       if (slot.generation === generation && this.#slots.get(id) === slot) this.#slots.delete(id);
       await running?.version.stop();
       this.#deps.changed();
