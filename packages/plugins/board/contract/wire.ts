@@ -44,7 +44,7 @@ import {
   MAX_BOARD_REOPEN_ATTACHMENTS,
   type TaskRef,
   CardRefSchema,
-  CardActorViaSchema,
+  CardActorHowSchema,
   FerretRefSchema,
 } from './refs.ts';
 import { NonNegativeIntegerSchema, PositiveIntegerSchema } from '@ferretry/std';
@@ -142,7 +142,7 @@ export const formatAskRef = (ref: AskRef): string => askReference(ref.id);
  * The union is CLOSED and each member strict, so a stored actor is exactly one of these three shapes.
  */
 export const CardActorSchema = z.discriminatedUnion('kind', [
-  z.strictObject({ kind: z.literal('owner'), via: CardActorViaSchema.optional() }),
+  z.strictObject({ kind: z.literal('owner'), via: CardActorHowSchema.optional() }),
   z.strictObject({ kind: z.literal('ferret'), name: z.string().min(1), ferret: FerretRefSchema }),
   z.strictObject({ kind: z.literal('daemon'), ferret: FerretRefSchema.optional() }),
 ]);

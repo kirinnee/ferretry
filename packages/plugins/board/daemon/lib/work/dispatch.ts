@@ -62,6 +62,7 @@ import {
   startKeyOf,
   unitNextStep,
 } from './start-scheduled.ts';
+import { startAuthorityRefusal } from './start-authority.ts';
 import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 
 /** The most ferrets one dispatch pass starts or resumes: a plan that fits is never this large, so a bug cannot spawn a crowd. */
@@ -434,6 +435,8 @@ export class WorkDispatcher {
     if (task.dropped !== null) return 'it was dropped';
     if (task.work.stage !== 'work') return `it is at ${task.work.stage} now, not at work`;
     if (report.kept.includes(task.id)) return 'its spend limit cannot be read, so it stays stalled';
+    const unauthorized = startAuthorityRefusal(task);
+    if (unauthorized !== undefined) return unauthorized;
     const closed = report.closed.find(each => each.project === task.projectId);
     if (closed !== undefined) return `its project is left alone this pass (${closed.why})`;
     if (pastDeadline(task, InstantSchema.parse(this.ports.now())))

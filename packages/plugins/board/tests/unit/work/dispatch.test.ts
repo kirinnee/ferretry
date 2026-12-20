@@ -905,3 +905,27 @@ test('without a delivery wired nothing is followed, and the hand-over is the pla
   await r.dispatcher.run(delivering('F2'), []);
   expect(r.warnings).toEqual([]);
 });
+
+// ── E6h item 6: no ferret is started for a task a device without fleet.configure moved into work ────────────────────
+test('a task a limited device moved into work is refused in words: no ferret is started, nothing is written', async () => {
+  const limited = {
+    ...named('F1'),
+    history: [
+      {
+        seq: 1,
+        at: NOW,
+        actor: { kind: 'owner', via: 'limited-device' },
+        type: 'staged',
+        from: null,
+        to: 'work',
+        reason: null,
+        lane: 'x',
+      },
+    ],
+  } as never as Task;
+  const r = dispatchRig([limited]);
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(out.started).toEqual([]);
+  expect(r.starts).toEqual([]);
+  expect(out.refused[0]?.why).toContain('fleet.configure');
+});

@@ -265,8 +265,7 @@ const callerOf = (by: RelocationAuthority): BoardCaller =>
  * the daemon, with the ferret whose session caused the act when the act carried one.
  */
 export const actorOf = async (caller: BoardCaller, names: FerretNames): Promise<TaskActor> => {
-  if (caller.kind === 'owner')
-    return caller.via === 'admin-token' ? { kind: 'owner', via: 'admin-token' } : { kind: 'owner' };
+  if (caller.kind === 'owner') return caller.via === undefined ? { kind: 'owner' } : { kind: 'owner', via: caller.via };
   if (caller.kind === 'ferret')
     return { kind: 'ferret', name: await names.nameOf(caller.ferret), ferret: caller.ferret };
   return caller.ferret === undefined ? { kind: 'daemon' } : { kind: 'daemon', ferret: caller.ferret };

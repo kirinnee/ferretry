@@ -27,6 +27,7 @@ import { BoardIndex } from './lib/board/graph.ts';
 import { rosterHolds } from './lib/work/roster-holds.ts';
 import { DeadlineSweep } from './lib/work/deadline-sweep.ts';
 import { type HandOverDelivery, WorkDispatcher } from './lib/work/dispatch.ts';
+import { startAuthorityRefusal } from './lib/work/start-authority.ts';
 import { effectiveTopicOf } from './lib/work/view-facts.ts';
 import { WorkPlanJob } from './lib/work/plan-job.ts';
 import { WorkPlanner } from './lib/work/planner.ts';
@@ -149,7 +150,9 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
           startability: async tasks => {
             const why = new Map<TaskId, string>();
             for (const task of tasks) {
-              if ((await leadOfTask(task)) === undefined)
+              const unauthorized = startAuthorityRefusal(task);
+              if (unauthorized !== undefined) why.set(task.id, unauthorized);
+              else if ((await leadOfTask(task)) === undefined)
                 why.set(task.id, 'it has no topic lead, and a helper always has a parent');
               else if ((await folderOfTask(task)) === undefined)
                 why.set(task.id, 'it is not filed under a project folder on this machine');
