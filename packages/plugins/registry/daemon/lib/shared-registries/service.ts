@@ -640,9 +640,9 @@ export class SharedRegistryService {
       const document = await this.#writable();
       const registry = findRegistry(document, registryId);
       const item = findItem(document, itemId);
+      const next = await this.#listExisting(document, registry.id, item, version);
       const stored = this.#versionOfItem(item, version);
       authorizePlugin(await this.#sharedCopy(item, stored), itemId, stored.contentDigest, authorize);
-      const next = await this.#listExisting(document, registry.id, item, version);
       await this.#commit(next);
       return await this.#published(next, identity, findRegistry(next, registryId), itemId);
     });
@@ -1120,7 +1120,7 @@ export class SharedRegistryService {
       }
     const plugins = items.filter(holdsPlugin);
     if (plugins.length > 0) {
-      const preview = await canonicalOrRefuse(this.deps.crypto, {
+      const preview = {
         registryId,
         revision: registry.revision,
         items: await Promise.all(
@@ -1129,8 +1129,10 @@ export class SharedRegistryService {
             digest: (await canonicalOrRefuse(this.deps.crypto, item)).digest,
           })),
         ),
-      });
-      authorizePlugin(plugins[0]!, registryId, preview.digest, authorize);
+      };
+      const bytes = await this.deps.crypto.sha256(new TextEncoder().encode(JSON.stringify(preview)));
+      const digest = `sha256:${Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('')}`;
+      authorizePlugin(plugins[0]!, registryId, digest, authorize);
     }
     const signed = await this.#signedManifest(document, identity, registry);
     const parsed = SharedRegistryFileSchema.safeParse({
