@@ -1076,4 +1076,25 @@ describe('saved copies through the member lifecycle', () => {
     await scene.browse();
     expect((await scene.keys.load(publisher.daemonId))?.removedRegistryIds).toEqual([]);
   });
+
+  it('a replacement member must receive verified grants before an older saved list can be used', async () => {
+    const scene = await savedRig();
+    await scene.browse();
+    scene.db.fail = true;
+    await scene.savedCopies.remove(publisher.daemonId);
+    const replacement = await testSubscription(publisher.daemonId, { keyId: `mk_${'z'.repeat(22)}` });
+    await scene.keys.save(replacement);
+    scene.db.fail = false;
+    const next = rig(
+      {},
+      {
+        keys: scene.keys,
+        savedCopies: scene.savedCopies,
+        openClient: async () => {
+          throw new MemberUnreachableError(1);
+        },
+      },
+    );
+    expect((await next.controller.browse(replacement)).kind).toBe('failed');
+  });
 });

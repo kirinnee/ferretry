@@ -533,7 +533,7 @@ export class SharedController {
     const allowed =
       current?.keyId === subscription.keyId &&
       current.removedRegistryIds?.includes(registryId) !== true &&
-      (current.grantedRegistryIds === undefined || current.grantedRegistryIds.includes(registryId));
+      current.grantedRegistryIds?.includes(registryId) === true;
     if (!allowed) await this.#ports.savedCopies.remove(subscription.daemonId, registryId);
     return allowed;
   }
