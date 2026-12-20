@@ -128,7 +128,10 @@ export class SessionClient {
           .then(() => this.handle(frame))
           .catch(() => this.end(SESSION_CLOSE_CODES.relayInternal, 'the session failed'));
       }),
-      deps.carrier.onEnd(end => this.finish(end)),
+      // The end waits for what already arrived: a far end may say its last word and close at once, and records open in turn.
+      deps.carrier.onEnd(end => {
+        this.inbox = this.inbox.then(() => this.finish(end));
+      }),
     ];
   }
 
