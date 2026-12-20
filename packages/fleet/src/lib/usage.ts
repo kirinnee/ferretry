@@ -248,9 +248,15 @@ export const CREDENTIAL_USAGE_FILE = 'usage.json';
 /** The variable every runtime's wrapper exports naming its credential, inherited by the statusLine child. */
 export const CREDENTIAL_ENV = 'FY_CREDENTIAL';
 
+/** The variable naming Ferretry's state home, so a child `fy` reads the same state as the wrapper's daemon. */
+export const STATE_HOME_ENV = 'FY_HOME';
+
 /** The subcommand Claude's `statusLine.command` runs, and the option naming the person's own command. */
 export const STATUSLINE_SUBCOMMAND = 'statusline';
 export const STATUSLINE_THEN_OPTION = '--then';
+
+/** How often, per credential, `fy statusline` really runs: the usage reading only has to be this fresh. */
+export const STATUSLINE_RECORD_INTERVAL_SECONDS = 60;
 
 /**
  * The `statusLine.command` every Claude runtime is materialised with (a plumbing key, §8.3).
@@ -260,12 +266,27 @@ export const STATUSLINE_THEN_OPTION = '--then';
  * person's own settings named a statusLine command, it is CHAINED, never replaced: `fy statusline`
  * records the reading and then runs theirs with the same stdin, and what they see is what it prints.
  *
+ * Claude runs this after every turn, and starting the `fy` binary costs ~0.7 CPU-seconds, so the
+ * command is a tiny POSIX `sh` wrapper: it starts `fy statusline` at most once per
+ * {@link STATUSLINE_RECORD_INTERVAL_SECONDS} per credential (a stamp file `<FY_HOME>/state/statusline-<credential>.stamp`,
+ * touched before the start so concurrent updates skip too) and otherwise runs only the person's own
+ * command, `sh -c` as `fy` would, with the same stdin. With no `FY_HOME` or `FY_CREDENTIAL` there is no
+ * stamp to keep, so `fy` runs every time, as before. A missing or unwritable stamp does the same.
+ *
  * `binary` is the derived binary name (the `bin` key of the CLI package), never a literal here.
  */
 export function claudeStatuslineCommand(binary: string, ownCommand?: string): string {
   const own = ownCommand?.trim() ?? '';
-  const base = `${shellQuote(binary)} ${STATUSLINE_SUBCOMMAND}`;
-  return own.length === 0 ? base : `${base} ${STATUSLINE_THEN_OPTION} ${shellQuote(own)}`;
+  const record = `${shellQuote(binary)} ${STATUSLINE_SUBCOMMAND}`;
+  const chained = own.length === 0 ? record : `${record} ${STATUSLINE_THEN_OPTION} ${shellQuote(own)}`;
+  const skip = own.length === 0 ? 'exit 0' : `exec sh -c ${shellQuote(own)}`;
+  const minutes = Math.max(1, Math.round(STATUSLINE_RECORD_INTERVAL_SECONDS / 60));
+  return [
+    `s=; [ -n "$${STATE_HOME_ENV}" ] && [ -n "$${CREDENTIAL_ENV}" ] && s="$${STATE_HOME_ENV}/state/statusline-$${CREDENTIAL_ENV}.stamp"`,
+    `[ -n "$s" ] && [ -n "$(find "$s" -mmin -${minutes} 2>/dev/null)" ] && ${skip}`,
+    `[ -n "$s" ] && touch "$s" 2>/dev/null`,
+    `exec ${chained}`,
+  ].join('; ');
 }
 
 /** Where a passive reading came from. Each is free: nothing was requested to produce it. */

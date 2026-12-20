@@ -67,8 +67,8 @@ const unquoted = (word: string): string => word.replace(/^'(.*)'$/u, '$1');
 
 /**
  * Claude's `statusLine.command`, which every Claude runtime is materialised with as
- * `claudeStatuslineCommand` writes it — `'fy' statusline [--then '<own command>']` — and which Claude
- * runs through `sh -c` after every turn. Matched as the tools server is, by the binary name and the
+ * `claudeStatuslineCommand` writes it — a short `sh` wrapper that ends in `exec 'fy' statusline [--then '<own command>']`,
+ * so the process is `fy statusline` once the wrapper has exec'd — and which Claude runs through `sh -c` after every turn. Matched as the tools server is, by the binary name and the
  * subcommand, wherever the shell or a runtime put them: `sh -c 'fy' statusline`, `fy statusline`,
  * `bun …/fy.ts statusline`.
  */

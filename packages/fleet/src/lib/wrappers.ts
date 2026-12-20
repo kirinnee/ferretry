@@ -36,6 +36,7 @@ import {
 } from './account/fixed-layer.ts';
 import type { HarnessKind } from './manifest.ts';
 import { shellQuote } from './shell-quote.ts';
+import { STATE_HOME_ENV } from './usage.ts';
 
 /** A generated executable that runs one runtime's wrapper with flags prepended. */
 export interface ResolvedCommand {
@@ -340,8 +341,8 @@ export const HISTORY_CLAIM_HELD_EXIT_CODE = 75;
 /** The variable naming the runtime a wrapper launches, read by `fy history claim` for its refusal sentence. */
 export const RUNTIME_NAME_ENV = 'FY_RUNTIME';
 
-/** The variable naming Ferretry's state home, so a child `fy` reads the same state as the wrapper's daemon. */
-export const STATE_HOME_ENV = 'FY_HOME';
+/** The variable naming Ferretry's state home, so a child `fy` reads the same state as the wrapper's daemon. Owned by `./usage.ts`. */
+export { STATE_HOME_ENV };
 
 /** One runtime's launch, as everything its wrapper needs and nothing it has to work out. */
 export interface RuntimeWrapperInput {

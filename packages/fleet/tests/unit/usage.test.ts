@@ -1,4 +1,17 @@
-import { describe, it } from 'bun:test';
+import { spawnSync } from 'node:child_process';
+import {
+  chmodSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  utimesSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, it } from 'bun:test';
 import should from 'should';
 import {
   claudeStatuslineCommand,
@@ -77,14 +90,83 @@ describe('fleet usage normalization', () => {
 
 describe('claudeStatuslineCommand', () => {
   it('should spell the plain command from the derived binary name', () => {
-    should(claudeStatuslineCommand('fy')).equal("'fy' statusline");
-    should(claudeStatuslineCommand('fy', '   ')).equal("'fy' statusline");
+    const command = claudeStatuslineCommand('fy');
+    should(command.endsWith("; exec 'fy' statusline")).be.true();
+    should(command).containEql('&& exit 0');
+    should(claudeStatuslineCommand('fy', '   ')).equal(command);
   });
 
   it("should chain the person's own command as one inert word, never replace it", () => {
-    should(claudeStatuslineCommand('fy', " echo 'hi' $(whoami) ")).equal(
-      "'fy' statusline --then 'echo '\\''hi'\\'' $(whoami)'",
-    );
+    const command = claudeStatuslineCommand('fy', " echo 'hi' $(whoami) ");
+    const own = "'echo '\\''hi'\\'' $(whoami)'";
+    should(command).containEql(`&& exec sh -c ${own}`);
+    should(command.endsWith(`; exec 'fy' statusline --then ${own}`)).be.true();
+  });
+
+  describe('as a shell script', () => {
+    let directory: string;
+    const log = (): string =>
+      existsSync(join(directory, 'fy.log')) ? readFileSync(join(directory, 'fy.log'), 'utf8') : '';
+    const run = (command: string, environment: Record<string, string>) =>
+      spawnSync('sh', ['-c', command], {
+        input: '{"rate_limits":{}}',
+        encoding: 'utf8',
+        env: { PATH: `${join(directory, 'bin')}:/usr/bin:/bin`, ...environment },
+      });
+    const known = (): Record<string, string> => ({ FY_HOME: directory, FY_CREDENTIAL: 'work' });
+
+    beforeEach(() => {
+      directory = mkdtempSync(join(tmpdir(), 'statusline-'));
+      mkdirSync(join(directory, 'bin'));
+      mkdirSync(join(directory, 'state'));
+      const fake = join(directory, 'bin', 'fy');
+      writeFileSync(fake, `#!/bin/sh\ncat >/dev/null\necho "ran $*" >> '${join(directory, 'fy.log')}'\n`);
+      chmodSync(fake, 0o755);
+    });
+    afterEach(() => rmSync(directory, { recursive: true, force: true }));
+
+    it('should start fy once, then only the own command within the minute, with the same stdin and exit code', () => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy', 'wc -c; exit 7');
+
+      // Act
+      const first = run(command, known());
+      const second = run(command, known());
+
+      // Assert
+      should(log()).equal('ran statusline --then wc -c; exit 7\n');
+      should(first.status).equal(0);
+      should(second.stdout.trim()).equal('18');
+      should(second.status).equal(7);
+    });
+
+    it('should start fy again once the stamp is a minute old, and for another credential', () => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy');
+      run(command, known());
+      const stamp = join(directory, 'state', 'statusline-work.stamp');
+      const old = new Date(Date.now() - 61_000);
+      utimesSync(stamp, old, old);
+
+      // Act
+      run(command, known());
+      run(command, { ...known(), FY_CREDENTIAL: 'play' });
+
+      // Assert
+      should(log().split('\n').filter(Boolean)).have.length(3);
+    });
+
+    it('should start fy every time when it cannot tell the credential or the state home', () => {
+      // Arrange
+      const command = claudeStatuslineCommand('fy');
+
+      // Act
+      run(command, {});
+      run(command, { FY_HOME: directory });
+
+      // Assert
+      should(log().split('\n').filter(Boolean)).have.length(2);
+    });
   });
 });
 

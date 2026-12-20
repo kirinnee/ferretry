@@ -878,8 +878,9 @@ interval (on macOS one `security` process), and listing logins costs none.
 
 1. **Passive (VERIFIED field, INFERRED plumbing):** Claude passes `rate_limits.five_hour` /
    `seven_day` `{used_percentage, resets_at}` on statusLine stdin. Each runtime's materialised
-   settings set `statusLine.command` to `fy statusline`, which writes the block to the credential's
-   `usage.json` (atomic) and then runs the person's own statusLine command, if their settings named
+   settings set `statusLine.command` to a small `sh` wrapper that starts `fy statusline` at most once a minute
+   per credential (a stamp file under `<FY_HOME>/state/`; between starts it only runs the person's own command),
+   which writes the block to the credential's `usage.json` (atomic) and then runs the person's own statusLine command, if their settings named
    one, passing stdin through. The wrapper exports `FY_CREDENTIAL=<C>`, which the statusLine child
    inherits (INFERRED). Only interactive TUI sessions render a statusLine.
 2. **Active:** `GET /api/oauth/usage` on the existing usage pass, used when no
