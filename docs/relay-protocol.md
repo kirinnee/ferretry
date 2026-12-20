@@ -4329,7 +4329,13 @@ reaches the bus's table for `tails.link` and nothing else.
 
 **Where the rendezvous is.** `--relay <address>` names the owner's own (`https` or `wss`; plaintext only on loopback).
 Without it the host asks the hosted directory (§13) at **every** dial, so a relay its operator moves or switches off is
-followed. No relay address is compiled in. No advertisement is said in a sentence and asked again on the backoff above.
+followed. Only during the five-minute hold below does a dial ask nobody. No relay address is compiled in. No advertisement
+is said in a sentence and asked again on the backoff above.
+
+**What a discovered address may be.** The directory's fetch follows no redirect, and what it answers is dialled only when
+it is `https` or `wss` to a public host **name**: no plaintext, no IP literal, no `localhost`, `.local` or `.internal`.
+`--relay` is the owner's own word and keeps the wider rule. Declared gap: the name is not resolved before dialling, so a
+public name pointing inside is dialled; TLS still has to prove the name, and the advertisement is Ferretry's own.
 
 **Pairing** walks the same two carriers. The code is sent only on a session whose daemon proved the typed fingerprint, so a
 carrier that fails before that spends nothing; once sent, the answer is final. On the relay it spends §14's relay budget.

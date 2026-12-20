@@ -23,6 +23,16 @@ describe('the relay directory a linked host reads', () => {
     ]);
   });
 
+  test('never follows a redirect: a directory that sends this machine elsewhere is not obeyed', async () => {
+    const inits: (RequestInit | undefined)[] = [];
+    const read = linkRelayDirectory(async (_url, init) => {
+      inits.push(init);
+      return Response.json({ version: 1, relayUrl: null });
+    });
+    await read();
+    expect(inits.map(init => init?.redirect)).toEqual(['error']);
+  });
+
   test('says the relay is switched off', async () => {
     const { read } = answering(() => Response.json({ version: 1, relayUrl: null }));
     expect(await read()).toEqual({ kind: 'none', sentence: 'Ferretry’s relay is switched off right now' });

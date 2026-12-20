@@ -8,7 +8,10 @@ import { HOSTED_RELAY_DIRECTORY_ORIGIN } from '../contract/hosted-directory.ts';
 import { HostedRelayDirectory } from '../daemon/adapters/relay/hosted-relay-directory.ts';
 
 export const linkRelayDirectory: LinkRelayDirectoryFactory = fetcher => {
-  const directory = new HostedRelayDirectory(HOSTED_RELAY_DIRECTORY_ORIGIN, { fetcher });
+  // Never a redirect: following one would let whoever answers for the directory send this machine to a service on its network.
+  const directory = new HostedRelayDirectory(HOSTED_RELAY_DIRECTORY_ORIGIN, {
+    fetcher: async (url, init) => await fetcher(url, { ...init, redirect: 'error' }),
+  });
   return async signal => {
     const read = await directory.read(signal);
     if (read.kind === 'available') return { kind: 'available', relayUrl: read.relayUrl };

@@ -4,6 +4,13 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { GeneratedHosted } from '../../../host/generated-registry.ts';
 import { nodeFiles, realTailsLinkPorts, runRealTailsLink } from '../../../host/link/adapters/tails-link-real.ts';
+import {
+  encodeFrame,
+  FRAME_KINDS,
+  RELAY_PROTOCOL_ID,
+  sessionIdFromBytes,
+  utf8Bytes,
+} from '../../../host/session/index.ts';
 
 const REGISTRY: GeneratedHosted = { hostedPrograms: [], tailHalves: [], linkRelayDirectories: [] };
 let folder = '';
@@ -165,6 +172,41 @@ describe('the real ports of `fyd tails link`', () => {
       // Assert
       expect(dialed).toBeUndefined();
       expect(ends).toEqual([4404]);
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('holds a relayed link the rendezvous accepts, until this side closes it', async () => {
+    // Arrange: a loopback stand-in that says the one frame a rendezvous says first.
+    const sessionId = sessionIdFromBytes(new Uint8Array(16).fill(1));
+    if (sessionId === null) throw new Error('invalid test session');
+    const payload = utf8Bytes(JSON.stringify({ t: 'ready', protocol: RELAY_PROTOCOL_ID, limits: {} }));
+    const ready = encodeFrame({ kind: FRAME_KINDS.control, sessionId, sequence: 0, payload });
+    const closed = Promise.withResolvers<number>();
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: (request, bound) => (bound.upgrade(request) ? undefined : new Response('no', { status: 400 })),
+      websocket: {
+        message: () => {},
+        open: socket => void socket.send(ready),
+        close: (_socket, code) => closed.resolve(code),
+      },
+    });
+    try {
+      // Act
+      const carrier = await realTailsLinkPorts([], REGISTRY).dialRelay(
+        `http://127.0.0.1:${server.port}`,
+        'daemon',
+        undefined,
+        () => {},
+      );
+      carrier?.close(1000, 'done');
+
+      // Assert: an open carrier started its keepalive, and closing it ends the socket.
+      expect(carrier).toBeDefined();
+      expect(await closed.promise).toBe(1000);
     } finally {
       server.stop(true);
     }

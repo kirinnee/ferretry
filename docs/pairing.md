@@ -678,7 +678,8 @@ what `full` needs: the machine, or a device that holds every capability (with it
    - `--url` is printed only when the daemon publishes an address another machine may dial (a loopback one would dial the host
      itself).
    - On the hosted relay nothing more is printed: the host reads the same directory the daemon read.
-   - On a relay the owner wrote into this daemon's carriers, `--relay <address>` is printed.
+   - On a relay the owner wrote into this daemon's carriers, `--relay <address>` is printed, only when no hosted relay
+     address came with the code. A relay on the daemon's own loopback is of use to a host on that same machine only.
    - With none of the three, the command says so in one sentence, shows no code and exits with a failure.
      A tunnel or a port forward to this daemon is not a supported way: neither has been tried.
 2. **Redeem.** On the other machine that command (`fyd tails link <code> --fingerprint …`) makes the host generate an Ed25519 key, then

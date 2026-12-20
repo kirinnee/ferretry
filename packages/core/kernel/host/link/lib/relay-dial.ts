@@ -39,8 +39,27 @@ export function relayAddress(value: string): string | undefined {
     : undefined;
 }
 
-/** A rendezvous's own words, on one bounded line: a log line must not be forgeable. */
-const printable = (value: string): string => value.replace(/\p{Cc}/gu, ' ').slice(0, 200);
+/** Host names that only mean something on a local network. */
+const LOCAL_NAMES = /(^|\.)(localhost|local|internal)$/u;
+
+/**
+ * An address the DIRECTORY gave, not the owner: TLS to a public host name only, never plaintext, an IP literal or a local
+ * name. Declared gap: the name is not resolved here, so a public name that points inside is dialled; TLS still has to prove
+ * the name, and the advertisement is Ferretry's own.
+ */
+function advertisedAddress(value: string): string | undefined {
+  const address = relayAddress(value);
+  if (address === undefined) return undefined;
+  const url = new URL(address);
+  const host = url.hostname.replace(/\.$/u, '');
+  const secure = url.protocol === 'https:' || url.protocol === 'wss:';
+  // A URL's host is already normalised: every spelling of an IPv4 address is dotted digits, an IPv6 one is bracketed.
+  const named = host.includes('.') && !host.startsWith('[') && !/^[\d.]+$/u.test(host);
+  return secure && named && !LOCAL_NAMES.test(host) ? address : undefined;
+}
+
+/** A rendezvous's own words, on one bounded line: a log line must not be forgeable or made to read backwards. */
+const printable = (value: string): string => value.replace(/[\p{Cc}\p{Cf}\p{Zl}\p{Zp}]/gu, ' ').slice(0, 200);
 
 function refusalSentence(end: CarrierEnd): string {
   if (end.code === SESSION_CLOSE_CODES.daemonAbsent) return 'relay: the daemon is not on this relay right now';
@@ -81,7 +100,7 @@ export function relayDial(options: RelayDialOptions): LinkDial {
       why = `relay: ${read.sentence}`;
       return undefined;
     }
-    const found = relayAddress(read.relayUrl);
+    const found = advertisedAddress(read.relayUrl);
     if (found === undefined) why = 'relay: the advertised relay address is not one this machine may dial';
     return found;
   };
