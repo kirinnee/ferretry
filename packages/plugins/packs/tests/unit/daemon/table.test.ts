@@ -10,6 +10,7 @@ import {
   type PackTableLimits,
   packMembers,
   packRowState,
+  readPackFacts,
   readPackTable,
 } from '../../../daemon/lib/table.ts';
 
@@ -372,5 +373,29 @@ describe('readPackTable', () => {
       undefined,
     ]);
     should(PACK_TABLE_LIMITS).containEql({ concurrency: 4, excerptRows: 64, endedRows: 8 });
+  });
+});
+
+describe('readPackFacts', () => {
+  it('should read only the members and their sitreps: no model, no figures, no redaction', async () => {
+    const root = ferret('lead', { role: 'lead' });
+    const read: string[] = [];
+    const facts = await readPackFacts({
+      root,
+      ferrets: [
+        root,
+        ferret('a', { parent: 'lead' as FerretSummary['id'] }),
+        ferret('b', { parent: 'lead' as FerretSummary['id'] }),
+      ],
+      sitrep: async id => {
+        read.push(id);
+        if (id === 'b') throw new Error('gone');
+        return { lines: [], blockers: 1 };
+      },
+      nowMs: NOW,
+    });
+    should(facts.members.map(member => member.ferret.id)).eql(['lead', 'a', 'b']);
+    should(facts.sitreps).eql([{ lines: [], blockers: 1 }, { lines: [], blockers: 1 }, undefined]);
+    should(read.sort()).eql(['a', 'b', 'lead']);
   });
 });

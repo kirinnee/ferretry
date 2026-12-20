@@ -181,7 +181,7 @@ function taskOf(lines: readonly SitrepLine[]): PackRow['task'] {
 }
 
 /** The task's PR, from the same task line. */
-function prOf(lines: readonly SitrepLine[]): PackRow['pr'] {
+export function prOf(lines: readonly SitrepLine[]): PackRow['pr'] {
   return lines.find(candidate => candidate.kind === 'card' && candidate.ref !== undefined)?.pr;
 }
 
@@ -251,16 +251,23 @@ export interface PackTableReads {
   readonly endedWindowMs?: number;
 }
 
+/** What the pack's shape and state need and nothing else: its members in tree order, and each one's sitrep. */
+export interface PackFacts {
+  /** The asked ferret first (depth 0), then everything under it. */
+  readonly members: readonly PackMember[];
+  /** Each member's sitrep lines and open-ask count, in the same order; `undefined` when it has none or could not be read. */
+  readonly sitreps: readonly ({ readonly lines: readonly SitrepLine[]; readonly blockers: number } | undefined)[];
+}
+
 /**
- * The table for `reads.root`: its live pack and the recently ended. THE EXCERPTS ARE MASKED BEFORE THEY ARE CUT (today's
- * `subtree.ts`): each whole candidate goes through ONE redaction batch for the table and only then to one line, because
- * masking after the cut misses a secret that straddles it. If the redactor fails, no excerpt is shown at all
- * ({@link EXCERPT_WITHHELD}), never the raw text. The reads are bounded: {@link PackTableLimits}.
+ * The facts the state log reads, and the first thing the table reads: the members and their sitreps, in at most
+ * {@link PackTableLimits.concurrency} reads at once. No model, no figures, no excerpts and no redaction — a reader that needs
+ * only who is in the pack and what state it is in (a PR, an open ask) never pays for the rest.
  */
-export async function readPackTable(
-  reads: PackTableReads,
+export async function readPackFacts(
+  reads: Pick<PackTableReads, 'root' | 'ferrets' | 'sitrep' | 'nowMs' | 'endedWindowMs'>,
   limits: PackTableLimits = PACK_TABLE_LIMITS,
-): Promise<PackTable> {
+): Promise<PackFacts> {
   // The asked ferret is read like the rest (depth 0) so the Pack view can draw it as the tree's root; it leaves `rows` and
   // becomes `self`, so every existing reader of `rows` sees what it saw.
   const below = packMembers(reads.ferrets, reads.root.id.trim(), reads.nowMs, reads.endedWindowMs);
@@ -272,6 +279,21 @@ export async function readPackTable(
       return undefined;
     }
   });
+  return { members, sitreps };
+}
+
+/**
+ * The table for `reads.root`: its live pack and the recently ended. THE EXCERPTS ARE MASKED BEFORE THEY ARE CUT (today's
+ * `subtree.ts`): each whole candidate goes through ONE redaction batch for the table and only then to one line, because
+ * masking after the cut misses a secret that straddles it. If the redactor fails, no excerpt is shown at all
+ * ({@link EXCERPT_WITHHELD}), never the raw text. The reads are bounded: {@link PackTableLimits}.
+ */
+export async function readPackTable(
+  reads: PackTableReads,
+  limits: PackTableLimits = PACK_TABLE_LIMITS,
+): Promise<PackTable> {
+  const { members, sitreps } = await readPackFacts(reads, limits);
+  const below = members.slice(1);
   const models = await mapBounded(members, limits.concurrency, async ({ ferret }) => {
     try {
       return await reads.model?.(ferret.id);

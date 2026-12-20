@@ -130,3 +130,35 @@ describe('the Pack view reads', () => {
     }
   });
 });
+
+describe('the events read is built from the minimal facts', () => {
+  test('it reads no transcript figures, and two viewers at once share one pass over the pack', async () => {
+    const ferrets = pack();
+    let transcripts = 0;
+    let sitreps = 0;
+    const turnUsage = ferrets.turnUsage.bind(ferrets);
+    const sitrep = ferrets.sitrep.bind(ferrets);
+    ferrets.turnUsage = async (...args) => {
+      transcripts += 1;
+      return await turnUsage(...args);
+    };
+    ferrets.sitrep = async id => {
+      sitreps += 1;
+      return await sitrep(id);
+    };
+    const h = await testHost({ plugins: [daemon], fakes: { ferrets }, uses: { usage: usage() } });
+    try {
+      const [one, two] = await Promise.all([
+        h.request('GET', '/v1/ferrets/lead/pack/events'),
+        h.request('GET', '/v1/ferrets/lead/pack/events'),
+      ]);
+      expect(one.status).toBe(200);
+      expect(PackEventsSchema.parse(two.json()).total).toBe(PackEventsSchema.parse(one.json()).total);
+      expect(transcripts).toBe(0);
+      // lead + tobi + odo + ines, read once for both viewers.
+      expect(sitreps).toBe(4);
+    } finally {
+      await h.stop();
+    }
+  });
+});

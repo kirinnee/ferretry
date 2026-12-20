@@ -1,5 +1,5 @@
 import { tmpdir } from 'node:os';
-import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { isSupportedHarnessKey, RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
@@ -38,9 +38,10 @@ import { packRoutes } from './lib/routes.ts';
 import { PackService } from './lib/service.ts';
 import { packSwitchOutcome } from './lib/switch.ts';
 import { COMMON_SCRATCH_ROOTS, resolveScratchRoots } from './lib/scratch.ts';
-import { buildPackEvents } from './lib/pack-events.ts';
+import { shareInFlight } from './lib/in-flight.ts';
+import { buildPackEvents, type PackEventFact } from './lib/pack-events.ts';
 import { memoFigures, readFigures } from './lib/figures.ts';
-import { readPackTable } from './lib/table.ts';
+import { packRowState, prOf, readPackFacts, readPackTable } from './lib/table.ts';
 
 /** The shipped command name every printed command uses. */
 const BIN = 'fy';
@@ -213,7 +214,8 @@ export default implementDaemon(manifest, {
       () => kernel.clock.nowMs(),
       30_000,
     );
-    const table = async (ferret: string, caller?: string): Promise<PackTable | undefined> => {
+    /** The asked ferret, once the caller is known to be in its lineage; `undefined` for a ferret that is not there. */
+    const rootOf = async (ferret: string, caller?: string): Promise<FerretSummary | undefined> => {
       const api = ferrets();
       const root = await api.get(ferret as FerretId);
       if (root === undefined) return undefined;
@@ -223,47 +225,66 @@ export default implementDaemon(manifest, {
         !api.mayTouch(ferret as FerretId, caller as FerretId)
       )
         throw new ApiError(403, 'a ferret reads only a pack in its own lineage', 'forbidden');
-      return await readPackTable({
-        root,
-        ferrets: await api.list(),
-        sitrep: async id => {
-          const found = await api.sitrep(id as FerretId);
-          return found === undefined ? undefined : { lines: found.lines, blockers: found.blockers.length };
-        },
-        redact: async texts => await maskedTexts(kernel.redaction, texts),
-        model: async id => await api.displayModel?.(id as FerretId),
-        figures,
-        nowMs: kernel.clock.nowMs(),
+      return root;
+    };
+    const sitrepOf = async (id: string) => {
+      const found = await ferrets().sitrep(id as FerretId);
+      return found === undefined ? undefined : { lines: found.lines, blockers: found.blockers.length };
+    };
+    // Two viewers of one pack, or a refresh that overlaps the last, share the read already under way.
+    const tableRead = shareInFlight<PackTable>();
+    const factsRead = shareInFlight<{ readonly members: readonly PackEventFact[] }>();
+    const table = async (ferret: string, caller?: string): Promise<PackTable | undefined> => {
+      const root = await rootOf(ferret, caller);
+      if (root === undefined) return undefined;
+      return await tableRead(root.id, async () => {
+        const api = ferrets();
+        return await readPackTable({
+          root,
+          ferrets: await api.list(),
+          sitrep: sitrepOf,
+          redact: async texts => await maskedTexts(kernel.redaction, texts),
+          model: async id => await api.displayModel?.(id as FerretId),
+          figures,
+          nowMs: kernel.clock.nowMs(),
+        });
       });
     };
 
-    /** The pack's state-changes log: the table's rows plus each ferret's birth and last state-change times. */
+    /**
+     * The pack's state-changes log. It reads only what the log is made of — who is in the pack, each one's state and its PR — and
+     * never the table's figures, models or excerpts, so a pack of dozens of ferrets costs the sitrep reads and nothing more.
+     */
     const events = async (
       ferret: string,
       caller: string | undefined,
       limit: number,
     ): Promise<PackEvents | undefined> => {
-      const found = await table(ferret, caller);
-      if (found === undefined) return undefined;
-      const listed = new Map((await ferrets().list()).map(row => [row.id, row] as const));
-      const members = found.rows.flatMap(row => {
-        const record = listed.get(row.id);
-        // A ferret that left the registry between the two reads has no times, so it yields no events rather than invented ones.
-        return record === undefined
-          ? []
-          : [
-              {
-                id: row.id,
-                name: row.name,
-                parent: row.parent,
-                state: row.state,
-                createdAt: record.createdAt,
-                stateAt: record.stateAt,
-                pr: row.pr,
-              },
-            ];
+      const root = await rootOf(ferret, caller);
+      if (root === undefined) return undefined;
+      const facts = await factsRead(root.id, async () => {
+        const read = await readPackFacts({
+          root,
+          ferrets: await ferrets().list(),
+          sitrep: sitrepOf,
+          nowMs: kernel.clock.nowMs(),
+        });
+        return {
+          members: read.members.slice(1).map(({ ferret: member }, index): PackEventFact => {
+            const parent = member.parent?.trim();
+            return {
+              id: member.id,
+              name: member.name,
+              ...(parent === undefined || parent === '' ? {} : { parent }),
+              state: packRowState(member.state, read.sitreps[index + 1]?.blockers ?? 0),
+              createdAt: member.createdAt,
+              stateAt: member.stateAt,
+              pr: prOf(read.sitreps[index + 1]?.lines ?? []),
+            };
+          }),
+        };
       });
-      return buildPackEvents(found.root, members, limit, kernel.clock.nowMs());
+      return buildPackEvents(root, facts.members, limit, kernel.clock.nowMs());
     };
 
     const setSwitch = async (ferret: string, enabled: boolean): Promise<FerretPackPatchResult | undefined> => {

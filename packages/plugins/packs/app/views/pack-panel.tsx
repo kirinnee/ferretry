@@ -1,6 +1,6 @@
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import type { PackEvents, PackTable } from '../../contract/index.ts';
+import type { PackTable } from '../../contract/index.ts';
 import { LastReported } from '../features/pack-tree/last-reported.tsx';
 import { PackLedger } from '../features/pack-tree/pack-ledger.tsx';
 import { HideEndedButton, ViewSwitch } from '../features/pack-tree/pack-toolbar.tsx';
@@ -8,6 +8,7 @@ import { PhoneList } from '../features/pack-tree/phone-list.tsx';
 import { ReportSheet } from '../features/pack-tree/report-sheet.tsx';
 import { type EventsRead, StateLog } from '../features/pack-tree/state-log.tsx';
 import { TreeCanvas } from '../features/pack-tree/tree-canvas.tsx';
+import { useShown } from '../features/pack-tree/use-shown.ts';
 import { useWidth } from '../features/pack-tree/use-width.ts';
 import { type PacksClient, refusalSentence } from '../lib/client.ts';
 import { readPackEvents, readPackTable } from '../lib/pack-api.ts';
@@ -24,9 +25,9 @@ import {
   visibleMembers,
 } from '../lib/pack-model.ts';
 import { chatTarget } from '../lib/chat-link.ts';
-import { daemonOfClient, Loading, useOptionalRouter, useScreenHref, useShellClock } from '../ui.ts';
+import { daemonOfClient, Loading, useDocumentVisible, useOptionalRouter, useScreenHref, useShellClock } from '../ui.ts';
 
-/** How often the pack is read again while the tab is open, in milliseconds. */
+/** How long after one read finishes the next starts, while the panel is on screen, in milliseconds. */
 const REFRESH_MS = 10_000;
 /** Below this width the pack is an indented list; at or above it the tree can be drawn. */
 const TREE_MIN_WIDTH = 560;
@@ -75,32 +76,49 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
       [screenHref, daemon, router],
     );
 
-    const load = useCallback(async (): Promise<void> => {
-      if (subject === undefined) return;
-      const [table, log] = await Promise.allSettled([readPackTable(client, subject), readPackEvents(client, subject)]);
-      setNowMs(clock.now());
-      setRead(previous =>
-        table.status === 'fulfilled'
-          ? { kind: 'ready', table: table.value }
-          : previous.kind === 'ready'
-            ? { kind: 'ready', table: previous.table, stale: refusalSentence(table.reason) }
-            : { kind: 'failed', message: refusalSentence(table.reason) },
-      );
-      setEvents(previous =>
-        log.status === 'fulfilled'
-          ? { kind: 'ready', events: log.value as PackEvents }
-          : previous.kind === 'ready'
-            ? previous
-            : { kind: 'failed', message: refusalSentence(log.reason) },
-      );
-    }, [subject, clock]);
+    // Reads happen only while this panel is the one on screen and the page is visible, one request at a time, and the next one is
+    // armed only when the last has finished: a slow machine is never asked again before it has answered.
+    const onScreen = useShown(root);
+    const pageVisible = useDocumentVisible();
+    const live = onScreen && pageVisible && subject !== undefined;
     useEffect(() => {
-      const tick = (): void => {
-        void load();
+      if (!live || subject === undefined) return undefined;
+      let stopped = false;
+      let cancel: () => void = () => {};
+      const refresh = async (): Promise<void> => {
+        const table = await readPackTable(client, subject).then(
+          value => ({ ok: true as const, value }),
+          (reason: unknown) => ({ ok: false as const, reason }),
+        );
+        if (stopped) return;
+        const log = await readPackEvents(client, subject).then(
+          value => ({ ok: true as const, value }),
+          (reason: unknown) => ({ ok: false as const, reason }),
+        );
+        if (stopped) return;
+        setNowMs(clock.now());
+        setRead(previous =>
+          table.ok
+            ? { kind: 'ready', table: table.value }
+            : previous.kind === 'ready'
+              ? { kind: 'ready', table: previous.table, stale: refusalSentence(table.reason) }
+              : { kind: 'failed', message: refusalSentence(table.reason) },
+        );
+        setEvents(previous =>
+          log.ok
+            ? { kind: 'ready', events: log.value }
+            : previous.kind === 'ready'
+              ? previous
+              : { kind: 'failed', message: refusalSentence(log.reason) },
+        );
+        cancel = clock.after(REFRESH_MS, () => void refresh());
       };
-      tick();
-      return clock.every(REFRESH_MS, tick);
-    }, [load, clock]);
+      void refresh();
+      return () => {
+        stopped = true;
+        cancel();
+      };
+    }, [live, subject, clock]);
 
     const table = read.kind === 'ready' ? read.table : undefined;
     const members = useMemo(() => (table === undefined ? [] : membersOf(table)), [table]);

@@ -12,6 +12,7 @@
 
 export {
   daemonOfClient,
+  useDocumentVisible,
   Markdown,
   relativeTime,
   requestSidePanel,
