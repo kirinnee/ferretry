@@ -216,6 +216,28 @@ describe('Pack mode’s view of Ferrets', () => {
         (error: unknown) => should((error as Error).message).equal('no slot is free'),
       );
   });
+
+  it('preserves machine_busy as a retryable route error before a builder exists', async () => {
+    const { ferrets, view } = world();
+    const reason = 'The disk is nearly full; try again in a few minutes.';
+    ferrets.start = async () => ({ ok: false, error: { code: 'machine_busy', reason } });
+    await view
+      .startBuilder({
+        runtime: 'r',
+        wrapper: 'r',
+        harness: 'claude-code',
+        mode: 'auto',
+        prompt: 'p',
+        pack: PACK_CLEAN_UP_PACK,
+        name: 'n',
+        cwd: '/work',
+      })
+      .then(
+        () => should.fail(undefined, undefined, 'the start should have been held'),
+        (error: unknown) => should(error).containDeep({ status: 503, code: 'machine_busy', message: reason }),
+      );
+    should(ferrets.starts).be.empty();
+  });
 });
 
 describe('the start check and the fleet facts, from the Runtimes provider', () => {

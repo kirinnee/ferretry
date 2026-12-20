@@ -1,6 +1,7 @@
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { DAEMON_ORIGIN, type FerretId, type FerretSummary, type FerretsApi } from '@ferretry/core-ferrets/contract';
 import type { RootsPort } from '@ferretry/kernel/contract';
+import { ApiError } from '@ferretry/kernel/contract';
 import { LESSONS_MINER_GAP, type LessonsConfig, type RunManifest } from '../../contract/index.ts';
 import {
   applyMinerOutput,
@@ -103,7 +104,21 @@ export class LessonsMiner implements ScanMinerPort {
     }
 
     const batch = digests.slice(0, config().batchSize);
-    const started = await this.launch(manifest.runId, batch, config().agent, config().model);
+    let started: string;
+    try {
+      started = await this.launch(manifest.runId, batch, config().agent, config().model);
+    } catch (error) {
+      if (error instanceof ApiError && error.code === 'machine_busy')
+        await store.saveState({
+          ...(await store.loadState()),
+          watermarkAt: state.watermarkAt,
+          watermarkId: state.watermarkId,
+          lastRunAt: state.lastRunAt,
+          lastRunId: state.lastRunId,
+          lastSpawnAt: state.lastSpawnAt,
+        });
+      throw error;
+    }
     const pending = {
       ...manifest,
       ferretsWithSignal: batch.length,
@@ -211,7 +226,10 @@ export class LessonsMiner implements ScanMinerPort {
       },
       DAEMON_ORIGIN,
     );
-    if (!started.ok) throw new Error(`the lesson miner could not start: ${started.error.reason}`);
+    if (!started.ok) {
+      if (started.error.code === 'machine_busy') throw new ApiError(503, started.error.reason, started.error.code);
+      throw new Error(`the lesson miner could not start: ${started.error.reason}`);
+    }
     return started.value;
   }
 
