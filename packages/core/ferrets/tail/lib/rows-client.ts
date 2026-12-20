@@ -212,11 +212,17 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
     void restart(blamed.key);
   }
 
-  const call = (key: string, prove: Waiting['prove'], build: Waiting['build']): Promise<RowsReply | undefined> => {
+  const call = (
+    key: string,
+    prove: Waiting['prove'],
+    build: Waiting['build'],
+    /** A close: it has room of its own and no leave, because a connection that stays open is one nobody will ever ask about. */
+    urgent = false,
+  ): Promise<RowsReply | undefined> => {
     if (stopped) return Promise.resolve(undefined);
     const hold = held.get(key);
-    if (hold !== undefined && deps.clock.nowMs() < hold.until) return Promise.resolve(undefined);
-    if (waiting.size >= MAX_IN_FLIGHT) return Promise.resolve({ id: -1, ok: false, error: 'busy' });
+    if (!urgent && hold !== undefined && deps.clock.nowMs() < hold.until) return Promise.resolve(undefined);
+    if (!urgent && waiting.size >= MAX_IN_FLIGHT) return Promise.resolve({ id: -1, ok: false, error: 'busy' });
     next += 1;
     const id = next;
     return new Promise(resolve => {
@@ -273,7 +279,7 @@ export function createRowsClient(deps: RowsClientDeps): RowsClient {
         close: async () => {
           held.delete(key);
           if (worker === undefined) return;
-          await call(key, undefined, () => ({ op: 'close' }));
+          await call(key, undefined, () => ({ op: 'close' }), true);
         },
       };
     },

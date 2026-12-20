@@ -670,6 +670,57 @@ describe('following another session, draining, stopping', () => {
   });
 });
 
+describe('stopping is settled when the file is let go', () => {
+  test('settled waits for the close of the database, and a stop that cannot close says nothing and still settles', async () => {
+    const r = rig();
+    r.tap.poke();
+    await r.tap.settled();
+    let release: () => void = () => undefined;
+    r.first().made.close = () =>
+      new Promise<void>(resolve => {
+        release = resolve;
+      });
+    r.tap.stop();
+    let settled = false;
+    const waiting = r.tap.settled().then(() => {
+      settled = true;
+    });
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+    release();
+    await waiting;
+    expect(settled).toBe(true);
+  });
+
+  test('a stop during a look closes after the look and settles after the close', async () => {
+    const r = rig();
+    let release: () => void = () => undefined;
+    r.first().made.close = () =>
+      new Promise<void>(resolve => {
+        release = resolve;
+      });
+    r.tap.poke();
+    r.tap.stop();
+    let settled = false;
+    const waiting = r.tap.settled().then(() => {
+      settled = true;
+    });
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(settled).toBe(false);
+    release();
+    await waiting;
+  });
+
+  test('a close that fails is still a close: settled does not throw', async () => {
+    const r = rig();
+    r.first().made.close = async () => {
+      throw new Error('worker gone');
+    };
+    r.tap.stop();
+    await r.tap.settled();
+  });
+});
+
 describe('switching to another session never abandons the old one without a word', () => {
   const at = (log: readonly string[], prefix: string): number => log.findIndex(line => line.startsWith(prefix));
 

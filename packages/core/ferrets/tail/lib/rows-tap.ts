@@ -88,6 +88,8 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   /** The next ingest starts the translator afresh (a replaced database, another session). */
   let fresh = false;
   let cancel: Cancel | undefined;
+  /** The close at stop: the tap is not settled until the source has let go of the file. */
+  let closing: Promise<void> | undefined;
   /** A switch to another source is being made: nothing else reads, so no look overtakes the drain or the gap row. */
   let parked = false;
 
@@ -310,15 +312,17 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
     },
     drain,
     state: () => state,
+    // Settled means the looks are over AND the file is let go (a close that failed is still a close).
     settled: async () => {
       while (running !== undefined) await running;
+      await closing;
     },
     stop: () => {
       stopped = true;
       cancel?.();
       cancel = undefined;
-      void running?.finally(() => source.close());
-      if (running === undefined) void source.close();
+      const last = source;
+      closing = (running ?? Promise.resolve()).then(() => last.close()).catch(() => undefined);
     },
   };
 

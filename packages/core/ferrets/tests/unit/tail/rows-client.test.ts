@@ -448,6 +448,44 @@ describe('the proof is inside the deadline, and is made again for a request post
   });
 });
 
+describe('close is never lost to a full queue', () => {
+  test('with the queue full a close is still posted at once and answered; a version is busy', async () => {
+    const r = rig();
+    const sources = Array.from({ length: MAX_IN_FLIGHT }, (_, index) => r.client.source(`/db${index}`, descriptor));
+    const asks = sources.map(source => source.version());
+    await posted();
+    expect(r.started[0]?.posted).toHaveLength(MAX_IN_FLIGHT);
+    expect(await r.client.source('/extra', descriptor).version()).toEqual({ ok: false, error: 'busy' });
+    const closing = sources[0]?.close() ?? Promise.resolve();
+    const post = r.started[0]?.posted.at(-1);
+    expect(post).toMatchObject({ op: 'close', key: '1' });
+    expect(r.started[0]?.posted).toHaveLength(MAX_IN_FLIGHT + 1);
+    r.started[0]?.reply({ id: post?.id ?? 0, ok: true, value: null });
+    await closing;
+    for (const [index, entry] of (r.started[0]?.posted ?? []).slice(0, MAX_IN_FLIGHT).entries())
+      r.started[0]?.reply(answer(entry.id, index));
+    await Promise.all(asks);
+  });
+
+  test('a close of a ferret that was left out for a hang is still posted: the connection is not kept', async () => {
+    const r = rig({ hangs: new Set(['1']) });
+    const bad = r.client.source('/bad', descriptor);
+    const healthy = r.client.source('/ok', descriptor);
+    const first = bad.version();
+    await posted();
+    r.advance(ROWS_DEADLINE_MS);
+    await first;
+    await tick();
+    // A fresh thread now runs (the healthy one starts it); the left-out ferret's close is for ITS connection, which the new thread never had.
+    const ok = healthy.version();
+    await posted();
+    r.started[1]?.reply(answer(r.started[1].posted[0]?.id ?? 0, 1));
+    await ok;
+    void bad.close();
+    expect(r.started[1]?.posted.at(-1)).toMatchObject({ op: 'close', key: '1' });
+  });
+});
+
 describe('the object a poll expects', () => {
   test('a poll answers the object the fence proved it on', async () => {
     const r = rig();
