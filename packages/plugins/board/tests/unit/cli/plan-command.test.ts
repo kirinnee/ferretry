@@ -13,6 +13,7 @@ const report = (over: Partial<WorkPlanReport> = {}): WorkPlanReport => ({
   closed: [],
   dispatchMode: 'off',
   continues: [],
+  stopping: [],
   ...over,
 });
 
@@ -42,6 +43,12 @@ describe('fy board plan', () => {
     );
     expect(lines).toContain("would continue &F3 with h-9 (its unit's agent)");
     expect(lines).toContain('&F4 waits: its unit’s step &F3 is built first');
+  });
+
+  test('names a failed task whose work a live ferret still holds, which the next tick stops again', () => {
+    expect(body(report({ stopping: ['F7'] }))).toContain(
+      'would stop the work of &F7: it failed and a live ferret still holds it',
+    );
   });
 
   test('says there is nothing to do when the plan is empty', () => {

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { ok } from '@ferretry/std';
+import { err, ok } from '@ferretry/std';
 import type { Task, WorkBlock } from '../../../contract/index.ts';
 import { OPERATION_STANDINGS, mayDo, standingOf } from '../../../daemon/lib/board/index.ts';
 import { MAX_STARTS_PER_PASS, dispatchLine, startablePlan } from '../../../daemon/lib/work/dispatch.ts';
@@ -761,4 +761,29 @@ test('a step whose previous holder ended by CHOICE goes to its lead, not to the 
   const handedBack = await capped.dispatcher.run(continues('F2', 'h1'), []);
   expect(handedBack.handedBack).toEqual([{ task: 'F2', why: 'failed' }]);
   expect(handedBack.continued).toEqual([]);
+});
+
+// ── E6h (r8 4): a terminal start key is retired, and a refused start frees the place for the replan ─────────────
+test('a start key Ferrets will never run again is spent: the next start takes a fresh key, so one dead key never blocks the task', async () => {
+  const r = dispatchRig([named('F1')]);
+  r.set.start = () =>
+    err(
+      'this request id already started a ferret that is gone, so nothing was started again: use a new request id to start another',
+    );
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(out.refused[0]?.why).toContain('use a new request id');
+  expect(out.freed).toBe(true);
+  expect(r.tasks.get('F1')?.work?.starts).toBe(1);
+  r.set.start = ({ key }) => ok(`ferret-for-${key}`);
+  const next = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(r.starts.at(-1)?.key).toBe('work:F1:1');
+  expect(next.started).toHaveLength(1);
+});
+
+test('a transient refusal keeps its key (the same start is tried again), and still frees the place for the second plan', async () => {
+  const r = dispatchRig([named('F1')]);
+  r.set.start = () => err('the model is not served');
+  const out = await r.dispatcher.run(readable({ plan: assign('F1') }), []);
+  expect(out.freed).toBe(true);
+  expect(r.tasks.get('F1')?.work?.starts ?? 0).toBe(0);
 });

@@ -18,7 +18,7 @@ const TaskIdList = z.array(CardIdSchema);
  *   no-capacity  the project has no capacity entry
  *   lead         nothing here can start its rounds or timer yet (a make or watch task nobody holds): it takes no place
  */
-export const StalledCodeSchema = z.enum(['capacity', 'spend', 'no-capacity', 'lead', 'unit']);
+export const StalledCodeSchema = z.enum(['capacity', 'spend', 'no-capacity', 'lead', 'unit', 'start']);
 export type StalledCode = z.infer<typeof StalledCodeSchema>;
 
 export const WorkPlanSchema = z.strictObject({
@@ -48,6 +48,8 @@ export const WorkPlanReportSchema = z.strictObject({
   /** The stalled tasks the pass sends back: written by a tick, the ones the next tick WOULD resume in a preview. */
   resumed: TaskIdList,
   refused: z.array(z.strictObject({ task: CardIdSchema, why: z.string() })),
+  /** Failed tasks whose work a live ferret still holds: the next tick stops it again (E6h: a stop that failed once is never dropped). */
+  stopping: TaskIdList.default([]),
   /** A ready step whose unit's idle agent takes it (W1): no new ferret and no new place. */
   continues: z.array(z.strictObject({ task: CardIdSchema, ferret: z.string().min(1) })).default([]),
   /** Projects this pass left alone (nothing started, stalled or resumed there; the sweep still fails an overdue task there), each with why: one project never stops the others. */

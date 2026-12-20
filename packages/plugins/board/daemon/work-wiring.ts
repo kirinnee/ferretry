@@ -86,6 +86,21 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     candidates: async () => (await needs.store.read('open')).cards,
     write: async (id, decide) => await needs.store.write(id, decide),
   });
+  // The lead of the topic the task's TOP task carries: the chain is read up to the top, one point read each. The planner and the dispatcher ask the SAME rule.
+  const leadOfTask = async (task: Task): Promise<string | undefined> => {
+    const chain: Task[] = [task];
+    for (let current = task; current.parent !== null && chain.length < MAX_TOPIC_DEPTH; ) {
+      const parent: Task | undefined = await needs.store.get(current.parent.id);
+      if (parent === undefined || chain.some(each => each.id === parent.id)) break;
+      chain.push(parent);
+      current = parent;
+    }
+    return effectiveTopicOf(task, new BoardIndex(chain, needs.machineId() ?? ''))?.ferret;
+  };
+  const folderOfTask = async (task: Task): Promise<string | undefined> => {
+    const project = ProjectIdSchema.safeParse(task.projectId);
+    return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
+  };
   const planner = new WorkPlanner({
     ...shared,
     board: async live =>
@@ -121,6 +136,17 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
       ? {}
       : {
           dispatching: true,
+          // A task the dispatcher cannot start (no topic lead, no project folder here) waits and takes no place: startable work behind it is considered.
+          startability: async tasks => {
+            const why = new Map<TaskId, string>();
+            for (const task of tasks) {
+              if ((await leadOfTask(task)) === undefined)
+                why.set(task.id, 'it has no topic lead, and a helper always has a parent');
+              else if ((await folderOfTask(task)) === undefined)
+                why.set(task.id, 'it is not filed under a project folder on this machine');
+            }
+            return why;
+          },
           startFerrets: async (tasks: readonly TaskId[]) => {
             const weights = new Map<TaskId, number>();
             for (const taker of dispatch.takers())
@@ -162,21 +188,8 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     now: shared.now,
     task: async id => await needs.store.get(id),
     live: async () => new Set((await dispatch.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
-    leadOf: async task => {
-      // The lead of the topic the task's TOP task carries: the chain is read up to the top, one point read each.
-      const chain: Task[] = [task];
-      for (let current = task; current.parent !== null && chain.length < MAX_TOPIC_DEPTH; ) {
-        const parent: Task | undefined = await needs.store.get(current.parent.id);
-        if (parent === undefined || chain.some(each => each.id === parent.id)) break;
-        chain.push(parent);
-        current = parent;
-      }
-      return effectiveTopicOf(task, new BoardIndex(chain, needs.machineId() ?? ''))?.ferret;
-    },
-    folderOf: async task => {
-      const project = ProjectIdSchema.safeParse(task.projectId);
-      return project.success ? (await needs.projects()?.find(project.data))?.path : undefined;
-    },
+    leadOf: leadOfTask,
+    folderOf: folderOfTask,
     takers: dispatch.takers,
     ferrets: {
       startHelper: async job => await ferrets.startHelper(job),

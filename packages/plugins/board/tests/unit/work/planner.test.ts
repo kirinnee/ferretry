@@ -1325,3 +1325,32 @@ describe('E6h (r9 1): the plan and the mode it reports come from ONE reading of 
     expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
   });
 });
+
+describe('E6h (r8 4): work that cannot be started waits and takes no place', () => {
+  test('an urgent task with no lead waits with the start code, and the startable task behind it gets the only place', async () => {
+    const r = rig(
+      [named('F12', { kind: 'find-out', priority: 'urgent' }), named('F14', { kind: 'find-out' })],
+      { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1 } } },
+      {
+        dispatching: true,
+        startability: async tasks =>
+          new Map(tasks.filter(task => task.id === 'F12').map(task => [task.id, 'it has no topic lead'])),
+      },
+    );
+    const report = await r.planner.preview();
+    expect(report.plan?.assign).toEqual([{ card: 'F14', to: 'helper' }]);
+    expect(report.plan?.stalled).toEqual([
+      { card: 'F12', code: 'start', why: 'it cannot be started: it has no topic lead' },
+    ]);
+  });
+
+  test('a source that cannot answer adds nothing: the plan is made as before', async () => {
+    const r = rig(
+      [named('F1', { kind: 'find-out' })],
+      {},
+      { dispatching: true, startability: async () => Promise.reject(new Error('down')) },
+    );
+    const report = await r.planner.preview();
+    expect(report.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+  });
+});

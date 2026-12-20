@@ -84,6 +84,8 @@ export interface PlanFacts {
   readonly dispatching?: boolean;
   /** One agent per unit (W1): the ready steps that wait for another step of their unit. Absent: none. */
   readonly unitWaits?: ReadonlyMap<string, string>;
+  /** Tasks the dispatcher cannot start (no topic lead, no folder, a start it was refused this tick), each with why: they wait and take no place (E6h). */
+  readonly cannotStart?: ReadonlyMap<string, string>;
   /** The open ask of a task, by task id: what a decision block waits on. */
   readonly asks: ReadonlyMap<string, string>;
   readonly work: WorkConfig;
@@ -294,7 +296,9 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
               waits: `its unit's step &${String(facts.unitWaits.get(task.id))} is built first, by the unit's one agent`,
               waitsCode: 'unit' as const,
             }
-          : {}),
+          : facts.cannotStart?.has(task.id) === true
+            ? { waits: `it cannot be started: ${String(facts.cannotStart.get(task.id))}`, waitsCode: 'start' as const }
+            : {}),
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
         ? { costMicros: toMicros(work.minCostUsd) }
         : {}),

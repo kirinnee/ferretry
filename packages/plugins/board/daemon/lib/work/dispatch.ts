@@ -53,6 +53,7 @@ import {
 } from './holder-action.ts';
 import {
   handBackWords,
+  isTerminalStart,
   leadFailedNote,
   leadHandBackNote,
   leadHandOver,
@@ -252,6 +253,9 @@ export class WorkDispatcher {
         }
         await this.assign(each, report, live, tally);
       }
+      // A start the dispatcher was refused leaves its place free: the same tick plans again (without that task) and the next startable one goes.
+      const assigned = new Set(made.assign.map(each => each.card));
+      if (tally.refused.some(each => assigned.has(each.task))) tally.freed = true;
     } catch (error) {
       this.ports.diagnostics.warn(`the dispatch could not finish: ${wordsOf(error)}`);
       tally.held ??= `the dispatch could not finish: ${wordsOf(error)}`;
@@ -420,6 +424,8 @@ export class WorkDispatcher {
       key: startKeyOf(task),
     });
     if (!started.ok) {
+      // A start key Ferrets will never run again is spent: the next start takes a fresh one, so one dead key never blocks the task for ever (E6h, r8 4).
+      if (isTerminalStart(started.error)) await this.retireKey(task);
       tally.refused.push({ task: task.id, why: `no ferret was started: ${started.error}` });
       return;
     }

@@ -30,6 +30,12 @@ export const scheduledBrief = (task: Pick<Task, 'id'>, bin: string): string => {
   ].join('\n');
 };
 
+/**
+ * Whether a refused start is TERMINAL for its key: Ferrets says the request id already started a ferret that is gone, or one whose launch never
+ * ran, and that "a new request id" is needed. Matched on that sentence (Ferrets' own wording), so a transient refusal keeps its key.
+ */
+export const isTerminalStart = (error: string): boolean => /use a new request id/u.test(error);
+
 /** The ferret's title for a start: the task's ref, never its title (which can change before a replay). */
 export const scheduledTitle = (task: Pick<Task, 'id'>): string => `Work ${formatTaskRef({ id: task.id })}`;
 

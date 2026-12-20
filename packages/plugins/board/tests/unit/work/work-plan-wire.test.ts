@@ -15,6 +15,7 @@ const empty = {
   closed: [],
   dispatchMode: 'off' as const,
   continues: [],
+  stopping: [],
 };
 
 describe('GET /v1/board/work/plan', () => {

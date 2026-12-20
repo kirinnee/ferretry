@@ -14,6 +14,9 @@ type JobReport = WorkPlanReport & { readonly failed: readonly TaskId[] };
 /** What a tick returns: the last pass's report, and what dispatch did across the tick's passes. */
 export type TickReport = JobReport & { readonly dispatch?: DispatchReport };
 
+/** The tasks whose work is stopped this pass: the ones the sweep failed now and the ones failed earlier whose work a live ferret still holds. */
+const stoppable = (report: JobReport): readonly TaskId[] => [...new Set([...report.failed, ...report.stopping])];
+
 /** A tick plans, acts and plans again at most this often: an emergency does not wait a beat behind a failed task, and a bug cannot loop. */
 const MAX_PASSES = 2;
 
@@ -43,12 +46,17 @@ export class WorkPlanJob {
   async tick(): Promise<TickReport> {
     let report = await this.run(this.deadlines.live, this.planner.live);
     if (this.dispatcher === undefined) return report;
-    let dispatch = await this.dispatcher.run(report, report.failed);
+    let dispatch = await this.dispatcher.run(report, stoppable(report));
     // Every task a sweep fails is stopped by the pass that sees it: the bound below is on REPLANNING, never on stopping a failure.
-    const stopped = new Set(report.failed);
+    const stopped = new Set(stoppable(report));
     for (let pass = 1; dispatch.freed && pass < MAX_PASSES; pass += 1) {
-      const again = await this.run(this.deadlines.live, this.planner.live);
-      const fresh = again.failed.filter(id => !stopped.has(id));
+      // The tasks the dispatcher was refused a start for are read as unstartable by the second plan: the next startable task is considered.
+      const again = await this.run(
+        this.deadlines.live,
+        this.planner.live,
+        new Map(dispatch.refused.map(each => [each.task, each.why])),
+      );
+      const fresh = stoppable(again).filter(id => !stopped.has(id));
       for (const id of fresh) stopped.add(id);
       dispatch = merged(dispatch, await this.dispatcher.run(again, fresh));
       report = followed(report, again);
@@ -56,9 +64,9 @@ export class WorkPlanJob {
     return { ...report, dispatch };
   }
 
-  private async run(sweeping: Effects, planning: Effects): Promise<JobReport> {
+  private async run(sweeping: Effects, planning: Effects, refused?: ReadonlyMap<TaskId, string>): Promise<JobReport> {
     const sweep = await this.deadlines.run(sweeping);
-    const plan = await this.planner.run(planning);
+    const plan = await this.planner.run(planning, refused);
     const problems = [sweep.problem, plan.problem].filter(problem => problem !== undefined);
     return {
       ...plan,

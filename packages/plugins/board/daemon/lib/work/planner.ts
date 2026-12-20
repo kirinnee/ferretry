@@ -23,6 +23,7 @@ import { type Effects, liveEffects } from './effects.ts';
 import { occupancyOf } from './occupancy.ts';
 import { type PlanWrite, resumeWrite, stallWrite } from './plan-writes.ts';
 import { plan, type Plan } from './scheduler.ts';
+import { isOrderedKind } from './holder-action.ts';
 import { unitStepsOf } from './unit-steps.ts';
 import {
   closedProjects,
@@ -73,6 +74,11 @@ export interface PlannerPorts {
    * plain reading.
    */
   readonly dispatching?: boolean;
+  /**
+   * Why each of these tasks could not be started by the dispatcher now (no topic lead, no folder), for the ones it cannot: they wait and take no
+   * place, so startable work behind them is considered. Absent: none is read as unstartable.
+   */
+  readonly startability?: (tasks: readonly WorkTask[]) => Promise<ReadonlyMap<TaskId, string>>;
   /** The open ask of each task that has one. */
   readonly asks: () => Promise<ReadonlyMap<string, string>>;
   readonly spent: (scopes: SpendScopes) => Promise<SpentToday>;
@@ -113,12 +119,15 @@ export interface WorkPlanReport {
   readonly closed: readonly { readonly project: string; readonly why: string }[];
   /** Whether a dispatcher acts on this plan: `work.dispatch` is on AND one is wired. */
   readonly dispatchMode: 'off' | 'on';
+  /** Failed tasks whose work a live ferret still holds: the next tick stops it again. */
+  readonly stopping: readonly TaskId[];
   /** A ready step whose unit's idle agent takes it (W1); only while dispatch is on. */
   readonly continues: readonly { readonly task: TaskId; readonly ferret: string }[];
 }
 
-const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept' | 'continues'> = {
+const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept' | 'continues' | 'stopping'> = {
   continues: [],
+  stopping: [],
   kept: [],
   stalled: [],
   resumed: [],
@@ -126,6 +135,7 @@ const EMPTY: Pick<WorkPlanReport, 'stalled' | 'resumed' | 'refused' | 'kept' | '
 };
 
 interface Computed {
+  readonly stopping: readonly TaskId[];
   /** The dispatch mode of the config this plan was made from: the report says it, and a dispatcher applies the plan only while it is still the effective one. */
   readonly mode: 'off' | 'on';
   readonly continues: readonly { readonly task: TaskId; readonly ferret: string }[];
@@ -278,16 +288,16 @@ export class WorkPlanner {
    * exactly the one a tick would return). It applies the reversible stage writes (a stall, a resume) and plans again when the board
    * counter moves.
    */
-  async run(effects: Effects): Promise<WorkPlanReport> {
+  async run(effects: Effects, refused: ReadonlyMap<TaskId, string> = new Map()): Promise<WorkPlanReport> {
     const at = this.ports.now();
     const wrote: Wrote = { stalled: new Set(), resumed: new Set() };
-    let computed = await this.compute(at, effects);
+    let computed = await this.compute(at, effects, refused);
     if ('problem' in computed)
       return { at, plan: null, problem: computed.problem, closed: [], dispatchMode: this.dispatchMode(), ...EMPTY };
     let pass = await this.pass(computed, wrote, effects);
     let problem: string | undefined;
     for (let again = 1; pass.moved && again < REPLANS; again += 1) {
-      const next = await this.compute(this.ports.now(), effects);
+      const next = await this.compute(this.ports.now(), effects, refused);
       // The board or the roster cannot be read now: what was written stands (and is reported), the rest waits for the next tick.
       if ('problem' in next) {
         problem = next.problem;
@@ -308,6 +318,7 @@ export class WorkPlanner {
       closed: closedList(computed.closed),
       dispatchMode: computed.mode,
       continues: computed.continues,
+      stopping: computed.stopping,
     };
   }
 
@@ -346,10 +357,14 @@ export class WorkPlanner {
    * The plan, or why there is none. TOTAL: whatever it reads and cannot (the roster, the asks, the holdings, the schedule's parse)
    * is a `problem` that closes the stalls, the resumes and what would start; it never throws.
    */
-  private async compute(at: string, effects: Effects): Promise<Computed | { readonly problem: string }> {
+  private async compute(
+    at: string,
+    effects: Effects,
+    refused: ReadonlyMap<TaskId, string>,
+  ): Promise<Computed | { readonly problem: string }> {
     const say = this.ports.diagnostics;
     try {
-      return await this.read(at, say, effects);
+      return await this.read(at, say, effects, refused);
     } catch (error) {
       const why = wordsOf(error);
       say.warn(`the planner could not read the board: ${why}`);
@@ -361,6 +376,7 @@ export class WorkPlanner {
     at: string,
     say: BoardDiagnostics,
     effects: Effects,
+    refused: ReadonlyMap<TaskId, string>,
   ): Promise<Computed | { readonly problem: string }> {
     let board: Awaited<ReturnType<PlannerPorts['board']>>;
     let live: ReadonlySet<string>;
@@ -419,6 +435,7 @@ export class WorkPlanner {
       startFerrets: weights,
       ...(dispatching ? { dispatching: true } : {}),
       ...(units === undefined ? {} : { unitWaits: units.waits }),
+      ...(dispatching ? { cannotStart: await this.cannotStart(workTasks, refused, say) } : {}),
       keep: mustStayStalled(workTasks, held, work, spent.unread),
       asks,
       work,
@@ -439,6 +456,8 @@ export class WorkPlanner {
     const made = plan(input.value, now);
     return {
       mode,
+      // A failed task a live ferret still holds is stopped again by the next dispatch: a stop that failed once is never dropped (E6h, r8 5).
+      stopping: workTasks.filter(task => task.work.stage === 'failed' && held.has(task.id)).map(task => task.id),
       continues: continues.filter(each => open(each.task)),
       facts,
       revision,
@@ -450,6 +469,29 @@ export class WorkPlanner {
       unread: spent.unread,
       closed,
     };
+  }
+
+  /**
+   * The tasks the dispatcher cannot start, each with why: what the wiring says (no lead, no folder) and what the dispatcher was refused earlier in this
+   * tick. They wait and take no place, so the next startable task is considered (E6h, r8 4). A source that cannot answer adds nothing.
+   */
+  private async cannotStart(
+    workTasks: readonly WorkTask[],
+    refused: ReadonlyMap<TaskId, string>,
+    say: BoardDiagnostics,
+  ): Promise<ReadonlyMap<TaskId, string>> {
+    const found = new Map(refused);
+    const ask = this.ports.startability;
+    if (ask === undefined) return found;
+    const candidates = workTasks.filter(
+      task => task.work.stage === 'work' && task.assignee === null && !isOrderedKind(task.work.kind),
+    );
+    try {
+      for (const [id, why] of await ask(candidates)) found.set(id, why);
+    } catch (error) {
+      say.warn(`the planner could not read whether tasks can be started: ${wordsOf(error)}`);
+    }
+    return found;
   }
 
   /**
