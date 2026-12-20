@@ -107,7 +107,7 @@ describe('join projections through the published W3 rules', () => {
           {
             task: { id: 'F3', machineId: 'elsewhere' },
             until: 'stack-after',
-            override: { reason: 'remote wait waived' },
+            override: { by: 'owner', at: '2026-12-20T10:00:00.000Z', reason: 'remote wait waived' },
           },
           { task: { id: 'F3' }, until: 'shipped' },
         ],
@@ -135,7 +135,13 @@ describe('join projections through the published W3 rules', () => {
     // Arrange
     const source = [
       task('F1', ['a'], {
-        dependsOn: [{ task: { id: 'F3' }, until: 'shipped', override: { reason: 'owner waived' } }],
+        dependsOn: [
+          {
+            task: { id: 'F3' },
+            until: 'shipped',
+            override: { by: 'owner', at: '2026-12-20T10:00:00.000Z', reason: 'owner waived' },
+          },
+        ],
       }),
       task('F3', ['b'], { projectId: OTHER_PROJECT }),
     ];
@@ -153,7 +159,13 @@ describe('join projections through the published W3 rules', () => {
     ];
     const snapshot = board(source, new Map([[PROJECT, oldQuickLanes()]]));
     // Act
-    const positions = joinTrainsOf(snapshot).positions(joinTasksOf(source, new Set()), []);
+    const positions = joinTrainsOf(snapshot).positions(
+      joinTasksOf(
+        source.filter(task => task.work !== undefined),
+        new Set(),
+      ),
+      [],
+    );
     // Assert
     expect([...positions]).toEqual([['merge-F1', 'train-1']]);
   });
