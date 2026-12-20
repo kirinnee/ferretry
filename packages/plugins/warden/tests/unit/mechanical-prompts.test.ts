@@ -58,7 +58,7 @@ test('the choice-free literal continuation gets only Enter', () => {
   expect(mechanicalKeys(item, frame('Press Enter to continue'))).toEqual(['Enter']);
   expect(mechanicalKeys(item, frame('Press Enter to continue.'))).toEqual(['Enter']);
   expect(
-    mechanicalKeys(item, { ...frame('Press Enter to continue'), dialog: { title: 'Choose', options: 1 } }),
+    mechanicalKeys(item, { ...frame('Press Enter to continue'), dialog: { title: 'Choose', options: 1, footer: '' } }),
   ).toBeUndefined();
   expect(mechanicalKeys(item, frame('Unknown terms\nPress Enter to continue'))).toBeUndefined();
   expect(mechanicalKeys(item, { ...frame('Press Enter to continue'), blocking: false })).toBeUndefined();
