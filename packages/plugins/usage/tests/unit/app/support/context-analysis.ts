@@ -1,6 +1,6 @@
 /** An invented pack's Context answer, shaped like the daemon's: three ferrets, a compaction, a model switch, a TTL gap. */
 import { type FerretId, FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import { type ContextAnalysis, ContextAnalysisSchema } from '../../../../contract/index.ts';
+import { CONTEXT_ESTIMATED_FIELDS, type ContextAnalysis, ContextAnalysisSchema } from '../../../../contract/index.ts';
 
 const START = Date.UTC(2026, 11, 20, 9, 0, 0);
 const at = (minutes: number): string => new Date(START + minutes * 60_000).toISOString();
@@ -156,20 +156,52 @@ export const contextAnalysis = (
       recorded: est(9_800),
       unrecorded: est(21_200),
     },
+    repeats: [
+      {
+        label: 'Read handlers.ts',
+        times: 6,
+        ferrets: 3,
+        extra: est(74_000),
+        avoidable: est(14_800),
+        turns: [
+          { ferret: IDS.mara, turn: 3 },
+          { ferret: IDS.tobi, turn: 1 },
+        ],
+      },
+    ],
+    repeatsTotal: 1,
+    repeatsPartial: false,
+    unreferenced: [{ ferret: IDS.tobi, turn: 2, label: 'Read build.log', tokens: est(31_200) }],
+    subFerrets: [
+      {
+        ferret: IDS.tobi,
+        name: 'tobi',
+        parent: IDS.mara,
+        brief: est(9_100),
+        result: est(3_400),
+        turns: 2,
+        costUsdMicros: 1_160_000,
+        peak: 168_000,
+      },
+      {
+        ferret: IDS.ines,
+        name: 'ines',
+        parent: IDS.tobi,
+        brief: null,
+        result: null,
+        turns: 1,
+        costUsdMicros: null,
+        peak: null,
+      },
+    ],
+    subFerretsTotal: 2,
     inputSources: [
       { source: 'fixed', tokens: est(8_730_000), sharePercent: 43 },
       { source: 'tool-results', tokens: est(4_260_000), sharePercent: 21 },
       { source: 'file-reads', tokens: est(3_860_000), sharePercent: 19 },
       { source: 'messages', tokens: est(3_450_000), sharePercent: 17 },
     ],
-    estimatedFields: [
-      'turns[].items[].tokens',
-      'tools[].returned',
-      'inputSources[].tokens',
-      'fixedLoad.rows[].size',
-      'fixedLoad.recorded',
-      'fixedLoad.unrecorded',
-    ],
+    estimatedFields: CONTEXT_ESTIMATED_FIELDS,
     ...patch,
   });
 

@@ -425,3 +425,42 @@ describe('usage#0 Context panel · fixed load', () => {
     }
   });
 });
+
+describe('usage#0 Context panel · repeats, large results and sub-ferrets', () => {
+  it('lists files read again with ~ sizes and the turns, large reads nothing touched, and never-called MCP servers', async () => {
+    const { view } = await open(() => contextAnalysis());
+    try {
+      const repeats = text(view.container.querySelector('[data-context-repeats]') as HTMLElement);
+      for (const part of [
+        'Read handlers.ts',
+        '6×',
+        '3 ferrets',
+        '~74.0k',
+        '~14.8k',
+        'mara #3',
+        'Read build.log',
+        '~31.2k',
+      ])
+        expect(repeats).toContain(part);
+      expect(text(view.container.querySelector('[data-context-idle-mcp]') as HTMLElement)).toContain('mobbin');
+    } finally {
+      view.unmount();
+    }
+  });
+
+  it('says so when nothing was read twice, and draws the sub-ferret table with its brief and result', async () => {
+    const { view } = await open(() =>
+      contextAnalysis('pack', { repeats: [], repeatsTotal: 0, unreferenced: [], repeatsPartial: true }),
+    );
+    try {
+      expect(text(view.container.querySelector('[data-context-repeats]') as HTMLElement)).toContain(
+        'No file was read more than once among the reads tracked',
+      );
+      const helpers = text(view.container.querySelector('[data-context-subferrets]') as HTMLElement);
+      for (const part of ['tobi', '~9.1k', '~3.4k', '$1.16', 'unpriced', 'none yet', 'not stated'])
+        expect(helpers).toContain(part);
+    } finally {
+      view.unmount();
+    }
+  });
+});

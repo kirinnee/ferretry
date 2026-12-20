@@ -13,6 +13,8 @@ import {
   type InputSourceRow,
 } from '../../../contract/index.ts';
 import type { FerretFold, TurnDraft } from './fold-state.ts';
+import { repeatsOf } from './repeats.ts';
+import { subFerretsOf } from './sub-ferrets.ts';
 import { estimatedTokens, serverOf } from './tool-kind.ts';
 
 /** The most turn rows one answer carries (the newest); `turnsTotal` counts them all. */
@@ -156,6 +158,8 @@ export function assembleContext(input: {
   readonly folded: readonly Folded[];
   readonly partial: ContextAnalysis['partial'];
   readonly fixedLoad: ContextFixedLoad;
+  /** The bytes of what each helper's `signal done` wrote, by ferret; a helper with none is absent. */
+  readonly resultBytes: ReadonlyMap<string, number>;
 }): ContextAnalysis {
   const { folded } = input;
   const totals = { calls: 0, turns: 0, inCache: 0, inNew: 0, out: 0 };
@@ -199,6 +203,8 @@ export function assembleContext(input: {
   const drawnIds = new Set<string>(drawn.map(curve => curve.ferret));
   const billed = totals.inCache + totals.inNew;
   const members = folded.map(entry => entry.member);
+  const repeated = repeatsOf(folded.map(({ member, fold }) => ({ id: member.id, fold })));
+  const helpers = subFerretsOf(folded, input.resultBytes);
   return {
     v: 1,
     ferret: input.ferret,
@@ -236,6 +242,12 @@ export function assembleContext(input: {
     turnsTotal: totals.turns,
     tools: toolsOf(folded),
     fixedLoad: input.fixedLoad,
+    repeats: repeated.repeats,
+    repeatsTotal: repeated.repeatsTotal,
+    repeatsPartial: repeated.partial,
+    unreferenced: repeated.unreferenced,
+    subFerrets: helpers.rows,
+    subFerretsTotal: helpers.total,
     inputSources: sourcesOf(folded),
     estimatedFields: CONTEXT_ESTIMATED_FIELDS,
   };

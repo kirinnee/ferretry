@@ -18,6 +18,12 @@ export const KEPT_PENDING_CALLS = 256;
 /** MCP servers and skills whose calls are counted, and the call ids remembered so a repeated record counts once. */
 export const KEPT_USES = 80;
 export const KEPT_SEEN_CALLS = 512;
+/** File reads tracked for repeats, the large results tracked for "not touched again", and the turns one read names as evidence. */
+export const KEPT_READS = 200;
+export const KEPT_BIG_RESULTS = 40;
+export const KEPT_READ_TURNS = 8;
+/** A file read this large (estimated tokens) is worth asking whether anything touched the file again. */
+export const BIG_RESULT_TOKENS = 1_500;
 /** Candidate items one turn keeps while it is open; the row shows the largest few. */
 export const KEPT_ITEMS = 8;
 /** The tool name the overflow of a full tool table is counted under. */
@@ -119,9 +125,31 @@ interface Buckets {
 }
 
 /** What a tool call said about itself, kept until its result arrives. */
-interface PendingCall {
+export interface PendingCall {
   readonly tool: string;
   readonly label: string;
+  /** The keyed hash of what it acted on, and the turn it was made in. */
+  readonly key?: string;
+  readonly turn: number;
+}
+
+/** One file read again and again within one stretch of context (between compactions): how often, and the size of what it returned. */
+export interface ReadRow {
+  readonly key: string;
+  readonly label: string;
+  readonly epoch: number;
+  count: number;
+  tokens: number;
+  turns: number[];
+}
+
+/** A large file read and whether any later call acted on the same file. */
+export interface BigResult {
+  readonly key: string;
+  readonly label: string;
+  readonly tokens: number;
+  readonly turn: number;
+  touched: boolean;
 }
 
 export interface FerretFold {
@@ -164,6 +192,14 @@ export interface FerretFold {
   skills: Record<string, number>;
   /** Whether every server or skill name found a row: a full table says "not tracked", never "never called". */
   usesFull: boolean;
+  /** Compactions seen (a read after one starts over: the earlier result is gone from the context). */
+  epoch: number;
+  /** File reads by `epoch|key`, bounded: the smallest repeats are dropped first, and `readsDropped` counts them. */
+  reads: Record<string, ReadRow>;
+  readsDropped: number;
+  big: BigResult[];
+  /** The size of the first message a person (or a parent) wrote to it: the brief it was handed. */
+  firstUserBytes: number | null;
   /** The newest call ids seen, so a record written twice counts once. */
   seenCalls: string[];
   peak: { tokens: number; window: number | null; turn: number } | null;
@@ -225,6 +261,11 @@ export const emptyFold = (): FerretFold => ({
   servers: {},
   skills: {},
   usesFull: false,
+  epoch: 0,
+  reads: {},
+  readsDropped: 0,
+  big: [],
+  firstUserBytes: null,
   seenCalls: [],
   peak: null,
   tools: {},

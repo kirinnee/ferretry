@@ -13,7 +13,9 @@ import { agoText } from './format.ts';
 import { FixedLoadTable } from './fixed-load-table.tsx';
 import { GrowthChart } from './growth-chart.tsx';
 import { KpiStrip } from './kpi-strip.tsx';
+import { RepeatsTable } from './repeats-table.tsx';
 import { ScopeSwitch } from './scope-switch.tsx';
+import { SubFerretsTable } from './sub-ferrets-table.tsx';
 import { ToolsTable } from './tools-table.tsx';
 import { TurnsTable } from './turns-table.tsx';
 import { useContextAnalysis, useContextPanelVisible } from './use-context.ts';
@@ -156,6 +158,12 @@ export function ContextPanel({
               </Section>
               <Section title="Tools" hint="result tokens added to the context">
                 <ToolsTable analysis={analysis} />
+              </Section>
+              <Section title="Repeats" hint="the same file read more than once">
+                <RepeatsTable analysis={analysis} />
+              </Section>
+              <Section title="Sub-ferrets" hint="brief down · result up">
+                <SubFerretsTable analysis={analysis} />
               </Section>
             </>
           )}

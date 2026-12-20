@@ -11,11 +11,16 @@ import {
   KEPT_MISSES,
   KEPT_PENDING_CALLS,
   KEPT_POINTS,
+  BIG_RESULT_TOKENS,
+  KEPT_BIG_RESULTS,
+  KEPT_READ_TURNS,
+  KEPT_READS,
   KEPT_SEEN_CALLS,
   KEPT_USES,
   KEPT_TOOLS,
   KEPT_TURNS,
   type LastCall,
+  type PendingCall,
   OTHER_TOOLS,
   type ToolTotals,
   type TurnDraft,
@@ -387,17 +392,53 @@ function bump(fold: FerretFold, table: Record<string, number>, name: string): vo
  * What the ferret itself loaded and called: MCP servers by call, skills by name. A call it inherited from the conversation it
  * was forked from is not its own, and a record written twice counts once.
  */
-function trackUse(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-call' }>): void {
-  if (fold.seenCalls.includes(event.callId)) return;
+function trackUse(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-call' }>): boolean {
+  if (fold.seenCalls.includes(event.callId)) return false;
   fold.seenCalls.push(event.callId);
   if (fold.seenCalls.length > KEPT_SEEN_CALLS) fold.seenCalls.shift();
   const server = serverOf(event.tool);
   if (server !== null) bump(fold, fold.servers, serverKey(server));
   else if (isSkillTool(event.tool) && event.target !== undefined) bump(fold, fold.skills, serverKey(event.target));
+  // A later call on the same thing (an edit, a second read) means the earlier large result was acted on.
+  if (event.key !== undefined) for (const big of fold.big) if (big.key === event.key) big.touched = true;
+  return true;
+}
+
+/** Counts one more read of `key` in this stretch of context; a full table drops its smallest row, never a larger one. */
+function noteRead(fold: FerretFold, call: PendingCall & { readonly key: string }, tokens: number): void {
+  const at = `${String(fold.epoch)}|${call.key}`;
+  const row = Object.hasOwn(fold.reads, at) ? fold.reads[at] : undefined;
+  if (row !== undefined) {
+    row.count += 1;
+    row.tokens += tokens;
+    if (row.turns.length < KEPT_READ_TURNS) row.turns.push(call.turn);
+    return;
+  }
+  const rows = Object.entries(fold.reads);
+  if (rows.length >= KEPT_READS) {
+    const [smallest] = rows.sort(([, a], [, b]) => a.count - b.count || a.tokens - b.tokens);
+    if (smallest !== undefined) delete fold.reads[smallest[0]];
+    fold.readsDropped += 1;
+  }
+  fold.reads[at] = { key: call.key, label: call.label, epoch: fold.epoch, count: 1, tokens, turns: [call.turn] };
+}
+
+/** Remembers a large file read until a later call touches the same file; the table keeps the largest. */
+function noteBig(fold: FerretFold, call: PendingCall & { readonly key: string }, tokens: number): void {
+  if (tokens < BIG_RESULT_TOKENS) return;
+  const found = fold.big.findIndex(big => big.key === call.key);
+  if (found >= 0) fold.big.splice(found, 1);
+  fold.big.push({ key: call.key, label: call.label, tokens, turn: call.turn, touched: false });
+  if (fold.big.length > KEPT_BIG_RESULTS) {
+    fold.big.sort((a, b) => b.tokens - a.tokens);
+    fold.big.length = KEPT_BIG_RESULTS;
+  }
 }
 
 function onToolCall(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-call' }>, history: boolean): void {
-  if (!history) trackUse(fold, event);
+  const fresh = !history && trackUse(fold, event);
+  // A call record written twice is one call: it adds nothing and never replaces what the first one said about itself.
+  if (!history && !fresh) return;
   const at = atMs(event.at);
   const turn = fold.open ? fold.turns.at(-1) : undefined;
   if (at !== undefined) touch(fold, turn, at);
@@ -408,14 +449,19 @@ function onToolCall(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool
   fold.buckets.messages += estimatedTokens(event.inputBytes);
   if (!inherited(event.callId)) {
     const label = `${event.tool}${event.target === undefined ? '' : ` ${event.target}`}`.slice(0, LABEL_MAX);
-    fold.pending[event.callId] = { tool: event.tool, label };
+    fold.pending[event.callId] = {
+      tool: event.tool,
+      label,
+      ...(fresh && event.key !== undefined ? { key: event.key } : {}),
+      turn: turn?.n ?? 0,
+    };
     const ids = Object.keys(fold.pending);
     if (ids.length > KEPT_PENDING_CALLS) delete fold.pending[ids[0] as string];
   }
   toolRow(fold, toolKey(fold, event.tool)).calls += 1;
 }
 
-function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-result' }>): void {
+function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'tool-result' }>, history: boolean): void {
   const at = atMs(event.at);
   const turn = fold.open ? fold.turns.at(-1) : undefined;
   if (at !== undefined) touch(fold, turn, at);
@@ -426,6 +472,10 @@ function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'to
   if (event.isError) row.errors += 1;
   const tokens = estimatedTokens(event.bytes);
   const read = call !== undefined && isFileRead(call.tool);
+  if (read && !history && call.key !== undefined) {
+    noteRead(fold, call as PendingCall & { readonly key: string }, tokens);
+    noteBig(fold, call as PendingCall & { readonly key: string }, tokens);
+  }
   if (read) fold.buckets.fileReads += tokens;
   else fold.buckets.toolResults += tokens;
   if (turn !== undefined && tokens > 0)
@@ -438,6 +488,7 @@ function onToolResult(fold: FerretFold, event: Extract<ContextEvent, { kind: 'to
 
 function onMessage(fold: FerretFold, event: Extract<ContextEvent, { kind: 'message' }>): void {
   const at = atMs(event.at);
+  if (event.role === 'user' && !event.harness && fold.firstUserBytes === null) fold.firstUserBytes = event.bytes;
   const opens = event.role === 'user' && !event.harness && !fold.sawStarted;
   const turn = opens ? startTurn(fold, at ?? fold.lastAt ?? 0) : fold.open ? fold.turns.at(-1) : undefined;
   if (at !== undefined) touch(fold, turn, at);
@@ -451,6 +502,7 @@ function onCompaction(fold: FerretFold, event: Extract<ContextEvent, { kind: 'co
   touch(fold, turn, at);
   turn.compacted = true;
   fold.compactionBetween = true;
+  fold.epoch += 1;
   // The context after a compaction is its summary; every earlier part of it is gone.
   fold.buckets = { fileReads: 0, toolResults: 0, messages: event.tokensAfter === undefined ? 0 : event.tokensAfter };
   fold.compactions.push({
@@ -507,7 +559,7 @@ export function foldEvents(
         onToolCall(fold, event, history);
         break;
       case 'tool-result':
-        onToolResult(fold, event);
+        onToolResult(fold, event, history);
         break;
       case 'message':
         onMessage(fold, history ? { ...event, harness: true } : event);
@@ -515,6 +567,7 @@ export function foldEvents(
       case 'compaction':
         if (history) {
           fold.compactionBetween = true;
+          fold.epoch += 1;
           fold.buckets = { fileReads: 0, toolResults: 0, messages: event.tokensAfter ?? 0 };
         } else onCompaction(fold, event);
         break;

@@ -135,6 +135,8 @@ export type InputSourceRow = z.infer<typeof InputSourceSchema>;
 
 export const ContextMemberSchema = z.strictObject({
   id: FerretIdSchema,
+  /** The ferret that started it; absent for the root of the pack. */
+  parent: FerretIdSchema.optional(),
   name: z.string(),
   harness: z.string(),
   /** `read`: every byte was read. `partial` and `unreadable` say why in `note`. */
@@ -201,6 +203,43 @@ export const ContextPartialSchema = z.strictObject({
   ofFerrets: Count,
 });
 
+/** A file read more than once across the scope: how often, by how many ferrets, and what the extra reads added. */
+export const ContextRepeatSchema = z.strictObject({
+  /** The tool and the short masked name of the file ("Read handlers.ts"); the same file means the same whole path, never the same name. */
+  label: z.string(),
+  times: Count,
+  ferrets: Count,
+  /** What every read after the first added to a context (the mean result times the reads beyond one). */
+  extra: EstimatedTokensSchema,
+  /** The part of `extra` that came within one stretch of one ferret's context, where the earlier read was still there. */
+  avoidable: EstimatedTokensSchema,
+  /** The turns it was read in (at most 8). */
+  turns: z.array(z.strictObject({ ferret: FerretIdSchema, turn: Count })).readonly(),
+});
+export type ContextRepeat = z.infer<typeof ContextRepeatSchema>;
+
+/** A large file read after which no call acted on the same file again. Informational: it never starts an insight or an action. */
+export const ContextUnreferencedSchema = z.strictObject({
+  ferret: FerretIdSchema,
+  turn: Count,
+  label: z.string(),
+  tokens: EstimatedTokensSchema,
+});
+export type ContextUnreferenced = z.infer<typeof ContextUnreferencedSchema>;
+
+/** A helper's brief down, result up and what it spent. Sizes are counted from bytes (estimated). */
+export const ContextSubFerretSchema = z.strictObject({
+  ferret: FerretIdSchema,
+  name: z.string(),
+  parent: FerretIdSchema,
+  brief: EstimatedTokensSchema.nullable(),
+  result: EstimatedTokensSchema.nullable(),
+  turns: Count,
+  costUsdMicros: Count.nullable(),
+  peak: Count.nullable(),
+});
+export type ContextSubFerret = z.infer<typeof ContextSubFerretSchema>;
+
 export const FIXED_LOAD_KINDS = ['instruction', 'mcp', 'skill', 'instruction-file', 'brief'] as const;
 /** `used`/`never-used`: the ferret's own calls say so. `not-tracked`: nothing in a transcript can say (an instruction, a file, the brief; or a harness whose calls name no server or skill). */
 export const FIXED_USES = ['used', 'never-used', 'not-tracked'] as const;
@@ -255,6 +294,13 @@ export const ContextAnalysisSchema = z.strictObject({
   turnsTotal: Count,
   tools: z.array(ContextToolSchema).readonly(),
   fixedLoad: ContextFixedLoadSchema,
+  /** Files read more than once (the largest by what the extra reads added); `repeatsTotal` counts them all, `repeatsPartial` says a table was full. */
+  repeats: z.array(ContextRepeatSchema).readonly(),
+  repeatsTotal: Count,
+  repeatsPartial: z.boolean(),
+  unreferenced: z.array(ContextUnreferencedSchema).readonly(),
+  subFerrets: z.array(ContextSubFerretSchema).readonly(),
+  subFerretsTotal: Count,
   /** Where the billed input went, by source; the shares add to 100. */
   inputSources: z.array(InputSourceSchema).readonly(),
   /** The paths in this document that are estimated. Everything else is measured. */
@@ -290,4 +336,9 @@ export const CONTEXT_ESTIMATED_FIELDS: readonly string[] = [
   'fixedLoad.rows[].size',
   'fixedLoad.recorded',
   'fixedLoad.unrecorded',
+  'repeats[].extra',
+  'repeats[].avoidable',
+  'unreferenced[].tokens',
+  'subFerrets[].brief',
+  'subFerrets[].result',
 ];
