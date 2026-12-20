@@ -82,6 +82,13 @@ test('only a work root can trash; internal roots remain unchanged', async () => 
   const f = await fresh();
   const other: RootHandle = f.roots.root('agent-homes');
   await refused(other.trashRename!(f.at('sub/file'), f.target, f.identity), 'read_only');
+  const fleet = rootsPortFor(
+    nodeFs(() => crypto.randomUUID()),
+    { home: f.home, worktrees: `${f.work}-worktrees`, plugin: 'runtimes' },
+    ['fleet'],
+    () => undefined,
+  ).root('fleet');
+  await refused(fleet.trashRename!(f.at('sub/file'), f.target, f.identity), 'read_only');
   expect(await readFile(`${f.work}/sub/file`, 'utf8')).toBe('keep');
 });
 
