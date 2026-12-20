@@ -13,6 +13,7 @@ import {
   type SecretName,
   secretReferencesIn,
 } from '@ferretry/core-vault/contract';
+import type { Log } from '@ferretry/kernel/contract';
 import { createHash } from 'node:crypto';
 import type { JsonValue } from '@ferretry/std';
 import {
@@ -24,8 +25,10 @@ import {
   mcpTokenCommand,
 } from '../../contract/index.ts';
 import { isSseAddress } from './inventory/declarations.ts';
+import { FERRETRY_TOOLS_SERVER } from './inventory/service.ts';
 import type { LiveCatalog, McpCatalogSubject } from './catalog/service.ts';
-import { repoConfig, withDeclaredHeaders } from './catalog/repo-config.ts';
+import { withDeclaredHeaders } from './catalog/repo-config.ts';
+import { type NeutralMachine, repoEntry } from './catalog/neutral-entry.ts';
 
 /** What a server the launch turns off is written as: it never runs, and no repository text is copied into it. */
 const BLOCKED_COMMAND = 'false';
@@ -50,6 +53,9 @@ export function mcpParts(
   const parts: McpLaunchPart[] = [];
   for (const [name, item] of [...items].sort(([left], [right]) => left.localeCompare(right))) {
     if (item.harness !== undefined && item.harness !== harness) continue;
+    // `ferretry` is Ferretry's own tools server: the harness lane adds that entry to a launch, and this catalog never writes one
+    // of the same name beside it (a machine item called `ferretry` would replace it).
+    if (name === FERRETRY_TOOLS_SERVER) continue;
     if (item.env !== undefined && !McpEnvSchema.safeParse(item.env).success)
       throw new LaunchPartsRefusal(
         `The MCP server environment is invalid. Store credentials with fy secret set NAME and use \${secret:NAME}.`,
@@ -66,9 +72,22 @@ export function mcpParts(
  * starts is never rewritten.
  */
 function plainConfig(item: McpItem, format: McpDocumentFormat | undefined): JsonValue {
-  const { harness: _harness, ...config } = item;
+  const { harness: _harness, pinned: _pinned, ...config } = item;
   if (item.url === undefined || format === undefined) return config as JsonValue;
   return addressEntry(item.url, format);
+}
+
+/** The harness whose own tool search a server's `alwaysLoad` key bypasses; no other harness reads it. */
+const PIN_HARNESS: HarnessKey = 'claude-code';
+
+/**
+ * A pinned server as the harness reads it: Claude's `alwaysLoad: true`, whatever shape the entry took (plain, signed in or
+ * wrapped). Every other harness is handed the entry unchanged, for none of them has a tool search the key would bypass.
+ */
+function pinnedPart(part: McpLaunchPart, harness: HarnessKey): McpLaunchPart {
+  const config = part.config;
+  if (harness !== PIN_HARNESS || typeof config !== 'object' || config === null || Array.isArray(config)) return part;
+  return { ...part, config: { ...config, alwaysLoad: true } };
 }
 
 /** A server at an address as the harness's document writes it, with no header, variable or sign-in of any kind. */
@@ -142,6 +161,8 @@ export interface McpLaunchPartsDeps {
    * servers run, for every harness alike. Absent: every item the profile names, and no repository server.
    */
   readonly catalog?: { live(subject: McpCatalogSubject): Promise<LiveCatalog> };
+  /** This machine, for a riding server's neutral launch; absent, a launch that holds one is refused ({@link repoEntry}). */
+  readonly neutral?: NeutralMachine;
   /** The product's client binary name (`kernel.identity.binaries.client`): the command a `headersHelper` runs. */
   readonly client: string;
   /**
@@ -149,6 +170,12 @@ export interface McpLaunchPartsDeps {
    * server with no wrapper here (an `/sse` address) keeps the token variable and header of {@link signedInConfig}.
    */
   readonly wrappers?: McpLaunchWrappers;
+  /**
+   * The host's own log. A launch refusal for an unexpected failure says only that the servers could not be checked (its
+   * text can carry launch values), so this is where the host learns WHICH failure it was: the error's type and the
+   * ferret and harness, never the error's text.
+   */
+  readonly log?: Pick<Log, 'warn'>;
 }
 
 /**
@@ -198,6 +225,12 @@ export class McpLaunchParts implements LaunchPartSource {
       // A refusal carries its own plain sentence; any other error is the catalog's or a port's, whose text can carry launch
       // values, so the sentence names MCP and no error text.
       if (error instanceof LaunchRefusal) throw error;
+      this.deps.log?.warn('mcp: the launch servers could not be checked; the launch was refused', {
+        ferret: spec.ferret,
+        harness: spec.harness,
+        error: errorKind(error),
+        at: errorSite(error),
+      });
       throw new LaunchPartsRefusal('The MCP servers for this launch could not be checked, so it was not started.');
     }
   }
@@ -243,14 +276,20 @@ export class McpLaunchParts implements LaunchPartSource {
         [...this.deps.items()].filter(([name, item]) => (everywhere && item.everywhere === true) || layered.has(name)),
       );
     const format = this.deps.mcpFormat(spec.harness);
-    // A harness whose MCP format this plugin does not write gets no servers from it: never another harness's. One that
-    // declares it reads `${VARIABLE}` in `env` (`HarnessFacts.mcp.envVariables`) is served too, its references as variables.
+    // EVERY harness that declares an MCP document (`HarnessFacts.mcp`) is served the catalog, whatever its harness: the two
+    // recorded ones, one that reads `${VARIABLE}` in `env` (`envVariables`: its references as variables), an ACP one, and any
+    // other whose home writer reads the `mcp` parts. One that declares none gets no servers: never another harness's.
     const envVariables = this.deps.mcpEnvVariables?.(spec.harness) === true;
     const acp = this.deps.mcpAcp?.(spec.harness) === true;
-    const servers =
-      isRecordedHarnessKey(spec.harness) || envVariables || acp ? mcpParts(items, spec.harness, format) : [];
+    const served = isRecordedHarnessKey(spec.harness) || format !== undefined || envVariables || acp;
     // An ACP-only harness is handed the plain server: a sign-in token is bound through a variable or header it cannot read, so none is written.
     const bindsSignIn = isRecordedHarnessKey(spec.harness) || envVariables;
+    // A harness that can bind no token (no variable, no header helper) carries a signed-in server only through its wrapper, which
+    // holds the token: one it cannot be wrapped (a legacy `/sse` address) is LEFT OUT, never written as an address that answers 401.
+    const servers = (served ? mcpParts(items, spec.harness, format) : []).filter(part => {
+      const item = items.get(part.name);
+      return !(item?.auth === 'oauth' && item.url !== undefined && !bindsSignIn && !acp && !this.wrapped(item.url));
+    });
     const signedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     const named = new Set<SecretName>();
     for (const part of servers) {
@@ -265,7 +304,7 @@ export class McpLaunchParts implements LaunchPartSource {
     }
     // A repository server reached at an address signs in under the subject its folder files it under (a token the person
     // signed in with, if any): renewed with the rest, bound only when the Vault holds it.
-    const repoServers = isRecordedHarnessKey(spec.harness) || envVariables || acp ? (live?.repo ?? []) : [];
+    const repoServers = served ? (live?.repo ?? []) : [];
     const repoSignedIn = new Map<string, { readonly names: McpOAuthSecretNames; readonly url: string }>();
     for (const entry of repoServers) {
       const declaration = entry.server.declaration;
@@ -311,6 +350,9 @@ export class McpLaunchParts implements LaunchPartSource {
           : { ...part, config: signedInConfig(server.url, server.names.variable, format, this.deps.client) },
       );
     }
+    // A pinned machine server is always loaded by a harness that has a tool search to leave it behind.
+    for (const [at, part] of parts.entries())
+      if (part.kind === 'mcp' && items.get(part.name)?.pinned === true) parts[at] = pinnedPart(part, spec.harness);
     // Codex also reads a repository's own `.codex/config.toml` over the home's, key by key, so every server written for it
     // (this machine's included) is passed as a top-layer override too (`pin`, all its keys): the repository file cannot change
     // a key of it. A key it ADDS is stopped by the catalog instead: a repository name never shares a name with another server.
@@ -341,7 +383,7 @@ export class McpLaunchParts implements LaunchPartSource {
           });
         continue;
       }
-      const plain = repoConfig(declaration, format);
+      const plain = await repoEntry(entry, format, this.deps.neutral);
       if (bindsSignIn && format !== undefined && server !== undefined && held.has(server.names.access)) {
         env[server.names.variable] = optionalSecretReference(server.names.access);
         parts.push({
@@ -394,4 +436,25 @@ function withEnvVariables(part: McpLaunchPart, bound: Record<string, string>): M
     } else rewritten[key] = value;
   }
   return { ...part, config: { ...config, env: rewritten } };
+}
+
+/** The error's type name, never its text (an error's text can carry a launch value). */
+function errorKind(error: unknown): string {
+  return error instanceof Error ? error.name : typeof error;
+}
+
+/**
+ * Where it was thrown: the stack's first frame (a function and a path, no values), so the host log points at the cause. The stack
+ * BEGINS with the error's own header (its type and its message, which can be several lines and can hold a line that reads
+ * `at <value>`), so the header is cut off first; a stack that does not begin with it is not read at all.
+ */
+function errorSite(error: unknown): string | undefined {
+  if (!(error instanceof Error) || error.stack === undefined) return undefined;
+  const header = error.message === '' ? error.name : `${error.name}: ${error.message}`;
+  if (!error.stack.startsWith(header)) return undefined;
+  return error.stack
+    .slice(header.length)
+    .split('\n')
+    .find(line => line.trimStart().startsWith('at '))
+    ?.trim();
 }

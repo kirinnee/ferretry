@@ -150,6 +150,13 @@ describe('target', () => {
     runtimes: [{ runtime: 'box', profiles: ['default', 'work'] }],
   };
   it('asks for each part in turn', () => {
+    should(targetProblem({ scope: 'machine' }, options)).not.be.null();
+    should(targetProblem({ scope: 'machine' }, { ...options, machine: true })).be.null();
+    should(targetProblem({ scope: 'project' }, { ...options, machine: true, machineOnly: true })).match(
+      /whole machine/u,
+    );
+    should(targetProblem({ scope: 'machine' }, { ...options, machine: true, machineOnly: true })).be.null();
+    should(toTarget({ scope: 'machine' })).eql({ scope: 'machine' });
     should(targetProblem(null, options)).match(/where/u);
     should(targetProblem({}, options)).match(/where/u);
     should(targetProblem({ scope: 'project' }, options)).equal('Pick a project.');

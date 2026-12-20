@@ -1,5 +1,5 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
-import { LaunchRefusal, materializeSkills, type LaunchSpec } from '@ferretry/core-ferrets/contract';
+import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
 import { isolatedEnvironment } from './environment.ts';
 
@@ -7,7 +7,7 @@ import { isolatedEnvironment } from './environment.ts';
 const INSTRUCTIONS = 'steering/AGENTS.md';
 const MCP_FILE = 'settings/mcp.json';
 const SETTINGS_FILE = 'settings/cli.json';
-export const KIRO_FACTS = {
+export const KIRO_FACTS: HarnessFacts = {
   displayName: 'Kiro',
   instructionFile: 'AGENTS.md',
   skillsDir: 'skills',
@@ -16,6 +16,15 @@ export const KIRO_FACTS = {
   // The signed-in conversation store is a SQLite database whose layout has not been captured, so no byte parser exists.
   transcriptFormat: 'kiro-none',
   catalogHalf: 'kiro',
+  // MEASURED, not assumed: `kiro-cli acp` delivered a 1047-character reply as 9 chunks over time (kiro-cli 3.11.1, 2026-12-17, the host's
+  // login, one prompt). Kiro keeps its pane, so a person can always choose to use it normally.
+  protocol: {
+    kind: 'acp',
+    streams: true,
+    typedRoute: true,
+    evidence:
+      'kiro-cli 3.11.1, 2026-12-17: 9 message chunks about 0.25 s apart over 1.9 s, the first 1.46 s after the prompt',
+  },
 };
 
 const record = (value: JsonValue): value is Record<string, JsonValue> =>

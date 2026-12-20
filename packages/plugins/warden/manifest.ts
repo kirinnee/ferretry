@@ -6,7 +6,13 @@ import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import { VoicePort } from '@ferretry/plugin-voice/contract';
 import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { ACTIONS_ROW_SLOT, FerretChanged, FerretSignal, FerretsPort } from '@ferretry/core-ferrets/contract';
+import {
+  ACTIONS_ROW_SLOT,
+  FerretChanged,
+  FerretSignal,
+  FerretStopIntent,
+  FerretsPort,
+} from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import { AccountsPort, LoginsPort, UsagePort } from './contract/others.ts';
 import {
@@ -230,6 +236,8 @@ export default definePlugin({
       panel('daemon.status', { id: 'warden-verdicts', order: 61 }),
       // Ferrets' own pages: the Warden's word about a ferret in its Info, and its row in the Actions ▾ menu.
       panel('ferret.side', { id: 'ferret-warden', order: 30 }),
+      // Why a ferret is stopped, or the stuck-ladder step it is on, beside Ferrets' own status (order 20).
+      panel('ferret.toolbar', { id: 'ferret-why', order: 21 }),
       panel(ACTIONS_ROW_SLOT, { id: 'ask-warden-row', order: 90 }),
       // The first-run step's body (the setup flow offers this slot): one simple page, not the Settings tab.
       panel('onboarding.step', { id: 'onboarding-step', order: 60 }),
@@ -257,7 +265,7 @@ export default definePlugin({
   // The built-in dialog rules are the harness plugins' (`warden.dialog-rules.<harness>`): each takes its hook, this plugin
   // OFFERS them and reads what is provided (the Runtimes' component sources are the same shape).
   hooks: {
-    takes: [{ hook: FerretChanged }, { hook: FerretSignal }, { hook: TurnEnded }],
+    takes: [{ hook: FerretChanged }, { hook: FerretSignal }, { hook: FerretStopIntent }, { hook: TurnEnded }],
     offers: [{ hook: WardenDialogRulesClaude }, { hook: WardenDialogRulesCodex }],
   },
 
@@ -273,6 +281,9 @@ export default definePlugin({
       asked: false,
     },
   ],
+  // Every ferret's brief carries the three ways to reach the owner (Warden › People: ask, input, notice), so a
+  // ferret that needs the owner raises an ask instead of asking in its own chat. `role: 'any'`, every harness.
+  instructions: [{ id: 'reaching-owner', text: 'instructions/reaching-owner.md', when: { role: 'any' } }],
   doctor: ['warden-sweep'],
   // It reads reports and the Jev guard model over the network; it starts wardens (ferrets) through Ferrets, not a process.
   permissions: { roots: [], network: ['api.typesafe.ai'], spawn: [], secrets: ['JEV_API_KEY'] },

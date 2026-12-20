@@ -1,3 +1,11 @@
+/** What one package declares for a client half, and whose contracts it consumes: route and socket keys, event names, ids. */
+export interface PluginClientBridges {
+  readonly consumes: readonly string[];
+  readonly routes: readonly string[];
+  readonly sockets: readonly string[];
+  readonly events: readonly string[];
+}
+
 /** One plugin this build carries, as any plugin may read it: what the signed plugin list (Plugin Host) is built from. */
 export interface PluginInventoryEntry {
   readonly id: string;
@@ -8,11 +16,13 @@ export interface PluginInventoryEntry {
   readonly on: boolean;
   /** SHA-256 of the plugin's client half as this release compiled it; absent when it has no client half. */
   readonly clientHash?: string;
+  /** Absent when the build does not say what the package consumes, so a partial description is never given. */
+  readonly bridges?: PluginClientBridges;
 }
 
 /**
- * The plugins compiled into this daemon, read-only and open to every plugin: ids, versions, whether each is on and the
- * hash of its client half. Nothing here is secret, and nothing here can change a plugin.
+ * The plugins compiled into this daemon, read-only and open to every plugin: ids, versions, whether each is on, the
+ * hash of its client half and what it declares for one. Nothing here is secret, and nothing here can change a plugin.
  */
 export interface PluginsPort {
   inventory(): readonly PluginInventoryEntry[];

@@ -40,7 +40,7 @@ import {
 } from '../../contract/socket.ts';
 import { milliseconds } from '@ferretry/std';
 import { DeliveryMeter } from './delivery-meter.ts';
-import { cutHead, lazyRecord, type PendingRecord, wholeRecords } from './pending.ts';
+import { cutHead, denied, lazyRecord, type PendingRecord, permits, wholeRecords } from './pending.ts';
 import {
   answerClientHandshake,
   type AnswerCursor,
@@ -112,7 +112,6 @@ import {
   sessionStreamRequest,
   speaksPreviousSessionProtocol,
   streamDataFrame,
-  streamDataRecord,
   toBase64Url,
   utf8Bytes,
   verifyDeviceProof,
@@ -125,10 +124,11 @@ import {
   MAX_PRE_CREDENTIAL_SESSIONS,
   SESSION_CREDENTIAL_DEADLINE_MS,
   SESSION_STREAM_CLOSES,
-  SESSION_STREAM_MAX_BUFFERED_BYTES,
   UNKNOWN_HOLDER_KEY,
 } from './limits.ts';
+import { DrainWaiters } from './drain-waiters.ts';
 import { createIdentitySigner, signerFor } from './signer.ts';
+import { admitStreamFrame } from './stream-admission.ts';
 import * as refusal from './refusal-note.ts';
 import { answerWithMachineName } from './pair-name.ts';
 import { LINK_RECORD_OVERHEAD_BYTES, SessionHostLink } from './host-link.ts';
@@ -307,6 +307,7 @@ class SealedSession implements CarrierLink {
   #sealing: PendingRecord | undefined;
   /** At most one record sealed ahead of the pull. Its sequence is spent only when `next()` hands it over. */
   #sealed: SealedAhead | undefined;
+  readonly #drain = new DrainWaiters(() => this.#live());
   /** Unsealed session frames (the handshake answer, credit), handed over before anything sealed. */
   readonly #plain: SealedFrame[] = [];
   #stream: SocketHandler | undefined;
@@ -425,19 +426,22 @@ class SealedSession implements CarrierLink {
     const sealed = this.#sealed;
     if (sealed === undefined) return undefined;
     this.#sealed = undefined;
-    let permitted: boolean;
-    try {
-      permitted = sealed.pending.permit?.() !== false;
-    } catch {
-      permitted = false;
-    }
+    const permitted = permits(sealed.pending);
     // A final check can revoke the holder synchronously. Its old ciphertext must never leave after that end.
     if (!this.#live()) return this.#next();
-    if (!permitted) {
+    if (!permitted && sealed.pending.onDenied === undefined) {
       this.#endSession(SESSION_CLOSE_CODES.protocolError, 'what it was about to send changed before it left');
       return this.#next();
     }
     if (this.#waiting[0] === sealed.pending) this.#waiting.shift();
+    if (!permitted) {
+      // Only this record is dropped, its bytes unsent and its sequence unspent; what the stream shows goes on.
+      this.#flush();
+      denied(sealed.pending);
+      this.#drain.fire();
+      return this.#next();
+    }
+    this.#drain.fire();
     this.#hostLink.handedOff();
     this.#channel =
       this.#channel === undefined ? undefined : { ...this.#channel, sendSequence: sealed.state.sendSequence };
@@ -1063,7 +1067,7 @@ class SealedSession implements CarrierLink {
     const paired = redeemed !== undefined && redeemed.outcome === 'paired';
     // The name is kept only once the code was accepted, so the answer and the passkey made next already carry it.
     const response = paired
-      ? await answerWithMachineName(redeemed.fields.response, request.machineName, this.deps.nameMachine)
+      ? await answerWithMachineName(redeemed.fields, request.machineName, this.deps.nameMachine)
       : undefined;
     if (!this.#live()) return;
     this.#queue(paired ? { t: 'paired', protocol: SESSION_PROTOCOL_ID, response } : refused);
@@ -1240,9 +1244,10 @@ class SealedSession implements CarrierLink {
   /** The live socket as a stream handler understands one. `bufferedBytes` is HONEST (R551). */
   #downstream(): SocketDownstream {
     return {
-      send: (frame, permit) => this.#sendStream(frame, permit),
+      send: (frame, permit, onDenied) => this.#sendStream(frame, permit, onDenied),
       close: (code, reason) => this.#closeStream(code, reason),
       bufferedBytes: () => this.#buffered(),
+      drained: listener => this.#drain.wait(listener, this.#waiting.length === 0),
     };
   }
 
@@ -1257,23 +1262,16 @@ class SealedSession implements CarrierLink {
    * budget or backed up, answering `0`; text (an event) may be neither dropped nor split, so the stream closes
    * `1009` (too large for a record, R550) or `1013` (the viewer fell behind, R554).
    */
-  #sendStream(frame: string | Uint8Array, permit?: () => boolean): number | undefined {
+  #sendStream(frame: string | Uint8Array, permit?: () => boolean, onDenied?: () => void): number | undefined {
     if (this.#phase !== 'streaming') return -1;
-    const droppable = typeof frame !== 'string';
-    const size = droppable ? frame.byteLength : frame.length;
-    if (this.#buffered() > SESSION_STREAM_MAX_BUFFERED_BYTES) {
-      if (droppable) return 0;
-      this.#closeStream(SESSION_STREAM_CLOSES.slowReader.code, SESSION_STREAM_CLOSES.slowReader.reason);
+    const admitted = admitStreamFrame(frame, this.#buffered());
+    if (admitted.kind === 'drop') return 0;
+    if (admitted.kind === 'close') {
+      this.#closeStream(admitted.close.code, admitted.close.reason);
       return -1;
     }
-    const message = streamDataRecord(frame);
-    if (message === null) {
-      if (droppable) return 0;
-      this.#closeStream(SESSION_STREAM_CLOSES.oversize.code, SESSION_STREAM_CLOSES.oversize.reason);
-      return -1;
-    }
-    this.#queue(message, true, permit);
-    return size;
+    this.#queue(admitted.message, true, permit, onDenied);
+    return admitted.size;
   }
 
   /** End one stream: release the handler, seal the taxonomy, then conclude (R556). */
@@ -1332,6 +1330,7 @@ class SealedSession implements CarrierLink {
     this.#backlog.length = 0;
     this.#owesConclusion = false;
     this.#waiting.length = 0;
+    this.#drain.clear();
     this.#sealed = undefined;
     this.#plain.length = 0;
     this.#releaseStream();
@@ -1430,13 +1429,14 @@ class SealedSession implements CarrierLink {
   }
 
   /** Queue a record whose backlog its caller has already decided about (a stream's own policy). */
-  #queue(message: DaemonRecord, payload = false, permit?: () => boolean): void {
+  #queue(message: DaemonRecord, payload = false, permit?: () => boolean, onDenied?: () => void): void {
     if (!this.#live()) return;
     this.#waiting.push({
       plaintext: encodeDaemonRecord(message),
       payload,
       ...(message.t === 'res-more' ? { part: true as const } : {}),
       ...(permit === undefined ? {} : { permit }),
+      ...(onDenied === undefined ? {} : { onDenied }),
     });
     this.#flush();
   }

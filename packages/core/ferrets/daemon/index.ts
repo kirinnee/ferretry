@@ -91,6 +91,7 @@ import { LaunchEnvironmentStore, switchesOfRecord } from './lib/agent-control/la
 import { agentControlReader } from './lib/agent-control/reader.ts';
 import { RegistryWorkFolders } from './lib/work-folders/work-folders.ts';
 import { ferretsAgendaContext } from './modules/agenda-context.ts';
+import { ferretSyncObjects, ferretSyncSources } from './modules/sync-source.ts';
 import { SessionFilesystem } from './lib/session/filesystem/index.ts';
 import { KernelGitRunner } from './adapters/git/runner.ts';
 import {
@@ -159,10 +160,14 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     [],
     change => {
       generation += 1;
+      fleetSync.changed(change.ferret);
       announcements.push({ ...change, generation });
     },
     summary => relocations.mark(summary),
   );
+  // Device Sync's fleet objects, told of every registry change.
+  const fleetSync = ferretSyncSources({ registry, isArchived: ferret => isArchived(ferret), clock: kernel.clock });
+
   const tokens = new FerretTokenDirectory();
   const relocations = new RelocationFence(kernel.state, () => registry.list());
   const workFolders = new RegistryWorkFolders(registry);
@@ -622,6 +627,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       forget: async ferret => await kernel.state.remove(FerretLaunchSectionsFiles, ferret),
     },
     ready,
+    // Every start asks it (secure-browser.ts), so no caller of `FerretsApi.start` can skip a project's secure default.
+    projectSecureBrowser: async folder => await projectSecureBrowser(folder),
     wholeRoster: () => hydrated && !missingRecord,
     archived: archivedSummaryReader(kernel.state, registry),
     archivedAddress: reference => {
@@ -995,6 +1002,18 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     return managedRoot === undefined ? projects : [...projects, managedRoot];
   };
 
+  /**
+   * Whether the project holding `folder` wants secure browsing by default. The folder is asked as spelled AND as it really
+   * is (a symlink or `..` must not step out of a project's default); with Projects off, or a folder that cannot be bound, nothing is asked.
+   */
+  const projectSecureBrowser = async (folder: string): Promise<boolean> => {
+    const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
+    if (found === 'unavailable' || found.secureBrowser === undefined) return false;
+    const bound = await kernel.paths.bindDirectory(folder).catch(() => undefined);
+    const real = bound?.ok === true ? [bound.value.realPath] : [];
+    return await found.secureBrowser([folder, ...real]);
+  };
+
   /** S47: an agent reaches only its own ferret and its helpers'; a person is unaffected. */
   const agentMayReach = (call: CallContext, target: FerretId): void => {
     if (!callerIsAgent(call)) return;
@@ -1076,6 +1095,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   /** A wake-up for views (the ferret list re-reads): a change the registry does not carry (a pin) says so. */
   const publishChanged = (ferret: string): void => {
     generation += 1;
+    fleetSync.changed(ferret);
     kernel.events.publish(FerretsChanged, { ferret, generation });
   };
 
@@ -1170,6 +1190,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     hooks: {
       // Lineage for the agenda: who exists and who started whom (Asks refuses a helper's item on it).
       'agenda.context:ferrets': ferretsAgendaContext(registry, ready, archivedSummaryReader(kernel.state, registry)),
+      'sync.objects': ferretSyncObjects(fleetSync),
       'bearers:ferret': {
         mutationReady: () => relocations.available,
         mutationRefusal: reference => relocations.refusal(reference),

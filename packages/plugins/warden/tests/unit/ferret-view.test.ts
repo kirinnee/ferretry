@@ -65,6 +65,10 @@ const ownerStatus = () =>
       { ferret: MINE, kinds: ['sus_thinking'], expiresAt: AT, by: 'jev', streak: 3, ...NEW },
       { ferret: STRANGER, kinds: ['sus_thinking'], expiresAt: AT, by: 'jev', streak: 17, ...NEW },
     ],
+    ladder: [
+      { ferret: MINE, step: 'nudged', since: AT, ...NEW },
+      { ferret: STRANGER, step: 'interrupted', ...NEW },
+    ],
     history: [{ day: '2026-11-06' }],
     actionTotals: [{ action: 'revive' }],
     reviveTotals: { progressed: { auto: 7 } },
@@ -110,6 +114,7 @@ describe('ferretStatusView is deny by default', () => {
         'flags',
         'investigations',
         'jevChecks',
+        'ladder',
         'lastSweepAt',
         'login',
         'nextSweepAt',
@@ -142,6 +147,7 @@ describe('ferretStatusView is deny by default', () => {
     expect(view.actions.map(entry => entry.ferret)).toEqual([MINE]);
     expect(view.blessings.map(entry => entry.ferret)).toEqual([MINE]);
     expect(view.jevChecks?.map(entry => entry.ferret)).toEqual([MINE]);
+    expect(view.ladder).toEqual([{ ferret: MINE, step: 'nudged', since: AT }]);
     expect(view.failover).toEqual({
       policy: 'fallback',
       failureThreshold: 3,
@@ -498,6 +504,7 @@ describe('POST /v1/warden/run answers a ferret through the projection', () => {
     leave: unreached,
     nudgeSweep: unreached,
     launched: unreached,
+    stopping: unreached,
     arm: unreached,
   };
   const routes = wardenRoutes(subsystem, { mayTouch: (_caller, target) => target === MINE || target === HELPER });

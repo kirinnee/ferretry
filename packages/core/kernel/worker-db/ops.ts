@@ -82,10 +82,19 @@ function unsafeText(statement: string): string | undefined {
   return 'it holds more than one statement (a ; before the end)';
 }
 
-/** What a tail statement may be: CREATE TABLE / INDEX / VIEW / TRIGGER (never ALTER, DROP or a write), read off its head. */
+/**
+ * What a tail statement may be: CREATE TABLE / INDEX / VIEW / TRIGGER, or a full-text table
+ * (`CREATE VIRTUAL TABLE <name> USING fts5(...)`), never ALTER, DROP or a write, read off its head. An fts5 table is
+ * additive like any CREATE TABLE: it adds a name and its shadow tables and changes no existing row. The module is pinned
+ * to `fts5` (a virtual table over another module, or over a loadable extension, is refused), and the statement is still
+ * ONE statement with no comment ({@link unsafeText}).
+ */
 const CREATE_HEAD = /^create\s+(?:unique\s+)?(?:table|index|view|trigger)\b/iu;
-const isCreate = (statement: string): boolean =>
-  unsafeText(statement) === undefined && CREATE_HEAD.test(statement.trimStart());
+const CREATE_FTS5_HEAD = /^create\s+virtual\s+table\s+(?:"[^"]+"|\w+)\s+using\s+fts5\s*\(/iu;
+const isCreate = (statement: string): boolean => {
+  const head = statement.trimStart();
+  return unsafeText(statement) === undefined && (CREATE_HEAD.test(head) || CREATE_FTS5_HEAD.test(head));
+};
 
 /** What a format step's added column may be: ADD COLUMN only (the type already says so), and nothing that makes SQLite scan the table. */
 const ADD_COLUMN = /^alter\s+table\s+("[^"]+"|\w+)\s+add\s+column\s+("[^"]+"|\w+)/iu;
@@ -270,7 +279,7 @@ export function openSchema(
   const refused = tail.find(entry => !entry.add && !isCreate(entry.statement));
   if (refused !== undefined)
     throw new Error(
-      `${file}: a schema statement added to an existing file must be ONE CREATE TABLE, INDEX, VIEW or TRIGGER (no ; and no comment); refused, nothing was run: ${refused.statement.trim()}`,
+      `${file}: a schema statement added to an existing file must be ONE CREATE TABLE, INDEX, VIEW, TRIGGER or fts5 VIRTUAL TABLE (no ; and no comment); refused, nothing was run: ${refused.statement.trim()}`,
     );
   const columns = tail.some(entry => entry.add && !isCreate(entry.statement));
   if (columns && (step === undefined || resumed || versionOf(db) !== step.from))

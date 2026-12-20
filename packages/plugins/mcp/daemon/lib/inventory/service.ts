@@ -15,6 +15,7 @@
  * arguments, environment and headers stay in the {@link ResolvedMcpServer} a check uses.
  */
 import { posix } from 'node:path';
+import { createHmac } from 'node:crypto';
 import {
   MCP_SCOPE_PRECEDENCE,
   type McpInventory,
@@ -28,7 +29,7 @@ import {
   type McpSwitches,
   sha256Hex,
 } from '../../../contract/index.ts';
-import { byRecordedHarnessKey, RECORDED_HARNESS_KEYS, type RecordedHarnessKey } from '@ferretry/core-ferrets/contract';
+import { byRecordedHarnessKey, type HarnessKey, RECORDED_HARNESS_KEYS } from '@ferretry/core-ferrets/contract';
 import {
   type ClaudeApprovalKeys,
   claudeAllowed,
@@ -43,17 +44,25 @@ import {
   isFerretryLocalEntry,
   type McpDeclaration,
 } from './declarations.ts';
+import { mcpGapOf } from './harness-gaps.ts';
+import { sameServerKey } from '../catalog/merge.ts';
 import { type McpInventoryFolder, type McpProjectFolders, mcpFolderSubject } from './folders.ts';
 
 // ── Ports ────────────────────────────────────────────────────────────────────────────────────────
 
-/** The harnesses this plugin reads MCP documents of: the family table's keys, each with a {@link LAYOUTS} entry. */
-export type McpHarness = RecordedHarnessKey;
+/**
+ * The harness of a ferret the inventory lists. Every harness is listed for ONE ferret (the merged catalog is what it gets);
+ * only the family table's keys (`claude-code`, `codex`) have a native document layout, so the machine-wide listing and the
+ * native-file paths are theirs alone.
+ */
+export type McpHarness = HarnessKey;
 
 /** What the inventory needs of one ferret: where it works, which harness, which runtime it spends. */
 export interface McpFerretView {
   readonly id: string;
   readonly harness: McpHarness;
+  /** The launch route recorded for this ferret; Kiro's ACP route trusts the folder. */
+  readonly runner?: string;
   readonly folder: string;
   readonly runtime?: string;
 }
@@ -97,6 +106,8 @@ export class McpDocumentUnreadable extends Error {
 }
 
 export interface McpInventoryDeps {
+  /** Private, random key held for one daemon process, injected by the composition root. Never returned or logged. */
+  readonly definitionKey: Uint8Array;
   accounts(): Promise<readonly McpInventoryAccount[]>;
   components(): Promise<readonly McpInventoryComponent[]>;
   /** Which project a folder is in: the same source the project sign-in list and a launch read. */
@@ -104,6 +115,13 @@ export interface McpInventoryDeps {
   connections(): Promise<readonly McpOAuthConnection[]>;
   readonly documents: McpHarnessDocuments;
   readonly ferrets: { get(ferretId: string): Promise<McpFerretView | undefined> };
+  /**
+   * Whether this ferret was launched with Ferretry's own tools server (`FERRETRY_TOOLS_SERVER`): the row is shown only where it
+   * is true. Absent: nothing is known and the row is shown, as before.
+   */
+  toolsServer?(ferret: McpFerretView): Promise<boolean>;
+  /** Whether this harness is told to trust every folder it opens (Kiro's `trustWorkspace` setting). Absent: not known, so no. */
+  trustsWorkspace?(harness: McpHarness): Promise<boolean>;
   /**
    * The merged catalog (REG-W1): when it is given, what ONE ferret sees is the catalog's rows, since its harness reads no
    * list of its own (`--strict-mcp-config`, an untrusted Codex project). Absent: the harness's own documents are listed.
@@ -218,11 +236,18 @@ const projectSettingsPaths = (root: string): readonly string[] => [
   posix.join(root, '.claude', 'settings.local.json'),
 ];
 
-const toWire = (server: ResolvedMcpServer, connections: readonly McpOAuthConnection[]): McpInventoryServer => {
+const toWire = (
+  server: ResolvedMcpServer,
+  connections: readonly McpOAuthConnection[],
+  definitionKey: Uint8Array,
+): McpInventoryServer => {
   const connection =
     server.signIn === undefined ? undefined : connections.find(entry => entry.component === server.signIn?.subject);
   return {
     id: server.id,
+    ...(server.declaration === null
+      ? {}
+      : { definitionId: createHmac('sha256', definitionKey).update(sameServerKey(server.declaration)).digest('hex') }),
     name: server.catalog?.name ?? server.declaration?.name ?? FERRETRY_TOOLS_SERVER,
     scope: server.scope,
     harness: server.harness,
@@ -309,7 +334,7 @@ export class McpInventoryService {
   /** `GET /v1/mcp`: every declaration on this machine, once, with every runtime that sees it. */
   async machine(): Promise<McpInventory> {
     const [servers, connections, problems] = await this.#machine();
-    return { servers: servers.map(server => toWire(server, connections)), problems };
+    return { servers: servers.map(server => toWire(server, connections, this.deps.definitionKey)), problems };
   }
 
   /** Every declaration on this machine with what a conversion needs (the catalogs publisher reads it). */
@@ -320,7 +345,7 @@ export class McpInventoryService {
   /** `GET /v1/ferrets/:id/mcp/servers`: exactly what one ferret sees. */
   async ferret(sessionId: string): Promise<McpInventory> {
     const [servers, connections, problems] = await this.#session(sessionId);
-    return { servers: servers.map(server => toWire(server, connections)), problems };
+    return { servers: servers.map(server => toWire(server, connections, this.deps.definitionKey)), problems };
   }
 
   /** The declaration behind an id, from the session's view when one is named, else the machine's. */
@@ -350,11 +375,18 @@ export class McpInventoryService {
     const account = accounts.find(candidate => candidate.runtime === ferret.runtime);
     const harness: McpHarness = account?.harness ?? ferret.harness;
     const files = reading(this.deps.documents);
-    const servers: ResolvedMcpServer[] = [this.#ferretry(harness, account === undefined ? [] : [account])];
+    const tools = (await this.deps.toolsServer?.(ferret)) ?? true;
+    const servers: ResolvedMcpServer[] = tools ? [this.#ferretry(harness, account === undefined ? [] : [account])] : [];
     if (this.deps.catalog !== undefined) {
-      // The catalog is what the ferret gets, and the only list its harness reads: every other source is off.
+      // The catalog is what the ferret gets, and the only list its harness reads: every other source is off, but for the
+      // folder lists a harness cannot switch off, which are declared (`mcpGapOf`) and shown with the rest.
       const merged = await this.deps.catalog.servers(ferret, harness);
-      return [[...servers, ...merged.servers], connections, [...files.problems, ...merged.problems]];
+      const gap = mcpGapOf(harness, ferret.runner, (await this.deps.trustsWorkspace?.(harness)) ?? false);
+      return [
+        [...servers, ...merged.servers],
+        connections,
+        [...files.problems, ...merged.problems, ...(gap === undefined ? [] : [gap])],
+      ];
     }
     if (account !== undefined) servers.push(...(await this.#home(account, components, files)));
     servers.push(...(await this.#project(folder, harness, account === undefined ? [] : [account], files)));

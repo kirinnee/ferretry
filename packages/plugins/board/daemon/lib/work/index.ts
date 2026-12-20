@@ -23,3 +23,5 @@ export {
   type SchedulerCard,
   type SchedulerState,
 } from './types.ts';
+export { StackKeeper, type StackKeeperPorts, type StackReport } from './stack-keeper.ts';
+export { STACK_KIND, retargetBase, stackChange, stackedOn, worksOn } from './stack.ts';

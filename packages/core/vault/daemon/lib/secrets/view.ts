@@ -9,6 +9,7 @@
  */
 
 import { SECRET_SCHEMA_VERSION, type SecretList, type SecretReferenceView } from '../../../contract/index.ts';
+import { NO_LIMITS, type SecretLimitsSource } from './limits.ts';
 import { SecretStoreError, type SecretReferenceSource } from './types.ts';
 import type { SecretDirectory } from './vault.ts';
 
@@ -61,6 +62,7 @@ function diagnose(error: SecretStoreError): string {
 export async function secretListView(
   directory: SecretDirectory,
   references: SecretReferenceSource,
+  limits: SecretLimitsSource = NO_LIMITS,
 ): Promise<SecretList> {
   const configured = await references.references();
   try {
@@ -70,6 +72,7 @@ export async function secretListView(
       v: SECRET_SCHEMA_VERSION,
       health: 'ready',
       secrets,
+      limits: limits.view(secrets.map(secret => secret.name)),
       references: configured.map(
         (reference): SecretReferenceView => ({ ...reference, resolved: held.has(reference.name) }),
       ),

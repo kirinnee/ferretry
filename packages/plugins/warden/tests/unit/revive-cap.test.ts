@@ -17,11 +17,10 @@ const T0 = Date.parse('2026-10-30T12:00:00.000Z');
 const MINUTE = 60_000;
 const iso = (ms: number): string => new Date(ms).toISOString();
 
-/** A short cooldown, so the hourly cap is the rule that decides (the default 30 minutes would stop a 4th first). */
-const config = (cooldownMinutes = 1, enabled = true): WardenConfig => ({
+const config = (enabled = true): WardenConfig => ({
   ...DEFAULT_WARDEN_CONFIG,
   enabled,
-  revive: { ...DEFAULT_WARDEN_CONFIG.revive, cooldownMinutes, windowMinutes: 15 },
+  revive: { ...DEFAULT_WARDEN_CONFIG.revive, windowMinutes: 15 },
 });
 
 const view = (id: string, finishedAt: string): WardenSessionView =>
@@ -227,12 +226,15 @@ describe('revive at most three times per rolling hour', () => {
     should(result.revive.sessions.a?.recent).deepEqual([iso(T0 - 20 * MINUTE), iso(T0)]);
   });
 
-  it('should leave a death alone that the cooldown already holds, with no cap notice', async () => {
-    // Arrange: a 30-minute cooldown and one revive 5 minutes ago: the cooldown holds it, not the cap.
+  it('should leave a death alone that is still waiting out its backoff, with no cap notice', async () => {
+    // Arrange: one revive 5 minutes ago and a death 5 s ago: its second wait is 20 s, so it is not yet due.
     const r = rig();
 
     // Act
-    await sweep(r, 'a', T0, recent(5), config(30));
+    await r.service.run(
+      { fleet: [view('a', iso(T0 - 5_000))], config: config(), revive: recent(5), nowMs: T0 },
+      async () => {},
+    );
 
     // Assert
     should(r.resumed).deepEqual([]);

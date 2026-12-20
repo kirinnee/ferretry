@@ -17,10 +17,17 @@ import {
   TASK_KIND_PREFIX,
 } from '../../../contract/index.ts';
 import type { DbResult } from '@ferretry/kernel/worker-db';
-import { BoardUnavailableError, type BoardWrite, type WriteOptions, type WriteStamp } from '../../lib/board/index.ts';
+import {
+  BoardUnavailableError,
+  type BoardWrite,
+  type WriteGuard,
+  type WriteOptions,
+  type WriteStamp,
+} from '../../lib/board/index.ts';
 import type { SerialRun } from '../../lib/lanes/serial.ts';
 import type { BoardDb } from './lazy-db.ts';
 import { linkRows, type Locality } from './card-rows.ts';
+import { revisionGuard } from './revision-guard.ts';
 import { specStatements } from './work-rows.ts';
 import type { WorkTree } from './work-tree.ts';
 import {
@@ -80,9 +87,10 @@ export const writeTask = async <T>(
   decide: Decide<T>,
   stamp: WriteStamp | undefined,
   options: WriteOptions,
+  guard: WriteGuard,
 ): Promise<T> => {
   const creates = options.creates ?? [];
-  if (creates.length === 0) return await writeHeld(host, id, decide, stamp, []);
+  if (creates.length === 0) return await writeHeld(host, id, decide, stamp, [], guard);
   return await host.serial.run('board:counters', async () => {
     const counted = new Map<string, number>();
     const reserved: Reserved[] = [];
@@ -93,7 +101,7 @@ export const writeTask = async <T>(
       counted.set(prefix, next + 1);
       reserved.push({ id: `${prefix}${next}` as TaskId, prefix, next });
     }
-    return await writeHeld(host, id, decide, stamp, reserved);
+    return await writeHeld(host, id, decide, stamp, reserved, guard);
   });
 };
 
@@ -104,6 +112,7 @@ const writeHeld = async <T>(
   decide: Decide<T>,
   stamp: WriteStamp | undefined,
   reserved: readonly Reserved[],
+  guard: WriteGuard,
 ): Promise<T> => {
   const loaded = await host.load(id);
   const decision = await decide(
@@ -144,8 +153,11 @@ const writeHeld = async <T>(
       : stampOf(stamp, { id, version, ...(decision.answer === undefined ? {} : { answer: decision.answer }) });
   const counters = reserved.map(each => counterStatement(each.prefix, each.next));
   const own = [...host.cardStatements(task, loaded, category), ...specStatements(task, loaded?.task)];
-  const tree = host.tree.statements(task, loaded?.task, counters.length + own.length);
+  // The board is still at the counter the decision read it at, or nothing below is stored.
+  const held = guard.revision === undefined ? [] : [revisionGuard(id, guard.revision)];
+  const tree = host.tree.statements(task, loaded?.task, held.length + counters.length + own.length);
   const statements = [
+    ...held,
     ...counters,
     ...own,
     ...tree.statements,
@@ -175,10 +187,13 @@ const writeHeld = async <T>(
     changes: [id, ...born.map(each => each.id)].map(each => ({ entity: 'card', id: each, tombstone: false })),
     outbox: outboxOf(decision.effects),
   });
-  for (const guard of guards) await host.tree.refuse(sent, guard.task, guard.depthAt);
+  for (const each of guards) await host.tree.refuse(sent, each.task, each.depthAt);
   // The request was already answered (a stamp raced its own probe): nothing was written, and none of it is ours to report.
-  if (host.unwrap(sent).replayed) throw staleError();
+  const answer = host.unwrap(sent);
+  if (answer.replayed) throw staleError();
+  // The write committed: the guard hears its version, then the topic wake sees every card it stored (the born ones too).
+  guard.committed?.(answer.version);
   await host.wrote(task, loaded?.task);
-  for (const guard of guards.slice(1)) await host.wrote(guard.task, undefined);
+  for (const each of guards.slice(1)) await host.wrote(each.task, undefined);
   return decision.result;
 };

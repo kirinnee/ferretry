@@ -7,10 +7,12 @@ import { bunSpawn, bunWebSockets, bunWorkers, globalFetch } from './adapters/pro
 import { scratchPort } from './scratch.ts';
 import { nodeHostFacts } from './adapters/host-facts.ts';
 import { nodeSelfCounters } from './adapters/self-counters.ts';
+import { machinePressure } from './adapters/machine-pressure.ts';
 import { configTreeEvents, type FileEvents, nodeFileEvents } from './adapters/file-events.ts';
 import { workerLoopWatchdog } from './adapters/loop-watchdog.ts';
 import { procIoPressure } from './adapters/proc-io-pressure.ts';
 import { launchGuardFor } from './adapters/launch-guard.ts';
+import { neutralLaunchFactsFor } from './adapters/neutral-launch-facts.ts';
 import { NodeGzip } from './adapters/node-gzip.ts';
 import { updateHostFor } from './adapters/update-host.ts';
 import { createConfigFiles } from './config/index.ts';
@@ -194,6 +196,7 @@ export function configService(
 /** The disk reader and, when the limit is above 0, the watchdog thread (started when the host asks, one per boot). */
 function loopHealthFor(clock: Clock, watchdogLimitMs: number): NonNullable<HostAdapters['loopHealth']> {
   return {
+    pressure: machinePressure,
     ioPressure: procIoPressure(clock),
     ...(watchdogLimitMs > 0
       ? { watchdog: () => workerLoopWatchdog({ limitMs: watchdogLimitMs, nowMs: clock.nowMs, prefix: 'fyd ' }) }
@@ -254,7 +257,7 @@ export function realAdapters(
     executable: nodeExecutableProbe,
     pinner: platformRootPinner(),
     scratch: scratchPort(),
-    hostFacts: nodeHostFacts({ launchGuard: launchGuardFor({ home }) }),
+    hostFacts: nodeHostFacts({ launchGuard: launchGuardFor({ home }), neutralLaunch: neutralLaunchFactsFor() }),
     ...(options.loopHealth === undefined
       ? {}
       : { loopHealth: loopHealthFor(clock, options.loopHealth.watchdogLimitMs) }),

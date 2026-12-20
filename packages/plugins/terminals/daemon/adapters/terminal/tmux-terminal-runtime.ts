@@ -61,6 +61,14 @@ export interface TerminalLimiter {
   command(sessionId: string, command: readonly string[], kind: { readonly terminal: true }): Promise<readonly string[]>;
 }
 
+/**
+ * What a process an AGENT starts must also carry (today: the machine proxy's environment while the owner's switch routes
+ * ferrets). Asked afresh at every open, only for an agent-opened terminal or job: the owner's own shell is the person's,
+ * and the switch's scope is `ferrets`. It rejects when the launch cannot be routed; the open then fails, never starting a
+ * shell around the proxy.
+ */
+export type AgentEnvironment = () => Promise<Readonly<Record<string, string>>>;
+
 /** tmux-backed independent shell terminals over the daemon's injected private socket. */
 export class TmuxTerminalRuntime implements TerminalRuntimePort {
   private readonly knownSessions = new Map<string, readonly (number | undefined)[]>();
@@ -81,6 +89,8 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
      * whoever opened it. Each entry is passed as `new-session -e NAME=value`: argv, never a shell string.
      */
     private readonly environment: () => Readonly<Record<string, string>> = () => ({}),
+    /** Added over {@link environment} for a terminal an AGENT opened, and for no other (see {@link AgentEnvironment}). */
+    private readonly agentEnvironment: AgentEnvironment = async () => ({}),
   ) {}
 
   /** Destructive evidence: never turn an unreachable (possibly moved) socket into an empty server. */
@@ -238,6 +248,10 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       input.openedBy?.by === 'agent' && this.limits !== undefined
         ? await this.limits.command(input.openedBy.sessionId, [shell, '-l'], { terminal: true })
         : [shell, '-l'];
+    const environment = {
+      ...this.environment(),
+      ...(input.openedBy?.by === 'agent' ? await this.agentEnvironment() : {}),
+    };
     const result = await this.tmux.execute([
       'new-session',
       '-d',
@@ -252,7 +266,7 @@ export class TmuxTerminalRuntime implements TerminalRuntimePort {
       String(input.size.cols),
       '-y',
       String(input.size.rows),
-      ...Object.entries(this.environment()).flatMap(([name, value]) => ['-e', `${name}=${value}`]),
+      ...Object.entries(environment).flatMap(([name, value]) => ['-e', `${name}=${value}`]),
       ...argv,
       ';',
       'set-option',

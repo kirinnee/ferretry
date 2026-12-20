@@ -1,4 +1,5 @@
 import { stat } from 'node:fs/promises';
+import { createMachineLoopMeter as createLoopMeter, type MachineLoopHealth } from './machine-loop.ts';
 import { join, relative } from 'node:path';
 import type {
   BinaryNames,
@@ -61,7 +62,6 @@ import {
   type DoctorFinding,
   DoctorChecks,
   PluginsChanged,
-  SessionModes,
 } from '../contract/kernel.ts';
 import { KERNEL_REFUSALS } from '../contract/refusals.ts';
 import { delegateFor } from './delegate.ts';
@@ -107,6 +107,7 @@ import { EventBus } from './events.ts';
 import { DEFAULT_RECHECK_MS, type PlaceBudget, type TruncationWatcher } from './fence-index.ts';
 import { dependentsOf, type GraphRefusal, planGraph } from './graph.ts';
 import { type Deadline, HookEngine } from './hooks.ts';
+import { liveMode, modeDown, SESSION_MODE_KEYS } from './session-modes.ts';
 import {
   type InventoryEntry,
   type InventorySurfaces,
@@ -118,6 +119,7 @@ import {
 } from './kernel-half.ts';
 import { JobRunner } from './jobs.ts';
 import { claimedSegmentsOf } from './router.ts';
+import { inventoryEntry } from './plugin-inventory.ts';
 import { createPacer, createSliceLog } from './pacer.ts';
 import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
@@ -137,14 +139,7 @@ import { NO_HOST_FACTS } from './no-host-facts.ts';
 import { undeclaredHostFacts } from './adapters/host-facts.ts';
 import { NO_SELF_COUNTERS, undeclaredSelfCounters } from './adapters/self-counters.ts';
 import { NO_FILE_EVENTS, polledOnly, undeclaredFileEvents } from './adapters/file-events.ts';
-import {
-  BUSY_AGE_MS,
-  createLoopMeter,
-  describeLoopStall,
-  type IoPressureSource,
-  type LoopWatchdogPort,
-  startLoopTicks,
-} from './loop-health.ts';
+import { BUSY_AGE_MS, describeLoopStall, startLoopTicks } from './loop-health.ts';
 import { tapFs, tapSpawn, WorkFeed } from './work-feed.ts';
 import { type UpdateHostFiles, undeclaredUpdateHost } from './adapters/update-host.ts';
 import { PRODUCT_BINARIES } from './binaries.ts';
@@ -303,7 +298,7 @@ export interface HostAdapters {
    * disk's reading for stalls and `/healthz` (absent on macOS or without PSI); `watchdog`: starts the thread that
    * ends a process whose loop has stopped (absent: none).
    */
-  readonly loopHealth?: { readonly ioPressure?: IoPressureSource; readonly watchdog?: () => LoopWatchdogPort };
+  readonly loopHealth?: MachineLoopHealth;
   /**
    * A monotonic millisecond clock: the Pacer, the loop meter's lateness and the job charges read it, so a laptop's sleep
    * or a clock step is never work or a stall. Absent: `performance.now`. A suite with a driven clock passes that clock's.
@@ -357,6 +352,8 @@ export interface HostOptions {
   readonly contractHash?: (id: string, surface?: ContractSurface) => string;
   /** The hash of a plugin's client half as this release compiled it (the generated registry), for the plugins port. */
   readonly clientHash?: (id: string) => string | undefined;
+  /** The packages a package consumes (the generated registry), for the bridges the plugins port describes. */
+  readonly clientConsumes?: (id: string) => readonly string[] | undefined;
   readonly instructionText?: (plugin: string, path: string) => string | undefined;
   /** The local listener (Unix socket + loopback port); started at step 7. */
   readonly listen?: (host: RunningHost) => Promise<Listening>;
@@ -622,7 +619,10 @@ async function bootLocked(
       // What the watchdog quotes if it has to end the process: the boot step still running, never a path or value.
       onTick: () => watchdog?.beat(serving ? [] : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]),
     });
-  const stopTick = (): void => loopTicks?.stop();
+  const stopTick = (): void => {
+    loop.stopMachine();
+    loopTicks?.stop();
+  };
   const stopLoopHealth = (): void => {
     stopTick();
     stopIoPressure?.();
@@ -1147,11 +1147,7 @@ async function bootLocked(
       timings: options.timings ?? DEFAULT_DAEMON_TIMINGS,
       relayDirectory: options.relayDirectory ?? relayDirectoryFrom(process.env),
       // Read-only and for every plugin: the same meter `/healthz` reports, never ticked (so 0) unless the root asked.
-      loop: {
-        blockedMs: () => (adapters.loopHealth === undefined ? 0 : loop.blockedMs()),
-        observe: observer => (adapters.loopHealth === undefined ? (): void => {} : loop.observe(observer)),
-        observeWork: observer => work.observe(observer),
-      },
+      loop: loop.port(adapters.loopHealth, work, log),
       // `send` goes through this plugin's OWN guarded fetch, to the exact hosts its manifest names (`./secrets.ts`).
       secrets: ownSecretsPort(
         declaredSecrets(manifest.permissions),
@@ -1182,18 +1178,7 @@ async function bootLocked(
         // the first segment a built-in plugin owns, because turning that plugin on later would put two owners on one name.
         claimedSegments: () =>
           claimedSegmentsOf([...routes, ...manifests.flatMap(entry => entry.actions?.routes ?? [])]),
-        inventory: () =>
-          manifests.map(entry => {
-            const status = records.get(entry.id)?.status;
-            const clientHash = options.clientHash?.(entry.id);
-            return {
-              id: entry.id,
-              version: entry.version,
-              core: entry.core,
-              on: status === 'serving' || status === 'skeleton' || status === 'damaged',
-              ...(clientHash === undefined ? {} : { clientHash }),
-            };
-          }),
+        inventory: () => manifests.map(entry => inventoryEntry(entry, records.get(entry.id)?.status, options)),
       },
       lifecycle,
       contract: {
@@ -1459,9 +1444,8 @@ async function bootLocked(
     bus: {
       subscribe: listener => events.onAny(listener),
       publisher: name => eventPublishers.get(name),
-      // The projection `GET /v1/plugins` answers with: what the caller may discover. With no Gate bound that is the core
-      // pieces only; when Gate IS bound and its projection throws (an undetermined device, a provider error) the answer
-      // is no frame at all: a live feed fails closed, where the plugin list falls back to core.
+      // What `GET /v1/plugins` shows this caller. No Gate: the core pieces only; a Gate projection that throws (undetermined
+      // device, provider error) is no frame at all: a live feed fails closed, where the plugin list falls back to core.
       admits: (request, plugin) => {
         const admission = bound.admission;
         if (admission === undefined) return isCore(plugin);
@@ -1475,6 +1459,7 @@ async function bootLocked(
       frame: (request, name, payload) =>
         name !== ConfigChanged.name || configFrameShown(bound.admission, request, payload, CONFIG_FILE_READ),
     },
+    sync: { hooks },
     snapshot: () => frozen as PostBuildSnapshot,
     switching: {
       manifests: () => manifests,
@@ -1718,10 +1703,8 @@ async function bootLocked(
   const sessionLayer = createSessionLayer({
     crypto: options.sessionCrypto ?? new WebCryptoSessionCrypto(),
     identity,
-    modes: mode => {
-      const provided = hooks.provider(SessionModes, mode);
-      return provided === 'unavailable' ? undefined : provided;
-    },
+    modes: mode => liveMode(hooks, mode),
+    linkMode: () => liveMode(hooks, 'link'),
     dispatch: request => dispatcher.dispatch(request),
     sockets: {
       upgrade: request => dispatcher.upgrade(request),
@@ -1788,8 +1771,7 @@ async function bootLocked(
     }
     if (!changed) return;
     carriersChanged();
-    for (const mode of ['device', 'pair', 'member'] as const)
-      if (hooks.provider(SessionModes, mode) === 'unavailable') sessionLayer.endMode(mode);
+    for (const mode of SESSION_MODE_KEYS) if (modeDown(hooks, mode)) sessionLayer.endMode(mode);
     // Admission and other bound security providers may affect every standing, including in-flight proofs.
     if (
       [AdmissionPort, OutputGuardPort, InputHoldsPort, RedactionPort].some(token => {

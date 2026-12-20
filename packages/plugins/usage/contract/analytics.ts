@@ -240,8 +240,8 @@ export const AnalyticsRawSessionSchema = z.object({
   /**
    * The part of `outputTokens` a harness named as reasoning, or null when it named none.
    *
-   * A SUBSET, NOT AN ADDITION: it is already counted in `outputTokens` and in `tokens`, exactly as
-   * `cachedInputTokens` is already counted in `inputTokens`. Null is not zero — a harness that
+   * A SUBSET, NOT AN ADDITION: it is already counted in `outputTokens` and in `tokens`. (The cache
+   * counts are the opposite: separate from `inputTokens`, added to it in `tokens`.) Null is not zero — a harness that
    * reports no reasoning figure has said nothing, and a stated zero says the session did none.
    */
   reasoningTokens: z.number().finite().nonnegative().nullable(),
@@ -282,6 +282,8 @@ export const AnalyticsIndexStatusSchema = z.object({
 export type AnalyticsIndexStatus = z.infer<typeof AnalyticsIndexStatusSchema>;
 
 const AnalyticsResponseBaseShape = {
+  /** Token convention after client normalization; the index still reports the oldest daemon schema. */
+  tokenSchemaVersion: PositiveIntegerSchema.optional(),
   query: z.string(),
   parsed: z.object({
     aggregation: AnalyticsAggregationSchema.optional(),

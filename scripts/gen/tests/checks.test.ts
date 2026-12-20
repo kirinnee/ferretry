@@ -7,7 +7,8 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { contextFor, parseArgs } from '../lib/check.ts';
 import { strictFindings } from '../../ci/strict-guarantees.ts';
-import { type Finding, chatSetClosedFindings, chatSetServesFindings } from '../lib/graph.ts';
+import { type Finding, buildGraph, chatSetClosedFindings, chatSetServesFindings } from '../lib/graph.ts';
+import { loadManifests, loadWorkspace } from '../lib/workspace.ts';
 import { check as actRunner } from '../../validate/act-runner.ts';
 import { appHookFindings } from '../../validate/app-hooks.ts';
 import { check as shellProvides, shellProvidesFindings } from '../../validate/shell-provides.ts';
@@ -15,7 +16,6 @@ import { bannedIn, check as bannedGlobals } from '../../validate/banned-globals.
 import { check as contextImports } from '../../validate/context-imports.ts';
 import { check as contractConsumes } from '../../validate/contract-consumes.ts';
 import { check as contractGraph } from '../../validate/contract-graph.ts';
-import { check as chatSetClosed } from '../../validate/chat-set-closed.ts';
 import { check as coreClosed } from '../../validate/core-closed.ts';
 import { parity } from '../../../packages/core/kernel/testing/parity.ts';
 import { readChanges } from '../../validate/descriptor-parity.ts';
@@ -369,8 +369,12 @@ describe('chat-set-closed', () => {
     expect(await serves(f)).toBe('');
   });
   test('the REAL registry: the kept set provides Runners tmux and acp, Carriers direct and relay, and placement', async () => {
-    const root = join(import.meta.dir, '../../..');
-    const { graph } = await contextFor(root, NO_BASE).model();
+    // Only the manifest graph: the full check model also parses every source file's imports, and building it
+    // (twice, once per context) peaked over 7 GB and got the whole scripts part OOM-killed on a CI runner.
+    const ws = loadWorkspace(join(import.meta.dir, '../../..'));
+    const { loaded, failures } = await loadManifests(ws);
+    expect(failures).toEqual([]);
+    const graph = buildGraph(loaded);
     const kept = (id: string) => graph.manifests.get(id)?.core === true || graph.manifests.get(id)?.chatSet === true;
     const takers = (name: string, key: string) =>
       graph.ids.filter(id =>
@@ -384,8 +388,9 @@ describe('chat-set-closed', () => {
     ] as const)
       expect(takers(name, key).some(kept)).toBe(true);
     expect((graph.providers.get('placement') ?? []).some(kept)).toBe(true);
-    expect(messages(await run(chatSetClosed, { root } as Fixture))).toBe('');
-    // It reads every manifest of the real workspace: well past the 5 s default on a loaded CI runner.
+    // What the chat-set-closed check reports, over the same graph.
+    expect(messages([...chatSetClosedFindings(graph), ...chatSetServesFindings(graph)])).toBe('');
+    // It loads every manifest of the real workspace: well past the 5 s default on a loaded CI runner.
   }, 60_000);
 });
 

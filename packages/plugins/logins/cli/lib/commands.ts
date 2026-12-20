@@ -37,7 +37,9 @@ function loginArg(invocation: VerbInvocation): string {
 /** `login ls`: the Sign-ins tab in a terminal. */
 export const loginLs: VerbBody = async (deps, invocation) => {
   const list = await deps.gateway.logins();
-  deps.out.report(flagOn(invocation, 'json') ? JSON.stringify(list, null, 2) : renderLoginList(list, deps.binaryName));
+  deps.out.report(
+    flagOn(invocation, 'json') ? JSON.stringify(list, null, 2) : renderLoginList(list, deps.binaryName, deps.now()),
+  );
 };
 
 /** `login check <id>`: check now whether a login still works (a refresh for Codex). */
@@ -46,7 +48,9 @@ export const loginCheck: VerbBody = async (deps, invocation) => {
   await requireMayApply(deps);
   const view = await deps.gateway.check(id);
   deps.out.report(
-    flagOn(invocation, 'json') ? JSON.stringify(view, null, 2) : renderLoginRow(view, deps.binaryName).join('\n'),
+    flagOn(invocation, 'json')
+      ? JSON.stringify(view, null, 2)
+      : renderLoginRow(view, deps.binaryName, deps.now()).join('\n'),
   );
   if (view.status.word === 'needs_sign_in') {
     if (!flagOn(invocation, 'json')) deps.out.error(`${id} needs sign-in: ${deps.binaryName} login signin ${id}`);

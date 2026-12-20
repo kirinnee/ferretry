@@ -7,7 +7,6 @@ import { IdentityLinkError } from '../../../daemon/lib/identity-links.ts';
 import { type ProposalToolDeps, proposalTools } from '../../../daemon/lib/proposal-tools.ts';
 import { RecipeValueError } from '../../../daemon/lib/secrets/login-recipes.ts';
 import { SecureCopyError } from '../../../daemon/lib/secure-copy/errors.ts';
-import { SignInRuleSuggestionError } from '../../../daemon/lib/sign-in-rules/suggestions.ts';
 import { TaskPlanError } from '../../../daemon/lib/task-plans/service.ts';
 
 /** The two asking tools over recording fakes: what each one tells a ferret, who may call it, and what it never says. */
@@ -42,7 +41,6 @@ const PLAN: TaskPlan = TaskPlanSchema.parse({
 interface Options {
   readonly proposed?: 'pending' | 'applied';
   readonly recipeError?: unknown;
-  readonly suggestError?: unknown;
   readonly planError?: unknown;
   readonly linksError?: unknown;
   readonly linkFiled?: 'pending' | 'known';
@@ -53,7 +51,6 @@ interface Options {
 function world(options: Options = {}) {
   const seen = {
     recipes: [] as unknown[][],
-    suggestions: [] as unknown[][],
     plans: [] as unknown[][],
     links: [] as unknown[],
   };
@@ -69,13 +66,6 @@ function world(options: Options = {}) {
           state: options.proposed ?? 'pending',
           ...((options.proposed ?? 'pending') === 'pending' ? { agendaItemId: 'A7' } : {}),
         } as never;
-      },
-    },
-    suggestions: {
-      suggest: async (...args) => {
-        seen.suggestions.push(args);
-        if (options.suggestError !== undefined) throw options.suggestError;
-        return { signIn: SIGN_IN, host: 'github.com', agenda: 'A8' } as never;
       },
     },
     ...(options.noLinks === true
@@ -112,8 +102,7 @@ describe('account_propose', () => {
     const answer = await run(tools.account_propose, PROPOSE);
 
     should(answer.isError).not.equal(true);
-    should(seen.recipes).eql([['F1', { signIn: SIGN_IN }, PROPOSE.recipe, PROPOSE.why]]);
-    should(seen.suggestions).eql([]);
+    should(seen.recipes).eql([['F1', { signIn: SIGN_IN }, PROPOSE.recipe, PROPOSE.why, undefined]]);
     should(answer.text)
       .containEql('Proposed a recipe')
       .and.containEql('(^A7)')
@@ -130,28 +119,18 @@ describe('account_propose', () => {
     should((answer.data as { recipe: { state: string } }).recipe.state).equal('applied');
   });
 
-  it('should only suggest a standing rule when asked to preapprove alone, filing no recipe', async () => {
+  it('should refuse a standing-rule suggestion: the tool no longer takes preapprove (W1-12b), alone or with a recipe', async () => {
     const { tools, seen, run } = world();
 
-    const answer = await run(tools.account_propose, { signIn: SIGN_IN, preapprove: true, why: 'every deploy' });
-
+    for (const call of [
+      { signIn: SIGN_IN, preapprove: true, why: 'every deploy' },
+      { ...PROPOSE, preapprove: true },
+    ]) {
+      const answer = await run(tools.account_propose, call);
+      should(answer.isError).equal(true);
+      should(answer.text).containEql('preapprove');
+    }
     should(seen.recipes).eql([]);
-    should(seen.suggestions).eql([['F1', { signIn: SIGN_IN, why: 'every deploy' }]]);
-    should(answer.isError).not.equal(true);
-    should(answer.text)
-      .containEql('Suggested a standing rule for github.com (^A8)')
-      .and.containEql('you will not hear back');
-    should(answer.data).eql({});
-  });
-
-  it('should do both when a recipe and preapprove come together, and say both', async () => {
-    const { tools, seen, run } = world();
-
-    const answer = await run(tools.account_propose, { ...PROPOSE, preapprove: true });
-
-    should(seen.recipes).have.length(1);
-    should(seen.suggestions).have.length(1);
-    should(answer.text).containEql('Proposed a recipe').and.containEql('Suggested a standing rule');
   });
 
   it('should refuse a call that asks for neither a recipe nor a rule, naming the field', async () => {
@@ -160,7 +139,7 @@ describe('account_propose', () => {
     const answer = await run(tools.account_propose, { signIn: SIGN_IN, why: 'nothing' });
 
     should(answer.isError).equal(true);
-    should(answer.text).containEql('recipe: suggest a recipe, a standing rule');
+    should(answer.text).containEql('recipe: suggest a recipe, the browser identity it lives in, or both');
     should(seen.recipes).eql([]);
   });
 
@@ -176,7 +155,6 @@ describe('account_propose', () => {
     should(answer.isError).not.equal(true);
     should(seen.links).eql([{ signIn: SIGN_IN, identity: 'work', why: 'the login lives there' }]);
     should(seen.recipes).eql([]);
-    should(seen.suggestions).eql([]);
     should(answer.text)
       .containEql(`[${SIGN_IN}] lives in browser identity 'work'`)
       .and.containEql('saved for the owner to decide later')
@@ -237,7 +215,7 @@ describe('account_propose', () => {
 
     should(answer.isError).equal(true);
     should(answer.text).containEql('Only an agent');
-    should([seen.recipes, seen.suggestions]).eql([[], []]);
+    should(seen.recipes).eql([]);
   });
 
   it('should say a refused recipe in the service’s own words, whether the sign-in is unknown or the recipe holds a value', async () => {
@@ -264,39 +242,10 @@ describe('account_propose', () => {
     should(JSON.stringify(answer)).not.containEql(SENTINEL);
   });
 
-  it('should fail a suggestion made on its own with the refusal, and the fixed sentence when it is not ours', async () => {
-    const ours = world({
-      suggestError: new SignInRuleSuggestionError('bad_request', 'No standing rule can cover this.'),
-    });
-    const refused = await ours.run(ours.tools.account_propose, { signIn: SIGN_IN, preapprove: true, why: 'x' });
-    should(refused.isError).equal(true);
-    should(refused.text).equal('No standing rule can cover this.');
-
-    const other = world({ suggestError: new Error(`boom ${SENTINEL}`) });
-    const failed = await other.run(other.tools.account_propose, { signIn: SIGN_IN, preapprove: true, why: 'x' });
-    should(failed.isError).equal(true);
-    should(failed.text).equal('The suggestion could not be raised right now; try again later.');
-    should(JSON.stringify(failed)).not.containEql(SENTINEL);
-  });
-
-  it('should not report a filed recipe as failed when only the suggestion beside it is refused', async () => {
-    const ours = world({ suggestError: new SignInRuleSuggestionError('capacity', 'You asked three times this hour.') });
-    const refused = await ours.run(ours.tools.account_propose, { ...PROPOSE, preapprove: true });
-    should(refused.isError).not.equal(true);
-    should(refused.text).containEql('Proposed a recipe').and.containEql('No rule was suggested: You asked three times');
-    should(refused.data).have.property('recipe');
-
-    const other = world({ suggestError: new Error(`boom ${SENTINEL}`) });
-    const failed = await other.run(other.tools.account_propose, { ...PROPOSE, preapprove: true });
-    should(failed.isError).not.equal(true);
-    should(failed.text).containEql('Proposed a recipe').and.containEql('The suggestion could not be raised right now.');
-    should(JSON.stringify(failed)).not.containEql(SENTINEL);
-  });
-
   it('should mask every word through the redactor, and say nothing at all when the redactor cannot run', async () => {
-    const masking = world({ redact: async text => text.replaceAll('github.com', '[masked]') });
-    const masked = await masking.run(masking.tools.account_propose, { signIn: SIGN_IN, preapprove: true, why: 'x' });
-    should(masked.text).containEql('[masked]').and.not.containEql('github.com');
+    const masking = world({ redact: async text => text.replaceAll('GITHUB_A', '[masked]') });
+    const masked = await masking.run(masking.tools.account_propose, PROPOSE);
+    should(masked.text).containEql('[masked]').and.not.containEql('GITHUB_A');
 
     const broken = world({
       redact: async () => {

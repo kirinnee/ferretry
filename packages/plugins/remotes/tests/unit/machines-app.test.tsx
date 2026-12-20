@@ -16,6 +16,8 @@ function fake(
     live?: ReturnType<typeof linked>[];
     mintAs?: ReturnType<typeof mint>;
     failList?: boolean;
+    failRevoke?: boolean;
+    failRevokeCode?: boolean;
   } = {},
 ) {
   const calls: Call[] = [];
@@ -27,6 +29,10 @@ function fake(
       if (route === 'GET /v1/pair/devices') return devicesView(devices) as A;
       if (route === 'GET /v1/remotes') return { workers: over.live ?? [] } as A;
       if (route === 'POST /v1/pair/code') return (over.mintAs ?? mint()) as A;
+      if (route === 'DELETE /v1/pair/devices/:deviceId' && over.failRevoke === true)
+        throw new Error('The machine would not let go.');
+      if (route === 'DELETE /v1/pair/code/:pairingId' && over.failRevokeCode === true)
+        throw new Error('The code stayed.');
       if (route === 'DELETE /v1/pair/devices/:deviceId') devices = devices.filter(d => d.id !== init?.params?.deviceId);
       return {} as A;
     },
@@ -119,6 +125,40 @@ describe('revoke', () => {
     expect(text()).toContain('No remote machines yet');
     await view.unmount();
   });
+
+  test('a failed revoke stays on screen through the 10 s list refresh, and the next act clears it', async () => {
+    const ticks: (() => void)[] = [];
+    const realSetInterval = globalThis.setInterval;
+    globalThis.setInterval = ((run: () => void, ms?: number) => {
+      if (ms !== 10_000) return realSetInterval(run, ms);
+      ticks.push(run);
+      return 0;
+    }) as unknown as typeof setInterval;
+    try {
+      const { client } = fake({
+        devices: [registered('a', 'Mac mini')],
+        live: [linked('a', 'Mac mini', ['ios'])],
+        failRevoke: true,
+      });
+      const view = await mount(<MachinesTab client={client} now={() => NOW_MS} />);
+      await settle();
+      await press('Revoke Mac mini');
+      await press('Revoke');
+      await settle();
+      const failure = (): string | undefined =>
+        document.body.querySelector('[data-machines-failure]')?.textContent ?? undefined;
+      expect(failure()).toBe('The machine would not let go.');
+      // The list reads again, as it does every 10 s: the sentence is not its to clear.
+      await interact(async () => {
+        for (const run of ticks) run();
+      });
+      await settle();
+      expect(failure()).toBe('The machine would not let go.');
+      await view.unmount();
+    } finally {
+      globalThis.setInterval = realSetInterval;
+    }
+  });
 });
 
 describe('Add machine', () => {
@@ -143,8 +183,37 @@ describe('Add machine', () => {
     await press('Copy the install line');
     await press('Done');
     await settle();
+    // Closing with the code unused turns it off now, by its pairing id and never by the code.
+    expect(calls.filter(c => c.route === 'DELETE /v1/pair/code/:pairingId')).toEqual([
+      { route: 'DELETE /v1/pair/code/:pairingId', init: { params: { pairingId: mint().pairingId } } },
+    ]);
     expect(document.body.querySelector('[data-machine-install]')).toBeNull();
     expect(document.head.querySelector(PAIRING_SCREEN_SELECTOR)).toBeNull();
+    await view.unmount();
+  });
+
+  test('leaving the tab with a code on screen turns the code off too', async () => {
+    const { client, calls } = fake();
+    const view = await mount(<MachinesTab client={client} now={() => NOW_MS} />);
+    await settle();
+    await press('Add machine');
+    await settle();
+    expect(calls.some(c => c.route === 'DELETE /v1/pair/code/:pairingId')).toBe(false);
+    await view.unmount();
+    expect(calls.filter(c => c.route === 'DELETE /v1/pair/code/:pairingId')).toHaveLength(1);
+  });
+
+  test('a code that could not be turned off is said, and stays said', async () => {
+    const { client } = fake({ failRevokeCode: true });
+    const view = await mount(<MachinesTab client={client} now={() => NOW_MS} />);
+    await settle();
+    await press('Add machine');
+    await settle();
+    await press('Done');
+    await settle();
+    expect(must(document.body.querySelector('[data-machines-failure]'), 'the failure').textContent).toContain(
+      'could not be turned off',
+    );
     await view.unmount();
   });
 

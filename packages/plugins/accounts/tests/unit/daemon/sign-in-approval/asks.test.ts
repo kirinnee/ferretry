@@ -7,7 +7,6 @@ import {
   PhoneApprovalAsksAdapter,
   RecipeAsksAdapter,
   SignInApprovalAsks,
-  SignInRuleSuggestionAsksAdapter,
   TaskPlanAsksAdapter,
 } from '../../../../daemon/lib/sign-in-approval/asks.ts';
 
@@ -141,20 +140,6 @@ describe('the accounts asks', () => {
     });
     should(raised).match({ ok: false });
     should(store.asks.size).equal(0);
-  });
-
-  it('S131 should raise a rule suggestion as one ask and close it as expired when it lapses', async () => {
-    const { store, asks, closed } = world();
-    const adapter = new SignInRuleSuggestionAsksAdapter(new SignInApprovalAsks(asks));
-    const raised = await adapter.raise('s1', {
-      suggestionId: SUGGESTION as never,
-      expiresAt: '2026-11-01T14:00:00.000Z',
-      ...card,
-    });
-    should([...store.asks.values()][0]?.full.raiseKey).equal(`accounts.rule-suggestion:${SUGGESTION}`);
-    if (!raised.ok) throw new Error('not raised');
-    await adapter.close('s1', raised.id, 'The suggestion lapsed.');
-    should(closed.map(each => each.reason)).eql(['expired']);
   });
 
   it('should close a task plan’s ask as expired when its time ran out, and as withdrawn for any other reason', async () => {

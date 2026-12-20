@@ -42,7 +42,7 @@ type Sent = { lead: string; label: unknown; message: string; sendId: string };
 
 async function wired(
   conversation: (sent: Sent[]) => unknown,
-  options: { decisions?: WatchDecisionApi; watch?: Record<string, unknown> } = {},
+  options: { decisions?: WatchDecisionApi; watch?: Record<string, unknown>; board?: unknown } = {},
 ) {
   const time = virtualClock();
   const db = memoryDb(() => time.clock.nowMs());
@@ -69,6 +69,7 @@ async function wired(
     placement: () => undefined,
     started: task => void started.push(task),
     decisions: () => options.decisions,
+    board: () => options.board as never,
   });
   const watch = spec({ everySec: 3600, ...options.watch });
   await new WatchStore(db).start('owner', 'start-F1', {
@@ -173,5 +174,47 @@ describe('the watch wiring hands the Warden’s decision port to the filters (E1
     await w.watches.timer.settled();
     expect(w.sent).toHaveLength(1);
     expect(w.warnings.map(warning => warning.message)).toEqual(['loops: a watch filter could not be asked']);
+  });
+});
+
+describe('the watch wiring tells the board how a window ended (E14)', () => {
+  test('a window that passes quiet tells the board once through the timer job, then the lead, with the board words', async () => {
+    const told: unknown[] = [];
+    const board = {
+      work: {
+        windowEnded: async (task: string, end: unknown) => {
+          told.push([task, end]);
+          return {
+            ok: true,
+            value: { watch: 'done', proof: 'proven', proved: 'F9', reason: '&F9 is proven and done.' },
+          };
+        },
+      },
+    };
+    const accepting = (sent: Sent[]) => ({
+      send: async (lead: string, _from: unknown, input: { message: string; sendId: string; label: string }) => {
+        sent.push({ lead, label: input.label, message: input.message, sendId: input.sendId });
+        return ok({});
+      },
+    });
+    const w = await wired(accepting, {
+      board,
+      watch: {
+        everySec: 60,
+        window: { until: new Date(Date.UTC(2027, 0, 1, 17, 3)).toISOString() },
+        rules: [{ kind: 'contains', text: 'NEVER' }],
+      },
+    });
+    for (let step = 0; step < 4; step += 1) {
+      await w.jobs[0]!.run();
+      await w.watches.timer.settled();
+      w.time.advance(60_000);
+    }
+    await w.jobs[0]!.run();
+    expect(told).toEqual([['F1', { state: 'passed-quiet', canProve: true, checks: 3, expected: 3 }]]);
+    expect(w.sent.map(each => each.message)).toEqual([
+      'Watch F1: the window passed quiet (3 of 3 expected checks). &F9 is proven and done.',
+    ]);
+    expect(w.sent[0]?.sendId).toBe('watch-end:F1:1');
   });
 });

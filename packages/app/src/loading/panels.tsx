@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import type { FrameView } from '../plugin-kit/frame-view.ts';
 import type { PanelRef } from '../layout/engine.ts';
 import { useOptionalShell } from '../shell/context.tsx';
 import type { LoadedPlugin } from './daemon-loader.ts';
@@ -92,6 +93,25 @@ export function FetchedPanel({
   readonly panel: string;
   readonly subject?: string;
 }) {
+  return (
+    <FetchedView
+      daemon={daemon}
+      plugin={plugin}
+      view={{ section: 'panels', id: panel, props: subject === undefined ? {} : { subject } }}
+    />
+  );
+}
+
+/** One SDK view hosted by the daemon that supplied its verified half. */
+export function FetchedView({
+  daemon,
+  plugin,
+  view,
+}: {
+  readonly daemon: string;
+  readonly plugin: string;
+  readonly view: FrameView;
+}) {
   const shell = useOptionalShell();
   const hub = shell?.runtime.loading;
   useSyncExternalStore(hub?.subscribe ?? NEVER, hub?.version ?? ZERO);
@@ -119,18 +139,17 @@ export function FetchedPanel({
     );
   return (
     <PluginFrame
-      key={`${plugin}:${resolution.hash}:${panel}`}
+      key={`${plugin}:${resolution.hash}:${view.section}:${view.id}`}
       height={Math.min(HEIGHT.max, Math.max(HEIGHT.min, height))}
       mode="mount"
       onFailed={setFailure}
       onResize={setHeight}
       paint={paint}
-      panel={panel}
+      view={view}
       pluginId={plugin}
       source={resolution.code}
-      title={`${plugin} ${panel}`}
+      title={`${plugin} ${view.id}`}
       wall={wall}
-      {...(subject === undefined ? {} : { subject })}
     />
   );
 }

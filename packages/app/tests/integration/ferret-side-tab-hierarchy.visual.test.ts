@@ -106,6 +106,8 @@ for (const viewport of VIEWPORTS)
             const close = pill.querySelector('[data-close-instance]') as HTMLElement;
             const list = row.querySelector('[data-tab-list]') as HTMLElement;
             const plus = row.querySelector('[data-phone-new-tab]') as HTMLElement;
+            // The phone grid button (T6) sits between the list and +; the gap is to whichever control comes first.
+            const next = (row.querySelector('[data-instance-grid-open]') ?? plus) as HTMLElement;
             const t = getComputedStyle(active);
             const bounds = (node: HTMLElement) => node.getBoundingClientRect();
             return {
@@ -121,7 +123,7 @@ for (const viewport of VIEWPORTS)
               pillMid: bounds(pill).top + bounds(pill).height / 2,
               closeRight: bounds(close).right,
               listRight: bounds(list).right,
-              gap: bounds(plus).left - bounds(list).right,
+              gap: bounds(next).left - bounds(list).right,
               overflow: getComputedStyle(list).overflowX,
             };
           });

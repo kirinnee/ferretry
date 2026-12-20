@@ -89,6 +89,8 @@ export interface WorldOptions {
   /** What the target shows; the default is a sudo prompt. A function is asked at every look. */
   readonly facts?: InputTargetFacts | (() => InputTargetFacts);
   readonly observe?: () => ObserveResult;
+  /** The browser says the page has no shared profile (a secure ferret's throwaway page): `noSavedSignIns` on every look. */
+  readonly noSavedSignIns?: boolean;
   /** The target's second look (`refind`); absent, the target has none (a look again returns the first look). */
   readonly refind?: () => ObserveResult;
   readonly accounts?: Pick<AccountList, 'accounts' | 'signIns'>;
@@ -106,6 +108,8 @@ export interface WorldOptions {
   readonly history?: readonly InputEvent[];
   readonly sessions?: readonly string[];
   readonly withObserver?: boolean;
+  /** The observer the service is built with, in place of the recording fake (the production `HeardActs.view`). */
+  readonly observerPort?: NonNullable<InputRequestServiceDependencies['observer']>;
   readonly withSealed?: boolean;
   readonly withRules?: boolean;
   readonly withLogins?: boolean;
@@ -170,6 +174,8 @@ export function world(options: WorldOptions = {}) {
     /** Who the page is signing in, as the ferret typed it. */
     typedUsername: undefined as string | undefined,
     observerFails: false,
+    /** Runs when the owner says yes to a form's picture and the observer keeps the form as seen (W1-12c). */
+    onShown: undefined as (() => void) | undefined,
     /** Asked inside the agenda's raise, before it answers: what the card is while it is being raised. */
     onAgendaRaise: undefined as ((card: InputCard) => void) | undefined,
   };
@@ -186,6 +192,7 @@ export function world(options: WorldOptions = {}) {
   const delivered: unknown[] = [];
   const rebuzzed: string[] = [];
   const codesChecked: unknown[] = [];
+  const shownLog: { signIn: string; matchKey: string | undefined }[] = [];
   const saves: unknown[] = [];
   const fills: { id: string; role: LoginFieldRole; factor?: string }[] = [];
   const timers: { ms: number; fire: () => void }[] = [];
@@ -248,6 +255,7 @@ export function world(options: WorldOptions = {}) {
         facts,
         names: facts.kind === 'page' ? ['page-1'] : ['dev'],
         ...(state.codeProgram ? { codeProgram: true as const } : {}),
+        ...(options.noSavedSignIns === true ? { noSavedSignIns: true as const } : {}),
       };
     },
     shoot: async () => state.shot,
@@ -362,26 +370,41 @@ export function world(options: WorldOptions = {}) {
           },
         }
       : {}),
-    ...(options.withObserver === false
-      ? {}
-      : {
-          observer: {
-            delivered: async (delivery: unknown) => {
-              if (state.observerFails) throw new Error('the observer fell over');
-              delivered.push(delivery);
+    ...(options.observerPort !== undefined
+      ? { observer: options.observerPort }
+      : options.withObserver === false
+        ? {}
+        : {
+            observer: {
+              delivered: async (delivery: unknown) => {
+                if (state.observerFails) throw new Error('the observer fell over');
+                delivered.push(delivery);
+              },
+              tainted: () => state.tainted,
+              // Absent unless a test gives one (or says whether the ferret acted): an observer that cannot be asked is
+              // read as the ferret having moved the page.
+              ...(options.pageSteer === undefined && options.tainted === undefined
+                ? {}
+                : {
+                    pageSteer: (_session: string, _page: unknown, since: number) =>
+                      options.pageSteer === undefined
+                        ? state.tainted
+                          ? ('acted' as const)
+                          : undefined
+                        : options.pageSteer(since),
+                  }),
+              shown: async (signIn: string, _facts: unknown, matchKey: string | undefined) => {
+                shownLog.push({ signIn, matchKey });
+                state.onShown?.();
+              },
+              codeTyped: async (typed: unknown) => {
+                codesChecked.push(typed);
+                await state.codeGate;
+                if (state.codeWorked instanceof Error) throw state.codeWorked;
+                return state.codeWorked;
+              },
             },
-            tainted: () => state.tainted,
-            ...(options.pageSteer === undefined
-              ? {}
-              : { pageSteer: (_session: string, _page: unknown, since: number) => options.pageSteer?.(since) }),
-            codeTyped: async (typed: unknown) => {
-              codesChecked.push(typed);
-              await state.codeGate;
-              if (state.codeWorked instanceof Error) throw state.codeWorked;
-              return state.codeWorked;
-            },
-          },
-        }),
+          }),
     rebuzz: async sessionId => void rebuzzed.push(sessionId),
   });
 
@@ -413,6 +436,7 @@ export function world(options: WorldOptions = {}) {
     delivered,
     rebuzzed,
     codesChecked,
+    shownLog,
     saves,
     fills,
     timers,
