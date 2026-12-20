@@ -1,5 +1,5 @@
 import path from 'node:path';
-import type { ProjectInfo } from '../../../contract/index.ts';
+import { type ProjectInfo, projectCommonDirectories, repoCommonDirectories } from '../../../contract/index.ts';
 import { isAmbientRoot } from '../../lib/discover.ts';
 import type { ProjectFolders } from '../../lib/ports.ts';
 
@@ -15,16 +15,7 @@ import type { ProjectFolders } from '../../lib/ports.ts';
 
 /** Every git directory a registered project already holds: its own, its extra repositories' and the ones inside its folder. */
 export function registeredCommons(projects: readonly ProjectInfo[]): ReadonlySet<string> {
-  const commons = new Set<string>();
-  for (const project of projects) {
-    if (project.git !== undefined) commons.add(project.git.commonDirectory);
-    for (const extra of project.extraRepos ?? []) {
-      if (extra.commonDirectory !== undefined) commons.add(extra.commonDirectory);
-      commons.add(path.join(extra.path, '.git'));
-    }
-    for (const repo of project.repos ?? []) commons.add(path.join(project.path, repo.path, '.git'));
-  }
-  return commons;
+  return new Set(projects.flatMap(project => [...projectCommonDirectories(project)]));
 }
 
 /** A repository a project holds: where it is and the git directory it shares with its linked checkouts. */
@@ -45,10 +36,13 @@ export function heldRepositories(projects: readonly ProjectInfo[]): readonly Hel
       ...(project.git === undefined ? {} : { commonDirectory: project.git.commonDirectory }),
     },
     ...(project.extraRepos ?? []).map(extra => ({ path: extra.path, commonDirectory: extra.commonDirectory })),
-    ...(project.repos ?? []).map(repo => ({
-      path: path.join(project.path, repo.path),
-      commonDirectory: path.join(project.path, repo.path, '.git'),
-    })),
+    // One entry per git directory the row's checkouts really have, so every clone and work tree of it is known as held.
+    ...(project.repos ?? []).flatMap(repo =>
+      repoCommonDirectories(project.path, repo).map(commonDirectory => ({
+        path: path.join(project.path, repo.path),
+        commonDirectory,
+      })),
+    ),
   ]);
 }
 

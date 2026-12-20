@@ -36,12 +36,32 @@ test('G162: a ferret whose harness proves no transcript has no bytes (undefined,
   expect(await seam.transcriptBytes!()).toBeUndefined();
 });
 
-test('G162: a harness that offers no transcriptBytes yields undefined (entries only)', async () => {
+test('G162: a harness that offers no transcriptBytes opens a seam WITHOUT the method, so Conversation reads its entries', async () => {
+  // Answering undefined would read as "no transcript proved yet", and Conversation would refuse every read of an
+  // entries-only ferret (OpenCode, Copilot, Kiro, Antigravity, the ACP harnesses) as unproved.
   const f = additivesFixture();
   f.harness.bytes.set(f.id, BYTES);
   (f.harness as { transcriptBytes: unknown }).transcriptBytes = undefined;
   const seam = (await f.service.harness(f.id))!;
+  expect(seam.transcriptBytes).toBeUndefined();
+  expect('transcriptBytes' in seam).toBe(false);
+});
+
+test('G162: a harness that stops offering bytes after the seam opened yields undefined, not a throw', async () => {
+  const f = additivesFixture();
+  f.harness.bytes.set(f.id, BYTES);
+  const seam = (await f.service.harness(f.id))!;
+  (f.harness as { transcriptBytes: unknown }).transcriptBytes = undefined;
   expect(await seam.transcriptBytes!()).toBeUndefined();
+});
+
+test('G162: a harness that is off when the seam opens keeps the method, which answers 503', async () => {
+  const f = additivesFixture();
+  f.ports.harness = () => undefined;
+  const seam = (await f.service.harness(f.id))!;
+  const failure = await seam.transcriptBytes!().catch((error: unknown) => error);
+  expect(failure).toBeInstanceOf(ApiError);
+  expect((failure as ApiError).status).toBe(503);
 });
 
 test('G162: a harness plugin that is off is a 503 plugin_unavailable', async () => {
