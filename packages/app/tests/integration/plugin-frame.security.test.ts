@@ -551,12 +551,13 @@ describe('the frame — the boundary', () => {
         pluginId: 'evil',
         mode: 'describe',
         deadlines: { readyMs: 5_000, stallMs: 30_000, describeMs: 800 },
-        source: half(
+        source: eventHalf(
           'h("p")',
-          `const end = Date.now() + 1500; while (Date.now() < end) {}
+          `const { tick } = globalThis.__pluginFrameEvents;
+           const end = Date.now() + 1500; while (Date.now() < end) {}
            setTimeout(() => {
              client.call('GET /v1/evil/late').catch(() => {});
-             client.subscribe({ name: 'evil.tick' }, () => {});
+             client.subscribe(tick, () => {});
            }, 0);`,
         ),
       });
@@ -572,10 +573,11 @@ describe('the frame — the boundary', () => {
         id: 'alive',
         daemon: 'A',
         pluginId: 'evil',
-        source: half(
+        source: eventHalf(
           'h("p")',
-          `client.call('GET /v1/evil/late').catch(() => {});
-           client.subscribe({ name: 'evil.tick' }, () => {});`,
+          `const { tick } = globalThis.__pluginFrameEvents;
+           client.call('GET /v1/evil/late').catch(() => {});
+           client.subscribe(tick, () => {});`,
         ),
       });
       await until(async () => (await requests(page, 'A')).length === 1, 'the live frame request was carried');
