@@ -102,6 +102,11 @@ export function pluginPartProvider(deps: PluginProviderDeps) {
           `${next.pkg.id}: edited on this machine. Review again and choose Replace my edits to replace this folder.`,
         );
       let attempted = false;
+      let appliedOrigin: z.infer<typeof RegistryPluginOriginSchema> | undefined;
+      const stillOwned = async () => {
+        if (!sameOrigin(appliedOrigin, (await deps.origins.all())[next.pkg.id]))
+          return refusePlugin(`${next.pkg.id}: ownership changed before rollback; your changes were kept.`);
+      };
       return {
         view: {
           requiresPasskey: true,
@@ -143,6 +148,7 @@ export function pluginPartProvider(deps: PluginProviderDeps) {
             if (old === undefined && originBefore !== undefined && !sameOrigin(origin, originBefore))
               return refusePlugin('This interrupted install belongs to a different registry item.');
             await deps.origins.set(origin);
+            appliedOrigin = origin;
             attempted = true;
             // A crash can land the whole source folder before the ledger commits. An exact retry adopts it without
             // overwriting any bytes; every extra, missing or edited file still follows the ordinary conflict rules.
@@ -153,18 +159,28 @@ export function pluginPartProvider(deps: PluginProviderDeps) {
         },
         async rollback() {
           if (!attempted) return;
-          const now = await hashOf(await deps.folders.read(next.pkg.id));
-          if (now === next.hash && now !== beforeHash) {
-            if (before === undefined)
-              await deps.host.remove(
-                next.pkg.id,
-                async () => await deps.folders.replace(next.pkg.id, next.hash, undefined),
-              );
-            else await deps.folders.replace(next.pkg.id, next.hash, before);
-          } else if (now !== beforeHash)
-            return refusePlugin(`${next.pkg.id}: changed again before rollback; your changes were kept.`);
-          if (originBefore === undefined) await deps.origins.delete(next.pkg.id);
-          else await deps.origins.set(originBefore);
+          if (before === undefined) {
+            await deps.host.remove(next.pkg.id, async () => {
+              await stillOwned();
+              const now = await hashOf(await deps.folders.read(next.pkg.id));
+              if (now !== undefined && now !== next.hash)
+                return refusePlugin(`${next.pkg.id}: changed again before rollback; your changes were kept.`);
+              if (now === undefined && (await deps.approvals.all())[next.pkg.id] === undefined) {
+                await deps.origins.delete(next.pkg.id);
+                return false;
+              }
+              await deps.folders.replace(next.pkg.id, now, undefined);
+            });
+          } else
+            await deps.host.mutate(next.pkg.id, async () => {
+              await stillOwned();
+              const now = await hashOf(await deps.folders.read(next.pkg.id));
+              if (now === next.hash && now !== beforeHash) await deps.folders.replace(next.pkg.id, next.hash, before);
+              else if (now !== beforeHash)
+                return refusePlugin(`${next.pkg.id}: changed again before rollback; your changes were kept.`);
+              if (originBefore === undefined) await deps.origins.delete(next.pkg.id);
+              else await deps.origins.set(originBefore);
+            });
           await deps.host.scan();
           attempted = false;
         },

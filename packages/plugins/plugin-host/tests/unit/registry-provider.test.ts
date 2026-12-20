@@ -58,6 +58,19 @@ test('adoption rechecks an approval made after preview and never acquires the lo
   await rig.host.stop();
 });
 
+test('rollback cannot reclaim an identical local folder after the owner removed its registry origin', async () => {
+  const rig = registryRig();
+  const operation = await rig.provider.prepare({ part: partOf(), target, previous: undefined });
+  await operation.apply({ provenance, bindings: {}, governance: undefined });
+  const original = rig.source.folders.get('standup')!;
+  await rig.host.remove('standup');
+  rig.source.folders.set('standup', original);
+  await expect(operation.rollback()).rejects.toThrow('ownership changed');
+  expect(rig.source.folders.get('standup')).toBe(original);
+  expect(await rig.origins.all()).toEqual({});
+  await rig.host.stop();
+});
+
 test('uninstall deletes the captured folder and keeps a new save during approval cleanup', async () => {
   const rig = registryRig();
   const receipt = await rig.install();
