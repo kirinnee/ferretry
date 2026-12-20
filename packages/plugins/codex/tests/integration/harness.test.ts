@@ -763,8 +763,8 @@ describe('the Codex harness: the channel a launch runs on', () => {
       const run = fakeRunner();
       await launch(protocol.harness, run.runner);
       if (name === 'resume') {
-        should(run.seen[0]?.spec.command).containEql('sandbox_workspace_write.writable_roots=["/work/override"]');
-        should(run.seen[0]?.spec.command).containEql('/work/shared');
+        should(run.seen[0]?.spec.command).containEql('-csandbox_workspace_write.writable_roots=["/work/override"]');
+        should(run.seen[0]?.spec.command).containEql('--add-dir=/work/shared');
         should(run.seen[0]?.spec.command).not.containEql('--remote');
         return;
       }
