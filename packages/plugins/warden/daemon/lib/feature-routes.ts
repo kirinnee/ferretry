@@ -23,11 +23,19 @@ export function composeWardenFeatures<Context, Port>(
 }
 
 /** Neither an existing route nor a feature route may win by declaration order. */
-export function mergeWardenRoutes(
-  base: Readonly<Record<string, RouteHandler>>,
-  contributed: Readonly<Record<string, RouteHandler>>,
-): Readonly<Record<string, RouteHandler>> {
+export function mergeWardenRoutes<
+  Base extends Readonly<Record<string, RouteHandler>>,
+  Added extends Readonly<Record<string, RouteHandler>>,
+  const Required extends readonly string[] = [],
+>(
+  base: Base,
+  contributed: Added,
+  required?: Required,
+): Base & Added & Readonly<Record<Required[number], RouteHandler>> {
   for (const key of Object.keys(contributed))
     if (Object.hasOwn(base, key)) throw new Error(`warden: both the subsystem and a feature serve route ${key}`);
-  return { ...base, ...contributed };
+  for (const key of required ?? [])
+    if (!Object.hasOwn(contributed, key) || typeof contributed[key] !== 'function')
+      throw new Error(`warden: no feature serves required route ${key}`);
+  return { ...base, ...contributed } as Base & Added & Readonly<Record<Required[number], RouteHandler>>;
 }

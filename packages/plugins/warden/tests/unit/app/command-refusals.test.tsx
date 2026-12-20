@@ -27,7 +27,7 @@ test('Activity keeps the masked refusal and Allow once together, sends only its 
         rows = rows.map(value => (value.id === id ? { ...value, state: 'allowed' as const } : value));
       },
     };
-  }) as WardenClientFactory;
+  }) as unknown as WardenClientFactory;
   const view = await mount(<CommandRefusals connection={connection} createClient={factory} />);
   try {
     expect(view.container.textContent).toContain('git push [masked]');
@@ -48,7 +48,7 @@ test('a refused permission shows its plain reason and leaves the refusal availab
     overruleCommand: async () => {
       throw new Error('That refusal expired.');
     },
-  })) as WardenClientFactory;
+  })) as unknown as WardenClientFactory;
   const view = await mount(<CommandRefusals connection={connection} createClient={factory} />);
   try {
     await interact(() => must(view.container.querySelector<HTMLButtonElement>('button'), 'Allow once').click());
@@ -59,7 +59,7 @@ test('a refused permission shows its plain reason and leaves the refusal availab
 });
 
 test('an old daemon with no refusal read keeps the section absent', async () => {
-  const factory = (async () => ({})) as WardenClientFactory;
+  const factory = (async () => ({})) as unknown as WardenClientFactory;
   const view = await mount(<CommandRefusals connection={connection} createClient={factory} />);
   try {
     expect(view.container.querySelector('section')).toBeNull();
@@ -73,7 +73,7 @@ test('an unreadable refusal list shows a read failure and offers no act', async 
     commandRefusals: async () => {
       throw new Error('unreadable');
     },
-  })) as WardenClientFactory;
+  })) as unknown as WardenClientFactory;
   const view = await mount(<CommandRefusals connection={connection} createClient={factory} />);
   try {
     expect(view.container.textContent).toContain('could not be refreshed');

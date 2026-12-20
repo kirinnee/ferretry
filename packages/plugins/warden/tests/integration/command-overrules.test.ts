@@ -94,7 +94,7 @@ test('a refused ordinary mailbox note leaves the single saved permission, and a 
 const call = (credential: CallContext['credential'], body: unknown = {}, actor = 'admin-ui'): CallContext => ({
   credential,
   actor: actor as CallContext['actor'],
-  params: {},
+  params: new Map(),
   request: { text: async () => JSON.stringify(body) } as CallContext['request'],
 });
 const owner = { kind: 'authenticated', tokenClass: 'admin' } as const;
