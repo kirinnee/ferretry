@@ -47,7 +47,7 @@ this page, which is still how a message reaches the pane.
 - **Ready** — the deliverer types the next message as soon as the agent's input box is EMPTY, mid-turn
   included (the harness queues it itself). It holds only for a draft in the box, a question, dialog or
   permission form on screen, a session still launching, or a pane it cannot read, and says which as the
-  `waitReason` (`waitReasonOf`). A stopped session is not held: the send path revives it. A "draft" that is
+  `waitReason` (`waitReasonOf`). A stopped session is not held: only the owner's own new send starts it; every other message is refused and goes back to its sender (see [A stop stays stopped](#a-stop-stays-stopped)). A "draft" that is
   a send of this session's OWN, typed by the daemon and never submitted, is not a person's: the deliverer has
   the send path finish it (`clearOwnDraft`) and goes on, or — when the Enter does not take — names it as the
   message's `waitBehind` ([below](#b144-a-ferret-idle-behind-its-own-unsent-message)).
@@ -224,11 +224,9 @@ interrupt, which go at once.
   message goes alone and first. If ANY ferret message is due, EVERY pending ferret message goes with it, in
   acceptance order, up to `batchMax` (20; the rest follow as their own delivery).
 - **Hold** — `enqueue` stamps `holdUntil` on a held message; the answer to `fy send` says so
-  (`heldUntil`) and the CLI prints "held until …; do not resend". An FYI-only batch is never delivered to a
-  STOPPED session (an FYI must not revive a ferret); it waits as `stopped` until a blocker or action
-  arrives or the session runs. That is judged on the WHOLE pending queue: once a blocker or action is
-  waiting behind any number of FYIs, they drain in order (a capped batch of FYIs included) so its turn
-  comes. FYIs alone never hold back a daemon message.
+  (`heldUntil`) and the CLI prints "held until …; do not resend". A STOPPED session holds nothing: no
+  ferret's or daemon's message waits on a ferret that will not run, so each goes alone, in order, is refused
+  at the typing send and goes back to its sender (see [A stop stays stopped](#a-stop-stays-stopped)).
 - **One turn, one record** — the members are all moved to `typing` on disk, each carrying the batch id, BEFORE
   anything is typed; the send ledger gets ONE record, under the oldest member's id. `deliveredAs` on every
   member names that id, so a member's ticks and `GET …/sends/:id` come from the batch's record
@@ -566,13 +564,26 @@ Claude's queue does not draw them (fixture`claude-2.1.281-busy-queued-overflow.t
 An `unaccounted` send's notice to an agent sender says it **could not be confirmed** and may still have
 landed — not that it "did not reach" the recipient, which invited the sender to send the copy itself.
 
+## A stop stays stopped
+
+A stopped ferret is started again only by the owner: their own new send to it, or `fy resume`. **No other message
+ever starts it** — a ferret's, the Warden's, a daemon notice, Agenda's, loops', a monitor's wake, and any message that
+waited in the queue and found the ferret stopped, whoever stopped it and whether it ended on its own (`signal done`,
+failed) or was stopped. The refusal and its remedy, one fact owned by
+[ferret-causes.md](ferret-causes.md#your-stop-sticks), are:
+
+- The message is refused before anything is typed or kept; a queued one stays `failed`, and **each ferret that sent
+  one is told once per message** (`send-stopped:<ferret>:<send id>`; a coalesced batch tells every sender of its parts).
+- A ferret is told how to start the recipient: `fy resume <id> "<message>"` (a lead for its own helpers), or to ask
+  the owner. A stop the owner made holds until the owner starts the ferret, and `fy resume` says so.
+
 ## A message a revive carried
 
-A send to a session whose harness has exited (an auto ferret that finished its task) becomes the first
+The owner's own send to a session whose harness has exited (a ferret that finished or was stopped) becomes the first
 turn of a **revive**: the message is written to the new turn file and the relaunched pane is typed a
 POINTER at it, so the transcript records the pointer — not the message — as what the user said.
 
-The incident: two peer messages to finished sub-ferrets were revived, read and acted on within seconds,
+The incident (from when a peer's message could still revive; only the owner's now): two peer messages to finished sub-ferrets were revived, read and acted on within seconds,
 and both senders were told "did not reach it … (not delivered) after 1 attempt(s)" at 15 s. The ledger
 kept only the message, so the tracker looked for text no transcript would ever hold; at the deadline it
 found nothing, could not re-type a revive, and settled `timed_out`.
@@ -588,7 +599,7 @@ found nothing, could not re-type a revive, and settled `timed_out`.
   again and never proven absent — the agent may have read the file and even finished. A pointer still
   visibly typed or queued waits; otherwise it settles `unaccounted` with reason `revive_unconfirmed`
   (`blocked_by_prompt` when a dialog is on screen), stays watched, and a pointer that turns up later
-  still proves it delivered. Its agent sender is told it was handed over as the relaunch's first turn
+  still proves it delivered. An agent sender (a revive of the past) is told it was handed over as the relaunch's first turn
   and most likely landed, and not to send it again unless the recipient stays silent.
 
 ## Never typing onto unsent text — and never typing twice
@@ -678,7 +689,7 @@ ferret's or the daemon's is withdrawn with `SendNotReady`, a released held messa
 never-typed re-attempt takes the harness's own queue once when the idle write answers busy (see
 [a retry reaches the queue](#a-retry-that-never-reached-a-prompt-takes-the-queue-once)). A pane
 that went away during the wait is the exception: nothing is kept for the tracker, the send is withdrawn (a
-released one goes back to held), and the next send revives the session.
+released one goes back to held), and the owner's next send, or `fy resume`, starts the session.
 
 A send first reads the composer. If it already holds input, **nothing is typed onto it**. What happens
 next depends on whose text it is.
@@ -1118,8 +1129,8 @@ went", so `send()` threw before it told the tracker. The deliverer saw a ledger 
      as `busy`, `dialog` or `stopped`, so its sender sees why;
    - a person's send, and a held message released into a live session, is kept open and `untyped` for the
      tracker (back on hold, the held message would wait for a revive a live session never gets);
-   - a pane that went away is withdrawn instead (a released message goes back to held), so the next send
-     revives the session;
+   - a pane that went away is withdrawn instead (a released message goes back to held), and only the owner's
+     next send, or `fy resume`, starts the session;
    - a re-attempt puts its record back and is withheld (`busy`), unless it is a never-typed send at an idle write that
      answered `busy` (below).
 

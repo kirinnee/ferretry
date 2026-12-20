@@ -14,12 +14,13 @@ import { kernelFolders } from './adapters/folders.ts';
 import { kernelStore } from './adapters/store.ts';
 import { type FileIndexDeps, filesRoutes } from './features/files/index.ts';
 import type { FerretChange } from './features/files/refresh.ts';
-import { afterMove } from './features/folders/moved.ts';
+import { afterMove, MoveConfirmations } from './features/folders/moved.ts';
 import { absentWhileUnbound } from './features/files/unbound.ts';
 import { foldersRoutes } from './features/folders/index.ts';
 import { ProjectJobs } from './features/jobs/index.ts';
 import { jobRoute } from './features/jobs/routes.ts';
-import { reposRoutes } from './features/repos/index.ts';
+import { machineScan, reposRoutes } from './features/repos/index.ts';
+import { rescanJob } from './features/repos/boot-rescan.ts';
 import { sshHostOf } from './features/repos/ssh-alias.ts';
 import { repoOrderRoute } from './features/repos/order.ts';
 import { SUGGESTIONS_SCAN_JOB, suggestionsFeature, type SuggestionsWalk } from './features/suggestions/index.ts';
@@ -51,6 +52,7 @@ export const implementProjects = (
   implementDaemon(manifest, {
     build: ({ kernel, uses }) => {
       const machine = folders ?? kernelFolders(kernel);
+      const confirmations = new MoveConfirmations();
       const registry = new ProjectRegistry({
         store: kernelStore(kernel.state),
         folders: machine,
@@ -69,7 +71,13 @@ export const implementProjects = (
         // A repeat registration announces nothing new (idempotent) but the folder was named again: its held index is stale.
         reregistered: id => files.refresh.registered(id),
         // A moved project: the held index and the suggestion scan are refreshed, and Ferrets' worktree records follow the folder.
-        moved: afterMove({ refresh: () => files.refresh, kernel, ferrets: () => uses.ferrets.current() }),
+        moved: afterMove({
+          confirmations,
+          refresh: () => files.refresh,
+          kernel,
+          ferrets: () => uses.ferrets.current(),
+          isFolder: folder => machine.isDirectory(folder),
+        }),
       });
       // A project's settings file moved (an edit, a removal): a copy of it follows. A file that goes with its project says so once, by `projects.removed`.
       kernel.config.watch(PROJECT_SETTINGS_CONFIG, () => {
@@ -85,6 +93,8 @@ export const implementProjects = (
       );
       // Deleting a project takes its worktrees first and the record last, so the pair of routes share one service.
       const removal = new ProjectRemoval({ registry, ferrets: () => ferretsPort() });
+      // Projects set up before a repository row held every clone and git directory get them once at boot, not when a list is opened.
+      rescanJob(kernel, registry, repoScan ?? machineScan(kernel, machine), id => files.refresh.registered(id));
       const jobs = new ProjectJobs({ clock: kernel.clock, newId: () => crypto.randomUUID() });
       const files = filesRoutes(kernel, registry, fileIndex, async ferret => {
         // Read through `absentWhileUnbound`: a `ferrets.changed` announced as the daemon comes up lands while the kernel
@@ -113,7 +123,7 @@ export const implementProjects = (
           'GET /v1/projects/:id/removal': removalPreviewRoute(removal),
           'DELETE /v1/projects/:id': removeRoute(removal, audited),
           ...foldersRoutes(kernel, machine),
-          ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs),
+          ...reposRoutes(kernel, registry, machine, repoScan, id => files.refresh.registered(id), jobs, confirmations),
           'PUT /v1/projects/:id/repo-order': repoOrderRoute(registry, (id, repos) =>
             kernel.config.write(PROJECT_SETTINGS_CONFIG, id, { patch: { repos } }),
           ),
@@ -138,7 +148,12 @@ export const implementProjects = (
         hooks: {
           // A new ferret in an archived project is refused with the way to unarchive it; a resume is not a new ferret.
           // A damaged projects file refuses the start with a sentence that names the file and the fix.
-          'start.decide': async input => await startDecision(() => registry.list(), input),
+          'start.decide': async input =>
+            await startDecision(
+              () => registry.list(),
+              input,
+              folder => machine.gitCommonDirectory(folder),
+            ),
           'launch.roots:projects': launchRoots(registry, id =>
             kernel.config.collection(PROJECT_SETTINGS_CONFIG).get(id),
           ),

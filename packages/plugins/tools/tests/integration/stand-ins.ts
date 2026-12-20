@@ -2,6 +2,8 @@
  * The two core plugins Tools needs, as stand-ins for a real kernel host: Ferrets (who works in which folder, and the launch
  * hook) and the Vault (an in-memory store, its masking and the handle the kernel opens). Fake values only.
  */
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { StubAsksV2Store } from '@ferretry/core-asks/contract/v2/testing';
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { VaultPort, type SecretName } from '@ferretry/core-vault/contract';
@@ -56,4 +58,19 @@ export function vaultStandIn(vault: FakeVault, masked: ReadonlyMap<SecretName, s
       },
     }),
   });
+}
+
+const asksManifest = definePlugin({
+  id: 'asks',
+  title: 'Asks',
+  version: '5.0.0',
+  api: 5,
+  core: true,
+  kinds: [],
+  provides: { asks: AsksPortV2 },
+});
+
+/** The owner's agenda (the stub store the contract ships): what Tools raises, and the owner's answer, are real calls on it. */
+export function asksStandIn(store: StubAsksV2Store) {
+  return implementDaemon(asksManifest, { build: () => ({ provides: { asks: store.view('tools') } }) });
 }
