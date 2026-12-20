@@ -518,6 +518,7 @@ describe('one ferret, one thing at a time', () => {
       ...world.ports,
       ledger: {
         all: world.ports.ledger.all,
+        live: world.ports.ledger.live,
         put: async (ferret, entry) => {
           if (fails-- > 0) throw new Error('disk full');
           await put(ferret, entry);
