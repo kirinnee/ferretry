@@ -27,10 +27,10 @@ export const PAGE_GAP_MS = 100;
 export const REFUSED_WAIT_MS = 15 * 60_000;
 /** After a read that could not reach the registry, it is not asked again for this long. */
 export const FAILED_WAIT_MS = 5 * 60_000;
-export const MAX_RETRY_AFTER_MS = 6 * 60 * 60_000;
-export const PAGE_TIMEOUT_MS = 20_000;
+const MAX_RETRY_AFTER_MS = 6 * 60 * 60_000;
+const PAGE_TIMEOUT_MS = 20_000;
 /** One page is about 90 KB; a page past this is not the registry's. */
-export const MAX_PAGE_BYTES = 2 * 1024 * 1024;
+const MAX_PAGE_BYTES = 2 * 1024 * 1024;
 /** More than this many pages of changes is not "a few changes": read the whole list instead. */
 export const MAX_CHANGE_PAGES = 50;
 /** Rows handed to Find per call when they come from the kept rows. */
@@ -55,7 +55,7 @@ export interface McpRegistryListDeps {
 }
 
 /** A read that did not work, in a sentence Find may show beside the list. */
-export class McpRegistryReadFailed extends Error {}
+class McpRegistryReadFailed extends Error {}
 
 const entryOf = ([name, description, version]: McpRegistryCachedRow): RegistryFindEntry => ({
   key: name,

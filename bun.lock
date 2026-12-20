@@ -927,11 +927,13 @@
       "name": "@ferretry/plugin-registry-mcp",
       "version": "5.0.0",
       "dependencies": {
-        "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-registry": "workspace:*",
         "@ferretry/std": "workspace:*",
         "zod": "4.4.3",
+      },
+      "devDependencies": {
+        "@ferretry/core-gate": "workspace:*",
       },
     },
     "packages/plugins/relocate": {

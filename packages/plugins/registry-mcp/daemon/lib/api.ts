@@ -27,7 +27,7 @@ const PageSchema = z.object({
 });
 
 /** One server of a page: kept (`row`) or gone (`name`: deleted or deprecated, so it leaves the list). */
-export type McpRegistryChange =
+type McpRegistryChange =
   | { readonly kind: 'row'; readonly row: McpRegistryCachedRow }
   | { readonly kind: 'gone'; readonly name: string };
 

@@ -48,7 +48,7 @@ function standInFind(seen: {
       });
       return {};
     },
-  } as never);
+  });
 }
 
 async function host(options: { standing?: () => CallStanding; fetched?: string[] } = {}) {

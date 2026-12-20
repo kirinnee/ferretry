@@ -12,7 +12,7 @@ const BODY_LIMIT = { maxBytes: 1024 } as const;
 export function registryMcpRoutes(switchPort: McpRegistrySwitchPort) {
   const view = (): McpRegistryAdded => ({ added: switchPort.added() });
   return {
-    'GET /v1/registry-mcp': () => jsonResponse(view()),
+    'GET /v1/registry-mcp': async () => await Promise.resolve(jsonResponse(view())),
 
     /** Adding a public list makes this machine read an outside host. The manifest asks a person (never a ferret) and `sharing.use`, as for any registry. */
     'PUT /v1/registry-mcp/added': async (call: CallContext) => {
