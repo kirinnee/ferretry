@@ -3,6 +3,7 @@ import type { FerretId, FerretsApi, FerretSummary } from '@ferretry/core-ferrets
 import { ApiError } from '@ferretry/kernel/contract';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import { isSupportedHarnessKey, RuntimeIdSchema, type RuntimesApi } from '@ferretry/plugin-runtimes/contract';
+import { ferretReach } from '@ferretry/plugin-usage/contract';
 import {
   DEFAULT_ROUTING_FILE,
   type FerretPackPatchResult,
@@ -239,7 +240,10 @@ export default implementDaemon(manifest, {
     const table = async (ferret: string, caller?: string): Promise<PackTable | undefined> => {
       const root = await rootOf(ferret, caller);
       if (root === undefined) return undefined;
-      return await tableRead(root.id, async () => {
+      // Two readers share a read under way only when they may read the same things: the asked ferret's pack is shared by
+      // callers of one identity (a person, or one ferret), because what each may see of a member's spend is theirs alone.
+      const reach = ferretReach(caller, (from, member) => ferrets().mayTouch(from as FerretId, member as FerretId));
+      return await tableRead(`${root.id}\u0000${caller === undefined ? '*' : `ferret:${caller}`}`, async () => {
         const api = ferrets();
         return await readPackTable({
           root,
@@ -249,6 +253,7 @@ export default implementDaemon(manifest, {
           model: async id => await api.displayModel?.(id as FerretId),
           figures,
           spend,
+          mayReadSpend: reach,
           nowMs: kernel.clock.nowMs(),
         });
       });

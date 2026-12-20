@@ -3,7 +3,9 @@
  * `GET /v1/ferrets/:ferretId/pack/events` answers the state-changes log. Real route, real table, Ferrets' in-memory stand-in.
  */
 import { describe, expect, test } from 'bun:test';
+import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { ferretStanding, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { testHost } from '@ferretry/kernel/testing';
 import type { SessionSpend } from '@ferretry/plugin-usage/contract';
 import { fakeUsage } from '@ferretry/plugin-usage/contract/testing';
@@ -252,6 +254,99 @@ describe('a pack of 60 live and 300 ended ferrets, two viewers', () => {
       expect(asked.length).toBeGreaterThanOrEqual(1);
       expect(asked.length).toBeLessThanOrEqual(2);
       expect(asked.every(count => count === 361)).toBe(true);
+    } finally {
+      await h.stop();
+    }
+  });
+});
+
+/** The ferret a request's `x-test-ferret` header names, else the owner: the stand-in for who Gate admitted. */
+const admitted = () =>
+  new StandInAdmission(request => {
+    const named = request.headers.get('x-test-ferret');
+    return named === undefined ? ownerStanding() : ferretStanding(named as FerretId);
+  });
+const asFerret = (id: string) => ({ headers: { 'x-test-ferret': id } });
+
+describe('a caller reads the spend of the members it may read, and no others', () => {
+  /** Usage that records which sessions it was asked for, and holds its answer until `release` when asked to. */
+  function holdingUsage() {
+    const asked: string[][] = [];
+    let release: () => void = () => {};
+    const held = new Promise<void>(done => {
+      release = done;
+    });
+    const base = usage();
+    return {
+      asked,
+      release: () => release(),
+      port: {
+        ...base,
+        sessionSpend: async (sessions: readonly string[]) => {
+          asked.push([...sessions]);
+          await held;
+          return await base.sessionSpend(sessions);
+        },
+      },
+    };
+  }
+
+  test('a ferret in the pack sees its own and its helpers’ spend; the owner sees all, at the same time', async () => {
+    const held = holdingUsage();
+    const h = await testHost({
+      plugins: [daemon],
+      gate: admitted(),
+      fakes: { ferrets: pack() },
+      uses: { usage: held.port },
+    });
+    try {
+      // The owner asks first and is held; the helper asks while that read is still under way.
+      const person = h.request('GET', '/v1/ferrets/lead/pack');
+      const helper = h.request('GET', '/v1/ferrets/lead/pack', asFerret('tobi'));
+      await Bun.sleep(20);
+      held.release();
+      const [ownerTable, helperTable] = [
+        PackTableSchema.parse((await person).json()),
+        PackTableSchema.parse((await helper).json()),
+      ];
+      const spendOf = (table: typeof ownerTable, name: string) =>
+        [table.self, ...table.rows].find(row => row?.name === name);
+      for (const name of ['lead', 'tobi', 'odo', 'ines'])
+        expect(spendOf(ownerTable, name)?.spendHidden).toBeUndefined();
+      expect(spendOf(ownerTable, 'odo')?.spend?.costUsd).toBe(0.7);
+      // tobi touches itself and ines (its helper); it does not touch its lead or its sibling.
+      expect(spendOf(helperTable, 'tobi')?.spend?.costUsd).toBe(1.5);
+      expect(spendOf(helperTable, 'ines')?.spendWhy).toBe('Its transcript is gone.');
+      for (const name of ['lead', 'odo']) {
+        const row = spendOf(helperTable, name);
+        expect(row?.spend).toBeUndefined();
+        expect(row?.spendHidden).toBe(true);
+        expect(row?.spendWhy).toBe('Not shown to this device.');
+      }
+      // Usage was asked for the whole pack once (the owner) and for the helper's two only: never for the two it may not read.
+      const asked = held.asked.map(sessions => [...sessions].sort().join(','));
+      expect(asked.sort()).toEqual(['ines,lead,odo,tobi', 'ines,tobi']);
+    } finally {
+      await h.stop();
+    }
+  });
+
+  test('two callers with the same identity still share one read', async () => {
+    const held = holdingUsage();
+    const h = await testHost({
+      plugins: [daemon],
+      gate: admitted(),
+      fakes: { ferrets: pack() },
+      uses: { usage: held.port },
+    });
+    try {
+      const first = h.request('GET', '/v1/ferrets/lead/pack');
+      const second = h.request('GET', '/v1/ferrets/lead/pack');
+      await Bun.sleep(20);
+      held.release();
+      expect((await first).status).toBe(200);
+      expect((await second).status).toBe(200);
+      expect(held.asked).toHaveLength(1);
     } finally {
       await h.stop();
     }

@@ -10,6 +10,7 @@ import {
   formatTotalCost,
   heldBack,
   type PackTotals,
+  hiddenNote,
   totalIsFloor,
 } from '../../lib/pack-model.ts';
 import { Button } from '../../ui.ts';
@@ -30,6 +31,7 @@ export function missingReasons(members: readonly Member[]): readonly string[] {
     named.set(sentence, [...(named.get(sentence) ?? []), name]);
   };
   for (const member of members) {
+    if (member.spendHidden === true) continue;
     const spend = member.spend;
     if (spend?.costUsd === undefined)
       say(spend?.costWhy ?? member.spendWhy ?? 'No cost was read for this ferret.', member.name);
@@ -221,8 +223,9 @@ export function PackLedger({
           </tr>
         </tfoot>
       </table>
-      {totalIsFloor(totals) || totals.unmeasured > 0 || totals.running > 0 ? (
+      {totalIsFloor(totals) || totals.unmeasured > 0 || totals.running > 0 || totals.hidden > 0 ? (
         <div className="fy-pk-note" data-pack-ledger-note="">
+          {totals.hidden > 0 ? <span data-pack-hidden="">{hiddenNote(totals)}. </span> : null}
           {totalIsFloor(totals) || totals.unmeasured > 0 ? (
             <span>
               {totalIsFloor(totals)

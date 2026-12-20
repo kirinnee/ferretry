@@ -12,7 +12,7 @@ import {
   spendOf,
   unreadWhy,
 } from '../../../daemon/lib/figures.ts';
-import { PACK_TABLE_LIMITS, readPackTable } from '../../../daemon/lib/table.ts';
+import { PACK_TABLE_LIMITS, readPackTable, SPEND_HIDDEN_WHY } from '../../../daemon/lib/table.ts';
 
 const NOW = Date.parse('2026-10-22T12:00:00.000Z');
 const at = (minutesAgo: number): Instant => new Date(NOW - minutesAgo * 60_000).toISOString() as Instant;
@@ -282,5 +282,68 @@ describe('a pack of 60 live and 300 ended ferrets', () => {
       nowMs: NOW,
     });
     should(table.rows[0]?.contextWhy).match(/Not read/u);
+  });
+});
+
+describe('spend is shown only for the members the caller may read', () => {
+  const lead = ferretOf('lead');
+  function ferretOf(id: string): FerretSummary {
+    return {
+      id: id as FerretSummary['id'],
+      name: id,
+      role: 'helper',
+      harness: 'claude-code',
+      runner: 'tmux',
+      folder: '/work',
+      state: 'working',
+      createdAt: at(300),
+      stateAt: at(5),
+      ...(id === 'lead' ? {} : { parent: 'lead' as FerretSummary['parent'] }),
+    };
+  }
+  const base = {
+    root: lead,
+    ferrets: [lead, ferretOf('mine'), ferretOf('theirs')],
+    sitrep: async () => undefined,
+    redact: async (texts: readonly string[]) => texts,
+    nowMs: NOW,
+  };
+
+  it('should never ask Usage for a member the caller may not read, and send no number for it', async () => {
+    const asked: string[][] = [];
+    const table = await readPackTable({
+      ...base,
+      mayReadSpend: id => id === 'mine',
+      spend: async ids => {
+        asked.push([...ids]);
+        return new Map(ids.map(id => [id, read()] as const));
+      },
+    });
+    PackTableSchema.parse(table);
+    should(asked).eql([['mine']]);
+    const theirs = table.rows.find(row => row.id === 'theirs');
+    should(theirs?.spend).be.undefined();
+    should(theirs?.spendHidden).equal(true);
+    should(theirs?.spendWhy).equal(SPEND_HIDDEN_WHY);
+    should(table.self?.spendHidden).equal(true);
+    should(table.rows.find(row => row.id === 'mine')?.spend?.costUsd).equal(1.25);
+    should(table.rows.find(row => row.id === 'mine')?.spendHidden).be.undefined();
+  });
+  it('should not call Usage at all when the caller may read none of the pack', async () => {
+    let calls = 0;
+    const table = await readPackTable({
+      ...base,
+      mayReadSpend: () => false,
+      spend: async () => {
+        calls += 1;
+        return new Map();
+      },
+    });
+    should(calls).equal(0);
+    should(table.rows.every(row => row.spendHidden === true && row.spend === undefined)).be.true();
+  });
+  it('should read every member when no rule is given (a person’s table)', async () => {
+    const table = await readPackTable({ ...base, spend: async ids => new Map(ids.map(id => [id, read()] as const)) });
+    should(table.rows.every(row => row.spend !== undefined && row.spendHidden === undefined)).be.true();
   });
 });

@@ -135,6 +135,8 @@ export interface PackTotals {
   readonly partials: number;
   /** Members with no token reading at all. */
   readonly unmeasured: number;
+  /** Members whose spend this device may not read: no number came for them, and the totals leave them out. */
+  readonly hidden: number;
 }
 
 export function totalsOf(members: readonly Member[]): PackTotals {
@@ -155,6 +157,7 @@ export function totalsOf(members: readonly Member[]): PackTotals {
     running: 0,
     partials: 0,
     unmeasured: 0,
+    hidden: 0,
   };
   for (const member of members) {
     const tone = toneOf(member);
@@ -163,6 +166,10 @@ export function totalsOf(members: readonly Member[]): PackTotals {
     else if (tone === 'idle') totals.idle += 1;
     else if (tone === 'done') totals.done += 1;
     else totals.starting += 1;
+    if (member.spendHidden === true) {
+      totals.hidden += 1;
+      continue;
+    }
     const spend = member.spend;
     if (spend === undefined) {
       totals.unmeasured += 1;
@@ -189,6 +196,12 @@ export const totalIsFloor = (totals: PackTotals): boolean => totals.unpriced > 0
 /** The pack's total with its mark: `≥` when it is a floor, `~` while any ferret is still at work, else plain. */
 export const formatTotalCost = (totals: PackTotals): string =>
   `${totalIsFloor(totals) ? '≥' : totals.running > 0 ? '~' : ''}${formatCost(totals.costUsd)}`;
+
+/** What a total says when some members' spend was not sent to this device: they are in the count and not in the sum. */
+export const hiddenNote = (totals: PackTotals): string | undefined =>
+  totals.hidden === 0
+    ? undefined
+    : `${totals.hidden === 1 ? '1 ferret is' : `${totals.hidden} ferrets are`} not shown to this device and left out of this total`;
 
 /** The pack as one table in tree order: the asked ferret first, then its rows. */
 export const membersOf = (table: PackTable): readonly Member[] =>

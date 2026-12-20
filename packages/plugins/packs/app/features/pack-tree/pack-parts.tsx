@@ -66,6 +66,13 @@ export function Cost({ member }: { readonly member: Member }) {
       </span>
     );
   }
+  if (member.spendHidden === true)
+    return (
+      <span className="fy-pk-na" data-cost-hidden="" title={member.spendWhy}>
+        <span aria-hidden="true">not shown</span>
+        <span className="sr-only">{member.spendWhy ?? 'Not shown to this device.'}</span>
+      </span>
+    );
   const why = spend?.costWhy ?? member.spendWhy ?? 'No cost was read for this ferret.';
   return (
     <span className="fy-pk-na" title={why}>

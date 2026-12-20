@@ -10,7 +10,7 @@ import {
 } from '@ferretry/kernel/contract';
 import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { milliseconds } from '@ferretry/std';
-import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema } from '../../contract/index.ts';
+import { type AnalyticsPricingRate, type SessionSpend, ContextScopeSchema, ferretReach } from '../../contract/index.ts';
 import { CONTEXT_LIMITS, ContextAnalyzer } from '../lib/context/analyzer.ts';
 import { FoldReads, type FoldReadsDeps } from '../lib/context/fold-reads.ts';
 import { SessionSpendReader } from '../lib/context/session-spend.ts';
@@ -34,7 +34,7 @@ export function contextHandler(
     const scope = ContextScopeSchema.safeParse(queryValue(call.request, 'scope') ?? 'pack');
     if (!scope.success) throw new ApiError(400, 'scope is "pack" or "self"', 'invalid_query');
     const caller = ferretOf(call);
-    const mayRead = (ferret: string): boolean => caller === undefined || ferrets.mayTouch(caller, ferret as FerretId);
+    const mayRead = ferretReach(caller, (from, ferret) => ferrets.mayTouch(from as FerretId, ferret as FerretId));
     if (!mayRead(id)) throw new ApiError(403, 'a ferret reads the context of its own lineage only', 'forbidden');
     return jsonResponse(
       await analyzer.analyze(id as FerretId, scope.data, { fresh: queryValue(call.request, 'fresh') === '1', mayRead }),

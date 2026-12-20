@@ -7,6 +7,7 @@ import {
   formatCost,
   formatTokens,
   heldBack,
+  hiddenNote,
   MANY_MEMBERS,
   membersOf,
   percentOf,
@@ -21,7 +22,18 @@ import {
   treeOf,
   visibleMembers,
 } from '../../../../app/lib/pack-model.ts';
-import { bigPack, INES, instantAgo, MARA, mockupPack, ODO, PACK_NOW, TOBI, WREN } from '../../support/pack-fixtures.ts';
+import {
+  bigPack,
+  hiddenPack,
+  INES,
+  instantAgo,
+  MARA,
+  mockupPack,
+  ODO,
+  PACK_NOW,
+  TOBI,
+  WREN,
+} from '../../support/pack-fixtures.ts';
 
 describe('the words and figures', () => {
   it('names each state the way Info › Sub-ferrets does', () => {
@@ -91,6 +103,19 @@ describe('totals', () => {
       { ...TOBI, ferretState: 'starting' },
     ]);
     expect(partial).toMatchObject({ unmeasured: 1, unpriced: 2, starting: 1 });
+  });
+});
+
+describe('members whose spend this device may not read', () => {
+  it('counts them as ferrets, leaves them out of every sum, and says so', () => {
+    const totals = totalsOf(membersOf(hiddenPack()));
+    expect(totals).toMatchObject({ members: 5, hidden: 3, unmeasured: 0, unpriced: 0, floors: 0 });
+    expect(totals.costUsd).toBeCloseTo(TOBI.spend!.costUsd! + INES.spend!.costUsd!, 5);
+    expect(hiddenNote(totals)).toBe('3 ferrets are not shown to this device and left out of this total');
+    expect(hiddenNote(totalsOf([{ ...WREN, spend: undefined, spendHidden: true }]))).toBe(
+      '1 ferret is not shown to this device and left out of this total',
+    );
+    expect(hiddenNote(totalsOf(membersOf(mockupPack())))).toBeUndefined();
   });
 });
 

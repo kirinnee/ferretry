@@ -4,6 +4,7 @@ import type { PackEvents, PackRow, PackTable } from '../../../../contract/index.
 import { type Mounted, mount } from '../../support/dom.ts';
 import {
   bigPack,
+  hiddenPack,
   INES,
   MARA,
   mockupEvents,
@@ -561,6 +562,24 @@ describe('the Pack panel', () => {
     expect(view.container.querySelector('[data-pack-panel]')?.getAttribute('data-layout')).toBe('wide');
     expect(view.container.querySelectorAll('[data-pack-node]')).toHaveLength(5);
     expect(view.container.querySelector('[data-pack-list]')).toBeNull();
+  });
+  it('says in the summary and the ledger which ferrets are not shown to this device, and keeps them out of the total', async () => {
+    const Panel = draw(createPanel(client(hiddenPack()) as never));
+    view = await mount(<Panel subject="f-tobi" />);
+    await settle();
+    const summary = view.container.querySelector('[data-pack-summary]')?.textContent ?? '';
+    expect(summary).toContain('5 ferrets');
+    expect(summary).toContain('3 ferrets are not shown to this device and left out of this total');
+    expect(summary).toContain('~$7.37');
+    expect(view.container.querySelector('[data-pack-ledger-note] [data-pack-hidden]')?.textContent).toContain(
+      '3 ferrets are not shown to this device',
+    );
+    const lead = view.container.querySelector('[data-pack-row="f-mara"] [data-cost-hidden]');
+    expect(lead?.textContent).toContain('not shown');
+    expect(lead?.getAttribute('title')).toBe('Not shown to this device.');
+    expect(view.container.querySelector('[data-pack-row="f-tobi"] [data-cost-hidden]')).toBeNull();
+    // They are not "no price yet" either: nothing in the notes calls them unpriced.
+    expect(view.container.querySelector('[data-pack-ledger-note]')?.textContent).not.toContain('no complete price');
   });
   it('reads again every ten seconds, with two reads and never one per ferret', async () => {
     const fake = client(mockupPack());

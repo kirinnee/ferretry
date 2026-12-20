@@ -17,6 +17,7 @@ import {
   defaultHideEnded,
   depthsOf,
   formatTotalCost,
+  hiddenNote,
   MANY_MEMBERS,
   membersOf,
   totalIsFloor,
@@ -157,6 +158,12 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
                 <b>{formatTotalCost(totals)}</b> so far
                 {totalIsFloor(totals) ? (
                   <span className="fy-pk-floor"> · {totals.unpriced + totals.floors} not fully priced</span>
+                ) : null}
+                {totals.hidden > 0 ? (
+                  <span className="fy-pk-floor" data-pack-hidden="">
+                    {' '}
+                    · {hiddenNote(totals)}
+                  </span>
                 ) : null}
               </span>
               <span className="fy-pk-counts" data-pack-counts="">

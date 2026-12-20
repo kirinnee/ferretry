@@ -266,3 +266,15 @@ export const crowdedPack = (): PackTable => {
     );
   return { ...base, self: MARA, rows };
 };
+
+/** What a helper (not the lead) is sent: the lead's and its siblings' spend is not for this caller, so no number came for them. */
+export const hiddenPack = (): PackTable => ({
+  ...base,
+  self: { ...without(MARA), spendWhy: 'Not shown to this device.', spendHidden: true },
+  rows: [
+    TOBI,
+    INES,
+    { ...without(WREN), spendWhy: 'Not shown to this device.', spendHidden: true },
+    { ...without(ODO), spendWhy: 'Not shown to this device.', spendHidden: true },
+  ],
+});

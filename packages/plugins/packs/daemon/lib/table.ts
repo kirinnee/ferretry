@@ -186,6 +186,9 @@ export function prOf(lines: readonly SitrepLine[]): PackRow['pr'] {
   return lines.find(candidate => candidate.kind === 'card' && candidate.ref !== undefined)?.pr;
 }
 
+/** What a row says when the caller may not read that ferret's spend. */
+export const SPEND_HIDDEN_WHY = 'Not shown to this device.';
+
 /** The text shown in place of an excerpt that could not be masked. */
 export const EXCERPT_WITHHELD = '[excerpt withheld]';
 
@@ -254,6 +257,12 @@ export interface PackTableReads {
    * means it could not be asked, and every row says so.
    */
   spend?(ferrets: readonly string[]): Promise<ReadonlyMap<string, SessionSpend> | undefined>;
+  /**
+   * Whether the CALLER may read this member's spend (Usage's own per-ferret reach, `ferretReach`). Asking for the pack is
+   * not that permission. A member it refuses is never sent to Usage and its row carries no number, only
+   * {@link SPEND_HIDDEN_WHY}. Absent, every member is readable (a person's table).
+   */
+  mayReadSpend?(ferret: string): boolean;
   readonly nowMs: number;
   readonly endedWindowMs?: number;
 }
@@ -318,7 +327,11 @@ export async function readPackTable(
       return undefined;
     }
   });
-  const spends = await readSpends(reads, members);
+  const mayRead = (ferret: string): boolean => reads.mayReadSpend?.(ferret) ?? true;
+  const spends = await readSpends(
+    reads,
+    members.filter(({ ferret }) => mayRead(ferret.id)),
+  );
   let remaining = limits.textBytes;
   const candidates = members.map((member, index) => {
     if (!eligible.has(index)) return undefined;
@@ -338,7 +351,9 @@ export async function readPackTable(
     const pr = prOf(lines);
     const last = lasts[index];
     const measured = figures[index];
-    const spent = spendOf(spends.found?.get(ferret.id), spends.why);
+    const spent = mayRead(ferret.id)
+      ? spendOf(spends.found?.get(ferret.id), spends.why)
+      : { spendWhy: SPEND_HIDDEN_WHY, spendHidden: true as const };
     return {
       id: ferret.id,
       name: ferret.name,
@@ -371,6 +386,7 @@ async function readSpends(
 ): Promise<{ readonly found?: ReadonlyMap<string, SessionSpend>; readonly why: string }> {
   if (reads.spend === undefined) return { why: 'Usage is off, so no spend is read.' };
   try {
+    if (members.length === 0) return { why: 'Usage gave no reading for this ferret.' };
     const found = await reads.spend(members.map(({ ferret }) => ferret.id));
     return found === undefined
       ? { why: 'Usage is off, so no spend is read.' }

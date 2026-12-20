@@ -111,6 +111,8 @@ export const PackRowSchema = z.strictObject({
   spend: PackSpendSchema.optional(),
   /** One plain sentence on why `spend` is absent (never read, or its harness cannot be asked). */
   spendWhy: z.string().min(1).optional(),
+  /** Set when the caller may not read this ferret's spend (Usage's per-ferret reach): no number was sent, and the pack total leaves it out. */
+  spendHidden: z.literal(true).optional(),
   /** How full its context is; absent, `contextWhy` says why. */
   context: PackContextSchema.optional(),
   contextWhy: z.string().min(1).optional(),
