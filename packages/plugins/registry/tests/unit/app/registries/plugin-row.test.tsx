@@ -57,6 +57,8 @@ test('the added plugin row opens the existing full-file review and sends only th
       interact,
     );
     expect(document.body.textContent).toContain('export default { greeting: "Hello" };');
+    expect(document.querySelector('[data-review-file="daemon/index.ts"] pre')).not.toBeNull();
+    expect(document.querySelector('[data-registry-sheet-footer="add"] [data-registry-add]')).not.toBeNull();
     expect(document.body.textContent).toContain('full rights');
     expect(calls.filter(call => call.route.startsWith('POST'))).toEqual([
       { route: 'POST /v1/registries/:id/items/preview', body: { source: { kind: 'plugin', plugin: 'standup' } } },

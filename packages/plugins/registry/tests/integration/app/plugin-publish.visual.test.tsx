@@ -66,6 +66,10 @@ test('only added rows offer publication, the full review stays readable, and pre
         await page.getByRole('button', { name: 'Add standup to a registry' }).click();
         await page.locator('[data-registry-preview]').click();
         await page.waitForSelector('[data-registry-preview-block]');
+        expect(await page.locator('[data-review-file]').count()).toBe(3);
+        const action = await page.locator('[data-registry-sheet-footer="add"] [data-registry-add]').boundingBox();
+        expect(action).not.toBeNull();
+        expect(action!.y + action!.height).toBeLessThanOrEqual((width === 390 ? 844 : 900) + 1);
         expect(await page.locator('[data-registry-preview-block]').innerText()).toContain('hello:');
         expect(await page.locator('[data-registry-preview-block]').innerText()).toContain(
           'Keep a token in the secret store by name.',
@@ -77,8 +81,15 @@ test('only added rows offer publication, the full review stays readable, and pre
         expect(metrics.scroll).toBeLessThanOrEqual(metrics.inner);
         expect(failures).toEqual([]);
         if (shots !== '') {
+          await page.locator('[data-registry-sheet-body="add"]').evaluate(element => {
+            element.scrollTop = 0;
+          });
           await page.screenshot({ path: join(shots, `review-${width}-${theme}.png`), fullPage: true });
-          await page.locator('[data-registry-problems]').scrollIntoViewIfNeeded();
+          const scroll = await page.locator('[data-registry-sheet-body="add"]').evaluate(element => {
+            element.scrollTop = element.scrollHeight;
+            return element.scrollTop;
+          });
+          expect(scroll).toBeGreaterThan(0);
           await page.screenshot({ path: join(shots, `files-${width}-${theme}.png`), fullPage: true });
         }
       } finally {
