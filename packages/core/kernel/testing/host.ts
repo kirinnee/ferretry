@@ -193,6 +193,7 @@ import { KERNEL_NEEDER, neederOf, ProvidedPerNeeder } from '../host/needer.ts';
 import type { ScratchPort } from '../contract/ports.ts';
 import { testIdentity } from './identity.ts';
 import { FakeRetention } from './retention.ts';
+import { publicWebFor } from '../host/public-web/index.ts';
 import type { IdentitySigner } from '../contract/session.ts';
 import type {
   CallContext,
@@ -391,6 +392,7 @@ export interface TestHostOptions {
   readonly pluginInventory?: () => readonly PluginInventoryEntry[];
   /** What `kernel.plugins.claimedSegments()` answers. Default: none. */
   readonly claimedSegments?: () => readonly string[];
+  readonly publicWeb?: import('../contract/ports/public-web.ts').PublicWebPort;
 }
 
 export interface TestResponse {
@@ -2960,6 +2962,7 @@ async function start(world: World): Promise<TestHost> {
           return options.contractHash?.(manifest.id, surface) ?? 'unhashed';
         },
       },
+      publicWeb: publicWebFor(manifest, options.publicWeb),
     };
   };
 
