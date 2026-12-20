@@ -1,4 +1,4 @@
-import { afterEach, describe, it, onTestFinished } from 'bun:test';
+import { afterEach, describe, it, onTestFinished, spyOn } from 'bun:test';
 import { connect, createServer, type Server, type Socket } from 'node:net';
 import should from 'should';
 import { ProxySignInRelay } from '../../../daemon/proxy/adapters/sign-in-relay.ts';
@@ -80,6 +80,7 @@ async function exchange(relayPort: number, open: string, then: string | undefine
       if (received.includes('echo:')) socket.destroy();
     });
     socket.on('close', () => resolve(received));
+    socket.on('error', () => undefined);
   });
 }
 
@@ -94,12 +95,100 @@ async function relay(scheme: 'http' | 'socks5', port: number, password = 'pass')
   return started;
 }
 
+/** Observe real outbound sockets before they connect, so retirement can meet a specific IO continuation. */
+function observeOutbound(started: ProxySignInRelay, observe: (socket: Socket, number: number) => void): void {
+  const sockets = (started as unknown as { sockets: Set<Socket> }).sockets;
+  const add = sockets.add.bind(sockets);
+  let number = 0;
+  const watching = spyOn(sockets, 'add').mockImplementation(socket => {
+    if (socket.connecting) observe(socket, ++number);
+    return add(socket);
+  });
+  onTestFinished(() => watching.mockRestore());
+}
+
 afterEach(async () => {
   await Promise.all(relays.splice(0).map(started => started.close()));
   for (const server of servers.splice(0)) server.close();
 });
 
 describe('ProxySignInRelay', () => {
+  it('destroys a connection accepted just as its generation is retired', async () => {
+    const started = await relay('http', await httpProxy(await origin(), []));
+    let ending: Promise<void> | undefined;
+    const server = (started as unknown as { server: Server }).server;
+    server.prependOnceListener('connection', () => {
+      ending = started.close();
+    });
+    should(await exchange(started.port, 'GET http://example.test/ HTTP/1.1\r\n\r\n', undefined)).equal('');
+    should(ending).not.be.undefined();
+    await ending;
+  });
+
+  for (const phase of ['plain-connect', 'tunnel-reply', 'direct-connect'] as const)
+    it(`drops a generation retired at ${phase}, before its awaiting continuation resumes`, async () => {
+      let originBytes = 0;
+      const destination = await listen(
+        createServer(socket =>
+          socket.on('data', bytes => {
+            originBytes += bytes.length;
+          }),
+        ),
+      );
+      const proxy = await listen(
+        createServer(socket =>
+          socket.once('data', () => {
+            socket.end(
+              phase === 'direct-connect'
+                ? 'HTTP/1.1 407 Proxy Authentication Required\r\n\r\n'
+                : 'HTTP/1.1 200 Connection Established\r\n\r\n',
+            );
+          }),
+        ),
+      );
+      const started = await ProxySignInRelay.start(
+        { scheme: 'http', host: '127.0.0.1', port: proxy },
+        { username: 'user', password: 'pass' },
+        undefined,
+        { holder: noHolder, ...(phase === 'direct-connect' ? { onDown: 'direct' as const } : {}) },
+      );
+      relays.push(started);
+      let ending: Promise<void> | undefined;
+      const retire = (): void => {
+        ending = started.close();
+      };
+      observeOutbound(started, (socket, number) => {
+        if (phase === 'tunnel-reply') socket.once('data', retire);
+        else if (number === (phase === 'direct-connect' ? 2 : 1)) socket.once('connect', retire);
+      });
+      const request =
+        phase === 'plain-connect'
+          ? `GET http://127.0.0.1:${destination}/ HTTP/1.1\r\n\r\n`
+          : `CONNECT 127.0.0.1:${destination} HTTP/1.1\r\n\r\n`;
+      should(await exchange(started.port, request, undefined)).equal('');
+      should(ending).not.be.undefined();
+      await ending;
+      should((started as unknown as { credentials: unknown }).credentials).be.undefined();
+      should(originBytes).equal(0);
+    });
+
+  it('reports an unreachable destination when the permitted direct fallback also fails', async () => {
+    const closed = createServer();
+    const destination = await listen(closed);
+    await new Promise<void>(resolve => closed.close(() => resolve()));
+    const proxy = await listen(createServer(socket => socket.once('data', () => socket.destroy())));
+    const started = await ProxySignInRelay.start(
+      { scheme: 'http', host: '127.0.0.1', port: proxy },
+      undefined,
+      undefined,
+      { holder: noHolder, onDown: 'direct' },
+    );
+    relays.push(started);
+    should(await exchange(started.port, `CONNECT 127.0.0.1:${destination} HTTP/1.1\r\n\r\n`, undefined)).containEql(
+      `${destination} could not be reached`,
+    );
+  });
+
   it('uses the host policy per connection: proxy recovery, authentication failure, destination refusal and stop', async () => {
     let mode: 'up' | 'down' | 'auth' | 'refuse' = 'down';
     let direct = 0;
