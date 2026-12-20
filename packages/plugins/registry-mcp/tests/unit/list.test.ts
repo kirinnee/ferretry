@@ -16,6 +16,18 @@ import { answer, harness, HOUR, NOW, server, type Harness } from './support.ts';
 
 const signal = new AbortController().signal;
 
+test('public review availability follows the current added choice without reading the network or cache', () => {
+  const h = harness();
+  const list = new McpRegistryList(h.deps);
+  expect(list.active()).toBe(true);
+  h.added = false;
+  expect(list.active()).toBe(false);
+  h.added = true;
+  expect(list.active()).toBe(true);
+  expect(h.urls).toEqual([]);
+  expect(h.saved).toEqual([]);
+});
+
 /** Reads the whole list the way Find does: page after page from the first. */
 async function readAll(list: McpRegistryList): Promise<RegistryFindEntry[]> {
   const entries: RegistryFindEntry[] = [];
@@ -43,6 +55,15 @@ function readBefore(h: Harness, over: Partial<NonNullable<Harness['cache']>> = {
     ...over,
   };
 }
+
+test('an empty kept list is empty, but a cursor past its parts reports an interrupted read', async () => {
+  const h = harness();
+  readBefore(h, { rows: [], checkedAt: NOW });
+  const list = new McpRegistryList(h.deps);
+  expect(await list.page(undefined, signal)).toEqual({ entries: [] });
+  await expect(list.page('k:0:1', signal)).rejects.toThrow('The read was interrupted; it starts again next time.');
+  expect(h.urls).toEqual([]);
+});
 
 describe('the MCP Registry list, read in full', () => {
   test('reads every page, newest versions only, pausing between pages, and keeps the rows when the last arrives', async () => {

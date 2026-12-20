@@ -14,6 +14,13 @@ import type { FindInstalledFact } from './port.ts';
 export function findInstalledFacts({ installs }: RegistryInstallList): readonly FindInstalledFact[] {
   const facts = new Map<string, FindInstalledFact>();
   for (const { provenance } of installs) {
+    if (provenance.source === 'public') {
+      if (provenance.find !== undefined) {
+        const match = `public:${provenance.find.list}/${provenance.find.key}`;
+        facts.set(match, { match, version: provenance.revision });
+      }
+      continue;
+    }
     const match = `registry:${provenance.registryId}/${provenance.itemId}`;
     const held = facts.get(match);
     if (held === undefined || Number(held.version) < provenance.version)
@@ -58,8 +65,12 @@ export async function findOwnLists(deps: FindOwnDeps): Promise<FindOwnLists> {
   );
   const own = new Set(registries.map(registry => registry.id));
   // The newest install of each item says which version is here.
-  const newest = new Map<string, RegistryInstallList['installs'][number]['provenance']>();
+  const newest = new Map<
+    string,
+    Extract<RegistryInstallList['installs'][number]['provenance'], { source: 'registry' }>
+  >();
   for (const { provenance } of installs) {
+    if (provenance.source !== 'registry') continue;
     const match = `registry:${provenance.registryId}/${provenance.itemId}`;
     const held = newest.get(match);
     if (held === undefined || held.version < provenance.version) newest.set(match, provenance);
@@ -78,6 +89,6 @@ export async function findOwnLists(deps: FindOwnDeps): Promise<FindOwnLists> {
   }
   return {
     sources: [...mine, ...[...others].map(([id, list]) => held(id, list.name, 'joined', list.publisher, list.entries))],
-    installed: [...newest].map(([match, provenance]) => ({ match, version: String(provenance.version) })),
+    installed: findInstalledFacts({ installs }),
   };
 }

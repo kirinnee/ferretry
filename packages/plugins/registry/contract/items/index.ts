@@ -49,15 +49,23 @@ export type RegistryInstallComponent =
       readonly auth?: 'oauth';
     }
   | { readonly kind: 'skills'; readonly items: readonly string[] };
-export interface RegistryInstallChange {
+interface RegistryInstallChangeBase {
   readonly kind: 'registry.install';
   readonly name: string;
   readonly component: RegistryInstallComponent;
   readonly files: readonly RegistrySkillFile[];
-  readonly profile: string;
   readonly installedFrom: RegistryProvenance;
   readonly replace: boolean;
 }
+export type RegistryInstallChange = RegistryInstallChangeBase &
+  (
+    | { readonly profile: string; readonly storeOnly?: never }
+    | {
+        readonly component: Extract<RegistryInstallComponent, { kind: 'mcp' }>;
+        readonly storeOnly: true;
+        readonly profile?: never;
+      }
+  );
 /** Per-kind runtime writes use the same proposal/revision and apply paths the owner plugin already owns. */
 export interface RegistryRuntimeInstaller {
   runtimes(): Promise<{ readonly runtimes: readonly RegistryRuntimeTarget[] }>;

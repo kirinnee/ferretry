@@ -1,3 +1,4 @@
+import { InstalledFromSchema } from './installed-from.ts';
 /**
  * Skills' wire schemas, copied from today's `@ferretry/protocol` (`skills-inventory.ts`, `catalog.ts`'s `SessionSkills`)
  * and `@ferretry/fleet` (`SkillsComponentSchema`). Strict objects where today's were; the inventory objects stay
@@ -115,22 +116,7 @@ export const SkillsItemSchema = z
     clonedFrom: NonEmptyString.optional(),
     clonedFromDaemon: NonEmptyString.optional(),
     clonedFromKey: NonEmptyString.optional(),
-    installedFrom: z
-      .preprocess(
-        installOrigin,
-        z.strictObject({
-          publisher: NonEmptyString,
-          publisherName: NonEmptyString,
-          registryId: NonEmptyString,
-          registryName: NonEmptyString,
-          itemId: NonEmptyString,
-          kind: z.enum(['skill', 'mcp']),
-          name: NonEmptyString,
-          version: z.number().int().min(1),
-          digest: z.string().regex(/^sha256:[0-9a-f]{64}$/u),
-        }),
-      )
-      .optional(),
+    installedFrom: z.preprocess(installOrigin, InstalledFromSchema).optional(),
   })
   .check(ctx => {
     const seen = new Set<string>();

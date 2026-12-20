@@ -8,7 +8,7 @@ import type {
   RegistryInstallId,
   RegistryInstallTarget,
   RegistryProvenance,
-  SharedRegistryItem,
+  RegistryReviewItem,
 } from '../boundary.ts';
 import type { EditedHashes } from './edited.ts';
 import type { RegistryPartsPlan } from './parts.ts';
@@ -22,14 +22,17 @@ export interface HeldPreview {
   readonly caller: string;
   readonly createdAt: number;
   readonly expiresAt: number;
-  readonly item: SharedRegistryItem;
+  readonly item: RegistryReviewItem;
   readonly provenance: RegistryProvenance;
   readonly revision: number;
   readonly target: RegistryInstallTarget;
   readonly allowOlder: boolean;
+  /** A verified signature does not widen the kinds allowed through a public address. */
+  readonly publicDoor?: true;
   readonly placeholders: readonly string[];
   /** Bind the plan to the install it reviewed; null means the destination had no committed install. */
-  readonly parts?: RegistryPartsPlan & { readonly predecessorInstallId: RegistryInstallId | null };
+  readonly predecessorInstallId: RegistryInstallId | null;
+  readonly parts?: RegistryPartsPlan;
   /** Only a Replace: the edits the person reviewed, by the hash each had. An apply refuses unless they are still exactly these. */
   readonly edited?: EditedHashes;
 }

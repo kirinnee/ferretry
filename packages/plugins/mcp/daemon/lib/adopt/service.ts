@@ -137,6 +137,15 @@ const writeRefusal = (outcome: ConfigWriteOutcome): SessionMcpRefusal => {
 export class McpAdoptService {
   constructor(private readonly deps: McpAdoptDeps) {}
 
+  async #candidate(
+    declaration: McpDeclaration,
+    plain: ReadonlySet<string>,
+    base: Omit<McpAdoptCandidate, 'command' | 'args' | 'url' | 'env' | 'headers'>,
+  ): Promise<McpAdoptCandidate> {
+    const shown = await shownCandidate(declaration, plain, async text => await this.deps.redact(text));
+    return { ...shown, ...base };
+  }
+
   /** `GET /v1/mcp/servers/adopt`: everything that can be added or re-placed, shown in full, keys by name. */
   async list(): Promise<McpAdoptList> {
     const [{ rows, problems }, profiles] = await Promise.all([this.#rows(), this.deps.profiles()]);
@@ -347,41 +356,43 @@ export class McpAdoptService {
     }
     return { rows, problems };
   }
+}
 
-  /** The shown parts, masked of every stored secret; one that cannot be shown in full cannot be added. */
-  async #candidate(
-    declaration: McpDeclaration,
-    plain: ReadonlySet<string>,
-    base: Omit<McpAdoptCandidate, 'command' | 'args' | 'url' | 'env' | 'headers'>,
-  ): Promise<McpAdoptCandidate> {
-    const shown = shownDefinition(declaration, plain);
-    let cut = false;
-    const mask = async (text: string): Promise<string> => {
-      const masked = await this.deps.redact(text);
-      if (masked.length > SHOWN_MAX) cut = true;
-      return masked.slice(0, SHOWN_MAX);
-    };
-    const command = shown.command === undefined ? undefined : await mask(shown.command);
-    const args = shown.args === undefined ? undefined : await Promise.all(shown.args.slice(0, LIST_MAX).map(mask));
-    const url = shown.url === undefined ? undefined : await mask(shown.url);
-    const names = (all: readonly string[]): string[] => all.slice(0, LIST_MAX).map(name => name.slice(0, 256));
-    if ((shown.args?.length ?? 0) > LIST_MAX || shown.env.length > LIST_MAX || shown.headers.length > LIST_MAX)
-      cut = true;
-    return {
-      ...base,
-      ...(command === undefined ? {} : { command }),
-      ...(args === undefined ? {} : { args }),
-      ...(url === undefined ? {} : { url }),
-      env: await Promise.all(
-        shown.env.slice(0, LIST_MAX).map(async pair => ({
-          name: pair.name.slice(0, 256),
-          ...(pair.value === undefined ? {} : { value: await mask(pair.value) }),
-        })),
-      ),
-      headers: names(shown.headers),
-      ...(cut && base.blocked === undefined ? { blocked: 'It is too long to show in full, so it is not added.' } : {}),
-    };
-  }
+/** What a candidate or a stored server shows of its definition. */
+export type ShownCandidate = Pick<McpAdoptCandidate, 'command' | 'args' | 'url' | 'env' | 'headers' | 'blocked'>;
+
+/** The shown parts, masked of every stored secret; one that cannot be shown in full cannot be added. */
+export async function shownCandidate(
+  declaration: McpDeclaration,
+  plain: ReadonlySet<string>,
+  redact: (text: string) => Promise<string>,
+): Promise<ShownCandidate> {
+  const shown = shownDefinition(declaration, plain);
+  let cut = false;
+  const mask = async (text: string): Promise<string> => {
+    const masked = await redact(text);
+    if (masked.length > SHOWN_MAX) cut = true;
+    return masked.slice(0, SHOWN_MAX);
+  };
+  const command = shown.command === undefined ? undefined : await mask(shown.command);
+  const args = shown.args === undefined ? undefined : await Promise.all(shown.args.slice(0, LIST_MAX).map(mask));
+  const url = shown.url === undefined ? undefined : await mask(shown.url);
+  const names = (all: readonly string[]): string[] => all.slice(0, LIST_MAX).map(name => name.slice(0, 256));
+  if ((shown.args?.length ?? 0) > LIST_MAX || shown.env.length > LIST_MAX || shown.headers.length > LIST_MAX)
+    cut = true;
+  return {
+    ...(command === undefined ? {} : { command }),
+    ...(args === undefined ? {} : { args }),
+    ...(url === undefined ? {} : { url }),
+    env: await Promise.all(
+      shown.env.slice(0, LIST_MAX).map(async pair => ({
+        name: pair.name.slice(0, 256),
+        ...(pair.value === undefined ? {} : { value: await mask(pair.value) }),
+      })),
+    ),
+    headers: names(shown.headers),
+    ...(cut ? { blocked: 'It is too long to show in full, so it is not added.' } : {}),
+  };
 }
 
 const answer = (
