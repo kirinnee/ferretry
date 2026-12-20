@@ -15,9 +15,9 @@ export interface FerretSyncWiring {
 
 /**
  * Who may follow the fleet over Device Sync: a person's own session (a paired device), or the host. A member of a catalog or
- * a link never, and neither does a door or a delegated arrival. Gate has already admitted the stream itself; what this
- * cannot see is a single capability grant (`fleet.use`) of one device, which ApiRequest does not carry (a declared GAP,
- * `docs/relay-protocol.md` §14).
+ * a link never, and neither does a door or a delegated arrival. Gate has already admitted the stream itself, and the sync
+ * socket asks `fleet.use` (the kernel's descriptor), so a device narrowed off the fleet or one that has not unlocked the
+ * machine never reaches this guard: it follows what `GET /v1/ferrets` would show it and no more.
  */
 export function fleetAudience(request: ApiRequest): boolean {
   if (request.principal !== undefined) return request.principal.kind === 'device';
