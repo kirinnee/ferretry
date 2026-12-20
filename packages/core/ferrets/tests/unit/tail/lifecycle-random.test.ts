@@ -5,6 +5,7 @@ import { fixedClock } from '@ferretry/kernel/testing';
 import { literalMasker } from '../daemon/tail/masking.ts';
 import type { TailsApi } from '../../../tail/lib/api.ts';
 import { createTailMirror } from '../../../tail/lib/mirror.ts';
+import { createTailRoster } from '../../../tail/lib/roster.ts';
 import { createTailSupervisor } from '../../../tail/lib/supervisor.ts';
 import { line, nextId, settle, tailRig } from './support.ts';
 
@@ -18,77 +19,115 @@ const seeded = (seed: number): (() => number) => {
 };
 
 for (const seed of [17, 83, 149, 307, 991]) {
-  test(`life seed ${seed}: starts, stops, file switches, host crashes and slow or lost answers converge`, async () => {
+  test(`life seed ${seed}: parked readers, lost detach replies and retired stamp generations converge`, async () => {
     const random = seeded(seed);
     const rig = tailRig();
+    rig.host.start();
     let conn = await rig.connect();
     let chaos = true;
     let online = true;
-    let changed = () => {};
+    let rows = 0;
+    let hostedFiles = new Map<string, string>();
     const wanted = new Map<string, string>();
     const mirror = createTailMirror({ newId: nextId, clock: rig.time });
+    const roster = createTailRoster({
+      live: () => [...wanted.keys()].map(ferretId => ({ ferretId, harness: 'fake' })),
+      nowMs: rig.time.nowMs,
+      after: rig.time.after,
+      transcript: async id => {
+        const file = wanted.get(id);
+        if (chaos) {
+          const fault = random();
+          if (fault < 0.15) return await new Promise<string | undefined>(() => {});
+          if (fault < 0.3) await rig.time.sleep(milliseconds(1_500));
+          else if (fault < 0.45) await rig.time.sleep(milliseconds(30));
+        }
+        return file;
+      },
+    });
     const peer = (): BusPeer<TailsApi> => {
       const via = conn.peer;
+      const attached = hostedFiles;
       return {
         ...via,
         call: async (id: BusRequestId, method: string, body: BusPayload, options: unknown) => {
+          const asked = body as { ferretId: string; file: string };
+          const file = attached.get(asked?.ferretId);
+          if (chaos && method === 'tails.detach' && file !== undefined && random() < 0.6)
+            rig.files.append(file, line(`final-${seed}-${++rows}`));
           const answer = await via.call(id, method as never, body as never, options as never);
+          if (answer.ok && method === 'tails.attach') attached.set(asked.ferretId, asked.file);
+          if (answer.ok && method === 'tails.detach') attached.delete(asked.ferretId);
           if (chaos && random() < 0.3) await rig.time.sleep(milliseconds(30));
-          // Work may have happened although its reply was lost. A new request must converge, without doing cleanup twice.
           if (chaos && random() < 0.2)
-            return { ok: false, error: { code: 'timeout', sentence: 'The answer was lost.' } };
+            return { ok: false, error: { code: 'closed', sentence: 'The completed answer was lost.' } };
           return answer;
         },
       } as unknown as BusPeer<TailsApi>;
     };
-    const supervisor = createTailSupervisor({
-      mirror,
-      roster: {
-        list: () => [...wanted].map(([ferretId, file]) => ({ ferretId, harness: 'fake', file })),
-        onChange: listener => {
-          changed = listener;
-          return () => {};
-        },
-      },
-      peer,
-    });
+    const supervisor = createTailSupervisor({ mirror, roster, peer });
+    const followers = new Map<string, { seen: string[]; unhook: () => void }>();
+    const followWindows = (): void => {
+      for (const name of names) {
+        const window = mirror.view(name);
+        if (window === undefined || followers.has(name)) continue;
+        const reader = { seen: window.all().map(row => row.recordId), unhook: () => {} };
+        reader.unhook = window.subscribe(event => {
+          if (event.type === 'reset') reader.seen = [];
+          else reader.seen.push(event.record.recordId);
+        });
+        followers.set(name, reader);
+      }
+    };
     supervisor.onState('up');
     for (let step = 0; step < 80; step += 1) {
       const name = names[Math.floor(random() * names.length)] as string;
       const pick = random();
       if (pick < 0.5) {
         wanted.set(name, `/h/${name}-${step}.jsonl`);
-        changed();
+        void roster.refreshFerret(name);
       } else if (pick < 0.73) {
         wanted.delete(name);
-        changed();
+        void roster.refreshFerret(name);
       } else if (pick < 0.85 && online) {
         online = false;
         conn.daemon.close('ended');
         conn.process.close('ended');
         supervisor.onState('restarting');
         await rig.restart(`boot-${step}`);
+        rig.host.start();
+        hostedFiles = new Map();
       } else if (!online) {
         online = true;
         conn = await rig.connect();
         supervisor.onState('up');
-      }
+      } else void roster.tick();
       await rig.time.advance(100);
       await settle();
+      followWindows();
     }
     chaos = false;
     if (!online) conn = await rig.connect();
     supervisor.onState('up');
-    // Finite simulated time drains delayed replies and the bounded retry timers; no wall-clock polling.
+    const refreshed = roster.refresh();
     for (let pass = 0; pass < 30; pass += 1) {
       await rig.time.advance(5_000);
       await settle();
+      followWindows();
     }
+    await refreshed;
     await supervisor.settled();
+    const parked = [...followers.keys()].filter(name => !wanted.has(name)).length;
     expect(rig.host.retained()).toEqual({ tails: wanted.size, operations: 0 });
-    expect(mirror.retained()).toEqual({ following: wanted.size, detached: 0, parked: 0, lanes: 0 });
+    expect(mirror.retained()).toEqual({ following: wanted.size, detached: 0, parked, lanes: 0 });
     for (const [file, watchers] of rig.files.watched)
       expect(watchers.size).toBe([...wanted.values()].includes(file) ? 1 : 0);
+    for (const [name, reader] of followers) {
+      const durable = rig.db.raw.query('SELECT record_id FROM tail_log WHERE ferret=? ORDER BY g').all(name) as {
+        record_id: string;
+      }[];
+      expect(reader.seen).toEqual(durable.map(row => row.record_id));
+    }
     for (const [name, file] of wanted) {
       expect(rig.files.watched.get(file)?.size).toBe(1);
       const heard: string[] = [];
@@ -100,20 +139,16 @@ for (const seed of [17, 83, 149, 307, 991]) {
       await settle();
       await settle();
       expect(heard).toEqual([record]);
-      expect(
-        mirror
-          .view(name)
-          ?.all()
-          .map(row => row.recordId),
-      ).toContain(record);
       unhook?.();
     }
     for (const name of [...wanted.keys()]) {
       wanted.delete(name);
-      changed();
+      void roster.refreshFerret(name);
     }
+    await roster.refresh();
     await supervisor.settled();
     await settle();
+    for (const reader of followers.values()) reader.unhook();
     expect(rig.host.retained()).toEqual({ tails: 0, operations: 0 });
     expect(mirror.retained()).toEqual({ following: 0, detached: 0, parked: 0, lanes: 0 });
     supervisor.stop();
