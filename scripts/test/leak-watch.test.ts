@@ -5,6 +5,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
 import {
+  copyFileSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
@@ -341,6 +342,32 @@ describe('an owner that cannot be read', () => {
       if (words.includes(root) && words[0] === '/bin/sh') pids.push(Number(entry));
     }
   }, 40_000);
+
+  test('a watcher does not need the checkout that started it: its sources removed, it still sweeps and cleans up', async () => {
+    const at = base();
+    // A stand-in checkout, laid out as the repository is, that the watcher is started from and that is then REMOVED.
+    const checkout = join(at, 'checkout');
+    mkdirSync(join(checkout, 'scripts', 'test'), { recursive: true });
+    for (const name of ['process-identity.ts', 'tmux-sweep.ts', 'leak-sweep.ts', 'leak-watch.ts'])
+      copyFileSync(join(ROOT, 'scripts', 'test', name), join(checkout, 'scripts', 'test', name));
+    copyFileSync(join(ROOT, 'package.json'), join(checkout, 'package.json'));
+    const root = join(at, 'fyt.aaaaaa');
+    mkdirSync(root);
+    const stray = run(root, ['sleep', '300']);
+    const owner = { pid: 999_999_999, start: '1', keep: false, space: here };
+    const record = join(recordsFolder(at), 'fyt.aaaaaa');
+    writeFileSync(record, `${owner.pid} delete ${owner.start} ${owner.space}\n`);
+
+    startWatcher(root, owner, join(checkout, 'scripts', 'test'));
+    // Removed before the watcher's first look: nothing it runs may be read from there.
+    rmSync(checkout, { recursive: true, force: true });
+
+    expect(await until(() => !existsSync(root), 30_000)).toBe(true);
+    expect(alive(stray)).toBe(false);
+    expect(await until(() => !existsSync(record), 10_000)).toBe(true);
+    // Its own folder of copies ends with it.
+    expect(await until(() => readdirSync(recordsFolder(at)).length === 0, 10_000)).toBe(true);
+  }, 60_000);
 
   test('the same owner, recorded in THIS table, is gone and its root is swept', async () => {
     const at = base();

@@ -616,7 +616,13 @@ export function buildBrowsers(
       'reference.catalog:%browser': new BrowsersReferenceMenu(pages, kernel.redaction),
       // What a launch says about stealth: FY_BROWSER_STEALTH is 1 only while the machine switch is on in effect.
       'ferret.changed': async payload => {
-        if (keepsNoPages(payload)) await pages.endSession(payload.ferret);
+        // A ferret's end closes what the FERRET opened, never a page a person opened or took over.
+        if (keepsNoPages(payload))
+          await pages.endSession(payload.ferret, undefined, {
+            // Asked of the journal of takeovers, not of the page list: an ended ferret's record may already be gone.
+            held: async pageId =>
+              (await control.takeoverOf(payload.ferret, { surface: 'browser', id: pageId })) !== undefined,
+          });
       },
       'launch.parts': () => [{ id: 'browsers', item: browserLaunchPart(config) }],
     },

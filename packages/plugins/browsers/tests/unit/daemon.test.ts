@@ -362,6 +362,38 @@ describe('the browsers daemon half', () => {
     should(closed()).deepEqual(['f1']);
   });
 
+  it('should keep a page the owner opened from the toolbar when the ferret stops, and close only the ferret’s own', async () => {
+    const tabs = new Tabs();
+    let changed: ((payload: FerretChangedPayload) => unknown) | undefined;
+    const half = implementDaemon(daemon.manifest, {
+      build: ctx => {
+        const made = buildBrowsers(ctx, { launcher: { launch: async () => tabs.automation } });
+        changed = made.hooks?.['ferret.changed'] as typeof changed;
+        return made;
+      },
+    });
+    host = await testHost({
+      plugins: [half],
+      uses: { ferrets: FERRETS, agentControl: ALL_ON },
+      fakes: { vault: new FakeVault(), gate: new FakeGate() },
+      gate: new StandInAdmission(request =>
+        request.arrival.kind === 'local' && request.arrival.privileged ? ferretStanding(calling) : ownerStanding(),
+      ),
+    });
+    await host.tool('browser_open', { name: 'app', url: 'https://example.test/' }, as('f1'));
+    // The owner opens a tab in that ferret's browser from the toolbar (the host's own credential, no agent named).
+    const toolbar = await host.request('POST', '/v1/ferrets/f1/browser', {
+      body: { action: 'new-page', url: 'https://owner.example.test/' },
+    });
+    should(toolbar.status).equal(200);
+
+    await changed?.({ ferret: 'f1' as FerretId, state: 'stopped', change: 'stopped' });
+
+    const left = (await tabs.automation.location()).pages.map(page => page.url);
+    should(left).containEql('https://owner.example.test/');
+    should(left).not.containEql('https://example.test/');
+  });
+
   it('should publish PageChanged closed when a ferret closes its page, and for every page its session ends with', async () => {
     // Arrange
     const world = await built();

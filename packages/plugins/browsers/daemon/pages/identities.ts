@@ -25,6 +25,7 @@ import {
   type BrowserOpenOptions,
   type BrowserPageAction,
   type BrowserPageGuard,
+  type FerretEnd,
   type BrowserPageQuota,
   type BrowserScriptResult,
   BrowserSessionError,
@@ -150,6 +151,10 @@ export class IdentityBrowsers implements BrowserSubsystem {
       return { status: await this.status(sessionId) };
     }
     if (action.action === 'start' || action.action === 'open' || action.action === 'new-page') {
+      // The admission the route took on arrival, else one taken now: an open from a lifecycle that ended since is refused
+      // here, before an identity is chosen or a Chrome launched for it, and the same admission rides on to the service.
+      const admitted = options.admitted ?? this.fence.admit(sessionId);
+      admitted();
       const settled = this.fence.begin(sessionId);
       try {
         const identity = this.current(this.named(options.identity) ?? this.homeOf(sessionId, options.viewer));
@@ -157,7 +162,7 @@ export class IdentityBrowsers implements BrowserSubsystem {
           const answered = await this.serviceOf(identity).act(
             sessionId,
             action,
-            this.optionsIn(identity, options),
+            this.optionsIn(identity, { ...options, admitted }),
             content,
           );
           this.last.set(sessionId, identity);
@@ -279,14 +284,14 @@ export class IdentityBrowsers implements BrowserSubsystem {
     await this.pageService(sessionId, key).closePage(sessionId, key, guard);
   }
 
-  async releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
-    for (const service of [...this.services.values()]) await service.releaseSession(sessionId, guard);
+  async releaseSession(sessionId: string, guard?: BrowserPageGuard, ending?: FerretEnd): Promise<void> {
+    for (const service of [...this.services.values()]) await service.releaseSession(sessionId, guard, ending);
     this.last.delete(sessionId);
   }
 
-  async endSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
+  async endSession(sessionId: string, guard?: BrowserPageGuard, ending?: FerretEnd): Promise<void> {
     await this.fence.end(sessionId, async () => {
-      for (const service of [...this.services.values()]) await service.endSession(sessionId, guard);
+      for (const service of [...this.services.values()]) await service.endSession(sessionId, guard, ending);
       this.last.delete(sessionId);
     });
   }

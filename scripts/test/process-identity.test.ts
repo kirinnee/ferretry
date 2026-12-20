@@ -1,6 +1,9 @@
 /** A process is a pid AND a start time; an owner that cannot be read is not a dead owner. */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import {
   type Lookup,
   lookup,
@@ -13,7 +16,7 @@ import {
   stillRuns,
   type TableRow,
 } from './process-identity.ts';
-import { socketOf } from './tmux-sweep.ts';
+import { socketOf, tmuxServersUnder } from './tmux-sweep.ts';
 
 const children: number[] = [];
 
@@ -148,6 +151,33 @@ describe('the socket a tmux argument list names', () => {
     expect(socketOf(['tmux', '-Z', '-S', '/tmp/r/s'])).toBeUndefined();
     expect(socketOf(['bash', '-S', '/tmp/r/s'])).toBeUndefined();
     expect(socketOf(['tmux', '-S'])).toBeUndefined();
+  });
+});
+
+describe('a tmux server found in a snapshot', () => {
+  const row = (words: readonly string[] | undefined, args: string): TableRow => ({
+    pid: 4242,
+    ppid: 1,
+    start: 'Sun_Dec_20_10:00:00_2026',
+    args,
+    ...(words === undefined ? {} : { words }),
+  });
+
+  test('is named only by a NATIVE argument list: a flattened `ps` line (macOS) names no socket and is never swept', () => {
+    const root = mkdtempSync(join(tmpdir(), 'tmux-sweep-native-'));
+    try {
+      const socket = join(root, 'tmux.sock');
+      const native = row(['tmux', '-S', socket, 'new-session'], `tmux -S ${socket} new-session`);
+      expect(tmuxServersUnder([root], [], [native]).map(server => server.pid)).toEqual([4242]);
+      // The same line as `ps` prints it: no argument boundaries, so `-S` cannot be proven.
+      const flattened = row(undefined, `tmux -S ${socket} new-session`);
+      expect(tmuxServersUnder([root], [], [flattened])).toEqual([]);
+      // A value with spaces would read as a socket under the root if split on whitespace.
+      const spaced = row(undefined, `tmux -f /dev/null -S ${socket} -u`);
+      expect(tmuxServersUnder([root], [], [spaced])).toEqual([]);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
   });
 });
 

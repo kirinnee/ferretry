@@ -24,7 +24,7 @@ const OWNS_EVERY_PAGE: FerretBrowserGuard = {
   owned: async (_ferret, _target, pages) => new Set(pages.map(page => page.id)),
 };
 
-async function world() {
+async function world(guard: FerretBrowserGuard = OWNS_EVERY_PAGE) {
   const tabs = new Tabs();
   const clock = { at: Date.parse('2026-11-13T10:00:00.000Z') };
   const pairing = new LiveWindowLedger(() => clock.at);
@@ -48,7 +48,7 @@ async function world() {
   const app = await browser.openPage('s1', 'app', { url: 'https://app.example.test/' });
   await browser.act('s1', { action: 'activate-page', pageId: app.id });
   const kernel = browserKernel().kernel as never;
-  const routes = pageRoutes(kernel, {} as never, browser, OWNS_EVERY_PAGE, protection);
+  const routes = pageRoutes(kernel, {} as never, browser, guard, protection);
   const stream = streamSocket(
     (kernel as { redaction: never }).redaction,
     browser,
@@ -73,6 +73,33 @@ const failure = async (work: Promise<unknown>): Promise<{ status?: number; messa
     () => ({}),
     (error: unknown) => error as { status?: number; message?: string; code?: string },
   )) as { status?: number; message?: string; code?: string };
+
+describe('the ferret browser route, for an open from a lifecycle that ended', () => {
+  it('should refuse a start, open or new-page that waited through a stop and a resume, and open nothing', async () => {
+    for (const action of [
+      { action: 'start' },
+      { action: 'open', url: 'https://app.example.test/x' },
+      { action: 'new-page', url: 'https://app.example.test/y' },
+    ] as const) {
+      let release!: () => void;
+      const gate = new Promise<void>(resolve => {
+        release = resolve;
+      });
+      const { browser, routes: waiting } = await world({ ...OWNS_EVERY_PAGE, check: async () => await gate });
+      const arriving = failure(waiting['POST /v1/ferrets/:ferretId/browser'](request('agent', action)));
+      await Bun.sleep(10);
+      // The ferret stops, and is brought back, while the request is still waiting for its guard.
+      await browser.endSession('s1');
+      release();
+
+      const refused = await arriving;
+      should(refused.status).be.within(400, 499);
+      should(refused.code).equal('not_running');
+      // The page the ferret had before the stop is gone, and nothing landed in its new lifecycle.
+      should((await browser.status('s1')).pages.map(page => page.name)).deepEqual([]);
+    }
+  });
+});
 
 describe('the ferret browser route, for a page showing a live pairing code', () => {
   it('should refuse a ferret’s read, screenshot and highlight with the one sentence, before the page is touched', async () => {

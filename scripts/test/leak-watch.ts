@@ -19,6 +19,14 @@
  * that has read nothing but `unknown` for {@link UNKNOWN_LOOKS} looks ends without sweeping and leaves the record, so a
  * reader that CAN decide still does.
  *
+ * THE WATCHER DOES NOT DEPEND ON THE CHECKOUT THAT STARTED IT. A test server removes the worktree a run was launched from
+ * when the job ends, which can happen before the watcher's next look; a watcher that loaded TypeScript from there would fail
+ * to find its script, retry for an hour and leave the root and its record behind. {@link startWatcher} therefore COPIES
+ * the four scripts the watcher runs (and the one manifest the tmux sweep reads for the product name) into a private folder
+ * of its own beside the records, before it starts, and the watcher runs only those copies and removes that folder when it
+ * ends. GAP (declared): a watcher that is killed before it ends (a whole cgroup) leaves its folder (about 100 KB) behind;
+ * the watcher the next run starts for the abandoned root has a folder of its own.
+ *
  * A KILL THAT TOOK THE WATCHER TOO (a whole cgroup) is made good by the next run: {@link watchRun} also starts a
  * watcher for every root whose recorded owner is provably gone, and that one sweeps at once.
  *
@@ -28,8 +36,18 @@
  * Usage: `leak-watch.ts <owner pid> <root>`
  */
 import { spawn } from 'node:child_process';
-import { lstatSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { basename, dirname, join } from 'node:path';
+import {
+  copyFileSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, join, resolve } from 'node:path';
 import { namespaceToken, ownerStatus, startOf as processStart } from './process-identity.ts';
 
 export { startOf } from './process-identity.ts';
@@ -109,8 +127,9 @@ export const abandonedRoots = (base: string, status: typeof ownerStatus = ownerS
     });
 
 /**
- * `$1` bun, `$2` this folder, `$3` the root, `$4` the owner's pid, `$5` its start time, `$6` keep or delete, `$7` the
- * record, `$8` the process table the owner was recorded in. A root that went away with its owner was swept by it. The
+ * `$1` bun, `$2` the watcher's own copy of the scripts folder, `$3` the root, `$4` the owner's pid, `$5` its start time, `$6`
+ * keep or delete, `$7` the record, `$8` the process table the owner was recorded in, `$9` the watcher's own folder (removed
+ * when it ends, whichever way). A root that went away with its owner was swept by it. The
  * record is removed last, so a sweep cut short is done again by the next run. A sweep that fails, is refused or leaves
  * something alone for want of proof keeps BOTH the root and the record.
  *
@@ -130,6 +149,7 @@ const SAME = `same() {
 }`;
 
 const WATCH = `trap '' HUP INT TERM
+trap 'rm -rf -- "$9"' EXIT
 cd /
 ${SAME}
 unknown=0
@@ -155,11 +175,49 @@ if [ -d "$3" ] && [ ! -L "$3" ]; then
 fi
 rm -f -- "$7"`;
 
-/** Starts the detached watcher of `root` for `owner` (`watchRun` records the owner first). */
-export function startWatcher(root: string, owner: RunOwner): void {
+/** What the watcher runs: the scripts themselves, relative to the repository's `scripts/test` folder. */
+const WATCHER_SCRIPTS = ['process-identity.ts', 'tmux-sweep.ts', 'leak-sweep.ts', 'leak-watch.ts'] as const;
+
+/**
+ * A private copy of what the watcher runs, made BEFORE it starts and laid out as the repository is (`scripts/test/*.ts`
+ * beside a root `package.json`, which `tmux-sweep.ts` reads for the product name that names the default state home it
+ * must protect). It is complete or it does not exist: built beside its name and renamed into place.
+ */
+function copyWatcherTools(records: string, source: string): { readonly folder: string; readonly scripts: string } {
+  const folder = mkdtempSync(join(records, 'tools.'));
+  try {
+    const scripts = join(folder, 'scripts', 'test');
+    mkdirSync(scripts, { recursive: true });
+    for (const name of WATCHER_SCRIPTS) copyFileSync(join(source, name), join(scripts, name));
+    copyFileSync(resolve(source, '../../package.json'), join(folder, 'package.json'));
+    const ready = `${folder}.ready`;
+    renameSync(folder, ready);
+    return { folder: ready, scripts: join(ready, 'scripts', 'test') };
+  } catch (error) {
+    rmSync(folder, { recursive: true, force: true });
+    throw error;
+  }
+}
+
+/**
+ * Starts the detached watcher of `root` for `owner` (`watchRun` records the owner first). `source` is the folder holding
+ * the scripts to copy (this one); the watcher never reads it again, so removing the checkout cannot strand it.
+ */
+export function startWatcher(root: string, owner: RunOwner, source: string = import.meta.dir): void {
   const record = join(recordsFolder(dirname(root)), basename(root));
   const files = owner.keep ? 'keep' : 'delete';
-  const words = [process.execPath, import.meta.dir, root, String(owner.pid), owner.start, files, record, owner.space];
+  const tools = copyWatcherTools(recordsFolder(dirname(root)), source);
+  const words = [
+    process.execPath,
+    tools.scripts,
+    root,
+    String(owner.pid),
+    owner.start,
+    files,
+    record,
+    owner.space,
+    tools.folder,
+  ];
   // The outer shell ends at once, so the watcher is nobody's child; `detached` gives it a session of its own, and
   // `unref` lets this process end without waiting for it.
   spawn('/bin/sh', ['-c', '/bin/sh -c "$@" &', 'leak-watch', WATCH, 'leak-watch', ...words], {

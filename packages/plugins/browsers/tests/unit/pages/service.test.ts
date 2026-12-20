@@ -658,6 +658,47 @@ describe('the machine agent browser — one Chrome, pages by session', () => {
     should((await service.status('s1')).pages).deepEqual([]);
   });
 
+  it('should close only the ferret’s own pages when it ends, never one a person opened, took over or whose opener is unknown', async () => {
+    const { tabs, service } = harness();
+    const mine = await service.openPage('s1', 'mine', { openedBy: { by: 'agent', sessionId: 's1' } });
+    const taken = await service.openPage('s1', 'taken', { openedBy: { by: 'agent', sessionId: 's1' } });
+    const person = await service.openPage('s1', 'person', { openedBy: { by: 'human', deviceId: 'phone' } });
+    const toolbar = await service.openPage('s1', 'toolbar', { openedBy: { by: 'local' } });
+    const unknown = await service.openPage('s1', 'unknown');
+    // Popups: one of the ferret's page, one of the person's.
+    tabs.pages.push({ id: 'pop-mine', url: 'https://pop.test/a', title: '', openerId: mine.id });
+    tabs.pages.push({ id: 'pop-person', url: 'https://pop.test/b', title: '', openerId: person.id });
+    await service.openPage('s2', 'docs');
+
+    await service.endSession('s1', undefined, { held: async pageId => pageId === taken.id });
+
+    const left = (await tabs.automation.location()).pages.map(page => page.id);
+    // The ferret's own page and its popup are gone; everything a person opened or holds is still open.
+    should(left).not.containEql(mine.id);
+    should(left).not.containEql('pop-mine');
+    for (const kept of [taken.id, person.id, toolbar.id, unknown.id, 'pop-person']) should(left).containEql(kept);
+    // They are still the session's own, so the person can close one.
+    should((await service.status('s1')).pages.map(page => page.name)).containEql('person');
+    await service.closePage('s1', 'person');
+    should((await service.status('s1')).pages.map(page => page.name)).not.containEql('person');
+    should((await service.status('s2')).pages.map(page => page.name)).deepEqual(['docs']);
+  });
+
+  it('should keep a page a person took over while the end was waiting for its queue', async () => {
+    const { tabs, service } = harness();
+    const app = await service.openPage('s1', 'app', { openedBy: { by: 'agent', sessionId: 's1' } });
+    let held = false;
+    const original = tabs.automation.closePage;
+    Object.assign(tabs.automation, { closePage: async (id: string) => await original(id) });
+
+    // The takeover lands after the first look at the page and before its queue turn.
+    const ending = service.endSession('s1', undefined, { held: async () => held });
+    held = true;
+    await ending;
+
+    should((await tabs.automation.location()).pages.map(page => page.id)).containEql(app.id);
+  });
+
   it('should keep Chrome running for another session when one session stops', async () => {
     const { tabs, service } = harness();
     await service.openPage('s1', 'app');

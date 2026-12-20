@@ -152,6 +152,16 @@ export type BrowserActAfter = (page: BrowserGuardPage) => Promise<void>;
  */
 export type BrowserPageGuard = (pageId: string, page: BrowserGuardPage) => Promise<void>;
 
+/**
+ * What an AUTOMATIC end (a ferret stopped, archived or removed) may close: only the pages the ferret itself opened, and
+ * popups of those, that no person holds. A page a person opened (a paired device or the local admin with no agent
+ * declared), a page whose opener cannot be told, and a page a person has taken over are the person's: the end leaves
+ * them open, and they stay in the person's hands to close. `held` says whether a person holds a page now.
+ */
+export interface FerretEnd {
+  readonly held: (pageId: string) => Promise<boolean>;
+}
+
 /** What a toolbar act may carry besides the action: a ferret's guard, and the page its caller already resolved. */
 export interface BrowserActOptions {
   readonly guard?: BrowserPageGuard;
@@ -169,6 +179,12 @@ export interface BrowserActOptions {
   readonly viewer?: ViewerRef;
   /** Which identity's browser a page this act opens goes to (`./identities.ts`); absent, the one the session already uses. */
   readonly identity?: string;
+  /**
+   * The admission the route took as the request ARRIVED, before any await ({@link BrowserSubsystem.admission}); an open
+   * (`start`, `open`, `new-page`) from a lifecycle that has ended since is refused, however long it waited. Absent, it is
+   * taken when the act begins.
+   */
+  readonly admitted?: PageAdmission;
 }
 
 /** Told when a page of a session closes, whoever closed it (a tool, the toolbar, the session's end, the browser stopping). */
@@ -371,13 +387,13 @@ export interface BrowserSubsystem {
    */
   admission(sessionId: string): PageAdmission;
   /** A session ended: every page it owns closes, and every incognito context it held is discarded. */
-  releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void>;
+  releaseSession(sessionId: string, guard?: BrowserPageGuard, ending?: FerretEnd): Promise<void>;
   /**
    * A session ended for good (its ferret stopped, was archived or removed): no page opens for it from now until it is
    * drained, every open that was already asked for settles first, and then every page it owns closes — a page cannot
    * register for a session that has ended after its pages were counted.
    */
-  endSession(sessionId: string, guard?: BrowserPageGuard): Promise<void>;
+  endSession(sessionId: string, guard?: BrowserPageGuard, ending?: FerretEnd): Promise<void>;
   closeAll(): Promise<void>;
 }
 
@@ -461,7 +477,7 @@ export class BrowserSessionService implements BrowserSubsystem {
     options: BrowserActOptions = {},
     content?: BrowserActGuard,
   ): Promise<BrowserActionResult> {
-    const admitted = this.fence.admit(sessionId);
+    const admitted = options.admitted ?? this.fence.admit(sessionId);
     const session = await this.requireSession(sessionId);
     const { guard, pinned, openedBy, viewer } = options;
     // A screen that is not this caller's, or no longer attached, is refused before anything runs or moves.
@@ -769,10 +785,12 @@ export class BrowserSessionService implements BrowserSubsystem {
     });
   }
 
-  async releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
+  async releaseSession(sessionId: string, guard?: BrowserPageGuard, ending?: FerretEnd): Promise<void> {
     const run = this.run;
     if (run === undefined) return;
     const asked = new Set<string>();
+    // The ferret's own pages found so far, kept after they close: a popup of one is the ferret's too, whenever it appears.
+    const ferretsOwn = new Set<string>();
     // An act that was running in a page while it waited to close can open a popup: the browser is asked again, after
     // each pass, until it lists no page of this session that has not been closed once.
     for (let round = 0; round < RELEASE_ROUNDS && !run.closed; round += 1) {
@@ -780,9 +798,16 @@ export class BrowserSessionService implements BrowserSubsystem {
       await this.refresh(run).catch(() => undefined);
       const pages = this.owned(run, sessionId).filter(page => !asked.has(page.id));
       if (pages.length === 0) break;
+      // Judged before any of this round closes: a popup's opener is gone from the browser's list once it is closed.
+      if (ending !== undefined)
+        for (const page of pages) if (this.ferretOwned(run, sessionId, page, ferretsOwn)) ferretsOwn.add(page.id);
       for (const page of pages) {
         asked.add(page.id);
+        // A ferret's end closes the ferret's own pages and nothing a person opened or holds. The takeover is read again
+        // in the page's own queue, where a person who took the page over while it waited is still honoured.
+        if (ending !== undefined && !ferretsOwn.has(page.id)) continue;
         await this.exclusive(page.id, async () => {
+          if (ending !== undefined && (await ending.held(page.id).catch(() => true))) return;
           // A refusal is the caller's to hear; only a close that failed is let go, as a session's end always did.
           await guard?.(page.id, this.guardPage(run, page.id));
           await this.closeIn(run, sessionId, page.id).catch(() => undefined);
@@ -792,8 +817,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     run.viewed.delete(sessionId);
   }
 
-  async endSession(sessionId: string, guard?: BrowserPageGuard): Promise<void> {
-    await this.fence.end(sessionId, async () => await this.releaseSession(sessionId, guard));
+  async endSession(sessionId: string, guard?: BrowserPageGuard, ending?: FerretEnd): Promise<void> {
+    await this.fence.end(sessionId, async () => await this.releaseSession(sessionId, guard, ending));
   }
 
   async attachViewer(
@@ -1247,6 +1272,25 @@ export class BrowserSessionService implements BrowserSubsystem {
     if (own !== undefined || page.openerId === undefined || depth > 8) return own;
     const opener = run.seen.get(page.openerId);
     return opener === undefined ? run.closedOwners.get(page.openerId) : this.ownerOf(run, opener, depth + 1);
+  }
+
+  /**
+   * Whether the ferret ITSELF opened this page, or a popup of one it opened: the daemon's own opener record, never a claim.
+   * A page with no record, or opened by a person, a device or the local admin, is not.
+   */
+  private ferretOwned(
+    run: Running,
+    sessionId: string,
+    page: BrowserPageSummary,
+    found: ReadonlySet<string>,
+    depth = 0,
+  ): boolean {
+    const opener = run.openers.get(page.id);
+    if (opener !== undefined) return opener.by === 'agent' && opener.sessionId === sessionId;
+    if (page.openerId === undefined || depth > 8) return false;
+    if (found.has(page.openerId)) return true;
+    const parent = run.seen.get(page.openerId);
+    return parent !== undefined && this.ferretOwned(run, sessionId, parent, found, depth + 1);
   }
 
   /** Pages that belong to some session (popups included) — what the machine cap counts. */

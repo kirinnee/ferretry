@@ -394,6 +394,10 @@ async function browserAction(
 ): Promise<ApiResponse> {
   const sessionId = sessionIdOf(call);
   const caller = ferretOf(call);
+  // THE FIRST THING, before any await: the lifecycle this request arrived in. A `start`, `open` or `new-page` that waits
+  // for the guard, the status or the act runner and finds its ferret stopped (or stopped and resumed) in the meantime is
+  // refused instead of landing in the new lifecycle, exactly as the tool path is.
+  const admitted = browser.admission(sessionId);
   // A ferret's own browser and the switch first, before anything about it is read.
   if (caller !== undefined) await guard.check(caller, sessionId, undefined);
   const action = await parseBody(call.request, BrowserActionSchema);
@@ -453,6 +457,7 @@ async function browserAction(
           await sealedGuard?.(page);
         };
   const options = {
+    admitted,
     ...(touched === undefined ? {} : { pinned: touched }),
     ...(queueGuard === undefined ? {} : { guard: queueGuard }),
     ...(caller === undefined ? {} : { openedBy: { by: 'agent' as const, sessionId: caller } }),

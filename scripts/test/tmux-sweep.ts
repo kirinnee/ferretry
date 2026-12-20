@@ -26,8 +26,10 @@
  * is a window of microseconds; there is no `pidfd` in Node or Bun to close it.
  *
  * THE SOCKET IS A GLOBAL OPTION. Only a `-S` among tmux's own options, before its command, names a server's socket: a
- * path quoted in a command a pane was asked to run names nothing. GAP (declared): where there is no `/proc` (macOS) the
- * options are read off the start of the `ps` line, which loses argument boundaries.
+ * path quoted in a command a pane was asked to run names nothing. FAIL CLOSED: where there is no `/proc` (macOS) `ps`
+ * flattens the argument list with ordinary spaces, so the boundary of a `-S` value cannot be proven; a process with no
+ * native argument list names no socket and is never signalled. GAP (declared): on macOS a leaked tmux server is therefore
+ * NOT swept by this script (the run's temporary root is kept, as the process sweep keeps it).
  *
  * Usage: `tmux-sweep.ts [--fail-on-leak] [--exit-status <status>] <root>...` — prints one line per server
  * it kills, exits 1 with `--fail-on-leak` when it killed any, and 0 otherwise. `--exit-status` is the
@@ -169,7 +171,9 @@ export function tmuxServersUnder(
   return (table ?? processTable())
     .filter(row => row.pid !== process.pid)
     .flatMap(row => {
-      const socket = socketOf(row.words ?? row.args.split(/\s+/u));
+      // Only a NATIVE argument list (`/proc`) can prove which word was the `-S` value: `ps` joins distinct arguments with
+      // ordinary spaces, so a row without `words` (macOS) names no socket and is left alone, never signalled.
+      const socket = row.words === undefined ? undefined : socketOf(row.words);
       if (socket === undefined) return [];
       const candidates = [resolve(socket), canonical(socket)];
       // Never a protected socket, whatever root it was reached under.
