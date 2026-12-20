@@ -158,9 +158,11 @@ export class PairController {
     );
   }
 
-  /** A host code: the code and the command to type on the other machine, no QR and no link. */
+  /** A host code: the code and the command to type on the other machine, no QR and no link; a sentence alone when no other machine could. */
   async #pairHost(mint: PairingCodeMintResponse, remainingMs: number, options: PairOptions): Promise<void> {
     this.deps.screen.write(renderHostInvitation(mint, remainingMs));
+    // Pairing was asked for and cannot happen, so this ends here with a failure and waits for nobody.
+    if (mint.reach !== 'any-device') return this.deps.exit.setExitCode(1);
     if (options.wait === false) return;
     await this.#watch(mint, 'local-only', undefined);
   }

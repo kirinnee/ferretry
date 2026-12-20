@@ -348,6 +348,15 @@ describe('what a lead is told about a ferret that did not answer', () => {
   });
 });
 
+describe('what a lead is told about a prompt the Warden cannot answer', () => {
+  it('should say what stands and offer the terminal or a stop, with no pane text', () => {
+    const report = buildLeadReport(WREN, { kind: 'prompt_stuck', why: { code: 'standing' } });
+    should(report.happened).equal('wren has sat on a permission prompt for a while, and the Warden cannot answer it.');
+    should(report.why).containEql('Nothing was put on the list');
+    should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+  });
+});
+
 describe('what a lead is told when Escape could not be confirmed', () => {
   it('should say the Warden could not interrupt it and did not stop it', () => {
     const report = buildLeadReport(WREN, { kind: 'unanswered', stopped: false, unconfirmed: true });
@@ -389,6 +398,19 @@ describe('what a lead is told when the stop check could not end a survivor', () 
     should(report.why).containEql('the harness is unavailable');
     should(report.why).containEql('no third time');
     should(report.options.flatMap(option => option.commands)).eql(['fy stop wren-1']);
+  });
+});
+
+describe('the done check tells the lead', () => {
+  it('should claim the stop only when the Warden knows it made it', () => {
+    const fact = 'its PR #12 is merged';
+    should(buildLeadReport(WREN, { kind: 'finished', fact }).happened).equal(
+      'wren looked done (its PR #12 is merged) and is stopped; its work is saved.',
+    );
+    const unproven = buildLeadReport(WREN, { kind: 'finished', fact, unproven: true });
+    should(unproven.happened).containEql('has ended');
+    should(unproven.happened).containEql('cannot tell whether it did');
+    should(unproven.happened).not.containEql('is stopped');
   });
 });
 

@@ -4409,20 +4409,33 @@ Several hosts reach one engine, and each picks its own ids. The bus keys its ans
 
 Every outward exchange is stamped with the crossing's **trusted link identity**, including replies and stream items:
 
-| direction             | request and cancel id          | stream id                      |
-| --------------------- | ------------------------------ | ------------------------------ |
-| inner → shared engine | `<name>/<id>`                  | `<name>/<stream>`              |
-| shared engine → inner | match this name, then strip it | match this name, then strip it |
+| direction             | request and cancel id              | stream id                          |
+| --------------------- | ---------------------------------- | ---------------------------------- |
+| inner → shared engine | `<name>.<incarnation>/<id>`        | `<name>.<incarnation>/<n>.<m>`     |
+| shared engine → inner | match this crossing, then strip it | match this crossing, then strip it |
 
 The engine also addresses requests and streams it originates with that namespace. A forwarder ignores exchanges addressed to another
 link, so a shared transport can deliver them to every forwarder without cross-delivery or closing an unrelated link. Outward replies and
 stream items receive the configured name just like requests: a peer-supplied prefix becomes part of its raw id and cannot impersonate a
 different link. Events keep their existing broadcast behaviour; hello, beat and drain belong to one bus and never cross.
 
-The name is 1–64 plain characters (letters, digits, underscore, dot, colon or hyphen), chosen from the proven link identity by the caller
-that constructs the crossing, never from an exchange frame. The first slash ends it; raw ids may contain any characters, including slashes.
+The crossing is the name and an **incarnation**, joined by a dot: the name is chosen from the proven link identity, the incarnation names ONE
+START of the host process behind it (its hello epoch), both by the caller that constructs the crossing, never from an exchange frame. A host
+that restarts reuses its name and gets a new incarnation, so a reply meant for the process before it can never reach the one after, even when both
+chose the same id. The same process reconnecting keeps its incarnation, so an id it repeats after a drop is still answered from the ledger (exactly
+once). Each connection accepts an answer only for a request it has forwarded and still awaits: answers before a retry, after cancellation,
+or after the first answer are dropped. Ending the connection forgets its outstanding requests; retrying on a new connection keeps the same
+ledger identity and permits exactly one answer there, including an answer already in flight. A stream the inner side opens is known to the engine as `<name>.<incarnation>/<connection>.<n>`: the **connection** number (the caller's, one per
+connection of that process) keeps a reconnect's streams apart from frames still in flight from its earlier connection. The forwarder keeps no counter of
+its own. Name and incarnation together are 1–64 plain characters (letters, digits, underscore, dot, colon or hyphen; the incarnation is at most 24). The first slash ends it; raw ids may contain any characters, including slashes.
 The bus parser keeps the complete raw budgets of **128 characters for request ids and 64 for stream ids**, plus one bounded namespace;
-the extra allowance requires a valid name and a raw part within its original bound. Longer bare ids remain refused. That stable spelling also survives reconnect for answer-ledger replay.
+the extra allowance requires a valid name and a raw part within its original bound. Longer bare ids remain refused. The spelling is stable across a reconnect of one host process, which is what answer-ledger replay needs.
+
+A stream the engine served for a link must not outlive the link, and the frames that settle it are not allowed to pile up: they wait on the shared
+transport's own drain, ONE pair of listeners per shared transport however many links end, bounded by the same 256 frames. If adding settlements would
+exceed that bound, the forwarder closes the shared transport `overflow`, settling every stream on it; no settlement is silently evicted while the
+transport could recover. A stream the engine took while its link was
+ending is closed the same way.
 
 ### What a relay can see
 
@@ -4438,6 +4451,4 @@ more legible than a request session's; nothing about a frame's content, kind or 
 - **Built — who a host is.** Gate provides the `link` mode: a host is paired with a `--host` pairing code, holds `tails.link` only, is named
   `linked-host` in the audit, and a revoke ends its open links at once (docs/pairing.md "Pairing a host"). Its key is a `0600` file in a `0700`
   folder (a declared gap against a phone's non-extractable key).
-- **GAP — nothing mounts the dispatch yet.** The daemon serves the `link` mode but builds no link dispatch at boot, and `fyd` has no `tails link`
-  command: the Tail host in `fyd` (FT-7b) wires both. Until then a `link` credential is refused like an unknown holder. No process opens a link;
-  hosted processes and the Tail host are what do.
+- **Built — the dispatch is mounted.** The kernel serves each accepted link with its own host-side bus (`host/link/lib/link-bus.ts`, docs/process-bus.md "A Tail host on another machine"), admitted by Gate through the kernel-bound `HostLinkPort`, and `fyd tails link <code>` runs the Tail host on the far machine. A link of a host Gate does not hold is refused like an unknown holder.

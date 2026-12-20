@@ -12,6 +12,8 @@ export interface LinkTable {
   reach(host: TailHostId): HostLinkState;
   /** Sets the link; `true` when it moved (a repeat is not a change). */
   set(host: TailHostId, state: HostLinkState['state']): boolean;
+  /** Drops the host: it is as if the daemon never heard of it. Nobody is told (a removed machine is not a link change). */
+  forget(host: TailHostId): void;
   /** Hears each move, once. A listener that throws never stops the others. */
   onChange(listener: (reach: HostReach) => void): Cancel;
 }
@@ -35,6 +37,7 @@ export function createLinkTable(deps: { readonly clock: Pick<Clock, 'now'> }): L
         }
       return true;
     },
+    forget: host => void links.delete(host),
     onChange: listener => {
       listeners.add(listener);
       return () => void listeners.delete(listener);

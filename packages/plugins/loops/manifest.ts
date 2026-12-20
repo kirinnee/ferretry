@@ -1,7 +1,7 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
-import { BoardPort, RoundRoles } from '@ferretry/plugin-board/contract';
+import { BoardPort, RoundRoles, WorkDispatch } from '@ferretry/plugin-board/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
@@ -60,7 +60,8 @@ export default definePlugin({
   },
   provides: { loops: LoopsPort },
   // The live ferrets of every round, for the board's capacity plan (Board declares `board.round-roles`; it never imports Loops).
-  hooks: { takes: [{ hook: RoundRoles }] },
+  // and the scheduler's orders for a make task's rounds (`board.work-dispatch`).
+  hooks: { takes: [{ hook: RoundRoles }, { hook: WorkDispatch }] },
 
   actions: {
     routes: [

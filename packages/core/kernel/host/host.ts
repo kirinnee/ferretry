@@ -1,4 +1,3 @@
-import { stat } from 'node:fs/promises';
 import { createMachineLoopMeter as createLoopMeter, type MachineLoopHealth } from './machine-loop.ts';
 import { join, relative } from 'node:path';
 import type {
@@ -48,6 +47,7 @@ import type { ConfigDef, PortToken } from '../contract/define.ts';
 import { ApiError, type ApiRequest, type ApiResponse, errorResponse } from '../contract/http.ts';
 import { BUILD_TIME } from '../contract/build-time.ts';
 import { bootBuild } from './build-identity.ts';
+import { hostLinksAtBoot } from './link/lib/boot.ts';
 import type { ConfigStatus } from './config/service.ts';
 import { type ConfigFileMove, configChangedPayload } from './config/state-change.ts';
 import { CONFIG_FILE_READ, configFrameShown } from './config/bus-frame.ts';
@@ -167,14 +167,10 @@ import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
 import { type StateCheckHandle, wireStateCheck } from './state-check.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
+import { type HostedAdapters, hostedAtBoot } from './hosted/index.ts';
+import { receiptDoctorLines } from './receipts/doctor-lines.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
-import {
-  OLD_RECEIPT_FILE_NAME,
-  oldReceiptsSentence,
-  RECEIPT_FILE_NAME,
-  RECEIPTS_WORKER_URL,
-  ReceiptsFile,
-} from './receipts/receipts-db.ts';
+import { OLD_RECEIPT_FILE_NAME, RECEIPT_FILE_NAME, RECEIPTS_WORKER_URL, ReceiptsFile } from './receipts/receipts-db.ts';
 import { openWorkerDb, type SettlingWorkerDb } from '../worker-db/index.ts';
 import { composePrivateFiles, privacyRefusals } from '../manifest/privacy.ts';
 import { ensureInternalRootBases, ensureWorktreesBase, ownFolderSpellings, rootsPortFor } from './roots.ts';
@@ -271,6 +267,8 @@ export interface HostAdapters {
     /** The key of every config etag, derived from the daemon's identity (`config/etag.ts`); absent, a per-service one. */
     etagKey?: Uint8Array,
   ) => HostConfig;
+  /** Starts the hosted processes (the Tail host) at boot; absent, none starts. */
+  readonly hosted?: HostedAdapters;
   /** Unrestricted; the host narrows each to the manifest's `permissions`. */
   readonly spawn: SpawnPort;
   readonly fetch: FetchPort;
@@ -1005,6 +1003,17 @@ async function bootLocked(
       (
         records.get(id)?.half?.resolvers as Readonly<Record<string, (() => readonly string[]) | undefined>> | undefined
       )?.[name];
+  // Only a plugin of the accepted graph can own the Tail host, and only while it is serving: one that is off, refused or left out by
+  // Simple mode owns nothing, and ambiguity (two owners) still starts nothing.
+  const hosted = hostedAtBoot(
+    adapters.hosted,
+    order,
+    home,
+    clock,
+    log,
+    redaction,
+    plugin => records.get(plugin)?.status === 'serving',
+  );
   const portsFor = (manifest: Manifest, lifecycle: PluginLifecycle): KernelPorts => {
     const rootsPort = rootsPortFor(
       adapters.fs,
@@ -1029,6 +1038,7 @@ async function bootLocked(
           ? {}
           : { shareCredentials: manifest.permissions.shareCredentials }),
         // The person's own Codex home for a host sign-in: `CODEX_HOME` (absolute) else `~/.codex`, named here and nowhere else.
+        ownerHome: ownerPaths.home,
         hostCodexHome: () => hostCodexHomeOf(process.env.CODEX_HOME, ownerPaths.home()),
         hostAntigravityHome: () => join(ownerPaths.home(), '.gemini', 'antigravity-cli'),
         // The history-pool door (`RootHandle.linkHistory`): only a manifest that declares it links, and only to its own pool.
@@ -1046,6 +1056,7 @@ async function bootLocked(
     return {
       clock,
       log: scopedLog(adapters.logSink, manifest.id),
+      hosted: hosted.registry.portFor(manifest.id as PluginId),
       state: records.get(manifest.id)?.state?.port as StatePort,
       config: config.port(manifest.id),
       roots: rootsPort,
@@ -1617,30 +1628,9 @@ async function bootLocked(
     troubled: cause => log.warn(cause),
   });
   void receipts.warm();
-  const oldReceiptFile = join(home, OLD_RECEIPT_FILE_NAME);
   /** The receipt store's standing doctor lines: a store that cannot be used, a file grown too big, an old file left behind. */
-  const receiptLines = async (): Promise<readonly DoctorLine[]> => [
-    ...storeWatch.lines(),
-    ...(receipts.trouble === undefined
-      ? []
-      : [{ plugin: 'kernel', state: 'fail' as const, name: 'receipts', detail: receipts.trouble }]),
-    ...(receipts.warning === undefined
-      ? []
-      : [{ plugin: 'kernel', state: 'warn' as const, name: 'receipts', detail: receipts.warning }]),
-    ...((await stat(oldReceiptFile).then(
-      () => true,
-      () => false,
-    ))
-      ? [
-          {
-            plugin: 'kernel',
-            state: 'warn' as const,
-            name: 'old-receipts',
-            detail: oldReceiptsSentence(OLD_RECEIPT_FILE_NAME),
-          },
-        ]
-      : []),
-  ];
+  const receiptLines = (): Promise<readonly DoctorLine[]> =>
+    receiptDoctorLines(storeWatch.lines(), receipts, join(home, OLD_RECEIPT_FILE_NAME));
   const dispatcher = new Dispatcher({ ...bindings, receipts }, { routes, sockets, memberRoutes });
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
@@ -1705,6 +1695,7 @@ async function bootLocked(
     identity,
     modes: mode => liveMode(hooks, mode),
     linkMode: () => liveMode(hooks, 'link'),
+    ...hostLinksAtBoot(adapters.hosted, hosted.registry, clock, redaction, boundValue, own),
     dispatch: request => dispatcher.dispatch(request),
     sockets: {
       upgrade: request => dispatcher.upgrade(request),
@@ -1781,6 +1772,7 @@ async function bootLocked(
     )
       sessionLayer.close();
     dispatcher.reauthorizeStreams();
+    hosted.reconcile();
   };
   servingChanged = reconcileServing;
   reconcileServing();
@@ -1854,6 +1846,7 @@ async function bootLocked(
   // The members of every collection, which boot did not look at (CORE-70): a page at a time under the Pacer, after listen.
   stateCheck.start(order.map(m => [m.id, records.get(m.id)?.state] as const));
   jobs.start();
+  hosted.start();
   phase = 'started';
   serving = true;
   events.publish(PluginsChanged, { generation: 1 });
@@ -1872,8 +1865,11 @@ async function bootLocked(
         stopWatching?.();
         watched?.cancel();
         watched = undefined;
+        // Ended alongside the jobs, not before them: an await here would put the jobs' stop deadline a turn later.
+        const endHosted = hosted.stop();
         trace.push('stop:jobs');
         await jobs.stop();
+        await endHosted;
         receipts.close();
         // An open still in progress is waited for, so no worker thread outlives the host.
         await receiptOpening?.then(

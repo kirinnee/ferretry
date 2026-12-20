@@ -57,6 +57,10 @@ export interface LateBindings {
   wakeTurnWatch?: (ferret: FerretId) => void;
   /** Opens once the auto-resume boot pass has closed its recorder; the turn watch's vanished-pane observers wait on it. */
   bootPass?: BootPassGate;
+  /** Gate revoked this linked host (the remote-machines feature). */
+  hostRevoked?: (host: string) => Promise<void>;
+  /** The link chip over the fleet list and view (the remote-machines feature). */
+  linkMarks?: OutdatedMark;
   /** The managed worktrees (the worktrees feature). */
   worktrees?: BuiltWorktrees;
   /** The moves and forks (the moves feature). */

@@ -41,8 +41,18 @@ export interface RealSpawn {
 export function realSpawn(faults: SpawnFaults = {}): RealSpawn {
   const children: ReturnType<typeof Bun.spawn>[] = [];
   const start = (program: string, args: readonly string[], options?: SpawnOptions): ChildHandle => {
+    const env =
+      options?.env === undefined
+        ? undefined
+        : Object.fromEntries(
+            Object.entries(options.env).map(([name, value]) => {
+              if (typeof value !== 'string') throw new Error('realSpawn requires plain string environment values');
+              return [name, value] as const;
+            }),
+          );
     const child = Bun.spawn([program, ...args], {
       ...(typeof options?.cwd === 'string' ? { cwd: options.cwd } : {}),
+      ...(env === undefined ? {} : { env }),
       stdin: 'pipe',
       stdout: 'pipe',
       stderr: 'pipe',
