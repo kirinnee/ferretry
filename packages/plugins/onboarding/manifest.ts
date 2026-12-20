@@ -60,11 +60,11 @@ export default definePlugin({
       route('GET /v1/onboarding/mcp/scan', {
         minimum: 'operator',
         caller: 'any',
-        capability: cap('fleet', 'configure'),
+        capability: cap('fleet', 'use'),
         noStore: true,
         audit: { skip: 'a read; names, addresses and key NAMES only, never a value' },
         guard: {
-          none: 'server names, programs or web addresses without arguments or query, and the names of variables that hold a key',
+          none: 'server names, programs or web origins without arguments or URL paths, and the names of variables that hold a key',
         },
       }),
       route('POST /v1/onboarding/steps/:plugin/:stepId', {
