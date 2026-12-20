@@ -87,7 +87,7 @@ export interface WorkTrainsPorts {
   /** The board's tasks by stage, and any task by id (a wait names tasks outside the eligible stages). */
   readonly store: Pick<BoardStore, 'workAt' | 'many'>;
   /** This machine's id (a wait on a task of another machine is no wait of a train). */
-  readonly machineId: () => string;
+  readonly machineId: () => string | undefined;
   /** The injected clock's instant. */
   readonly now: () => string;
 }
@@ -107,7 +107,7 @@ export class WorkTrainsRead {
     );
     const tasks = [...eligible, ...(named.length === 0 ? [] : await this.ports.store.many(named))];
     const plan = composeTrains(
-      trainUnitsOf(deriveUnits(unitTasksOf(eligible)), tasks, this.ports.machineId()),
+      trainUnitsOf(deriveUnits(unitTasksOf(eligible)), tasks, this.ports.machineId() ?? eligible[0]?.machineId ?? ''),
       this.cap,
     );
     return { at: this.ports.now(), cap: this.cap, trains: [...plan.trains], held: [...plan.held] };

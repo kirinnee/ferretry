@@ -17,12 +17,12 @@ import { WorkUnitIdSchema } from './work-units.ts';
 export const DEFAULT_TRAIN_CAP = 12;
 
 /** `train-1`: the train's place in the order the trains run. It names a position, not a thing that lasts: the next read may number differently. */
-export const WORK_TRAIN_ID_PATTERN = /^train-[1-9][0-9]{0,3}$/u;
-export const WorkTrainIdSchema = z.string().regex(WORK_TRAIN_ID_PATTERN);
+const WORK_TRAIN_ID_PATTERN = /^train-[1-9][0-9]{0,3}$/u;
+const WorkTrainIdSchema = z.string().regex(WORK_TRAIN_ID_PATTERN);
 export type WorkTrainId = z.infer<typeof WorkTrainIdSchema>;
 
 /** Why a unit did not ride an EARLIER train (`train` is that train's number, from 1). */
-export const WorkTrainBecauseSchema = z.discriminatedUnion('kind', [
+const WorkTrainBecauseSchema = z.discriminatedUnion('kind', [
   /** It waits for a unit that rides that train or a later one: a wait never shares a train with what it waits for. */
   z.strictObject({ kind: z.literal('waits'), on: WorkUnitIdSchema }),
   /** It is stacked on a unit that rides a later train: a stack rides WITH its base or after it, never before. */
@@ -34,14 +34,14 @@ export const WorkTrainBecauseSchema = z.discriminatedUnion('kind', [
 ]);
 export type WorkTrainBecause = z.infer<typeof WorkTrainBecauseSchema>;
 
-export const WorkTrainPassedSchema = z.strictObject({
+const WorkTrainPassedSchema = z.strictObject({
   train: z.number().int().min(1),
   because: WorkTrainBecauseSchema,
 });
 export type WorkTrainPassed = z.infer<typeof WorkTrainPassedSchema>;
 
 /** One unit on a train, with why it is not on an earlier one (empty for a unit on the first train). */
-export const WorkTrainUnitSchema = z.strictObject({
+const WorkTrainUnitSchema = z.strictObject({
   unit: WorkUnitIdSchema,
   /** The project the unit belongs to (a unit never spans two; units of two projects never clash). */
   project: BoardProjectIdSchema,
@@ -63,7 +63,7 @@ export const WorkTrainSchema = z.strictObject({
 export type WorkTrain = z.infer<typeof WorkTrainSchema>;
 
 /** Why a unit rides no train yet. */
-export const WorkTrainHeldSchema = z.discriminatedUnion('kind', [
+const WorkTrainHeldSchema = z.discriminatedUnion('kind', [
   /** Tasks of the unit are not ready to merge yet (no open finished pull request with passing checks). */
   z.strictObject({ kind: z.literal('building'), tasks: z.array(CardIdSchema).min(1) }),
   /** A task of the unit waits on a task that is in no unit and has not finished: shipping it first is no train's job. */
