@@ -193,7 +193,7 @@ describe('the Tail host program', () => {
       conversation: { kind: 'new', id: '0f0e3b4a-1111-4222-8333-944445555666' },
     };
 
-    const answer = { ok: true, value: { answer: 'running', prompt: 'not-typed' } };
+    const answer = { ok: true as const, value: { answer: 'running', prompt: 'not-typed' } };
     expect(await call('tails.start', start)).toEqual(answer);
     expect(await call('tails.start', start)).toEqual(answer);
     expect(asked).toEqual([
