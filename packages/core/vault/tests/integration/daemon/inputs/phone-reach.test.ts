@@ -106,3 +106,63 @@ test('a raise is handed to whichever service provides approvals now, and refused
   );
   expect(raised).toEqual([ask]);
 });
+
+/** A terminal that can also show its screen, remembering the names it was asked to read with. */
+class ScreenTerminal extends FakeInputTarget {
+  readonly screens: unknown[][] = [];
+  constructor(
+    key: string,
+    private readonly shown: string | undefined,
+    private readonly program?: string,
+  ) {
+    super('terminal', key);
+  }
+  override async observe(ferret: FerretId, target: { readonly kind: string; readonly key: string }) {
+    const seen = await super.observe(ferret, target);
+    if (!seen.ok || seen.facts.kind !== 'terminal' || this.program === undefined) return seen;
+    return { ...seen, facts: { ...seen.facts, program: this.program }, names: ['alpha'] };
+  }
+  async screen(ferret: FerretId, key: string, surfaces: readonly string[]) {
+    this.screens.push([ferret, key, surfaces]);
+    return this.shown;
+  }
+}
+
+test('the terminal look returns the screen and the program the kernel proved, and the screen alone without one', async () => {
+  const proven = new ScreenTerminal('build', 'Password:', 'sudo');
+  const bare = new ScreenTerminal('build', 'Password:');
+
+  expect(
+    await new PhoneApprovalReach(providers({ terminal: proven }), undefined, () => undefined).terminalLook(
+      FERRET,
+      'build',
+    ),
+  ).toEqual({ screen: 'Password:', program: 'sudo' });
+  expect(proven.screens).toEqual([[FERRET, 'build', ['alpha']]]);
+  expect(
+    await new PhoneApprovalReach(providers({ terminal: bare }), undefined, () => undefined).terminalLook(
+      FERRET,
+      'build',
+    ),
+  ).toEqual({ screen: 'Password:' });
+  expect(bare.screens).toEqual([[FERRET, 'build', []]]);
+});
+
+test('the terminal look finds nothing without a terminal adapter, a screen to read, a live terminal or a screen shown', async () => {
+  const look = (terminal: InputTargetAdapter | undefined, key = 'build') =>
+    new PhoneApprovalReach(
+      providers(terminal === undefined ? {} : { terminal }),
+      undefined,
+      () => undefined,
+    ).terminalLook(FERRET, key);
+  /** A terminal whose observation proves a page, not a terminal. */
+  const wrongKind = new ScreenTerminal('build', 'Password:');
+  const page = new FakeInputTarget('page', 'build');
+  wrongKind.observe = async ferret => page.observe(ferret, { kind: 'page', key: 'build' });
+
+  expect(await look(undefined)).toBeUndefined();
+  expect(await look(new FakeInputTarget('terminal', 'build'))).toBeUndefined();
+  expect(await look(new ScreenTerminal('build', 'Password:'), 'gone')).toBeUndefined();
+  expect(await look(wrongKind)).toBeUndefined();
+  expect(await look(new ScreenTerminal('build', undefined))).toBeUndefined();
+});

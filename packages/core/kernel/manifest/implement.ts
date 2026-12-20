@@ -490,6 +490,33 @@ export interface PanelIntent {
   /** What the act is about, when it is about one thing (`show-page`: the page id). */
   readonly target?: string;
 }
+/** Whether a thing a panel opened is still going (`running`) or has finished and only waits to be cleared (`ended`). */
+export type PanelInstanceState = 'running' | 'ended';
+/**
+ * ONE OPEN THING A PANEL OWNS (a terminal, a browser page, a file, a job view), registered with the host shell so the
+ * shell draws it as a tab. The host never lists terminals or pages itself: it draws what panels register, and a panel
+ * that stops registering an id removes that tab.
+ */
+export interface PanelInstance {
+  /** Stable within the panel; the shell keys the tab as `<panel>:<id>`. */
+  readonly id: string;
+  /** The tab's name. */
+  readonly label: string;
+  /** Who opened it, by name (`Kit`, `You`). Shown on the tab and in the grid; absent when nobody is worth naming. */
+  readonly opener?: string;
+  /** Default `running`. An `ended` tab stays until it is cleared (✕), and clearing it never asks. */
+  readonly state?: PanelInstanceState;
+  /** True while a ferret or a job is using it: the tab says so, and the panel's `close` asks before ending it. */
+  readonly inUse?: boolean;
+}
+/**
+ * What the shell calls on a registered instance. `close` is the panel's own close, ask included (the shell has no ask of
+ * its own): it rejects, or resolves `false`, to keep the tab open (the person said "Keep it" or the close failed).
+ */
+export interface PanelInstanceActions {
+  select(id: string): void;
+  close(id: string): unknown;
+}
 export interface PanelProps {
   readonly subject?: string;
   /** What the host just asked for, if anything. */

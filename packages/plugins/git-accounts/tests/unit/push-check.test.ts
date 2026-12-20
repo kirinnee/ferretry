@@ -504,12 +504,22 @@ describe('a push to the default branch needs the owner’s merge grant (Q4)', ()
     expect(asked).toEqual([['grant', 'mine', project.id]]);
   });
 
-  test('when GitHub cannot say which branch is the default, the usual names are all protected', async () => {
+  test('when GitHub cannot say which branch is the default, a ferret without the grant is refused, with the reason and a retry', async () => {
     for (const branch of [undefined, new Error('GitHub down'), 'has space', '', 'x'.repeat(300)]) {
-      expect(await without({ branch }).check('mine', PUSH)).toMatchObject({
-        protect: ['refs/heads/main', 'refs/heads/master', 'refs/heads/trunk', 'refs/heads/develop'],
+      const answer = await without({ branch }).check('mine', PUSH);
+      expect(answer).toEqual({
+        refused:
+          'Refused: Ferretry could not read which branch is acme/app’s default, so it cannot tell whether this push changes it. Try again in a moment.',
       });
     }
+  });
+
+  test('an unreadable default branch refuses nothing else: a granted ferret and a fetch go on', async () => {
+    expect(await without({ granted: true, branch: undefined }).check('mine', PUSH)).toMatchObject({ pushed: true });
+    const fetch = await without({ branch: undefined }).check('mine', {
+      argv: ['git@github.com', "git-upload-pack 'acme/app.git'"],
+    });
+    expect(fetch).not.toHaveProperty('refused');
   });
 
   test('a grant that cannot be read is no grant', async () => {
