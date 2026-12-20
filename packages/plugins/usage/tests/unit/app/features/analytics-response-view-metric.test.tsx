@@ -33,6 +33,7 @@ describe('AnalyticsResponseView with a metric', () => {
       true,
     );
     const current = rawResponse([rawRow({ id: 'new-500', inputTokens: 500 })], 'tokens_input');
+    if (old.kind !== 'raw' || current.kind !== 'raw') throw new Error('expected raw fixture responses');
     // The older daemon discarded an uncached 700-token row before returning its gross 1,200-token row.
     const response = mergeAnalyticsResponses([
       { ...old, parsed, limit: 1, scope: { ...old.scope, matched: 2 }, index: { ...old.index, schemaVersion: 4 } },

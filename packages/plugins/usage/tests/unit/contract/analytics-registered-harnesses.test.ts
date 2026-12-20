@@ -41,7 +41,9 @@ test('every registered harness key has a deliberate schema-4 accounting expectat
       cachedInputTokens: 900,
       cacheWriteInputTokens: 0,
     };
-    expect(normalizeAnalyticsTokens(row, 4)).toEqual(expected.get(harness));
+    const expectedCounts = expected.get(harness);
+    if (expectedCounts === undefined) throw new Error(`missing schema-4 expectation for ${harness}`);
+    expect(normalizeAnalyticsTokens(row, 4)).toEqual(expectedCounts);
     expect(normalizeAnalyticsTokens({ ...row, cachedInputTokens: 0 }, 4)).toEqual({ inputTokens: 1200, tokens: 1250 });
   }
   expect(
