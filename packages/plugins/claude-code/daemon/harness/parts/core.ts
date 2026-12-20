@@ -17,6 +17,7 @@ import { isConversationId } from '../../lib/harness/claude-path.ts';
 import type { PermissionAnswerService } from '../../lib/permission/service.ts';
 import type { LocationSource, Probe } from '../../lib/update/ports.ts';
 import type { HarnessUpdateSubsystem } from '../../lib/update/service.ts';
+import { fenced } from '../../lib/harness/home-files.ts';
 
 export interface ClaudeHarnessDeps {
   readonly roots: RootsPort;
@@ -82,10 +83,7 @@ export function claudeHome(core: ClaudeCore, ferret: FerretId): RootHandle {
   return core.deps.roots.root('agent-homes', { ferret, subfolder: ferret });
 }
 
-export function fenced(resolved: ReturnType<RootHandle['resolve']>): FencedPath {
-  if (!resolved.ok) throw new Error(`the home refused a file: ${String(resolved.error)}`);
-  return resolved.value;
-}
+export { fenced };
 
 /** One part's share of `Harness`: the members it serves, every one of them present. */
 export type Serves<K extends keyof Harness> = Required<Pick<Harness, K>>;
