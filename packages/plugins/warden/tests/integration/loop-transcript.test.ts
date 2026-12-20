@@ -55,11 +55,12 @@ test.each([
   'throw',
   'proven',
 ] as const)('only exact delivered transcript evidence starts counting: %s', async kind => {
-  const record = {
+  const record: { fate: string; acceptedAt: string; evidence: { observedAt: string; proof: string } } = {
     fate: kind === 'queued' ? 'queued' : 'delivered',
     acceptedAt: AT,
     evidence: { observedAt: AT, proof: 'normal-user-record' },
   };
+  if (kind === 'proven') record.evidence.observedAt = new Date(NOW - 500).toISOString();
   if (kind === 'before') record.evidence.observedAt = new Date(NOW - 2000).toISOString();
   if (kind === 'future') record.evidence.observedAt = new Date(NOW + 1).toISOString();
   if (kind === 'invalid') record.evidence.observedAt = 'bad';
@@ -71,5 +72,7 @@ test.each([
     },
   };
   const { provenLoopNoteAt } = await import('../../daemon/adapters/loop-transcript.ts');
-  expect(await provenLoopNoteAt(conversation as never, 'f', 'note', NOW)).toBe(kind === 'proven' ? AT : undefined);
+  expect(await provenLoopNoteAt(conversation as never, 'f', 'note', NOW)).toBe(
+    kind === 'proven' ? new Date(NOW - 500).toISOString() : undefined,
+  );
 });

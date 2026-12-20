@@ -58,6 +58,7 @@ export default {
             const fleet = await fleetNow();
             const target = livenessTargets(fleet).find(candidate => candidate.id === ferret);
             if (target === undefined) return 'it is not in the fleet';
+            const sampledAt = nowMs();
             const sample = await late.takeSample(target);
             if (episode?.cause === 'loop' && act !== 'message') {
               if (late.liveness.inGrace(ferret)) return 'it is inside its start grace';
@@ -77,6 +78,7 @@ export default {
                 error: context.error,
                 sinceMs: Date.parse(context.at),
               });
+              if (nowMs() < sampledAt || nowMs() - sampledAt >= 30000) return 'the fresh loop look was late';
               return reading.kind === 'loop' &&
                 reading.latest?.call === context.call &&
                 reading.latest.error === context.error

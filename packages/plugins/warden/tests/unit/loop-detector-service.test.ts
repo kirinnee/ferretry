@@ -37,6 +37,7 @@ function world() {
     launch: 1,
     config: structuredClone(DEFAULT_WARDEN_CONFIG),
     maskFail: false,
+    masks: 0,
     writeFail: false,
     readFail: false,
   };
@@ -93,6 +94,7 @@ function world() {
     },
     noteProof: async (_id, key) => w.proofs.get(key),
     mask: async text => {
+      w.masks++;
       if (w.maskFail) throw Error('mask');
       return text.replace('secret', 'MASKED');
     },
@@ -413,6 +415,7 @@ test.each(['mask', 'write', 'read'] as const)(
     if (kind === 'read') t.w.readFail = true;
     await expect(t.tick()).rejects.toThrow();
     expect(t.w.acts).toEqual([]);
+    if (kind === 'write') expect(t.w.masks).toBe(1);
   },
 );
 test('the loop detector leaves an existing silence episode alone', async () => {
