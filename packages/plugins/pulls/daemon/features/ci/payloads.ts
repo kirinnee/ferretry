@@ -29,6 +29,8 @@ const JobPayload = z.object({
   started_at: instant,
   completed_at: instant,
   html_url: url,
+  // Only the complete read needs it, and judges it there: an odd value must not cost the runs screen the job.
+  run_attempt: z.number().int().positive().optional().catch(undefined),
   steps: z.array(z.unknown()).max(2000).optional(),
 });
 
@@ -108,6 +110,7 @@ export function readJob(raw: unknown): ActionsJobInput | undefined {
     startedAt: orNull(job.started_at),
     completedAt: orNull(job.completed_at),
     htmlUrl: orNull(job.html_url),
+    ...(job.run_attempt === undefined ? {} : { runAttempt: job.run_attempt }),
     // The contract holds at most MAX_STEPS steps a job; GitHub's own cap is lower, so this only guards a hostile answer.
     steps: (job.steps ?? []).slice(0, MAX_STEPS).flatMap(step => {
       const read = readStep(step);
@@ -116,20 +119,35 @@ export function readJob(raw: unknown): ActionsJobInput | undefined {
   };
 }
 
+/** What one entry of a check-run list is: unreadable, a GitHub Actions job's own check run (dropped on purpose), or another CI's. */
+export type CheckRunEntry =
+  | { readonly kind: 'bad' }
+  | { readonly kind: 'actions'; readonly id: number }
+  | { readonly kind: 'check'; readonly check: CheckRunInput };
+
+export function classifyCheckRun(raw: unknown): CheckRunEntry {
+  const parsed = CheckPayload.safeParse(raw);
+  if (!parsed.success) return { kind: 'bad' };
+  const check = parsed.data;
+  if (check.app?.slug === 'github-actions') return { kind: 'actions', id: check.id };
+  return {
+    kind: 'check',
+    check: {
+      id: check.id,
+      name: check.name,
+      status: check.status,
+      conclusion: orNull(check.conclusion),
+      startedAt: orNull(check.started_at),
+      completedAt: orNull(check.completed_at),
+      htmlUrl: orNull(check.html_url),
+    },
+  };
+}
+
 /** A check run that is NOT a GitHub Actions job (those are the runs' own jobs, already shown). */
 export function readCheckRun(raw: unknown): CheckRunInput | undefined {
-  const parsed = CheckPayload.safeParse(raw);
-  if (!parsed.success || parsed.data.app?.slug === 'github-actions') return undefined;
-  const check = parsed.data;
-  return {
-    id: check.id,
-    name: check.name,
-    status: check.status,
-    conclusion: orNull(check.conclusion),
-    startedAt: orNull(check.started_at),
-    completedAt: orNull(check.completed_at),
-    htmlUrl: orNull(check.html_url),
-  };
+  const entry = classifyCheckRun(raw);
+  return entry.kind === 'check' ? entry.check : undefined;
 }
 
 /** The list a wrapper object holds under `key` (`workflow_runs`, `jobs`, `check_runs`), or none. */

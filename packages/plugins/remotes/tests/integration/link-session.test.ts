@@ -73,6 +73,22 @@ describe('a worker over a real session', () => {
     m.layer.close();
   });
 
+  test('a hello that counts past the bound is capped, listed at the bound, and the welcome says so', async () => {
+    const m = await machine();
+    const { worker, client } = await m.dial('rig-big');
+    await client.data(hello({ counts: { android: 500 } }));
+    expect(client.texts()).toEqual([
+      {
+        t: 'welcome',
+        protocol: REMOTES_PROTOCOL,
+        worker: worker.deviceId,
+        notes: ['This worker said 500 for android; Ferretry lists at most 64, so it shows 64.'],
+      },
+    ]);
+    expect(m.registry.list()).toMatchObject([{ id: worker.deviceId, counts: { android: 64 } }]);
+    m.layer.close();
+  });
+
   test('the bus bytes ride the data frames both ways over the real session', async () => {
     const m = await machine();
     const heard: number[][] = [];

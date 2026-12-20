@@ -15,15 +15,16 @@ import type {
 const SEND_PAGES = 64;
 
 /** Every send one ferret was sent, the latest line of each. Throws when Conversation cannot be read. */
-async function readSends(conversation: ConversationApi, ferret: FerretId) {
+export async function readSends(conversation: ConversationApi, ferret: FerretId, requireComplete = false) {
   const sends = [];
   let cursor: string | undefined;
   for (let page = 0; page < SEND_PAGES; page++) {
     const listed = await conversation.sends(ferret, cursor);
     sends.push(...listed.sends);
-    if (listed.nextCursor === undefined || listed.nextCursor === null) break;
+    if (listed.nextCursor === undefined || listed.nextCursor === null) return sends;
     cursor = listed.nextCursor;
   }
+  if (requireComplete) throw new Error('send ledger pagination is incomplete');
   return sends;
 }
 

@@ -281,6 +281,9 @@ export default definePlugin({
       asked: false,
     },
   ],
+  // Every ferret's brief carries the three ways to reach the owner (Warden › People: ask, input, notice), so a
+  // ferret that needs the owner raises an ask instead of asking in its own chat. `role: 'any'`, every harness.
+  instructions: [{ id: 'reaching-owner', text: 'instructions/reaching-owner.md', when: { role: 'any' } }],
   doctor: ['warden-sweep'],
   // It reads reports and the Jev guard model over the network; it starts wardens (ferrets) through Ferrets, not a process.
   permissions: { roots: [], network: ['api.typesafe.ai'], spawn: [], secrets: ['JEV_API_KEY'] },

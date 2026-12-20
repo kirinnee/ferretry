@@ -427,24 +427,33 @@ describe('fy pair --host', () => {
     should(gateway.mintedWith).eql(['host']);
     const screen = h.screen.writes.join('\n');
     should(screen).containEql('Pair a Tail host');
-    should(screen).containEql(`fyd tails link '${HOST_MINT.pairUrl}'`);
+    should(screen).containEql(
+      `fyd tails link ${HOST_MINT.code} --url '${HOST_MINT.daemonUrl}' --fingerprint '${HOST_MINT.daemonId}'`,
+    );
     should(screen).containEql('no fleet, terminals, browsers, files or secrets');
     should(screen).not.containEql('QR');
     should(h.browser.opened).eql([]);
     should(h.progress.events.join('\n')).containEql('build box is paired');
   });
 
-  it('should print the code alone when the machine publishes no address, and stop at once under --no-wait', async () => {
+  it.each([
+    ['an address only this machine can dial', LOCAL_ONLY_MINT],
+    ['no address at all', NO_LINK_MINT],
+  ])('should refuse with one sentence and show no code for %s', async (_name, mint) => {
     // Arrange
-    const refusal = PairingCodeMintResponseSchema.parse({ ...NO_LINK_MINT, grants: 'host' });
-    const gateway = new ScriptedPairGateway([redeemed()], refusal);
+    const unreachable = PairingCodeMintResponseSchema.parse({ ...mint, grants: 'host' });
+    const gateway = new ScriptedPairGateway([redeemed()], unreachable);
     const h = harness({}, gateway);
 
     // Act
-    await h.subject.pair({ host: true, wait: false });
+    await h.subject.pair({ host: true });
 
     // Assert
-    should(h.screen.writes.join('\n')).containEql('publishes no address a host could dial');
+    const screen = h.screen.writes.join('\n');
+    should(screen).containEql('Another machine cannot link to this one yet');
+    should(screen).not.containEql(unreachable.code);
+    should(screen).not.containEql('fyd tails link');
+    should(h.exit.code).equal(1);
     should(gateway.polled).eql([]);
   });
 });

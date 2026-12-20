@@ -172,6 +172,30 @@ describe('a sub-card whose ferret finishes with no PR', () => {
     should(ports.store.writes).have.length(1);
   });
 
+  it('should close a Work helper at work on done while dispatch is off, as the base does, and leave it to the scheduler while on', async () => {
+    // Arrange
+    const work = { kind: 'find-out', stage: 'work' } as never;
+    const focusOf = () => {
+      const focus = new FakeFocus();
+      focus.focused.set('child', { id: 'F2' });
+      return focus;
+    };
+    const off = world({ store: new MemoryBoardStore([sub('implement', [], { work })]), focus: focusOf() });
+    const on = world({
+      store: new MemoryBoardStore([sub('implement', [], { work })]),
+      focus: focusOf(),
+      schedulerOwns: () => true,
+    });
+
+    // Act
+    const closedOff = await new BoardService(off).signalDone('child', 'reviewed: no findings');
+    const closedOn = await new BoardService(on).signalDone('child', 'reviewed: no findings');
+
+    // Assert
+    should(closedOff?.moved?.id).equal('closed');
+    should(closedOn?.moved?.id).not.equal('closed');
+  });
+
   it('should wait in review on done while its PR is open, not close', async () => {
     // Arrange
     const focus = new FakeFocus();
@@ -222,12 +246,12 @@ describe('a sub-card whose ferret finishes with no PR', () => {
     const abandoned = pr({ state: 'closed' });
 
     // Act / Assert
-    should(helperCloseReason(sub('implement'), set)).equal(SUB_TASK_HELPER_REASON);
-    should(helperCloseReason(sub('implement', [abandoned]), set)).equal(SUB_TASK_HELPER_REASON);
-    should(helperCloseReason(sub('implement', [pr()]), set)).be.null();
-    should(helperCloseReason(sub('implement', [mergedPr()]), set)).be.null();
-    should(helperCloseReason(sub('implement', [], { parent: null }), set)).be.null();
-    should(helperCloseReason(sub('closed'), set)).be.null();
+    should(helperCloseReason(sub('implement'), set, false)).equal(SUB_TASK_HELPER_REASON);
+    should(helperCloseReason(sub('implement', [abandoned]), set, false)).equal(SUB_TASK_HELPER_REASON);
+    should(helperCloseReason(sub('implement', [pr()]), set, false)).be.null();
+    should(helperCloseReason(sub('implement', [mergedPr()]), set, false)).be.null();
+    should(helperCloseReason(sub('implement', [], { parent: null }), set, false)).be.null();
+    should(helperCloseReason(sub('closed'), set, false)).be.null();
   });
 });
 

@@ -4,6 +4,7 @@ import { onboardClient } from './lib/client.ts';
 import { OnboardController } from './lib/controller.ts';
 import type { OnboardOutput, OnboardPrompt } from './lib/ports.ts';
 import { runDaemonSetup } from './lib/setup.ts';
+import { runMcpScan } from './lib/mcp-first-run.ts';
 import { BIN } from './lib/words.ts';
 
 /** A question is asked only where the shell's terminal can ask one: stdin and stdout both a terminal (never for a secret). */
@@ -42,6 +43,7 @@ export default implementCli(manifest, {
             { dryRun: on(invocation, 'dry-run'), json: on(invocation, 'json') },
           ),
         'onboard status': invocation => controller().status({ json: on(invocation, 'json') }),
+        'onboard mcp scan': invocation => runMcpScan({ client, out: outputOf(io) }, { json: on(invocation, 'json') }),
         'onboard reset': () => controller().reset(),
       },
     };

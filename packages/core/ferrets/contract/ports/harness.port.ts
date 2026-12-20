@@ -17,6 +17,7 @@ import type {
   RunnerRequestOutcome,
   BoundTranscriptReader,
   HarnessTranscriptBytes,
+  HarnessProtocolSendResult,
 } from '../kinds.ts';
 
 /**
@@ -50,6 +51,11 @@ export interface HarnessUnconfirmed {
 
 /** Everything a delivery or queue can answer instead of an outcome. A rejection is a failure nobody could classify. */
 export type HarnessDeliveryFailure = HarnessDeliveryRefusal | HarnessUnconfirmed;
+
+/** One facade delivery. The Tail's typed attempt bypasses protocol injection but keeps the pane's own safeguards. */
+export interface HarnessPaneDelivery extends RunnerDelivery {
+  readonly typedOnly?: true;
+}
 
 /** What a queue may carry beyond its text (additive, ruling #45). */
 export interface HarnessQueueOptions {
@@ -106,6 +112,8 @@ export interface HarnessForm {
  * value — only `composer_occupied` carries the person's own draft, as today's refusal does.
  */
 export interface FerretHarness {
+  /** One protocol attempt on this ferret, with its proof key. Uncertain is never a reason to type it again. */
+  sendProtocol?(text: string): Promise<HarnessProtocolSendResult>;
   /**
    * Types one message. Answers its outcome, a {@link HarnessDeliveryRefusal} (nothing typed), or
    * {@link HarnessUnconfirmed} (typed, not proven); rejects only for a failure the runner could not classify.
@@ -115,7 +123,7 @@ export interface FerretHarness {
    * so the caller can queue the message instead of waiting out the delivery's readiness wait (about 27 s). A look that
    * sees nothing (no `look`, a hold, an unreadable pane) decides nothing: the delivery goes on as before.
    */
-  deliver(delivery: RunnerDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>>;
+  deliver(delivery: HarnessPaneDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>>;
   /**
    * Additive (U3): puts `text` into the ferret's BUSY pane's own queue (the runner's `queue`). Exactly like `deliver`, it
    * is NOT wrapped in a second act here: the runner acts on the pane for each write it makes, and an outer act would

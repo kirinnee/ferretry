@@ -2734,6 +2734,90 @@ structure that unpairing and carrier-set replacement tear down.** A stream sessi
 structure is a live socket presenting a device grant that revoking the pairing can no longer reach
 from the device's side.
 
+### Device Sync
+
+`GET /v1/sync` is the kernel's own stream route (a stream session whose `path` is `/v1/sync`, admitted like any
+other: `authenticated`, no ticket, no `authorization`). It carries **one complete JSON text frame per `data` record**,
+both ways; there is no `bytes` use. A device keeps a copy of **objects** (a ferret row, a status, an agenda summary,
+later a ferret's tail), each named `<kind>:<rest>`. The kind picks the **source** that owns the object: a plugin or
+core piece contributes it through the kernel's `sync.objects` hook, and the kernel keeps no copy of any object.
+
+**Versions.** Every change carries `(epoch, seq)`. Inside an epoch `seq` rises by exactly one; the epoch belongs to the
+data (a rebuilt log gets a new one), never to a process, so a restart over durable data resumes in the same epoch. A
+device keeps the last version it applied and resumes from it.
+
+| Frame                                            | Direction       | Meaning                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------ | --------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `sync-subscribe` `{objects: [{id, from}]}`       | device → daemon | follow these objects; `from` is the last version held, or `"none"`. Subscribing to an object already followed resumes it again from the new `from`. At most 64 at once, ids at most 128 bytes.                                                                                                                                               |
+| `sync-unsubscribe` `{objects}`                   | device → daemon | stop following; the daemon says nothing back.                                                                                                                                                                                                                                                                                                |
+| `sync-change` `{object, version, change}`        | daemon → device | one change, in version order per object. `change.op` is `patch` (RFC 6902 operations `add`, `replace` and `remove` on the object's JSON value), `append` (items added to the end of its array), `text` (replaces the whole value with the text) or `gap` (the source says records are missing, with a reason; it never says what they were). |
+| `sync-reset` `{object, version, snapshot, more}` | daemon → device | the resume cannot be honoured; `snapshot` is the object's state at `version` in one page, and changes continue after it.                                                                                                                                                                                                                     |
+| `sync-idle` `{object, version}`                  | daemon → device | the device is caught up to `version`. It is the "as of" anchor of a resume.                                                                                                                                                                                                                                                                  |
+| `sync-gone` `{object}`                           | daemon → device | the object is not followed any more: it does not exist or this caller may not see it. The two are never told apart. A new `sync-subscribe` asks again.                                                                                                                                                                                       |
+
+**Resume, in order.** The daemon follows the object first (changes that arrive while it catches up are held), then:
+
+1. `from` is `none`, another epoch, or ahead of the head → one `sync-reset`.
+2. `from` equals the head → one `sync-idle`.
+3. Otherwise the source is asked for the changes after `from`. If it cannot honour that (the version is older than it keeps),
+   or more than **128** changes lie between, or their frames would pass **1 MiB** (counted as the stream carries them, see
+   "Frame size"), or they do not form an unbroken run, or one does not fit a frame → one `sync-reset`. Never a replay of thousands and never a silent hole.
+4. Else the changes are sent in order, **skipping the stale**: of a run of consecutive `text` changes only the last is sent (a
+   `text` replaces the whole text), and the versions of the skipped ones are never sent. Then one `sync-idle` at the last
+   version sent. A held change is delivered after, once, in order; one at or under what was sent is dropped.
+
+A live change that does not follow the last one sent (a hole, another epoch) or does not fit one frame becomes a
+`sync-reset`: a device is never left to guess.
+
+**Frame size.** A frame is sized by the `data` record that CARRIES it, never by its own JSON: the record
+(`{"t":"data","text":"<frame>"}`) escapes every quote and backslash of the frame a second time, and the whole record must
+fit one session record (`MAX_PLAINTEXT_BYTES`, 65,492 bytes). A frame that does not fit is not sent as it is: a change
+becomes a `sync-reset`, and a reset that does not fit ends the object with `sync-gone`. The same measure budgets the catch-up
+(the 1 MiB above), so what the daemon decides to replay is what the reader takes off the stream.
+
+**A reset page is cut to one record.** The process bus's reset page is 256 KiB; one record is under 64 KiB and a page is
+escaped again when carried (a page of quotes doubles), so a reset page here is at most **32,234 bytes** of JSON
+(`(65,492 − 1,024) / 2`, the 1,024 being the widest envelope) and `more: true` says older state exists. It is read by a
+request and never pushed.
+
+**The per-object guard.** The owning source answers whether THIS caller may see THIS object, asked at `sync-subscribe`,
+**immediately before every frame is written**, and whenever Gate says a grant changed (`gate.policy-changed`). A lease renewal re-asks the route as a whole, as for every stream; an object that is idle when a person loses it is told `sync-gone` on that grant change, not by the clock (a declared gap: a change Gate does not announce is caught at the object's next frame). A "no" ends the object
+with `sync-gone`; a source that throws is a "no".
+**A denial belongs to its object.** The check just before a write is the final authorization and fails closed: a frame
+it denies is never sent. It drops only that object: its other queued frames are dropped, its `sync-gone` is sent, and every
+other object keeps flowing. A device that lost its standing altogether (revoked, or the machine locked) still ends the whole
+stream. An object that ends itself (a source that failed while serving) stops counting toward the 64. An object that does not exist answers as one the caller may not see.
+A source that fails while serving (a throw, a snapshot that does not fit) ends that object with `sync-gone` and takes
+nothing else down.
+
+**Flow control.** The stream's own credit window carries it, and the daemon PACES to it: it writes a frame down only while
+the stream holds less than 256 KiB, starts one object's catch-up only when its own queue has room, and keeps the rest
+waiting, so a long replay or a batch of reset pages is delivered in order on a fast link instead of arriving at once. Live
+changes held while a catch-up is worked out are capped at 4,096; past that a reset supersedes them. The catch-up bounds (128
+changes, 1 MiB, 4,096 held, 1 MiB buffer) are the event stream's one policy, shared, not copied. A reader the daemon is
+still holding more than 2 MiB for (one catch-up plus a buffer) is closed
+with `1013 sync reader fell behind`, like the event stream; a frame that is not understood is `1008 sync frame not
+understood`, a binary one `1003`, and a sixty-fifth object `1008 too many sync objects followed at once`.
+
+**What the device keeps.** One row per object per daemon (`packages/app/src/sync/cache.ts`): value, version, whether the page
+is the whole state (`more`) and the gaps the source reported, written together in one transaction, so a resume point is
+never newer than the value it stands for and a partial page is never drawn as complete after a reload. **Every row is sealed**
+with the held reads' own vault (AES-GCM, a non-extractable key per daemon; additional data = daemon id and the row's name),
+and the version, size and last use are the only clear fields; docs/security/sync-cache.md owns what that protects and what it
+does not. **A version never goes backwards by number alone:** the cache compares inside its transaction and an older reset
+replaces a newer held view only when the daemon said so explicitly, by answering a `from` with a reset at an earlier version
+or another epoch. A wipe of the machine's held store (unpair, refusal, standing change) wipes these rows, the in-memory values
+and the echo texts, starts a new generation (a load or a write across it is dropped) and asks every followed object again as
+new. A stream refused with `unlock_required` is not redialled on a clock: it waits for a wake or a retry. The device's bounds
+are in `packages/app/src/sync/limits.ts`.
+
+**No compression.** A frame is sealed as plain JSON. The relay sees every record's size, and compressing before
+sealing would make those sizes depend on what is in the object (the length side channel §14 names for terminal output).
+
+**What plugs in later.** The Tail's per-ferret log (`TailVersion` is a `(epoch, v)` pair of the same shape) is one more
+source, kind `tail`: its `since` is the log's indexed read, its `snapshot` the page the log keeps. Nothing in this
+section changes when it does.
+
 ### Pairing sessions
 
 First contact through the tunnel. This document used to forbid it, and the old reasoning is retired
@@ -4325,20 +4409,33 @@ Several hosts reach one engine, and each picks its own ids. The bus keys its ans
 
 Every outward exchange is stamped with the crossing's **trusted link identity**, including replies and stream items:
 
-| direction             | request and cancel id          | stream id                      |
-| --------------------- | ------------------------------ | ------------------------------ |
-| inner → shared engine | `<name>/<id>`                  | `<name>/<stream>`              |
-| shared engine → inner | match this name, then strip it | match this name, then strip it |
+| direction             | request and cancel id              | stream id                          |
+| --------------------- | ---------------------------------- | ---------------------------------- |
+| inner → shared engine | `<name>.<incarnation>/<id>`        | `<name>.<incarnation>/<n>.<m>`     |
+| shared engine → inner | match this crossing, then strip it | match this crossing, then strip it |
 
 The engine also addresses requests and streams it originates with that namespace. A forwarder ignores exchanges addressed to another
 link, so a shared transport can deliver them to every forwarder without cross-delivery or closing an unrelated link. Outward replies and
 stream items receive the configured name just like requests: a peer-supplied prefix becomes part of its raw id and cannot impersonate a
 different link. Events keep their existing broadcast behaviour; hello, beat and drain belong to one bus and never cross.
 
-The name is 1–64 plain characters (letters, digits, underscore, dot, colon or hyphen), chosen from the proven link identity by the caller
-that constructs the crossing, never from an exchange frame. The first slash ends it; raw ids may contain any characters, including slashes.
+The crossing is the name and an **incarnation**, joined by a dot: the name is chosen from the proven link identity, the incarnation names ONE
+START of the host process behind it (its hello epoch), both by the caller that constructs the crossing, never from an exchange frame. A host
+that restarts reuses its name and gets a new incarnation, so a reply meant for the process before it can never reach the one after, even when both
+chose the same id. The same process reconnecting keeps its incarnation, so an id it repeats after a drop is still answered from the ledger (exactly
+once). Each connection accepts an answer only for a request it has forwarded and still awaits: answers before a retry, after cancellation,
+or after the first answer are dropped. Ending the connection forgets its outstanding requests; retrying on a new connection keeps the same
+ledger identity and permits exactly one answer there, including an answer already in flight. A stream the inner side opens is known to the engine as `<name>.<incarnation>/<connection>.<n>`: the **connection** number (the caller's, one per
+connection of that process) keeps a reconnect's streams apart from frames still in flight from its earlier connection. The forwarder keeps no counter of
+its own. Name and incarnation together are 1–64 plain characters (letters, digits, underscore, dot, colon or hyphen; the incarnation is at most 24). The first slash ends it; raw ids may contain any characters, including slashes.
 The bus parser keeps the complete raw budgets of **128 characters for request ids and 64 for stream ids**, plus one bounded namespace;
-the extra allowance requires a valid name and a raw part within its original bound. Longer bare ids remain refused. That stable spelling also survives reconnect for answer-ledger replay.
+the extra allowance requires a valid name and a raw part within its original bound. Longer bare ids remain refused. The spelling is stable across a reconnect of one host process, which is what answer-ledger replay needs.
+
+A stream the engine served for a link must not outlive the link, and the frames that settle it are not allowed to pile up: they wait on the shared
+transport's own drain, ONE pair of listeners per shared transport however many links end, bounded by the same 256 frames. If adding settlements would
+exceed that bound, the forwarder closes the shared transport `overflow`, settling every stream on it; no settlement is silently evicted while the
+transport could recover. A stream the engine took while its link was
+ending is closed the same way.
 
 ### What a relay can see
 
@@ -4354,6 +4451,4 @@ more legible than a request session's; nothing about a frame's content, kind or 
 - **Built — who a host is.** Gate provides the `link` mode: a host is paired with a `--host` pairing code, holds `tails.link` only, is named
   `linked-host` in the audit, and a revoke ends its open links at once (docs/pairing.md "Pairing a host"). Its key is a `0600` file in a `0700`
   folder (a declared gap against a phone's non-extractable key).
-- **GAP — nothing mounts the dispatch yet.** The daemon serves the `link` mode but builds no link dispatch at boot, and `fyd` has no `tails link`
-  command: the Tail host in `fyd` (FT-7b) wires both. Until then a `link` credential is refused like an unknown holder. No process opens a link;
-  hosted processes and the Tail host are what do.
+- **Built — the dispatch is mounted.** The kernel serves each accepted link with its own host-side bus (`host/link/lib/link-bus.ts`, docs/process-bus.md "A Tail host on another machine"), admitted by Gate through the kernel-bound `HostLinkPort`, and `fyd tails link <code>` runs the Tail host on the far machine. A link of a host Gate does not hold is refused like an unknown holder.

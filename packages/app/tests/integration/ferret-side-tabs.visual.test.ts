@@ -701,7 +701,7 @@ describe('open instances replace the kind row', () => {
               6.5,
             );
           if (viewport.phone) {
-            // The glyph is small but the hit area is a thumb: every × is at least 44 x 44, and the bar did not grow for it.
+            // The glyph is small and so is the slot (owner, 19 Dec: "the tab × much smaller"): every × keeps a box of at least 24 x 24 (WCAG 2.5.8), and the row is one slim line.
             const boxes = await tab.locator('[data-side-tab-row] [data-close-instance]').evaluateAll(nodes =>
               nodes.map(node => {
                 const box = node.getBoundingClientRect();
@@ -710,12 +710,12 @@ describe('open instances replace the kind row', () => {
             );
             expect(boxes.length).toBeGreaterThan(0);
             for (const box of boxes) {
-              expect(box.width, '× hit area width').toBeGreaterThanOrEqual(44);
-              expect(box.height, '× hit area height').toBeGreaterThanOrEqual(44);
+              expect(box.width, '× hit area width').toBeGreaterThanOrEqual(24);
+              expect(box.height, '× hit area height').toBeGreaterThanOrEqual(24);
             }
             const bar = await tab.locator('[data-side-tab-row]').boundingBox();
-            // 49px at 390 before the 44px hit area, and still 49px with it.
-            expect(bar?.height ?? 99, 'the 44px hit area does not grow the bar').toBeLessThanOrEqual(49.5);
+            // 49px at 390 before the density pass, 33px after it.
+            expect(bar?.height ?? 99, 'the slim tab row').toBeLessThanOrEqual(36);
           }
           await shot(tab, viewport, mode, 'many-instances');
           // A terminal a ferret is using asks before it closes (the shared in-app ask); keeping it leaves the tab.
