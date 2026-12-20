@@ -31,17 +31,28 @@
   overflow-wrap: anywhere;
   white-space: pre-wrap;
 }
+/* One full row per profile, its box the size of the list's own tick. */
 .fy-mcp-profiles {
   display: flex;
-  flex-wrap: wrap;
-  gap: var(--gap-md, 12px);
+  flex-direction: column;
 }
 .fy-mcp-profile {
   align-items: center;
-  display: inline-flex;
-  gap: 8px;
+  display: flex;
+  gap: 12px;
   min-height: 44px;
   overflow-wrap: anywhere;
+}
+.fy-mcp-profile input {
+  accent-color: var(--accent);
+  flex: none;
+  height: 22px;
+  margin: 0;
+  width: 22px;
+}
+/* A row that cannot be added has no box to tick: its pill and its reason say why. */
+.fy-mcp .fy-cl__row[aria-disabled='true'] .fy-cl__tick {
+  display: none;
 }
 .fy-mcp-list {
   list-style: none;
@@ -64,9 +75,24 @@
 .fy-mcp-signin {
   align-items: flex-start;
 }
+.fy-mcp-paste {
+  gap: 4px;
+}
 .fy-mcp-paste .kt-input {
   width: 100%;
 }
 .fy-mcp-problem {
   color: var(--err);
+}
+.fy-mcp-ok {
+  color: var(--ok);
+}
+.fy-mcp-result {
+  align-items: flex-start;
+  display: flex;
+  gap: 8px;
+}
+.fy-mcp-result svg {
+  flex: none;
+  margin-top: 2px;
 }

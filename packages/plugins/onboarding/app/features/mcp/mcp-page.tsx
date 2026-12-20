@@ -2,13 +2,15 @@
  * "YOUR MCP SERVERS": one page, two stages. PICK lists what this machine declares and nothing is ticked: ticking a row
  * shows the whole command or address and where it goes (every ferret, or picked profiles), and the footer's one act adds
  * the ticked ones. CHECK lists what is added and what each runs: sign in where a server asks for it, then the footer's
- * act tests the untested ones, which is the yes to starting them.
+ * act tests the untested ones, which is the yes to starting them. A server that needs a sign-in is not tested until the
+ * sign-in is finished; a tested one can be tried again from its row.
  * With nothing to pick and nothing added the page skips itself. The shell owns the frame (title, progress, Back, Later);
  * Skip leaves the step without adding anything.
  */
 import { ChoiceList, type ChoiceListOption } from '@ferretry/app';
 import { Button, ExternalLink, SegmentedChoice } from '@ferretry/app/ui';
 import type { StepHost } from '@ferretry/kernel/contract';
+import { CircleAlert, CircleCheck } from 'lucide-react';
 import { type FormEvent, type ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 import { WaitLine } from '../setup-flow/wait-line.tsx';
 import {
@@ -46,6 +48,41 @@ const sentenceOf = (cause: unknown): string => {
 };
 
 const plural = (count: number, word: string): string => `${String(count)} ${word}${count === 1 ? '' : 's'}`;
+
+/** The footer's act tests these: not tested yet, and not waiting for a sign-in. */
+const awaitsTest = (server: McpServerState): boolean => server.test === undefined && server.signIn !== 'needed';
+
+/** How one added server stands. A result is said by its mark and its words, never by colour alone. */
+function ServerState({
+  server,
+  busy,
+  onAgain,
+}: {
+  readonly server: McpServerState;
+  readonly busy: boolean;
+  readonly onAgain: () => void;
+}): ReactNode {
+  if (server.signIn === 'needed') return <p className="fy-mcp-quiet">Needs a sign-in.</p>;
+  const { test } = server;
+  if (test === undefined)
+    return (
+      <p className="fy-mcp-quiet">{server.signIn === 'done' ? 'Signed in. Not tested yet.' : 'Not tested yet.'}</p>
+    );
+  const Mark = test.ok ? CircleCheck : CircleAlert;
+  return (
+    <>
+      <p className={test.ok ? 'fy-mcp-result fy-mcp-ok' : 'fy-mcp-result fy-mcp-problem'} role="status">
+        <Mark size={16} aria-hidden="true" />
+        <span>{test.words}</span>
+      </p>
+      <div>
+        <Button size="sm" variant="quiet" disabled={busy} onClick={onAgain} data-mcp-again={server.name}>
+          Test again
+        </Button>
+      </div>
+    </>
+  );
+}
 
 function WherePicker({
   name,
@@ -229,13 +266,13 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
     }
   };
 
-  const testAll = async (): Promise<void> => {
+  const testThese = async (wanted: (server: McpServerState) => boolean): Promise<void> => {
     if (stage.kind !== 'check') return;
     setBusy(true);
     const servers = [...stage.servers];
     try {
       for (const [index, server] of servers.entries()) {
-        if (server.test !== undefined) continue;
+        if (!wanted(server)) continue;
         servers[index] = await testServer(call, server);
         setStage({ ...stage, servers: [...servers] });
       }
@@ -258,7 +295,7 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
     });
   };
 
-  const untested = stage.kind === 'check' ? stage.servers.filter(server => server.test === undefined).length : 0;
+  const untested = stage.kind === 'check' ? stage.servers.filter(awaitsTest).length : 0;
 
   // The footer's one act. Its handler is read through a ref, so the act is set only when what it SAYS changes.
   const handler = useRef<() => void>(() => undefined);
@@ -271,7 +308,7 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
       : untested > 0
         ? { label: `Test ${plural(untested, 'server')}`, disabled: false }
         : null;
-  handler.current = () => void (stage.kind === 'pick' ? add() : testAll());
+  handler.current = () => void (stage.kind === 'pick' ? add() : testThese(awaitsTest));
   const label = act?.label;
   const disabled = act?.disabled ?? false;
   useEffect(() => {
@@ -332,7 +369,12 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
         {untested > 0 ? <p className="fy-mcp-quiet">Testing runs or calls what is shown under each server.</p> : null}
         <ul className="fy-mcp-list">
           {stage.servers.map(server => (
-            <li key={server.name} className="fy-mcp-row" data-server={server.name} data-ok={server.test?.ok}>
+            <li
+              key={server.name}
+              className="fy-mcp-row"
+              data-server={server.name}
+              data-ok={server.signIn === 'needed' ? undefined : server.test?.ok}
+            >
               <p className="fy-mcp-name">{server.name}</p>
               <code className="fy-mcp-runs">{server.runs}</code>
               {server.variables.map(variable => (
@@ -345,14 +387,11 @@ export function McpPage({ step, call }: { readonly step: StepHost | undefined; r
                   {server.note}
                 </p>
               )}
-              <p className="fy-mcp-quiet">
-                {server.test?.words ??
-                  (server.signIn === 'needed'
-                    ? 'Needs a sign-in.'
-                    : server.signIn === 'done'
-                      ? 'Signed in. Not tested yet.'
-                      : 'Not tested yet.')}
-              </p>
+              <ServerState
+                server={server}
+                busy={busy}
+                onAgain={() => void testThese(candidate => candidate.name === server.name)}
+              />
               {server.signIn === 'needed' ? (
                 <SignIn call={call} name={server.name} onDone={() => signedIn(server.name)} />
               ) : null}

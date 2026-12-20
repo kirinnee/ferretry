@@ -182,7 +182,7 @@ describe('POST /v1/mcp/servers/adopt', () => {
     const actual = await listed(elsewhere.routes['GET /v1/mcp/servers/adopt']);
 
     // Approved as place-only, judged here as riding: the two do not match, so it is not trusted.
-    expect(actual.candidates.find(entry => entry.name === 'acme')?.blocked).toContain('not trusted yet');
+    expect(actual.candidates.find(entry => entry.name === 'acme')?.blocked).toContain('Not trusted yet.');
   });
 
   test('adds an approved repository server: the key in the store, its name in the item, an event', async () => {

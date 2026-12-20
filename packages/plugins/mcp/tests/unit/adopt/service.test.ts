@@ -85,7 +85,7 @@ describe('the list of servers that can be adopted', () => {
     const actual = (await service.list()).candidates.map(row => row.blocked);
 
     expect(actual).toEqual([
-      'This repository is not trusted yet. Approve “new” from a ferret in app first.',
+      'Not trusted yet. Open a ferret in app and approve new there.',
       'It is too long to show in full, so it is not added.',
       'It is too long to show in full, so it is not added.',
     ]);

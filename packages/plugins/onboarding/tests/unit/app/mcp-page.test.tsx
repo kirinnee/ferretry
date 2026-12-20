@@ -175,9 +175,7 @@ describe('Your MCP servers: picking', () => {
 
     expect(daemon.bodies(ADOPT)).toEqual([{ id: ID('a'), layer: 'global' }]);
     expect(outcome()).toBe('check');
-    expect(text()).toContain(
-      'acme is added for every ferret. What is kept secret is also still in /work/app/.mcp.json.',
-    );
+    expect(text()).toContain('Added acme for every ferret. Its key is also still in /work/app/.mcp.json.');
   });
 
   it('adds for picked profiles, and asks for one before it lets the person add', async () => {
@@ -202,7 +200,7 @@ describe('Your MCP servers: picking', () => {
     await press(harness);
 
     expect(daemon.bodies(ADOPT)).toEqual([{ id: ID('a'), layer: 'personal', profiles: ['work'] }]);
-    expect(text()).toContain('acme is added for work.');
+    expect(text()).toContain('Added acme for the work profile.');
   });
 
   it('keeps a refused server ticked with its sentence, and retries it under another name', async () => {
@@ -250,7 +248,7 @@ describe('Your MCP servers: picking', () => {
     expect(daemon.calls.filter(entry => entry.route.startsWith('POST'))).toEqual([
       { route: ADOPT, body: { id: ID('c'), layer: 'personal', profiles: ['work'] } },
     ]);
-    expect(text()).toContain('gh is added for work.');
+    expect(text()).toContain('Added gh for the work profile.');
   });
 
   it('shows a server that changed since it was looked at, as it reads now, for another yes', async () => {
@@ -312,7 +310,7 @@ describe('Your MCP servers: sign in and test', () => {
   const START = 'POST /v1/mcp/auth/:component';
   const FINISH = 'POST /v1/mcp/auth/flows/:flowId';
 
-  it('signs in by pasting the address, then tests every server and says each in one sentence', async () => {
+  it('tests only what is not waiting for a sign-in, marks each result, and tries one again', async () => {
     const { daemon, harness } = await open({
       [LIST]: list([
         added('web', { id: ID('1'), args: ['web-server'] }),
@@ -327,15 +325,20 @@ describe('Your MCP servers: sign in and test', () => {
         { component: 'web', connection: connection('web', 'signed-in') },
       ],
       [CHECK]: [
-        result('web', { outcome: 'connected', toolCount: 3 }),
         new Error('no command'),
         result('new', { outcome: 'needs-sign-in' }),
+        result('web', { outcome: 'connected', toolCount: 3 }),
+        result('bad', { outcome: 'connected', toolCount: 1 }),
       ],
     });
     expect(outcome()).toBe('check');
     expect(text()).toContain('Needs a sign-in.');
     expect(text()).toContain('Signed in. Not tested yet.');
-    expect(act(harness)?.label).toBe('Test 3 servers');
+    // The one waiting for a sign-in is not tested yet; the list reads in name order.
+    expect(act(harness)?.label).toBe('Test 2 servers');
+    expect(
+      [...(view?.container.querySelectorAll('[data-server]') ?? [])].map(row => row.getAttribute('data-server')),
+    ).toEqual(['bad', 'new', 'web']);
     expect(text()).toContain('npx web-server');
     expect(text()).toContain('Testing runs or calls what is shown under each server.');
 
@@ -353,18 +356,31 @@ describe('Your MCP servers: sign in and test', () => {
     expect(text()).toContain('The sign-in did not finish. Try again.');
     await submit();
     expect(view?.container.querySelector('.fy-mcp-paste')).toBeNull();
+    expect(act(harness)?.label).toBe('Test 3 servers');
 
     await press(harness);
 
-    expect(text()).toContain('web works: 3 tools.');
-    expect(text()).toContain('bad does not work: no command');
-    expect(text()).toContain('new needs a sign-in first.');
+    expect(find('[data-server="web"] .fy-mcp-ok').textContent).toBe('web works: 3 tools.');
+    expect(find('[data-server="web"] .fy-mcp-ok svg').getAttribute('aria-hidden')).toBe('true');
+    expect(find('[data-server="bad"] .fy-mcp-problem').textContent).toBe('bad does not work: no command');
+    expect(view?.container.querySelector('[data-server="bad"] .fy-mcp-problem svg')).not.toBeNull();
+    // A test that asks for a sign-in reads as that, with the way to sign in and no result to try again.
+    expect(find('[data-server="new"]').textContent).toContain('Needs a sign-in.');
+    expect(find('[data-server="new"]').getAttribute('data-ok')).toBeNull();
+    expect(view?.container.querySelector('[data-mcp-signin="new"]')).not.toBeNull();
+    expect(view?.container.querySelector('[data-mcp-again="new"]')).toBeNull();
     expect(daemon.bodies(CHECK)).toEqual([
-      { id: `item:${ID('1')}` },
       { id: `item:${ID('2')}` },
       { id: `item:${ID('3')}` },
+      { id: `item:${ID('1')}` },
     ]);
     expect(act(harness)).toBeNull();
+
+    await click('[data-mcp-again="bad"]');
+
+    expect(daemon.bodies(CHECK)).toHaveLength(4);
+    expect(daemon.bodies(CHECK).at(-1)).toEqual({ id: `item:${ID('2')}` });
+    expect(find('[data-server="bad"] .fy-mcp-ok').textContent).toBe('bad works: 1 tool.');
   });
 
   it('does not test one that changed: shows it as it reads now and waits for another yes', async () => {

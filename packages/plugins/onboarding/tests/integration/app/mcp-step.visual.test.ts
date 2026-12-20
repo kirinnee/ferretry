@@ -1,7 +1,8 @@
 /**
  * THE ONBOARDING "YOUR MCP SERVERS" STEP in a real browser over fake data (`fixtures/mcp-step-scene.tsx`): the pick list with
- * nothing ticked, a ticked row showing the whole command and who gets it, then the check of what was added. No sideways
- * scroll and every row and footer button at least 44px tall, at 390 and 1280, light and dark.
+ * nothing ticked, a ticked row showing the whole command and who gets it, then the check of what was added, signed in and
+ * tested with one result of each kind. No sideways scroll and every row and footer button at least 44px tall, at 390 and
+ * 1280, light and dark.
  *
  * Set `FY_MCP_STEP_SHOTS_DIR` to keep `<viewport>-<scheme>-<case>.jpg`.
  */
@@ -109,6 +110,8 @@ for (const variant of VARIANTS)
         await says(tab, 'Next');
         expect(await tall(tab, '[data-testid="mcp-step"] [data-choice]')).toBeGreaterThanOrEqual(44);
         expect(await sideways(tab)).toBeLessThanOrEqual(0);
+        // The row that cannot be added has no box to tick.
+        expect(await tab.locator('[data-choice][aria-disabled="true"] .fy-cl__tick').isVisible()).toBe(false);
         await shot(tab, variant, '1-list');
 
         await tab.locator('[data-choice]', { hasText: 'issue-tracker' }).click();
@@ -123,18 +126,34 @@ for (const variant of VARIANTS)
 
         await tab.locator('.fy-mcp-profile', { hasText: 'work' }).click();
         await says(tab, 'Add 2 servers');
+        expect(await tall(tab, '.fy-mcp-profile')).toBeGreaterThanOrEqual(44);
+        await tab.locator('.fy-mcp-profiles').scrollIntoViewIfNeeded();
+        await shot(tab, variant, '2c-ready');
         expect(await tall(tab, '[data-step-next]')).toBeGreaterThanOrEqual(44);
         await tab.locator('[data-step-next]').click();
         await tab.waitForSelector('[data-outcome="check"]');
         await tab.locator('[data-mcp-signin="docs"]').click();
         await tab.waitForSelector('.fy-mcp-paste');
         expect(await sideways(tab)).toBeLessThanOrEqual(0);
+        // The one waiting for its sign-in is not offered for a test.
+        await says(tab, 'Test 1 server');
         await shot(tab, variant, '3-sign-in');
 
+        await tab.locator('.fy-mcp-paste input').fill('http://127.0.0.1:9/callback?done');
+        await tab.locator('.fy-mcp-paste button[type="submit"]').click();
+        await says(tab, 'Test 2 servers');
         await tab.locator('[data-step-next]').click();
-        await tab.waitForSelector('[data-server="docs"][data-ok="false"]');
-        expect(await tab.locator('[data-server="docs"]').innerText()).toContain('does not work: Could not reach it.');
+        await tab.waitForSelector('[data-server="docs"][data-ok="true"]');
+        await tab.waitForSelector('[data-server="issue-tracker"][data-ok="false"]');
+        expect(await tab.locator('[data-server="docs"]').innerText()).toContain('docs works: 4 tools.');
+        expect(await tab.locator('[data-server="issue-tracker"]').innerText()).toContain(
+          'does not work: Could not reach it.',
+        );
+        if (variant.phone) expect(await tall(tab, '[data-mcp-again]')).toBeGreaterThanOrEqual(44);
+        expect(await sideways(tab)).toBeLessThanOrEqual(0);
         await shot(tab, variant, '4-tested');
+        await tab.locator('[data-mcp-again="issue-tracker"]').scrollIntoViewIfNeeded();
+        await shot(tab, variant, '4b-again');
         expect(problems).toEqual([]);
       } finally {
         await close();

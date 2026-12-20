@@ -48,7 +48,7 @@ const found = [
     name: 'build-scripts',
     file: '/home/you/work/tools/.mcp.json',
     command: './scripts/serve',
-    blocked: 'This repository is not trusted yet. Approve “build-scripts” from a ferret in tools first.',
+    blocked: 'Not trusted yet. Open a ferret in /home/you/work/tools and approve build-scripts there.',
   }),
 ];
 const added = (name: string, over: Record<string, unknown>) =>
@@ -124,6 +124,17 @@ const client = {
         issuer: 'https://auth.example.test',
         expiresAt: '2030-01-01T00:00:00.000Z',
       };
+    if (route === 'POST /v1/mcp/auth/flows/:flowId')
+      return {
+        component: 'docs',
+        connection: {
+          component: 'docs',
+          state: 'signed-in',
+          renewable: false,
+          origin: { kind: 'global' },
+          secrets: [],
+        },
+      };
     if (route === 'POST /v1/mcp/check') {
       const asked = (init?.body?.id ?? '').replace('item:', '');
       const tested = ADDED.find(candidate => candidate.id === asked)?.name ?? asked;
@@ -131,8 +142,10 @@ const client = {
         id: `item:${asked}`,
         name: tested,
         transport: 'http',
-        outcome: 'error',
-        message: 'Could not reach it.',
+        // One of each, so both marks are in the picture.
+        ...(tested === 'docs'
+          ? { outcome: 'connected', toolCount: 4 }
+          : { outcome: 'error', message: 'Could not reach it.' }),
         elapsedMs: 3,
         checkedAt: '2030-01-01T00:00:00.000Z',
       };

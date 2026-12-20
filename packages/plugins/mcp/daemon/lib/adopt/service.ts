@@ -315,7 +315,7 @@ export class McpAdoptService {
       const plain = await this.#plain(found.declaration);
       const blocked =
         found.untrusted === true
-          ? `This repository is not trusted yet. Approve “${found.name}” from a ferret in ${found.repo ?? 'it'} first.`
+          ? `Not trusted yet. Open a ferret in ${found.repo ?? 'its folder'} and approve ${found.name} there.`
           : blockedReason(found.declaration, plain);
       rows.push({
         found,

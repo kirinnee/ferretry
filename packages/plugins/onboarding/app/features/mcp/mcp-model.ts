@@ -71,13 +71,18 @@ const codeOf = (error: unknown): string => String((error as { readonly code?: un
 const readList = async (call: McpCall): Promise<McpAdoptList> =>
   McpAdoptListSchema.parse(await call('GET /v1/mcp/servers/adopt'));
 
+/** Both stages list the servers in the same order. */
+const byName = (left: { readonly name: string }, right: { readonly name: string }): number =>
+  left.name.localeCompare(right.name);
+
 /** The list and whether any runtime is here. */
 export async function readPage(call: McpCall): Promise<McpPageData> {
   const [list, catalog] = await Promise.all([
     readList(call),
     call('GET /v1/runtimes').then(answer => RuntimeCatalogSchema.parse(answer)),
   ]);
-  return { ...mcpChoices(list), hasRuntime: catalog.runtimes.length > 0 };
+  const view = mcpChoices(list);
+  return { ...view, choices: [...view.choices].sort(byName), hasRuntime: catalog.runtimes.length > 0 };
 }
 
 async function adopt(call: McpCall, picked: McpPicked): Promise<string> {
@@ -93,9 +98,11 @@ async function adopt(call: McpCall, picked: McpPicked): Promise<string> {
     }),
   );
   if (done.held.length > 0) return `${done.name} waits for you to confirm: ${done.held.join(' ')}`;
-  const where = personal ? done.profiles.join(', ') : 'every ferret';
-  const still = picked.choice.hasKey ? ` What is kept secret is also still in ${picked.choice.where}.` : '';
-  return `${done.name} is added for ${where}.${still}`;
+  const where = personal
+    ? `the ${done.profiles.join(' and ')} profile${done.profiles.length === 1 ? '' : 's'}`
+    : 'every ferret';
+  const still = picked.choice.hasKey ? ` Its key is also still in ${picked.choice.where}.` : '';
+  return `Added ${done.name} for ${where}.${still}`;
 }
 
 /** Adds every picked server, one at a time; one that is refused says why and does not stop the rest. */
@@ -132,8 +139,9 @@ export async function readServers(call: McpCall): Promise<readonly McpServerStat
         runs: runsOf(server),
         variables: variablesOf(server),
         signIn: connection === undefined ? 'none' : connection.state === 'signed-in' ? 'done' : 'needed',
-      };
-    });
+      } satisfies McpServerState;
+    })
+    .sort(byName);
 }
 
 /** Tests one added server, as it is shown, and answers what to show for it. */
