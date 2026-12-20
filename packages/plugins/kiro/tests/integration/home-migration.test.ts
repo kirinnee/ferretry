@@ -34,7 +34,7 @@ afterEach(async () => {
 
 async function world(
   wrap: (handle: RootHandle) => RootHandle = handle => handle,
-  limits: { maxSessionEntries?: number } = {},
+  limits: { maxSessionEntries?: number; stageName?: () => string } = {},
 ) {
   const parent = await mkdtemp(join(tmpdir(), 'ferretry-kiro-home-'));
   worlds.push(parent);
@@ -91,11 +91,11 @@ describe('carrying earlier sessions', () => {
     await w.carry();
     expect(await readFile(join(w.placed, 'messages.jsonl'), 'utf8')).toBe('the whole conversation\n');
     expect(await readFile(join(w.placed, 'session.json'), 'utf8')).toBe('{"id":"sess_old"}');
-    // The old folder is untouched and nothing is left staged.
+    // The old folder is untouched. The half copy stays where it was staged (nothing is ever deleted) and is never a session name.
     expect(
       await readFile(join(w.ferretHome, 'home/.kiro/sessions', HASH, 'sess_old/messages.jsonl'), 'utf8'),
     ).toContain('whole');
-    expect(await readdir(join(w.ferretHome, 'kiro/session-copies'))).toEqual([]);
+    expect(await readdir(join(w.ferretHome, 'kiro/session-copies'))).toHaveLength(1);
   });
 
   test('a session already published is left alone', async () => {
@@ -146,7 +146,7 @@ describe('carrying earlier sessions', () => {
     expect(await readFile(join(honoured, 'messages.jsonl'), 'utf8')).toBe('from the ferret folder\n');
   });
 
-  test('a staged copy left by a launch that died is discarded and the session is carried whole', async () => {
+  test('a staged copy left by a launch that died is never reused or removed: the session is carried whole from a new stage', async () => {
     const w = await world();
     const leftover = join(w.ferretHome, 'kiro/session-copies', `${HASH}.sess_old`);
     await mkdir(leftover, { recursive: true });
@@ -155,6 +155,46 @@ describe('carrying earlier sessions', () => {
     await w.carry();
     expect(await readFile(join(w.placed, 'session.json'), 'utf8')).toBe('{"id":"sess_old"}');
     expect((await readdir(w.placed)).sort()).toEqual(['messages.jsonl', 'session.json']);
+    expect(await readFile(join(leftover, 'stale.txt'), 'utf8')).toBe('stale');
+    // The stage was MOVED into place, so no shell of it is left behind.
+    expect(await readdir(join(w.ferretHome, 'kiro/session-copies'))).toEqual([`${HASH}.sess_old`]);
+  });
+
+  test('a stage name that is already taken abandons that session: nothing is merged into it or moved', async () => {
+    const w = await world(undefined, { stageName: () => 'taken' });
+    await mkdir(join(w.ferretHome, 'kiro/session-copies/taken'), { recursive: true });
+    await writeFile(join(w.ferretHome, 'kiro/session-copies/taken/mine.txt'), 'mine');
+    await w.carry();
+    await expect(stat(join(w.ferretHome, 'kiro/sessions'))).rejects.toThrow();
+    expect(await readdir(join(w.ferretHome, 'kiro/session-copies/taken'))).toEqual(['mine.txt']);
+  });
+
+  test('a file of the stage taken by someone else first abandons that session', async () => {
+    const w = await world(
+      handle =>
+        new Proxy(handle, {
+          get(target, property) {
+            const value = Reflect.get(target, property) as unknown;
+            if (property !== 'publish') return typeof value === 'function' ? value.bind(target) : value;
+            return async (...args: Parameters<RootHandle['publish']>) => {
+              await target.publish(...args);
+              return await target.publish(...args);
+            };
+          },
+        }),
+    );
+    await w.carry();
+    await expect(stat(join(w.ferretHome, 'kiro/sessions'))).rejects.toThrow();
+  });
+
+  test('sessions of one workspace carried together share its folder; later ones go below what the first made', async () => {
+    const w = await world();
+    const second = join(w.ferretHome, 'home/.kiro/sessions', HASH, 'sess_two');
+    await mkdir(second, { recursive: true });
+    await writeFile(join(second, 'messages.jsonl'), 'two\n');
+    await w.carry();
+    expect((await readdir(join(w.ferretHome, 'kiro/sessions', HASH))).sort()).toEqual(['sess_old', 'sess_two']);
+    expect(await readFile(join(w.ferretHome, 'kiro/sessions', HASH, 'sess_two/messages.jsonl'), 'utf8')).toBe('two\n');
     expect(await readdir(join(w.ferretHome, 'kiro/session-copies'))).toEqual([]);
   });
 
@@ -175,6 +215,8 @@ describe('carrying earlier sessions', () => {
     await truncate(join(session, 'huge.bin'), 300 * 1024 * 1024);
     await expect(w.carry()).rejects.toThrow('too large');
     await expect(stat(w.placed)).rejects.toThrow();
+    // Refused on the first look: nothing was staged, so nothing is left behind.
+    await expect(readdir(join(w.ferretHome, 'kiro/session-copies'))).rejects.toThrow();
   });
 
   test('a session with too many files stops the carry', async () => {
@@ -256,21 +298,148 @@ describe('a planted link is never followed', () => {
     await symlink(w.outside, join(w.ferretHome, 'kiro/session-copies'));
     await w.carry();
     expect(await w.names(w.outside)).toEqual(['marker.txt', 'sess_old']);
-    // Even with a leftover under the same stage name behind the link, nothing there is removed.
-    await mkdir(join(w.outside, `${HASH}.sess_old`));
-    await writeFile(join(w.outside, `${HASH}.sess_old/keep.txt`), 'kept');
-    await w.carry();
-    expect(await readFile(join(w.outside, `${HASH}.sess_old/keep.txt`), 'utf8')).toBe('kept');
+    // Nothing is ever removed, so a same-named folder behind the link is untouched too.
+    await mkdir(join(w.outside, 'same'));
+    await writeFile(join(w.outside, 'same/keep.txt'), 'kept');
+    const again = await world(undefined, { stageName: () => 'same' });
+    await symlink(w.outside, join(again.ferretHome, 'kiro/session-copies'));
+    await again.carry();
+    expect(await readFile(join(w.outside, 'same/keep.txt'), 'utf8')).toBe('kept');
+    expect(await w.names(w.outside)).toEqual(['marker.txt', 'same', 'sess_old']);
     await expect(stat(w.placed)).rejects.toThrow();
   });
 
-  test('a link left at the staging name is removed as a link; what it points at is untouched, and the session is carried', async () => {
+  test('a link left at an old-style staging name is left alone; what it points at is untouched, and the session is carried', async () => {
     const w = await planted();
     await mkdir(join(w.ferretHome, 'kiro/session-copies'), { recursive: true });
     await symlink(join(w.outside, 'sess_old'), join(w.ferretHome, 'kiro/session-copies', `${HASH}.sess_old`));
     await w.carry();
     expect(await readFile(join(w.outside, 'sess_old/stolen.json'), 'utf8')).toBe('not this ferret session');
     expect(await w.names(w.placed)).toEqual(['messages.jsonl', 'session.json']);
+  });
+});
+
+/**
+ * The folder that is looked at is swapped for a link to a sibling folder of the ferret home AFTER the look and BEFORE the act
+ * (the look is a Proxy around the real root that swaps once it has answered). Whatever the act does, nothing outside `kiro/` is
+ * created, written or deleted.
+ */
+describe('a folder swapped for a link between the look and the act', () => {
+  const snapshot = async (folder: string): Promise<string[]> =>
+    (await readdir(folder, { recursive: true, withFileTypes: true }))
+      .map(entry => `${entry.parentPath}/${entry.name}:${entry.isDirectory() ? 'd' : 'f'}`)
+      .sort();
+
+  /** Runs the carry with `swap` fired right after the look at `when` answered. */
+  async function swapped(
+    when: (path: string) => boolean,
+    swap: (ferretHome: string, outside: string) => Promise<void>,
+  ) {
+    let ferretHome = '';
+    let outside = '';
+    let fired = false;
+    const w = await world(
+      handle =>
+        new Proxy(handle, {
+          get(target, property) {
+            const value = Reflect.get(target, property) as unknown;
+            if (property !== 'lstat') return typeof value === 'function' ? value.bind(target) : value;
+            return async (...args: Parameters<RootHandle['lstat']>) => {
+              const answer = await target.lstat(...args);
+              if (!fired && when(String(args[0]).slice(ferretHome.length + 1))) {
+                fired = true;
+                await swap(ferretHome, outside);
+              }
+              return answer;
+            };
+          },
+        }),
+      { stageName: () => 'stage-fixed' },
+    );
+    ferretHome = w.ferretHome;
+    outside = join(w.ferretHome, 'outside');
+    await mkdir(join(outside, 'stage-fixed/sessions'), { recursive: true });
+    await mkdir(join(outside, HASH, 'sess_old'), { recursive: true });
+    await writeFile(join(outside, 'stage-fixed/keep.txt'), 'kept');
+    await writeFile(join(outside, HASH, 'sess_old/keep.txt'), 'kept');
+    const before = await snapshot(outside);
+    return { ...w, outside, before, fired: () => fired };
+  }
+
+  test('the sessions folder is made a link after it was seen missing: nothing is created outside kiro/', async () => {
+    const w = await swapped(
+      path => path === 'kiro/sessions',
+      async (ferretHome, outside) => {
+        await symlink(outside, join(ferretHome, 'kiro/sessions'));
+      },
+    );
+    await w.carry();
+    expect(w.fired()).toBe(true);
+    expect(await snapshot(w.outside)).toEqual(w.before);
+    expect(await readFile(join(w.outside, 'stage-fixed/keep.txt'), 'utf8')).toBe('kept');
+  });
+
+  test('the workspace folder seen as a folder is swapped for a link to a sibling: nothing is written or deleted there', async () => {
+    const w = await swapped(
+      path => path === `kiro/sessions/${HASH}`,
+      async (ferretHome, outside) => {
+        const at = join(ferretHome, 'kiro/sessions', HASH);
+        await rm(at, { recursive: true });
+        await symlink(join(outside, HASH), at);
+      },
+    );
+    // The workspace folder exists (another session of it was carried before), so the stage is only the session.
+    await mkdir(join(w.ferretHome, 'kiro/sessions', HASH, 'sess_earlier'), { recursive: true });
+    await writeFile(join(w.ferretHome, 'kiro/sessions', HASH, 'sess_earlier/messages.jsonl'), 'x');
+    await w.carry();
+    expect(w.fired()).toBe(true);
+    expect(await snapshot(w.outside)).toEqual(w.before);
+  });
+
+  test('the staging folder is swapped for a link to a sibling that holds the same stage name: it is neither written nor emptied', async () => {
+    const w = await swapped(
+      path => path === `kiro/sessions`,
+      async (ferretHome, outside) => {
+        await mkdir(join(ferretHome, 'kiro/session-copies'), { recursive: true });
+        await rm(join(ferretHome, 'kiro/session-copies'), { recursive: true });
+        await symlink(outside, join(ferretHome, 'kiro/session-copies'));
+      },
+    );
+    await w.carry();
+    expect(w.fired()).toBe(true);
+    expect(await snapshot(w.outside)).toEqual(w.before);
+    expect(await readFile(join(w.outside, 'stage-fixed/keep.txt'), 'utf8')).toBe('kept');
+    await expect(stat(w.placed)).rejects.toThrow();
+  });
+});
+
+describe('the staged copy is moved while its folder is swapped', () => {
+  test('the staging folder becomes a link to a sibling folder just before the move: the sibling is not moved from, written or emptied', async () => {
+    let ferretHome = '';
+    const w = await world(
+      handle =>
+        new Proxy(handle, {
+          get(target, property) {
+            const value = Reflect.get(target, property) as unknown;
+            if (property !== 'rename') return typeof value === 'function' ? value.bind(target) : value;
+            return async (...args: Parameters<RootHandle['rename']>) => {
+              const outside = join(ferretHome, 'outside');
+              await mkdir(join(outside, 'stage-fixed/pre/existing'), { recursive: true });
+              await writeFile(join(outside, 'stage-fixed/pre/existing/keep.txt'), 'kept');
+              await rm(join(ferretHome, 'kiro/session-copies'), { recursive: true });
+              await symlink(outside, join(ferretHome, 'kiro/session-copies'));
+              return await target.rename(...args);
+            };
+          },
+        }),
+      { stageName: () => 'stage-fixed' },
+    );
+    ferretHome = w.ferretHome;
+    await w.carry();
+    expect(await readFile(join(ferretHome, 'outside/stage-fixed/pre/existing/keep.txt'), 'utf8')).toBe('kept');
+    expect(await readdir(join(ferretHome, 'outside'))).toEqual(['stage-fixed']);
+    expect(await readdir(join(ferretHome, 'outside/stage-fixed'))).toEqual(['pre']);
+    await expect(stat(join(ferretHome, 'kiro/sessions'))).rejects.toThrow();
   });
 });
 

@@ -6,14 +6,26 @@ const bytes = (text: string) => new TextEncoder().encode(text);
 /** A source over a map of folder -> names and file -> answer, recording every folder asked for. */
 function source(tree: Record<string, readonly SessionName[]>, files: Record<string, SessionFile>) {
   const asked: string[] = [];
+  const read: string[] = [];
   const made: SessionSource = {
     names: async folder => {
       asked.push(folder);
       return tree[folder] ?? [];
     },
-    read: async file => files[file] ?? { outcome: 'skipped' },
+    inspect: async file => {
+      const found = files[file];
+      return found === undefined || found.outcome === 'skipped'
+        ? 'skipped'
+        : found.outcome === 'too_large'
+          ? 'too_large'
+          : 'carry';
+    },
+    read: async file => {
+      read.push(file);
+      return files[file] ?? { outcome: 'skipped' };
+    },
   };
-  return { made, asked };
+  return { made, asked, read };
 }
 
 describe('copySession', () => {
@@ -54,9 +66,34 @@ describe('copySession', () => {
     expect(await copySession(s.made, 's', async () => {})).toBe(0);
   });
 
-  test('a file past the size cap stops the carry', async () => {
-    const s = source({ s: [{ name: 'huge.bin', kind: 'file' }] }, { 's/huge.bin': { outcome: 'too_large' } });
-    await expect(copySession(s.made, 's', async () => {})).rejects.toThrow('too large');
+  test('a file past the size cap stops the carry BEFORE any file is put or read', async () => {
+    const s = source(
+      {
+        s: [
+          { name: 'a.json', kind: 'file' },
+          { name: 'huge.bin', kind: 'file' },
+        ],
+      },
+      { 's/a.json': { outcome: 'bytes', bytes: bytes('a') }, 's/huge.bin': { outcome: 'too_large' } },
+    );
+    const put: string[] = [];
+    await expect(copySession(s.made, 's', async relative => void put.push(relative))).rejects.toThrow('too large');
+    expect(put).toEqual([]);
+    expect(s.read).toEqual([]);
+  });
+
+  test('a file that grew past the cap after it was looked at stops the carry', async () => {
+    let looked = false;
+    const made: SessionSource = {
+      names: async () => [{ name: 'grew.bin', kind: 'file' }],
+      inspect: async () => 'carry',
+      read: async () => {
+        looked = true;
+        return { outcome: 'too_large' };
+      },
+    };
+    await expect(copySession(made, 's', async () => {})).rejects.toThrow('too large');
+    expect(looked).toBe(true);
   });
 
   test('more names than the cap stops the carry', async () => {
