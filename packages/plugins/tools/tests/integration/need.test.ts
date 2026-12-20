@@ -150,12 +150,26 @@ describe('a ferret asks for a tool on a real host', () => {
       'liftoff',
     ]);
 
+    // The Tools page lists it by names only, and no longer once it is answered.
+    const waiting = await call(host, 'GET', '/v1/tools/needs', 'owner');
+    expect(waiting.json, JSON.stringify(waiting.json)).toEqual({
+      needs: [
+        {
+          ask,
+          tool: 'aws',
+          project: { id: PROJECT.id, name: PROJECT.name },
+          ferret: 'f1',
+          at: expect.any(String),
+        },
+      ],
+    });
     // A repeat while the ask is open is the same ask, never a second.
     expect((await need(host, { why: 'still need it' })).json).toEqual({ ask, repeat: true });
     expect([...store.asks.keys()]).toEqual([ask]);
 
     await ownerAnswers(store, ask, 'approve');
     expect((await store.view('agenda').show(ask as never))?.state).toBe('answered');
+    expect((await call(host, 'GET', '/v1/tools/needs', 'owner')).json).toEqual({ needs: [] });
     const file = await readFile(join(home, 'config/tool-installs', `${PROJECT.id}.yaml`), 'utf8');
     expect(file).toContain('aws:');
     expect((await call(host, 'GET', '/v1/tools', 'owner')).json.installs.map((row: any) => row.label)).toEqual([

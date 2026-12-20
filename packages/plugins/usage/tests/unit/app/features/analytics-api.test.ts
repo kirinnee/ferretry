@@ -3,6 +3,7 @@ import type { AnalyticsResponse } from '../../../../contract/index.ts';
 import { fetchAnalytics, fetchSessionAnalytics } from '../../../../app/features/analytics/analytics-api.ts';
 import { fakeClient, type RecordedCall, refusingClient } from '../support/client.ts';
 import { daemonConnection, daemonSessionScope } from '../support/shell.ts';
+import { rawResponse, rawRow } from '../support/analytics-rows.ts';
 
 const ROUTE = 'GET /v1/usage/insights';
 const daemon = daemonConnection({ daemonId: 'daemon-a' });
@@ -28,6 +29,24 @@ const empty = (query = 'sum by (day)'): AnalyticsResponse =>
   }) as AnalyticsResponse;
 
 describe('insights transport', () => {
+  it('normalizes an older daemon before returning its rows to either insights surface', async () => {
+    const response = rawResponse([
+      rawRow({
+        id: 'old',
+        harness: 'codex',
+        tokens: 1250,
+        inputTokens: 1200,
+        cachedInputTokens: 900,
+        cacheWriteInputTokens: 0,
+        outputTokens: 50,
+      }),
+    ]);
+    const client = fakeClient({ [ROUTE]: { ...response, index: { ...response.index, schemaVersion: 4 } } });
+    expect(await fetchAnalytics(client)).toMatchObject({ results: [{ inputTokens: 300, tokens: 1250 }] });
+    expect(await fetchSessionAnalytics(daemon, client, daemonSessionScope(daemon, 'old'))).toMatchObject({
+      results: [{ inputTokens: 300, tokens: 1250 }],
+    });
+  });
   it('reads the insights route of the supplied daemon client and canonicalises an optional query', async () => {
     const client = fakeClient({ [ROUTE]: (call: RecordedCall) => empty(call.query?.q ?? 'sum by (day)') });
 

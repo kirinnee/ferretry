@@ -86,10 +86,13 @@ function Harness() {
             onRendered={() => note(mount.id, { rendered: true })}
             onResize={height => note(mount.id, { height: Math.min(600, Math.max(40, height)) })}
             paint={paint}
-            {...(mount.panel === undefined ? {} : { panel: mount.panel })}
+            view={{
+              section: 'panels',
+              id: mount.panel ?? '',
+              props: mount.subject === undefined ? {} : { subject: mount.subject },
+            }}
             pluginId={mount.pluginId}
             source={mount.source}
-            {...(mount.subject === undefined ? {} : { subject: mount.subject })}
             title={`${mount.pluginId} ${mount.id}`}
             wall={walls[mount.daemon]}
           />

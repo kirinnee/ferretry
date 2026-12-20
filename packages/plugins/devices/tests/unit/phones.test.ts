@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { MAX_OPEN_PHONES, PHONE_REFUSALS, PhoneRefused } from '../../contract/index.ts';
-import { actorOf } from '../../daemon/lib/routes.ts';
+import { actorOf, viewerOf } from '../../daemon/lib/routes.ts';
 import { phone, phoneService as setup, recordingLog } from '../support/phone-fixture.ts';
 
 describe('the phone service', () => {
@@ -18,6 +18,32 @@ describe('the phone service', () => {
     service.control('w1', 'p0', 'hand-back');
     service.input('w1', 'p0', 'agent', { t: 'key', key: 'back' });
     expect(w.heard.map(m => m.t)).toEqual(['key', 'text', 'key']);
+  });
+
+  test('only the screen that took a phone over holds it: another screen is told so, cannot drive, and input stops at hand-back', async () => {
+    const { service, link, open } = setup();
+    const w = link('w1', 1);
+    await open(w, 'p0');
+    expect(service.control('w1', 'p0', 'take-over', 'device:a')).toBe('person');
+    expect(service.list('device:a')[0]).toMatchObject({ holder: 'person', heldByYou: true });
+    expect(service.list('device:b')[0]).toMatchObject({ holder: 'person', heldByYou: false });
+    // Taking over again as the holder changes nothing; nobody else may take it or hand it back.
+    expect(service.control('w1', 'p0', 'take-over', 'device:a')).toBe('person');
+    for (const act of ['take-over', 'hand-back'] as const)
+      expect(() => service.control('w1', 'p0', act, 'device:b')).toThrow(PHONE_REFUSALS.heldByOther.sentence);
+    service.input('w1', 'p0', 'person', { t: 'key', key: 'home' }, 'device:a');
+    expect(() => service.input('w1', 'p0', 'person', { t: 'key', key: 'back' }, 'device:b')).toThrow(
+      PHONE_REFUSALS.heldByOther.sentence,
+    );
+    expect(w.heard.map(m => m.t)).toEqual(['key']);
+    service.control('w1', 'p0', 'hand-back', 'device:a');
+    expect(service.list('device:a')[0]).toMatchObject({ holder: 'free', heldByYou: false });
+    // Handed back, anyone may drive again or take it over.
+    service.input('w1', 'p0', 'person', { t: 'key', key: 'back' }, 'device:b');
+    expect(service.control('w1', 'p0', 'take-over', 'device:b')).toBe('person');
+    expect(() => service.input('w1', 'p0', 'person', { t: 'key', key: 'home' }, 'device:a')).toThrow(
+      PHONE_REFUSALS.heldByOther.sentence,
+    );
   });
 
   test('no more than the cap of phones are open at once, and a closed one frees its place', async () => {
@@ -60,7 +86,7 @@ describe('the phone service', () => {
     const w = link('w1', 1);
     await open(w, 'p0');
     // A link that takes nothing: the outbox fills to its limit and the next input is refused with a sentence.
-    w.worker.bytes.write = () => 0;
+    w.worker.lane('phones').write = () => 0;
     let refused: unknown;
     for (let i = 0; i < 2000 && refused === undefined; i += 1)
       try {
@@ -81,6 +107,12 @@ describe('the phone service', () => {
     );
     expect(actorOf({ credential: { tokenClass: 'admin' } } as never)).toEqual({ kind: 'host' });
     expect(actorOf({} as never)).toEqual({ kind: 'anonymous' });
+    // The screen's identity is the same proof: a device is its own id, the host and a bare call are one each.
+    expect(viewerOf({ credential: { tokenClass: 'device', principal: { holder: 'fy_device_id_x' } } } as never)).toBe(
+      'device:fy_device_id_x',
+    );
+    expect(viewerOf({ credential: { tokenClass: 'admin' } } as never)).toBe('host');
+    expect(viewerOf({} as never)).toBe('anonymous');
   });
 });
 
@@ -96,7 +128,13 @@ const recordingSink = () => {
   const chunks: Uint8Array[] = [];
   return {
     chunks,
-    sink: { send: (chunk: string | Uint8Array) => (chunks.push(chunk as Uint8Array), 1), buffered: () => 0 },
+    sink: {
+      send: (chunk: string | Uint8Array) => {
+        chunks.push(chunk as Uint8Array);
+        return 1;
+      },
+      buffered: () => 0,
+    },
   };
 };
 
