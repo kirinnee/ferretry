@@ -25,7 +25,7 @@ const Folder = z.strictObject({
   harness: z.array(z.enum(HARNESSES)).min(1),
   auto: z.boolean(),
 });
-export type AllowedFolder = z.infer<typeof Folder>;
+type AllowedFolder = z.infer<typeof Folder>;
 
 const AllowFile = z.strictObject({
   version: z.literal(1),
@@ -41,7 +41,7 @@ export const otherDaemon = (given: string): string =>
   `allow.json was written for another daemon (${given}), so it allows nothing here; allow your folders again.`;
 
 /** One command's turn at the list: taken before it is read, so another command's change is never written over. */
-export interface ConsentLock {
+interface ConsentLock {
   /** Replaces the list with this text and ends the turn. */
   readonly commit: (text: string) => Promise<void>;
   /** Ends the turn without writing; nothing after a commit. */
@@ -135,7 +135,7 @@ export async function stillThere(places: ConsentPlaces, folder: AllowedFolder): 
   return now === folder.path && (await forbiddenBy(places, now)) === undefined;
 }
 
-export interface AllowRequest {
+interface AllowRequest {
   readonly folder: string;
   readonly harness: string;
   readonly auto: boolean;
