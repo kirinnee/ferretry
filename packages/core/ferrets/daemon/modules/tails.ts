@@ -39,6 +39,7 @@ export interface Tails {
 export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
   const roster = createTailRoster({
     nowMs: () => kernel.clock.nowMs(),
+    after: kernel.clock.after,
     live: () =>
       registry
         .list()

@@ -1,0 +1,103 @@
+import { expect, test } from 'bun:test';
+import type { TranslatorInput } from '../../../../contract/index.ts';
+import { createTailRuntime } from '../../../../daemon/lib/tail/runtime.ts';
+import { createTailLogReader } from '../../../../daemon/lib/tail-log/reader.ts';
+import { createTailLogWriter } from '../../../../daemon/lib/tail-log/writer.ts';
+import { clock, ferret, sqliteDouble } from '../tail-log/support.ts';
+import { literalMasker } from './masking.ts';
+
+const subject = () => {
+  const db = sqliteDouble();
+  const time = clock();
+  const writer = createTailLogWriter({ db, clock: time, limits: { events: 1, bytes: 1 << 20, delayMs: 100 } });
+  const deps = {
+    ferret: ferret('oak'),
+    boot: 'first',
+    clock: time,
+    log: writer,
+    masker: literalMasker(),
+    channel: { deliver: async () => ({ result: 'refused' as const, reason: 'invented' }) },
+    translator: {
+      harness: 'invented',
+      translate: ({ input }: TranslatorInput<never>) => ({
+        records:
+          input.source === 'transcript' && input.bytes.length > 0
+            ? [{ recordId: 'complete', kind: 'assistant-text' as const, text: 'invented complete line' }]
+            : [],
+        registers: [],
+        gaps: [],
+        proofs: [],
+        cursor: '',
+        consumed: input.source === 'transcript' ? input.bytes.length : 0,
+      }),
+    },
+  };
+  return { db, time, deps, runtime: createTailRuntime(deps), reader: createTailLogReader(db) };
+};
+
+test('an empty selected source is durable before it exists, and selecting it again performs no write', async () => {
+  const rig = subject();
+  const file = '/demo/not-created-yet.jsonl';
+  expect(rig.runtime.currentFile()).toBeUndefined();
+  expect((await rig.runtime.select(file)).ok).toBe(true);
+  const writes = rig.db.posted.length;
+  expect((await rig.runtime.select(file)).ok).toBe(true);
+  expect(rig.db.posted).toHaveLength(writes);
+  const head = await rig.reader.head(ferret('oak'));
+  if (!head.ok || head.value === undefined) throw new Error('missing source checkpoint');
+  const restored = createTailRuntime({ ...rig.deps, boot: 'next', cursor: head.value.cursors });
+  expect(restored.currentFile()).toBe(file);
+  expect(restored.position(file, 'i:1:2')).toBe(0);
+  expect(
+    (
+      await restored.ingest({
+        input: {
+          source: 'transcript',
+          file,
+          identity: 'i:1:2',
+          from: 0,
+          bytes: new TextEncoder().encode('complete\n'),
+        },
+      })
+    ).ok,
+  ).toBe(true);
+  const rows = await rig.reader.page(ferret('oak'), 1, 0);
+  expect(rows.ok && rows.value.rows.map(row => row.recordId)).toEqual(['complete']);
+  rig.db.raw.close();
+});
+
+test('a refused selection retains the previous source and can be retried', async () => {
+  const rig = subject();
+  expect((await rig.runtime.select('/demo/old.jsonl')).ok).toBe(true);
+  rig.db.fail.push({ kind: 'failed', message: 'invented disk refusal' });
+  expect((await rig.runtime.select('/demo/next.jsonl')).ok).toBe(false);
+  expect(rig.runtime.currentFile()).toBe('/demo/old.jsonl');
+  expect((await rig.runtime.select('/demo/next.jsonl')).ok).toBe(true);
+  expect(rig.runtime.currentFile()).toBe('/demo/next.jsonl');
+  rig.db.raw.close();
+});
+
+test('revisiting empty sources cannot replay an earlier checkpoint receipt instead of selecting the current source', async () => {
+  const rig = subject();
+  for (const file of ['/demo/a.jsonl', '/demo/b.jsonl', '/demo/a.jsonl', '/demo/b.jsonl'])
+    expect((await rig.runtime.select(file)).ok).toBe(true);
+  const head = await rig.reader.head(ferret('oak'));
+  if (!head.ok || head.value === undefined) throw new Error('missing source checkpoint');
+  const restored = createTailRuntime({ ...rig.deps, boot: 'restored', cursor: head.value.cursors });
+  expect(restored.currentFile()).toBe('/demo/b.jsonl');
+  rig.db.raw.close();
+});
+
+test('unmaskable and oversized source selections never reach the database', async () => {
+  const rig = subject();
+  for (const file of ['/demo/sk-secret.jsonl', `/demo/${'x'.repeat(4096)}`])
+    expect((await rig.runtime.select(file)).ok).toBe(false);
+  expect(rig.db.posted).toHaveLength(0);
+  const unavailable = createTailRuntime({
+    ...rig.deps,
+    masker: { longest: 0, mask: (text: string) => text, prepare: async () => false },
+  });
+  expect(await unavailable.select('/demo/a.jsonl')).toMatchObject({ ok: false, error: { kind: 'masks-unavailable' } });
+  expect(rig.db.posted).toHaveLength(0);
+  rig.db.raw.close();
+});
