@@ -9,6 +9,8 @@ import { AccountsSurface } from '../../../app/features/accounts/accounts-surface
 import {
   codesFromText,
   extrasWrite,
+  kindLine,
+  recoveryWords,
   listCounts,
   replaceCodesWarning,
   visibleList,
@@ -294,5 +296,25 @@ describe('favourite, tags and archive on an account', () => {
     await click(archived.q('[data-accounts-archive-toggle]'));
     await settle();
     expect(archived.calls.some(call => call.route === 'POST /v1/accounts/:id/unarchive')).toBe(true);
+  });
+});
+
+describe('the words a row carries for its kind', () => {
+  const summary = (over: object) =>
+    AccountListSchema.parse({ v: 1, health: 'ready', accounts: [account('A1', 'One', over)], signIns: [] })
+      .accounts[0]!;
+
+  it('says when no recovery codes are left, apart from how many remain', () => {
+    expect(recoveryWords(summary({ kind: 'recovery-codes', recoveryCodes: { left: 0, total: 10 } }))).toBe(
+      'no recovery codes left of 10',
+    );
+    expect(recoveryWords(summary({ kind: 'recovery-codes', recoveryCodes: { left: 8, total: 10 } }))).toBe(
+      '8 of 10 codes left',
+    );
+  });
+
+  it('says whether an API key holds its key, and nothing else', () => {
+    expect(kindLine(summary({ kind: 'api-key', fields: { password: true } }))).toEqual(['key saved']);
+    expect(kindLine(summary({ kind: 'api-key', fields: { password: false } }))).toEqual(['no key saved']);
   });
 });

@@ -233,3 +233,17 @@ describe('the tool set', () => {
     should(Object.keys(tools)).eql(['account_propose']);
   });
 });
+
+describe('a failure no step owns', () => {
+  it('is told as the fixed refusal, never as its own words', async () => {
+    const { tools, run } = world();
+    const input = {
+      get signIn(): string {
+        throw new Error(`the input could not be read ${SENTINEL}`);
+      },
+    };
+    const said = await run(tools.account_propose, input);
+    should(said.isError).equal(true);
+    should(said.text).not.containEql(SENTINEL);
+  });
+});

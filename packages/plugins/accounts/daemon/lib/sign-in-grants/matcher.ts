@@ -1,7 +1,6 @@
 import {
   type AccountId,
   type AccountKey,
-  automaticKeysInOfferOrder,
   factorFingerprint,
   fillRoleFor,
   type GrantMissReason,
@@ -323,8 +322,7 @@ export function matchSignInGrant(
     if (grant.factor !== undefined) {
       factor = account.factors.find(key => key.id === grant.factor && key.automatic)?.id;
       if (factor === undefined) return miss('factor-changed');
-    } else if (rule) return miss('factor-changed');
-    else factor = automaticKeysInOfferOrder(account.factors)[0]?.id;
+    } else return miss('factor-changed'); // every grant is a rule's: its code comes only from the key it pinned
   }
   if (
     (roles.includes('username') && account.username === undefined) ||

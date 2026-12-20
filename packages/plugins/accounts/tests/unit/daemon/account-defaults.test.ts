@@ -445,3 +445,33 @@ describe('the switches listing when the file in effect cannot be read', () => {
     should(view.paused).equal(undefined);
   });
 });
+
+describe('whether an account rule is in force right now (the fill path reads it synchronously)', () => {
+  const ruled = (kind: 'auto' | 'paused' | undefined, switches?: AccountDefaultsFile['switches']) => {
+    const { defaults } = world({ file: (switches === undefined ? {} : { switches }) as AccountDefaultsFile });
+    defaults.bindRules({
+      state: () => (kind === undefined ? undefined : kind === 'auto' ? { kind } : { kind, because: {} as never }),
+      retire: async () => undefined,
+    });
+    return defaults;
+  };
+
+  it('is in force only with an active rule and no Ask first or Never entry', () => {
+    should(ruled('auto').ruleInForce('GITHUB')).equal(true);
+    should(ruled('paused').ruleInForce('GITHUB')).equal(false);
+    should(ruled(undefined).ruleInForce('GITHUB')).equal(false);
+    should(ruled('auto', { GITHUB: 'ask-first' } as never).ruleInForce('GITHUB')).equal(false);
+    should(ruled('auto', { GITHUB: 'never' } as never).ruleInForce('GITHUB')).equal(false);
+  });
+
+  it('is not in force when the rules cannot be read', () => {
+    const { defaults } = world();
+    defaults.bindRules({
+      state: () => {
+        throw new Error('the rules file does not check');
+      },
+      retire: async () => undefined,
+    });
+    should(defaults.ruleInForce('GITHUB')).equal(false);
+  });
+});
