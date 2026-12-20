@@ -96,28 +96,57 @@ export function eventEntries(events: readonly EventLine[]): readonly TranscriptE
   });
 }
 
-/** One turn per `assistant.usage` event: the tokens the model reported for that call. */
+/** The record of a `session.usage_record` event (the pinned 1.0.121), or `undefined` when it carries none. */
+const usageRecord = (event: EventLine): Record<string, unknown> | undefined => {
+  const usage = event.data.usage;
+  return typeof usage === 'object' && usage !== null && !Array.isArray(usage)
+    ? (usage as Record<string, unknown>)
+    : undefined;
+};
+
+/** One event as a model call's figures, or `undefined` when it is not a usage event or its figures are not well-formed. */
+const reported = (event: EventLine): Omit<TurnUsage, 'turn'> | undefined => {
+  const data =
+    event.type === 'assistant.usage'
+      ? event.data
+      : event.type === 'session.usage_record'
+        ? usageRecord(event)
+        : undefined;
+  if (data === undefined) return undefined;
+  const input = count.safeParse(data.inputTokens);
+  const output = count.safeParse(data.outputTokens);
+  if (!input.success || !output.success) return undefined;
+  const cacheRead = count.safeParse(data.cacheReadTokens);
+  const cacheWrite = count.safeParse(data.cacheWriteTokens);
+  const model = text(data.model);
+  return {
+    at: at(event),
+    ...(model === undefined ? {} : { model }),
+    inputTokens: input.data,
+    outputTokens: output.data,
+    ...(cacheRead.success ? { cacheReadTokens: cacheRead.data } : {}),
+    ...(cacheWrite.success ? { cacheWriteTokens: cacheWrite.data } : {}),
+  };
+};
+
+/**
+ * One turn per model call: the tokens the model reported for it, in file order. The pinned 1.0.121 writes each call as a
+ * `session.usage_record` event with the figures under `data.usage` (measured: `tests/fixtures/events-1.0.121-usage.jsonl`,
+ * and no `assistant.usage` event at all); an `assistant.usage` event carries them in `data` itself, and a session resumed
+ * across a CLI upgrade holds both. Every record is validated on its own, so a malformed one is skipped without hiding the
+ * others, and an older record keeps the turn number it always had (earlier turns never move when a newer record follows).
+ *
+ * Nothing here merges an older and a newer record: no event carries an id both formats share, and no CLI version has been
+ * seen writing both for one call, so two records are two calls, however equal their figures. A version that does write both
+ * for one call would be counted twice until the shared id is measured (declared GAP). `decodeEvents` already drops a repeated
+ * event id.
+ *
+ * `inputTokens` is GROSS, exactly as Copilot reports it: cache reads and writes are subsets of it (vendor doc: copilot-sdk
+ * `docs/features/usage-and-billing.md`, "Per-call token counts"), which is the convention the analytics turn fold reads
+ * today (`turnTokenUsage`). When the usage plugin changes that meaning (#3536), the one subtraction happens there, not here.
+ */
 export function eventUsage(events: readonly EventLine[]): readonly TurnUsage[] {
-  const turns: TurnUsage[] = [];
-  for (const event of events) {
-    if (event.type !== 'assistant.usage') continue;
-    const input = count.safeParse(event.data.inputTokens);
-    const output = count.safeParse(event.data.outputTokens);
-    if (!input.success || !output.success) continue;
-    const cacheRead = count.safeParse(event.data.cacheReadTokens);
-    const cacheWrite = count.safeParse(event.data.cacheWriteTokens);
-    const model = text(event.data.model);
-    turns.push({
-      turn: turns.length + 1,
-      at: at(event),
-      ...(model === undefined ? {} : { model }),
-      inputTokens: input.data,
-      outputTokens: output.data,
-      ...(cacheRead.success ? { cacheReadTokens: cacheRead.data } : {}),
-      ...(cacheWrite.success ? { cacheWriteTokens: cacheWrite.data } : {}),
-    });
-  }
-  return turns;
+  return events.flatMap(event => reported(event) ?? []).map((call, index) => ({ turn: index + 1, ...call }));
 }
 
 /** The folder a `session.start` event says the session ran in, for the conversation listing. */

@@ -69,6 +69,11 @@ export function RecipeProposalCard({ model, onDecide }: RecipeProposalCardProps)
           Approving binds it to exactly: {model.hosts.join(', ')}
         </p>
       )}
+      {model.steps === undefined ? null : (
+        <p className="m-0 min-w-0 break-words text-cell text-fg" data-recipe-proposal-steps="">
+          Approving records these steps: {model.steps.join(' → ')}
+        </p>
+      )}
       {model.kind === 'stale' ? (
         <p className="m-0 min-w-0 break-words text-cell text-warn" data-recipe-proposal-stale="">
           {RECIPE_CARD_WORDS.stale}
