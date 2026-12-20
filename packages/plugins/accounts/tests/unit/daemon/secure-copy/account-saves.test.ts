@@ -117,7 +117,7 @@ describe('a copy saved as a new API key account', () => {
     should(account?.extras?.map(each => [each.label, each.sealed])).eql([['API key', true]]);
     should(list.signIns.map(each => each.place)).eql([{ kind: 'site', domains: ['dashboard.stripe.com'], match: [] }]);
     should([...(await w.vault.values()).values()]).containEql(VALUE);
-    should(w.closed).eql([{ id: 'A1', reason: 'answered' }]);
+    should(w.closed).eql([{ id: 'A1', reason: 'withdrawn' }]);
     should(w.state.uses).equal(1);
   });
 
