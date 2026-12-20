@@ -26,9 +26,10 @@ export interface HeldObject {
   readonly usedAt: number;
   /**
    * The daemon said, in answer to the version this device held, that the state is now at an EARLIER version (it is ahead
-   * of the head) or another epoch. Only this lets a row replace a newer one; a smaller number alone never does.
+   * of the head) or another epoch. The reset may replace only THIS version inside the transaction, including when
+   * coalesced with a change. A later write from another tab always wins over that delayed rollback.
    */
-  readonly rollback?: true;
+  readonly rollbackFrom?: SyncVersion;
 }
 
 /** The cache, as the store needs it. Every call is for ONE daemon: a machine's objects never reach another's screen. */
@@ -56,14 +57,18 @@ export const olderThan = (a: SyncVersion, b: SyncVersion): boolean =>
 
 /**
  * Whether `incoming` may replace the row `held` stands for: it is the same or a later version, or the daemon said
- * explicitly that it rolled back. The compare is made INSIDE the cache's transaction, so a delayed write from another tab
+ * explicitly that it rolled back from exactly the version still held. The compare is INSIDE the cache's transaction, so a delayed write from another tab
  * can never leave an older view than the one already held.
  */
 export function supersedes(
-  incoming: { version: SyncVersion; rollback?: true },
+  incoming: { version: SyncVersion; rollbackFrom?: SyncVersion },
   held: SyncVersion | undefined,
 ): boolean {
-  return held === undefined || incoming.rollback === true || !olderThan(incoming.version, held);
+  return (
+    held === undefined ||
+    !olderThan(incoming.version, held) ||
+    (incoming.rollbackFrom?.epoch === held.epoch && incoming.rollbackFrom.seq === held.seq)
+  );
 }
 
 /** What eviction reads of a row without opening it. */
@@ -110,7 +115,11 @@ export class MemorySyncCache implements SyncCache {
     for (const id of drop) held.delete(id);
     for (const row of rows) {
       if (sizeOf(row) > MAX_ROW_BYTES) held.delete(row.id);
-      else if (supersedes(row, held.get(row.id)?.version)) held.set(row.id, row);
+      else if (supersedes(row, held.get(row.id)?.version)) {
+        // Rollback authority belongs to this transaction, never to a copy loaded by another tab.
+        const { rollbackFrom: _rollbackFrom, ...copy } = row;
+        held.set(row.id, copy);
+      }
     }
     const metas = [...held.values()].map(row => ({ key: row.id, bytes: sizeOf(row), usedAt: row.usedAt }));
     for (const key of evictedRows(metas, keep)) held.delete(key);
@@ -169,7 +178,7 @@ function asked<T>(from: IDBRequest<T>): Promise<T> {
 interface Prepared {
   readonly key: string;
   readonly value: Record<string, unknown>;
-  readonly rollback?: true;
+  readonly rollbackFrom?: SyncVersion;
   readonly version: SyncVersion;
 }
 
@@ -287,7 +296,7 @@ export class IndexedDbSyncCache implements SyncCache {
       prepared.push({
         key,
         version: row.version,
-        ...(row.rollback === true ? { rollback: true as const } : {}),
+        ...(row.rollbackFrom === undefined ? {} : { rollbackFrom: row.rollbackFrom }),
         value: {
           key,
           format: RECORD_FORMAT,

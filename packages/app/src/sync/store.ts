@@ -412,8 +412,14 @@ export class SyncStore {
         // A reset OLDER than what is held is a delayed answer (another tab, a late frame) unless the daemon said, in answer
         // to the version this device asked from, that it is behind it: only that explicit answer rolls a view back.
         const asked = entry.asked;
-        const rollback = asked !== undefined && asked !== 'none' && olderThan(frame.version, asked);
+        const rollback =
+          asked !== undefined &&
+          asked !== 'none' &&
+          held !== undefined &&
+          sameVersion(held, asked) &&
+          olderThan(frame.version, asked);
         if (held !== undefined && olderThan(frame.version, held) && !rollback) return [];
+        entry.asked = undefined;
         this.#put(entry, {
           status: 'live',
           value: frame.snapshot,
@@ -422,11 +428,12 @@ export class SyncStore {
           gaps: [],
           more: frame.more,
         });
-        this.#save(entry, rollback);
+        this.#save(entry, rollback ? held : undefined);
         return this.#acts(entry.view.id, frame.snapshot);
       }
       case 'sync-idle':
         if (held !== undefined && sameVersion(held, frame.version)) {
+          entry.asked = undefined;
           this.#put(entry, { status: 'live', asOf: this.deps.now() });
           this.#save(entry);
           return [];
@@ -454,6 +461,7 @@ export class SyncStore {
           }
           const gaps =
             frame.change.op === 'gap' ? [...entry.view.gaps, frame.change.reason].slice(-MAX_GAPS) : entry.view.gaps;
+          entry.asked = undefined;
           this.#put(entry, { status: 'live', value, version: frame.version, asOf: this.deps.now(), gaps });
           this.#save(entry);
           return frame.change.op === 'append'
@@ -491,9 +499,10 @@ export class SyncStore {
     entry.view = { ...entry.view, ...change };
   }
 
-  #save(entry: Entry, rollback = false): void {
+  #save(entry: Entry, rollbackFrom?: SyncVersion): void {
     const view = entry.view;
     if (view.version === undefined) return;
+    const replacing = this.#dirty.get(view.id)?.rollbackFrom ?? rollbackFrom;
     this.#dirty.set(view.id, {
       id: view.id,
       version: view.version,
@@ -502,7 +511,7 @@ export class SyncStore {
       more: view.more,
       gaps: view.gaps,
       usedAt: entry.usedAt,
-      ...(rollback ? { rollback: true as const } : {}),
+      ...(replacing === undefined ? {} : { rollbackFrom: replacing }),
     });
     this.#dropped.delete(view.id);
     this.#scheduleFlush();

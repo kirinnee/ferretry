@@ -163,7 +163,7 @@ test('b: a rollback the server made explicit is written; a smaller number alone 
   await cache.commit('d1', [held('a:1', 7)], []);
   await cache.commit('d1', [held('a:1', 3)], []);
   expect((await cache.load('d1'))[0]?.version.seq).toBe(7);
-  await cache.commit('d1', [{ ...held('a:1', 3), rollback: true }], []);
+  await cache.commit('d1', [{ ...held('a:1', 3), rollbackFrom: v(7) }], []);
   expect((await cache.load('d1'))[0]?.version.seq).toBe(3);
 });
 
