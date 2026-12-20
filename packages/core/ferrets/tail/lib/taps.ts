@@ -30,6 +30,8 @@ export interface TranscriptRead {
   readonly size: number;
   /** Which object was read (device and inode), from the same open descriptor as the bytes: a replaced file reads differently. */
   readonly identity: string;
+  /** A stable generation only where the opened object reports its creation time; never the path. */
+  readonly sourceId?: string;
 }
 
 /** Reading a transcript, and being told it changed. The adapter fences the path; the tap never sees a directory. */
@@ -109,7 +111,15 @@ export function createTap(deps: TapDeps): Tap {
         return;
       }
       const before = deps.runtime.position(target);
-      const result = await deps.runtime.ingest({ input: { source: 'transcript', bytes, from, file: target } });
+      const result = await deps.runtime.ingest({
+        input: {
+          source: 'transcript',
+          bytes,
+          from,
+          file: target,
+          ...(read.value.sourceId === undefined ? {} : { identity: read.value.sourceId }),
+        },
+      });
       deps.onIngest();
       // Pointed at another file while this ingest ran: the runtime has its progress, and the new file starts clean.
       if (!current()) return;

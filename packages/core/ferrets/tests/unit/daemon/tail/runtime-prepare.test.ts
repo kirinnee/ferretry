@@ -66,6 +66,85 @@ function rig(masker: Masker, ...outputs: TranslatorOutput[]) {
 }
 
 describe('a masker that asks elsewhere', () => {
+  test('only a complete user record gets a short source identity, without a host path or offset', async () => {
+    const { runtime, entries } = rig(
+      { longest: 0, mask: text => text },
+      output({
+        records: [
+          { recordId: 'invented-user', kind: 'user', text: 'Invented input.' },
+          { recordId: 'invented-assistant', kind: 'assistant-text', text: 'Invented answer.' },
+          { recordId: 'invented-tool', kind: 'tool-call', text: 'Invented tool.' },
+        ],
+      }),
+    );
+    expect(
+      (
+        await runtime.ingest({
+          input: {
+            source: 'transcript',
+            bytes: new Uint8Array([10]),
+            from: 0,
+            file: '/invented-transcript',
+            identity: '0123456789abcdef',
+          },
+        })
+      ).ok,
+    ).toBe(true);
+    const rows = entries.map(entry => JSON.parse(entry.body));
+    expect(rows[0].source).toEqual({ via: 'transcript', identity: '0123456789abcdef' });
+    expect(rows[1].source).toBeUndefined();
+    expect(rows[2].source).toBeUndefined();
+    const { source, ...plain } = rows[0];
+    console.log(
+      JSON.stringify({
+        completeUserSourceBytes:
+          Buffer.byteLength(JSON.stringify({ ...plain, source })) - Buffer.byteLength(JSON.stringify(plain)),
+      }),
+    );
+  });
+
+  test('without a proved file generation a full user record gets no invented source', async () => {
+    const { runtime, entries } = rig(
+      { longest: 0, mask: text => text },
+      output({ records: [{ recordId: 'invented-user', kind: 'user', text: 'Invented input.' }] }),
+    );
+    expect(
+      (
+        await runtime.ingest({
+          input: { source: 'transcript', bytes: new Uint8Array([10]), from: 0, file: '/invented-transcript' },
+        })
+      ).ok,
+    ).toBe(true);
+    expect(JSON.parse(entries[0]?.body ?? '{}').source).toBeUndefined();
+  });
+
+  test('a shortened user record keeps its existing original length instead of a complete identity', async () => {
+    const text = 'x'.repeat(70_000);
+    const { runtime, entries } = rig(
+      { longest: 0, mask: text => text },
+      output({ records: [{ recordId: 'invented-cut-user', kind: 'user', text }] }),
+    );
+    expect(
+      (
+        await runtime.ingest({
+          input: {
+            source: 'transcript',
+            bytes: new Uint8Array([10]),
+            from: 0,
+            file: '/invented-transcript',
+            identity: '0123456789abcdef',
+          },
+        })
+      ).ok,
+    ).toBe(true);
+    expect(JSON.parse(entries[0]?.body ?? '{}').source).toEqual({
+      via: 'transcript',
+      file: '/invented-transcript',
+      offset: 0,
+      length: text.length,
+    });
+  });
+
   test('is told every text of the input before any is masked: records, gaps, approvals, partials, cursors', async () => {
     const { masker, told } = asking(() => true);
     const { runtime, entries } = rig(

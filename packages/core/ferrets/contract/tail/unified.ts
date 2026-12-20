@@ -16,6 +16,8 @@ export type RecordSourceKind = 'transcript' | 'pane' | 'protocol';
  */
 export interface RecordSource {
   readonly via: RecordSourceKind;
+  /** Opaque opened-file generation, sixteen hex characters. Absent when the reader cannot prove it. */
+  readonly identity?: string;
   readonly file?: string;
   readonly offset?: number;
   readonly length?: number;
@@ -37,7 +39,7 @@ export interface UnifiedRecord {
   readonly turnId?: string;
   /** Every kind of input that has shown this record so far; a later sighting adds to it and never adds a row. */
   readonly seenVia?: readonly RecordSourceKind[];
-  /** Set when `text` is a shortened body: where the whole of it can be read. */
+  /** Shortened bodies keep their original length; complete user inputs carry only `via` and a short identity. */
   readonly source?: RecordSource;
 }
 

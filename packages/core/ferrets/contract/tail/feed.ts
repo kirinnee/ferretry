@@ -1,5 +1,6 @@
 import type { Instant } from '@ferretry/std';
 import type { FerretId } from '../ids.ts';
+import type { RecordSource } from './unified.ts';
 
 /**
  * The TailFeed port (CORE-0): the one way anything reads a ferret's conversation as it grows. Voice (V-3) and the
@@ -37,6 +38,7 @@ export interface TailRecord {
   readonly text?: string;
   readonly tool?: TailTool;
   readonly at?: Instant;
+  readonly source?: RecordSource;
 }
 
 /**

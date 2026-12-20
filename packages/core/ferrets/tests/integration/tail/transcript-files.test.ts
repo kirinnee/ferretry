@@ -1,10 +1,11 @@
 /** The transcript file adapter on a real folder: positioned bounded reads, behind the kernel's descriptor fence, no link followed anywhere. */
 import { afterEach, describe, expect, test } from 'bun:test';
 import { EventEmitter } from 'node:events';
-import { appendFile, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, mkdtemp, realpath, rename, rm, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { nodeTranscriptFiles } from '../../../tail/adapters/transcript-files.ts';
+import { platformRootPinner } from '@ferretry/kernel/host';
 
 const parents: string[] = [];
 afterEach(async () => {
@@ -34,9 +35,44 @@ describe('transcript files on disk', () => {
     const identity = (result: Awaited<ReturnType<typeof files.read>>): string =>
       result.ok ? result.value.identity : '';
     expect(identity(grown)).toBe(identity(read));
+    const sourceId = (result: Awaited<ReturnType<typeof files.read>>) =>
+      result.ok ? result.value.sourceId : undefined;
+    expect(sourceId(grown)).toBe(sourceId(read));
+    expect(sourceId(await nodeTranscriptFiles({ roots: [dir] }).read(file, 0, 4))).toBe(sourceId(read));
+    if ((await stat(file, { bigint: true })).birthtimeNs > 0n) expect(sourceId(read)).toMatch(/^[a-f0-9]{16}$/u);
+    else expect(sourceId(read)).toBeUndefined();
     await writeFile(join(dir, 'b.jsonl'), 'replacement');
     await rename(join(dir, 'b.jsonl'), file);
-    expect(identity(await files.read(file, 0, 4))).not.toBe(identity(read));
+    const replaced = await files.read(file, 0, 4);
+    expect(identity(replaced)).not.toBe(identity(read));
+    if (sourceId(read) !== undefined) expect(sourceId(replaced)).not.toBe(sourceId(read));
+  });
+
+  test('missing or zero creation time keeps byte reads usable without inventing a stable generation', async () => {
+    const dir = await folder();
+    const file = join(dir, 'a.jsonl');
+    await writeFile(file, 'invented');
+    const real = platformRootPinner();
+    for (const birthNs of [undefined, 0n]) {
+      const files = nodeTranscriptFiles({
+        roots: [dir],
+        pinner: {
+          pin: async (...args) => {
+            const held = await real.pin(...args);
+            return {
+              ...held,
+              open: async (...openArgs) => {
+                const target = await held.open(...openArgs);
+                return { ...target, identities: target.identities.map(identity => ({ ...identity, birthNs })) };
+              },
+            };
+          },
+        },
+      });
+      const read = await files.read(file, 0, 4);
+      expect(read.ok && text(read.value.bytes)).toBe('inve');
+      expect(read.ok && read.value.sourceId).toBeUndefined();
+    }
   });
 
   test('a position at or past the end reads nothing and still says the size (so a shrunk file is seen)', async () => {

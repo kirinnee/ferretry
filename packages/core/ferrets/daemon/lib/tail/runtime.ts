@@ -260,9 +260,13 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     file: string | undefined,
     at: number,
     cutFrom?: number,
+    identity?: string,
   ): UnifiedRecord => {
     const text = record.text;
-    if (text === undefined || (cutFrom === undefined && JSON.stringify(record).length <= BODY_KEEP_OVER)) return record;
+    if (text === undefined || (cutFrom === undefined && JSON.stringify(record).length <= BODY_KEEP_OVER))
+      return record.kind === 'user' && via === 'transcript' && identity !== undefined && record.source === undefined
+        ? { ...record, source: { via, identity } }
+        : record;
     return {
       ...record,
       // A text the masker could only mask in part is already the safe part of a prefix: it is marked, and cut again only if it is long.
@@ -354,6 +358,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
         file,
         start,
         record.text === undefined ? undefined : deps.masker.cutLength?.(record.text),
+        source.source === 'transcript' ? source.identity : undefined,
       ),
     );
     const { fresh, merged } = conversation.classify(masked, via);

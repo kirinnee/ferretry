@@ -24,6 +24,7 @@ import type { Cancel } from '@ferretry/kernel/contract';
 import type { BusApi, BusPayload, BusResult, StreamFrom, StreamVersion } from '@ferretry/kernel/contract/bus';
 import { z } from 'zod';
 import type { TailRecord, TailRecordKind, TailsSendApi } from '../../contract/index.ts';
+import { RecordSourceSchema } from '../../contract/tail/source.ts';
 
 const count = z.number().int().nonnegative();
 const KINDS = [
@@ -43,6 +44,7 @@ export const WireRecordSchema = z.object({
   text: z.string().optional(),
   tool: z.object({ name: z.string(), id: z.string() }).optional(),
   at: z.string().optional(),
+  source: RecordSourceSchema.optional(),
 });
 export type WireRecord = z.infer<typeof WireRecordSchema>;
 
@@ -135,6 +137,7 @@ export const toWire = (record: TailRecord): WireRecord => ({
   ...(record.text === undefined ? {} : { text: record.text }),
   ...(record.tool === undefined ? {} : { tool: record.tool }),
   ...(record.at === undefined ? {} : { at: record.at }),
+  ...(record.source === undefined ? {} : { source: record.source }),
 });
 
 export const fromWire = (wire: WireRecord): TailRecord => ({
@@ -144,4 +147,5 @@ export const fromWire = (wire: WireRecord): TailRecord => ({
   ...(wire.text === undefined ? {} : { text: wire.text }),
   ...(wire.tool === undefined ? {} : { tool: wire.tool }),
   ...(wire.at === undefined ? {} : { at: wire.at as TailRecord['at'] }),
+  ...(wire.source === undefined ? {} : { source: wire.source }),
 });
