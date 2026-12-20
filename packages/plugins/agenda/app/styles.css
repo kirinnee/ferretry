@@ -2,4 +2,5 @@
    generated `packages/app/src/generated/plugin-styles.css`. */
 @import './features/agenda/agenda-nav-badge.css';
 @import './features/agenda/ask-list.css';
+@import './features/places/places.css';
 @import './features/settings/notification-tiles.css';
