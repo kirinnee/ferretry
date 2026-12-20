@@ -56,6 +56,7 @@ import {
   RequestMetaSchema,
   type SnoozeInput,
   SnoozeInputSchema,
+  type StoredRequest,
   FIND_DEFAULT_LIMIT,
   FIND_MAX_LIMIT,
   InMemoryReceipts,
@@ -63,8 +64,11 @@ import {
   answerCursor,
   checkRaiseAuthority,
   digestOf,
+  isOwner,
   isOwnerOrLead,
+  LEAD_CANNOT_CLOSE,
   oneOffProducerKey,
+  ownerOnly,
   parseAnswerCursor,
   requireOwner,
   requireOwnerOrLead,
@@ -143,6 +147,10 @@ export interface AsksServiceDeps {
 
 /** A raiser that has not answered `apply` by then is stuck: the ask is freed, the answer stays owed (M6). */
 const APPLY_DEADLINE_MS = 30_000;
+/** How much longer than the apply deadline a round may be answering before an expiry settles it with its raiser itself. */
+const SETTLE_MARGIN_MS = 30_000;
+/** The longest the expiry sweep waits for one raiser's `apply` of an overdue round: short, so one dead raiser costs a sweep seconds, not a minute. */
+const SETTLE_DEADLINE_MS = 5_000;
 
 /** What a decision wants committed: the statements, the marks and effects that ride in the same transaction, and what to publish afterwards. */
 interface Decision {
@@ -545,8 +553,12 @@ export class AsksService {
     const by = actorOf(caller, meta.by, 'close');
     await this.#act(by, requestId, only === undefined ? 'close' : `close-if:${String(only.revision)}`, ref, closing, {
       authorize: async row => {
-        // A lead may also dismiss its sub-ferret's ask; every other reason is the owner's or the raiser's.
-        if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) return;
+        // A lead may also dismiss its sub-ferret's ask (never a Request the owner is asked, or one whose default ran: that is the owner's to
+        // answer or close, its raiser ends it with `end`); every other reason is the owner's or the raiser's.
+        if (closing.reason === 'dismissed' && (await isOwnerOrLead(by, targetOf(row), this.#deps.lineage))) {
+          if (!isOwner(by) && (await this.#ownerHolds(row))) throw new AskForbiddenError(LEAD_CANNOT_CLOSE);
+          return;
+        }
         requireOwnerOrRaiser(by, row.raiser);
       },
       decide: async row => {
@@ -950,6 +962,11 @@ export class AsksService {
         changes: [mark(row.id)],
         outbox: this.#deliver(row, by, act.answerId, answer),
       };
+    // A late allow to an expired Request (the topics service decides that): recorded for its raiser, who raises it again. The raiser's `apply` never runs.
+    if (answer.effect === 'ask-again') {
+      if (!options.durable) throw new AskRefusedError('ask-again answers an expired Request only', 'invalid');
+      return this.#answered(row, by, answer, act, talk, options.durable);
+    }
     if (answer.effect === 'needs-info')
       return {
         statements: [moveAsk(row.id, row.version, { waiting: 'ferret' }), ...insertAct(act), ...talk],
@@ -1060,6 +1077,72 @@ export class AsksService {
         statements: [clearAnswering(id, attempt)],
       }),
     );
+  }
+
+  /** Whether the ask is a Request only the owner answers or closes: one in the Requests, or one whose default already ran. */
+  async #ownerHolds(row: AskDb): Promise<boolean> {
+    if (row.kind !== 'agenda') return false;
+    const object = await this.#deps.store.one<ObjectDb>(planObject(row.id));
+    return (
+      object?.request_json != null && ownerOnly(JSON.parse(object.request_json) as StoredRequest, object.expired_at)
+    );
+  }
+
+  /**
+   * The expiry sweep's way of freeing a round whose answer has been out longer than the apply deadline plus a margin: it asks the raiser
+   * to apply it AGAIN (by the same answer id, which the raiser applies at most once, exactly as a restart does), OUTSIDE the ask's queue
+   * and within a SHORT deadline, so a raiser that never answers costs the sweep seconds and holds no ask (nor any later Request's expiry)
+   * back. The outcome is recorded inside the queue: applied -> answered, refused -> open again. `true` when the round is no longer
+   * answering; `false` when it is still (young, no raiser to ask, or the raiser has still not answered: the next sweep asks again).
+   */
+  async settleOverdue(ref: AskRef): Promise<boolean> {
+    const row = await this.#deps.store.ask(askNumber(ref));
+    if (row === undefined) return false;
+    const pending = await this.#pendingAnswer(row.id);
+    if (pending === undefined) return true;
+    const waited = Date.parse(this.#deps.clock.now()) - Date.parse(pending.at);
+    if (waited <= (this.#deps.applyDeadlineMs ?? APPLY_DEADLINE_MS) + SETTLE_MARGIN_MS) return false;
+    const source = this.#sources.get(row.raiser);
+    if (source?.apply === undefined) return false;
+    const outcome = await this.#reapply(source.apply, {
+      answerId: pending.answerId,
+      ask: ref,
+      by: pending.by,
+      answer: pending.answer,
+      at: pending.at as Instant,
+      ...(row.raise_key === null ? {} : { raiseKey: row.raise_key }),
+    });
+    if (outcome === 'silent') return false;
+    await this.#single(row.id, async () => {
+      const fresh = await this.#deps.store.ask(row.id);
+      if (fresh !== undefined) await this.#resolve(fresh, ref, pending, outcome);
+    });
+    return (await this.#pendingAnswer(row.id)) === undefined;
+  }
+
+  /** One `apply` of a left-over answer within the short sweep deadline: what the raiser said, or `silent` when it did not say in time. */
+  async #reapply(
+    apply: NonNullable<AskSourceV2['apply']>,
+    applying: ApplyingAnswer,
+  ): Promise<'applied' | 'refused' | 'silent'> {
+    let cancel: (() => void) | undefined;
+    const timedOut = new Promise<'silent'>(resolve => {
+      cancel = this.#deps.clock.after(
+        Math.min(this.#deps.applyDeadlineMs ?? APPLY_DEADLINE_MS, SETTLE_DEADLINE_MS),
+        () => resolve('silent'),
+      );
+    });
+    const asked = Promise.resolve()
+      .then(() => apply(applying))
+      .then(
+        value => (value === 'applied' ? ('applied' as const) : ('refused' as const)),
+        () => 'refused' as const,
+      );
+    try {
+      return await Promise.race([asked, timedOut]);
+    } finally {
+      cancel?.();
+    }
   }
 
   /** The answer a round of this agenda is applying, if any. */

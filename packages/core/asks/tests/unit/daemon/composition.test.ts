@@ -25,3 +25,35 @@ test('the composed startup, held-delivery and archive jobs retain an ask by refe
     await host.stop();
   }
 });
+
+test('the composed daemon raises, pushes, expires and ends a Request through the view and the one wake job', async () => {
+  const host = await testHost({ plugins: [asks], fakes: { gate: new FakeGate() }, everyDirectory: true });
+  try {
+    const warden = host.provided(AsksPortV2, {
+      id: 'warden',
+      permissions: {},
+      ownedSecretReferences: () => new Set<string>(),
+    });
+    const expiresAt = new Date(host.clock.nowMs() + 10 * 60_000).toISOString();
+    const raise = (key: string) =>
+      warden.raiseRequest?.(
+        {
+          title: 'Disk full',
+          premise: 'Ferrets are paused.',
+          round: { action: { type: 'got-it' }, after: 'Work resumes.' },
+          request: { place: 'request', expiresAt, default: 'fail', problemKey: key, cause: 'disk-full' },
+        },
+        { requestId: `composed-${key}` },
+      );
+    const ended = await raise('composed-end');
+    expect(await warden.requestPush?.(ended?.id as never)).toEqual({ push: true });
+    await warden.endRequest?.(ended?.id as never, 'resolved', { requestId: 'composed-end-1' });
+    const expiring = await raise('composed-expire');
+    await host.clock.advance(11 * 60_000);
+    await host.runJob('asks-wake');
+    expect(await warden.show(expiring?.id as never)).toMatchObject({ state: 'open' });
+    expect((await warden.answers({ ask: expiring?.id as never })).rows).toHaveLength(1);
+  } finally {
+    await host.stop();
+  }
+});

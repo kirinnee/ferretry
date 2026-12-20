@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { MAX_AGENDA_FIELDS, type AgendaFormField } from '../snapshot/agenda.ts';
 import { sha256Hex } from '../snapshot/sha256.ts';
 import { AskIdSchema, RaiseKeySchema, type AskId } from './ids.ts';
+import { type RequestRead, RequestInputSchema } from './requests.ts';
 import { UNSTORABLE_TEXT_MESSAGE, storableText } from './text.ts';
 import {
   type AnswerInput,
@@ -200,6 +201,8 @@ export const AgendaCreateSchema = z.strictObject({
     message: 'a new agenda has one round; the next round is written after the reply',
   }),
   urgency: z.number().int().min(0).max(3).default(1),
+  /** The Request fields (Work wiring E24): an agenda that carries them is a Request, in the place it names. Old rows have none. */
+  request: RequestInputSchema.optional(),
 });
 export type AgendaCreate = z.infer<typeof AgendaCreateSchema>;
 
@@ -217,6 +220,8 @@ export const AgendaReplyInputSchema = z.strictObject({
       type: z.literal('choice'),
       choice: z.string().regex(SLUG),
       text: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE).optional(),
+      /** What the owner typed to confirm a risky yes (a Request's `match`); never kept with the answer. */
+      match: z.string().max(200).optional(),
     }),
     z.strictObject({
       type: z.literal('form'),
@@ -232,6 +237,33 @@ export const AgendaReplyInputSchema = z.strictObject({
   ]),
 });
 export type AgendaReplyInput = z.infer<typeof AgendaReplyInputSchema>;
+
+/**
+ * What a fixed daemon part raises when work has stopped and only the owner can unblock it (Warden, the board, logins, detected prompts,
+ * held changes, health checks): the agenda AND its Request fields in one call, on `topic` or, with none, on a small topic of its own
+ * (D19). One per problem: a raise with a problem key an open Request already holds joins it.
+ */
+export const RequestRaiseSchema = z.strictObject({
+  title: oneLine(MAX_TITLE),
+  premise: z.string().trim().min(1).max(MAX_WHY).refine(storableText, UNSTORABLE_TEXT_MESSAGE),
+  context: z.string().max(MAX_CONTEXT).refine(storableText, UNSTORABLE_TEXT_MESSAGE).default(''),
+  topic: AskIdSchema.optional(),
+  round: AgendaRoundWriteSchema,
+  urgency: z.number().int().min(0).max(3).default(3),
+  request: RequestInputSchema.extend({ place: RequestInputSchema.shape.place.default('request') }),
+  /** Who waits on it (a ferret id), when one does; the raiser itself otherwise. */
+  waiting: z.string().min(1).max(256).optional(),
+});
+export type RequestRaise = z.infer<typeof RequestRaiseSchema>;
+export type RequestRaiseInput = z.input<typeof RequestRaiseSchema>;
+
+/** The answer to a raise: the Request's id, and whether it joined one that was already there (and whether a yes already covers it). */
+export interface RequestRaised {
+  readonly id: AskId;
+  readonly etag: string;
+  readonly joined: boolean;
+  readonly covered: boolean;
+}
 
 /** A `later` reply with no time returns after this many days (the owner's ruling, 17 Dec): the daemon sets the time and records it. */
 export const LATER_DEFAULT_DAYS = 14;
@@ -333,6 +365,8 @@ export interface AgendaRead {
   readonly agenda: Omit<AgendaBody, 'rounds'> & { readonly rounds: readonly AgendaRound[] };
   /** The current round's action, restated so a reader needs no scan. */
   readonly action: AgendaAction;
+  /** Set when the agenda is a Request (or carries the fields of one); absent on an agenda written before them. */
+  readonly request?: RequestRead;
   /** Once it is closed (answered, dismissed or archived afterwards): a real answer, or a dismissal that carries none. */
   readonly closedAs?: AgendaClosedAs;
 }

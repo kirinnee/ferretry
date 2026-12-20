@@ -78,4 +78,16 @@ export const ASKS_SCHEMA: readonly string[] = [
   'CREATE INDEX ask_objects_verify ON ask_objects (ask_id) WHERE verify_pending IS NOT NULL',
   // Work wiring E22b (appended): a write of an object's document marks its ask for the search index (a topic's tabs, an agenda's round).
   ...ASK_OBJECT_SEARCH_SCHEMA,
+  // Work wiring E24 (appended): the REQUEST fields of an agenda, in a TABLE OF THEIR OWN (`ask_objects` is released: an existing file only ever gets
+  // CREATE statements appended, never an ALTER). One row per agenda that carries them, none for any other. `request_json` is the document (place, expiry,
+  // default, yes, problem key, who waits…); the columns beside it are what the sweeps and the one-per-problem join read WITHOUT parsing it.
+  `CREATE TABLE ask_requests (
+     ask_id INTEGER PRIMARY KEY, request_json TEXT NOT NULL, place TEXT NOT NULL,
+     expires_at TEXT NOT NULL, expired_at TEXT, problem_key TEXT NOT NULL, pushed_at TEXT)`,
+  // The expiry sweep: the Requests still waiting for their time, soonest first.
+  'CREATE INDEX ask_requests_expiry ON ask_requests (expires_at, ask_id) WHERE expired_at IS NULL',
+  // The stack of Requests (place request), soonest expiry first.
+  "CREATE INDEX ask_requests_stack ON ask_requests (expires_at, ask_id) WHERE place = 'request'",
+  // One per problem: the agendas that carry a key, by key.
+  'CREATE INDEX ask_requests_problem ON ask_requests (problem_key, ask_id)',
 ];

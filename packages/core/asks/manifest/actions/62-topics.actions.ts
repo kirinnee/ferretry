@@ -58,6 +58,7 @@ export default manifestFragment({
         { flag: '--reply <word>', help: 'got-it: reply to a got-it round' },
         { flag: '--choice <option>', help: 'the id of the option you choose' },
         { flag: '--text <words>', help: 'a note with a choice' },
+        { flag: '--match <text>', help: 'what a risky yes needs typed in full, like the branch name of a force-push' },
         { flag: '--values <path>', help: 'a form’s values, a file of field: value, or - for stdin' },
         { flag: '--later [instant]', help: 'put it away until then; with no time, 14 days (a later round)' },
       ],

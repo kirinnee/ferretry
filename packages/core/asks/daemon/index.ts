@@ -25,7 +25,9 @@ import {
 import { OutboxDrainer } from './lib/drainer.ts';
 import { asksArchivable } from './lib/retention/index.ts';
 import { withTopics } from './lib/retention/topics-archivable.ts';
+import { RequestsService } from './lib/requests/service.ts';
 import { TopicsService, type TopicsServiceDeps } from './lib/topics/service.ts';
+import { requestRoutes } from './lib/routes/request-routes.ts';
 import { topicRoutes } from './lib/routes/topic-routes.ts';
 import { AsksService } from './lib/service.ts';
 import { AsksStore } from './adapters/store/asks-store.ts';
@@ -104,6 +106,18 @@ export default implementDaemon(manifest, {
       publish: { changed: payload => v2.changed(payload) },
       activity: ((key: 'board' | 'loops') => hooks.provider(TopicActivity, key)) as TopicsServiceDeps['activity'],
     });
+    // Requests: agendas that block work. They expire in the SAME job that wakes snoozes (no second timer).
+    const requests = new RequestsService({
+      store,
+      topics,
+      asks: v2,
+      lineage: { isLeadOf: async (lead, ferret) => await isAncestorOf(context.subFerrets, lead, ferret) },
+      clock: { now },
+      publish: {
+        changed: payload => kernel.events.publish(AsksChangedV2, payload),
+        answered: payload => kernel.events.publish(AskAnsweredV2, payload as never),
+      },
+    });
     const drainer = new OutboxDrainer({
       store,
       delivery: () => {
@@ -135,7 +149,10 @@ export default implementDaemon(manifest, {
     kernel.jobs.add({
       id: 'asks-wake',
       schedule: { every: milliseconds(SNOOZE_WAKE_MS) },
-      run: async () => void (await v2.wake()),
+      run: async () => {
+        await v2.wake();
+        await requests.expireDue();
+      },
     });
     // Archives a crash stopped before their second activity read (only rows still marked `verify_pending`): once at start, then on
     // the housekeeping lane under the Pacer like the retention work. One indexed read when nothing is marked.
@@ -175,7 +192,8 @@ export default implementDaemon(manifest, {
           { sessions: context.sessions, subFerrets: context.subFerrets, focus: context.focus, reach: context.reach },
           { now },
         ),
-        ...topicRoutes(topics),
+        ...topicRoutes(topics, (caller, body, meta) => requests.create(caller, body, meta)),
+        ...requestRoutes(requests),
       },
       provides: {
         // Typing into a ferret is not for every plugin that holds Asks: `tell` is on the view of the plugins that owe a
@@ -185,6 +203,9 @@ export default implementDaemon(manifest, {
           ...v2.view(needer.id),
           oneOff: input => topics.oneOff(needer.id, input),
           touchTopic: topic => topics.touch(topic),
+          raiseRequest: (input, meta) => requests.raise(needer.id, input, meta),
+          endRequest: (ref, reason, meta) => requests.end(needer.id, ref, reason, meta),
+          requestPush: ref => requests.push(ref),
         })),
       },
     };
