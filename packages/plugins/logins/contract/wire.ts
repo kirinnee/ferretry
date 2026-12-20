@@ -1,21 +1,20 @@
 /**
  * Logins' wire schemas, copied from today's `@ferretry/protocol` (`fleet-credentials.ts`, `harness-login.ts`,
- * `models.ts`) field for field. Every object stays strict, and no field can carry an access token, a refresh token or
- * a digest of either (docs/secrets.md: no route returns a secret value; the types enforce it).
+ * `models.ts`) field for field. Every object stays strict, and no field can carry an access token, a refresh token or a digest of either (docs/secrets.md: no route returns a secret value; the types enforce it).
  *
  * CHANGES FROM TODAY, all renames or clean-slate cuts:
  * - the word is **login**, not credential: `FleetCredential*` is `Login*`, `credentialId` is `loginId`, the path
  *   parameter is `:loginId`;
  * - the harness key is the harness plugin's id (`claude` → `claude-code`), via `HarnessKeyOnWireSchema`, which refuses a key Logins has no behaviour for;
  * - `LoginListSchema.format` is `1` (every stored or served format starts at 1);
- * - small foreign pieces are inlined here instead of imported: `LoginIdSchema` (today `LoginIdSchema`),
- *   the secret-name reference is a plain non-empty string, `InstantSchema`/`NonEmptyStringSchema`/
- *   `NonNegativeIntegerSchema` come from `@ferretry/std`;
+ * - small foreign pieces are inlined here instead of imported: `LoginIdSchema`, the secret-name reference is a plain non-empty string,
+ *   `InstantSchema`/`NonEmptyStringSchema`/`NonNegativeIntegerSchema` come from `@ferretry/std`;
  * - the budget and disabled views are kept; the reading of them is the port's.
  */
 import { type Brand, InstantSchema, NonEmptyStringSchema, NonNegativeIntegerSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { ModelDiscoverySchema } from './model-discovery.ts';
+import { LoginRenewalSchema } from './renewal-wire.ts';
 import { AllowAutoMoveFileSchema, AllowAutoMoveViewSchema, AutoMoveChangeSchema } from './auto-move.ts';
 import { malformedSecretReference, secretReference, secretReferencesIn } from '@ferretry/core-vault/contract';
 import { HarnessKeySchema } from '@ferretry/core-ferrets/contract';
@@ -483,6 +482,7 @@ export const LoginViewSchema = z.strictObject({
   signInCounter: NonNegativeIntegerSchema.optional(),
   /** Set while the login is ended: which sign-in ended, why and since when. A level, re-stated on every read while it holds. */
   ended: LoginEndedSchema.optional(),
+  renewal: LoginRenewalSchema.optional(),
 });
 export type LoginView = z.infer<typeof LoginViewSchema>;
 

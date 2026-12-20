@@ -288,6 +288,8 @@ describe.if(process.platform === 'linux')('logged out → back in, with no value
     );
     // Synthetic owner approvals only: the real rule grant source reads an in-memory rule/proof service.
     const ruleGrants = new RuleSignInGrants({
+      // W1-12: a page rule fills only while its account reads Use automatically; this world has that switch on.
+      switchAuto: () => true,
       ledger,
       keys: account => planGrants.keyOf(account),
       clock: { now: Date.now },
