@@ -65,6 +65,8 @@ const CASES = [
   { name: 'first-run', ready: '[data-find-empty="first-run"]' },
   { name: 'indexing', ready: '[data-find-empty="indexing"]' },
   { name: 'offline', ready: '[data-find-empty="offline"]' },
+  { name: 'live', ready: '[data-find-lines]' },
+  { name: 'partial', ready: '[data-find-indexing]' },
   { name: 'review', ready: '[data-find-download]' },
 ] as const;
 

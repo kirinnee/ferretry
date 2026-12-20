@@ -1,6 +1,10 @@
 import { REGISTRY_FIND_MAX_LIMIT, RegistryPublishedKindSchema } from '../../../contract/index.ts';
 import type { IItemGateway, IItemOutput } from './ports.ts';
-import { NOT_REVIEWABLE, renderFindItem, renderFindPage } from './render.ts';
+import { isReviewable, NOT_REVIEWABLE, renderFindItem, renderFindPage } from './render.ts';
+
+/** One word, quoted so a POSIX shell reads it back as exactly that word (search text round-trips faithfully). */
+const shellWord = (word: string): string =>
+  /^[A-Za-z0-9_@%+=:,./-]+$/u.test(word) ? word : `'${word.replaceAll("'", `'"'"'`)}'`;
 
 export interface ItemListOptions {
   readonly type?: string;
@@ -50,7 +54,10 @@ export class ItemController {
       return;
     }
     this.out.report(
-      renderFindPage(answer, cursor => `${this.binaryName} item ls${this.#again(options)} --cursor ${cursor}`),
+      renderFindPage(
+        answer,
+        cursor => `${this.binaryName} item ls${this.#again(options)} --cursor ${shellWord(cursor)}`,
+      ),
     );
   }
 
@@ -61,8 +68,9 @@ export class ItemController {
 
   /** Says where to review and download the item. It changes nothing on this machine. */
   async get(id: string): Promise<void> {
-    const { item, open } = await this.gateway.open(id);
-    if (open === undefined) {
+    const opened = await this.gateway.open(id);
+    const { item } = opened;
+    if (!isReviewable(opened)) {
       this.out.report(NOT_REVIEWABLE);
       this.out.setExitCode(1);
       return;
@@ -76,9 +84,9 @@ export class ItemController {
   /** The options to carry into the "More:" line, so the next page asks the same question. */
   #again(options: ItemListOptions): string {
     const parts: string[] = [];
-    if (options.type !== undefined) parts.push(`--type ${options.type}`);
-    if (options.search !== undefined) parts.push(`--search ${JSON.stringify(options.search)}`);
-    if (options.list !== undefined) parts.push(`--list ${options.list}`);
+    if (options.type !== undefined) parts.push(`--type ${shellWord(options.type)}`);
+    if (options.search !== undefined) parts.push(`--search ${shellWord(options.search)}`);
+    if (options.list !== undefined) parts.push(`--list ${shellWord(options.list)}`);
     if (options.downloaded === true) parts.push('--downloaded');
     if (options.limit !== undefined) parts.push(`--limit ${options.limit}`);
     return parts.length === 0 ? '' : ` ${parts.join(' ')}`;

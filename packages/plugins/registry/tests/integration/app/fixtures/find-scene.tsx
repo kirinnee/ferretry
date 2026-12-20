@@ -3,16 +3,19 @@
  * client does), with fake data only.
  *
  *   ?style=<style>&palette=<palette>&mode=light|dark
- *   ?case=results | many | first-run | no-match | indexing | offline | failed-list | review
+ *   ?case=results | many | first-run | no-match | indexing | offline | failed-list | live | partial | review
+ *
+ * `live`: registries this browser joined are read too (one answers, one is late). `partial`: rows beside "still indexing".
+ * `review`: Download on an item of this machine's own registry, through the REAL open path (the owner's own signed export).
  *
  * `window.__shifts()` is the layout shift the page has seen since it first drew its rows: loading a page must add none.
  */
 import { createRoot } from 'react-dom/client';
-import { FindPage } from '../../../../app/features/find/find-page.tsx';
+import { AddressedFind } from '../../../unit/app/support/find-addressed.tsx';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
 import { findClient, item, list, page } from '../../../unit/app/support/find-fake.ts';
 import { fakeClient } from '../../../unit/app/support/registry-client.ts';
-import { sharedItemFixture } from '../../../unit/app/support/shared-screens.ts';
+import { fakeMembers, okAttempt, sharedItemFixture } from '../../../unit/app/support/shared-screens.ts';
 import type { RegistryFindItem } from '../../../../contract/index.ts';
 
 const params = new URLSearchParams(window.location.search);
@@ -23,7 +26,7 @@ html.dataset.mode = params.get('mode') ?? 'light';
 html.dataset.theme = `${html.dataset.palette}-${html.dataset.mode}`;
 
 const CASE = params.get('case') ?? 'results';
-const TOTAL = CASE === 'many' ? 5_000 : 120;
+const TOTAL = CASE === 'many' ? 5_000 : CASE === 'partial' ? 12 : 120;
 const SIZE = 50;
 
 const KINDS = ['skill', 'mcp', 'tool', 'plugin'] as const;
@@ -33,7 +36,7 @@ const team = { id: 'team', name: 'Team tools', type: 'joined' } as const;
 const mine = { id: 'mine', name: 'Mine', type: 'yours' } as const;
 
 const row = (n: number): RegistryFindItem => {
-  const from = n % 3 === 0 ? mcp : n % 3 === 1 ? mine : team;
+  const from = CASE === 'review' ? mine : n % 3 === 0 ? mcp : n % 3 === 1 ? mine : team;
   return item(n + 1, {
     kind: KINDS[n % 4] as RegistryFindItem['kind'],
     name: `${NAMES[n % NAMES.length]}-${String(n)}`,
@@ -67,28 +70,44 @@ const lists =
 
 const everything = Array.from({ length: TOTAL }, (_, n) => row(n));
 
-const fake = findClient(call => {
-  if (CASE === 'offline') return new Error('network');
-  if (CASE === 'first-run') return page([], { lists: [] });
-  if (CASE === 'indexing') return page([], { indexing: true });
-  const q = call.query.get('q') ?? '';
-  const kind = call.query.get('kind');
-  const matches = everything.filter(
-    entry =>
-      (q === '' || entry.name.includes(q.toLowerCase())) &&
-      (kind === null || entry.kind === kind) &&
-      call.query.get('installed') !== 'true',
-  );
-  const at = Number(call.query.get('cursor') ?? '0');
-  const slice = matches.slice(at, at + SIZE);
-  if (CASE === 'failed-list' && slice.length > 0)
+const shared = await sharedItemFixture();
+const skillEntry = shared.entries.find(entry => entry.kind === 'skill');
+
+const fake = findClient(
+  call => {
+    if (CASE === 'offline') return new Error('network');
+    if (CASE === 'first-run') return page([], { lists: [] });
+    if (CASE === 'indexing') return page([], { indexing: true });
+    if (CASE === 'partial') return page(everything, { lists, indexing: true });
+    const q = call.query.get('q') ?? '';
+    const kind = call.query.get('kind');
+    const matches = everything.filter(
+      entry =>
+        (q === '' || entry.name.includes(q.toLowerCase())) &&
+        (kind === null || entry.kind === kind) &&
+        call.query.get('installed') !== 'true',
+    );
+    const at = Number(call.query.get('cursor') ?? '0');
+    const slice = matches.slice(at, at + SIZE);
+    if (CASE === 'failed-list' && slice.length > 0)
+      return page(slice, { lists, ...(at + SIZE < matches.length ? { next: String(at + SIZE) } : {}) });
     return page(slice, { lists, ...(at + SIZE < matches.length ? { next: String(at + SIZE) } : {}) });
-  return page(slice, { lists, ...(at + SIZE < matches.length ? { next: String(at + SIZE) } : {}) });
-});
+  },
+  // A row of this machine's own registry opens through the owner's own export: the engine names the registry and the item.
+  id => ({
+    item: everything[0],
+    open: {
+      sheet: 'shared-item',
+      publisher: shared.identity.daemonId,
+      registryId: shared.view.registryId,
+      itemId: skillEntry?.itemId,
+    },
+    id,
+  }),
+);
 
 if (CASE === 'offline') Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
 
-const shared = await sharedItemFixture();
 const install = fakeClient({ 'GET /v1/registry-installs': () => ({ installs: [] }) });
 
 let shifts = 0;
@@ -106,30 +125,30 @@ let watching = false;
   }).observe({ type: 'layout-shift', buffered: false });
 };
 
+// The registries this browser has joined: none, except in `live`, where one answers and one is late.
+const never = new Promise<never>(() => undefined);
+const { members } = fakeMembers({
+  list: async () =>
+    CASE === 'live'
+      ? [
+          { daemonId: 'pub1', ownLabel: 'Studio', status: 'active' },
+          { daemonId: 'slow', ownLabel: 'Design lab', status: 'active' },
+        ]
+      : [],
+  browse: async given => (given.daemonId === 'slow' ? await never : okAttempt(shared.browse)),
+}) as unknown as { members: unknown };
+
 const root = document.getElementById('root');
 if (root === null) throw new Error('❌ the find scene has no #root');
 createRoot(root).render(
-  <FindPage
+  <AddressedFind
     client={fake.client}
-    members={
-      {
-        list: async () => [],
-        browse: async () => ({ kind: 'refused' }),
-        openItem: async () => ({ kind: 'refused' }),
-      } as never
-    }
+    members={members as never}
+    exportOwn={async () => shared.opened.file}
+    liveTimeoutMs={1_500}
     machines={[{ connection: daemonConnection({ daemonId: 'alpha' }), name: 'Studio laptop' }]}
     installHost={{ createClient: install.factory as never, projects: [{ name: 'app', path: '/work/app' }] }}
     onAddRegistry={() => undefined}
-    open={async () =>
-      CASE === 'review'
-        ? {
-            kind: 'sheet',
-            shown: { item: shared.skill, opened: shared.opened, entry: shared.entries[0]! },
-            publisherLabel: 'Studio',
-          }
-        : { kind: 'sentence', sentence: 'This item can’t be reviewed from here yet.' }
-    }
     debounceMs={50}
     pollMs={100_000}
   />,
