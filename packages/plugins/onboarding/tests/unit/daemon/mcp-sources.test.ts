@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import type { McpInventory, McpInventoryServer } from '@ferretry/plugin-mcp/contract';
 import { foundFromInventory, scanFromInventory } from '../../../daemon/lib/mcp-sources.ts';
 import { renderScan } from '../../../cli/lib/mcp-first-run.ts';
+import { McpScanViewSchema } from '../../../contract/index.ts';
 
 const server = (over: Partial<McpInventoryServer>): McpInventoryServer => ({
   id: 'x',
@@ -47,6 +48,48 @@ describe('foundFromInventory', () => {
 });
 
 describe('scanFromInventory', () => {
+  test('large valid inventories still satisfy the CLI schema and disclose bounded results', () => {
+    // Arrange
+    const input: McpInventory = {
+      servers: Array.from({ length: 70 }, (_, i) =>
+        server({
+          id: `alias-${i}`,
+          name: `alias-${i}`,
+          transport: 'http',
+          target: 'https://shared.example',
+          source: `${'folder/'.repeat(90)}${i}`,
+          project: { root: '/repo', name: 'r'.repeat(300) },
+        }),
+      ),
+      problems: Array.from({ length: 101 }, () => ({ source: 's'.repeat(600), message: 'unreadable' })),
+    };
+
+    // Act
+    const actual = scanFromInventory(input);
+
+    // Assert
+    expect(McpScanViewSchema.safeParse(actual).success).toBe(true);
+    expect(actual.rows).toHaveLength(1);
+    expect(actual.problems.some(problem => problem.includes('omitted or shortened'))).toBe(true);
+    expect(renderScan(actual)).toContain('alias-0');
+  });
+  test('a large number of distinct servers still renders with an explicit limit notice', () => {
+    // Arrange
+    const input: McpInventory = {
+      servers: Array.from({ length: 1001 }, (_, i) =>
+        server({ id: `remote-${i}`, transport: 'http', target: `https://s${i}.example` }),
+      ),
+      problems: [],
+    };
+
+    // Act
+    const actual = scanFromInventory(input);
+
+    // Assert
+    expect(McpScanViewSchema.safeParse(actual).success).toBe(true);
+    expect(actual.rows).toHaveLength(1000);
+    expect(actual.problems.some(problem => problem.includes('omitted or shortened'))).toBe(true);
+  });
   test('a URL path credential never reaches the scan response or rendered CLI', () => {
     // Arrange
     const marker = ['FAKE', 'PATH', 'CREDENTIAL'].join('-');

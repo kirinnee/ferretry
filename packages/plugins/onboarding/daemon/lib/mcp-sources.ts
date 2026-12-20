@@ -5,7 +5,7 @@
  * Claude Code / Codex host import (Runtimes, the only plugin that may read a harness home) files those keys.
  */
 import type { McpInventory, McpInventoryServer } from '@ferretry/plugin-mcp/contract';
-import type { McpScanView } from '../../contract/index.ts';
+import { MCP_SCAN_LIMITS as LIMIT, type McpScanView } from '../../contract/index.ts';
 import { type FoundServer, listServers } from './mcp-list.ts';
 
 /** The harness's own file for a user-scope server, as the person knows it. */
@@ -16,7 +16,7 @@ export function foundFromInventory(server: McpInventoryServer): FoundServer | un
   if (server.scope === 'ferretry' || server.scope === 'component') return undefined;
   const repo = server.project?.name ?? server.project?.root;
   const inRepo = server.scope === 'project';
-  const file = server.source ?? (inRepo ? '.mcp.json' : (USER_FILE[server.harness] ?? server.harness));
+  const file = server.source || (inRepo ? '.mcp.json' : (USER_FILE[server.harness] ?? server.harness));
   const where = {
     harness: inRepo ? 'repo' : server.harness,
     file,
@@ -38,8 +38,39 @@ export function scanFromInventory(inventory: McpInventory | undefined): McpScanV
     const one = foundFromInventory(server);
     return one === undefined ? [] : [one];
   });
-  return {
+  return boundScan({
     rows: [...listServers(found)],
-    problems: inventory.problems.map(problem => `${problem.source}: ${problem.message}`.slice(0, 512)),
+    problems: inventory.problems.map(problem => `${problem.source}: ${problem.message}`),
+  });
+}
+
+/** Keep a large valid inventory readable, with a reserved problem slot for the disclosure. */
+function boundScan(view: McpScanView): McpScanView {
+  let limited = false;
+  const take = <T>(values: readonly T[], max: number): T[] => {
+    if (values.length > max) limited = true;
+    return values.slice(0, max);
   };
+  const shorten = (value: string, max: number): string => {
+    if (value.length > max) limited = true;
+    return value.slice(0, max);
+  };
+  const rows = take(view.rows, LIMIT.rows).map(row => ({
+    ...row,
+    otherNames: take(row.otherNames, LIMIT.aliases),
+    keyNames: take(row.keyNames, LIMIT.keys),
+    foundIn: take(row.foundIn, LIMIT.locations).map(where => ({
+      ...where,
+      file: shorten(where.file, LIMIT.file),
+      ...(where.repo === undefined ? {} : { repo: shorten(where.repo, LIMIT.repo) }),
+    })),
+  }));
+  const problems = take(view.problems, LIMIT.problems).map(problem => shorten(problem, LIMIT.sentence));
+  if (limited) {
+    problems.splice(LIMIT.problems - 1);
+    problems.push(
+      'Some scan results were omitted or shortened to fit display limits; the remaining servers are listed.',
+    );
+  }
+  return { rows, problems };
 }
