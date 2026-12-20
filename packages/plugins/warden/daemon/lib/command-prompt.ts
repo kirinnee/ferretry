@@ -23,10 +23,12 @@
  *   NOT SAFE  → Esc (guarded the same way) and ONE hint to the ferret: a delete is told to use Ferretry's safe delete, a
  *               script to split into plain commands, a command nobody could read to send it again in plain commands.
  *
- * An INTERACTIVE ferret (any ferret not known to be `auto`) is a session the owner drives, and Warden NEVER types into it
- * in this slice: no Yes, no Esc, no hint. The prompt is handed back untouched ({@link CommandPromptResult.toTell}) to the
- * notice path that already existed for it; this path raises nothing of its own. The proper interactive gate (answer a safe
- * prompt only when the ferret sits idle and the screen is provably not held) is a later slice.
+ * An INTERACTIVE ferret (any ferret not known to be `auto`) is a session the owner drives (`interactive-gate.ts`, item 7 of
+ * the owner's list). It gets the YES and nothing else: only on a command judged SAFE, only while the ferret sits idle and the
+ * screen is provably not held, with the gate asked again before the key. A prompt that is not judged safe (including one the
+ * judge would decline, or cannot prove) is NEVER declined, never hinted: it is handed back untouched
+ * ({@link CommandPromptResult.toTell}) to the one notice path that already existed for it. A held or typing screen is left
+ * alone and not told: a person has it. This path raises nothing of its own.
  *
  * ═══ EPISODES ═══
  *
@@ -57,11 +59,18 @@ import {
 } from './command-judge.ts';
 import type { ClearFrame } from './dialog-clear.ts';
 import type { WatchedDialog } from './dialog-watch.ts';
+import { isDriven, type ScreenState, stateAllows } from './interactive-gate.ts';
 import type { MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
 
 /** The key the unresolved episodes are kept under in the Warden's state file. */
 export const COMMAND_PROMPT_REF = 'warden:command-prompt';
+
+/** The second member of an episode that is the owner's to answer: kept so a look never re-judges it or waits it out again. */
+const OWNERS = 'owners';
+
+/** The second member of an owner's-ferret prompt the owner was TOLD of (its state could not be read): kept told while it is held or typing, so the notice is not closed and raised again. */
+const TOLD = 'told';
 
 /** How long the pane gets to redraw after our key before it is read again. */
 const SETTLE_MS = 300;
@@ -109,6 +118,8 @@ export interface CommandPromptPorts {
   /** Types a message to the ferret as its next turn. Never awaited, never fails the look. */
   nudge(sessionId: string, text: string): void;
   sleep(ms: number): Promise<void>;
+  /** What can be proved of an interactive ferret's screen (`interactive-gate.ts`). Absent: nothing can, so it is never pressed. */
+  screenState?(sessionId: string): Promise<ScreenState>;
   nowMs(): number;
   /** `[episode, state, ...]` per ferret whose prompt is still unresolved. */
   readonly memory: MachineMembersStore;
@@ -301,26 +312,25 @@ export class WardenCommandPrompts {
   ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
     const { sessionId } = watched;
     const mine = { tell: false, pressed: 0 };
-    // The owner's terminal (or one not known to be autonomous) is never typed into: the notice path keeps it, as before.
-    if (
-      watched.mode !== 'auto' ||
-      watched.harness !== FAMILY_OF_KEY['claude-code'] ||
-      watched.dialog.kind !== 'permission'
-    )
+    if (watched.harness !== FAMILY_OF_KEY['claude-code'] || watched.dialog.kind !== 'permission')
       return { ...mine, tell: true };
+    // The owner's terminal (or one not known to be autonomous): a Yes on a safe command while idle, nothing else.
+    const driven = isDriven(watched.mode);
     const read = await this.ports.read(sessionId);
     // Not a shell prompt, or the record is of another prompt than the look saw: the notice's, or the next look's.
     if (read === undefined || read.tool !== 'Bash') return { ...mine, tell: true };
     if (read.id !== watched.dialog.id) return mine;
     const episode = await episodeOf(read, this.ports.fingerprint);
+    const toldBefore = kept?.[0] === episode && kept[1] === TOLD;
     const frame = await this.ports.frame(sessionId);
     if (frame === undefined) return mine;
     // A Bash record the frame does not show (a title or rule in the command, a changed pane) is never parked on in silence:
     // the notice path says so, as it does for any prompt Warden leaves alone.
     if (!showsPrompt(frame, read)) return { ...mine, tell: true };
 
-    if (kept?.[0] === episode && kept[1] === 'failed') {
-      // Our key did not take, and the prompt is still up: told to the owner (one notice for the episode), pressed no more.
+    if (kept?.[0] === episode && (kept[1] === 'failed' || kept[1] === OWNERS)) {
+      // Our key did not take, and the prompt is still up, or it is the owner's to answer: told (one notice for the episode),
+      // pressed no more. Kept, so the next look reads the same episode and never waits it out again.
       next[sessionId] = kept;
       return { ...mine, tell: true };
     }
@@ -334,8 +344,48 @@ export class WardenCommandPrompts {
       next[sessionId] = [episode, 'waiting'];
       return mine;
     }
+    if (driven) {
+      // Held or typing: a person has the screen, nothing pressed, nothing said. Unknown: told, never pressed.
+      const verdict = stateAllows(await this.screenStateOf(sessionId));
+      if (verdict === 'tell') {
+        next[sessionId] = [episode, TOLD];
+        return { ...mine, tell: true };
+      }
+      if (verdict === 'wait') return toldBefore ? this.stillTold(sessionId, episode, next) : mine;
+    }
     const judged = await this.judge(sessionId, read, await this.ports.task?.(sessionId));
-    return await this.answer(watched, read, judged, episode, next);
+    // The owner's prompt that is not judged safe is theirs: never an Esc, never a hint.
+    if (driven && !judged.safe) return this.theOwners(sessionId, episode, next);
+    const answered = await this.answer(watched, read, judged, episode, next, driven);
+    // A person took the screen between the look and the key: what was told stays told.
+    return driven && toldBefore && !answered.tell && answered.pressed === 0
+      ? this.stillTold(sessionId, episode, next)
+      : answered;
+  }
+
+  /** A screen the owner was told of, now held or typing: stays told for its episode. */
+  private stillTold(
+    sessionId: string,
+    episode: string,
+    next: Record<string, readonly string[]>,
+  ): { readonly tell: boolean; readonly pressed: number } {
+    next[sessionId] = [episode, TOLD];
+    return { tell: true, pressed: 0 };
+  }
+
+  /** A prompt of the owner's ferret that Warden may not answer: kept as the owner's for its episode, and told (once, by the notice path). */
+  private theOwners(
+    sessionId: string,
+    episode: string,
+    next: Record<string, readonly string[]>,
+  ): { readonly tell: boolean; readonly pressed: number } {
+    next[sessionId] = [episode, OWNERS];
+    return { tell: true, pressed: 0 };
+  }
+
+  /** A ferret whose state cannot be read is unknown. */
+  private async screenStateOf(sessionId: string): Promise<ScreenState> {
+    return (await this.ports.screenState?.(sessionId).catch(() => undefined)) ?? 'unknown';
   }
 
   private async judge(sessionId: string, read: CommandPromptRead, task: string | undefined): Promise<CommandJudgement> {
@@ -354,16 +404,18 @@ export class WardenCommandPrompts {
     verdict: CommandJudgement,
     episode: string,
     next: Record<string, readonly string[]>,
+    driven: boolean,
   ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
     const { sessionId } = watched;
     let judged = verdict;
-    let result = await this.press(sessionId, read, judged.safe);
+    let result = await this.press(sessionId, read, judged.safe, driven);
     // A command the rules judged safe, on a frame that fails only the Yes checks (a rule or a `Bash command` line in the
     // scrollback, a tall command): left alone it would be parked on in silence every look until Claude's timer refuses it.
     // It is declined the gentle way instead (Esc and the `untrusted` hint), which blames nobody.
+    if (result === 'unproven' && driven) return this.theOwners(sessionId, episode, next);
     if (result === 'unproven') {
       judged = UNTRUSTED;
-      result = await this.press(sessionId, read, false);
+      result = await this.press(sessionId, read, false, driven);
     }
     if (result === 'stale' || result === 'unproven') return { tell: false, pressed: 0 };
     const action = judged.safe ? 'approve_command' : 'refuse_command';
@@ -400,7 +452,7 @@ export class WardenCommandPrompts {
    * One guarded key; then the pane is read again: still the same prompt means the key did not take. The ferret's record is
    * read again first and must be the SAME prompt (same id, same episode): a record that moved on is stale and nothing is pressed.
    */
-  private async press(sessionId: string, read: CommandPromptRead, approve: boolean): Promise<Pressed> {
+  private async press(sessionId: string, read: CommandPromptRead, approve: boolean, driven: boolean): Promise<Pressed> {
     const fresh = await this.ports.read(sessionId);
     if (
       fresh === undefined ||
@@ -414,6 +466,8 @@ export class WardenCommandPrompts {
     const before = await this.ports.frame(sessionId);
     if (before === undefined) return 'stale';
     if (!stillOn(before)) return approve && showsPrompt(before, fresh) ? 'unproven' : 'stale';
+    // The gate is asked again immediately before the key of a ferret the owner drives.
+    if (driven && stateAllows(await this.screenStateOf(sessionId)) !== 'press') return 'stale';
     if (!(await this.ports.key(sessionId, approve ? 'Enter' : 'Escape', stillOn))) return 'failed';
     await this.ports.sleep(SETTLE_MS);
     const after = await this.ports.frame(sessionId);

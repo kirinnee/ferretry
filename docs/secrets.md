@@ -3073,3 +3073,49 @@ the pane. It prints the variable's NAME and never a value.
 - **GAP: the harness's own shell tool.** Whether Claude Code's and Codex's shell tools keep the shim first after they
   read the person's shell rc is **not measured here** (it needs a real signed-in harness; a test daemon refuses to start
   one). `fy gh-doctor` is the pane-side check, and the first real-machine check is owner step 5/6.
+
+## A tool's own process gets an install's secrets (REG-W4b: `tools`)
+
+A **tool** is a package (a locked Nix flake and a skill) installed per project; each **install** maps the tool's secret slots to
+`${secret:NAME}` pointers in `config/tool-installs/<project-id>.yaml`. `fy tool run <tool>[:<install>] -- <args>` asks the daemon
+to run the tool, and a small wrapper named after the tool's program, first on every ferret's `PATH`, calls it. So `aws s3 ls` in
+a ferret goes through the daemon, and **the ferret's own shell never holds a value**: `env` shows no token.
+
+- **Use, never read.** The slots go to the Vault as `${secret:NAME}` references (`VaultApi.childEnvironment`). The Vault hands the
+  kernel an opaque handle, and the kernel opens it as the tool's child starts. The Tools plugin never holds a value. The Vault
+  lets a plugin use only the names its manifest or its credential records (the install files) name in effect, so a pointer
+  someone else wrote and the owner has not confirmed is a refusal that names the secret, never a value.
+- **One function.** `runToolCommand` (`packages/plugins/tools/daemon/lib/run-command.ts`, `ToolsApi.runCommand`) is the only way a
+  tool starts with secrets: argv only (no shell), one install's slots, the child's environment only, output masked by the Vault's
+  redaction (a stream cut at the byte cap loses its last 16 KiB first, so a value cut in two is never shown half), a timeout and a
+  `quiet` mode for background runs (the time-left check) that names no ferret in the daemon's log.
+- **Which program.** The daemon builds the package's pinned flake (`nix build`, the reference locked by its `narHash`, written
+  before any `#attribute`; never `nix search`) and starts `bin/<program>` from it. **The build runs AHEAD, in the background**: when
+  an install is added or changes, and at boot for the installs that exist, one build per locked flake however many installs name it.
+  A run never waits for a build: one that arrives while its tool is still building is refused at once ("… is still building: try
+  again shortly", naming the tool), a failed build is said in the same style and started again, and a built path that stops
+  working (a nix garbage collection) is forgotten so the next run builds it again. The kernel may start that one path only while the run
+  lasts (the `tool-programs` spawn resolver); the plugin can otherwise start `nix` and nothing else.
+- **A run lasts at most 240 s** (`MAX_RUN_MS`; 120 s unless the caller asks for more). A run is answered inside one HTTP request,
+  and the daemon's loopback listener resets a request idle for 255 s (its Unix socket, 10 s: `fy` does not use it) with the output
+  lost, so the cap stays under that limit.
+- **Known print commands are refused**, best effort, in a sentence before anything starts, whether or not the install has secrets:
+  `aws configure export-credentials`, `aws sts get-session-token`, `aws ecr get-login-password`, `gcloud auth print-access-token`,
+  `gcloud auth print-identity-token`, `gh auth token`, `az account get-access-token` and `kubectl config view --raw` (a short list of
+  argv words per program, found anywhere in the arguments). The Vault masks only the values it holds, so a credential a tool
+  derives itself would reach the output unmasked.
+- **Refused before anything starts**, each in a sentence: the install's sign-in is `needed`; a slot names a code-running variable
+  (`LD_PRELOAD`, `PATH`, `NODE_OPTIONS` …); a pointer is not a pointer; a pointer names a secret the store does not hold; the
+  tool has no install in this project; **a shell or language runner** (`bash`, `python`, `node`, `bun` …) when the install has
+  secrets, because a token handed to a runner is handed to whatever it runs.
+- **Which project.** The calling ferret's own work folder decides, never the request, so a ferret cannot use a neighbouring
+  project's tools by naming its path. The tool starts in the folder the ferret stands in, held inside its own work folder.
+
+Declared gaps: output is returned whole when the tool ends, not streamed, and a run is cut at 240 s; standard input is not sent; a
+person's own run (not a ferret's) starts in the daemon's folder, not theirs; a run during a build (up to 20 minutes, the first after
+an install) is refused, not queued; a wrapper of a tool removed from a project is deleted at the project's next launch, not at once;
+the list of known print commands is best effort — another spelling, an alias or a wrapper script is not caught, and where a print
+command is not on the list the value reaches the tool's own output with only the Vault's mask (which knows only the values it holds)
+in the way; programs that run code from their arguments (`git -c alias.x='!…'`, `sed` `e`, `find -exec`, `make`) are not blocked, only
+the shell and language runners are; a run request that is resent while it is still running is refused from an in-memory guard
+(nothing about a run, its output included, is written to disk by the kernel's receipts).
