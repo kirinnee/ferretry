@@ -382,6 +382,29 @@ describe('through the port other plugins use', () => {
     expect(f.held.lines).toEqual([{ at: T0, act: 'stop', actor, reason: 'sweeping', bootId: BOOT }]);
   });
 
+  test("should record a conditional stop by the Warden as the Warden's, and write nothing when it is refused", async () => {
+    // Arrange
+    const f = holding('stopped');
+    await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
+    const launch = (await f.service.handle(f.id)) ?? 'no-handle';
+    f.held.lines.length = 0;
+    const warden = ferretsPort(f.service, 'warden');
+
+    // Act — refused first (another launch), then made (the launch it was).
+    await expect(warden.stop(f.id, 'polite', 'still running', { launch: 'someone-else' })).rejects.toMatchObject({
+      status: 409,
+    });
+    const refused = f.held.lines.length;
+    await warden.stop(f.id, 'polite', 'still running', { launch });
+
+    // Assert
+    expect(refused).toBe(0);
+    expect(f.held.lines).toEqual([
+      { at: T0, act: 'stop', actor: { kind: 'warden' }, reason: 'still running', bootId: BOOT },
+    ]);
+    expect(f.registry.get(f.id)?.state).toBe('stopped');
+  });
+
   const ownerStopped = async () => {
     const f = holding('working');
     await f.service.stop(f.id, 'now', undefined, { kind: 'stopped' }, { kind: 'owner' });
