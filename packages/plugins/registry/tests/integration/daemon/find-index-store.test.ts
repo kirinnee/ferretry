@@ -173,6 +173,18 @@ describe('a list being read again', () => {
     expect(names(store)).toEqual(['newest']);
   });
 
+  test('never shows rows left by a failed read, or by a list that went away, in a later copy', () => {
+    const store = storeAt();
+    fill(store, PUBLIC, [row('old')]);
+    store.add(PUBLIC.id, store.begin(PUBLIC), [row('half-read')]);
+    store.fail(PUBLIC.id, 'The list could not be read.');
+    fill(store, PUBLIC, [row('whole')]);
+    expect(names(store)).toEqual(['whole']);
+    store.retain([]);
+    fill(store, PUBLIC, [row('back')]);
+    expect(names(store)).toEqual(['back']);
+  });
+
   test('says a list never read is still being read, and drops a list that is gone', () => {
     const store = storeAt();
     store.begin(MINE);
@@ -199,7 +211,7 @@ describe('a list being read again', () => {
     expect(store.sweep()).toBe(false);
     const db = handleAt(join(home, 'find-index.sqlite'));
     expect(db.query('SELECT (SELECT count(*) FROM items) AS items, (SELECT count(*) FROM lists) AS lists')).toEqual([
-      { items: 0, lists: 0 },
+      { items: 0, lists: 1 },
     ]);
   });
 });

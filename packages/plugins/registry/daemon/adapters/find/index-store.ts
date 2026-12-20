@@ -6,8 +6,9 @@
  * MEMORY is bounded: a small page cache, no mapping of the file, rows arriving and leaving in batches, and a search that
  * keeps only the page it answers.
  *
- * A LIST IS REPLACED, never edited: its new rows are written under the next generation while searches read the live
- * one, then the list's row moves to the new number in one statement.
+ * A LIST IS REPLACED, never edited: its new rows are written under a new generation while searches read the live
+ * one, then the list's row moves to the new number in one statement. A generation is never used twice, so rows left
+ * by a read that failed, or by a list that went away, can never turn up in a later copy.
  */
 import { createHash, randomUUID } from 'node:crypto';
 import type { SqliteHandle } from '@ferretry/kernel/contract';
@@ -33,7 +34,7 @@ const END = '\u{10FFFF}';
 const SCHEMA = [
   'CREATE TABLE IF NOT EXISTS meta (k TEXT PRIMARY KEY, v TEXT NOT NULL)',
   `CREATE TABLE IF NOT EXISTS lists (id TEXT PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL,
-     live INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0,
+     live INTEGER NOT NULL DEFAULT 0, next INTEGER NOT NULL DEFAULT 0, pending INTEGER NOT NULL DEFAULT 0, gone INTEGER NOT NULL DEFAULT 0,
      failed INTEGER NOT NULL DEFAULT 0, read_at TEXT, note TEXT)`,
   `CREATE TABLE IF NOT EXISTS items (list_id TEXT NOT NULL, generation INTEGER NOT NULL, item_id TEXT NOT NULL,
      kind TEXT NOT NULL, name TEXT NOT NULL, name_fold TEXT NOT NULL, sort TEXT NOT NULL, summary TEXT,
@@ -233,9 +234,9 @@ export function openFindStore(db: SqliteHandle): FindStore {
     begin: list =>
       db.transaction(() => {
         db.run(
-          `INSERT INTO lists (id, name, type, next) VALUES (?, ?, ?, 1)
+          `INSERT INTO lists (id, name, type, next, pending) VALUES (?, ?, ?, 1, 1)
            ON CONFLICT (id) DO UPDATE SET name = excluded.name, type = excluded.type, gone = 0,
-             next = max(lists.next, lists.live) + 1`,
+             next = lists.next + 1, pending = lists.next + 1`,
           [list.id, list.name, list.type],
         );
         return db.query<{ next: number }>('SELECT next FROM lists WHERE id = ? LIMIT 1', [list.id])[0]?.next as number;
@@ -248,7 +249,7 @@ export function openFindStore(db: SqliteHandle): FindStore {
 
     commit: (list, generation, readAt, note) => {
       // Only the newest copy may go live: one overtaken by a later `begin`, or by `retain`, changes nothing.
-      db.run('UPDATE lists SET live = ?, failed = 0, read_at = ?, note = ? WHERE id = ? AND next = ? AND gone = 0', [
+      db.run('UPDATE lists SET live = ?, failed = 0, read_at = ?, note = ? WHERE id = ? AND pending = ? AND gone = 0', [
         generation,
         readAt,
         note ?? null,
@@ -258,12 +259,12 @@ export function openFindStore(db: SqliteHandle): FindStore {
     },
 
     fail: (list, note) => {
-      db.run('UPDATE lists SET failed = 1, next = live, note = ? WHERE id = ?', [note, list]);
+      db.run('UPDATE lists SET failed = 1, pending = live, note = ? WHERE id = ?', [note, list]);
     },
 
     retain: keep => {
       db.run(
-        'UPDATE lists SET gone = 1, live = 0, next = 0, failed = 0 WHERE id NOT IN (SELECT value FROM json_each(?))',
+        'UPDATE lists SET gone = 1, live = 0, pending = 0, failed = 0 WHERE id NOT IN (SELECT value FROM json_each(?))',
         [JSON.stringify(keep)],
       );
     },
@@ -283,11 +284,10 @@ export function openFindStore(db: SqliteHandle): FindStore {
       const { changes } = db.run(
         `DELETE FROM items WHERE rowid IN (
            SELECT i.rowid FROM lists l CROSS JOIN items i INDEXED BY items_list
-             ON i.list_id = l.id AND i.generation <> l.live AND i.generation <> l.next
+             ON i.list_id = l.id AND i.generation <> l.live AND i.generation <> l.pending
             LIMIT ${SWEEP_ROWS})`,
       );
       if (changes >= SWEEP_ROWS) return true;
-      db.run('DELETE FROM lists WHERE gone = 1 AND NOT EXISTS (SELECT 1 FROM items WHERE list_id = lists.id)');
       return false;
     },
   };

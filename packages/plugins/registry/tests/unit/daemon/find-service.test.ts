@@ -195,12 +195,16 @@ describe('a slow list', () => {
     expect(await state()).toEqual(['ready', 'failed']);
   });
 
-  test('loses its rows when its plugin is turned off', async () => {
+  test('gains and loses its rows as its plugin is turned on and off', async () => {
     const { service, world, names } = rig();
-    world.lists = [list('gone', 'public', () => [entry('other')])];
     await service.refresh();
+    world.lists = [list('extra', 'public', () => [entry('other')])];
+    await names();
+    await settled();
+    expect(await names()).toEqual(['notes', 'other']);
     world.lists = [];
-    await service.refresh();
+    await names();
+    await settled();
     expect(await names()).toEqual(['notes']);
   });
 });
