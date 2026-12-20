@@ -1,5 +1,6 @@
 import { state } from '@ferretry/kernel/host';
 import { CORE_IDS, PROTOCOL, type PluginInventory } from '@ferretry/kernel/contract';
+import { harnessWords, supportedHarnessKeys } from '@ferretry/plugin-runtimes/contract';
 import {
   definePlugin,
   implementCli,
@@ -22,6 +23,7 @@ import {
   surfacesOf,
 } from '../../src/lib/client.ts';
 import type { DaemonRequest } from '../../src/lib/request.ts';
+import { factsOf } from '../../src/lib/facts.ts';
 import type { AnyCliImplementation, CommandRegistry, KernelEntry, RegistryEntry } from '../../src/lib/registry.ts';
 import { createPluginHost } from '../../src/adapters/plugin-host.ts';
 import type { CliWorld, Connection, LaunchResult, PluginHost, Probe } from '../../src/lib/world.ts';
@@ -80,29 +82,37 @@ export function entry(
   contract: string,
   half: AnyCliImplementation | (() => Promise<AnyCliImplementation>),
 ): RegistryEntry {
-  return { id: manifest.id, manifest, contract, load: typeof half === 'function' ? half : async () => half };
+  return {
+    id: manifest.id,
+    facts: factsOf(manifest),
+    contract,
+    manifest: async () => manifest,
+    load: typeof half === 'function' ? half : async () => half,
+  };
 }
 
 export const skeletonEntry = (manifest: Manifest, contract = 'h-skeleton'): RegistryEntry =>
   entry(manifest, contract, skeletonCli(manifest));
 
 /** The Kernel as a test `fy` is built: its glossary route and a hash. */
+const kernelManifest = definePlugin({
+  id: 'kernel',
+  title: 'Kernel',
+  version: '5.0.0',
+  api: 5,
+  core: true,
+  kinds: [],
+  actions: {
+    routes: [
+      route('GET /v1/glossary', { ...SCOPE, caller: 'any' }),
+      route('GET /v1/doctor', { ...SCOPE, caller: 'any' }),
+    ],
+  },
+});
 const kernelEntry: KernelEntry = {
-  manifest: definePlugin({
-    id: 'kernel',
-    title: 'Kernel',
-    version: '5.0.0',
-    api: 5,
-    core: true,
-    kinds: [],
-    actions: {
-      routes: [
-        route('GET /v1/glossary', { ...SCOPE, caller: 'any' }),
-        route('GET /v1/doctor', { ...SCOPE, caller: 'any' }),
-      ],
-    },
-  }),
+  facts: factsOf(kernelManifest),
   contract: 'h-kernel',
+  manifest: async () => kernelManifest,
 };
 
 /** The core packages beside the Kernel, as quiet skeletons: no verbs, a hash each (`h-gate`, …). */
@@ -123,6 +133,8 @@ const corePeers: readonly RegistryEntry[] = CORE_IDS.filter(id => id !== 'kernel
 /** A test registry: the Kernel and the core packages (unless a test supplies its own), then `plugins`. */
 export const registryOf = (...plugins: RegistryEntry[]): CommandRegistry => ({
   kernel: kernelEntry,
+  // As the generator writes them from Runtimes' contract (a test may read a contract; the shell may not).
+  harnessCommands: supportedHarnessKeys().map(key => harnessWords(key)?.commandWord ?? key),
   plugins: [...corePeers.filter(core => !plugins.some(plugin => plugin.id === core.id)), ...plugins],
 });
 
