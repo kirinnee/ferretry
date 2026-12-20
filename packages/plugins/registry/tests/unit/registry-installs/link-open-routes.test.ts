@@ -4,10 +4,14 @@ import { linkWorld } from '../../support/worker/links.ts';
 import { installPreview } from '../app/support/registry-views.ts';
 import { projectTarget, runtimeTarget } from './service-support.ts';
 
-const context = (body: unknown) =>
+const context = (body: unknown, configure: readonly string[] = []) =>
   ({
     credential: { tokenClass: 'device', principal: { holder: 'device-one' } },
-    governance: { decide: () => ({ allowed: false }) },
+    governance: {
+      decide: (demand: { axis: string; capability: string }) => ({
+        allowed: demand.axis === 'configure' && configure.includes(demand.capability),
+      }),
+    },
     params: new Map(),
     request: { headers: new Map(), query: new Map(), text: async () => JSON.stringify(body) },
   }) as never;
@@ -42,7 +46,14 @@ test('link hand-off, reload and scoped previews are caller-bound person reads an
     if (route.method === 'GET') {
       expect(await route.handle(context(undefined))).toMatchObject({
         status: 200,
-        body: JSON.stringify({ ready: true }),
+        body: JSON.stringify({ ready: true, scopes: [] }),
+      });
+      const { CONFIGURE } = await import('../../../contract/policy.ts');
+      expect(await route.handle(context(undefined, [CONFIGURE.filesystem.capability]))).toMatchObject({
+        body: JSON.stringify({ ready: true, scopes: ['project'] }),
+      });
+      expect(await route.handle(context(undefined, [CONFIGURE.fleet.capability]))).toMatchObject({
+        body: JSON.stringify({ ready: true, scopes: ['machine', 'runtime'] }),
       });
       continue;
     }

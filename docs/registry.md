@@ -1869,19 +1869,19 @@ before the module graph loads, including a Back arrival. The page keeps a seed o
 for at most ten minutes; pairing receives no seed or credential in its address and returns to this tab's pending link.
 The store host and fingerprint in the link appear first. Peek spends nothing and supplies only store-reported kind/end;
 the publisher label appears before opening only when this browser already joined that fingerprint. No unverified item
-name or file is shown. The page says, “The name, the files and the signature show after you open it.”
+name or file is shown. One automatic peek belongs to the arrival, including route remounts.
 
 Opening is a press. The person first chooses a paired machine, and an authenticated readiness read must answer after
-unlocking it. The press checks readiness again **before** the browser fetches, decrypts and verifies the envelope.
+unlocking it. Ready names this caller's configure scopes; no scope leaves the link unused, and the target picker offers only those scopes. A project-only device is warned that the unknown copy may be an MCP setup requiring machine permission. The press checks readiness again **before** the browser fetches, decrypts and verifies the envelope.
 The exact HTTPS store host must be the one disclosed; credentials and referrers are omitted, redirects refused, with a
 20-second deadline and 3 MiB byte cap. The browser verifies the pinned fingerprint, signature, bundle id, envelope
 sequence, signed lease and exact item. Bad bytes produce no held review or install write.
 
-The seed goes when the fetch answers. A verified bundle stays only in page memory until the chosen daemon accepts it;
+The seed goes when a successful fetch answers. An explicit pre-read refusal such as 429 preserves it and names Retry-After; an unknown/lost response may be spent. A verified bundle stays only in the tab's operation owner until the chosen daemon accepts it;
 a delivery failure offers **Send it to the machine again**, without another fetch. A lost fetch response may already
 have spent a once-only link. The daemon receives only the signed bundle and pinned fingerprint, verifies independently,
 and returns an opaque opened id. Session storage then holds only that id, its target machine and deadline, never content
-or fetch credentials. Reload continues on that same machine using the id, without contacting the store again.
+or fetch credentials. In-app navigation cannot cancel delivery or lose its id; reload/tab-close uses the existing leave warning until delivery settles. Reload continues on that same machine using the id, without contacting the store again.
 
 Held copies belong to their caller, are capped at eight per caller, and end at the earlier of ten minutes and the signed
 lease. A daemon restart forgets them: “The review ended. Ask for a new link.” The ordinary TargetPicker, full review,
@@ -1889,11 +1889,17 @@ secret mapping, Confirm, passkey and install transaction apply. The review names
 explicit older-version choice without re-fetching, and says when the signer is new. The signer chose their own name;
 their short fingerprint accompanies it. Provenance is `source: 'link'`, with publisher, signed owner-side `linkId`, item,
 version and digest. It contains no bundle id, key or token, creates no registry membership/pin/revision, and is excluded
-from registry Find facts. A linked MCP setup uses the existing stored-and-off machine transaction.
+from registry Find facts. A new linked MCP setup uses the existing stored-and-off machine transaction. A same-item update preserves enabled destinations, names who receives the new version before Confirm, and refuses unknown or changed enablement instead of guessing; public downloads use the same rule.
 
 Expired, used and ended all remain the same `410 link_gone` sentence:
 “This link no longer works. It ended or was already used. Ask for a new one.” Offline and newer-format failures stay
 separate. An already fetched copy survives ending the link; its review deadline still applies.
+
+Declared recipient gaps:
+
+- A same-site window opened from this tab copies its saved seed until expiry; a one-time link still opens only once.
+- Sending the same signed copy after the ten-minute hold starts another review within its signed end; no new timer is added for held bytes, which are dropped on the existing open/read cleanup paths.
+- A browser on the previous hosted release can lose the first arrival, leaving the link unused; roll out the release that knows `/get` before handing out links, then press the original link again after updating.
 
 ## Declared gaps
 

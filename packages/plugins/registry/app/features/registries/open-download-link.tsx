@@ -1,24 +1,24 @@
-/** A download is spent only by a press, after the chosen machine has answered an authenticated readiness read. */
-import { useCallback, useEffect, useRef, useState } from 'react';
+/** Opening and delivery belong to this tab, independently of the route's component lifetime. */
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { Button } from '@ferretry/app/ui';
-import { DaemonCallError } from '@ferretry/app';
 import { PackageOpen } from 'lucide-react';
 import {
   revealHidden,
   LINK_GONE_SENTENCE,
   LINK_REVIEW_ENDED_SENTENCE,
-  type RegistryLinkOpenRequest,
+  type RegistryInstallScope,
   type RegistryLinkOpened,
 } from '../../../contract/wire/index.ts';
 import type { DownloadLinkTab, DownloadTabEntry } from '../../lib/download-link-tab.ts';
 import type { DownloadLinkNetwork, DownloadPeek } from '../../lib/download-link-network.ts';
+import { downloadOpening, NO_DOWNLOAD_SCOPE } from '../../lib/download-opening.ts';
 import type { ChooseInstall, ChosenInstall } from '../shared/shared-item-sheet.tsx';
 import { SharedPage, Fingerprint } from '../shared/shared-parts.tsx';
-import { fingerprintStart } from './registry-review-model.ts';
 import { FailureLine } from './registry-parts.tsx';
-import { readyForDownload, deliverDownload, resumeDownload } from './link-open-api.ts';
+import { resumeDownload } from './link-open-api.ts';
 import { LinkInstallSheet } from './link-install-sheet.tsx';
 import { installRefusal } from './registry-install-model.ts';
+export { LOST_DOWNLOAD } from '../../lib/download-opening.ts';
 
 export interface OpenDownloadLinkProps {
   readonly invalid?: boolean;
@@ -31,9 +31,20 @@ export interface OpenDownloadLinkProps {
   readonly onPair: () => void;
   readonly onClose: () => void;
 }
-export const LOST_DOWNLOAD =
-  'The download did not finish. A link that opens once may already be used; ask for a new one.';
-
+function ending(peek: DownloadPeek): string {
+  const kind = peek.kind === 'one-time' ? 'Opens once.' : 'Anyone with the link can open it.';
+  if (peek.expiresAt === undefined) return kind;
+  const date = new Date(peek.expiresAt);
+  const time = date.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  return (
+    kind +
+    ' Ends ' +
+    (date.toDateString() === new Date().toDateString()
+      ? 'today at ' + time
+      : date.toLocaleDateString('en-GB', { day: 'numeric', month: 'short' }) + ', ' + time) +
+    '.'
+  );
+}
 export function OpenDownloadLink({
   invalid = false,
   tab,
@@ -45,308 +56,213 @@ export function OpenDownloadLink({
   onPair,
   onClose,
 }: OpenDownloadLinkProps) {
+  const owner = downloadOpening(tab);
+  const operation = useSyncExternalStore(owner.subscribe, owner.snapshot, owner.snapshot);
   const [entry, setEntry] = useState<DownloadTabEntry | undefined>(() => tab.read());
   const [peek, setPeek] = useState<DownloadPeek | null>(null);
   const [label, setLabel] = useState<string | undefined>();
   const [chosen, setChosen] = useState<ChosenInstall | null>(null);
-  const [opened, setOpened] = useState<RegistryLinkOpened | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [scopes, setScopes] = useState<readonly RegistryInstallScope[]>([]);
+  const [resumed, setResumed] = useState<RegistryLinkOpened | null>(null);
+  const [choosing, setChoosing] = useState(false);
   const [failure, setFailure] = useState<string | null>(
     invalid ? 'This link is damaged or incomplete. Ask for a new one.' : null,
   );
-  const pending = useRef<RegistryLinkOpenRequest | null>(null);
-  const serial = useRef(0);
-  const peekSerial = useRef(0);
-  const operating = useRef(false);
-  useEffect(() => tab.subscribe(() => setEntry(tab.read())), [tab]);
-  useEffect(
-    () => () => {
-      ++serial.current;
-      pending.current = null;
-    },
-    [],
-  );
+  const alive = useRef(true);
+  const picking = useRef(false);
+  useEffect(() => {
+    alive.current = true;
+    const off = tab.subscribe(() => setEntry(tab.read()));
+    return () => {
+      alive.current = false;
+      off();
+    };
+  }, [tab]);
   const seed = entry?.state === 'seed' ? entry.seed : undefined;
   const origin = seed?.storeOrigin ?? defaultStore;
-  const readPeek = useCallback(() => {
-    if (seed === undefined) return;
-    const mine = serial.current;
-    const attempt = ++peekSerial.current;
-    void knownName(seed.publisher)
-      .then(name => {
-        if (attempt === peekSerial.current && mine === serial.current) setLabel(name);
-      })
-      .catch(() => {});
-    if (origin === undefined) {
-      setFailure('This app has no link store configured. Open the link in the app it was made for.');
-      return;
-    }
-    // This effect runs after the render naming the exact store host. It never fetches the envelope.
-    void network
-      .peek(seed, origin)
-      .then(value => {
-        if (attempt === peekSerial.current && mine === serial.current) setPeek(value);
-      })
-      .catch(error => {
-        if (attempt === peekSerial.current && mine === serial.current)
-          setFailure(error instanceof Error ? error.message : 'The link store could not be reached.');
-      });
-  }, [seed, origin, network, knownName]);
+  const readPeek = useCallback(
+    (retry = false) => {
+      if (seed === undefined) return;
+      void knownName(seed.publisher)
+        .then(name => {
+          if (alive.current) setLabel(name);
+        })
+        .catch(() => {});
+      if (origin === undefined) {
+        setFailure('This app has no link store configured. Open the link in the app it was made for.');
+        return;
+      }
+      void owner
+        .peek(network, seed, origin, retry)
+        .then(value => {
+          if (alive.current) setPeek(value);
+        })
+        .catch(error => {
+          if (alive.current)
+            setFailure(error instanceof Error ? error.message : 'The link store could not be reached.');
+        });
+    },
+    [seed, knownName, origin, owner, network],
+  );
+  // One automatic peek belongs to the arrival, including StrictMode remounts. A person may explicitly retry it.
   useEffect(() => {
     readPeek();
-    return () => {
-      peekSerial.current++;
-    };
   }, [readPeek]);
-
-  const pickMachine = async (): Promise<void> => {
-    if (operating.current) return;
-    operating.current = true;
-    setBusy(true);
+  const pickMachine = async () => {
+    if (picking.current) return;
+    picking.current = true;
+    setChoosing(true);
     setFailure(null);
-    const mine = serial.current;
     try {
       const answer = await choose();
-      if (answer === undefined || mine !== serial.current) return;
-      if (entry?.state === 'opened' && answer.machine.connection.daemonId !== entry.daemon) {
-        setFailure('Choose the same machine that received this copy.');
-        return;
-      }
-      const createClient = answer.host.createClient;
-      if (createClient === undefined) throw Error('No client for the chosen machine.');
-      const client = await createClient(answer.machine.connection);
-      await readyForDownload(client);
-      if (mine !== serial.current) return;
+      if (!alive.current || answer === undefined) return;
+      if (entry?.state === 'opened' && answer.machine.connection.daemonId !== entry.daemon)
+        throw Error('Choose the same machine that received this copy.');
+      const allowed = await owner.ready(answer);
+      if (!alive.current) return;
+      setScopes(allowed);
       setChosen(answer);
-      if (entry?.state === 'opened') {
-        const resumed = await resumeDownload(client, entry.openedId);
-        if (mine === serial.current) setOpened(resumed);
+      if (entry?.state === 'opened' && answer.host.createClient !== undefined) {
+        const result = await resumeDownload(await answer.host.createClient(answer.machine.connection), entry.openedId);
+        if (alive.current) setResumed(result);
       }
     } catch (error) {
-      if (mine === serial.current) {
-        setChosen(null);
-        const ended = entry?.state === 'opened' && installRefusal(error).previewAgain;
-        if (ended) {
-          tab.clear();
-          setEntry(undefined);
-        }
-        setFailure(
-          ended
-            ? LINK_REVIEW_ENDED_SENTENCE
-            : entry?.state === 'opened'
-              ? 'The machine could not be reached. Reconnect it to continue this review.'
-              : 'The machine is not ready. Connect and unlock it, then choose it again. The link has not been used.',
-        );
-      }
-    } finally {
-      if (mine === serial.current) {
-        operating.current = false;
-        setBusy(false);
-      }
-    }
-  };
-  const send = async (machine: ChosenInstall, request: RegistryLinkOpenRequest, mine: number): Promise<void> => {
-    const createClient = machine.host.createClient;
-    if (createClient === undefined) throw Error('No chosen machine client.');
-    const received = await deliverDownload(await createClient(machine.machine.connection), request);
-    if (mine !== serial.current) return;
-    pending.current = null;
-    setEntry(tab.opened(machine.machine.connection.daemonId, received));
-    setOpened(received);
-  };
-  const deliveryFailed = (error: unknown): void => {
-    if (error instanceof DaemonCallError && error.code?.startsWith('registry_')) {
-      pending.current = null;
-      tab.clear();
-      setEntry(undefined);
-      const failure = installRefusal(error);
-      setFailure(failure.previewAgain ? LINK_REVIEW_ENDED_SENTENCE : failure.sentence);
-    } else setFailure('The copy is verified and kept on this page. Send it to the machine again.');
-  };
-  const open = async (): Promise<void> => {
-    if (operating.current || chosen === null || seed === undefined || origin === undefined || peek === null) return;
-    operating.current = true;
-    setBusy(true);
-    setFailure(null);
-    const mine = serial.current;
-    let fetching = false;
-    try {
-      const createClient = chosen.host.createClient;
-      if (createClient === undefined) throw Error('No chosen machine client.');
-      await readyForDownload(await createClient(chosen.machine.connection));
-      if (mine !== serial.current) return;
-      if (tab.read()?.state !== 'seed') {
-        setEntry(undefined);
-        setFailure('This link expired in this tab. Open the original link again.');
-        return;
-      }
-      fetching = true;
-      const bundle = await network.open(seed, origin, () => {
-        if (mine === serial.current) {
-          tab.clear();
-          setEntry(undefined);
-        }
-      });
-      if (mine !== serial.current) return;
-      const request = { publisher: seed.publisher, bundle };
-      pending.current = request;
-      await send(chosen, request, mine);
-    } catch (error) {
-      if (mine !== serial.current) return;
-      if (pending.current !== null) deliveryFailed(error);
-      else if (fetching) {
-        tab.clear();
-        setEntry(undefined);
-        const message = error instanceof Error ? error.message : '';
-        setFailure(
-          message === LINK_GONE_SENTENCE || message.includes('verified') || message.includes('newer Ferretry')
+      if (!alive.current) return;
+      setChosen(null);
+      const message = error instanceof Error ? error.message : '';
+      const ended = entry?.state === 'opened' && installRefusal(error).previewAgain;
+      if (ended) tab.clear();
+      setFailure(
+        ended
+          ? LINK_REVIEW_ENDED_SENTENCE
+          : message === NO_DOWNLOAD_SCOPE ||
+              message.startsWith('Update Ferretry') ||
+              message.startsWith('Choose the same')
             ? message
-            : LOST_DOWNLOAD,
-        );
-      } else setFailure('The machine is not ready. Connect and unlock it, then try again. The link has not been used.');
+            : 'The machine is not ready. Connect and unlock it, then choose it again. The link has not been used.',
+      );
     } finally {
-      if (mine === serial.current) {
-        operating.current = false;
-        setBusy(false);
-      }
-    }
-  };
-  const resend = async (): Promise<void> => {
-    if (operating.current || pending.current === null || chosen === null) return;
-    operating.current = true;
-    setBusy(true);
-    setFailure(null);
-    const mine = serial.current;
-    try {
-      await send(chosen, pending.current, mine);
-    } catch (error) {
-      if (mine === serial.current) deliveryFailed(error);
-    } finally {
-      if (mine === serial.current) {
-        operating.current = false;
-        setBusy(false);
-      }
+      picking.current = false;
+      if (alive.current) setChoosing(false);
     }
   };
   const close = () => {
-    ++serial.current;
-    pending.current = null;
+    if (operation.busy) {
+      onClose();
+      return;
+    }
+    owner.clear();
     tab.clear();
     onClose();
   };
-  if (opened !== null && chosen !== null)
+  const active = operation.opened !== null ? operation.chosen : chosen;
+  const opened = operation.opened ?? resumed;
+  if (opened !== null && active !== null)
     return (
-      <LinkInstallSheet connection={chosen.machine.connection} host={chosen.host} opened={opened} onClose={close} />
+      <LinkInstallSheet
+        connection={active.machine.connection}
+        host={active.host}
+        opened={opened}
+        scopes={operation.opened !== null ? operation.scopes : scopes}
+        onClose={close}
+      />
     );
-  if (failure === LINK_GONE_SENTENCE)
+  const problem = operation.failure ?? failure;
+  const busy = operation.busy || choosing;
+  if (problem === LINK_GONE_SENTENCE)
     return (
       <SharedPage title="This link no longer works">
-        <FailureLine sentence={LINK_GONE_SENTENCE} />
-        <Button type="button" className="min-h-11 self-start" onClick={close}>
-          Close
-        </Button>
+        <div className="kt-panel flex flex-col gap-sm p-4">
+          <p className="m-0 text-cell">It ended or was already used. Ask the sender for a new one.</p>
+          <Button type="button" variant="ghost" className="min-h-11 self-start" onClick={close}>
+            Close
+          </Button>
+        </div>
       </SharedPage>
     );
   return (
     <SharedPage title={entry?.state === 'opened' ? 'Your copy is ready' : 'Someone sent you a copy'}>
       <div className="kt-panel flex min-w-0 flex-col gap-sm p-4">
         <PackageOpen className="size-8 text-muted" aria-hidden="true" />
-        {seed === undefined ? null : (
-          <>
-            {label === undefined ? null : (
-              <p className="m-0 break-words text-row font-semibold">{revealHidden(label)}</p>
-            )}
-            <Fingerprint
-              head={fingerprintStart(seed.publisher)}
-              full={seed.publisher}
-              label="Fingerprint in the link"
-            />
-            <p className="m-0 break-all text-cell text-muted">
-              Stored encrypted at {origin === undefined ? 'an unconfigured store' : new URL(origin).host}.
+        <p className="m-0 break-words text-cell text-fg">
+          {entry?.state === 'opened'
+            ? 'Continue on the machine that received it. This does not open the link again.'
+            : pairedCount === 0
+              ? 'Pair a machine first. The link is kept in this tab and is not used up.'
+              : chosen !== null
+                ? 'Opens on ' + revealHidden(chosen.machine.name) + '. You review it before anything is installed.'
+                : 'Choose a machine. You review the copy before anything is installed.'}
+        </p>
+        {peek === null ? (
+          seed === undefined ? null : (
+            <p className="m-0 text-cell text-muted" role="status">
+              Checking the link without opening it…
             </p>
-            {peek === null ? (
-              <p className="m-0 text-cell text-muted" role="status">
-                Checking the link without opening it…
-              </p>
-            ) : (
-              <>
-                <p className="m-0 text-cell font-semibold">
-                  {peek.kind === 'one-time' ? 'Opens once' : 'Anyone with the link'}
-                </p>
-                {peek.expiresAt === undefined ? null : (
-                  <p className="m-0 text-cell text-muted">
-                    The store says it ends {new Date(peek.expiresAt).toLocaleString()}.
-                  </p>
-                )}
-                {peek.kind === 'one-time' ? <p className="m-0 text-cell text-warn">Opening uses it up.</p> : null}
-              </>
-            )}
-            <p className="m-0 text-cell text-muted">The name, the files and the signature show after you open it.</p>
-          </>
+          )
+        ) : (
+          <p className="m-0 text-cell">{ending(peek)}</p>
         )}
-        {entry?.state === 'opened' ? (
+        {chosen !== null && scopes.length === 1 && scopes[0] === 'project' ? (
           <p className="m-0 text-cell text-muted">
-            Continue on the machine that received it. This does not open the link again.
+            This device may install skills in a project only. The kind is unknown until opening; an MCP setup needs
+            permission to configure the machine.
           </p>
         ) : null}
-        {failure === null ? null : <FailureLine sentence={failure} />}
-        {seed !== undefined && failure !== null && peek === null ? (
+        {problem === null ? null : <FailureLine sentence={problem} />}
+        {seed !== undefined && problem !== null && peek === null ? (
           <Button
             type="button"
             className="min-h-11"
             onClick={() => {
               setFailure(null);
-              readPeek();
+              readPeek(true);
             }}
           >
             Check link again
           </Button>
         ) : null}
-        {pending.current !== null ? (
-          <Button type="button" variant="primary" className="min-h-11" busy={busy} onClick={() => void resend()}>
+        {operation.retry ? (
+          <Button type="button" variant="primary" className="min-h-11" busy={busy} onClick={() => void owner.resend()}>
             Send it to the machine again
           </Button>
         ) : entry === undefined ? (
-          busy ? (
+          operation.busy ? (
             <p role="status" className="m-0 text-cell text-muted">
               Opening and verifying the copy…
             </p>
-          ) : failure === null ? (
+          ) : problem === null ? (
             <p className="m-0 text-cell text-muted">{LINK_REVIEW_ENDED_SENTENCE}</p>
           ) : null
         ) : pairedCount === 0 ? (
-          <>
-            <p className="m-0 text-cell text-muted">
-              Pair a machine first. The link is kept in this tab and is not used up.
-            </p>
-            <Button
-              type="button"
-              variant="primary"
-              className="min-h-11"
-              onClick={() => {
-                tab.pairing(pairedCount);
-                onPair();
-              }}
-            >
-              Pair a machine
-            </Button>
-          </>
+          <Button
+            type="button"
+            variant="primary"
+            className="min-h-11"
+            onClick={() => {
+              tab.pairing(pairedCount);
+              onPair();
+            }}
+          >
+            Pair a machine
+          </Button>
         ) : chosen === null ? (
           <Button type="button" variant="primary" className="min-h-11" busy={busy} onClick={() => void pickMachine()}>
             {entry.state === 'opened' ? 'Continue review' : 'Choose a machine'}
           </Button>
         ) : (
           <>
-            <p className="m-0 break-words text-cell text-muted">
-              Ready on {revealHidden(chosen.machine.name)}. Nothing is installed until you review and confirm.
-            </p>
             <Button
               type="button"
               variant="primary"
               className="min-h-11"
               busy={busy}
               disabled={peek === null}
-              onClick={() => void open()}
+              onClick={() => {
+                if (seed !== undefined && origin !== undefined) {
+                  setFailure(null);
+                  void owner.open(chosen, seed, origin, network);
+                }
+              }}
             >
               Open copy
             </Button>
@@ -355,10 +271,23 @@ export function OpenDownloadLink({
             </Button>
           </>
         )}
+        <Button type="button" variant="ghost" className="min-h-11 self-start" disabled={busy} onClick={close}>
+          Close
+        </Button>
+        {seed === undefined ? null : (
+          <div className="mt-xs flex min-w-0 flex-col gap-xs">
+            {label === undefined ? null : <p className="m-0 break-words text-meta text-muted">{revealHidden(label)}</p>}
+            <p className="m-0 break-all text-meta text-muted">
+              Stored encrypted at {origin === undefined ? 'an unconfigured store' : new URL(origin).host}
+            </p>
+            <Fingerprint
+              head={seed.publisher.replace(/^fy_daemon_/u, '').slice(0, 10)}
+              full={seed.publisher.replace(/^fy_daemon_/u, '')}
+              label="Signer"
+            />
+          </div>
+        )}
       </div>
-      <Button type="button" className="min-h-11 self-start" disabled={busy} onClick={close}>
-        Close
-      </Button>
     </SharedPage>
   );
 }

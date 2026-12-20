@@ -30,6 +30,33 @@ const item: RegistryReviewItem = {
 const publicLocator = { type: 'list' as const, list: 'example', key: 'weather', version: '1.2.3' };
 const machine = { scope: 'machine' as const };
 
+test('an enabled public MCP update identifies who receives it, and refuses a changed or unreadable use state', async () => {
+  const r = rig({ publicReader: { read: async () => ({ kind: 'public', item, provenance: origin() }) } });
+  const first = await r.service.previewPublic('machine', { public: publicLocator, target: machine });
+  await r.service.apply('machine', { previewId: first.previewId, secretBindings: { WEATHER_KEY: null } }, GOVERNANCE);
+  const use = { everywhere: false, profiles: ['work'] };
+  Object.assign(r.fleet.api, { mcpUse: async () => use });
+  const preview = await r.service.previewPublic('machine', { public: publicLocator, target: machine });
+  expect(preview).toHaveProperty('mcpUse', use);
+  use.profiles = ['play'];
+  await expect(
+    r.service.apply('machine', { previewId: preview.previewId, secretBindings: { WEATHER_KEY: null } }, GOVERNANCE),
+  ).rejects.toThrow('Who has this server on changed');
+  expect(r.store.writes).toBe(1);
+  const reviewed = await r.service.previewPublic('machine', { public: publicLocator, target: machine });
+  const result = await r.service.apply(
+    'machine',
+    { previewId: reviewed.previewId, secretBindings: { WEATHER_KEY: null } },
+    GOVERNANCE,
+  );
+  expect(result.notes.join(' ')).toContain('This server is on for play. New ferrets use this version.');
+  expect(result.notes.join(' ')).not.toContain('switched off');
+  Object.assign(r.fleet.api, { mcpUse: undefined });
+  await expect(r.service.previewPublic('machine', { public: publicLocator, target: machine })).rejects.toThrow(
+    'cannot tell who has this server on',
+  );
+});
+
 test('an unavailable public reader or a mismatched route scope refuses before a preview or write', async () => {
   const absent = rig();
   await expect(absent.service.previewPublic('machine', { public: publicLocator, target: machine })).rejects.toThrow(
@@ -301,7 +328,7 @@ test('a public update needs a new live review and keeps the same source identity
     { previewId: second.previewId, secretBindings: { WEATHER_KEY: null } },
     GOVERNANCE,
   );
-  expect(updated.notes).toContain('Updated. Your runtime choices for this server are unchanged.');
+  expect(updated.notes).toContain('Installed, switched off. Turn it on for a runtime in Settings › MCP.');
   expect(r.store.state.installs).toHaveLength(1);
 });
 

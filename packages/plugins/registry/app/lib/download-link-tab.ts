@@ -42,6 +42,7 @@ export const pendingDownloadAfterPair = (
 ): boolean => atMachineHome && entry?.state === 'seed' && entry.pairingFrom !== undefined && paired > entry.pairingFrom;
 
 export class DownloadLinkTab {
+  arrival = 0;
   #memory: DownloadTabEntry | undefined;
   #cancelExpiry: (() => void) | undefined;
   readonly #listeners = new Set<() => void>();
@@ -108,6 +109,7 @@ export class DownloadLinkTab {
     for (const listener of this.#listeners) listener();
   }
   seed(seed: RegistryLinkSeed): DownloadTabEntry {
+    this.arrival++;
     const entry = { state: 'seed' as const, seed, expiresAt: this.now() + TTL };
     this.#write(entry);
     return entry;

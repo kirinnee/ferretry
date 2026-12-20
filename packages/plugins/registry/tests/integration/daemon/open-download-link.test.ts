@@ -48,7 +48,10 @@ async function made() {
 
 test('a peek never spends; one open verifies and survives reload by opened id without another fetch', async () => {
   const { link, key, token, world, daemon } = await made();
-  expect((await daemon.host.request('GET', '/v1/registry/links/ready')).json()).toEqual({ ready: true });
+  expect((await daemon.host.request('GET', '/v1/registry/links/ready')).json()).toEqual({
+    ready: true,
+    scopes: ['machine', 'project', 'runtime'],
+  });
   const bundleId = link.secrets.bundleId;
   expect((await world.open('peek', bundleId, token)).status).toBe(200);
   expect((await world.open('peek', bundleId, token)).status).toBe(200);

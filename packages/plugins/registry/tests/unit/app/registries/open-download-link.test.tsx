@@ -1,6 +1,8 @@
 import { beforeEach, expect, test } from 'bun:test';
 import { mount } from '@ferretry/app/testing';
-import { DaemonCallError } from '@ferretry/app';
+import { DaemonCallError, UnsavedChangesGuard } from '@ferretry/app';
+import { DownloadOpeningGuard } from '../../../../app/views/download-link-view.tsx';
+import { DownloadNotSpent } from '../../../../app/lib/download-link-network.ts';
 import { OpenDownloadLink, LOST_DOWNLOAD } from '../../../../app/features/registries/open-download-link.tsx';
 import { LinkInstallSheet } from '../../../../app/features/registries/link-install-sheet.tsx';
 import { DownloadLinkTab } from '../../../../app/lib/download-link-tab.ts';
@@ -18,7 +20,15 @@ const text = () => document.body.textContent ?? '';
 const button = (label: string) => byText(document, 'button', label);
 
 async function fixture(
-  options: { paired?: number; failReady?: boolean; failDelivery?: boolean; failFetch?: string; known?: string } = {},
+  options: {
+    paired?: number;
+    failReady?: boolean;
+    scopes?: string[];
+    beforeFetch?: () => Promise<void>;
+    failDelivery?: boolean;
+    failFetch?: string;
+    known?: string;
+  } = {},
 ) {
   const w = await linkWorld();
   const now = Date.now();
@@ -61,7 +71,7 @@ async function fixture(
   const fake = fakeClient({
     'GET /v1/registry/links/ready': () => {
       if (options.failReady) throw Error('locked');
-      return { ready: true };
+      return { ready: true, scopes: options.scopes ?? ['machine', 'project', 'runtime'] };
     },
     'POST /v1/registry/links/open': () => {
       if (options.failDelivery && delivery++ === 0) throw Error('unreachable');
@@ -80,6 +90,7 @@ async function fixture(
     },
     open: async (_seed: unknown, _origin: string, fetched: () => void) => {
       fetches++;
+      await options.beforeFetch?.();
       if (options.failFetch) throw Error(options.failFetch);
       fetched();
       return w.bundle;
@@ -117,13 +128,87 @@ async function fixture(
   };
 }
 
+test('leaving during a one-time fetch still delivers and saves the opened id, and remount resumes it', async () => {
+  let release = () => {};
+  const waiting = new Promise<void>(resolve => {
+    release = resolve;
+  });
+  const r = await fixture({ beforeFetch: () => waiting });
+  const guard = await mount(
+    <UnsavedChangesGuard>
+      <DownloadOpeningGuard tab={r.tab} />
+    </UnsavedChangesGuard>,
+  );
+  await click(button('Choose a machine'));
+  await settle();
+  await click(button('Open copy'));
+  await settle();
+  expect(r.fetches).toBe(1);
+  const leaving = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(leaving);
+  expect(leaving.defaultPrevented).toBe(true);
+  await r.view.unmount();
+  release();
+  await settle();
+  expect(r.tab.read()).toMatchObject({ state: 'opened', openedId: r.opened.openedId });
+  const view = await mount(<OpenDownloadLink {...r.props} />);
+  await settle();
+  expect(text()).toContain('Review ends at');
+  expect(r.fetches).toBe(1);
+  const settled = new Event('beforeunload', { cancelable: true });
+  window.dispatchEvent(settled);
+  expect(settled.defaultPrevented).toBe(false);
+  await view.unmount();
+  await guard.unmount();
+});
+
+test('a 429 leaves the same seed available to retry without re-peeking', async () => {
+  const r = await fixture();
+  let refusals = 1;
+  const original = r.props.network.open;
+  r.props.network.open = async (...args) => {
+    if (refusals-- > 0) throw new DownloadNotSpent(17);
+    return await original(...args);
+  };
+  await click(button('Choose a machine'));
+  await settle();
+  await click(button('Open copy'));
+  await settle();
+  expect(text()).toContain('Try again in 17 seconds');
+  expect(r.tab.read()?.state).toBe('seed');
+  await click(button('Open copy'));
+  await settle();
+  expect(r.tab.read()?.state).toBe('opened');
+  expect(r.peeks).toBe(1);
+  await r.view.unmount();
+});
+
+test('readiness without configure scopes leaves the link unused and explains another device is needed', async () => {
+  const r = await fixture({ scopes: [] });
+  await click(button('Choose a machine'));
+  await settle();
+  expect(text()).toContain('This device may not install here. Open the link on a device that may.');
+  expect(text()).not.toContain('Open copy');
+  expect(r.fetches).toBe(0);
+  await r.view.unmount();
+});
+
+test('remounting the same arrival does not make a second automatic peek', async () => {
+  const r = await fixture();
+  await r.view.unmount();
+  const view = await mount(<OpenDownloadLink {...r.props} />);
+  await settle();
+  expect(r.peeks).toBe(1);
+  await view.unmount();
+});
+
 test('before opening only pinned fingerprint, disclosed store and peek facts show, never fetched title or files', async () => {
   const r = await fixture({ paired: 0 });
   expect(r.peeks).toBe(1);
   expect(r.fetches).toBe(0);
   expect(text()).toContain('Someone sent you a copy');
   expect(text()).toContain('links.example.test');
-  expect(text()).toContain('Opening uses it up.');
+  expect(text()).toContain('Opens once.');
   expect(text()).toContain('Pair a machine first. The link is kept in this tab and is not used up.');
   expect(text()).not.toContain(r.w.item.name);
   expect(text()).not.toContain(r.w.link.publisherName);
@@ -202,11 +287,9 @@ test('delivery can be retried from page memory and reload resumes by id only, wi
   await r.view.unmount();
   const resumed = await mount(<OpenDownloadLink {...r.props} />);
   await settle();
-  expect(text()).toContain('Your copy is ready');
-  await click(button('Continue review'));
-  await settle();
+  expect(text()).toContain('Review ends at');
   expect(r.fetches).toBe(1);
-  expect(r.fake.calls.filter(call => call.path.endsWith('/resume'))).toHaveLength(1);
+  expect(r.fake.calls.filter(call => call.path.endsWith('/resume'))).toHaveLength(0);
   expect(text()).toContain(r.opened.provenance.name);
   await resumed.unmount();
 });
@@ -221,7 +304,9 @@ test.each([LINK_GONE_SENTENCE, 'network failed'])(
     await settle();
     expect(r.fetches).toBe(1);
     expect(r.tab.read()).toBeUndefined();
-    expect(text()).toContain(failFetch === LINK_GONE_SENTENCE ? LINK_GONE_SENTENCE : LOST_DOWNLOAD);
+    expect(text()).toContain(
+      failFetch === LINK_GONE_SENTENCE ? 'It ended or was already used. Ask the sender for a new one.' : LOST_DOWNLOAD,
+    );
     await r.view.unmount();
   },
 );
@@ -262,6 +347,7 @@ test('an older once-only MCP copy can be explicitly reviewed with the same opene
       connection={daemonConnection({ daemonId: 'alpha' })}
       host={{ createClient: fake.factory }}
       opened={opened}
+      scopes={['machine', 'project', 'runtime']}
       onClose={() => {}}
     />,
   );

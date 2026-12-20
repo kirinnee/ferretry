@@ -3,9 +3,11 @@ import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { Button } from '@ferretry/app/ui';
 import {
   RegistryItemNameSchema,
+  revealHidden,
   type RegistryInstallPreview,
   type RegistryInstalled,
   type RegistryInstallTarget,
+  type RegistryInstallScope,
   type RegistryPublicLocator,
   type RegistryPublicOpened,
   LINK_REVIEW_ENDED_SENTENCE,
@@ -279,21 +281,33 @@ export function PublicTargetStep({
   host,
   createClient,
   machine,
+  scopes,
   onTarget,
 }: {
   readonly connection: DaemonConnection;
   readonly host: InstallHost | undefined;
   readonly createClient: RegistryClientFactory;
   readonly machine: boolean;
+  readonly scopes?: readonly RegistryInstallScope[];
   readonly onTarget: (target: RegistryInstallTarget) => void;
 }) {
-  const projects = useTargetProjects(host, connection);
-  const runtimes = useTargetRuntimes(host, connection, createClient, true);
+  const projects = useTargetProjects(host, connection, scopes === undefined || scopes.includes('project'));
+  const runtimes = useTargetRuntimes(
+    host,
+    connection,
+    createClient,
+    scopes === undefined || scopes.includes('runtime'),
+  );
   const [draft, setDraft] = useState<TargetDraft>({});
   const options: TargetOptions = {
-    projects: projects.map(project => ({ root: project.path, label: project.name })),
-    runtimes,
-    machine,
+    projectAllowed: scopes === undefined || scopes.includes('project'),
+    runtimeAllowed: scopes === undefined || scopes.includes('runtime'),
+    projects:
+      scopes !== undefined && !scopes.includes('project')
+        ? []
+        : projects.map(project => ({ root: project.path, label: project.name })),
+    runtimes: scopes !== undefined && !scopes.includes('runtime') ? [] : runtimes,
+    machine: machine && (scopes === undefined || scopes.includes('machine')),
   };
   const problem = targetProblem(draft, options);
   return (
@@ -464,13 +478,6 @@ export function PublicReview({
             </p>
           ) : null}
           {branchNote === undefined ? null : <p className="m-0 break-words text-cell text-muted">{branchNote}</p>}
-          {isMcp && preview !== null && failure === null ? (
-            <p className="m-0 text-cell text-muted" data-public-mcp-note="">
-              {preview?.replaces === undefined
-                ? PUBLIC_MCP_REVIEW_NOTE
-                : 'Your runtime choices for this server stay as they are.'}
-            </p>
-          ) : null}
           {queryOmitted && !preview?.review.some(entry => entry.text === QUERY_OMITTED_NOTE) ? (
             <p className="m-0 text-meta text-muted">{QUERY_OMITTED_NOTE}</p>
           ) : null}
@@ -512,10 +519,30 @@ export function PublicReview({
                     : pickBinding(current, placeholder, choice),
                 )
               }
-              state={installState(preview, picks, busy || failure !== null)}
+              state={installState(
+                preview,
+                picks,
+                busy || failure !== null || (isMcp && preview.replaces !== undefined && preview.mcpUse === undefined),
+              )}
               busy={busy}
               busyLabel={applying.current ? 'Installing…' : 'Reading…'}
               onInstall={() => void install()}
+              showExpiry={!('openedId' in locator)}
+              beforeInstall={
+                isMcp ? (
+                  <p className="m-0 text-cell text-muted" data-public-mcp-note="">
+                    {preview.mcpUse?.everywhere || preview.mcpUse?.profiles.length
+                      ? 'This server is on for ' +
+                        (preview.mcpUse.everywhere
+                          ? 'every ferret'
+                          : preview.mcpUse.profiles.map(revealHidden).join(', ')) +
+                        '. New ferrets use this version.'
+                      : preview.replaces === undefined || preview.mcpUse !== undefined
+                        ? PUBLIC_MCP_REVIEW_NOTE
+                        : 'This machine cannot tell who has this server on. Read the review again after updating Ferretry.'}
+                  </p>
+                ) : undefined
+              }
             />
           )}
         </>

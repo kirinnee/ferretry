@@ -91,9 +91,9 @@ test('the real built /get uses the signed app shell and reaches the default HTTP
     const response = await page.goto(`${origin}/get${fake}`);
     expect(response?.headers()['content-security-policy']).toContain('connect-src');
     await page.getByRole('button', { name: 'Pair a machine', exact: true }).waitFor({ timeout: 60_000 });
-    await page.getByText('Opening uses it up.', { exact: true }).waitFor({ timeout: 60_000 });
+    await page.getByText('Opens once.', { exact: true }).waitFor({ timeout: 60_000 });
     expect(new URL(page.url()).hash).toBe('');
-    expect(peeks).toBeGreaterThan(0);
+    expect(peeks).toBe(1);
     expect(fetches).toBe(0);
     expect(await page.title()).not.toContain('A'.repeat(43));
     expect(cspErrors).toEqual([]);

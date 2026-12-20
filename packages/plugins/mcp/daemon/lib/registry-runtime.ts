@@ -75,7 +75,24 @@ export function mcpRegistryRuntime(deps: McpRegistryRuntimeDeps): RegistryRuntim
     return held;
   };
   const removals = new Map<string, string>();
+  const mcpUse = async (name: string) => {
+    const item = deps.items().get(name);
+    if (item === undefined) return { everywhere: false, profiles: [] };
+    const reader = deps.runtimes();
+    if (reader === undefined)
+      throw new RegistryItemRefusal(
+        'registry_not_installable',
+        'This machine cannot tell who has this server on. Turn on Runtimes before replacing it.',
+      );
+    return {
+      everywhere: item.everywhere === true,
+      profiles: (await reader.profiles())
+        .filter(profile => profile.layers.includes(layerOf(name)))
+        .map(profile => profile.name),
+    };
+  };
   return {
+    mcpUse,
     runtimes: async () => ({
       runtimes: ((await deps.runtimes()?.list()) ?? []).map(runtime => ({
         id: runtime.id,
@@ -135,6 +152,18 @@ export function mcpRegistryRuntime(deps: McpRegistryRuntimeDeps): RegistryRuntim
       const patch: Record<string, unknown> = { installedFrom };
       for (const key of DEFINITION_KEYS) patch[key] = component[key as keyof typeof component];
       try {
+        if (change.reviewedMcpUse !== undefined) {
+          const current = await mcpUse(name);
+          const seen = change.reviewedMcpUse;
+          if (
+            current.everywhere !== seen.everywhere ||
+            current.profiles.sort().join('\n') !== [...seen.profiles].sort().join('\n')
+          )
+            throw new RegistryItemRefusal(
+              'registry_install_conflict',
+              'Who has this server on changed since the review. Read it again before confirming.',
+            );
+        }
         const written = await deps.writeItem(name, patch, existed ? undefined : 'absent');
         if (written.kind !== 'written') throw itemRefusal(written);
         if (held !== undefined && target !== undefined && !target.layers.includes(layerOf(name))) {

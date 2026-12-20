@@ -109,7 +109,11 @@ const NO_PROJECTS: readonly Project[] = [];
  * The projects registered on the machine being installed onto: read through that machine's own client when the host
  * can (`readProjects`), else the list the host names. A machine whose list cannot be read offers none.
  */
-export function useTargetProjects(host: InstallHost | undefined, connection: DaemonConnection): readonly Project[] {
+export function useTargetProjects(
+  host: InstallHost | undefined,
+  connection: DaemonConnection,
+  wanted = true,
+): readonly Project[] {
   const read = host?.readProjects;
   const [fetched, setFetched] = useState<{ readonly daemonId: string; readonly projects: readonly Project[] } | null>(
     null,
@@ -117,7 +121,7 @@ export function useTargetProjects(host: InstallHost | undefined, connection: Dae
   const daemonId = connection.daemonId;
   // biome-ignore lint/correctness/useExhaustiveDependencies: the machine's id is the key; the connection object is rebuilt per render
   useEffect(() => {
-    if (read === undefined) return;
+    if (!wanted || read === undefined) return;
     let live = true;
     read(connection).then(
       projects => {
@@ -130,7 +134,8 @@ export function useTargetProjects(host: InstallHost | undefined, connection: Dae
     return () => {
       live = false;
     };
-  }, [read, daemonId]);
+  }, [read, daemonId, wanted]);
+  if (!wanted) return NO_PROJECTS;
   if (read === undefined) return host?.projects ?? NO_PROJECTS;
   // A list read for another machine is never offered for this one while its own is still coming.
   return fetched !== null && fetched.daemonId === daemonId ? fetched.projects : NO_PROJECTS;
@@ -605,8 +610,8 @@ export function TargetPicker({
               ...(options.machineOnly === true
                 ? []
                 : [
-                    { value: 'project', label: 'A project' },
-                    { value: 'runtime', label: 'A runtime' },
+                    ...(options.projectAllowed === false ? [] : [{ value: 'project', label: 'A project' }]),
+                    ...(options.runtimeAllowed === false ? [] : [{ value: 'runtime', label: 'A runtime' }]),
                   ]),
               ...(options.machine === true ? [{ value: 'machine', label: 'This machine' }] : []),
             ]}
@@ -732,9 +737,9 @@ function TapToExpand({
 
 function Fact({ label, children }: { readonly label: string; readonly children: ReactNode }) {
   return (
-    <div className="flex min-w-0 flex-col gap-0.5 border-b border-border-soft py-xs">
+    <div className="flex min-w-0 flex-col gap-0.5 border-b border-border-soft py-xs last:border-b-0">
       <span className="text-meta font-semibold text-muted">{label}</span>
-      <span className="min-w-0 break-words text-cell text-fg">{children}</span>
+      <span className="min-w-0 break-words text-cell text-fg [&>button]:align-middle">{children}</span>
     </div>
   );
 }
@@ -750,6 +755,8 @@ export function Confirm({
   onInstall,
   label = INSTALL_BUTTON,
   busyLabel = 'Installing…',
+  beforeInstall,
+  showExpiry = true,
 }: {
   readonly preview: RegistryInstallPreview;
   readonly picks: BindingPicks;
@@ -760,6 +767,8 @@ export function Confirm({
   readonly onInstall: () => void;
   readonly label?: string;
   readonly busyLabel?: string;
+  readonly beforeInstall?: ReactNode;
+  readonly showExpiry?: boolean;
 }) {
   const names = bindableSecretNames(secrets ?? null);
   return (
@@ -772,7 +781,12 @@ export function Confirm({
           ) : preview.provenance.source === 'link' ? (
             <>
               From a link, signed by {revealHidden(preview.provenance.publisherName)} (
-              {fingerprintStart(preview.provenance.publisher)})
+              <TapToExpand
+                label="Signer fingerprint"
+                short={preview.provenance.publisher.replace(/^fy_daemon_/u, '').slice(0, 10)}
+                full={preview.provenance.publisher.replace(/^fy_daemon_/u, '')}
+              />
+              )
             </>
           ) : (
             <>
@@ -830,12 +844,13 @@ export function Confirm({
         </section>
       )}
       <p className="m-0 text-cell text-muted">{NO_AUTO_UPDATE}</p>
-      <p className="m-0 text-meta text-faint">{EXPIRY_NOTE}</p>
+      {showExpiry ? <p className="m-0 text-meta text-faint">{EXPIRY_NOTE}</p> : null}
       {state.reason === null ? null : (
         <p className="m-0 text-cell text-muted" data-registry-install-reason="">
           {state.reason}
         </p>
       )}
+      {beforeInstall}
       <Button
         type="button"
         variant="primary"

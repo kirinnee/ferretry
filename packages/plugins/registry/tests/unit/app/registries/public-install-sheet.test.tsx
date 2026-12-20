@@ -108,13 +108,16 @@ test('an exact Find MCP opening shows its whole command and host, never asks for
 });
 
 test('an update describes preserved activation instead of claiming it will switch the server off', async () => {
-  const preview = previewOf({ replaces: { installId: INSTALL_ID, version: '1.0.0' } });
+  const preview = previewOf({
+    replaces: { installId: INSTALL_ID, version: '1.0.0' },
+    mcpUse: { everywhere: false, profiles: ['work'] },
+  });
   const w = await show({
     'POST /v1/registry-installs/machine/public-preview': () => preview,
     'POST /v1/registry-installs/machine': () =>
       installedOf(preview, ['Updated. Your runtime choices for this server are unchanged.']),
   });
-  expect(text()).toContain('Your runtime choices for this server stay as they are.');
+  expect(text()).toContain('This server is on for work. New ferrets use this version.');
   expect(text()).not.toContain('It is installed switched off.');
   await click(q('[data-registry-install]'));
   await settle();

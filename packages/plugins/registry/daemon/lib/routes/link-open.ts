@@ -1,6 +1,6 @@
 /** Intake and resume are reads: no fragment or fetch credential enters these routes or their audit records. */
 import { jsonResponse, type ApiRoute } from '@ferretry/kernel/contract';
-import { USE, SKIP_UNRECORDED, GUARD_NONE } from '../../../contract/policy.ts';
+import { USE, CONFIGURE, SKIP_UNRECORDED, GUARD_NONE } from '../../../contract/policy.ts';
 import {
   RegistryLinkOpenRequestSchema,
   RegistryLinkReadySchema,
@@ -34,14 +34,22 @@ export function linkOpenRoutes(
       ...read,
       method: 'GET',
       path: '/v1/registry/links/ready',
-      capability: USE.fleet,
-      handle: async () => jsonResponse(RegistryLinkReadySchema.parse({ ready: true })),
+      handle: async context =>
+        jsonResponse(
+          RegistryLinkReadySchema.parse({
+            ready: true,
+            scopes: (['machine', 'project', 'runtime'] as const).filter(
+              scope =>
+                context.governance?.decide(scope === 'project' ? CONFIGURE.filesystem : CONFIGURE.fleet).allowed ===
+                true,
+            ),
+          }),
+        ),
     },
     {
       ...read,
       method: 'POST',
       path: '/v1/registry/links/open',
-      capability: USE.fleet,
       handle: async context => {
         const body = await parseBody(context.request, RegistryLinkOpenRequestSchema, {
           maxBytes: REGISTRY_INSTALL_PREVIEW_MAX_BODY_BYTES,
@@ -53,7 +61,6 @@ export function linkOpenRoutes(
       ...read,
       method: 'POST',
       path: '/v1/registry/links/resume',
-      capability: USE.fleet,
       handle: async context => {
         const body = await parseBody(context.request, RegistryLinkResumeRequestSchema, { maxBytes: 1024 });
         return jsonResponse(await service.resumeLink(body.openedId, callerOf(context)).catch(refuse));

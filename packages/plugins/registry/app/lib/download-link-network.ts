@@ -26,6 +26,12 @@ export interface DownloadLinkNetwork {
   peek(seed: RegistryLinkSeed, shownOrigin: string): Promise<DownloadPeek>;
   open(seed: RegistryLinkSeed, shownOrigin: string, fetched: () => void): Promise<SharedRegistryLinkBundle>;
 }
+/** An explicit store refusal before reading the copy; unlike a lost response it did not spend anything. */
+export class DownloadNotSpent extends Error {
+  constructor(readonly retrySeconds = 60) {
+    super(`The link has not been used. Try again in ${retrySeconds} seconds.`);
+  }
+}
 type Network = (url: string, init: RequestInit) => Promise<Response>;
 
 async function bounded(response: Response, maximum: number): Promise<Uint8Array> {
@@ -87,6 +93,12 @@ export function downloadLinkNetwork(
     }
     if (response.status !== 200) {
       await response.body?.cancel().catch(() => {});
+      if ([400, 401, 403, 404, 409, 413, 429, 503].includes(response.status)) {
+        const after = response.headers.get('retry-after');
+        const seconds =
+          after === null ? 60 : /^\d+$/u.test(after) ? Number(after) : Math.ceil((Date.parse(after) - now()) / 1000);
+        throw new DownloadNotSpent(Number.isFinite(seconds) ? Math.max(1, Math.min(86400, seconds)) : 60);
+      }
       throw Error(response.status === 410 ? LINK_GONE_SENTENCE : LINK_OFFLINE);
     }
     return response;

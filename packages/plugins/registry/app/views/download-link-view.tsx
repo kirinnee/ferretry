@@ -4,12 +4,15 @@ import {
   useFragment,
   usePairedDaemons,
   useRouter,
+  useReportUnsaved,
   type DaemonlessPorts,
   type DaemonlessScreenProps,
   type DeviceViewProps,
 } from '@ferretry/app';
 import { browserDownloadTab } from './download-link-state.ts';
 import { pendingDownloadAfterPair } from '../lib/download-link-tab.ts';
+import { downloadOpening } from '../lib/download-opening.ts';
+import type { DownloadLinkTab } from '../lib/download-link-tab.ts';
 import { defaultDownloadStore, downloadLinkNetwork } from '../lib/download-link-network.ts';
 import { installChooser } from '../lib/choose-install.ts';
 import { sharedMembers } from '../lib/members.ts';
@@ -71,6 +74,7 @@ export function createDownloadLinkScreen(ports: Pick<DaemonlessPorts, 'daemons'>
 
 /** Pairing receives no link seed. Its completion returns to /get using only this tab's pending marker. */
 export function DownloadLinkPairReturn({ navigate }: DeviceViewProps) {
+  const tab = browserDownloadTab();
   const paired = usePairedDaemons();
   const { route } = useRouter();
   const atMachineHome = route.kind === 'daemon-home';
@@ -81,5 +85,18 @@ export function DownloadLinkPairReturn({ navigate }: DeviceViewProps) {
     tab.pairing();
     navigate('/get');
   }, [paired.length, atMachineHome, navigate]);
+  return <DownloadOpeningGuard tab={tab} />;
+}
+
+/** Mounted by the device slot across route changes, so reload/close stays guarded until the opaque id is saved. */
+export function DownloadOpeningGuard({ tab }: { readonly tab: DownloadLinkTab }) {
+  useSyncExternalStore(
+    tab.subscribe,
+    () => tab.arrival,
+    () => tab.arrival,
+  );
+  const owner = downloadOpening(tab);
+  const opening = useSyncExternalStore(owner.subscribe, owner.snapshot, owner.snapshot);
+  useReportUnsaved(opening.busy || opening.retry);
   return null;
 }

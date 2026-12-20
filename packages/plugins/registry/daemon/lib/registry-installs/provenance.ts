@@ -3,6 +3,10 @@ import type { RegistryInstallTarget, RegistryProvenance, RegistryInstallWarning 
 import type { RegistryInstallRecord, RegistryInstallState } from './store.ts';
 import { RegistryInstallRefusalError } from './ports.ts';
 
+/** A signer being familiar never implies a registry pin for a download. */
+export const previewPublisher = (origin: RegistryProvenance, firstSeen: boolean) =>
+  origin.source === 'public' ? undefined : { daemonId: origin.publisher, name: origin.publisherName, firstSeen };
+
 const sameTarget = (left: RegistryInstallTarget, right: RegistryInstallTarget): boolean =>
   left.scope === 'machine'
     ? right.scope === 'machine'

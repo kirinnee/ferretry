@@ -42,7 +42,17 @@ afterAll(async () => {
 
 for (const width of [390, 1280])
   for (const mode of ['light', 'dark'] as const)
-    for (const scene of ['unpaired', 'ready', 'review', 'gone']) {
+    for (const scene of [
+      'unpaired',
+      'ready',
+      'review',
+      'gone',
+      'two-machines',
+      'skill-review',
+      'no-permission',
+      'rate-limited',
+      'review-button',
+    ]) {
       test(`open download ${scene} (${width}, ${mode})`, async () => {
         const origin = server?.url.origin;
         if (origin === undefined) throw Error('no scene server');
@@ -62,17 +72,41 @@ for (const width of [390, 1280])
           const errors: string[] = [];
           page.on('pageerror', error => errors.push(error.message));
           await page.goto(`${origin}/?case=${scene}&mode=${mode}`);
-          if (scene === 'review') await page.waitForSelector('[data-registry-confirm]');
-          else if (scene === 'gone')
-            await page.getByText('This link no longer works.', { exact: false }).first().waitFor();
-          else await page.getByText('Opening uses it up.', { exact: true }).waitFor();
-          if (scene === 'ready') {
-            await page.getByRole('button', { name: 'Choose a machine', exact: true }).click();
-            await page.getByRole('button', { name: 'Open copy', exact: true }).waitFor();
+          if (scene === 'skill-review') {
+            await page.getByRole('combobox', { name: 'Install into', exact: true }).click();
+            await page.getByRole('option', { name: 'A project', exact: true }).click();
+            await page.getByRole('combobox', { name: 'Project', exact: true }).click();
+            await page.getByRole('option', { name: 'Design', exact: true }).click();
+            await page.getByRole('combobox', { name: 'For which agent', exact: true }).click();
+            await page.getByRole('option', { name: 'Claude', exact: true }).click();
+            await page.locator('[data-public-review]').click();
           }
+          if (['review', 'skill-review', 'review-button'].includes(scene))
+            await page.waitForSelector('[data-registry-confirm]');
+          else if (scene === 'gone')
+            await page.getByRole('heading', { name: 'This link no longer works', exact: true }).waitFor();
+          else await page.getByText('Opens once.', { exact: false }).waitFor();
+          if (['ready', 'two-machines', 'no-permission', 'rate-limited'].includes(scene)) {
+            await page.getByRole('button', { name: 'Choose a machine', exact: true }).click();
+            if (scene === 'two-machines')
+              await page.getByRole('button', { name: 'Studio desktop', exact: true }).waitFor();
+            else if (scene === 'no-permission')
+              await page
+                .getByText('This device may not install here. Open the link on a device that may.', { exact: true })
+                .waitFor();
+            else {
+              await page.getByRole('button', { name: 'Open copy', exact: true }).waitFor();
+              if (scene === 'rate-limited') {
+                await page.getByRole('button', { name: 'Open copy', exact: true }).click();
+                await page.getByText('The link has not been used. Try again in 17 seconds.', { exact: true }).waitFor();
+              }
+            }
+          }
+          if (scene === 'review-button') await page.locator('[data-registry-install]').scrollIntoViewIfNeeded();
           expect(await page.evaluate(() => document.documentElement.scrollWidth <= innerWidth)).toBe(true);
           expect(await page.locator('body').textContent()).not.toContain('A'.repeat(43));
-          if (scene === 'review') {
+          expect(await page.locator('body').textContent()).not.toContain('fy_daemon_');
+          if (scene === 'review' || scene === 'review-button') {
             expect(await page.locator('body').textContent()).toContain('First time you install from this signer.');
             expect(await page.locator('body').textContent()).toContain('Review ends at');
             expect(await page.locator('body').textContent()).toContain('switched off');

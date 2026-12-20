@@ -20,7 +20,8 @@
  */
 import { posix } from 'node:path';
 import type { RegistryPartInstalls } from './parts.ts';
-import { judgeProvenance, rememberOrigin } from './provenance.ts';
+import { judgeProvenance, rememberOrigin, previewPublisher } from './provenance.ts';
+import { reviewMcpUse, checkMcpUse, runtimeInstallNotes } from './mcp-use.ts';
 import { removalNotes } from './removal-notes.ts';
 import { runtimeInstallChange } from './runtime-change.ts';
 import { priorComponentOrigins } from './component-origin.ts';
@@ -141,7 +142,7 @@ export interface RegistryInstallServiceDeps {
   readonly runtimeSkills: RuntimeSkillAssets;
   readonly fleet: Pick<
     ItemRuntime,
-    'runtimes' | 'profiles' | 'storedComponent' | 'propose' | 'apply' | 'installRegistryItem'
+    'runtimes' | 'profiles' | 'storedComponent' | 'propose' | 'apply' | 'installRegistryItem' | 'mcpUse'
   >;
   /** The NAMES of the secrets this machine holds. Never a value. */
   secretNames(): Promise<ReadonlySet<string>>;
@@ -235,11 +236,7 @@ export class RegistryInstallService {
     previews: RegistryPreviews = new RegistryPreviews(REGISTRY_INSTALL_PREVIEW_TTL_SECONDS * 1000),
   ) {
     this.#previews = previews;
-    this.#openedLinks = new RegistryOpenedLinks({
-      crypto: deps.crypto,
-      now: () => deps.now(),
-      mint: () => deps.mint('cip'),
-    });
+    this.#openedLinks = new RegistryOpenedLinks(deps);
   }
 
   /** The live committed source; reading it never exposes a provider's staged writes. */
@@ -465,6 +462,8 @@ export class RegistryInstallService {
         `Edited on this machine since it was installed: ${editedWords(editedNow)}. Nothing was replaced. Look at what changes, then replace your edits or keep them.`,
       );
     const changes = replaces === undefined ? undefined : await this.#changes(replaces, item, resolved, reading);
+    const mcpUse = await reviewMcpUse(this.deps.fleet, item, target, replaces !== undefined, publicDoor !== undefined);
+    const publisher = previewPublisher(provenance, judged.firstSeen);
     const parts =
       item.kind === 'tool' || item.kind === 'plugin'
         ? await this.#parts().preview(item.package.parts, target, replaces?.parts)
@@ -497,6 +496,7 @@ export class RegistryInstallService {
         provenance,
         revision,
         ...(publicDoor === undefined ? {} : { publicDoor: true }),
+        ...(mcpUse === undefined ? {} : { mcpUse }),
         target,
         allowOlder,
         placeholders,
@@ -510,15 +510,8 @@ export class RegistryInstallService {
       previewId,
       expiresAt: new Date(expiresAt).toISOString(),
       provenance,
-      ...(provenance.source !== 'public'
-        ? {
-            publisher: {
-              daemonId: provenance.publisher,
-              name: provenance.publisherName,
-              firstSeen: judged.firstSeen,
-            },
-          }
-        : {}),
+      ...(publisher === undefined ? {} : { publisher }),
+      ...(mcpUse === undefined ? {} : { mcpUse }),
       target,
       destination: resolved.destination.words,
       review: [
@@ -1375,7 +1368,11 @@ export class RegistryInstallService {
       replace: replaces !== undefined,
     };
     const change = runtimeInstallChange(base, component, target);
-    const { component: stored } = await this.deps.fleet.installRegistryItem(change, governance);
+    await checkMcpUse(this.deps.fleet, item.name, held.mcpUse, replaces !== undefined);
+    const { component: stored } = await this.deps.fleet.installRegistryItem(
+      { ...change, ...(held.mcpUse === undefined ? {} : { reviewedMcpUse: held.mcpUse }) },
+      governance,
+    );
     if (item.kind === 'skill') {
       const next = new Set(item.skill.files.map(file => file.path));
       const reading = verified as SkillFolderReading;
@@ -1396,16 +1393,7 @@ export class RegistryInstallService {
     return {
       componentSha256: await this.#componentHash(stored),
       files: recorded,
-      notes: [
-        ...notes,
-        ...(target.scope === 'runtime'
-          ? [`It is a layer of profile ${target.profile}, so ${target.runtime} gets it the next time it starts.`]
-          : [
-              replaces === undefined
-                ? 'Installed, switched off. Turn it on for a runtime in Settings › MCP.'
-                : 'Updated. Your runtime choices for this server are unchanged.',
-            ]),
-      ],
+      notes: [...notes, ...runtimeInstallNotes(target, held.mcpUse, replaces !== undefined)],
     };
   }
 

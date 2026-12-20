@@ -7,7 +7,10 @@ import { RegistryLinkProvenanceSchema } from './registry-provenance.ts';
 import { RegistrySummarySchema } from './shared-registry.ts';
 
 export const REGISTRY_LINK_OPEN_PATH = '/v1/registry/links/open';
-export const RegistryLinkReadySchema = z.strictObject({ ready: z.literal(true) });
+export const RegistryLinkReadySchema = z.strictObject({
+  ready: z.literal(true),
+  scopes: z.array(z.enum(['machine', 'project', 'runtime'])).max(3),
+});
 export const LINK_GONE_SENTENCE = 'This link no longer works. It ended or was already used. Ask for a new one.';
 export const LINK_REVIEW_ENDED_SENTENCE = 'The review ended. Ask for a new link.';
 

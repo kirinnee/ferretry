@@ -25,7 +25,7 @@ const ended = (): never => {
 
 export class RegistryOpenedLinks {
   readonly #held = new Map<string, HeldLink>();
-  constructor(private readonly deps: { readonly crypto: RelayCrypto; now(): number; mint(): string }) {}
+  constructor(private readonly deps: { readonly crypto: RelayCrypto; now(): number; mint(prefix: 'cip'): string }) {}
 
   async open(request: RegistryLinkOpenRequest, caller: string): Promise<RegistryLinkOpened> {
     const { bundle } = request;
@@ -79,7 +79,7 @@ export class RegistryOpenedLinks {
       digest: link.item.digest,
     };
     const view = RegistryLinkOpenedSchema.parse({
-      openedId: this.deps.mint(),
+      openedId: this.deps.mint('cip'),
       expiresAt: new Date(expiresAt).toISOString(),
       provenance,
       summary: item.summary,

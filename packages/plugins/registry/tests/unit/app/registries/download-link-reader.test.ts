@@ -20,6 +20,19 @@ async function fixture() {
   return { w, seed, bytes: sealed.value };
 }
 
+test('a definite store refusal preserves the seed and honors Retry-After before a body can be read', async () => {
+  const { seed } = await fixture();
+  let consumed = 0;
+  const network = downloadLinkNetwork(
+    async () => new Response('', { status: 429, headers: { 'retry-after': '17' } }),
+    relayCrypto,
+  );
+  await expect(network.open(seed, 'https://links.example.test', () => consumed++)).rejects.toThrow(
+    'The link has not been used. Try again in 17 seconds.',
+  );
+  expect(consumed).toBe(0);
+});
+
 test('browser opens the existing Worker envelope with exactly its derived token and pinned signer', async () => {
   const { w, seed, bytes } = await fixture();
   const token = await linkFetchToken(relayCrypto, seed.key, seed.bundleId);
@@ -93,7 +106,7 @@ test('gone is one sentence; offline, unsupported metadata and oversize/incomplet
     await expect(network.peek(seed, 'https://links.example.test')).rejects.toThrow(
       status === 410
         ? 'This link no longer works. It ended or was already used. Ask for a new one.'
-        : 'could not be reached',
+        : 'Try again in 60 seconds',
     );
   }
   const offline = downloadLinkNetwork(async () => {
