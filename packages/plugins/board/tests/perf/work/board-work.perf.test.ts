@@ -35,8 +35,11 @@ import { LANES, seedCards } from './seed.ts';
 /** The budget of every timed call below; the p90 of the calls must be within it (a p99 over it only warns). */
 const BUDGET_MS = 50;
 const PAGE = 25;
-/** The bench's own row totals walk every row (5.5 GB at 1.1M): they check the seed, so they are not on the 2 s call deadline. */
-const SEED_CHECK = { deadlineMs: 120_000 };
+/**
+ * The bench's own row totals walk every row (5.6 GB at 1.1M): they check the seed, so they are not on the 2 s call
+ * deadline. With a cold disk cache the walk took 103 s on a test server (0.2 s warm): the B4 "count failed".
+ */
+const SEED_CHECK = { deadlineMs: 300_000 };
 /** 101 calls: the p90 that blocks is stable, and the reported p99 is a real p99 (the max below 101). */
 const CALLS = 101;
 const WARMUP = 30;
