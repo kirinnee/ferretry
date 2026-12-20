@@ -6,6 +6,7 @@ import { describe, expect, it } from 'bun:test';
 import type { ChannelView } from '../../../../../../contract/index.ts';
 import {
   LIVE_OFF_REASON,
+  NEW_AGENTS_ONLY_NOTE,
   REPLIES_NOTE,
   repliesChange,
   repliesControl,
@@ -38,6 +39,7 @@ describe('repliesControl', () => {
     expect(control).toEqual({
       kind: 'choice',
       value: 'protocol',
+      note: REPLIES_NOTE,
       cards: [
         {
           id: 'protocol',
@@ -78,11 +80,42 @@ describe('repliesControl', () => {
     const control = repliesControl({ channel: choice({}, { protocol: 'acp', defaultCondition }) });
     if (control.kind !== 'choice') throw new Error('expected a choice');
     expect(control.condition).toBe(defaultCondition);
+    // The default is its own state: neither card is shown as picked while the key is left out.
+    expect(control.value).toBeNull();
     expect(control.cards.map(card => card.title)).toEqual([
       'Live (default when trusted)',
       'Normal (default otherwise)',
     ]);
     expect(repliesControl({ channel: choice() })).not.toHaveProperty('condition');
+  });
+
+  it('picks a card once the person has asked for one, even with a conditional default', () => {
+    const defaultCondition = 'only when trusted';
+    for (const asked of ['protocol', 'typed'] as const) {
+      const control = repliesControl({ channel: choice({ asked }, { protocol: 'acp', defaultCondition }) });
+      expect(control).toMatchObject({ kind: 'choice', value: asked });
+    }
+  });
+
+  it('says Copilot-style card notes on each card, and the new-agents-only note for a harness that fixes its runner at creation', () => {
+    const control = repliesControl({
+      channel: choice(
+        { resolved: 'typed' },
+        {
+          protocol: 'acp',
+          defaultsTo: 'typed',
+          choiceNotes: { protocol: 'No folder approval prompt.', typed: 'Keeps the folder approval.' },
+          newAgentsOnly: true,
+        },
+      ),
+    });
+    if (control.kind !== 'choice') throw new Error('expected a choice');
+    expect(control.note).toBe(NEW_AGENTS_ONLY_NOTE);
+    expect(control.value).toBe('typed');
+    expect(control.cards.map(card => [card.title, card.line])).toEqual([
+      ['Live', 'Words appear as the agent writes them (its streaming protocol). No folder approval prompt.'],
+      ['Normal (default)', 'The reply appears when it is finished. Keeps the folder approval.'],
+    ]);
   });
 
   it('names the protocol a choice would use', () => {
@@ -93,6 +126,7 @@ describe('repliesControl', () => {
 
   it('words the note under the cards', () => {
     expect(REPLIES_NOTE).toBe('Applies to new agents, and to existing ones when they restart.');
+    expect(NEW_AGENTS_ONLY_NOTE).toBe('Applies to new agents only. An existing agent keeps the route it started on.');
   });
 });
 

@@ -574,6 +574,10 @@ export const ChannelViewSchema = z.strictObject({
       defaultsTo: z.enum(['typed', 'protocol']),
       /** Set when `defaultsTo: protocol` holds only under a condition the view cannot see (Kiro: a trusted workspace): the sentence that says so. */
       defaultCondition: NonEmptyStringSchema.optional(),
+      /** One sentence per card, for a harness whose two routes differ in what a person is asked (Copilot: its own folder approval). */
+      choiceNotes: z.strictObject({ protocol: NonEmptyStringSchema, typed: NonEmptyStringSchema }).optional(),
+      /** True when a change reaches NEW agents only: the harness fixes its runner when an agent is created (Copilot, OpenCode, Kiro). */
+      newAgentsOnly: z.boolean().optional(),
       /** The machine's Live replies switch: off, the Live row is shown but cannot be chosen by default. */
       liveRepliesOn: z.boolean(),
     }),

@@ -161,6 +161,7 @@ describe('channelViewOf', () => {
       liveRepliesOn: true,
       defaultCondition:
         'Kiro starts Live by default only when its workspace is trusted (trustWorkspace); otherwise it stays Normal.',
+      newAgentsOnly: true,
     });
     // Nothing to qualify when the default is Normal anyway, or when the harness has no such gate.
     expect(view({ harnessKey: 'kiro', displayName: 'Kiro', protocol: KIRO, liveRepliesOn: false }).replies).toEqual({
@@ -168,8 +169,17 @@ describe('channelViewOf', () => {
       protocol: 'acp',
       defaultsTo: 'typed',
       liveRepliesOn: false,
+      newAgentsOnly: true,
     });
     expect(view({ harnessKey: 'opencode', displayName: 'OpenCode', protocol: KIRO }).replies).toEqual({
+      control: 'choice',
+      protocol: 'acp',
+      defaultsTo: 'protocol',
+      liveRepliesOn: true,
+      newAgentsOnly: true,
+    });
+    // Codex fixes nothing at creation: its launch follows the channel at every start, so it carries none of these words.
+    expect(view({ harnessKey: 'codex', displayName: 'Codex', protocol: KIRO }).replies).toEqual({
       control: 'choice',
       protocol: 'acp',
       defaultsTo: 'protocol',

@@ -180,8 +180,8 @@ export function copilotHarness(
   };
   return {
     key: 'copilot',
-    // The runner of a NEW ferret on a runtime: the ACP runner when the runtime's channel resolves to `protocol` (`default` is Live while Live
-    // replies is on, `typed` is the pane), else none said (the pane). Decided once, at creation; every later launch
+    // The runner of a NEW ferret on a runtime: the ACP runner when the runtime's channel resolves to `protocol` (only an explicit
+    // `protocol`: Copilot's `default` is the pane), else none said (the pane). Decided once, at creation; every later launch
     // follows the ferret's record, never this answer. A failed read throws, and Ferrets stamps `tmux` with its fixed explanation.
     async runnerFor(runtime) {
       if (runtime === undefined || acp() === undefined) return undefined;

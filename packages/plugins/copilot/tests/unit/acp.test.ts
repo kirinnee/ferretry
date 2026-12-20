@@ -39,6 +39,7 @@ describe('what Copilot declares about its protocol', () => {
       kind: 'acp',
       streams: true,
       typedRoute: true,
+      defaultsTyped: true,
       evidence: 'GitHub Copilot CLI 1.0.121 --acp: 575 chunks over 14.8 s, first 0.06 s (fake BYOK endpoint)',
     });
     expect(COPILOT_FACTS.protocol).toBe(COPILOT_PROTOCOL);
@@ -46,34 +47,49 @@ describe('what Copilot declares about its protocol', () => {
 });
 
 describe('the runner a channel names', () => {
-  test('an explicit protocol is the ACP runner, Live replies on or off; typed is always the pane', () => {
+  test('only an explicit protocol is the ACP runner, Live replies on or off; typed, default and nothing said are the pane', () => {
     for (const live of [true, false]) {
       expect(copilotRunnerFor('protocol', live)).toBe('acp');
       expect(copilotRunnerFor('typed', live)).toBeUndefined();
+      expect(copilotRunnerFor('default', live)).toBeUndefined();
+      expect(copilotRunnerFor(undefined, live)).toBeUndefined();
     }
-  });
-
-  test('default and nothing said follow Live replies: ACP while it is on, the pane while it is off', () => {
-    expect(copilotRunnerFor('default', true)).toBe('acp');
-    expect(copilotRunnerFor(undefined, true)).toBe('acp');
-    expect(copilotRunnerFor('default', false)).toBeUndefined();
-    expect(copilotRunnerFor(undefined, false)).toBeUndefined();
   });
 });
 
-describe('the Replies view says what the launch does', () => {
-  test('for every channel and both Live replies states, the view resolves to the runner copilotRunnerFor names', () => {
-    for (const asked of [undefined, 'default', 'typed', 'protocol'] as const) {
-      for (const liveRepliesOn of [true, false]) {
-        const view = channelViewOf({
-          asked,
-          harnessKey: 'copilot',
-          displayName: 'GitHub Copilot',
-          protocol: COPILOT_PROTOCOL,
-          liveRepliesOn,
-        });
-        expect(view.resolved === 'protocol').toBe(copilotRunnerFor(asked, liveRepliesOn) === 'acp');
+describe("the Replies view says what the launch does (A703: the default stays Normal, which keeps Copilot's folder approval)", () => {
+  const view = (asked: 'default' | 'typed' | 'protocol' | undefined, liveRepliesOn = true) =>
+    channelViewOf({
+      asked,
+      harnessKey: 'copilot',
+      displayName: 'GitHub Copilot',
+      protocol: COPILOT_PROTOCOL,
+      liveRepliesOn,
+    });
+
+  test('unset or default is Normal on the launch AND in the view, Live replies on or off', () => {
+    for (const liveRepliesOn of [true, false])
+      for (const asked of [undefined, 'default'] as const) {
+        expect(copilotRunnerFor(asked, liveRepliesOn)).toBeUndefined();
+        const answer = view(asked, liveRepliesOn);
+        expect(answer.resolved).toBe('typed');
+        expect(answer.replies).toMatchObject({ control: 'choice', defaultsTo: 'typed' });
       }
-    }
+  });
+
+  test('an explicit Live is the protocol on the launch and in the view; typed stays the pane', () => {
+    expect(copilotRunnerFor('protocol', true)).toBe('acp');
+    expect(view('protocol').resolved).toBe('protocol');
+    expect(view('typed').resolved).toBe('typed');
+  });
+
+  test('the two routes say what each does about the folder approval, and that a change reaches new agents only', () => {
+    expect(view(undefined).replies).toMatchObject({
+      choiceNotes: {
+        protocol: "No folder approval prompt: Copilot's native one is skipped.",
+        typed: "Keeps Copilot's native folder approval.",
+      },
+      newAgentsOnly: true,
+    });
   });
 });
