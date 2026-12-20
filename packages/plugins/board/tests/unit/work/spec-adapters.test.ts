@@ -19,7 +19,7 @@ describe('AsksSpecAsks', () => {
     title: string;
     context: string;
     links: { tasks: string[]; artifacts: unknown[] };
-    rounds: { action: { options: { id: string }[]; recommended: string } }[];
+    rounds: { action: { type: string; options: { id: string }[]; recommended: string } }[];
   };
   type Raised = { input: { agenda: Agenda }; meta: { raiseKey?: string; requestId: string } };
   const view = () => {
