@@ -153,14 +153,6 @@ describe('Find', () => {
         expect(shifted, 'layout shift while loading nine pages').toBeLessThan(0.01);
         // The time is only reported: a wall-clock bound belongs to the realworld tier, not here.
         console.log(`find: nine pages of 50 rows in ${String(elapsed)} ms (${name})`);
-        // Rows the browser has not drawn are skipped: the page is not paying for 500 painted rows.
-        const skipped = await tab.evaluate(
-          () =>
-            [...document.querySelectorAll('[data-find-row]')].filter(
-              node => getComputedStyle(node).contentVisibility === 'auto',
-            ).length,
-        );
-        expect(skipped).toBe(500);
       } finally {
         await context.close();
       }

@@ -7,8 +7,9 @@
  *   update. Download opens the EXISTING review sheet (`SharedItemSheet`): nothing installs from the row itself.
  * - A late or failed list is one quiet line with its name; every other list's rows stay.
  * - First run, nothing found, still indexing and offline each have their own sentence and one next step.
- * - Fast with thousands of rows: pages of 50 with "Show more", rows the browser skips drawing while they are off screen
- *   (`content-visibility`), and a footer of fixed height so loading a page moves nothing.
+ * - Fast with thousands of rows: the engine answers a page of 50 at a time and "Show more" adds the next, so only what was asked for
+ *   is drawn, and a footer of fixed height means loading a page moves nothing. (`content-visibility` was tried and dropped: its
+ *   paint containment cuts a theme's shadow off at the row's edge.)
  *
  * Everything a list wrote is plain text here: a name, a line, a list's name and a note are only ever text nodes.
  */
@@ -51,11 +52,6 @@ import { DEFAULT_POLL_MS, useFind } from './use-find.ts';
 
 const GUTTER_CLASS = 'px-4 sm:px-5';
 const COLUMN_CLASS = 'w-full max-w-[720px]';
-/**
- * Rows off screen are skipped by the browser (`content-visibility` paints inside its own box), so each row keeps room around its
- * card for a theme's shadow, and the list gives it back with a negative margin: the card's edge stays on the column's edge.
- */
-const ROW_CLASS = '-mx-3 px-3 py-1 [content-visibility:auto] [contain-intrinsic-size:auto_92px]';
 /** The footer holds this height whatever it shows, so a page arriving never moves the list. */
 const FOOTER_CLASS = 'flex min-h-9 items-center';
 const SEARCH_DEBOUNCE_MS = 250;
@@ -294,11 +290,11 @@ export function FindPage({
                 <ul
                   ref={listRef}
                   aria-label={RESULTS_LABEL}
-                  className="m-0 flex list-none flex-col gap-0 p-0"
+                  className="m-0 flex list-none flex-col gap-xs p-0"
                   onKeyDown={walk}
                 >
                   {rows.map(row => (
-                    <li key={row.id} className={`min-w-0 ${ROW_CLASS}`} data-find-row={row.id}>
+                    <li key={row.id} className="min-w-0" data-find-row={row.id}>
                       <article className="kt-panel flex min-w-0 items-start gap-xs px-control-x py-2">
                         <div className="flex min-w-0 flex-1 flex-col gap-0.5">
                           <h2 className="m-0 break-words text-cell font-semibold text-fg">
