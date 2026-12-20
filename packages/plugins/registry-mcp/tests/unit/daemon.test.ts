@@ -76,7 +76,7 @@ describe('the MCP Registry plugin on the test host', () => {
     await h.runJob('read-lists');
 
     // Assert
-    expect(state).toEqual({ added: false });
+    expect(state).toEqual({ added: false, state: 'off', rows: 0 });
     expect(seen.lists.map(list => [list.id, list.name, list.active, list.entries.length])).toEqual([
       [MCP_REGISTRY_LIST_ID, 'MCP Registry', false, 0],
     ]);
@@ -93,7 +93,7 @@ describe('the MCP Registry plugin on the test host', () => {
     await h.runJob('read-lists');
 
     // Assert
-    expect([put.status, put.json()]).toEqual([200, { added: true }]);
+    expect([put.status, put.json()]).toEqual([200, { added: true, state: 'reading', rows: 0 }]);
     expect(seen.lists[0]).toMatchObject({ active: true });
     expect(seen.lists[0]?.entries).toEqual([
       {
@@ -124,8 +124,33 @@ describe('the MCP Registry plugin on the test host', () => {
     await restarted.request('PUT', '/v1/registry-mcp/added', { body: { added: false } });
 
     // Assert
-    expect(remembered).toEqual({ added: true });
-    expect((await restarted.request('GET', '/v1/registry-mcp')).json()).toEqual({ added: false });
+    expect(remembered).toMatchObject({ added: true });
+    expect((await restarted.request('GET', '/v1/registry-mcp')).json()).toEqual({
+      added: false,
+      state: 'off',
+      rows: 0,
+    });
+  });
+
+  test('says how far a read is, and taking it away forgets the rows and deletes the cache file at once', async () => {
+    // Arrange
+    const { host: h, seen } = await host();
+    await h.request('PUT', '/v1/registry-mcp/added', { body: { added: true } });
+    await h.runJob('read-lists');
+    const on = (await h.request('GET', '/v1/registry-mcp')).json<{ state: string; rows: number; readAt?: string }>();
+    const files = h.state('registry-mcp').files;
+    const kept = files.has(McpRegistryCacheFile.path);
+
+    // Act
+    const off = await h.request('PUT', '/v1/registry-mcp/added', { body: { added: false } });
+
+    // Assert
+    expect([on.state, on.rows, typeof on.readAt, kept]).toEqual(['on', 1, 'string', true]);
+    expect(off.json()).toEqual({ added: false, state: 'off', rows: 0 });
+    expect(files.has(McpRegistryCacheFile.path)).toBe(false);
+    expect(seen.lists[0]?.active).toBe(true);
+    await h.runJob('read-lists');
+    expect(seen.lists[0]?.active).toBe(false);
   });
 
   test('a ferret cannot add it, and a body that is not the switch is refused', async () => {
