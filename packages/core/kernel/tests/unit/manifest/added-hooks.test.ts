@@ -1,8 +1,30 @@
 import { describe, expect, test } from 'bun:test';
 import { AddedCommandSchema, AddedJobSchema, AddedToolSchema } from '../../../contract/added-commands.ts';
 import type { Manifest, ToolDecl } from '../../../manifest/types.ts';
+import { LayoutNodeSchema, type LayoutNode } from '../../../manifest/ui-hooks.ts';
 
 describe('added plugin manifest contract', () => {
+  test('layout views select a screen or panel, including nested splits', () => {
+    const tree = {
+      kind: 'split',
+      axis: 'row',
+      children: [
+        { node: { kind: 'view', plugin: 'standup', view: 'today', surface: 'screen' } },
+        { weight: 2, node: { kind: 'view', plugin: 'standup', view: 'notes', surface: 'panel' } },
+      ],
+    } as const satisfies LayoutNode;
+    expect(LayoutNodeSchema.parse(tree)).toEqual(tree);
+  });
+
+  test('layout views refuse a missing or unknown surface at any depth', () => {
+    const view = { kind: 'view', plugin: 'standup', view: 'today' };
+    for (const surface of [undefined, 'terminal', null]) {
+      const node = { ...view, surface };
+      expect(LayoutNodeSchema.safeParse(node).success).toBe(false);
+      expect(LayoutNodeSchema.safeParse({ kind: 'split', axis: 'column', children: [{ node }] }).success).toBe(false);
+    }
+  });
+
   test('declares tool input schema, recurring jobs and optional Linux limits as data', () => {
     const declarations = {
       jobs: [{ id: 'poll', everyMs: 1000 }],
