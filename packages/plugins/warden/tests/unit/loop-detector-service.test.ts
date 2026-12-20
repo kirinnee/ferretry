@@ -793,3 +793,23 @@ test('a relaunch during the transcript read cannot borrow the new launch for its
   await t.tick();
   expect(t.w.acts).toEqual([]);
 });
+
+test.each(['turn', 'success'] as const)(
+  'an obsolete loop context cannot close a newer quiet episode on %s',
+  async kind => {
+    const t = world();
+    await t.resumeRung();
+    const { cause: _episodeCause, ...quietEpisode } = t.w.state.recoveryEpisodes!.f!;
+    const { cause: _noteCause, ...quietNote } = t.w.state.recoveryNotes!.f!;
+    t.w.state = { ...t.w.state, recoveryEpisodes: { f: quietEpisode }, recoveryNotes: { f: quietNote } };
+    if (kind === 'turn') t.w.target = { ...t.w.target, turn: 2 };
+    else {
+      t.advance(1);
+      t.add(1, 'success');
+    }
+    await t.tick();
+    expect(t.w.state.toolLoops?.f).toBeUndefined();
+    expect(t.w.state.recoveryEpisodes?.f).toEqual(quietEpisode);
+    expect(t.w.state.recoveryNotes?.f).toEqual(quietNote);
+  },
+);

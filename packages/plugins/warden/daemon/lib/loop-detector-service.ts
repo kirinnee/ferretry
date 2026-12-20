@@ -226,6 +226,8 @@ export class WardenLoopDetector {
     this.blocked.delete(id);
   }
   private async clear(state: WardenRuntimeState, id: string, write: Write): Promise<void> {
+    const current = state.recoveryEpisodes?.[id] ?? state.recoveryNotes?.[id];
+    if (current !== undefined && current.cause !== 'loop') return await this.drop(state, id, write);
     const config = parseStoredWardenConfig(await this.ports.config()).config;
     const pass = await this.ports.ladder.run([{ sessionId: id, kind: 'answered' }], config, state, write);
     const closed = await this.ports.ladder.run([], config, pass.state, write);
