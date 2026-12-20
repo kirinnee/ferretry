@@ -13,6 +13,10 @@ import {
 
 /** The most ferrets one linked machine runs for its daemon. */
 export const HOST_FERRETS_MAX = 8;
+/** How many ended launches the daemon is told of; an older one it learns by asking the same start again. */
+const ENDED_TOLD = 200;
+/** How long a pane is asked to end before it is ended outright. */
+const PATIENCE_MS = 30_000;
 
 export interface LaunchEntry {
   readonly launch: number;
@@ -27,7 +31,8 @@ export interface LaunchEntry {
 
 /** Every ferret this machine was asked to start, kept across a restart of the host. */
 export interface LaunchLedger {
-  readonly all: () => Promise<Readonly<Record<string, LaunchEntry>>>;
+  /** By ferret, in the order last written: the oldest first. */
+  readonly all: () => Promise<ReadonlyMap<string, LaunchEntry>>;
   /** Resolves once it is on disk. */
   readonly put: (ferret: string, entry: LaunchEntry) => Promise<void>;
 }
@@ -53,6 +58,7 @@ export interface StartPorts {
   /** Absent: this host cannot start ferrets. */
   readonly runner?: HostRunner;
   readonly digest: (text: string) => string;
+  readonly nowMs: () => number;
   /** A line for this machine's owner: ids and names only. */
   readonly say: (line: string) => void;
 }
@@ -64,7 +70,7 @@ export interface Starts {
   stopAll(folders: readonly string[] | undefined, why: string): Promise<void>;
   /** At the host's start: settles what the last one left half done. Nothing is ever started again here. */
   reconcile(): Promise<void>;
-  /** What this machine holds, for the daemon to ask after a drop. */
+  /** What runs here and what ended lately, for the daemon to ask after a drop. */
   launches(): Promise<readonly { ferretId: string; launch: number; state: LaunchEntry['state'] }[]>;
 }
 
@@ -76,13 +82,16 @@ function queues() {
   const tails = new Map<string, Promise<unknown>>();
   return async <T>(key: string, work: () => Promise<T>): Promise<T> => {
     const next = (tails.get(key) ?? Promise.resolve()).then(work, work);
-    tails.set(
-      key,
-      next.then(
+    // The keys come from outside: one goes when its last work is done.
+    const settled: Promise<void> = next
+      .then(
         () => undefined,
         () => undefined,
-      ),
-    );
+      )
+      .then(() => {
+        if (tails.get(key) === settled) tails.delete(key);
+      });
+    tails.set(key, settled);
     return await next;
   };
 }
@@ -94,6 +103,11 @@ export function createStarts(ports: StartPorts): Starts {
   const inTurn = queues();
   /** Counting what runs and writing `starting` is one step for the whole machine. */
   const admission = queues();
+  /** Panes that would not end, by when they were first asked. */
+  const stubborn = new Map<string, number>();
+  /** `starting` written so far, and how many there were when nothing was found running: then there is nothing to read. */
+  let begun = 0;
+  let quietAt = -1;
 
   const answered = (entry: LaunchEntry): HostStartAnswerWire => {
     if (entry.state === 'running') return { answer: 'running' };
@@ -115,7 +129,7 @@ export function createStarts(ports: StartPorts): Starts {
   const startOne = async (request: HostStartRequest): Promise<HostStartAnswerWire> => {
     const id = request.ferretId;
     const digest = ports.digest(spelled(request));
-    const held = (await ports.ledger.all())[id];
+    const held = (await ports.ledger.all()).get(id);
     if (held !== undefined) {
       if (request.launch < held.launch) return refuse('a later start of this ferret was already asked');
       if (request.launch === held.launch)
@@ -129,22 +143,45 @@ export function createStarts(ports: StartPorts): Starts {
     if (runner === undefined) return { answer: 'not-available' };
     const entry = { launch: request.launch, digest, folder: request.folder } as const;
     const full = await admission('', async () => {
-      const running = Object.values(await ports.ledger.all()).filter(live).length;
+      const running = [...(await ports.ledger.all()).values()].filter(live).length;
       if (running >= HOST_FERRETS_MAX) return true;
-      await ports.ledger.put(id, { ...entry, state: 'starting' });
+      stubborn.delete(id);
+      try {
+        await ports.ledger.put(id, { ...entry, state: 'starting' });
+      } finally {
+        begun += 1;
+      }
       return false;
     });
     if (full) return refuse(`this machine already runs ${HOST_FERRETS_MAX} ferrets, the most it takes`);
+    // From here `starting` is on disk: whatever goes wrong, this machine cannot say that nothing runs.
+    try {
+      return await launch(request, folder.identity, runner, entry);
+    } catch {
+      ports.say(`start: ferret ${id}: this machine cannot tell how it ended`);
+      return { answer: 'unknown' };
+    }
+  };
+
+  /** The start itself, once `starting` is on disk. */
+  const launch = async (
+    request: HostStartRequest,
+    identity: string,
+    runner: HostRunner,
+    entry: Omit<LaunchEntry, 'state'>,
+  ): Promise<HostStartAnswerWire> => {
+    const id = request.ferretId;
     const fail = async (sentence: string): Promise<HostStartAnswerWire> => {
       // Whatever got as far as a pane is taken down; the entry stays `starting` if it would not go.
-      if (await runner.stop(id, 'now')) await ports.ledger.put(id, { ...entry, state: 'failed', sentence });
+      const gone = await runner.stop(id, 'now');
+      if (gone) await ports.ledger.put(id, { ...entry, state: 'failed', sentence });
       ports.say(`start failed: ferret ${id}: ${sentence}`);
-      return refuse(sentence);
+      return gone ? refuse(sentence) : { answer: 'unknown' };
     };
     // Again, just before the runner: the folder must still be the one that was checked.
     const again = await consented(request);
     if ('refused' in again) return await fail(again.refused);
-    if (again.identity !== folder.identity) return await fail(`another folder is at ${request.folder} now`);
+    if (again.identity !== identity) return await fail(`another folder is at ${request.folder} now`);
     let started: { readonly failed?: string };
     try {
       started = await runner.start(request, again.path);
@@ -160,12 +197,16 @@ export function createStarts(ports: StartPorts): Starts {
 
   /** Stops one ferret this machine holds; the caller has its turn. */
   const stopHeld = async (ferret: string, how: 'polite' | 'now'): Promise<HostControlAnswerWire> => {
-    const held = (await ports.ledger.all())[ferret];
+    const held = (await ports.ledger.all()).get(ferret);
     if (held === undefined) return refuse('this machine did not start that ferret');
-    if (!live(held)) return { answer: 'done' };
+    if (!live(held)) {
+      stubborn.delete(ferret);
+      return { answer: 'done' };
+    }
     if (ports.runner === undefined) return refuse('this host cannot stop ferrets: update it on that machine');
     if (!(await ports.runner.stop(ferret, how))) return refuse('it would not end; nothing was recorded as stopped');
     await ports.ledger.put(ferret, { ...held, state: 'stopped' });
+    stubborn.delete(ferret);
     ports.say(`stopped: ferret ${ferret}`);
     return { answer: 'done' };
   };
@@ -182,26 +223,40 @@ export function createStarts(ports: StartPorts): Starts {
       return await inTurn(parsed.data.ferretId, async () => await stopHeld(parsed.data.ferretId, parsed.data.how));
     },
     stopAll: async (folders, why) => {
+      if (quietAt === begun) return;
+      const seen = begun;
+      const all = [...(await ports.ledger.all())];
+      if (!all.some(([, entry]) => live(entry))) {
+        quietAt = seen;
+        return;
+      }
       // A start not yet written here is stopped by its own second look at consent, just before the runner.
-      const wanted = Object.entries(await ports.ledger.all()).filter(
-        ([, entry]) => folders === undefined || folders.includes(entry.folder),
-      );
+      const wanted = all.filter(([, entry]) => folders === undefined || folders.includes(entry.folder));
       await Promise.all(
         wanted.map(async ([ferret]) =>
           inTurn(ferret, async () => {
-            const held = (await ports.ledger.all())[ferret];
+            const held = (await ports.ledger.all()).get(ferret);
             if (held === undefined || !live(held)) return;
-            ports.say(`stopping ferret ${ferret}: ${why}`);
-            const done = await stopHeld(ferret, 'polite');
-            if (done.answer === 'refused') ports.say(`ferret ${ferret} was NOT stopped: ${done.reason}`);
+            const since = stubborn.get(ferret);
+            if (since === undefined) ports.say(`stopping ferret ${ferret}: ${why}`);
+            const how = since !== undefined && ports.nowMs() - since >= PATIENCE_MS ? 'now' : 'polite';
+            const done = await stopHeld(ferret, how);
+            // Said once per ferret: this is asked each second.
+            if (done.answer === 'refused' && since === undefined) {
+              stubborn.set(ferret, ports.nowMs());
+              ports.say(`ferret ${ferret} was NOT stopped: ${done.reason}`);
+            }
           }),
         ),
       );
     },
     reconcile: async () => {
-      for (const [ferret, held] of Object.entries(await ports.ledger.all())) {
-        if (!live(held)) continue;
+      for (const [ferret, seen] of await ports.ledger.all()) {
+        if (!live(seen)) continue;
         await inTurn(ferret, async () => {
+          // Read again in the turn: a stop or a newer start may have come first.
+          const held = (await ports.ledger.all()).get(ferret);
+          if (held === undefined || held.launch !== seen.launch || held.state !== seen.state) return;
           if (held.state === 'starting') {
             if (ports.runner !== undefined && !(await ports.runner.stop(ferret, 'now'))) return;
             const sentence = 'the host restarted during the start';
@@ -211,11 +266,12 @@ export function createStarts(ports: StartPorts): Starts {
         });
       }
     },
-    launches: async () =>
-      Object.entries(await ports.ledger.all()).map(([ferretId, entry]) => ({
-        ferretId,
-        launch: entry.launch,
-        state: entry.state,
-      })),
+    launches: async () => {
+      const all = [...(await ports.ledger.all())];
+      const newest = new Set(all.filter(([, entry]) => !live(entry)).slice(-ENDED_TOLD));
+      return all
+        .filter(item => live(item[1]) || newest.has(item))
+        .map(([ferretId, entry]) => ({ ferretId, launch: entry.launch, state: entry.state }));
+    },
   };
 }

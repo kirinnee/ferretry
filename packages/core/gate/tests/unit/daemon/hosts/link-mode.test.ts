@@ -67,6 +67,17 @@ describe('the link session mode', () => {
     expect(await mode.gone?.(proof({ linkId: 'host-1' }))).toBe(true);
   });
 
+  test('says nothing is gone when no list was ever saved: a lost file revokes nobody', async () => {
+    const subject = world(undefined);
+    const mode = linkMode(subject.registry);
+    expect(await subject.registry.list()).toEqual([]);
+    expect(await mode.gone?.(proof({ linkId: 'host-9' }))).toBe(false);
+    // Once one is saved here, the list is the daemon's own word again.
+    await subject.registry.enroll({ name: 'box', key: keyN(1) });
+    await subject.registry.revoke('host-1', { kind: 'host' });
+    expect(await mode.gone?.(proof({ linkId: 'host-1' }))).toBe(true);
+  });
+
   test('says nothing is gone while the records cannot be read', async () => {
     const subject = world();
     subject.failReads = true;

@@ -61,7 +61,8 @@ export function withStarts(host: Served, deps: LinkedDeps): LinkedStarts {
       'tails.resume': async body => {
         const held = await (host.handlers['tails.resume'] as NonNullable<(typeof host.handlers)[string]>)(body);
         if (!held.ok) return held;
-        const launches = await deps.starts.launches().catch(() => []);
+        // `null`: the ledger could not be read, which is not the same as nothing running here.
+        const launches = await deps.starts.launches().catch(() => null);
         return { ok: true, value: { ...(held.value as Record<string, unknown>), launches } as unknown as BusPayload };
       },
     },

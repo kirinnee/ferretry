@@ -19,7 +19,7 @@ function folder() {
 }
 
 describe('the paired hosts on the kernel state', () => {
-  test('a folder with no file has no hosts, and what is written is read back', async () => {
+  test('a folder with no file says no list was ever saved, and what is written is read back', async () => {
     // Arrange
     const disk = folder();
     const subject = new StateHostStore(disk.port);
@@ -30,7 +30,7 @@ describe('the paired hosts on the kernel state', () => {
     const after = await new StateHostStore(disk.port).read();
 
     // Assert
-    expect(before).toEqual([]);
+    expect(before).toBeUndefined();
     expect(after).toEqual([host]);
   });
 

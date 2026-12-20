@@ -4361,7 +4361,9 @@ live link whose host is revoked, end with `4406`, sealed the same way. A Tail ho
 no other: a setting switched off, or a daemon rolled back to a version with no link service, must not end anyone's work.
 A host that sees `4406` twice, ten minutes apart, with no accepted link between, stops them. A daemon from before this code
 says `4403` to a revoked host, and its ferrets keep running there until `fyd tails deny --stop` is typed on that machine.
-An unknown `linkId` learns from the code that there is no record of it, and nothing else; ids are random.
+An unknown `linkId` learns from the code that there is no record of it, and nothing else; ids are random. A daemon that
+never saved a list of hosts, or lost the file, says `4403`. One put back from an older copy of its state, without the host
+in it, says `4406` truthfully, and the ferrets there end after ten minutes.
 An accepted link is answered, inside the channel:
 
 ```json

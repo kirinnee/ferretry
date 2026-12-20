@@ -20,6 +20,7 @@ export const ENDED_KEPT = 4_096;
 const PAGE = 200;
 
 interface Row {
+  readonly seq: number;
   readonly ferret: string;
   readonly launch: number;
   readonly digest: string;
@@ -41,18 +42,19 @@ export interface LedgerDb {
 export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
   return {
     all: async () => {
-      const all: Record<string, LaunchEntry> = {};
-      for (let after = ''; ; ) {
+      const all = new Map<string, LaunchEntry>();
+      for (let after = 0; ; ) {
         const read = await db.page(
-          'SELECT ferret, launch, digest, state, folder, sentence FROM launches WHERE ferret > ? ORDER BY ferret LIMIT ?',
+          'SELECT seq, ferret, launch, digest, state, folder, sentence FROM launches WHERE seq > ? ORDER BY seq LIMIT ?',
           [after, PAGE],
         );
         if (!read.ok) throw new Error('the launch ledger could not be read');
         const rows = read.value as readonly Row[];
-        for (const { ferret, sentence, ...row } of rows) all[ferret] = sentence === null ? row : { ...row, sentence };
+        for (const { seq: _seq, ferret, sentence, ...row } of rows)
+          all.set(ferret, sentence === null ? row : { ...row, sentence });
         const last = rows.at(-1);
         if (rows.length < PAGE || last === undefined) return all;
-        after = last.ferret;
+        after = last.seq;
       }
     },
     put: async (ferret, entry) => {

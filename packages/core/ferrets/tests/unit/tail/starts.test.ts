@@ -32,6 +32,9 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
     stuck: false,
     folder: options.folder ?? (() => WORK),
     hold: undefined as Promise<void> | undefined,
+    now: 1_000_000,
+    reads: 0,
+    putFails: undefined as LaunchEntry['state'] | undefined,
   };
   const runner: HostRunner = {
     start: async (asked, folder) => {
@@ -52,9 +55,15 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
   };
   const ports: StartPorts = {
     ledger: {
-      all: async () => ({ ...held }),
+      // As the real one: in the order written, a ferret written again last.
+      all: async () => {
+        state.reads += 1;
+        return new Map(Object.entries(held));
+      },
       put: async (ferret, entry) => {
+        if (state.putFails === entry.state) throw new Error('disk full');
         did.push(`ledger ${ferret} ${entry.state}`);
+        delete held[ferret];
         held[ferret] = entry;
       },
     },
@@ -62,6 +71,7 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
     signedIn: async () => options.signedIn ?? true,
     ...(options.runner === false ? {} : { runner }),
     digest: text => String(Bun.hash(text)),
+    nowMs: () => state.now,
     say: line => void did.push(`say ${line}`),
   };
   return { starts: createStarts(ports), did, held, running, state, ports };
@@ -232,9 +242,19 @@ describe('a start happens once', () => {
     const { starts, state } = machine();
     state.startFails = 'no tmux';
     state.stuck = true;
-    expect(await starts.start(request())).toEqual({ answer: 'refused', reason: 'no tmux' });
+    expect(await starts.start(request())).toEqual({ answer: 'unknown' });
     expect(await starts.start(request())).toEqual({ answer: 'unknown' });
   });
+
+  test.each(['running', 'failed'] as const)(
+    'once `starting` is on disk, a ledger that cannot write `%s` answers unknown, never refused',
+    async state_ => {
+      const { starts, state } = machine();
+      state.putFails = state_;
+      if (state_ === 'failed') state.startFails = 'no tmux';
+      expect(await starts.start(request())).toEqual({ answer: 'unknown' });
+    },
+  );
 });
 
 describe('stopping', () => {
@@ -328,7 +348,85 @@ describe('after the host restarts', () => {
   });
 });
 
+describe('what the daemon is told this machine holds', () => {
+  test('every live launch, and only the newest 200 ended ones', async () => {
+    const world = machine();
+    world.held.live = { launch: 1, digest: 'd', state: 'running', folder: 'work' };
+    for (let at = 0; at < 205; at += 1)
+      world.held[`ended-${at}`] = { launch: 1, digest: 'd', state: 'stopped', folder: 'work' };
+    const told = (await world.starts.launches()).map(entry => entry.ferretId);
+    expect(told).toHaveLength(201);
+    expect(told).toContain('live');
+    expect(told).not.toContain('ended-4');
+    expect(told).toContain('ended-5');
+    expect(told).toContain('ended-204');
+  });
+});
+
+describe('what is to be stopped, asked each second', () => {
+  const lines = (did: string[], part: string) => did.filter(line => line.includes(part)).length;
+
+  test('a pane that will not end is said once, and after 30 s is ended outright', async () => {
+    const { starts, state, did, running } = machine();
+    await starts.start(request());
+    state.stuck = true;
+    for (let second = 0; second < 40; second += 1) {
+      await starts.stopAll(undefined, 'revoked');
+      state.now += 1_000;
+    }
+    expect(lines(did, 'stopping ferret f1')).toBe(1);
+    expect(lines(did, 'f1 was NOT stopped')).toBe(1);
+    expect(lines(did, 'stop f1 polite')).toBe(30);
+    expect(lines(did, 'stop f1 now')).toBe(10);
+    state.stuck = false;
+    await starts.stopAll(undefined, 'revoked');
+    expect(running.size).toBe(0);
+  });
+
+  test('a stop that fails after the ferret started again is said again, and starts politely', async () => {
+    const { starts, state, did } = machine();
+    await starts.start(request());
+    state.stuck = true;
+    await starts.stopAll(undefined, 'revoked');
+    state.now += 60_000;
+    state.stuck = false;
+    await starts.stopAll(undefined, 'revoked');
+    await starts.start(request({ launch: 2 }));
+    state.stuck = true;
+    await starts.stopAll(undefined, 'revoked');
+    expect(did.filter(line => line.startsWith('stop ')).at(-1)).toBe('stop f1 polite');
+    expect(lines(did, 'f1 was NOT stopped')).toBe(2);
+  });
+
+  test('with nothing running, the ledger is read once and not again until something starts', async () => {
+    const { starts, state } = machine();
+    await starts.stopAll(['work'], 'taken back');
+    const read = state.reads;
+    await starts.stopAll(['work'], 'taken back');
+    await starts.stopAll(undefined, 'revoked');
+    expect(state.reads).toBe(read);
+    await starts.start(request());
+    await starts.stopAll(['work'], 'taken back');
+    expect(state.reads).toBeGreaterThan(read);
+  });
+});
+
 describe('one ferret, one thing at a time', () => {
+  test('a restart settles only the launch it saw: a newer one started meanwhile is left alone', async () => {
+    const world = machine();
+    world.held.f1 = { launch: 1, digest: 'd', state: 'starting', folder: 'work' };
+    const stopped = world.starts.stop({ ferretId: 'f1', how: 'now' });
+    const again = world.starts.start(request({ launch: 2 }));
+    const settled = world.starts.reconcile();
+    expect(await Promise.all([stopped, again, settled])).toEqual([
+      { answer: 'done' },
+      { answer: 'running' },
+      undefined,
+    ]);
+    expect(world.held.f1).toMatchObject({ launch: 2, state: 'running' });
+    expect(world.running.has('f1')).toBe(true);
+  });
+
   test('a ledger that fails once fails that act and not the next', async () => {
     const world = machine();
     const put = world.ports.ledger.put;

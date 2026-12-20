@@ -22,8 +22,9 @@ export interface World {
 }
 
 /** The registry over an in-memory store, with every audit row kept and every failure switchable. */
-export function world(initial: readonly LinkedHost[] = []): World {
-  let stored = initial;
+export function world(...initial: [(readonly LinkedHost[] | undefined)?]): World {
+  // No argument is a list saved empty; `world(undefined)` is no list ever saved.
+  let stored: readonly LinkedHost[] | undefined = initial.length === 0 ? [] : initial[0];
   let ids = 0;
   const state: World = {
     audit: [],
@@ -32,7 +33,7 @@ export function world(initial: readonly LinkedHost[] = []): World {
     failReads: false,
     failAudit: false,
     clockMs: Date.parse(NOW),
-    saved: () => stored,
+    saved: () => stored ?? [],
     registry: undefined as never,
   };
   const store: HostStore = {

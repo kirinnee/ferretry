@@ -40,17 +40,18 @@ describe('the launch ledger', () => {
   test('is empty before anything, keeps the last write of each ferret in a 0600 file, across an open', async () => {
     const first = database();
     const ledger = launchLedger(first, SELF_CALLER);
-    expect(await ledger.all()).toEqual({});
+    expect(await ledger.all()).toEqual(new Map());
     await ledger.put('a', entry('starting'));
     await ledger.put('b', { ...entry('failed'), sentence: 'no runner' });
     await ledger.put('a', entry('running'));
     await ledger.put('a', entry('running'));
     first.close();
     open = [];
-    expect(await launchLedger(database(), SELF_CALLER).all()).toEqual({
-      a: entry('running'),
-      b: { ...entry('failed'), sentence: 'no runner' },
-    });
+    // The one written last comes last.
+    expect([...(await launchLedger(database(), SELF_CALLER).all())]).toEqual([
+      ['b', { ...entry('failed'), sentence: 'no runner' }],
+      ['a', entry('running')],
+    ]);
     expect((await stat(join(folder, LAUNCH_LEDGER_FILE))).mode & 0o777).toBe(0o600);
   });
 
@@ -59,10 +60,10 @@ describe('the launch ledger', () => {
     await ledger.put('live', entry('running'));
     for (let index = 0; index <= ENDED_KEPT; index += 1) await ledger.put(`ended-${String(index)}`, entry('stopped'));
     const all = await ledger.all();
-    expect(Object.keys(all)).toHaveLength(ENDED_KEPT + 1);
-    expect(all.live).toEqual(entry('running'));
-    expect(all['ended-0']).toBeUndefined();
-    expect(all[`ended-${String(ENDED_KEPT)}`]).toEqual(entry('stopped'));
+    expect(all.size).toBe(ENDED_KEPT + 1);
+    expect(all.get('live')).toEqual(entry('running'));
+    expect(all.get('ended-0')).toBeUndefined();
+    expect([...all.keys()].at(-1)).toBe(`ended-${String(ENDED_KEPT)}`);
   });
 
   test('fails, never answering empty, when the database gives no rows', async () => {

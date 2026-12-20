@@ -13,7 +13,8 @@ import {
 
 /** Where the paired hosts are kept: read whole, replaced whole (the file is at most {@link HOSTS_MAX} short records). */
 export interface HostStore {
-  read(): Promise<readonly LinkedHost[]>;
+  /** `undefined` when no list was ever saved. */
+  read(): Promise<readonly LinkedHost[] | undefined>;
   /** Replaces the list; rejects when it could not be saved, and then nothing changed. */
   write(hosts: readonly LinkedHost[]): Promise<void>;
 }
@@ -55,6 +56,8 @@ export type RevokeOutcome = 'revoked' | 'unknown';
 export class HostRegistry {
   #hosts: Map<string, LinkedHost> | undefined;
   #loading: Promise<Map<string, LinkedHost>> | undefined;
+  /** Whether a list was ever saved: without one an unknown id proves nothing, so a lost file revokes nobody. */
+  #filed = false;
   /** Serialises writes so two pairings cannot both pass the bound or the key check. */
   #queue: Promise<unknown> = Promise.resolve();
   readonly #open = new Map<string, OpenLink>();
@@ -65,13 +68,23 @@ export class HostRegistry {
   async #table(): Promise<Map<string, LinkedHost>> {
     if (this.#hosts !== undefined) return this.#hosts;
     this.#loading ??= this.deps.store.read().then(
-      hosts => (this.#hosts = new Map(hosts.map(host => [host.id, host]))),
+      hosts => {
+        this.#filed = hosts !== undefined;
+        const table = new Map((hosts ?? []).map(host => [host.id, host]));
+        this.#hosts = table;
+        return table;
+      },
       (error: unknown) => {
         this.#loading = undefined;
         throw error;
       },
     );
     return await this.#loading;
+  }
+
+  async #save(hosts: readonly LinkedHost[]): Promise<void> {
+    await this.deps.store.write(hosts);
+    this.#filed = true;
   }
 
   /** Runs `change` after every earlier change, so a check and its write are one step. */
@@ -91,10 +104,10 @@ export class HostRegistry {
     return host === undefined ? undefined : { holder: host.id as HolderId, key: host.key };
   }
 
-  /** Whether the records were read and hold no such host: revoked, or never paired. A list that cannot be read says no. */
+  /** Whether a saved list was read and holds no such host: revoked, or never paired. No list, or one unreadable, says no. */
   async isGone(id: string): Promise<boolean> {
     const table = await this.#table().catch(() => undefined);
-    return table !== undefined && !table.has(id);
+    return table !== undefined && this.#filed && !table.has(id);
   }
 
   async isLive(id: string): Promise<boolean> {
@@ -123,7 +136,7 @@ export class HostRegistry {
       local: input.local === true,
     };
     try {
-      await this.deps.store.write([...table.values(), host]);
+      await this.#save([...table.values(), host]);
     } catch {
       return { ok: false, refusal: 'not-saved' };
     }
@@ -163,7 +176,7 @@ export class HostRegistry {
     const host = table.get(id);
     if (host === undefined) return 'unknown';
     const rest = [...table.values()].filter(other => other.id !== id);
-    await this.deps.store.write(rest);
+    await this.#save(rest);
     table.delete(id);
     for (const link of [...this.#open.values()]) if (link.host === id) link.watch.revoked();
     await this.#record('host.revoked', by, host.name, { host: host.id });
@@ -205,7 +218,7 @@ export class HostRegistry {
       const next: LinkedHost = { ...host, lastLinkedAt: this.deps.clock.now() };
       const all = [...table.values()].map(other => (other.id === id ? next : other));
       // A write that fails only loses the "last linked" time; the link and its log row stand.
-      await this.deps.store.write(all).then(
+      await this.#save(all).then(
         () => table.set(id, next),
         () => undefined,
       );

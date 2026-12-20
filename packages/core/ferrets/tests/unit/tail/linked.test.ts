@@ -91,7 +91,8 @@ describe('what a linked machine’s Tail host serves beside its own', () => {
     expect(await call('tails.start', {})).toEqual(refused);
     expect(await call('tails.stop', {})).toEqual(refused);
     expect(said).toHaveLength(2);
-    expect(await call('tails.resume', null)).toEqual({ ok: true, value: { taps: [], launches: [] } });
+    // Not an empty list: that would say nothing runs here.
+    expect(await call('tails.resume', null)).toEqual({ ok: true, value: { taps: [], launches: null } });
   });
 
   test('`tails.resume` also lists what this machine was asked to start', async () => {

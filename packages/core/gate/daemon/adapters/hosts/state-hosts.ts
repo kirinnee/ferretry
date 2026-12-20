@@ -9,10 +9,10 @@ import type { HostStore } from '../../lib/hosts/registry.ts';
 export class StateHostStore implements HostStore {
   constructor(private readonly state: StatePort) {}
 
-  async read(): Promise<readonly LinkedHost[]> {
+  async read(): Promise<readonly LinkedHost[] | undefined> {
     const read = await this.state.read(HostsFile);
     if (!read.ok) throw new Error(read.error.sentence);
-    return read.value?.hosts ?? [];
+    return read.value?.hosts;
   }
 
   async write(hosts: readonly LinkedHost[]): Promise<void> {

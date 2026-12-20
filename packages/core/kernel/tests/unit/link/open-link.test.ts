@@ -254,3 +254,28 @@ describe('a link the daemon ends as revoked', () => {
     expect(revoked).toBe(0);
   });
 });
+
+describe('a listener that was taken back', () => {
+  test('hears no more bytes, wake-ups or closes', async () => {
+    // Arrange
+    const client = new StubClient();
+    const pending = openHostLink(client, signer(), 'app');
+    await settle();
+    client.say(enc(OPENED));
+    const opened = await pending;
+    if (!opened.ok) throw new Error('not opened');
+    const heard: string[] = [];
+
+    // Act
+    opened.link.onData(() => heard.push('data'))();
+    opened.link.onWritable(() => heard.push('writable'))();
+    opened.link.onClose(() => heard.push('closed'))();
+    client.say(enc({ t: 'data', bytes: 'aGk' }));
+    client.end();
+    opened.link.onClose(() => heard.push('late'))();
+    await settle();
+
+    // Assert
+    expect(heard).toEqual(['late']);
+  });
+});

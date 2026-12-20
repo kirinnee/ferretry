@@ -99,6 +99,7 @@ const program: HostedProgramFactory = {
                 (await context.offer?.())?.logins.some(login => login.harness === harness && login.signedIn) === true,
               digest: text => createHash('sha256').update(text, 'utf8').digest('hex'),
               say: context.say,
+              nowMs: () => context.clock.nowMs(),
             }),
             stops: consent.stops,
             clock: context.clock,
