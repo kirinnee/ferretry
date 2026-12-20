@@ -52,9 +52,15 @@ export async function kernelTrash(input: {
       rootIdentity === undefined
         ? fail('the work folder cannot be identified')
         : { device: rootIdentity.dev, inode: rootIdentity.ino };
-    const git = new KernelGitRunner(input.spawn, { killOnOutputLimit: true });
     const pin = held;
     const checked = checkout;
+    const git = new KernelGitRunner(
+      {
+        runBytes: async (program, args, options) =>
+          await input.spawn.runBytes(program, args, { ...options, cwd: pin.policyCwd }),
+      },
+      { killOnOutputLimit: true },
+    );
     const prefix = relative(managed.path, folder);
     const run = async (args: readonly string[]) => {
       await input.current();
@@ -161,12 +167,13 @@ export async function kernelTrash(input: {
         const identity = (await root.fileIdentity(at(path))) ?? fail('the source changed');
         const target = `${TRASH_FOLDER}/${batch}/${path}`;
         await root.makeDirectory(at(dirname(target)));
-        if (root.trashRename === undefined)
+        const trashMove =
+          root.trashRename ??
           fail(
             'Atomic trash moves are unavailable here. Use mv <path> somewhere inside the work folder, or ask your lead.',
           );
         try {
-          await root.trashRename(at(path), at(target), identity, async () => {
+          await trashMove(at(path), at(target), identity, async () => {
             if ((await inspect(path)) !== proof) fail('the source changed after it was checked');
             await trashFolder();
             await parents(target);
