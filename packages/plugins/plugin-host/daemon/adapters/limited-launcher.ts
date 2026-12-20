@@ -1,4 +1,4 @@
-import type { SpawnPort } from '@ferretry/kernel/contract';
+import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
 import type { PluginChannel } from '../lib/channel.ts';
 import { limitedPluginArgs, PLUGIN_RUNTIME_FOLDERS, type PluginLimits } from '../lib/os-limits.ts';
 import type { LaunchSpec, Launcher } from '../lib/supervisor.ts';
@@ -22,11 +22,13 @@ export class LimitedPluginLauncher implements Launcher {
     private readonly spawn: SpawnPort,
     private readonly programs: Pick<RuntimePrograms, 'paths'>,
     private readonly host: LimitsHost,
+    private readonly clock: Pick<Clock, 'after'>,
+    private readonly bubblewrap?: string,
   ) {}
 
-  async start(spec: LaunchSpec): Promise<PluginChannel> {
+  async start(spec: LaunchSpec, authorize: () => Promise<Uint8Array>): Promise<PluginChannel> {
     const limits: PluginLimits | undefined = spec.limits;
-    if (limits === undefined) return await this.ordinary.start(spec);
+    if (limits === undefined) return await this.ordinary.start(spec, authorize);
     if (this.host.platform() !== 'linux')
       throw new Error('plugin OS limits require Linux cgroups and namespaces on this machine');
     if (!(await this.host.memoryController())) throw new Error('plugin OS limits need the cgroup v2 memory controller');
@@ -50,8 +52,18 @@ export class LimitedPluginLauncher implements Launcher {
       path: this.host.path(),
       files: [executable, child, spec.entry],
       folderSources,
+      bubblewrap: this.bubblewrap,
     });
     // The kernel gives systemd-run only its base and the two user-manager address names. The scope runs env -i.
-    return new StdioChannel(this.spawn.start('systemd-run', args, { cwd: spec.cwd, ownGroup: true }));
+    const bytes = await authorize();
+    const handle = this.spawn.start('systemd-run', args, { cwd: spec.cwd, ownGroup: true });
+    const channel = new StdioChannel(handle, this.clock);
+    try {
+      handle.write(`${JSON.stringify({ source: Buffer.from(bytes).toString('base64') })}\n`);
+      return channel;
+    } catch (error) {
+      channel.close();
+      throw error;
+    }
   }
 }

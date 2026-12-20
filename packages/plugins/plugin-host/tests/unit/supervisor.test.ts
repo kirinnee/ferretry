@@ -8,6 +8,7 @@ const spec = (hash: string, version = '1.0.0') => ({
   hash,
   entry: `/approved/standup/${hash}.daemon.js`,
   cwd: `/approved/standup/${hash}` as never,
+  load: async () => new Uint8Array(),
 });
 const request = { method: 'GET', path: '/v1/standup/x', query: '', headers: {} } as const;
 
@@ -48,6 +49,28 @@ describe('the supervisor', () => {
 
   test('a request for a plugin that is not running fails with a name for it', async () => {
     await expect(build().supervisor.request('standup', request)).rejects.toBeInstanceOf(NotRunningError);
+  });
+
+  test('requests bind the admitted hash and recheck the child after durable approval returns', async () => {
+    const { supervisor, launcher } = build();
+    let release!: (allowed: boolean) => void;
+    await supervisor.activate({
+      ...spec('a'),
+      approved: () =>
+        new Promise(resolve => {
+          release = resolve;
+        }),
+    });
+    await expect(supervisor.request('standup', request, 'wrong')).rejects.toThrow('changed while the request');
+    const denied = supervisor.request('standup', request, 'a');
+    release(false);
+    await expect(denied).rejects.toThrow('no longer approved');
+    const stale = supervisor.request('standup', request, 'a');
+    await supervisor.activate(spec('b'));
+    release(true);
+    await expect(stale).rejects.toThrow('changed while approval');
+    expect(launcher.started.every(start => start.channel.sent.every(m => m.t !== 'req'))).toBe(true);
+    await supervisor.stopAll();
   });
 
   test('activating the version already running starts nothing', async () => {
@@ -153,6 +176,21 @@ describe('the supervisor', () => {
     expect(supervisor.status('standup').running?.hash).toBe('a');
   });
 
+  test('a candidate ending in the same turn as ready is refused', async () => {
+    const { supervisor, launcher } = build();
+    launcher.plan.push(channel => {
+      channel.autoReady = false;
+    });
+    const starting = supervisor.activate(spec('a'));
+    await settle();
+    launcher.started[0]!.channel.emit({ t: 'ready' });
+    launcher.started[0]!.channel.end('ended beside ready');
+    await starting;
+    expect(supervisor.status('standup').error).toContain('ended as it became ready');
+    expect(supervisor.status('standup').running).toBeUndefined();
+    await supervisor.stopAll();
+  });
+
   test('stop ends it, forgets it and cancels a restart that was waiting', async () => {
     const { supervisor, launcher, clock } = build();
     await supervisor.activate(spec('a'));
@@ -176,5 +214,85 @@ describe('the supervisor', () => {
     await settle();
     expect(supervisor.status('standup').crashes).toBe(0);
     expect(supervisor.status('standup').running?.hash).toBe('b');
+  });
+
+  test.each(['switch', 'stop'] as const)('a retry queued behind readiness cannot undo a %s', async action => {
+    const { supervisor, launcher, clock } = build();
+    await supervisor.activate(spec('a'));
+    launcher.plan.push(channel => {
+      channel.autoReady = false;
+    });
+    const switching = supervisor.activate(spec('b'));
+    await settle();
+    launcher.started[0]!.channel.end('old leader crashed during replacement');
+    await settle();
+    // The retry enters the queue while b is still waiting to become ready.
+    clock.tick(1000);
+    await settle();
+    const stopping = action === 'stop' ? supervisor.stop('standup') : undefined;
+    launcher.started[1]!.channel.emit({ t: 'ready' });
+    await switching;
+    await stopping;
+    await settle();
+    expect(launcher.started.map(start => start.spec.hash)).toEqual(['a', 'b']);
+    expect(supervisor.status('standup').running?.hash).toBe(action === 'switch' ? 'b' : undefined);
+    await supervisor.stopAll();
+    expect(
+      launcher.started
+        .slice(1)
+        .every(start => start.channel.closedByHost || start.channel.sent.some(m => m.t === 'stop')),
+    ).toBe(true);
+  });
+
+  test('a stop invalidates a retry already queued behind the previous child draining', async () => {
+    const { supervisor, launcher, clock } = build();
+    launcher.plan.push(channel => {
+      channel.autoStop = false;
+    });
+    await supervisor.activate(spec('a'));
+    const switching = supervisor.activate(spec('b'));
+    await settle();
+    launcher.started[1]!.channel.end('new child crashed while the old one drains');
+    await settle();
+    clock.tick(1000);
+    await settle();
+    const stopping = supervisor.stop('standup');
+    launcher.started[0]!.channel.end('old child finished');
+    await switching;
+    await stopping;
+    await settle();
+    expect(launcher.started.map(start => start.spec.hash)).toEqual(['a', 'b']);
+    expect(supervisor.status('standup')).toEqual({ crashes: 0 });
+  });
+
+  test('an activation queued after a stop uses the slot without reviving any older retry', async () => {
+    const { supervisor, launcher } = build();
+    await supervisor.activate(spec('a'));
+    const stopping = supervisor.stop('standup');
+    const starting = supervisor.activate(spec('b'));
+    await stopping;
+    await starting;
+    expect(supervisor.status('standup').running?.hash).toBe('b');
+    expect(launcher.started.map(start => start.spec.hash)).toEqual(['a', 'b']);
+    await supervisor.stopAll();
+  });
+
+  test('cancelling a launch while its durable gate awaits never starts the superseded executable', async () => {
+    const { supervisor, launcher } = build();
+    let release!: (bytes: Uint8Array) => void;
+    const starting = supervisor.activate({
+      ...spec('a'),
+      load: () =>
+        new Promise(resolve => {
+          release = resolve;
+        }),
+    });
+    await settle();
+    const stopping = supervisor.stop('standup');
+    release(new Uint8Array());
+    await starting;
+    await stopping;
+    expect(launcher.started).toHaveLength(0);
+    expect(supervisor.status('standup')).toEqual({ crashes: 0 });
   });
 });

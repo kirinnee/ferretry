@@ -16,6 +16,7 @@ const spec: LaunchSpec = {
   version: '1.0.0',
   cwd: '/approved/standup/source' as never,
   entry: `/approved/standup/${'a'.repeat(64)}.daemon.js`,
+  load: async () => new Uint8Array(),
   limits: { memoryMiB: 128, folders: [] },
 };
 
@@ -84,6 +85,7 @@ function fixture() {
       spawn,
       { paths: async () => ({ child: '/runtime/child.mjs' }) },
       facts,
+      new TestClock(),
     );
   return {
     host,
@@ -109,14 +111,20 @@ describe('optional OS-limited process adapter', () => {
     try {
       const { root } = await diskRoot(parent);
       const programs = new RuntimePrograms(root);
-      const ordinary = new BunLauncher(f.spawn, programs);
-      const launcher = new LimitedPluginLauncher(ordinary, f.spawn, programs, {
-        ...f.host,
-        platform: () => {
-          throw new Error('off reads no host facts');
+      const ordinary = new BunLauncher(f.spawn, programs, new TestClock());
+      const launcher = new LimitedPluginLauncher(
+        ordinary,
+        f.spawn,
+        programs,
+        {
+          ...f.host,
+          platform: () => {
+            throw new Error('off reads no host facts');
+          },
         },
-      });
-      const channel = await launcher.start({ ...spec, limits: undefined });
+        new TestClock(),
+      );
+      const channel = await launcher.start({ ...spec, limits: undefined }, spec.load);
       const { child } = await programs.paths();
       expect(f.started).toEqual([
         {
@@ -141,29 +149,31 @@ describe('optional OS-limited process adapter', () => {
         throw new Error('off reads no host facts');
       },
     };
-    expect(await f.build(host).start({ ...spec, limits: undefined })).toBe(f.ordinary);
+    expect(await f.build(host).start({ ...spec, limits: undefined }, spec.load)).toBe(f.ordinary);
     expect(f.started).toEqual([]);
     f.child.kill();
   });
 
   test('requested unsupported platform or a missing Bun refuses before anything starts', async () => {
     const f = fixture();
-    await expect(f.build({ ...f.host, platform: () => 'darwin' }).start(spec)).rejects.toThrow('require Linux');
-    await expect(f.build({ ...f.host, executable: async () => undefined }).start(spec)).rejects.toThrow(
+    await expect(f.build({ ...f.host, platform: () => 'darwin' }).start(spec, spec.load)).rejects.toThrow(
+      'require Linux',
+    );
+    await expect(f.build({ ...f.host, executable: async () => undefined }).start(spec, spec.load)).rejects.toThrow(
       'need Bun installed',
     );
-    await expect(f.build({ ...f.host, memoryController: async () => false }).start(spec)).rejects.toThrow(
+    await expect(f.build({ ...f.host, memoryController: async () => false }).start(spec, spec.load)).rejects.toThrow(
       'memory controller',
     );
     await expect(
       f
         .build({ ...f.host, directory: async () => undefined })
-        .start({ ...spec, limits: { memoryMiB: 128, folders: [{ path: '/work', write: true }] } }),
+        .start({ ...spec, limits: { memoryMiB: 128, folders: [{ path: '/work', write: true }] } }, spec.load),
     ).rejects.toThrow('folder is unavailable');
     await expect(
       f
         .build({ ...f.host, directory: async () => '/proc' })
-        .start({ ...spec, limits: { memoryMiB: 128, folders: [{ path: '/work', write: true }] } }),
+        .start({ ...spec, limits: { memoryMiB: 128, folders: [{ path: '/work', write: true }] } }, spec.load),
     ).rejects.toThrow();
     expect(f.started).toEqual([]);
     f.child.kill();
@@ -171,7 +181,7 @@ describe('optional OS-limited process adapter', () => {
 
   test('launches the real StdioChannel around systemd and namespace argv, preserving ready, requests and group kill', async () => {
     const f = fixture();
-    const subject = await f.build().start(spec);
+    const subject = await f.build().start(spec, spec.load);
     const heard: unknown[] = [];
     subject.listen({
       message: message => {
@@ -211,7 +221,7 @@ describe('optional OS-limited process adapter', () => {
   test('missing systemd-run refuses the start without falling back to Bun', async () => {
     const f = fixture();
     f.failStart(new Error('systemd-run is unavailable'));
-    await expect(f.build().start(spec)).rejects.toThrow('systemd-run is unavailable');
+    await expect(f.build().start(spec, spec.load)).rejects.toThrow('systemd-run is unavailable');
     expect(f.ordinaryStarts()).toBe(0);
     expect(f.started.map(call => call.program)).toEqual(['systemd-run']);
     f.child.kill();

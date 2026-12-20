@@ -20,7 +20,7 @@ import { fenced } from '../../daemon/adapters/roots.ts';
 import { webSha256 } from '../../daemon/adapters/sha256.ts';
 import { RootSourceFolders } from '../../daemon/adapters/source-folders.ts';
 import { StdioChannel } from '../../daemon/adapters/stdio-channel.ts';
-import { files, removeTree } from '../unit/support.ts';
+import { files, removeTree, TestClock } from '../unit/support.ts';
 
 const parents: string[] = [];
 afterEach(async () => {
@@ -357,7 +357,7 @@ function fakeChild() {
 describe('the process channel', () => {
   test('turns protocol lines into messages, anything else the plugin prints into log lines, and its end into one close', async () => {
     const child = fakeChild();
-    const channel = new StdioChannel(child.handle);
+    const channel = new StdioChannel(child.handle, new TestClock());
     const heard: unknown[] = [];
     const closed: string[] = [];
     channel.listen({ message: message => heard.push(message), closed: reason => closed.push(reason) });
@@ -385,7 +385,7 @@ describe('the process channel', () => {
 
   test('a process that was stopped by a signal says so', async () => {
     const child = fakeChild();
-    const channel = new StdioChannel(child.handle);
+    const channel = new StdioChannel(child.handle, new TestClock());
     const closed: string[] = [];
     channel.listen({ message: () => undefined, closed: reason => closed.push(reason) });
     child.end(null);
@@ -405,7 +405,7 @@ describe('the process channel', () => {
       stderr: new ReadableStream({ start: controller => controller.close() }),
       exited: Promise.resolve(0),
     };
-    const channel = new StdioChannel(handle);
+    const channel = new StdioChannel(handle, new TestClock());
     const closed: string[] = [];
     channel.listen({ message: () => undefined, closed: reason => closed.push(reason) });
     fail(new Error('pipe broke'));
@@ -415,6 +415,32 @@ describe('the process channel', () => {
 });
 
 describe('the launcher', () => {
+  test('a failed snapshot handoff ends the owned group and refuses the launch', async () => {
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
+    const child = fakeChild();
+    const spawn = {
+      start: () => ({
+        ...child.handle,
+        write: () => {
+          throw new Error('pipe refused snapshot');
+        },
+      }),
+    } as unknown as SpawnPort;
+    const spec = {
+      id: 'standup',
+      version: '1.0.0',
+      hash: 'a',
+      entry: '/approved/entry.js',
+      cwd: '/approved/source' as FencedPath,
+      load: async () => new Uint8Array(),
+    };
+    await expect(
+      new BunLauncher(spawn, new RuntimePrograms(root), new TestClock()).start(spec, spec.load),
+    ).rejects.toThrow('pipe refused snapshot');
+    expect(child.killed).toEqual(['SIGKILL']);
+    child.end(0);
+  });
+
   test('starts bun on the host program and the BUILT daemon file, inside the approved copy, with no .env, no macro, in its own group and sealed environment', async () => {
     const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const child = fakeChild();
@@ -425,13 +451,17 @@ describe('the launcher', () => {
         return child.handle;
       },
     } as unknown as SpawnPort;
-    const channel = await new BunLauncher(spawn, new RuntimePrograms(root)).start({
-      id: 'standup',
-      version: '1.0.0',
-      hash: 'a'.repeat(64),
-      entry: '/approved/standup/x.daemon.js',
-      cwd: '/approved/standup/x' as unknown as FencedPath,
-    });
+    const channel = await new BunLauncher(spawn, new RuntimePrograms(root), new TestClock()).start(
+      {
+        id: 'standup',
+        version: '1.0.0',
+        hash: 'a'.repeat(64),
+        entry: '/approved/standup/x.daemon.js',
+        cwd: '/approved/standup/x' as unknown as FencedPath,
+        load: async () => new Uint8Array(),
+      },
+      async () => new Uint8Array(),
+    );
     expect(started[0]).toMatchObject({
       program: 'bun',
       args: [

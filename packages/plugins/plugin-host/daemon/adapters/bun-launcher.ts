@@ -1,4 +1,4 @@
-import type { SpawnPort } from '@ferretry/kernel/contract';
+import type { Clock, SpawnPort } from '@ferretry/kernel/contract';
 import type { PluginChannel } from '../lib/channel.ts';
 import type { LaunchSpec, Launcher } from '../lib/supervisor.ts';
 import { BUN, BUN_NO_INSTALL } from './bun-command.ts';
@@ -22,16 +22,24 @@ export class BunLauncher implements Launcher {
   constructor(
     private readonly spawn: SpawnPort,
     private readonly programs: RuntimePrograms,
+    private readonly clock: Pick<Clock, 'after'>,
   ) {}
 
-  async start(spec: LaunchSpec): Promise<PluginChannel> {
+  async start(spec: LaunchSpec, authorize: () => Promise<Uint8Array>): Promise<PluginChannel> {
     const { child } = await this.programs.paths();
-    return new StdioChannel(
-      this.spawn.start(BUN, [BUN_NO_INSTALL, 'run', '--no-env-file', '--no-macros', child, spec.entry], {
-        cwd: spec.cwd,
-        sealed: true,
-        ownGroup: true,
-      }),
-    );
+    const bytes = await authorize();
+    const handle = this.spawn.start(BUN, [BUN_NO_INSTALL, 'run', '--no-env-file', '--no-macros', child, spec.entry], {
+      cwd: spec.cwd,
+      sealed: true,
+      ownGroup: true,
+    });
+    try {
+      // The host program waits for this private snapshot before importing any plugin code.
+      handle.write(`${JSON.stringify({ source: Buffer.from(bytes).toString('base64') })}\n`);
+      return new StdioChannel(handle, this.clock);
+    } catch (error) {
+      handle.kill('SIGKILL');
+      throw error;
+    }
   }
 }

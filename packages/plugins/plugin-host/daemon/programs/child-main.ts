@@ -38,6 +38,25 @@ function match(route, path) {
 }
 
 const entry = process.argv[2];
+// One reader owns stdin across startup and requests, so a coalesced first request is never discarded.
+const input = Bun.stdin.stream().getReader();
+let held = '';
+async function line() {
+  for (;;) {
+    const at = held.indexOf('\n');
+    if (at !== -1) { const text = held.slice(0, at); held = held.slice(at + 1); return text; }
+    const next = await input.read();
+    if (next.done) return undefined;
+    held += Buffer.from(next.value).toString('utf8');
+  }
+}
+const startup = await line();
+if (startup === undefined) process.exit(1);
+const snapshot = Buffer.from(JSON.parse(startup).source, 'base64');
+// Keep the original module identity (import.meta paths included), but never reopen its mutable bytes.
+Bun.plugin({ name: 'approved-entry', setup(build) {
+  build.onLoad({ filter: /.*/, namespace: 'file' }, args => args.path === entry ? { contents: snapshot, loader: 'js' } : undefined);
+} });
 let half;
 try { half = (await import (pathToFileURL(entry).href)).default; } catch (error) { log('could not load the daemon half: ' + (error && error.stack ? error.stack : error)); process.exit(1); }
 ` +
@@ -75,17 +94,13 @@ async function answer(message) {
 }
 
 send({ t: 'ready' });
-let held = '';
-for await (const chunk of Bun.stdin.stream()) {
-  held += Buffer.from(chunk).toString('utf8');
-  for (let at = held.indexOf('\n'); at !== -1; at = held.indexOf('\n')) {
-    const line = held.slice(0, at);
-    held = held.slice(at + 1);
+for (;;) {
+    const text = await line();
+    if (text === undefined) break;
     let message;
-    try { message = JSON.parse(line); } catch { continue; }
+    try { message = JSON.parse(text); } catch { continue; }
     if (message.t === 'req') void answer(message);
     else if (message.t === 'stop') { stopping = true; finish(); }
-  }
 }
 process.exit(0);
 `;

@@ -55,6 +55,8 @@ export interface LimitedLaunch {
   readonly files: readonly string[];
   /** Canonical sources, checked by the host immediately before launch; targets keep the approved spelling. */
   readonly folderSources?: ReadonlyMap<string, string>;
+  /** Test wiring may name a candidate from the pinned Nix store; product wiring uses the existing program search. */
+  readonly bubblewrap?: string;
 }
 
 /** systemd owns the cgroup before exec; bubblewrap installs the filesystem namespace before plugin code loads. */
@@ -87,7 +89,7 @@ export function limitedPluginArgs(input: LimitedLaunch): readonly string[] {
     'env',
     '-i',
     `PATH=${input.path}`,
-    'bwrap',
+    input.bubblewrap === undefined ? 'bwrap' : Folder.parse(input.bubblewrap),
     '--unshare-user',
     '--unshare-pid',
     '--die-with-parent',

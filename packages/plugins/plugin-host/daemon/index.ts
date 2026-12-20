@@ -50,18 +50,24 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
       const supervisor = new Supervisor({
         launcher:
           options.launcher ??
-          new LimitedPluginLauncher(new BunLauncher(kernel.spawn, programs), kernel.spawn, programs, {
-            platform: () => kernel.hostFacts.platform,
-            executable: async () => await kernel.paths.which('bun'),
-            path: () => kernel.hostFacts.launchGuard().searchPath ?? '/usr/bin:/bin',
-            exists: async path => (await kernel.paths.checkDirectory(path)).ok,
-            memoryController: async () =>
-              (await kernel.hostFacts.cgroupFile('', 'cgroup.controllers')).split(/\s+/u).includes('memory'),
-            directory: async path => {
-              const checked = await kernel.paths.checkDirectory(path);
-              return checked.ok ? checked.value.realPath : undefined;
+          new LimitedPluginLauncher(
+            new BunLauncher(kernel.spawn, programs, kernel.clock),
+            kernel.spawn,
+            programs,
+            {
+              platform: () => kernel.hostFacts.platform,
+              executable: async () => await kernel.paths.which('bun'),
+              path: () => kernel.hostFacts.launchGuard().searchPath ?? '/usr/bin:/bin',
+              exists: async path => (await kernel.paths.checkDirectory(path)).ok,
+              memoryController: async () =>
+                (await kernel.hostFacts.cgroupFile('', 'cgroup.controllers')).split(/\s+/u).includes('memory'),
+              directory: async path => {
+                const checked = await kernel.paths.checkDirectory(path);
+                return checked.ok ? checked.value.realPath : undefined;
+              },
             },
-          }),
+            kernel.clock,
+          ),
         hooks: liveHooks,
         clock: kernel.clock,
         log: kernel.log,
