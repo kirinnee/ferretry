@@ -140,7 +140,11 @@ export function susFindings(ledger: WardenLivenessLedger, nowMs: number, options
   const activeWithin = 2 * (options.tickSeconds ?? DEFAULT_TICK_SECONDS);
   const ages = ledgerAges(ledger, nowMs, options.anchorMs);
   const episodeStart = instantMs(ledger.subprocessSince);
-  const commandRunningNow = ages.subprocess <= activeWithin && episodeStart !== undefined;
+  // A real command is running only while IT is seen: a footer-only look keeps its age (`foldLivenessSample`), but is no proof it still runs.
+  const realAt = instantMs(ledger.lastRealChildAt);
+  const realMissed =
+    ledger.subprocessKey !== undefined && realAt !== undefined && nowMs - realAt > activeWithin * 1_000;
+  const commandRunningNow = ages.subprocess <= activeWithin && episodeStart !== undefined && !realMissed;
   if (waitingOnOwner(options.turnState, commandRunningNow)) return [];
   const findings: SusFinding[] = [];
   // On a loaded host everything is slow: a command that looks wedged at 10 minutes may be fine at 28.
@@ -153,7 +157,6 @@ export function susFindings(ledger: WardenLivenessLedger, nowMs: number, options
   // The harness's background-terminal footer, with no concrete command beside it, is shells at rest after the turn ended — not a command
   // awaited. A real child (a pid Terminals named) is never that, whatever footer is painted: it keeps the normal rule.
   const footerAt = instantMs(ledger.lastFooterOnlyAt);
-  const realAt = instantMs(ledger.lastRealChildAt);
   const backgroundAtRest =
     options.turnState === 'your-turn' &&
     footerAt !== undefined &&

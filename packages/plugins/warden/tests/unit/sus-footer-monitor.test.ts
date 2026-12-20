@@ -96,6 +96,19 @@ describe('a ferret at its prompt with a live child, through a real monitor', () 
     should(await host.run(monitor, 51)).eql(['sus_subprocess']);
   });
 
+  it('should not flag a command that ended just before its limit while the footer stays', async () => {
+    // Arrange: last seen at 19 minutes (the limit is 20), then only the footer
+    let sample = real;
+    const host = ferret(() => sample);
+    const monitor = host.build();
+    should(await host.run(monitor, 39)).eql([]);
+
+    // Act / Assert: from the first look whose last sight of the command is over two ticks old, through the kept episode and past it
+    sample = footerOnly;
+    await host.run(monitor, 2);
+    for (let look = 0; look < 20; look += 1) should(await host.run(monitor, 1)).eql([]);
+  });
+
   it('should never flag the footer alone, however long', async () => {
     // Arrange
     const host = ferret(() => footerOnly);

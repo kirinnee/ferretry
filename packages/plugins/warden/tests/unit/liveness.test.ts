@@ -325,6 +325,7 @@ describe('what Terminals says a live child is', () => {
     const missed = fold(real, { subprocessAlive: true }, 120);
     const atRest = fold(missed, { subprocessAlive: true }, 150);
     const back = fold(atRest, { subprocessAlive: true, subprocessKey: key }, 600);
+    const late = fold(atRest, { subprocessAlive: true, subprocessKey: key }, 901);
     const gone = fold(atRest, { subprocessAlive: false }, 180);
     const afterGone = fold(gone, { subprocessAlive: true, subprocessKey: key }, 210);
 
@@ -334,6 +335,7 @@ describe('what Terminals says a live child is', () => {
     should(atRest.ledger).match({ subprocessSince: at(150), lastFooterOnlyAt: at(150) });
     should(atRest.ledger.subprocessKey).be.undefined();
     should(back.ledger).match({ subprocessSince: at(0), subprocessKey: key, lastRealChildAt: at(600) });
+    should(late.ledger.subprocessSince).equal(at(901));
     should(gone.realChild).be.undefined();
     should(afterGone.ledger.subprocessSince).equal(at(210));
   });

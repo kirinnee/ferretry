@@ -131,12 +131,17 @@ export interface LivenessSample extends PaneLivenessSample {
  * child out of a look when its process row could not be read, so one such look is a gap in the reading, not the end of the command.
  */
 const REAL_CHILD_GAP_MS = 120_000;
+/**
+ * How long after it was last seen the same command key still names the same command. Terminals' key is the process id, and an id can be
+ * handed to another process: past this, a command is measured from when it is seen again.
+ */
+const REAL_CHILD_RESUME_MS = 15 * 60_000;
 
 /** What the liveness layer remembers of one ferret between ticks. */
 export interface LivenessTrack {
   readonly ledger: WardenLivenessLedger;
-  /** The real command last seen and since when: the same one seen again is the same episode, whatever looks came between. */
-  readonly realChild?: { readonly key: string; readonly since: string };
+  /** The real command last seen: the same one seen again soon (REAL_CHILD_RESUME_MS) is the same episode, whatever looks came between. */
+  readonly realChild?: { readonly key: string; readonly since: string; readonly seenAt: string };
   /** The turn this track measures; a new turn starts every clock again. */
   readonly turn: number;
   /** When this track started watching the turn — no silence is measured from before it. */
@@ -215,7 +220,14 @@ export function foldLivenessSample(
     (sample.subprocessKey === undefined) !== (base.ledger.subprocessKey === undefined);
   const episodeOpen = sample.subprocessAlive !== false && !otherCommand && !otherKind;
   const commandKey = sample.subprocessKey ?? (episodeOpen ? base.ledger.subprocessKey : undefined);
-  const resumed = realChild && base.realChild?.key === sample.subprocessKey ? base.realChild?.since : undefined;
+  const known = base.realChild;
+  const resumed =
+    realChild &&
+    known !== undefined &&
+    known.key === sample.subprocessKey &&
+    nowMs - Date.parse(known.seenAt) <= REAL_CHILD_RESUME_MS
+      ? known.since
+      : undefined;
   const episodeSince = resumed ?? (episodeOpen ? base.ledger.subprocessSince : undefined) ?? at;
   const ledger: WardenLivenessLedger = {
     ...(episodeOpen ? base.ledger : closed),
@@ -240,7 +252,7 @@ export function foldLivenessSample(
     sample.subprocessAlive === false
       ? undefined
       : sample.subprocessAlive === true && sample.subprocessKey !== undefined
-        ? { key: sample.subprocessKey, since: episodeSince }
+        ? { key: sample.subprocessKey, since: episodeSince, seenAt: at }
         : base.realChild;
   const { leftoverBrowserSince: _leftover, ...withoutLeftover } = base;
   const observed = sample.subprocessAlive !== undefined;
