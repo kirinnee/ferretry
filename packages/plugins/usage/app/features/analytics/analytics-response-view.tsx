@@ -16,6 +16,7 @@ import { useOptionalRouter } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
 
 import { DaemonCallError } from '../../shell.ts';
+import { ANALYTICS_INCOMPLETE_RANKING, analyticsRankingIncomplete } from '../../../contract/analytics-token-schema.ts';
 import { AnalyticsQueryChart } from './analytics-query-chart.tsx';
 import {
   ANALYTICS_METRIC_LABELS,
@@ -90,10 +91,16 @@ export function AnalyticsResponseView({
   return (
     <div className="grid min-w-0 gap-xs">
       {scope}
-      {response.truncated && (
+      {analyticsRankingIncomplete(response) ? (
         <p role="status" className="m-0 text-meta text-warn">
-          Showing the server-capped result; this query is truncated.
+          {ANALYTICS_INCOMPLETE_RANKING}
         </p>
+      ) : (
+        response.truncated && (
+          <p role="status" className="m-0 text-meta text-warn">
+            Showing the server-capped result; this query is truncated.
+          </p>
+        )
       )}
       {response.results.length === 0 ? (
         <p className="m-0 rounded-control border border-border-soft bg-surface px-3 py-3 text-cell text-muted">
