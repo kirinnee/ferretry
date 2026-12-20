@@ -94,6 +94,8 @@ const rig = (...outputs: TranslatorOutput[]) => {
     log,
     channel: { deliver: async () => ({ result: 'acked' as const, key: 'key' }) },
     clock: time,
+    // These tests read what each input saved, so none of them waits for company (the coalescing has its own tests).
+    checkpointEveryMs: 0,
   };
   return { runtime: createTailRuntime(deps), deps, time, asked, entries, attempts, checkpoints, control };
 };
@@ -445,7 +447,7 @@ describe('checkpoint and cancellation boundaries', () => {
     expect(proofs).toHaveLength(1);
   });
 
-  test('timeout during checkpoint cannot publish late registers or proofs', async () => {
+  test('a timeout during the checkpoint save: the caller hears timeout, and memory takes what the log then saved', async () => {
     // Arrange
     const subject = rig(
       output({
@@ -466,8 +468,9 @@ describe('checkpoint and cancellation boundaries', () => {
     await flush();
     // Assert
     expect(actual).toMatchObject({ ok: false, error: { kind: 'timeout' } });
-    expect(subject.runtime.registers()).toEqual({});
-    expect(proofs).toEqual([]);
+    // The log saved it, so durable state is never ahead of memory (FT-7b): registers and proofs follow the save.
+    expect(subject.runtime.registers().partial?.value).toBeNull();
+    expect(proofs).toHaveLength(1);
   });
 
   test('a token expired before execution cannot invoke the translator', async () => {
@@ -605,7 +608,7 @@ test('a checkpoint envelope can restore multiple individually bounded opaque cur
   expect(subject.asked.at(-1)?.cursor).toBe(eventCursor);
 });
 
-test('an oversized source checkpoint is refused before it can replace the last restorable envelope', async () => {
+test('an envelope past its byte budget drops the OLDEST files and still saves, so the last restorable envelope is always replaced by a whole one', async () => {
   // Arrange
   const subject = rig(...Array.from({ length: 4 }, () => output({ cursor: 'f'.repeat(16 * 1024) })));
   for (let n = 0; n < 3; n += 1) {
@@ -618,8 +621,11 @@ test('an oversized source checkpoint is refused before it can replace the last r
     input: { source: 'transcript', from: 100, file: 'file-3.jsonl', bytes: new Uint8Array() },
   });
   // Assert
-  expect(actual).toMatchObject({ ok: false, error: { kind: 'translator' } });
-  expect(subject.checkpoints).toHaveLength(3);
+  expect(actual).toMatchObject({ ok: true });
+  expect(subject.checkpoints).toHaveLength(4);
+  const saved = subject.checkpoints.at(-1)?.cursors ?? '';
+  expect(saved.length).toBeLessThanOrEqual(64 * 1024);
+  expect(Object.keys(JSON.parse(saved).sources)).toHaveLength(3);
 });
 
 for (const cursor of [

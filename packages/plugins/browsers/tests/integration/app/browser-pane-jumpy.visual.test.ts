@@ -210,6 +210,10 @@ const cutWords = (tab: Page): Promise<string[]> =>
         // it either (the bar's two-pixel progress strip, which says "Loading page…" to a screen reader once the work has settled
         // on: a loaded runner measured after that and read the hidden words as cut).
         if (node.parentElement?.closest('.sr-only') !== null) continue;
+        // In a narrow frame the chip is its dot (owner, 19 Dec: ONE slim bar): its word is then a one-pixel unseen box with the
+        // word in the button's accessible name, which no box cuts either.
+        const quiet = node.parentElement?.closest('[data-browser-chip-label]');
+        if (quiet instanceof HTMLElement && quiet.getBoundingClientRect().width <= 1) continue;
         const range = document.createRange();
         range.selectNodeContents(node);
         const word = range.getBoundingClientRect();

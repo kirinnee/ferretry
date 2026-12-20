@@ -481,6 +481,34 @@ describe('watch: live, settings and removal', () => {
     expect((await host.request('PATCH', `/v1/pulls/watch/${P1}`, { body: { token: 'x' } })).status).toBe(400);
   });
 
+  test('two saves of different projects at once both survive (each is written onto the file as it is now)', async () => {
+    const P2 = '22222222-2222-4222-8222-222222222222';
+    const github = new FakeGithub();
+    const host = await boot(github, {
+      projects: [project(), project({ id: P2, name: 'gadgets' })],
+      config: { projects: {} },
+    });
+    const both = await Promise.all([
+      host.request('PATCH', `/v1/pulls/watch/${P1}`, { body: { watch: true } }),
+      host.request('PATCH', `/v1/pulls/watch/${P2}`, { body: { watch: true, notify: { ciPassed: true } } }),
+    ]);
+    expect(both.map(answer => answer.status)).toEqual([200, 200]);
+    const view = (await host.request('GET', '/v1/pulls/watch')).json<WatchOverview>();
+    const byId = (id: string) => view.projects.find(row => row.project === id);
+    expect(byId(P1)).toMatchObject({ watch: true, watchedBy: 'you' });
+    expect(byId(P2)).toMatchObject({ watch: true, watchedBy: 'you', notify: { ciPassed: true } });
+  });
+
+  test('a file that does not check is refused with a sentence naming it, and nothing is written', async () => {
+    const github = new FakeGithub();
+    const host = await boot(github, { config: { projects: 'not a map' } });
+    const moves = host.configChanges.length;
+    const refused = await host.request('PATCH', `/v1/pulls/watch/${P1}`, { body: { watch: true } });
+    expect(refused.status).toBe(422);
+    expect(refused.json<{ error: string }>().error).toContain('config/pulls.yaml does not check');
+    expect(host.configChanges.length).toBe(moves);
+  });
+
   test('removing the project, or the account, takes the snapshot with it at once', async () => {
     const github = new FakeGithub();
     servePull(github, { ci: running });

@@ -4,6 +4,11 @@ import { MAX_COMMAND_BYTES, scanPushCommands } from '../push-commands.ts';
 export interface GitSshOptions {
   /** Full ref names (`refs/heads/main`) a push may not change. Absent: the streams go straight through, as before. */
   readonly protect?: readonly string[];
+  /**
+   * The sentence to print for a push that changes or deletes an existing ref: set while the default branch is unknown, when
+   * a push may only create branches. Absent: no such rule.
+   */
+  readonly createOnly?: string;
   /** What git writes to the helper (its stdin). */
   readonly input?: ReadableStream<Uint8Array>;
   /** Where the refusal sentence is written. */
@@ -19,7 +24,7 @@ const refusalOf = (ref: string | undefined): string =>
  * Runs the pinned ssh. A plain call (a fetch, or a push the ferret may make) lets the streams go directly between git and
  * SSH; never buffer a pack in fy or the daemon.
  *
- * A push the daemon marked `protect` is held at its FIRST bytes: git sends the command list (which refs change) before
+ * A push the daemon marked `protect` (or `createOnly`) is held at its FIRST bytes: git sends the command list (which refs change) before
  * the pack, and those bytes are read here, checked, and only then given to ssh. A push that names a protected ref is
  * ended with nothing sent, so the remote never sees it; one that names none is replayed from the start and then streamed
  * through unread. At most {@link MAX_COMMAND_BYTES} are held; the pack is never buffered.
@@ -29,9 +34,10 @@ export const runGitSsh = async (
   argv: readonly string[],
   options: GitSshOptions = {},
 ): Promise<number> => {
-  if (options.protect === undefined)
+  if (options.protect === undefined && options.createOnly === undefined)
     return await Bun.spawn([program, ...argv], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }).exited;
-  const protect = new Set(options.protect);
+  const protect = new Set(options.protect ?? []);
+  const createOnly = options.createOnly;
   const say = options.err ?? ((text: string) => void process.stderr.write(text));
   const child = Bun.spawn([program, ...argv], { stdin: 'pipe', stdout: 'inherit', stderr: 'inherit' });
   const reader = (options.input ?? Bun.stdin.stream()).getReader();
@@ -51,10 +57,10 @@ export const runGitSsh = async (
       joined.set(held);
       joined.set(value, held.length);
       held = joined;
-      const scan = scanPushCommands(held, protect);
+      const scan = scanPushCommands(held, protect, createOnly !== undefined);
       if (scan.kind === 'more') continue;
       if (scan.kind === 'refused') {
-        refusal = refusalOf(scan.ref);
+        refusal = scan.existing === true && createOnly !== undefined ? `${createOnly}\n` : refusalOf(scan.ref);
         return;
       }
       decided = true;

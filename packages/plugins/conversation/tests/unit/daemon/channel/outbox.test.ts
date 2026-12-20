@@ -133,14 +133,40 @@ describe('the Claude channel outbox', () => {
       should(outbox.claimedAt('f1', 's-1')).not.be.undefined();
     });
 
-    it('takes back one still waiting, and treats an unknown send or ferret as withdrawn (its later claim is refused)', async () => {
+    it('takes back one still waiting, and says `not-held` for an unknown send or ferret (its later claim is refused all the same)', async () => {
       const outbox = new ChannelOutbox(new Clock());
       outbox.push('f1', message('waiting'));
 
       should(outbox.withdraw('f1', 'waiting')).equal('withdrawn');
-      should(outbox.withdraw('f1', 'never-here')).equal('withdrawn');
-      should(outbox.withdraw('nobody', 'x')).equal('withdrawn');
+      should(outbox.withdraw('f1', 'waiting')).equal('not-held');
+      should(outbox.withdraw('f1', 'never-here')).equal('not-held');
+      should(outbox.withdraw('nobody', 'x')).equal('not-held');
+      should(outbox.claim('f1', G1, 'never-here')).be.false();
       should(await outbox.poll('f1', G1, 0)).eql([]);
+    });
+
+    it('says `not-held`, not `withdrawn`, once a receipt ended the claim: the message was written, so it must not be typed again', async () => {
+      const outbox = new ChannelOutbox(new Clock());
+      outbox.push('f1', message('s-1'));
+      await outbox.poll('f1', G1, 0);
+      outbox.claim('f1', G1, 's-1');
+      outbox.received('f1', 's-1');
+
+      should(outbox.claimedAt('f1', 's-1')).be.undefined();
+      should(outbox.withdraw('f1', 's-1')).equal('not-held');
+    });
+
+    it('says `not-held` for a claimed message once its ferret is forgotten, and `withdrawn` for one it offered but nobody claimed', async () => {
+      const outbox = new ChannelOutbox(new Clock());
+      outbox.push('f1', message('claimed'));
+      outbox.push('f1', message('offered'));
+      should(await outbox.poll('f1', G1, 0)).have.length(2);
+      outbox.claim('f1', G1, 'claimed');
+
+      should(outbox.withdraw('f1', 'offered')).equal('withdrawn');
+      should(outbox.claim('f1', G1, 'offered')).be.false();
+      outbox.forget('f1');
+      should(outbox.withdraw('f1', 'claimed')).equal('not-held');
     });
   });
 

@@ -349,6 +349,7 @@ describe('the project’s board switch', () => {
       const runtime = {
         surfaces: [board],
         listedSurfaces: () => (boardOn ? [board] : []),
+        standing: () => ({ state: 'allowed' }),
         subscribe: () => () => undefined,
         version: () => 0,
         appHook: () => undefined,
