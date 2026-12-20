@@ -67,10 +67,13 @@ class SyncHandler implements SocketHandler {
         return;
       }
       const source = registry.sourceOf(id);
-      const feed = new ObjectFeed(id, source ?? REFUSING, (text, guarded) => this.#write(id, source, text, guarded));
+      if (source === undefined || !this.#allowed(source, id)) {
+        this.#gone(id);
+        continue;
+      }
+      const feed = new ObjectFeed(id, source, (text, guarded) => this.#write(id, source, text, guarded));
       this.#feeds.set(id, feed);
-      if (source === undefined || !this.#allowed(source, id)) feed.end();
-      else feed.start(from);
+      feed.start(from);
       if (feed.ended) this.#feeds.delete(id);
       if (this.#closed) return;
     }
@@ -82,6 +85,11 @@ class SyncHandler implements SocketHandler {
     this.#cancelRechecks = undefined;
     for (const feed of this.#feeds.values()) feed.stop();
     this.#feeds.clear();
+  }
+
+  /** An object nobody serves, or one this caller may not see: told once, in the same words either way. */
+  #gone(id: string): void {
+    this.downstream.send(JSON.stringify({ t: 'sync-gone', object: id }));
   }
 
   #drop(id: string): void {
@@ -97,9 +105,9 @@ class SyncHandler implements SocketHandler {
     }
   }
 
-  #write(id: string, source: SyncSource | undefined, text: string, guarded: boolean): void {
+  #write(id: string, source: SyncSource, text: string, guarded: boolean): void {
     if (this.#closed) return;
-    this.downstream.send(text, guarded ? () => source !== undefined && this.#allowed(source, id) : undefined);
+    this.downstream.send(text, guarded ? () => this.#allowed(source, id) : undefined);
     if (this.downstream.bufferedBytes() > SYNC_MAX_BUFFER_BYTES) this.#end(SYNC_CLOSES.slowReader);
   }
 
@@ -119,16 +127,6 @@ class SyncHandler implements SocketHandler {
     this.downstream.close(why.code, why.reason);
   }
 }
-
-/** What a feed with no source does: nothing is followed, and it answers `sync-gone` at once. */
-const REFUSING: SyncSource = {
-  kind: 'none',
-  allows: () => false,
-  head: () => undefined,
-  since: () => undefined,
-  snapshot: () => undefined,
-  follow: () => () => undefined,
-};
 
 /** The accept for `GET /v1/sync`. */
 export function syncAccept(sources: SyncSources): SocketAccept {
