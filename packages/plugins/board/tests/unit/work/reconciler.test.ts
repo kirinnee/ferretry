@@ -25,6 +25,16 @@ const ticks = async (world: World, count: number, minutes = 5): Promise<void> =>
     await world.run();
   }
 };
+/** What the Mailbox's ledger says of one send, changed: the way a delivery or a failure arrives between two ticks. */
+const ledgerOf = (
+  world: World,
+  key: string,
+  change: Partial<NonNullable<ReturnType<World['ledger']['get']>>>,
+): void => {
+  const entry = world.ledger.get(key);
+  if (entry === undefined) throw new Error(`the ledger holds no send ${key}`);
+  world.ledger.set(key, { ...entry, ...change });
+};
 const intentOf = (world: World, id: string) => world.store.cards.get(id)?.work?.intent;
 const callsOf = (world: World, op: string) => world.calls.filter(call => call.op === op);
 
@@ -33,17 +43,13 @@ describe('r1 GPT 1, r2 GPT 3: a hand-over is the Mailbox ledger’s, and a faile
     const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
     await world.run();
     // the helper was gone when the Mailbox tried: the ledger says failed
-    const [key, entry] = [...world.ledger][0] ?? [];
+    const key = [...world.ledger.keys()][0] as string;
     expect(key).toBe('work-next:F5:1');
-    world.ledger.set(key as string, {
-      ...(entry as never),
-      fate: 'failed',
-      retryAt: Date.parse(world.clock.now) + MINUTE,
-    });
+    ledgerOf(world, key, { fate: 'failed', retryAt: Date.parse(world.clock.now) + MINUTE });
     await ticks(world, 1, 2);
     expect(callsOf(world, 'retry')).toHaveLength(1);
     // the retry was accepted; the Mailbox delivers it
-    world.ledger.set(key as string, { ...(world.ledger.get(key as string) as never), fate: 'delivered', delivered: 1 });
+    ledgerOf(world, key, { fate: 'delivered', delivered: 1 });
     await ticks(world, 1);
     expect(world.store.cards.get('F5')?.assignee).toBe('h-pre');
     expect(intentOf(world, 'F5')?.outcome).toEqual({ kind: 'done' });
@@ -53,7 +59,7 @@ describe('r1 GPT 1, r2 GPT 3: a hand-over is the Mailbox ledger’s, and a faile
     const world = buildWorld({ tasks: unit(), live: LIVE, caps: { project: 4, machine: 8 } });
     await world.run();
     const key = [...world.ledger.keys()][0] as string;
-    world.ledger.set(key, { ...(world.ledger.get(key) as never), fate: 'delivered', delivered: 1 });
+    ledgerOf(world, key, { fate: 'delivered', delivered: 1 });
     await ticks(world, 1);
     expect(world.store.cards.get('F5')?.assignee).toBe('h-pre');
     world.knobs.conversation = false;
