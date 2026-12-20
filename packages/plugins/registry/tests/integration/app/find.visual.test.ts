@@ -129,8 +129,14 @@ describe('Find', () => {
         await tab.goto(`${origin}/?case=many`);
         await tab.waitForSelector('[data-find-row]', { timeout: 20_000 });
         await tab.evaluate('window.__watch()');
+        // Where the first row sits in the scrolling page itself, so the browser scrolling to a button is not a jump.
         const top = async (): Promise<number> =>
-          await tab.evaluate(() => document.querySelector('[data-find-row]')?.getBoundingClientRect().top ?? -1);
+          await tab.evaluate(() => {
+            const first = document.querySelector('[data-find-row]');
+            const box = first?.closest('.overflow-y-auto');
+            if (first === null || first === undefined || box === null || box === undefined) return -1;
+            return Math.round(first.getBoundingClientRect().top - box.getBoundingClientRect().top + box.scrollTop);
+          });
         const before = await top();
         const started = Date.now();
         for (let page = 1; page < 10; page += 1) {
