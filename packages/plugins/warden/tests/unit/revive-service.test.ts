@@ -1416,3 +1416,19 @@ it('closes an obligation when a later launch is found on either checked cause re
     should(h.leads).have.length(1);
   }
 });
+
+it('closes a reboot obligation under a stopped ancestor, with one explanation', async () => {
+  const owedIds = new Set(['a']);
+  const h = rebootHarness({ a: [gone()] }, { owedIds });
+  await run(h, [rebootView('a', { parent: 'lead' }), view('lead', { status: 'stopped' })]);
+  should([...owedIds]).deepEqual([]);
+  should(h.resumed).have.length(0);
+});
+
+it('incomplete ordinary cause evidence is refused and recorded once, without a reboot obligation', async () => {
+  const h = harness({ a: [gone()] }, { owed: false, boot: { ...boot, causes: () => ({ kind: 'absent' }) } });
+  const first = await run(h, [rebootView('a')]);
+  await run(h, [rebootView('a')], first.revive);
+  should(h.resumed).have.length(0);
+  should(h.leads).have.length(1);
+});

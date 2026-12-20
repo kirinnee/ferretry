@@ -1,5 +1,5 @@
 /** What a cause line is read for: a structural slice of the Ferrets cause record, so Warden imports no core type for it. */
-export interface RebootCauseLine {
+interface RebootCauseLine {
   readonly act: string;
   readonly bootId: string;
   readonly at?: string;
