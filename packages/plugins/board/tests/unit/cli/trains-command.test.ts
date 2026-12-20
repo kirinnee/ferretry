@@ -1,84 +1,92 @@
 import { describe, expect, test } from 'bun:test';
 import { boardTrains, trainLines } from '../../../cli/lib/trains-command.ts';
-import type { WorkTrain, WorkTrainHeldGroup, WorkTrainsReport } from '../../../contract/work-trains.ts';
+import type { WorkTrain, WorkTrainHeldPr, WorkTrainsReport } from '../../../contract/work-trains.ts';
 
 const project = '11111111-1111-4111-8111-111111111111';
+const url = 'https://github.com/o/r/pull/1';
 const train = (over: Partial<WorkTrain> = {}): WorkTrain => ({
   id: 'train-1',
-  groups: [{ group: 'merge-F1', project, tasks: ['F1'], prs: ['https://github.com/o/r/pull/1'], passed: [] }],
+  prs: [{ pr: 'o/r#1', url, project, tasks: ['F1'], passed: [] }],
   tasks: ['F1'],
-  prs: ['https://github.com/o/r/pull/1'],
   files: [],
   ...over,
 });
-const report = (trains: readonly WorkTrain[], held: readonly WorkTrainHeldGroup[] = []): WorkTrainsReport => ({
+const report = (
+  trains: readonly WorkTrain[],
+  held: readonly WorkTrainHeldPr[] = [],
+  unreadable: readonly string[] = [],
+): WorkTrainsReport => ({
   at: '2026-12-20T10:00:00.000Z',
   cap: 12,
+  unreadable: [...unreadable],
   trains: [...trains],
   held: [...held],
 });
-const heldBecause = (why: WorkTrainHeldGroup['why']): WorkTrainHeldGroup => ({
-  group: 'merge-F9',
+const heldBecause = (why: WorkTrainHeldPr['why']): WorkTrainHeldPr => ({
+  pr: 'o/r#9',
+  url,
   project,
   tasks: ['F9', 'F10'],
-  prs: [],
   why,
 });
-const member = (group: string, because: WorkTrain['groups'][number]['passed'][number]['because']) => ({
-  group,
+const member = (pr: string, because: WorkTrain['prs'][number]['passed'][number]['because']) => ({
+  pr,
+  url,
   project,
-  tasks: [group.slice(6)],
-  prs: [],
+  tasks: ['F2'],
   passed: [{ train: 1, because }],
 });
 
 describe('fy board trains', () => {
-  test('says when no task is ready to merge', () => {
-    expect(trainLines(report([]))).toEqual(['no trains: no task is ready to merge']);
+  test('says when no PR is ready to merge', () => {
+    expect(trainLines(report([]))).toEqual(['no trains: no pull request is ready to merge']);
   });
 
-  test('names each train with its groups in merge order and why a group did not ride an earlier train', () => {
-    const second = train({
-      id: 'train-2',
-      groups: [
-        member('merge-F2', { kind: 'waits', on: 'merge-F1' }),
-        member('merge-F4', { kind: 'stacked', on: 'merge-F2' }),
-        member('merge-F5', { kind: 'clash', with: 'merge-F1', path: 'a.ts' }),
-        member('merge-F6', { kind: 'full', used: 12, cap: 12 }),
-      ],
-      tasks: ['F2', 'F4', 'F5', 'F6'],
-      prs: ['a', 'b'],
-    });
-    expect(trainLines(report([train(), second]))).toEqual([
-      'train-1 (1 of 12 pull requests): merge-F1',
-      'train-2 (2 of 12 pull requests): merge-F2, merge-F4, merge-F5, merge-F6',
-      '  merge-F2 not on train-1: it waits for merge-F1',
-      '  merge-F4 not on train-1: it is stacked on merge-F2, which rides later',
-      '  merge-F5 not on train-1: it and merge-F1 both claim a.ts',
-      '  merge-F6 not on train-1: it holds 12 of 12 pull requests already',
+  test('refuses, naming the tasks, when the board holds tasks it cannot read', () => {
+    expect(trainLines(report([], [], ['F404', 'F7']))).toEqual([
+      'refused: the board has tasks it cannot read (&F404, &F7), and any of them might link a PR: no train is offered',
     ]);
   });
 
-  test('says why each held group rides no train', () => {
+  test('names each train with its PRs in merge order and why a PR did not ride an earlier train', () => {
+    const second = train({
+      id: 'train-2',
+      prs: [
+        member('o/r#2', {
+          kind: 'waits',
+          waits: [{ task: 'F2', on: 'F1', until: 'shipped' }],
+          repoWaits: [{ task: 'F2', first: 'https://github.com/o/z/pull/4' }],
+        }),
+        member('o/r#5', { kind: 'clash', with: 'o/r#1', path: 'a.ts' }),
+        member('o/r#6', { kind: 'full', used: 12, cap: 12 }),
+      ],
+      tasks: ['F2'],
+    });
+    expect(trainLines(report([train(), second]))).toEqual([
+      'train-1 (1 of 12 pull requests): o/r#1',
+      'train-2 (3 of 12 pull requests): o/r#2, o/r#5, o/r#6',
+      '  o/r#2 not on train-1: the merge gate still holds it: &F2 waits on &F1 (until shipped); &F2: merge https://github.com/o/z/pull/4 first',
+      '  o/r#5 not on train-1: it and o/r#1 both claim a.ts',
+      '  o/r#6 not on train-1: it holds 12 of 12 pull requests already',
+    ]);
+  });
+
+  test('says why each held PR rides no train', () => {
     expect(
       trainLines(
         report(
           [],
           [
             heldBecause({ kind: 'building', tasks: ['F9'] }),
-            heldBecause({ kind: 'open-wait', task: 'F9', on: 'F2' }),
-            heldBecause({ kind: 'behind', on: 'merge-F3' }),
-            heldBecause({ kind: 'cycle', tasks: ['F9', 'F10'] }),
+            heldBecause({ kind: 'waits', waits: [{ task: 'F9', on: 'F2', until: 'release-after' }], repoWaits: [] }),
             heldBecause({ kind: 'oversize', size: 13, cap: 12 }),
           ],
         ),
       ),
     ).toEqual([
-      'held merge-F9 (&F9 -> &F10): not ready to merge yet: &F9',
-      'held merge-F9 (&F9 -> &F10): &F9 waits for &F2, and merging cannot free that wait',
-      'held merge-F9 (&F9 -> &F10): it waits for merge-F3, which is held',
-      'held merge-F9 (&F9 -> &F10): waits go in a circle through &F9, &F10',
-      'held merge-F9 (&F9 -> &F10): unit over the size cap (13 pull requests, cap 12): split it',
+      'held o/r#9 (&F9 -> &F10): not ready to merge yet: &F9',
+      'held o/r#9 (&F9 -> &F10): the merge gate holds it: &F9 waits on &F2 (until release-after)',
+      'held o/r#9 (&F9 -> &F10): unit over the size cap (13 pull requests, cap 12): split it',
     ]);
   });
 
@@ -93,7 +101,7 @@ describe('fy board trains', () => {
     const out: string[] = [];
     const output = { success: (m: string) => out.push(m), diagnostic: (m: string) => out.push(`! ${m}`) };
     await boardTrains(client as never, output, { json: false });
-    expect(out).toEqual(['train-1 (1 of 12 pull requests): merge-F1']);
+    expect(out).toEqual(['train-1 (1 of 12 pull requests): o/r#1']);
     out.length = 0;
     await boardTrains(client as never, output, { json: true });
     expect(JSON.parse(out[0] ?? '')).toMatchObject({ trains: [{ id: 'train-1' }] });

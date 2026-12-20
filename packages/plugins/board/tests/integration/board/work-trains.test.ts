@@ -1,15 +1,15 @@
 /**
- * Work wiring W3 on the real store: the trains read takes ONE snapshot of the open board from `board.sqlite` (the tasks and the ones
- * they name), asks the merge gate, the shipping units, E23's stack resolution and the dependency status what merges together and in
- * which order, and composes the trains. Stored files, stages, pull requests and waits come back through the store, so the rules read
- * what a real write left.
+ * Work wiring W3 on the real store: the trains read takes ONE snapshot of the open board from `board.sqlite` (a LISTING that carries
+ * a spec as a summary, the tasks they name, one task read in full where a spec matters) and hands it to the board's own rules: the
+ * merge gate, the keeper's stack reconciliation, the Work eligibility and transition rules. The trains it composes are the order of
+ * those verdicts, so what a real write left is what the read answers on.
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import { type PrLink, type Task, type TaskId, workSpecOf } from '../../../contract/index.ts';
 import { WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
-import { MACHINE, OTHER_PROJECT, oldQuickLanes } from '../../support/board.ts';
+import { FakeLanes, MACHINE, OTHER_PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
 import { triage } from '../../unit/work/fixtures.ts';
 
@@ -26,6 +26,7 @@ const pr = (number: number, over: Partial<PrLink> = {}): PrLink => ({
   state: 'open',
   draft: false,
   checks: 'passing',
+  checksRevision: 'b'.repeat(40),
   mergedAt: null,
   mergeSha: null,
   releasedIn: null,
@@ -35,30 +36,33 @@ const pr = (number: number, over: Partial<PrLink> = {}): PrLink => ({
 const links = (branch: string | null, ...prs: PrLink[]): Task['links'] => ({ prs, branch, commits: [], docs: [] });
 
 const task = (id: string, stage: 'plans' | 'work' | 'built' | 'spec', over: Partial<Task> = {}): Task => ({
-  ...workTask({ stage, triage: triage(), discovery: { outcome: null, assumptions: [] } }, over),
+  ...workTask(
+    { stage, triage: triage(), discovery: { outcome: null, assumptions: [] } },
+    { laneId: 'implement', ...over },
+  ),
   id,
 });
-/** Being made, with an open, finished, green pull request: ready to merge. */
+/** Being made, with an open, finished pull request whose checks pass on a head: ready to merge. */
 const ready = (id: string, n: number, over: Partial<Task> = {}): Task =>
   task(id, 'work', { links: links(null, pr(n)), ...over });
+const withSpec = (base: Task, markdown: string): Task => ({
+  ...base,
+  work: { ...(base.work as NonNullable<Task['work']>), spec: workSpecOf({ version: 1, markdown }) },
+});
 const waitOn = (id: string, until = 'shipped'): Task['dependsOn'][number] => ({ task: { id }, until });
 
 const trainsOf = async (tasks: readonly Task[], cap?: number) => {
   const rig = await boardDbRig();
   rigs.push(rig);
   for (const each of tasks) await rig.store.write(each.id as TaskId, async () => ({ task: each, result: null }));
-  const ports = {
-    store: rig.store,
-    lanes: { laneSet: async () => oldQuickLanes() },
-    machineId: () => MACHINE,
-    now: () => AT,
-  };
+  const ports = { store: rig.store, lanes: new FakeLanes(), machineId: () => MACHINE, now: () => AT };
   return await new WorkTrainsRead(ports, cap).read();
 };
-const tasksOn = (report: Awaited<ReturnType<typeof trainsOf>>) => report.trains.map(train => train.tasks);
+const prsOn = (report: Awaited<ReturnType<typeof trainsOf>>) =>
+  report.trains.map(train => train.prs.map(each => each.pr));
 
 describe('the work trains read on board.sqlite', () => {
-  it('rides ready groups together, holds what is not ready and leaves what already merged out', async () => {
+  it('rides ready PRs together, holds what is not ready and leaves what already merged out', async () => {
     const report = await trainsOf([
       ready('F1', 1, { files: ['packages/a/x.ts'] }),
       ready('F2', 2, { files: ['packages/b/y.ts'] }),
@@ -70,71 +74,53 @@ describe('the work trains read on board.sqlite', () => {
       ready('F5', 5, { files: ['packages/c/z.ts'], projectId: OTHER_PROJECT }),
     ]);
     should(report.at).equal(AT);
-    should(tasksOn(report)).eql([['F1', 'F2', 'F5']]);
-    should(report.held.map(held => [held.group, held.why.kind])).eql([['merge-F3', 'building']]);
+    should(prsOn(report)).eql([['o/r#1', 'o/r#2', 'o/r#5']]);
+    should(report.held.map(held => [held.pr, held.why.kind])).eql([['o/r#3', 'building']]);
   });
 
-  it('keeps cards that share a PR in one group: a wait of one on a card still in spec holds the PR, once', async () => {
+  it('answers per PR: a wait of a task that ships in a PR, on a task still in spec, holds that PR once', async () => {
     const report = await trainsOf([
       ready('F1', 1, { files: ['a.ts'] }),
       ready('F2', 1, { files: ['b.ts'], dependsOn: [waitOn('F9')] }),
       task('F9', 'spec'),
     ]);
     should(report.trains).eql([]);
-    should(report.held.map(held => [held.group, held.tasks, held.why])).eql([
-      ['merge-F1', ['F1', 'F2'], { kind: 'open-wait', task: 'F2', on: 'F9' }],
-    ]);
+    should(report.held.map(held => [held.pr, held.tasks, held.why.kind])).eql([['o/r#1', ['F1', 'F2'], 'waits']]);
   });
 
-  it('puts 13 cards on one green PR on ONE train', async () => {
+  it('puts 13 tasks on one green PR on ONE train', async () => {
     const report = await trainsOf(
       Array.from({ length: 13 }, (_, at) => ready(`F${String(at + 1)}`, 1, { files: [`f${String(at)}.ts`] })),
     );
-    should(report.trains.map(train => train.prs)).eql([['https://github.com/o/r/pull/1']]);
+    should(prsOn(report)).eql([['o/r#1']]);
     should(report.trains[0]?.tasks).have.length(13);
   });
 
-  it('orders by the gate’s waits: a build-after puts the prerequisite first; a release-after holds the waiter', async () => {
-    const shipped = await trainsOf([ready('F1', 1, { dependsOn: [waitOn('F2')] }), ready('F2', 2)]);
-    should(tasksOn(shipped)).eql([['F2'], ['F1']]);
-    const released = await trainsOf([ready('F1', 1, { dependsOn: [waitOn('F2', 'released')] }), ready('F2', 2)]);
-    should(tasksOn(released)).eql([['F2']]);
-    should(released.held.map(held => held.why)).eql([{ kind: 'open-wait', task: 'F1', on: 'F2' }]);
+  it('orders by what a merge frees: a build-after the rules build rides after, a release-after holds', async () => {
+    const built = await trainsOf([
+      ready('F1', 1, { dependsOn: [waitOn('F2', 'build-after')] }),
+      withSpec(ready('F2', 2), '# Make spec\n\n## Built check\n\nmerged green\n'),
+    ]);
+    should(prsOn(built)).eql([['o/r#2', 'o/r#1']]);
+    const released = await trainsOf([ready('F1', 1, { dependsOn: [waitOn('F2', 'release-after')] }), ready('F2', 2)]);
+    should(prsOn(released)).eql([['o/r#2']]);
+    should(released.held.map(held => held.why.kind)).eql(['waits']);
   });
 
-  it('puts the base of a stack first, before and after the keeper writes its row', async () => {
-    const upper = (over: Partial<Task> = {}): Task => {
-      const base = ready('F1', 1, over);
-      return {
-        ...base,
-        work: {
-          ...(base.work as NonNullable<Task['work']>),
-          kind: 'make',
-          spec: workSpecOf({ version: 1, markdown: '# Make spec\n\n## Repos\n\no/r into base\n' }),
-        },
-      };
-    };
+  it('reads a spec in full for the stack, though a listing carries only a summary of it', async () => {
+    const upper = withSpec(ready('F1', 1), '# Make spec\n\n## Repos\n\no/r into base\n');
     const lower = ready('F2', 2, { links: links('base', pr(2)) });
-    should(tasksOn(await trainsOf([upper(), lower]))).eql([['F2', 'F1']]);
-    const row = {
-      task: { id: 'F2' },
-      until: 'stack-after',
-      freedBy: 'merged',
-      note: 'stack: the spec names the branch of the task below',
-    };
-    should(tasksOn(await trainsOf([upper({ dependsOn: [row as never] }), lower]))).eql([['F2', 'F1']]);
+    should(prsOn(await trainsOf([upper, lower]))).eql([['o/r#2', 'o/r#1']]);
   });
 
   it('reads a legacy blocker through its project’s real lane set: active holds the wait, closed frees it', async () => {
-    const legacy = (laneId: string): Task => workTask({}, { id: 'F2', laneId, work: undefined });
+    const legacy = (laneId: string): Task => ({ ...workTask({}, { id: 'F2', laneId }), work: undefined }) as Task;
     const waiter = ready('F1', 1, { dependsOn: [waitOn('F2')] });
-    should((await trainsOf([waiter, legacy('doing')])).held.map(held => held.why)).eql([
-      { kind: 'open-wait', task: 'F1', on: 'F2' },
-    ]);
-    should(tasksOn(await trainsOf([waiter, legacy('closed')]))).eql([['F1']]);
+    should((await trainsOf([waiter, legacy('implement')])).held.map(held => held.why.kind)).eql(['waits']);
+    should(prsOn(await trainsOf([waiter, legacy('merged')]))).eql([['o/r#1']]);
   });
 
-  it('holds a work unit over the cap, whole: 13 cards on one file with cap 12', async () => {
+  it('holds a work unit over the cap, whole: 13 tasks on one file with a cap of 12', async () => {
     const cards = Array.from({ length: 13 }, (_, at) => ready(`F${String(at + 1)}`, at + 1, { files: ['shared.ts'] }));
     const report = await trainsOf(cards, 12);
     should(report.trains).eql([]);
@@ -145,11 +131,11 @@ describe('the work trains read on board.sqlite', () => {
   it('stops at the cap in pull requests', async () => {
     const report = await trainsOf([ready('F1', 1, { files: ['a'] }), ready('F2', 2, { files: ['b'] })], 1);
     should(report.cap).equal(1);
-    should(tasksOn(report)).eql([['F1'], ['F2']]);
+    should(prsOn(report)).eql([['o/r#1'], ['o/r#2']]);
   });
 
   it('has no trains on an empty board', async () => {
     const report = await trainsOf([]);
-    should([report.trains, report.held]).eql([[], []]);
+    should([report.unreadable, report.trains, report.held]).eql([[], [], []]);
   });
 });
