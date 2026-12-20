@@ -8,6 +8,7 @@ import { parseSlashCommandText, withCommandOutput } from '../composer/slash-comm
 import { messageEntries } from './message-entries.ts';
 import { isHandoffRead, projectDeliveries } from './peer-delivery.ts';
 import { classifySystemText } from './system-blocks.ts';
+import { harnessNote } from './harness-note.ts';
 import type { ToolCall, TranscriptEntry } from './transcript-entries.ts';
 import { isTurnFileNarration } from './turn-file-narration.ts';
 import { IMAGE_READ_TOOL } from './tool-extract.ts';
@@ -227,7 +228,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
       if (!announcing || !isTurnFileNarration(text))
         entries.push({ ...base, kind: 'assistant', label: 'Assistant', ...(images.length === 0 ? {} : { images }) });
     } else if (row.kind === 'note') {
-      const event = classifySystemText(text);
+      const event = row.by === 'harness' ? harnessNote(text) : classifySystemText(text);
       entries.push({
         ...base,
         kind: 'system',
