@@ -66,7 +66,8 @@ export class KeyPlacement {
     await this.#guardBirth();
     const lookup = await this.deps.keychain();
     if (lookup.kind === 'unavailable') throw new SecretStoreError('unreadable', lookup.sentence);
-    if ((await this.deps.files.readText('key')) !== undefined) throw new SecretStoreError('unreadable', "can't open: the key file already exists. Nothing was changed");
+    if ((await this.deps.files.readText('key')) !== undefined)
+      throw new SecretStoreError('unreadable', "can't open: the key file already exists. Nothing was changed");
     if (lookup.kind === 'absent') return await this.deps.files.writeText('key', text);
     const keychain = lookup.source;
     if ((await keychain.read()) !== undefined)
@@ -85,14 +86,20 @@ export class KeyPlacement {
       ? {
           location: 'file',
           rule: found.reason ?? (found.text === undefined ? 'no keychain service on this machine' : 'vault.key'),
-          protects: found.reason === 'install gjs to use the Secret Service'
-            ? FILE_PROTECTS + '; key: file beside the store - install gjs to use the Secret Service' : FILE_PROTECTS,
+          protects:
+            found.reason === 'install gjs to use the Secret Service'
+              ? FILE_PROTECTS + '; key: file beside the store - install gjs to use the Secret Service'
+              : FILE_PROTECTS,
         }
       : { location: found.location, rule: 'born in the keychain', protects: KEYCHAIN_PROTECTS(NAME[found.location]) };
   }
 
   /** The key's text and place; with no key anywhere, the place a new one would be born. */
-  async #find(): Promise<{ readonly text: string | undefined; readonly location: KeyLocation; readonly reason?: string }> {
+  async #find(): Promise<{
+    readonly text: string | undefined;
+    readonly location: KeyLocation;
+    readonly reason?: string;
+  }> {
     const fileText = await this.deps.files.readText('key');
     if (fileText !== undefined) return { text: fileText, location: 'file' };
     const lookup = await this.deps.keychain();

@@ -56,7 +56,9 @@ export class FileSecretKey {
   readonly #documents = new Set<() => Promise<boolean>>();
 
   /** A sealed-document handle registers existence without opening ciphertext or recursing into key reads. */
-  guardDocument(exists: () => Promise<boolean>): void { this.#documents.add(exists); }
+  guardDocument(exists: () => Promise<boolean>): void {
+    this.#documents.add(exists);
+  }
 
   async hasSealedDocuments(): Promise<boolean> {
     for (const exists of this.#documents) if (await exists()) return true;
@@ -70,7 +72,9 @@ export class FileSecretKey {
 
   /** The key, minting one the first time a secret is written. */
   async ensure(): Promise<CryptoBytes> {
-    this.#ensuring ??= this.#birth().finally(() => { this.#ensuring = undefined; });
+    this.#ensuring ??= this.#birth().finally(() => {
+      this.#ensuring = undefined;
+    });
     return await this.#ensuring;
   }
 

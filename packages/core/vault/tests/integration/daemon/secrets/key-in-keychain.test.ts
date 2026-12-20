@@ -43,9 +43,11 @@ function world() {
   };
   const start = () => {
     const raw = kernelSealedFiles(state.createStatePort({ home: HOME, pluginId: 'vault', fs, files: FILES }));
-    const placement = new KeyPlacement({ files: raw,
+    const placement = new KeyPlacement({
+      files: raw,
       hasSealedDocuments: () => keys.hasSealedDocuments(),
-      keychain: async () => kc.present ? { kind: 'usable', source } : { kind: 'absent', reason: 'no service' } });
+      keychain: async () => (kc.present ? { kind: 'usable', source } : { kind: 'absent', reason: 'no service' }),
+    });
     const files = placedKeyFiles(raw, placement);
     const keys = new FileSecretKey(files);
     const documents = new FileSecretDocumentStore(files);
@@ -137,28 +139,37 @@ describe('shared first use and Accounts-only damage', () => {
     expect(await again.directory.list().then(list => list.map(entry => entry.name))).toEqual(['TOKEN']);
   });
 
-  test.each(['gone', 'locked', 'empty'] as const)('Accounts-only state with a %s keychain cannot mint a file or a replacement key', async failure => {
-    const w = world();
-    await w.start().login.put('acct_1' as SealedName, 'login-password-1');
-    expect(at(w.fs, 'vault/vault.json')).toBeUndefined();
-    const originalKey = w.kc.value;
-    const originalDoc = at(w.fs, 'accounts/login-secrets.json');
-    if (failure === 'gone') w.kc.present = false;
-    if (failure === 'locked') w.kc.locked = true;
-    if (failure === 'empty') w.kc.value = undefined;
-    await expect(w.start().directory.put('NEW', 'value')).rejects.toThrow("can't open");
-    expect(at(w.fs, 'vault/vault.key')).toBeUndefined();
-    expect(at(w.fs, 'vault/vault.json')).toBeUndefined();
-    expect(at(w.fs, 'accounts/login-secrets.json')).toBe(originalDoc);
-    expect(w.kc.writes).toBe(1);
-    w.kc.present = true; w.kc.locked = false; w.kc.value = originalKey;
-    expect(await w.start().login.get('acct_1' as SealedName)).toBe('login-password-1');
-  });
+  test.each(['gone', 'locked', 'empty'] as const)(
+    'Accounts-only state with a %s keychain cannot mint a file or a replacement key',
+    async failure => {
+      const w = world();
+      await w.start().login.put('acct_1' as SealedName, 'login-password-1');
+      expect(at(w.fs, 'vault/vault.json')).toBeUndefined();
+      const originalKey = w.kc.value;
+      const originalDoc = at(w.fs, 'accounts/login-secrets.json');
+      if (failure === 'gone') w.kc.present = false;
+      if (failure === 'locked') w.kc.locked = true;
+      if (failure === 'empty') w.kc.value = undefined;
+      await expect(w.start().directory.put('NEW', 'value')).rejects.toThrow("can't open");
+      expect(at(w.fs, 'vault/vault.key')).toBeUndefined();
+      expect(at(w.fs, 'vault/vault.json')).toBeUndefined();
+      expect(at(w.fs, 'accounts/login-secrets.json')).toBe(originalDoc);
+      expect(w.kc.writes).toBe(1);
+      w.kc.present = true;
+      w.kc.locked = false;
+      w.kc.value = originalKey;
+      expect(await w.start().login.get('acct_1' as SealedName)).toBe('login-password-1');
+    },
+  );
 
   test('overlapping first writes without a keychain also keep one durable key', async () => {
-    const w = world(); w.kc.present = false;
+    const w = world();
+    w.kc.present = false;
     const first = w.start();
-    await Promise.all([first.directory.put('TOKEN', 'token-value-1'), first.login.put('acct_1' as SealedName, 'login-password-1')]);
+    await Promise.all([
+      first.directory.put('TOKEN', 'token-value-1'),
+      first.login.put('acct_1' as SealedName, 'login-password-1'),
+    ]);
     expect(w.kc.writes).toBe(0);
     const again = w.start();
     expect(await again.login.get('acct_1' as SealedName)).toBe('login-password-1');

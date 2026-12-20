@@ -10,7 +10,10 @@ const ENV_PROGRAMS = ['/usr/bin/printenv', '/run/current-system/sw/bin/printenv'
 const ASK_TIMEOUT = seconds(10);
 export const NO_KEYCHAIN_FOR_MS = 5 * 60_000;
 
-const bound = async (paths: Pick<PathsPort, 'bindProgram'>, candidates: readonly string[]): Promise<BoundProgram | undefined> => {
+const bound = async (
+  paths: Pick<PathsPort, 'bindProgram'>,
+  candidates: readonly string[],
+): Promise<BoundProgram | undefined> => {
   for (const candidate of candidates) {
     const found = await paths.bindProgram(candidate);
     if (found !== undefined) return found;
@@ -28,13 +31,17 @@ export function keychainFinder(deps: {
   let kept: KeychainLookup | undefined;
   let askAgainAt = 0;
   let asking: Promise<KeychainLookup> | undefined;
-  const commandOver = (program: BoundProgram): KeyCommand => async (_name, args, stdin) => {
-    if (!(await program.verify())) throw new Error('the program changed since it was proved');
-    const result = await deps.spawn.run(program.program, args, {
-      ...(stdin === undefined ? {} : { stdin }), timeout: ASK_TIMEOUT, maxBytes: 4096,
-    });
-    return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
-  };
+  const commandOver =
+    (program: BoundProgram): KeyCommand =>
+    async (_name, args, stdin) => {
+      if (!(await program.verify())) throw new Error('the program changed since it was proved');
+      const result = await deps.spawn.run(program.program, args, {
+        ...(stdin === undefined ? {} : { stdin }),
+        timeout: ASK_TIMEOUT,
+        maxBytes: 4096,
+      });
+      return { exitCode: result.exitCode, stdout: result.stdout, stderr: result.stderr };
+    };
   const look = async (): Promise<KeychainLookup> => {
     try {
       const mac = await bound(deps.paths, MACOS_PROGRAMS);
@@ -46,27 +53,45 @@ export function keychainFinder(deps: {
         const linux = await bound(deps.paths, LINUX_PROGRAMS);
         if (linux === undefined) {
           const probe = await bound(deps.paths, ENV_PROGRAMS);
-          if (probe === undefined) return { kind: 'unavailable', sentence: "can't open: the session bus could not be checked. Nothing was changed" };
-          const env = await commandOver(probe)(probe.program, ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'], undefined);
+          if (probe === undefined)
+            return {
+              kind: 'unavailable',
+              sentence: "can't open: the session bus could not be checked. Nothing was changed",
+            };
+          const env = await commandOver(probe)(
+            probe.program,
+            ['DBUS_SESSION_BUS_ADDRESS', 'XDG_RUNTIME_DIR'],
+            undefined,
+          );
           if (env.stderr !== '' || (env.exitCode !== 0 && env.exitCode !== 1)) throw new Error('bus probe refused');
           return env.stdout.trim() === ''
             ? { kind: 'absent', reason: 'no session bus in the daemon environment' }
             : { kind: 'absent', reason: 'install gjs to use the Secret Service' };
         }
         const secretService = new SecretServiceKeySource(linux.program, deps.daemonId, commandOver(linux));
-        if (!(await secretService.available())) return { kind: 'absent', reason: 'no Secret Service on this session bus' };
+        if (!(await secretService.available()))
+          return { kind: 'absent', reason: 'no Secret Service on this session bus' };
         source = secretService;
       }
       return { kind: 'usable', source };
     } catch {
-      return { kind: 'unavailable', sentence: "can't open: the system keychain is locked, unreachable, changed, or did not answer. Nothing was changed" };
+      return {
+        kind: 'unavailable',
+        sentence:
+          "can't open: the system keychain is locked, unreachable, changed, or did not answer. Nothing was changed",
+      };
     }
   };
   return async () => {
     if (kept?.kind === 'usable' || (kept?.kind === 'absent' && deps.now() < askAgainAt)) return kept;
-    asking ??= look().finally(() => { asking = undefined; });
+    asking ??= look().finally(() => {
+      asking = undefined;
+    });
     const result = await asking;
-    if (result.kind !== 'unavailable') { kept = result; askAgainAt = deps.now() + NO_KEYCHAIN_FOR_MS; }
+    if (result.kind !== 'unavailable') {
+      kept = result;
+      askAgainAt = deps.now() + NO_KEYCHAIN_FOR_MS;
+    }
     return result;
   };
 }

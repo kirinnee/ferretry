@@ -223,7 +223,14 @@ const TOOL_PROGRAMS: ReadonlySet<string> = new Set(['git', 'gh']);
  * exited 1 at once while the daemon's own probe, run as `systemd-run` with these names, said the scope worked.
  */
 /** Verified keychain helpers (gjs/security) and the printenv bus probe get the same two non-secret session names. */
-const MANAGER_PROGRAMS: ReadonlySet<string> = new Set(['systemctl', 'systemd-run', 'tmux', 'gjs', 'printenv', 'security']);
+const MANAGER_PROGRAMS: ReadonlySet<string> = new Set([
+  'systemctl',
+  'systemd-run',
+  'tmux',
+  'gjs',
+  'printenv',
+  'security',
+]);
 
 /** A daemon worker inherits only these names from the kernel's base, never caller values or tool overlays. */
 const DAEMON_CHILD_ENVIRONMENT_NAMES = ['PATH', 'HOME'] as const;
