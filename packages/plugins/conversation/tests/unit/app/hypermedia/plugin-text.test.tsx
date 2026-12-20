@@ -3,7 +3,7 @@
  * screen is ever offered to a plugin; code, a link's address and an `fy-render` block never are; a plugin that is slow or fails
  * leaves the words exactly as they were; and each changed text says which plugin changed it.
  */
-import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { ReferenceSurfaceProvider, type ViewPlace } from '@ferretry/app';
 import { interact, mount, ShellContext, WithViewPlace } from '@ferretry/app/testing';
 import { parse } from 'durian-hypermedia';
@@ -101,8 +101,15 @@ const setObserver = (value: unknown): void => {
   Object.defineProperty(globalThis, 'IntersectionObserver', { value, configurable: true, writable: true });
 };
 // The first mount installs the DOM (and its own observer): do it once now, so the reset below is the last word.
+let originalObserver: PropertyDescriptor | undefined;
 beforeAll(async () => {
   await (await mount(<div />)).unmount();
+  originalObserver = Object.getOwnPropertyDescriptor(globalThis, 'IntersectionObserver');
+});
+// Other suites in this process draw parts that use the DOM's own observer: it is put back when this file is done.
+afterAll(() => {
+  if (originalObserver === undefined) Reflect.deleteProperty(globalThis, 'IntersectionObserver');
+  else Object.defineProperty(globalThis, 'IntersectionObserver', originalObserver);
 });
 beforeEach(() => setObserver(undefined));
 afterEach(async () => {
