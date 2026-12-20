@@ -289,7 +289,7 @@ describe('what is missing is never made up', () => {
     expect(fold.turns[0]).toMatchObject({ costMicros: 0, unpricedCalls: 1, out: 20 });
   });
 
-  test('empty usage is ignored; missing usage time is unknown while missing result time is harmless', () => {
+  test('missing counters stay partial; an owned request without time has unknown price', () => {
     const noInstant = { ...usage(5), at: undefined } as unknown as ContextEvent;
     const noResultAt = { ...result(9, 'ghost', 4_000), at: undefined } as unknown as ContextEvent;
     const fold = run([
@@ -305,8 +305,10 @@ describe('what is missing is never made up', () => {
     expect(fold.tools[OTHER_TOOLS]).toEqual({ calls: 0, errors: 0, bytes: 4_000 });
     expect(fold.turns[0]?.items[0]).toMatchObject({ label: 'A tool result' });
     const unknown = run([noInstant]);
-    expect(unknown.totals.calls).toBe(0);
-    expect(unknown.accountingDoubt).toContain('timestamp');
+    expect(unknown.totals.calls).toBe(1);
+    expect(unknown.totals.unpricedCalls).toBe(1);
+    expect(unknown.growth).toEqual([]);
+    expect(unknown.accountingDoubt).toBeUndefined();
   });
 
   test('a request with no turn open opens one of its own, and a turn end with none open changes nothing', () => {
@@ -581,3 +583,16 @@ for (const harness of ['claude-code', 'codex']) {
     expect(Object.keys(subject.requests)).toEqual(['request:good']);
   });
 }
+
+test('a trusted receipt owns an undated copied request independently of pricing and chart time', () => {
+  // Arrange
+  const subject = emptyFold();
+  subject.spendFromOffset = 200;
+  // Act
+  foldEvents(subject, [usage(1, { at: undefined, offset: 0 }), usage(2, { offset: 100 })], CATALOG);
+  // Assert
+  expect(subject.accountingDoubt).toBeUndefined();
+  expect(subject.carriedCalls).toBe(2);
+  expect(subject.totals.calls).toBe(0);
+  expect(subject.growth).toHaveLength(1);
+});

@@ -504,3 +504,24 @@ for (const format of ['claude', 'codex']) {
     });
   }
 }
+
+test('an undated copied request with a trusted byte receipt never becomes spend', async () => {
+  // Arrange
+  const { timestamp: _at, ...undated } = reply(1, 'carried-undated', 100, 900, 0, 20);
+  const prefix = [human(0), undated, reply(2, 'carried-dated', 100, 900, 0, 20)];
+  const boundary = new TextEncoder().encode(`${prefix.map(row => JSON.stringify(row)).join('\n')}\n`).byteLength;
+  const { h, id } = await boot(prefix, 'claude', boundary);
+  try {
+    // Act
+    const response = await h.request('GET', `/v1/ferrets/${id}/context`, { query: { scope: 'self' } });
+    const view = response.json<ContextAnalysis>();
+    // Assert
+    expect(response.status).toBe(200);
+    expect(view.kpis).toMatchObject({ calls: 0, tokensIn: 0, tokensOut: 0, cost: { usdMicros: 0 } });
+    expect(view.growth.series[0]?.points).toHaveLength(1);
+    expect(view.members[0]?.note).toContain('2 earlier calls');
+    await assertSpend(h, id, view);
+  } finally {
+    await h.stop();
+  }
+});

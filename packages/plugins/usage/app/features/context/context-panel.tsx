@@ -132,7 +132,7 @@ export function ContextPanel({
           <Header analysis={analysis} now={now()} busy={read.kind === 'loading'} onReload={() => reload(true)} />
           <Notes analysis={analysis} />
           <KpiStrip analysis={analysis} />
-          {analysis.kpis.calls === 0 ? (
+          {analysis.kpis.calls === 0 && analysis.growth.series.every(series => series.points.length === 0) ? (
             <p className="ctx-cap">
               No model request was found in the transcripts read, so there are no per-turn numbers yet.
             </p>

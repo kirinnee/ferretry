@@ -360,3 +360,22 @@ describe('usage#0 Context panel · spelling of numbers', () => {
     expect(refusalSentence('x').why).toBe('The read failed.');
   });
 });
+
+it('shows a fork’s populated history chart even before it spends on a new call', async () => {
+  // Arrange
+  const base = contextAnalysis();
+  const input = {
+    ...base,
+    kpis: { ...base.kpis, calls: 0, tokensIn: 0, tokensOut: 0, cost: { usdMicros: 0, unpricedCalls: 0 } },
+  };
+  // Act
+  const { view } = await open(() => input);
+  try {
+    // Assert
+    expect(text(view.container)).toContain('Context growth');
+    expect(view.container.querySelector('[data-context-chart] svg')).not.toBeNull();
+    expect(text(view.container)).not.toContain('No model request was found');
+  } finally {
+    view.unmount();
+  }
+});

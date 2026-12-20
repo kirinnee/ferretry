@@ -141,7 +141,7 @@ function replacementContext(fold: FerretFold): void {
         turn.models.push(call.model);
     }
     context = call.context;
-    fold.growth.push([call.at, context]);
+    if (Number.isFinite(call.at)) fold.growth.push([call.at, context]);
     fold.growth = thinned(fold.growth);
     if (fold.peak === null || context > fold.peak.tokens)
       fold.peak = { tokens: context, turn: call.turn, window: call.window ?? fold.window };
@@ -202,15 +202,16 @@ function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricin
   const canonical = previousCall(fold, event.messageId);
   if (input + cacheRead + cacheWrite + output === 0 && canonical === undefined) return;
   const history = canonical?.history ?? inherited;
-  const at = atMs(event.at) ?? fold.lastAt ?? 0;
+  const timestamp = atMs(event.at);
+  const at = timestamp ?? fold.lastAt ?? 0;
   const turn = canonical === undefined && !history ? turnOf(fold, at) : undefined;
-  touch(fold, turn, at);
+  if (timestamp !== undefined) touch(fold, turn, at);
   const billed = input + cacheRead + cacheWrite;
   const context = event.contextTokens ?? billed;
   const priced = priceCall(
     {
       model: event.model,
-      at,
+      at: timestamp ?? Number.NaN,
       input,
       cacheRead,
       cacheWrite,
@@ -235,7 +236,7 @@ function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricin
           messages: (canonical.sources.messages * billed) / oldInput,
         };
   const contribution = {
-    at: canonical?.at ?? at,
+    at: canonical?.at ?? timestamp ?? Number.NaN,
     offset: canonical?.offset ?? event.offset,
     context,
     window: event.contextWindow,
@@ -327,7 +328,7 @@ function onUsage(fold: FerretFold, raw: Usage, catalog: readonly AnalyticsPricin
   fold.ctx = context;
   if (fold.peak === null || context > fold.peak.tokens)
     fold.peak = { tokens: context, window: event.contextWindow ?? fold.window, turn: turn?.n ?? 0 };
-  fold.growth.push([at, context]);
+  if (timestamp !== undefined) fold.growth.push([at, context]);
   fold.growth = thinned(fold.growth);
   if (miss !== null && !history) {
     if (turn !== undefined)

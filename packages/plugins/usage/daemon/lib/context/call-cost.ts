@@ -39,6 +39,7 @@ function rateFor(
  * the cache never counts twice. The rates are per million tokens.
  */
 export function priceCall(call: PricedCall, catalog: readonly AnalyticsPricingRate[]): CallPrice {
+  if (!Number.isFinite(call.at)) return { why: 'the request has no readable timestamp for price selection' };
   const identity = normalizeAnalyticsModelIdentity(call.model, analyticsCatalogAliasGroups(catalog));
   if (identity === null) return { why: 'the transcript names no model for this call' };
   const rate = rateFor(identity.modelId, call.at, catalog);
