@@ -59,6 +59,7 @@ export function proposalOfKey(key: string | undefined): MoveProposal | undefined
 
 /** What the owner is asked, in plain words: one line to decide on, and the facts behind it. */
 export interface MoveProposalWords {
+  readonly because?: string;
   readonly title: string;
   readonly why: string;
   readonly recommendation: string;
@@ -77,8 +78,9 @@ export function proposalWords(
   reading?: string,
 ): MoveProposalWords {
   return {
+    because,
     title: `Move ${ferret} to ${proposal.to}?`,
-    why: `${because}. ${readyWords(proposal.to, reading)} ${proposal.trigger === 'verdict' ? 'Investigation moves always need your approval, even between logins marked allowed.' : reading !== undefined ? 'The target has no fresh usage reading, so the Warden needs your approval.' : 'The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.'}`,
+    why: `${because}. ${readyWords(proposal.to, reading)} ${proposal.trigger === 'verdict' ? 'This proposed move needs your approval, even between logins marked allowed.' : reading !== undefined ? 'The target has no fresh usage reading, so the Warden needs your approval.' : 'The Warden moves a ferret to another login by itself only between two logins you marked "Allow automatic moves", and these are not both marked.'}`,
     recommendation: `Approve, so ${ferret} carries on from where it stopped on ${proposal.to}.`,
     howToResolve: `Approve to move it now. Reject to leave it on ${proposal.from}. You can also move it yourself: fy ferret move ${proposal.sessionId} -a <runtime>.`,
   };

@@ -93,12 +93,20 @@ export interface FleetRuntimeView {
   readonly disabled?: unknown;
   readonly launch: { readonly available: boolean; readonly reason?: string };
   readonly models?: {
-    readonly choices: readonly { readonly id: string }[];
+    readonly choices: readonly {
+      readonly id: string;
+      readonly available: boolean;
+      readonly efforts?: readonly string[];
+    }[];
     readonly catalog: { readonly id: string; readonly customIds: boolean };
   };
   readonly modelSet: {
     readonly source: string;
-    readonly models?: readonly { readonly id: string; readonly available: boolean }[];
+    readonly models?: readonly {
+      readonly id: string;
+      readonly available: boolean;
+      readonly efforts?: readonly string[];
+    }[];
   };
 }
 export interface FleetMachineTool {

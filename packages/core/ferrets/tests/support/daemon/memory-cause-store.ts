@@ -6,6 +6,9 @@ export interface MemoryCauses {
   readonly lines: CauseRecord[];
   /** The owner's stop while it holds (its own document, never derived from `lines`). */
   held: CauseRecord | undefined;
+  /** The lines the store reports it could not check, and whether the file is there at all. */
+  unreadable: number;
+  absent: boolean;
   failAppend: boolean;
   failRead: boolean;
   failHold: boolean;
@@ -16,6 +19,8 @@ export function memoryCauses(): MemoryCauses {
   const memory: MemoryCauses = {
     lines: [],
     held: undefined,
+    unreadable: 0,
+    absent: false,
     failAppend: false,
     failRead: false,
     failHold: false,
@@ -27,6 +32,11 @@ export function memoryCauses(): MemoryCauses {
       read: async () => {
         if (memory.failRead) throw new Error('unreadable');
         return [...memory.lines];
+      },
+      checked: async () => {
+        if (memory.failRead) throw new Error('unreadable');
+        if (memory.absent) return { kind: 'absent' };
+        return { kind: 'read', records: [...memory.lines], unreadable: memory.unreadable };
       },
       heldStop: async () => {
         if (memory.failRead) throw new Error('unreadable');

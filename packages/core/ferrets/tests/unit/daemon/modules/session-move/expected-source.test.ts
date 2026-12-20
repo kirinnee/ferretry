@@ -42,6 +42,36 @@ describe('the validated source of a Warden move', () => {
     expect(refused).toBeInstanceOf(SessionMoveError);
     expect(refused.message).toMatch(/source|no longer on/);
   });
+  for (const file of ['config', 'state'] as const)
+    test(`a damaged ${file} file is a typed refusal that quotes none of it, on the real storage`, async () => {
+      const first = await host([{ ...record('wren'), runtime: 'claude-a' }], {
+        harness: new FakeHarness(),
+        runner: new FakeRunner(),
+        plugins: [portConsumer('warden')],
+      });
+      const view = sessionView('wren', { agent: 'claude-a' });
+      const config = JSON.stringify({ format: 1, ...view.config });
+      const state = JSON.stringify({ format: 1, ...view.state });
+      first.state('ferrets').plant(FerretConfigFile, config, 'wren');
+      first.state('ferrets').plant(FerretStateFile, state, 'wren');
+      const kernel = await first.restart();
+      try {
+        await kernel.runJob('ferrets.index-rebuild');
+        const broken = '{"private-words": ';
+        if (file === 'config') kernel.state('ferrets').plant(FerretConfigFile, broken, 'wren');
+        else kernel.state('ferrets').plant(FerretStateFile, broken, 'wren');
+        const port = kernel.provided(FerretsPort, 'warden');
+        const result = await port.move?.(ferretId('wren'), 'claude-b', {
+          origin: PERSON_ORIGIN,
+          movedBy: 'warden',
+          expectedAgent: 'claude-a',
+        });
+        expect(result).toMatchObject({ ok: false, error: { code: 'unusable' } });
+        expect(JSON.stringify(result)).not.toContain('private-words');
+      } finally {
+        await kernel.stop();
+      }
+    });
   test('the composed Ferrets API forwards the expected source into the serial move guard', async () => {
     const first = await host([{ ...record('wren'), runtime: 'claude-c' }], {
       harness: new FakeHarness(),

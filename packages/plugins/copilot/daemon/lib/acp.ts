@@ -1,7 +1,7 @@
 import type { HarnessProtocolFact, RunnerKey, RuntimeChannel } from '@ferretry/core-ferrets/contract';
 import { resolveChannel } from '@ferretry/plugin-runtimes/contract';
 import type { HarnessConfig } from '../../contract/index.ts';
-import { COPILOT_HOME_ENV } from './environment.ts';
+import { COPILOT_HOME_ENV, COPILOT_SECRET_ENV_FLAG } from './environment.ts';
 
 /**
  * What Copilot declares of its own protocol (`HarnessFacts.protocol`): `copilot --acp` streams, and the pane is the normal
@@ -24,7 +24,7 @@ export const COPILOT_ACP_NAMES: readonly string[] = Object.keys(COPILOT_HOME_ENV
 
 /**
  * The words after `copilot` for an ACP launch. The same safety flags as the pane's (no self-update, the login token kept out of
- * shell and MCP children, no question form, `--yolo` only in skip mode) and its model and effort; no session word, because
+ * shell and MCP children (a provider key too), no question form, `--yolo` only in skip mode) and its model and effort; no session word, because
  * the session is made over the protocol. The ACP runner's launch guard allows exactly these (`cli-flag-acp`).
  */
 export function acpArguments(options: {
@@ -35,7 +35,7 @@ export function acpArguments(options: {
   return [
     '--acp',
     '--no-auto-update',
-    '--secret-env-vars=COPILOT_GITHUB_TOKEN',
+    COPILOT_SECRET_ENV_FLAG,
     '--no-ask-user',
     ...(options.permissionMode === 'skip' ? ['--yolo'] : []),
     ...(options.model === undefined ? [] : ['--model', options.model]),

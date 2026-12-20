@@ -51,6 +51,27 @@ describe('renderTable', () => {
 });
 
 describe('renderAnalytics', () => {
+  test('marks legacy token rankings incomplete, including when the returned page was not truncated', () => {
+    const base = rawResponse([
+      rawRow({
+        id: 'legacy',
+        harness: 'codex',
+        inputTokens: 1200,
+        cachedInputTokens: 900,
+        cacheWriteInputTokens: 0,
+        outputTokens: 50,
+        tokens: 1250,
+      }),
+    ]);
+    const old = {
+      ...base,
+      parsed: { ...base.parsed, metric: 'tokens_input' as const },
+      index: { ...base.index, schemaVersion: 4 },
+    };
+    expect(renderAnalytics(old)).toContain('Ranking incomplete');
+    expect(renderAnalytics({ ...old, index: { ...old.index, schemaVersion: 5 } })).not.toContain('Ranking incomplete');
+  });
+
   test('an aggregate prints the costliest group first, unknown cost last, ties by sessions then label', () => {
     const response = aggregateResponse('sum by (model)', [
       group({ model: 'unknown-cost' }, { equivalentApiCostUsdMicros: cell(null, 0, 5) }),

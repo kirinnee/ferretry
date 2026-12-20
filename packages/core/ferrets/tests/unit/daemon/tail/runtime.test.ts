@@ -401,6 +401,25 @@ describe('send and the other lanes', () => {
     expect(settled[0]?.result).toEqual({ result: 'unknown', reason: 'the channel could not confirm the send' });
   });
 
+  test('an unknown channel result keeps its proof key while its diagnostic stays safe', async () => {
+    const { runtime, channel } = rig(scripted());
+    channel.answer = async () => ({ result: 'unknown', key: 'client-demo', reason: 'invented private diagnostic' });
+    const settled = settledOf(runtime);
+    await runtime.deliver(request('unknown-key'));
+    await flush();
+    expect(settled).toEqual([
+      {
+        sendId: 'unknown-key',
+        n: 1,
+        result: {
+          result: 'unknown',
+          key: 'client-demo',
+          reason: 'the channel could not confirm the send',
+        },
+      },
+    ]);
+  });
+
   test('a send lane with no room refuses at once: provably nothing left', async () => {
     const limits = { ...LANE_LIMITS, send: { running: 1, waiting: 1, deadlineMs: 30_000 } };
     const { runtime, channel } = rig(scripted(), { limits });

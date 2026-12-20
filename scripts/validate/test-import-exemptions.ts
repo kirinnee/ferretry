@@ -38,6 +38,22 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // Codex's pinned send SIT composes the real Mailbox executor, mutation lane and harness facade. Only these
+  // three exact imports can show whether a protocol send waits on the exclusive lane it already holds.
+  ({ edge, from, to, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-codex' &&
+    resolve(edge.from) === resolve(edge.fromPkg.dir, 'tests/sit/protocol-turns.test.ts') &&
+    to === 'daemon' &&
+    [
+      ['@ferretry/core-mailbox', 'daemon/tail-delivery.ts'],
+      ['@ferretry/core-ferrets', 'daemon/lib/ferrets/serial.ts'],
+      ['@ferretry/core-ferrets', 'daemon/lib/ferrets/harness-facade.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
+
   // ONE EXEMPTION: the send path is one path split by ownership (Conversation keeps the files, the Mailbox the rules), and
   // its integration proof drives the real halves together. Only Conversation's tests may reach the Mailbox's daemon half.
   ({ edge, from, to, toPkg }) =>
@@ -168,6 +184,14 @@ const ROWS: readonly Row[] = [
     from === 'tests' &&
     edge.from.endsWith('/antigravity/tests/unit/delivery.test.ts') &&
     /\/terminals\/daemon\/(adapters|lib)\/tmux\/(pane-delivery|contracts|harness-screen)\.ts$/u.test(edge.specifier),
+
+  // A followed conversation survives a stop and a revive only if the REAL Tail mirror and its REAL window sit under the sync feed
+  // (FT-14 blocker 2): a stand-in window cannot tell a parked window from a dropped one. Only Conversation's tests may reach that one file.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/plugin-conversation' &&
+    toPkg.name === '@ferretry/core-ferrets' &&
+    /\/ferrets\/tail\/lib\/mirror\.ts$/u.test(edge.specifier),
 
   // The exemptions named in their own files, each with its own reason.
   ({ edge }) => identityJourneyExemption(edge),

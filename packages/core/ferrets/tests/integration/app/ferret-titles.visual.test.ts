@@ -10,8 +10,8 @@
  *  - The drawer's rows (an owner's title, a conversation's title, an untitled ferret) carry no callsign line: no
  *    `[data-sbar-ferret]`, and no row's visible text contains its ferret's callsign. The untitled row shows its folder's name.
  *  - The chat header shows the title alone (no `[data-ferret-callsign]`); the callsign stays in the tooltip.
- *  - In the REAL `ferret.toolbar` slot a 4-5 word title reads in full at 390 (wrapping to at most two lines, no ellipsis) and the
- *    bar never scrolls sideways at the window's width; at 1280 it stays one line.
+ *  - In the REAL `ferret.toolbar` slot a 4-5 word title keeps its whole text in the page and draws ONE line at every width (at 390 an
+ *    ellipsis may end it: owner, 19 Dec), and the bar never scrolls sideways at the window's width.
  *
  * Set `FY_FERRET_TITLES_SHOTS_DIR` to keep `<viewport>-<theme>-<case>.png` (desktop 1280 and phone 390, light and dark).
  */
@@ -157,7 +157,7 @@ const FIVE_WORDS = 'Give Me One Short Fact';
 
 describe('the title in the real ferret toolbar', () => {
   for (const variant of VARIANTS)
-    it(`${variant.name}: a five-word title reads in full, within two lines, and the bar fits the window`, async () => {
+    it(`${variant.name}: a five-word title keeps its text, draws one line, and the bar fits the window`, async () => {
       await daemon.rename('f-ora', { title: FIVE_WORDS });
       const { tab, close } = await open(variant, 'view=toolbar&ferret=f-ora', '[data-ferret-name]');
       try {
@@ -177,9 +177,10 @@ describe('the title in the real ferret toolbar', () => {
         });
         await shotOf(tab, variant, 'toolbar');
         expect(measured.text).toBe(FIVE_WORDS);
-        expect(measured.clippedX, 'the title is cut off sideways (an ellipsis)').toBe(false);
-        expect(measured.clippedY, 'the title is cut off below (a third line)').toBe(false);
-        expect(measured.lines, 'at most two lines').toBeLessThanOrEqual(variant.phone ? 2 : 1);
+        // At 1280 the whole title shows; at 390 it may end in an ellipsis (the tooltip and Info carry it all), never on a second line.
+        if (!variant.phone) expect(measured.clippedX, 'the title is cut off sideways (an ellipsis)').toBe(false);
+        expect(measured.clippedY, 'the title is cut off below (a second line)').toBe(false);
+        expect(measured.lines, 'one line').toBe(1);
         expect(measured.barOverflow, 'the bar scrolls sideways').toBeLessThanOrEqual(0);
         expect(measured.pageOverflow, 'the page scrolls sideways').toBeLessThanOrEqual(0);
       } finally {

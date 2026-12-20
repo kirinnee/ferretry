@@ -96,6 +96,7 @@ import { parseSessionId, type SessionId, tryParseSessionId } from '../contract/i
 import type { ClockPort } from '../contract/index.ts';
 import type { SessionView } from '../contract/index.ts';
 import { handoffReader } from './handoff.ts';
+import { ferretryAuthor } from './lib/ferretry-author.ts';
 import { oneSendAtATime } from './send-serial.ts';
 import { type SendLaps, sendTiming } from './send-timing.ts';
 
@@ -711,6 +712,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
      * with no sender session, so nothing retries it and a notice that cannot be delivered never notifies anybody.
      */
     readonly notice?: true;
+    /** The terminals plugin's notice (also a `notice`): its sender chip reads Terminals, not Delivery. */
+    readonly terminals?: true;
     /** The session monitor is waking a ferret whose declared wait ended: Ferretry · Monitor, never reviving a stopped one. */
     readonly monitor?: true;
     /** The queue's own entry under `sendId` is what is delivered, so it is not an earlier send of that id. */
@@ -813,6 +816,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
   ) => {
     const at = kernel.clock.now();
     const stopAccept = timing.lap(ferret, request.sendId, 'acceptMs');
+    const by = request.by ?? ferretryAuthor(request);
     return await ledger
       .accept(ferret, {
         sendId: request.sendId,
@@ -835,12 +839,8 @@ export function buildSendHalf(deps: SendHalfDeps) {
               ? 'human'
               : 'agent',
         // The Warden's words are Ferretry's own, shown as such (the sender chip reads `by`), as today's remedies were.
-        ...(request.warden === true ? { by: { kind: 'ferretry' as const, feature: 'Warden' } } : {}),
-        ...(request.agenda === true ? { by: { kind: 'ferretry' as const, feature: 'Agenda' } } : {}),
-        ...(request.loops === true ? { by: { kind: 'ferretry' as const, feature: 'Loops' } } : {}),
-        ...(request.notice === true ? { by: { kind: 'ferretry' as const, feature: 'Delivery' } } : {}),
         // What the queue knew of its sender wins over the flag: a Board notice is the Board's, not "Delivery".
-        ...(request.by === undefined ? {} : { by: request.by }),
+        ...(by === undefined ? {} : { by }),
         ...(request.parts === undefined || request.parts.length < 2
           ? {}
           : { batch: request.parts.map(part => ({ queueId: part.queueId, from: part.senderReference })) }),
@@ -1058,19 +1058,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
     const sent = await turnDocument(
       ferret,
       text,
-      request.warden === true
-        ? { kind: 'ferretry', feature: 'Warden' }
-        : request.agenda === true
-          ? { kind: 'ferretry', feature: 'Agenda' }
-          : request.loops === true
-            ? { kind: 'ferretry', feature: 'Loops' }
-            : request.notice === true
-              ? request.by?.kind === 'ferretry' && request.by.feature !== undefined
-                ? { kind: 'ferretry', feature: request.by.feature }
-                : { kind: 'ferretry', feature: 'Delivery' }
-              : request.senderSessionId === undefined
-                ? undefined
-                : { kind: 'ferret', ...(fromName === undefined ? {} : { name: fromName }) },
+      ferretryAuthor(request) ??
+        (request.senderSessionId === undefined
+          ? undefined
+          : { kind: 'ferret', ...(fromName === undefined ? {} : { name: fromName }) }),
     );
     // What the transcript will hold is the message, or the pointer typed for it.
     const accepted = await accepting(ferret, request, words.text, fromName, {
