@@ -1,5 +1,5 @@
 import { McpProbeFailure } from '../../lib/inventory/check.ts';
-import { parseMessage, responseFor } from '../../lib/inventory/json-rpc.ts';
+import { parseMessage, responseFor, sseEvents } from '../../lib/inventory/json-rpc.ts';
 
 const MAX_UNRELATED = 64;
 const MAX_UNRELATED_BYTES = 1024 * 1024;
@@ -11,8 +11,7 @@ export class ProbeInput {
   #blocks: string[] = [];
   #size = 0;
   #lastYield = performance.now();
-  #event = 'message';
-  #data: string[] = [];
+  #eventLines: string[] = [];
   #eventSize = 0;
   constructor(
     private readonly sse: boolean,
@@ -56,23 +55,17 @@ export class ProbeInput {
       return;
     }
     if (line === '') {
-      if (this.#data.length > 0 || this.#event !== 'message') await receive(this.#data.join('\n'), this.#event);
-      this.#event = 'message';
-      this.#data = [];
+      // Parse fields only after the whole event arrived. An incomplete event never returns to the parser.
+      const { events } = sseEvents(`${this.#eventLines.join('\n')}\n\n`);
+      this.#eventLines = [];
       this.#eventSize = 0;
+      for (const event of events) await receive(event.data, event.event);
       return;
     }
-    if (line.startsWith(':')) return;
-    const colon = line.indexOf(':');
-    const field = colon < 0 ? line : line.slice(0, colon);
-    const value = colon < 0 ? '' : line.slice(colon + 1).replace(/^ /u, '');
-    if (field === 'event') this.#event = value;
-    else if (field === 'data') {
-      this.#eventSize += value.length;
-      if (this.#eventSize > MAX_LINE || this.#data.length >= 4096)
-        throw new McpProbeFailure('protocol', 'Its answer exceeded the line byte limit.');
-      this.#data.push(value);
-    }
+    this.#eventSize += line.length;
+    if (this.#eventSize > MAX_LINE || this.#eventLines.length >= 4096)
+      throw new McpProbeFailure('protocol', 'Its answer exceeded the event byte limit.');
+    this.#eventLines.push(line);
   }
 }
 

@@ -484,3 +484,38 @@ it('refuses a server offering 100,000 notices before retaining an unbounded revi
     server.stop(true);
   }
 });
+
+it('assembles a JSON screen exchange arriving in literal one-byte body pieces', async () => {
+  const fragmented = new TransportMcpProbe({
+    ...realPorts,
+    fetch: {
+      request: async (_url, init) => {
+        const request = JSON.parse(init?.body as string);
+        const reply = screenAnswer(request);
+        if (reply === undefined) return new Response(null, { status: 202 });
+        const raw = JSON.stringify(reply);
+        const text =
+          request.method === 'initialize' ? raw.replace('"fixture"', JSON.stringify('f'.repeat(64 * 1024))) : raw;
+        const bytes = new TextEncoder().encode(text);
+        let at = 0;
+        return new Response(
+          new ReadableStream({
+            pull(controller) {
+              if (at === bytes.length) {
+                controller.close();
+                return;
+              }
+              controller.enqueue(bytes.subarray(at, ++at));
+            },
+          }),
+          { headers: { 'content-type': 'application/json' } },
+        );
+      },
+    },
+  });
+  const answer = await fragmented.probe(
+    { transport: 'http', url: 'https://fragmented.example.invalid/mcp', headers: {}, purpose: 'screens' },
+    deadline(),
+  );
+  should(answer.screens?.[0]?.html).equal('\uFEFF<h1>Chart</h1>');
+});

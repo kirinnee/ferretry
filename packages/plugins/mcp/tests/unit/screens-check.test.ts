@@ -41,6 +41,7 @@ function world() {
     },
   };
   return {
+    deps,
     service: new McpCheckService(deps),
     specs,
     get server() {
@@ -215,4 +216,41 @@ test('a riding repository screen read uses the neutral launch without reading th
   expect(specs[0]).toMatchObject({
     args: expect.arrayContaining(['-i', 'OWN=yes', 'PATH=/usr/bin', '/state/neutral', 'npx']),
   });
+});
+
+test('machine review uses the original complete item, including auth, rather than a rewritten runtime address', async () => {
+  const w = world();
+  w.server = {
+    ...w.server,
+    declaration: { name: 'chart', transport: 'http', url: 'http://127.0.0.1:4321/wrapper', headers: {} },
+  };
+  const item = { url: 'https://charts.example.invalid/mcp', auth: 'oauth' as const };
+  const service = new McpCheckService({ ...w.deps, screenItem: () => item });
+  const identity = await service.screenServer('chart');
+  expect(identity.digest).toBe(definitionDigest(item));
+  await service.readScreens('chart');
+  expect(w.specs[0]).toMatchObject({ url: item.url });
+  const plain = await new McpCheckService({ ...w.deps, screenItem: () => ({ url: item.url }) }).screenServer('chart');
+  expect(plain.serverId).toBe(identity.serverId);
+  expect(plain.digest).not.toBe(identity.digest);
+  await expect(new McpCheckService({ ...w.deps, screenItem: () => undefined }).readScreens('chart')).rejects.toThrow(
+    'no longer configured',
+  );
+});
+
+test('review refuses missing repository origin and retains the local launch for place-only commands', async () => {
+  const w = world();
+  w.server = { ...w.server, scope: 'project', runtimes: [{ runtime: 'work', approval: 'approved' }] };
+  await expect(w.service.readScreens('chart')).rejects.toThrow('no launch origin');
+  w.server = {
+    ...w.server,
+    project: { root: '/checkout' },
+    cwd: '/checkout',
+    declaration: { name: 'chart', transport: 'stdio', command: './server', args: [], env: {} },
+  };
+  const service = new McpCheckService({ ...w.deps, screenPlaces: async () => ['/checkout', '/physical'] });
+  await service.readScreens('chart');
+  expect(w.specs[0]).toMatchObject({ command: './server', cwd: '/checkout' });
+  w.server = { ...w.server, runtimes: [{ runtime: 'work', approval: 'pending' }] };
+  expect((await service.screenServer('chart', undefined, false)).trusted).toBe(false);
 });

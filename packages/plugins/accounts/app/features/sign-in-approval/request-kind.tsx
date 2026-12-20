@@ -50,6 +50,7 @@ import { TwoFactorSeedHost } from '../two-factor/two-factor-seed-host.tsx';
 import { PhoneApprovalHost } from './phone-approval-host.tsx';
 import { RequestHeader } from './request-header.tsx';
 import { signInGrantKind } from './sign-in-grant-kind.tsx';
+import { signInStopKind } from './sign-in-stop-kind.tsx';
 import { RecipeProposalHost } from './recipe-proposal-host.tsx';
 
 type KindClient = AccountsClient & Partial<Pick<PluginClient, 'subscribe'>>;
@@ -184,5 +185,8 @@ export function SignInRequestSource({ daemon, client }: BackgroundViewProps) {
   );
   const grants = useMemo(() => signInGrantKind(client, askGrant), [client, askGrant]);
   useRegisterRequestKind(daemon, 'accounts.sign-in-grant', grants);
+  // A sign-in the machine stopped (W1-17): its own kind, listed by the daemon with the machine's masked picture of the window.
+  const stops = useMemo(() => signInStopKind(client), [client]);
+  useRegisterRequestKind(daemon, 'accounts.sign-in-stop', stops);
   return null;
 }
