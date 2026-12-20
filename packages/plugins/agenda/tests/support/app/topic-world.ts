@@ -28,6 +28,7 @@ export const topicRead = (over: Partial<TopicReadView> = {}): TopicReadView => (
     tabs: [{ id: 'status', title: 'Status', type: 'status', body: 'Building.' }],
   },
   agendas: [],
+  updatedAt: '2026-12-18T09:00:00.000Z',
   ...over,
 });
 
@@ -53,21 +54,32 @@ export interface TopicWorld {
   topic: TopicReadView | { status: number };
   agendas: Record<string, AgendaOpenRead>;
   closed: { agendas: AgendaSummaryRead[]; next?: string } | { status: number };
+  /** The open agendas past the topic read's first page, by the `before` cursor a page is asked with: its answer, or a status to refuse with. */
+  openPages: Record<string, { agendas: AgendaSummaryRead[]; next?: string } | { status: number }>;
+  /** While set, a page of open agendas waits for it before answering (a read still in flight). */
+  openGate: Promise<void> | undefined;
   answer: { status: number; message?: string } | undefined;
   /** Board's ranked decisions for the topic: its answer, or a status to refuse with (a machine with no board is 404). */
   ranking: unknown;
   /** Notifies every `asks.v2.changed` listener. */
   changed: () => void;
+  /** Notifies every `board.changed` listener. */
+  boardChanged: () => void;
 }
 
 export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): TopicWorld => {
-  const listeners = new Set<() => void>();
+  const heard = new Map<string, Set<() => void>>();
+  const notify = (name: string): void => {
+    for (const listener of heard.get(name) ?? []) listener();
+  };
   const asked: TopicWorld['asked'] = [];
   const world = {
     asked,
     topic: topicRead(),
     agendas: {},
     closed: { agendas: [] },
+    openPages: {},
+    openGate: undefined,
     answer: undefined,
     ranking: { status: 404 },
   } as unknown as TopicWorld;
@@ -88,6 +100,12 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
         const found = world.agendas[init?.params?.id ?? ''];
         return found ?? refuse(404);
       }
+      if (route === 'GET /v1/agendas' && init?.query?.state === 'open') {
+        await world.openGate;
+        const page = world.openPages[init.query.before ?? ''];
+        if (page === undefined) return { agendas: [] };
+        return 'status' in page ? refuse(page.status) : page;
+      }
       if (route === 'GET /v1/agendas') {
         if ('status' in world.closed) return refuse(world.closed.status);
         return world.closed;
@@ -103,17 +121,18 @@ export const topicWorld = (options: { readonly noSubscribe?: boolean } = {}): To
       }
       return refuse(404);
     },
-    subscribe: (_event: unknown, listener: () => void) => {
-      listeners.add(listener);
-      return () => void listeners.delete(listener);
+    subscribe: (event: { readonly name: string }, listener: () => void) => {
+      const set = heard.get(event.name) ?? new Set<() => void>();
+      set.add(listener);
+      heard.set(event.name, set);
+      return () => void set.delete(listener);
     },
   };
   if (options.noSubscribe === true) delete (client as { subscribe?: unknown }).subscribe;
   Object.assign(world, {
     runtime: { client, connection: { daemonId: 'fy_daemon_aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa' } },
-    changed: () => {
-      for (const listener of listeners) listener();
-    },
+    changed: () => notify('asks.v2.changed'),
+    boardChanged: () => notify('board.changed'),
   });
   return world;
 };

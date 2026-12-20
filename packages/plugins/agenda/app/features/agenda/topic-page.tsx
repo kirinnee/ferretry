@@ -20,10 +20,10 @@ import {
   AGENDA_TOPIC_HEALTH_SLOT,
   AGENDA_TOPIC_WATCHES_SLOT,
 } from '../../../contract/slots.ts';
+import { useOpenAgendas } from '../../hooks/use-open-agendas.ts';
 import { useTopic } from '../../hooks/use-topic.ts';
 import type { AgendaRuntime } from '../../lib/agenda-runtime.ts';
 import {
-  mayHaveMoreOpen,
   parseTopicTab,
   TOPIC_TAB_LABEL,
   TOPIC_TABS,
@@ -115,7 +115,6 @@ export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTa
   const [chosen, setChosen] = useState<TopicTabId>(() => parseTopicTab(wanted));
   // The address moved to another `?tab=` on this same mount (Back, Forward, a link): the page follows it.
   useEffect(() => setChosen(parseTopicTab(wanted)), [wanted]);
-  const daemon = runtime.connection.daemonId;
   const pick = useCallback(
     (next: TopicTabId) => {
       setChosen(next);
@@ -138,12 +137,47 @@ export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTa
         </p>
       </main>
     );
-  const { topic } = state;
-  const waiting = waitingAgendas(topic.agendas).length;
-  const updated = updatedAgo(
-    topic.agendas.map(agenda => agenda.at),
-    now ?? Date.now(),
+  return (
+    <ReadyTopic
+      chosen={chosen}
+      id={id}
+      key={`${runtime.connection.daemonId}:${id}`}
+      now={now}
+      onBack={onBack}
+      pick={pick}
+      reload={reload}
+      runtime={runtime}
+      topic={state.topic}
+    />
   );
+}
+
+/** A topic that was read: its header and tabs. Keyed by machine and topic, so nothing it holds (a loaded Log page, a sent reply) outlives the topic. */
+function ReadyTopic({
+  runtime,
+  id,
+  topic,
+  chosen,
+  pick,
+  reload,
+  onBack,
+  now,
+}: {
+  readonly runtime: AgendaRuntime;
+  readonly id: string;
+  readonly topic: TopicReadView;
+  readonly chosen: TopicTabId;
+  readonly pick: (tab: TopicTabId) => void;
+  readonly reload: () => void;
+  readonly onBack: () => void;
+  readonly now: number | undefined;
+}) {
+  const daemon = runtime.connection.daemonId;
+  // Changes whenever the topic read moved (an answer, a rewrite, a new round): what each decision draws is read again on it.
+  const stamp = `${topic.etag}|${topic.updatedAt}`;
+  const open = useOpenAgendas(runtime, id, topic, stamp);
+  const waiting = waitingAgendas(open.agendas).length;
+  const updated = updatedAgo([topic.updatedAt], now ?? Date.now());
   return (
     <main className="fy-topic" data-topic={id} data-state={topic.state}>
       <Button onClick={onBack} type="button" variant="quiet">
@@ -175,7 +209,7 @@ export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTa
             {each === 'decisions' && waiting > 0 ? (
               <span className="kt-badge" data-count="">
                 {waiting}
-                {mayHaveMoreOpen(topic.agendas) ? '+' : ''}
+                {open.more === 'none' ? '' : '+'}
               </span>
             ) : null}
           </button>
@@ -197,7 +231,15 @@ export function TopicPage({ runtime, topic: id, onBack, tab: wanted = null, onTa
           />
         ) : null}
         {chosen === 'decisions' ? (
-          <TopicDecisions agendas={topic.agendas} onAnswered={reload} runtime={runtime} topic={id} />
+          <TopicDecisions
+            agendas={open.agendas}
+            lead={topic.lead}
+            more={open.more}
+            onAnswered={reload}
+            runtime={runtime}
+            stamp={stamp}
+            topic={id}
+          />
         ) : null}
         {chosen === 'watches' ? (
           <SlotTab

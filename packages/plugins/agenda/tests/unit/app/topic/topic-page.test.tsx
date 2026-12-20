@@ -34,12 +34,21 @@ const tab = (root: HTMLElement, id: string): HTMLElement =>
 describe('reading the topic', () => {
   it('says Reading, then draws the topic with its title, id and how long ago it moved', async () => {
     const world = topicWorld();
-    world.topic = topicRead({ agendas: [summary(2, { state: 'answered', at: '2026-12-18T09:00:00.000Z' })] });
+    world.topic = topicRead({
+      agendas: [summary(2, { state: 'answered', at: '2026-12-01T09:00:00.000Z' })],
+      updatedAt: '2026-12-18T09:00:00.000Z',
+    });
     const root = await draw(world);
     expect(root.querySelector('h1')?.textContent).toBe('Ship the topic page');
     expect(root.textContent).toContain('A1');
     expect(root.textContent).toContain('Updated 3 h ago');
     expect(world.asked[0]).toMatchObject({ route: 'GET /v1/topics/:id', init: { params: { id: 'A1' } } });
+  });
+
+  it('says how long ago an EMPTY topic moved, from the topic itself', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [], updatedAt: '2026-12-17T12:00:00.000Z' });
+    expect((await draw(world)).textContent).toContain('Updated 1 d ago');
   });
 
   it('says so when the topic is not there, or could not be read', async () => {
@@ -396,6 +405,7 @@ describe('Decisions in the board’s order (Work E16 fix 1)', () => {
   it('says there may be more open, and never counts a cut list as the whole', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: Array.from({ length: 50 }, (_, n) => summary(n + 2)) });
+    world.openPages = { A2: { status: 500 } };
     const root = await draw(world, { tab: 'decisions' });
     expect(root.querySelector('[data-more-open]')?.textContent).toContain('More agendas are open');
     expect(tab(root, 'decisions').querySelector('[data-count]')?.textContent).toBe('50+');
@@ -404,6 +414,7 @@ describe('Decisions in the board’s order (Work E16 fix 1)', () => {
   it('says it with nothing waiting too (fifty open agendas, all asleep)', async () => {
     const world = topicWorld();
     world.topic = topicRead({ agendas: Array.from({ length: 50 }, (_, n) => summary(n + 2, { waiting: 'snoozed' })) });
+    world.openPages = { A2: { status: 500 } };
     const root = await draw(world, { tab: 'decisions' });
     expect(root.querySelector('[data-empty="decisions"]')).not.toBeNull();
     expect(root.querySelector('[data-more-open]')).not.toBeNull();

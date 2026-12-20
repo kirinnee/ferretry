@@ -1,7 +1,7 @@
 /**
  * ONE READ OF A TOPIC, SHARED BY EVERY PANEL THAT DRAWS IT (Work E16). The Tasks tab and the header's health line both draw the same
  * tree; each used to read it, and read it again on every board event. Here one runtime holds ONE read per topic: the first panel to
- * ask starts it, a second joins it, and a burst of board events is ONE re-read, a moment after the last one. The read stops with the
+ * ask starts it, a second joins it, and a burst of board events is ONE re-read, a moment after the last one, and the read is repeated on focus and every 30 s. The read stops with the
  * last panel that listens.
  */
 
@@ -17,6 +17,9 @@ export type TopicTreeState =
 /** How long after the last board event the topic is read again: a burst of moves is one read, not one per event. */
 export const TOPIC_READ_DEBOUNCE_MS = 250;
 
+/** The fallback read while a panel shows the topic: a board event that never arrived (a feed that dropped) must not leave the page stale for good. */
+export const TOPIC_READ_REFRESH_MS = 30_000;
+
 const READING: TopicTreeState = { kind: 'reading' };
 
 class SharedTopicRead {
@@ -24,6 +27,8 @@ class SharedTopicRead {
   private readonly listeners = new Set<() => void>();
   private readonly off: () => void;
   private timer: ReturnType<typeof setTimeout> | null = null;
+  private readonly fallback: ReturnType<typeof setInterval>;
+  private readonly again = (): void => this.later();
   private turn = 0;
 
   constructor(
@@ -31,7 +36,10 @@ class SharedTopicRead {
     private readonly ask: string,
     private readonly onEmpty: () => void,
   ) {
-    this.off = runtime.store.subscribe(() => this.later());
+    // `board.changed` itself drives the read: the store publishes only for a view or task it watches, and this page watches none.
+    this.off = runtime.onChanged(this.again);
+    this.fallback = setInterval(this.again, TOPIC_READ_REFRESH_MS);
+    globalThis.addEventListener?.('focus', this.again);
     this.read();
   }
 
@@ -43,6 +51,8 @@ class SharedTopicRead {
       this.turn += 1;
       if (this.timer !== null) clearTimeout(this.timer);
       this.off();
+      clearInterval(this.fallback);
+      globalThis.removeEventListener?.('focus', this.again);
       this.onEmpty();
     };
   }

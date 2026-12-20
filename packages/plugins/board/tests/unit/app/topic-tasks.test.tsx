@@ -6,13 +6,18 @@
 import { afterEach, describe, expect, it } from 'bun:test';
 import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
-import type { PanelProps } from '@ferretry/kernel/manifest';
+import type { PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import type { TopicTask } from '../../../contract/index.ts';
 import { fetchTopicTree, TOPIC_TREE } from '../../../app/lib/topic-client.ts';
 import { laneGroups, topicHealth } from '../../../app/lib/topic-lanes.ts';
-import { joinTopicRead, TOPIC_READ_DEBOUNCE_MS, topicReadState } from '../../../app/lib/topic-share.ts';
-import type { BoardRuntime } from '../../../app/views/runtime.ts';
+import {
+  joinTopicRead,
+  TOPIC_READ_DEBOUNCE_MS,
+  TOPIC_READ_REFRESH_MS,
+  topicReadState,
+} from '../../../app/lib/topic-share.ts';
+import { type BoardRuntime, boardRuntimeOf } from '../../../app/views/runtime.ts';
 import { topicHealthLine, topicTasks } from '../../../app/views/topic-tasks.tsx';
 
 ensureDom();
@@ -57,6 +62,20 @@ describe('the topic tree in the nine lanes', () => {
       ['done', ['F4']],
     ]);
     expect(laneGroups([])).toEqual([]);
+  });
+
+  it('draws a child right after its parent in the same lane, even when the parent has the higher id', () => {
+    const rows = laneGroups([
+      task('F2', 'doing', { parent: 'F9' }),
+      task('F9', 'doing', { children: ['F2', 'F12'] }),
+      task('F12', 'doing', { parent: 'F9' }),
+      task('F3', 'doing'),
+      task('F20', 'new', { parent: 'F9' }),
+    ]);
+    expect(rows.map(group => [group.lane.id, group.rows.map(row => `${row.task.id}@${row.depth}`)])).toEqual([
+      ['new', ['F20@1']],
+      ['doing', ['F3@0', 'F9@0', 'F2@1', 'F12@1']],
+    ]);
   });
 
   it('shows the tree: a child is one step in under its parent and names it; depth stops at three; a cycle stops', () => {
@@ -137,11 +156,9 @@ const fake = (answer: () => Promise<unknown>): Fake => {
         return await state.answer();
       },
     },
-    store: {
-      subscribe: (listener: () => void) => {
-        listeners.add(listener);
-        return () => void listeners.delete(listener);
-      },
+    onChanged: (listener: () => void) => {
+      listeners.add(listener);
+      return () => void listeners.delete(listener);
     },
     ferrets: async () => [{ id: 'ferret-1', name: 'Denisha' }],
   } as unknown as BoardRuntime;
@@ -191,6 +208,80 @@ describe('the read behind the panels', () => {
     leaveB();
     expect(world.subscribers()).toBe(0);
     expect(topicReadState(world.runtime, 'A7').kind).toBe('reading');
+  });
+
+  it('is read again when `board.changed` arrives through the REAL runtime and store, though the page watches no board view or task', async () => {
+    const heard = new Map<string, Set<(payload: unknown) => void>>();
+    let reads = 0;
+    const client = {
+      call: async () => {
+        reads += 1;
+        return response([task('F1', 'doing')]);
+      },
+      subscribe: (event: { readonly name: string }, listener: (payload: unknown) => void) => {
+        const set = heard.get(event.name) ?? new Set();
+        set.add(listener);
+        heard.set(event.name, set);
+        return () => void set.delete(listener);
+      },
+    };
+    const runtime = boardRuntimeOf(client as unknown as PluginClient);
+    let storeCalls = 0;
+    runtime.store.subscribe(() => {
+      storeCalls += 1;
+    });
+    const leave = joinTopicRead(runtime, 'A7', () => undefined);
+    await pause(5);
+    expect(reads).toBe(1);
+    const emit = (): void => {
+      for (const listener of heard.get('board.changed') ?? []) listener({ projectId: 'unfiled', taskIds: ['F1'] });
+    };
+    emit();
+    emit();
+    emit();
+    // The store publishes nothing for a task nobody watches: the read must not hang on it.
+    expect(storeCalls).toBe(0);
+    await pause(TOPIC_READ_DEBOUNCE_MS + 80);
+    expect(reads).toBe(2);
+    leave();
+    emit();
+    await pause(TOPIC_READ_DEBOUNCE_MS + 80);
+    expect(reads).toBe(2);
+  });
+
+  it('is read again when the window gets focus and every 30 s, and both stop with the last panel', async () => {
+    const world = fake(async () => response([task('F1', 'doing')]));
+    const real = globalThis.setInterval;
+    const ticks: [() => void, number][] = [];
+    const cleared: unknown[] = [];
+    const realClear = globalThis.clearInterval;
+    globalThis.setInterval = ((fn: () => void, ms: number) => {
+      ticks.push([fn, ms]);
+      return real(() => undefined, 1_000_000);
+    }) as unknown as typeof setInterval;
+    globalThis.clearInterval = ((handle: never) => {
+      cleared.push(handle);
+      realClear(handle);
+    }) as unknown as typeof clearInterval;
+    try {
+      const leave = joinTopicRead(world.runtime, 'A7', () => undefined);
+      await pause(5);
+      expect(ticks.map(([, ms]) => ms)).toEqual([TOPIC_READ_REFRESH_MS]);
+      ticks[0]?.[0]();
+      await pause(TOPIC_READ_DEBOUNCE_MS + 80);
+      expect(world.reads).toBe(2);
+      globalThis.dispatchEvent(new Event('focus'));
+      await pause(TOPIC_READ_DEBOUNCE_MS + 80);
+      expect(world.reads).toBe(3);
+      leave();
+      expect(cleared).toHaveLength(1);
+      globalThis.dispatchEvent(new Event('focus'));
+      await pause(TOPIC_READ_DEBOUNCE_MS + 80);
+      expect(world.reads).toBe(3);
+    } finally {
+      globalThis.setInterval = real;
+      globalThis.clearInterval = realClear;
+    }
   });
 
   it('stops with the last panel: a read still in flight, or an event still waiting, changes nothing', async () => {
@@ -260,6 +351,27 @@ describe('the Tasks tab panel', () => {
     const closed = root.querySelector('[data-task="F3"]') as HTMLElement;
     expect(closed.hasAttribute('data-open')).toBe(false);
     expect(closed.textContent).not.toContain('waits:');
+  });
+
+  it('opens a task’s page on an ordinary click, under the machine the address is on (the shell router moves the page)', async () => {
+    globalThis.history.pushState(null, '', '/d/my-machine/topic/A7');
+    const world = fake(async () => response([task('F2', 'doing')]));
+    const root = await draw(topicTasks(world.runtime));
+    const link = root.querySelector('[data-task="F2"] a') as HTMLElement;
+    expect(link.getAttribute('href')).toBe('/d/my-machine/task/F2');
+    await interact(() => link.click());
+    expect(globalThis.location.pathname).toBe('/d/my-machine/task/F2');
+  });
+
+  it('pushes the address itself when no shell router is mounted', async () => {
+    globalThis.history.pushState(null, '', '/d/my-machine/topic/A7');
+    const world = fake(async () => response([task('F2', 'doing')]));
+    const Panel = topicTasks(world.runtime) as (props: PanelProps) => ReactNode;
+    const bare = await mount(<Panel {...({ subject: 'A7' } as PanelProps)} />);
+    mounted = bare;
+    await settle();
+    await interact(() => (bare.container.querySelector('[data-task="F2"] a') as HTMLElement).click());
+    expect(globalThis.location.pathname).toBe('/d/my-machine/task/F2');
   });
 
   it('reads the tree ONCE for the lanes and the health line together', async () => {

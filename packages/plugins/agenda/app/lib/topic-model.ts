@@ -113,3 +113,23 @@ export const rankedWaiting = (
     return l === r ? 0 : l < r ? -1 : 1;
   });
 };
+
+const numberOf = (id: string): number => Number(id.slice(1));
+
+/**
+ * Where the next page of OPEN agendas goes on from: the lowest numbered open agenda read so far (a page runs newest first). The topic's own
+ * old ask carries the topic's id and is no row of a page, so it never sets the cursor. `undefined` when no agenda is open.
+ */
+export const openCursor = (agendas: readonly AgendaSummaryRead[], topic: string): string | undefined =>
+  agendas
+    .filter(agenda => agenda.state === 'open' && agenda.id !== topic)
+    .reduce<AgendaSummaryRead | undefined>(
+      (lowest, agenda) => (lowest === undefined || numberOf(agenda.id) < numberOf(lowest.id) ? agenda : lowest),
+      undefined,
+    )?.id;
+
+/**
+ * An OLD ask read as the topic's own agenda (the topic is the ask itself, so its id is the topic's). It is answered where it always was:
+ * `POST /v1/agendas/:id/answer` is for agendas of the new kind and answers 404 for it.
+ */
+export const isOldAsk = (agenda: AgendaSummaryRead, topic: string): boolean => agenda.id === topic;

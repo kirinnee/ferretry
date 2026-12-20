@@ -14,6 +14,8 @@ export type TopicState =
   | { readonly kind: 'gone' }
   | { readonly kind: 'failed' };
 
+const READING: TopicState = { kind: 'reading' };
+
 const statusOf = (failure: unknown): number | undefined =>
   typeof failure === 'object' && failure !== null && typeof (failure as { status?: unknown }).status === 'number'
     ? (failure as { status: number }).status
@@ -27,7 +29,9 @@ export function useTopic(
   id: string,
 ): { readonly state: TopicState; readonly reload: () => void } {
   const { client } = runtime;
-  const [state, setState] = useState<TopicState>({ kind: 'reading' });
+  // The state is held WITH the topic it was read for: another topic's read is never this one's page.
+  const [held, setHeld] = useState<{ readonly id: string; readonly state: TopicState }>({ id, state: READING });
+  const setState = useCallback((state: TopicState) => setHeld({ id, state }), [id]);
   const [turn, setTurn] = useState(0);
   const reload = useCallback(() => setTurn(value => value + 1), []);
   // biome-ignore lint/correctness/useExhaustiveDependencies: `turn` is the re-read signal
@@ -40,7 +44,7 @@ export function useTopic(
     return () => {
       live = false;
     };
-  }, [client, id, turn]);
+  }, [client, id, turn, setState]);
   useEffect(() => {
     const off = (
       client as { subscribe?: (event: typeof AsksChangedV2, listener: () => void) => () => void }
@@ -54,5 +58,5 @@ export function useTopic(
       globalThis.removeEventListener?.('focus', reload);
     };
   }, [client, reload]);
-  return { state, reload };
+  return { state: held.id === id ? held.state : READING, reload };
 }

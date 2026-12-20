@@ -24,8 +24,14 @@ export function TopicLog({
   readonly agendas: readonly AgendaSummaryRead[];
   readonly moreClosed: string | undefined;
 }) {
-  const [older, setOlder] = useState<readonly AgendaSummaryRead[]>([]);
-  const [next, setNext] = useState<string | undefined>(moreClosed);
+  // Pagination starts with the first press of Earlier. Until then the continuation is the topic read's own (`moreClosed`, live: an agenda that
+  // closes while the Log is open makes Earlier appear); after it, the page's own. All of it belongs to this topic: the page is keyed by it.
+  const [paged, setPaged] = useState<{
+    readonly older: readonly AgendaSummaryRead[];
+    readonly next: string | undefined;
+  } | null>(null);
+  const older = paged?.older ?? [];
+  const next = paged === null ? moreClosed : paged.next;
   const [failed, setFailed] = useState(false);
   const [reading, setReading] = useState(false);
   const shown = endedAgendas([...agendas, ...older.filter(each => !agendas.some(known => known.id === each.id))]);
@@ -35,8 +41,7 @@ export function TopicLog({
     setFailed(false);
     try {
       const page = await readClosedAgendas(runtime.client, topic, next);
-      setOlder(current => [...current, ...page.agendas]);
-      setNext(page.next);
+      setPaged(current => ({ older: [...(current?.older ?? []), ...page.agendas], next: page.next }));
     } catch {
       setFailed(true);
     } finally {

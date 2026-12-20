@@ -9,11 +9,13 @@
  * and nothing here moves or asks.
  */
 
+import { useOptionalRouter } from '@ferretry/app';
 import { RouteLink } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps } from '@ferretry/kernel/manifest';
-import { type ReactNode, useEffect, useMemo, useState } from 'react';
+import { type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
 import { useTopicTree } from '../hooks/use-topic-tree.ts';
 import { ferretNamer } from '../lib/board-present.ts';
+import { navigateTo } from '../lib/navigate.ts';
 import { taskPagePath } from '../lib/paths.ts';
 import { laneGroups, topicHealth, type TopicRow } from '../lib/topic-lanes.ts';
 import { BoardLane } from './board-lane.tsx';
@@ -23,7 +25,15 @@ import type { BoardRuntime } from './runtime.ts';
 const waitWords = (wait: { readonly kind: string; readonly on?: string | undefined }): string =>
   wait.on === undefined ? wait.kind : `${wait.kind} ${wait.on}`;
 
-function TaskRow({ row, names }: { readonly row: TopicRow; readonly names: (id: string) => string }) {
+function TaskRow({
+  row,
+  names,
+  onNavigate,
+}: {
+  readonly row: TopicRow;
+  readonly names: (id: string) => string;
+  readonly onNavigate: (to: string) => void;
+}) {
   const { task } = row;
   const who = task.assignee ?? task.owner;
   return (
@@ -34,7 +44,7 @@ function TaskRow({ row, names }: { readonly row: TopicRow; readonly names: (id: 
       data-task={task.id}
     >
       <div className="fy-board-topic__line">
-        <RouteLink className="fy-board-topic__id" to={taskPagePath(task.id)}>
+        <RouteLink className="fy-board-topic__id" onNavigate={onNavigate} to={taskPagePath(task.id)}>
           {task.id}
         </RouteLink>
         <span className="fy-board-topic__title">{task.title}</span>
@@ -65,6 +75,9 @@ export const topicTasks = (runtime: BoardRuntime): AppComponent<PanelProps> =>
   function TopicTasks({ subject }: PanelProps): ReactNode {
     const ask = subject ?? '';
     const state = useTopicTree(runtime, ask);
+    // The shell router moves the page; with none mounted (a harness) the address is pushed and the router told, as the embed does.
+    const router = useOptionalRouter();
+    const onNavigate = useCallback((to: string) => (router === null ? navigateTo(to) : router.navigate(to)), [router]);
     const [callsigns, setCallsigns] = useState<ReadonlyMap<string, string>>(new Map());
     useEffect(() => {
       let live = true;
@@ -88,7 +101,7 @@ export const topicTasks = (runtime: BoardRuntime): AppComponent<PanelProps> =>
         {groups.map(({ lane, rows }) => (
           <BoardLane category={lane.category} count={rows.length} density="page" key={lane.id} name={lane.name}>
             {rows.map(row => (
-              <TaskRow key={row.task.id} names={names} row={row} />
+              <TaskRow key={row.task.id} names={names} onNavigate={onNavigate} row={row} />
             ))}
           </BoardLane>
         ))}

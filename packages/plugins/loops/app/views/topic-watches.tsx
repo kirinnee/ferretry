@@ -3,12 +3,12 @@
  * check and what the window says. Read-only: starting, approving and stopping a watch is the lead's, by `fy watch`.
  */
 
-import { RouteLink } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { useTopicWatches } from '../hooks/use-topic-watches.ts';
 import { quietLine, type TopicWatch } from '../lib/topic-watches.ts';
 import { pacific } from './pacific.ts';
+import { TaskLink } from './task-link.tsx';
 import './topic-watches.css';
 
 const WINDOW_WORDS = {
@@ -18,10 +18,10 @@ const WINDOW_WORDS = {
   stopped: 'Stopped.',
 } as const;
 
-function WatchRowView({ item }: { readonly item: TopicWatch }) {
+function WatchRowView({ client, item }: { readonly client: Pick<PluginClient, 'call'>; readonly item: TopicWatch }) {
   const head = (
     <h3 className="fy-watch__title">
-      <RouteLink to={`/task/${encodeURIComponent(item.task.id)}`}>{item.task.id}</RouteLink> {item.task.title}
+      <TaskLink client={client} id={item.task.id} /> {item.task.title}
     </h3>
   );
   if (item.kind !== 'running')
@@ -69,7 +69,7 @@ export const topicWatches = (client: Pick<PluginClient, 'call'>): AppComponent<P
     return (
       <ol className="fy-watch__list" data-topic-watches={ask}>
         {state.watches.map(item => (
-          <WatchRowView item={item} key={item.task.id} />
+          <WatchRowView client={client} item={item} key={item.task.id} />
         ))}
       </ol>
     );

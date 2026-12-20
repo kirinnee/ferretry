@@ -44,14 +44,40 @@ const depthOf = (task: TopicTask, byTask: ReadonlyMap<string, TopicTask>): numbe
   return Math.min(depth, MAX_DEPTH);
 };
 
-/** The nine lanes in board order, each with the tasks standing in it (oldest id first); a lane with no task is left out. */
+/**
+ * The tasks in tree order: each top task (one with no parent in the topic) followed by its children, and theirs, every sibling in id
+ * order. A task whose parent is not in the topic counts as a top task; a cycle (which the board refuses) is cut at its first repeat
+ * and the tasks left over follow in id order, so every task appears exactly once.
+ */
+const inTreeOrder = (tasks: readonly TopicTask[], byTask: ReadonlyMap<string, TopicTask>): readonly TopicTask[] => {
+  const children = new Map<string, TopicTask[]>();
+  const tops: TopicTask[] = [];
+  for (const task of [...tasks].sort(byId)) {
+    const parent = task.parent !== null && task.parent !== task.id && byTask.has(task.parent) ? task.parent : null;
+    if (parent === null) tops.push(task);
+    else children.set(parent, [...(children.get(parent) ?? []), task]);
+  }
+  const placed = new Set<string>();
+  const ordered: TopicTask[] = [];
+  const walk = (task: TopicTask): void => {
+    if (placed.has(task.id)) return;
+    placed.add(task.id);
+    ordered.push(task);
+    for (const child of children.get(task.id) ?? []) walk(child);
+  };
+  for (const task of tops) walk(task);
+  for (const task of [...tasks].sort(byId)) walk(task);
+  return ordered;
+};
+
+/** The nine lanes in board order, each with the tasks standing in it (a child right after its parent, else oldest id first); a lane with no task is left out. */
 export const laneGroups = (tasks: readonly TopicTask[]): readonly LaneGroup[] => {
   const byTask = new Map(tasks.map(task => [task.id, task] as const));
+  const ordered = inTreeOrder(tasks, byTask);
   return WORK_LANES.map(lane => ({
     lane,
-    rows: tasks
+    rows: ordered
       .filter(task => task.lane === lane.id)
-      .sort(byId)
       .map(
         (task): TopicRow => ({
           task,

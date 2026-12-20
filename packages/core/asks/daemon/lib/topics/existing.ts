@@ -150,13 +150,19 @@ export const existingSummary = (row: AskDb, now: string): AgendaSummary => ({
 });
 
 /** What an old row is read as a topic with: its own pending ask is its one agenda, then the agendas written on it (read at the same id). */
-export const existingTopicRead = (row: AskDb, body: TopicBody, agendas: readonly AgendaSummary[]): TopicRead => ({
+export const existingTopicRead = (
+  row: AskDb,
+  body: TopicBody,
+  agendas: readonly AgendaSummary[],
+  updatedAt: string,
+): TopicRead => ({
   id: idText(row.id),
   etag: etagOf(idText(row.id), row.version),
   state: 'open',
   ...(row.from_ferret === null ? {} : { lead: row.from_ferret }),
   topic: body,
   agendas,
+  updatedAt,
 });
 
 /**

@@ -35,6 +35,8 @@ const TopicReadSchema = z.object({
   lead: z.string().optional(),
   topic: TopicBodySchema,
   agendas: z.array(AgendaSummaryReadSchema),
+  /** When the topic last changed: its own write, or the last change of an agenda it lists (a rewrite, a new round, an answer). */
+  updatedAt: z.string(),
   moreClosed: AskIdSchema.optional(),
 });
 export type TopicReadView = z.infer<typeof TopicReadSchema>;
@@ -65,6 +67,12 @@ export const readTopic = async (client: AgendaCall, id: string): Promise<TopicRe
 export const readClosedAgendas = async (client: AgendaCall, topic: string, before: string): Promise<AgendasPage> =>
   AgendasPageSchema.parse(
     await agendaCall(client, AGENDAS_OF, { query: { topic, state: 'closed', before, limit: '20' } }),
+  );
+
+/** One page of the topic's OPEN agendas after `before` (the lowest id read so far), newest first; `next` is set while more are open. */
+export const readOpenAgendas = async (client: AgendaCall, topic: string, before: string): Promise<AgendasPage> =>
+  AgendasPageSchema.parse(
+    await agendaCall(client, AGENDAS_OF, { query: { topic, state: 'open', before, limit: '50' } }),
   );
 
 export const readOpenAgenda = async (client: AgendaCall, id: string): Promise<AgendaOpenRead> =>

@@ -52,7 +52,7 @@ const tree = {
 
 const runtime = {
   client: { call: async () => tree },
-  store: { subscribe: () => () => undefined },
+  onChanged: () => () => undefined,
   ferrets: async () => [{ id: 'lead', name: 'Denisha' }],
 } as unknown as BoardRuntime;
 

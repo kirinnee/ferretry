@@ -4,7 +4,8 @@
  */
 
 import { afterEach, describe, expect, it } from 'bun:test';
-import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
+import { ScreenHrefProvider } from '@ferretry/app';
+import { ensureDom, interact, type Mounted, mount, noteClientDaemon } from '@ferretry/app/testing';
 import { RouterProvider } from '@ferretry/app/testing/router';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
@@ -141,11 +142,33 @@ describe('the quiet line', () => {
   });
 });
 
+const DAEMON = 'fy_daemon_loops';
+/** The shell's route table, as far as a task link needs it: Board's `task` screen under a machine. */
+const hrefOf = (daemon: string, plugin: string, screen: string, params?: Readonly<Record<string, string>>) =>
+  plugin === 'board' && screen === 'task' ? `/d/${daemon}/task/${params?.id ?? ''}` : undefined;
+
 const draw = async (client: unknown): Promise<HTMLElement> => {
+  noteClientDaemon(client as object, DAEMON);
   const Panel = topicWatches(client as never) as (props: PanelProps) => ReactNode;
   mounted = await mount(
     <RouterProvider>
-      <Panel {...({ subject: 'A7' } as PanelProps)} />
+      <ScreenHrefProvider href={hrefOf}>
+        <Panel {...({ subject: 'A7' } as PanelProps)} />
+      </ScreenHrefProvider>
+    </RouterProvider>,
+  );
+  for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+  return mounted.container as HTMLElement;
+};
+
+const drawChecks = async (client: unknown): Promise<HTMLElement> => {
+  noteClientDaemon(client as object, DAEMON);
+  const Panel = topicChecksPanel(client as never) as (props: PanelProps) => ReactNode;
+  mounted = await mount(
+    <RouterProvider>
+      <ScreenHrefProvider href={hrefOf}>
+        <Panel {...({ subject: 'A7' } as PanelProps)} />
+      </ScreenHrefProvider>
     </RouterProvider>,
   );
   for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
@@ -174,7 +197,7 @@ describe('the Watches panel', () => {
       'Checked 120 times, 1 wake. 119 quiet in a row since Dec 18',
     );
     expect(first.querySelector('[data-last]')?.textContent).toContain('quiet.');
-    expect(first.querySelector('a')?.getAttribute('href')).toContain('/task/F1');
+    expect(first.querySelector('a')?.getAttribute('href')).toBe(`/d/${DAEMON}/task/F1`);
     const second = root.querySelector('[data-watch="F2"]') as HTMLElement;
     expect(second.textContent).toContain('Ended, waiting for approval. The window passed, with wakes.');
     expect(second.querySelector('[data-last]')?.textContent).toContain('woke the lead');
@@ -261,17 +284,6 @@ describe('the checks of the topic’s watches (the Log tab)', () => {
     expect(more).toBe(true);
   });
 
-  const drawChecks = async (client: unknown): Promise<HTMLElement> => {
-    const Panel = topicChecksPanel(client as never) as (props: PanelProps) => ReactNode;
-    mounted = await mount(
-      <RouterProvider>
-        <Panel {...({ subject: 'A7' } as PanelProps)} />
-      </RouterProvider>,
-    );
-    for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
-    return mounted.container as HTMLElement;
-  };
-
   it('draws each check with its task, when and what it said', async () => {
     const root = await drawChecks(
       daemon([task('F1', 'watch')], {
@@ -282,7 +294,7 @@ describe('the checks of the topic’s watches (the Log tab)', () => {
     expect(rows.map(each => each.getAttribute('data-outcome'))).toEqual(['wake', 'quiet']);
     expect(rows[0]?.textContent).toContain('woke the lead');
     expect(rows[1]?.textContent).toContain('quiet');
-    expect(rows[0]?.querySelector('a')?.getAttribute('href')).toContain('/task/F1');
+    expect(rows[0]?.querySelector('a')?.getAttribute('href')).toBe(`/d/${DAEMON}/task/F1`);
     expect(root.querySelector('.fy-watch__more')).toBeNull();
   });
 
@@ -370,5 +382,37 @@ describe('one read for both panels, read again while the page is open', () => {
     expect(state.kind === 'ready' ? state.watches.length : -1).toBe(2);
     leave();
     expect(topicWatchesState(client as never, 'A7').kind).toBe('reading');
+  });
+});
+
+describe('a task link', () => {
+  const watchesOf = () =>
+    daemon([task('F1', 'watch')], { F1: row('F1', { recent: [checkRow('2026-12-18T19:00:00.000Z')] }) });
+
+  it('opens the task’s page, under this machine, on an ordinary click in both panels (the shell router moves the page)', async () => {
+    globalThis.history.pushState(null, '', `/d/${DAEMON}/topic/A7`);
+    const client = watchesOf().client;
+    const watches = await draw(client);
+    await interact(() => (watches.querySelector('[data-watch="F1"] a') as HTMLElement).click());
+    expect(globalThis.location.pathname).toBe(`/d/${DAEMON}/task/F1`);
+    await mounted?.unmount();
+    globalThis.history.pushState(null, '', `/d/${DAEMON}/topic/A7`);
+    const checks = await drawChecks(watchesOf().client);
+    await interact(() => (checks.querySelector('[data-check="F1"] a') as HTMLElement).click());
+    expect(globalThis.location.pathname).toBe(`/d/${DAEMON}/task/F1`);
+  });
+
+  it('is plain text, never a link to a made-up address, where the shell has no address for the task', async () => {
+    const client = watchesOf().client;
+    const Panel = topicWatches(client as never) as (props: PanelProps) => ReactNode;
+    mounted = await mount(
+      <RouterProvider>
+        <Panel {...({ subject: 'A7' } as PanelProps)} />
+      </RouterProvider>,
+    );
+    for (let turn = 0; turn < 10; turn += 1) await interact(() => new Promise(resolve => setTimeout(resolve, 0)));
+    const root = mounted.container as HTMLElement;
+    expect(root.querySelector('[data-watch="F1"] a')).toBeNull();
+    expect(root.querySelector('[data-watch="F1"] h3')?.textContent).toContain('F1');
   });
 });

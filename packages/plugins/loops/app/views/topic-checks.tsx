@@ -4,12 +4,12 @@
  * or when no watch has checked yet: the Log's own words say what else is there.
  */
 
-import { RouteLink } from '@ferretry/app/ui';
 import type { AppComponent, PanelProps, PluginClient } from '@ferretry/kernel/manifest';
 import type { ReactNode } from 'react';
 import { useTopicWatches } from '../hooks/use-topic-watches.ts';
 import { topicChecks } from '../lib/topic-watches.ts';
 import { pacific } from './pacific.ts';
+import { TaskLink } from './task-link.tsx';
 import './topic-watches.css';
 
 export const topicChecksPanel = (client: Pick<PluginClient, 'call'>): AppComponent<PanelProps> =>
@@ -31,7 +31,7 @@ export const topicChecksPanel = (client: Pick<PluginClient, 'call'>): AppCompone
               key={`${task.id}:${check.tickAt}`}
             >
               <p className="fy-watch__line">
-                <RouteLink to={`/task/${encodeURIComponent(task.id)}`}>{task.id}</RouteLink> {task.title}
+                <TaskLink client={client} id={task.id} /> {task.title}
               </p>
               <p className="fy-watch__line">
                 {pacific(check.at)}: {check.outcome === 'wake' ? 'woke the lead' : 'quiet'}

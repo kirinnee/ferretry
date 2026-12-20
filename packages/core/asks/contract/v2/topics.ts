@@ -303,6 +303,8 @@ export interface TopicRead {
   readonly topic: TopicBody;
   /** Its agendas, the open ones first (newest first), then the closed ones: "open agendas on top, then the tabs". */
   readonly agendas: readonly AgendaSummary[];
+  /** When the topic last changed: the newest of its own write and the last change of any agenda listed (a rewrite, a new round, an answer). */
+  readonly updatedAt: string;
   /** Set when more closed agendas exist than `agendas` lists: read them with `GET /v1/agendas?topic=…&state=closed&before=<this>`. */
   readonly moreClosed?: AskId;
 }
