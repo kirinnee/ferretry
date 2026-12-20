@@ -78,7 +78,7 @@ const InterruptEpisodeSchema = z.object({
    * five quiet minutes before a stop start only from that; any other answer (refused by the gate, failed, only queued, a crash
    * before it was written) is `undelivered` or nothing, and such an episode is told to the lead and NEVER stopped.
    */
-  messaged: z.enum(['delivered', 'undelivered']).optional(),
+  messaged: z.enum(['delivered', 'undelivered', 'owed']).optional(),
   /** Interrupt attempts made; a second unconfirmed one is told to the lead, never a third. */
   attempts: z.number().int().nonnegative().optional(),
   /** Stops asked for that did not land. */

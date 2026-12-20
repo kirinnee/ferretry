@@ -135,7 +135,7 @@ export default implementDaemon(manifest, {
         // A harness's own hook said so (docs/launch-settings.md): sweep now, not at the next minute.
         'ferret.signal': payload => {
           if (payload.kind === 'compaction-start' || payload.kind === 'compaction-done')
-            subsystem.compacted(payload.ferret);
+            subsystem.compacted(payload.ferret, payload.kind === 'compaction-start' ? 'start' : 'done');
           subsystem.nudgeSweep(wardenSignalTrigger(payload.kind));
         },
         'turn.ended': () => subsystem.nudgeSweep('turnEnd'),

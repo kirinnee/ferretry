@@ -102,7 +102,7 @@ export interface WardenDialogs {
 }
 export type WardenApi = WardenSubsystem & {
   /** A compaction or renewed sign-in opens a quiet grace window. */
-  compacted(ferret: string): void;
+  compacted(ferret: string, phase?: 'start' | 'done'): void;
   readonly dialogs: WardenDialogs;
   takeBootRecovery(input: AutoResumeDecideInput): Promise<HookDecision>;
 };

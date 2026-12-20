@@ -94,5 +94,9 @@ export async function liveGate(
     return 'it is not in the middle of a turn';
   const held = await ports.ownerHold(sessionId);
   if (held !== undefined) return held;
-  return await ports.fresh(sessionId);
+  const fresh = await ports.fresh(sessionId);
+  if (fresh !== undefined) return fresh;
+  const lastHold = await ports.ownerHold(sessionId);
+  if (lastHold !== undefined) return lastHold;
+  return notReadyReason({ compacting: ports.compacting?.(sessionId) });
 }
