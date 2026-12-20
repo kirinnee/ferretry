@@ -180,8 +180,11 @@ export class AttemptStateStore implements AttemptStore {
     this.entries.set(entry.sendId, entry);
     rememberEntry(this.consumedRecords, entry);
     this.lines += 1;
-    await this.compact();
-    if (entry.projectionPending === true) this.changed();
+    try {
+      await this.compact();
+    } finally {
+      if (entry.projectionPending === true) this.changed();
+    }
   }
 
   private changed(): void {
@@ -257,8 +260,11 @@ export class AttemptStateStore implements AttemptStore {
       if (wordBarrier !== undefined) this.wordBarrier = wordBarrier;
       if (proofGapUntil !== undefined) this.proofGapUntil = proofGapUntil;
       this.lines += 1;
-      await this.compact();
-      if (entries.some(entry => entry.projectionPending === true)) this.changed();
+      try {
+        await this.compact();
+      } finally {
+        if (entries.some(entry => entry.projectionPending === true)) this.changed();
+      }
     });
   }
 

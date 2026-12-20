@@ -1029,6 +1029,10 @@ export class AttemptLedger {
         await this.finishDrained();
         if (this.dirty) await this.syncProofs();
         return result;
+      } catch (error) {
+        // An append may have committed before compaction failed. Replay its consumed facts before another assignment.
+        this.restored = false;
+        throw error;
       } finally {
         this.insideEvent = false;
       }
