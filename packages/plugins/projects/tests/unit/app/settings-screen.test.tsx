@@ -166,6 +166,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
       'browser',
       'merging',
       'loops',
+      'tools',
       'pulls',
       'board',
       'copy',

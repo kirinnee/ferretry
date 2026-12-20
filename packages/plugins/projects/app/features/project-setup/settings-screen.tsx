@@ -52,8 +52,13 @@ import { type ReposState, ReposSection } from './sections/repos-section.tsx';
 import { defaultsSummary, githubSummary, nameVerdict, reposLine, SECTION_TITLES } from './settings-model.ts';
 import { readRepos } from './read-repos.ts';
 import { useProjectSettings } from './use-project-settings.ts';
-import { BoardFilePanel, LoopsFilePanel, PullsFilePanel } from './domain-files/domain-files-section.tsx';
-import { DOMAIN_FILES, NO_PROJECT_FILE_LINE } from './domain-files/domain-files-model.ts';
+import {
+  BoardFilePanel,
+  LoopsFilePanel,
+  PullsFilePanel,
+  ToolsFilePanel,
+} from './domain-files/domain-files-section.tsx';
+import { DOMAIN_FILES, MCP_LINE, NO_PROJECT_FILE_LINE } from './domain-files/domain-files-model.ts';
 
 export interface ProjectSettingsProps {
   readonly client: ProjectsClient;
@@ -72,6 +77,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
   const saved = useProjectSettings(client, project.id);
   const toggle = (id: string) => () => setOpenId(known => (known === id ? null : id));
   const loopsOffered = usePluginOffered(daemon, DOMAIN_FILES.loops.plugin);
+  const toolsOffered = usePluginOffered(daemon, DOMAIN_FILES.tools.plugin);
   const pullsOffered = usePluginOffered(daemon, DOMAIN_FILES.pulls.plugin);
   const boardOffered = usePluginOffered(daemon, DOMAIN_FILES.board.plugin);
   const panel = (id: string, title: string, summary: string, body: ReactNode) => (
@@ -369,6 +375,13 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               DOMAIN_FILES.loops.blurb,
               <LoopsFilePanel client={client} projectId={project.id} />,
             )}
+          {toolsOffered &&
+            panel(
+              'tools',
+              DOMAIN_FILES.tools.title,
+              DOMAIN_FILES.tools.blurb,
+              <ToolsFilePanel client={client} projectId={project.id} />,
+            )}
           {pullsOffered &&
             panel(
               'pulls',
@@ -384,7 +397,7 @@ export function ProjectSettings({ client, daemon, project, onNavigate }: Project
               <BoardFilePanel client={client} projectId={project.id} />,
             )}
           <p className="m-0 text-meta text-muted" data-domain-files-gap="">
-            {NO_PROJECT_FILE_LINE}
+            {NO_PROJECT_FILE_LINE} {MCP_LINE}
           </p>
           {panel(
             'copy',
