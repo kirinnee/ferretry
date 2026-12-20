@@ -224,7 +224,7 @@ export function McpAppHost(props: McpAppHostProps) {
           {phase.note}
         </p>
         {phase.review && props.reviewHref !== undefined ? (
-          <a className="kt-btn self-start" data-variant="quiet" href={props.reviewHref} data-mcp-screen-review-link="">
+          <a className="kt-btn self-start" href={props.reviewHref} data-mcp-screen-review-link="">
             Review screens
           </a>
         ) : null}
