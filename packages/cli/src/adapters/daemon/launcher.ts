@@ -4,6 +4,11 @@ import type { LaunchResult, Probe } from '../../lib/world.ts';
 
 /** The daemon's binary. It ships in the same archive as `fy`, so it is looked for beside `fy` first. */
 export const DAEMON_BINARY = 'fyd';
+/**
+ * The release archive's other binaries: the worker (`fyw`) and the browser program it runs (`fyd-browser-worker`). A standalone update
+ * replaces each one that is installed beside `fy`, so a worker never runs a browser program of another version; it installs none.
+ */
+export const ALONGSIDE_BINARIES: readonly string[] = ['fyw', 'fyd-browser-worker'];
 
 const WAIT_MS = 30_000;
 const LOOK_MS = 200;

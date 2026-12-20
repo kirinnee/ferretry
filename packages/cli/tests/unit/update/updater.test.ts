@@ -686,6 +686,16 @@ describe('DaemonUpdater — nix profile', () => {
 });
 
 describe('DaemonUpdater — standalone', () => {
+  it('does not request undo when activation refuses before changing the installation', async () => {
+    const h = harness('standalone');
+    h.standalone.swap = async () => {
+      throw new Error('activation preflight refused');
+    };
+    await h.run();
+    should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy']);
+    should(h.host.versions.get('/opt/fy/fyd')).equal('1.2.3');
+    should(h.report()).match({ outcome: 'failed', message: /activation preflight refused/u });
+  });
   it('stages, swaps and restarts', async () => {
     const h = harness('standalone');
     await h.run();
@@ -706,6 +716,73 @@ describe('DaemonUpdater — standalone', () => {
     await h.run();
     should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy', 'swap:fy,fyd', 'restart', 'rollback:/opt/fy', 'restart']);
     should(h.report().outcome).equal('rolled-back');
+  });
+});
+
+describe('DaemonUpdater — standalone commit and recovery', () => {
+  it('holds one lock from recovery to the commit, and commits only after the new daemon serves', async () => {
+    const h = harness('standalone');
+    await h.run();
+    should(h.standalone.calls).deepEqual(['lock:/opt/fy', 'recover:/opt/fy', 'commit:/opt/fy', 'unlock:/opt/fy']);
+    should(h.report().outcome).equal('succeeded');
+  });
+
+  it('commits a stopped daemon after the installed version is proved', async () => {
+    const h = harness('standalone', { running: false });
+    await h.run();
+    should(h.standalone.calls).deepEqual(['lock:/opt/fy', 'recover:/opt/fy', 'commit:/opt/fy', 'unlock:/opt/fy']);
+    should(h.report().message).match(/it was not running/u);
+  });
+
+  it('never commits an activation that was rolled back or refused', async () => {
+    const restart = harness('standalone');
+    restart.host.restartFailures = 1;
+    await restart.run();
+    should(restart.standalone.calls).deepEqual(['lock:/opt/fy', 'recover:/opt/fy', 'unlock:/opt/fy']);
+    const refused = harness('standalone');
+    refused.standalone.refusal = 'no key';
+    await refused.run();
+    should(refused.standalone.calls).deepEqual(['lock:/opt/fy', 'recover:/opt/fy', 'unlock:/opt/fy']);
+  });
+
+  it('undoes an activation whose commit cannot be recorded, even though the new daemon serves', async () => {
+    const h = harness('standalone');
+    h.standalone.commitFailure = 'disk full';
+    await h.run();
+    should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy', 'swap:fy,fyd', 'restart', 'rollback:/opt/fy', 'restart']);
+    should(h.report()).match({
+      outcome: 'rolled-back',
+      message: /could not be recorded as final: disk full/u,
+    });
+  });
+
+  it('plans from the installed files after recovery put an old set back, not from the daemon that still runs', async () => {
+    const h = harness('standalone', { version: '1.2.3' });
+    await h.run();
+    // The first run left 1.3.0 installed; a crash later its journal was undone while 1.3.0 kept serving.
+    h.host.trail.length = 0;
+    h.standalone.recovers = true;
+    h.host.versions.set('/opt/fy/fyd', '1.3.0');
+    h.host.running = '1.3.0';
+    await h.run();
+    should(h.host.trail[0]).equal('stage:1.3.0:/opt/fy');
+    should(h.report().message).match(/updated 1\.2\.3 → 1\.3\.0/u);
+  });
+
+  it('--check takes no lock and recovers nothing, and says when an unfinished update waits', async () => {
+    const h = harness('standalone');
+    h.standalone.unfinished = true;
+    await h.run({ check: true });
+    should(h.standalone.calls).deepEqual(['pending:/opt/fy']);
+    should(h.out.text).match(/an unfinished update waits: the next fy update puts the previous binaries back first/u);
+    const json = harness('standalone');
+    json.standalone.unfinished = true;
+    await json.run({ check: true, json: true });
+    should(JSON.parse(json.out.text.replace(/^ok: /u, ''))).match({ unfinishedUpdate: true });
+    const clean = harness('standalone');
+    await clean.run({ check: true });
+    should(clean.out.text).not.match(/unfinished update/u);
+    should(clean.standalone.calls).deepEqual(['pending:/opt/fy']);
   });
 });
 

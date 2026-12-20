@@ -1,3 +1,4 @@
+import { lockPrivateFile } from '@ferretry/kernel/host';
 import { chmod, mkdtemp, rename, rm, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { releaseDownloadBase } from '@ferretry/plugin-updates/contract';
@@ -12,6 +13,7 @@ import {
   signedReleaseMessage,
 } from '../../lib/update/release-files.ts';
 import type { ReleaseFetch } from './latest-release.ts';
+import { StandaloneTransaction, type ReleaseRename } from './standalone-transaction.ts';
 
 export interface StandaloneReleaseOptions {
   readonly clientName: string;
@@ -20,18 +22,25 @@ export interface StandaloneReleaseOptions {
   readonly arch: string;
   /** Every binary a release archive carries and a swap replaces: client, daemon, browser worker. */
   readonly binaries: readonly string[];
+  /**
+   * Binaries the archive carries that belong to a machine only some installs have (the worker `fyw` and its browser program):
+   * each is swapped, verified and rolled back exactly like the others, but only where one is ALREADY installed beside `fy`.
+   * An update never puts a worker on a machine that did not have one.
+   */
+  readonly alongside?: readonly string[];
   /** Trusted Ed25519 keys, base64url SPKI DER. Empty refuses every standalone update. */
   readonly keys: readonly string[];
   readonly fetcher?: ReleaseFetch;
   /** Unpacks the archive; `tar` from `PATH` by default. */
   readonly run: (argv: readonly string[]) => Promise<CommandOutcome>;
   readonly timeoutMs?: number;
+  /** Filesystem rename seam, including journal commits and recovery. */
+  readonly rename?: ReleaseRename;
 }
 
 const DOWNLOAD_TIMEOUT_MS = 300_000;
 
 const NEW = '.new';
-const PREVIOUS = '.previous';
 
 const b64url = (bytes: ArrayBuffer | Uint8Array): string => Buffer.from(bytes as ArrayBuffer).toString('base64url');
 
@@ -50,10 +59,51 @@ const b64url = (bytes: ArrayBuffer | Uint8Array): string => Buffer.from(bytes as
 export class StandaloneRelease implements IStandaloneReleasePort {
   private readonly fetcher: ReleaseFetch;
   private readonly timeoutMs: number;
+  private readonly transaction: StandaloneTransaction;
+  readonly #locked = new Set<string>();
 
   constructor(private readonly options: StandaloneReleaseOptions) {
     this.fetcher = options.fetcher ?? ((input, init) => fetch(input, init));
     this.timeoutMs = options.timeoutMs ?? DOWNLOAD_TIMEOUT_MS;
+    this.transaction = new StandaloneTransaction(options.rename);
+  }
+
+  async lock(directory: string): Promise<() => void> {
+    const busy = 'Another updater is using this installation. Wait for it to finish, then retry.';
+    if (this.#locked.has(directory)) throw new Error(busy);
+    const release = lockPrivateFile(directory, '.update.lock', 'standalone update');
+    if (release === undefined) throw new Error(busy);
+    this.#locked.add(directory);
+    let held = true;
+    return () => {
+      if (!held) return;
+      held = false;
+      this.#locked.delete(directory);
+      release();
+    };
+  }
+
+  async #underLock<T>(directory: string, action: () => Promise<T>): Promise<T> {
+    if (this.#locked.has(directory)) return await action();
+    const release = await this.lock(directory);
+    try {
+      return await action();
+    } finally {
+      release();
+    }
+  }
+
+  async recover(directory: string): Promise<boolean> {
+    return await this.#underLock(directory, () => this.transaction.recover(directory));
+  }
+
+  /** `fy update --check`: reads the journal and nothing else — no lock file, no recovery — so it works on a read-only install. */
+  async pending(directory: string): Promise<boolean> {
+    return await this.transaction.pending(directory);
+  }
+
+  async commit(directory: string): Promise<void> {
+    await this.#underLock(directory, () => this.transaction.commit(directory));
   }
 
   async stage(
@@ -61,6 +111,15 @@ export class StandaloneRelease implements IStandaloneReleasePort {
     directory: string,
     observer?: UpdateObserver,
   ): Promise<StagedRelease | StandaloneRefusal> {
+    return await this.#underLock(directory, () => this.#stage(version, directory, observer));
+  }
+
+  async #stage(
+    version: string,
+    directory: string,
+    observer?: UpdateObserver,
+  ): Promise<StagedRelease | StandaloneRefusal> {
+    await this.transaction.recover(directory);
     const { clientName } = this.options;
     const instead = `update with the installer instead: ${installerCommand()}`;
     if (this.options.keys.length === 0) {
@@ -92,18 +151,20 @@ export class StandaloneRelease implements IStandaloneReleasePort {
   }
 
   async swap(staged: StagedRelease): Promise<void> {
-    for (const name of staged.names) {
-      const current = join(staged.directory, name);
-      if (await exists(current)) await rename(current, `${current}${PREVIOUS}`);
-      await rename(`${current}${NEW}`, current);
-    }
+    await this.#underLock(staged.directory, () => this.transaction.swap(staged));
   }
 
   async rollback(directory: string): Promise<void> {
-    for (const name of this.options.binaries) {
-      const current = join(directory, name);
-      if (await exists(`${current}${PREVIOUS}`)) await rename(`${current}${PREVIOUS}`, current);
-    }
+    await this.#underLock(directory, () => this.transaction.rollback(directory));
+  }
+
+  /** Every binary a release swap may replace: the ones every install has, then the ones only some do. */
+  #names(): readonly string[] {
+    return [...this.options.binaries, ...(this.options.alongside ?? [])];
+  }
+
+  get #alongside(): ReadonlySet<string> {
+    return new Set(this.options.alongside ?? []);
   }
 
   async #download(
@@ -151,12 +212,18 @@ export class StandaloneRelease implements IStandaloneReleasePort {
       const unpacked = await this.options.run(['tar', '-xzf', archive, '-C', scratch]);
       if (unpacked.code !== 0) return { refused: `could not unpack the release: ${unpacked.stderr.trim()}` };
       const names: string[] = [];
-      for (const name of this.options.binaries) {
+      for (const name of this.#names()) {
         const source = join(scratch, name);
-        if (!(await exists(source))) continue;
+        if (this.#alongside.has(name) && !(await exists(join(directory, name)))) continue;
+        if (!(await exists(source))) return { refused: `the release archive is missing ${name}; nothing changed` };
+        if (!(await stat(source)).isFile())
+          return { refused: `the release archive has no regular ${name} binary; nothing changed` };
+        names.push(name);
+      }
+      for (const name of names) {
+        const source = join(scratch, name);
         await chmod(source, 0o755);
         await rename(source, join(directory, `${name}${NEW}`));
-        names.push(name);
       }
       if (names.length === 0) return { refused: 'the release archive carries none of the expected binaries' };
       return { directory, names };

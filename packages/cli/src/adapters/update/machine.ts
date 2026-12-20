@@ -38,6 +38,8 @@ export interface UpdateMachineInputs {
   readonly clientName: string;
   readonly daemonName: string;
   readonly binaries: readonly string[];
+  /** Binaries swapped only where already installed beside the client (see `StandaloneReleaseOptions.alongside`). */
+  readonly alongside?: readonly string[];
   readonly io: TerminalIo;
   readonly selfPath: string;
   /** The platform whose service manager is driven; the host's own unless a test names another. */
@@ -161,6 +163,7 @@ export function buildUpdateMachine(
         platform: inputs.platform ?? process.platform,
         arch: process.arch,
         binaries: inputs.binaries,
+        ...(inputs.alongside === undefined ? {} : { alongside: inputs.alongside }),
         keys: DAEMON_RELEASE_KEYS,
         run: argv => processes.run(argv),
       }),

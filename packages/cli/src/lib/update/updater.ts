@@ -105,7 +105,13 @@ interface UpdateIntent {
 
 /** How one method's upgrade went, and how to undo it. */
 type Applied =
-  | { readonly kind: 'applied'; readonly daemonPath: string; readonly undo: () => Promise<string | undefined> }
+  | {
+      readonly kind: 'applied';
+      readonly daemonPath: string;
+      readonly undo: () => Promise<string | undefined>;
+      /** Makes the change final once the new version has proved itself; absent for methods whose undo is not journalled. */
+      readonly commit?: () => Promise<void>;
+    }
   | { readonly kind: 'failed'; readonly message: string };
 
 /**
@@ -136,15 +142,27 @@ export class DaemonUpdater {
 
   async update(options: DaemonUpdateOptions): Promise<void> {
     const startedAt = this.deps.clock.now();
+    let unlock: (() => void) | undefined;
     let from = '0.0.0';
     let target = options.to !== undefined && VersionSchema.safeParse(options.to).success ? options.to : '0.0.0';
     try {
-      const daemon = this.deps.lifecycle.installed();
+      let daemon = this.deps.lifecycle.installed();
       this.progress.start('Checking for an update');
       const method = classifyInstallMethod(await this.deps.facts.facts(daemon));
+      let restored = false;
+      let unfinished = false;
+      if (method.kind === 'standalone' && options.check === true) {
+        // `--check` only reads: no lock file, no recovery. It may say that an unfinished update waits.
+        unfinished = (await this.deps.standalone.pending?.(method.directory)) === true;
+      } else if (method.kind === 'standalone') {
+        unlock = await this.deps.standalone.lock?.(method.directory);
+        restored = (await this.deps.standalone.recover?.(method.directory)) === true;
+        daemon = this.deps.lifecycle.installed();
+      }
       let plan = planUpdate(method, this.deps);
       const health = await this.deps.lifecycle.probe();
-      const current = health?.version ?? daemon.version;
+      // After an old set was put back, what runs may be the unverified build; the installed files are what an update replaces.
+      const current = restored ? daemon.version : (health?.version ?? daemon.version);
       if (current === undefined) {
         throw new DaemonUpdateRefusedError(`cannot tell which version ${daemon.path} is; it did not answer --version`);
       }
@@ -155,7 +173,7 @@ export class DaemonUpdater {
       plan = planUpdate(method, { ...this.deps, target: planned });
       this.progress.succeed();
       if (options.check === true) {
-        this.#reportCheck(daemon, method, plan, current, latest, options.json === true);
+        this.#reportCheck(daemon, method, plan, current, latest, options.json === true, unfinished);
         return;
       }
       if ('failure' in latest) {
@@ -189,6 +207,8 @@ export class DaemonUpdater {
     } catch (error: unknown) {
       // A refusal and a failure end the same way: one sentence, a non-zero exit, and the report.
       await this.#finish(options, { from, target, outcome: 'failed', message: errorText(error) });
+    } finally {
+      unlock?.();
     }
   }
 
@@ -259,6 +279,7 @@ export class DaemonUpdater {
     current: string,
     latest: { readonly release: LatestRelease } | { readonly failure: string },
     json: boolean,
+    unfinished: boolean,
   ): void {
     const release = 'release' in latest ? latest.release : undefined;
     const available = isUpdateAvailable(current, release);
@@ -272,6 +293,7 @@ export class DaemonUpdater {
             plan,
             latest: release ?? null,
             available,
+            ...(unfinished ? { unfinishedUpdate: true } : {}),
             ...('failure' in latest ? { failure: latest.failure } : {}),
           },
           null,
@@ -286,6 +308,10 @@ export class DaemonUpdater {
       lines.push(this.#majorUpdateMessage(current, release.version));
     else if (available) lines.push(`update available: ${current} → ${release.version} (${release.url})`);
     else lines.push(`up to date (latest is ${release.version})`);
+    if (unfinished)
+      lines.push(
+        `an unfinished update waits: the next ${this.deps.clientName} update puts the previous binaries back first (this check changed nothing)`,
+      );
     lines.push(...renderPlan(plan, this.deps.clientName));
     this.deps.out.success(lines.join('\n'));
   }
@@ -492,6 +518,7 @@ export class DaemonUpdater {
         );
         if ('refused' in staged) return { kind: 'failed', message: staged.refused };
         this.progress.start('Swapping in the new binaries');
+        // A swap owns its attempt's undo; a refused preflight must never undo an earlier successful install.
         await this.deps.standalone.swap(staged);
         return {
           kind: 'applied',
@@ -499,6 +526,10 @@ export class DaemonUpdater {
           undo: async () => {
             await this.deps.standalone.rollback(method.directory);
             return undefined;
+          },
+          // Only a verified activation is final; until then a crash leaves the journal for the next run to undo.
+          commit: async () => {
+            await this.deps.standalone.commit?.(method.directory);
           },
         };
       }
@@ -578,12 +609,42 @@ export class DaemonUpdater {
         applied.daemonPath === intent.daemon.path
           ? `start it with ${this.deps.clientName} daemon start`
           : `run ${this.deps.clientName} daemon install from a new shell to point the service at ${applied.daemonPath}`;
-      return { outcome: 'succeeded', message: `${name} updated to ${installed}${newer}; it was not running — ${next}` };
+      return await this.#commit(
+        intent,
+        applied,
+        `${name} updated to ${installed}${newer}; it was not running — ${next}`,
+        options,
+      );
     }
     const failure = await this.#restartInto(intent, applied.daemonPath, installed, options);
     if (failure !== undefined) return await this.#rollBack(intent, applied, failure, options);
     const took = formatElapsed(this.deps.clock.now() - intent.startedAt);
-    return { outcome: 'succeeded', message: `${name} updated ${intent.current} → ${installed}${newer} in ${took}` };
+    return await this.#commit(
+      intent,
+      applied,
+      `${name} updated ${intent.current} → ${installed}${newer} in ${took}`,
+      options,
+    );
+  }
+
+  /** The new version proved itself: make the change final. A record that cannot be written is a failed update, so it is undone. */
+  async #commit(
+    intent: UpdateIntent,
+    applied: Extract<Applied, { kind: 'applied' }>,
+    message: string,
+    options: DaemonUpdateOptions,
+  ): Promise<Omit<UpdateReport, 'from' | 'target' | 'finishedAt'>> {
+    try {
+      await applied.commit?.();
+    } catch (error: unknown) {
+      return await this.#rollBack(
+        intent,
+        applied,
+        `the new ${this.deps.daemonName} serves, but the update could not be recorded as final: ${errorText(error)}`,
+        options,
+      );
+    }
+    return { outcome: 'succeeded', message };
   }
 
   /** Restart onto the new executable and wait for it to report the target; answers why not. */

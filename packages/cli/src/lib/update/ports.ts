@@ -83,7 +83,19 @@ export interface StandaloneRefusal {
  * `<name>.previous`, which is what `rollback` puts back.
  */
 export interface IStandaloneReleasePort {
+  /** One OS lease for preflight, recovery, activation and health verification of this installation. */
+  lock?(directory: string): Promise<() => void>;
+  /**
+   * Repair an interrupted or unverified activation before inspecting installed versions or deciding no update is needed. Answers
+   * whether it put an old set back (the installed binaries then differ from what a still-running daemon was started from).
+   */
+  recover?(directory: string): Promise<boolean>;
+  /** Read-only: whether an activation that was never verified waits for `recover`. Takes no lock and writes nothing. */
+  pending?(directory: string): Promise<boolean>;
+  /** The health check passed: the activation this attempt made is now final, and no later run may put the old set back. */
+  commit?(directory: string): Promise<void>;
   stage(version: string, directory: string, observer?: UpdateObserver): Promise<StagedRelease | StandaloneRefusal>;
+  /** Owns any partial activation and repairs its own changes before throwing; a refused preflight has no undo. */
   swap(staged: StagedRelease): Promise<void>;
   rollback(directory: string): Promise<void>;
 }
