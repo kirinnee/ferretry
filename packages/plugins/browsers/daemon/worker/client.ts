@@ -67,6 +67,12 @@ const COPY_READ_LIMITS = { origin: 256, navigationId: 128 } as const;
  * the frame's origin and the document, or one of the two refusals. A malformed answer is refused in words that
  * quote none of it, because it may carry a value.
  */
+/** A viewport as the worker's requests carry it: the scale only when it is above 1, so a request for scale 1 is byte-for-byte what it always was. */
+function sizeOf(viewport: BrowserViewport): { width: number; height: number; scale?: number } {
+  const { width, height, scale } = viewport;
+  return scale !== undefined && scale > 1 ? { width, height, scale } : { width, height };
+}
+
 function parseCopyRead(raw: unknown): BrowserCopyRead {
   const read = (raw ?? {}) as Record<string, unknown>;
   if (read.ok === false && (read.reason === 'missing' || read.reason === 'empty' || read.reason === 'changed'))
@@ -483,7 +489,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
   }
 
   resize(pageId: string, viewport: BrowserViewport): Promise<BrowserPageActed> {
-    return this.action('resize', { pageId, width: viewport.width, height: viewport.height });
+    return this.action('resize', { pageId, ...sizeOf(viewport) });
   }
 
   /** The page input seam's daemon side is ONE copy (`../target/lib/worker-port.ts`): every answer is parsed there. */
@@ -602,7 +608,7 @@ export class BrowserWorkerClient implements BrowserAutomation {
     const cast = this.castOf(pageId);
     cast.listeners.add(listener);
     const request = (): Promise<void> =>
-      this.request('startScreencast', { pageId, width: viewport.width, height: viewport.height }).then(() => undefined);
+      this.request('startScreencast', { pageId, ...sizeOf(viewport) }).then(() => undefined);
     // A viewer that joins a cast that is already running asks again, after the one in flight: Chrome sends a still page
     // no frame of its own, so the newcomer (a screen that reconnected while its old stream was still counted) would
     // otherwise wait for one for ever. The restart's first frame is inspected like any other and reaches every viewer.
