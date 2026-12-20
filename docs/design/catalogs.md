@@ -1,4 +1,4 @@
-# Catalogs: sharing skills, MCP setups and artifacts with people who are not your devices
+# Registry: sharing skills, MCP setups and artifacts with people who are not your devices
 
 Status: **approved by the owner on 2026-10-31, with all 16 recommendations in §7 accepted. Being built
 phase by phase (§6).** What is built, and the contract each built part keeps, is
@@ -103,9 +103,9 @@ their own link). Those are two keys in two IndexedDB stores, and neither ever st
 | model catalogs ([../model-catalog.md](../model-catalog.md))         | the published, signed model list every daemon follows |
 | "subscription"                                                      | Web Push subscriptions, and billing plans             |
 
-So the code names are `SharedCatalog*`, `CatalogMember*`, `CatalogShare*`, `CatalogInstall*`,
-`LibrarySubscription*`, with routes under `/v1/catalogs`, `/v1/catalog-members`, `/v1/catalog-shares`,
-`/v1/catalog-installs`, and the member table under `/v1/shared/…`. On screen it says "Catalog",
+So the code names are `SharedCatalog*`, `CatalogMember*`, `CatalogShare*`, `RegistryInstall*`,
+`LibrarySubscription*`, with routes under `/v1/registries`, `/v1/registry-members`, `/v1/registry-shares`,
+`/v1/registry-installs`, and the member table under `/v1/shared/…`. On screen it says "Catalog",
 "Members", "Share" and "Add more skills" (Q1).
 
 ## 2. Flows
@@ -121,14 +121,14 @@ sequenceDiagram
     participant OA as Owner's app
     participant A as Daemon A (publisher)
     Owner->>OA: Skills tab, Add to catalog, Kirin's skills
-    OA->>A: POST /v1/catalogs/:id/items/preview (source skill)
+    OA->>A: POST /v1/registries/:id/items/preview (source skill)
     A-->>OA: every file members will see, findings (raw-key-looking values refused)
     Owner->>OA: Add
-    OA->>A: POST /v1/catalogs/:id/items (previewId)
+    OA->>A: POST /v1/registries/:id/items (previewId)
     A->>A: freeze version 1, hash it, bump the catalog revision, sign the manifest
     Owner->>OA: Share, member Alice, 1 day, single use
-    OA->>A: POST /v1/catalog-shares
-    A-->>OA: 403 step-up required (act share-catalog)
+    OA->>A: POST /v1/registry-shares
+    A-->>OA: 403 step-up required (act share-registry)
     OA->>Owner: Confirm with your passkey to share Kirin's skills
     OA->>A: passkey assertion, then the retry
     A->>A: store SHA-256 of the code only
@@ -167,7 +167,7 @@ sequenceDiagram
     App->>A: new session, member record signed by the member key
     App->>Alice: Add a passkey for Kirin's skills on kirin-box
     App->>A: POST /v1/shared/passkeys/options, then /v1/shared/passkeys
-    App->>A: GET /v1/shared/catalogs/:id/manifest and the items
+    App->>A: GET /v1/shared/registries/:id/manifest and the items
     App->>App: verify signatures, save the subscription and the offline copy
 ```
 
@@ -251,14 +251,14 @@ sequenceDiagram
     Sub->>App: Add more skills, pick pdf-tools, Add to this project
     App->>A: fetch item version (or read the offline copy if A is off)
     App->>App: verify A's manifest signature and the item digest
-    App->>B: POST /v1/catalog-installs/project/preview (signed manifest, item, target)
+    App->>B: POST /v1/registry-installs/project/preview (signed manifest, item, target)
     B->>B: SHA-256(spki) equals the publisher daemon id, signature, digest
     B->>B: bundle rules (no ../, no absolute, no duplicates, no unowned file)
     B->>B: version is not lower than an installed pin, publisher pin matches
     B-->>App: review (every file in full, every command, secrets needed, diff if installed)
     App->>Sub: Install confirm (5.4)
     Sub->>App: map MY_TOKEN to my secret GITHUB_TOKEN, Install
-    App->>B: POST /v1/catalog-installs/project (previewId, secret bindings)
+    App->>B: POST /v1/registry-installs/project (previewId, secret bindings)
     B-->>App: 403 step-up required
     App->>Sub: Confirm with your passkey to install on my-box
     App->>B: passkey, then the retry
@@ -313,10 +313,10 @@ sequenceDiagram
     participant A as Daemon A
     participant B as Daemon B
     App->>A: sync finds pdf-tools version 3 (installed version 2)
-    App->>B: GET /v1/catalog-installs (what is installed where, with pins)
+    App->>B: GET /v1/registry-installs (what is installed where, with pins)
     App->>App: badge Update available on the item and in the Skills tab
     Note over App: nothing is written. There is no auto-update.
-    App->>B: POST /v1/catalog-installs/:installId/update/preview (signed v3)
+    App->>B: POST /v1/registry-installs/:installId/update/preview (signed v3)
     B-->>App: diff of v2 (B's own bytes) against v3, every changed command highlighted
     App->>B: apply after a passkey step-up, pin moves to v3
 ```
@@ -469,7 +469,7 @@ sequenceDiagram
 The wire contracts go in `packages/protocol/src/lib/` as zod files in the house style: a `XxxSchema`
 const, `type Xxx = z.infer<…>`, `z.strictObject`, and a doc comment naming the route. The files are
 `shared-catalog.ts` (catalogs, items, manifests), `catalog-member.ts` (members, keys, shares, the
-member session records), `catalog-install.ts` (B's install routes) and `artifact-snapshot.ts`. The
+member session records), `registry-install.ts` (B's install routes) and `artifact-snapshot.ts`. The
 typed client gains each route, and `scripts/validate/route-agreement.sh` keeps them in step.
 
 ### 3.1 Session records (an addition to relay-protocol §14)
@@ -511,7 +511,7 @@ name }], carriers, passkeyWindowEndsAt, memberUnlockDays }`. Like the pairing re
   field for a key, a proof or a fingerprint.
 - **Budgets.** A 128-bit share code cannot be guessed, so its budget only stops floods. There are 10
   join attempts a minute per carrier and peer (relayed: per rendezvous session, as pairing), at most
-  60 joins an hour per daemon, and at most `CATALOG_MAX_MEMBER_KEYS` (512) keys and 128 members in
+  60 joins an hour per daemon, and at most `REGISTRY_MAX_MEMBER_KEYS` (512) keys and 128 members in
   total. A full daemon answers `join-refused` and **leaves the code live**, as a full pairing does.
 - **The link** is the pairing fragment codec in `@ferretry/protocol` with two more readers:
   `#v1;url=…;fp=…;code=…` on `/join`, `#v1;url=…;fp=…;catalog=…` on `/catalog`, and
@@ -539,7 +539,7 @@ the same app.
 ### 3.3 Signed manifests and item bundles
 
 ```text
-SharedCatalogManifest = {
+SharedRegistryManifest = {
   format: "ferretry-catalog-manifest", version: 1,
   publisher: "fy_daemon_…", publisherName: "kirin-box",
   catalogId: "cat_…", name, description, visibility: "members" | "public",
@@ -555,7 +555,7 @@ sig = Ed25519-Sign(daemon identity key,
 ```
 
 ```text
-SharedCatalogItem (one version, frozen) =
+SharedRegistryItem (one version, frozen) =
   { format: "ferretry-catalog-item", version: 1, publisher, catalogId, itemId, itemVersion, kind, name, summary,
     skill?:    { files: [{ path, content }] }                                  // FleetCloneFile, Clone's bounds
     mcp?:      { name, command?, args?, env?, url?, auth?: "oauth", oauth?: { clientId } , harness? }
@@ -578,25 +578,25 @@ digest = SHA-256(canonical JSON of the item)
 
 **Owner routes** (paired devices and `fy`, governed by the new `sharing` capability, §3.6):
 
-| Route                                                      | Axis          | Does                                                                                       |
-| ---------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------ |
-| `GET /v1/catalogs`                                         | `sharing.use` | every catalog with its items, versions, revision, member count                             |
-| `POST /v1/catalogs`, `PATCH /v1/catalogs/:id`              | `sharing.use` | create, rename, describe                                                                   |
-| `DELETE /v1/catalogs/:id`                                  | `sharing.use` | delete it: members lose it, snapshots deleted                                              |
-| `POST /v1/catalogs/:id/items/preview`                      | `sharing.use` | exactly what members will see from a source (every file, the MCP definition), and findings |
-| `POST /v1/catalogs/:id/items`                              | `sharing.use` | add the previewed item as version 1                                                        |
-| `POST /v1/catalogs/:id/items/:itemId/versions`             | `sharing.use` | publish the source's current state as the next version (from a preview)                    |
-| `DELETE /v1/catalogs/:id/items/:itemId`                    | `sharing.use` | withdraw (listed in `withdrawn`, existing installs keep working)                           |
-| `PUT /v1/catalogs/:id/visibility`                          | `sharing.use` | `public` on: passkey for that act (`act: "publish-catalog"`); off: no extra ask            |
-| `POST /v1/catalog-shares`                                  | `sharing.use` | mint a share: passkey for that act (`act: "share-catalog"`), answers the code ONCE         |
-| `GET /v1/catalog-shares`, `DELETE /v1/catalog-shares/:id`  | `sharing.use` | list (never a code), end early                                                             |
-| `GET /v1/catalog-members`                                  | `sharing.use` | members, each key (client name, joined, last seen, passkeys), catalogs                     |
-| `DELETE /v1/catalog-members/:memberId`                     | `sharing.use` | revoke the person                                                                          |
-| `DELETE /v1/catalog-members/:memberId/keys/:keyId`         | `sharing.use` | revoke one browser                                                                         |
-| `DELETE /v1/catalog-members/:memberId/catalogs/:catalogId` | `sharing.use` | take one catalog away                                                                      |
-| `POST /v1/artifacts/:id/snapshot`, `DELETE …`              | `sharing.use` | publish, re-key or delete an artifact snapshot (§3.8)                                      |
+| Route                                                          | Axis          | Does                                                                                       |
+| -------------------------------------------------------------- | ------------- | ------------------------------------------------------------------------------------------ |
+| `GET /v1/registries`                                           | `sharing.use` | every catalog with its items, versions, revision, member count                             |
+| `POST /v1/registries`, `PATCH /v1/registries/:id`              | `sharing.use` | create, rename, describe                                                                   |
+| `DELETE /v1/registries/:id`                                    | `sharing.use` | delete it: members lose it, snapshots deleted                                              |
+| `POST /v1/registries/:id/items/preview`                        | `sharing.use` | exactly what members will see from a source (every file, the MCP definition), and findings |
+| `POST /v1/registries/:id/items`                                | `sharing.use` | add the previewed item as version 1                                                        |
+| `POST /v1/registries/:id/items/:itemId/versions`               | `sharing.use` | publish the source's current state as the next version (from a preview)                    |
+| `DELETE /v1/registries/:id/items/:itemId`                      | `sharing.use` | withdraw (listed in `withdrawn`, existing installs keep working)                           |
+| `PUT /v1/registries/:id/visibility`                            | `sharing.use` | `public` on: passkey for that act (`act: "publish-catalog"`); off: no extra ask            |
+| `POST /v1/registry-shares`                                     | `sharing.use` | mint a share: passkey for that act (`act: "share-registry"`), answers the code ONCE        |
+| `GET /v1/registry-shares`, `DELETE /v1/registry-shares/:id`    | `sharing.use` | list (never a code), end early                                                             |
+| `GET /v1/registry-members`                                     | `sharing.use` | members, each key (client name, joined, last seen, passkeys), catalogs                     |
+| `DELETE /v1/registry-members/:memberId`                        | `sharing.use` | revoke the person                                                                          |
+| `DELETE /v1/registry-members/:memberId/keys/:keyId`            | `sharing.use` | revoke one browser                                                                         |
+| `DELETE /v1/registry-members/:memberId/registries/:registryId` | `sharing.use` | take one catalog away                                                                      |
+| `POST /v1/artifacts/:id/snapshot`, `DELETE …`                  | `sharing.use` | publish, re-key or delete an artifact snapshot (§3.8)                                      |
 
-Command line: `fy catalog ls | create | add | publish | withdraw | public`, `fy catalog share <catalog>
+Command line: `fy registry ls | create | add | publish | withdraw | public`, `fy registry share <catalog>
 --member <name> --expires 15m|1h|3h|8h|1d [--multi [--cap N]]`, `fy member ls | revoke | passkey-window`.
 
 **Member routes**: a **separate route table**, reached only by a `member` session. The session
@@ -608,8 +608,8 @@ table, with a forgotten capability, is still unreachable to members.
 | `POST /v1/shared/unlock/options`, `POST /v1/shared/unlock`     | the member unlock (3.2)                                            |
 | `POST /v1/shared/passkeys/options`, `POST /v1/shared/passkeys` | register a member passkey                                          |
 | `GET /v1/shared/me`                                            | my label, my catalogs now, carriers, unlock state                  |
-| `GET /v1/shared/catalogs/:catalogId/manifest`                  | the signed manifest; `ETag` = revision, `304` when unchanged       |
-| `GET /v1/shared/catalogs/:catalogId/items/:itemId/:version`    | one frozen item version                                            |
+| `GET /v1/shared/registries/:registryId/manifest`               | the signed manifest; `ETag` = revision, `304` when unchanged       |
+| `GET /v1/shared/registries/:registryId/items/:itemId/:version` | one frozen item version                                            |
 | `GET /v1/shared/artifacts/:artifactId/key`                     | the content key, inside the sealed session, for an unlocked member |
 | `POST /v1/shared/redeem`                                       | spend a share code as this member (2.3)                            |
 | `DELETE /v1/shared/me/keys/self`                               | leave: this browser stops being a member (unsubscribe)             |
@@ -627,15 +627,15 @@ a third table, for the one catalog the `guest` record named.
 A route declares exactly one capability, so each scope has its own pair, as session MCP does
 ([../grants.md](../grants.md#adding-an-mcp-server-for-one-ferret)).
 
-| Route                                                             | Capability              | Does                                                                  |
-| ----------------------------------------------------------------- | ----------------------- | --------------------------------------------------------------------- |
-| `POST /v1/catalog-installs/project/preview`                       | `filesystem.use`        | verify (2.5), and answer the review and a `previewId`. Writes nothing |
-| `POST /v1/catalog-installs/project`                               | `filesystem.configure`  | install the previewed item into a project                             |
-| `POST /v1/catalog-installs/runtime/preview`                       | `fleet.use`             | the same, for a runtime and profile                                   |
-| `POST /v1/catalog-installs/runtime`                               | `fleet.configure`       | install through a `catalog.install` fleet change                      |
-| `GET /v1/catalog-installs`                                        | `fleet.use`             | every install: provenance, pin, where, whether edited locally         |
-| `POST /v1/catalog-installs/:installId/update/preview`, `…/update` | per the install's scope | B's own diff, then apply                                              |
-| `DELETE /v1/catalog-installs/:installId`                          | per the install's scope | remove what the install wrote, and only that                          |
+| Route                                                              | Capability              | Does                                                                  |
+| ------------------------------------------------------------------ | ----------------------- | --------------------------------------------------------------------- |
+| `POST /v1/registry-installs/project/preview`                       | `filesystem.use`        | verify (2.5), and answer the review and a `previewId`. Writes nothing |
+| `POST /v1/registry-installs/project`                               | `filesystem.configure`  | install the previewed item into a project                             |
+| `POST /v1/registry-installs/runtime/preview`                       | `fleet.use`             | the same, for a runtime and profile                                   |
+| `POST /v1/registry-installs/runtime`                               | `fleet.configure`       | install through a `catalog.install` fleet change                      |
+| `GET /v1/registry-installs`                                        | `fleet.use`             | every install: provenance, pin, where, whether edited locally         |
+| `POST /v1/registry-installs/:installId/update/preview`, `…/update` | per the install's scope | B's own diff, then apply                                              |
+| `DELETE /v1/registry-installs/:installId`                          | per the install's scope | remove what the install wrote, and only that                          |
 
 ```text
 CatalogInstallPreviewBody = {
@@ -644,7 +644,7 @@ CatalogInstallPreviewBody = {
         | { scope: "runtime", runtime, profile },
   allowOlder?: true
 }
-CatalogInstallPreview = {
+RegistryInstallPreview = {
   previewId, expiresAt,                        // 10 minutes, bound to the item digest and the target
   publisher: { daemonId, name, firstSeen: boolean },
   runnables: [...],                            // cloneRunnables' shape: every file in full, every command line
@@ -660,7 +660,7 @@ CatalogInstallBody = { previewId, secretBindings: { [placeholder]: ownSecretName
   the existing "missing secret" sentence until it is set.
 - **No step-up for the previews.** Each apply is a `configure` act, so a governed caller gives the
   passkey step-up the unlock already holds by default. Asking per install anyway (`act:
-"catalog-install"`) is Q7.
+"registry-install"`) is Q7.
 
 ### 3.6 The `sharing` capability (capability eight)
 
@@ -707,7 +707,7 @@ three questions:
 - **Idle expiry for member keys:** a key nobody used for `memberIdleExpiryDays` (default 90) is removed
   like an idle device, and the member stays.
 
-**On B** (`<FY_HOME>/state/catalog-installs.json`): each install's id, provenance (publisher daemon id
+**On B** (`<FY_HOME>/state/registry-installs.json`): each install's id, provenance (publisher daemon id
 and name, catalog, item, version, digest), target, the files it wrote with their hashes (for "edited
 locally" and for a clean removal), the pin, and when. Plus `publishers` (daemon id → first seen), the
 trust-on-first-use record. The written components carry `installedFrom`.
@@ -1003,16 +1003,16 @@ Smallest useful slice first. Every phase is one or more PRs, ships behind nothin
 its contract-doc change in the same PR. "Tests" lists what the phase must add, at the tiers of
 [../standards/testing/index.md](../standards/testing/index.md).
 
-| Phase | Builds                                                                                                                                                                                                                                                               | Useful because                                                                                                                     | Tests                                                                                                                                                                                                                                                                                                                                                                                                          |
-| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **0** | The protocol files (§3), canonical JSON, the manifest and item codecs, the link codec readers. No routes.                                                                                                                                                            | Every later phase builds on one agreed contract.                                                                                   | Unit: JCS against RFC 8785's vectors; sign and verify, including a wrong label and a wrong SPKI; a schema walk proving no schema has a field for a code, key or secret value; fragment codec round trips and refusals.                                                                                                                                                                                         |
-| **1** | **Signed catalog files, no people.** A's catalogs and items (skills and MCP), `fy catalog`, the Skills and MCP tab "Add to catalog", and `fy catalog export <catalog>`, which writes a signed file. B's install routes and the install confirm, fed from a **file**. | The whole trust core (sign, verify, review, pin, secret binding, provenance) works and is useful by hand: send a file, install it. | Unit: B's verification order (each step's refusal), downgrade, publisher pin, `cloneBundleProblem` cases, unbound and mis-bound secrets, unpinned-package detection. Integration: each install route writes only through the existing services, compare-and-swap on the project path, `installedFrom` recorded. SIT: export on one daemon, install on another.                                                 |
-| **2** | **Members, live.** Share codes (single use), the `join`, `member` records, the member route table, member passkeys and unlock, the browse view (online only), revoke per member, key and catalog, the `sharing` capability.                                          | Alice opens a link, sees the catalog, installs into her own daemon. The owner's main ask.                                          | Unit: share state machine (burn before compare, cross-member refusal, full daemon leaves the code live). Integration: join over direct and over the relay, `join-refused` uniformity, revoke closes sessions and refuses the in-flight request, **the sweep: a member principal is refused by every route in the main table**. SIT: the 2.2 and 2.3 flows end to end in Chromium with a virtual authenticator. |
-| **3** | **The library, offline.** IndexedDB library, sync on open, library open and every 6 hours, search across catalogs, the "Add more skills" panel, install from the offline copy, updates with B's diff, withdrawals.                                                   | Works when the publisher sleeps, and updates are reviewable.                                                                       | Unit: revision never goes down, cache bounds and eviction, re-verify on read. Integration: B's diff against its own bytes, "edited locally". SIT: A stopped, install still works from cache, and the review says so.                                                                                                                                                                                           |
-| **4** | **Public catalogs and multi-use codes.** The `guest` record and table, the public switch with its passkey, multi-use shares with a cap, a member second browser.                                                                                                     | Workshops and open sharing.                                                                                                        | Integration: private and unknown catalogs are refused alike, a guest session cannot read a second catalog, the cap and expiry. SIT: two browsers on one multi-use code, revoke all.                                                                                                                                                                                                                            |
-| **5** | **Revocation hygiene.** Tombstones and `member-revoked`, the app's clean-up, `signalUnknownCredential`, member key idle expiry, audit events.                                                                                                                        | Ending access is complete and visible on both sides.                                                                               | Integration: tombstone only answers a valid proof. SIT: Chromium's virtual authenticator sees the credential signalled.                                                                                                                                                                                                                                                                                        |
-| **6** | **Artifacts on the hosted store.** The store Worker and quota, the advertisement field, publish, link mode and members mode, re-key on revoke, the sandboxed viewer, the "with a code" link.                                                                         | &F135: artifacts that open when the publisher is down.                                                                             | Unit: HPKE wrap and unwrap, padding, revision check. Worker tests: signed put and delete, quota, expiry, foreign daemon refused. SIT: publish, stop A, open in a second browser; revoke, the old key fails on the new revision; an artifact page cannot reach the app's IndexedDB.                                                                                                                             |
-| **7** | **PRF gating** for members-mode artifacts where the passkey supports it.                                                                                                                                                                                             | "Needs the passkey" holds offline too.                                                                                             | Unit: double wrap. SIT: a virtual authenticator with and without PRF.                                                                                                                                                                                                                                                                                                                                          |
+| Phase | Builds                                                                                                                                                                                                                                                                 | Useful because                                                                                                                     | Tests                                                                                                                                                                                                                                                                                                                                                                                                          |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **0** | The protocol files (§3), canonical JSON, the manifest and item codecs, the link codec readers. No routes.                                                                                                                                                              | Every later phase builds on one agreed contract.                                                                                   | Unit: JCS against RFC 8785's vectors; sign and verify, including a wrong label and a wrong SPKI; a schema walk proving no schema has a field for a code, key or secret value; fragment codec round trips and refusals.                                                                                                                                                                                         |
+| **1** | **Signed catalog files, no people.** A's catalogs and items (skills and MCP), `fy registry`, the Skills and MCP tab "Add to catalog", and `fy registry export <catalog>`, which writes a signed file. B's install routes and the install confirm, fed from a **file**. | The whole trust core (sign, verify, review, pin, secret binding, provenance) works and is useful by hand: send a file, install it. | Unit: B's verification order (each step's refusal), downgrade, publisher pin, `cloneBundleProblem` cases, unbound and mis-bound secrets, unpinned-package detection. Integration: each install route writes only through the existing services, compare-and-swap on the project path, `installedFrom` recorded. SIT: export on one daemon, install on another.                                                 |
+| **2** | **Members, live.** Share codes (single use), the `join`, `member` records, the member route table, member passkeys and unlock, the browse view (online only), revoke per member, key and catalog, the `sharing` capability.                                            | Alice opens a link, sees the catalog, installs into her own daemon. The owner's main ask.                                          | Unit: share state machine (burn before compare, cross-member refusal, full daemon leaves the code live). Integration: join over direct and over the relay, `join-refused` uniformity, revoke closes sessions and refuses the in-flight request, **the sweep: a member principal is refused by every route in the main table**. SIT: the 2.2 and 2.3 flows end to end in Chromium with a virtual authenticator. |
+| **3** | **The library, offline.** IndexedDB library, sync on open, library open and every 6 hours, search across catalogs, the "Add more skills" panel, install from the offline copy, updates with B's diff, withdrawals.                                                     | Works when the publisher sleeps, and updates are reviewable.                                                                       | Unit: revision never goes down, cache bounds and eviction, re-verify on read. Integration: B's diff against its own bytes, "edited locally". SIT: A stopped, install still works from cache, and the review says so.                                                                                                                                                                                           |
+| **4** | **Public catalogs and multi-use codes.** The `guest` record and table, the public switch with its passkey, multi-use shares with a cap, a member second browser.                                                                                                       | Workshops and open sharing.                                                                                                        | Integration: private and unknown catalogs are refused alike, a guest session cannot read a second catalog, the cap and expiry. SIT: two browsers on one multi-use code, revoke all.                                                                                                                                                                                                                            |
+| **5** | **Revocation hygiene.** Tombstones and `member-revoked`, the app's clean-up, `signalUnknownCredential`, member key idle expiry, audit events.                                                                                                                          | Ending access is complete and visible on both sides.                                                                               | Integration: tombstone only answers a valid proof. SIT: Chromium's virtual authenticator sees the credential signalled.                                                                                                                                                                                                                                                                                        |
+| **6** | **Artifacts on the hosted store.** The store Worker and quota, the advertisement field, publish, link mode and members mode, re-key on revoke, the sandboxed viewer, the "with a code" link.                                                                           | &F135: artifacts that open when the publisher is down.                                                                             | Unit: HPKE wrap and unwrap, padding, revision check. Worker tests: signed put and delete, quota, expiry, foreign daemon refused. SIT: publish, stop A, open in a second browser; revoke, the old key fails on the new revision; an artifact page cannot reach the app's IndexedDB.                                                                                                                             |
+| **7** | **PRF gating** for members-mode artifacts where the passkey supports it.                                                                                                                                                                                               | "Needs the passkey" holds offline too.                                                                                             | Unit: double wrap. SIT: a virtual authenticator with and without PRF.                                                                                                                                                                                                                                                                                                                                          |
 
 **Dependencies:** phase 2 needs the relay-protocol §14 records reviewed with the relay owner first. Phase 6
 needs a hosted-relay deployment change (a new binding), so it is an operator task as well as code.
@@ -1031,7 +1031,7 @@ the decision.
 | Q4  | How often must a member use their passkey?                                                         | **At join (required), then once per 30 days** (`memberUnlockDays`, 1–90). A member only reads, so the device unlock's 8 hours is needlessly strict. Missed first window: the owner re-opens it with `fy member passkey-window`. |
 | Q5  | A browser that is already member Alice opens a code made for Bob. What happens?                    | **Burn the code, refuse, tell the owner.** Merging two people into one by accident is worse than asking for a new code.                                                                                                         |
 | Q6  | Hosted store limits, and who pays?                                                                 | **10 MiB per artifact, 200 MiB and 500 objects per daemon, 30 days renewed while the publisher runs.** Free on Ferretry's account at these sizes. Revisit before anything resembling a public launch.                           |
-| Q7  | Should each install ask for a passkey even inside an unlock?                                       | **Yes, per install** (`act: "catalog-install"`). It is running a stranger's program, the same weight as adding a device. Updates too. Removing never asks.                                                                      |
+| Q7  | Should each install ask for a passkey even inside an unlock?                                       | **Yes, per install** (`act: "registry-install"`). It is running a stranger's program, the same weight as adding a device. Updates too. Removing never asks.                                                                     |
 | Q8  | Offline members-mode artifacts before PRF: ship with the box key only?                             | **Yes, and say so** in the Members list per browser. PRF in phase 7 where available. The alternative, online-only members mode, breaks "outlives the daemon".                                                                   |
 | Q9  | Should B subscribe to A itself (daemon to daemon), so updates are noticed without opening the app? | **No, not now.** The member is the person, and their key is in their browser. Giving B a credential to A is a new cross-daemon trust. The app noticing on open is enough.                                                       |
 | Q10 | On revocation, does the app delete the offline copy?                                               | **Yes** (an honest-client courtesy, gap G1). It keeps nothing it can no longer sync.                                                                                                                                            |

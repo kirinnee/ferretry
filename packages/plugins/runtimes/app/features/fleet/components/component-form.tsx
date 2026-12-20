@@ -13,7 +13,7 @@ import {
   type ComponentDraft,
   draftDefault,
   componentDraftModels,
-  type CatalogHarness,
+  type RegistryHarness,
   harnessBound,
   mcpDraftIsUrl,
   WITHHELD_ARGS_PROBLEM,
@@ -70,7 +70,7 @@ export function ComponentForm({ draft, onChange, editing, problem }: ComponentFo
               id={`${id}-harness`}
               label="Tool"
               value={draft.harness ?? 'claude-code'}
-              onChange={next => set({ harness: next as CatalogHarness })}
+              onChange={next => set({ harness: next as RegistryHarness })}
               options={supportedHarnessKeys().map(harness => ({
                 value: harness,
                 label: harnessName(harness),

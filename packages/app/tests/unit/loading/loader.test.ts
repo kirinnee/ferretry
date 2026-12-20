@@ -298,7 +298,7 @@ describe('LoadingHub', () => {
 
 describe('what the app knows of itself', () => {
   test("security-path ids are the core ids and the takers of the kernel's security hooks", () => {
-    for (const id of ['kernel', 'gate', 'vault', 'ferrets', 'asks', 'mailbox', 'connections', 'access', 'catalogs'])
+    for (const id of ['kernel', 'gate', 'vault', 'ferrets', 'asks', 'mailbox', 'connections', 'access', 'registry'])
       expect(isSecurityPath(id)).toBe(true);
     expect(isSecurityPath('board')).toBe(false);
     expect(SECURITY_PATH_IDS.size).toBeGreaterThanOrEqual(9);

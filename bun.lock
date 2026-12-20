@@ -334,7 +334,7 @@
         "@ferretry/core-vault": "workspace:*",
         "@ferretry/kernel": "workspace:*",
         "@ferretry/plugin-access": "workspace:*",
-        "@ferretry/plugin-catalogs": "workspace:*",
+        "@ferretry/plugin-registry": "workspace:*",
         "@ferretry/plugin-connections": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
         "@ferretry/plugin-proxies": "workspace:*",
@@ -357,8 +357,8 @@
         "react-test-renderer": "^19.0.0",
       },
     },
-    "packages/plugins/catalogs": {
-      "name": "@ferretry/plugin-catalogs",
+    "packages/plugins/registry": {
+      "name": "@ferretry/plugin-registry",
       "version": "5.0.0",
       "dependencies": {
         "@ferretry/app": "workspace:*",
@@ -744,7 +744,7 @@
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/core-vault": "workspace:*",
         "@ferretry/kernel": "workspace:*",
-        "@ferretry/plugin-catalogs": "workspace:*",
+        "@ferretry/plugin-registry": "workspace:*",
         "@ferretry/plugin-claude-code": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
         "@ferretry/plugin-kiro": "workspace:*",
@@ -1043,7 +1043,7 @@
         "@ferretry/core-ferrets": "workspace:*",
         "@ferretry/core-gate": "workspace:*",
         "@ferretry/kernel": "workspace:*",
-        "@ferretry/plugin-catalogs": "workspace:*",
+        "@ferretry/plugin-registry": "workspace:*",
         "@ferretry/plugin-conversation": "workspace:*",
         "@ferretry/plugin-projects": "workspace:*",
         "@ferretry/plugin-runtimes": "workspace:*",
@@ -1354,7 +1354,7 @@
 
     "@ferretry/plugin-browsers": ["@ferretry/plugin-browsers@workspace:packages/plugins/browsers"],
 
-    "@ferretry/plugin-catalogs": ["@ferretry/plugin-catalogs@workspace:packages/plugins/catalogs"],
+    "@ferretry/plugin-registry": ["@ferretry/plugin-registry@workspace:packages/plugins/registry"],
 
     "@ferretry/plugin-chatgpt-signin": ["@ferretry/plugin-chatgpt-signin@workspace:packages/plugins/chatgpt-signin"],
 

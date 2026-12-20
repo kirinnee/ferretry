@@ -29,7 +29,7 @@ import { UnsavedHint } from '@ferretry/app';
 import { Button } from '../../../ui.ts';
 import type { AccountCatalog } from '../components/account-catalog.ts';
 import { CatalogNote, ComponentBadges, Hint } from '../components/catalog-ui.tsx';
-import { type CatalogHarness, counted } from '../components/component-model.ts';
+import { type RegistryHarness, counted } from '../components/component-model.ts';
 import { ChangeApplyPanel, useAccountChanges } from '../shell/apply-change-panel.tsx';
 import { ContentsList, ResolvedTable } from './profile-contents.tsx';
 import { AddPicker, type LibraryFilter, LibraryPanel, NO_FILTER } from './profile-library.tsx';
@@ -82,7 +82,7 @@ export interface ProfileEditorProps {
   readonly online?: boolean;
   readonly client: LiveRuntimesClient;
   /** The login's tool, when a new profile is built for one (Add runtime). */
-  readonly harness?: CatalogHarness;
+  readonly harness?: RegistryHarness;
   /** The profile was saved, under this name. */
   readonly onSaved: (name: string) => void;
   /** Its file was edited as YAML: the catalogue is read again. */
@@ -175,7 +175,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
   const [dragging, setDragging] = useState<Drag | null>(null);
   const [dropBefore, setDropBefore] = useState<number | null>(null);
   const [focus, setFocus] = useState<{ readonly reference: string; readonly move: 'up' | 'down' } | null>(null);
-  const [shownHarness, setShownHarness] = useState<CatalogHarness | null>(null);
+  const [shownHarness, setShownHarness] = useState<RegistryHarness | null>(null);
   const changes = useAccountChanges({ client });
   const { preview, view: answer, retry } = useDraftPreview(contents, profile?.name, client);
 
@@ -187,7 +187,7 @@ export function ProfileEditor(props: ProfileEditorProps) {
   const chips = overrideChips(resolved ?? []);
   const harnesses = resolvedHarnesses(scope.scope, resolved ?? []);
   const harnessShown =
-    shownHarness !== null && harnesses.includes(shownHarness) ? shownHarness : (harnesses[0] as CatalogHarness);
+    shownHarness !== null && harnesses.includes(shownHarness) ? shownHarness : (harnesses[0] as RegistryHarness);
   const dirty = !sameContents(contents, saved);
   const nameProblem = profile === undefined ? profileNameProblem(name, catalog.profiles.profiles) : undefined;
   const daemonRefusal = preview.kind === 'ready' ? preview.view.refusal : undefined;

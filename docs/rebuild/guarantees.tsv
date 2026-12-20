@@ -18,7 +18,7 @@ G16	kept	connections	-	tunnel listener	grants	G16
 G17	kept	gate	-	`packages/daemon/tests/unit/grants/policy.test.ts`	grants	G17
 G18	kept	gate	-	`arrivedOnHost` (`packages/daemon/src/lib/api/http.ts`)	grants	G18
 G19	kept	gate	-	`privilegedLoopback`, `arrivedPrivileged`	grants	G19
-G20	kept	catalogs	gate	behaviour as written	grants	G20
+G20	kept	registry	gate	behaviour as written	grants	G20
 G21	kept	gate	-	behaviour as written	grants	G21
 G22	kept	gate	-	behaviour as written	grants	G22
 G23	kept	gate	-	behaviour as written	grants	G23
@@ -61,11 +61,11 @@ G59	kept	access	gate	behaviour as written	grants	G59
 G60	kept	gate	-	behaviour as written	grants	G60
 G61	kept	gate	-	behaviour as written	grants	G61
 G62	kept	gate	-	behaviour as written	grants	G62
-G63	kept	catalogs	gate	behaviour as written	grants	G63
+G63	kept	registry	gate	behaviour as written	grants	G63
 G64	kept	gate	-	behaviour as written	grants	G64
 G65	kept	gate	-	behaviour as written	grants	G65
-G66	kept	catalogs	gate	behaviour as written	grants	G66
-G67	kept	catalogs	-	behaviour as written	grants	G67
+G66	kept	registry	gate	behaviour as written	grants	G66
+G67	kept	registry	-	behaviour as written	grants	G67
 G68	kept	gate	-	behaviour as written	grants	G68
 G69	removed	access	-	-	grants	-
 G70	removed	access	-	-	grants	-
@@ -78,7 +78,7 @@ G76	kept	access	gate	`state/unlocks.json`	grants	G76
 G77	kept	gate	access	behaviour as written	grants	G77
 G78	kept	gate	access	behaviour as written	grants	G78
 G79	kept	gate	access	`asksStepUpPerAction` (`stepUpOnActions` only)	grants	G79
-G80	kept	gate	access	act `catalog-install`	grants	G80
+G80	kept	gate	access	act `registry-install`	grants	G80
 G81	kept	gate	access	behaviour as written	grants	G81
 G82	kept	gate	access	behaviour as written	grants	G82
 G83	kept	gate	access	`add-2fa-key`, `approve-task-plan`, `approve-sign-in-rule`, `approve-paste-rule`, `allow-profile-targets`, `approve-plugin`, `approve-account-default`	grants	G83
@@ -176,8 +176,8 @@ G166	kept	access	-	behaviour as written	grants	G166
 G167	kept	agenda	access,gate	behaviour as written	grants	G167
 G168	removed	access	-	-	grants	-
 G169	kept	gate	-	behaviour as written	grants	G169
-G170	kept	catalogs	gate	`STEP_UP_ACTS.catalogInstall`	grants	G170
-G171	kept	catalogs	gate	behaviour as written	grants	G171
+G170	kept	registry	gate	`STEP_UP_ACTS.registryInstall`	grants	G170
+G171	kept	registry	gate	behaviour as written	grants	G171
 G172	removed	skills	-	-	grants	-
 G173	removed	skills	-	-	grants	-
 G174	removed	skills	-	-	grants	-
@@ -266,8 +266,8 @@ P76	kept	access	-	behaviour as written	pairing	P76
 P77	kept	connections	-	`HOSTED_RELAY_DIRECTORY_ORIGIN`	pairing	P77
 P78	kept	connections	-	behaviour as written	pairing	P78
 P79	kept	access	-	behaviour as written	pairing	P79
-P80	kept	catalogs	-	`discoverableRelayUrl`; sealed `join` record	pairing	P80
-P81	kept	catalogs	-	behaviour as written	pairing	P81
+P80	kept	registry	-	`discoverableRelayUrl`; sealed `join` record	pairing	P80
+P81	kept	registry	-	behaviour as written	pairing	P81
 P82	kept	connections	-	behaviour as written	pairing	P82
 P83	kept	access	-	behaviour as written	pairing	P83
 P84	kept	access	-	`localOnlyNotice`, `refusalNotice` in `@ferretry/protocol`	pairing	P84
@@ -633,7 +633,7 @@ S63	kept	vault	-	`secretEnvironment`	secrets	S63
 S64	kept	vault	-	behaviour as written	secrets	S64
 S65	kept	vault	-	behaviour as written	secrets	S65
 S66	kept	vault	-	behaviour as written	secrets	S66
-S67	kept	catalogs	kernel,vault	`packages/daemon/src/lib/fleet/publication.ts`	secrets	S67
+S67	kept	registry	kernel,vault	`packages/daemon/src/lib/fleet/publication.ts`	secrets	S67
 S68	kept	accounts	-	`packages/daemon/src/lib/secrets/accounts.ts`	secrets	S68
 S69	removed	accounts	-	-	secrets	-
 S70	split	accounts	vault	-	secrets	S70
@@ -724,7 +724,7 @@ S154	kept	vault	-	`POST /v1/secrets/exports/:importId`	secrets	S154
 S155	kept	vault	-	`POST /v1/secrets/imports/:importId`	secrets	S155
 S156	kept	vault	-	`secrets.used` (`clone-export`), `secrets.changed` (`clone-import`)	secrets	S156
 S157	kept	vault	-	`SecretImportService`, `SecretExportService` (`packages/daemon/src/lib/secrets/clone.ts`)	secrets	S157
-S158	kept	catalogs	-	`link-keys.json`, `CatalogLinkKeys`	secrets	S158
+S158	kept	registry	-	`link-keys.json`, `RegistryLinkKeys`	secrets	S158
 S159	kept	vault	gate	`clone-secrets` in `STEP_UP_ACTS`	secrets	S159
 S160	kept	vault	-	behaviour as written	secrets	S160
 S161	kept	vault	-	behaviour as written	secrets	S161
@@ -1103,39 +1103,39 @@ R587	kept	access	kernel	fixed-window limiter	relay-protocol	R587
 R588	kept	access	kernel	behaviour as written	relay-protocol	R588
 R589	kept	access	kernel	behaviour as written	relay-protocol	R589
 R590	kept	access	kernel	behaviour as written	relay-protocol	R590
-R591	kept	catalogs	kernel	`catalog-members/join.ts`, `shared-routes.ts`, `memberMode`, `passkeys.ts`	relay-protocol	R591
-R592	kept	catalogs	kernel	behaviour as written	relay-protocol	R592
-R593	kept	app-shell	connections,catalogs	`memberWalk` (`packages/app/src/connect/member.ts`, the app shell's dial order; the daemon half stays Catalogs': a share link names no rendezvous for a loopback url)	relay-protocol	R593
-R594	kept	catalogs	kernel	`member-session.ts`; labels `ferretry-member-*-v1`, `ferretry-catalog-*-v1`, `ferretry-link-*-v1`	relay-protocol	R594
-R595	kept	catalogs	kernel	behaviour as written	relay-protocol	R595
-R596	kept	kernel	catalogs	`MEMBER_JOIN_OUTCOME_BYTES`, `padJoinOutcome`	relay-protocol	R596
-R597	kept	catalogs	kernel	behaviour as written	relay-protocol	R597
-R598	kept	catalogs	kernel	behaviour as written	relay-protocol	R598
-R599	kept	catalogs	kernel	behaviour as written	relay-protocol	R599
-R600	kept	catalogs	kernel	behaviour as written	relay-protocol	R600
-R601	kept	catalogs	kernel	behaviour as written	relay-protocol	R601
-R602	kept	catalogs	kernel	`MemberJoinedResponseSchema`	relay-protocol	R602
-R603	kept	catalogs	kernel	behaviour as written	relay-protocol	R603
-R604	kept	catalogs	kernel	behaviour as written	relay-protocol	R604
-R605	kept	catalogs	kernel	behaviour as written	relay-protocol	R605
-R606	kept	catalogs	kernel	behaviour as written	relay-protocol	R606
-R607	kept	catalogs	kernel	behaviour as written	relay-protocol	R607
-R608	kept	catalogs	kernel	behaviour as written	relay-protocol	R608
-R609	kept	catalogs	kernel	behaviour as written	relay-protocol	R609
-R610	kept	catalogs	kernel	behaviour as written	relay-protocol	R610
-R611	removed	catalogs	-	-	relay-protocol	-
-R612	kept	catalogs	kernel	behaviour as written	relay-protocol	R612
-R613	kept	catalogs	kernel	behaviour as written	relay-protocol	R613
-R614	kept	catalogs	kernel	behaviour as written	relay-protocol	R614
-R615	kept	catalogs	kernel	`surface.test.ts` sweep	relay-protocol	R615
-R616	kept	catalogs	kernel	behaviour as written	relay-protocol	R616
-R617	kept	catalogs	kernel	behaviour as written	relay-protocol	R617
-R618	kept	catalogs	kernel	behaviour as written	relay-protocol	R618
-R619	kept	catalogs	kernel	behaviour as written	relay-protocol	R619
-R620	kept	catalogs	kernel	behaviour as written	relay-protocol	R620
-R621	kept	catalogs	kernel	`POST /v1/shared/redeem`	relay-protocol	R621
-R622	kept	catalogs	kernel	behaviour as written	relay-protocol	R622
-R623	kept	catalogs	kernel	behaviour as written	relay-protocol	R623
+R591	kept	registry	kernel	`catalog-members/join.ts`, `shared-routes.ts`, `memberMode`, `passkeys.ts`	relay-protocol	R591
+R592	kept	registry	kernel	behaviour as written	relay-protocol	R592
+R593	kept	app-shell	connections,registry	`memberWalk` (`packages/app/src/connect/member.ts`, the app shell's dial order; the daemon half stays Registry': a share link names no rendezvous for a loopback url)	relay-protocol	R593
+R594	kept	registry	kernel	`member-session.ts`; labels `ferretry-member-*-v1`, `ferretry-catalog-*-v1`, `ferretry-link-*-v1`	relay-protocol	R594
+R595	kept	registry	kernel	behaviour as written	relay-protocol	R595
+R596	kept	kernel	registry	`MEMBER_JOIN_OUTCOME_BYTES`, `padJoinOutcome`	relay-protocol	R596
+R597	kept	registry	kernel	behaviour as written	relay-protocol	R597
+R598	kept	registry	kernel	behaviour as written	relay-protocol	R598
+R599	kept	registry	kernel	behaviour as written	relay-protocol	R599
+R600	kept	registry	kernel	behaviour as written	relay-protocol	R600
+R601	kept	registry	kernel	behaviour as written	relay-protocol	R601
+R602	kept	registry	kernel	`MemberJoinedResponseSchema`	relay-protocol	R602
+R603	kept	registry	kernel	behaviour as written	relay-protocol	R603
+R604	kept	registry	kernel	behaviour as written	relay-protocol	R604
+R605	kept	registry	kernel	behaviour as written	relay-protocol	R605
+R606	kept	registry	kernel	behaviour as written	relay-protocol	R606
+R607	kept	registry	kernel	behaviour as written	relay-protocol	R607
+R608	kept	registry	kernel	behaviour as written	relay-protocol	R608
+R609	kept	registry	kernel	behaviour as written	relay-protocol	R609
+R610	kept	registry	kernel	behaviour as written	relay-protocol	R610
+R611	removed	registry	-	-	relay-protocol	-
+R612	kept	registry	kernel	behaviour as written	relay-protocol	R612
+R613	kept	registry	kernel	behaviour as written	relay-protocol	R613
+R614	kept	registry	kernel	behaviour as written	relay-protocol	R614
+R615	kept	registry	kernel	`surface.test.ts` sweep	relay-protocol	R615
+R616	kept	registry	kernel	behaviour as written	relay-protocol	R616
+R617	kept	registry	kernel	behaviour as written	relay-protocol	R617
+R618	kept	registry	kernel	behaviour as written	relay-protocol	R618
+R619	kept	registry	kernel	behaviour as written	relay-protocol	R619
+R620	kept	registry	kernel	behaviour as written	relay-protocol	R620
+R621	kept	registry	kernel	`POST /v1/shared/redeem`	relay-protocol	R621
+R622	kept	registry	kernel	behaviour as written	relay-protocol	R622
+R623	kept	registry	kernel	behaviour as written	relay-protocol	R623
 R624	kept	kernel	-	behaviour as written	relay-protocol	R624
 R625	kept	kernel	-	behaviour as written	relay-protocol	R625
 R626	kept	voice	kernel	behaviour as written	relay-protocol	R626
@@ -1205,21 +1205,21 @@ R689	kept	connections	-	`scripts/release/smoke.sh`	relay-protocol	R689
 R690	kept	connections	-	`WEBRTC_ENGINE_LINGER_MS`, `cleanup`	relay-protocol	R690
 R691	kept	connections	-	`packages/daemon/tests/realworld/runtime/shutdown-time.test.ts`	relay-protocol	R691
 R692	kept	connections	-	`WebRtcCarrier`, `webrtc-carrier.test.ts`, `WebRtcDialer`, `CarrierDialers.webrtc`, `useCarrierRtt`	relay-protocol	R692
-R693	kept	catalogs	worker:catalogs-link-store	`ferretry-link-envelope-v1`, `src/lib/link-bundle.ts`, `link-store.ts`, `link-store-reducer.ts`, `link-store-worker.ts`	relay-protocol	R693
-R694	kept	catalogs	worker:catalogs-link-store	`wrangler.link-store.hosted.json`, `workers_dev: false`	relay-protocol	R694
-R695	kept	catalogs	worker:catalogs-link-store	`LINK_STORE_DEPLOY_UNATTENDED=1`	relay-protocol	R695
-R696	kept	catalogs	worker:catalogs-link-store	`LINK_ENVELOPE_MAX_BYTES`	relay-protocol	R696
-R697	kept	catalogs	worker:catalogs-link-store	`link_bad_request`	relay-protocol	R697
-R698	kept	catalogs	worker:catalogs-link-store	behaviour as written	relay-protocol	R698
-R699	kept	catalogs	worker:catalogs-link-store	behaviour as written	relay-protocol	R699
-R700	kept	catalogs	worker:catalogs-link-store	behaviour as written	relay-protocol	R700
-R701	kept	catalogs	worker:catalogs-link-store	behaviour as written	relay-protocol	R701
-R702	kept	catalogs	worker:catalogs-link-store	behaviour as written	relay-protocol	R702
-R703	kept	catalogs	worker:catalogs-link-store	`LINK_STORE_DAEMON_IDS`	relay-protocol	R703
-R704	kept	catalogs	worker:catalogs-link-store	`DEFAULT_LINK_STORE_LIMITS`, `LINK_WINDOW_MAX_KEYS`	relay-protocol	R704
-R705	kept	catalogs	worker:catalogs-link-store	behaviour as written	relay-protocol	R705
-R706	kept	catalogs	worker:catalogs-link-store	`LINK_STORE_OPERATOR_TOKEN`	relay-protocol	R706
-R707	kept	catalogs	worker:catalogs-link-store	behaviour as written	relay-protocol	R707
-R708	kept	catalogs	worker:catalogs-link-store	behaviour as written	relay-protocol	R708
-R709	kept	catalogs	worker:catalogs-link-store	behaviour as written	relay-protocol	R709
-R710	kept	catalogs	worker:catalogs-link-store	behaviour as written	relay-protocol	R710
+R693	kept	registry	worker:catalogs-link-store	`ferretry-link-envelope-v1`, `src/lib/link-bundle.ts`, `link-store.ts`, `link-store-reducer.ts`, `link-store-worker.ts`	relay-protocol	R693
+R694	kept	registry	worker:catalogs-link-store	`wrangler.link-store.hosted.json`, `workers_dev: false`	relay-protocol	R694
+R695	kept	registry	worker:catalogs-link-store	`LINK_STORE_DEPLOY_UNATTENDED=1`	relay-protocol	R695
+R696	kept	registry	worker:catalogs-link-store	`LINK_ENVELOPE_MAX_BYTES`	relay-protocol	R696
+R697	kept	registry	worker:catalogs-link-store	`link_bad_request`	relay-protocol	R697
+R698	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R698
+R699	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R699
+R700	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R700
+R701	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R701
+R702	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R702
+R703	kept	registry	worker:catalogs-link-store	`LINK_STORE_DAEMON_IDS`	relay-protocol	R703
+R704	kept	registry	worker:catalogs-link-store	`DEFAULT_LINK_STORE_LIMITS`, `LINK_WINDOW_MAX_KEYS`	relay-protocol	R704
+R705	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R705
+R706	kept	registry	worker:catalogs-link-store	`LINK_STORE_OPERATOR_TOKEN`	relay-protocol	R706
+R707	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R707
+R708	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R708
+R709	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R709
+R710	kept	registry	worker:catalogs-link-store	behaviour as written	relay-protocol	R710

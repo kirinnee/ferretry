@@ -27,6 +27,8 @@ const INFRASTRUCTURE = new Set([
   'packages/core/kernel/contract/route.ts',
   'packages/core/kernel/contract/session.ts',
   'packages/core/kernel/contract/kernel.ts',
+  'packages/core/kernel/testing/parity.ts',
+  'scripts/validate/descriptor-parity.ts',
   'packages/core/kernel/host/session/wire/catalog-signature.ts',
   'packages/core/kernel/host/session/wire/member.ts',
   'packages/core/kernel/host/session/wire/link-store.ts',
@@ -36,12 +38,20 @@ const INFRASTRUCTURE = new Set([
   'packages/core/gate/contract/testing/index.ts',
   'packages/core/gate/daemon/lib/api/admission.ts',
   'packages/core/gate/daemon/lib/audit/routes.ts',
+  'packages/core/gate/cli/lib/render.ts',
+  'packages/plugins/access/app/lib/grants.ts',
+  'packages/plugins/access/app/lib/security-log.ts',
+  'packages/plugins/access/tests/unit/app/security-log.test.ts',
   'packages/core/gate/tests/unit/daemon/api/admission-edges.test.ts',
   'packages/cli/tests/integration/daemon/catalog-items.test.ts',
 ]);
 
 const codeWord = (text: string): string =>
   text
+    .replaceAll('catalogues', 'registries')
+    .replaceAll('Catalogues', 'Registry')
+    .replaceAll('catalogue', 'registry')
+    .replaceAll('Catalogue', 'Registry')
     .replaceAll('catalogs', 'registries')
     .replaceAll('Catalogs', 'Registry')
     .replaceAll('CATALOGS', 'REGISTRIES')
@@ -50,7 +60,7 @@ const codeWord = (text: string): string =>
     .replaceAll('CATALOG', 'REGISTRY');
 
 const phrase = (text: string): string =>
-  text.replace(/\bcatalogs?\b/giu, word =>
+  text.replace(/\bcatalog(?:ue)?s?\b/giu, word =>
     word === word.toUpperCase()
       ? word.endsWith('S')
         ? 'REGISTRIES'
@@ -68,11 +78,19 @@ const apiPaths = (text: string): string =>
   text
     .replaceAll('/v1/catalogs', '/v1/registries')
     .replaceAll('/v1/catalog-', '/v1/registry-')
-    .replaceAll('/v1/shared/catalogs', '/v1/shared/registries');
+    .replaceAll('/v1/shared/catalogs', '/v1/shared/registries')
+    .replace(/\/v1\/(?:shared\/)?(?:registries|registry-[a-z-]+)[\w:/*?.-]*/gu, path =>
+      path.replaceAll('/catalogs', '/registries').replaceAll(':catalogId', ':registryId'),
+    );
 
 /** These fields belong to install provenance, not to a model catalog's local ids. */
 function provenanceFields(file: string, source: string): string {
-  if (!/\.[cm]?[jt]sx?$/u.test(file) || file.startsWith('packages/plugins/logins/')) return source;
+  if (
+    !/\.[cm]?[jt]sx?$/u.test(file) ||
+    file.startsWith('packages/plugins/logins/') ||
+    file.startsWith('migration/v4-to-v5/')
+  )
+    return source;
   const nameOf = (node: AstNode | undefined): unknown => node?.name ?? node?.value;
   const provenance = (node: AstNode | undefined): boolean =>
     ['installedFrom', 'provenance'].includes(String(nameOf(node)));
@@ -165,6 +183,59 @@ export function renameWords(file: string, source: string, owned: boolean): strin
   return source;
 }
 
+/** The converter reads the retired vocabulary and writes only the new owner's vocabulary. */
+function converterOutput(file: string, source: string): string {
+  if (file.startsWith('migration/v4-to-v5/tests/'))
+    return source
+      .replaceAll("pluginId: 'catalogs'", "pluginId: 'registry'")
+      .replaceAll('config/catalogs.yaml', 'config/registries.yaml')
+      .replaceAll('config/registry.yaml', 'config/registries.yaml')
+      .replaceAll("'catalogs.yaml'", "'registries.yaml'")
+      .replaceAll("'registry.yaml'", "'registries.yaml'");
+  if (file === 'migration/v4-to-v5/src/v5/targets.ts')
+    return source.replace("CATALOGS: owned('catalogs',", "CATALOGS: owned('registry',");
+  if (file !== 'migration/v4-to-v5/src/steps/catalogs.ts') return source;
+  source = source
+    .replace("const V5_DIR = 'state/catalogs';", "const V5_DIR = 'state/registry';")
+    .replace("join(V5_DIR, 'catalogs.json')", "join(V5_DIR, 'registries.json')")
+    .replace(/const CatalogsFile = [\s\S]*?(?=const STATIC_NOT_CARRIED)/u, block =>
+      block.replace(/\b(defaultCatalogId|catalogIds|catalogs)\b/gu, codeWord),
+    )
+    .replaceAll('v5.catalogs', 'v5.registries')
+    .replace('catalog: install.provenance.catalogId', 'registry: install.provenance.catalogId')
+    .replace(
+      'schema.safeParse({ format: FORMAT, schemaVersion: SCHEMA_VERSION, ...body })',
+      'schema.safeParse({ format: FORMAT, schemaVersion: SCHEMA_VERSION, ...registryBody(file, body) })',
+    );
+  if (source.includes('function registryBody(')) return source;
+  const conversion = `/** Rename only the known output fields; source documents and frozen content stay untouched. */
+function registryBody(file: string, body: Record<string, unknown>): Record<string, unknown> {
+  if (file === V4_CATALOGS) {
+    const { defaultCatalogId, catalogs, ...rest } = body;
+    return { ...rest, registries: catalogs, ...(defaultCatalogId === undefined ? {} : { defaultRegistryId: defaultCatalogId }) };
+  }
+  if (file === V4_CATALOG_MEMBERS || file === V4_CATALOG_SHARES) {
+    const field = file === V4_CATALOG_MEMBERS ? 'members' : 'shares';
+    const entries = body[field] as readonly { catalogIds: readonly string[] }[];
+    return { ...body, [field]: entries.map(({ catalogIds, ...rest }) => ({ ...rest, registryIds: catalogIds })) };
+  }
+  if (file === V4_CATALOG_INSTALLS) {
+    const installs = body.installs as readonly { provenance: { catalogId: string; catalogName: string } }[];
+    return {
+      ...body,
+      installs: installs.map(({ provenance: { catalogId, catalogName, ...provenance }, ...rest }) => ({
+        ...rest,
+        provenance: { ...provenance, registryId: catalogId, registryName: catalogName },
+      })),
+    };
+  }
+  return body;
+}
+
+`;
+  return source.replace('function landed<', `${conversion}function landed<`);
+}
+
 /** Identifier-level names exported by the old owner are the only symbolic changes made in other plugins. */
 export function renameCode(file: string, source: string, owned: boolean, names: ReadonlySet<string>): string {
   const saved: string[] = [];
@@ -173,6 +244,15 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
     return `__REGISTRY_PROTOCOL_${saved.length - 1}__`;
   };
   source = source.replace(/ferretry-catalog-(?:[a-z0-9-]+)?/gu, save);
+  source = source.replace(/catalog-link:/gu, save);
+  if (file === 'packages/core/ferrets/daemon/lib/session/runtime-control/ferret-control.ts')
+    source = source.replace(/HarnessRuntimeSwitch\[(['"])(?:catalogs|registry)\1\]/gu, () =>
+      save("HarnessRuntimeSwitch['catalogs']"),
+    );
+  if (file === 'scripts/validate/ports-pending.ts')
+    source = source.replace(/base\.pending\.includes\('catalogs'\)/gu, save);
+  if (file.startsWith('migration/v4-to-v5/'))
+    source = source.replace(/(?:state\/)?catalog-install(?:s|-prefs|\*)\.json/gu, save);
   if (owned && /\.[cm]?[jt]sx?$/u.test(file)) {
     const parsed = parseSync(file, source, { sourceType: 'module' });
     const foreign = new Set<string>();
@@ -194,15 +274,19 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
       return HOME + codeWord(tail);
     })
     .replaceAll('@ferretry/plugin-catalogs', '@ferretry/plugin-registry')
+    .replaceAll('@ferretry/plugin-registries', '@ferretry/plugin-registry')
+    .replaceAll('packages/plugins/registries', 'packages/plugins/registry')
     .replaceAll('plugin-catalogs', 'plugin-registry');
   source = source
     .replaceAll('catalog.items', 'registry.items')
     .replaceAll('catalog.parts', 'registry.parts')
+    .replaceAll('catalogs→', 'registry→')
     .replaceAll('catalog-install', 'registry-install')
     .replaceAll('share-catalog', 'share-registry');
   for (const name of REFERENCE_FILES) source = source.replaceAll(name, codeWord(name));
   source = source
     .replaceAll('docs/catalogs.md', 'docs/registry.md')
+    .replaceAll('docs/registries.md', 'docs/registry.md')
     .replaceAll('docs/rebuild/ports/catalogs.md', 'docs/rebuild/ports/registry.md');
   if (owned) {
     source = codeWord(source);
@@ -225,7 +309,11 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
     // Outside the owning plugin these literal ids are plugin references. A plural data key stays plural.
     // Logins and Runtimes also own unrelated model catalogs and indexed-access keys.
     // Their named provenance types move, but inventory fields and local variables do not.
-    if (!file.startsWith('packages/plugins/logins/') && !file.startsWith('packages/plugins/runtimes/'))
+    if (
+      !file.startsWith('packages/plugins/logins/') &&
+      !file.startsWith('packages/plugins/runtimes/') &&
+      !file.startsWith('migration/v4-to-v5/')
+    )
       source = source.replace(/(['"])catalogs\1/gu, '$1registry$1');
     if (file.startsWith('packages/cli/') || file.startsWith('packages/app/') || file.startsWith('scripts/rebuild/'))
       source = source.replace(/(\[\s*['"])catalog(['"]\s*[,\]])/gu, '$1registry$2');
@@ -234,7 +322,36 @@ export function renameCode(file: string, source: string, owned: boolean, names: 
       .replaceAll('catalogs.share-window', 'registry.share-window');
     source = provenanceFields(file, source);
   }
-  return source.replace(/__REGISTRY_PROTOCOL_(\d+)__/gu, (_, index: string) => saved[Number(index)] as string);
+  if (file.endsWith('.tsv') && file.startsWith('docs/'))
+    source = source.replace(/(^|\t|,)catalogs(?=\t|,|$)/gmu, '$1registry');
+  if (file === 'scripts/gen/tests/checks.test.ts')
+    source = source
+      .replaceAll("catalogs: ['app']", "registry: ['app']")
+      .replaceAll('pendingHalves catalogs app', 'pendingHalves registry app');
+  if (file === 'scripts/validate/ports-pending.ts')
+    source = source.replace(
+      'if (before.has(id)) continue;',
+      "if (before.has(id) || (id === 'registry' && base.pending.includes('catalogs'))) continue;",
+    );
+  if (file === 'scripts/validate/unwired-seams.ts')
+    source = source.replace(
+      'b.seam === entry.seam',
+      "b.seam.replace(/^hook:catalog\\./u, 'hook:registry.') === entry.seam",
+    );
+  if (
+    file === 'scripts/validate/migration-isolated.sh' &&
+    !source.includes(':(exclude)scripts/local/rename-registry.ts')
+  )
+    source = source.replace(
+      '  ":(exclude)scripts/validate/migration-isolated.sh"',
+      '  ":(exclude)scripts/validate/migration-isolated.sh"\n' +
+        '  ":(exclude)scripts/local/rename-registry.ts" # Rewrites converter outputs; never imports it.\n' +
+        '  ":(exclude)packages/plugins/registry/tests/unit/registry-rename.test.ts" # Checks that v4 inputs survive the rewrite.',
+    );
+  return converterOutput(
+    file,
+    source.replace(/__REGISTRY_PROTOCOL_(\d+)__/gu, (_, index: string) => saved[Number(index)] as string),
+  );
 }
 
 function git(args: string[]): string {
@@ -248,6 +365,10 @@ if (import.meta.main) {
   if (mode !== '--words' && mode !== '--code') throw new Error('Use --words or --code from the worktree root.');
   const listed = new Set(
     [
+      'scripts/validate/migration-isolated.sh',
+      'scripts/validate/unwired-seams.ts',
+      'scripts/gen/tests/checks.test.ts',
+      'packages/core/ferrets/daemon/lib/session/runtime-control/ferret-control.ts',
       ...git(['grep', '-Il', '-e', 'catalog', '-e', 'Catalog', '-e', 'CATALOG', '--', '.']).trim().split('\n'),
       ...git(['ls-files', '--', OLD_HOME, HOME]).trim().split('\n'),
       ...git(['ls-files', '--others', '--exclude-standard', '--', OLD_HOME, HOME]).trim().split('\n'),
@@ -257,7 +378,10 @@ if (import.meta.main) {
   for (const file of listed)
     if (
       existsSync(file) &&
-      (file.startsWith(`${OLD_HOME}/contract/`) || file.startsWith(`${HOME}/contract/`) || INFRASTRUCTURE.has(file)) &&
+      (file.startsWith(`${OLD_HOME}/`) ||
+        file.startsWith(`${HOME}/`) ||
+        INFRASTRUCTURE.has(file) ||
+        REFERENCE_FILES.some(name => file.endsWith(`/${name}`))) &&
       file.endsWith('.ts')
     ) {
       const parsed = parseSync(file, readFileSync(file, 'utf8'), { sourceType: 'module' });
@@ -293,6 +417,7 @@ if (import.meta.main) {
       match => names.has(match[0]) && !/^catalog(?:Id|Ids|Name|s)?$/u.test(match[0]),
     );
   let changed = 0;
+  const formatted: string[] = [];
   for (const file of listed) {
     if (
       file === SELF ||
@@ -311,9 +436,16 @@ if (import.meta.main) {
       /['"]catalogs['"]|\/v1\/(?:shared\/)?catalog/gu.test(before) ||
       /\[\s*(['"])catalog\1\s*[,\]]/gu.test(before) ||
       REFERENCE_FILES.some(name => before.includes(name)) ||
+      before.includes('catalog.items') ||
+      before.includes('catalog.parts') ||
+      before.includes('catalogs→') ||
+      file === 'scripts/validate/migration-isolated.sh' ||
+      file === 'scripts/validate/unwired-seams.ts' ||
+      file === 'scripts/gen/tests/checks.test.ts' ||
+      file === 'packages/core/ferrets/daemon/lib/session/runtime-control/ferret-control.ts' ||
       INFRASTRUCTURE.has(file) ||
       symbolic(before);
-    if (!reference && !file.startsWith('docs/')) continue;
+    if (!reference && !file.startsWith('docs/') && !file.startsWith('migration/v4-to-v5/')) continue;
     const words = renameWords(file, before, owned);
     const dedicated = REFERENCE_FILES.some(name => file.endsWith(`/${name}`));
     const after =
@@ -332,10 +464,15 @@ if (import.meta.main) {
       mkdirSync(dirname(next), { recursive: true });
       if (next !== file) renameSync(file, next);
       writeFileSync(next, after);
+      formatted.push(next);
       changed += 1;
     }
   }
   if (mode === '--code' && existsSync(`${OLD_HOME}/node_modules`) && !existsSync(`${HOME}/node_modules`))
     renameSync(`${OLD_HOME}/node_modules`, `${HOME}/node_modules`);
+  if (formatted.length > 0) {
+    const result = Bun.spawnSync(['nix', 'fmt', '--', ...formatted], { stdout: 'pipe', stderr: 'pipe' });
+    if (result.exitCode !== 0) throw new Error(result.stderr.toString() + result.stdout.toString());
+  }
   console.log(`${mode}: ${changed} files changed`);
 }

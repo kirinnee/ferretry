@@ -391,8 +391,8 @@ describe('the fleet catalogue mount', () => {
       installedFrom: {
         publisher: `fy_daemon_${'p'.repeat(43)}`,
         publisherName: 'trusted',
-        catalogId: `cat_${'c'.repeat(22)}`,
-        catalogName: 'Catalog',
+        registryId: `cat_${'c'.repeat(22)}`,
+        registryName: 'Catalog',
         itemId: `itm_${'i'.repeat(22)}`,
         kind: 'skill',
         name: 'x',

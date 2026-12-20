@@ -28,7 +28,7 @@ import {
   type McpHarnessDocuments,
   type ResolvedMcpServer,
 } from '../inventory/service.ts';
-import { type CatalogEntry, mergeCatalog } from './merge.ts';
+import { type RegistryEntry, mergeCatalog } from './merge.ts';
 import { type CatalogProject, catalogRepos, codexChain } from './repos.ts';
 import { isPlaceOnly } from './repo-files.ts';
 import { githubOwner, type RepoFacts, repoIdentity } from './repo-identity.ts';
@@ -114,7 +114,7 @@ export interface LiveCatalog {
 }
 
 interface Resolved {
-  readonly entries: readonly CatalogEntry[];
+  readonly entries: readonly RegistryEntry[];
   readonly problems: readonly McpInventoryProblem[];
   readonly folder: McpInventoryFolder;
   readonly codexNames: readonly CodexName[];

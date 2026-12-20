@@ -341,20 +341,20 @@ test('every converted catalogs file is read by v5’s own state port and daemon 
     `
 const [repo, home, keyId] = process.argv.slice(2);
 const { state } = await import(repo + '/packages/core/kernel/host/index.ts');
-const manifest = (await import(repo + '/packages/plugins/catalogs/manifest.ts')).default;
-const { CatalogsDocumentSchema } = await import(repo + '/packages/plugins/catalogs/daemon/lib/shared-catalogs/document.ts');
-const { LinksDocumentSchema } = await import(repo + '/packages/plugins/catalogs/daemon/lib/catalog-links/document.ts');
-const members = await import(repo + '/packages/plugins/catalogs/daemon/lib/catalog-members/document.ts');
-const { CatalogInstallStateSchema } = await import(repo + '/packages/plugins/catalogs/daemon/lib/catalog-installs/store.ts');
-const { StatePasskeyStore } = await import(repo + '/packages/plugins/catalogs/daemon/adapters/member-passkey-store.ts');
+const manifest = (await import(repo + '/packages/plugins/registry/manifest.ts')).default;
+const { RegistryDocumentSchema } = await import(repo + '/packages/plugins/registry/daemon/lib/shared-registries/document.ts');
+const { LinksDocumentSchema } = await import(repo + '/packages/plugins/registry/daemon/lib/registry-links/document.ts');
+const members = await import(repo + '/packages/plugins/registry/daemon/lib/registry-members/document.ts');
+const { RegistryInstallStateSchema } = await import(repo + '/packages/plugins/registry/daemon/lib/registry-installs/store.ts');
+const { StatePasskeyStore } = await import(repo + '/packages/plugins/registry/daemon/adapters/member-passkey-store.ts');
 const defs = Object.fromEntries(manifest.data.state.map(def => [def.name, def]));
-const port = state.createStatePort({ home, pluginId: 'catalogs', fs: state.createNodeHostFs(), files: manifest.data.state });
+const port = state.createStatePort({ home, pluginId: 'registry', fs: state.createNodeHostFs(), files: manifest.data.state });
 const schemas = {
-  catalogs: CatalogsDocumentSchema,
+  catalogs: RegistryDocumentSchema,
   links: LinksDocumentSchema,
   members: members.MembersDocumentSchema,
   shares: members.SharesDocumentSchema,
-  installs: CatalogInstallStateSchema,
+  installs: RegistryInstallStateSchema,
 };
 const out = {};
 for (const [name, schema] of Object.entries(schemas)) {
@@ -403,13 +403,13 @@ const vault = await import(repo + '/packages/core/vault/contract/index.ts');
 const { kernelSealedFiles } = await import(repo + '/packages/core/vault/daemon/adapters/secrets/kernel-sealed-files.ts');
 const { FileSecretKey } = await import(repo + '/packages/core/vault/daemon/adapters/secrets/webcrypto-secret-cipher.ts');
 const { KernelSealedDocuments } = await import(repo + '/packages/core/vault/daemon/adapters/secrets/kernel-sealed-documents.ts');
-const manifest = (await import(repo + '/packages/plugins/catalogs/manifest.ts')).default;
+const manifest = (await import(repo + '/packages/plugins/registry/manifest.ts')).default;
 const declared = manifest.data.state.find(def => def.name === 'link-keys');
 const def = vault.defineSealedDocument({ name: 'link-keys', path: 'link-keys.json', additionalData: 'catalog-link:', stamped: false });
 const same = ['store', 'path', 'format', 'mode'].every(key => declared[key] === def.state[key]);
 const fs = state.createNodeHostFs();
 const vaultPort = state.createStatePort({ home, pluginId: 'vault', fs, files: [vault.VaultFile, vault.VaultKeyFile] });
-const catalogsPort = state.createStatePort({ home, pluginId: 'catalogs', fs, files: [declared] });
+const catalogsPort = state.createStatePort({ home, pluginId: 'registry', fs, files: [declared] });
 const port = new KernelSealedDocuments(new FileSecretKey(kernelSealedFiles(vaultPort)), { now: () => '${AT}' });
 const handle = port.open(catalogsPort, def);
 console.log(JSON.stringify({ same, names: await handle.names(), opened: await handle.get(linkId) }));
@@ -471,13 +471,13 @@ test('catalogs.json version 2 is upgraded as v4 does; version 1 is refused with 
   expect(refused.note).toContain('start v4.291.5 once so it upgrades the file');
 });
 
-test('an id that v5 Catalogs would refuse fails naming the file and the field, never the value', async () => {
+test('an id that v5 Registry would refuse fails naming the file and the field, never the value', async () => {
   const broken = catalogs();
   broken.catalogs[0]!.id = 'cat_FAKE-TOO-SHORT';
   await f.put('state/catalogs/catalogs.json', broken);
   const report = await catalogsStep.run(f.ctx());
   expect(report.status).toBe('failed');
-  expect(report.note).toContain('state/catalogs/catalogs.json: does not fit v5 Catalogs at: ');
+  expect(report.note).toContain('state/catalogs/catalogs.json: does not fit v5 Registry at: ');
   expect(report.note).not.toContain('FAKE');
 });
 

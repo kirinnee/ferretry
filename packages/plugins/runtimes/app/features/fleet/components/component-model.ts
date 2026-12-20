@@ -45,7 +45,7 @@ const cloneOriginName = (
 };
 
 /** A harness a catalog item is for: any plugin's key (the words for it are in `contract/harness-words.ts`). */
-export type CatalogHarness = HarnessKey;
+export type RegistryHarness = HarnessKey;
 
 /**
  * A scope in words (§3.4 P7): what every badge on a component or a profile says. The ONE place the PWA
@@ -166,7 +166,7 @@ export interface ComponentDraft {
   readonly kind: ComponentKind;
   readonly name: string;
   /** `undefined` is generic (both harnesses). */
-  readonly harness: CatalogHarness | undefined;
+  readonly harness: RegistryHarness | undefined;
   readonly body: string;
   /** Model sets: the default, one of the models in `body`. */
   readonly defaultModel: string;
@@ -432,7 +432,7 @@ export function draftProblem(
 const keepAll = (names: readonly string[]): EnvInput | undefined =>
   names.length === 0 ? undefined : Object.fromEntries(names.map(name => [name, { keep: true as const }]));
 
-const withHarness = (harness: CatalogHarness | undefined) => (harness === undefined ? {} : { harness });
+const withHarness = (harness: RegistryHarness | undefined) => (harness === undefined ? {} : { harness });
 
 const URL_LINE = /^https?:\/\//iu;
 

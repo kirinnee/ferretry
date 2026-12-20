@@ -256,7 +256,7 @@ inventory). It is `{ daemonId, signedAt, entries, publicKey, signature }`: the e
 `{ id, version, origin: 'in-tree'|'added', core, chatSet, state: 'running'|'pending-approval'|'parked'|'stopped', reason?, client?: { hash, url } }`,
 `signature` is Ed25519 (base64url) over `ferretry-plugin-list-v1 ‖ 0x00 ‖ SHA-256(canonical)` where `canonical` is the RFC 8785
 form of `{ daemonId, signedAt, entries }`, and `publicKey` is the identity's SPKI (base64url). It reuses the catalog signer
-(`kernel.signer.signCatalog`, kind `plugin-list`); the kernel lets only Plugin Host ask for that kind, and Plugin Host for
+(`kernel.signer.signRegistry`, kind `plugin-list`); the kernel lets only Plugin Host ask for that kind, and Plugin Host for
 nothing else. `chatSet` is always false until the wave that owns it. Each entry's `version` and `client` are the **running**
 version's (see [Approved is not running](#approved-is-not-running)).
 

@@ -597,7 +597,7 @@ describe('DOM tests — the panel after a sign-in lands', () => {
 
 describe('DOM tests — the slots the panel offers', () => {
   const placed = (id: string) => ({
-    plugin: 'catalogs',
+    plugin: 'registry',
     id,
     view: (props: Record<string, unknown>) => <i data-test-slot={id} data-test-props={JSON.stringify(props)} />,
   });

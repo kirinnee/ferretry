@@ -51,7 +51,7 @@ export type SignedPluginListDocument = z.infer<typeof SignedPluginListDocumentSc
 
 /**
  * `GET /v1/plugins/list`: the document, the daemon's identity key (SPKI, base64url: its hash is `daemonId`) and the
- * signature (base64url) over `catalogSignedBytes('plugin-list', SHA-256(canonical(document)))`.
+ * signature (base64url) over `registrySignedBytes('plugin-list', SHA-256(canonical(document)))`.
  */
 export const PluginListSchema = SignedPluginListDocumentSchema.extend({
   publicKey: z.string().min(1).max(200),

@@ -731,7 +731,7 @@ describe('the list signer and the hash', () => {
   test('asks the kernel for a plugin-list signature and passes the key and signature on', async () => {
     const asked: unknown[] = [];
     const signer = {
-      signCatalog: async (request: unknown) => {
+      signRegistry: async (request: unknown) => {
         asked.push(request);
         return { daemonId: 'd', publicKey: 'pk', signature: 'sig' };
       },

@@ -28,7 +28,7 @@ import {
   type RuntimeView,
 } from '../../../../contract/index.ts';
 import type { AccountCatalog } from '../components/account-catalog.ts';
-import { type CatalogHarness, COMPONENT_KINDS, counted, listed, SCOPE_WORDS } from '../components/component-model.ts';
+import { type RegistryHarness, COMPONENT_KINDS, counted, listed, SCOPE_WORDS } from '../components/component-model.ts';
 import { harnessName, supportedHarnessKeys } from '../../../../contract/harness-words.ts';
 
 const PROFILE_PREFIX = 'profile/';
@@ -159,7 +159,7 @@ export function addRefusal(input: {
   /** Profiles that include this one, so would make it include itself. */
   readonly loops: readonly string[];
   /** The login's tool, when the profile is being built for one (Add runtime). */
-  readonly harness?: CatalogHarness;
+  readonly harness?: RegistryHarness;
 }): string | undefined {
   const { profile, contents, item, loops, harness } = input;
   const label = profile === '' ? 'this profile' : profile;
@@ -246,7 +246,7 @@ export function overrideChips(resolved: readonly ResolvedEntry[]): ReadonlyMap<s
 export function resolvedHarnesses(
   scope: ContentScope['scope'],
   resolved: readonly ResolvedEntry[],
-): readonly CatalogHarness[] {
+): readonly RegistryHarness[] {
   if (scope === 'claude-code' || scope === 'codex') return [scope];
   const present = new Set(resolved.map(entry => entry.harness));
   const shown = supportedHarnessKeys().filter(harness => present.has(harness));

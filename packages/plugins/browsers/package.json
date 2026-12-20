@@ -36,7 +36,7 @@
     "react-dom": "^19.0.0",
     "lucide-react": "^0.468.0",
     "@ferretry/plugin-access": "workspace:*",
-    "@ferretry/plugin-catalogs": "workspace:*",
+    "@ferretry/plugin-registry": "workspace:*",
     "@ferretry/plugin-connections": "workspace:*",
     "@ferretry/plugin-proxies": "workspace:*"
   },

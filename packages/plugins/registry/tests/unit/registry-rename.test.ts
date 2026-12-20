@@ -1,0 +1,117 @@
+import { describe, expect, test } from 'bun:test';
+import { renameCode, renameWords } from '../../../../../scripts/local/rename-registry.ts';
+
+// Build the retired spellings at runtime so the mechanical pass cannot rewrite its own inputs.
+const word = 'cat' + 'alog';
+const cap = 'Cat' + 'alog';
+const plural = `${word}s`;
+const oldPackage = `@ferretry/plugin-${plural}`;
+
+describe('registry rename invariants', () => {
+  test('moves words and addresses without changing code symbols, imports or protocol labels', () => {
+    // Arrange
+    const input = `import { ${cap}Api } from './${plural}.ts';
+const model = 'éléphant';
+const message = 'Add to ${word}';
+const path = '/v1/${plural}';
+const format = 'ferretry-${word}-manifest-v1';
+const ${word}Id = 'one';`;
+    // Act
+    const actual = renameWords('view.tsx', input, true);
+    // Assert
+    expect(actual).toContain("'Add to registry'");
+    expect(actual).toContain("'/v1/registries'");
+    expect(actual).toContain(`import { ${cap}Api } from './${plural}.ts'`);
+    expect(actual).toContain(`const ${word}Id = 'one'`);
+    expect(actual).toContain(`'ferretry-${word}-manifest-v1'`);
+  });
+
+  test('keeps model and MCP inventory terminology in other documents', () => {
+    // Arrange
+    const input = `The model ${word} is cached. A shared ${word} is signed. Use \`fy ${word} ls\`.`;
+    // Act
+    const actual = renameWords('docs/other.md', input, false);
+    // Assert
+    expect(actual).toBe(`The model ${word} is cached. A shared registry is signed. Use \`fy registry ls\`.`);
+  });
+
+  test('renames an owning symbol while keeping a foreign model symbol and wire bytes', () => {
+    // Arrange
+    const input = `import { Model${cap}Schema } from '@ferretry/plugin-logins/contract';
+export const ${cap}Items = Model${cap}Schema;
+const label = 'ferretry-${word}-manifest-v1';
+const format = 'ferretry-${word}-item';`;
+    // Act
+    const actual = renameCode('contract.ts', input, true, new Set());
+    // Assert
+    expect(actual).toContain(`import { Model${cap}Schema }`);
+    expect(actual).toContain(`export const RegistryItems = Model${cap}Schema`);
+    expect(actual).toContain(`'ferretry-${word}-manifest-v1'`);
+    expect(actual).toContain(`'ferretry-${word}-item'`);
+  });
+
+  test('limits a consumer edit to imported registry symbols and the package reference', () => {
+    // Arrange
+    const input = `import { ${cap}ItemRefusal } from '${oldPackage}/contract';
+const ${word} = model${cap};
+throw new ${cap}ItemRefusal('refused', 'No.');`;
+    // Act
+    const actual = renameCode('consumer.ts', input, false, new Set([`${cap}ItemRefusal`]));
+    // Assert
+    expect(actual).toContain("from '@ferretry/plugin-registry/contract'");
+    expect(actual).toContain('new RegistryItemRefusal');
+    expect(actual).toContain(`const ${word} = model${cap}`);
+  });
+
+  test('uses the singular plugin identity, plural list fields, and is idempotent', () => {
+    // Arrange
+    const input = `const manifest = { id: '${plural}', title: '${cap}s' };
+export const ${cap}sPort = definePort<${cap}sApi>('${plural}');
+const data = { ${plural}: [] };`;
+    // Act
+    const actual = renameCode('packages/plugins/example/manifest.ts', input, true, new Set());
+    // Assert
+    expect(actual).toContain("id: 'registry'");
+    expect(actual).toContain("title: 'Registry'");
+    expect(actual).toContain("definePort<RegistryApi>('registry')");
+    expect(actual).toContain('registries: []');
+    expect(renameCode('packages/plugins/example/manifest.ts', actual, true, new Set())).toBe(actual);
+  });
+
+  test('preserves model inventory keys, indexed-access methods and local model ids', () => {
+    // Arrange
+    const input = `type Inventory = Pick<ModelSources, '${plural}'>;
+type LoginList = ReturnType<Store['${word}']>;
+const ${word}Id = source.${plural}[id];`;
+    // Act
+    const actual = renameCode('packages/plugins/runtimes/daemon/lib/models/registry.ts', input, false, new Set());
+    // Assert
+    expect(actual).toBe(input);
+  });
+
+  test('preserves a signing prefix in a template as well as a complete literal', () => {
+    // Arrange
+    const input = `const label = \`ferretry-${word}-\${kind}-v1\`;`;
+    // Act
+    const actual = renameCode('contract.ts', input, true, new Set());
+    // Assert
+    expect(actual).toBe(input);
+  });
+
+  test('moves install provenance fields without changing adjacent model inventory fields', () => {
+    // Arrange
+    const input = `const ${word}Id = models[0].id;
+const installedFrom = { ${word}Id };
+const item = { installedFrom: { ${word}Id: 'one', ${word}Name: 'Mine' } };
+const source = item.installedFrom.${word}Id;
+export const ${cap}ProvenanceSchema = z.strictObject({ ${word}Id: z.string() });`;
+    // Act
+    const actual = renameCode('consumer.ts', input, false, new Set([`${cap}ProvenanceSchema`]));
+    // Assert
+    expect(actual).toContain(`const ${word}Id = models[0].id`);
+    expect(actual).toContain(`const installedFrom = { registryId: ${word}Id }`);
+    expect(actual).toContain("installedFrom: { registryId: 'one', registryName: 'Mine' }");
+    expect(actual).toContain('item.installedFrom.registryId');
+    expect(actual).toContain('RegistryProvenanceSchema = z.strictObject({ registryId: z.string() })');
+  });
+});

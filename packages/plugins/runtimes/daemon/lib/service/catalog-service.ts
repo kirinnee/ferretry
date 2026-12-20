@@ -58,7 +58,7 @@ import type {
   AccountChangeView,
   AgentControl,
   CatalogFormat,
-  CatalogRefusalCode,
+  RegistryRefusalCode,
   ComponentCatalog,
   LayeredProfileCatalog,
   MachineAuthority,
@@ -139,7 +139,7 @@ const LOGINS_COULD_NOT_FINISH = 'Logins could not finish removing it';
 /** Every refusal this surface answers with, so a client branches on cause rather than on prose. */
 export class FleetCatalogRefusal extends Error {
   constructor(
-    readonly code: CatalogRefusalCode,
+    readonly code: RegistryRefusalCode,
     message: string,
     /** Facts the answer carries beside its sentence (`landed` / `notLanded` of a partly applied change, `applying`). */
     readonly extra?: Readonly<Record<string, unknown>>,
@@ -437,7 +437,7 @@ const PROPOSAL_CODES = {
   consumed: 'fleet_change_consumed',
   exhausted: 'fleet_change_refused',
   applying: 'fleet_change_consumed',
-} as const satisfies Record<FleetProposalRefusal['problem'], CatalogRefusalCode>;
+} as const satisfies Record<FleetProposalRefusal['problem'], RegistryRefusalCode>;
 
 const COMMITTED: ReadonlySet<string> = new Set(['committed', 'committed-with-history-failure']);
 

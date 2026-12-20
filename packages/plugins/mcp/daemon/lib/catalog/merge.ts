@@ -28,7 +28,7 @@ export type CatalogLayer = McpOrigin['layer'];
 /** Why a row does not run: switched off, waiting for approval, or hidden by another entry. */
 type CatalogState = 'live' | 'off' | 'pending' | 'hidden';
 
-export interface CatalogEntry {
+export interface RegistryEntry {
   /** What the on/off switches are filed under: `global/<name>`, `personal/<name>` or `repo/<repository>/<name>`. */
   readonly key: string;
   /** The row's id (stable for one place and name). */
@@ -115,7 +115,7 @@ interface Working {
 
 const idOf = (key: string, root: string): string => sha256Hex(`catalog\n${key}\n${root}`).slice(0, 24);
 
-export function mergeCatalog(input: CatalogInput): readonly CatalogEntry[] {
+export function mergeCatalog(input: CatalogInput): readonly RegistryEntry[] {
   const working: Working[] = [];
   // The repositories come in the project's own order (then each file's), and that order breaks a tie between them.
   for (const server of input.repo) {
