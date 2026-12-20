@@ -159,6 +159,11 @@ export class FakeGate implements GateApi {
   setPolicy(policy: GateConfig | undefined): void {
     this.#policy = policy;
   }
+  /** The host ids `knownHosts` answers (`undefined`: Gate cannot say). Empty by default. */
+  hostIds: readonly string[] | undefined = [];
+  async knownHosts(): Promise<readonly string[] | undefined> {
+    return this.hostIds;
+  }
 }
 
 // ─── standings for handler tests ──────────────────────────────────────────────────────────────────────────────────

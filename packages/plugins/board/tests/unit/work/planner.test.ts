@@ -35,6 +35,218 @@ describe('the plan, as a reading', () => {
   });
 });
 
+describe('one capacity rule keyed by the active runs (the helper, the builder or fixer and the reviewers of a make task that kept a run)', () => {
+  const weighed = (weights: Record<string, number>, seen: string[][] = []) => ({
+    dispatching: true,
+    startFerrets: async (tasks: readonly string[]) => {
+      seen.push([...tasks]);
+      return new Map<string, number>(Object.entries(weights).filter(([id]) => tasks.includes(id)));
+    },
+  });
+
+  test('a make or watch task nobody holds waits with its reason and takes NO place: the task behind it starts (cap 1, urgent make F12 + find-out F14)', async () => {
+    const r = rig(
+      [named('F12', { kind: 'make', priority: 'urgent' }), named('F14', { kind: 'find-out' })],
+      { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1 } } },
+      weighed({}),
+    );
+    for (let tick = 0; tick < 3; tick += 1) {
+      const report = await r.planner.preview();
+      expect(report.plan?.assign).toEqual([{ card: 'F14', to: 'helper' }]);
+      expect(report.plan?.stalled).toEqual([{ card: 'F12', code: 'lead', why: expect.stringContaining('lead’s own') }]);
+    }
+    const watch = rig(
+      [named('F12', { kind: 'watch' }), named('F14', { kind: 'find-out' })],
+      { capacity: { defaultProject: { maxRunning: 1 } } },
+      weighed({}),
+    );
+    expect((await watch.planner.preview()).plan?.assign).toEqual([{ card: 'F14', to: 'helper' }]);
+  });
+
+  test('the plan the job applies pauses nothing: no start spends a place a pause would free, with both caps and a heavier victim', async () => {
+    for (const caps of [
+      { defaultProject: { maxRunning: 3 }, machine: { maxRunning: 12 } },
+      { defaultProject: { maxRunning: 12 }, machine: { maxRunning: 3 } },
+    ]) {
+      const r = rig(
+        [
+          named('F12', { kind: 'make', priority: 'low' }, { assignee: 'h-1' }),
+          named('F13', { kind: 'find-out', emergency: true }),
+          named('F14', { kind: 'find-out' }),
+          named('F15', { kind: 'find-out' }),
+        ],
+        { capacity: caps },
+        weighed({ F12: 3 }),
+      );
+      r.set.live.add('h-1');
+      const report = await r.planner.preview();
+      expect(report.plan?.preempt).toEqual([]);
+      expect(report.plan?.assign).toEqual([]);
+      expect(report.plan?.stalled.map(each => each.card)).toEqual(['F13', 'F14', 'F15']);
+    }
+    // a plain reading (no dispatcher) still says who WOULD be paused
+    const reading = rig(
+      [
+        named('F12', { kind: 'find-out', priority: 'low' }, { assignee: 'h-1' }),
+        named('F13', { kind: 'find-out', emergency: true }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+    );
+    reading.set.live.add('h-1');
+    expect((await reading.planner.preview()).plan?.preempt).toEqual([{ pause: 'F12', for: 'F13' }]);
+  });
+
+  test('three ready children under an active run held by a lead never start past the cap, however many ticks pass (project and machine 3)', async () => {
+    for (const caps of [
+      { defaultProject: { maxRunning: 3 }, machine: { maxRunning: 12 } },
+      { defaultProject: { maxRunning: 12 }, machine: { maxRunning: 3 } },
+    ]) {
+      const kids = ['F13', 'F14', 'F15'].map(id => named(id, { kind: 'find-out' }, { parent: { id: 'F12' } as never }));
+      const r = rig(
+        [named('F12', { kind: 'make' }, { assignee: 'lead' }), ...kids],
+        { capacity: caps },
+        weighed({ F12: 3 }),
+      );
+      r.set.live.add('lead');
+      for (let tick = 0; tick < 2; tick += 1) {
+        const report = await r.planner.preview();
+        expect(report.plan?.assign).toEqual([]);
+      }
+    }
+  });
+
+  test('two active runs sharing one holder keep their own places (caps 4: the holder and four pending roles)', async () => {
+    const r = rig(
+      [
+        named('F12', { kind: 'make' }, { assignee: 'h-1' }),
+        named('F13', { kind: 'make' }, { assignee: 'h-1' }),
+        named('F14', { kind: 'find-out' }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 4 }, machine: { maxRunning: 4 } } },
+      weighed({ F12: 3, F13: 3 }),
+    );
+    r.set.live.add('h-1');
+    const report = await r.planner.preview();
+    expect(report.plan?.assign).toEqual([]);
+    expect(report.plan?.stalled.map(each => each.card)).toEqual(['F14']);
+  });
+
+  test('only a make task at work (held or not), or stalled and going back to work, is weighed: a watch, a built or a parked one is not asked about', async () => {
+    const seen: string[][] = [];
+    const r = rig(
+      [
+        named('F1', { kind: 'make' }, { assignee: 'h-1' }),
+        named('F2', { kind: 'make' }, { assignee: 'gone' }),
+        named('F3', { kind: 'watch' }),
+        named('F4', { kind: 'make', stage: 'built' }),
+        named('F5', { kind: 'make' }),
+        named('F6', { kind: 'make', stage: 'stalled', resumeTo: 'work' }),
+        named('F7', { kind: 'make', stage: 'stalled', resumeTo: 'spec' }),
+      ],
+      {},
+      weighed({}, seen),
+    );
+    r.set.live.add('h-1');
+    await r.planner.preview();
+    expect(seen).toEqual([['F1', 'F2', 'F5', 'F6']]);
+  });
+
+  test('a make task a live helper holds keeps its WHOLE start weight reserved, tick after tick, until its run ends (cap 3 is never 4)', async () => {
+    const weights: Record<string, number> = { F1: 3 };
+    const r = rig(
+      [
+        named('F1', { kind: 'make' }, { assignee: 'h-1' }),
+        named('F2', { kind: 'find-out' }),
+        named('F3', { kind: 'find-out' }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 3 } } },
+      weighed(weights),
+    );
+    r.set.live.add('h-1');
+    // the helper runs, its builder and reviewer are not launched yet: two ticks hand them to no other task
+    for (let tick = 0; tick < 2; tick += 1) {
+      const report = await r.planner.preview();
+      expect(report.plan?.assign).toEqual([]);
+      expect(report.plan?.stalled.map(each => each.card)).toEqual(['F2', 'F3']);
+    }
+    // the run ends: the taker no longer knows a weight, so the helper holds one slot and two tasks fit
+    delete weights.F1;
+    const after = await r.planner.preview();
+    expect(after.plan?.assign.map(each => each.card)).toEqual(['F2', 'F3']);
+  });
+
+  test('the roles that already run are part of the reservation, never added to it (helper + builder + reviewer is 3)', async () => {
+    const r = rig(
+      [named('F1', { kind: 'make' }, { assignee: 'h-1' }), named('F2', { kind: 'find-out' })],
+      { capacity: { defaultProject: { maxRunning: 3 } } },
+      weighed({ F1: 3 }),
+    );
+    r.set.live.add('h-1');
+    // the builder runs, the reviewer is still to launch: 3 are held, so the cap of 3 is full
+    r.set.roles.set('F1', 1);
+    const one = await r.planner.preview();
+    expect(one.plan?.assign).toEqual([]);
+    expect(one.plan?.stalled.map(each => each.card)).toEqual(['F2']);
+    // both run: still 3, never 4
+    r.set.roles.set('F1', 2);
+    expect((await r.planner.preview()).plan?.stalled.map(each => each.card)).toEqual(['F2']);
+  });
+
+  test('nothing ready is no question, and no source at all is one ferret each', async () => {
+    const seen: string[][] = [];
+    await rig([named('F1', { kind: 'find-out' })], {}, weighed({}, seen)).planner.preview();
+    expect(seen).toEqual([]);
+    const none = await rig([named('F1', { kind: 'make' })], {
+      capacity: { defaultProject: { maxRunning: 1 } },
+    }).planner.preview();
+    expect(none.plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+  });
+
+  test('with dispatch OFF the plan is a plain reading as before dispatch existed: no taker is asked, nothing is reserved, an unheld make is assigned, an emergency names its victim', async () => {
+    const seen: string[][] = [];
+    const base = {
+      startFerrets: async (tasks: readonly string[]) => (seen.push([...tasks]), new Map<string, number>([['F12', 3]])),
+    };
+    const off = rig(
+      [
+        named('F12', { kind: 'make', priority: 'low' }, { assignee: 'h-1' }),
+        named('F13', { kind: 'make' }),
+        named('F14', { kind: 'find-out', emergency: true }),
+      ],
+      { dispatch: 'off', capacity: { defaultProject: { maxRunning: 3 } } },
+      { ...base, dispatching: true },
+    );
+    off.set.live.add('h-1');
+    const report = await off.planner.preview();
+    expect(seen).toEqual([]);
+    expect(report.dispatchMode).toBe('off');
+    expect(report.plan?.assign.map(each => each.card)).toEqual(['F14', 'F13']);
+    expect(report.plan?.stalled).toEqual([]);
+    // with no dispatcher wired at all the mode is off even when the file says on
+    const bare = rig([named('F1')], { dispatch: 'on' });
+    expect((await bare.planner.preview()).dispatchMode).toBe('off');
+    const wired = rig([named('F1')], {}, { dispatching: true });
+    expect((await wired.planner.preview()).dispatchMode).toBe('on');
+  });
+
+  test('a source that cannot answer leaves capacity unknown: nothing is planned on a guess of one ferret', async () => {
+    const r = rig(
+      [named('F1', { kind: 'make' })],
+      {},
+      {
+        dispatching: true,
+        startFerrets: async () => {
+          throw new Error('the runs store is down');
+        },
+      },
+    );
+    const report = await r.planner.preview();
+    expect(report.plan).toBeNull();
+    expect(report.problem).toContain('start weights unknown');
+    expect(report.problem).toContain('the runs store is down');
+  });
+});
+
 describe('over capacity: stalled, not failed', () => {
   const crowded = () => [named('F1'), named('F2'), named('F3')];
 
@@ -337,6 +549,27 @@ describe('money is whole micros: exactly at the limit is not over it', () => {
       { spent: async () => ({ machineMicros: 1, byProjectMicros: new Map() }) },
     );
     expect((await r.planner.tick()).stalled).toEqual(['F3']);
+  });
+});
+
+describe('with dispatch off the spend figures are the recorded spend alone (base parity)', () => {
+  // one live holder, $0.50 recorded, $0.50 minimum, $1.00 limit: the base assigns F2; the live-ferret cost is only for a plan a dispatcher acts on
+  const holder = () => named('F1', { stage: 'work' }, { assignee: 'a' });
+  const scopes = [
+    ['project', { capacity: { projects: { [PROJECT]: { usdPerDay: 1 } } }, minCostUsd: 0.5 }],
+    ['machine', { capacity: { machine: { usdPerDay: 1 } }, minCostUsd: 0.5 }],
+  ] as const;
+
+  test.each(scopes)('the %s limit assigns the next task, and the tick writes no stall', async (_scope, config) => {
+    const r = rig([holder(), named('F2')], config, {
+      spent: async () => ({ machineMicros: 500_000, byProjectMicros: new Map([[PROJECT, 500_000]]) }),
+    });
+    r.set.live.add('a');
+    const report = await r.planner.tick();
+    expect(report.plan?.assign.map(each => each.card)).toEqual(['F2']);
+    expect(report.plan?.stalled).toEqual([]);
+    expect(r.tasks.get('F2')?.work?.stage).toBe('work');
+    expect(r.tasks.get('F2')?.history.some(event => event.type === 'note')).toBe(false);
   });
 });
 

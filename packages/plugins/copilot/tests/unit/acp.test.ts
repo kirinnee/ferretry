@@ -8,7 +8,7 @@ describe('the ACP argv', () => {
     expect(acpArguments({ permissionMode: 'auto' })).toEqual([
       '--acp',
       '--no-auto-update',
-      '--secret-env-vars=COPILOT_GITHUB_TOKEN',
+      '--secret-env-vars=COPILOT_GITHUB_TOKEN,COPILOT_PROVIDER_API_KEY',
       '--no-ask-user',
     ]);
   });
@@ -17,7 +17,7 @@ describe('the ACP argv', () => {
     expect(acpArguments({ permissionMode: 'skip', model: 'gpt-6', effort: 'high' })).toEqual([
       '--acp',
       '--no-auto-update',
-      '--secret-env-vars=COPILOT_GITHUB_TOKEN',
+      '--secret-env-vars=COPILOT_GITHUB_TOKEN,COPILOT_PROVIDER_API_KEY',
       '--no-ask-user',
       '--yolo',
       '--model',

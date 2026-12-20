@@ -372,6 +372,7 @@ describe('a scenario cannot end with the owner still to be told (round 4)', () =
       stopJobs: async () => ({ stopped: [], survivors: [] }),
       move: async () => undefined,
       resume: async () => undefined,
+      launchOf: async () => ({ model: 'exact-model' }),
       agentOf: async () => 'claude-a-wrapper',
       ledger: {
         read: async () => memory,
