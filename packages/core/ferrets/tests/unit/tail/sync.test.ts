@@ -346,6 +346,9 @@ describe('records from rows', () => {
         ),
       ),
     ).toMatchObject({ by: 'ferretry', source: place, clipped: 99, images: ['image/png'], failed: true });
+    expect(recordOfRow(row(JSON.stringify({ text: 'x', sent: { key: 'send-1', via: 'transcript' } })))).toMatchObject({
+      sent: { key: 'send-1', via: 'transcript' },
+    });
     const odd = recordOfRow(
       row(
         JSON.stringify({
@@ -356,6 +359,7 @@ describe('records from rows', () => {
           images: [1],
           failed: false,
           app: 7,
+          sent: { key: 4 },
         }),
       ),
     );

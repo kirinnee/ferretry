@@ -218,10 +218,24 @@ describe('the biggest possible row', () => {
           images,
           failed: true,
           app: parsed,
+          sent: { key: 'k'.repeat(256), via: 'protocol-echo' },
         }),
       );
       const carried = JSON.stringify(JSON.stringify(row));
       expect(new TextEncoder().encode(carried).length).toBeLessThanOrEqual(SOCKET_MAX_FRAME_BYTES);
     }
+  });
+});
+
+describe('the send proof is for the daemon only', () => {
+  const sent = { key: 'send-secret-ish-key', via: 'transcript' } as const;
+
+  test('a row, a page of rows and the whole record leave `sent` out: no device ever gets it', () => {
+    const given = record(1, { kind: 'user', text: 'hi', sent });
+    expect(rowOf(given)).toStrictEqual({ id: 'r1', kind: 'user', text: 'hi' });
+    const page = pageOf([given, record(2, { kind: 'user', text: 'again', sent })], 1 << 20);
+    expect(JSON.stringify(page)).not.toContain('send-secret-ish-key');
+    expect(JSON.stringify(page)).not.toContain('sent');
+    expect(JSON.stringify(rowOf(given, 10))).not.toContain(sent.key);
   });
 });
