@@ -112,6 +112,41 @@ describe('who the log says acted', () => {
   });
 });
 
+describe('distinct refusals of one event are distinct records when they name their action', () => {
+  const paused = (subject: string, action = 'every-terminal-paused') => ({
+    event: AUDIT_KINDS['secrets.used'],
+    actor: { kind: 'host' as const },
+    subject,
+    outcome: 'refused' as const,
+    detail: { action, name: subject, why: 'has limits' },
+  });
+
+  test('ten long names in one window are ten persisted records, each name intact, none folded away', async () => {
+    const { audit, journal } = log();
+    const names = Array.from({ length: 10 }, (_, at) => `LONG_SECRET_NAME_${at}_`.padEnd(64, 'X'));
+
+    for (const name of names) await audit.record(paused(name));
+
+    expect(journal.lines.map(line => line.record.subject)).toEqual(names);
+    expect(journal.lines.map(line => line.record.detail?.['name'])).toEqual(names);
+    expect(journal.lines.every(line => line.record.subject !== AUDIT_INVALID_TEXT)).toBe(true);
+  });
+
+  test('a pause is not folded into an adjacent refusal of the same event, and the same pause repeated still folds', async () => {
+    const { audit, journal } = log();
+
+    await audit.record({ ...paused('OTHER_KEY', 'limit-refusal'), detail: { action: 'limit-refusal' } });
+    await audit.record(paused('STRIPE_KEY'));
+    await audit.record(paused('STRIPE_KEY'));
+
+    expect(journal.lines.map(line => line.record.subject)).toEqual(['OTHER_KEY', 'STRIPE_KEY']);
+    expect(auditFoldKey(paused('A_KEY'))).not.toBe(auditFoldKey(paused('B_KEY')));
+    expect(auditFoldKey(paused('A_KEY'))).not.toBe(auditFoldKey(paused('A_KEY', 'every-terminal')));
+    // A refusal that names no action folds exactly as it always did.
+    expect(auditFoldKey({ ...refused, subject: 'one' })).toBe(auditFoldKey({ ...refused, subject: 'two' }));
+  });
+});
+
 describe('a repeated act of activity folds by everything it said', () => {
   const opened = (detail: Record<string, string | number | boolean>) => ({
     event: AUDIT_KINDS['terminal.opened'],

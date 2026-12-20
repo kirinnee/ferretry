@@ -87,8 +87,9 @@ export class EveryTerminalMarks {
     }
   }
 
-  #report(skipped: readonly string[]): void {
-    for (const name of [...this.#said]) if (!skipped.includes(name)) this.#said.delete(name);
+  /** `complete`: `skipped` is every paused name of one open, so a name absent from it was in effect and may be said again later. */
+  #report(skipped: readonly string[], complete: boolean): void {
+    if (complete) for (const name of [...this.#said]) if (!skipped.includes(name)) this.#said.delete(name);
     const fresh = skipped.filter(name => !this.#said.has(name));
     for (const name of fresh) this.#said.add(name);
     if (fresh.length > 0) this.paused(fresh);
@@ -122,7 +123,29 @@ export class EveryTerminalMarks {
       if (opened === undefined) return err({ kind: 'missing', name });
       environment[name] = opened.value;
     }
-    this.#report(skipped);
-    return ok(environment);
+    // The limits are read once more IMMEDIATELY before the snapshot is returned: one saved while the Vault was being read
+    // drops its secret here, so a limit in force by this point never reaches the new shell.
+    return this.#settle(ok(environment), skipped, true);
+  }
+
+  /**
+   * The LAST check before an environment is handed to a launcher: every secret that has a limit NOW is dropped (and reported
+   * by name, once), so what the launcher consumes is only ever this final snapshot. The caller runs it again after any await
+   * it makes between assembling and returning (the audit write), because a limit saved during that await must win too.
+   */
+  settle(outcome: EveryTerminalOutcome): EveryTerminalOutcome {
+    return this.#settle(outcome, [], false);
+  }
+
+  #settle(outcome: EveryTerminalOutcome, already: readonly string[], complete: boolean): EveryTerminalOutcome {
+    if (!outcome.ok) return outcome;
+    const kept: Record<string, string> = {};
+    const skipped = [...already];
+    for (const [name, value] of Object.entries(outcome.value)) {
+      if (this.limited(name as SecretName)) skipped.push(name);
+      else kept[name] = value;
+    }
+    this.#report(skipped, complete);
+    return ok(kept);
   }
 }

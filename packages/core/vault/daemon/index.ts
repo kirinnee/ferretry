@@ -208,16 +208,19 @@ export default implementDaemon(manifest, {
       // A terminal is an unrestricted shell: a secret with ANY limit (or limits that cannot be read) is never given to one.
       name => hasAnyLimit(limits, name),
       // Said once per name, by name, never a value: the open still goes ahead without it (docs/secrets.md › In every terminal).
+      // ONE bounded record PER name (a secret name is at most 64 characters, so a batch never overflows a field and each
+      // pause is its own row in the journal, never folded into another's).
       names => {
-        void ctx.needs.gate
-          .audit({
-            event: auditKind('secrets.used'),
-            actor: { kind: 'host' },
-            subject: 'every-terminal',
-            outcome: 'refused',
-            detail: { action: 'every-terminal-paused', names: names.join(','), why: 'has limits' },
-          })
-          .catch(() => undefined);
+        for (const name of names)
+          void ctx.needs.gate
+            .audit({
+              event: auditKind('secrets.used'),
+              actor: { kind: 'host' },
+              subject: name,
+              outcome: 'refused',
+              detail: { action: 'every-terminal-paused', name, why: 'has limits' },
+            })
+            .catch(() => undefined);
       },
     );
     const authorizer = new OutboundProviderAuthorizer(
@@ -417,20 +420,24 @@ export default implementDaemon(manifest, {
         : outcome.error.kind === 'missing'
           ? [outcome.error.name]
           : [];
-      if (outcome.ok ? names.length > 0 : true) {
+      // One bounded record per name given (a refusal with no name is one record of its own).
+      const told = outcome.ok ? names : names.length > 0 ? names : [undefined];
+      for (const name of told) {
         try {
           await ctx.needs.gate.audit({
             event: auditKind('secrets.used'),
             actor: { kind: 'host' },
-            subject: 'every-terminal',
+            subject: name ?? 'every-terminal',
             outcome: outcome.ok ? 'succeeded' : 'refused',
-            detail: { action: 'every-terminal', names: names.join(',') },
+            detail: { action: 'every-terminal', ...(name === undefined ? {} : { name }) },
           });
         } catch {
           // see above
         }
       }
-      return outcome;
+      // The audit awaits above can outlast a limit saved by the owner: the limits are read AGAIN here, as the last thing
+      // before the launcher gets the snapshot, and a secret that became limited is dropped from it.
+      return everyTerminal.settle(outcome);
     };
 
     /** The names a runtime's profile references, from Runtimes (the hook's one provider); none when it is off or fails. */

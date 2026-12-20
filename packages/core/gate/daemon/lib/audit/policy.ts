@@ -74,7 +74,10 @@ export function auditFoldKey(entry: AuditDraft): string | undefined {
     return JSON.stringify([who, entry.event, entry.subject ?? '', detail]);
   }
   const carrier = typeof entry.detail?.carrier === 'string' ? entry.detail.carrier : '';
-  return `${who}|${entry.event}|${entry.outcome}|${carrier}`;
+  // A refusal that names its ACTION is a different refusal for each subject: two secrets paused in the same window are two
+  // records, never one counted twice (a record without an action folds as it always did).
+  const action = typeof entry.detail?.action === 'string' ? `|${entry.detail.action}|${entry.subject ?? ''}` : '';
+  return `${who}|${entry.event}|${entry.outcome}|${carrier}${action}`;
 }
 
 /** How many kept records of ONE kind every caller who is not a person at this machine may write per UTC day. */

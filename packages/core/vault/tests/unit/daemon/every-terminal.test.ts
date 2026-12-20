@@ -79,6 +79,7 @@ function world(store = new MemoryEveryTerminalStore()) {
     store,
     paused,
     broken,
+    limits,
     limitsInEffect: limitsConfig.inEffect,
     changes: () => changes,
   };
@@ -348,6 +349,46 @@ describe('a secret with limits never goes in every terminal (a terminal is an un
     expect(paused).toEqual([['STRIPE_KEY'], ['STRIPE_KEY']]);
   });
 
+  it('a limit saved WHILE the Vault is being read still drops the secret: the limits are read again right before the snapshot is returned', async () => {
+    const { directory, store, limits, limitsInEffect, paused } = world();
+    await directory.put('STRIPE_KEY' as SecretName, 'stripe-value-0123456789');
+    await directory.put('GITHUB_TOKEN' as SecretName, TOKEN);
+    await store.update(() => ({ format: 1, names: ['GITHUB_TOKEN' as SecretName, 'STRIPE_KEY' as SecretName] }));
+    // The limit lands between the first check (none yet) and the return: the fake store adds it during the read.
+    const racing = new EveryTerminalMarks(
+      store,
+      async name => {
+        if (name === 'STRIPE_KEY') limitsInEffect.set('STRIPE_KEY', PROGRAM_LIMIT);
+        return { value: name === 'STRIPE_KEY' ? 'stripe-value-0123456789' : TOKEN };
+      },
+      name => hasAnyLimit(limits, name),
+      names => paused.push(names),
+    );
+
+    const outcome = await racing.environment();
+
+    expect(outcome).toEqual({ ok: true, value: { GITHUB_TOKEN: TOKEN } });
+    expect(JSON.stringify(outcome)).not.toContain('stripe-value');
+    expect(paused).toEqual([['STRIPE_KEY']]);
+  });
+
+  it('settle() drops a secret limited after the environment was assembled, and says an already said name only once', async () => {
+    const { marks, limitsInEffect, paused } = world();
+    const assembled = { ok: true as const, value: { GITHUB_TOKEN: TOKEN, STRIPE_KEY: 'stripe-value-0123456789' } };
+
+    limitsInEffect.set('STRIPE_KEY', PROGRAM_LIMIT);
+    const first = marks.settle(assembled);
+    const again = marks.settle(assembled);
+
+    expect(first).toEqual({ ok: true, value: { GITHUB_TOKEN: TOKEN } });
+    expect(again).toEqual(first);
+    expect(paused).toEqual([['STRIPE_KEY']]);
+    expect(marks.settle({ ok: false, error: { kind: 'unreadable' } })).toEqual({
+      ok: false,
+      error: { kind: 'unreadable' },
+    });
+  });
+
   it('an unreadable limit pauses a mark too, so a later narrowing or a damaged limits file fails closed at every open', async () => {
     const { directory, marks, paused, broken } = world();
     await directory.put('STRIPE_KEY' as SecretName, 'stripe-value-0123456789');
@@ -452,6 +493,61 @@ describe('who is handed the marked environment: Terminals alone', () => {
     return { host, gate, core: host.provided(VaultPort), of: (id: string) => host.provided(VaultPort, id) };
   }
 
+  test('a limit saved while the open WAITS ON THE SECURITY LOG still drops the secret from what Terminals is handed', async () => {
+    class RacingGate extends FakeGate {
+      onAudit: (() => Promise<void>) | undefined;
+      override async audit(draft: Parameters<FakeGate['audit']>[0]): Promise<void> {
+        const run = this.onAudit;
+        this.onAudit = undefined;
+        await run?.();
+        return await super.audit(draft);
+      }
+    }
+    const gate = new RacingGate();
+    const host = await testHost({
+      plugins: [vault, tenant(EVERY_TERMINAL_READER)],
+      fakes: { asks: new StubAsksV2(), gate },
+    });
+    hosts.push(host);
+    await host.runJob('inputs-restore');
+    const core = host.provided(VaultPort);
+    await core.put('STRIPE_KEY' as SecretName, 'stripe-value-0123456789');
+    await core.put('GITHUB_TOKEN' as SecretName, TOKEN);
+    await host.request('PUT', '/v1/secrets/STRIPE_KEY/every-terminal');
+    await host.request('PUT', '/v1/secrets/GITHUB_TOKEN/every-terminal');
+    gate.onAudit = async () => {
+      await host.request('PUT', '/v1/secrets/STRIPE_KEY/limits', { body: { programs: ['curl'] } });
+    };
+
+    const outcome = await host.provided(VaultPort, EVERY_TERMINAL_READER).everyTerminalEnvironment?.();
+
+    expect(outcome).toEqual({ ok: true, value: { GITHUB_TOKEN: TOKEN } });
+    expect(
+      gate.audits.some(audit => audit.detail?.['action'] === 'every-terminal-paused' && audit.subject === 'STRIPE_KEY'),
+    ).toBe(true);
+  });
+
+  test('ten long names paused by limits are ten bounded security-log rows, each name intact', async () => {
+    const { host, gate, core, of } = await open();
+    const names = Array.from({ length: 10 }, (_, at) => `LONG_SECRET_NAME_${at}_`.padEnd(64, 'X'));
+    for (const name of names) {
+      await core.put(name as SecretName, 'value-0123456789-' + name);
+      await host.request('PUT', `/v1/secrets/${name}/every-terminal`);
+    }
+    for (const name of names)
+      expect((await host.request('PUT', `/v1/secrets/${name}/limits`, { body: { programs: ['curl'] } })).status).toBe(
+        200,
+      );
+
+    expect(await of(EVERY_TERMINAL_READER).everyTerminalEnvironment?.()).toEqual({ ok: true, value: {} });
+
+    const rows = gate.audits.filter(audit => audit.detail?.['action'] === 'every-terminal-paused');
+    expect(rows.map(row => row.subject)).toEqual(names);
+    expect(rows.map(row => row.detail?.['name'])).toEqual(names);
+    expect(rows.every(row => JSON.stringify(row.detail).length < 160)).toBe(true);
+    expect(JSON.stringify(gate.audits)).not.toContain('value-0123456789');
+  });
+
   test('a limit set AFTER the mark pauses it at the very next open (Terminals gets the rest), says so once by name in the security log, and a new mark is refused', async () => {
     const { host, gate, core, of } = await open();
     await core.put('STRIPE_KEY' as SecretName, 'stripe-value-0123456789');
@@ -471,8 +567,8 @@ describe('who is handed the marked environment: Terminals alone', () => {
     expect(first).toEqual({ ok: true, value: { GITHUB_TOKEN: TOKEN } });
     expect(second).toEqual(first);
     const said = gate.audits.filter(audit => audit.detail?.['action'] === 'every-terminal-paused');
-    expect(said.map(audit => audit.detail)).toEqual([
-      { action: 'every-terminal-paused', names: 'STRIPE_KEY', why: 'has limits' },
+    expect(said.map(audit => [audit.subject, audit.detail])).toEqual([
+      ['STRIPE_KEY', { action: 'every-terminal-paused', name: 'STRIPE_KEY', why: 'has limits' }],
     ]);
     expect(JSON.stringify(gate.audits)).not.toContain('stripe-value');
     const listing = SecretListSchema.parse(JSON.parse((await host.request('GET', '/v1/secrets')).body));
