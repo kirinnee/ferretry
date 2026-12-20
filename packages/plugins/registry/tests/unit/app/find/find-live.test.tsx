@@ -3,7 +3,7 @@ import { beforeAll, beforeEach, describe, expect, it } from 'bun:test';
 import { DaemonCallError } from '@ferretry/app';
 import { interact, mount } from '@ferretry/app/testing';
 import { EMPTY_FILTER } from '../../../../app/features/find/find-model.ts';
-import { mergeFind, readLive } from '../../../../app/features/find/find-live.ts';
+import { mergeFind, readLive, readSaved } from '../../../../app/features/find/find-live.ts';
 import type { FindPageProps } from '../../../../app/features/find/find-page.tsx';
 import { daemonConnection } from '../../../../app/lib/machine.ts';
 import { click, settle, typeInto } from '../support/dom-form.ts';
@@ -202,6 +202,194 @@ describe('the registries this browser has joined, in Find', () => {
     expect(opened).toEqual([[fixture.view.registryId, skill?.itemId]]);
     expect(q('[data-registry-sheet="shared-item"]')).not.toBeNull();
     expect(calls.every(call => !call.path.includes('/registry-find/fit_'))).toBe(true);
+  });
+});
+
+/** The registry as this phone's saved copy shows it: the list, with only the skill's body saved. */
+const savedBrowse = (checkedAt = '2026-12-20T09:00:00.000Z', itemIds?: readonly string[]) => {
+  const saved = {
+    signed: fixture.view.signed!,
+    checkedAt,
+    savedAt: checkedAt,
+    size: 10,
+    itemIds: itemIds ?? [fixture.entries.find(entry => entry.kind === 'skill')!.itemId],
+  };
+  return okAttempt({ registries: [{ ...fixture.view, saved, offline: true }] });
+};
+
+describe('a publisher that cannot be reached: the copies saved on this phone', () => {
+  const unreachable = () => failedAttempt<never>('unreachable', 'It did not answer.');
+
+  it('keeps the friend’s items, says how old the list is, marks what is not saved, and Download uses the saved copy', async () => {
+    const skill = fixture.entries.find(entry => entry.kind === 'skill')!;
+    const mcp = fixture.entries.find(entry => entry.kind === 'mcp')!;
+    const opened: unknown[] = [];
+    const { members } = fakeMembers({
+      list: async () => [sub('pub1', 'Studio')],
+      // The real controller answers an unreachable publisher with the saved copy itself; open reads it the same way.
+      browse: async () => savedBrowse(),
+      savedBrowse: async () => savedBrowse(),
+      openItem: async (_sub, view, entry) => {
+        opened.push([view.offline, entry.itemId]);
+        return okAttempt({ item: fixture.skill, opened: fixture.opened, entry: fixture.entries[0]! });
+      },
+    });
+    await open(() => page([]), members);
+    expect(names().sort()).toEqual(fixture.entries.map(entry => entry.name).sort());
+    const rowOf = (name: string) => all('[data-find-row]').find(row => row.textContent?.includes(name))!;
+    expect(rowOf(mcp.name).textContent).toContain('Not saved on this device');
+    expect(rowOf(skill.name).textContent).not.toContain('Not saved on this device');
+    expect(q('[data-find-lines]')?.textContent).toContain(
+      `${fixture.view.name}: From the copies on this device, checked 3 hours ago.`,
+    );
+    expect(q(`[data-find-chip="${fixture.view.registryId}"]`)).not.toBeNull();
+    await click(rowOf(skill.name).querySelector('[data-find-download]'));
+    await settle();
+    expect(opened).toEqual([[true, skill.itemId]]);
+    expect(q('[data-registry-sheet="shared-item"]')).not.toBeNull();
+  });
+
+  it('uses the saved copy when the publisher did not answer in time, and a list with no copy stays late', async () => {
+    const hang = deferred<never>();
+    const { members } = fakeMembers({
+      list: async () => [sub('slow', 'Slow lab'), sub('none', 'No copy')],
+      browse: async given =>
+        (given as unknown as { daemonId: string }).daemonId === 'slow' ? await hang.promise : await hang.promise,
+      savedBrowse: async given =>
+        (given as unknown as { daemonId: string }).daemonId === 'slow' ? savedBrowse() : undefined,
+    });
+    const read = await readLive(members as never, { now: () => NOW, timeoutMs: 10 });
+    expect(read.rows.map(row => row.item.name).sort()).toEqual(fixture.entries.map(entry => entry.name).sort());
+    expect(read.lists.map(list => [list.name, list.state])).toEqual([
+      [fixture.view.name, 'ready'],
+      ['No copy', 'late'],
+    ]);
+    hang.resolve(undefined as never);
+  });
+
+  it('shows the phone’s rows first, then the live answer replaces them with the same ids and no badge', async () => {
+    const live = deferred<ReturnType<typeof okAttempt<typeof fixture.browse>>>();
+    const { members } = fakeMembers({
+      list: async () => [sub('pub1', 'Studio')],
+      browse: async () => await live.promise,
+      savedBrowse: async () => savedBrowse(),
+    });
+    const first = await readSaved(members as never, { now: () => NOW });
+    expect(first.lists).toEqual([]);
+    expect(first.rows.map(row => row.phone).sort()).toEqual(['list-only', 'saved']);
+    await open(() => page([]), members, { liveTimeoutMs: 100_000 });
+    expect(names().sort()).toEqual(fixture.entries.map(entry => entry.name).sort());
+    expect(q('[data-find-indexing]')).not.toBeNull();
+    expect(q('[data-find-lines]')).toBeNull();
+    // the friend may still answer a second later, so nothing is marked "not saved" while the live read is out
+    expect(document.body.textContent).not.toContain('Not saved on this device');
+    const before = all('[data-find-row]').map(row => row.dataset.findRow);
+    live.resolve(okAttempt(fixture.browse));
+    await settle();
+    await wait(5);
+    expect(all('[data-find-row]').map(row => row.dataset.findRow)).toEqual(before);
+    expect(document.body.textContent).not.toContain('Not saved on this device');
+    expect(q('[data-find-indexing]')).toBeNull();
+  });
+
+  it('shows one row when the machine has the same item too, the machine’s row winning', async () => {
+    const skill = fixture.entries.find(entry => entry.kind === 'skill')!;
+    const { members } = fakeMembers({
+      list: async () => [sub('pub1', 'Studio')],
+      browse: async () => unreachable(),
+      savedBrowse: async () => savedBrowse(),
+    });
+    const read = await readSaved(members as never, { now: () => NOW });
+    const id = read.rows.find(row => row.item.name === skill.name)!.item.id;
+    await open(
+      () =>
+        page([
+          item(1, {
+            id,
+            name: skill.name,
+            installed: true,
+            list: { id: fixture.view.registryId, name: fixture.view.name, type: 'joined' },
+          }),
+        ]),
+      members,
+    );
+    expect(names().filter(name => name === skill.name)).toHaveLength(1);
+    expect(all('[data-find-row]').find(row => row.textContent?.includes(skill.name))?.textContent).toContain(
+      'Downloaded',
+    );
+  });
+
+  it('keeps the phone’s rows, and says why, when your own machine cannot be reached either', async () => {
+    const { members } = fakeMembers({
+      list: async () => [sub('pub1', 'Studio')],
+      browse: async () => unreachable(),
+      savedBrowse: async () => savedBrowse(),
+    });
+    await open(() => new DaemonCallError(0, 'carrier', 'closed', undefined, true), members);
+    expect(names().sort()).toEqual(fixture.entries.map(entry => entry.name).sort());
+    expect(q('[data-find-lines]')?.textContent).toContain('From the copies on this device');
+  });
+
+  it('shows no saved rows for a registry that was left, a locked one, or a copy that is no longer allowed', async () => {
+    const { members } = fakeMembers({
+      list: async () => [sub('gone', 'Left lab', 'refused'), sub('pub1', 'Studio')],
+      browse: async () => unreachable(),
+      savedBrowse: async given =>
+        (given as unknown as { daemonId: string }).daemonId === 'gone'
+          ? ({ kind: 'refused' } as never)
+          : (undefined as never),
+    });
+    const first = await readSaved(members as never, { now: () => NOW });
+    expect(first.rows).toEqual([]);
+    const read = await readLive(members as never, { now: () => NOW });
+    expect(read.rows).toEqual([]);
+  });
+
+  it('shows no saved rows when the saved read refuses or throws', async () => {
+    const { members } = fakeMembers({
+      list: async () => [sub('pub1', 'Studio')],
+      savedBrowse: async () => ({ kind: 'refused' }) as never,
+    });
+    expect((await readSaved(members as never, { now: () => NOW })).rows).toEqual([]);
+    expect(
+      (
+        await readSaved(
+          fakeMembers({
+            list: async () => {
+              throw new Error('x');
+            },
+          }).members as never,
+          { now: () => NOW },
+        )
+      ).rows,
+    ).toEqual([]);
+  });
+});
+
+describe('what a registry sends that cannot be shown', () => {
+  it('names a registry whose list did not verify, and cuts an item whose id is too long to keep', async () => {
+    const entry = fixture.entries[0]!;
+    const { members } = fakeMembers({
+      list: async () => [sub('pub1', 'Studio')],
+      browse: async () =>
+        okAttempt({
+          ...fixture.browse,
+          registries: [
+            { registryId: 'bad_registry', name: 'Bad list', revision: 1, problem: 'Its signature did not match.' },
+            {
+              ...fixture.view,
+              manifest: { ...fixture.view.manifest!, items: [{ ...entry, itemId: 'i'.repeat(600) }] },
+            },
+          ] as never,
+        }),
+    });
+    const read = await readLive(members as never, { now: () => NOW });
+    expect(read.rows).toEqual([]);
+    expect(read.lists.map(list => [list.name, list.state])).toEqual([
+      ['Bad list', 'failed'],
+      [fixture.view.name, 'ready'],
+    ]);
+    expect(read.lists[1]?.note).toBe('Only the first part of it is searched here.');
   });
 });
 

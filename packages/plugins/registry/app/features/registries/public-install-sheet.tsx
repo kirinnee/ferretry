@@ -98,7 +98,7 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
         setAddress(result.fetchedFrom);
         if (result.items.length === 1 && result.items[0]?.kind === 'mcp') setTarget({ scope: 'machine' });
       } catch (error) {
-        if (mine === generation.current) setFailure(installRefusal(error).sentence);
+        if (mine === generation.current) setFailure(installRefusal(error, true).sentence);
       } finally {
         if (mine === generation.current) setReading(false);
       }
@@ -366,7 +366,7 @@ function PublicReview({
           if (mine === serial.current) setSecrets(names);
         }
       } catch (error) {
-        if (mine === serial.current) setFailure(installRefusal(error));
+        if (mine === serial.current) setFailure(installRefusal(error, true));
       } finally {
         if (mine === serial.current) setBusy(false);
       }

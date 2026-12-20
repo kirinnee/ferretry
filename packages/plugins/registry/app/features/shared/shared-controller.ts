@@ -360,8 +360,16 @@ export class SharedController {
       }
       return { me, registries, ...(notice === undefined ? {} : { notice }) };
     });
-    if (attempt.kind !== 'failed' || attempt.problem.kind !== 'unreachable' || this.#ports.savedCopies === undefined)
-      return attempt;
+    if (attempt.kind !== 'failed' || attempt.problem.kind !== 'unreachable') return attempt;
+    return (await this.savedBrowse(subscription)) ?? attempt;
+  }
+
+  /**
+   * What the copies saved on this browser show of a publisher that cannot be reached: only registries this member may still
+   * see, each flagged `offline` with the copy's own age. `undefined` when nothing is saved and nothing needs saying.
+   */
+  async savedBrowse(subscription: MemberSubscription): Promise<Attempt<SharedBrowse> | undefined> {
+    if (this.#ports.savedCopies === undefined) return undefined;
     if (!(await this.#membership(subscription))) return { kind: 'refused' };
     const saved = await this.#ports.savedCopies.list(subscription.daemonId);
     if (!(await this.#membership(subscription))) return { kind: 'refused' };
@@ -370,7 +378,7 @@ export class SharedController {
       if (await this.#copyAllowed(subscription, copy.signed.manifest.registryId)) allowed.push(copy);
     if (allowed.length === 0)
       return saved.notice === undefined
-        ? attempt
+        ? undefined
         : { kind: 'failed', problem: { kind: 'unreachable', sentence: saved.notice } };
     return {
       kind: 'ok',
