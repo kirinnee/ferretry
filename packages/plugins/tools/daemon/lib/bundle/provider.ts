@@ -217,6 +217,11 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
           placeholders: bundlePlaceholders(bundle),
         },
         async apply({ bindings, provenance }) {
+          if (provenance.source !== 'registry')
+            throw new RegistryItemRefusal(
+              'registry_not_installable',
+              'A tool can only come from a signed registry item. Nothing was written.',
+            );
           const { publisher, registryId, itemId, digest } = provenance;
           const registry: Ownership = { publisher, registryId, itemId, digest };
           const secrets = mappedSecrets(bundle, bindings);
