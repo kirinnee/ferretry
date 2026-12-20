@@ -1,3 +1,4 @@
+import { readFileSync } from 'node:fs';
 import { expect, test } from 'bun:test';
 import { kiroLoginEnded, kiroScreen, kiroStartFailure } from '../../daemon/lib/screen.ts';
 
@@ -74,4 +75,109 @@ test('quoting is never a hint: prose, a quote, an echoed prompt, a partial or lo
   expect(kiroLoginEnded(far)).toBeUndefined();
   expect(kiroScreen.read({ visible: 'all good\n❯ hello' })).toEqual(UNKNOWN);
   expect(kiroScreen.read({ visible: `x\n${ENDED[0]}`, attributed: 'different' })).toEqual(UNKNOWN);
+});
+
+/**
+ * REAL frames of the signed-in kiro-cli 3.11.1 TUI, captured from `tmux capture-pane` in a private tmux server (120x40, a Google
+ * sign-in on the host, one tiny prompt: "reply with ok") on 2026-12-17. Only the work folder's path was replaced by a fake of the
+ * same length. `cursors.json` holds `#{cursor_x} #{cursor_y}` of each capture.
+ */
+const CURSORS = JSON.parse(
+  readFileSync(new URL('../fixtures/screens/cursors.json', import.meta.url), 'utf8'),
+) as Record<string, { x: number; y: number }>;
+const frame = (name: string) => ({
+  visible: readFileSync(new URL(`../fixtures/screens/${name}.txt`, import.meta.url), 'utf8'),
+  cursorX: CURSORS[name]?.x,
+  cursorY: CURSORS[name]?.y,
+});
+const IDLE = { working: false, atPrompt: true, composer: { text: '', placeholder: false, pasted: false } };
+const BUSY = { working: true, atPrompt: false, composer: null };
+
+test('a captured idle prompt is an empty composer at a prompt, not a placeholder to type over', () => {
+  expect(kiroScreen.read(frame('idle'))).toEqual(IDLE);
+});
+
+test('a captured finished reply (turn summary, then the idle prompt) is idle again', () => {
+  expect(kiroScreen.read(frame('finished'))).toEqual(IDLE);
+  expect(kiroScreen.read(frame('finished-rated'))).toEqual(IDLE);
+});
+
+test('a captured running turn is working with no composer to type into, with or without steer text typed over it', () => {
+  expect(kiroScreen.read(frame('working-hint'))).toEqual(BUSY);
+  expect(kiroScreen.read(frame('working-steer'))).toEqual(BUSY);
+});
+
+test('typed text, one line or several, is read back from the composer, never from a placeholder', () => {
+  expect(kiroScreen.read(frame('typed'))).toEqual({
+    ...IDLE,
+    composer: { text: 'reply with ok', placeholder: false, pasted: false },
+  });
+  expect(kiroScreen.read(frame('multiline'))).toEqual({
+    ...IDLE,
+    composer: { text: 'line one\nline two', placeholder: false, pasted: false },
+  });
+});
+
+test('a captured tool-approval menu is a dialog: not working, not at a prompt, and nothing is typed into it', () => {
+  expect(kiroScreen.read(frame('approval'))).toEqual({ working: false, atPrompt: false, composer: null });
+});
+
+test('a composer is read only where the cursor proves it: no cursor, a cursor off the row or text below it is unreadable', () => {
+  const typed = frame('typed');
+  expect(kiroScreen.read({ visible: typed.visible })).toEqual(UNKNOWN);
+  expect(kiroScreen.read({ ...typed, cursorX: 3 })).toEqual(UNKNOWN);
+  expect(kiroScreen.read({ ...typed, cursorX: 1 })).toEqual(UNKNOWN);
+  expect(kiroScreen.read({ ...typed, cursorY: 3 })).toEqual(UNKNOWN);
+  expect(kiroScreen.read({ ...typed, visible: `${typed.visible.trimEnd()}\nstray row below` })).toEqual(UNKNOWN);
+  const idle = frame('idle');
+  expect(kiroScreen.read({ ...idle, cursorX: 5 })).toEqual(UNKNOWN);
+});
+
+test('a frame that is not the captured layout is unreadable: no rule above the status row, or no prompt row under it', () => {
+  const idle = frame('idle');
+  expect(kiroScreen.read({ ...idle, visible: idle.visible.replace(/^─+$/mu, '') })).toEqual(UNKNOWN);
+  expect(kiroScreen.read({ ...idle, visible: idle.visible.replace('›  ask a question', '>  ask a question') })).toEqual(
+    UNKNOWN,
+  );
+  expect(kiroScreen.read({ ...idle, visible: idle.visible.replace(/^Default.*$/mu, 'Default') })).toEqual(UNKNOWN);
+  expect(
+    kiroScreen.read({ ...frame('typed'), visible: frame('typed').visible.replace('\n\n› reply', '\n› reply') }),
+  ).toEqual(UNKNOWN);
+});
+
+test('wide characters are bounded by the cursor, a blank continuation row is part of the text, an odd row is not', () => {
+  const base = frame('typed');
+  const wide = base.visible.replace('reply with ok', '日本語');
+  expect(kiroScreen.read({ ...base, visible: wide, cursorX: 8 })).toEqual({
+    ...IDLE,
+    composer: { text: '日本語', placeholder: false, pasted: false },
+  });
+  expect(kiroScreen.read({ ...base, visible: wide, cursorX: 40 })).toEqual(UNKNOWN);
+  const blank = base.visible.replace('› reply with ok\n', '› reply with ok\n\n');
+  expect(kiroScreen.read({ ...base, visible: blank, cursorX: 2, cursorY: 20 })).toEqual({
+    ...IDLE,
+    composer: { text: 'reply with ok', placeholder: false, pasted: false },
+  });
+  const odd = base.visible.replace('› reply with ok\n', '› reply with ok\nnot indented\n');
+  expect(kiroScreen.read({ ...base, visible: odd, cursorX: 12, cursorY: 20 })).toEqual(UNKNOWN);
+});
+
+test('the same words in the conversation above never make a signed-in frame a dialog or a signed-out one', () => {
+  const idle = frame('idle');
+  const quoted = idle.visible.replace(
+    'Approve for me',
+    'You are not logged in. Login now? Trust this workspace? Approve for me',
+  );
+  expect(kiroScreen.read({ ...idle, visible: quoted })).toEqual(IDLE);
+});
+
+test('a menu footer far above the prompt is history, and a menu with no composer under it is a dialog', () => {
+  const idle = frame('idle');
+  const old = `${' esc to close · ↑↓ to navigate · ↵ to select · Tab to edit\n'}${idle.visible}`;
+  expect(kiroScreen.read({ ...idle, visible: old, cursorY: (idle.cursorY ?? 0) + 1 })).toEqual(IDLE);
+  expect(kiroScreen.read({ visible: ' esc to close · ↑↓ to navigate · ↵ to select\n' })).toEqual({
+    working: false,
+    atPrompt: false,
+    composer: null,
+  });
 });
