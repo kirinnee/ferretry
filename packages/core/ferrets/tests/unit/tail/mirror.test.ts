@@ -224,6 +224,7 @@ describe('the tail mirror: linking', () => {
     let release!: (value: BusResult<unknown>) => void;
     const slow = fakePeer({ 'tails.resume': () => new Promise(resolve => (release = resolve)) });
     const waiting = mirror.link(slow.peer);
+    await turns();
     const log = logs({ oak: 1 });
     const fast = fakePeer({ 'tails.resume': resumed(heads([['oak', 1]])), 'tails.read': log.read });
     await mirror.link(fast.peer);
@@ -541,71 +542,328 @@ describe('the tail mirror: attach and detach', () => {
   });
 });
 
-describe('the tail mirror: a host that cannot mask yet', () => {
-  const heldBack: Answer = () =>
-    ({ ok: false, error: { code: 'refused', reason: 'masks-unavailable', sentence: 'no masks' } }) as never;
-  /** Lets every pause (a request's, then the re-attach's) run out, as many times as `rounds`. */
-  const waitOut = async (time: ReturnType<typeof make>['time'], rounds = 12): Promise<void> => {
-    for (let i = 0; i < rounds; i += 1) {
-      await turns();
-      await time.advance(4_000);
-    }
-    await turns();
-  };
+/** Lets `ms` of time pass a second at a time, with the loop turning in between: a retry chain needs both. */
+const passing = async (time: ReturnType<typeof make>['time'], ms: number): Promise<void> => {
+  for (let i = 0; i < ms / 1_000; i += 1) {
+    await time.advance(1_000);
+    await turns(2);
+  }
+};
 
-  test('an attach it holds back is asked again until it can, then the ferret is caught up from the log', async () => {
+describe('round 2: a read that fails is not an empty log (item 1)', () => {
+  test('a ferret the host could not read is named by the resume: link says false and the resume is asked again until it answers', async () => {
     const { mirror, time } = make();
-    let masks = false;
-    const log = logs({ oak: 2 });
+    const log = logs({ oak: 4 });
+    let down = true;
+    const host = fakePeer({
+      'tails.resume': () =>
+        okay({
+          boot: 'b',
+          ferrets: down ? [] : heads([['oak', 4]]),
+          unreadable: down ? ['oak'] : [],
+        }),
+      'tails.read': log.read,
+    });
+    expect(await mirror.link(host.peer)).toBe(false);
+    expect(host.calls.filter(call => call.method === 'tails.read')).toEqual([]);
+    down = false;
+    await time.advance(CATCH_UP_RETRY_MS);
+    await turns();
+    const heard = records(mirror);
+    await turns();
+    expect(heard).toEqual(['r1', 'r2', 'r3', 'r4']);
+  });
+
+  test('an attach the host refuses for an unreadable log is not "attached, empty": it returns nothing and is tried again', async () => {
+    const { mirror, time } = make();
+    const log = logs({ oak: 3 });
+    let down = true;
     const host = fakePeer({
       'tails.resume': resumed([]),
-      'tails.attach': () => (masks ? okay({ epoch: 1, seq: 2 }) : heldBack({})),
+      'tails.attach': () => (down ? fails('refused')(null) : okay({ epoch: 1, seq: 3 })),
       'tails.read': log.read,
     });
     await mirror.link(host.peer);
     const attaching = mirror.attach('oak', 'h', '/f');
-    await waitOut(time);
+    for (let i = 0; i < RPC_TRIES + 2; i += 1) {
+      await turns();
+      await time.advance(4_000);
+    }
     expect(await attaching).toBeUndefined();
-    const asked = host.calls.filter(call => call.method === 'tails.attach').length;
-    expect(asked).toBeGreaterThan(RPC_TRIES); // the held-back attach is asked again, not given up
-    expect(log.reads).toEqual([]);
-    masks = true;
-    await waitOut(time);
-    expect(log.reads.length).toBeGreaterThan(0);
+    down = false;
+    await passing(time, 60_000);
+    await turns();
+    const heard = records(mirror);
+    await turns();
+    expect(heard).toEqual(['r1', 'r2', 'r3']);
+  });
+});
+
+describe('round 2: an empty head is caught up (item 3)', () => {
+  test('a head with no rows (a checkpoint only) is caught up at once: nothing is read and link says true', async () => {
+    const { mirror, time } = make();
+    const host = fakePeer({
+      'tails.resume': resumed([{ ferretId: 'oak', epoch: 1, seq: 0, registers: '{}' }]),
+      'tails.read': () => okay({ records: [], gapBefore: false }),
+    });
+    expect(await mirror.link(host.peer)).toBe(true);
+    await passing(time, 60_000);
+    await turns();
+    expect(host.calls.filter(call => call.method === 'tails.read')).toEqual([]);
+  });
+
+  test('an attach that names an empty head reads nothing and is not retried', async () => {
+    const { mirror, time } = make();
+    const host = fakePeer({ 'tails.resume': resumed([]), 'tails.attach': () => okay({ epoch: 1, seq: 0 }) });
+    await mirror.link(host.peer);
+    expect(await mirror.attach('oak', 'h', '/f')).toEqual({ epoch: 1, seq: 0 });
+    await passing(time, 60_000);
+    await turns();
+    expect(host.calls.filter(call => call.method === 'tails.read')).toEqual([]);
+  });
+
+  test('a new epoch with no rows empties the window the old epoch filled, and the reader is told', async () => {
+    const { mirror } = make();
+    const log = logs({ oak: 3 });
+    const first = fakePeer({ 'tails.resume': resumed(heads([['oak', 3]])), 'tails.read': log.read });
+    await mirror.link(first.peer);
+    const heard = records(mirror);
+    await turns();
+    expect(heard).toEqual(['r1', 'r2', 'r3']);
+    mirror.unlink();
+    const second = fakePeer({ 'tails.resume': resumed(heads([['oak', 0]], 2)) });
+    expect(await mirror.link(second.peer)).toBe(true);
+    await turns();
+    expect(heard.slice(3)).toEqual(['reset']);
+    expect(second.calls.filter(call => call.method === 'tails.read')).toEqual([]);
+    const after = records(mirror);
+    await turns();
+    expect(after).toEqual([]);
+  });
+});
+
+describe('round 2: recovery does not give up (item 4)', () => {
+  test('a lost marker followed by failed resumes is asked again later, with a pause that grows to a cap, until the host answers', async () => {
+    const { mirror, time } = make();
+    const log = logs({ oak: 2 });
+    let up = true;
+    const host = fakePeer({
+      'tails.resume': () => (up ? okay({ boot: 'b', ferrets: heads([['oak', log.head.oak as number]]) }) : bad(null)),
+      'tails.read': log.read,
+    });
+    await mirror.link(host.peer);
+    const listener = host.opened[0]?.listener as (event: never) => void;
+    const resumes = (): number => host.calls.filter(call => call.method === 'tails.resume').length;
+    up = false;
+    log.head.oak = 5;
+    listener(item({ lost: true }));
+    await turns();
+    // Ten minutes of a host that does not answer: a few tries with a growing pause, never a busy loop.
+    for (let i = 0; i < 600; i += 1) {
+      await time.advance(1_000);
+      await turns(2);
+    }
+    expect(resumes()).toBeGreaterThan(RPC_TRIES * 2);
+    expect(resumes()).toBeLessThan(RPC_TRIES * 2 + 60);
+    up = true;
+    await passing(time, 60_000);
+    await turns();
+    const heard = records(mirror);
+    await turns();
+    expect(heard).toEqual(['r1', 'r2', 'r3', 'r4', 'r5']);
+  });
+
+  test('a first link whose resume is never answered is asked again, and stops when the link goes', async () => {
+    const { mirror, time } = make();
+    let up = false;
+    const log = logs({ oak: 1 });
+    const host = fakePeer({
+      'tails.resume': () => (up ? okay({ boot: 'b', ferrets: heads([['oak', 1]]) }) : bad(null)),
+      'tails.read': log.read,
+    });
+    expect(await mirror.link(host.peer)).toBe(false);
+    up = true;
+    await passing(time, 60_000);
+    await turns();
+    expect(records(mirror)).toEqual([]); // subscribing after the fact still reads the window
+    expect(log.reads).toHaveLength(1);
+    mirror.unlink();
+    const calls = host.calls.length;
+    up = false;
+    await passing(time, 600_000);
+    await turns();
+    expect(host.calls.length).toBe(calls);
+  });
+
+  test('a remembered attachment that failed every try is attached again later, and not after detach or unlink', async () => {
+    const { mirror, time } = make();
+    const log = logs({ oak: 2, elm: 1 });
+    let attachable = false;
+    const host = fakePeer({
+      'tails.resume': resumed([]),
+      'tails.attach': body =>
+        attachable
+          ? okay({ epoch: 1, seq: log.head[(body as { ferretId: string }).ferretId] as number })
+          : fails('busy')(body),
+      'tails.read': log.read,
+    });
+    await mirror.link(host.peer);
+    const settledTries = async (): Promise<void> => {
+      for (let i = 0; i < RPC_TRIES * 2; i += 1) {
+        await turns();
+        await time.advance(4_000);
+      }
+    };
+    const attaching = mirror.attach('oak', 'h', '/o');
+    const other = mirror.attach('elm', 'h', '/e');
+    await settledTries();
+    expect(await attaching).toBeUndefined();
+    expect(await other).toBeUndefined();
+    const attachCalls = (): number => host.calls.filter(call => call.method === 'tails.attach').length;
+    const letting = mirror.detach('elm'); // cancels elm's pending attempt
+    await passing(time, 5_000);
+    await letting;
+    const before = attachCalls();
+    attachable = true;
+    await passing(time, 60_000);
+    await turns();
+    expect(
+      host.calls
+        .filter(call => call.method === 'tails.attach')
+        .map(call => (call.body as { ferretId: string }).ferretId)
+        .slice(before),
+    ).toEqual(['oak']);
     const heard = records(mirror);
     await turns();
     expect(heard).toEqual(['r1', 'r2']);
-  });
 
-  test('a ferret held back on a return makes the link not whole and is asked again; it stops when the link goes or the ferret does', async () => {
-    const { mirror, time } = make();
-    await mirror.attach('oak', 'h', '/f');
-    await mirror.attach('elm', 'h', '/g');
-    const first = fakePeer({ 'tails.resume': resumed([]), 'tails.attach': heldBack });
-    const linking = mirror.link(first.peer);
-    await waitOut(time, 4);
-    expect(await linking).toBe(false);
-    await mirror.detach('elm');
-    const before = first.calls.filter(call => call.method === 'tails.attach').length;
+    attachable = false;
+    const pine = mirror.attach('pine', 'h', '/p');
+    await passing(time, 8_000);
+    await pine;
     mirror.unlink();
-    await waitOut(time, 6);
-    expect(first.calls.filter(call => call.method === 'tails.attach').length).toBe(before);
-    const second = fakePeer({ 'tails.resume': resumed([]), 'tails.attach': () => okay(null) });
-    expect(await mirror.link(second.peer)).toBe(true);
+    const quiet = host.calls.length;
+    attachable = true;
+    await passing(time, 600_000);
+    await turns();
+    expect(host.calls.length).toBe(quiet);
+  });
+});
+
+describe("round 2: one ferret's requests", () => {
+  test("a request that throws is that caller's failure only: the next request about the ferret still goes out", async () => {
+    const { mirror } = make();
+    let throwing = true;
+    const host = fakePeer({
+      'tails.resume': resumed([]),
+      'tails.attach': () => {
+        if (throwing) throw new Error('the bus is gone');
+        return okay(null);
+      },
+    });
+    await mirror.link(host.peer);
+    await expect(mirror.attach('oak', 'h', '/f')).rejects.toThrow('the bus is gone');
+    throwing = false;
+    expect(await mirror.attach('oak', 'h', '/f')).toBeNull();
+  });
+});
+
+describe('round 2: a snapshot that is stale is not applied (item 5)', () => {
+  const saved = (state: string, n: number, boot = 'b'): string =>
+    JSON.stringify({ turn: { version: { boot, n }, value: { state, since: '2026-12-19T00:00:00.000Z' } } });
+
+  test('a background resume that was answered before a detach does not bring the tail back', async () => {
+    const { mirror, registers } = make();
+    const log = logs({ oak: 2 });
+    let release!: (value: BusResult<unknown>) => void;
+    let slow = false;
+    const host = fakePeer({
+      'tails.resume': () =>
+        slow ? new Promise(resolve => (release = resolve)) : okay({ boot: 'b', ferrets: heads([['oak', 2]]) }),
+      'tails.read': log.read,
+    });
+    await mirror.link(host.peer);
+    const listener = host.opened[0]?.listener as (event: never) => void;
+    slow = true;
+    listener(item({ lost: true }));
+    await turns();
+    await mirror.detach('oak');
+    const before = registers.length;
+    release(okay({ boot: 'b', ferrets: [{ ferretId: 'oak', epoch: 1, seq: 2, registers: saved('working', 1) }] }));
+    await turns();
+    expect(mirror.registers('oak')).toBeUndefined();
+    expect(registers).toHaveLength(before);
+    await expect(
+      mirror.feed
+        .subscribe('oak' as FerretId, 'end')
+        [Symbol.asyncIterator]()
+        .next(),
+    ).rejects.toThrow();
+    // The host was still tailing it: the mirror says so again instead of keeping a tail nobody asked for.
+    expect(host.calls.filter(call => call.method === 'tails.detach')).toHaveLength(2);
   });
 
-  test('a ferret detached while its attach is held back is not asked for again', async () => {
-    const { mirror, time } = make();
-    const host = fakePeer({ 'tails.resume': resumed([]), 'tails.attach': heldBack });
+  test('a snapshot older than a register the mirror holds never takes it back; a newer one does', async () => {
+    const { mirror } = make();
+    const log = logs({ oak: 1 });
+    let snapshot = saved('working', 1);
+    const host = fakePeer({
+      'tails.resume': () => okay({ boot: 'b', ferrets: [{ ferretId: 'oak', epoch: 1, seq: 1, registers: snapshot }] }),
+      'tails.read': log.read,
+    });
     await mirror.link(host.peer);
-    const attaching = mirror.attach('oak', 'h', '/f');
-    await waitOut(time, 6);
-    await attaching;
-    await mirror.detach('oak');
-    await waitOut(time, 3); // a request already out finishes its own tries
-    const before = host.calls.filter(call => call.method === 'tails.attach').length;
-    await waitOut(time, 6);
-    expect(host.calls.filter(call => call.method === 'tails.attach').length).toBe(before);
+    expect(mirror.registers('oak')?.turn?.value.state).toBe('working');
+    host.events.get('tails.registers')?.({ ferretId: 'oak', registers: saved('idle', 2) });
+    expect(mirror.registers('oak')?.turn?.value.state).toBe('idle');
+    const listener = host.opened[0]?.listener as (event: never) => void;
+    listener(item({ lost: true })); // a background resume with the older snapshot
+    await turns();
+    expect(mirror.registers('oak')?.turn?.version.n).toBe(2);
+    expect(mirror.registers('oak')?.turn?.value.state).toBe('idle');
+    // An update of a start that is over is ignored too, and a newer count of this start is taken.
+    host.events.get('tails.registers')?.({ ferretId: 'oak', registers: saved('working', 9, 'old') });
+    expect(mirror.registers('oak')?.turn?.version.n).toBe(2);
+    snapshot = saved('working', 3);
+    listener(item({ lost: true }));
+    await turns();
+    expect(mirror.registers('oak')?.turn?.value).toMatchObject({ state: 'working' });
+    expect(mirror.registers('oak')?.turn?.version.n).toBe(3);
+  });
+
+  test('a register the host no longer has is dropped only when it was of another start', async () => {
+    const { mirror } = make();
+    const log = logs({ oak: 1 });
+    let snapshot = saved('working', 1, 'old');
+    const host = fakePeer({
+      'tails.resume': () => okay({ boot: 'b', ferrets: [{ ferretId: 'oak', epoch: 1, seq: 1, registers: snapshot }] }),
+      'tails.read': log.read,
+    });
+    await mirror.link(host.peer);
+    const listener = host.opened[0]?.listener as (event: never) => void;
+    snapshot = '{}';
+    listener(item({ lost: true }));
+    await turns();
+    expect(mirror.registers('oak')).toEqual({});
+  });
+
+  test('a link answered after it was replaced by the SAME peer is not applied', async () => {
+    const { mirror } = make();
+    let release!: (value: BusResult<unknown>) => void;
+    let first = true;
+    const host = fakePeer({
+      'tails.resume': () => {
+        if (!first) return okay({ boot: 'b', ferrets: [] });
+        first = false;
+        return new Promise(resolve => (release = resolve));
+      },
+    });
+    const waiting = mirror.link(host.peer);
+    await turns();
+    mirror.unlink();
+    expect(await mirror.link(host.peer)).toBe(true);
+    release(okay({ boot: 'b', ferrets: heads([['ghost', 1]]) }));
+    expect(await waiting).toBe(false);
+    expect(mirror.registers('ghost')).toBeUndefined();
   });
 });
 
@@ -615,19 +873,50 @@ describe('the tail mirror: the view', () => {
     expect(mirror.view('oak')).toBeUndefined();
     const log = logs({ oak: 2 });
     const host = fakePeer({
-      'tails.resume': resumed([]),
-      'tails.attach': () => okay({ epoch: 1, seq: 2 }),
+      'tails.resume': resumed(heads([['oak', 2]])),
       'tails.read': log.read,
     });
     await mirror.link(host.peer);
-    await mirror.attach('oak', 'h', '/f');
     const view = mirror.view('oak');
     expect(view?.all().map(record => record.recordId)).toEqual(['r1', 'r2']);
-    const heard: string[] = [];
-    const stop = view?.subscribe(event => heard.push(event.type === 'reset' ? 'reset' : event.record.recordId));
-    host.opened[0]?.listener(live('oak', 3));
+    expect(mirror.view('elm')).toBeUndefined();
+  });
+});
+
+describe('the tail mirror: the host loses its masks, and gets them back', () => {
+  test('a ferret refused for want of masks while a read fails is not "attached, empty": the link is not whole each time until both work, then it is caught up', async () => {
+    const { mirror, time } = make();
+    const log = logs({ oak: 2 });
+    let masks = false;
+    let readable = false;
+    const refused = () =>
+      ({ ok: false, error: { code: 'refused', reason: 'masks-unavailable', sentence: 'no masks' } }) as never;
+    await mirror.attach('elm', 'h', '/g');
+    const host = fakePeer({
+      'tails.resume': resumed(heads([['oak', 2]])),
+      'tails.attach': () => (masks ? okay(null) : refused()),
+      'tails.read': (body, options) => (readable ? log.read(body, options) : fails('failed')(body)),
+    });
+    const pass = async (rounds: number): Promise<void> => {
+      for (let i = 0; i < rounds; i += 1) {
+        await turns();
+        await time.advance(4_000);
+      }
+      await turns();
+    };
+    const linking = mirror.link(host.peer);
+    await pass(RPC_TRIES * 2);
+    expect(await linking).toBe(false);
+    let seen = records(mirror, 'oak');
     await turns();
-    expect(heard).toEqual(['r3']);
-    stop?.();
+    expect(seen).toEqual([]); // nothing is invented while the read fails
+    await pass(RPC_TRIES * 2);
+    expect(records(mirror, 'oak')).toEqual([]);
+    masks = true;
+    readable = true;
+    await pass(RPC_TRIES * 4);
+    seen = records(mirror, 'oak');
+    await turns();
+    expect(seen).toEqual(['r1', 'r2']);
   });
 });
