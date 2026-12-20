@@ -184,6 +184,14 @@ export default definePlugin({
         audit: read,
         guard: taskText,
       }),
+      route('GET /v1/board/work/join/:taskId', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
       ...taskRoute('GET /v1/board/tasks', {
         minimum: 'operator',
         caller: 'any',
@@ -404,6 +412,18 @@ export default definePlugin({
         summary: 'which ready units merge together in each train, and why a unit waits; it changes nothing',
         args: [],
         options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('board join', {
+        summary: 'preview how a shaped intent fits into the work graph; it changes nothing',
+        args: [{ name: 'id', help: 'the shaped intent task, like &F21' }],
+        options: [
+          { flag: '--json', help: 'print the daemon response as JSON' },
+          {
+            flag: '--replaces <ids>',
+            help: 'propose replacements as the verified lead or owner (comma-separated ids)',
+          },
+          { flag: '--reason <text>', help: 'why this intent replaces their goal' },
+        ],
       }),
       verb('board status', {
         summary: 'whether this project uses the board',

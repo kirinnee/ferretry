@@ -11,6 +11,7 @@ subject; the pages it links own their own facts.
 | `&F412` and `^A48` references   | [reference-standard.md](reference-standard.md) |
 | The agenda and its items        | [agenda.md](agenda.md)                         |
 | Who may call the board's routes | [grants.md](grants.md)                         |
+| Joining a shaped intent         | [work-join.md](work-join.md)                   |
 
 The skill every ferret gets for planning and splitting work is [planning-skill.md](planning-skill.md).
 

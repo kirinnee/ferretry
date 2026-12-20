@@ -35,6 +35,8 @@ import { workUnitsRoutes } from './routes/work-units.ts';
 import { WorkUnitsRead } from './lib/work/units-read.ts';
 import { workTrainsRoutes } from './routes/work-trains.ts';
 import { WorkTrainsRead } from './lib/work/trains-read.ts';
+import { workJoinRead } from './work-join-wiring.ts';
+import { workJoinRoutes } from './routes/work-join.ts';
 import { WORK_PLAN_INTERVAL_MS, WORK_PLAN_JOB } from './lib/work/plan-job.ts';
 import { ConversationMessages } from './adapters/messages.ts';
 import { boardTell, workPlanner } from './work-wiring.ts';
@@ -203,6 +205,15 @@ export default implementDaemon(manifest, {
       machineId: () => machineIdOf(kernel),
       now: () => kernel.clock.now() as string,
     });
+    const join = workJoinRead({
+      roundRoles: () => ctx.hooks.contributions(RoundRoles).map(contribution => contribution.item),
+      standing: (caller, task) => world.service.standing(caller, task),
+      store: world.store,
+      lanes: world.lanes,
+      machineId: () => machineIdOf(kernel),
+      running: async () => new Set((await ctx.needs.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
+      now: () => kernel.clock.now() as string,
+    });
 
     // ── jobs: the sweep, the gates' reconcile, the GitHub watch ─────────────────────────────────────────────────
     kernel.jobs.add({
@@ -283,6 +294,7 @@ export default implementDaemon(manifest, {
         ...workPlanRoutes(planner),
         ...workUnitsRoutes(units),
         ...workTrainsRoutes(trains),
+        ...workJoinRoutes(join),
       },
       tools: {
         task_progress: writeProgress,
