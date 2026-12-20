@@ -15,6 +15,7 @@ import { useCallback, useId, useMemo, useState } from 'react';
 import { useBrowserControl } from '../../hooks/use-browser-control.ts';
 import { useBrowserLogin } from '../../hooks/use-browser-login.ts';
 import type { DaemonBrowserLoginStore } from '../../lib/browser-login.ts';
+import { useBrowserPageClose } from './use-browser-page-close.tsx';
 import { browserPageForKey, useSessionBrowser } from './use-session-browser.ts';
 import { type BrowserDaemon, browserSessionScope, browserViewerSlot } from '../../lib/scope.ts';
 import { BrowserSurfaceList, browserPageLabel } from './browser-surface-list.tsx';
@@ -66,6 +67,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
   const activeId = showPage?.pageId ?? remoteBrowserPage(status)?.activePageId;
   const page = activeId === undefined ? undefined : browserPageForKey(status, activeId);
   const key = page === undefined ? undefined : (page.name ?? page.id);
+  const close = useBrowserPageClose(pages, candidate => control.driverFor(candidate.name ?? candidate.id));
   const workspace = useWorkspaceInstanceList(
     'browsers.browser',
     (status?.pages ?? [])
@@ -73,9 +75,12 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
       .map(candidate => ({ id: candidate.id, label: browserPageLabel(candidate) })),
     {
       select: pageId => setFocused({ request: owner?.nextRequest() ?? 0, pageId }),
+      // The tab's × is the page list's ✕: one ask, only when a ferret opened or drives the page. A declined ask or a
+      // refused close returns false, so the tab and the page both stay.
       close: async id => {
-        const result = await pages.act({ action: 'close-page', pageId: id });
-        if (result === null) throw new Error('Could not close the browser page. Try again.');
+        const candidate = status?.pages.find(item => item.id === id);
+        if (candidate === undefined) return;
+        return await close.requestClose(candidate);
       },
     },
     status !== null,
@@ -112,7 +117,9 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
             workspace !== null ? null : (
               <BrowserSurfaceList
                 driverFor={candidate => control.driverFor(candidate.name ?? candidate.id)}
-                onClosePage={candidate => void pages.act({ action: 'close-page', pageId: candidate.id })}
+                endedPages={pages.ended}
+                onClearEnded={candidate => pages.clearEnded(candidate.id)}
+                onClosePage={candidate => void close.requestClose(candidate)}
                 onNewPage={newPage}
                 onOpenPage={candidate => pages.activatePage(candidate.id)}
                 status={status}
@@ -128,6 +135,7 @@ export function BrowserPanel({ daemon, sessionId, dependencies, loginStore, inte
         {...(login.close === undefined ? {} : { onCloseLoginWindow: login.close })}
         {...(login.confirm === undefined ? {} : { onConfirmLoginWindow: login.confirm })}
       />
+      {close.element}
       {control.failure === null ? null : (
         <p role="status" className="m-0 px-panel py-1 text-meta text-err" data-browser-control-failure="">
           {control.failure}

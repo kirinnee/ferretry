@@ -91,7 +91,11 @@ const vaultStandIn = implementDaemon(
     kinds: [],
     provides: { secretResolver: SecretResolverPort },
   }),
-  { build: () => ({ provides: { secretResolver: { resolve: async (name: string) => VAULT[name] } } }) },
+  {
+    build: () => ({
+      provides: { secretResolver: { resolve: async (name: string) => VAULT[name], mayGoTo: () => undefined } },
+    }),
+  },
 );
 
 /**

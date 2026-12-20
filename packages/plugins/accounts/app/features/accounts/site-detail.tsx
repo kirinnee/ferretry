@@ -13,6 +13,7 @@ import {
   type LoginMethodKind,
   observedWords,
   type SignInSummary,
+  stepWords,
 } from '../../../contract/routes/index.ts';
 import { Check, Pencil, Plus, Trash2, X } from '../../shell.tsx';
 import { type ReactNode, useState } from 'react';
@@ -306,6 +307,16 @@ function RecipeTab({ signIn, ops, busy, error, rules }: SiteDetailProps): ReactN
                   </p>
                 ) : (
                   <RecipeDiff base={proposal.base} recipe={proposal.recipe} />
+                )}
+                {proposal.steps === undefined ? null : (
+                  <p className="m-0 min-w-0 break-words text-cell text-fg" data-accounts-proposal-steps="">
+                    Approving records these steps: {proposal.steps.map(stepWords).join(' → ')}
+                  </p>
+                )}
+                {proposal.hosts === undefined ? null : (
+                  <p className="m-0 min-w-0 break-words text-cell text-fg" data-accounts-proposal-hosts="">
+                    Approving binds it to exactly: {proposal.hosts.join(', ')}
+                  </p>
                 )}
                 <div className="flex flex-wrap gap-2">
                   {proposal.unreadable === true ? null : (

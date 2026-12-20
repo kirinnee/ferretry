@@ -48,7 +48,7 @@ The wire body is `AgentToolCallSchema` (`packages/protocol/src/lib/agent-tools.t
 (`fy browser page open <name> [url] --incognito`; `fy terminal open <name> --ask [message]`;
 `fy terminal ask <name> [message]`).
 
-A single value at a prompt (a password, passphrase, one-time or 2FA code) is `terminal.request_input`, not `terminal.ask_owner`: the owner types it on an input (or `fy input answer`), and the agent never receives it ([input-requests.md](input-requests.md)). A one-time code is sensitivity `code`: the ferret may see it, and may instead read it from an inbox it has and type it itself, only on the page of the sign-in it is for ([one-time codes](input-requests.md#one-time-codes-code)). `fy input ls|answer|cancel` is the owner's command and refuses to run inside a ferret.
+A single value at a prompt (a password, passphrase, one-time or 2FA code) is `terminal.request_input`, not `terminal.ask_owner`: the owner types it on an input (or `fy input answer`), and the agent never receives it ([input-requests.md](input-requests.md)). A one-time code is sensitivity `code`: the owner types it for you and Ferretry holds it out of everything you read (the input says so only where Ferretry proved the reader), and you may instead read it from an inbox you have and type it yourself, only on the page of the sign-in it is for ([one-time codes](input-requests.md#one-time-codes-code)). `fy input ls|answer|cancel` is the owner's command and refuses to run inside a ferret.
 
 **After merge (M2), not callable on 5.0 yet:** a value the agent must move but not see (a token it just minted, a key a command prints) is `secure.copy`: the daemon captures it as `sealed:<name>`, masks it everywhere it scrubs text, and the agent learns only its source, length and expiry. `secure.list` shows the session's copies and `secure.discard` lets go of one. Pasting a copy is an owner-approved input request ([secure-copy.md](secure-copy.md)).
 
@@ -361,13 +361,34 @@ refused, whatever `--as-owner` says: these routes are the owner's.
 reads Ferretry's own files." Every ferret can read Ferretry's own state-home files. Design and rules:
 [secure-copy.md](secure-copy.md#sign-in-plans).
 
+## Sign in: `sign_in`
+
+`sign_in({ site } | { tool }, words?)` signs a ferret in to a site or a tool by NAME ([the design](input-requests.md#the-sign_in-tool)).
+You never name a username or a password and never get one back; a field you were not given (a `username`, a `password`, a `code`)
+is refused. `words` ("work") only choose among the accounts the owner left on for ferrets, never override the owner's own default for
+the place, and are matched on an account's label, never its username. The answer is one of:
+
+- `signed-in`: the account's label and the browser profile it is signed in under;
+- `waiting`: a request id. The owner has one request to answer; call `sign_in` again after they answer;
+- `stopped`: the login, the step (`call`, `limit`, `account`, `switch`, `chain`, `request`, `run`) and why, in a sentence you can act on.
+
+**Device codes:** `sign_in({ tool: "aws", terminal: "dev" })` (also gcloud, az, gh) after you start the program in terminal `dev`: the owner's
+phone approves; you get `waiting` with a request id and **never see the code** ([how](input-requests.md#device-codes-for-any-terminal-program)).
+Read the terminal for the program's own result; `signed-in` is not said for a terminal tool.
+
+10 calls an hour per ferret. When the owner has allowed the sign-in, **the machine signs in itself, in a window of its own in the same browser
+profile**: it never touches your page and never types into it, and `signed-in` is said only once it has confirmed it. Your own window then sees
+the site signed in. Anything it cannot do is `stopped` at `run`; a tool (`sudo`) is always `stopped`: sign in at its own prompt as before.
+
 ## Suggesting a standing rule
 
 > **Not available on 5.0 yet: after merge (M2, [`rebuild/after-merge.json`](rebuild/after-merge.json)).**
 > `account_propose` is not declared by the Accounts plugin, so a ferret cannot call it today; the owner makes standing
 > rules from the app or `fy`. This section is the design it will be built to.
 
-`account_propose` takes `preapprove: true` (and `recipe` is then optional) to ask the owner to consider a
+`account_propose` takes `hosts` (exact origins like `https://accounts.google.com`) to bind the recipe to the hosts its steps may
+run on; a host the recipe is not bound to is held for the owner even where the sign-in applies recipes at once
+([recipe hosts](input-requests.md#login-recipes-how-it-signs-in-and-what-the-daemon-saw)). It also takes `preapprove: true` (and `recipe` is then optional) to ask the owner to consider a
 [standing sign-in rule](secrets.md#standing-sign-in-rules) for one sign-in. It is a **suggestion and nothing more**:
 
 - **It holds no rule, stage or proof.** The suggestion is a line in the daemon's memory and an input on the owner's
@@ -439,6 +460,9 @@ call.
   throwaway browser context — its own cookies and storage, nothing shared with the profile or with
   any other page — discarded when the page closes or its session ends. Pages and events carry
   `incognito: true`.
+- **Secure mode** (`fy start --secure-browser`) makes that the ferret's only way to browse: see
+  [Secure mode](browser-mode.md#secure-mode-a-fresh-profile-every-time). It is the way to give a ferret none of the
+  profile's sign-ins.
 - **Every page belongs to the session that opened it**, opens in its own window, and is listed to and
   actable by that session alone; a popup belongs to its opener's session. Chrome renders and streams
   a tab only while it is visible in its window, which is why each page gets its own window — and a
