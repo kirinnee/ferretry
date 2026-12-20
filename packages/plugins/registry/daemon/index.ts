@@ -17,6 +17,7 @@ import {
   installsDamage,
 } from './adapters/state.ts';
 import { itemProviders } from './adapters/items.ts';
+import { FIND_INDEX_WORKER_URL } from './adapters/find/index-client.ts';
 import { APP_ORIGIN, DIRECTORY_ORIGIN, connectionFacts, type RegistryKernel } from './adapters/host-facts.ts';
 import { toBase64Url } from './lib/relay-wire/index.ts';
 import { WebCryptoSessionCrypto } from './adapters/web-crypto.ts';
@@ -59,6 +60,8 @@ import type { DocumentDamage } from './adapters/state.ts';
 
 /** Composition moved from today's daemon/bin/fyd.ts registry block; all IO is through declared ports. */
 export default implementDaemon(manifest, {
+  // Find's index thread: `fyd --check` starts and stops it, so a binary that did not carry it is seen at once.
+  workers: { 'find-index': FIND_INDEX_WORKER_URL },
   build(ctx) {
     const kernel = ctx.kernel as RegistryKernel;
     const now = () => kernel.clock.nowMs();
