@@ -9,6 +9,11 @@ export interface CompiledAccess {
   readonly routes: ReadonlySet<string>;
   readonly sockets: ReadonlySet<string>;
   readonly events: ReadonlyMap<string, EventDef>;
+  /**
+   * Which revision of the plugin this authority was compiled for (its listed version and half hash). A frame is bound to
+   * the revision it was admitted under: when the list names another, the frame is refused, never moved onto it.
+   */
+  readonly revision?: string;
 }
 
 /**
@@ -29,6 +34,7 @@ export function compiledAccess(
   if (known.length !== owners.size) return undefined;
   return {
     client,
+    revision: `${listed.version}\u0000${listed.client?.hash ?? ''}`,
     routes: new Set(known.flatMap(entry => (entry.manifest.actions?.routes ?? []).map(route => route.key))),
     sockets: new Set(known.flatMap(entry => (entry.manifest.actions?.sockets ?? []).map(socket => socket.key))),
     events: new Map(
