@@ -1276,16 +1276,17 @@ Creating, resuming, renewing or widening a rule is a **stage** and a **commit**.
 
 ### What can have a rule
 
-A rule can only be made for a **password sign-in the owner signed in to by hand from a paired device, at least twice
-in a row**: on a page, with the page moving on; in a terminal, into sudo, su or doas the kernel proved. Otherwise the
-stage answers `409` with the reason:
+A **page** rule can be made for any password sign-in on the web (W1-12c: it needs no hand sign-ins; the first automatic fill of
+each form asks once, on a picture: [input-requests.md](input-requests.md#the-account-switch)). A
+**terminal** rule needs a **password sign-in the owner signed in to by hand from a paired device, at least twice in a row**,
+into sudo, su or doas the kernel proved. Otherwise the stage answers `409` with the reason:
 
 | Reason             | When                                                                                           |
 | ------------------ | ---------------------------------------------------------------------------------------------- |
 | `tool_not_covered` | A terminal sign-in for any program but sudo, su or doas (ssh, npm, …): no rule ever covers it. |
 | `via_provider`     | The sign-in goes through another account ("via Google").                                       |
 | `not_password`     | The sign-in does not use a password.                                                           |
-| `no_history`       | "Sign in yourself twice from the app first".                                                   |
+| `no_history`       | A terminal sign-in only: "Sign in yourself twice from the app first".                          |
 | `passkey_required` | No passkey has been added on a paired device yet.                                              |
 | `no_code_key`      | The code was ticked, but no 2FA key on the account has a seed Ferretry holds.                  |
 | `terminal_off`     | sudo, su or doas, on a machine that does not offer terminal rules.                             |

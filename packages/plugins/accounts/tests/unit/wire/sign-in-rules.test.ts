@@ -371,9 +371,9 @@ describe('standing sign-in rules: the wire', () => {
         value: body({ fields: ['totp'], pins: { ...pins, factor: FACTOR } }),
       },
       {
-        name: 'no identity: a rule never pins a new form',
+        name: 'a terminal rule with no identity: root keeps the owner’s own sign-in',
         schema: SignInRuleBodySchema,
-        value: body({ pins: { ...pins, identities: [] } }),
+        value: sudoBody({ pins: { ...pins, username: 'kirin', placeKeys: ['sudo@kirin-box'], identities: [] } }),
       },
       {
         name: 'an identity twice',

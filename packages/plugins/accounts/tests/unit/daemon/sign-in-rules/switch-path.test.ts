@@ -154,13 +154,40 @@ describe('the switch turns on ONE page rule, built by the daemon, with ONE passk
     should(view.totp).be.true();
   });
 
-  it('should keep "sign in by hand twice first" until the picture card ships: an untapped sign-in is not offered', async () => {
+  it('should need no hand sign-ins (W1-12c): an untapped sign-in is offered, its rule pins no form, and its first form asks', async () => {
     const base = withHistory();
     const w = await world({
       listing: { ...base, signIns: base.signIns.map(each => (each.id === GITHUB ? signIn({ observed: [] }) : each)) },
     });
-    const refused = await w.service.stageForAccount(deviceOwner(), ACCOUNT).catch((error: unknown) => error);
-    should(refused).be.instanceOf(SignInRuleError);
+    const { staged } = await turnedOn(w);
+    should(w.store.document?.rules[0]?.body.pins.identities).eql([]);
+    should(staged.fields).eql(['username', 'password']);
+    const { source } = sourceOf(w);
+    should(verdict(w, source)).equal('form-unseen');
+  });
+
+  it('should fill the first form once the owner said yes to its picture, and never ask about it again (W1-12c)', async () => {
+    const base = withHistory();
+    const yes = (shown: string[]) => ({
+      ...base,
+      signIns: base.signIns.map(each =>
+        each.id === GITHUB
+          ? signIn({
+              observed: [
+                { at: HOST, surface: 'page', identity: '1111111111111111', since: '2026-12-01T00:00:00.000Z', shown },
+              ],
+            })
+          : each,
+      ),
+    });
+    const w = await world({ listing: yes([]) });
+    await turnedOn(w);
+    const { source } = sourceOf(w);
+    should(verdict(w, source)).equal('form-unseen');
+    // The daemon keeps the form as seen beside the sign-in's facts; the rule's signed bytes are untouched.
+    w.state.listing = yes([FORM]) as never;
+    should(verdict(w, source)).equal('filled');
+    should(verdict(w, source)).equal('filled');
   });
 
   it('should refuse an account with no website sign-in, one with two, and a rule already in force', async () => {
@@ -221,7 +248,9 @@ describe('the pins: the account, the exact host, the projects, the form (switch 
       ...page(),
       fields: [field('user'), { ...field('pass'), field: { tag: 'input', type: 'password', name: 'new-password' } }],
     } as PageFacts;
-    should(verdict(w, source, { facts: other })).equal('form-changed');
+    // A rule asks once on the picture instead of suspending (W1-12c): the rule stays in force.
+    should(verdict(w, source, { facts: other })).equal('form-unseen');
+    should(source.of(SESSION)).have.length(1);
   });
 
   it('should cover every ferret, or only the sessions stamped with one project when the scope says so', async () => {
