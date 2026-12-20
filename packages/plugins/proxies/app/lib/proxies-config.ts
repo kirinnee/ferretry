@@ -124,27 +124,6 @@ export async function browserProxyAddress(client: CallClient): Promise<string | 
   return isRecord(proxy) && typeof proxy.url === 'string' ? proxy.url : undefined;
 }
 
-const SECRET_REF = /\$\{secret:(PROXY_[A-Z0-9_]+)\}/gu;
-const refsIn = (value: unknown): string[] =>
-  [...JSON.stringify(value ?? '').matchAll(SECRET_REF)].map(one => one[1] as string);
-
-/** The secrets one pool entry names in its own configuration (not names derived from the pool name). */
-export function secretRefsOf(text: string, name: string): readonly string[] {
-  const pool = rawOf(text).pool;
-  return [...new Set(refsIn(isRecord(pool) ? pool[name] : undefined))];
-}
-
-/** Every secret any pool entry names, so a shared one is never taken from an entry that still uses it. */
-export function referencedSecrets(text: string): ReadonlySet<string> {
-  const pool = rawOf(text).pool;
-  return new Set(refsIn(pool));
-}
-
-/** The text of `proxies.yaml` as it is now. */
-export async function readProxiesText(client: CallClient): Promise<string> {
-  return FileView.parse(await client.call('GET /v1/config/file', { query: { path: FILE } })).text;
-}
-
 export type RouteWords = { readonly tone: 'ok' | 'warn' | 'pend'; readonly words: string };
 
 /** What the machine's route is right now, in the words of the design page. */

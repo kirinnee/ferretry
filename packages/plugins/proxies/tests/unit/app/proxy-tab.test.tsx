@@ -31,19 +31,12 @@ interface Script {
   readonly secretFails?: boolean;
   readonly staleOnce?: boolean;
   readonly browserText?: string;
-  /** The text of proxies.yaml before the first write (default: one plain entry). */
-  readonly yaml?: string;
-  /** The text after a write has landed (default: the same). */
-  readonly yamlAfter?: string;
-  /** Every delete of a secret fails with this sentence. */
-  readonly deleteFails?: string;
 }
 
 const tab = async (script: Script = {}) => {
   let state: 'ok' | 'pending' = 'ok';
   let etag = 'e1';
   let staled = false;
-  let written = false;
   const recorded = recordingClient((route, init) => {
     if (route === 'GET /v1/proxies')
       return {
@@ -55,12 +48,7 @@ const tab = async (script: Script = {}) => {
       return {
         path,
         exists: true,
-        text:
-          path === 'browsers.yaml'
-            ? (script.browserText ?? '')
-            : written
-              ? (script.yamlAfter ?? script.yaml ?? YAML)
-              : (script.yaml ?? YAML),
+        text: path === 'browsers.yaml' ? (script.browserText ?? '') : YAML,
         etag,
         state,
       };
@@ -72,7 +60,6 @@ const tab = async (script: Script = {}) => {
         etag = 'e1+'; // another editor wrote first
       }
       if (sent !== etag) return new Error('the proxy file changed since it was read');
-      written = true;
       etag = `${etag}+`; // a write, held or not, changes the file on disk
       if (script.put !== undefined && (script.put as { outcome: string }).outcome === 'pending') state = 'pending';
       return script.put ?? { path: 'proxies.yaml', etag: 'e2', outcome: 'applied' };
@@ -82,8 +69,7 @@ const tab = async (script: Script = {}) => {
     if (route === 'GET /v1/grants') return OPEN;
     if (route === 'POST /v1/secrets')
       return script.secretFails === true ? new Error('The secret store is locked.') : { ok: true };
-    if (route === 'DELETE /v1/secrets/:name')
-      return script.deleteFails === undefined ? { ok: true } : new Error(script.deleteFails);
+    if (route === 'DELETE /v1/secrets/:name') return { ok: true };
     return new Error(`no route ${route}`);
   });
   const view = await mount(<ProxyTab client={recorded.client} />);
@@ -253,87 +239,6 @@ describe('Settings › Proxy', () => {
       'did not save: The secret store is locked.',
     );
     await view.unmount();
-  });
-
-  describe('removing a proxy', () => {
-    const SIGNED = (extra = '') =>
-      'pool:\n  us1:\n    url: http://us1.example:8080\n    username: ' +
-      ref('PROXY_A_USER') +
-      '\n    password: ' +
-      ref('PROXY_A_PASS') +
-      '\n' +
-      extra;
-    const deletes = (calls: readonly { route: string; params?: { name: string } }[]) =>
-      calls.filter(call => call.route === 'DELETE /v1/secrets/:name').map(call => call.params?.name);
-
-    it('deletes the secrets the entry itself names (not names derived from the pool name), once nothing else names them', async () => {
-      const { calls, view } = await tab({ pool: poolOf(['us1'], ['us1']), yaml: SIGNED(), yamlAfter: 'pool: {}\n' });
-      await click(q(view.container, '[data-proxy-remove="us1"]'), 'remove');
-      expect(deletes(calls)).toEqual(['PROXY_A_USER', 'PROXY_A_PASS']);
-      await view.unmount();
-    });
-
-    it('keeps a secret another entry still names, and the derived-name secrets of other entries', async () => {
-      const other =
-        '  eu1:\n    url: http://eu1.example:8080\n    username: ' +
-        ref('PROXY_A_USER') +
-        '\n    password: ' +
-        ref('PROXY_EU1_PASS') +
-        '\n';
-      const { calls, view } = await tab({
-        pool: poolOf(['us1', 'eu1'], ['us1']),
-        yaml: SIGNED(other),
-        yamlAfter: 'pool:\n' + other,
-      });
-      await click(q(view.container, '[data-proxy-remove="us1"]'), 'remove');
-      expect(deletes(calls)).toEqual(['PROXY_A_PASS']);
-      await view.unmount();
-    });
-
-    it('a plain proxy touches no secret; a refused removal touches none either', async () => {
-      const plain = await tab();
-      await click(q(plain.view.container, '[data-proxy-remove="eu1"]'), 'remove');
-      expect(deletes(plain.calls)).toEqual([]);
-      await plain.view.unmount();
-      const refused = await tab({
-        pool: poolOf(['us1'], ['us1']),
-        yaml: SIGNED(),
-        put: new Error('held by another edit') as never,
-      });
-      await click(q(refused.view.container, '[data-proxy-remove="us1"]'), 'remove');
-      expect(deletes(refused.calls)).toEqual([]);
-      expect(q(refused.view.container, '[data-setup-note="proxy-remove-refusal"]')?.textContent).toContain('held by');
-      await refused.view.unmount();
-    });
-
-    it('says why a delete failed (but not an already-absent secret) and lets the owner try again', async () => {
-      const { calls, view } = await tab({
-        pool: poolOf(['us1'], ['us1']),
-        yaml: SIGNED(),
-        yamlAfter: 'pool: {}\n',
-        deleteFails: 'The secret store is locked.',
-      });
-      await click(q(view.container, '[data-proxy-remove="us1"]'), 'remove');
-      expect(q(view.container, '[data-setup-note="proxy-cleanup"]')?.textContent).toContain(
-        'The secret store is locked.',
-      );
-      const before = deletes(calls).length;
-      await click(q(view.container, '[data-proxy-cleanup-retry]'), 'try again');
-      expect(deletes(calls).length).toBeGreaterThan(before);
-      await view.unmount();
-    });
-
-    it('treats a secret that is already gone as done', async () => {
-      const { view } = await tab({
-        pool: poolOf(['us1'], ['us1']),
-        yaml: SIGNED(),
-        yamlAfter: 'pool: {}\n',
-        deleteFails: 'no secret named PROXY_A_USER',
-      });
-      await click(q(view.container, '[data-proxy-remove="us1"]'), 'remove');
-      expect(q(view.container, '[data-setup-note="proxy-cleanup"]')).toBeNull();
-      await view.unmount();
-    });
   });
 
   it('draws the Proxy down status in the warn colour, and the Stop | Direct choice hugs its labels', async () => {

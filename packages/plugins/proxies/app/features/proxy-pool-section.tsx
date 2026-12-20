@@ -8,12 +8,8 @@ import {
   type ProxiesChange,
   type ProxiesDocument,
   putSecret,
-  readProxiesText,
   reasonOf,
-  referencedSecrets,
-  removeSecret,
   secretNamesFor,
-  secretRefsOf,
 } from '../lib/proxies-config.ts';
 import { type Outcome, OutcomeNotes } from './outcome.tsx';
 
@@ -47,8 +43,6 @@ export function ProxyPoolSection({
   const [outcome, setOutcome] = useState<Outcome | null>(null);
   const [copyNote, setCopyNote] = useState<string | null>(null);
   const [removed, setRemoved] = useState<string | null>(null);
-  /** Stored sign-in secrets of a removed proxy that could not all be deleted, and why: the owner may try again. */
-  const [left, setLeft] = useState<{ readonly names: readonly string[]; readonly sentence: string } | null>(null);
   const taken = new Set(document.status.pool.map(one => one.name));
   const half = user.filled !== pass.filled;
   const problem = addProblem(name, url, taken, half);
@@ -86,33 +80,9 @@ export function ProxyPoolSection({
     }
   };
 
-  /**
-   * Deletes stored sign-in secrets a removed proxy named in its own entry, but only those no other entry names now
-   * (read again at this moment). A secret that is already gone is not a failure; any other failure is said and can be retried.
-   */
-  const cleanUp = async (names: readonly string[]): Promise<void> => {
-    try {
-      const keep = referencedSecrets(await readProxiesText(client));
-      const failed: string[] = [];
-      let why = '';
-      for (const each of names.filter(one => !keep.has(one)))
-        await removeSecret(client, each).catch((caught: unknown) => {
-          if (/no secret named|unknown_secret/iu.test(reasonOf(caught))) return;
-          failed.push(each);
-          why = reasonOf(caught);
-        });
-      setLeft(failed.length === 0 ? null : { names: failed, sentence: why });
-    } catch (caught) {
-      setLeft({ names, sentence: reasonOf(caught) });
-    }
-  };
-
   const removeProxy = async (proxy: string): Promise<void> => {
-    const own = secretRefsOf(document.text, proxy);
     const result = await save({ remove: proxy });
-    if (result.kind === 'refused') return setRemoved(result.sentence);
-    setRemoved(null);
-    if (result.kind === 'saved' && own.length > 0) await cleanUp(own);
+    setRemoved(result.kind === 'refused' ? result.sentence : null);
   };
 
   const copyFromBrowser = (): void => {
@@ -174,20 +144,6 @@ export function ProxyPoolSection({
             </li>
           ))}
         </ul>
-      )}
-      {left === null ? null : (
-        <SetupNote live tone="warn" name="proxy-cleanup">
-          The proxy was removed, but its stored sign-in could not all be deleted: {left.sentence}
-          <Button
-            type="button"
-            size="sm"
-            className="w-fit"
-            data-proxy-cleanup-retry=""
-            onClick={() => void cleanUp(left.names)}
-          >
-            Try again
-          </Button>
-        </SetupNote>
       )}
       {removed === null ? null : (
         <SetupNote live tone="warn" name="proxy-remove-refusal">
