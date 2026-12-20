@@ -12,8 +12,9 @@ import { registry } from '../../../src/generated/commands.ts';
  * The rows are read the way a harness reads them: the mcp plugin's real cli half is built and asked `tools/list` over the
  * standard input it is handed.
  */
-const everyManifest = [registry.kernel, ...registry.plugins];
-const everyDeclared = everyManifest.flatMap(entry => entry.manifest.actions?.agentTools ?? []);
+// The manifests themselves, not the facts: a tool’s zod input is read below, and the facts carry only its name and caller.
+const everyManifest = await Promise.all([registry.kernel, ...registry.plugins].map(entry => entry.manifest()));
+const everyDeclared = everyManifest.flatMap(manifest => manifest.actions?.agentTools ?? []);
 
 /**
  * Agent tools only `fy mcp serve`'s own channel pump calls, as the session (docs/claude-channel.md): declared so the daemon
@@ -55,7 +56,7 @@ async function listedRows(): Promise<readonly Row[]> {
   const out: string[] = [];
   const request = `${JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' })}\n`;
   const context = {
-    manifest: mcp.manifest,
+    manifest: await mcp.manifest(),
     client: { call: async () => undefined, subscribe: () => () => undefined },
     io: { out: (text: string) => out.push(text), err: () => undefined, isTty: false },
     stdin: () =>
