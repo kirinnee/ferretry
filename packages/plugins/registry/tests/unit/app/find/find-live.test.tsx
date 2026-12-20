@@ -205,6 +205,33 @@ describe('the registries this browser has joined, in Find', () => {
   });
 });
 
+describe('the bounds on what is read', () => {
+  it('says what was cut on every registry that lost rows, and on no other', async () => {
+    const entry = fixture.entries[0]!;
+    const views = Array.from({ length: 26 }, (_, registry) => ({
+      ...fixture.view,
+      registryId: `cat_${String(registry).padStart(22, 'r')}`,
+      name: `Registry ${String(registry)}`,
+      manifest: {
+        ...fixture.view.manifest!,
+        items: Array.from({ length: 200 }, (_, n) => ({
+          ...entry,
+          itemId: `itm_${String(registry * 200 + n).padStart(22, 'i')}`,
+          name: `item-${String(registry)}-${String(n)}`,
+        })),
+      },
+    }));
+    const { members } = fakeMembers({
+      list: async () => [sub('pub1', 'Studio')],
+      browse: async () => okAttempt({ ...fixture.browse, registries: views as never }),
+    });
+    const read = await readLive(members as never, { now: () => NOW });
+    expect(read.rows).toHaveLength(5_000);
+    const noted = read.lists.filter(list => list.note !== undefined).map(list => list.name);
+    expect(noted).toEqual(['Registry 25']);
+  });
+});
+
 describe('mergeFind keeps the index’s order', () => {
   it('holds back a live row that sorts after the last page shown until more pages arrive', async () => {
     const read = await readLive(joined().members as never, { now: () => NOW });

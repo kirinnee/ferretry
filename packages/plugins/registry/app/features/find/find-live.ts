@@ -244,20 +244,17 @@ export async function readLive(
 function capLive(read: LiveRead): LiveRead {
   let bytes = 0;
   const rows: LiveRow[] = [];
+  const cut = new Set<string>();
   for (const row of read.rows) {
     bytes += byteLength(row.item.name, row.item.summary, row.item.version);
-    if (rows.length >= LIVE_MAX_ROWS || bytes > LIVE_MAX_BYTES) break;
-    rows.push(row);
+    if (rows.length >= LIVE_MAX_ROWS || bytes > LIVE_MAX_BYTES) cut.add(row.item.list.id);
+    else rows.push(row);
   }
-  const lists = read.lists.slice(0, REGISTRY_FIND_MAX_LISTS);
-  return rows.length === read.rows.length
-    ? { rows, lists }
-    : {
-        rows,
-        lists: lists.map((list, index) =>
-          index === 0 && list.note === undefined ? { ...list, note: LIVE_CUT_NOTE } : list,
-        ),
-      };
+  // The note goes on every list that lost rows, and on no other.
+  const lists = read.lists
+    .slice(0, REGISTRY_FIND_MAX_LISTS)
+    .map(list => (cut.has(list.id) && list.note === undefined ? { ...list, note: LIVE_CUT_NOTE } : list));
+  return { rows, lists };
 }
 
 // ── Searching them: the index's own rules ───────────────────────────────────────────────────────
