@@ -57,3 +57,26 @@ test('a server that loads scripts stays readable, has no preview and cannot be a
   expect(mounted.container.querySelector<HTMLButtonElement>('footer button')?.disabled).toBe(true);
   expect(mounted.container.querySelector('pre')?.textContent).toBe(html);
 });
+
+test('the per-server switch calls the daemon, leaves other servers alone, and follows its effective answer', async () => {
+  let on = false;
+  const calls: Call[] = [];
+  const client = scriptedClient(
+    {
+      'POST /v1/mcp/screens/status': () => ({ servers: [{ server: 'Charts', on, approved: true }] }),
+      'POST /v1/mcp/screens/switch': (call: Call) => {
+        on = (call.body as { on: boolean }).on;
+        return { server: 'Charts', on };
+      },
+    },
+    calls,
+  );
+  mounted = await mountSettled(<McpScreensPanel id="charts" client={client} />);
+  const selector = '[data-mcp-server-screens-switch]';
+  expect(mounted.container.querySelector<HTMLInputElement>(selector)?.checked).toBe(false);
+  await click(mounted.container, selector);
+  expect(mounted.container.querySelector<HTMLInputElement>(selector)?.checked).toBe(true);
+  expect(calls.find(call => call.route.endsWith('/switch'))?.body).toEqual({ id: 'charts', on: true });
+  await click(mounted.container, selector);
+  expect(mounted.container.querySelector<HTMLInputElement>(selector)?.checked).toBe(false);
+});

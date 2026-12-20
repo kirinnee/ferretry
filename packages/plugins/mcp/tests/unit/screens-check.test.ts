@@ -68,7 +68,7 @@ test('screen reads use the existing check probe, command permission and trust id
   expect(w.specs[0]).toMatchObject({ command: 'chart-server', purpose: 'screens' });
   expect(w.released).toBe(1);
 });
-test('the current server identity excludes URL credentials, exactly as the running agent does', async () => {
+test('the screen approval identity follows the whole server definition, including a changed address', async () => {
   const w = world();
   w.server = {
     ...w.server,
@@ -80,7 +80,7 @@ test('the current server identity excludes URL credentials, exactly as the runni
     declaration: { name: 'chart', transport: 'http', url: 'https://charts.example.invalid/mcp?team=two', headers: {} },
   };
   const next = await w.service.screenServer('chart');
-  expect(next.appDigest).toBe(first.appDigest);
+  expect(next.digest).not.toBe(first.digest);
   expect(next.digest).not.toBe(first.digest);
 });
 test('unapproved, hidden and switched-off servers cannot be reached by review', async () => {

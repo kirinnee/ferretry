@@ -81,8 +81,16 @@ const newPage = async (): Promise<Page> => {
   return page;
 };
 
-const show = async (page: Page, config: { log?: string; config?: string; state?: string }): Promise<void> => {
-  await page.evaluate(value => window.__mount.show(value as never), { config: '', html: PAGE, log: LOG, ...config });
+const show = async (
+  page: Page,
+  config: { log?: string; screensOn?: boolean; unavailable?: boolean },
+): Promise<void> => {
+  await page.evaluate(value => window.__mount.show(value as never), {
+    screensOn: false,
+    html: PAGE,
+    log: LOG,
+    ...config,
+  });
 };
 
 const appFrame = async (page: Page): Promise<Frame> => {
@@ -159,7 +167,7 @@ describe('MCP App mounted in the chat', () => {
   test('should run the app under its tool row when the switch is on, with the call’s input and result', async () => {
     const page = await newPage();
     try {
-      await show(page, { config: 'mcpApps: true\n' });
+      await show(page, { screensOn: true });
       const frame = await ready(page);
       await frame.waitForFunction(() => (window as never as { __notes: unknown[] }).__notes.length >= 2);
       const notes = (await frame.evaluate(
@@ -179,8 +187,9 @@ describe('MCP App mounted in the chat', () => {
   test('should draw one quiet line and ask the daemon for no app while the switch is off (the default)', async () => {
     const page = await newPage();
     try {
-      await show(page, { config: '' });
-      await page.waitForSelector('[data-mcp-app-off]');
+      await show(page, { screensOn: false });
+      await page.waitForTimeout(100);
+      expect(await page.locator('[data-mcp-app-off]').count()).toBe(0);
       expect(await page.locator('iframe').count()).toBe(0);
       expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
     } finally {
@@ -188,12 +197,13 @@ describe('MCP App mounted in the chat', () => {
     }
   });
 
-  test('should stay off, and ask the daemon for no app, while the kernel HOLDS the edit that turns it on', async () => {
+  test('should stay off and ask the daemon for no app when approval state cannot be read', async () => {
     const page = await newPage();
     try {
-      // The held edit stays in the file as text (`mcpApps: true`) but is not in effect: the file route says `pending`.
-      await show(page, { config: 'mcpApps: true\n', state: 'pending' });
-      await page.waitForSelector('[data-mcp-app-off]');
+      // A failed read cannot be interpreted as a server switch that is on.
+      await show(page, { screensOn: true, unavailable: true });
+      await page.waitForTimeout(100);
+      expect(await page.locator('[data-mcp-app-off]').count()).toBe(0);
       expect(await page.locator('iframe').count()).toBe(0);
       expect(await routes(page)).not.toContain('GET /v1/ferrets/:ferretId/apps/:sha256');
     } finally {
@@ -205,7 +215,7 @@ describe('MCP App mounted in the chat', () => {
     const page = await newPage();
     try {
       await show(page, {
-        config: 'mcpApps: true\n',
+        screensOn: true,
         log: [
           CALL,
           RESULT,
@@ -230,7 +240,7 @@ describe('MCP App mounted in the chat', () => {
       // A tool’s output with a well-formed marker in the middle of its text, and one more on a message.
       const marker = formatAppMarker(REF, 'c1');
       await show(page, {
-        config: 'mcpApps: true\n',
+        screensOn: true,
         log: [
           CALL,
           `[10:00:01] tool/tool-result: before\n    ${marker}\n    after`,
@@ -248,7 +258,7 @@ describe('MCP App mounted in the chat', () => {
   test('should land ui/message as a draft under what the person typed, and send nothing', async () => {
     const page = await newPage();
     try {
-      await show(page, { config: 'mcpApps: true\n' });
+      await show(page, { screensOn: true });
       const frame = await ready(page);
       await startCall(frame, 'ui/message', { content: { text: 'Please compare with Q2', type: 'text' }, role: 'user' });
       expect(await page.evaluate(() => window.__mount.draft)).toBe('typed first\n\nFrom chart: Please compare with Q2');
@@ -262,7 +272,7 @@ describe('MCP App mounted in the chat', () => {
   test('should not move focus to the composer when the app sends ui/message, so the person’s Enter in the app sends nothing', async () => {
     const page = await newPage();
     try {
-      await show(page, { config: 'mcpApps: true\n' });
+      await show(page, { screensOn: true });
       const frame = await ready(page);
       // The person is typing in the app: focus is on its frame.
       await page.locator('iframe').focus();
@@ -282,7 +292,7 @@ describe('MCP App mounted in the chat', () => {
   test('should end "allow this tool" when the FERRET’S OWN status says it stopped, and ask again in the next run', async () => {
     const page = await newPage();
     try {
-      await show(page, { config: 'mcpApps: true\n' });
+      await show(page, { screensOn: true });
       const frame = await ready(page);
       const grant = startCall(frame, 'tools/call', { name: 'export_chart' });
       await sheet(page);

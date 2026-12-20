@@ -1,6 +1,12 @@
-import { useState } from 'react';
+import { useCallback, useEffect, useState } from 'react';
+import type { PluginClient } from '@ferretry/kernel/manifest';
 import { revealHidden } from '@ferretry/app/ui';
-import { McpScreensReviewSchema, type McpScreensReview } from '../../contract/screens.ts';
+import {
+  McpScreensChanged,
+  McpScreensReviewSchema,
+  McpScreensStatusSchema,
+  type McpScreensReview,
+} from '../../contract/screens.ts';
 import type { McpClient } from '../lib/client.ts';
 import { McpScreenPreview } from './preview.tsx';
 import { changeRefusalSentence } from '../lib/refusal.ts';
@@ -10,7 +16,7 @@ export function McpScreensPanel({
   id,
   ferretId,
 }: {
-  readonly client: McpClient;
+  readonly client: McpClient & Partial<Pick<PluginClient, 'subscribe'>>;
   readonly id: string;
   readonly ferretId?: string;
 }) {
@@ -18,6 +24,39 @@ export function McpScreensPanel({
   const [selected, setSelected] = useState(0);
   const [busy, setBusy] = useState(false);
   const [note, setNote] = useState('');
+  const [switchState, setSwitchState] = useState({ on: false, approved: false });
+  const status = useCallback(async () => {
+    try {
+      const answer = McpScreensStatusSchema.parse(
+        await client.call('POST /v1/mcp/screens/status', {
+          body: { id, ...(ferretId === undefined ? {} : { ferretId }) },
+        }),
+      );
+      const first = answer.servers[0];
+      setSwitchState({ on: first?.on === true, approved: first?.approved === true });
+    } catch {
+      setSwitchState({ on: false, approved: false });
+    }
+  }, [client, id, ferretId]);
+  useEffect(() => {
+    void status();
+    return client.subscribe?.(McpScreensChanged, () => void status());
+  }, [client, status]);
+  const change = async (on: boolean) => {
+    if (busy) return;
+    setBusy(true);
+    setNote('');
+    try {
+      await client.call('POST /v1/mcp/screens/switch', {
+        body: { id, on, ...(ferretId === undefined ? {} : { ferretId }) },
+      });
+      await status();
+    } catch (error) {
+      setNote(changeRefusalSentence(error));
+    } finally {
+      setBusy(false);
+    }
+  };
   const read = async () => {
     if (busy) return;
     setBusy(true);
@@ -51,6 +90,7 @@ export function McpScreensPanel({
         },
       });
       setNote('Screens approved. They stay off until you switch them on for this server.');
+      setSwitchState({ on: false, approved: true });
       setReview(undefined);
     } catch (error) {
       setNote(changeRefusalSentence(error));
@@ -61,6 +101,19 @@ export function McpScreensPanel({
   const screen = review?.screens[selected];
   return (
     <section className="flex min-w-0 flex-col gap-xs px-xs pb-sm" aria-label="Screens" data-mcp-screens={id}>
+      <label className="inline-flex min-h-[44px] items-center gap-2 text-cell">
+        <input
+          type="checkbox"
+          checked={switchState.on}
+          disabled={busy || !switchState.approved}
+          onChange={event => void change(event.currentTarget.checked)}
+          data-mcp-server-screens-switch=""
+        />
+        Screens on
+      </label>
+      <p className="m-0 text-meta text-muted">
+        Show this server’s approved screens in the chat. Off, only the tool’s text answer stays.
+      </p>
       <div>
         <button type="button" className="kt-btn kt-btn--quiet" disabled={busy} onClick={() => void read()}>
           {busy ? 'Reading screens…' : 'Review screens'}

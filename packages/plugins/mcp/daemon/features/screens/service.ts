@@ -19,6 +19,7 @@ export interface ScreenServer {
   readonly source: string;
   /** The whole definition's digest, identical to the repository trust grant's digest. */
   readonly digest: string;
+  readonly trusted?: boolean;
 }
 export interface ScreenReader {
   resolve(id: string, ferretId?: string): Promise<ScreenServer>;
@@ -109,6 +110,7 @@ export class McpScreens {
     if (!samePins(request.pins, pinsOf(review.screens)))
       refuse('These hashes are not the screens you reviewed. Read them again.');
     const server = await this.deps.reader.resolve(request.id, request.ferretId);
+    if (server.trusted === false) refuse('Approve and turn on this server before approving its screens.');
     if (server.digest !== review.digest) refuse('This server changed while you reviewed its screens. Read them again.');
     await this.deps.state.update(file => ({
       file: {
@@ -126,6 +128,46 @@ export class McpScreens {
     }));
     this.#snapshots.delete(request.snapshot);
     return { server: server.name, count: review.screens.length };
+  }
+
+  async status(id?: string, ferretId?: string) {
+    const file = await this.deps.state.read();
+    const entries =
+      id === undefined
+        ? Object.entries(file.screenBindings[ferretId ?? ''] ?? {}).map(([name, digest]) => ({ name, digest }))
+        : [await this.deps.reader.resolve(id, ferretId)];
+    return {
+      servers: entries.map(server => ({
+        server: server.name,
+        on: file.screens[server.digest]?.on === true,
+        approved: Object.keys(file.screens[server.digest]?.pins ?? {}).length > 0,
+      })),
+    };
+  }
+
+  async switch(id: string, on: boolean, ferretId?: string): Promise<{ readonly server: string; readonly on: boolean }> {
+    const server = await this.deps.reader.resolve(id, ferretId);
+    if (on && server.trusted === false) refuse('Approve and turn on this server before turning on its screens.');
+    await this.deps.state.update(file => {
+      const approval = file.screens[server.digest];
+      if (on && (approval === undefined || Object.keys(approval.pins).length === 0))
+        refuse('Review and approve this server’s screens before turning them on.');
+      const identities = on
+        ? [server.digest]
+        : [
+            server.digest,
+            ...Object.values(file.screenBindings).flatMap(bindings =>
+              bindings[server.name] === undefined ? [] : [bindings[server.name] as string],
+            ),
+          ];
+      const screens = { ...file.screens };
+      for (const digest of identities) {
+        const held = screens[digest];
+        if (held !== undefined) screens[digest] = { ...held, on };
+      }
+      return { file: { ...file, screens }, result: undefined };
+    });
+    return { server: server.name, on };
   }
 
   async allowed(use: McpScreenUse): Promise<McpScreenDecision> {

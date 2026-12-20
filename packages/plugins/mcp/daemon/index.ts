@@ -528,7 +528,7 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.nowMs(),
     });
 
-    const screens = screensFeature({ kernel, inventory, check, catalog, store: stateStore });
+    const screens = screensFeature({ kernel, check, catalog, store: stateStore });
 
     const api: McpApi = {
       inventory: async ferret => (ferret === undefined ? await inventory.machine() : await inventory.ferret(ferret)),

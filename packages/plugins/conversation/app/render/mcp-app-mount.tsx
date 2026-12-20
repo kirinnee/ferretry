@@ -22,6 +22,7 @@ export interface McpAppMountContext {
   readonly ports: McpAppPorts;
   /** Settings › MCP › "Show MCP apps in chat". */
   readonly enabled: boolean;
+  readonly enabledServers: ReadonlySet<string>;
   /** The ferret is running (false once it stopped: its run's "Allow this tool" answers end). */
   readonly ferretActive: boolean;
   readonly scheme: 'dark' | 'light';
@@ -67,12 +68,7 @@ export function McpAppMount({ call }: { readonly call: ToolCall }) {
   // biome-ignore lint/correctness/useExhaustiveDependencies: held by content, see above
   const toolInput = useMemo(() => inputOf(call.use.input), [inputKey]);
   if (scope === undefined || app === undefined) return null;
-  if (!scope.enabled)
-    return (
-      <p className="fy-mcp-app__hint kt-chrome" data-mcp-app-off="">
-        An interactive app is available. Turn on “Show MCP apps in chat” in Settings › MCP to run it.
-      </p>
-    );
+  if (!scope.enabled || !scope.enabledServers.has(app.server)) return null;
   const text = call.result === undefined ? null : (resultText(call.result) ?? '');
   return (
     <Suspense fallback={<McpAppPlaceholder />}>

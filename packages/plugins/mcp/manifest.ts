@@ -34,6 +34,7 @@ import {
   McpPort,
   McpServerAdded,
   McpSignInChanged,
+  McpScreensChanged,
   SIGN_IN_SECRET_NAME,
 } from './contract/index.ts';
 
@@ -471,7 +472,7 @@ export default definePlugin({
     ],
     config: [MCP_CONFIG, MCP_TRUST_CONFIG, MCP_WRAPPER_CONFIG],
     readModels: MCP_READ_MODELS,
-    publishes: [McpSignInChanged, McpServerAdded],
+    publishes: [McpSignInChanged, McpServerAdded, McpScreensChanged],
     // A ferret that ended no longer holds a wrapper credential.
     subscribes: [FerretsChanged],
   },

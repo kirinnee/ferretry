@@ -1,4 +1,7 @@
 import { z } from 'zod';
+import { defineEvent } from '@ferretry/kernel/contract';
+
+export const McpScreensChanged = defineEvent('mcp.screens-changed', z.strictObject({}));
 
 export const MCP_SCREEN_LIMITS = {
   count: 16,
@@ -43,6 +46,18 @@ export const McpScreensApproveRequestSchema = McpScreensReadRequestSchema.extend
   pins: McpScreenPinsSchema,
 });
 export type McpScreensApproveRequest = z.infer<typeof McpScreensApproveRequestSchema>;
+export const McpScreensSwitchRequestSchema = McpScreensReadRequestSchema.extend({ on: z.boolean() });
+export const McpScreensStatusRequestSchema = z
+  .strictObject({
+    id: z.string().min(1).max(256).optional(),
+    ferretId: z.string().min(1).max(256).optional(),
+  })
+  .refine(value => value.id !== undefined || value.ferretId !== undefined);
+export const McpScreensStatusSchema = z.strictObject({
+  servers: z
+    .array(z.strictObject({ server: z.string().min(1).max(256), on: z.boolean(), approved: z.boolean() }))
+    .max(1000),
+});
 
 /** No HTML is returned by this port. The harness hands it the exact bytes it would otherwise serve. */
 export interface McpScreenUse {

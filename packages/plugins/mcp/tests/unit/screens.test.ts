@@ -158,8 +158,26 @@ test('the resource read is this daemon’s own MCP session and never a tools/cal
 });
 
 test('the review and yes use the check and server-switch capability gates and accept no agent caller', () => {
-  expect(screenRouteDescriptors.map(route => route.caller)).toEqual(['person', 'person']);
-  expect(screenRouteDescriptors.map(route => route.capability?.axis)).toEqual(['use', 'configure']);
+  expect(screenRouteDescriptors.map(route => route.caller)).toEqual(['person', 'person', 'person', 'person']);
+  expect(screenRouteDescriptors.map(route => route.capability?.axis)).toEqual(['use', 'configure', 'use', 'configure']);
+});
+
+test('screens start off, require pins to turn on, and one server never borrows another server’s approval', async () => {
+  const w = world();
+  expect((await w.service.status('charts')).servers[0]?.on).toBe(false);
+  expect(await w.service.status(undefined, 'unknown')).toEqual({ servers: [] });
+  await expect(w.service.switch('charts', true)).rejects.toThrow('Review and approve');
+  await w.service.approve(approval(await w.service.read('charts')));
+  await w.service.switch('charts', true);
+  expect((await w.service.status('charts')).servers[0]).toMatchObject({ on: true, approved: true });
+  const original = w.server;
+  w.server = { ...original, digest: 'b'.repeat(64), name: 'Other server' };
+  expect((await w.service.status('charts')).servers[0]?.on).toBe(false);
+  await expect(w.service.switch('charts', true)).rejects.toThrow('Review and approve');
+  w.server = { ...original, trusted: false };
+  await expect(w.service.switch('charts', true)).rejects.toThrow('Approve and turn on');
+  await w.service.switch('charts', false);
+  expect((await w.service.status('charts')).servers[0]?.on).toBe(false);
 });
 
 test('routes reject oversized/bad JSON and do not leak failures from the read transport', async () => {

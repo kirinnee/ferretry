@@ -18,9 +18,9 @@ interface Config {
   /** The transcript log text. */
   readonly log: string;
   /** What `conversation.yaml` says. */
-  readonly config: string;
+  readonly screensOn: boolean;
   /** The state the kernel reports for that file (`ok`; `pending` while an edit of it is held). */
-  readonly state?: string;
+  readonly unavailable?: boolean;
   /** What `GET …/apps/:sha256` serves. */
   readonly html: string;
   readonly status?: string;
@@ -60,14 +60,10 @@ const client = {
       ...(init?.params === undefined ? {} : { params: init.params }),
       ...(init?.body === undefined ? {} : { body: init.body }),
     });
-    if (key === 'GET /v1/config/file')
-      return {
-        etag: 'e1',
-        exists: true,
-        path: 'conversation.yaml',
-        state: current?.state ?? 'ok',
-        text: current?.config ?? '',
-      };
+    if (key === 'POST /v1/mcp/screens/status') {
+      if (current?.unavailable) throw new Error('screen state unavailable');
+      return { servers: [{ server: 'chart', on: current?.screensOn === true, approved: true }] };
+    }
     if (key === 'GET /v1/ferrets/:ferretId/apps/:sha256') return { html: current?.html ?? '' };
     if (key === 'POST /v1/ferrets/:ferretId/apps/:sha256/call')
       return { result: { content: [{ text: 'called', type: 'text' }] }, tool: 'refresh' };

@@ -4,6 +4,9 @@ import {
   McpScreensApproveRequestSchema,
   McpScreensReadRequestSchema,
   McpScreensReviewSchema,
+  McpScreensStatusRequestSchema,
+  McpScreensStatusSchema,
+  McpScreensSwitchRequestSchema,
 } from '../../../contract/screens.ts';
 import { McpInventoryRefusal } from '../../lib/inventory/service.ts';
 import type { McpScreens } from './service.ts';
@@ -32,15 +35,31 @@ async function answer(work: () => Promise<unknown>): Promise<PlainApiResponse> {
     );
   }
 }
-export function screenRoutes(screens: McpScreens) {
+export function screenRoutes(screens: McpScreens, changed: () => void = () => undefined) {
   return {
+    'POST /v1/mcp/screens/status': async (call: CallContext) => {
+      const request = await body(call, McpScreensStatusRequestSchema);
+      return await answer(async () => McpScreensStatusSchema.parse(await screens.status(request.id, request.ferretId)));
+    },
+    'POST /v1/mcp/screens/switch': async (call: CallContext) => {
+      const request = await body(call, McpScreensSwitchRequestSchema);
+      return await answer(async () => {
+        const result = await screens.switch(request.id, request.on, request.ferretId);
+        changed();
+        return result;
+      });
+    },
     'POST /v1/mcp/screens/read': async (call: CallContext) => {
       const request = await body(call, McpScreensReadRequestSchema);
       return await answer(async () => McpScreensReviewSchema.parse(await screens.read(request.id, request.ferretId)));
     },
     'POST /v1/mcp/screens/approve': async (call: CallContext) => {
       const request = await body(call, McpScreensApproveRequestSchema);
-      return await answer(async () => await screens.approve(request));
+      return await answer(async () => {
+        const result = await screens.approve(request);
+        changed();
+        return result;
+      });
     },
   };
 }

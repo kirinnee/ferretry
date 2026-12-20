@@ -9,6 +9,11 @@ import { fragment } from '../kit.ts';
 
 export default fragment({
   app: [
+    appAction('mcp-app.screens-status', {
+      on: 'ferret',
+      label: 'Read screen switches',
+      calls: 'POST /v1/mcp/screens/status',
+    }),
     appAction('mcp-app.open', { on: 'ferret', label: 'Show app', calls: APP_GET_ROUTE }),
     appAction('mcp-app.call', { on: 'ferret', label: 'Run an app tool', calls: APP_CALL_ROUTE }),
   ],

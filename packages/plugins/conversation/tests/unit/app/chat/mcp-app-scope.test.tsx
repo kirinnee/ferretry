@@ -9,7 +9,7 @@ import should from 'should';
 import { ensureDom, render as mountTree, run, runAsync } from '@ferretry/app/testing';
 
 ensureDom();
-import { mcpAppsOn, useMcpAppScope } from '../../../../app/chat/mcp-app-scope.ts';
+import { useMcpAppScope } from '../../../../app/chat/mcp-app-scope.ts';
 import type { McpAppMountContext } from '../../../../app/render/mcp-app-mount.tsx';
 
 const mounted: ReactTestRenderer[] = [];
@@ -21,18 +21,6 @@ afterEach(() => {
       // Already unmounted.
     }
   }
-});
-
-describe('mcpAppsOn', () => {
-  test('should be ON only when the file says mcpApps: true', () => {
-    should(mcpAppsOn('mcpApps: true\n')).be.true();
-    should(mcpAppsOn('# comment\nkeepInSync: false\nmcpApps: true\n')).be.true();
-    should(mcpAppsOn('')).be.false();
-    should(mcpAppsOn('mcpApps: false\n')).be.false();
-    should(mcpAppsOn('mcpApps: "true"\n')).be.false();
-    should(mcpAppsOn('- mcpApps\n')).be.false();
-    should(mcpAppsOn('mcpApps: [unclosed')).be.false();
-  });
 });
 
 type Client = Parameters<typeof useMcpAppScope>[0]['client'];
@@ -56,18 +44,24 @@ const mount = async (element: ReactElement): Promise<ReactTestRenderer> => {
 };
 
 describe('useMcpAppScope', () => {
-  test('should read the switch from conversation.yaml, OFF when it cannot be read', async () => {
+  test('reads per-server switches, defaults off and never borrows another server’s yes', async () => {
     await mount(
-      <Probe client={clientSaying(async () => ({ state: 'ok', text: 'mcpApps: true\n' }))} status="running" />,
+      <Probe
+        client={clientSaying(async () => ({ servers: [{ server: 'chart', on: true, approved: true }] }))}
+        status="running"
+      />,
     );
     should(seen.scope?.enabled).be.true();
-
-    // THE FILE'S TEXT IS NOT THE VALUE IN EFFECT: a held "turn apps on" edit keeps its text in the file and runs nothing.
-    for (const state of ['pending', 'invalid', undefined, 7]) {
-      await mount(<Probe client={clientSaying(async () => ({ state, text: 'mcpApps: true\n' }))} status="running" />);
+    should(seen.scope?.enabledServers.has('chart')).be.true();
+    should(seen.scope?.enabledServers.has('other')).be.false();
+    for (const answer of [
+      { servers: [] },
+      { state: 'ok', text: 'mcpApps: true' },
+      { servers: [{ server: 'chart', on: false, approved: true }] },
+    ]) {
+      await mount(<Probe client={clientSaying(async () => answer)} status="running" />);
       should(seen.scope?.enabled).be.false();
     }
-
     await mount(
       <Probe
         client={clientSaying(async () => {
@@ -76,9 +70,6 @@ describe('useMcpAppScope', () => {
         status="running"
       />,
     );
-    should(seen.scope?.enabled).be.false();
-
-    await mount(<Probe client={clientSaying(async () => ({ state: 'ok', text: 7 }))} status="running" />);
     should(seen.scope?.enabled).be.false();
   });
 

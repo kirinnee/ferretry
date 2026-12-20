@@ -31,7 +31,6 @@ import type { ChildEnvironment } from '@ferretry/kernel/contract';
 import type { ScreenSource } from '../../features/screens/exchange.ts';
 import type { ScreenServer } from '../../features/screens/service.ts';
 import { definitionDigest } from '../catalog/digest.ts';
-import { sha256Hex } from '../../../contract/rules.ts';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { expandVariables } from './json-rpc.ts';
 import {
@@ -153,33 +152,27 @@ export class McpCheckService {
   constructor(private readonly deps: McpCheckDeps) {}
 
   /** Reuse a check's exact reach, secrets and deadline; never call a tool while reading screen resources. */
-  async screenServer(id: string, ferretId?: string): Promise<ScreenServer & { readonly appDigest: string }> {
+  async screenServer(id: string, ferretId?: string, requireTrust = true): Promise<ScreenServer> {
     const server = await this.deps.inventory.resolve(id, ferretId);
-    if (
-      server.declaration === null ||
-      blockedBy(server) !== undefined ||
-      server.shadowedBy !== undefined ||
-      server.catalog?.enabled === false
-    )
+    if (server.declaration === null)
+      throw new McpInventoryRefusal(409, 'mcp_screens_untrusted', 'This server has no screens to review.');
+    const trusted =
+      blockedBy(server) === undefined &&
+      server.shadowedBy === undefined &&
+      server.catalog?.enabled !== false &&
+      server.declaration.disabled !== true;
+    if (requireTrust && !trusted)
       throw new McpInventoryRefusal(
         409,
         'mcp_screens_untrusted',
         'Approve and turn on this server before reviewing its screens.',
       );
-    const spec = await this.#spec(server, new Set(), new Set());
-    const name = server.catalog?.name ?? server.declaration.name;
-    let identity: unknown;
-    if (spec.transport === 'stdio') identity = { name, transport: 'stdio', command: spec.command, args: spec.args };
-    else {
-      const url = new URL(spec.url);
-      identity = { name, transport: spec.transport, url: `${url.protocol}//${url.host}${url.pathname}` };
-    }
     return {
       id,
-      name,
+      name: server.catalog?.name ?? server.declaration.name,
       source: server.source ?? 'This machine',
       digest: server.catalog?.digest ?? definitionDigest(server.declaration),
-      appDigest: sha256Hex(JSON.stringify(identity)),
+      trusted,
     };
   }
 

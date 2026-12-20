@@ -67,6 +67,8 @@ export const McpCatalogStateFileSchema = z.strictObject({
   ferrets: z.record(z.string().min(1).max(256), Switches),
   /** Screens use the same definition digest and approval document as server trust. Missing means OFF. */
   screens: z.record(Sha256, McpScreenApprovalSchema).default({}),
+  /** Original identities at launch, by the names the harness sees. Persists across daemon restarts. */
+  screenBindings: z.record(z.string().min(1).max(256), z.record(ServerName, Sha256)).default({}),
   /**
    * The repository harness files the person approved (docs/repo-trust.md), by `<claude|codex>\n<repository key>`: every
    * approved set (digest and the entries it covered), newest last. One approval covers the repository, every branch and
@@ -84,6 +86,7 @@ export const EMPTY_MCP_CATALOG_STATE: McpCatalogStateFile = {
   projects: {},
   ferrets: {},
   screens: {},
+  screenBindings: {},
   files: {},
   waiting: {},
 };

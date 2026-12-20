@@ -8,7 +8,6 @@ import {
   CONVERSATION_CONFIG,
   CONVERSATION_CONFIG_FILE,
   ConversationConfigSchema,
-  MCP_APPS_KEY,
   CompactAtSchema,
   DraftClientFrameSchema,
   DraftEditSchema,
@@ -104,18 +103,11 @@ describe('conversation wire schemas', () => {
     expect(ConversationConfigSchema.parse({}).keepInSync).toBe(true);
     expect(ConversationConfigSchema.safeParse({ other: 1 }).success).toBe(false);
   });
-  test('MCP apps are OFF unless the file turns them on, and turning them on is a loosening', () => {
-    expect(ConversationConfigSchema.parse({}).mcpApps).toBe(false);
+  test('screen approval is per server, so conversation.yaml exposes no machine-wide switch', () => {
+    expect(ConversationConfigSchema.safeParse({ mcpApps: true }).success).toBe(false);
     const loosens = CONVERSATION_CONFIG.loosens as (before: unknown, after: unknown) => readonly string[];
-    const off = ConversationConfigSchema.parse({});
-    const on = ConversationConfigSchema.parse({ mcpApps: true });
-    expect(loosens(undefined, on)).toHaveLength(1);
-    expect(loosens(off, on)).toHaveLength(1);
-    expect(loosens(on, on)).toEqual([]);
-    expect(loosens(on, off)).toEqual([]);
-    expect(loosens(undefined, off)).toEqual([]);
+    expect(loosens(undefined, ConversationConfigSchema.parse({}))).toEqual([]);
     expect(CONVERSATION_CONFIG_FILE).toBe('conversation.yaml');
-    expect(MCP_APPS_KEY).toBe('mcpApps');
   });
 });
 
