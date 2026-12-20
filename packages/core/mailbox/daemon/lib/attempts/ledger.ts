@@ -17,6 +17,7 @@ import {
 import { ambiguousReason, cohortsOf, wordKey } from './words.ts';
 import { exactCohorts, type PossibleRecord } from './exact-cohorts.ts';
 import { compatibleProcess, withIdleFence } from './process-proof.ts';
+import { EventRetry } from './event-retry.ts';
 
 /** Arrival order is local evidence: a record cached before hand-over cannot prove a later typed send. */
 export interface BufferedProof extends SendProof {
@@ -164,6 +165,8 @@ export class AttemptLedger {
   private readonly records = new Set<string>();
   private restored = false;
   private sequence = 0;
+  /** Before the first checked replay, local receipt orders are relative to the durable history still to be read. */
+  private sequenceBase: number | undefined;
   private wordsUntrusted: number | null = null;
   private wordBarrier: WordBarrier | null = null;
   /** An evicted unidentified receipt forbids negative ordering evidence for its remaining window, also after restart. */
@@ -171,16 +174,28 @@ export class AttemptLedger {
   private dirty = false;
   private readonly persistedProofs = new Map<string, BufferedProof>();
   private readonly unsubscribe: readonly (() => void)[];
+  private readonly events: EventRetry;
 
   constructor(private readonly deps: AttemptLedgerDeps) {
+    this.events = new EventRetry(
+      deps.clock,
+      () => deps.onAnomaly?.('an attempt ledger event could not be committed; it remains queued for retry'),
+      () => this.recover(),
+    );
     this.unsubscribe = [
-      deps.port.onSettled(settled => void this.settled(settled)),
-      deps.port.onProof(proof => void this.proof(proof)),
+      deps.port.onSettled(settled => this.events.enqueue(retrying => this.settled(settled, retrying))),
+      deps.port.onProof(proof => {
+        const heard = { ...proof, seenOrder: ++this.sequence };
+        const beforeReplay = this.sequenceBase === undefined;
+        const receivedAt = deps.clock.nowMs();
+        this.events.enqueue(() => this.proof(heard, receivedAt, beforeReplay));
+      }),
     ];
   }
 
   /** Stops listening and cancels every proof timer. An unfinished send stays on disk for the next start. */
   dispose(): void {
+    this.events.dispose();
     for (const stop of this.unsubscribe) stop();
     for (const cancel of this.timers.values()) cancel();
     this.timers.clear();
@@ -453,10 +468,18 @@ export class AttemptLedger {
 
   // ---- what the tail says ----------------------------------------------------------------------------------------
 
-  private settled(settled: AttemptSettled): Promise<void> {
+  private settled(settled: AttemptSettled, retrying = false): Promise<void> {
     return this.run(async () => {
       const entry = await this.deps.store.get(settled.sendId);
       const last = entry === undefined ? undefined : lastAttempt(entry);
+      if (retrying && entry !== undefined && last !== undefined && last.n >= settled.n && last.phase !== 'handed') {
+        // A previous write may have committed before later bookkeeping failed. Resume from disk, never replay bytes.
+        if (last.phase === 'acked') await this.afterAck(entry);
+        else if (last.phase === 'unknown') await this.unknown(entry);
+        else if (last.phase === 'refused') await this.refused(entry);
+        else if (last.phase === 'prepared') await this.hand(entry);
+        return;
+      }
       if (entry === undefined || last === undefined || last.n !== settled.n || last.phase !== 'handed') {
         this.deps.onAnomaly?.(`an answer for ${settled.sendId} attempt ${settled.n} was not for a handed attempt`);
         return;
@@ -505,9 +528,16 @@ export class AttemptLedger {
   /** The channel took it, so it is never sent again (S-5). Now it waits for the harness to show it. */
   private async acked(entry: SendEntry, key: string | undefined, proof?: SendProof): Promise<void> {
     const n = (lastAttempt(entry) as StoredAttempt).n;
-    const sharer = key === undefined ? undefined : this.keys.get(key);
     const ackedOrder = ++this.sequence;
     const moved = await this.move(entry, n, 'acked', { ackedOrder, ...(key === undefined ? {} : { key }) });
+    await this.afterAck(moved, proof);
+  }
+
+  private async afterAck(moved: SendEntry, proof?: SendProof): Promise<void> {
+    const attempt = lastAttempt(moved) as StoredAttempt;
+    const { n, key, ackedOrder } = attempt;
+    const entry = moved;
+    const sharer = key === undefined ? undefined : this.keys.get(key);
     if (sharer !== undefined && sharer !== entry.sendId) {
       // One proof per turn: this send can never be proven, so the person decides now, not after the window.
       this.deps.onAnomaly?.(`${entry.sendId} shares a turn key with ${sharer}`);
@@ -517,21 +547,29 @@ export class AttemptLedger {
     this.remember(moved, lastAttempt(moved) as StoredAttempt);
     if (proof !== undefined) await this.cache(proof);
     if (key === undefined && lastAttempt(moved)?.channel === 'typed' && this.wordsUntrusted !== null) {
-      this.wordsUntrusted = ackedOrder;
       await this.deps.store.putGroup([], ackedOrder);
+      this.wordsUntrusted = ackedOrder ?? this.wordsUntrusted;
       await this.move(moved, n, 'unconfirmed', { reason: WORDS_UNTRUSTED });
       return;
     }
-    this.arm(entry.sendId, n, this.deps.proofWindowMs);
+    const left = epochMs(attempt.at) + this.deps.proofWindowMs - this.deps.clock.nowMs();
+    if (left <= 0) await this.move(moved, n, 'unconfirmed', { reason: NO_PROOF });
+    else this.arm(entry.sendId, n, left);
   }
 
   // ---- what the harness shows ------------------------------------------------------------------------------------
 
-  private proof(proof: SendProof): Promise<void> {
-    return this.run(async () => this.cache(proof));
+  private proof(proof: BufferedProof, receivedAt: number, beforeReplay: boolean): Promise<void> {
+    return this.run(async () =>
+      this.cache(
+        { ...proof, seenOrder: (proof.seenOrder ?? 0) + (beforeReplay ? (this.sequenceBase ?? 0) : 0) },
+        false,
+        receivedAt,
+      ),
+    );
   }
 
-  private async cache(proof: BufferedProof, restored = false): Promise<void> {
+  private async cache(proof: BufferedProof, restored = false, receivedAt = this.deps.clock.nowMs()): Promise<void> {
     if (this.records.has(proof.recordId)) return;
     const duplicate = this.seen.find(candidate => candidate.recordId === proof.recordId && candidate.key === proof.key);
     const prior = this.seen.find(candidate => candidate.recordId === proof.recordId);
@@ -575,7 +613,7 @@ export class AttemptLedger {
       ...(words === undefined ? {} : { words }),
       ...source,
     };
-    const seenOrder = prior?.seenOrder ?? (restored ? (proof.seenOrder ?? 0) : ++this.sequence);
+    const seenOrder = prior?.seenOrder ?? proof.seenOrder ?? (restored ? 0 : ++this.sequence);
     const candidate = { ...cached, seenOrder };
     const handed = pending.some(entry => lastAttempt(entry)?.phase === 'handed');
     if (
@@ -596,7 +634,7 @@ export class AttemptLedger {
       this.proofGapUntil = until;
       this.seen.shift();
     }
-    this.seen.push({ ...candidate, receivedAt: prior?.receivedAt ?? this.deps.clock.nowMs() });
+    this.seen.push({ ...candidate, receivedAt: prior?.receivedAt ?? receivedAt });
     this.seen.sort((a, b) => (a.seenOrder ?? 0) - (b.seenOrder ?? 0));
     this.dirty = true;
   }
@@ -879,13 +917,21 @@ export class AttemptLedger {
         this.wordBarrier = snapshot.wordBarrier ?? null;
         this.proofGapUntil = snapshot.proofGapUntil ?? null;
         for (const recordId of snapshot.consumedRecords ?? []) this.noteRecord(recordId);
+        let replaySequence = 0;
         for (const entry of snapshot.entries) {
           for (const recordId of entry.discardedRecords ?? []) this.noteRecord(recordId);
           for (const attempt of entry.attempts) {
-            this.sequence = Math.max(this.sequence, attempt.handedOrder ?? 0, attempt.ackedOrder ?? 0);
+            replaySequence = Math.max(replaySequence, attempt.handedOrder ?? 0, attempt.ackedOrder ?? 0);
             if (attempt.key !== undefined && attempt.reason !== SHARED_TURN) this.note(attempt.key, entry.sendId);
             if (attempt.phase === 'proven' && attempt.recordId !== undefined) this.noteRecord(attempt.recordId);
           }
+        }
+        if (this.sequenceBase === undefined) {
+          this.sequenceBase = snapshot.proofs.reduce(
+            (order, proof) => Math.max(order, proof.seenOrder ?? 0),
+            replaySequence,
+          );
+          this.sequence += this.sequenceBase;
         }
         for (const proof of snapshot.proofs) {
           this.persistedProofs.set(proof.recordId, proof);
@@ -922,7 +968,7 @@ export class AttemptLedger {
     this.cancel(sendId);
     this.timers.set(
       sendId,
-      this.deps.clock.after(milliseconds(afterMs), () => void this.expire(sendId, n)),
+      this.deps.clock.after(milliseconds(afterMs), () => this.events.enqueue(() => this.expire(sendId, n))),
     );
   }
 
