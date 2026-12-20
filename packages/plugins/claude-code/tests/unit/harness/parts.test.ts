@@ -33,6 +33,7 @@ const SERVED = {
 /** What `Harness` declares and Claude Code does not serve (its own conversation naming, no protocol send, no move). */
 const NOT_SERVED = [
   'screenReader',
+  'deliveryChannel',
   // Claude Code has one route (a pane), so it never picks a runner per runtime.
   'runnerFor',
   'adoptConversation',
@@ -80,6 +81,7 @@ describe('the Claude harness parts', () => {
       adoptConversation: true,
       conversations: true,
       deliver: true,
+      deliveryChannel: true,
       dialogs: true,
       discover: true,
       exportConversation: true,

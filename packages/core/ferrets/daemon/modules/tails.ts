@@ -12,6 +12,7 @@ import { createTailRoster } from '../../tail/lib/roster.ts';
 import { createTailSupervisor } from '../../tail/lib/supervisor.ts';
 import { sweepWhileUp } from '../../tail/lib/sweep.ts';
 import type { FerretRegistry } from '../lib/registry/registry.ts';
+import { createTailSendBridge } from '../lib/tail-send-bridge.ts';
 
 /** How often the roster looks again while the host is up (ferrets with no file yet, ones a change touched, a slice of the rest). */
 const TAIL_ROSTER_SWEEP_MS = 5_000;
@@ -71,7 +72,15 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     },
   });
   const stopRoster = roster.onChange(() => looks.keep(new Set(roster.list().map(item => item.ferretId))));
-  const mirror = createTailMirror({ newId, clock: kernel.clock });
+  const sends = createTailSendBridge({
+    newId,
+    stopped: ferret => registry.get(ferret as FerretId)?.state === 'stopped',
+  });
+  const mirror = createTailMirror({
+    newId,
+    clock: kernel.clock,
+    onDrained: (ferret, file) => sends.drained(ferret, file),
+  });
   // A tail send: the Tail host announces an attempt and this puts it on the channel (the Mailbox registers how).
   const delivery = createTailDeliveryListener({ newId });
   const supervisor = createTailSupervisor({
@@ -85,6 +94,7 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     supervisor.onState(state);
     sweep.onState(state);
     delivery.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
+    sends.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
     looks.onState(state, () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>);
   });
   kernel.lifecycle.onStop(async () => {
@@ -93,6 +103,7 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     stopRoster();
     supervisor.stop();
     delivery.stop();
+    sends.stop();
   });
   return {
     refresh: ferret => void roster.refreshFerret(ferret),
@@ -103,6 +114,7 @@ export function wireTails({ kernel, registry, harnessOf }: TailsDeps): Tails {
     port: {
       tailFeed: mirror.feed,
       tailView: ferret => mirror.view(ferret),
+      tailSend: ferret => (mirror.view(ferret) === undefined ? undefined : sends.port(ferret)),
       registerTailDelivery: handler => delivery.register(handler),
     },
   };

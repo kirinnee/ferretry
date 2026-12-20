@@ -136,6 +136,7 @@ interface FerretsApiAtBase {
   forks?: ForksApi['forks'];
   readonly tailFeed?: TailApi['tailFeed'];
   readonly tailView?: TailApi['tailView'];
+  readonly tailSend?: TailApi['tailSend'];
   readonly registerTailDelivery?: TailApi['registerTailDelivery'];
   purgeDone?(ferret: FerretId): Promise<boolean | undefined>;
 }
