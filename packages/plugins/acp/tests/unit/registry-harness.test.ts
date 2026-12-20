@@ -208,7 +208,7 @@ describe('a standard ACP harness from registry data', () => {
     const absent = fixture({ acp: () => undefined });
     await expect(absent.subject.start(spec, absent.runner, env)).rejects.toBeDefined();
     expect(await absent.subject.inject?.(spec.ferret, 'hello')).toBe('unavailable');
-    expect(await absent.subject.replyDraft?.(spec.ferret)).toBeUndefined();
+    expect(await absent.subject.replyDraft?.(spec.ferret, new AbortController().signal)).toBeUndefined();
   });
 
   test('keeps a runner refusal and omits an unproved conversation', async () => {
