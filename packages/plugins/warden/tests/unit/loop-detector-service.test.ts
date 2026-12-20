@@ -619,6 +619,33 @@ test('turning supervision off freezes an existing loop window', async () => {
   await t.tick();
   expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
 });
+test('a recovered monotonic clock earns a complete new window instead of retaining an invalid sample', async () => {
+  const t = world();
+  await t.resumeRung();
+  t.w.config = { ...t.w.config, mayActAlone: { ...t.w.config.mayActAlone, restart: false } };
+  t.advance();
+  t.add();
+  await t.tick();
+  t.advance();
+  t.w.mono = NaN;
+  t.add();
+  await t.tick();
+  t.w.mono = t.w.now;
+  t.advance();
+  t.add();
+  await t.tick();
+  for (let i = 0; i < 9; i++) {
+    t.advance();
+    t.add(1);
+    await t.tick();
+  }
+  expect(t.w.acts).not.toContain('stop');
+  t.advance();
+  t.add(1);
+  await t.tick();
+  expect(t.w.acts.at(-1)).toBe('stop');
+  expect(t.w.told).toHaveLength(1);
+});
 
 test.each(['hold', 'unknown'] as const)(
   'a refused final rung cannot bypass the five-minute window after a later %s',

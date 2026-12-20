@@ -70,6 +70,7 @@ export function inspectToolLoop(
       calls.push(call);
       pending.set(call.id, call);
     } else {
+      if (event.role !== 'tool') return { kind: 'unknown' };
       const call = pending.get(event.result.callId);
       // The tail may begin with the result of an older call. It contributes no call to the run.
       if (call === undefined) continue;

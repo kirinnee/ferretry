@@ -168,8 +168,11 @@ export class WardenLoopDetector {
       const mono = this.ports.monotonicMs(),
         dt = observed.lastMono === undefined ? 0 : mono - observed.lastMono,
         dw = observed.lastWall === undefined ? 0 : now - observed.lastWall;
-      if (dt < 0 || dt >= 60000 || Math.abs(dw - dt) >= 30000 || !Number.isFinite(mono)) this.pause(id);
-      else if (found !== undefined) {
+      if (dt < 0 || dt >= 60000 || Math.abs(dw - dt) >= 30000 || !Number.isFinite(mono)) {
+        this.pause(id);
+        continue;
+      }
+      if (found !== undefined) {
         observed.elapsed += dt;
         for (const call of found.calls) {
           if (call.atMs <= Math.max(after, observed.fence) || observed.seen.has(call.id)) continue;

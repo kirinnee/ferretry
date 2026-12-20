@@ -57,6 +57,11 @@ test('another call in the middle resets the run even when it never completed', (
 test('an unfinished newest call is no opinion about a completed loop', () => {
   expect(read([...pairs(), call('pending')]).kind).toBe('collecting');
 });
+test('a result in the wrong transcript role gives no loop opinion', () => {
+  const events = pairs();
+  events[9] = { ...result('c4'), role: 'assistant' };
+  expect(read(events).kind).toBe('unknown');
+});
 test.each([0, 2, 4])('a successful call at position %s ends the failing run', index => {
   const events = pairs();
   events[index * 2 + 1] = result(`c${index}`, 'exit 1', false);
