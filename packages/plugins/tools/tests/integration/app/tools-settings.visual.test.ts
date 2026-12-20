@@ -149,7 +149,8 @@ describe('Settings › Project tools', () => {
           await page.fill('input[type="search"]', 'ripgrep');
           await page.click('button[type="submit"]');
           await page.click('[data-tool-row="ripgrep"] button');
-          const failed = page.locator('[data-tool-row="ripgrep"] [data-tools-failed]');
+          // Said in both places: under Waiting and on the result itself, which is the one pictured.
+          const failed = page.locator('[data-tool-row="ripgrep"] [data-tools-failed]').last();
           await failed.scrollIntoViewIfNeeded();
           expect(await sideways(page), 'nothing scrolls sideways').toBeLessThanOrEqual(0);
           await view('not-sent');

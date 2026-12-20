@@ -4,7 +4,7 @@
  * `fy tool need` request.
  */
 import type { PluginClient } from '@ferretry/kernel/manifest';
-import { type ProjectInfo, ProjectListSchema } from '@ferretry/plugin-projects/contract';
+import { type OwningProject, ProjectListSchema } from '@ferretry/plugin-projects/contract';
 import { z } from 'zod';
 import {
   type ToolListAnswer,
@@ -18,7 +18,7 @@ import {
 export type ToolsClient = Pick<PluginClient, 'call'>;
 
 /** A project with the facts the shared resolver files a folder by: the same ones the daemon's Tools reads. */
-export type ToolsProject = Pick<ProjectInfo, 'id' | 'name' | 'path' | 'git' | 'repos' | 'extraRepos' | 'archivedAt'>;
+export type ToolsProject = OwningProject & { readonly name: string; readonly archivedAt?: string | undefined };
 
 const FerretSchema = z.looseObject({
   id: z.string().min(1),
