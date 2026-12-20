@@ -1,11 +1,12 @@
 import type { Instant } from '@ferretry/std';
 import { describe, it } from 'bun:test';
+import { fixedClock } from '@ferretry/kernel/testing';
 import { turnFileInstruction } from '@ferretry/core-mailbox/contract';
 import should from 'should';
 import { CHANNEL_WRITE_BUDGET_MS } from '../../../../contract/wire-channel.ts';
-import { type ClockPort, type SerialExecutor } from '../../../../daemon/seams/ports.ts';
+import type { ClockPort, SerialExecutor } from '../../../../daemon/seams/ports.ts';
 import { parseSessionId, type SessionId } from '../../../../daemon/seams/ferret-id.ts';
-import { type SendRecord } from '../../../../daemon/seams/ledger-types.ts';
+import type { SendRecord } from '../../../../daemon/seams/ledger-types.ts';
 import {
   defaultSendTrackerSettings,
   type SendEvidenceReading,
@@ -152,6 +153,9 @@ class World {
   readonly warned: Array<{ message: string; fields: Readonly<Record<string, unknown>> }> = [];
   readFails = false;
   readonly sinces: string[] = [];
+  readonly timers = fixedClock(at(0));
+  readOverride: ((index: number) => Promise<SendEvidenceReading>) | undefined;
+  readonly judged: Array<Pick<SendRecord, 'attempt' | 'attemptAt'>> = [];
   target: SendTarget | undefined = { id: ID, status: 'running', mode: 'auto', turn: 4 };
   pane: SendPaneObservation | undefined = pane();
   inPane: SendHeldAt | false | undefined = false;
@@ -186,6 +190,7 @@ class World {
     const booted = (): number => T0 + this.channelBootedAt;
     this.tracker = new SendTracker(
       {
+        after: this.timers.after,
         ledger: {
           list: async id => {
             this.looked.push(id);
@@ -209,6 +214,7 @@ class World {
           read: async (_id, since) => {
             this.sinces.push(since);
             this.onRead?.();
+            if (this.readOverride !== undefined) return await this.readOverride(this.sinces.length);
             if (this.readFails) throw new Error('transcript gone');
             return this.readings.shift() ?? this.reading;
           },
@@ -246,7 +252,8 @@ class World {
           },
         },
         attempts: {
-          reattempt: async (_id, sendId) => {
+          reattempt: async (_id, sendId, expected) => {
+            this.judged.push(expected);
             if (this.draftRefused) throw new SendDraftRefused('the composer holds a draft', 'owner draft');
             if (this.retypeFails) throw new Error('pane went away');
             if (this.withhold !== undefined) throw new SendRetypeWithheld('the pane said no', this.withhold);
@@ -659,6 +666,77 @@ describe('an agent-to-agent send', () => {
       should(world.only.fate).equal(outcome === 'delivered' ? 'delivered' : 'accepted');
       should(world.only.attempt).equal(1);
     }
+  });
+
+  it('settles all receipts found by the fresh read, including a receipt shared by two sends', async () => {
+    for (const merged of [true, false]) {
+      const a = { ...agentSend(), message: 'hi', matchText: 'hi' };
+      const b = { ...agentSend(), sendId: 'send-2', message: 'hello', matchText: 'hello' };
+      const world = new World(a, b);
+      const inputs = observe(
+        new CodexObservedInputObserver(),
+        merged ? [codex.user('hihello', 14_999)] : [codex.user('hi', 14_998), codex.user('hello', 14_999)],
+      );
+      world.readings = [
+        { readable: true, inputs: [] },
+        { readable: true, inputs },
+      ];
+      await world.checkAt(15_000);
+      should(world.retyped).be.empty();
+      should(world.notices).be.empty();
+      for (const row of world.records.values()) should(row).match({ fate: 'delivered', attempt: 1 });
+      should(world.sinces).have.length(2);
+    }
+  });
+
+  it('passes the exact attempt whose absence it judged to the send lock', async () => {
+    const world = new World(agentSend());
+    await world.checkAt(15_000);
+    should(world.judged).have.length(1);
+    should(world.judged[0]).match({ attempt: 1, attemptAt: at(0) });
+    should(world.timers.pending()).equal(0);
+  });
+
+  it('keeps another send held when this look has already found its fresh queue receipt', async () => {
+    const a = agentSend();
+    const b = { ...agentSend(), sendId: 'send-2', message: 'hello', matchText: 'hello' };
+    const world = new World(a, b);
+    world.readings = [
+      { readable: true, inputs: [] },
+      { readable: true, inputs: observe(new ClaudeObservedInputObserver(), [claude.enqueue(b.message, 14_999)]) },
+    ];
+    await world.checkAt(15_000);
+    should(world.retyped).eql(['send-1']);
+    should(world.records.get(b.sendId)).match({ fate: 'queued', attempt: 1 });
+    should(world.sinces).have.length(2);
+  });
+
+  it('bounds a fresh read at five seconds, proceeds with the next send and ignores a late answer', async () => {
+    const a = agentSend();
+    const b = { ...agentSend(), sendId: 'send-2', message: 'hello', matchText: 'hello' };
+    const world = new World(a, b);
+    let late: (value: SendEvidenceReading) => void = () => should.fail('fresh read never started');
+    world.readOverride = async index =>
+      index === 2
+        ? await new Promise(resolve => {
+            late = resolve;
+          })
+        : { readable: true, inputs: [] };
+    const checking = world.checkAt(15_000);
+    for (let i = 0; i < 100 && world.sinces.length < 2; i++) await Promise.resolve();
+    should(world.sinces).have.length(2);
+    await world.timers.advance(4_999);
+    should(world.retyped).be.empty();
+    await world.timers.advance(1);
+    await checking;
+    should(world.records.get(a.sendId)).match({ fate: 'accepted', attempt: 1, deadlineAt: at(75_000) });
+    should(world.retyped).eql(['send-2']);
+    const before = [...world.records.values()];
+    late({ readable: true, inputs: observe(new CodexObservedInputObserver(), [codex.user(a.message, 14_999)]) });
+    await Promise.resolve();
+    await Promise.resolve();
+    should([...world.records.values()]).eql(before);
+    should(world.notices).be.empty();
   });
 
   it('refuses a resend from a vanished or changed ledger row and waits when the final read throws', async () => {

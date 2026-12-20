@@ -2,7 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import { jsonResponse, type Redaction, type RedactionScope } from '@ferretry/kernel/contract';
 import { maskedBody } from '../../../daemon/lib/masked-body.ts';
 import { pacedMask } from '../../../daemon/lib/paced-mask.ts';
-import { maskedRecords, recordMaskedAs } from '../../../daemon/lib/masked-ledger.ts';
+import { maskedRecords } from '../../../daemon/lib/masked-ledger.ts';
 import { sendFailureNotice, type LedgerRecord } from '../../../contract/index.ts';
 
 /**
@@ -102,11 +102,6 @@ describe('the send tracker`s masked ledger through textAsync', () => {
     expect(notice.length).toBeLessThan(2_500);
   });
 
-  it('finds an older row by its masked message when no matchText was stored', async () => {
-    const legacy = { message: `use ${SECRET}` };
-    const redaction = redactionOf(scopeOf({ sync: 0, async: 0 }));
-    expect(await recordMaskedAs(redaction, [legacy], 'use [redacted:KEY]')).toBe(legacy);
-  });
   const records = [
     { sendId: 's1', message: `please use ${SECRET}`, matchText: `use ${SECRET}` },
     { sendId: 's2', message: 'clean words', matchText: undefined },
@@ -126,13 +121,6 @@ describe('the send tracker`s masked ledger through textAsync', () => {
     expect(JSON.stringify(masked)).not.toContain(SECRET);
   });
 
-  it('finds the record whose masked matchText is what the tracker holds (the first), and none otherwise', async () => {
-    const redaction = redactionOf(scopeOf({ sync: 0, async: 0 }));
-    expect(await recordMaskedAs(redaction, records, 'use [redacted:KEY]')).toBe(records[0]);
-    expect(await recordMaskedAs(redaction, records, 'clean')).toBe(records[2]);
-    expect(await recordMaskedAs(redaction, records, 'nothing like it')).toBeUndefined();
-  });
-
   it('fails closed: a mask that throws rejects, and nothing is returned', async () => {
     const failing: RedactionScope = {
       ...scopeOf({ sync: 0, async: 0 }),
@@ -141,7 +129,6 @@ describe('the send tracker`s masked ledger through textAsync', () => {
       },
     };
     await expect(maskedRecords(redactionOf(failing), records)).rejects.toThrow('the vault stopped');
-    await expect(recordMaskedAs(redactionOf(failing), records, 'x')).rejects.toThrow('the vault stopped');
   });
 });
 

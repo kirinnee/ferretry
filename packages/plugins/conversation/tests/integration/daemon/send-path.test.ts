@@ -1383,6 +1383,56 @@ describe('M4 a turn that started after a send holds it off the retype', () => {
 });
 
 describe('m1 the pane is asked about a send by its own words', () => {
+  test('distinct rows with identical masked words each use their own raw pane text', async () => {
+    const secrets = ['FIXTURE-FIRST', 'FIXTURE-OTHER'];
+    const world = await conversation(
+      f => {
+        f.transcript = [otherEntry];
+      },
+      undefined,
+      secrets,
+    );
+    try {
+      const ledger = new StateSendLedger(world.state, { now: () => START as Instant });
+      for (let index = 0; index < secrets.length; index++) {
+        const message = `${secrets[index]} held`;
+        await ledger.accept(F1, {
+          sendId: `collision-${index}`,
+          acceptedAt: START,
+          acceptedTurn: 1,
+          path: 'direct',
+          message,
+          ...(index === 0 ? { matchText: message } : {}),
+          fate: 'accepted',
+          attempt: 1,
+          attemptAt: START,
+          senderKind: 'human',
+        });
+      }
+      const real = world.ferrets.harness.bind(world.ferrets);
+      world.ferrets.harness = async id => {
+        const harness = await real(id);
+        return harness === undefined
+          ? undefined
+          : {
+              ...harness,
+              heldAt: async text => {
+                world.ferrets.heldAtAsked.push(text);
+                return ok(text === `${secrets[1]} held` ? ('queue' as const) : undefined);
+              },
+            };
+      };
+      await world.api().sends(F1);
+      expect(world.ferrets.heldAtAsked).toContain(`${secrets[0]} held`);
+      expect(world.ferrets.heldAtAsked).toContain(`${secrets[1]} held`);
+      expect(await world.stored('collision-0')).toMatchObject({ fate: 'accepted', attempt: 1 });
+      expect(await world.stored('collision-1')).toMatchObject({ fate: 'queued', attempt: 1 });
+      expect(world.ferrets.typed).toEqual([]);
+    } finally {
+      await world.host.stop();
+    }
+  });
+
   test('m1 a legacy row without matchText still finds its secret-carrying held copy by the original message', async () => {
     const message = 'FIXTURE-TOKEN legacy held';
     const { host, ferrets, api, state, stored, advance } = await conversation(

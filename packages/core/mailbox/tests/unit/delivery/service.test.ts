@@ -958,6 +958,36 @@ describe('re-attempting a send under its original id', () => {
     return built;
   }
 
+  it('returns a newer attempt unchanged when a forced person Retry wins the send lock', async () => {
+    for (const changed of ['attempt', 'attemptAt'] as const) {
+      const built = await settled('accepted', { attempt: 1, attemptAt: NOW });
+      const expected = built.ledger.only();
+      let current = expected;
+      built.serial.beforeRun = () => {
+        current = {
+          ...expected,
+          ...(changed === 'attempt' ? { attempt: 2 } : { attemptAt: '2026-08-01T12:00:01.000Z' }),
+        };
+        built.ledger.records.set('send-1', current);
+      };
+      const events = [...built.repository.events];
+      const calls = [...built.terminal.calls];
+      const after = await built.service.reattempt(ID, 'send-1', { by: 'daemon', expected });
+      should(after).equal(current);
+      should(built.ledger.only()).equal(current);
+      should(built.terminal.typed).be.empty();
+      should(built.terminal.calls).eql(calls);
+      should(built.repository.events).eql(events);
+    }
+  });
+
+  it('retypes the same attempt after checking the expected number and timestamp', async () => {
+    const built = await settled('accepted', { attempt: 1, attemptAt: NOW });
+    const record = await built.service.reattempt(ID, 'send-1', { by: 'daemon', expected: built.ledger.only() });
+    should(record).match({ attempt: 2 });
+    should(built.terminal.typed).eql(['ship it']);
+  });
+
   it('retypes a send proven absent into an idle prompt as attempt two, ledgered first', async () => {
     const { service, ledger, terminal, repository, tracked } = await settled('timed_out', {
       retryable: true,
