@@ -77,9 +77,10 @@ const HUMAN: readonly BoardStanding[] = ['owner-human'];
 export const OPERATION_STANDINGS: Readonly<Record<BoardOperation, readonly BoardStanding[]>> = {
   move: WORKERS,
   focus: WORKERS,
-  block: WORKERS,
-  unblock: WORKERS,
-  depend: WORKERS,
+  // The daemon keeps the waits a spec stands for (a stacked task's `stack-after`, `work/stack-keeper.ts`): it blocks, frees and depends, never undepends.
+  block: [...WORKERS, 'daemon'],
+  unblock: [...WORKERS, 'daemon'],
+  depend: [...WORKERS, 'daemon'],
   undepend: WORKERS,
   reopen: WORKERS,
   clarify: WORKERS,

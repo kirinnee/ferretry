@@ -632,6 +632,65 @@ describe('the board service queues clashing claims', () => {
     ]);
   });
 
+  it('should bring the stack of the merge unit in line before it answers, and read the board again after', async () => {
+    // Arrange: one card links the PR; the keeper's write lands in the store between the two reads
+    const pr = PrLinkSchema.parse({
+      url: 'https://github.com/o/r/pull/9',
+      number: 9,
+      repo: 'o/r',
+      state: 'open',
+      draft: false,
+      checks: 'passing',
+      mergedAt: null,
+      mergeSha: null,
+      releasedIn: null,
+      polledAt: NOW,
+    });
+    const store = new MemoryBoardStore([
+      boardTask({ id: 'F30', links: { prs: [pr], branch: null, commits: [], docs: [] } }),
+    ]);
+    const reconciled: string[] = [];
+    const ports = world({
+      store,
+      stack: {
+        reconcile: async id => {
+          reconciled.push(id);
+          await store.write(id, async current => ({
+            task: { ...(current as Task), title: 'reconciled' },
+            result: null,
+          }));
+        },
+      },
+    });
+
+    // Act
+    const answer = await new BoardService(ports).mergeGate(pr.url);
+
+    // Assert
+    should(reconciled).eql(['F30']);
+    should(answer.unit).eql([{ id: 'F30' }]);
+  });
+
+  it('should reconcile nothing when no task links the PR', async () => {
+    // Arrange
+    const reconciled: string[] = [];
+    const ports = world({
+      store: new MemoryBoardStore([boardTask()]),
+      stack: {
+        reconcile: async id => {
+          reconciled.push(id);
+        },
+      },
+    });
+
+    // Act
+    const answer = await new BoardService(ports).mergeGate('https://github.com/o/r/pull/77');
+
+    // Assert
+    should(answer.unit).eql([]);
+    should(reconciled).eql([]);
+  });
+
   it('should refuse a merge gate for something that is not a PR URL', async () => {
     const { service } = serviceWith([]);
     const refused = await service.mergeGate('F12').then(
