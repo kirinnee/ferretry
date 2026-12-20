@@ -248,6 +248,85 @@ describe('a window that leaves ferrets out', () => {
     await clock.advance(1);
     expect(latest?.read.kind === 'ready' && latest.read.via).toBe('polled');
   });
+
+  it('keeps the rows on screen while the full list is read (never a wait in their place)', async () => {
+    const fake = fakeSync();
+    fake.setFleet(live(10));
+    const daemon = listDaemon(live(130));
+    let release: () => void = () => undefined;
+    daemon.hold = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    await open(fake, daemon);
+    expect(rowsOf()).toHaveLength(10);
+    await interact(() => fake.setFleet(live(120), { more: true }));
+    // The window no longer holds every running ferret: the full read has begun and has not answered.
+    expect(latest?.read.kind).toBe('ready');
+    expect(rowsOf()).toHaveLength(10);
+    release();
+    await settle();
+    expect(rowsOf()).toHaveLength(130);
+  });
+});
+
+describe('Retry goes to the source whose failure is on screen', () => {
+  it('a list read from the stream retries the stream; a list read the old way retries that read', async () => {
+    const fake = fakeSync();
+    fake.setFleet([F('a-1')]);
+    const daemon = listDaemon([F('b-1')]);
+    await open(fake, daemon);
+    latest?.press();
+    expect(fake.calls.retry).toBe(1);
+    expect(daemon.reads).toBe(0);
+    // The stream was refused for good: the old read is the one on screen, and Retry reaches both it and the stream.
+    await interact(() => fake.setMode('polled'));
+    await settle();
+    const reads = daemon.reads;
+    latest?.press();
+    await settle();
+    expect(daemon.reads).toBe(reads + 1);
+    expect(fake.calls.retry).toBe(2);
+    latest?.retry();
+    await settle();
+    expect(daemon.reads).toBe(reads + 2);
+    expect(fake.calls.retry).toBe(3);
+  });
+
+  it('a slow stream with nothing to draw retries the old read, not the stream', async () => {
+    const fake = fakeSync();
+    const daemon = listDaemon([F('old-1')]);
+    daemon.failWith = new Error('the machine is away');
+    const clock = await open(fake, daemon);
+    await clock.advance(SYNC_SLOW_MS);
+    expect(latest?.read.kind).toBe('failed');
+    daemon.failWith = undefined;
+    latest?.press();
+    await settle();
+    expect(fake.calls.retry).toBe(0);
+    expect(rowsOf()).toEqual(['old-1']);
+  });
+});
+
+describe('the old read after a sleep', () => {
+  it('reads once when the page is back on screen or online, and not while it is hidden', async () => {
+    const daemon = listDaemon([F('a-1')]);
+    await open(undefined, daemon);
+    const reads = daemon.reads;
+    const hidden = Object.getOwnPropertyDescriptor(Document.prototype, 'visibilityState');
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });
+    await interact(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await settle();
+    expect(daemon.reads).toBe(reads);
+    Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'visible' });
+    await interact(() => void document.dispatchEvent(new Event('visibilitychange')));
+    await settle();
+    expect(daemon.reads).toBe(reads + 1);
+    await interact(() => void window.dispatchEvent(new Event('online')));
+    await settle();
+    expect(daemon.reads).toBe(reads + 2);
+    if (hidden === undefined) delete (document as { visibilityState?: unknown }).visibilityState;
+    else Object.defineProperty(document, 'visibilityState', hidden);
+  });
 });
 
 describe('a screen of 300 ferrets', () => {

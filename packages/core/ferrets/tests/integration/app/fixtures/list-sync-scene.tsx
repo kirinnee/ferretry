@@ -14,7 +14,7 @@
 import { deviceControls } from '@ferretry/app';
 import type { DeviceSync, ObjectView } from '@ferretry/app';
 import { RouterProvider } from '@ferretry/app/testing/router';
-import { WithAppHooks } from '@ferretry/app/testing';
+import { WithAppHooks } from '@ferretry/app/testing/settings-shell';
 import { createRoot } from 'react-dom/client';
 import { FerretListBody } from '../../../../app/features/list/ferret-list.tsx';
 import '../../../../app/features/list/ferret-list.css';

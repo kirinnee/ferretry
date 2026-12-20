@@ -71,7 +71,8 @@ export function useFerretList(
   wanted: readonly string[] = [],
   timers?: Timers,
 ): UseFerretList {
-  const sync = useDeviceSync(useListDaemon());
+  const daemon = useListDaemon();
+  const sync = useDeviceSync(daemon);
   const mode = useMode(sync);
   const syncOn = sync !== undefined && mode === 'sync';
   const fleet = useFleetRows(sync, syncOn, wanted);
@@ -80,35 +81,61 @@ export function useFerretList(
   const slow = useAfter(syncOn && fleet.kind === 'loading', SYNC_SLOW_MS, timers);
   const fromSync = syncOn && !gated;
   const polled = usePolledList(client, !fromSync || slow);
-  const retry = useCallback(() => (fromSync ? sync?.retry() : polled.retry()), [fromSync, sync, polled.retry]);
-  const press = useCallback(() => (fromSync ? sync?.retry() : polled.press()), [fromSync, sync, polled.press]);
+  // Retry goes to the source whose failure is on screen: the stream's link while the list is read from it; the old read when the
+  // list is read that way (and, if the stream was only set aside for good — a refusal, a gone object — also to the stream, so a
+  // restored grant or a restarted machine brings it back).
+  const readOld = !fromSync || (slow && fleet.kind === 'loading');
+  const stickyPolled = sync !== undefined && mode === 'polled';
+  const retry = useCallback(() => {
+    if (!readOld) sync?.retry();
+    else {
+      polled.retry();
+      if (stickyPolled) sync?.retry();
+    }
+  }, [readOld, stickyPolled, sync, polled.retry]);
+  const press = useCallback(() => {
+    if (!readOld) sync?.retry();
+    else {
+      polled.press();
+      if (stickyPolled) sync?.retry();
+    }
+  }, [readOld, stickyPolled, sync, polled.press]);
   // One function for the life of the list (a row keeps the one it was given): it does what is right when it is called.
   const rereadNow = useRef<() => void>(() => undefined);
   rereadNow.current = () => {
     if (!fromSync) polled.retry();
   };
   const reread = useCallback(() => rereadNow.current(), []);
-  if (fromSync && fleet.kind === 'ready')
+  // What was drawn last stays while the next source is read (a window that stops holding every running ferret, a stream set
+  // aside): the list is never replaced by a wait.
+  const shown = useRef<
+    | { readonly daemon: string | undefined; readonly sync: object | undefined; readonly read: FerretListRead }
+    | undefined
+  >(undefined);
+  const answer = (read: FerretListRead): UseFerretList => {
+    if (read.kind === 'ready') shown.current = { daemon, sync, read };
+    const kept = shown.current;
     return {
-      read: {
-        kind: 'ready',
-        ferrets: fleet.ferrets,
-        stale: false,
-        ...(fleet.heldAt === undefined ? {} : { heldAt: fleet.heldAt }),
-        via: 'sync',
-        more: fleet.more,
-        link: fleet.link,
-      },
+      read:
+        read.kind === 'loading' && kept !== undefined && kept.daemon === daemon && kept.sync === sync
+          ? kept.read
+          : read,
       retry,
       press,
       reread,
     };
-  if (fromSync && !slow) return { read: { kind: 'loading' }, retry, press, reread };
-  const read = polled.read;
-  return {
-    read: read.kind === 'ready' ? { ...read, via: 'polled', more: false, link: 'live' } : read,
-    retry,
-    press,
-    reread,
   };
+  if (fromSync && fleet.kind === 'ready')
+    return answer({
+      kind: 'ready',
+      ferrets: fleet.ferrets,
+      stale: false,
+      ...(fleet.heldAt === undefined ? {} : { heldAt: fleet.heldAt }),
+      via: 'sync',
+      more: fleet.more,
+      link: fleet.link,
+    });
+  if (fromSync && !slow) return answer({ kind: 'loading' });
+  const read = polled.read;
+  return answer(read.kind === 'ready' ? { ...read, via: 'polled', more: false, link: 'live' } : read);
 }

@@ -107,9 +107,17 @@ export function usePolledList(client: LiveFerretsClient, enabled: boolean): UseP
       }
       void run();
     });
+    // A page that was asleep or offline missed the events that said what changed: one read when it is back.
+    const wake = (): void => {
+      if (document.visibilityState !== 'hidden') void run();
+    };
+    document.addEventListener('visibilitychange', wake);
+    window.addEventListener('online', wake);
     return () => {
       alive = false;
       stop?.();
+      document.removeEventListener('visibilitychange', wake);
+      window.removeEventListener('online', wake);
     };
   }, [client, enabled]);
   const retry = useCallback(() => {
