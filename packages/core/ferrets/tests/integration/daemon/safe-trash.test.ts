@@ -116,21 +116,25 @@ test('clean tracked, untracked, ignored and linked paths retain their bytes and 
   expect(await readFile(`${f.parent}/outside`, 'utf8')).toBe('outside');
   expect(await readFile(`${f.folder}/.fy-trash/.gitignore`, 'utf8')).toBe('*\n');
 });
-for (const change of ['worktree', 'index', 'assume', 'sparse'])
+for (const change of ['worktree', 'index'])
   test(`a tracked file with ${change} refuses`, async () => {
     const f = await fresh();
-    if (change === 'worktree' || change === 'index') await writeFile(`${f.folder}/clean`, 'uncommitted');
+    await writeFile(`${f.folder}/clean`, 'uncommitted');
     if (change === 'index') await setupGit(f.folder, 'add', 'clean');
-    if (change === 'assume') await setupGit(f.folder, 'update-index', '--assume-unchanged', 'clean');
-    if (change === 'sparse') await setupGit(f.folder, 'update-index', '--skip-worktree', 'clean');
     const answer = await withPorts(f, async ports => await trashPaths(ports, ['clean']));
     expect(answer.moved).toEqual([]);
-    expect(answer.refused[0]?.reason).toContain(
-      change === 'index' || change === 'worktree' ? 'commit or stash' : 'assume-unchanged',
-    );
-    expect(await readFile(`${f.folder}/clean`, 'utf8')).toBe(
-      change === 'index' || change === 'worktree' ? 'uncommitted' : 'committed',
-    );
+    expect(answer.refused[0]?.reason).toContain('commit or stash');
+    expect(await readFile(`${f.folder}/clean`, 'utf8')).toBe('uncommitted');
+  });
+for (const flag of ['--assume-unchanged', '--skip-worktree'])
+  test(`a change hidden by ${flag} is retained with its exact bytes in trash`, async () => {
+    const f = await fresh();
+    await setupGit(f.folder, 'update-index', flag, 'clean');
+    await writeFile(`${f.folder}/clean`, 'hidden changes retained');
+    const answer = await withPorts(f, async ports => await trashPaths(ports, ['clean']));
+    expect(answer.refused).toEqual([]);
+    expect(answer.moved).toHaveLength(1);
+    expect(await readFile(answer.moved[0]!.trash, 'utf8')).toBe('hidden changes retained');
   });
 test('a folder with one dirty child or a nested repository is refused as a whole', async () => {
   const f = await fresh();

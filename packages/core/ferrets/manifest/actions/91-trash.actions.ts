@@ -1,13 +1,6 @@
 import { CAPABILITIES } from '@ferretry/core-gate/contract';
-import { HARDENED_GIT_ARGUMENTS } from '@ferretry/kernel/contract';
 import { route, verb } from '@ferretry/kernel/manifest';
-import { gitEnvironment } from '../../contract/tree-git.ts';
 import { fragment } from '../kit.ts';
-
-/** The additional, exact read used to refuse Git's hidden tracked paths. */
-export const TRASH_GIT_READS = [
-  { program: 'git', args: [...HARDENED_GIT_ARGUMENTS, 'ls-files', '-v', '-z'], env: gitEnvironment({}, true) },
-];
 
 export default fragment({
   routes: [

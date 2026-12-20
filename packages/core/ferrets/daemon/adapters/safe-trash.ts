@@ -79,10 +79,9 @@ export async function kernelTrash(input: {
         '--ignored=matching',
         '--ignore-submodules=all',
       ]);
-      const flags = await run(['ls-files', '-v', '-z']);
       const stages = await run(['ls-files', '--stage', '-z']);
       const facts =
-        trashGit(status, flags, stages, prefix === '' ? '' : `${prefix}/`) ?? fail('Git returned an unknown answer');
+        trashGit(status, stages, prefix === '' ? '' : `${prefix}/`) ?? fail('Git returned an unknown answer');
       const refused = trashGitRefusal(facts, path);
       if (refused !== undefined) fail(refused);
     };

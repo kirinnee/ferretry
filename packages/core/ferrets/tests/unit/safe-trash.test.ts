@@ -53,40 +53,35 @@ test('only command-shaped batch names older than seven days expire', () => {
 });
 const hash = 'a'.repeat(40);
 const status = (path: string) => `1 .M N... 100644 100644 100644 ${hash} ${hash} ${path}\0`;
-test('Git parser keeps dirty, hidden and submodule paths separate and strips the work-folder prefix', () => {
+test('Git parser keeps dirty and submodule paths separate and strips the work-folder prefix', () => {
   const parsed = trashGit(
     `${status('src/a')}${status('outside')}? src/new\0! src/cache\0`,
-    'H a\0h hidden\0S sparse\0',
     `100644 ${hash} 0\ta\0` + `160000 ${hash} 0\tmodule\0`,
     'src/',
   );
-  expect(parsed).toEqual({ dirty: ['a'], hidden: ['hidden', 'sparse'], submodules: ['module'] });
+  expect(parsed).toEqual({ dirty: ['a'], submodules: ['module'] });
   expect(trashGitRefusal(parsed!, 'a')).toContain('commit or stash');
-  expect(trashGitRefusal(parsed!, 'hidden')).toContain('assume-unchanged');
   expect(trashGitRefusal(parsed!, 'module/file')).toContain('submodule');
   expect(trashGitRefusal(parsed!, 'safe')).toBeUndefined();
 });
 test('renames keep both dirty names, including spaces, and unmerged entries refuse', () => {
   const raw = `2 R. N... 100644 100644 100644 ${hash} ${hash} R100 src/new name\0src/old name\0`;
-  expect(trashGit(raw, '', '', 'src/')?.dirty).toEqual(['new name', 'old name']);
-  expect(trashGit(raw.replace('src/old name', 'elsewhere'), '', '', 'src/')?.dirty).toEqual(['new name']);
-  expect(
-    trashGit(`u UU N... 100644 100644 100644 100644 ${hash} ${hash} ${hash} conflict\0`, '', '', '')?.dirty,
-  ).toEqual(['conflict']);
+  expect(trashGit(raw, '', 'src/')?.dirty).toEqual(['new name', 'old name']);
+  expect(trashGit(raw.replace('src/old name', 'elsewhere'), '', 'src/')?.dirty).toEqual(['new name']);
+  expect(trashGit(`u UU N... 100644 100644 100644 100644 ${hash} ${hash} ${hash} conflict\0`, '', '')?.dirty).toEqual([
+    'conflict',
+  ]);
 });
-for (const [raw, flags, stages] of [
-  ['cut', '', ''],
-  ['', 'H cut', ''],
-  ['', '', 'cut'],
-  ['unknown\0', '', ''],
-  ['1 x\0', '', ''],
-  [`2 R. N... 100644 100644 100644 ${hash} ${hash} R100 to\0`, '', ''],
-  [`2 R. N... 100644 100644 100644 ${hash} ${hash} R100 to\0\0`, '', ''],
-  ['', 'unknown\0', ''],
-  ['', '', 'unknown\0'],
+for (const [raw, stages] of [
+  ['cut', ''],
+  ['', 'cut'],
+  ['unknown\0', ''],
+  ['1 x\0', ''],
+  [`2 R. N... 100644 100644 100644 ${hash} ${hash} R100 to\0`, ''],
+  [`2 R. N... 100644 100644 100644 ${hash} ${hash} R100 to\0\0`, ''],
+  ['', 'unknown\0'],
 ] as const)
-  test('an incomplete or unknown Git answer is never clean', () =>
-    expect(trashGit(raw, flags, stages, '')).toBeUndefined());
+  test('an incomplete or unknown Git answer is never clean', () => expect(trashGit(raw, stages, '')).toBeUndefined());
 
 function fixture() {
   const calls: string[] = [];
