@@ -15,6 +15,7 @@ import type { CauseActor } from '../../../contract/causes.ts';
 import { WARDEN_LABEL } from '../session/peers/warden-lifecycle.ts';
 import { InstallReadings } from './install-readings.ts';
 import type { FerretsService } from './service.ts';
+import { stopOnly } from './stop-only.ts';
 import type { StartGate } from './start-gate.ts';
 
 /**
@@ -216,14 +217,12 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       gate === undefined ? err(RESERVATIONS_OFF) : await gate.reserve(principal, requestId, digest),
     // Who stops is the consumer's own id, never what it claims: only a person's stop is the owner's, so a plugin's never
     // sticks as one.
-    stop: (ferret, how, reason) =>
-      service.stop(
-        ferret,
-        how,
-        reason,
-        { kind: 'stopped' },
-        warden ? { kind: 'warden' } : { kind: 'plugin', id: consumer },
-      ),
+    stop: (ferret, how, reason, only) => {
+      const by: CauseActor = warden ? { kind: 'warden' } : { kind: 'plugin', id: consumer };
+      return only === undefined
+        ? service.stop(ferret, how, reason, { kind: 'stopped' }, by)
+        : stopOnly(service, ferret, how, reason, by, only);
+    },
     resume: async (ferret, message, options) => {
       // Read once, as the rest of the options are: the check and the forward see the same origin.
       const stated = LaunchOriginSchema.safeParse(options.origin);

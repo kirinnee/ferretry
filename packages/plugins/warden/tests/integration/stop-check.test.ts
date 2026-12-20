@@ -2,19 +2,30 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import { STOP_CHECK_GRACE_MS, STOP_CHECK_REASON } from '../../daemon/lib/index.ts';
 import { createWardenSubsystem } from '../../daemon/subsystem.ts';
 import { wardenAsks } from '../support/asks.ts';
 import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 
 /**
- * The stop check through the real subsystem: a lead and its two helpers are stopped; one helper ignores its stop. A while
- * later the Warden stops that one again, as the Warden, and no other.
+ * The stop check through the real subsystem: a lead and its two helpers are stopped; one helper's stop is REJECTED by
+ * Ferrets (its harness failed, nothing was killed) and the registry leaves it live. A while later the Warden stops that one
+ * again, as the Warden, and no other. A stop that reports success while its pane survives is out of this piece's scope.
  */
 
 const TICK = 5_000;
 
-function world(options: { readonly config?: unknown; readonly held?: boolean; readonly alwaysIgnores?: boolean } = {}) {
+type Surfaces = 'clear' | 'viewed' | 'page' | 'terminals-fail' | 'browsers-fail';
+
+function world(
+  options: {
+    readonly config?: unknown;
+    readonly held?: boolean;
+    readonly surfaces?: Surfaces;
+    readonly failures?: number;
+  } = {},
+) {
   const fake = fakeKernel({
     config: wardenConfig(options.config ?? { enabled: true }),
     start: '2026-12-19T18:00:00.000Z',
@@ -24,18 +35,31 @@ function world(options: { readonly config?: unknown; readonly held?: boolean; re
   for (const id of ['good', 'stubborn'])
     ferrets.add({ id: ferretId(id), mode: 'auto', state: 'working', parent: ferretId('boss') });
   for (const id of ['boss', 'good', 'stubborn']) ferrets.setPrompt(ferretId(id), { turnState: 'working' });
-  // The harness of `stubborn` ignores its first stop (or every one): the call returns and the ferret stays live.
-  const stop = ferrets.stop.bind(ferrets);
-  let ignored = 0;
-  ferrets.stop = async (ferret, how = 'polite', reason) => {
-    if (ferret === ferretId('stubborn') && (options.alwaysIgnores === true || ignored++ === 0)) {
-      ferrets.stops.push({ ferret, how, ...(reason === undefined ? {} : { reason }) });
-      return;
-    }
-    await stop(ferret, how, reason);
-  };
+  // The harness of `stubborn` fails its first stop (or every one): Ferrets rejects it and the ferret stays live.
+  ferrets.failStops(ferretId('stubborn'), options.failures ?? 1);
   const conversation = fakeConversation();
   const { asks } = wardenAsks();
+  const surfaces = options.surfaces ?? 'clear';
+  const view = {
+    id: '0123456789ab',
+    sessionId: 'stubborn',
+    title: 'shell',
+    state: 'running' as const,
+    cols: 80,
+    rows: 24,
+    viewers: 1,
+    createdAt: '2026-12-19T17:00:00.000Z' as never,
+    lastActivityAt: '2026-12-19T17:00:00.000Z' as never,
+  };
+  const plain = fakeTerminals(surfaces === 'viewed' ? [view] : []);
+  const terminals =
+    surfaces === 'terminals-fail' ? { ...plain, of: async () => Promise.reject(new Error('unreadable')) } : plain;
+  const browsers =
+    surfaces === 'page'
+      ? { pagesOf: async () => [{ id: 'p1' }] }
+      : surfaces === 'browsers-fail'
+        ? { pagesOf: async () => Promise.reject(new Error('unreadable')) }
+        : { pagesOf: async () => [] };
   const subsystem = createWardenSubsystem({
     kernel: fake.kernel,
     accounts: () => ({ ownerHold: (ferret: string) => (options.held ?? false) && ferret === 'stubborn' }) as never,
@@ -44,19 +68,27 @@ function world(options: { readonly config?: unknown; readonly held?: boolean; re
     asks,
     usage: () => undefined,
     board: () => undefined,
+    terminals: () => terminals,
+    browsers: () => browsers as never,
   });
   const disarm = subsystem.arm();
   const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
   };
+  /** What Ferrets does for one ferret's stop: `ferret.stopping` first (before anything can fail), then the stop. */
+  const stopOne = async (id: string, intent: 'stop' | 'replace' = 'stop'): Promise<void> => {
+    subsystem.stopping(id, intent, ferrets.launchOf(ferretId(id)));
+    await ferrets.stop(ferretId(id), 'polite', 'stopped by owner').catch(() => undefined);
+  };
   return {
     ferrets,
     disarm,
-    /** What Ferrets does for a lead's stop: `ferret.stopping` for each, then the stop of each (the Warden hears the hook). */
+    /** A lead's stop: `ferret.stopping` for each, then the stop of each (the Warden hears the hook). A rejected one is the caller's to see. */
     stopAll: async (...ids: readonly string[]): Promise<void> => {
-      for (const id of ids) subsystem.stopping(id);
-      for (const id of ids) await ferrets.stop(ferretId(id), 'polite', 'stopped by owner');
+      for (const id of ids) await stopOne(id);
     },
+    /** A move or restart's release of a live pane: said as `replace`; here it fails and the old ferret stays live. */
+    failedRelease: (id: string): void => subsystem.stopping(id, 'replace', ferrets.launchOf(ferretId(id))),
     pass: async (ms: number): Promise<void> => {
       for (let elapsed = 0; elapsed < ms; elapsed += TICK) {
         await fake.clock.advance(TICK);
@@ -75,7 +107,6 @@ function world(options: { readonly config?: unknown; readonly held?: boolean; re
 
 const stopsOf = (w: ReturnType<typeof world>, ferret: string) =>
   w.ferrets.stops.filter(stop => stop.ferret === ferretId(ferret));
-
 describe('a child that ignores its stop', () => {
   it('should be stopped by the check as the Warden, once, and no other ferret touched', async () => {
     // Arrange
@@ -143,7 +174,7 @@ describe('a child that ignores its stop', () => {
 
   it('should get exactly one more stop when it ignores that too, and its lead hears of it once', async () => {
     // Arrange
-    const w = world({ alwaysIgnores: true });
+    const w = world({ failures: 99 });
     await w.stopAll('stubborn');
 
     // Act
@@ -153,6 +184,78 @@ describe('a child that ignores its stop', () => {
     should(stopsOf(w, 'stubborn').map(stop => stop.reason)).eql(['stopped by owner', STOP_CHECK_REASON]);
     const told = (await w.typedTo('boss')).filter(text => text.includes('second stop did not end it'));
     should(told).have.length(1);
+    w.disarm();
+  });
+});
+
+describe('a survivor somebody is looking at', () => {
+  for (const surfaces of ['viewed', 'page', 'terminals-fail', 'browsers-fail'] as const) {
+    it(`should not be stopped while its surfaces read ${surfaces}`, async () => {
+      // Arrange — the survivor's terminal has a viewer, holds a page that may be handed over, or a surface cannot be read.
+      const w = world({ surfaces });
+      await w.stopAll('stubborn');
+
+      // Act
+      await w.pass(STOP_CHECK_GRACE_MS + 10 * TICK);
+
+      // Assert
+      should(stopsOf(w, 'stubborn')).have.length(1);
+      should((await w.ferrets.get(ferretId('stubborn')))?.state).equal('working');
+      w.disarm();
+    });
+  }
+});
+
+describe('a move or restart whose release fails', () => {
+  it('should leave the old ferret alone: no stop check, no stop', async () => {
+    // Arrange — Ferrets said `ferret.stopping` for the release, the release failed, no new launch was announced.
+    const w = world();
+    w.failedRelease('stubborn');
+
+    // Act
+    await w.pass(STOP_CHECK_GRACE_MS * 3);
+
+    // Assert
+    should(w.ferrets.stops).eql([]);
+    should((await w.ferrets.get(ferretId('stubborn')))?.state).equal('working');
+    w.disarm();
+  });
+});
+
+describe('a ferret that was relaunched', () => {
+  it('should never be stopped when the relaunch completed before the retry, though no launch was heard', async () => {
+    // Arrange — the first stop was rejected; a queued relaunch then completed, a NEW launch live in the same ferret.
+    const w = world();
+    await w.stopAll('stubborn');
+    w.ferrets.relaunch(ferretId('stubborn'));
+
+    // Act
+    await w.pass(STOP_CHECK_GRACE_MS + 10 * TICK);
+
+    // Assert
+    should(stopsOf(w, 'stubborn')).have.length(1);
+    should((await w.ferrets.get(ferretId('stubborn')))?.state).equal('working');
+    w.disarm();
+  });
+
+  it('should be stopped on its own grace when the owner stops the survivor again', async () => {
+    // Arrange
+    const w = world({ failures: 2 });
+    await w.stopAll('stubborn');
+    await w.pass(STOP_CHECK_GRACE_MS - 2 * TICK);
+    await w.stopAll('stubborn');
+
+    // Act — the first grace has run out, the second has not: nothing yet.
+    await w.pass(3 * TICK);
+    should(stopsOf(w, 'stubborn')).have.length(2);
+    await w.pass(STOP_CHECK_GRACE_MS + 2 * TICK);
+
+    // Assert — one check of the newer stop, as the Warden.
+    should(stopsOf(w, 'stubborn').map(stop => stop.reason)).eql([
+      'stopped by owner',
+      'stopped by owner',
+      STOP_CHECK_REASON,
+    ]);
     w.disarm();
   });
 });
