@@ -1,5 +1,6 @@
 import type { StatePort } from '@ferretry/kernel/contract';
 import type { TailDeliveryRequest } from '@ferretry/core-ferrets/contract';
+import type { Instant } from '@ferretry/std';
 import { AttemptsFile, type AttemptLine } from '../../contract/attempts.state.ts';
 import type { AttemptStore, BufferedProof, WordBarrier } from '../lib/attempts/ledger.ts';
 import { type SendEntry, isFinished } from '../lib/attempts/rules.ts';
@@ -45,6 +46,7 @@ export class AttemptStateStore implements AttemptStore {
     private readonly slackLines: number,
     private wordsUntrusted: number | null,
     private wordBarrier: WordBarrier | null,
+    private proofGapUntil: Instant | null,
     private proofs: readonly BufferedProof[],
     private readonly consumedRecords: Set<string>,
   ) {}
@@ -60,6 +62,7 @@ export class AttemptStateStore implements AttemptStore {
     let lines = 0;
     let wordsUntrusted: number | null = null;
     let wordBarrier: WordBarrier | null = null;
+    let proofGapUntil: Instant | null = null;
     const proofs = new Map<string, BufferedProof>();
     const consumedRecords = new Set<string>();
     for await (const line of records ?? state.lines(AttemptsFile, ferret)) {
@@ -67,6 +70,7 @@ export class AttemptStateStore implements AttemptStore {
       if ('entries' in line && line.wordsUntrusted !== undefined) wordsUntrusted = line.wordsUntrusted;
       if ('entries' in line) {
         if (line.wordBarrier !== undefined) wordBarrier = line.wordBarrier;
+        if (line.proofGapUntil !== undefined) proofGapUntil = line.proofGapUntil;
         if (line.consumedRecords !== undefined) {
           consumedRecords.clear();
           for (const recordId of line.consumedRecords) rememberRecord(consumedRecords, recordId);
@@ -93,6 +97,7 @@ export class AttemptStateStore implements AttemptStore {
       options.slackLines ?? SLACK_LINES,
       wordsUntrusted,
       wordBarrier,
+      proofGapUntil,
       [...proofs.values()],
       consumedRecords,
     );
@@ -169,6 +174,7 @@ export class AttemptStateStore implements AttemptStore {
     readonly entries: readonly SendEntry[];
     readonly wordsUntrusted: number | null;
     readonly wordBarrier: WordBarrier | null;
+    readonly proofGapUntil: Instant | null;
     readonly proofs: readonly BufferedProof[];
     readonly consumedRecords: readonly string[];
   }> {
@@ -176,6 +182,7 @@ export class AttemptStateStore implements AttemptStore {
       entries: [...this.entries.values()],
       wordsUntrusted: this.wordsUntrusted,
       wordBarrier: this.wordBarrier,
+      proofGapUntil: this.proofGapUntil,
       proofs: this.proofs,
       consumedRecords: [...this.consumedRecords],
     });
@@ -197,6 +204,7 @@ export class AttemptStateStore implements AttemptStore {
     entries: readonly SendEntry[],
     wordsUntrusted?: number | null,
     wordBarrier?: WordBarrier | null,
+    proofGapUntil?: Instant | null,
   ): Promise<void> {
     return this.serial(async () => {
       entries = entries.map(entry => this.withExecution(entry));
@@ -206,6 +214,7 @@ export class AttemptStateStore implements AttemptStore {
           entries: [...entries],
           ...(wordsUntrusted === undefined ? {} : { wordsUntrusted }),
           ...(wordBarrier === undefined ? {} : { wordBarrier }),
+          ...(proofGapUntil === undefined ? {} : { proofGapUntil }),
         },
         this.ferret,
       );
@@ -216,6 +225,7 @@ export class AttemptStateStore implements AttemptStore {
       }
       if (wordsUntrusted !== undefined) this.wordsUntrusted = wordsUntrusted;
       if (wordBarrier !== undefined) this.wordBarrier = wordBarrier;
+      if (proofGapUntil !== undefined) this.proofGapUntil = proofGapUntil;
       this.lines += 1;
       await this.compact();
     });
@@ -241,6 +251,7 @@ export class AttemptStateStore implements AttemptStore {
           entries: [],
           wordsUntrusted: this.wordsUntrusted,
           wordBarrier: this.wordBarrier,
+          proofGapUntil: this.proofGapUntil,
           proofs: this.proofs,
           consumedRecords: [...this.consumedRecords],
         },

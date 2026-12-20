@@ -119,7 +119,8 @@ describe('AttemptStateStore', () => {
     };
     await store.put(unresolved);
     const barrier = { processIdentity: 'invented-process', at };
-    await store.putGroup([], 19, barrier);
+    const proofGapUntil = instantFromEpochMs(90_000);
+    await store.putGroup([], 19, barrier, proofGapUntil);
     const proofs = [{ key: 'key-1', recordId: 'record-1', via: 'transcript' as const }];
     await store.updateProofs(proofs, []);
     await store.put(proven('finished'));
@@ -128,11 +129,13 @@ describe('AttemptStateStore', () => {
     should((await reopened.pending()).map(entry => entry.sendId)).eql(['pending']);
     should((await reopened.snapshot()).wordsUntrusted).equal(19);
     should((await reopened.snapshot()).wordBarrier).eql(barrier);
+    should((await reopened.snapshot()).proofGapUntil).equal(proofGapUntil);
     should((await reopened.snapshot()).proofs).eql(proofs);
-    await reopened.putGroup([], null, null);
+    await reopened.putGroup([], null, null, null);
     reopened = await AttemptStateStore.open(state, subject);
     should((await reopened.snapshot()).wordsUntrusted).equal(null);
     should((await reopened.snapshot()).wordBarrier).equal(null);
+    should((await reopened.snapshot()).proofGapUntil).equal(null);
   });
 
   it('should keep consumed record ids after their finished rows are compacted away', async () => {

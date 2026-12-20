@@ -7,6 +7,7 @@ import type {
   SendProof,
 } from '@ferretry/core-ferrets/contract';
 import { fixedClock } from '@ferretry/kernel/testing';
+import type { Instant } from '@ferretry/std';
 import { KeyedSerialExecutor } from '../../../contract/index.ts';
 import {
   AttemptLedger,
@@ -29,6 +30,7 @@ export class MemoryStore implements AttemptStore {
   readonly writes: SendEntry[] = [];
   wordsUntrusted: number | null = null;
   wordBarrier: WordBarrier | null = null;
+  proofGapUntil: Instant | null = null;
   proofs: readonly BufferedProof[] = [];
   proofWrites = 0;
   put(entry: SendEntry): Promise<void> {
@@ -47,12 +49,14 @@ export class MemoryStore implements AttemptStore {
     readonly entries: readonly SendEntry[];
     readonly wordsUntrusted: number | null;
     readonly wordBarrier: WordBarrier | null;
+    readonly proofGapUntil: Instant | null;
     readonly proofs: readonly BufferedProof[];
   }> {
     return Promise.resolve({
       entries: [...this.entries.values()],
       wordsUntrusted: this.wordsUntrusted,
       wordBarrier: this.wordBarrier,
+      proofGapUntil: this.proofGapUntil,
       proofs: this.proofs,
     });
   }
@@ -68,10 +72,12 @@ export class MemoryStore implements AttemptStore {
     entries: readonly SendEntry[],
     wordsUntrusted?: number | null,
     wordBarrier?: WordBarrier | null,
+    proofGapUntil?: Instant | null,
   ): Promise<void> {
     for (const entry of entries) await this.put(entry);
     if (wordsUntrusted !== undefined) this.wordsUntrusted = wordsUntrusted;
     if (wordBarrier !== undefined) this.wordBarrier = wordBarrier;
+    if (proofGapUntil !== undefined) this.proofGapUntil = proofGapUntil;
   }
 }
 
