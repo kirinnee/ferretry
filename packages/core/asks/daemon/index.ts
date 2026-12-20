@@ -56,7 +56,7 @@ export default implementDaemon(manifest, {
     const store = new AsksStore(lazyDb(opening));
     // The agenda summary a device follows (Device Sync): reloaded after every change the store announces.
     const summary = new AgendaSummarySource({
-      count: async () => await new AsksSummaryDb(store).count(),
+      count: async () => await new AsksSummaryDb(store).count(now()),
       epoch: clock.nowMs(),
       defer: run => void clock.after(milliseconds(SYNC_COALESCE_MS), run),
       warn,

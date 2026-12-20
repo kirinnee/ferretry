@@ -10,7 +10,7 @@ afterAll(async () => await rig.dispose());
 const api = rig.service().view('plugin-a');
 
 test('an empty agenda counts nothing', async () => {
-  expect(await new AsksSummaryDb(rig.store()).count()).toEqual([]);
+  expect(await new AsksSummaryDb(rig.store()).count(clock)).toEqual([]);
 });
 
 test('open asks are counted by kind and by who they wait on; closed ones are not counted', async () => {
@@ -31,7 +31,7 @@ test('open asks are counted by kind and by who they wait on; closed ones are not
     { requestId: 'snooze-3', by: 'host' },
   );
 
-  const rows = [...(await new AsksSummaryDb(rig.store()).count())].sort((a, b) => a.kind.localeCompare(b.kind));
+  const rows = [...(await new AsksSummaryDb(rig.store()).count(clock))].sort((a, b) => a.kind.localeCompare(b.kind));
   expect(rows.map(({ kind, waiting, n }) => ({ kind, waiting, n }))).toEqual([
     { kind: 'notice', waiting: 'snoozed', n: 1 },
     { kind: 'yesno', waiting: 'owner', n: 2 },
@@ -39,15 +39,27 @@ test('open asks are counted by kind and by who they wait on; closed ones are not
   expect(rows.find(row => row.kind === 'yesno')?.newest).toBe('2026-12-02T00:00:00.000Z');
 });
 
-test('the statement walks the open range of an index, not the whole table', async () => {
-  const plan = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${AGENDA_COUNT_SQL}`);
+test("a snooze that has run out counts as the owner's again, with no wake job needed", async () => {
+  const rows = await new AsksSummaryDb(rig.store()).count('2027-01-01T00:00:00.000Z');
+  expect(
+    rows.map(({ kind, waiting, n }) => ({ kind, waiting, n })).sort((a, b) => a.kind.localeCompare(b.kind)),
+  ).toEqual([
+    { kind: 'notice', waiting: 'owner', n: 1 },
+    { kind: 'yesno', waiting: 'owner', n: 2 },
+  ]);
+});
+
+test('the statement searches the open range of a state index, never scans the table', async () => {
+  const plan = await rig.db().read<{ detail: string }>(`EXPLAIN QUERY PLAN ${AGENDA_COUNT_SQL}`, [clock]);
   if (!plan.ok) throw new Error(plan.error.kind);
-  expect(plan.value.map(row => row.detail).join(' | ')).toMatch(/USING (COVERING )?INDEX asks_state_at/u);
+  const detail = plan.value.map(row => row.detail).join(' | ');
+  expect(detail).toMatch(/SEARCH asks USING (COVERING )?INDEX asks_\w+ \(state=\?\)/u);
+  expect(detail).not.toMatch(/SCAN asks/u);
 });
 
 test("the source reads the real database: counts the owner's device is told", async () => {
   const source = new AgendaSummarySource({
-    count: async () => await new AsksSummaryDb(rig.store()).count(),
+    count: async () => await new AsksSummaryDb(rig.store()).count(clock),
     epoch: 1,
     defer: run => run(),
     warn: message => {
