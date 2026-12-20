@@ -111,7 +111,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
       for (const row of await source.liveRoles(live)) roles.push(RoundRoleSchema.parse(row));
     return roles;
   };
-  const snapshot = async (live: ReadonlySet<string>) =>
+  const snapshot = async (live: ReadonlySet<string>, task?: TaskId) =>
     // The open board and the roster's holdings are ONE snapshot: no card was written while they were read (a board that keeps
     // changing is refused, and the planner then plans nothing). The snapshot is named by the board's change counter, which a
     // write the plan makes must still find the board at.
@@ -126,10 +126,18 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
         const cards = [...snapshot.cards, ...(await rosterHolds(needs.store, live, snapshot.cards))];
 
         const on = dispatch !== undefined && (needs.config()?.work ?? DEFAULT_WORK_CONFIG).dispatch === 'on';
+        if (on && snapshot.quarantined.length > 0) throw new Error('the open board contains unreadable tasks');
         const completed = on
           ? (await needs.store.workAt(['done'])).filter(task => task.assignee !== null && live.has(task.assignee))
           : [];
-        const whole = [...new Map([...cards, ...completed].map(task => [task.id, task])).values()];
+        // Failed work with a live role needs stop reconciliation even when another holding represents its capacity.
+        const failed = on ? await needs.store.workAt(['failed']) : [];
+        const target = task === undefined ? undefined : await needs.store.get(task);
+        const whole = [
+          ...new Map(
+            [...cards, ...completed, ...failed, ...(target === undefined ? [] : [target])].map(task => [task.id, task]),
+          ).values(),
+        ];
         return {
           tasks: whole,
           index: new BoardIndex(whole, needs.machineId() ?? ''),
@@ -212,8 +220,8 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
   const dispatcher = new WorkDispatcher({
     now: shared.now,
     task: async id => await needs.store.get(id),
-    snapshot: async () =>
-      await snapshot(new Set((await dispatch.ferrets.list({ live: true })).map(ferret => ferret.id as string))),
+    snapshot: async task =>
+      await snapshot(new Set((await dispatch.ferrets.list({ live: true })).map(ferret => ferret.id as string)), task),
     live: async () => new Set((await dispatch.ferrets.list({ live: true })).map(ferret => ferret.id as string)),
     leadOf: leadOfTask,
     folderOf: folderOfTask,

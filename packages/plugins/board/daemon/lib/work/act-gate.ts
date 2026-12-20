@@ -46,7 +46,7 @@ export class ActGate {
   constructor(
     private readonly ports: {
       readonly enabled: () => boolean;
-      readonly snapshot: () => Promise<WorkSnapshot>;
+      readonly snapshot: (task: TaskId) => Promise<WorkSnapshot>;
     },
     private revision: number | undefined,
     private readonly refused: (task: TaskId, why: string) => void,
@@ -65,7 +65,7 @@ export class ActGate {
   async act<T>(task: Task, effect: () => Promise<T>, carrier?: string, starting = false): Promise<T | undefined> {
     let snapshot: WorkSnapshot;
     try {
-      snapshot = await this.ports.snapshot();
+      snapshot = await this.ports.snapshot(task.id);
     } catch (error) {
       this.refused(task.id, 'the effect was held: ' + String(error instanceof Error ? error.message : error));
       return undefined;

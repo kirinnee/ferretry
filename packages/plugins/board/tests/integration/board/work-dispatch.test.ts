@@ -527,3 +527,28 @@ it('should retain file-only continuity after completion without a dependency and
   should(ferrets.calls.starts).deepEqual([]);
   should((await stored(rig, 'F3'))?.assignee).equal('h-9');
 });
+
+it('should reconcile a failed make task with live round roles even when another task represents the helper’s held capacity', async () => {
+  // Arrange: the failed task is closed, and a lower-id built task is the live helper's capacity representative.
+  const ferrets = roster(['lead', 'h-9']);
+  const { needs, dispatch, sources, takers } = await world(
+    [top(), child('F2', { stage: 'built' }, { assignee: 'h-9' }), child('F3', { kind: 'make', stage: 'failed' })],
+    {},
+    ferrets,
+  );
+  sources.push({ liveRoles: async () => [{ task: 'F3', ferret: 'h-9', project: top().projectId }] });
+  let orders = 0;
+  takers.push({
+    dispatch: async () => {
+      orders++;
+      return { taken: true };
+    },
+  });
+  const planner = workPlanner(needs(), dispatch);
+
+  // Act: it was failed before this tick, so only reconciliation can find it.
+  await planner.tick();
+
+  // Assert
+  should(orders).equal(1);
+});

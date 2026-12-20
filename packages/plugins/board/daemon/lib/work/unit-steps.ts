@@ -29,7 +29,7 @@ export interface UnitSteps {
 export interface UnitContext {
   /** Every Work task (the parents the leaf test needs, whatever their stage). Default: the eligible tasks. */
   readonly all?: readonly Task[];
-  /** The assignees of the tasks a ready step waits for (a finished predecessor holds no unit), by the step. */
+  /** Current live round roles: a helper in any role is busy, even if its completed task still supplies continuity. */
   readonly roles?: readonly RoundRole[];
 }
 
@@ -61,7 +61,7 @@ export function unitStepsOf(
   const work = eligible.filter(isWorkTask);
   const byId = new Map(work.map(task => [task.id, task]));
   const parents = parentsOf(context.all ?? eligible);
-  // A ferret that works a step at `work` anywhere is busy: it can take no other.
+  // Every unfinished held step and live round role makes a helper busy, across projects and stages.
   const all = [...new Map([...eligible, ...(context.all ?? [])].map(task => [task.id, task])).values()].filter(
     isWorkTask,
   );

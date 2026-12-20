@@ -28,7 +28,9 @@ export async function readWorkAt<Row extends { readonly idk: string }>(
       limit = Math.max(1, Math.floor(limit / 2));
       continue;
     }
-    found.push(...(await port.join(batch)));
+    const tasks = await port.join(batch);
+    if (tasks.length !== batch.length) throw new BoardUnavailableError('a Work row could not be read whole');
+    found.push(...tasks);
     const last = batch.at(-1);
     if (last === undefined || batch.length < limit) return found;
     after = last.idk;

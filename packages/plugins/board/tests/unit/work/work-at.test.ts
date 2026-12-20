@@ -44,3 +44,10 @@ describe('readWorkAt: the pages of the tasks at these stages', () => {
     await expect(readWorkAt(store(rowsOf(2), 0).port)).rejects.toThrow(BoardUnavailableError);
   });
 });
+
+test('a quarantined row omitted by the join refuses the entire W2 read, including earlier healthy rows', async () => {
+  const { port } = store(rowsOf(27));
+  await expect(
+    readWorkAt({ ...port, join: async rows => await join(rows.filter(row => row.idk !== '0027')) }),
+  ).rejects.toThrow('could not be read whole');
+});

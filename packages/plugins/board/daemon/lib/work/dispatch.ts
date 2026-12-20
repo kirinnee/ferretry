@@ -111,7 +111,7 @@ export interface DispatchPorts {
   readonly enabled: () => boolean;
   /** One task, read afresh (a point read: its spec text included). */
   readonly task: (id: TaskId) => Promise<Task | undefined>;
-  readonly snapshot: () => Promise<WorkSnapshot>;
+  readonly snapshot: (task: TaskId) => Promise<WorkSnapshot>;
   /** The ferrets that are not stopped. */
   readonly live: () => Promise<ReadonlySet<string>>;
   /** The lead of the topic a task belongs to (its top task's topic ferret), or `undefined` when it has none. */
@@ -413,9 +413,8 @@ export class WorkDispatcher {
   }
 
   /**
-   * One held task whose hand-over message may not have arrived: retried ONLY while Ferrets' own fate for it is failed (backed off and bounded by the
-   * delivery), left alone while it is pending or delivered, and ignored when no hand-over was sent for this start. A helper given up on is not
-   * stopped here: when it ends, the ordinary holder rule starts a new helper for the step.
+   * Follow the assignment's durable delivery identity. Failed or missing Mailbox records are retried with persisted backoff;
+   * pending and delivered records are left alone. Exhaustion releases the unreachable carrier and plans a new helper.
    */
   private async followDelivery(id: TaskId, live: ReadonlySet<string>, tally: Tally): Promise<void> {
     const delivery = this.ports.delivery;
