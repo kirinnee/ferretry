@@ -193,7 +193,7 @@ export function TranscriptWindow({
     }
   };
   for (const [index, piece] of pieces.entries()) {
-    const staged = piece.items.some(item => item.entry.id === stagedBefore);
+    const staged = stagedBefore !== null && piece.items.some(item => item.entry.id === stagedBefore);
     if (staged) {
       flush();
       output.push(<div aria-hidden="true" className={STAGED_MARKER_CLASS} key="staged" />);
