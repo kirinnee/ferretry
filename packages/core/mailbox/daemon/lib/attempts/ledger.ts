@@ -1004,7 +1004,13 @@ export class AttemptLedger {
           for (const recordId of entry.discardedRecords ?? []) this.noteRecord(recordId);
           for (const attempt of entry.attempts) {
             replaySequence = Math.max(replaySequence, attempt.handedOrder ?? 0, attempt.ackedOrder ?? 0);
-            if (attempt.key !== undefined && attempt.reason !== SHARED_TURN) this.note(attempt.key, entry.sendId);
+            // Retry replay must not replace the owner reserved before a later shared-key write failed.
+            if (
+              attempt.key !== undefined &&
+              attempt.reason !== SHARED_TURN &&
+              (this.sequenceBase === undefined || !this.keys.has(attempt.key))
+            )
+              this.note(attempt.key, entry.sendId);
             if (attempt.phase === 'proven' && attempt.recordId !== undefined) this.noteRecord(attempt.recordId);
           }
         }
