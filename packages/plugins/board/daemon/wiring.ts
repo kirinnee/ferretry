@@ -416,7 +416,12 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     actorOf: (caller: BoardCaller) => actorOf(caller, names),
   };
   // The spec (E3'): its three writes, the asks they raise and what the owner's answer to them comes to.
-  const specs = specWiring({ ports: workPorts, host: service, asks });
+  const specs = specWiring({
+    ports: workPorts,
+    host: service,
+    asks,
+    projectName: async project => (await lanes.project(project))?.name ?? project,
+  });
   // Work starting on a topic asks the topic's word once, whichever way the task got there (the spec path asks it itself).
   const work = new WorkService(workPorts, service, (task, caller) => specs.service.topicWord(task, caller));
   // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).

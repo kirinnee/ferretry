@@ -16,7 +16,7 @@ import type { AskSearchAnswer, AskSearchQuery } from './search.ts';
 import type { AskId, AskRef, RaiseMeta, RequestMeta } from './ids.ts';
 import type { AskSourceV2 } from './sources.ts';
 import type { AnswerInput, CloseInput, OwnerAction, RaiseInput, SnoozeInput } from './input.ts';
-import type { AgendaCreate, OneOffInput, OneOffRef } from './topics.ts';
+import type { AgendaCreate, OneOffInput, OneOffRef, StandingTopicInput } from './topics.ts';
 
 /** What a notice is: a raise without a question's shape (no kind, options or fields). */
 export type NoticeInput = Omit<RaiseInput, 'kind' | 'options' | 'fields'>;
@@ -104,6 +104,10 @@ export interface AsksApiV2 {
    * Absent on a build with no topics.
    */
   oneOff?(input: OneOffInput): Promise<OneOffRef>;
+  /**
+   * A STANDING topic (a project's owner approvals): made once per `key`, the same topic back on every later call. Absent on a build with no topics.
+   */
+  standingTopic?(input: StandingTopicInput): Promise<AskId>;
   /**
    * An AGENDA on a topic (a question for the owner with its options, linked to the tasks it is about), raised ONCE per `meta.raiseKey`:
    * a second raise under the same key answers the agenda the first made, so the same question is never asked twice. The owner's reply

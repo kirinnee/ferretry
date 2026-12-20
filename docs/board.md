@@ -1659,9 +1659,12 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   keeps a `spec-written` event (version, size, who the model says approves), a `spec-approved` event and a `superseded` event.
 - **Who approves is decided by whose idea it was** (`whoApproves`), from an input the daemon DERIVES from the stored task, its
   topic and the spec text (`approvalInputOf`). The caller claims none of it, and a fact that cannot be read is read in the direction
-  that ASKS the owner: a step is `no undo` unless its own lines say how to undo it (an act spec whose `Steps` is a paragraph is one
-  step with no undo); a `Decisions` row or paragraph with no mark, or a `(new)` mark anywhere in it, is `new`; a `Bound` that reads
-  "none" in a list, a labelled line or a paragraph is no bound. Any task a person asked for (`askedBy: person`, or what its ask names
+  that ASKS the owner: a step is `no undo` unless its own lines say how to undo it, and an undo
+  clause that says nothing (`Undo: TBD`, n/a, unknown, "?" or empty) is no undo (an act spec whose `Steps` is a paragraph is one step with
+  no undo); a `Decisions` row or paragraph with no mark, or a `(new)` mark anywhere in it, is `new` (an explicit `(new)` wins before any
+  "none" sentinel, and a sentinel such as "None" or "No decisions" is the WHOLE sentence: "None of the templates cover it" is a decision); a
+  `Bound` that reads "none" in a list, a labelled line or a paragraph is no bound, and so is one that is no real limit ("until we know",
+  "as needed", "open-ended"): a bound is a time, a count, a cost or a named stopping event. Any task a person asked for (`askedBy: person`, or what its ask names
   when it has not been stamped; a child of his included) is an `owner` idea: his yes, on his agenda. A ferret's task is the agent's:
   no yes when its topic says `own`, his yes when it says `ask` (the default until he answers). A spec that names a suggestion he
   pinned on the topic is a `mix`: the intent comes to him first. A find-out inside its stated bound runs on; with no bound the lead is
@@ -1672,7 +1675,11 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
 - **The owner's yes is an AGENDA on the task's topic** (Asks' E7a objects): one agenda per spec version, linked to the task
   (`links.tasks`), raised under `board.spec:<task>:v<n>` (Approve, Change, Not now; the intent and the reasons in it), and the task holds an
   open `decision` block (`worldBlocks`, freed by the yes, a "not now" or a newer version) written with the spec from the same versioned record.
-  A task with no topic has no agenda to ask on: a note says so and `fy task approve` as the owner says the yes. Raising is once per
+  **A task not started from a topic of its own is put on its project's ONE standing approvals topic** (Asks `standingTopic`, key
+  `board.approvals:<project id>`, made on first need and reused, never one per task; the top task holds it in `work.topic`), so a task made
+  the normal way reaches the owner's inbox. DECLARED GAP: the topic of the request or agenda a task came from is not carried yet, because
+  Asks cannot link an ask or agenda to a task on this daemon (`AsksThreads.link` refuses); a build with no topics, or a topic that cannot
+  be made, leaves a note and `fy task approve` as the owner says the yes. Raising is once per
   key, so a retry, a replay and a second task never make a second question. **The owner's answer is applied from the COMMITTED answer**
   (the answers feed after Asks recorded it, never inside the `apply` hook, which only checks whose answer it is and that the
   option is one offered): each effect is one task write stamped with the answer id (`approve`, `change`, `park`) and a replay returns the
@@ -1692,13 +1699,17 @@ Three writes give a task its spec and say yes to it (`daemon/lib/work/spec-servi
   is the one PR-state filter the daemon's query and the app's live update both ask, over `livePrs`. A unit test fails when a board
   daemon, app, cli or contract file reads the raw `links.prs`. An older version's PR stays on the task as history and is read nowhere as
   current evidence.
+- **One PR identity.** `prIdentity` / `samePr` (`contract/pr-selection.ts`) key a PR by host, owner and repository without case plus its number;
+  the link action, the watcher, the cache, the merge gate and the shipping unit all use it (`/o/r/pull/7` and `/O/R/pull/7` are one PR).
 - **A revised spec keeps its branch's open PR (re-association).** Linking a PR that is in the history under an older version (the board
   action, or the watcher finding it on the task's kept branch) adds a NEW row under the version that stands, beside the old one
   (`links.prs` allows one row per PR per spec version). Only an OPEN (or not yet polled) PR of the SAME kept branch moves (the PR's
   `headRefName`, when GitHub has said it, must be the task's branch); a merged or closed one, another branch's, and a task with no
-  branch are refused with the reason, and the watcher only takes up a PR no other task holds. Nothing is carried over: a merge or a green
-  is evidence of the version only when it happens after the row is under it, and a poll refreshes both rows but only the live row
-  nudges or moves the task.
+  branch are refused with the reason, and the watcher only takes up a PR no other task holds. Nothing is carried over: the new row starts with no checks,
+  no merge and no poll, stamped `reassociatedAt`; a merge timestamped at or before that stamp is the older version's, so the row is dropped
+  with a note and never builds the revised spec, and a green counts only as read after the link for the head. GitHub's fresh word beats
+  the cached row (a closed PR that was reopened on the kept branch is taken up), and a merged one never is. A poll refreshes both rows
+  but only the live row nudges or moves the task. Project placement (the refile of an Unfiled task) reads the live PRs too.
 - **The yes is the gate out of spec**: a stage move to `plans` or `work` is refused (`blocked-by`) until the spec holds a yes. A
   spec that needs none is approved inside its own write and the task moves on at once, with a note that says which rule let it.
   A change of mind whose replacement needs none is approved inside its own write too, never left at spec for nobody.

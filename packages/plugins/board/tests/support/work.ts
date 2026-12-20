@@ -47,6 +47,8 @@ export const workWorld = (
     readonly autonomyFails?: string;
     /** The first withdrawal of an ask is lost (the process ended after the write, before its follow-up). */
     readonly firstWithdrawalLost?: boolean;
+    /** The build has topics: a task with none is put on its project's ONE standing approvals topic. */
+    readonly standingTopics?: boolean;
     /** What a pause does (E6's hook); absent: none. */
     readonly pause?: (ids: readonly TaskId[]) => Promise<void>;
   } = {},
@@ -97,7 +99,16 @@ export const workWorld = (
       raised.withdrawn.push(entry);
     },
   };
-  const topics: SpecTopics = { fieldsOf: async topic => options.topics?.[topic.id] };
+  const standingMade: string[] = [];
+  const topics: SpecTopics = {
+    fieldsOf: async topic => options.topics?.[topic.id],
+    // A build with standing topics makes ONE per project and hands the same one back.
+    standing: async project => {
+      if (options.standingTopics !== true) return undefined;
+      if (!standingMade.includes(project)) standingMade.push(project);
+      return { ferret: 'board', id: `A${String(900 + standingMade.indexOf(project))}` };
+    },
+  };
   const spec = new SpecService(
     workPorts,
     board,

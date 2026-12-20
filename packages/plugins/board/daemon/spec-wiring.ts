@@ -16,7 +16,7 @@ import {
   AskIdSchema,
   isOwner,
 } from '@ferretry/core-asks/contract/v2';
-import type { TaskId } from '../contract/index.ts';
+import type { BoardProjectId, TaskId } from '../contract/index.ts';
 import {
   AUTONOMY_ASK,
   AUTONOMY_OWN,
@@ -36,7 +36,12 @@ export type SpecApplied = 'applied' | { readonly refused: string; readonly kind:
 export interface SpecWiringPorts {
   readonly ports: WorkPorts;
   readonly host: WorkHost;
-  readonly asks: Pick<AsksApiV2, 'raiseAgenda' | 'find' | 'close' | 'topicFields' | 'setTopicAutonomy'>;
+  readonly asks: Pick<
+    AsksApiV2,
+    'raiseAgenda' | 'find' | 'close' | 'topicFields' | 'setTopicAutonomy' | 'standingTopic'
+  >;
+  /** A project's name, for the title of its standing approvals topic (its id when none is known). */
+  readonly projectName?: (project: BoardProjectId) => Promise<string>;
   readonly effects?: SpecEffects;
 }
 
@@ -48,7 +53,7 @@ export function specWiring(wiring: SpecWiringPorts) {
   const service = new SpecService(
     wiring.ports,
     wiring.host,
-    new AsksSpecTopics(wiring.asks),
+    new AsksSpecTopics(wiring.asks, wiring.projectName),
     new AsksSpecAsks(wiring.asks),
     wiring.effects,
   );

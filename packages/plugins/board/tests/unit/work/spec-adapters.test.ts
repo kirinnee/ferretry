@@ -132,3 +132,47 @@ describe('AsksSpecTopics', () => {
     should(await new AsksSpecTopics({} as never).fieldsOf({ ferret: 'lead', id: 'A7' })).equal(undefined);
   });
 });
+
+describe('AsksSpecTopics.standing', () => {
+  const PROJECT = '11111111-1111-4111-8111-111111111111' as never;
+
+  it('should ask Asks for the project’s ONE standing topic under a key made from the project, named for it', async () => {
+    const seen: unknown[] = [];
+    const topics = new AsksSpecTopics(
+      {
+        standingTopic: async (input: unknown) => {
+          seen.push(input);
+          return 'A44';
+        },
+      } as never,
+      async () => 'Ferretry',
+    );
+
+    should(await topics.standing(PROJECT)).eql({ ferret: 'board', id: 'A44' });
+    should(seen[0]).containEql({ key: `board.approvals:${PROJECT as string}`, title: 'Approvals · Ferretry' });
+  });
+
+  it('should answer none for a build with no topics or a write that fails, and name the project by its id when its name is unknown', async () => {
+    should(await new AsksSpecTopics({} as never).standing(PROJECT)).equal(undefined);
+    should(
+      await new AsksSpecTopics({
+        standingTopic: async () => {
+          throw new Error('asks is down');
+        },
+      } as never).standing(PROJECT),
+    ).equal(undefined);
+    let title = '';
+    await new AsksSpecTopics(
+      {
+        standingTopic: async (input: { title: string }) => {
+          title = input.title;
+          return 'A1';
+        },
+      } as never,
+      async () => {
+        throw new Error('no name');
+      },
+    ).standing(PROJECT);
+    should(title).equal(`Approvals · ${PROJECT as string}`);
+  });
+});

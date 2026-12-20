@@ -983,3 +983,46 @@ describe('re-association is one canonical PR, with no evidence carried over (r6)
     should(row?.reassociatedAt).equal(NOW);
   });
 });
+
+describe('a task not started from a topic is put on its project’s one standing approvals topic (r6)', () => {
+  const owned = (record: TriageRecord, over: Partial<Task> = {}): Task => {
+    const made = atSpec(record, over, {});
+    const { topic: _none, ...work } = made.work as WorkBlock;
+    return { ...made, work };
+  };
+  const needsOwner = (record: TriageRecord): string => `${spec(record)}\n## Decisions\n\n- a brand new colour (new)\n`;
+
+  it('should raise the owner’s yes on it, hold the topic on the task, and reuse the same topic for the next task', async () => {
+    const record = triage();
+    const world = workWorld([owned(record), owned(record, { id: F2 })], { standingTopics: true });
+
+    await world.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
+    await world.spec.write(F2, { markdown: needsOwner(record) }, LEAD);
+
+    should(stored(world, F1).work?.topic).eql({ ferret: 'board', id: 'A900' });
+    should(stored(world, F2).work?.topic).eql({ ferret: 'board', id: 'A900' });
+    should(world.raised.approvals.map(each => [each.task.id, each.topic.id])).deepEqual([
+      ['F1', 'A900'],
+      ['F2', 'A900'],
+    ]);
+    should(world.raised.autonomy.map(each => each.topic.id)).deepEqual(['A900']);
+  });
+
+  it('should leave a task that already has its own topic on it, and note the failure only when no topic can be made at all', async () => {
+    const record = triage();
+    const own = workWorld([owned(record, {}), owned(record, { id: F2 })], { standingTopics: true });
+    own.store.cards.set(F1, {
+      ...stored(own, F1),
+      work: { ...(stored(own, F1).work as WorkBlock), topic: { ferret: 'lead', id: 'A9' } },
+    });
+    await own.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
+    should(stored(own, F1).work?.topic).eql({ ferret: 'lead', id: 'A9' });
+
+    const none = workWorld([owned(record)]);
+    await none.spec.write(F1, { markdown: needsOwner(record) }, LEAD);
+    should(none.raised.approvals).have.length(0);
+    should(
+      stored(none, F1).history.some(event => event.type === 'note' && /no topic could be made/u.test(event.text)),
+    ).be.true();
+  });
+});
