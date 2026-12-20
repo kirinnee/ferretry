@@ -184,6 +184,7 @@ import { dedupedWarnings, describeRefusal, onceEach, type RefusalNote } from './
 import { describeFailure, failureKey, type FailureNote } from './responses.ts';
 import { FsError, type SessionRootPinner, unsupportedPlatform } from '../contract/pinned.ts';
 import type { PathsPort, ScratchPort } from '../contract/ports.ts';
+import { publicWebFor } from './public-web/index.ts';
 
 const NO_PINNER: SessionRootPinner = {
   pin: async () => {
@@ -327,6 +328,7 @@ export interface HostAdapters {
    * Throws {@link StateHomeLockedError} when another daemon holds it.
    */
   readonly homeLock: (home: string) => Promise<HomeLockLease>;
+  readonly publicWeb?: import('../contract/ports/public-web.ts').PublicWebPort;
 }
 
 export interface Listening {
@@ -1188,6 +1190,7 @@ async function bootLocked(
           return options.contractHash?.(manifest.id, surface) ?? 'unhashed';
         },
       },
+      publicWeb: publicWebFor(manifest, adapters.publicWeb),
     };
   };
 

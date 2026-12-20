@@ -13,6 +13,7 @@ import {
 import { diffFolders } from './diff.ts';
 import { contentHash, countedPaths, type FileSet, type Sha256, toHex } from './files.ts';
 import { listEntries } from './list.ts';
+import { LaunchGate } from './launch-gate.ts';
 import { type AddedManifest, checkAddedManifest } from './manifest.ts';
 import { readManifest } from './manifest-source.ts';
 import { pluginYaml } from './plugin-yaml.ts';
@@ -28,7 +29,7 @@ import type {
   SourceFolders,
 } from './ports.ts';
 import { matchRoute } from './route-match.ts';
-import { type ProxyRequest, type ProxyResponse } from './running.ts';
+import type { ProxyRequest, ProxyResponse } from './running.ts';
 import { reviewAsk, type ReviewFacts } from './review.ts';
 import { sourceAdvice, sourceProblem } from './source-checks.ts';
 import { starterFiles, type StarterShape } from './starter.ts';
@@ -456,21 +457,7 @@ export class PluginHost {
     // Recorded with the approval the moment the build succeeded, so a restart serves THESE bytes, never a rebuild.
     if (readiness.kind === 'build' && (made.client !== undefined || made.daemon !== undefined))
       await this.#deps.approvals.markBuilt(id, target.hash, builtHashes(made.client?.hash, made.daemon?.hash));
-    if (target.hasDaemon) {
-      await this.#deps.processes.activate({
-        id,
-        version: target.version,
-        hash: target.hash,
-        entry: this.#deps.copies.builtPath(id, target.hash, 'daemon'),
-        cwd: directory,
-      });
-      const status = this.#deps.processes.status(id);
-      if (status.running?.hash !== target.hash) {
-        target.problem = `version ${target.version} was approved but did not start: ${status.error ?? status.parked ?? 'it ended'}${kept}`;
-        return false;
-      }
-    } else await this.#deps.processes.stop(id);
-    entry.running = {
+    const running = {
       version: target.version,
       hash: target.hash,
       manifest: target.manifest as AddedManifest,
@@ -478,6 +465,36 @@ export class PluginHost {
       ...(made.daemon === undefined ? {} : { daemonHash: made.daemon.hash }),
       ...(made.client === undefined ? {} : { client: { hash: made.client.hash, bytes: made.client.bytes } }),
     };
+    if (target.hasDaemon) {
+      const gate = new LaunchGate(this.#deps.approvals, this.#deps.copies, this.#deps.sha256, {
+        id,
+        version: target.version,
+        hash: target.hash,
+        daemonHash: (made.daemon as Extract<HalfResult, { ok: true }>).hash,
+      });
+      await this.#deps.processes.activate(
+        {
+          id,
+          version: target.version,
+          hash: target.hash,
+          entry: this.#deps.copies.builtPath(id, target.hash, 'daemon'),
+          cwd: directory,
+          hooks: target.manifest?.daemonHooks,
+          load: async () => await gate.load(),
+          approved: async () => await gate.approved(),
+        },
+        () => {
+          entry.running = running;
+          target.problem = undefined;
+        },
+      );
+      const status = this.#deps.processes.status(id);
+      if (status.running?.hash !== target.hash) {
+        target.problem = `version ${target.version} was approved but did not start: ${status.error ?? status.parked ?? 'it ended'}${kept}`;
+        return false;
+      }
+    } else await this.#deps.processes.stop(id);
+    entry.running = running;
     // Proven: remembered next to the approval, so a restart starts THIS version before it tries anything newer.
     await this.#deps.approvals.markRunning(id, {
       version: target.version,
@@ -637,27 +654,40 @@ export class PluginHost {
     const records = await this.#deps.approvals.all();
     for (const [id, record] of Object.entries(records)) {
       const entry = this.#entry(id);
-      const proven = record.running;
-      let ready = false;
-      if (proven !== undefined && proven.hash !== record.hash) {
-        const first = await this.#copyOf(id, proven.version, proven.hash, record.approvedAt);
-        if (first.usable)
-          ready = await this.#bring(id, first.approved, this.#deps.copies.dir(id, proven.hash), {
+      try {
+        const proven = record.running;
+        let ready = false;
+        if (proven !== undefined && proven.hash !== record.hash) {
+          const first = await this.#copyOf(id, proven.version, proven.hash, record.approvedAt);
+          if (first.usable)
+            ready = await this.#bring(id, first.approved, this.#deps.copies.dir(id, proven.hash), {
+              kind: 'recorded',
+              hashes: builtHashes(proven.clientHash, proven.daemonHash),
+            });
+        }
+        const next = await this.#copyOf(id, record.version, record.hash, record.approvedAt);
+        entry.approved = next.approved;
+        if (next.usable) {
+          const same = proven?.hash === record.hash ? proven : record;
+          const nextReady = await this.#bring(id, next.approved, this.#deps.copies.dir(id, record.hash), {
             kind: 'recorded',
-            hashes: builtHashes(proven.clientHash, proven.daemonHash),
+            hashes: builtHashes(same.clientHash, same.daemonHash),
           });
+          ready = ready || nextReady;
+        }
+        if (ready) await this.#pruneCopies(id);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : String(error);
+        entry.approved = {
+          version: record.version,
+          hash: record.hash,
+          at: record.approvedAt,
+          hasDaemon: false,
+          hasClient: false,
+          problem: `version ${record.version} could not be read or started: ${message}`,
+        };
+        this.#deps.log.warn('approved plugin failed at boot', { plugin: id });
       }
-      const next = await this.#copyOf(id, record.version, record.hash, record.approvedAt);
-      entry.approved = next.approved;
-      if (next.usable) {
-        const same = proven?.hash === record.hash ? proven : record;
-        const nextReady = await this.#bring(id, next.approved, this.#deps.copies.dir(id, record.hash), {
-          kind: 'recorded',
-          hashes: builtHashes(same.clientHash, same.daemonHash),
-        });
-        ready = ready || nextReady;
-      }
-      if (ready) await this.#pruneCopies(id);
     }
     this.#changed();
   }
@@ -683,9 +713,11 @@ export class PluginHost {
     if (running === undefined || !running.hasDaemon) return undefined;
     if (matchRoute(running.manifest.routes, request.method, request.path) === undefined) return undefined;
     const text = await body();
+    if (this.#entries.get(id)?.running !== running) return undefined;
     return await this.#deps.processes.request(
       id,
       text === undefined || text === '' ? request : { ...request, body: text },
+      running.hash,
     );
   }
 
