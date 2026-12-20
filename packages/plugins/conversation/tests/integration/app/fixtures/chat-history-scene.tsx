@@ -17,7 +17,7 @@
  */
 
 import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
-import type { ReadPress } from '@ferretry/app/ui';
+import { LoadingBarHost, type ReadPress } from '@ferretry/app/ui';
 import type { LogSearch } from '../../../../contract/index.ts';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ChatSearch, type ChatSearchPort } from '../../../../app/search/chat-search.tsx';
@@ -49,6 +49,7 @@ declare global {
     __historyStatus: TranscriptHistoryStatus;
     __historyQuestions: () => readonly number[];
     __pagesRead: number;
+    __olderHeld: boolean;
   }
 }
 
@@ -95,6 +96,7 @@ window.__holdOlder = () => {
 };
 window.__releaseOlder = () => release();
 window.__pagesRead = 0;
+window.__olderHeld = false;
 window.__olderPresses = [];
 let failNext = false;
 window.__failOlder = () => {
@@ -112,7 +114,12 @@ const page = async (query: ConversationQuery, press: ReadPress = {}): Promise<Co
   if (hold !== undefined) {
     const held = hold;
     hold = undefined;
-    await held.promise;
+    window.__olderHeld = true;
+    try {
+      await held.promise;
+    } finally {
+      window.__olderHeld = false;
+    }
   }
   const end = Math.min(
     query.beforeId === undefined
@@ -227,6 +234,7 @@ function Scene() {
   );
   return (
     <div className="kt-chat-surface scene-chat">
+      <LoadingBarHost />
       {params.get('search') === '1' && search !== undefined ? (
         <ChatSearch agentName="Lizzette" onClose={() => undefined} port={search} transcript={transcript} />
       ) : null}

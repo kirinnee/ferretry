@@ -69,9 +69,29 @@ afterAll(async () => {
   if (directory !== '') await rm(directory, { force: true, recursive: true });
 });
 
+/** The shell's real bar has one shared delay and fade; visual proof waits for actual visible ink. */
+const pendingBarVisible = async (tab: Page): Promise<void> => {
+  await tab.waitForFunction(
+    () => {
+      const bar = document.querySelector<HTMLElement>('[data-loading="bar"]');
+      if (bar === null) return false;
+      const style = getComputedStyle(bar);
+      return (
+        style.visibility !== 'hidden' &&
+        Number(style.opacity) > 0.95 &&
+        style.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+        style.backgroundColor !== 'transparent'
+      );
+    },
+    {},
+    { timeout: 2_000 },
+  );
+};
+
 const shoot = async (tab: Page, name: string): Promise<void> => {
   if (shotsDir === '') return;
   await tab.waitForTimeout(150);
+  if (await tab.evaluate(() => window.__olderHeld)) await pendingBarVisible(tab);
   await tab.screenshot({ path: join(shotsDir, `${name}.png`) });
 };
 
@@ -119,6 +139,65 @@ const VIEWPORTS = [
   { name: 'phone', viewport: { width: 390, height: 844 }, deviceScaleFactor: 2 },
   { name: 'desktop', viewport: { width: 1_280, height: 900 }, deviceScaleFactor: 1 },
 ] as const;
+
+describe('a pending older page has a visible loading indicator', () => {
+  for (const { name, viewport, deviceScaleFactor } of VIEWPORTS)
+    for (const scheme of ['light', 'dark'] as const)
+      it(`shows the shell bar while a held page is pending on ${name} in ${scheme}`, async () => {
+        const context = await browser.newContext({ viewport, colorScheme: scheme, deviceScaleFactor });
+        try {
+          const tab = await context.newPage();
+          await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}`);
+          await tab.waitForFunction(() => document.body.innerText.includes('Answer 1499.'));
+          await framesSettled(tab);
+          await tab.evaluate(() => window.__holdOlder());
+          for (let step = 0; step < 60 && !(await tab.evaluate(() => window.__olderHeld)); step++) {
+            await wheelUp(tab, 100_000);
+            await tab.waitForTimeout(20);
+          }
+          expect(await tab.evaluate(() => window.__olderHeld)).toBe(true);
+          expect(await status(tab)).toBe('loading');
+          await pendingBarVisible(tab);
+          const box = await tab.getByRole('progressbar', { name: 'Loading', exact: true }).boundingBox();
+          expect(box?.height ?? 0).toBeGreaterThanOrEqual(3);
+          expect(box?.width ?? 0).toBeGreaterThanOrEqual(viewport.width - 1);
+          expect(box?.y).toBe(0);
+          expect(await tab.evaluate(() => window.__olderHeld)).toBe(true);
+          await shoot(tab, `${name}-${scheme}-pending-indicator`);
+          await tab.evaluate(() => window.__releaseOlder());
+          await pageShown(tab);
+        } finally {
+          await context.close();
+        }
+      }, 30_000);
+});
+
+describe('phone search filter chips', () => {
+  for (const scheme of ['light', 'dark'] as const)
+    it(`keeps the last filter fully inside the phone in ${scheme}`, async () => {
+      const context = await browser.newContext({ viewport: { width: 390, height: 844 }, colorScheme: scheme });
+      try {
+        const tab = await context.newPage();
+        await tab.goto(`${server?.url.origin}/?theme=studio-${scheme}&search=1`);
+        const chip = tab.getByRole('button', { name: 'Tools & thinking', exact: true });
+        await chip.waitFor({ state: 'visible' });
+        await tab.evaluate(() => document.fonts.ready);
+        await framesSettled(tab);
+        const box = await chip.boundingBox();
+        const filters = tab.locator('.fy-chat-search__filters');
+        const clip = await filters.boundingBox();
+        expect(box).not.toBeNull();
+        expect(clip).not.toBeNull();
+        expect(box!.x).toBeGreaterThanOrEqual(0);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(390);
+        expect(box!.x + box!.width).toBeLessThanOrEqual(clip!.x + clip!.width);
+        expect(await filters.evaluate(element => element.scrollWidth <= element.clientWidth)).toBe(true);
+        await shoot(tab, `phone-${scheme}-search-filters`);
+      } finally {
+        await context.close();
+      }
+    }, 30_000);
+});
 
 describe('scrolling a long chat back to its first message', () => {
   for (const { name, viewport, deviceScaleFactor } of VIEWPORTS)
