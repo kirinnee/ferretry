@@ -1,10 +1,4 @@
-import {
-  type ApplyingAnswer,
-  type AskRef,
-  type AsksApiV2,
-  type TopicActivitySource,
-  isOwner,
-} from '@ferretry/core-asks/contract/v2';
+import { type ApplyingAnswer, type AsksApiV2, isOwner } from '@ferretry/core-asks/contract/v2';
 import {
   FerretIdSchema,
   type FerretsApi,
@@ -49,7 +43,7 @@ import {
   isGateEffect,
 } from './adapters/asks.ts';
 import { AnswerFeed, type FeedOutcome } from './adapters/answer-feed.ts';
-import { boardTopicActivity } from './adapters/topic-activity.ts';
+import { type BoardTopics, topicAttached, topicsWiring } from './topics-wiring.ts';
 import { KernelAnswerLog } from './adapters/store/answer-log.ts';
 import { FerretsHelpers, FerretsLiveness, FerretsNames, FerretsParents } from './adapters/ferrets.ts';
 import { GhSpawnRunner, GitSpawnCopies } from './adapters/github.ts';
@@ -167,8 +161,7 @@ export interface BoardWiringNeeds {
 
 /** Everything the plugin assembles, so `index.ts` stays a table of what is provided. */
 export interface BoardWorld {
-  /** What still runs on a topic, for Asks' pruning (`topic.activity:board`). */
-  readonly topicActivity: TopicActivitySource;
+  readonly topics: BoardTopics;
   readonly service: BoardService;
   readonly store: import('./lib/board/index.ts').BoardStore;
   /** Triage and stage moves of a Work task. */
@@ -223,8 +216,6 @@ export interface BoardWorld {
   readonly turnEnded: (ferret: string) => Promise<void>;
   /** `asks.v2.changed` (Asks): the tasks' asks are read again on the next derivation, not on every one. */
   readonly asksChanged: () => void;
-  /** `loops.watch-started` (Loops): a watch now runs on this task, so the topic it hangs on is brought back if it was archived. Never rejects. */
-  readonly watchStarted: (task: TaskId) => Promise<void>;
   /** `ferret.started` (Ferrets): the started ferret's task (today's `SessionCards`). Never rejects. */
   readonly ferretStarted: (started: FerretStartedPayload) => Promise<void>;
 }
@@ -307,8 +298,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     diagnostics,
     machineId,
     now: clock.now,
-    // A card put on a topic wakes it (an archived topic is open again); Asks without topics has nothing to wake.
-    attached: async topic => await asks.touchTopic?.(topic as AskRef),
+    attached: topicAttached(asks),
     // The lane's category is stored with the card so a lane page reads it from an index (B4 re-reads it on a lane edit). A Work
     // card's comes from its stage alone: a damaged lane file never stops a write to one (a deadline fail among them).
     categoryOf: async task => await storedCategory(task, async project => await lanes.laneSet(project)),
@@ -872,7 +862,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
 
   return {
-    topicActivity: boardTopicActivity(cardsDb),
+    topics: topicsWiring(cardsDb, store),
     service,
     store,
     work,
@@ -972,6 +962,5 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       askLinks.invalidate();
     },
     ferretStarted,
-    watchStarted: async task => await store.wakeTopicOf(task),
   };
 };
