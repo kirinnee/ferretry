@@ -12,6 +12,8 @@ import {
 } from '../../contract/index.ts';
 import type { TailSendAccess } from '../../contract/tail/send-access.ts';
 
+type SendApi = TailsSendApi & { readonly streams: Record<never, never> };
+
 interface Listeners {
   readonly settled: Set<(answer: AttemptSettled) => void>;
   readonly proof: Set<(proof: SendProof) => void>;
@@ -33,7 +35,7 @@ export function createTailSendBridge(deps: {
   readonly stopped: (ferret: string) => boolean;
 }) {
   const listeners = new Map<string, Listeners>();
-  let current: { readonly peer: BusPeer<TailsSendApi> } | undefined;
+  let current: { readonly peer: BusPeer<SendApi> } | undefined;
   let stopEvents: readonly (() => void)[] = [];
   const unlisten = (): void => {
     current = undefined;
@@ -94,7 +96,7 @@ export function createTailSendBridge(deps: {
       onProof: listener => hear(ferret, 'proof', listener),
       onDrained: listener => hear(ferret, 'drained', listener),
     }),
-    onState: (state: ProcessState, peer: () => BusPeer<TailsSendApi>): void => {
+    onState: (state: ProcessState, peer: () => BusPeer<SendApi>): void => {
       unlisten();
       if (state !== 'up') return;
       const token = { peer: peer() };

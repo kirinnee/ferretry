@@ -35,7 +35,7 @@ function link() {
       calls.push({ id, method, body });
       return answer;
     },
-  } as unknown as BusPeer<TailsSendApi>;
+  } as unknown as BusPeer<TailsSendApi & { readonly streams: Record<never, never> }>;
   return {
     peer,
     calls,
