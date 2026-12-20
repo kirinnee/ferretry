@@ -84,3 +84,15 @@ test('a new approval between review and publish invalidates the review, and a mi
   on = false;
   await expect(subject.service.exportRegistry(registry.id, {})).rejects.toThrow('Plugin Host');
 });
+
+test('the owning provider’s named refusal crosses the publisher boundary as source_refused', async () => {
+  const source = sourceProvider();
+  source.provider.source = async () => {
+    throw new Error('standup: Approve your changes first.');
+  };
+  const subject = await rig({ parts: () => source.provider });
+  const registry = await subject.service.create({ name: 'Team' });
+  await expect(
+    subject.service.previewItem(registry.id, { source: { kind: 'plugin', plugin: 'standup' } }),
+  ).rejects.toMatchObject({ refusal: 'source_refused', message: 'standup: Approve your changes first.' });
+});

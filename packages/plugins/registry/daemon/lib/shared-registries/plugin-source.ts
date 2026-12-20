@@ -44,7 +44,15 @@ export async function readPluginSource(
   const provider = deps.parts?.('plugin');
   if (provider?.source === undefined)
     throw new RegistryRefusal('source_refused', 'Turn on Plugin Host to read an approved plugin source.');
-  const source = await provider.source(name);
+  let source: Awaited<ReturnType<NonNullable<RegistryPartProvider['source']>>>;
+  try {
+    source = await provider.source(name);
+  } catch (error) {
+    throw new RegistryRefusal(
+      'source_refused',
+      error instanceof Error ? error.message : `${name}: this approved source is unavailable.`,
+    );
+  }
   const part = RegistryPartSchema.parse(source.part);
   if (part.kind !== 'plugin' || part.name !== name)
     throw new RegistryRefusal('source_refused', `${name}: the plugin provider returned another source.`);

@@ -14,5 +14,7 @@ export async function realDaemonRegistry(): Promise<DaemonRegistry> {
 
 /** The same generated CLI loaders the shipped binary uses, for real cross-plugin command proofs. */
 export async function realCommandsRegistry(): Promise<CommandsRegistry> {
-  return (await import('../../../packages/cli/src/generated/commands.ts')) as unknown as CommandsRegistry;
+  // This composition loader owns the CLI graph; a consumer's tsconfig must not acquire every other CLI's asset declarations.
+  const registryModule = '../../../packages/cli/src/generated/commands.ts';
+  return (await import(registryModule)) as unknown as CommandsRegistry;
 }
