@@ -144,7 +144,9 @@ const SLEW_GAIN = 0.5;
  * the reference is read at the new delay and the filter kept (shifted with it). The long search window still mostly holds the old
  * delay for a second after a step, so it is not the one that follows. The measurement is of a snapshot and ends some 128 ms
  * later, and the person talking (a pitched voice over a pitched reply correlates a pitch period away) can be all the snapshot
- * heard: so a jump is made only where the audio heard SINCE the snapshot agrees, and a follow is dropped once trust is back.
+ * heard: so a jump is made only where the audio heard SINCE the snapshot agrees AND the delay believed is gone from it (a step moves
+ * the echo; where the old delay is still plain the echo has not moved and the person is talking over it), and a follow is dropped
+ * once trust is back.
  */
 const FINE_REACH = 640;
 const FOLLOW_WINDOW = 3072;
@@ -638,7 +640,11 @@ export function createEchoCanceller(): EchoCanceller {
     };
     const agrees = (start: number): boolean => {
       const there = score(Math.round(next), start);
-      return there >= FOLLOW_SCORE && there > score(Math.round(lag), start);
+      // The delay believed now must be GONE from what was heard (a step moves the echo, it does not leave a copy behind): where it
+      // is still as plain as a follow demands, the person is talking over an echo that has not moved, and what the follow found is
+      // their voice matched by chance.
+      const here = score(Math.round(lag), start);
+      return there >= FOLLOW_SCORE && there > here && here < FOLLOW_SCORE;
     };
     return agrees(fineEnd) && agrees(written - CONFIRM_NEWEST);
   };

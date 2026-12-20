@@ -860,7 +860,7 @@ describe('echo canceller: a follow on a steady path, the person talking over the
     Math.max(...delays.slice(100).map(value => Math.abs(value - delayMs)));
 
   /** A reply of noise with one voiced stretch, `delay` samples late, the person's voice of nearly its pitch over that stretch. */
-  function doubleTalk(delay: number, talk: number, phase: number) {
+  function doubleTalk(delay: number, talk: number, phase: number, level = 0.65, pitch = 124.5) {
     let state = 42;
     const random = (): number => {
       state ^= state << 13;
@@ -881,11 +881,22 @@ describe('echo canceller: a follow on a steady path, the person talking over the
     const { taken, delays } = listen(ref, (index, block) => {
       const person =
         block >= ONSET && block < stop
-          ? 0.65 * voiced(index + (phase * ECHO_RATE) / (2 * Math.PI * 124), 124.5, 0.33, 0.58) * swell(4100 - index)
+          ? level * voiced(index + (phase * ECHO_RATE) / (2 * Math.PI * 124), pitch, 0.33, 0.58) * swell(4100 - index)
           : 0;
       return 0.6 * (ref[index - delay] ?? 0) + person;
     });
-    return { again: filteredAgain(taken, stop), strayed: strayed(delays, (delay / ECHO_RATE) * 1000) };
+    const delayMs = (delay / ECHO_RATE) * 1000;
+    return {
+      again: filteredAgain(taken, stop),
+      strayed: strayed(delays, delayMs),
+      // A delay of 0 is "none believed" (the path was thrown away), not a jump: only a delay believed and wrong counts.
+      jumped: Math.max(
+        ...delays
+          .slice(100)
+          .filter(value => value > 0)
+          .map(value => Math.abs(value - delayMs)),
+      ),
+    };
   }
 
   test('60 ms: a jump measured while they talked is not made on audio that no longer agrees', () => {
@@ -900,6 +911,14 @@ describe('echo canceller: a follow on a steady path, the person talking over the
     const result = doubleTalk(320, 13, 5.5);
     expect(result.strayed).toBeLessThan(1);
     expect(result.again).toBeLessThanOrEqual(156);
+  });
+
+  test('20 ms, 28 blocks of talk (review r2): no jump while they talk over an echo that has not moved, and filtering again as soon as without follows', () => {
+    // It jumped to 4.02 ms during the overlap and filtered again 384 ms after they stopped (272 ms without follows): the delay
+    // believed was still in what was heard (the echo had not moved), and what the follow found was their voice.
+    const result = doubleTalk(320, 28, 4.1, 0.5, 124.2);
+    expect(result.jumped).toBeLessThan(1);
+    expect(result.again).toBeLessThanOrEqual(ONSET + 28 + 17);
   });
 
   test('a follow still being scored when trust comes back is dropped', () => {
