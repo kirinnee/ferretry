@@ -5,7 +5,7 @@ import { bunWorkers } from '../host/adapters/process.ts';
 import { workersFor } from '../host/permissions.ts';
 import { testPublicDoor } from './public-door.ts';
 import { missingFakeSentence } from './missing-fake.ts';
-import { MAX_ROOT_WINDOW_BYTES } from '../contract/ports.ts';
+import { MAX_ROOT_WINDOW_BYTES, NO_HOSTED_PORT } from '../contract/ports.ts';
 import { beforeListen } from '../host/before-listen.ts';
 import { absolute } from '../host/fence-guard.ts';
 import { insideFence } from '../contract/home.ts';
@@ -2615,7 +2615,7 @@ async function start(world: World): Promise<TestHost> {
     return {
       clock,
       log: logFor(manifest.id),
-      hosted: { peer: () => undefined, onState: () => () => undefined },
+      hosted: NO_HOSTED_PORT,
       state: state.port(manifest.data?.state ?? []),
       config: configPort(manifest),
       roots: rootsFor(manifest),

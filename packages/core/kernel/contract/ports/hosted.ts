@@ -16,3 +16,6 @@ export interface HostedPort {
   /** Told the process's state now and at every change after, until cancelled. */
   onState(kind: string, listener: (state: ProcessState) => void): Cancel;
 }
+
+/** The port of a plugin that owns no hosted process: it reaches nothing and hears nothing. */
+export const NO_HOSTED_PORT: HostedPort = { peer: () => undefined, onState: () => () => undefined };

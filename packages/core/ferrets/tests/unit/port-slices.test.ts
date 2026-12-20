@@ -37,6 +37,7 @@ import type {
   MoveOptions,
   ResumeOptions,
   ForksApi,
+  TailApi,
   RuntimeControlApi,
   Sitrep,
   StartCall,
@@ -128,6 +129,8 @@ interface FerretsApiAtBase {
     to: { readonly daemonId: string; readonly ferretId: string; readonly machine: string },
   ): Promise<void>;
   forks?: ForksApi['forks'];
+  readonly tailFeed?: TailApi['tailFeed'];
+  readonly tailView?: TailApi['tailView'];
 }
 
 type Equal<A, B> = (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2 ? true : false;
