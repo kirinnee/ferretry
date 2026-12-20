@@ -22,7 +22,6 @@ type TapState = 'idle' | 'missing' | 'waiting' | 'stuck';
 type DrainResult = 'complete' | 'incomplete' | 'refused';
 type ReadResult = Awaited<ReturnType<TranscriptFiles['read']>>;
 interface Reading {
-  readonly file: string;
   readonly answer: Promise<ReadResult>;
 }
 export interface Tap {
@@ -59,21 +58,21 @@ export function createTap(deps: TapDeps): Tap {
   let expiresAt: number | undefined;
   let progress = 0;
   let inspectedThrough = 0;
-  let dataRead: Reading | undefined;
-  let snapshotRead: Reading | undefined;
+  const dataReads = new Map<string, Reading>();
+  const snapshots = new Map<string, Reading>();
   const pending = new Set<{ file: string; cancel(failure: 'missing' | 'unreadable'): void }>();
   let unwatch: Cancel = deps.files.watch(file, () => poke());
   const failed = (error: IngestFailure): TapState => (error.kind === 'translator' ? 'stuck' : 'waiting');
 
   const read = (target: string, from: number, max: number): ReturnType<TranscriptFiles['read']> => {
-    const held = max === 0 ? snapshotRead : dataRead;
-    if (held?.file === target) return held.answer;
+    const reads = max === 0 ? snapshots : dataReads;
+    const held = reads.get(target);
+    if (held !== undefined) return held.answer;
     const wait = Math.min(10_000, expiresAt === undefined ? 10_000 : expiresAt - deps.clock.nowMs());
     if (wait <= 0) return Promise.resolve(err('unreadable'));
     const answer = Promise.withResolvers<ReadResult>();
-    const mine: Reading = { file: target, answer: answer.promise };
-    if (max === 0) snapshotRead = mine;
-    else dataRead = mine;
+    const mine: Reading = { answer: answer.promise };
+    reads.set(target, mine);
     let done = false;
     let cancelTimer: Cancel | undefined;
     const operation = { file: target, cancel: (failure: 'missing' | 'unreadable') => finish(err(failure)) };
@@ -87,8 +86,7 @@ export function createTap(deps: TapDeps): Tap {
     const complete = (result: ReadResult): void => {
       // Only actual I/O completion frees a slot. A deadline answers the tap but cannot launch another read
       // behind the unanswered one; a superseded source's late cleanup cannot clear its replacement's slot.
-      if (max === 0 && snapshotRead === mine) snapshotRead = undefined;
-      if (max !== 0 && dataRead === mine) dataRead = undefined;
+      if (reads.get(target) === mine) reads.delete(target);
       finish(result);
     };
     pending.add(operation);
@@ -200,7 +198,7 @@ export function createTap(deps: TapDeps): Tap {
       again = true;
       return;
     }
-    if (dataRead?.file === file) return;
+    if (dataReads.has(file)) return;
     running = (async () => {
       do {
         again = false;

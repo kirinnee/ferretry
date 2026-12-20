@@ -162,3 +162,41 @@ test('late cleanup from the outgoing file cannot release the new file unanswered
   await settle();
   await rig.host.stop();
 });
+
+test('returning to a path shares its original unanswered data read until the I/O really ends', async () => {
+  const files = memoryFiles();
+  const gate = Promise.withResolvers<void>();
+  const old = '/demo/outgoing.jsonl';
+  const next = '/demo/incoming.jsonl';
+  let outgoingReads = 0;
+  const rig = tailRig({
+    files: {
+      ...files,
+      read: async (file, from, max) => {
+        if (file === old && max > 0) {
+          outgoingReads += 1;
+          await gate.promise;
+        }
+        return files.read(file, from, max);
+      },
+    },
+  });
+  files.append(old, line('old'));
+  files.append(next, line('new'));
+  const follow = (file: string) => rig.host.handlers['tails.attach']?.({ ferretId: 'oak', harness: 'fake', file });
+  await follow(old);
+  await settle();
+  await rig.time.advance(10_000);
+  const changing = follow(next);
+  await settle();
+  await rig.time.advance(1_000);
+  expect((await changing)?.ok).toBe(true);
+  await settle();
+  expect((await follow(old))?.ok).toBe(true);
+  await settle();
+  const unanswered = outgoingReads;
+  gate.resolve();
+  await settle();
+  await rig.host.stop();
+  expect(unanswered).toBe(1);
+});
