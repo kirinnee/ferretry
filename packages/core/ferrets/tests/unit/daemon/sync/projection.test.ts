@@ -1,13 +1,14 @@
 import { describe, expect, test } from 'bun:test';
+import { jsonBytes } from '@ferretry/kernel/contract';
 import { ferretSummary } from '../../../../contract/testing/index.ts';
 import {
   FLEET_OBJECT,
   ferretObject,
   ferretOfObject,
   ferretStatus,
-  fitFleet,
-  fleetDocument,
+  FLEET_WINDOW_MAX_BYTES,
   fleetRow,
+  fleetWindow,
 } from '../../../../daemon/lib/sync/projection.ts';
 
 /** The value, or a failed test that says it was missing. */
@@ -70,27 +71,33 @@ describe('ferretStatus', () => {
   });
 });
 
-describe('fleetDocument and fitFleet', () => {
-  const summaries = ['a', 'b', 'c'].map(id => ferretSummary({ id }));
+describe('fleetWindow', () => {
+  const running = ['a', 'b'].map(id => ferretSummary({ id }));
+  const stopped = ['c', 'd'].map(id => ferretSummary({ id, state: 'stopped' }));
+  // Oldest first, as the registry lists them: an old running one before newer stopped ones.
+  const summaries = [must(running[0]), must(stopped[0]), must(running[1]), must(stopped[1])];
+  const rowBytes = JSON.stringify({ a: fleetRow(must(running[0])) }).length;
+  const ids = (maxBytes: number): string[] => Object.keys(fleetWindow(summaries, maxBytes).document as object);
 
-  test('the document is the rows by id, in the order given', () => {
-    expect(Object.keys(fleetDocument(summaries) as object)).toEqual(['a', 'b', 'c']);
+  test('every ferret, the running ones first, newest first within each, while all fit', () => {
+    const window = fleetWindow(summaries);
+    expect(Object.keys(window.document as object)).toEqual(['b', 'a', 'd', 'c']);
+    expect(window.more).toBe(false);
+    expect((window.document as Record<string, unknown>).a).toBe(fleetRow(must(running[0])));
   });
 
-  test('a document that fits whole is cut to nothing less; one that does not keeps the newest rows and says more exist', () => {
-    const document = fleetDocument(summaries);
-    const one = JSON.stringify(fleetRow(must(summaries[0]))).length;
-    const all = fitFleet(document, 100_000);
-    expect(all).toEqual({ page: document, more: false });
-    const cut = fitFleet(document, one * 2 + 40);
-    expect(Object.keys(cut?.page as object)).toEqual(['c', 'b']);
-    expect(cut?.more).toBe(true);
-    expect(fitFleet(document, 4)).toEqual({ page: {}, more: true });
+  test('past the bound the stopped ones are left out first, then the older running ones, and more says so', () => {
+    expect(ids(rowBytes * 2 + 60)).toEqual(['b', 'a']);
+    expect(ids(rowBytes + 30)).toEqual(['b']);
+    expect(fleetWindow(summaries, rowBytes + 30).more).toBe(true);
+    expect(fleetWindow(summaries, 4)).toEqual({ document: {}, more: true });
+    expect(fleetWindow([], 4)).toEqual({ document: {}, more: false });
   });
 
-  test('a document that is not an object has no page', () => {
-    expect(fitFleet([1], 100)).toBeUndefined();
-    expect(fitFleet(null, 100)).toBeUndefined();
-    expect(fitFleet('x', 100)).toBeUndefined();
+  test('the document never passes its bound', () => {
+    const many = Array.from({ length: 300 }, (_, n) => ferretSummary({ id: `f${n}`, title: 'x'.repeat(120) }));
+    const window = fleetWindow(many);
+    expect(jsonBytes(window.document)).toBeLessThanOrEqual(FLEET_WINDOW_MAX_BYTES);
+    expect(window.more).toBe(true);
   });
 });
