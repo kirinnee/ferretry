@@ -760,10 +760,34 @@ export const CopySaveViewSchema = z.strictObject({
   field: z.strictObject({ label: boundedLine(40), replaces: z.boolean() }),
   /** The browser profile the ferret's project signs in from (its home profile, else the machine's default). */
   profile: boundedLine(32),
+  /**
+   * What the OWNER may change on the card: the accounts of the ferret's project a copy can land on (the ferret's account is
+   * only a suggestion), each with the sealed fields it already holds, and whether a new account may be made. Empty without
+   * `secrets.use`, which leaves account names out.
+   */
+  choices: z.strictObject({
+    accounts: z
+      .array(
+        z.strictObject({ id: AccountIdSchema, label: boundedLine(80), fields: z.array(boundedLine(40)).readonly() }),
+      )
+      .readonly(),
+    canCreate: z.boolean(),
+  }),
   raisedAt: InstantSchema,
   expiresAt: InstantSchema,
 });
 export type CopySaveView = z.infer<typeof CopySaveViewSchema>;
+
+/**
+ * `POST /v1/copy-saves/:saveId/save`: the owner's Save, with what they changed on the card. `{}` keeps what the ferret asked.
+ * `account` is one of the card's choices, or `'new'` for a new API key account named `name`; `field` is the label.
+ */
+export const SaveCopyRequestSchema = z.strictObject({
+  account: z.union([AccountIdSchema, z.literal('new')]).optional(),
+  field: boundedLine(40).optional(),
+  name: boundedLine(80).optional(),
+});
+export type SaveCopyRequest = z.infer<typeof SaveCopyRequestSchema>;
 
 /** `GET /v1/copy-saves`: the saves still waiting for the owner, oldest first. Owner only. */
 export const CopySaveListSchema = z.strictObject({ saves: z.array(CopySaveViewSchema).readonly() });

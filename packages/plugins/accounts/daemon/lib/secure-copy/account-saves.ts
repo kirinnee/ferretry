@@ -14,6 +14,7 @@ import {
   type AccountSummary,
   type CopySaveView,
   type PutAccountRequest,
+  type SaveCopyRequest,
 } from '../../../contract/routes/index.ts';
 import type { AccountDraft } from '../accounts.ts';
 import type { AuditSink, ClockPort } from '../local-ports.ts';
@@ -100,15 +101,17 @@ interface Pending {
   readonly host: string | undefined;
   readonly length: number;
   /** The existing account, or the new one's handle and label. */
-  readonly account: { readonly id: AccountId; readonly label: string; readonly isNew: boolean };
-  readonly field: string;
+  account: { readonly id: AccountId; readonly label: string; readonly isNew: boolean };
+  field: string;
   readonly project: CopySaveProject | undefined;
   /** The account's `updatedAt` when this was drawn: a different one at Save means it moved. */
-  readonly drawnAt: string | undefined;
+  drawnAt: string | undefined;
   readonly raisedAt: string;
   readonly expiresAt: string;
   state: CopyState;
   ask: string | undefined;
+  /** The owner picked the account or named it on the card: its handle is chosen again when it is written. */
+  renamed?: boolean;
 }
 type CopyState = CopySaveView['state'];
 
@@ -186,16 +189,7 @@ export class CopyAccountSaves {
       account = { id: freshAccountHandle(label, taken), label, isNew: true };
     } else {
       const id = AccountIdSchema.parse(to.account);
-      const found = listing.accounts.find(each => each.id === id);
-      if (found === undefined || project === undefined || !project.accounts.includes(id))
-        throw new SecureCopyError('forbidden', "that is not an account this ferret's project uses.");
-      if (this.deps.switchOf(id) === 'auto')
-        throw new SecureCopyError(
-          'forbidden',
-          'that account is set to Use automatically; the owner must set it to Ask first before a copy can be saved onto it.',
-        );
-      if (found.kind === 'authenticator' || found.kind === 'recovery-codes' || found.kind === 'secure-note')
-        throw new SecureCopyError('bad_request', 'a field cannot be saved onto that kind of account.');
+      const found = this.eligible(id, listing.accounts, project);
       account = { id, label: found.label, isNew: false };
       drawnAt = found.updatedAt;
     }
@@ -235,6 +229,25 @@ export class CopyAccountSaves {
     return `Asked the owner to save sealed:${name} as ${field} on ${place} (${id}). It is saved only when they tap Save; ask again with the same call to learn where it stands. Do not type the value anywhere yourself.`;
   }
 
+  /** The account a copy may land on, or the sentence that says why not: one of the ferret's project's, not set to Use automatically. */
+  private eligible(
+    id: AccountId,
+    accounts: readonly AccountSummary[],
+    project: CopySaveProject | undefined,
+  ): AccountSummary {
+    const found = accounts.find(each => each.id === id);
+    if (found === undefined || project === undefined || !project.accounts.includes(id))
+      throw new SecureCopyError('forbidden', "that is not an account this ferret's project uses.");
+    if (this.deps.switchOf(id) === 'auto')
+      throw new SecureCopyError(
+        'forbidden',
+        'that account is set to Use automatically; the owner must set it to Ask first before a copy can be saved onto it.',
+      );
+    if (found.kind === 'authenticator' || found.kind === 'recovery-codes' || found.kind === 'secure-note')
+      throw new SecureCopyError('bad_request', 'a field cannot be saved onto that kind of account.');
+    return found;
+  }
+
   private standing(save: Pending): string {
     const place = save.account.isNew ? `the new account ${save.account.label}` : save.account.label;
     switch (save.state) {
@@ -268,6 +281,15 @@ export class CopyAccountSaves {
     return this.view(save, (await this.deps.directory.list()).accounts);
   }
 
+  private choosable(account: AccountSummary, project: CopySaveProject | undefined): boolean {
+    try {
+      this.eligible(account.id, [account], project);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
   private view(save: Pending, accounts: readonly AccountSummary[]): CopySaveView {
     const current = save.account.isNew ? undefined : accounts.find(each => each.id === save.account.id);
     const replaces =
@@ -286,17 +308,28 @@ export class CopyAccountSaves {
       },
       field: { label: save.field, replaces },
       profile: save.project?.profile ?? DEFAULT_SIGN_IN_PROFILE,
+      choices: {
+        accounts: accounts
+          .filter(each => this.choosable(each, save.project))
+          .map(each => ({
+            id: each.id,
+            label: each.label,
+            fields: (each.extras ?? []).filter(extra => extra.sealed).map(extra => extra.label),
+          })),
+        canCreate: save.host !== undefined,
+      },
       raisedAt: save.raisedAt,
       expiresAt: save.expiresAt,
     };
   }
 
   /** The owner's Save. Answers the save as it now stands; a refusal is a sentence and writes nothing. */
-  async save(id: string): Promise<CopySaveView> {
+  async save(id: string, choice: SaveCopyRequest = {}): Promise<CopySaveView> {
     this.sweep();
     const save = this.pending.get(id);
     if (save === undefined) throw new SecureCopyError('not_found', 'there is no such save waiting.');
     if (save.state !== 'pending') throw new SecureCopyError('conflict', `that save is already ${save.state}.`);
+    await this.applyChoice(save, choice);
     try {
       // After every refusal check above, the value is opened here and only here; `open` is bound to this capture.
       await this.deps.directory.transact(async draft => {
@@ -304,7 +337,10 @@ export class CopyAccountSaves {
         if (value === undefined) throw new SaveStopped('gone');
         const taken = new Set(Object.keys(draft.accounts));
         if (save.account.isNew) {
-          if (taken.has(save.account.id)) throw new SaveStopped('changed');
+          // A name the owner typed gets its handle now, free in this very turn; the ferret's own was drawn earlier.
+          if (taken.has(save.account.id))
+            if (save.renamed) save.account = { ...save.account, id: freshAccountHandle(save.account.label, taken) };
+            else throw new SaveStopped('changed');
           const place = { kind: 'site' as const, domains: save.host === undefined ? [] : [save.host], match: [] };
           const record = await this.deps.directory.applyAccount(draft, save.account.id, {
             label: save.account.label,
@@ -346,6 +382,48 @@ export class CopyAccountSaves {
     save.state = 'saved';
     await this.finish(save, 'saved');
     return this.view(save, (await this.deps.directory.list()).accounts);
+  }
+
+  /**
+   * What the owner changed on the card, checked as the ferret's own ask was: the account must be one of the project's
+   * (never one set to Use automatically), `'new'` needs the host the copy came from. The ferret's `account` is only the
+   * first suggestion. Nothing here reads or writes a value.
+   */
+  private async applyChoice(save: Pending, choice: SaveCopyRequest): Promise<void> {
+    const field = choice.field?.trim();
+    if (choice.field !== undefined && field === '') throw new SecureCopyError('bad_request', 'the field needs a name.');
+    if (choice.account === undefined && choice.name !== undefined && !save.account.isNew)
+      throw new SecureCopyError('bad_request', 'a name is for a new account: pick New account first.');
+    const listing = await this.deps.directory.list();
+    if (choice.account === 'new') {
+      if (save.host === undefined)
+        throw new SecureCopyError(
+          'bad_request',
+          'a new account is named by the site the copy came from, and this copy has none.',
+        );
+      const label = (choice.name ?? save.host).trim();
+      if (label === '') throw new SecureCopyError('bad_request', 'the new account needs a name.');
+      save.account = {
+        id: freshAccountHandle(label, new Set(listing.accounts.map(each => each.id))),
+        label,
+        isNew: true,
+      };
+      save.drawnAt = undefined;
+      save.renamed = true;
+    } else if (choice.account !== undefined) {
+      if (choice.name !== undefined)
+        throw new SecureCopyError('bad_request', 'a name is for a new account: leave it out with an account.');
+      const found = this.eligible(choice.account, listing.accounts, save.project);
+      save.account = { id: found.id, label: found.label, isNew: false };
+      save.drawnAt = found.updatedAt;
+      save.renamed = false;
+    } else if (choice.name !== undefined) {
+      const label = choice.name.trim();
+      if (label === '') throw new SecureCopyError('bad_request', 'the new account needs a name.');
+      save.account = { ...save.account, label };
+      save.renamed = true;
+    }
+    if (field !== undefined) save.field = field;
   }
 
   /** The owner's Decline: nothing is written. */

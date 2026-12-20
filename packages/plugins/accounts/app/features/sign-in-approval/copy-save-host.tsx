@@ -29,8 +29,8 @@ export function CopySaveHost({ client, saveId, onDone }: CopySaveHostProps) {
   if (found === 'loading') return null;
   return (
     <CopySaveCard
-      onDecide={async decision => {
-        if (decision === 'save') await saveCopy(client, saveId);
+      onDecide={async (decision, choice) => {
+        if (decision === 'save') await saveCopy(client, saveId, choice);
         else await declineCopySave(client, saveId);
         onDone?.();
       }}

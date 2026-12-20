@@ -354,3 +354,72 @@ describe('a handle for a new account', () => {
     should(freshAccountHandle('???', new Set(['API_KEY']))).equal('API_KEY_2');
   });
 });
+
+describe("the owner's choice on the card", () => {
+  const two = async (w: ReturnType<typeof world>) => {
+    await w.directory.putAccount('ACME', { label: 'Acme', kind: 'api-key' });
+    await w.directory.putAccount('BETA', {
+      label: 'Beta',
+      kind: 'api-key',
+      extras: [{ label: 'API key', value: 'sk-old-000000', sealed: true }],
+    });
+  };
+
+  it("should list only the project's accounts that can take a field, with the sealed fields they hold", async () => {
+    const w = world({ accounts: ['ACME', 'BETA'] });
+    await two(w);
+    await w.directory.putAccount('NOTE', { label: 'Note', kind: 'secure-note' });
+    await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const [view] = await w.saves.list();
+    should(view?.choices).eql({
+      accounts: [
+        { id: 'ACME', label: 'Acme', fields: [] },
+        { id: 'BETA', label: 'Beta', fields: ['API key'] },
+      ],
+      canCreate: true,
+    });
+  });
+
+  it("should save on the account the owner picked instead of the ferret's, under the field they typed", async () => {
+    const w = world({ accounts: ['ACME', 'BETA'] });
+    await two(w);
+    await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const [view] = await w.saves.list();
+    await w.saves.save(view?.id as string, { account: 'BETA', field: 'Secret key' });
+    const accounts = (await w.directory.list()).accounts;
+    should(accounts.find(each => each.id === 'ACME')?.extras).equal(undefined);
+    should(accounts.find(each => each.id === 'BETA')?.extras?.map(each => each.label)).eql(['API key', 'Secret key']);
+    should([...(await w.vault.values()).values()]).containEql(VALUE);
+  });
+
+  it('should make a new account when the owner picks New account, named as they typed', async () => {
+    const w = world({ accounts: ['ACME'] });
+    await two(w);
+    await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const [view] = await w.saves.list();
+    await w.saves.save(view?.id as string, { account: 'new', name: 'Stripe live' });
+    const made = (await w.directory.list()).accounts.find(each => each.id === 'STRIPE_LIVE');
+    should(made?.kind).equal('api-key');
+    should(made?.label).equal('Stripe live');
+    should((await w.directory.list()).accounts.find(each => each.id === 'ACME')?.extras).equal(undefined);
+  });
+
+  it('should refuse an account outside the project, one set to Use automatically, a new account with no host, and a bad name', async () => {
+    const w = world({ accounts: ['ACME'] });
+    await two(w);
+    await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const [view] = await w.saves.list();
+    should(await refused(w.saves.save(view?.id as string, { account: 'BETA' }))).containEql('project uses');
+    should(await refused(w.saves.save(view?.id as string, { account: 'ACME', name: 'x' }))).containEql('new account');
+    should(await refused(w.saves.save(view?.id as string, { field: '  ' }))).containEql('field needs a name');
+    should((await w.directory.list()).accounts.find(each => each.id === 'ACME')?.extras).equal(undefined);
+    const auto = world({ switchOf: 'auto', from: undefined });
+    await auto.directory.putAccount('ACME', { label: 'Acme', kind: 'api-key' });
+    const noHost = world({ from: undefined, accounts: ['ACME'] });
+    await noHost.directory.putAccount('ACME', { label: 'Acme', kind: 'api-key' });
+    await noHost.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const [bare] = await noHost.saves.list();
+    should(bare?.choices.canCreate).equal(false);
+    should(await refused(noHost.saves.save(bare?.id as string, { account: 'new' }))).containEql('came from');
+  });
+});

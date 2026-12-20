@@ -25,6 +25,8 @@ import {
   type AddTwoFactorKeyRequest,
   type CopySaveView,
   CopySaveViewSchema,
+  type SaveCopyRequest,
+  SaveCopyRequestSchema,
   type DeviceCode,
   type DeviceCodeList,
   DeviceCodeListSchema,
@@ -333,10 +335,14 @@ export async function readCopySave(client: AccountsClient, id: string, read: Rea
 }
 
 /** The owner's Save. The daemon writes the value itself; nothing but the owner's tap travels from here. */
-export async function saveCopy(client: AccountsClient, id: string): Promise<CopySaveView> {
+export async function saveCopy(
+  client: AccountsClient,
+  id: string,
+  choice: SaveCopyRequest = {},
+): Promise<CopySaveView> {
   return await ask(client, 'POST /v1/copy-saves/:saveId/save', CopySaveViewSchema, {
     params: { saveId: id },
-    body: {},
+    body: SaveCopyRequestSchema.parse(choice),
   });
 }
 

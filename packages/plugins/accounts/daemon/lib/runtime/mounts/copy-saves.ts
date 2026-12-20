@@ -4,11 +4,13 @@ import {
   CopySaveListSchema,
   type CopySaveView,
   CopySaveViewSchema,
+  SaveCopyRequestSchema,
 } from '../../../../contract/routes/index.ts';
 import { CopySaveIdSchema } from '../../../../contract/index.ts';
 import { SecureCopyError } from '../../secure-copy/errors.ts';
 import type { CopyAccountSaves } from '../../secure-copy/account-saves.ts';
 import { type RouteContext, ownerActorOf, refusedAccountNames } from '../../http/grants.ts';
+import { parseBody } from '../../http/body.ts';
 import type { MountedRoute } from '../../http/routes.ts';
 
 /**
@@ -44,7 +46,11 @@ function idOf(context: RouteContext): string {
 
 const nameless = (view: CopySaveView): CopySaveView => {
   const { id: _id, ...account } = view.account;
-  return { ...view, account: { ...account, label: 'an account' } };
+  return {
+    ...view,
+    account: { ...account, label: 'an account' },
+    choices: { accounts: [], canCreate: view.choices.canCreate },
+  };
 };
 
 export function copySaveRoutes(saves: CopyAccountSaves): readonly MountedRoute[] {
@@ -82,7 +88,8 @@ export function copySaveRoutes(saves: CopyAccountSaves): readonly MountedRoute[]
       path: '/v1/copy-saves/:saveId/save',
       handle: async (context): Promise<ApiResponse> => {
         owner(context);
-        return jsonResponse(shown(context, await saves.save(idOf(context)).catch(answered)));
+        const choice = await parseBody(context.request, SaveCopyRequestSchema);
+        return jsonResponse(shown(context, await saves.save(idOf(context), choice).catch(answered)));
       },
     },
     {
