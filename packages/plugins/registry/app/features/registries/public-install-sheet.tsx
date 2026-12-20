@@ -42,6 +42,7 @@ import {
   PUBLIC_MCP_REVIEW_NOTE,
   QUERY_OMITTED_NOTE,
   publicAddress,
+  publicBranchNote,
   reviewLocator,
   storedMcpHref,
 } from './public-install-model.ts';
@@ -110,6 +111,7 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
     void open(initial.locator);
   }, [initial, open]);
   const entry = opened?.items[selected];
+  const branchNote = publicBranchNote(original, opened);
   const locator = original === null ? null : opened === null ? original : reviewLocator(original, opened, selected);
   const name = entry?.name ?? initial?.name ?? 'Public item';
   const kind = entry?.kind ?? initial?.kind;
@@ -123,6 +125,7 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
         name={name}
         isMcp={kind === 'mcp'}
         queryOmitted={queryOmitted}
+        branchNote={branchNote}
         onClose={onClose}
       />
     );
@@ -199,7 +202,7 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
             />
           </details>
           <p className="m-0 text-cell text-muted">
-            A GitHub address must name the full commit. The review shows every file before anything is installed.
+            A branch is read once and pinned to its commit. The review shows every file before anything is installed.
           </p>
         </form>
       ) : null}
@@ -212,6 +215,7 @@ export function PublicInstallSheet({ connection, host, initial, onClose }: Publi
       {opened === null ? null : (
         <>
           {opened.source === 'public' ? <p className="m-0 text-cell text-warn">{PUBLIC_LISTING_NOTE}</p> : null}
+          {branchNote === undefined ? null : <p className="m-0 break-words text-cell text-muted">{branchNote}</p>}
           <p className="m-0 break-all text-cell text-muted" data-public-source="">
             Fetched from {opened.fetchedFrom}
           </p>
@@ -319,6 +323,7 @@ function PublicReview({
   name,
   isMcp,
   queryOmitted,
+  branchNote,
   onClose,
 }: {
   readonly connection: DaemonConnection;
@@ -328,6 +333,7 @@ function PublicReview({
   readonly name: string;
   readonly isMcp: boolean;
   readonly queryOmitted: boolean;
+  readonly branchNote: string | undefined;
   readonly onClose: () => void;
 }) {
   const [preview, setPreview] = useState<RegistryInstallPreview | null>(null);
@@ -430,6 +436,7 @@ function PublicReview({
               </p>
             </>
           ) : null}
+          {branchNote === undefined ? null : <p className="m-0 break-words text-cell text-muted">{branchNote}</p>}
           {isMcp ? (
             <p className="m-0 text-cell text-muted" data-public-mcp-note="">
               {preview?.replaces === undefined

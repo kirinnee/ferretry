@@ -113,6 +113,10 @@ for (const width of [390, 1280])
             );
           }
           if (kind === 'signed') expect(await page.locator('[data-registry-first-seen]').count()).toBe(1);
+          if (kind === 'skill')
+            expect(await page.locator('[data-registry-sheet="public-install"]').innerText()).toContain(
+              'main, at commit bbbbbbb',
+            );
           if (shots !== '') await page.screenshot({ path: join(shots, `public-${kind}-${width}-${mode}.png`) });
           if (kind === 'mcp') {
             await page.locator('[data-registry-install]').click();

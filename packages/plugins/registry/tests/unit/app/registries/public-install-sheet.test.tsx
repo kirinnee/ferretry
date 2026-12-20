@@ -314,9 +314,11 @@ test('a GitHub skill uses the resolved commit and shows every file before the ex
       onClose={() => {}}
     />,
   );
-  await typeInto(q('[data-public-address]'), `https://github.com/owner/repo/tree/${full}/example`);
+  await typeInto(q('[data-public-address]'), 'https://github.com/owner/repo/tree/main/example');
   await click(q('[data-public-open]'));
   await settle();
+  expect(text()).toContain('main, at commit aaaaaaa');
+  expect(fake.calls[0]?.body).toEqual({ public: { ...locator, ref: 'main' } });
   const scope = q('[data-registry-scope]');
   if (scope === null) throw new Error('expected destination picker');
   await choose(scope, 'A project');
@@ -332,6 +334,7 @@ test('a GitHub skill uses the resolved commit and shows every file before the ex
     target: { scope: 'project', projectRoot: '/work/demo', harness: 'claude' },
   });
   expect(text()).toContain(full);
+  expect(text()).toContain('main, at commit aaaaaaa');
   expect(text()).toContain('# Entire skill');
   expect(text()).toContain('script.sh (executable in source)');
   expect(text()).toContain('echo all-lines');

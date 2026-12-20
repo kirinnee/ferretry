@@ -4,6 +4,8 @@ import type { RegistryFindRead, RegistryFindSource } from '../../../contract/fin
 import { RegistryPublicIntake } from '../../../daemon/lib/registry-installs/public-intake.ts';
 import { crypto, newIdentity, publish, skillItem } from '../../support/registry-fixtures.ts';
 import { GOVERNANCE, STEP_UP, projectTarget, rig } from './service-support.ts';
+import { GitHubIntakeError } from '../../../daemon/lib/share/github-shapes.ts';
+import { publicAddress, reviewLocator } from '../../../app/features/registries/public-install-model.ts';
 
 const key = 'io.example/weather';
 const version = '1.2.3';
@@ -30,6 +32,8 @@ function world(
     noReader?: boolean;
     parseThrows?: boolean;
     finalUrl?: string;
+    githubCommit?: () => string;
+    githubFail?: Error;
   } = {},
 ) {
   const calls: { url: string; limits: PublicWebLimits }[] = [];
@@ -67,14 +71,17 @@ function world(
     },
     list: () => (options.absent ? undefined : { source, hosts: ['registry.example'] }),
     github: {
-      resolve: async () => ({
-        repository: 'example/project',
-        commit: full,
-        committedAt: '2026-12-01T00:00:00Z',
-        ref: 'main',
-        repositoryHistory: 'confirmed',
-        signedByPerson: false,
-      }),
+      resolve: async () => {
+        if (options.githubFail !== undefined) throw options.githubFail;
+        return {
+          repository: 'example/project',
+          commit: options.githubCommit?.() ?? full,
+          committedAt: '2026-12-01T00:00:00Z',
+          ref: 'main',
+          repositoryHistory: 'confirmed',
+          signedByPerson: false,
+        };
+      },
       read: async request => {
         githubReads.push(request);
         return {
@@ -82,12 +89,17 @@ function world(
           kind: 'skill',
           source: {
             type: 'public',
-            url: options.finalUrl ?? `https://github.com/example/project/tree/${full}/example`,
+            url: options.finalUrl ?? `https://github.com/example/project/tree/${request.commit}/example`,
             namespace: 'example/project',
-            revision: full,
+            revision: request.commit,
             signedByPerson: false,
           },
-          files: [{ path: 'SKILL.md', content: '# Whole skill' }],
+          files: [
+            {
+              path: 'SKILL.md',
+              content: options.githubCommit === undefined ? '# Whole skill' : `# Whole skill ${request.commit}`,
+            },
+          ],
           review: [{ label: 'Skill file run.sh (executable in source)', text: 'echo example', document: true }],
           warnings: [],
         };
@@ -122,6 +134,40 @@ test('opening a GitHub name returns its full resolved commit for the later revie
   });
   expect(result.locator).toMatchObject({ ref: full });
 });
+
+test('a pasted branch moving after open and again after preview installs only the first commit bytes', async () => {
+  let branch = full;
+  const w = world({ githubCommit: () => branch });
+  const address = publicAddress('https://github.com/example/project/tree/main/example');
+  if (!address.ok) throw new Error(address.sentence);
+  const opened = await w.intake.open(address.locator);
+  const locator = reviewLocator(address.locator, opened, 0);
+  expect(locator).toMatchObject({ ref: full });
+  branch = 'b'.repeat(40);
+  const r = rig({ publicReader: w.intake });
+  const preview = await r.service.previewPublic('project', { public: locator, target: projectTarget() });
+  expect(preview.provenance).toMatchObject({ revision: full });
+  branch = 'c'.repeat(40);
+  const installed = await r.service.apply('project', { previewId: preview.previewId, secretBindings: {} }, GOVERNANCE);
+  expect(installed.install.provenance).toMatchObject({ revision: full });
+  expect([...r.folders.folders.values()].map(files => [...files])).toEqual([[['SKILL.md', `# Whole skill ${full}`]]]);
+  expect(w.githubReads).toEqual([
+    { repository: 'example/project', commit: full, path: 'example', kind: 'skill' },
+    { repository: 'example/project', commit: full, path: 'example', kind: 'skill' },
+  ]);
+});
+
+test.each(['github_ref_unknown', 'github_not_found', 'github_folder_empty'])(
+  'a missing GitHub name explains slash-branch ambiguity: %s',
+  async code => {
+    const w = world({ githubFail: new GitHubIntakeError(code, 'Internal details') });
+    await expect(
+      w.intake.open({ type: 'github', owner: 'example', repo: 'project', ref: 'feature', path: 'name/example' }),
+    ).rejects.toThrow(
+      'This branch or folder was not found. For a branch with a slash in its name, paste the address at a commit.',
+    );
+  },
+);
 
 test('a signed multi-item export must verify every item before returning selection facts', async () => {
   const identity = await newIdentity();

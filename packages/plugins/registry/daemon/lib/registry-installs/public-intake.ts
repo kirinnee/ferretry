@@ -18,6 +18,7 @@ import {
 } from '../boundary.ts';
 import { verifySharedRegistryFile, type RelayCrypto } from '../relay-wire/index.ts';
 import type { GitHubIntake } from '../share/github.ts';
+import { GitHubIntakeError } from '../share/github-shapes.ts';
 import { RegistryInstallRefusalError } from './ports.ts';
 import { sourceAddress, sourceQueryNotice, type RegistryPublicRead, type RegistryPublicReader } from './public-read.ts';
 
@@ -79,6 +80,13 @@ export class RegistryPublicIntake implements RegistryPublicReader {
         return await this.#github(locator);
       } catch (error) {
         if (error instanceof RegistryInstallRefusalError) throw error;
+        if (
+          error instanceof GitHubIntakeError &&
+          ['github_ref_unknown', 'github_not_found', 'github_folder_empty'].includes(error.code)
+        )
+          return refuse(
+            'This branch or folder was not found. For a branch with a slash in its name, paste the address at a commit.',
+          );
         return refuse('This GitHub folder could not be read completely at its full commit; nothing changed.');
       }
     }

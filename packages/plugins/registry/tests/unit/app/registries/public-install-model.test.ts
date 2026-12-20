@@ -6,6 +6,19 @@ import {
 } from '../../../../app/features/registries/public-install-model.ts';
 import type { RegistryPublicOpened } from '../../../../contract/wire/index.ts';
 const sha = 'a'.repeat(40);
+test.each(['main', 'v1.2.3'])('a pasted GitHub name %s is resolved by the daemon', ref => {
+  expect(publicAddress(`https://github.com/owner/repo/tree/${ref}/skills/example`)).toEqual({
+    ok: true,
+    locator: { type: 'github', owner: 'owner', repo: 'repo', ref, path: 'skills/example' },
+    queryOmitted: false,
+  });
+});
+test.each(['', '/issues/12', '/pull/12'])('a GitHub page needs the skill-folder address: %s', suffix => {
+  expect(publicAddress(`https://github.com/owner/repo${suffix}`)).toEqual({
+    ok: false,
+    sentence: "Open the skill's folder on GitHub, then paste that address.",
+  });
+});
 test.each([
   `https://github.com/owner/repo/tree/${sha}/skills/example`,
   `https://github.com/owner/repo/blob/${sha}/skills/example/SKILL.md`,
@@ -23,8 +36,6 @@ test.each([
   'https://example.org:444/SKILL.md',
   'https://example.org/SKILL.md#part',
   'broken',
-  'https://github.com/owner/repo/tree/main/skills/example',
-  'https://github.com/owner/repo/tree/feature/name/skills/example',
   `https://github.com/owner/repo/blob/${sha}/readme.md`,
   `https://raw.githubusercontent.com/owner/repo/${sha}/readme.md`,
 ])('unsupported addresses refuse without echoing the input: %s', address => {

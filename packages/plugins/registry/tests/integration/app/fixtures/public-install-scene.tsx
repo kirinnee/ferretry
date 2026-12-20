@@ -108,7 +108,11 @@ const fake = fakeClient({
       ],
     }),
 });
-const initial: PublicInstallStart = { locator, name: skill ? 'Notes' : 'Weather', kind: skill ? 'skill' : 'mcp' };
+const initial: PublicInstallStart = {
+  locator: locator.type === 'github' ? { ...locator, ref: 'main' } : locator,
+  name: skill ? 'Notes' : 'Weather',
+  kind: skill ? 'skill' : 'mcp',
+};
 const root = document.getElementById('root');
 if (root === null) throw new Error('The public review scene has no root.');
 createRoot(root).render(

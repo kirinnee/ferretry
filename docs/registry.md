@@ -1951,8 +1951,10 @@ absent from the kernel's compiled-in inventory; this does not grant a plugin-hos
 Public downloads enter the ordinary caller-bound, expiring review and install transaction. Applying a live
 review uses its held bytes without downloading again. Removing an install needs no network; a failed update
 read changes nothing. Public origins keep their exact source, immutable revision and digest, with no invented
-publisher. GitHub skills contain the complete bounded folder at a full commit; the review names executable
-files. A general HTTPS address must contain one SKILL.md or a supported signed export, never a guessed page.
+publisher. A pasted GitHub branch or tag is resolved once when opened; the review and installation retain that
+full commit even if the name moves later. GitHub skills contain the complete bounded folder, and the review
+names executable files. A branch with a slash needs an address at a commit when its folder cannot be resolved.
+A general HTTPS address must contain one SKILL.md or a supported signed export, never a guessed page.
 A signed export is checked in full and retains its registry provenance; its address is shown as “Fetched from”
 only in the review. A damaged signature never falls back to unsigned content.
 

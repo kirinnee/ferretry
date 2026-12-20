@@ -1,6 +1,11 @@
 /** Pasted addresses are locators only. The daemon obtains and verifies every byte of the later review. */
 import type { RegistryPublicLocator, RegistryPublicOpened } from '../../../contract/wire/index.ts';
-import { GitHubCommitSchema, GitHubFolderPathSchema, GitHubRepositorySchema } from '../../../contract/github.ts';
+import {
+  GitHubCommitSchema,
+  GitHubNamedRefSchema,
+  GitHubFolderPathSchema,
+  GitHubRepositorySchema,
+} from '../../../contract/github.ts';
 import { daemonSettingsHref } from '@ferretry/app';
 
 export const PUBLIC_LISTING_NOTE = 'Public listing. Nobody at Ferretry checked it.';
@@ -48,12 +53,12 @@ export function publicAddress(text: string): AddressRead {
   const path = parts.slice(raw ? 3 : 4);
   if (
     !GitHubRepositorySchema.safeParse(`${owner}/${repo}`).success ||
-    !GitHubCommitSchema.safeParse(ref).success ||
+    !(GitHubCommitSchema.safeParse(ref).success || GitHubNamedRefSchema.safeParse(ref).success) ||
     !['tree', 'blob'].includes(mode ?? '')
   )
-    return no('Open the GitHub skill folder at a full 40-character commit, then paste its address.');
+    return no("Open the skill's folder on GitHub, then paste that address.");
   if (mode === 'blob') {
-    if (path.pop() !== 'SKILL.md') return no('Choose the skill folder or its SKILL.md at a full commit.');
+    if (path.pop() !== 'SKILL.md') return no("Open the skill's folder on GitHub, then paste that address.");
   }
   if (path.at(-1) === '') path.pop();
   const folder = path.join('/');
@@ -70,6 +75,19 @@ export function reviewLocator(
   const locator = original.type === 'https' ? original : opened.locator;
   const itemId = opened.items[index]?.itemId;
   return locator.type === 'https' && itemId !== undefined ? { ...locator, itemId } : locator;
+}
+
+export function publicBranchNote(
+  original: RegistryPublicLocator | null,
+  opened: RegistryPublicOpened | null,
+): string | undefined {
+  if (
+    original?.type !== 'github' ||
+    !GitHubNamedRefSchema.safeParse(original.ref).success ||
+    opened?.locator.type !== 'github'
+  )
+    return undefined;
+  return `${original.ref}, at commit ${opened.locator.ref.slice(0, 7)}`;
 }
 
 export const storedMcpHref = (daemon: string, name: string): string =>
