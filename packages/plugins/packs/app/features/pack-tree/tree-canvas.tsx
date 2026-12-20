@@ -9,7 +9,7 @@ import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
 import { type PackNode, heldBack } from '../../lib/pack-model.ts';
 import { relativeTime, Button } from '../../ui.ts';
 import { NodeCard } from './node-card.tsx';
-import { fitView, layoutTree, NODE_H, NODE_W, panBy, type View, zoomAt } from './tree-layout.ts';
+import { fitView, layoutTree, NODE_H, NODE_W, openView, panBy, type View, zoomAt } from './tree-layout.ts';
 
 type Member = PackRow | PackSelfRow;
 
@@ -43,12 +43,13 @@ export function TreeCanvas({
     return { width: box?.width ?? 0, height: box?.height ?? height };
   }, [height]);
   const fit = useCallback(() => setView(fitView(layout, size())), [layout, size]);
-  // Fit once when the tree first has a size; later refreshes keep wherever the reader panned or zoomed to.
+  // Open once when the tree first has a size (whole if it reads, else at a readable size on the lead); later refreshes keep
+  // wherever the reader panned or zoomed to.
   useEffect(() => {
     if (fitted.current || layout.nodes.length === 0) return;
     fitted.current = true;
-    fit();
-  }, [layout, fit]);
+    setView(openView(layout, size(), root));
+  }, [layout, size, root]);
   const middle = (): { x: number; y: number } => {
     const box = size();
     return { x: box.width / 2, y: box.height / 2 };

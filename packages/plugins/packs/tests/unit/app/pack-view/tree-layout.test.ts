@@ -2,8 +2,9 @@ import { describe, expect, it } from 'bun:test';
 import { membersOf, type PackNode, treeOf } from '../../../../app/lib/pack-model.ts';
 import {
   COL_GAP,
-  FIT_FLOOR,
   fitView,
+  openView,
+  READ_SCALE,
   layoutTree,
   MAX_SCALE,
   MIN_SCALE,
@@ -13,9 +14,9 @@ import {
   panBy,
   zoomAt,
 } from '../../../../app/features/pack-tree/tree-layout.ts';
-import { bigPack, mockupPack } from '../../support/pack-fixtures.ts';
+import { bigPack, pricedMockupPack } from '../../support/pack-fixtures.ts';
 
-const layoutOf = (table = mockupPack(), limit?: number) => {
+const layoutOf = (table = pricedMockupPack(), limit?: number) => {
   const tree = treeOf(membersOf(table));
   return layoutTree(tree.root, tree.nodes, limit);
 };
@@ -51,7 +52,7 @@ describe('layoutTree', () => {
     expect(big.nodes).toHaveLength(150);
     const drawn = new Set(big.nodes.map(node => node.id));
     for (const link of big.links) expect(drawn.has(link.from) && drawn.has(link.to)).toBe(true);
-    expect(layoutOf(mockupPack(), 2).nodes.map(node => node.id)).toEqual(['f-mara', 'f-tobi']);
+    expect(layoutOf(pricedMockupPack(), 2).nodes.map(node => node.id)).toEqual(['f-mara', 'f-tobi']);
   });
   it('lays out 361 members in one pass', () => {
     expect(layoutOf(bigPack(60, 300)).nodes).toHaveLength(361);
@@ -59,12 +60,12 @@ describe('layoutTree', () => {
   it('is empty for no root, an unknown root, or a lone root', () => {
     expect(layoutTree(undefined, new Map()).nodes).toEqual([]);
     expect(layoutTree('x', new Map()).width).toBe(0);
-    const lone = layoutOf({ ...mockupPack(), rows: [] });
+    const lone = layoutOf({ ...pricedMockupPack(), rows: [] });
     expect(lone.nodes).toHaveLength(1);
     expect(lone.links).toEqual([]);
   });
   it('skips a listed child that is not a node', () => {
-    const tree = treeOf(membersOf(mockupPack()));
+    const tree = treeOf(membersOf(pricedMockupPack()));
     const nodes = new Map(tree.nodes);
     nodes.set('f-mara', { ...(nodes.get('f-mara') as PackNode), children: ['ghost', 'f-tobi'] });
     expect(layoutTree('f-mara', nodes).nodes.map(node => node.id)).toContain('f-tobi');
@@ -80,9 +81,22 @@ describe('the view', () => {
     expect(fitView(layout, { width: 0, height: 0 })).toEqual({ x: 0, y: 0, scale: 1 });
     expect(fitView({ nodes: [], links: [], width: 0, height: 0 }, { width: 100, height: 100 }).scale).toBe(1);
     const tall = fitView(layoutOf(bigPack(60, 300)), { width: 700, height: 300 });
-    expect(tall.scale).toBe(FIT_FLOOR);
-    expect(tall.y).toBe(0);
     expect(tall.scale).toBeGreaterThanOrEqual(MIN_SCALE);
+    expect(tall.scale).toBeLessThan(READ_SCALE);
+  });
+  it('opens a small tree whole, and a big one at a readable size with the lead in view', () => {
+    const viewport = { width: 1_040, height: 520 };
+    expect(openView(layout, viewport, 'f-mara')).toEqual(fitView(layout, viewport));
+    const big = layoutOf(bigPack(60, 300));
+    const opened = openView(big, viewport, 'f-mara');
+    expect(opened.scale).toBe(READ_SCALE);
+    const lead = big.nodes.find(node => node.id === 'f-mara') as { x: number; y: number };
+    const top = opened.y + lead.y * opened.scale;
+    expect(top).toBeGreaterThanOrEqual(0);
+    expect(top + NODE_H * opened.scale).toBeLessThanOrEqual(viewport.height);
+    expect(opened.x + lead.x * opened.scale).toBeGreaterThanOrEqual(0);
+    // No lead named: from the top.
+    expect(openView(big, viewport, undefined).y).toBe(0);
   });
   it('zooms about a point, keeping the layout under it still', () => {
     const view = { x: 10, y: 20, scale: 1 };

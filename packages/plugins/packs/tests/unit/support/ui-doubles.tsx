@@ -54,20 +54,6 @@ export const uiDoubles = {
         {children}
       </div>
     ) : null,
-  SegmentedChoice: ({ label, options, value, onChange }: Props): ReactNode => (
-    <fieldset aria-label={String(label)} data-segmented="">
-      {(options as readonly { value: string; label: ReactNode }[]).map(option => (
-        <button
-          aria-pressed={option.value === value}
-          key={option.value}
-          onClick={() => (onChange as (next: string) => void)(option.value)}
-          type="button"
-        >
-          {option.label}
-        </button>
-      ))}
-    </fieldset>
-  ),
   relativeTime: realUiModule.relativeTime,
   daemonOfClient: (): string => 'daemon-1',
   requestSidePanel: (request: { daemon?: string | undefined; ferret: string; panelId: string }): void => {

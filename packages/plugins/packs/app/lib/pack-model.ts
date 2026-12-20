@@ -8,6 +8,9 @@
  */
 import type { PackRow, PackSelfRow, PackTable } from '../../contract/index.ts';
 
+/** The two ways to read a pack: the tree on a canvas, or the indented list. */
+export type ViewMode = 'tree' | 'list';
+
 /** A pack bigger than this many members starts with its ended ferrets hidden: nobody reads 300 finished rows first. */
 export const MANY_MEMBERS = 12;
 /** The most nodes the canvas draws; the rest are named in a sentence, never silently dropped. */

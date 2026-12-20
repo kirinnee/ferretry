@@ -3,6 +3,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { PackEvents, PackTable } from '../../contract/index.ts';
 import { LastReported } from '../features/pack-tree/last-reported.tsx';
 import { PackLedger } from '../features/pack-tree/pack-ledger.tsx';
+import { HideEndedButton, ViewSwitch } from '../features/pack-tree/pack-toolbar.tsx';
 import { PhoneList } from '../features/pack-tree/phone-list.tsx';
 import { ReportSheet } from '../features/pack-tree/report-sheet.tsx';
 import { type EventsRead, StateLog } from '../features/pack-tree/state-log.tsx';
@@ -19,10 +20,11 @@ import {
   membersOf,
   totalsOf,
   treeOf,
+  type ViewMode,
   visibleMembers,
 } from '../lib/pack-model.ts';
 import { ferretHref } from '../lib/shell-ports.ts';
-import { Button, Loading, SegmentedChoice, useShellClock } from '../ui.ts';
+import { Loading, useShellClock } from '../ui.ts';
 
 /** How often the pack is read again while the tab is open, in milliseconds. */
 const REFRESH_MS = 10_000;
@@ -37,8 +39,6 @@ type Read =
   | { readonly kind: 'loading' }
   | { readonly kind: 'ready'; readonly table: PackTable; readonly stale?: string }
   | { readonly kind: 'failed'; readonly message: string };
-
-type ViewMode = 'tree' | 'list';
 
 const openChat = (id: string): void => {
   window.location.assign(ferretHref(id));
@@ -122,47 +122,22 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
         {table === undefined ? null : (
           <>
             <div className="fy-pk-summary" data-pack-summary="">
-              <span className="fy-pk-line1">
-                <b>{totals.members === 1 ? '1 ferret' : `${totals.members} ferrets`}</b>
-                <span className="fy-pk-total">
-                  <b>{formatCost(totals.costUsd)}</b> so far
-                  {totals.unpriced > 0 ? ` · ${totals.unpriced} not priced yet` : ''}
-                </span>
-                {hidden > 0 ? (
-                  <span className="fy-pk-held" data-pack-hidden="">
-                    {hidden} ended hidden
-                  </span>
-                ) : null}
-                <span className="fy-pk-grow" />
-                {table.rows.some(row => row.state === 'ended') ? (
-                  <Button aria-pressed={hide} onClick={() => setHideEnded(!hide)} size="sm" variant="secondary">
-                    {hide ? 'Show ended' : 'Hide ended'}
-                  </Button>
-                ) : null}
-                {canDrawTree ? (
-                  <SegmentedChoice
-                    label="Pack view"
-                    layout="fit"
-                    onChange={setMode}
-                    options={[
-                      { value: 'tree', label: 'Tree' },
-                      { value: 'list', label: 'List' },
-                    ]}
-                    value={chosen}
-                  />
-                ) : null}
+              <b>{totals.members === 1 ? '1 ferret' : `${totals.members} ferrets`}</b>
+              <span className="fy-pk-total">
+                <b>{formatCost(totals.costUsd)}</b> so far
+                {totals.unpriced > 0 ? <span className="fy-pk-floor"> · {totals.unpriced} not priced yet</span> : null}
               </span>
-              <span className="fy-pk-line2">
-                {totals.working + totals.starting > 0 ? (
-                  <span>
-                    <i className="fy-pk-dot" data-tone="working" />
-                    {totals.working + totals.starting} working
-                  </span>
-                ) : null}
+              <span className="fy-pk-counts" data-pack-counts="">
                 {totals.needsYou > 0 ? (
                   <span className="fy-pk-needs">
                     <i className="fy-pk-dot" data-tone="needs" />
                     {totals.needsYou} needs you
+                  </span>
+                ) : null}
+                {totals.working + totals.starting > 0 ? (
+                  <span>
+                    <i className="fy-pk-dot" data-tone="working" />
+                    {totals.working + totals.starting} working
                   </span>
                 ) : null}
                 {totals.idle > 0 ? (
@@ -178,6 +153,11 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
                   </span>
                 ) : null}
               </span>
+              <span className="fy-pk-grow" />
+              {table.rows.some(row => row.state === 'ended') ? (
+                <HideEndedButton count={hidden} hidden={hide} onToggle={() => setHideEnded(!hide)} />
+              ) : null}
+              {canDrawTree ? <ViewSwitch onChange={setMode} value={chosen} /> : null}
             </div>
             {read.kind === 'ready' && read.stale !== undefined ? (
               <p className="fy-pk-note" role="status">
