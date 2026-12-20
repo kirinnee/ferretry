@@ -308,8 +308,13 @@ test('an expired moving entry is never purged until it is positively held; unrea
     worktrees: w.state.worktrees.map(row => ({ ...row, trash: { ...row.trash!, phase: 'moving' } })),
   };
   w.setNow(new Date(Date.parse(at) + WORKTREE_TRASH_KEEP_MS).toISOString());
+  const locate = w.deps.disk.location;
+  w.deps.disk.location = async () => {
+    throw new Error('quarantine unreadable');
+  };
   await w.guard.purge();
   expect(w.deletes).toBe(0);
+  w.deps.disk.location = locate;
   w.setNow('invalid');
   await w.guard.purge();
   expect(w.deletes).toBe(0);
@@ -394,3 +399,17 @@ test('a kept purge row logs once and cannot starve a later row', async () => {
   expect(w.state.worktrees[0]!.trash?.phase).toBe('held');
   expect(w.state.worktrees[1]!.removedAt).toBeString();
 });
+
+test.each(['moving', 'restoring'] as const)(
+  'the hourly purge settles an interrupted %s without a person listing trash',
+  async phase => {
+    const w = world();
+    await w.guard.trash(request);
+    w.state = { ...w.state, worktrees: w.state.worktrees.map(row => ({ ...row, trash: { ...row.trash!, phase } })) };
+    w.setNow('2026-11-24T00:00:00.000Z');
+    await w.guard.purge();
+    expect(w.state.worktrees[0]!.trash).toBeUndefined();
+    expect(w.deletes).toBe(phase === 'moving' ? 1 : 0);
+    expect(w.restores).toBe(phase === 'restoring' ? 1 : 0);
+  },
+);
