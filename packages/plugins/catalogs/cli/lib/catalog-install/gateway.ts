@@ -29,18 +29,22 @@ export class ClientCatalogInstallGateway implements ICatalogInstallGateway {
   ): Promise<CatalogInstallPreview> {
     const body = CatalogInstallPreviewRequestSchema.parse(request);
     return CatalogInstallPreviewSchema.parse(
-      scope === 'project'
-        ? await this.client.call('POST /v1/catalog-installs/project/preview', { body })
-        : await this.client.call('POST /v1/catalog-installs/runtime/preview', { body }),
+      scope === 'machine'
+        ? await this.client.call('POST /v1/catalog-installs/machine/preview', { body })
+        : scope === 'project'
+          ? await this.client.call('POST /v1/catalog-installs/project/preview', { body })
+          : await this.client.call('POST /v1/catalog-installs/runtime/preview', { body }),
     );
   }
 
   async applyCatalogInstall(scope: CatalogInstallScope, request: CatalogInstallRequest): Promise<CatalogInstalled> {
     const body = CatalogInstallRequestSchema.parse(request);
     return CatalogInstalledSchema.parse(
-      scope === 'project'
-        ? await this.client.call('POST /v1/catalog-installs/project', { body })
-        : await this.client.call('POST /v1/catalog-installs/runtime', { body }),
+      scope === 'machine'
+        ? await this.client.call('POST /v1/catalog-installs/machine', { body })
+        : scope === 'project'
+          ? await this.client.call('POST /v1/catalog-installs/project', { body })
+          : await this.client.call('POST /v1/catalog-installs/runtime', { body }),
     );
   }
 
@@ -51,9 +55,11 @@ export class ClientCatalogInstallGateway implements ICatalogInstallGateway {
   async removeCatalogInstall(scope: CatalogInstallScope, installId: string): Promise<CatalogInstallRemoved> {
     const params = { installId: CatalogInstallIdSchema.parse(installId) };
     return CatalogInstallRemovedSchema.parse(
-      scope === 'project'
-        ? await this.client.call('DELETE /v1/catalog-installs/project/:installId', { params })
-        : await this.client.call('DELETE /v1/catalog-installs/runtime/:installId', { params }),
+      scope === 'machine'
+        ? await this.client.call('DELETE /v1/catalog-installs/machine/:installId', { params })
+        : scope === 'project'
+          ? await this.client.call('DELETE /v1/catalog-installs/project/:installId', { params })
+          : await this.client.call('DELETE /v1/catalog-installs/runtime/:installId', { params }),
     );
   }
 }
