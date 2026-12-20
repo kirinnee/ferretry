@@ -4,8 +4,8 @@ import { ConversationProjection } from '../../../app/chat/conversation-projectio
 
 /** Invented data only. Initial history is retained while a bounded 500-record live window advances. */
 async function measureConversationUpdates() {
-  const memory = () => (performance as Performance & { memory?: { usedJSHeapSize: number } }).memory?.usedJSHeapSize;
-  const heapBefore = memory();
+  const memory = (globalThis as unknown as { conversationHeapBytes: () => Promise<number> }).conversationHeapBytes;
+  const heapBefore = await memory();
   const rows = Array.from({ length: 20_000 }, (_, seq) => ({
     id: `invented:${seq}`,
     version: { epoch: 1, seq },
@@ -32,7 +32,7 @@ async function measureConversationUpdates() {
   history.accept(object(rows, rows.length - 1));
   let entries = projection.project(history.get().rows);
   const openingMs = performance.now() - opening;
-  const heapLoaded = memory();
+  const heapLoaded = await memory();
   const times: number[] = [];
   for (let index = 0; index < 150; index++) {
     const seq = rows.length;
@@ -57,7 +57,7 @@ async function measureConversationUpdates() {
     openingMs,
     heapBefore,
     heapLoaded,
-    heapAfter: memory(),
+    heapAfter: await memory(),
     p50: times[75]!,
     p95: times[142]!,
     max: times[149]!,

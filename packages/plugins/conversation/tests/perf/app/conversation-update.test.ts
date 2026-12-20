@@ -11,7 +11,12 @@ test('20,000 loaded rows sustain 50 updates per second below 8 ms p95 in Chrome'
   if (!build.success) throw new Error(build.logs.join('\n'));
   const browser = await sharedChromium();
   const page = await browser.newPage();
+  const session = await page.context().newCDPSession(page);
   try {
+    await page.exposeFunction('conversationHeapBytes', async () => {
+      await session.send('HeapProfiler.collectGarbage');
+      return (await session.send('Runtime.getHeapUsage')).usedSize;
+    });
     await page.addScriptTag({ type: 'module', content: await build.outputs[0]!.text() });
     await page.waitForFunction(() => 'measureConversationUpdates' in globalThis);
     const measurement = await page.evaluate(async () => {
@@ -21,6 +26,8 @@ test('20,000 loaded rows sustain 50 updates per second below 8 ms p95 in Chrome'
             p95: number;
             finalRows: number;
             finalEntries: number;
+            heapBefore: number;
+            heapLoaded: number;
           }>;
         }
       ).measureConversationUpdates;
@@ -29,8 +36,10 @@ test('20,000 loaded rows sustain 50 updates per second below 8 ms p95 in Chrome'
     console.log('CHAT-SWITCH Chrome', browser.version(), JSON.stringify(measurement));
     expect(measurement.finalRows).toBe(20_150);
     expect(measurement.finalEntries).toBe(20_150);
+    expect(measurement.heapLoaded).toBeGreaterThan(measurement.heapBefore);
     expect(measurement.p95).toBeLessThan(8);
   } finally {
+    await session.detach();
     await page.close();
   }
 }, 120_000);
