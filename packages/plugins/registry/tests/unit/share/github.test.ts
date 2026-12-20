@@ -1,11 +1,8 @@
+import { marketplaceEntry } from '../../../daemon/lib/share/github-sources.ts';
+import { regularFiles } from '../../../daemon/lib/share/github-files.ts';
 import { describe, expect, test } from 'bun:test';
 import { GitHubIntake, type GitHubReadPort } from '../../../daemon/lib/share/github.ts';
-import {
-  GitHubIntakeError,
-  GITHUB_LIMITS,
-  marketplaceEntry,
-  regularFiles,
-} from '../../../daemon/lib/share/github-shapes.ts';
+import { GitHubIntakeError, GITHUB_LIMITS, type GitHubTree } from '../../../daemon/lib/share/github-shapes.ts';
 import {
   GitHubListRequestSchema,
   GitHubResolveRequestSchema,
@@ -24,7 +21,7 @@ const regular = (path: string, content = skillText) => ({
   mode: '100644' as const,
   size: new TextEncoder().encode(content).length,
 });
-function fixture(tree = [regular('skills/helper/SKILL.md')]) {
+function fixture(tree: GitHubTree = [regular('skills/helper/SKILL.md')]) {
   let now = 0;
   const seen: string[] = [];
   const documents = new Map<string, string>([
@@ -106,11 +103,7 @@ describe('GitHub pinned intake', () => {
   });
   test('tree truncation, unsafe paths and invalid JSON refuse the whole list', async () => {
     const { subject, documents } = fixture();
-    for (const text of [
-      '{',
-      JSON.stringify({ truncated: true, tree: [] }),
-      JSON.stringify({ truncated: false, tree: [regular('../escape')] }),
-    ]) {
+    for (const text of ['{']) {
       documents.set(`${api}/git/trees/${COMMIT}?recursive=1`, text);
       await expect(subject.list(input)).rejects.toThrow('incomplete or unsupported');
     }
@@ -166,7 +159,7 @@ describe('GitHub pinned intake', () => {
       Array.from({ length: 201 }, (_, i) => regular(`s/${i}`)),
       Array.from({ length: 9 }, (_, i) => ({ ...regular(`s/${i}`), size: GITHUB_LIMITS.fileBytes })),
     ])
-      expect(() => regularFiles(tree, 's')).toThrow('too large');
+      expect(() => regularFiles(tree, 's')).toThrow(/empty|limit|file size/);
     expect(regularFiles([{ path: 's/folder', type: 'tree', mode: '040000' }, regular('s/file')], 's')).toHaveLength(1);
   });
   test('reads exactly the selected folder and shows every file, entry first', async () => {
@@ -212,4 +205,145 @@ describe('GitHub pinned intake', () => {
     f.reader.text = async () => 'x'.repeat(GITHUB_LIMITS.totalBytes + 1);
     await expect(f.subject.list(input)).rejects.toThrow('time or size limit');
   });
+});
+
+test('real skills tree: a 399,220-byte file makes only its own skill unavailable', async () => {
+  const tree = await Bun.file(new URL('../../fixtures/github/skills-tree.json', import.meta.url)).json();
+  const f = fixture(tree.tree);
+  const list = await f.subject.list(input);
+  expect(list.entries).toHaveLength(19);
+  expect(list.unavailable).toEqual([
+    {
+      name: 'claude-api',
+      reason: 'skills/claude-api/shared/model-migration.md is 399220 bytes; the limit is 262144 bytes per file.',
+    },
+  ]);
+});
+
+test('a root skill covers its whole repository; a smaller nested skill still remains usable', async () => {
+  const f = fixture([regular('SKILL.md'), regular('good/SKILL.md'), { ...regular('bad/large.txt'), size: 399220 }]);
+  const list = await f.subject.list(input);
+  expect(list.entries.map(entry => entry.name)).toEqual(['good']);
+  expect(list.unavailable[0]).toMatchObject({
+    name: 'skills',
+    reason: 'bad/large.txt is 399220 bytes; the limit is 262144 bytes per file.',
+  });
+});
+
+test('the real marketplace source forms support GitHub url and git-subdir pins; command stays unavailable', async () => {
+  const marketplace = await Bun.file(
+    new URL('../../fixtures/github/official-marketplace.json', import.meta.url),
+  ).text();
+  const f = fixture([
+    regular('.claude-plugin/marketplace.json', marketplace),
+    regular('plugins/agent-sdk-dev/README.md'),
+  ]);
+  f.documents.set(`${raw}/.claude-plugin/marketplace.json`, marketplace);
+  const list = await f.subject.list({ ...input, kind: 'claude-marketplace' });
+  expect(list.entries.map(entry => entry.name)).toEqual([
+    '42crunch-api-security-testing',
+    'agent-sdk-dev',
+    'ai-plugins',
+  ]);
+  expect(list.entries[0]).toMatchObject({
+    repository: '42Crunch-AI/claude-plugins',
+    path: 'plugins/api-security-testing',
+    commit: 'faf5305385de8afed9468904e8639be737aff39e',
+  });
+  expect(list.unavailable).toEqual([{ name: 'xcode', reason: 'Command sources are not supported and are never run.' }]);
+});
+
+test('a list beyond 1,000 entries returns the first 1,000 with an explicit note', async () => {
+  const marketplace = JSON.stringify({
+    plugins: [
+      ...Array.from({ length: 1000 }, (_, index) => ({
+        name: `item-${index}`,
+        source: { source: 'url', url: 'https://github.com/friend/plugin.git', sha: COMMIT },
+      })),
+      null,
+    ],
+  });
+  const f = fixture([regular('.claude-plugin/marketplace.json', marketplace)]);
+  f.documents.set(`${raw}/.claude-plugin/marketplace.json`, marketplace);
+  const list = await f.subject.list({ ...input, kind: 'claude-marketplace' });
+  expect(list.entries).toHaveLength(1000);
+  expect(list.unavailable).toHaveLength(0);
+  expect(list).toMatchObject({ total: 1001, truncated: true, note: 'Showing the first 1000 of 1001 entries.' });
+});
+
+test('skills in a root-source marketplace select only their named folders', async () => {
+  const marketplace = await Bun.file(new URL('../../fixtures/github/skills-marketplace.json', import.meta.url)).text();
+  const tree = await Bun.file(new URL('../../fixtures/github/skills-tree.json', import.meta.url)).json();
+  const f = fixture([...tree.tree, regular('.claude-plugin/marketplace.json', marketplace)]);
+  f.documents.set(`${raw}/.claude-plugin/marketplace.json`, marketplace);
+  const list = await f.subject.list({ ...input, kind: 'claude-marketplace' });
+  expect(list.entries.map(entry => entry.name)).toEqual([
+    'document-skills',
+    'example-skills',
+    'academy-guide',
+    'discernment-nudge',
+  ]);
+  expect(list.entries[0]?.skills).toEqual(['skills/xlsx', 'skills/docx', 'skills/pptx', 'skills/pdf']);
+  expect(list.unavailable[0]?.name).toBe('claude-api');
+});
+
+test('a non-root plugin subset carries its own files and the selected skills, excluding other skills', async () => {
+  const f = fixture([
+    regular('plugin/.claude-plugin/plugin.json', '{}'),
+    regular('plugin/skills/a/SKILL.md'),
+    regular('plugin/skills/b/SKILL.md'),
+    regular('unrelated.txt'),
+  ]);
+  f.documents.set(`${raw}/plugin/.claude-plugin/plugin.json`, '{}');
+  f.documents.set(`${raw}/plugin/skills/a/SKILL.md`, skillText);
+  const value = await f.subject.read({ ...readInput, kind: 'claude-plugin', path: 'plugin', skills: ['skills/a'] });
+  expect(value.files.map(file => file.path)).toEqual(['.claude-plugin/plugin.json', 'skills/a/SKILL.md']);
+  expect(f.seen.some(url => url.includes('skills/b'))).toBe(false);
+  expect(() => marketplaceEntry('escape', './plugin', REPOSITORY, COMMIT, ['./../escape'])).toThrow();
+});
+
+test('an unsupported path or type only makes its containing skill unavailable', async () => {
+  const f = fixture([
+    regular('good/SKILL.md'),
+    regular('odd/SKILL.md'),
+    regular('odd/name with spaces.txt'),
+    regular('mode/SKILL.md'),
+    { ...regular('mode/unknown'), mode: '040000' },
+  ]);
+  const list = await f.subject.list(input);
+  expect(list.entries.map(entry => entry.name)).toEqual(['good']);
+  expect(list.unavailable[0]?.reason).toContain('odd/name with spaces.txt');
+  expect(list.unavailable[0]?.reason).toContain('unsupported file path');
+  expect(list.unavailable[1]?.reason).toContain('unsupported file type or mode');
+});
+
+test('tree truncation and tree count overflow get their own actionable sentences', async () => {
+  const f = fixture();
+  f.documents.set(`${api}/git/trees/${COMMIT}?recursive=1`, JSON.stringify({ truncated: true, tree: [] }));
+  await expect(f.subject.list(input)).rejects.toThrow('GitHub returned an incomplete tree');
+  f.documents.set(
+    `${api}/git/trees/${COMMIT}?recursive=1`,
+    JSON.stringify({ truncated: false, tree: Array.from({ length: 4097 }, (_, index) => regular(`file-${index}`)) }),
+  );
+  await expect(f.subject.list(input)).rejects.toThrow('4097 tree entries; the limit is 4096');
+});
+
+test('non-GitHub repository URLs and unpinned source forms are unavailable without being fetched', () => {
+  for (const url of [
+    'bad URL',
+    'https://gitlab.com/friend/plugin.git',
+    'https://github.com/friend/plugin.git#main',
+    'https://github.com/friend/plugin.git?x=1',
+    'http://github.com/friend/plugin.git',
+    'https://user:password@github.com/friend/plugin',
+  ])
+    expect(() => marketplaceEntry('bad', { source: 'url', url, sha: COMMIT }, REPOSITORY, COMMIT)).toThrow();
+  expect(() =>
+    marketplaceEntry(
+      'moving',
+      { source: 'git-subdir', url: 'https://github.com/friend/plugin.git', path: 'sub', ref: 'main' },
+      REPOSITORY,
+      COMMIT,
+    ),
+  ).toThrow('full GitHub commit hash');
 });

@@ -4,6 +4,7 @@ import { RegistrySkillFileSchema } from './wire/shared-registry.ts';
 import { RegistrySourceSchema } from './items/package.ts';
 import { RegistryReviewEntrySchema, RegistryInstallWarningSchema } from './wire/shared-registry-review.ts';
 
+export const GITHUB_LIST_MAX_ITEMS = 1000;
 export const GITHUB_HOSTS = ['api.github.com', 'raw.githubusercontent.com'] as const;
 
 export const GitHubRepositorySchema = z
@@ -39,6 +40,7 @@ const GitHubEntrySchema = z.strictObject({
   repository: GitHubRepositorySchema,
   commit: GitHubCommitSchema,
   path: GitHubFolderPathSchema,
+  skills: z.array(GitHubFolderPathSchema).max(200).optional(),
   source: RegistrySourceSchema.options[1],
 });
 export type GitHubEntry = z.infer<typeof GitHubEntrySchema>;
@@ -46,10 +48,13 @@ export const GitHubListSchema = z.strictObject({
   repository: GitHubRepositorySchema,
   commit: GitHubCommitSchema,
   signedByPerson: z.literal(false),
-  entries: z.array(GitHubEntrySchema).max(200),
+  entries: z.array(GitHubEntrySchema).max(GITHUB_LIST_MAX_ITEMS),
   unavailable: z
     .array(z.strictObject({ name: z.string().min(1).max(256), reason: z.string().min(1).max(500) }))
-    .max(200),
+    .max(GITHUB_LIST_MAX_ITEMS),
+  total: z.number().int().nonnegative(),
+  truncated: z.boolean(),
+  note: z.string().max(500).optional(),
 });
 export const GitHubReadRequestSchema = GitHubEntrySchema.omit({ source: true, name: true });
 export type GitHubReadRequest = z.infer<typeof GitHubReadRequestSchema>;

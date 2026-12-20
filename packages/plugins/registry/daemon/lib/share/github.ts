@@ -1,6 +1,8 @@
+import { publicSource } from './github-sources.ts';
+import { regularFiles } from './github-files.ts';
+import { githubList } from './github-list.ts';
 /** Reads only: no git process, archive extraction, install, or execution. The installer consumes a later review. */
 import {
-  GitHubListSchema,
   GitHubFolderSchema,
   GitHubPinSchema,
   type GitHubListRequest,
@@ -14,9 +16,6 @@ import {
   MarketplaceSchema,
   GITHUB_LIMITS,
   GitHubIntakeError,
-  publicSource,
-  marketplaceEntry,
-  regularFiles,
 } from './github-shapes.ts';
 import type { z } from 'zod';
 
@@ -59,67 +58,19 @@ export class GitHubIntake {
   async list(request: GitHubListRequest) {
     const budget = this.#budget();
     const tree = await this.#tree(request.repository, request.commit, budget);
-    if (request.kind === 'skills') {
-      const entries = tree
-        .filter(file => file.path === 'SKILL.md' || file.path.endsWith('/SKILL.md'))
-        .map(file => {
-          const path = file.path === 'SKILL.md' ? '' : file.path.slice(0, -'/SKILL.md'.length);
-          regularFiles(tree, path);
-          return {
-            name: path.split('/').at(-1) || request.repository.split('/')[1],
-            kind: 'skill' as const,
-            repository: request.repository,
-            commit: request.commit,
-            path,
-            source: publicSource(request.repository, request.commit, path),
-          };
-        });
-      return GitHubListSchema.parse({
-        repository: request.repository,
-        commit: request.commit,
-        signedByPerson: false,
-        entries,
-        unavailable: [],
-      });
-    }
-    const file = tree.find(entry => entry.path === '.claude-plugin/marketplace.json');
-    if (file?.type !== 'blob' || !['100644', '100755'].includes(file.mode))
-      throw new GitHubIntakeError(
-        'github_marketplace_missing',
-        'This commit has no regular .claude-plugin/marketplace.json file.',
-      );
-    const marketplace = await this.#json(
-      MarketplaceSchema,
-      rawUrl(request.repository, request.commit, file.path),
-      budget,
+    return await githubList(request, tree, () =>
+      this.#json(
+        MarketplaceSchema,
+        rawUrl(request.repository, request.commit, '.claude-plugin/marketplace.json'),
+        budget,
+      ),
     );
-    const entries = [];
-    const unavailable = [];
-    for (const plugin of marketplace.plugins) {
-      try {
-        const entry = marketplaceEntry(plugin.name, plugin.source, request.repository, request.commit);
-        if (entry.repository === request.repository && entry.commit === request.commit) regularFiles(tree, entry.path);
-        entries.push(entry);
-      } catch (error) {
-        unavailable.push({
-          name: plugin.name,
-          reason: error instanceof GitHubIntakeError ? error.message : 'This plugin names an unsafe folder.',
-        });
-      }
-    }
-    return GitHubListSchema.parse({
-      repository: request.repository,
-      commit: request.commit,
-      signedByPerson: false,
-      entries,
-      unavailable,
-    });
   }
 
   async read(request: GitHubReadRequest) {
     const budget = this.#budget();
     const tree = await this.#tree(request.repository, request.commit, budget);
-    const selected = regularFiles(tree, request.path);
+    const selected = regularFiles(tree, request.path, request.skills);
     const prefix = request.path === '' ? '' : `${request.path}/`;
     const files: RegistrySkillFile[] = [];
     let total = 0;
@@ -184,6 +135,17 @@ export class GitHubIntake {
     }
   }
   async #tree(repository: string, commit: string, budget: Budget) {
-    return (await this.#json(TreeResponseSchema, apiUrl(repository, `git/trees/${commit}?recursive=1`), budget)).tree;
+    const value = await this.#json(TreeResponseSchema, apiUrl(repository, `git/trees/${commit}?recursive=1`), budget);
+    if (value.truncated)
+      throw new GitHubIntakeError(
+        'github_tree_truncated',
+        'GitHub returned an incomplete tree; choose a smaller repository.',
+      );
+    if (value.tree.length > GITHUB_LIMITS.entries)
+      throw new GitHubIntakeError(
+        'github_tree_limit',
+        `This repository has ${value.tree.length} tree entries; the limit is ${GITHUB_LIMITS.entries}.`,
+      );
+    return value.tree;
   }
 }
