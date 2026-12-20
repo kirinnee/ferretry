@@ -681,6 +681,12 @@ describe('P3 hooks from a walled frame', () => {
         { kind: 'text', text: 'tidy ' },
         { kind: 'link', text: 'raw', href: 'https://example.com/x' },
       ]);
+      // The menu choice first: three wrong answers below trip the plugin's breaker, which rests it for a while.
+      await harness(page, h => h.select('A', 'evil', 'open', 'term-1'));
+      await until(
+        async () => (await requests(page, 'A')).some(request => request.path === '/v1/evil/opened-term-1'),
+        'the menu choice reached the plugin',
+      );
       expect(
         await harness(page, h => h.postProcess('A', 'evil', 'bad', 'raw')),
         'a javascript: link is dropped',
@@ -693,13 +699,10 @@ describe('P3 hooks from a walled frame', () => {
         await harness(page, h => h.postProcess('A', 'evil', 'slow', 'raw', 150)),
         'a silent one is dropped at its limit',
       ).toBeNull();
+      // Three wrong answers in a row rest that plugin's hooks, so a broken one stops being asked at all.
+      expect(await harness(page, h => h.hookAvailable('A', 'evil'))).toBe(false);
       // An ask for the same plugin on the OTHER daemon reaches nothing.
       expect(await harness(page, h => h.postProcess('B', 'evil', 'tidy', 'raw'))).toBeNull();
-      await harness(page, h => h.select('A', 'evil', 'open', 'term-1'));
-      await until(
-        async () => (await requests(page, 'A')).some(request => request.path === '/v1/evil/opened-term-1'),
-        'the menu choice reached the plugin',
-      );
     } finally {
       await page.context().close();
     }
