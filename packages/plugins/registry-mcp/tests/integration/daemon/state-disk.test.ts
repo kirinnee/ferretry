@@ -149,14 +149,13 @@ describe('the kept rows over the real state port', () => {
 
   test('the daemon’s thread is never held over 10 ms by a hundred thousand rows, to write or to read', async () => {
     const w = await world();
-    const store = storeOf(rowsOf(100_000));
-    const cache = cacheStore(w.port(), yielded);
 
     // How long the event loop was kept from answering anything else, sampled every millisecond. The runtime's own
-    // garbage collection of a hundred thousand rows held in memory shows here too (about 40 ms, twice a save), and no
-    // step of this code causes it: so the bar is on the ninety-ninth percentile, and the longest is printed.
-    const lag = async <T>(run: () => Promise<T>): Promise<{ value: T; slowest: number; p99: number }> => {
-      const gaps: number[] = [];
+    // garbage collection of a hundred thousand rows held in memory shows here too, and no step of this code causes it: so
+    // the bar is on the ninety-ninth percentile, and the longest is printed. A percentile needs enough samples: a slow
+    // machine takes fewer per save, and under about a hundred the "99th percentile" is simply the longest pause. So the
+    // gaps of five rounds (each a fresh store, so every part is written) are pooled, and the count is checked.
+    const lag = async <T>(run: () => Promise<T>, gaps: number[]): Promise<T> => {
       let last = performance.now();
       const timer = setInterval(() => {
         const now = performance.now();
@@ -165,21 +164,34 @@ describe('the kept rows over the real state port', () => {
       }, 1);
       last = performance.now();
       try {
-        const value = await run();
-        const sorted = [...gaps].sort((a, b) => a - b);
-        return { value, slowest: sorted.at(-1) ?? 0, p99: sorted[Math.floor(sorted.length * 0.99)] ?? 0 };
+        return await run();
       } finally {
         clearInterval(timer);
       }
     };
+    const summary = (gaps: readonly number[]): { p99: number; slowest: number; count: number } => {
+      const sorted = [...gaps].sort((a, b) => a - b);
+      return { p99: sorted[Math.floor(sorted.length * 0.99)] ?? 0, slowest: sorted.at(-1) ?? 0, count: sorted.length };
+    };
 
-    const wrote = await lag(async () => await cache.save(store, meta, live));
-    const read = await lag(async () => await cache.load());
+    const writing: number[] = [];
+    const reading: number[] = [];
+    let size = 0;
+    for (let round = 0; round < 5; round += 1) {
+      const store = storeOf(rowsOf(100_000));
+      await lag(async () => await cacheStore(w.port(), yielded).save(store, meta, live), writing);
+      const read = await lag(async () => await cacheStore(w.port(), yielded).load(), reading);
+      size = read?.store.size ?? 0;
+    }
+    const wrote = summary(writing);
+    const read = summary(reading);
 
-    expect(read.value?.store.size).toBe(100_000);
+    expect(size).toBe(100_000);
     console.info(
-      `registry-mcp 100,000 rows in ${String(Math.ceil(100_000 / MCP_REGISTRY_PART_ROWS))} parts: thread held writing: 99% of the time under ${wrote.p99.toFixed(1)} ms, longest ${wrote.slowest.toFixed(1)} ms; reading: under ${read.p99.toFixed(1)} ms, longest ${read.slowest.toFixed(1)} ms`,
+      `registry-mcp 100,000 rows in ${String(Math.ceil(100_000 / MCP_REGISTRY_PART_ROWS))} parts, 5 rounds: thread held writing (${String(wrote.count)} samples): 99% of the time under ${wrote.p99.toFixed(1)} ms, longest ${wrote.slowest.toFixed(1)} ms; reading (${String(read.count)}): under ${read.p99.toFixed(1)} ms, longest ${read.slowest.toFixed(1)} ms`,
     );
+    // Enough samples that the 99th percentile is not simply the longest pause.
+    expect(Math.min(wrote.count, read.count)).toBeGreaterThanOrEqual(200);
     expect(wrote.p99).toBeLessThan(10);
     expect(read.p99).toBeLessThan(10);
     expect(wrote.slowest).toBeLessThan(100);
