@@ -4,10 +4,10 @@
  * so it serves none of this and answers the bus's `unknown-method`.
  */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
-import type { BusPayload, LinkConsent } from '@ferretry/kernel/contract/bus';
+import type { BusPayload, LinkConsent, LinkedFerrets } from '@ferretry/kernel/contract/bus';
 import { milliseconds } from '@ferretry/std';
 import type { TailHost } from './host.ts';
-import type { Starts } from './starts.ts';
+import type { HostRunner, Starts } from './starts.ts';
 
 /** How often what is to be stopped is looked at. */
 const STOPS_MS = 1_000;
@@ -24,6 +24,26 @@ export interface LinkedDeps {
   readonly stops: LinkConsent['stops'];
   readonly clock: Pick<Clock, 'every'>;
   readonly say: (line: string) => void;
+}
+
+/** The kernel's ferrets of a linked machine, asked by names alone: the start path is given no path and no command. */
+export function runnerOf(ferrets: LinkedFerrets): HostRunner {
+  return {
+    start: async ({ ferretId, harness, model, effort, mode, conversation, instructions, prompt }, folder) =>
+      await ferrets.start({
+        ferret: ferretId,
+        harness,
+        ...(model === undefined ? {} : { model }),
+        ...(effort === undefined ? {} : { effort }),
+        mode,
+        conversation,
+        instructions,
+        ...(prompt === undefined ? {} : { prompt }),
+        folder,
+      }),
+    stop: ferrets.stop,
+    alive: ferrets.alive,
+  };
 }
 
 export function withStarts(host: Served, deps: LinkedDeps): LinkedStarts {

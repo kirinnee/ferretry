@@ -34,16 +34,17 @@ function machine(options: { runner?: boolean; folder?: () => FolderNow; signedIn
     hold: undefined as Promise<void> | undefined,
     now: 1_000_000,
     reads: 0,
+    unprompted: false,
     putFails: undefined as LaunchEntry['state'] | undefined,
   };
   const runner: HostRunner = {
     start: async (asked, folder) => {
-      did.push(`start ${asked.ferretId} in ${folder}`);
+      did.push(`start ${asked.ferretId} in ${folder.name}`);
       await state.hold;
       if (state.startThrows) throw new Error('env: SECRET=1');
       if (state.startFails !== undefined) return { failed: state.startFails };
       running.add(asked.ferretId);
-      return {};
+      return state.unprompted ? { promptNotTyped: true } : {};
     },
     stop: async (ferret, how) => {
       did.push(`stop ${ferret} ${how}`);
@@ -192,7 +193,7 @@ describe('a start happens once', () => {
     await starts.start(request());
     expect(did).toEqual([
       'ledger f1 starting',
-      'start f1 in /srv/work',
+      'start f1 in work',
       'ledger f1 running',
       'say started: ferret f1 in work',
     ]);
@@ -230,12 +231,31 @@ describe('a start happens once', () => {
     expect(await starts.start(request({ launch: 3 }))).toEqual({ answer: 'running' });
   });
 
-  test("a failed start is remembered as failed, and a runner's own error is never repeated", async () => {
+  test("a failed start is remembered as failed, with the runner's sentence", async () => {
     const { starts, state, held } = machine();
-    state.startThrows = true;
-    expect(await starts.start(request())).toEqual({ answer: 'refused', reason: 'the harness could not be started' });
-    expect(await starts.start(request())).toEqual({ answer: 'refused', reason: 'the harness could not be started' });
+    state.startFails = 'no tmux';
+    expect(await starts.start(request())).toEqual({ answer: 'refused', reason: 'no tmux' });
+    expect(await starts.start(request())).toEqual({ answer: 'refused', reason: 'no tmux' });
     expect(held.f1?.state).toBe('failed');
+  });
+
+  test('a runner that cannot tell is unknown, stays in starting, and its error is never repeated', async () => {
+    const { starts, state, held, did } = machine();
+    state.startThrows = true;
+    expect(await starts.start(request())).toEqual({ answer: 'unknown' });
+    expect(await starts.start(request())).toEqual({ answer: 'unknown' });
+    expect(held.f1?.state).toBe('starting');
+    expect(did.join('\n')).not.toContain('SECRET');
+    expect(did.filter(line => line.startsWith('stop '))).toEqual([]);
+  });
+
+  test('says when the first prompt was not typed, and says it again when asked again', async () => {
+    const { starts, state, held, did } = machine();
+    state.unprompted = true;
+    expect(await starts.start(request())).toEqual({ answer: 'running', prompt: 'not-typed' });
+    expect(await starts.start(request())).toEqual({ answer: 'running', prompt: 'not-typed' });
+    expect(held.f1?.unprompted).toBeTrue();
+    expect(did.join('\n')).toContain('its first prompt NOT typed');
   });
 
   test('a failed start whose pane will not end stays unknown', async () => {

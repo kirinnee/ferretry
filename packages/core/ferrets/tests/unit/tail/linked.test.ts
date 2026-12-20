@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { withStarts } from '../../../tail/lib/linked.ts';
+import type { LinkedStart } from '@ferretry/kernel/contract/bus';
+import { runnerOf, withStarts } from '../../../tail/lib/linked.ts';
 import type { Starts } from '../../../tail/lib/starts.ts';
 
 const settle = async () => {
@@ -146,5 +147,46 @@ describe('what a linked machine’s Tail host serves beside its own', () => {
     state.tick?.();
     await settle();
     expect(did.filter(entry => entry === 'look')).toHaveLength(2);
+  });
+});
+
+describe("the runner made of the kernel's ferrets", () => {
+  const request = {
+    ferretId: 'f1',
+    launch: 2,
+    harness: 'claude-code',
+    login: 'host' as const,
+    folder: 'work',
+    mode: 'auto' as const,
+    instructions: 'Be brief.',
+    conversation: { kind: 'resume' as const, id: '0f0e3b4a-1111-4222-8333-944445555666' },
+  };
+  const folder = { name: 'work', identity: '1:2:3' };
+
+  test('passes every choice it was given and no other word', async () => {
+    const asked: LinkedStart[] = [];
+    const runner = runnerOf({
+      start: async start => {
+        asked.push(start);
+        return {};
+      },
+      stop: async () => true,
+      alive: async () => false,
+    });
+
+    await runner.start(request, folder);
+    await runner.start({ ...request, model: 'opus', effort: 'high', prompt: 'hello' }, folder);
+
+    const plain = {
+      ferret: 'f1',
+      harness: 'claude-code',
+      mode: 'auto',
+      conversation: request.conversation,
+      instructions: 'Be brief.',
+      folder,
+    } as const;
+    expect(asked).toEqual([plain, { ...plain, model: 'opus', effort: 'high', prompt: 'hello' }]);
+    expect(await runner.stop('f1', 'now')).toBeTrue();
+    expect(await runner.alive('f1')).toBeFalse();
   });
 });

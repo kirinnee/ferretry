@@ -13,6 +13,7 @@ export const LAUNCH_SCHEMA: readonly string[] = [
   `CREATE TABLE launches (
      ferret TEXT PRIMARY KEY, seq INTEGER NOT NULL, launch INTEGER NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,
      folder TEXT NOT NULL, sentence TEXT) WITHOUT ROWID`,
+  'ALTER TABLE launches ADD COLUMN unprompted INTEGER',
 ];
 /** The most ended launches kept. Those that run are always kept. */
 export const ENDED_KEPT = 4_096;
@@ -27,6 +28,7 @@ interface Row {
   readonly state: LaunchEntry['state'];
   readonly folder: string;
   readonly sentence: string | null;
+  readonly unprompted: number | null;
 }
 
 /** What the ledger asks of the kernel's local database, which the program opens and hands in. */
@@ -45,13 +47,18 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
       const all = new Map<string, LaunchEntry>();
       for (let after = 0; ; ) {
         const read = await db.page(
-          'SELECT seq, ferret, launch, digest, state, folder, sentence FROM launches WHERE seq > ? ORDER BY seq LIMIT ?',
+          'SELECT seq, ferret, launch, digest, state, folder, sentence, unprompted FROM launches ' +
+            'WHERE seq > ? ORDER BY seq LIMIT ?',
           [after, PAGE],
         );
         if (!read.ok) throw new Error('the launch ledger could not be read');
         const rows = read.value as readonly Row[];
-        for (const { seq: _seq, ferret, sentence, ...row } of rows)
-          all.set(ferret, sentence === null ? row : { ...row, sentence });
+        for (const { seq: _seq, ferret, sentence, unprompted, ...row } of rows)
+          all.set(ferret, {
+            ...row,
+            ...(sentence === null ? {} : { sentence }),
+            ...(unprompted === 1 ? { unprompted: true as const } : {}),
+          });
         const last = rows.at(-1);
         if (rows.length < PAGE || last === undefined) return all;
         after = last.seq;
@@ -64,9 +71,17 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
         statements: [
           {
             sql:
-              'INSERT OR REPLACE INTO launches (ferret, seq, launch, digest, state, folder, sentence) ' +
-              'VALUES (?, (SELECT coalesce(max(seq), 0) + 1 FROM launches), ?, ?, ?, ?, ?)',
-            params: [ferret, entry.launch, entry.digest, entry.state, entry.folder, entry.sentence ?? null],
+              'INSERT OR REPLACE INTO launches (ferret, seq, launch, digest, state, folder, sentence, unprompted) ' +
+              'VALUES (?, (SELECT coalesce(max(seq), 0) + 1 FROM launches), ?, ?, ?, ?, ?, ?)',
+            params: [
+              ferret,
+              entry.launch,
+              entry.digest,
+              entry.state,
+              entry.folder,
+              entry.sentence ?? null,
+              entry.unprompted === true ? 1 : null,
+            ],
           },
           {
             sql:

@@ -14,7 +14,7 @@ import { openLocalWorkerDb, SELF_CALLER } from '@ferretry/kernel/worker-db';
 import { TAIL_LOG_SCHEMA } from '../daemon/lib/tail-log/schema.ts';
 import { LAUNCH_LEDGER_FILE, LAUNCH_SCHEMA, launchLedger } from './adapters/launch-ledger.ts';
 import { nodeTranscriptFiles } from './adapters/transcript-files.ts';
-import { withStarts } from './lib/linked.ts';
+import { runnerOf, withStarts } from './lib/linked.ts';
 import { createMaskSupply, type MaskTransport } from './lib/remote-masker.ts';
 import { withOffer } from './lib/offer.ts';
 import { createStarts } from './lib/starts.ts';
@@ -87,7 +87,7 @@ const program: HostedProgramFactory = {
       },
     });
     const offered = withOffer(host, context.offer);
-    // Only on a linked machine. There is no runner yet, so a start that consent allows is answered `not-available`.
+    // Only on a linked machine. Where the machine cannot run ferrets, a start that consent allows is `not-available`.
     const linked =
       consent === undefined || ledger === undefined
         ? undefined
@@ -95,6 +95,7 @@ const program: HostedProgramFactory = {
             starts: createStarts({
               ledger: launchLedger(ledger.value, SELF_CALLER),
               folder: consent.folder,
+              ...(context.ferrets === undefined ? {} : { runner: runnerOf(context.ferrets) }),
               signedIn: async harness =>
                 (await context.offer?.())?.logins.some(login => login.harness === harness && login.signedIn) === true,
               digest: text => createHash('sha256').update(text, 'utf8').digest('hex'),

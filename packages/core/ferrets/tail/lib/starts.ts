@@ -27,6 +27,8 @@ export interface LaunchEntry {
   readonly folder: string;
   /** Why a failed start failed. */
   readonly sentence?: string;
+  /** It runs, but its first prompt was not typed. */
+  readonly unprompted?: true;
 }
 
 /** Every ferret this machine was asked to start, kept across a restart of the host. */
@@ -43,8 +45,14 @@ export type FolderNow =
   | { readonly refused: string };
 
 export interface HostRunner {
-  /** Starts the ferret's harness in `folder`, under a name only this ferret has. */
-  readonly start: (request: HostStartRequest, folder: string) => Promise<{ readonly failed?: string }>;
+  /**
+   * Starts the ferret's harness in the allowed folder of that name, under a name only this ferret has. `failed` only when
+   * nothing runs; a throw is "cannot tell". It is given no path: whoever runs it reads consent again and takes its own.
+   */
+  readonly start: (
+    request: HostStartRequest,
+    folder: { readonly name: string; readonly identity: string },
+  ) => Promise<{ readonly failed?: string; readonly promptNotTyped?: true }>;
   /** Stops that ferret's own pane and no other; true once nothing of it runs (also when nothing did). */
   readonly stop: (ferret: string, how: 'polite' | 'now') => Promise<boolean>;
   readonly alive: (ferret: string) => Promise<boolean>;
@@ -99,6 +107,11 @@ function queues() {
 /** The request's one spelling: the schema's own key order, whatever order it arrived in. */
 const spelled = (request: HostStartRequest): string => JSON.stringify(request);
 
+const ran = (unprompted: true | undefined): HostStartAnswerWire => ({
+  answer: 'running',
+  ...(unprompted === true ? { prompt: 'not-typed' as const } : {}),
+});
+
 export function createStarts(ports: StartPorts): Starts {
   const inTurn = queues();
   /** Counting what runs and writing `starting` is one step for the whole machine. */
@@ -110,7 +123,7 @@ export function createStarts(ports: StartPorts): Starts {
   let quietAt = -1;
 
   const answered = (entry: LaunchEntry): HostStartAnswerWire => {
-    if (entry.state === 'running') return { answer: 'running' };
+    if (entry.state === 'running') return ran(entry.unprompted);
     if (entry.state === 'stopped') return { answer: 'stopped' };
     if (entry.state === 'starting') return { answer: 'unknown' };
     return refuse(entry.sentence ?? 'that start failed');
@@ -182,17 +195,13 @@ export function createStarts(ports: StartPorts): Starts {
     const again = await consented(request);
     if ('refused' in again) return await fail(again.refused);
     if (again.identity !== identity) return await fail(`another folder is at ${request.folder} now`);
-    let started: { readonly failed?: string };
-    try {
-      started = await runner.start(request, again.path);
-    } catch {
-      // A runner's error can carry what it was running: it is never repeated.
-      started = { failed: 'the harness could not be started' };
-    }
+    // A throw is "cannot tell", answered above: the entry stays `starting` until a stop or the host's next start.
+    const started = await runner.start(request, { name: request.folder, identity });
     if (started.failed !== undefined) return await fail(started.failed);
-    await ports.ledger.put(id, { ...entry, state: 'running' });
-    ports.say(`started: ferret ${id} in ${request.folder}`);
-    return { answer: 'running' };
+    const unprompted = started.promptNotTyped;
+    await ports.ledger.put(id, { ...entry, state: 'running', ...(unprompted === true ? { unprompted } : {}) });
+    ports.say(`started: ferret ${id} in ${request.folder}${unprompted === true ? ', its first prompt NOT typed' : ''}`);
+    return ran(unprompted);
   };
 
   /** Stops one ferret this machine holds; the caller has its turn. */
