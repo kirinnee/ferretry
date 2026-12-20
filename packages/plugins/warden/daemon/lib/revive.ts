@@ -31,7 +31,6 @@
  */
 
 import type { WardenReviveConfig } from './protocol.ts';
-import { type CutCommand, cutCommandNote } from './cut-command.ts';
 import { focusTaskBrief, type WardenFocusTask } from './focus-task.ts';
 import { type ReviveStreak, reviveStep } from './revive-backoff.ts';
 import { instantMs, pacificOf } from './time.ts';
@@ -207,15 +206,12 @@ export function reviveMessage(
   diedAt: string,
   mode: 'auto' | 'interactive',
   task?: WardenFocusTask,
-  cut?: CutCommand,
 ): string {
   const notice = `Ferretry started your terminal again: it ended because ${causeText(cause)} at ${clock(diedAt)}.`;
-  const cutNote = cut === undefined ? '' : `\n\n${cutCommandNote(cut, mode)}`;
-  if (mode === 'interactive') return `${notice}${cutNote}`;
+  if (mode === 'interactive') return notice;
   return (
     `${notice} Your conversation was resumed as it was. Re-read your last turn, then continue from where you stopped` +
-    (task === undefined ? '.' : `, on the task below.\n\n${focusTaskBrief(task)}`) +
-    cutNote
+    (task === undefined ? '.' : `, on the task below.\n\n${focusTaskBrief(task)}`)
   );
 }
 

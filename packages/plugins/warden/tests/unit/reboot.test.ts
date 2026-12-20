@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { killedByReboot, mayBeReboot, UNKNOWN_BOOT } from '../../daemon/lib/reboot.ts';
+import { judgeCauses, killedByReboot, mayBeReboot, UNKNOWN_BOOT } from '../../daemon/lib/reboot.ts';
 
 const line = (act: string, bootId: string) => ({ act, bootId });
 
@@ -40,5 +40,15 @@ describe('was it the restart that killed this ferret', () => {
     // Act / Assert
     should(['terminal_gone', 'tmux_crashed', 'signal'].every(mayBeReboot)).equal(true);
     should(mayBeReboot('agent_crashed')).equal(false);
+  });
+
+  it('should hold unknown acts, damaged lines, missing files and failed reads', () => {
+    should(judgeCauses({ kind: 'read', causes: [line('invented', 'boot-1')] }, 'boot-2').kind).equal('held');
+    for (const unreadable of [1, 2])
+      should(judgeCauses({ kind: 'damaged', causes: [line('start', 'boot-1')], unreadable }, 'boot-2').kind).equal(
+        'held',
+      );
+    should(judgeCauses({ kind: 'absent' }, 'boot-2').kind).equal('held');
+    should(judgeCauses({ kind: 'unavailable' }, 'boot-2').kind).equal('held');
   });
 });

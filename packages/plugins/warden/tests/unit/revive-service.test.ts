@@ -6,6 +6,7 @@ import {
   REVIVE_TMUX_WAIT_TRIES,
   type ReviveEvent,
   type ReviveState,
+  type RebootRead,
   type LeadRequest,
   WARDEN_LABEL,
   type WardenFocusTask,
@@ -88,11 +89,14 @@ const harness = (
     /** What the journal says from the SECOND read of a ferret's end on (the read right before the resume): a change after the plan. */
     afterPlan?: (id: string) => readonly ReviveEvent[];
     /** The machine's boot id now and each ferret's cause lines; a function that throws is a read that failed. */
-    boot?: { now: () => string | undefined; causes: (id: string) => readonly { act: string; bootId: string }[] };
+    boot?: {
+      now: () => string | undefined;
+      causes: (id: string) => RebootRead | readonly { act: string; bootId: string }[];
+    };
     /** Why a login holds spend, or `undefined`; a throw is a failed ask. */
     spendHeld?: (login: string) => string | undefined;
-    /** The shell call that was open when it died; a throw is a failed read. */
-    cutCommand?: (id: string) => { command: string } | undefined;
+    ownerHold?: (id: string) => string | undefined;
+    withoutGuard?: 'spend' | 'hold';
   } = {},
 ): Harness => {
   const leads: LeadRequest[] = [];
@@ -139,11 +143,14 @@ const harness = (
       : {
           boot: {
             bootId: async () => options.boot?.now(),
-            causes: async (id: string) => options.boot?.causes(id) ?? [],
+            causes: async (id: string) => {
+              const read = options.boot?.causes(id) ?? [];
+              return 'kind' in read ? read : { kind: 'read', causes: read };
+            },
           },
         }),
-    ...(options.cutCommand === undefined ? {} : { cutCommand: async (id: string) => options.cutCommand?.(id) }),
-    ...(options.spendHeld === undefined ? {} : { spendHeld: async (login: string) => options.spendHeld?.(login) }),
+    ...(options.withoutGuard === 'spend' ? {} : { spendHeld: async (login: string) => options.spendHeld?.(login) }),
+    ...(options.withoutGuard === 'hold' ? {} : { ownerHold: async (id: string) => options.ownerHold?.(id) }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -712,166 +719,140 @@ describe('auto-revive of a session that died', () => {
   });
 });
 
+const boot = { now: () => 'boot-2', causes: () => [{ act: 'start', bootId: 'boot-1' }] };
+const rebootView = (id: string, options: Parameters<typeof view>[1] = {}) => view(id, { agent: 'work', ...options });
+
 describe('the machine restarted', () => {
-  const started = (bootId: string) => [{ act: 'start', bootId }];
-
-  it('should revive a ferret whose latest cause is from an earlier boot, and say the machine restarted', async () => {
-    // Arrange
-    const h = harness(
-      { a: [gone()] },
-      { boot: { now: () => 'boot-2', causes: () => started('boot-1') }, tmux: () => true },
-    );
-
-    // Act
-    const result = await run(h, [view('a')]);
-
-    // Assert
-    should(result.revived.has('a')).equal(true);
-    should(h.resumed[0]?.message).containEql('it ended because the machine restarted');
-    should(h.emitted[0]?.data).containEql({ cause: 'reboot' });
+  it('should revive a previously live ferret and say why, then never revive it twice after another daemon restart', async () => {
+    const h = harness({ a: [gone()] }, { boot, tmux: () => true });
+    const first = await run(h, [rebootView('a')]);
+    should(first.revived.has('a')).be.true();
+    should(h.resumed[0]?.message).containEql('the machine restarted');
     should(h.tmuxProbes()).equal(1);
+    const restarted = harness({ a: [gone()] }, { boot });
+    const again = await run(restarted, [rebootView('a')], first.revive);
+    should(again.revived.size).equal(0);
+    should(restarted.resumed).deepEqual([]);
   });
 
-  it('should leave a ferret that died under this boot as an ordinary death', async () => {
-    // Arrange
-    const h = harness({ a: [gone()] }, { boot: { now: () => 'boot-2', causes: () => started('boot-2') } });
+  it('should do nothing on a clean daemon restart during the same machine boot', async () => {
+    const h = harness({ a: [] }, { boot: { ...boot, causes: () => [{ act: 'start', bootId: 'boot-2' }] } });
+    await run(h, [rebootView('a', { status: 'running' })]);
+    should(h.resumed).deepEqual([]);
+  });
 
-    // Act
-    await run(h, [view('a')]);
-
-    // Assert
+  it('should retain ordinary crash recovery within the same known boot', async () => {
+    const h = harness({ a: [gone()] }, { boot: { ...boot, causes: () => [{ act: 'start', bootId: 'boot-2' }] } });
+    await run(h, [rebootView('a')]);
     should(h.resumed[0]?.message).containEql('its terminal disappeared');
   });
 
-  it('should never call a crash of the agent a restart', async () => {
-    // Arrange
-    const crashed: ReviveEvent = { type: 'session.exited', time: ago(60), data: { status: 'failed', exitCode: 2 } };
-    const h = harness({ a: [crashed] }, { boot: { now: () => 'boot-2', causes: () => started('boot-1') } });
+  for (const actor of ['owner', 'lead', 'itself (signal done)'])
+    it('should leave a stop by ' + actor + ' stopped, even when an old terminal exit looks revivable', async () => {
+      const h = harness({ a: [gone()] }, { boot: { ...boot, causes: () => [{ act: 'stop', bootId: 'boot-1' }] } });
+      const first = await run(h, [rebootView('a')]);
+      await run(h, [rebootView('a')], first.revive);
+      should(h.resumed).deepEqual([]);
+      should(h.leads).have.length(1);
+      should(JSON.stringify(h.leads[0]?.cause)).containEql('stop');
+    });
 
-    // Act
-    await run(h, [view('a')]);
+  for (const evidence of [
+    { kind: 'absent' },
+    { kind: 'unavailable' },
+    { kind: 'damaged', causes: [{ act: 'start', bootId: 'boot-1' }], unreadable: 1 },
+    { kind: 'read', causes: [] },
+    { kind: 'read', causes: [{ act: 'start', bootId: 'unknown' }] },
+  ] satisfies RebootRead[])
+    it('should hold incomplete evidence and tell its lead once: ' + JSON.stringify(evidence), async () => {
+      const h = harness({ a: [gone()] }, { boot: { ...boot, causes: () => evidence } });
+      const first = await run(h, [rebootView('a')]);
+      await run(h, [rebootView('a')], first.revive);
+      should(h.resumed).deepEqual([]);
+      should(h.leads).have.length(1);
+    });
 
-    // Assert
-    should(h.resumed[0]?.message).containEql('the agent crashed (exit 2)');
-  });
-
-  it('should read a cause record that cannot be read as an ordinary death', async () => {
-    // Arrange
-    const h = harness(
-      { a: [gone()] },
-      {
-        boot: {
-          now: () => 'boot-2',
-          causes: () => {
-            throw new Error('unreadable');
+  it('should hold when the current boot or the cause record cannot be read', async () => {
+    for (const unknown of [true, false]) {
+      const h = harness(
+        { a: [gone()] },
+        {
+          boot: {
+            now: () => (unknown ? undefined : 'boot-2'),
+            causes: () => {
+              if (!unknown) throw new Error('unreadable');
+              return boot.causes();
+            },
           },
         },
-      },
-    );
-
-    // Act
-    await run(h, [view('a')]);
-
-    // Assert
-    should(h.resumed[0]?.message).containEql('its terminal disappeared');
+      );
+      await run(h, [rebootView('a')]);
+      should(h.resumed).deepEqual([]);
+      should(h.leads).have.length(1);
+    }
   });
 
-  it('should never revive a ferret someone stopped: a stop with a cause stays stopped', async () => {
-    // Arrange: its journal ends in a stop, whatever the boot says.
-    const stopped: ReviveEvent = { type: 'session.stopped', time: ago(60), data: {} };
+  it('should not revive a crash that predated the machine restart, or a finished ferret', async () => {
     const h = harness(
-      { a: [stopped] },
-      { boot: { now: () => 'boot-2', causes: () => [{ act: 'stop', bootId: 'boot-1' }] } },
+      { a: [{ type: 'session.exited', time: ago(60), data: { status: 'failed', exitCode: 2 } }] },
+      { boot },
     );
-
-    // Act
-    const result = await run(h, [view('a')]);
-
-    // Assert
+    await run(h, [rebootView('a'), rebootView('finished', { status: 'completed' })]);
     should(h.resumed).deepEqual([]);
-    should(result.revived.size).equal(0);
   });
 
-  it('should bring five back in small batches, leads first, and leave the one you stopped', async () => {
-    // Arrange
+  it('should recheck a stop that lands after the reboot plan', async () => {
+    let reads = 0;
+    const h = harness(
+      { a: [gone()] },
+      { boot: { ...boot, causes: () => (++reads === 1 ? boot.causes() : [{ act: 'stop', bootId: 'boot-2' }]) } },
+    );
+    const first = await run(h, [rebootView('a')]);
+    await run(h, [rebootView('a')], first.revive);
+    should(h.resumed).deepEqual([]);
+    should(h.leads).have.length(1);
+  });
+
+  it('should bring five back in small waves, leads first, and preserve the breaker', async () => {
     const ids = ['lead', 'b1', 'b2', 'b3', 'b4'];
     const events = Object.fromEntries(ids.map(id => [id, [gone()]]));
-    events.mine = [{ type: 'session.stopped', time: ago(60), data: {} }];
-    const h = harness(events, { boot: { now: () => 'boot-2', causes: () => started('boot-1') } });
-    const fleet = [...ids.map(id => view(id, id === 'lead' ? {} : { parent: 'lead' })), view('mine')];
-
-    // Act
-    await run(h, fleet);
-
-    // Assert
-    should(h.resumed.map(entry => entry.id)).deepEqual(['lead', 'b1', 'b2', 'b3', 'b4']);
-    should(h.sleeps).deepEqual([
-      DEFAULT_WARDEN_CONFIG.revive.waveGapSeconds * 1000,
-      DEFAULT_WARDEN_CONFIG.revive.waveGapSeconds * 1000,
-    ]);
-  });
-});
-
-describe('the command that was running when the ferret died', () => {
-  it('should tell the revived ferret what was cut off and to check it before running it again', async () => {
-    // Arrange
-    const h = harness({ a: [gone()] }, { cutCommand: () => ({ command: 'bun run build' }) });
-
-    // Act
-    await run(h, [view('a')]);
-
-    // Assert
-    should(h.resumed[0]?.message).containEql('it was cut off: bun run build');
-    should(h.resumed[0]?.message).containEql('check what it already changed');
-  });
-
-  it('should say nothing about a command when none was open, or the read fails', async () => {
-    // Arrange
-    const none = harness({ a: [gone()] }, { cutCommand: () => undefined });
-    const failing = harness(
-      { a: [gone()] },
+    const h = harness(events, { boot });
+    const fleet = ids.map(id => rebootView(id, id === 'lead' ? {} : { parent: 'lead' }));
+    const first = await run(h, fleet);
+    should(h.resumed.map(entry => entry.id)).deepEqual(ids);
+    should(h.sleeps).deepEqual([10_000, 10_000]);
+    // Every member of a revived wave dies again on the next sweep: the existing breaker must prevent a storm.
+    for (const id of ids) events[id] = [gone(new Date(NOW + 20_000).toISOString())];
+    const second = await h.service.run(
       {
-        cutCommand: () => {
-          throw new Error('transcript unreadable');
-        },
+        fleet: ids.map(id => rebootView(id, { finishedAt: new Date(NOW + 20_000).toISOString() })),
+        config: config(),
+        revive: first.revive,
+        nowMs: NOW + 40_000,
       },
+      h.persist,
     );
-
-    // Act
-    await run(none, [view('a')]);
-    await run(failing, [view('a')]);
-
-    // Assert
-    should(none.resumed[0]?.message).not.containEql('cut off');
-    should(failing.resumed).have.length(1);
-    should(failing.resumed[0]?.message).not.containEql('cut off');
-  });
-
-  it('should not write the command anywhere but the revived ferret’s own message', async () => {
-    // Arrange
-    const h = harness({ a: [gone()] }, { cutCommand: () => ({ command: 'deploy --token hunter2' }) });
-
-    // Act
-    const result = await run(h, [view('a')]);
-
-    // Assert
-    should(JSON.stringify([h.journal, h.emitted, h.notices, result.actions])).not.containEql('hunter2');
+    should(second.revive.breaker).not.equal(undefined);
+    should(h.resumed).have.length(5);
   });
 });
+
+const rebootHarness = (events: Parameters<typeof harness>[0], options: Parameters<typeof harness>[1] = {}) =>
+  harness(events, { boot, ...options });
 
 describe('the spend cap comes first', () => {
   it('should refuse a revive onto a login over its budget, with the budget’s own reason, and say so once', async () => {
     // Arrange
-    const h = harness({ a: [gone()] }, { spendHeld: () => 'its login work is over its daily budget' });
+    const h = rebootHarness({ a: [gone()] }, { spendHeld: () => 'its login work is over its daily budget' });
 
     // Act
-    const first = await run(h, [view('a', { agent: 'work' })]);
-    const second = await run(h, [view('a', { agent: 'work' })], first.revive);
+    const first = await run(h, [rebootView('a', { agent: 'work' })]);
+    const second = await run(h, [rebootView('a', { agent: 'work' })], first.revive);
 
     // Assert
     should(h.resumed).deepEqual([]);
     should(first.actions.map(action => [action.outcome, action.detail])).deepEqual([
-      ['held', 'Not started again after its terminal disappeared: its login work is over its daily budget.'],
+      ['held', 'Not started again after the machine restarted: its login work is over its daily budget.'],
     ]);
     should(second.actions).deepEqual([]);
     should(h.emitted.filter(entry => entry.type === 'warden.revive_refused')).deepEqual([
@@ -882,7 +863,7 @@ describe('the spend cap comes first', () => {
   it('should ask once per login however many ferrets are on it', async () => {
     // Arrange
     const asked: string[] = [];
-    const h = harness(
+    const h = rebootHarness(
       { a: [gone()], b: [gone()] },
       {
         spendHeld: login => {
@@ -893,16 +874,16 @@ describe('the spend cap comes first', () => {
     );
 
     // Act
-    await run(h, [view('a', { agent: 'work' }), view('b', { agent: 'work' })]);
+    await run(h, [rebootView('a', { agent: 'work' }), rebootView('b', { agent: 'work' })]);
 
     // Assert
     should(asked).deepEqual(['work']);
     should(h.resumed).have.length(2);
   });
 
-  it('should revive when the ask itself fails: the resume’s own guard still refuses', async () => {
+  it('should refuse when the spend cap cannot be read', async () => {
     // Arrange
-    const h = harness(
+    const h = rebootHarness(
       { a: [gone()] },
       {
         spendHeld: () => {
@@ -912,16 +893,16 @@ describe('the spend cap comes first', () => {
     );
 
     // Act
-    const result = await run(h, [view('a', { agent: 'work' })]);
+    const result = await run(h, [rebootView('a', { agent: 'work' })]);
 
     // Assert
-    should(result.revived.has('a')).equal(true);
+    should(result.revived.has('a')).equal(false);
   });
 
-  it('should not ask for a ferret that records no login', async () => {
+  it('should hold a ferret whose login is unknown', async () => {
     // Arrange
     const asked: string[] = [];
-    const h = harness(
+    const h = rebootHarness(
       { a: [gone()] },
       {
         spendHeld: login => {
@@ -936,7 +917,42 @@ describe('the spend cap comes first', () => {
 
     // Assert
     should(asked).deepEqual([]);
-    should(h.resumed).have.length(1);
+    should(h.resumed).have.length(0);
+  });
+
+  for (const why of ['a person holds it', 'an open question', 'an open proposal'])
+    it(`should refuse a reboot revive for ${why}`, async () => {
+      const h = rebootHarness({ a: [gone()] }, { ownerHold: () => why });
+      const first = await run(h, [rebootView('a')]);
+      await run(h, [rebootView('a')], first.revive);
+      should(h.resumed).deepEqual([]);
+      should(h.leads).have.length(1);
+    });
+
+  for (const withoutGuard of ['spend', 'hold'] as const)
+    it(`should hold an unavailable ${withoutGuard} check`, async () => {
+      const h = rebootHarness({ a: [gone()] }, { withoutGuard });
+      await run(h, [rebootView('a')]);
+      should(h.resumed).deepEqual([]);
+    });
+
+  it('should hold an owner-hold read that fails or changes just before resume', async () => {
+    for (const fails of [true, false]) {
+      let reads = 0;
+      const h = rebootHarness(
+        { a: [gone()] },
+        {
+          ownerHold: () => {
+            if (fails) throw new Error('unreadable');
+            return ++reads === 1 ? undefined : 'an owner question opened';
+          },
+        },
+      );
+      const first = await run(h, [rebootView('a')]);
+      await run(h, [rebootView('a')], first.revive);
+      should(h.resumed).deepEqual([]);
+      should(h.leads).have.length(1);
+    }
   });
 });
 

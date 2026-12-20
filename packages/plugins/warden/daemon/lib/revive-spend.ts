@@ -11,13 +11,15 @@ import type { PackFleetFacts } from './foreign-pack.ts';
 
 /**
  * Why `login` (the name a ferret records, a runtime's name or wrapper) may not start anything new: its budget's level is not
- * `ok`, in the words the budget uses; `undefined` when it may. A login the facts do not list, or with no budget, holds nothing:
- * the resume's own guard still refuses what the budget forbids.
+ * `ok`, in the words the budget uses; `undefined` when it may. A known login with no configured budget has no cap;
+ * an unknown runtime or credential is unreadable evidence and holds the start.
  */
 export function spendHeldReason(facts: PackFleetFacts, login: string): string | undefined {
   const runtime = facts.runtimes.find(candidate => runtimeNamed(candidate, login));
-  if (runtime === undefined) return undefined;
-  const budget = facts.credentials.find(credential => credential.id === runtime.credential.id)?.budget;
+  if (runtime === undefined) return 'its login is unknown, so its spend cap could not be checked';
+  const credential = facts.credentials.find(credential => credential.id === runtime.credential.id);
+  if (credential === undefined) return 'its login could not be read, so its spend cap could not be checked';
+  const budget = credential.budget;
   if (budget === undefined || budget.level === 'ok') return undefined;
   const period = (['weekly', 'daily'] as const)
     .map(name => ({ name, view: budget[name] }))

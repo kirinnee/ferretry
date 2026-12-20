@@ -13,6 +13,7 @@ import type { TerminalsApi } from '@ferretry/plugin-terminals/contract';
 import type { LoginFactsApi, OwnerHoldApi, UsageHeadroomApi } from '../contract/others.ts';
 import { WARDEN_CONFIG, WardenActed, WardenConfigChanged, WardenFlagged } from '../contract/index.ts';
 import { AsksWardenAgenda, NoticeEntries } from './asks.ts';
+import { findAll, QUESTION_TYPES } from './ask-reads.ts';
 import { proposalOfKey, proposalWords } from './lib/move-proposal.ts';
 import { boardReader } from './board.ts';
 import {
@@ -352,16 +353,16 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     // The machine's restart, told from a crash by the boot id each of the ferret's own cause lines carries (Ferrets' read).
     boot: {
       bootId: async () => await ferrets.bootId?.(),
-      causes: async id => (await ferrets.causes?.(id as FerretId)) ?? [],
-    },
-    // The shell call that was open when it died, from Claude's own transcript (a call with no result yet).
-    cutCommand: async id => {
-      const pending = await conversation.pendingToolUse?.(id as FerretId).catch(() => undefined);
-      const command = pending?.tool === 'Bash' ? pending.input.command : undefined;
-      return typeof command === 'string' && command.trim() !== '' ? { command } : undefined;
+      causes: async id => (await ferrets.causes?.(id as FerretId)) ?? { kind: 'unavailable' },
     },
     // Spend cap first: a login past its budget starts nothing new, said before anything is started.
     spendHeld: async login => spendHeldReason(await facts.facts(), login),
+    ownerHold: async id => {
+      if (host.accounts?.()?.ownerHold?.(id) !== false)
+        return 'a person holds it, or the owner-hold check is unavailable';
+      const open = await findAll(asks, { in: `ferret:${id}`, state: ['open'], type: [...QUESTION_TYPES] });
+      return open.length === 0 ? undefined : 'it has an open question or proposal';
+    },
     // A ferret's third death in a row on one login: the mover PROPOSES another login (its lock, hold read and cap apply).
     moveLogin: reviveMoveLogin({
       harnessOf: harnessOfFerret(id => ferrets.get(id), recordedFamilyOfKey),

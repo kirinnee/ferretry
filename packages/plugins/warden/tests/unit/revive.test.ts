@@ -471,24 +471,6 @@ describe('who is revived, and who is refused', () => {
     should(crashed.cascade).equal(false);
   });
 
-  it('should add what was cut off to the notice, for an auto ferret and an interactive one', () => {
-    // Arrange
-    const cut = { command: 'bun run build' };
-
-    // Act
-    const auto = reviveMessage({ kind: 'reboot' }, '2026-10-30T11:59:00.000Z', 'auto', undefined, cut);
-    const interactive = reviveMessage({ kind: 'reboot' }, '2026-10-30T11:59:00.000Z', 'interactive', undefined, cut);
-    const plain = reviveMessage({ kind: 'reboot' }, '2026-10-30T11:59:00.000Z', 'auto');
-
-    // Assert
-    should(auto).containEql('it ended because the machine restarted');
-    should(auto).containEql('it was cut off: bun run build');
-    should(auto).containEql('check what it already changed');
-    should(interactive).containEql('it was cut off: bun run build');
-    should(interactive).not.containEql('check what it already changed');
-    should(plain).not.containEql('cut off');
-  });
-
   it('should report the first rule that applies', () => {
     // Arrange
     const state: ReviveState = {

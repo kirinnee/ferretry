@@ -46,10 +46,11 @@ describe('spend cap first', () => {
     );
   });
 
-  it('should hold nothing for a login with no budget, an ok one, or one nobody lists', () => {
+  it('should allow a known login with no budget or an ok one, and hold unknown logins', () => {
     // Act / Assert
     should(spendHeldReason(facts(undefined), 'work')).equal(undefined);
     should(spendHeldReason(facts({ level: 'ok' }), 'work')).equal(undefined);
-    should(spendHeldReason(facts({ level: 'over_trigger' }), 'elsewhere')).equal(undefined);
+    should(spendHeldReason(facts({ level: 'over_trigger' }), 'elsewhere')).containEql('could not be checked');
+    should(spendHeldReason({ ...facts(undefined), credentials: [] }, 'work')).containEql('could not be checked');
   });
 });
