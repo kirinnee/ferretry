@@ -12,6 +12,7 @@ import {
   episodeOf,
   isPlainCommand,
   judgeCommand,
+  type ScreenState,
   showsPrompt,
   WardenCommandPrompts,
   WardenDialogWatch,
@@ -611,9 +612,149 @@ describe('a ferret the owner drives is never typed into', () => {
       should(run.nudges).eql([]);
       should(run.acts).eql([]);
       should(run.events).eql([]);
-      should(run.memory()).eql({});
-      should(run.writes()).equal(0);
+      // With no gate wired the screen is unknown: told, and kept told for its episode (never pressed).
+      should(Object.values(run.memory()).map(entry => entry[1])).eql(['told']);
     });
+});
+
+describe('a ferret the owner drives gets a Yes on a safe command while idle, and nothing else', () => {
+  const owner = (): WatchedDialog => watched({ mode: 'interactive' });
+  const gate = (...seen: ScreenState[]) => {
+    let at = 0;
+    const asked: string[] = [];
+    return {
+      asked,
+      screenState: async (sessionId: string): Promise<ScreenState> => {
+        asked.push(sessionId);
+        return seen[Math.min(at++, seen.length - 1)] as ScreenState;
+      },
+    };
+  };
+
+  it('presses Enter once on a safe command, journals it and tells nobody', async () => {
+    const idle = gate('idle');
+    const run = stand({}, { screenState: idle.screenState });
+    const result = await run.prompts.handle([owner()]);
+    should(result).eql({ toTell: [], pressed: 1 });
+    should(run.pressed).eql(['Enter']);
+    should(run.nudges).eql([]);
+    should(run.acts.map(act => act.action)).eql(['approve_command']);
+    should(idle.asked.length).be.aboveOrEqual(2);
+  });
+
+  for (const held of ['held', 'typing'] as const)
+    it(`types nothing and says nothing while the screen is ${held}, whatever the command is`, async () => {
+      for (const command of ['ls -la', 'rm -rf build', undefined]) {
+        const run = stand({ command }, { screenState: gate(held).screenState });
+        const result = await run.prompts.handle([owner()]);
+        should(result).eql({ toTell: [], pressed: 0 });
+        should(run.pressed).eql([]);
+        should(run.nudges).eql([]);
+        should(run.acts).eql([]);
+        should(run.memory()).eql({});
+      }
+    });
+
+  it('types nothing when the screen cannot be read, and tells the owner', async () => {
+    const run = stand({}, { screenState: gate('unknown').screenState });
+    const dialog = owner();
+    should(await run.prompts.handle([dialog])).eql({ toTell: [dialog], pressed: 0 });
+    should(run.pressed).eql([]);
+    const thrown = stand(
+      {},
+      {
+        screenState: async () => {
+          throw new Error('no pane');
+        },
+      },
+    );
+    should((await thrown.prompts.handle([dialog])).toTell).eql([dialog]);
+    should(thrown.pressed).eql([]);
+  });
+
+  for (const [name, setup] of [
+    ['a command that is not judged safe', { command: 'rm -rf build' }],
+    ['a command nobody could read', { command: undefined }],
+    ['a command read only off the pane', { provenance: 'pane' as const, now: 1_000_000 }],
+    ['a safe command whose Yes cannot be proved', { cursor: 2 }],
+  ] as const)
+    it(`is never declined, never hinted and never answered on ${name}: it is the owner's, told once`, async () => {
+      const run = stand(setup, { screenState: gate('idle').screenState });
+      const dialog = owner();
+      // A pane command that would be safe is waited out for one look, then it is the owner's too.
+      for (let look = 0; look < 2; look += 1) await run.prompts.handle([dialog]);
+      const last = await run.prompts.handle([dialog]);
+      should(last.pressed).equal(0);
+      should(run.pressed).eql([]);
+      should(run.nudges).eql([]);
+      should(run.acts).eql([]);
+      if ('provenance' in setup) should(last.toTell).eql([dialog]);
+      else should(last).eql({ toTell: [dialog], pressed: 0 });
+    });
+
+  it('keeps a prompt the owner was told of told while it is held or typing, so its notice is not closed and raised again', async () => {
+    const run = stand({}, { screenState: gate('unknown', 'held', 'typing', 'held').screenState });
+    const dialog = owner();
+    const looks = [];
+    for (let look = 0; look < 4; look += 1) looks.push(await run.prompts.handle([dialog]));
+    should(looks).eql([1, 2, 3, 4].map(() => ({ toTell: [dialog], pressed: 0 })));
+    should(run.pressed).eql([]);
+    should(Object.values(run.memory()).map(entry => entry[1])).eql(['told']);
+  });
+
+  it('says nothing on a held prompt it never told of, and answers a told one once it is idle', async () => {
+    const run = stand({}, { screenState: gate('held', 'unknown', 'idle').screenState });
+    const dialog = owner();
+    should(await run.prompts.handle([dialog])).eql({ toTell: [], pressed: 0 });
+    should(await run.prompts.handle([dialog])).eql({ toTell: [dialog], pressed: 0 });
+    should(await run.prompts.handle([dialog])).eql({ toTell: [], pressed: 1 });
+    should(run.pressed).eql(['Enter']);
+  });
+
+  it('keeps a told prompt told when a person takes the screen between the look and the key', async () => {
+    const run = stand({}, { screenState: gate('unknown', 'idle', 'typing').screenState });
+    const dialog = owner();
+    await run.prompts.handle([dialog]);
+    should(await run.prompts.handle([dialog])).eql({ toTell: [dialog], pressed: 0 });
+    should(run.pressed).eql([]);
+    should(Object.values(run.memory()).map(entry => entry[1])).eql(['told']);
+  });
+
+  it('stops before the key when a person starts typing between the look and the key', async () => {
+    const run = stand({}, { screenState: gate('idle', 'typing').screenState });
+    should(await run.prompts.handle([owner()])).eql({ toTell: [], pressed: 0 });
+    should(run.pressed).eql([]);
+    should(run.acts).eql([]);
+  });
+
+  it('hands a key that did not take to the notice, and presses no more', async () => {
+    const run = stand({ stuck: true }, { screenState: gate('idle').screenState });
+    const dialog = owner();
+    should(await run.prompts.handle([dialog])).eql({ toTell: [dialog], pressed: 0 });
+    should(run.pressed).eql(['Enter']);
+    should(run.nudges).eql([]);
+    should(await run.prompts.handle([dialog])).eql({ toTell: [dialog], pressed: 0 });
+    should(run.pressed).eql(['Enter']);
+  });
+
+  it('leaves another harness, tool or screen of an interactive ferret to the notice path, gate unasked', async () => {
+    const idle = gate('idle');
+    const codex = stand({}, { screenState: idle.screenState });
+    should((await codex.prompts.handle([{ ...owner(), harness: 'codex' }])).toTell).have.length(1);
+    const edit = stand({ tool: 'Edit' }, { screenState: idle.screenState });
+    should((await edit.prompts.handle([owner()])).toTell).have.length(1);
+    should(idle.asked).eql([]);
+    for (const run of [codex, edit]) should(run.pressed).eql([]);
+  });
+
+  it('never asks the gate for an autonomous ferret, which is answered as before', async () => {
+    const held = gate('held');
+    const run = stand({ command: 'rm -rf build' }, { screenState: held.screenState });
+    const result = await run.prompts.handle([watched()]);
+    should(result).eql({ toTell: [], pressed: 1 });
+    should(run.pressed).eql(['Escape']);
+    should(held.asked).eql([]);
+  });
 });
 
 describe('a counting-down prompt is one episode', () => {

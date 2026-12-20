@@ -401,3 +401,30 @@ describe('the switch reads the account’s rule (W1-12)', () => {
     should(defaults.switchOf('GITHUB')).equal('auto');
   });
 });
+
+describe('the switch in effect for one account (what the just-in-time matcher consults)', () => {
+  it('answers the owner entry, and Ask first for an account with no entry', () => {
+    const { defaults } = world({ file: { switches: { GITHUB: 'never', GITLAB: 'auto' } } });
+
+    should(defaults.switchOf('GITHUB' as never)).equal('never');
+    // A bare `auto` entry is no rule (W1-12): it reads Ask first until a rule in force says otherwise.
+    should(defaults.switchOf('GITLAB' as never)).equal('ask-first');
+    should(defaults.switchOf('VERCEL' as never)).equal('ask-first');
+
+    defaults.bindRules({ state: () => ({ kind: 'auto' }), retire: async () => undefined });
+    should(defaults.switchOf('GITLAB' as never)).equal('auto');
+    should(defaults.switchOf('GITHUB' as never)).equal('never');
+  });
+
+  it('is Ask first, never a throw, when the file in effect cannot be read', () => {
+    const defaults = new AccountDefaults({
+      inEffect: () => {
+        throw new Error('the file does not check');
+      },
+      writer: { amend: async () => undefined },
+      listing: async () => list(),
+    });
+
+    should(defaults.switchOf('GITHUB' as never)).equal('ask-first');
+  });
+});

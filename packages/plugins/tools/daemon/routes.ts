@@ -2,6 +2,7 @@
  * The `/v1/tools` routes: thin. Each parses its input at the edge (a typo is a 400) and hands it to the service, which owns the
  * rules; a refusal is the service's own sentence with its own status.
  */
+import { ferretOf } from '@ferretry/core-gate/contract';
 import {
   ApiError,
   type ApiResponse,
@@ -9,6 +10,7 @@ import {
   decodeParameter,
   jsonResponse,
   queryValue,
+  REQUEST_ID_HEADER,
 } from '@ferretry/kernel/contract';
 import type { ZodType } from 'zod';
 import {
@@ -16,9 +18,12 @@ import {
   isToolHeld,
   ToolAddRequestSchema,
   ToolNameSchema,
+  ToolRunAnswerSchema,
+  ToolRunRequestSchema,
   ToolUseRequestSchema,
 } from '../contract/index.ts';
 import { ToolsRefused } from './lib/ports.ts';
+import type { ToolRunService } from './lib/run-service.ts';
 import type { ToolsService } from './lib/service.ts';
 
 async function body<T>(call: Pick<CallContext, 'request'>, schema: ZodType<T>): Promise<T> {
@@ -66,7 +71,7 @@ const projectQuery = (call: Pick<CallContext, 'request'>): string | undefined =>
   return value === undefined || value === '' ? undefined : value;
 };
 
-export function toolRoutes(service: ToolsService) {
+export function toolRoutes(service: ToolsService, runs: Pick<ToolRunService, 'run'>) {
   return {
     'GET /v1/tools': async (call: CallContext) => await answer(async () => await service.list(projectQuery(call))),
     'GET /v1/tools/sign-ins': async () => await answer(async () => ({ rows: await service.signInRows() })),
@@ -74,6 +79,15 @@ export function toolRoutes(service: ToolsService) {
       await answer(async () => await service.show(named(call, 'tool', ToolNameSchema), projectQuery(call))),
     'POST /v1/tools/installs': async (call: CallContext) =>
       await answer(async () => await service.add(await body(call, ToolAddRequestSchema))),
+    /** A refusal is a 200 `{refused}`: a sentence for the caller to print, like `fy gh`. A ferret is known from its own credential, never from the body. */
+    'POST /v1/tools/run': async (call: CallContext) => {
+      const ferret = ferretOf(call);
+      const request = await body(call, ToolRunRequestSchema);
+      const id = call.request.headers.get(REQUEST_ID_HEADER);
+      return jsonResponse(
+        ToolRunAnswerSchema.parse(await runs.run(ferret === undefined ? {} : { ferret }, request, id ?? undefined)),
+      );
+    },
     'POST /v1/tools/use': async (call: CallContext) =>
       await answer(async () => await service.use(await body(call, ToolUseRequestSchema))),
     'DELETE /v1/tools/installs/:tool/:install': async (call: CallContext) =>
