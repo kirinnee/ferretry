@@ -27,6 +27,8 @@ export interface PreparedUpdate {
 }
 
 export interface AddOptions {
+  /** Bundle label: replace only after this draft removed all its installs, with no other holder. */
+  readonly replace?: string;
   /** The first-install ask pins the package and skill; checked under the tool lock before writing. */
   readonly approve?: ToolInstallApproval;
   /**

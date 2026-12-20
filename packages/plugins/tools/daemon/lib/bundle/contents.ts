@@ -30,8 +30,10 @@ export async function bundleContents(
   const found: BundleContents['packages'] = {};
   const file = structuredClone(installs.all().get(project) ?? null);
   for (const name of names) {
-    const stored = await packages.read(name);
-    found[name] = stored === undefined ? null : { manifest: stored.package, skill: [...(await packages.skill(name))] };
+    const revision = file?.tools[name]?.packageRevision;
+    const stored = await packages.read(name, revision);
+    found[name] =
+      stored === undefined ? null : { manifest: stored.package, skill: [...(await packages.skill(name, revision))] };
   }
   return { project: file, packages: found };
 }
@@ -52,7 +54,9 @@ export function memberPresent(
     if (bundleFingerprint(effective) !== bundleFingerprint(member.manifest.flake))
       throw new RegistryItemRefusal(
         'registry_install_conflict',
-        `Tool ${member.manifest.name} runs ${effective.ref} (${effective.lock}); this bundle asks for ${member.manifest.flake.ref} (${member.manifest.flake.lock})`,
+        install?.registry === undefined || entry.pin === undefined
+          ? `Tool ${member.manifest.name} runs ${effective.ref} (${effective.lock}); this bundle asks for ${member.manifest.flake.ref} (${member.manifest.flake.lock})`
+          : `${member.manifest.name} was updated on its own. Undo that update in Settings > Tools, then update the bundle.`,
       );
   }
   if (install === undefined) return false;
