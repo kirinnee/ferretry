@@ -249,7 +249,7 @@ describe('the request coach', () => {
       calls += 1;
       return original(...items);
     };
-    should((await coach.look()).coached.sort()).eql(['elta', 'ryu']);
+    should([...(await coach.look()).coached].sort()).eql(['elta', 'ryu']);
     should(world.sent.map(each => each.id).sort()).eql(['elta', 'ryu']);
     // Each ferret's claim reached the memory before its own send: two claims, then the outcomes.
     should(calls).be.aboveOrEqual(3);

@@ -16,12 +16,7 @@ import { fakeKernel, wardenConfig } from '../support/kernel.ts';
 
 const TICK = 30_000;
 const QUESTION = 'The fix is ready.\n\nShall I open the PR now or wait for your review?';
-const said = (text: string, role = 'assistant') => ({
-  kind: 'message' as const,
-  harness: 'claude' as const,
-  role,
-  text,
-});
+const said = (text: string) => ({ kind: 'message' as const, role: 'assistant' as const, text });
 
 function world(
   options: {
