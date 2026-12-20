@@ -377,3 +377,38 @@ test('a browser a person used stays with every tab closed, and a page can be ope
     expect((await service.openPage('agent', 'again')).name).toBe('again');
   });
 }, 60_000);
+
+test('after a worker restart withholds capture, Chrome’s own blank startup tab does not keep the browser (J-0130)', async () => {
+  const site = Bun.serve({
+    hostname: '127.0.0.1',
+    port: 0,
+    fetch: () =>
+      new Response('<!doctype html><title>login</title><input id="secret" type="password">', {
+        headers: { 'content-type': 'text/html' },
+      }),
+  });
+  try {
+    await withBrowser(async ({ service, crashWorker, workersStarted, chromeAlive, driver, expireIdle }) => {
+      const app = await service.openPage('agent', 'app', { url: site.url.href });
+      const startup = (await driver().location()).pages.filter(page => page.id !== app.id);
+      expect(startup.map(page => page.url)).toEqual(['about:blank']);
+      // A secret typed through the agent's own path: the replacement worker cannot mask it, so it withholds this context.
+      await service.actOnPage('agent', 'app', { action: 'type', selector: '#secret', text: 'hunter2-fixture' });
+
+      crashWorker(0);
+      await waitFor(() => workersStarted() === 2, 'another worker to be started');
+      await service.status('agent');
+      const { pages } = await driver().location();
+      expect(pages.map(page => page.id).sort()).toEqual([app.id, ...startup.map(page => page.id)].sort());
+      expect(pages.map(page => page.title)).toEqual(pages.map(() => CAPTURE_WITHHELD_TITLE));
+
+      await service.endSession('agent');
+      await expireIdle();
+
+      await waitFor(() => service.overview().state === 'stopped', 'the browser only a ferret used to be reclaimed');
+      expect(chromeAlive()).toBe(false);
+    });
+  } finally {
+    site.stop(true);
+  }
+}, 90_000);

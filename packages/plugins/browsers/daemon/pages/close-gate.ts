@@ -184,14 +184,17 @@ export class BrowserCloseGate {
 
   /**
    * Every page open now, but Chrome's own startup page while it is still the page Chrome started with. A page whose capture is
-   * withheld reports a blank address whatever it shows, so it is never that page: nothing unreadable is judged disposable.
+   * withheld reports a blank address whatever it shows, so its address proves nothing: it is disposable only when the daemon
+   * itself CONFIRMED it, at launch and from a readable list, as one of Chrome's own blank tabs and has read it nowhere else since
+   * (`Running.launchBlank`). Any other unreadable page is judged unknown, and unknown stays protected.
    */
   private livePages(run: Running): readonly BrowserPageSummary[] {
-    return run.snapshot.pages.filter(
-      page =>
-        !run.closedPages.has(page.id) &&
-        (run.startup.get(page.id) !== page.url || page.title === CAPTURE_WITHHELD_TITLE || run.owners.has(page.id)),
-    );
+    return run.snapshot.pages.filter(page => {
+      if (run.closedPages.has(page.id)) return false;
+      if (run.owners.has(page.id)) return true;
+      if (page.title === CAPTURE_WITHHELD_TITLE) return !run.launchBlank.has(page.id);
+      return run.startup.get(page.id) !== page.url;
+    });
   }
 
   private shut(run: Running, sentence?: string): Promise<void> {

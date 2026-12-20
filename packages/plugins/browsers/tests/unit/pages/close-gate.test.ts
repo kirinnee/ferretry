@@ -238,6 +238,57 @@ describe('the close gate: every automatic path against every protection', () => 
     should(made.closed()).be.false();
   });
 
+  describe('a replacement worker withholds capture of every tab (J-0130)', () => {
+    const WITHHELD = '[capture withheld]';
+    const withhold = (made: World, only?: string): void => {
+      made.tabs.pages = made.tabs.pages.map(page =>
+        only === undefined || page.id === only ? { ...page, url: 'about:blank', title: WITHHELD } : page,
+      );
+    };
+
+    it('still reclaims the browser when the only other tab is Chrome’s own startup tab, confirmed blank at launch', async () => {
+      for (const path of ['the ferret ends', 'the idle clock runs out']) {
+        const made = world();
+        const app = await made.service.openPage('s1', 'app', OPEN);
+        withhold(made);
+        await made.service.status('s1');
+
+        await PATHS[path]?.(made, app.id);
+
+        should(made.closed()).be.true();
+      }
+    });
+
+    it('keeps the browser for a withheld tab the daemon never confirmed (a tab an open lost its reply for)', async () => {
+      const made = world();
+      await made.service.openPage('s1', 'app', OPEN);
+      made.tabs.pages.push({ id: 'stray', url: 'https://stray.test/', title: '' });
+      withhold(made);
+      await made.service.status('s1');
+
+      await made.service.endSession('s1');
+      await made.idle();
+
+      should(made.closed()).be.false();
+    });
+
+    it('keeps the browser when a readable list showed the startup tab somewhere else before it was withheld', async () => {
+      const made = world();
+      await made.service.openPage('s1', 'app', OPEN);
+      made.tabs.pages = made.tabs.pages.map(page =>
+        page.id === 'p0' ? { ...page, url: 'https://typed.test/' } : page,
+      );
+      await made.service.status('s1');
+      withhold(made);
+      await made.service.status('s1');
+
+      await made.service.endSession('s1');
+      await made.idle();
+
+      should(made.closed()).be.false();
+    });
+  });
+
   it('does not take the machine’s own `local` sign-in page for a person: the browser is reclaimed as before', async () => {
     for (const path of ['the ferret ends', 'the idle clock runs out']) {
       const made = world();

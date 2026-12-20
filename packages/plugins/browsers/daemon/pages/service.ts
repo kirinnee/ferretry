@@ -1051,6 +1051,14 @@ export class BrowserSessionService implements BrowserSubsystem {
         names: new Map(),
         openers: new Map(),
         startup: new Map(snapshot.pages.map(page => [page.id, page.url])),
+        launchBlank: new Set(
+          snapshot.pages
+            .filter(
+              page =>
+                page.url === 'about:blank' && page.title !== CAPTURE_WITHHELD_TITLE && page.openerId === undefined,
+            )
+            .map(page => page.id),
+        ),
         personActed: false,
         viewed: new Map(),
         viewports: new Map(),
@@ -1203,6 +1211,10 @@ export class BrowserSessionService implements BrowserSubsystem {
           !run.seen.has(page.id)
         )
           run.startup.set(page.id, page.url);
+    // A launch's own blank tab stays confirmed until a READABLE list shows it anywhere else. A withheld one says nothing.
+    for (const page of next.pages)
+      if (run.launchBlank.has(page.id) && page.title !== CAPTURE_WITHHELD_TITLE && page.url !== 'about:blank')
+        run.launchBlank.delete(page.id);
     const gone = run.seen.record(next.pages, before);
     for (const page of next.pages) if (!run.lifetimes.has(page.id)) run.lifetimes.set(page.id, new PageLifetime());
     // Who owned each is read before any of them is forgotten: a popup is its opener's, and the opener may be gone too.

@@ -60,6 +60,14 @@ export interface Running {
    * open left behind without saying which it made (`unplacedOpen`) is the same: it counts for nothing until it goes somewhere.
    */
   readonly startup: Map<string, string>;
+  /**
+   * The tabs Chrome itself started with that were READ as blank when it launched, and not read anywhere else since: the daemon's
+   * record, made at launch from a readable list and carried across every worker, so it stands when a replacement worker withholds
+   * capture and reports every tab as blank. Only a launch's own tabs are ever in it (never a tab an open made, whose contents are
+   * unknown once its reply is lost), and a readable list that shows one elsewhere takes it out for good. Nothing can have sent an
+   * unowned tab anywhere since: a ferret acts only on pages it owns, and a person's input or window marks the browser.
+   */
+  readonly launchBlank: Set<string>;
   /** An open asked for a tab and was not told which one it is: under way, or its worker died first. */
   unplacedOpen?: boolean;
   /**
