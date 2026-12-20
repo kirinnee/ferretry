@@ -33,6 +33,7 @@ const MOVING_PAGE = `<!doctype html><title>Moving</title><body style="margin:0;b
 <script>
 window.go = false; let n = 0;
 window.place = x => { document.querySelector("#box").style.left = x + "px"; };
+document.addEventListener("mousedown", event => window.place(event.clientX - 20));
 const tick = () => { if (window.go) { n += 1; window.place(20 + (n * 7) % 300); } requestAnimationFrame(tick); };
 requestAnimationFrame(tick);
 </script></body>`;
@@ -401,9 +402,9 @@ describe('a screen that watches the page sharply', () => {
       // Changes spaced 110..190 ms apart: some land just before the settle time, some while the sharp picture is being taken
       const xs: number[] = [];
       for (let step = 0; step < 14; step += 1) {
-        const x = 40 + step * 20;
+        const x = 60 + step * 20;
         xs.push(x);
-        await raw.evaluate(at => (window as unknown as { place: (x: number) => void }).place(at), x);
+        await click({ x, y: 320 });
         await Bun.sleep(110 + (step % 5) * 20);
       }
       const finalX = xs.at(-1) ?? 0;
@@ -416,12 +417,12 @@ describe('a screen that watches the page sharply', () => {
       expect(seen.arrivals.at(-1)?.scale).toBe(2);
       // ... and it shows the final state: the black box is where the last change put it, not where an earlier one did.
       const picture = await inspect(last.dataBase64, 'image/jpeg', {
-        x: Math.round((finalX + 20) * 2),
+        x: Math.round(finalX * 2),
         from: 600,
         to: 680,
       });
       const earlier = await inspect(last.dataBase64, 'image/jpeg', {
-        x: Math.round((xs.at(-3) ?? 0) * 2 + 40),
+        x: Math.round((xs.at(-3) ?? 0) * 2),
         from: 600,
         to: 680,
       });
@@ -476,11 +477,7 @@ describe('a screen that watches the page sharply', () => {
       await client.resize(pageId, { ...PHONE, scale: 2 });
       await seen.base.next(each => scaleOf(each) === 2, 'the first sharp picture', first);
       const from = seen.arrivals.length;
-      const changed = await raw.evaluate(() => {
-        (window as unknown as { place: (x: number) => void }).place(200);
-        return performance.now();
-      });
-      void changed;
+      await click({ x: 200, y: 320 });
       const sent = performance.now();
       await seen.base.next(each => scaleOf(each) === 1, 'the 1x frame of one change', from);
       const soft = performance.now() - sent;

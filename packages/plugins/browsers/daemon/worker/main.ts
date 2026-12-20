@@ -197,8 +197,11 @@ const sharp = new SharpSettle({
       pageId: id,
     });
   },
+  now: Date.now,
   timers: { set: setTimeout, clear: clearTimeout },
 });
+/** The last 1x frame each page's viewer was sent while drawn sharper than 1: a frame that repeats it changed nothing. */
+const lastSoft = new Map<string, string>();
 let global: Promise<unknown> = Promise.resolve();
 /** What each page is holding, logging and emulating — all of it forgotten with the page. */
 const dialogs = new PageDialogs();
@@ -563,6 +566,7 @@ function registerPage(page: Page): void {
     send({ type: 'page-closed', pageId: id });
     viewports.delete(id);
     sharp.stop(id);
+    lastSoft.delete(id);
     pointers.delete(id);
     dialogs.drop(id);
     consoles.delete(id);
@@ -1007,8 +1011,12 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
   const epoch = castEpochs.get(id) ?? 0;
   const listener = (event: CaptureFrameEvent) => {
     if (castEpochs.get(id) !== epoch) return;
-    // Any event means the page is moving: a sharp picture waits for quiet, and one being taken is dropped.
-    sharp.moved(id);
+    // Any event but the echo of a sharp shot means the page is moving: a sharp picture waits for quiet, and one being taken is dropped.
+    if (sharp.arrived(id)) {
+      if (typeof event.sessionId === 'number')
+        void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+      return;
+    }
     // One frame at a time PER CAST: a slow frame of a cast that was just replaced (a sharp one is a screenshot) must not swallow the
     // only frame a still page sends to its successor. The old one is dropped by the epoch check when it finishes.
     const flight = `${id}:${String(epoch)}`;
@@ -1044,6 +1052,7 @@ async function startScreencast(page: Page, viewport: Viewport): Promise<void> {
 async function stopScreencast(id: string): Promise<void> {
   castEpochs.set(id, (castEpochs.get(id) ?? 0) + 1);
   sharp.stop(id);
+  lastSoft.delete(id);
   const session = screencasts.get(id);
   screencasts.delete(id);
   for (const [ackId, held] of heldFrames) if (held.session === session) heldFrames.delete(ackId);
@@ -1064,6 +1073,14 @@ async function frame(event: CaptureFrameEvent, session: CDPSession, page: Page, 
     ? await capture.sharpFrame(page)
     : await capture.frame(page, event.data, event.metadata?.timestamp);
   if (screencasts.get(id) !== session || castEpochs.get(id) !== epoch) return;
+  const soft = !own && (viewports.get(id)?.scale ?? 1) > 1;
+  if (soft && lastSoft.get(id) === pixels) {
+    // The page repainted the same picture (a redraw nobody asked for): nothing to send, and a sharp picture already shown stays.
+    sharp.unchanged(id, epoch);
+    void session.send('Page.screencastFrameAck', { sessionId: event.sessionId }).catch(() => undefined);
+    return;
+  }
+  if (soft) lastSoft.set(id, pixels);
   frameSerial += 1;
   heldFrames.set(frameSerial, { session, cdpSessionId: event.sessionId });
   const viewport = viewports.get(id) ?? DEFAULT_VIEWPORT;
@@ -1079,7 +1096,7 @@ async function frame(event: CaptureFrameEvent, session: CDPSession, page: Page, 
     ackId: frameSerial,
   });
   rearm.settled(id);
-  if (!own && (viewport.scale ?? 1) > 1) sharp.settling(id, epoch);
+  if (soft) sharp.settling(id, epoch);
 }
 
 /** One input event, to exactly the page it names — never to "whatever is active". A bare press first moves
@@ -1088,6 +1105,7 @@ async function input(page: Page, value: unknown): Promise<void> {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('browser input is required');
   const session = await pageSession(page);
   const id = pageId(page);
+  sharp.touched(id);
   const received = value as BrowserInputEvent;
   const last = pointers.get(id);
   const next = pointerAfter(last, received);

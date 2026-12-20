@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { SHARP_SETTLE_MS, SharpSettle } from '../../../daemon/worker/sharp-settle.ts';
+import { SHARP_ECHO_MS, SHARP_SETTLE_MS, SharpSettle } from '../../../daemon/worker/sharp-settle.ts';
 
 /**
  * A page that stops moving gets one sharp picture; one that keeps moving never does. A picture is never older than a frame already
@@ -15,6 +15,7 @@ interface Scheduled {
 
 function rig() {
   const epochs = new Map<string, number>([['p1', 1]]);
+  const clock = { now: 1_000 };
   const timers: Scheduled[] = [];
   const sent: string[] = [];
   /** Each picture being taken, resolved or refused by the test when it likes. */
@@ -28,6 +29,7 @@ function rig() {
     send: (_id, pixels) => {
       sent.push(pixels);
     },
+    now: () => clock.now,
     timers: {
       set: (work, milliseconds) => {
         const timer: Scheduled = { work, milliseconds, cleared: false };
@@ -47,7 +49,7 @@ function rig() {
     timer.cleared = true;
   };
   const flush = async () => await new Promise(resolve => setTimeout(resolve, 0));
-  return { settle, epochs, timers, sent, takes, live, fire, flush };
+  return { settle, clock, epochs, timers, sent, takes, live, fire, flush };
 }
 
 describe('SharpSettle', () => {
@@ -56,7 +58,7 @@ describe('SharpSettle', () => {
     const { settle, live, fire, takes, sent, flush } = rig();
 
     // Act
-    settle.moved('p1');
+    settle.arrived('p1');
     settle.settling('p1', 1);
     should(live()).have.length(1);
     should(live()[0]?.milliseconds).equal(SHARP_SETTLE_MS);
@@ -75,7 +77,7 @@ describe('SharpSettle', () => {
 
     // Act: a moving page, many events and many frames
     for (let step = 0; step < 20; step += 1) {
-      settle.moved('p1');
+      settle.arrived('p1');
       settle.settling('p1', 1);
     }
 
@@ -91,8 +93,8 @@ describe('SharpSettle', () => {
     fire(live()[0]);
     await flush();
 
-    // Act: the page moves before the picture is back
-    settle.moved('p1');
+    // Act: the page is acted on before the picture is back
+    settle.touched('p1');
     takes[0]?.resolve('old sharp');
     await flush();
 
@@ -157,7 +159,7 @@ describe('SharpSettle', () => {
     await flush();
 
     // Act: a frame goes out and its wait fires while the first picture is still being taken
-    settle.moved('p1');
+    settle.touched('p1');
     settle.settling('p1', 1);
     fire(live()[0]);
     await flush();
@@ -190,5 +192,88 @@ describe('SharpSettle', () => {
     fire(live()[0]);
     await flush();
     should(takes).have.length(2);
+  });
+
+  it('should not count the frames its own shot causes as changes, but count the first one after them', async () => {
+    // Arrange: a picture being taken
+    const { settle, clock, live, fire, takes, sent, flush } = rig();
+    settle.settling('p1', 1);
+    fire(live()[0]);
+    await flush();
+
+    // Act: Chrome redraws for the screenshot and reports it, while it is taken and just after
+    const during = settle.arrived('p1');
+    takes[0]?.resolve('sharp');
+    await flush();
+    clock.now += SHARP_ECHO_MS - 1;
+    const justAfter = settle.arrived('p1');
+    clock.now += 2;
+    const later = settle.arrived('p1');
+
+    // Assert: the echo is dropped by the caller and cancels nothing; a frame after it is a change
+    should([during, justAfter, later]).deepEqual([true, true, false]);
+    should(sent).deepEqual(['sharp']);
+  });
+
+  it('should take what follows an input for a change even inside the echo window, and not send a picture older than it', async () => {
+    // Arrange: a picture just taken
+    const { settle, clock, live, fire, takes, sent, flush } = rig();
+    settle.settling('p1', 1);
+    fire(live()[0]);
+    await flush();
+    takes[0]?.resolve('sharp');
+    await flush();
+
+    // Act: a key is pressed, and a frame arrives a moment after the shot ended
+    clock.now += 3;
+    settle.touched('p1');
+    const reaction = settle.arrived('p1');
+
+    // Assert
+    should(reaction).be.false();
+    should(sent).deepEqual(['sharp']);
+  });
+
+  it('should send nothing when an input came in while the picture was being taken', async () => {
+    // Arrange
+    const { settle, clock, live, fire, takes, sent, flush } = rig();
+    settle.settling('p1', 1);
+    fire(live()[0]);
+    await flush();
+
+    // Act: the input waits for the shot, then runs; the shot's picture is now older than it
+    settle.touched('p1');
+    takes[0]?.resolve('old');
+    await flush();
+    clock.now += 1;
+
+    // Assert: dropped, and what the page shows after the input is a change
+    should(sent).deepEqual([]);
+    should(settle.arrived('p1')).be.false();
+  });
+
+  it('should leave a shown sharp picture alone when the page repeats its last 1x frame, and ask for one that is not shown yet', async () => {
+    // Arrange: a sharp picture is on screen
+    const { settle, live, fire, takes, flush } = rig();
+    settle.settling('p1', 1);
+    fire(live()[0]);
+    await flush();
+    takes[0]?.resolve('sharp');
+    await flush();
+
+    // Act: the page repeats its last frame: nothing is waited for
+    settle.unchanged('p1', 1);
+    const afterRepeat = live().length;
+    // A change shows a 1x frame, then the same frame repeats: now a sharp picture is waited for
+    settle.settling('p1', 1);
+    fire(live()[0]);
+    await flush();
+    takes[1]?.reject(new Error('withheld'));
+    await flush();
+    settle.unchanged('p1', 1);
+
+    // Assert
+    should(afterRepeat).equal(0);
+    should(live()).have.length(1);
   });
 });
