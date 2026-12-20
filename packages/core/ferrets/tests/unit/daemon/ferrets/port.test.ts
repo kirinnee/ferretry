@@ -7,6 +7,17 @@ import { createCauseLedger } from '../../../../daemon/lib/ferrets/causes.ts';
 import { memoryCauses } from '../../../support/daemon/memory-cause-store.ts';
 import { T0 } from '../../../../contract/testing/index.ts';
 
+test('launch facts are a fresh session read through the port, never the registry summary', async () => {
+  let model = 'pane-model';
+  const f = additivesFixture({ session: { launchFacts: async () => ({ model, effort: 'high' }) } as never });
+  const port = ferretsPort(f.service, 'warden');
+  expect(await port.launchFacts(f.id)).toEqual({ model: 'pane-model', effort: 'high' });
+  model = 'pane-model[1m]';
+  expect(await port.launchFacts(f.id)).toEqual({ model: 'pane-model[1m]', effort: 'high' });
+  const unbound = additivesFixture();
+  expect(await ferretsPort(unbound.service, 'warden').launchFacts(unbound.id)).toBeUndefined();
+});
+
 test('through the port, a live ferret keeps its pane and runtime even when a plugin passes the move’s options anyway', async () => {
   const f = additivesFixture();
   await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
@@ -127,6 +138,7 @@ test('through the port, the service’s own members are not there: revokeToken, 
       'importConversation',
       'historySources',
       'lastSnapshot',
+      'launchFacts',
       'list',
       'managedWorktrees',
       'markLoginEnded',

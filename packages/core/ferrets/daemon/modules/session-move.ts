@@ -8,7 +8,7 @@ import type { JobsMovePorts } from '../lib/moves/jobs-move.ts';
 import { KernelProcessProbe, type ProcessHostFacts } from '../adapters/moves/process-inventory.ts';
 import { StateMoveReportStore } from '../adapters/moves/state-move-report.ts';
 import { KeyedSerialExecutor } from '../adapters/storage/keyed-serial-executor.ts';
-import type { DaemonStorage } from '../adapters/storage/session-storage.ts';
+import { type DaemonStorage, InvalidStateDocumentError } from '../adapters/storage/session-storage.ts';
 import { type AgentJobControl, AgentJobStopper } from '../lib/moves/stop-jobs.ts';
 import { agentJobsMessage, agentJobsMessageId } from '../lib/moves/agent-jobs.ts';
 import type { ObservedSession } from '../lib/moves/outcome-render.ts';
@@ -198,9 +198,15 @@ function createSessionMoveSubsystem(parts: SessionMoveParts): SessionMoveSubsyst
   /** Both documents, or a stated refusal. A session whose pair does not parse
    *  is one nothing may restamp: the write would merge new fields over a document already broken. */
   const subject = async (id: SessionId): Promise<MoveSubject> => {
-    const raw = await parts.storage.readConfig(id);
-    const config = SessionConfigSchema.safeParse(raw);
-    const state = SessionStateSchema.safeParse(await parts.storage.readState(id));
+    // A damaged or unreadable file is the same refusal: nothing was written yet, and it can read again later. The
+    // storage's own sentence may quote the file, so it is not repeated.
+    const read = async (document: Promise<unknown>): Promise<unknown> =>
+      await document.catch((error: unknown) => {
+        if (!(error instanceof InvalidStateDocumentError)) throw error;
+        throw new SessionMoveError('unusable', `the documents for session ${id} cannot be read`);
+      });
+    const config = SessionConfigSchema.safeParse(await read(parts.storage.readConfig(id)));
+    const state = SessionStateSchema.safeParse(await read(parts.storage.readState(id)));
     if (!config.success || !state.success)
       throw new SessionMoveError('unusable', `the documents for session ${id} do not satisfy the protocol`);
     // The pane is the ferret's own, reached through its runner by the registry's handle: the session document no longer

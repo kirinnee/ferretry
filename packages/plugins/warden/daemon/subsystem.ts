@@ -1,3 +1,4 @@
+import { MovePreflightRefusal } from './lib/move-retry.ts';
 import { recordCommittedDeclines } from './lib/lead-answer-feed.ts';
 import { StateLeadAnswerCursor } from './adapters/state-store.ts';
 import { posix } from 'node:path';
@@ -552,7 +553,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     lead: async request => await leadTeller.tell(request),
     approvals: async (sessionId, from, sinceMs, askId) => await agenda.moveApprovals(sessionId, from, sinceMs, askId),
     facts: async () => await facts.facts(),
-    ownerHold: ownerHeld,
+    // The full ladderHeld, failing closed. A Browsers port that is undefined means the plugin is off (no page to hold); a read that fails is held.
+    ownerHold: async sessionId => await ladderHeld(sessionId),
     // Ferrets reads no background job and its move refuses one in flight (never forced), so the mover sees none: a
     // ferret with jobs is refused by the move's own check and the owner is told, as a failed move. The ask-to-stop and
     // force-stop paths need a Ferrets read of the jobs that 5.0 does not publish yet (GAP).
@@ -566,8 +568,11 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         movedBy: 'warden',
         note: request.note,
         expectedAgent: request.from,
+        // The exact model and effort, held by Ferrets under its move lock: a plan that would change either is refused first.
+        model: request.keep.model,
+        keep: request.keep,
       });
-      if (!moved.ok) throw new Error(moved.error.reason);
+      if (!moved.ok) throw new MovePreflightRefusal(moved.error);
     },
     // The same guarded resume every Warden act makes (`remedies.resume`: it refuses where today's authorizeResume does).
     resume: async (sessionId, message) => {
@@ -576,6 +581,9 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     agentOf: async sessionId => {
       const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
+    },
+    launchOf: async sessionId => {
+      return await ferrets.launchFacts(sessionId as FerretId).catch(() => undefined);
     },
     ledger: moveLedger,
     propose: async (proposal, because, reading) => {
