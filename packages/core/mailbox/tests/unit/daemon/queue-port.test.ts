@@ -67,6 +67,7 @@ function mailbox(provided: 'filled' | 'unavailable' = 'filled') {
       events: { publish: async (event: unknown, payload: unknown) => void published.push({ event, payload }) },
       log: { error: () => undefined, warn: () => undefined },
       lifecycle: { onStop: () => undefined },
+      jobs: { add: () => undefined },
       redaction: {},
     },
   } as never) as unknown as { provides: { mailbox: MailboxQueueApi } };

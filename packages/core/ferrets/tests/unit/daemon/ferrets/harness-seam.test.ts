@@ -284,6 +284,7 @@ test('decision 18: the seam offers deliver, queue (U3), interrupt, transcript an
     'heldAt',
     'interrupt',
     'observe',
+    'processIdentity',
     'queue',
     'replyPane',
     'sendProtocol',
