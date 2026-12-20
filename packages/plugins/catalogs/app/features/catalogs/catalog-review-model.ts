@@ -185,6 +185,8 @@ interface WarningWords {
 }
 
 const WARNING_WORDS: Readonly<Record<CatalogInstallWarningCode, WarningWords>> = {
+  'code-plugin': { label: 'Full machine rights', tone: 'danger', rank: -1 },
+  'unsigned-public-source': { label: 'Not signed by a person', tone: 'caution', rank: 8 },
   'older-version': { label: 'Older version', tone: 'danger', rank: 0 },
   'hidden-characters': { label: 'Hidden characters', tone: 'danger', rank: 1 },
   'possible-secret': { label: 'May hold a secret', tone: 'danger', rank: 2 },

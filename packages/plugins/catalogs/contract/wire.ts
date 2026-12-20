@@ -43,7 +43,8 @@ export type CatalogInstallId = z.infer<typeof CatalogInstallIdSchema>;
 export const CatalogDigestSchema = z.string().regex(/^sha256:[0-9a-f]{64}$/u, 'expected sha256:<64 hex digits>');
 export type CatalogDigest = z.infer<typeof CatalogDigestSchema>;
 
-export const CATALOG_ITEM_KINDS = ['skill', 'mcp', 'artifact'] as const;
+export const CATALOG_PUBLISHED_KINDS = ['mcp', 'skill', 'tool', 'plugin'] as const;
+export const CATALOG_ITEM_KINDS = [...CATALOG_PUBLISHED_KINDS, 'artifact'] as const;
 export const CatalogItemKindSchema = z.enum(CATALOG_ITEM_KINDS);
 export type CatalogItemKind = z.infer<typeof CatalogItemKindSchema>;
 
