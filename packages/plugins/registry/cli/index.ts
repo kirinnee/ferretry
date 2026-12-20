@@ -3,6 +3,8 @@ import manifest from '../manifest.ts';
 import { BlockQrEncoder } from './adapters/qr.ts';
 import { registryTerminal } from './adapters/terminal.ts';
 import { workingDirectory } from './adapters/working-directory.ts';
+import { ClientItemGateway } from './lib/item/gateway.ts';
+import { ItemController } from './lib/item/controller.ts';
 import { RegistryController } from './lib/registry/controller.ts';
 import { ClientRegistryGateway } from './lib/registry/gateway.ts';
 import { RegistryInstallController } from './lib/registry-install/controller.ts';
@@ -64,6 +66,7 @@ export default implementCli(manifest, {
       cwd: workingDirectory(),
       binaryName: BINARY,
     });
+    const items = new ItemController(new ClientItemGateway(ctx.client), terminal.out, BINARY);
     const sharing = new ShareController({
       sharing: new ClientSharingGateway(ctx.client),
       registries: registriesGateway,
@@ -102,6 +105,29 @@ export default implementCli(manifest, {
 
     return {
       verbs: {
+        'item ls': verb(
+          0,
+          'item ls [--type <kind>] [--search <text>] [--list <id>] [--downloaded] [--limit <n>] [--cursor <c>] [--json]',
+          async (_args, invocation) => {
+            await items.list(
+              defined({
+                ...json(invocation),
+                type: text(invocation, 'type'),
+                search: text(invocation, 'search'),
+                list: text(invocation, 'list'),
+                downloaded: on(invocation, 'downloaded') || undefined,
+                limit: text(invocation, 'limit'),
+                cursor: text(invocation, 'cursor'),
+              }),
+            );
+          },
+        ),
+        'item show': verb(1, 'item show <id> [--json]', async ([id], invocation) => {
+          await items.show(String(id), json(invocation));
+        }),
+        'item get': verb(1, 'item get <id>', async ([id]) => {
+          await items.get(String(id));
+        }),
         'registry ls': verb(0, 'registry ls [--json]', async (_args, invocation) => {
           await registries.list(json(invocation));
         }),
