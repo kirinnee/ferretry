@@ -94,10 +94,15 @@ export function channelViewOf(input: {
   const resolution = resolveChannel(asked, protocol, liveRepliesOn, displayName);
   const defaults = resolveChannel(undefined, protocol, liveRepliesOn, displayName).channel;
   const offered = protocol?.streams === true && protocol.typedRoute;
+  const why =
+    resolution.why ??
+    (resolution.channel === 'protocol' && protocol?.resumesTyped === true
+      ? 'Live for new conversations; a resumed conversation runs Normal.'
+      : undefined);
   return {
     asked: asked ?? 'default',
     resolved: resolution.channel,
-    ...(resolution.why === undefined ? {} : { why: resolution.why }),
+    ...(why === undefined ? {} : { why }),
     replies: offered
       ? { control: 'choice', protocol: protocol.kind, defaultsTo: defaults, liveRepliesOn }
       : { control: 'line', line: noSwitchLine(harnessKey, displayName, protocol) },

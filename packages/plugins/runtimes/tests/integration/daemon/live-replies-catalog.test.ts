@@ -25,7 +25,13 @@ test('the actual Live replies inventory controls the harness catalog, Settings R
   const facts = ferrets.harnessFacts('codex');
   ferrets.harnessFacts = () => ({
     ...facts!,
-    protocol: { kind: 'app-server', streams: true, typedRoute: true, evidence: 'synthetic streaming harness' },
+    protocol: {
+      kind: 'app-server',
+      streams: true,
+      typedRoute: true,
+      resumesTyped: true,
+      evidence: 'synthetic streaming harness',
+    },
   });
   // The kernel's inventory is the applied plugins.yaml switch, also read by Codex's own draft provider.
   let streaming: boolean | undefined = false;
@@ -75,6 +81,10 @@ test('the actual Live replies inventory controls the harness catalog, Settings R
         if (control.kind !== 'choice') throw new Error('no Replies control');
         expect(control.value).toBe(expected);
         expect(renderRuntime(view)).toContain(`Replies: ${expected === 'protocol' ? 'Live' : 'Normal'}`);
+        if (expected === 'protocol') {
+          expect(view.channel?.why).toBe('Live for new conversations; a resumed conversation runs Normal.');
+          expect(renderRuntime(view)).toContain(view.channel!.why!);
+        }
         expect(forHarness.find(runtime => runtime.id === view.id)?.channel).toEqual(view.channel);
       }
     }

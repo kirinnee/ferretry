@@ -36,6 +36,9 @@ test('Codex starts match the runtime view; resumes use Normal until current perm
 
       // Assert: the view shared by Replies/runtime show agrees with every launch.
       expect(channel.resolved).toBe(expected);
+      expect(channel.why).toBe(
+        expected === 'protocol' ? 'Live for new conversations; a resumed conversation runs Normal.' : undefined,
+      );
       expect(channel.replies).toMatchObject({ defaultsTo: liveRepliesOn ? 'protocol' : 'typed' });
       expect(subject.commands.at(-2)?.command.join(' ').includes('--remote')).toBe(expected === 'protocol');
       expect(subject.commands.at(-1)?.command.join(' ').includes('--remote')).toBe(false);

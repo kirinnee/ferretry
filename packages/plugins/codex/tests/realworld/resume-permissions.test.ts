@@ -222,6 +222,10 @@ screen_reader_detection_done = true
       console.log(
         `codex-cli ${CODEX_VERSION}: saved Live skip -> auto resume Normal -> escalated-command approval shown`,
       );
+    } catch (error) {
+      console.error(pane());
+      console.error(await readFile(join(home, 'fy', 'app-server.log'), 'utf8').catch(() => 'no app-server log'));
+      throw error;
     } finally {
       await stop();
       model.stop(true);

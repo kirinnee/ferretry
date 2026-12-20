@@ -18,6 +18,17 @@ const NO_STREAM_WITH_PANE: HarnessProtocolFact = {
 };
 
 describe('resolveChannel', () => {
+  test('a harness that resumes Normal says so only when its new conversations are Live', () => {
+    const protocol = { ...CODEX, resumesTyped: true };
+    for (const asked of [undefined, 'protocol', 'typed'] as const) {
+      for (const liveRepliesOn of [false, true]) {
+        const view = channelViewOf({ asked, protocol, liveRepliesOn, harnessKey: 'codex', displayName: 'Codex' });
+        expect(view.why).toBe(
+          view.resolved === 'protocol' ? 'Live for new conversations; a resumed conversation runs Normal.' : undefined,
+        );
+      }
+    }
+  });
   test('an offered protocol can keep the normal route as default until consumers are wired', () => {
     const protocol = { ...CODEX, defaultChannel: 'typed' as const };
     for (const asked of [undefined, 'default'] as const) {

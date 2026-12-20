@@ -18,6 +18,7 @@ export const CODEX_FACTS: HarnessFacts = {
     kind: 'app-server',
     streams: true,
     typedRoute: true,
+    resumesTyped: true,
     // Production drafts and turn operations share the link; default follows the machine's Live replies switch.
     evidence:
       'codex-cli 0.174.0, 2026-12-17: 628 item/agentMessage/delta over 16.6 s, the first 126 ms after turn/start',
