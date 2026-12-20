@@ -29,10 +29,10 @@ export async function projectAttemptFate(entry: SendEntry, deps: FateProjectionD
   const last = lastAttempt(entry)!;
   if (state === 'proven') {
     if (last.recordId === undefined) throw new Error('a proven Tail send has no canonical consumed record');
+    const aliases = [...new Set([...(row.evidenceAliases ?? []), ...(await deps.aliases(last.recordId))])];
     if (row.fate !== 'delivered') {
       const evidence = await deps.evidence(entry, row);
       if (evidence.key !== last.recordId) throw new Error('the projected proof is not the consumed canonical record');
-      const aliases = [...new Set([...(row.evidenceAliases ?? []), ...(await deps.aliases(last.recordId))])];
       const next = await deps.settle({
         fate: 'delivered',
         fateAt: String(last.at),
@@ -49,6 +49,9 @@ export async function projectAttemptFate(entry: SendEntry, deps: FateProjectionD
       if (next?.fate !== 'delivered') throw new Error('the proven Tail fate could not be published');
     } else if (row.evidence?.key !== last.recordId) {
       throw new Error('a delivered Tail row cites a different consumed record');
+    } else if (aliases.length > (row.evidenceAliases?.length ?? 0)) {
+      if ((await deps.settle({ evidenceAliases: aliases })) === undefined)
+        throw new Error('the consumed Tail proof aliases could not be published');
     }
     if (last.channel === 'mcp-channel') deps.received();
     return true;
