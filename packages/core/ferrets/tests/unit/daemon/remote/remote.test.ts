@@ -373,7 +373,7 @@ describe('stop and restart of a remote ferret', () => {
 
 describe('a revoked host', () => {
   test('its held sends are refused and dropped, its chip goes, and nothing is asked of it again', async () => {
-    const { remote, link, said, calls, arrive, machines, go } = rig();
+    const { remote, link, said, calls, machines, go } = rig();
     await remote.send(mine, request);
     expect(link.held('h1')).toHaveLength(1);
     await remote.revoked('h1');

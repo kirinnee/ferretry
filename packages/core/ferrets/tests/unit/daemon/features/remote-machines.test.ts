@@ -113,7 +113,10 @@ describe('the remote-machines feature', () => {
     feature?.register(gone.context);
     await new Promise(resolve => setTimeout(resolve, 0));
     await new Promise(resolve => setTimeout(resolve, 0));
-    expect(await gone.late.linkMarks?.one({ ...record, machine: 'h1' } as never)).toEqual({ ...record, machine: 'h1' });
+    expect(await gone.late.linkMarks?.one({ ...record, machine: 'h1' } as never)).toEqual({
+      ...record,
+      machine: 'h1',
+    } as never);
     const kept = rig();
     feature?.register(kept.context);
     await new Promise(resolve => setTimeout(resolve, 0));
