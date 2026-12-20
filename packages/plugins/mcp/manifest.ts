@@ -56,6 +56,9 @@ export default definePlugin({
   // The wrapper (`mcp-wrapper`): one child process per signed-in remote server, started as `fyd --plugin-child mcp-wrapper`.
   // `fyd --check` starts it, so a binary without it is seen at once.
   workers: ['mcp-wrapper'],
+  // The tail half: the wrappers run in the Tail host (FT-22). `joins` hands this plugin a peer to the host it does not own,
+  // confined to names starting `mcp.`.
+  tail: { entry: 'tail/index.ts', joins: 'tails' },
   // `sealed`: the sign-in's own refresh tokens and client secrets (MCP_OAUTH_SECRETS), never another plugin's.
   needs: { ferrets: FerretsPort, vault: VaultPort, sealed: SealedDocumentsPort, asks: AsksPortV2 },
   // Optional (lead ruling): Claude Code answers which project servers it approved for a ferret, read from its OWN
