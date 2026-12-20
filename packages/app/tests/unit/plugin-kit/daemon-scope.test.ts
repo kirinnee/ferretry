@@ -62,3 +62,54 @@ test('the same half on two daemon ports keeps calls, events, headers and teardow
   second.close();
   second.gate.close();
 });
+
+test('closing a client aborts its parent requests and releases every slot while the gate stays attached', async () => {
+  // Arrange
+  const held: AbortSignal[] = [];
+  let answerImmediately = false;
+  let finishReplies = (): void => undefined;
+  let replies = 0;
+  const parentDone = new Promise<void>(resolve => {
+    finishReplies = resolve;
+  });
+  const port: FetchedPluginPort = {
+    request: async (_plugin, request) => {
+      if (answerImmediately) return { status: 200, body: 'available' };
+      const signal = request.signal;
+      if (signal === undefined) throw new Error('the gate must supply request cancellation');
+      held.push(signal);
+      return new Promise<{ status: number; body: unknown }>(resolve => {
+        signal.addEventListener('abort', () => resolve({ status: 499, body: null }), { once: true });
+      });
+    },
+    listen: () => () => undefined,
+  };
+  let subject = createPortClient(message => gate.receive(message));
+  const gate = new DaemonWall('first', port).open(
+    'notes',
+    message => {
+      subject.receive(message);
+      if (message.kind === 'response' && ++replies === 32) finishReplies();
+    },
+    handlers,
+  );
+  try {
+    const pending = Array.from({ length: 32 }, () => subject.client.call('GET /v1/notes/list').catch(error => error));
+    expect(held).toHaveLength(32);
+    // Act
+    subject.close();
+    subject.close();
+    // Assert
+    expect(held.every(signal => signal.aborted)).toBe(true);
+    for (const answer of await Promise.all(pending)) expect(answer).toMatchObject({ code: 'plugin_frame_closed' });
+    await parentDone;
+
+    answerImmediately = true;
+    subject = createPortClient(message => gate.receive(message));
+    const fresh = await Promise.all(Array.from({ length: 32 }, () => subject.client.call('GET /v1/notes/list')));
+    expect(fresh).toEqual(Array.from({ length: 32 }, () => 'available'));
+  } finally {
+    subject.close();
+    gate.close();
+  }
+});

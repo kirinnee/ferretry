@@ -19,7 +19,9 @@ describe('the frame PluginClient', () => {
     const pending = subject.client.call('GET /v1/notes/list', { signal: controller.signal }).catch(error => error);
     controller.abort(new Error('screen closed'));
     expect(await pending).toMatchObject({ message: 'screen closed' });
+    const closing = subject.client.call('GET /v1/notes/list').catch(error => error);
     expect(() => subject.close()).not.toThrow();
+    expect(await closing).toMatchObject({ code: 'plugin_frame_closed' });
   });
 
   test('correlates concurrent requests and encodes parameters, query and bodies without a daemon address', async () => {
@@ -98,6 +100,24 @@ describe('the frame PluginClient', () => {
     expect(await pending).toBe('good');
     subject.close();
   });
+
+  test.each([undefined, null, {}, { safeParse: 3 }])(
+    'rejects a missing payload schema before registering a subscription: %p',
+    schema => {
+      const subject = setup();
+      expect(() =>
+        subject.client.subscribe({ kind: 'event', name: 'notes.changed', schema } as never, () => undefined),
+      ).toThrow('needs a payload schema');
+      expect(subject.sent).toEqual([]);
+      const heard: string[] = [];
+      const off = subject.client.subscribe(event('notes.changed', z.string()), payload => heard.push(payload));
+      subject.receive({ kind: 'event', event: 'notes.changed', payload: 'valid' });
+      expect(heard).toEqual(['valid']);
+      expect(subject.sent).toEqual([{ kind: 'listen', event: 'notes.changed' }]);
+      off();
+      subject.close();
+    },
+  );
 
   test('shares a remote event subscription and validates each local payload', () => {
     const subject = setup();

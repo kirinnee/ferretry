@@ -86,7 +86,9 @@ type Half = AppImplementation<Manifest>;
   };
 
   let portClient = createPortClient(send);
-  listen('pagehide', () => portClient.close());
+  listen('pagehide', event => {
+    if (!event.persisted) portClient.close();
+  });
 
   class Boundary extends Component<{ children: ReactNode }, { failed: boolean }> {
     override state = { failed: false };

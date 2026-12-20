@@ -126,8 +126,11 @@ export function createPortClient(send: (message: ClientMessage) => void): {
     },
     subscribe: (event, listener) => {
       if (closed) return () => undefined;
+      const schema = event.schema;
+      if (typeof schema?.safeParse !== 'function')
+        throw new TypeError('A plugin event subscription needs a payload schema.');
       const heard = (payload: unknown): void => {
-        const parsed = event.schema.safeParse(payload);
+        const parsed = schema.safeParse(payload);
         if (parsed.success) listener(parsed.data);
       };
       let set = listeners.get(event.name);
@@ -180,9 +183,14 @@ export function createPortClient(send: (message: ClientMessage) => void): {
       }
       for (const set of listeners.values()) set.clear();
       listeners.clear();
-      for (const waiting of pending.values()) {
+      for (const [id, waiting] of pending) {
         waiting.clean();
         waiting.reject(gone());
+        try {
+          send({ kind: 'cancel', id });
+        } catch {
+          /* Local calls still settle when their parent port has already gone. */
+        }
       }
       pending.clear();
     },
