@@ -35,6 +35,8 @@ const NOT_SERVED = [
   'screenReader',
   // Claude Code has one route (a pane), so it never picks a runner per runtime.
   'runnerFor',
+  // Claude names its transcript through `transcriptStamp`; `tailFile` is for a harness that must not.
+  'tailFile',
   'adoptConversation',
   'exportConversation',
   'inject',
