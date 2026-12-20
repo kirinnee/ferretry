@@ -202,7 +202,10 @@ async function prepared(masker: Masker, texts: readonly string[]): Promise<boole
 /** Every text one translator output sends through the masker: record and gap texts, approval summaries, partials, cursors. */
 function textsToMask(out: TranslatorOutput, next: string): string[] {
   const texts: string[] = [];
-  for (const record of out.records) if (record.text !== undefined) texts.push(record.text);
+  for (const record of out.records) {
+    if (record.text !== undefined) texts.push(record.text);
+    if (record.tool !== undefined) texts.push(record.tool.name);
+  }
   for (const [index, gap] of out.gaps.entries()) texts.push(gapRecord(gap, '', index).text ?? '');
   for (const op of out.registers) {
     if (op.register === 'approvals' && op.upsert !== undefined) texts.push(op.upsert.summary);
