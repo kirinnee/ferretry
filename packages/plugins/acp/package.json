@@ -19,6 +19,7 @@
     "@ferretry/kernel": "workspace:*",
     "@ferretry/core-ferrets": "workspace:*",
     "@ferretry/plugin-terminals": "workspace:*",
+    "@ferretry/plugin-catalogs": "workspace:*",
     "@ferretry/std": "workspace:*",
     "zod": "4.4.3"
   },

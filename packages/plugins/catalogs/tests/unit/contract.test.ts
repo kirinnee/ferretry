@@ -1,6 +1,11 @@
 import { describe, expect, test } from 'bun:test';
 import { catalogsConformance, fakeCatalogs } from '../../contract/testing/index.ts';
-import { CatalogDigestSchema, CatalogShareCodeSchema, type CatalogApprovedPart } from '../../contract/index.ts';
+import {
+  CatalogDigestSchema,
+  CatalogShareCodeSchema,
+  type CatalogApprovedPart,
+  type CatalogPartProvider,
+} from '../../contract/index.ts';
 
 const approved: CatalogApprovedPart = {
   installId: `cin_${'A'.repeat(22)}`,
@@ -40,6 +45,17 @@ catalogsConformance('fakeCatalogs', () =>
 );
 
 describe('catalogs wire', () => {
+  test('the fake wires the optional provider reader with only that provider kind', async () => {
+    let read: (() => Promise<readonly CatalogApprovedPart[]>) | undefined;
+    const provider = {
+      kind: 'harness',
+      approvedReader: (value: typeof read) => {
+        read = value;
+      },
+    } as CatalogPartProvider;
+    fakeCatalogs([], [approved, { ...approved, part: { ...approved.part, kind: 'other' } }], [provider]);
+    expect(await read?.()).toEqual([approved]);
+  });
   test('the fake returns current approved payloads by kind without exposing mutable shared state', async () => {
     const subject = fakeCatalogs([], [approved]);
     const actual = await subject.approvedParts('harness');
