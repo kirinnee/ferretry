@@ -1,0 +1,134 @@
+import { readCutProgram } from '../cut-command.ts';
+import { milliseconds } from '@ferretry/std';
+import { type FerretId, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
+import { findAll, QUESTION_TYPES } from '../ask-reads.ts';
+import { harnessOfFerret, reviveMoveLogin } from '../revive-move.ts';
+import { spendHeldReason } from '../lib/revive-spend.ts';
+import { reviveEventsOf, wardenFleetSession } from '../fleet.ts';
+import { maskedRedactor } from '../lib/masked-redactor.ts';
+import { WardenReviveService } from '../lib/revive-service.ts';
+import { type WardenContext, type WardenBindings, scalars } from './shared.ts';
+import type { WardenFeature } from './types.ts';
+
+function register({
+  host,
+  kernel,
+  ferrets,
+  conversation,
+  asks,
+  agenda,
+  machineNotices,
+  bootRecovery,
+  automaticResume,
+  late,
+}: Pick<
+  WardenContext,
+  | 'host'
+  | 'kernel'
+  | 'ferrets'
+  | 'conversation'
+  | 'asks'
+  | 'agenda'
+  | 'machineNotices'
+  | 'bootRecovery'
+  | 'automaticResume'
+> & { readonly late: Pick<WardenBindings, 'facts' | 'leadTeller' | 'autoMove'> }) {
+  // ── auto-revive: today's default-on revive, resuming through Ferrets under today's automatic refusals ─────────────
+  // It revives only a ferret that DIED (status `failed`, its last terminal event an abnormal exit: `classifyEnd`). What
+  // the session journal said is now Ferrets' own `FerretSummary.cause`, read back as that one event (`reviveEventsOf`).
+  // The breaker, the per-day caps and the owner's `mayActAlone.resume` govern it as before.
+  const revive = new WardenReviveService({
+    events: {
+      read: async ferret => reviveEventsOf(await ferrets.get(ferret as FerretId)),
+      emit: async (ferret, type, data) => kernel.log.info(type, { ferret, ...scalars(data) }),
+    },
+    resume: automaticResume,
+    // Ferrets owns the runner and refuses a resume it cannot start; there is no separate tmux server to wait for.
+    tmuxReady: async () => true,
+    // The machine's restart, told from a crash by the boot id each of the ferret's own cause lines carries (Ferrets' read).
+    boot: {
+      bootId: async () => await ferrets.bootId?.(),
+      causes: async id => (await ferrets.causes?.(id as FerretId)) ?? { kind: 'unavailable' },
+    },
+    recovery: bootRecovery,
+    current: async id => {
+      const ferret = await ferrets.get(id as FerretId);
+      return ferret === undefined
+        ? (await ferrets.rosterComplete?.()) === true
+          ? 'gone'
+          : undefined
+        : wardenFleetSession(ferret, 0, undefined, '');
+    },
+    recoveryFault: async () => {
+      await machineNotices.raiseOrUpdate(
+        'warden-boot-recovery-unreadable',
+        {
+          subject: 'Warden cannot read its boot recovery ledger',
+          why: 'Boot recovery is paused. Core retains new restart recoveries; ordinary crash revival continues.',
+          howToResolve: 'Check boot-recovery.json in Warden state and repair the unreadable file.',
+        },
+        ['boot-recovery'],
+      );
+    },
+    startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true,
+    // Spend cap first: a login past its budget starts nothing new, said before anything is started.
+    spendHeld: async login => spendHeldReason(await late.facts.facts(), login),
+    cutCommand: async id => await readCutProgram(conversation, kernel, id),
+    ownerHold: async id => {
+      if (host.accounts?.()?.ownerHold?.(id) !== false)
+        return 'a person holds it, or the owner-hold check is unavailable';
+      const open = await findAll(asks, { in: `ferret:${id}`, state: ['open'], type: [...QUESTION_TYPES] });
+      return open.length === 0 ? undefined : 'it has an open question or proposal';
+    },
+    // A ferret's third death in a row on one login: the mover PROPOSES another login (its lock, hold read and cap apply).
+    moveLogin: reviveMoveLogin({
+      harnessOf: harnessOfFerret(id => ferrets.get(id), recordedFamilyOfKey),
+      mover: () => late.autoMove,
+    }),
+    // The machine's "Auto-resume after restart" switch, Runtimes' to answer (no per-ferret switch exists). Runtimes off, or
+    // unable to say, is no: the revive then does nothing, as a hold that cannot be checked is a hold.
+    autoResume: async () => await host.runtimes?.()?.autoResume(),
+    sleep: async ms =>
+      await new Promise<void>(resolve => {
+        kernel.clock.after(milliseconds(ms), resolve);
+      }),
+    notifyOwner: async notice => {
+      // The breaker's one notice lands on the ferret that tripped it, as a plain notification (today's); a ferret left
+      // dead at the hourly cap gets the same kind of notice, one per ferret per hour.
+      await agenda.notice(
+        notice.sessionId,
+        notice.kind === 'cap'
+          ? {
+              sourceRef: 'warden-revive-cap',
+              subject: await maskedRedactor(kernel.redaction).batch(
+                async scrub => await scrub.text(`${notice.title}: ${notice.subject}`),
+              ),
+              why: notice.why,
+              context: 'Auto-revive left one ferret stopped after it died four times in an hour.',
+              howToResolve: 'Nothing to answer. Look at why it keeps dying, then resume it yourself.',
+            }
+          : {
+              sourceRef: 'warden-revive-breaker',
+              subject: `${notice.title}: ${notice.subject}`,
+              why: notice.why,
+              context: 'Auto-revive paused itself after revived sessions kept dying.',
+              howToResolve:
+                'Nothing to answer. Look at why sessions keep dying; revives resume by themselves after the pause.',
+            },
+      );
+    },
+    journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
+    lead: async request => await late.leadTeller.tell(request),
+  });
+
+  return { bindings: { revive } };
+}
+
+export default {
+  id: 'revive',
+  register: context => {
+    const { bindings, ...served } = register(context);
+    Object.assign(context.late, bindings);
+    return served;
+  },
+} satisfies WardenFeature;

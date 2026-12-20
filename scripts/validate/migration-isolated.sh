@@ -33,6 +33,8 @@ allowed=(
   ":(exclude)${tool_dir}/**"
   ":(exclude)docs/**"
   ":(exclude)scripts/validate/migration-isolated.sh"
+  ":(exclude)scripts/local/rename-registry.ts"                             # Rewrites converter outputs; never imports it.
+  ":(exclude)packages/plugins/registry/tests/unit/registry-rename.test.ts" # Checks that v4 inputs survive the rewrite.
   ":(exclude)nix/pre-commit.nix"
   ":(exclude).github/workflows/migration-v4-to-v5.yaml"
 )

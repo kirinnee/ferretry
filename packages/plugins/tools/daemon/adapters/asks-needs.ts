@@ -3,9 +3,9 @@
  * closed (allowed, declined, withdrawn) the next need is a new ask, so a decline is not for life. The ask approves nothing by being
  * raised: the owner's answer reaches {@link import('../lib/need-apply.ts').NeedApply} before Asks marks it answered.
  */
-import { AskRefusedError, type AsksApiV2, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
+import { AskRefusedError, type AsksApiV2, MAX_WHY, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
 import { needKey, parseNeedKey } from '../lib/need-key.ts';
-import type { NeedAsks, NeedRaised, NeedRequest, OpenNeed, OpenNeeds } from '../lib/ports.ts';
+import type { ApprovalStore, NeedAsks, NeedRaised, NeedRequest, OpenNeed, OpenNeeds } from '../lib/ports.ts';
 
 const ALL_STATES = ['open', 'answered', 'dismissed', 'archived'] as const;
 
@@ -14,18 +14,28 @@ const MAX_PAGES = 5;
 const MAX_NEEDS = 100;
 
 export class AsksNeeds implements NeedAsks {
-  constructor(private readonly asks: Pick<AsksApiV2, 'raise' | 'find'>) {}
+  constructor(
+    private readonly asks: Pick<AsksApiV2, 'raise' | 'find'>,
+    private readonly approvals: Pick<ApprovalStore, 'put'>,
+  ) {}
 
   async raise(request: NeedRequest): Promise<NeedRaised> {
+    if (request.about.join('\n').length + request.ferret.length + 12 > MAX_WHY)
+      return {
+        refused: 'This tool has more details than an ask can show in full; install it yourself with fy tool add.',
+      };
     // A closed ask keeps its key for good, so the next free round is found by walking past the closed ones: only OPEN asks are
     // limited (by Asks, per ferret), never how many a tool and project have had in all.
     for (let round = 1; ; round += 1) {
-      const key = RaiseKeySchema.parse(needKey(request.project.id, request.tool, round));
+      const key = RaiseKeySchema.parse(needKey(request.project.id, request.tool, round, request.update?.rev));
       const held = await this.asks.find({ key, state: [...ALL_STATES], limit: 1 });
       const found = held.rows[0];
       if (found?.state === 'open') return { ask: found.id, repeat: true };
       if (found !== undefined) continue;
       try {
+        // Recorded before the ask exists, so there is no ask an Allow cannot check.
+        const approval = request.update?.approval ?? request.install;
+        if (approval !== undefined) await this.approvals.put(key, approval);
         return { ask: await this.#raise(request, key), repeat: false };
       } catch (error) {
         if (error instanceof AskRefusedError) return { refused: error.message };
@@ -35,14 +45,28 @@ export class AsksNeeds implements NeedAsks {
   }
 
   async #raise(request: NeedRequest, key: string): Promise<string> {
-    const { project, tool, ferret, why } = request;
+    const { project, tool, ferret, why, update } = request;
     return await this.asks.raise(
       {
         kind: 'permission',
-        title: `${ferret} wants the tool ${tool} in ${project.name}`,
-        why: `${ferret} says: ${why}`,
+        title:
+          update === undefined
+            ? `${ferret} wants the tool ${tool} in ${project.name}`
+            : `${ferret} wants to update ${tool} to ${update.approval.to.version ?? 'a newer version'} in ${project.name}`,
+        // The ask's page shows this and not the context, so what an Allow changes is said here, ahead of the ferret's words.
+        why: [
+          ...request.about,
+          '',
+          `${ferret} says:`,
+          ...why.split(/\r\n|[\r\n\u2028\u2029]/u).map(line => `> ${line}`),
+        ]
+          .join('\n')
+          .slice(0, MAX_WHY),
         context: ['Tool', ...request.about.map(line => `- ${line}`), '', `Project: ${project.name}`].join('\n'),
-        howToResolve: `Allow installs ${tool} in ${project.name}; ${ferret} can then use it with fy tool run ${tool} -- … (once any sign-in it needs is done) and has it on its path from its next start. Not now installs nothing.`,
+        howToResolve:
+          update === undefined
+            ? `Allow installs ${tool} in ${project.name}; ${ferret} can then use it with fy tool run ${tool} -- … (once any sign-in it needs is done) and has it on its path from its next start. Not now installs nothing.`
+            : `Allow updates ${tool} to ${update.approval.to.version ?? 'the newer version'} in ${project.name} only; fy tool undo ${tool} goes back. Not now changes nothing.`,
         about: { kind: 'ferret', ref: ferret },
         from: ferret,
         raisedBy: 'daemon',
@@ -84,6 +108,7 @@ export class AsksOpenNeeds implements OpenNeeds {
           tool: about.tool,
           ...(full.from === undefined ? {} : { ferret: full.from }),
           at: full.at,
+          ...(about.rev === undefined ? {} : { update: true as const }),
         });
       }
       if (held.next === null) break;

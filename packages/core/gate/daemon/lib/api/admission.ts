@@ -388,13 +388,13 @@ export class GateAdmission implements Admission {
       const until = standing.unlockedUntil;
       if (until === undefined || until <= this.deps.now())
         // R617: a locked member is 403 member_locked (a gone key was 401 above).
-        return refused(errorResponse(403, 'unlock this catalog with your passkey first', 'member_locked'));
+        return refused(errorResponse(403, 'unlock this registry with your passkey first', 'member_locked'));
     }
-    if (descriptor.catalog === 'path') {
-      const catalog = input.params.get('catalogId') ?? input.params.get('catalog');
-      // R617: a catalog this member was not given reads as absent.
-      if (catalog === undefined || !standing.catalogs.includes(catalog))
-        return refused(errorResponse(404, 'there is no such catalog', 'not_found'));
+    if (descriptor.registry === 'path') {
+      const registry = input.params.get('registryId') ?? input.params.get('registry');
+      // R617: a registry this member was not given reads as absent.
+      if (registry === undefined || !standing.registries.includes(registry))
+        return refused(errorResponse(404, 'there is no such registry', 'not_found'));
     }
     return {
       outcome: 'admitted',

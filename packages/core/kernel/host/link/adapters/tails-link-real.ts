@@ -1,13 +1,16 @@
 import { readFile, rename, writeFile } from 'node:fs/promises';
 import { homedir, hostname } from 'node:os';
+import { milliseconds } from '@ferretry/std';
 import pkg from '../../../package.json' with { type: 'json' };
 import { systemClock } from '../../adapters/clock.ts';
 import type { GeneratedHosted } from '../../generated-registry.ts';
 import { harnessTranscriptRoots, makePrivateFolder, releaseBuild } from '../../hosted/adapters/real.ts';
 import { WebCryptoSessionCrypto } from '../../session/adapters/web-crypto.ts';
 import { homeOf } from '../../settings.ts';
-import { runTailsLink, type TailsLinkFiles, type TailsLinkPorts } from '../lib/tails-link.ts';
-import { dialDirect, type DirectSocket } from './direct-carrier.ts';
+import { hostOffer } from '../lib/consent.ts';
+import { runTailsLink, tailsLinkFolder, type TailsLinkFiles, type TailsLinkPorts } from '../lib/tails-link.ts';
+import { consentPlaces, consentStore, hostLogins } from './consent-files.ts';
+import { dialDirect, dialRendezvous, type DirectSocket, RELAY_LINK_PING_MS } from './direct-carrier.ts';
 import { HostKeyFile } from './host-key-file.ts';
 
 /** A signal that asks this process to stop: the operator's ^C, or the service manager's stop. */
@@ -32,23 +35,40 @@ export const nodeFiles: TailsLinkFiles = {
   makeStateFolder: makePrivateFolder,
 };
 
+const openSocket = (address: string): DirectSocket => new WebSocket(address) as unknown as DirectSocket;
+
 /** The real socket, disk, clock and signals `fyd tails link` runs on. `args` are the words after `link`. */
 export function realTailsLinkPorts(args: readonly string[], registry: GeneratedHosted): TailsLinkPorts {
   const home = homeOf(process.env, homedir()).value;
+  const clock = systemClock();
   return {
     args,
     home,
     transcriptRoots: harnessTranscriptRoots(homedir(), home),
     machineName: hostname(),
     files: nodeFiles,
-    dial: (url, daemonId, signal) =>
-      dialDirect(url, daemonId, address => new WebSocket(address) as unknown as DirectSocket, signal),
+    dial: (url, daemonId, signal) => dialDirect(url, daemonId, openSocket, signal),
+    dialRelay: (url, daemonId, signal, ended) =>
+      dialRendezvous(url, daemonId, openSocket, {
+        signal,
+        ended,
+        keepalive: { after: (delayMs, run) => clock.after(milliseconds(delayMs), run), pingMs: RELAY_LINK_PING_MS },
+      }),
+    relayDirectory: registry.linkRelayDirectories?.[0]?.((address, init) => fetch(address, init)),
     crypto: new WebCryptoSessionCrypto(),
-    clock: systemClock(),
+    clock,
     say: line => void process.stderr.write(`fyd tails: ${line}\n`),
     programs: registry.hostedPrograms,
     halves: registry.tailHalves,
     build: releaseBuild(pkg.version),
+    offer: async daemonId =>
+      await hostOffer(
+        consentStore(tailsLinkFolder(home)),
+        consentPlaces(homedir(), home, process.env),
+        daemonId,
+        hostLogins(registry.tailHalves, homedir(), process.env),
+        line => void process.stderr.write(`fyd tails: ${line}\n`),
+      ),
     stopped: stopSignal,
   };
 }

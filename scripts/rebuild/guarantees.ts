@@ -46,7 +46,7 @@ export const PACKAGES = [
   'usage',
   'lessons',
   'voice',
-  'catalogs',
+  'registry',
   'mcp',
   'skills',
   'shells',
@@ -71,7 +71,7 @@ const WORDS: [RegExp, string][] = [
   [/\bAccounts\b/, 'accounts'],
   [/\bConversation\b/, 'conversation'],
   [/\bAgenda\b/, 'agenda'],
-  [/\bCatalogs\b/, 'catalogs'],
+  [/\bRegistry\b/, 'registry'],
   [/\bMCP\b/, 'mcp'],
   [/\bSkills\b/, 'skills'],
   [/\bVoice\b/, 'voice'],
@@ -84,7 +84,7 @@ const WORDS: [RegExp, string][] = [
 
 export function normaliseOwner(raw: string): { owner: string; with: string[]; workers: string[] } {
   const workers: string[] = [];
-  if (/link-store Worker/.test(raw)) workers.push('worker:catalogs-link-store');
+  if (/link-store Worker/.test(raw)) workers.push('worker:registries-link-store');
   else if (/relay Worker/.test(raw)) workers.push('worker:relay');
   const cleaned = raw; // the design counts "on the Kernel session layer" and "+ relay Worker" as a second named package (411 fixture rows)
   const hits: { at: number; ids: string[] }[] = [];
@@ -139,7 +139,7 @@ export const REMOVED_OWNER: Record<string, string> = {
   R180: 'connections',
   R181: 'connections',
   R191: 'connections',
-  R611: 'catalogs',
+  R611: 'registry',
 };
 
 /**
@@ -224,7 +224,7 @@ export const OWNER_OVERRIDE: Record<string, { owner: string; reason: string }> =
   R567: { owner: 'app-shell', reason: "enforced by the app's browser session client (packages/app/src/session)" },
   R568: { owner: 'app-shell', reason: "enforced by the app's browser session client (packages/app/src/session)" },
   R112: { owner: 'conversation', reason: "enforced by Conversation's send ledger (app/chat/send-ledger.ts)" },
-  S67: { owner: 'catalogs', reason: "the missing-secret judgement against a published fleet is Catalogs'" },
+  S67: { owner: 'registry', reason: "the missing-secret judgement against a published fleet is Registry'" },
   G161: {
     owner: 'ferrets',
     reason:
@@ -265,7 +265,7 @@ export const OWNER_OVERRIDE: Record<string, { owner: string; reason: string }> =
   R593: {
     owner: 'app-shell',
     reason:
-      "enforced by the app shell's member dial order (`memberWalk`, packages/app/src/connect/member.ts); Catalogs keeps the daemon half (a share link names no rendezvous for a loopback url)",
+      "enforced by the app shell's member dial order (`memberWalk`, packages/app/src/connect/member.ts); Registry keeps the daemon half (a share link names no rendezvous for a loopback url)",
   },
   R596: { owner: 'kernel', reason: 'enforced by the kernel session layer (`padJoinOutcome`)' },
   I161: {
@@ -344,9 +344,9 @@ export const OWNER_OVERRIDE: Record<string, { owner: string; reason: string }> =
       "the log and work searches are Conversation's (lead ruling, port-conversation r2 #8): it matches on scrubbed text and cuts every snippet from it; the Kernel logs and the Vault redaction stay co-owners",
   },
   G66: {
-    owner: 'catalogs',
+    owner: 'registry',
     reason:
-      "the download-link routes are Catalogs' (Gate R2 ruling): its handlers refuse a ferret every act but list and read (403 forbidden); Gate's descriptor check stays a co-owner",
+      "the download-link routes are Registry' (Gate R2 ruling): its handlers refuse a ferret every act but list and read (403 forbidden); Gate's descriptor check stays a co-owner",
   },
   G167: {
     owner: 'agenda',

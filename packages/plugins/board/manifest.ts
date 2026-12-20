@@ -174,6 +174,24 @@ export default definePlugin({
         audit: read,
         guard: taskText,
       }),
+      // Which tasks one agent builds on one branch: a reading, it writes nothing (`fy board units`).
+      route('GET /v1/board/work/units', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
+      // Which ready units merge together, in what order: a reading, it writes nothing (`fy board trains`).
+      route('GET /v1/board/work/trains', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: fleetUse,
+        noStore: true,
+        audit: read,
+        guard: taskText,
+      }),
       ...taskRoute('GET /v1/board/tasks', {
         minimum: 'operator',
         caller: 'any',
@@ -382,6 +400,16 @@ export default definePlugin({
       }),
       verb('board plan', {
         summary: 'what the scheduler would start, pause or leave waiting now; it changes nothing',
+        args: [],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('board units', {
+        summary: 'which tasks one agent builds on one branch (tasks sharing a file or a wait); it changes nothing',
+        args: [],
+        options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
+      }),
+      verb('board trains', {
+        summary: 'which ready units merge together in each train, and why a unit waits; it changes nothing',
         args: [],
         options: [{ flag: '--json', help: 'print the daemon response as JSON' }],
       }),

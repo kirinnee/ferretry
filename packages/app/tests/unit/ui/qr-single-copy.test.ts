@@ -4,8 +4,8 @@ import { fileURLToPath } from 'node:url';
 
 /**
  * S14 (m6, m5): ONE `qrcode-generator` in the lockfile graph, and ONE package that depends on it: `@ferretry/std`, whose
- * `qr` is the encoder every half draws a code with (the app halves through the shell's `localQr`, the Catalogs CLI's
- * terminal blocks directly, since a CLI half may not import the shell). Access, Onboarding and Catalogs hold no
+ * `qr` is the encoder every half draws a code with (the app halves through the shell's `localQr`, the Registry CLI's
+ * terminal blocks directly, since a CLI half may not import the shell). Access, Onboarding and Registry hold no
  * dependency or encoder of their own, so the workspace has one copy.
  */
 
@@ -25,10 +25,10 @@ describe('S14 one qrcode-generator', () => {
     expect(new Set(resolved).size).toBe(1);
   });
 
-  it('m5 only the shared package depends on it: the shell, Access, Onboarding and Catalogs draw with its one encoder', () => {
+  it('m5 only the shared package depends on it: the shell, Access, Onboarding and Registry draw with its one encoder', () => {
     expect(dependsOn('packages/std/package.json')).toBe(true);
     expect(dependsOn('packages/app/package.json')).toBe(false);
-    for (const plugin of ['catalogs', 'onboarding', 'access', 'connections', 'runtimes'])
+    for (const plugin of ['registry', 'onboarding', 'access', 'connections', 'runtimes'])
       expect(dependsOn(`packages/plugins/${plugin}/package.json`)).toBe(false);
   });
 

@@ -7,9 +7,25 @@ import { wardenHost } from './host.ts';
 
 const REVIVE_ON = { enabled: true, revive: { enabled: true }, mayActAlone: { resume: true } };
 
+function seedLaunch(ferrets: Awaited<ReturnType<typeof wardenHost>>['ferrets']): void {
+  ferrets.setBootId('current-boot');
+  ferrets.setCauses(ferretId('f1'), {
+    kind: 'read',
+    causes: [
+      {
+        at: T0,
+        act: 'start',
+        actor: { kind: 'owner' },
+        bootId: 'current-boot',
+      },
+    ],
+  });
+}
+
 /** One auto helper of an idle lead that stopped for `cause`, and the resumes one sweep spent on it. */
 async function resumesAfter(cause: FerretEndCause | undefined, config: unknown = REVIVE_ON) {
   const { host, ferrets, clock } = await wardenHost({ config });
+  seedLaunch(ferrets);
   ferrets.add({ id: ferretId('lead'), mode: 'auto', state: 'idle', stateAt: T0 });
   ferrets.add({
     id: ferretId('f1'),
@@ -67,6 +83,7 @@ describe('auto-revive when Conversation cannot type the notice (its send refuses
   test('a self-crashing ferret whose notice is refused is revived each time its wait is up, not once ever', async () => {
     // Arrange
     const { host, ferrets, conversation, clock } = await wardenHost({ config: REVIVE_ON });
+    seedLaunch(ferrets);
     (conversation as { send: unknown }).send = sendRefuses;
     ferrets.add({ id: ferretId('lead'), mode: 'auto', state: 'idle', stateAt: T0 });
     const died = (at: number) =>
@@ -106,6 +123,7 @@ describe('auto-revive when Conversation cannot type the notice (its send refuses
   test('a death five seconds old after a refused-notice revive waits its 20 s backoff', async () => {
     // Arrange
     const { host, ferrets, conversation, clock } = await wardenHost({ config: REVIVE_ON });
+    seedLaunch(ferrets);
     (conversation as { send: unknown }).send = sendRefuses;
     ferrets.add({ id: ferretId('lead'), mode: 'auto', state: 'idle', stateAt: T0 });
     const died = (at: number) =>

@@ -23,6 +23,8 @@ export type LinkCarrierName = 'direct' | 'relay';
 export interface LinkDial {
   readonly carrier: LinkCarrierName;
   dial(signal?: AbortSignal): Promise<ClientCarrier | undefined>;
+  /** Why the last dial offered nothing, as a sentence for the person; absent when there is nothing more to say. */
+  why?(): string | undefined;
 }
 
 export interface Backoff {
@@ -132,7 +134,13 @@ export class HostLink {
       const linked = await this.tryDial(dial, generation);
       if (linked) return;
     }
-    if (this.live(generation)) this.wait('no way to reach the daemon is open right now', generation);
+    if (this.live(generation)) this.wait(this.unreachable(), generation);
+  }
+
+  private unreachable(): string {
+    const reasons = this.options.dials.flatMap(dial => dial.why?.() ?? []);
+    const said = 'no way to reach the daemon is open right now';
+    return reasons.length === 0 ? said : `${said}: ${reasons.join('; ')}`;
   }
 
   /** One carrier: dial, handshake, prove, open. `true` once linked; a failure of any step is "try the next". */
