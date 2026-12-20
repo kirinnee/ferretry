@@ -17,7 +17,6 @@ const WorkJoinWaitSchema = z.strictObject({
   on: CardIdSchema,
   reason: z.enum(['dependency', 'file']),
 });
-export type WorkJoinWait = z.infer<typeof WorkJoinWaitSchema>;
 
 const WorkJoinClashSchema = z.strictObject({
   task: CardIdSchema,

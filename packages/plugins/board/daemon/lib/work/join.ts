@@ -21,7 +21,7 @@ export interface JoinBoard {
   readonly unitIds: ReadonlySet<TaskId>;
   readonly unreadable: readonly TaskId[];
 }
-export interface JoinProjection {
+interface JoinProjection {
   readonly unreadable: readonly TaskId[];
   readonly positions: ReadonlyMap<string, { readonly url: string; readonly train: string }>;
 }

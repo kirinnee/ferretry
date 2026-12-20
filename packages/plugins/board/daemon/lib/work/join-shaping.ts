@@ -17,7 +17,7 @@ import { isEligible, unitTasksOf } from './units.ts';
 export const joinFinished = (task: Task, board: JoinBoard): boolean =>
   childFinished(task, taskCategory(task, board.laneSets) === 'closed');
 
-export const joinHolds = (task: Task, board: JoinBoard) => {
+const joinHolds = (task: Task, board: JoinBoard) => {
   const fanned = task.work?.discovery?.outcome;
   const ids = fanned?.outcome === 'fanned-out' ? fanned.children : [];
   return holdsOf(
