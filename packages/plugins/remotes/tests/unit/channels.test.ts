@@ -340,3 +340,26 @@ test('a late refusal ends the tracked process, and a failed tracking callback se
   ).toMatchObject({ ok: false });
   expect(worker.heard).toHaveLength(count);
 });
+
+test('late output from a retired browser cannot end another browser on the same worker', async () => {
+  // Arrange: the retired reader has gone, but its process still owes a real exit.
+  const { hub, worker } = rig();
+  const first = hub.open('mac-mini', 'browser', LAUNCH);
+  worker.say({ t: 'opened', ch: 1 });
+  const retired = await first;
+  const second = hub.open('mac-mini', 'browser', LAUNCH);
+  worker.say({ t: 'opened', ch: 2 });
+  const active = await second;
+  if (!retired.ok || !active.ok) throw new Error('fixture channels did not open');
+  await retired.process.output.cancel();
+  // Act
+  retired.process.close();
+  worker.say({ t: 'data', ch: 1, text: 'late output while stopping' });
+  worker.say({ t: 'ended', ch: 1, code: 0 });
+  worker.say({ t: 'data', ch: 2, text: 'still running' });
+  worker.say({ t: 'ended', ch: 2, code: 0 });
+  // Assert
+  expect(worker.ended).toEqual([]);
+  expect(await read(active.process.output)).toBe('still running');
+  expect((await retired.process.ended).code).toBe(0);
+});

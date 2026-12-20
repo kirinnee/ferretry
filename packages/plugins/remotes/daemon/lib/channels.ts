@@ -196,7 +196,7 @@ class LinkChannels {
         const live = this.#live.get(ch);
         if (live !== undefined && !live.closing) {
           live.closing = true;
-          if (this.#pending.has(ch)) live.discard = true;
+          live.discard = true;
           this.#frames.send({ t: 'close', ch });
         }
       },
