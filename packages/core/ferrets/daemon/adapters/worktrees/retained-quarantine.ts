@@ -92,7 +92,12 @@ export class RetainedQuarantine {
     }
   }
 
-  async purge(entry: ManagedWorktree, check: () => Promise<void>, record: RecordRemovalIdentity): Promise<void> {
+  async purge(
+    entry: ManagedWorktree,
+    check: () => Promise<void>,
+    record: RecordRemovalIdentity,
+    cooperate?: () => Promise<void>,
+  ): Promise<void> {
     const expected = entry.trash!.identity;
     if ((await this.files.type(entry.path)) !== 'missing') return refuse();
     // A completed metadata cleanup can be confirmed without reopening anything that disappeared.
@@ -109,10 +114,18 @@ export class RetainedQuarantine {
     if (expected.checkoutRemoved && (await this.files.type(quarantinePath(entry))) !== 'missing') return refuse();
     let looked = false;
     let idleAt: number | undefined;
+    let chunkAt = this.monotonic.elapsedMs(),
+      entries = 0;
     const guarded: WorktreeFileSystem = {
       ...this.files,
       removeTree: async (target, identity, veto) =>
         await this.files.removeTree(target, identity, async () => {
+          // Keep the descriptor walk alive: restarting it can lose the ignore files already unlinked.
+          if (looked && cooperate !== undefined && (++entries >= 256 || this.monotonic.elapsedMs() - chunkAt >= 250)) {
+            await cooperate();
+            entries = 0;
+            chunkAt = this.monotonic.elapsedMs();
+          }
           await check();
           if ((await this.files.type(entry.path)) !== 'missing') return refuse();
           if (!looked) {

@@ -827,3 +827,70 @@ test('purge samples occupancy once per monotonic second while every delete veto 
   expect(f.terminalSamples).toEqual([0, 1000, 2000]);
   expect(f.row().removedAt).toBeString();
 });
+
+test.each(['entries', 'elapsed'] as const)(
+  'a purge hands off its queue by %s without restarting the native walk',
+  async kind => {
+    let elapsed = 0;
+    const f = await fixture({ elapsedMs: () => elapsed });
+    await f.trash();
+    f.clock.advance(7 * 86400000);
+    const held = quarantinePath(f.row()),
+      remove = f.io.fileSystem.removeTree;
+    let other: Promise<unknown> | undefined,
+      ran = false,
+      walks = 0;
+    f.io.fileSystem.removeTree = async (...args) => {
+      if (args[0] === held) {
+        walks++;
+        await args[2]?.();
+        other = f.built.service.list().then(() => {
+          ran = true;
+        });
+        expect(ran).toBe(false);
+        if (kind === 'elapsed') elapsed = 250;
+        for (let i = 0; i < 256; i++) await args[2]?.();
+        expect(ran).toBe(true);
+        expect(f.row().trash!.phase).toBe('purging');
+      }
+      return await remove(...args);
+    };
+    await f.built.trash!.purge();
+    await other;
+    expect(f.kept).toEqual([]);
+    expect(walks).toBe(1);
+    expect(f.row().removedAt).toBeString();
+  },
+);
+
+test('after a purge queue handoff the registry is rechecked before the next unlink', async () => {
+  let elapsed = 0;
+  const f = await fixture({ elapsedMs: () => elapsed });
+  await f.trash();
+  f.clock.advance(7 * 86400000);
+  const held = quarantinePath(f.row()),
+    remove = f.io.fileSystem.removeTree;
+  let other: Promise<unknown> | undefined;
+  f.io.fileSystem.removeTree = async (...args) => {
+    if (args[0] === held) {
+      await args[2]?.();
+      other = f.built.service.runExclusive(async () => {
+        const state = await f.state.port([WorktreesFile]).read(WorktreesFile);
+        expect(state.ok).toBe(true);
+        if (state.ok && state.value)
+          await f.state.port([WorktreesFile]).write(WorktreesFile, {
+            ...state.value,
+            worktrees: state.value.worktrees.map(row => ({ ...row, ownershipToken: 'replaced' })),
+          });
+      });
+      elapsed = 250;
+      await args[2]?.();
+      throw new Error('registry change did not refuse');
+    }
+    return await remove(...args);
+  };
+  await f.built.trash!.purge();
+  await other;
+  expect(f.kept.at(-1)).toContain('registry row changed');
+  expect(await f.io.fileSystem.type(held)).toBe('directory');
+});

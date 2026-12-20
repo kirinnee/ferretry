@@ -10,6 +10,7 @@ import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/c
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, type TestHost } from '@ferretry/kernel/testing';
+import type { RootHandle } from '@ferretry/kernel/contract';
 import { createStatePort, createNodeHostFs, type HostStatePort } from '../../../../../kernel/host/state/index.ts';
 import {
   AGENT_ORIGIN,
@@ -50,9 +51,34 @@ let measuring = false,
   tagged = false,
   queueAt = 0,
   enteredAt = 0,
+  otherFinishedAt = 0,
+  firstDeleteAt = 0,
   startedAt = 0,
   vetoes = 0;
 let queued: ReturnType<BuiltWorktrees['service']['create']> | undefined;
+const timings = new Map<string, { calls: number; ms: number }>();
+function timed<A extends unknown[], R>(name: string, act: (...args: A) => Promise<R>): (...args: A) => Promise<R> {
+  return async (...args) => {
+    if (!measuring) return await act(...args);
+    const start = performance.now();
+    try {
+      return await act(...args);
+    } finally {
+      const count = timings.get(name) ?? { calls: 0, ms: 0 };
+      count.calls++;
+      count.ms += performance.now() - start;
+      timings.set(name, count);
+    }
+  };
+}
+function observedRoot(name: string, root: RootHandle): RootHandle {
+  return {
+    ...root,
+    lstat: timed(`${name}:lstat`, root.lstat.bind(root)),
+    readText: timed(`${name}:readText`, root.readText.bind(root)),
+    fileIdentity: timed(`${name}:fileIdentity`, root.fileIdentity.bind(root)),
+  };
+}
 const register = worktreesFeature.register;
 worktreesFeature.register = ctx => {
   const contribution = register(ctx);
@@ -62,11 +88,23 @@ worktreesFeature.register = ctx => {
   });
   service = ctx.late.worktrees!.service;
   const exclusive = service.runExclusive.bind(service);
-  service.runExclusive = <T>(act: () => Promise<T>): Promise<T> => {
+  service.runExclusive = <T>(act: (cooperate?: () => Promise<void>) => Promise<T>): Promise<T> => {
     const probe = tagged;
-    return exclusive(async () => {
+    return exclusive(async cooperate => {
       if (probe) enteredAt = performance.now();
-      return await act();
+      if (measuring && !probe && queued === undefined) {
+        queueAt = performance.now();
+        tagged = true;
+        queued = service!
+          .create({ sourcePath: world.repository.root, branch: 'during-purge', base: { kind: 'auto' } })
+          .then(value => {
+            otherFinishedAt = performance.now();
+            return value;
+          });
+        tagged = false;
+        console.log('worktree operation queued as the purge enters its lifecycle queue');
+      }
+      return await act(cooperate);
     });
   };
   return contribution;
@@ -81,11 +119,14 @@ const native: typeof ferrets = {
       fs: createNodeHostFs(),
       clock: ctx.kernel.clock,
     });
+    const measuredState = new Proxy(state, {
+      get: (target, key) => (key === 'read' ? timed('state:read', target.read.bind(target)) : Reflect.get(target, key)),
+    });
     return ferrets.build!({
       ...ctx,
       kernel: {
         ...ctx.kernel,
-        state,
+        state: measuredState,
         spawn: world.spawn,
         hostFacts: nodeHostFacts({ platform: process.platform }),
         roots: {
@@ -94,16 +135,18 @@ const native: typeof ferrets = {
             const root = ['work', 'worktrees', 'imports'].includes(name)
               ? world.roots.root(name, scope)
               : ctx.kernel.roots.root(name, scope);
-            if (name !== 'worktrees') return root;
+            const observed = observedRoot(name, root);
+            if (name !== 'worktrees') return observed;
             return {
-              ...root,
+              ...observed,
               remove: async (at, options) =>
                 await root.remove(at, {
                   ...options,
-                  beforeDelete: async () => {
+                  beforeDelete: timed('delete:veto', async () => {
                     await options?.beforeDelete?.();
                     if (measuring && at.includes('.fy-remove-')) {
                       vetoes++;
+                      if (vetoes === 1) firstDeleteAt = performance.now();
                       if (vetoes % 5000 === 0)
                         console.log(
                           JSON.stringify({
@@ -113,18 +156,7 @@ const native: typeof ferrets = {
                           }),
                         );
                     }
-                    if (measuring && queued === undefined && at.includes('.fy-remove-')) {
-                      queueAt = performance.now();
-                      tagged = true;
-                      queued = service!.create({
-                        sourcePath: world.repository.root,
-                        branch: 'during-purge',
-                        base: { kind: 'auto' },
-                      });
-                      tagged = false;
-                      console.log('worktree operation queued after the first delete veto');
-                    }
-                  },
+                  }),
                 }),
             };
           },
@@ -275,7 +307,6 @@ try {
   const endedAt = performance.now();
   assert(queued !== undefined);
   await queued;
-  const responseAt = performance.now();
   assert.equal(await world.io!.fileSystem.type(quarantinePath(row)), 'missing');
   const complete = await state!.read(WorktreesFile);
   assert(
@@ -291,7 +322,9 @@ try {
       vetoes,
       purgeMs: endedAt - startedAt,
       queueWaitMs: enteredAt - queueAt,
-      otherCreateMs: responseAt - queueAt,
+      otherCreateMs: otherFinishedAt - queueAt,
+      firstDeleteMs: firstDeleteAt - startedAt,
+      timings: Object.fromEntries(timings),
     }),
   );
 } finally {
