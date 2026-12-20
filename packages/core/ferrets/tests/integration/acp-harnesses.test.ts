@@ -10,7 +10,7 @@ import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
 import { FakeVault } from '@ferretry/core-vault/contract/testing';
 import { randomUUID } from 'node:crypto';
-import { FerretsPort, Runners, type Runner } from '../../contract/index.ts';
+import { FerretHistoryFiles, FerretsPort, Runners, type Runner } from '../../contract/index.ts';
 import { FakeHarness, FakeRunner } from '../../contract/testing/index.ts';
 import ferrets from '../../daemon/index.ts';
 
@@ -155,10 +155,28 @@ test('the real Ferrets daemon starts and records an ACP entry through the static
     expect(started.status).toBe(201);
     expect(rawRunner.starts).toBe(1);
     const id = started.json<{ id: string }>().id;
-    const record = await host.request('GET', `/v1/ferrets/${id}`);
-    expect(record.json<{ harness: string }>().harness).toBe('acp:example');
     approved = false;
     expect(host.provided(FerretsPort).harnesses()).toEqual([]);
+    const record = await host.request('GET', `/v1/ferrets/${id}`);
+    expect(record.status).toBe(200);
+    expect(record.json<{ harness: string }>().harness).toBe('acp:example');
+    await host.request('POST', `/v1/ferrets/${id}/signal`, { body: { kind: 'waiting', condition: 'CI' } });
+    const restart = await host.request('POST', '/v1/restarts', {
+      body: { scope: 'ids', ids: [id] },
+    });
+    expect(restart.status).toBe(200);
+    expect(restart.json()).toMatchObject({
+      restarted: [],
+      queued: [{ id, reason: 'blocked' }],
+      failed: [],
+    });
+    const history = (host.state('ferrets').raw(FerretHistoryFiles, id) as string)
+      .split('\n')
+      .filter(line => line !== '')
+      .map(line => JSON.parse(line) as { type: string; data: { reason?: string } });
+    expect(history.find(event => event.type === 'session.restart_blocked')?.data.reason).toBe(
+      'Agent acp:example is no longer available, so this ferret cannot restart.',
+    );
     const refused = await host.request('POST', '/v1/ferrets', {
       headers: { 'x-fy-request-id': randomUUID() },
       body: { name: 'revoked', folder: '/work/other', harness: 'acp:example' },

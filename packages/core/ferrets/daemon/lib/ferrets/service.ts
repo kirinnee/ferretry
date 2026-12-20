@@ -1524,7 +1524,11 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve'> {
     );
     if (!account.ok) return account;
     const record = account.value === undefined ? found : withLogin(found, account.value.login);
-    if (this.ports.harness(record.harness) === undefined) return failed('harness_unavailable', ` is off`);
+    if (this.ports.harness(record.harness) === undefined)
+      return failed(
+        'harness_unavailable',
+        `Agent ${record.harness} is no longer available, so this ferret cannot restart.`,
+      );
     if (this.ports.runner(ferret) === undefined) return failed('runner_unavailable', 'no runner plugin is on');
     return await this.loginUsable(record);
   }
