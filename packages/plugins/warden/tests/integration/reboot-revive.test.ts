@@ -1,3 +1,4 @@
+import { StateBootRecovery } from '../../daemon/adapters/boot-recovery.ts';
 import { describe, expect, test } from 'bun:test';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
@@ -49,6 +50,12 @@ function world(
             read: async (work: (scope: { text(value: string): string }) => unknown) => await work({ text: redact }),
           },
         } as unknown as KernelPorts);
+  const seed = new StateBootRecovery(fake.kernel.state).take(
+    { ask: 'runtime', ferret: ferretId('dead'), harness: 'claude-code', runtime: 'work-wrapper' },
+    true,
+    new Date(NOW).toISOString(),
+    'boot-2',
+  );
   const mount = () =>
     createWardenSubsystem({
       kernel,
@@ -74,13 +81,17 @@ function world(
         },
       }),
     });
-  return { ...fake, ferrets, asks, store, conversation, mount };
+  return { ...fake, ferrets, asks, store, conversation, mount, seed };
 }
 
 describe('reboot revival through the Warden subsystem', () => {
   test('should revive only a proven prior live launch and never double revive on another daemon restart', async () => {
     const w = world();
+    await w.seed;
+    await w.seed;
     await w.mount().run(false);
+    await w.seed;
+    await w.seed;
     await w.mount().run(false);
     expect(w.ferrets.resumes.map(row => row.ferret)).toEqual([ferretId('dead')]);
     expect(w.ferrets.resumes[0]?.message).toContain('the machine restarted');
@@ -93,6 +104,8 @@ describe('reboot revival through the Warden subsystem', () => {
   ] satisfies CauseActor[])
     test(`should preserve a last stop by ${JSON.stringify(actor)}`, async () => {
       const w = world({ evidence: { kind: 'read', causes: [launch, { ...launch, act: 'stop', actor }] } });
+      await w.seed;
+      await w.seed;
       await w.mount().run(false);
       expect(w.ferrets.resumes).toEqual([]);
     });
@@ -104,6 +117,8 @@ describe('reboot revival through the Warden subsystem', () => {
   ] satisfies FerretCausesRead[])
     test(`should refuse ${evidence.kind} evidence through FerretsApi`, async () => {
       const w = world({ evidence });
+      await w.seed;
+      await w.seed;
       await w.mount().run(false);
       expect(w.ferrets.resumes).toEqual([]);
     });
@@ -111,12 +126,16 @@ describe('reboot revival through the Warden subsystem', () => {
   for (const budget of ['over', 'unreadable'] as const)
     test(`should refuse a ${budget} spend cap before starting anything`, async () => {
       const w = world({ budget });
+      await w.seed;
+      await w.seed;
       await w.mount().run(false);
       expect(w.ferrets.resumes).toEqual([]);
     });
 
   test('should refuse while a person holds the ferret', async () => {
     const w = world({ held: true });
+    await w.seed;
+    await w.seed;
     await w.mount().run(false);
     expect(w.ferrets.resumes).toEqual([]);
   });
@@ -136,6 +155,8 @@ describe('reboot revival through the Warden subsystem', () => {
           },
           { requestId: 'move-pending' },
         );
+      await w.seed;
+      await w.seed;
       await w.mount().run(false);
       expect(w.ferrets.resumes).toEqual([]);
       const open = await w.asks.find({ in: 'ferret:dead', state: ['open'] });
@@ -159,7 +180,11 @@ const prior = [call('prior', 'read', 'Read'), result('prior')];
 describe('the command cut off by a reboot, through the real pending-call reader', () => {
   test('should tell only the revived ferret the masked command, with an instruction to check its effects', async () => {
     const w = world({ redact: text => text.replaceAll('canary-value', '[masked]') });
-    w.conversation.setEvents(ferretId('dead'), [...prior, call('build', 'build --token canary-value')]);
+    w.conversation.setEvents(ferretId('dead'), [
+      ...prior,
+      call('build', 'build --token canary-value\nprintf private-script-body'),
+    ]);
+    await w.seed;
     await w.mount().run(false);
     const message = w.ferrets.resumes[0]?.message;
     expect(message).toContain('A shell call to build was open');
@@ -177,10 +202,19 @@ describe('the command cut off by a reboot, through the real pending-call reader'
     [...prior, call('done', 'build'), result('done')],
     [...prior, call('read', 'read', 'Read')],
     [...prior, call('blank', '  ')],
+    [
+      ...prior,
+      {
+        kind: 'tool-call',
+        role: 'assistant',
+        call: { id: 'codex', name: 'Bash', input: { command: 'build private-codex-argument' } },
+      } satisfies TranscriptEvent,
+    ],
   ])
     test('should say nothing when no open shell command is proved: ' + JSON.stringify(events.at(-1)), async () => {
       const w = world();
       w.conversation.setEvents(ferretId('dead'), events);
+      await w.seed;
       await w.mount().run(false);
       expect(w.ferrets.resumes).toHaveLength(1);
       expect(w.ferrets.resumes[0]?.message).not.toContain('cut off');
@@ -194,6 +228,7 @@ describe('the command cut off by a reboot, through the real pending-call reader'
       },
     });
     w.conversation.setEvents(ferretId('dead'), [...prior, call('build', 'build canary-value')]);
+    await w.seed;
     await w.mount().run(false);
     expect(w.ferrets.resumes).toHaveLength(1);
     expect(w.ferrets.resumes[0]?.message).not.toContain('canary-value');
@@ -206,7 +241,44 @@ describe('the command cut off by a reboot, through the real pending-call reader'
       w.ferrets.setCauses(ferretId('dead'), { kind: 'read', causes: [{ ...launch, act: 'stop' }] });
       return { toolUseId: 'build', tool: 'Bash', input: { command: 'build' } };
     };
+    await w.seed;
     await w.mount().run(false);
     expect(w.ferrets.resumes).toEqual([]);
   });
+});
+
+test('a spend hold survives a daemon restart and releases after the short candidate window', async () => {
+  const options: { budget?: 'over' | 'unreadable' } = { budget: 'over' };
+  const w = world(options);
+  await w.seed;
+  await w.mount().run(false);
+  expect(w.ferrets.resumes).toHaveLength(0);
+  options.budget = undefined;
+  await w.clock.advance(3_600_000);
+  await w.mount().run(false);
+  await w.mount().run(false);
+  expect(w.ferrets.resumes).toHaveLength(1);
+});
+
+test('a stopped lead sends the reboot refusal to the next live lead, once across another daemon restart', async () => {
+  const w = world({ budget: 'over' });
+  await w.seed;
+  w.ferrets.add({ id: ferretId('top'), mode: 'auto', state: 'working' });
+  w.ferrets.add({ id: ferretId('boss'), parent: ferretId('top'), mode: 'auto', state: 'stopped' });
+  w.ferrets.add({
+    id: ferretId('dead'),
+    parent: ferretId('boss'),
+    mode: 'auto',
+    runtime: 'work-wrapper',
+    state: 'stopped',
+    stateAt: at,
+    cause: { kind: 'terminal_gone' },
+  });
+  await w.mount().run(false);
+  await Bun.sleep(20);
+  await w.mount().run(false);
+  await Bun.sleep(20);
+  expect((await w.conversation.sends(ferretId('boss'))).sends).toHaveLength(0);
+  expect((await w.conversation.sends(ferretId('top'))).sends).toHaveLength(1);
+  expect(w.ferrets.resumes).toHaveLength(0);
 });

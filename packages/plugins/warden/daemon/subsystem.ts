@@ -1,4 +1,7 @@
 import { readCutProgram } from './cut-command.ts';
+import { StateBootRecovery } from './adapters/boot-recovery.ts';
+import type { AutoResumeDecideInput } from '@ferretry/core-ferrets/contract';
+import type { HookDecision } from '@ferretry/kernel/contract';
 import { recordCommittedDeclines } from './lib/lead-answer-feed.ts';
 import { StateLeadAnswerCursor } from './adapters/state-store.ts';
 import { posix } from 'node:path';
@@ -161,6 +164,7 @@ export interface WardenSubsystem {
    * A scope narrows the ROWS of every list before its cut (see `WardenReadScope`). What a ferret is TOLD of the answer
    * is `ferretWardenView`'s, applied by the route: a scoped answer is never served as it is.
    */
+  takeBootRecovery(input: AutoResumeDecideInput): Promise<HookDecision>;
   status(scope?: WardenReadScope): Promise<WardenStatusView>;
   verdicts(scope?: WardenReadScope): Promise<readonly WardenVerdict[]>;
   /** One report's text: the owner's and a person's. The route never asks for it on a ferret's behalf. */
@@ -225,6 +229,13 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     return await maskedSummary(kernel.redaction, summary);
   });
   const configStore = new ConfigWardenConfigStore(kernel.config);
+  const bootRecovery = new StateBootRecovery(kernel.state);
+  let bootId: string | undefined;
+  void Promise.resolve(ferrets.bootId?.())
+    .then(id => {
+      bootId = id;
+    })
+    .catch(() => undefined);
   /** Every settings answer says whether `warden.yaml` names the Jev key: a fact about a reference, never the key. */
   const naming = <View extends object>(view: View): View & { readonly jevKey: 'named' | 'not_named' } => ({
     ...view,
@@ -373,6 +384,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       bootId: async () => await ferrets.bootId?.(),
       causes: async id => (await ferrets.causes?.(id as FerretId)) ?? { kind: 'unavailable' },
     },
+    recovery: bootRecovery,
+    startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true,
     // Spend cap first: a login past its budget starts nothing new, said before anything is started.
     spendHeld: async login => spendHeldReason(await facts.facts(), login),
     cutCommand: async id => await readCutProgram(conversation, kernel, id),
@@ -937,6 +950,15 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
   });
 
   return {
+    takeBootRecovery: async input => {
+      const { config } = parseStoredWardenConfig(await configStore.read());
+      return await bootRecovery.take(
+        input,
+        config.enabled && config.revive.enabled && config.mayActAlone.resume,
+        nowIso(),
+        bootId,
+      );
+    },
     status: async scope => {
       const due = loop.nextDueAtMs();
       return await service.status(due === undefined ? undefined : isoFromMs(due), scope);

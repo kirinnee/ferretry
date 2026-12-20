@@ -1,26 +1,8 @@
-/**
- * Did the machine's restart kill this ferret? (design: lifecycle "Machine restarted".)
- *
- * Every start, stop and revive of a ferret writes its cause before it happens, carrying the machine's boot id
- * (`core/ferrets` causes). A ferret whose LATEST cause is a start or a revive written under another boot id than the one now
- * was running when the machine went down, and nobody stopped it: the reboot killed it, and the Warden brings it back
- * (`revive.ts`, cause `reboot`, spend cap first, small batches, leads first).
- *
- * Everything else stays as it is: a ferret whose latest cause is a STOP (yours, a lead's, the Warden's: a stop with a cause)
- * is never read as killed, a ferret last started under THIS boot died of something else, and a boot id that is unknown (now, or
- * when the line was written) proves nothing. Unknown or damaged evidence leaves the ferret stopped.
- *
- * A ferret's cause record is a decision input, so it is read as one of FOUR things (`RebootRead`, Ferrets' own answer): a clean read,
- * a damaged one (some lines did not check, so the missing one could be somebody's stop), no file, or not readable at all. Only a
- * clean read is judged; anything else means the Warden does NOT revive the ferret by itself ({@link judgeCauses}), and says why.
- *
- * Pure: no IO, no clock, no globals.
- */
-
 /** What a cause line is read for: a structural slice of the Ferrets cause record, so Warden imports no core type for it. */
 export interface RebootCauseLine {
   readonly act: string;
   readonly bootId: string;
+  readonly at?: string;
 }
 
 /** What Ferrets answered when asked for a ferret's causes (a structural slice of its `FerretCausesRead`). */
@@ -30,14 +12,14 @@ export type RebootRead =
   | { readonly kind: 'absent' }
   | { readonly kind: 'unavailable' };
 
-/** What the cause record says of a death: the restart did it, it is an ordinary death, or the record cannot be trusted to say. */
+/** The launch boot, or evidence that cannot authorize a start. A prior boot proves no death. */
 export type CauseJudgement =
-  | { readonly kind: 'reboot' }
+  | { readonly kind: 'previous_boot' }
   | { readonly kind: 'ordinary' }
   | { readonly kind: 'held'; readonly why: string };
 
 /**
- * Judges a ferret's death from its cause record. A clean read is told apart as `reboot` or `ordinary` ({@link killedByReboot}).
+ * Judges a ferret's death from its cause record. A clean read is told apart as `reboot` or `ordinary` (a different boot is never proof of a reboot death).
  * Anything but a clean read is held, with a sentence for the lead: whether somebody stopped the ferret cannot be told, so
  * the Warden leaves it alone.
  */
@@ -51,7 +33,7 @@ export function judgeCauses(read: RebootRead, bootNow: string | undefined): Caus
         return { kind: 'held', why: 'its last recorded act is unknown' };
       if (!knownBoot(bootNow) || !knownBoot(last.bootId))
         return { kind: 'held', why: 'its boot id is unknown, so the machine restart cannot be proved' };
-      return { kind: last.bootId !== bootNow ? 'reboot' : 'ordinary' };
+      return { kind: last.bootId !== bootNow ? 'previous_boot' : 'ordinary' };
     }
     case 'damaged':
       return {
@@ -68,16 +50,3 @@ export function judgeCauses(read: RebootRead, bootNow: string | undefined): Caus
 /** What a cause line carries when the host could not say its boot id (`UNKNOWN_BOOT_ID` in core/ferrets). */
 export const UNKNOWN_BOOT = 'unknown';
 const knownBoot = (id: string | undefined): boolean => id !== undefined && id !== '' && id !== UNKNOWN_BOOT;
-
-/** The causes a reboot can kill: the ones that read as "the terminal vanished" or "a signal killed it", never a crash of its own. */
-export function mayBeReboot(kind: string): boolean {
-  return kind === 'terminal_gone' || kind === 'tmux_crashed' || kind === 'signal';
-}
-
-/**
- * Whether the ferret's record says a restart killed it: its latest cause is a start or a revive, written under a boot id that is
- * not `bootNow`. `causes` run oldest first (as Ferrets answers them).
- */
-export function killedByReboot(causes: readonly RebootCauseLine[], bootNow: string | undefined): boolean {
-  return judgeCauses({ kind: 'read', causes }, bootNow).kind === 'reboot';
-}

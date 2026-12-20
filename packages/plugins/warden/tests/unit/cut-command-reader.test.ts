@@ -20,7 +20,7 @@ test('a program name never includes arguments, scripts, paths or substitutions',
 
 test('the optional pending-tool read times out and releases a wave even if it never settles', async () => {
   const { kernel, clock } = fakeKernel();
-  const read = readCutProgram({ pendingToolUse: async () => await new Promise(() => {}) }, kernel, 'dead');
+  const read = readCutProgram({ pendingToolUse: async () => await new Promise<never>(() => {}) }, kernel, 'dead');
   await clock.advance(CUT_COMMAND_READ_MS);
   expect(await read).toBeUndefined();
 });

@@ -20,6 +20,7 @@ import {
 } from '../contract/ports.ts';
 import { scanJsonlWindow } from '../host/state/jsonl-scan.ts';
 import { checkedJsonlBytes } from '../host/state/checked-records.ts';
+import { damageOf } from '../host/state/format.ts';
 
 /** Thrown by the write that `crashAfterNextWrite()` armed: the write landed, then the process "died". */
 export class SimulatedCrash extends Error {
@@ -394,7 +395,11 @@ function memoryStatePort(folder: MemoryStateFolder, declared: readonly StateFile
     },
     async checkedRecords(file, options) {
       guard(file);
-      const text = folder.files.get(pathOf(file, options.name));
+      const path = pathOf(file, options.name);
+      const text = folder.files.get(path);
+      // As the host: a link or a folder where the log should be is a fault, never an absent log.
+      if (file.store === 'jsonl' && text === undefined && (folder.symlinks.has(path) || directory(path)))
+        return err(damageOf(file.path, 'io', 'not a regular file'));
       return checkedJsonlBytes(
         file,
         file.path,
