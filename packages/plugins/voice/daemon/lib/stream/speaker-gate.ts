@@ -18,7 +18,7 @@ import {
 import { type Claim, DroppedTurns, type DroppedWindow } from '../speaker/dropped.ts';
 import { HeldShort, SHORT_HOLD } from '../speaker/held-short.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
-import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
+import { callerEndMs, disowned, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
 import { type StopSpan, stopCount, stopSpansOf, tiedToCaller } from '../speaker/stop-spans.ts';
 import { callerStretch, TurnAudio } from '../speaker/stretch.ts';
 import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
@@ -102,7 +102,7 @@ export class SpeakerGate {
   private timedStops: readonly StopSpan[] = [];
   /** A stop only the spotter heard, placed in the open turn's audio: a window of the caller must cover it to vouch. */
   private spot: StopSpan | undefined;
-  /** The caller's vouched stop word inside another voice's open turn, seen (`tie`): the work stops then, not at the turn's end. */
+  /** The caller's vouched stop word inside another voice's open turn, seen in `tie`: the work stops then (once), kept turn or not. */
   private readonly seen = new StopSeen();
   /** What `mine` made of the turn that is ending, for `judge`. Absent when the embedder failed on it. */
   private reading: TurnReading | undefined;
@@ -236,7 +236,6 @@ export class SpeakerGate {
     const stops = this.spot === undefined ? this.stops : [...this.stops, this.spot];
     if (this.verdict?.turn === this.turn && this.verdict.verdict === 'other' && tiedToCaller(this.windows, stops))
       this.verdict = { turn: this.turn, verdict: 'me' };
-    // Her stop word, whole in a window of hers, inside another voice's turn: the work stops now (once), whether or not the turn is kept.
     const locked = this.reports && this.lock?.state === 'locked';
     if (locked && this.seen.check(this.turn, this.windows, this.stops, this.overReply, this.nearReply))
       this.stopped(this.turn);
@@ -534,7 +533,11 @@ export class SpeakerGate {
     this.parts.log.info('voice.stream.speaker', { stream: this.parts.streamId, answer: frame.answer, applied });
     // The voiceprint is gone: the machine says to give it a sentence (the page shows it, and speaks it when the voice is the phone's).
     const relearn = applied && frame.answer === 'me';
-    if (relearn) this.short.clear(); // a short turn held against the print just thrown away joins nothing said after
+    if (relearn) {
+      this.short.clear(); // a short turn held against the print just thrown away joins nothing said after
+      this.windows = disowned(this.windows); // the open turn's windows were labelled by that print: it is judged again by what follows the tap
+      if (this.verdict?.turn === this.turn) this.verdict = { turn: this.turn, verdict: 'other' };
+    }
     if (relearn && this.speaks) this.say(SPEAKER_RELEARN_SENTENCE);
     return relearn; // true: learning again, so the stream drops its held short words too
   }
