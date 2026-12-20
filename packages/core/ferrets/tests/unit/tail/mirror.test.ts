@@ -920,3 +920,62 @@ describe('the tail mirror: the host loses its masks, and gets them back', () => 
     expect(seen).toEqual(['r1', 'r2']);
   });
 });
+
+describe('round 3: registers across a host restart', () => {
+  const at = '2026-12-19T00:00:00.000Z';
+  const turn = (state: string, n: number, boot: string) => ({
+    turn: { version: { boot, n }, value: { state, since: at } },
+  });
+  const oakAt = (registers: object): ResumeWire['ferrets'] => [
+    { ferretId: 'oak', epoch: 1, seq: 0, registers: JSON.stringify(registers) },
+  ];
+
+  test("an update of the NEW start heard before the resume answers is not lost to the old start's value", async () => {
+    const { mirror } = make();
+    const one = fakePeer({ 'tails.resume': () => okay({ boot: 'b', ferrets: oakAt(turn('idle', 5, 'b')) }) });
+    await mirror.link(one.peer);
+    mirror.unlink();
+    let release!: (value: BusResult<unknown>) => void;
+    const two = fakePeer({ 'tails.resume': () => new Promise(resolve => (release = resolve)) });
+    const linking = mirror.link(two.peer);
+    await turns();
+    two.events.get('tails.registers')?.({ ferretId: 'oak', registers: JSON.stringify(turn('working', 2, 'c')) });
+    expect(mirror.registers('oak')?.turn?.value.state).toBe('working');
+    // The resume names the same start with an OLDER count: it never takes the newer value back.
+    release(okay({ boot: 'c', ferrets: oakAt(turn('idle', 1, 'c')) }));
+    await linking;
+    expect(mirror.registers('oak')?.turn?.version).toEqual({ boot: 'c', n: 2 });
+    expect(mirror.registers('oak')?.turn?.value.state).toBe('working');
+  });
+
+  test('after a host restart the first whole update of the new start drops what only the old start had (a half-written partial)', async () => {
+    const { mirror } = make();
+    const partial = { partial: { version: { boot: 'b', n: 3 }, value: { recordId: 'r9', text: 'half writ' } } };
+    const approvals = { approvals: { version: { boot: 'b', n: 1 }, value: [] } };
+    const one = fakePeer({
+      'tails.resume': () =>
+        okay({ boot: 'b', ferrets: oakAt({ ...turn('working', 5, 'b'), ...partial, ...approvals }) }),
+    });
+    await mirror.link(one.peer);
+    expect(mirror.registers('oak')?.partial?.value).toEqual({ recordId: 'r9', text: 'half writ' });
+    mirror.unlink();
+    const two = fakePeer({ 'tails.resume': () => okay({ boot: 'c', ferrets: [] }), 'tails.attach': () => okay(null) });
+    await mirror.link(two.peer);
+    await mirror.attach('oak', 'claude', '/x');
+    // An update of the OLD start, or one with no register at all, changes nothing.
+    two.events.get('tails.registers')?.({ ferretId: 'oak', registers: JSON.stringify(turn('idle', 9, 'b')) });
+    two.events.get('tails.registers')?.({ ferretId: 'oak', registers: '{}' });
+    expect(mirror.registers('oak')?.turn?.version).toEqual({ boot: 'b', n: 5 });
+    two.events.get('tails.registers')?.({ ferretId: 'oak', registers: JSON.stringify(turn('idle', 2, 'c')) });
+    expect(mirror.registers('oak') as unknown).toEqual(turn('idle', 2, 'c'));
+  });
+
+  test('an older version of the same start never wins, and an update of another start than the resume named is ignored', async () => {
+    const { mirror } = make();
+    const host = fakePeer({ 'tails.resume': () => okay({ boot: 'c', ferrets: oakAt(turn('working', 4, 'c')) }) });
+    await mirror.link(host.peer);
+    host.events.get('tails.registers')?.({ ferretId: 'oak', registers: JSON.stringify(turn('idle', 3, 'c')) });
+    host.events.get('tails.registers')?.({ ferretId: 'oak', registers: JSON.stringify(turn('idle', 99, 'b')) });
+    expect(mirror.registers('oak') as unknown).toEqual(turn('working', 4, 'c'));
+  });
+});
