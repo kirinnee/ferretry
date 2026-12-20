@@ -105,6 +105,22 @@ test.each([true, false])('exhausted restarts end in a plain stop only when kill=
   expect(w.told).toHaveLength(1);
   expect(w.state.recoveryRestarts!.f).toHaveLength(3);
 });
+test('an owner launch winning the ordinary resume closes recovery without claiming a restart or spending again', async () => {
+  const { w, ports, run } = world();
+  ports.start = async () => {
+    w.calls.push('resume');
+    w.live = true;
+    w.launch = '%owner';
+    return { kind: 'running' };
+  };
+  const pass = await run();
+  await run();
+  expect(w.calls).toEqual(['stop', 'resume']);
+  expect(w.state.recoveryEpisodes?.f).toBeUndefined();
+  expect(w.state.recoveryRestarts?.f).toHaveLength(1);
+  expect(pass.acts).toEqual([]);
+  expect(w.told).toEqual([]);
+});
 test.each(['machine hold', 'login unusable', 'folder absent', 'unreadable'] as const)(
   '%s before stop leaves the live ferret alone and tells the lead why once',
   async why => {
