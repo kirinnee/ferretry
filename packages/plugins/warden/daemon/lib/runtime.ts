@@ -33,6 +33,11 @@ export interface WardenScheduler {
   nowMs(): number;
 }
 
+/** What the loop needs of the fence (`sweep-fence.ts`): each chain task runs under its own run token, carried through its awaits. */
+export interface WardenRunFence {
+  wrap<T>(kind: 'sweep' | 'task', work: () => Promise<T>): () => Promise<T>;
+}
+
 /** One sweep, as the loop calls it. */
 export interface WardenSweepRunner<Result> {
   run(options: { readonly force: boolean }): Promise<Result>;
@@ -70,6 +75,7 @@ export class WardenSweepLoop<Result> {
   constructor(
     private readonly runner: WardenSweepRunner<Result>,
     private readonly scheduler: WardenScheduler,
+    private readonly fence?: WardenRunFence,
   ) {}
 
   /**
@@ -81,7 +87,7 @@ export class WardenSweepLoop<Result> {
    * who asked for a sweep must be told it failed.
    */
   async run(force: boolean): Promise<Result> {
-    return await this.exclusive(async () => await this.runner.run({ force }));
+    return await this.chained('sweep', async () => await this.runner.run({ force }));
   }
 
   /**
@@ -89,7 +95,13 @@ export class WardenSweepLoop<Result> {
    * for an investigation writes the queue a running sweep would otherwise overwrite.
    */
   async exclusive<T>(work: () => Promise<T>): Promise<T> {
-    const queued = this.chain.then(work);
+    return await this.chained('task', work);
+  }
+
+  /** One task of the chain, under its own run token when there is a fence (a refused run does nothing more). */
+  private async chained<T>(kind: 'sweep' | 'task', work: () => Promise<T>): Promise<T> {
+    const task = this.fence?.wrap(kind, work) ?? work;
+    const queued = this.chain.then(task);
     this.chain = queued.then(
       () => undefined,
       () => undefined,
@@ -111,7 +123,7 @@ export class WardenSweepLoop<Result> {
   private runUnattended(): void {
     if (this.unattendedWaiting) return;
     this.unattendedWaiting = true;
-    void this.exclusive(async () => {
+    void this.chained('sweep', async () => {
       this.unattendedWaiting = false;
       return await this.runner.run({ force: false });
     }).catch(() => undefined);
@@ -135,6 +147,16 @@ export class WardenSweepLoop<Result> {
       this.runUnattended();
     });
     return true;
+  }
+
+  /**
+   * A stuck run is left behind and a new sweep starts on a FRESH chain: the old run holds the old chain for as long as it hangs,
+   * so nothing queued behind it would ever start. The old run is fenced by the caller before this is called.
+   */
+  restart(): void {
+    this.chain = Promise.resolve();
+    this.unattendedWaiting = false;
+    this.runUnattended();
   }
 
   /** When the timer next fires, or `undefined` before it is armed. */

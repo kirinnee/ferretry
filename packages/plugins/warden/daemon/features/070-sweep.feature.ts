@@ -30,6 +30,7 @@ function register({
   configStore,
   naming,
   browsers,
+  fence,
   remedies,
   fleetNow,
   currentConfig,
@@ -49,6 +50,7 @@ function register({
   | 'configStore'
   | 'naming'
   | 'browsers'
+  | 'fence'
   | 'remedies'
   | 'fleetNow'
   | 'currentConfig'
@@ -83,7 +85,8 @@ function register({
         });
   };
   const service = new WardenSweepService(
-    {
+    // Every port of the sweep is guarded: a sweep that was replaced refuses them all, and a live one is seen making progress.
+    fence.guarded({
       investigationsHeld: late.investigationsHeld,
       orphans: {
         // Every orphaned card nobody can be messaged about is a row of ONE item on the machine board, as v4 listed
@@ -162,7 +165,7 @@ function register({
       ),
       nowMs,
       capabilities: () => `${crypto.randomUUID()}${crypto.randomUUID().replaceAll('-', '')}`,
-    },
+    }),
     {
       clientName: BINARY,
       wardenCwd: '',

@@ -12,8 +12,9 @@ function register({
   kernel,
   asks,
   nowMs,
+  fence,
   late,
-}: Pick<WardenContext, 'kernel' | 'asks' | 'nowMs'> & {
+}: Pick<WardenContext, 'kernel' | 'asks' | 'nowMs' | 'fence'> & {
   readonly late: Pick<WardenBindings, 'autoMove' | 'leadTeller' | 'service' | 'syncMachineReading'>;
 }) {
   // A flag is announced when it first appears (not on every sweep that still sees it).
@@ -61,6 +62,7 @@ function register({
       after: (delayMs, action) => kernel.clock.after(milliseconds(delayMs), action),
       nowMs,
     },
+    fence,
   );
 
   return {

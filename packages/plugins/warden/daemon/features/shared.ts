@@ -35,6 +35,7 @@ import type { StuckAskerPorts, WardenStuckAsker } from '../lib/stuck-asker.ts';
 import type { WardenStuckLadder } from '../lib/stuck-ladder.ts';
 import type { WardenStopCheck } from '../lib/stop-check.ts';
 import { ownPaneViewers, sideTerminalViewers } from '../lib/terminal-holds.ts';
+import { SweepFence } from '../lib/sweep-fence.ts';
 import { MachineReadingNotice } from '../lib/machine-load-notice.ts';
 import type { WardenHost } from '../subsystem-types.ts';
 
@@ -106,6 +107,8 @@ export interface WardenBindings {
 
 export function createWardenShared(host: WardenHost) {
   const late = {} as WardenBindings;
+  // The fence of the sweep chain (`lib/sweep-fence.ts`): a replaced sweep refuses every port and act it touches.
+  const fence = new SweepFence(host.monotonicMs ?? stopwatch.monotonicMs);
 
   const { kernel, ferrets, conversation, asks } = host;
   const nowMs = (): number => kernel.clock.nowMs();
@@ -161,7 +164,7 @@ export function createWardenShared(host: WardenHost) {
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),
     leadHeld: ferret => host.accounts?.()?.ownerHold?.(ferret) !== false,
-    door: async ferret => await late.door?.(ferret),
+    door: async ferret => fence.refusal() ?? (await late.door?.(ferret)),
   });
   const fleetNow = async () => await readFleet(ferrets, conversation, asks, turns, ferret => `ferrets/${ferret}`);
   // ONE yes or no from Accounts (an input card, a sign-in waiting on their phone, a plan card or a copied secret all
@@ -258,6 +261,7 @@ export function createWardenShared(host: WardenHost) {
     ownerHeld,
     ladderHeld,
     boundedHold,
+    fence,
     currentConfig,
     bootId: () => bootId,
     late,
