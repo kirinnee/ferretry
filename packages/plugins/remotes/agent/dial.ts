@@ -23,8 +23,8 @@ export interface DialConfig {
   /** When set, worked out at every dial and used in place of `offers` (phones come and go between links). */
   readonly advertise?: () => Promise<Advertisement>;
   readonly now: () => number;
-  /** The daemon welcomed this worker: a line for the log. */
-  readonly onLinked?: (daemonName: string) => void;
+  /** The daemon welcomed this worker: a line for the log, and the notes it sent (what it changed about the hello). */
+  readonly onLinked?: (daemonName: string, notes: readonly string[]) => void;
   /** Serves what the daemon sends on the link's `processes` lane (channels). Returns what to call when the link ends. */
   readonly serve?: (lane: ByteLink) => () => void;
 }
@@ -77,9 +77,9 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
       now: config.now,
       after: config.timer,
       ...(wire === undefined ? {} : { onBinary: wire.feed }),
-      onWelcome: () => {
+      onWelcome: notes => {
         if (lanes !== undefined) stop = config.serve?.(lanes.lane('processes')) ?? stop;
-        config.onLinked?.(identity.daemonName);
+        config.onLinked?.(identity.daemonName, notes);
       },
     });
     return {

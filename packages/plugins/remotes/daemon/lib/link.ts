@@ -95,7 +95,12 @@ export class WorkerLink implements SocketHandler {
       },
       () => {
         this.#phase = 'linked';
-        const welcome: Welcome = { t: 'welcome', protocol: REMOTES_PROTOCOL, worker: this.deps.workerId };
+        const welcome: Welcome = {
+          t: 'welcome',
+          protocol: REMOTES_PROTOCOL,
+          worker: this.deps.workerId,
+          ...(parsed.notes === undefined ? {} : { notes: parsed.notes }),
+        };
         this.deps.downstream.send(JSON.stringify(welcome));
       },
     );
@@ -104,6 +109,8 @@ export class WorkerLink implements SocketHandler {
       return;
     }
     this.#release = admitted.release;
+    for (const note of parsed.notes ?? [])
+      this.deps.log.warn('a worker hello was clipped', { worker: this.deps.workerId, note });
     this.deps.log.info('a worker linked', {
       worker: this.deps.workerId,
       capabilities: parsed.hello.capabilities.join(','),
