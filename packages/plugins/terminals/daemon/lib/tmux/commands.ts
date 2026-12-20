@@ -185,6 +185,22 @@ export function paneSessionClientsArguments(paneId: string): readonly string[] {
   return ['list-clients', '-t', paneIdTarget(paneId), '-F', attachedClientFormat];
 }
 
+/**
+ * How many clients of an {@link attachedClientFormat} listing are NOT control-mode (a person's `tmux attach`; the daemon's
+ * own clients are control-mode). `undefined` when any line is not one this format produces: a listing that cannot be read
+ * is never read as "nobody".
+ */
+export function parseAttachedClients(stdout: string): number | undefined {
+  let people = 0;
+  for (const line of stdout.split('\n')) {
+    if (line.trim() === '') continue;
+    const mode = line.trim().split(' ')[0];
+    if (mode === '0') people += 1;
+    else if (mode !== '1') return undefined;
+  }
+  return people;
+}
+
 /** A tmux client name this daemon will address: `client-<pid>` for a control client. */
 const CLIENT_NAME = /^[A-Za-z0-9_./-]{1,128}$/u;
 

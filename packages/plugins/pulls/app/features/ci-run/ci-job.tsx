@@ -140,14 +140,14 @@ export function CiJobView({ job, nowMs, runLive, open, onToggle, slowestStep, lo
           <span className="min-w-0 text-ui font-medium text-fg [overflow-wrap:anywhere]">{job.name}</span>
           <span className={`shrink-0 text-meta ${STATUS_TEXT[job.status]}`}>{STATUS_WORD[job.status]}</span>
         </button>
-        <span className={`mono shrink-0 text-cell tabular-nums ${STATUS_TEXT[job.status]}`}>
+        <span className={`mono shrink-0 pr-control-x text-cell tabular-nums sm:pr-0 ${STATUS_TEXT[job.status]}`}>
           {durationText(job, nowMs, runLive)}
           {runLive && job.live === true && <span className="ml-1 font-sans text-2xs text-accent">live</span>}
         </span>
         {job.url !== undefined && job.status !== 'queued' && (
           <ExternalLink
             href={job.url}
-            className="shrink-0 px-control-x text-meta text-accent underline-offset-2 hover:underline"
+            className="min-h-control shrink-0 basis-full px-control-x pb-1 text-meta text-accent underline-offset-2 hover:underline sm:basis-auto sm:pb-0"
           >
             Logs<span className="sr-only"> for {job.name}</span> on GitHub
           </ExternalLink>

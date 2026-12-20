@@ -18,6 +18,7 @@ import {
   AccountDefaultsNotWritten,
   KernelAccountDefaultsWriter,
 } from '../../../daemon/adapters/kernel-defaults-writer.ts';
+import { VaultTerminalLooks } from '../../../daemon/adapters/device-codes/terminal-looks.ts';
 import { AccountDefaultsFileBroken } from '../../../daemon/lib/account-defaults.ts';
 import manifest from '../../../manifest.ts';
 
@@ -151,6 +152,18 @@ describe('KernelAccountDefaultsWriter', () => {
     should((port.file(DEFINITION as never) as { sites?: unknown }).sites).deepEqual({ 'github.com': 'WORK' });
   });
 
+  it('should write the switches when the edit changes them, and read them back from the file', async () => {
+    // Arrange
+    const { port, fs, writer } = await defaults({ judge: true });
+
+    // Act
+    await writer.amend(file => ({ ...file, switches: { GITHUB: 'auto' } }), 'refuse');
+
+    // Assert
+    should((port.file(DEFINITION as never) as { switches?: unknown }).switches).deepEqual({ GITHUB: 'auto' });
+    should(String(fs.snapshot().get(`${HOME}/config/accounts.yaml`))).containEql('GITHUB: auto');
+  });
+
   it('held-edit patch should put the owner’s one line into effect and leave a ferret’s held line held, then confirm both', async () => {
     // Arrange — a ferret suggests a line for github.com: held, nothing in effect.
     const { port, files, fs, verdict, writer } = await defaults({ judge: false });
@@ -262,5 +275,30 @@ describe('KernelAccountDefaultsWriter', () => {
     // Assert
     should(actual).be.instanceOf(AccountDefaultsNotWritten);
     should((actual as AccountDefaultsNotWritten).outcome).equal('conflict');
+  });
+});
+
+describe('VaultTerminalLooks', () => {
+  it('should ask the Vault for the named terminal’s look, as that ferret, and pass the answer on', async () => {
+    // Arrange
+    const asked: unknown[][] = [];
+    const looks = new VaultTerminalLooks(() => ({
+      terminalLook: async (ferret, key) => {
+        asked.push([ferret, key]);
+        return { program: 'aws', screen: 'Enter the code' };
+      },
+    }));
+
+    // Act / Assert
+    should(await looks.look('F1', 'login')).deepEqual({ program: 'aws', screen: 'Enter the code' });
+    should(asked).deepEqual([['F1', 'login']]);
+  });
+
+  it('should answer nothing when the Vault offers no terminal look', async () => {
+    // Arrange
+    const looks = new VaultTerminalLooks(() => ({}));
+
+    // Act / Assert
+    should(await looks.look('F1', 'login')).be.undefined();
   });
 });

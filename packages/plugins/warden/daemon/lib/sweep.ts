@@ -176,6 +176,7 @@ import { JEV_JUDGEMENT_QUESTIONS, jevFactScalars, jevFactsOf, reachableJudgement
 import { leftoverBrowserCandidates } from './leftovers.ts';
 import { leadGoneFrom, leadNoticeMessage, leadOf } from './lead.ts';
 import { sendToLead } from './lead-teller.ts';
+import { type LadderLook, ladderRows } from './ladder-steps.ts';
 import type { InterruptWatch, LadderEvent, ReflexEvent } from './liveness-monitor.ts';
 import { ladderWatches, type ReflexResult, runReflex, withLaunch } from './stuck-ladder-sweep.ts';
 import type { WardenStuckLadder } from './stuck-ladder.ts';
@@ -321,6 +322,8 @@ interface WardenFleetReader {
    * never. While it is, every unwatched ferret is ONE daemon fault ({@link collapseUnwatchedFleet}).
    */
   monitorStalled?(): boolean;
+  /** Where the reflex stands with one ferret (`WardenLivenessMonitor.ladderStep`), for the status route. Absent: no step is said. */
+  ladderStep?(sessionId: string): LadderLook | undefined;
 }
 
 export interface WardenSpawnRequest {
@@ -924,6 +927,12 @@ export class WardenSweepService {
     const resolved = await this.resolveLogin(stored.config);
     const budget = this.budget(stored.config, state, nowMs, resolved.usable);
     const history = wardenHistory(state, nowMs);
+    const ladder = ladderRows(
+      state,
+      fleet.map(session => session.config.id),
+      id => this.ports.fleet.ladderStep?.(id),
+      id => scope === undefined || scope.mayRead(id),
+    );
     // A scoped reader's checks are narrowed to its lineage BEFORE the newest-N cut (see `WardenJevCheckLog.recent`).
     const jevChecks = await this.ports.jevChecks
       .recent(JEV_CHECKS_SHOWN, scope === undefined ? undefined : check => scope.mayRead(check.sessionId))
@@ -989,6 +998,7 @@ export class WardenSweepService {
       history: [...history],
       actionTotals: [...sumActionTallies(history)],
       reviveTotals: sumReviveResults(history),
+      ...(ladder.length === 0 ? {} : { ladder }),
       // A record that cannot be read is left out — unknown, as from an older daemon — never shown as none.
       ...(jevChecks === undefined ? {} : { jevChecks: [...jevChecks] }),
     };
