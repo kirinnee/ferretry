@@ -845,6 +845,15 @@ describe('SpecService.approvalState: where the yes stands NOW, for a label and a
     should((await world.spec.approvalState(F1, OWNER)).agenda).be.undefined();
   });
 
+  it('names no agenda while the yes is the lead’s to say: the owner has no question open', async () => {
+    const record = triage({ kind: 'find-out', discovery: null });
+    const world = workWorld([atSpec(record)]);
+    await world.spec.write(F1, { markdown: spec(record, { Bound: 'none' }) }, LEAD);
+    const now = await world.spec.approvalState(F1, OWNER);
+    should(now).containEql({ state: 'waiting-lead', approver: 'lead' });
+    should(now.agenda).be.undefined();
+  });
+
   it('says no agenda, and still the state, when Asks cannot say which one is open', async () => {
     const record = triage();
     const world = workWorld([atSpec(record, {}, { stage: 'spec' })], { openFails: 'asks is down' });
