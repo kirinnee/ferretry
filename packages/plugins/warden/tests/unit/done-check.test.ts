@@ -39,7 +39,7 @@ const task = (overrides: Partial<DoneTask> = {}): DoneTask => ({
 const ferret = (overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   sessionId: 'f1',
   name: 'builder',
-  launch: 'L1',
+  launch: 'pane-1',
   handle: 'pane-1',
   state: 'idle',
   mode: 'auto',
@@ -58,7 +58,7 @@ const reviewer = (overrides: Partial<DoneFerret> = {}): DoneFerret =>
   ferret({ reviewer: true, task: task({ id: 'F2', prs: [], docLinked: true }), ...overrides });
 
 const episode = (overrides: Partial<DoneEpisode> = {}): DoneEpisode => ({
-  launch: 'L1',
+  launch: 'pane-1',
   handle: 'pane-1',
   key: 'F1:pr:12',
   phase: 'asked',
@@ -216,7 +216,7 @@ describe('decideDone: no episode', () => {
     // Assert
     should(step).containDeep({
       do: 'ask',
-      episode: { phase: 'asking', launch: 'L1', handle: 'pane-1', key: 'F1:pr:12', idleAt: Date.parse(IDLE_SINCE) },
+      episode: { phase: 'asking', launch: 'pane-1', handle: 'pane-1', key: 'F1:pr:12', idleAt: Date.parse(IDLE_SINCE) },
     });
   });
 
@@ -314,7 +314,7 @@ describe('decideDone: an episode', () => {
 
   it('should drop an episode of another launch or another runner handle, and not ask or stop again while a stopped one shows live', () => {
     // Assert
-    should(decideDone(ferret({ launch: 'L2' }), episode(), NOW, MAY)).eql({ do: 'forget' });
+    should(decideDone(ferret({ launch: 'pane-2' }), episode(), NOW, MAY)).eql({ do: 'forget' });
     should(decideDone(ferret({ handle: 'pane-2' }), episode(), NOW, MAY)).eql({ do: 'forget' });
     should(decideDone(ferret(), episode({ phase: 'stopped' }), NOW, MAY)).containDeep({ do: 'tell' });
     should(decideDone(ferret(), episode({ phase: 'told' }), NOW, MAY)).eql({ do: 'none' });
@@ -322,6 +322,19 @@ describe('decideDone: an episode', () => {
 });
 
 describe('the durable memory', () => {
+  it('should retain unreadable identities and unknown handles instead of treating them as a new launch', () => {
+    const corrupt = decodeMemory({ f1: ['broken'] }).f1;
+    should(decideDone(ferret(), corrupt, NOW, MAY)).eql({ do: 'none' });
+    should(decideDone(ferret({ handle: undefined }), episode(), NOW, MAY)).eql({ do: 'none' });
+    should(decideDone(ferret(), episode({ handle: '' }), NOW, MAY)).eql({ do: 'none' });
+    should(decideDone(undefined, corrupt, NOW, MAY)).eql({ do: 'forget' });
+  });
+
+  it('should migrate old counter-based receipts to answered on their recorded runner handle', () => {
+    const memory = decodeMemory({ f1: ['L2', 'pane-1', 'F1:pr:12', 'asked', String(NOW), String(NOW), '0', 'done'] });
+    should(memory.f1).containDeep({ launch: 'pane-1', handle: 'pane-1', phase: 'answered' });
+    should(decideDone(ferret(), memory.f1, NOW + DONE_REPLY_MS, MAY)).eql({ do: 'none' });
+  });
   it('should read back what it wrote', () => {
     // Arrange
     const memory = { f1: episode(), f2: episode({ phase: 'told', text: 'its task is closed' }) };

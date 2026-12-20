@@ -830,18 +830,16 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       const config = await service.currentConfig();
       return { enabled: config.enabled, mayNudge: config.mayActAlone.nudge, mayKill: config.mayActAlone.kill };
     },
-    fleet: fleetNow,
     fresh: doneFresh({ rosterComplete: async () => (await ferrets.rosterComplete?.()) === true, fleet: fleetNow }),
     facts: doneFacts(
+      // Uses Ferrets' runner handle, independent of the sweep's queued launch counter.
       {
         ferrets,
         conversation,
         focusTask: async ferret => await wardenBoard()?.focusCard(ferret),
         // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
         held: async ferret => await boundedHold(ladderHeld(ferret)),
-        launch: launchKey,
       },
-      nowMs,
     ),
     ask: async (ferret, message) => {
       // Only a question Mailbox says was DELIVERED starts the ten minutes: without a receipt nothing is typed.

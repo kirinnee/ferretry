@@ -14,8 +14,6 @@ export interface DoneFactsDeps {
   focusTask(sessionId: string): Promise<WardenFocusTask | undefined>;
   /** Why a person's hands are on it, or `undefined` (the stuck ladder's own check: a check that cannot be made answers a reason). */
   held(sessionId: string): Promise<string | undefined>;
-  /** The launch it is on now (`L<n>`), or `undefined` when that cannot be told. */
-  launch(sessionId: string): Promise<string | undefined>;
 }
 
 /** Live ferrets started under `id`, however deep (a loop in the records ends the walk). */
@@ -61,24 +59,24 @@ export function doneTaskOf(focus: WardenFocusTask): DoneTask {
   };
 }
 
-/** How many delivered sends the unread look reads at most, and how far back: more than that is not provable, so it refuses. */
+/** How many potentially passive sends the unread look reads at most: more is not provable, so it refuses. */
 const MAX_PASSIVE_PROBES = 100;
-const PASSIVE_LOOKBACK_MS = 7 * 24 * 60 * 60_000;
 
 /**
  * Whether a message to the ferret is queued, accepted and not yet delivered, a draft typed and not sent, held, or a PASSIVE
  * notice (a lead's) that no turn has carried yet: Mailbox marks it delivered when it appends it, so delivery proves nothing
- * about reading. Every delivered send of the last week is asked of Mailbox's own `passiveRead` ledger read (`read`, `unread`
- * or `absent` for a send that is no notice). `unknown` when any read fails, when `passiveRead` is not on the port, or when
- * there are more sends to look at than the bound.
+ * about reading. Passive receipts are direct daemon sends; every delivered send that could be one is asked of Mailbox's
+ * own `passiveRead` ledger, without expiry. Unknown status, truncated pagination or exceeded bounds refuse.
  */
 async function pendingOf(
   conversation: DoneFactsDeps['conversation'],
   id: FerretId,
-  nowMs: number,
 ): Promise<'none' | 'some' | 'unknown'> {
   try {
-    const [queue, sends] = await Promise.all([conversation.queue(id), readSends(conversation as ConversationApi, id)]);
+    const [queue, sends] = await Promise.all([
+      conversation.queue(id),
+      readSends(conversation as ConversationApi, id, true),
+    ]);
     if (queue.messages.length > 0) return 'some';
     if (
       sends.some(
@@ -87,12 +85,16 @@ async function pendingOf(
     )
       return 'some';
     const delivered = sends.filter(
-      send => send.fate === 'delivered' && nowMs - (instantMs(send.acceptedAt) ?? nowMs) < PASSIVE_LOOKBACK_MS,
+      send =>
+        send.fate === 'delivered' &&
+        (send.senderKind === undefined || send.senderKind === 'daemon') &&
+        (send.path === undefined || send.path === 'direct'),
     );
     if (delivered.length === 0) return 'none';
     if (conversation.passiveRead === undefined || delivered.length > MAX_PASSIVE_PROBES) return 'unknown';
     const reads = await Promise.all(delivered.map(send => conversation.passiveRead?.(id, send.sendId)));
-    return reads.some(read => read === 'unread') ? 'some' : 'none';
+    if (reads.some(read => read === 'unread')) return 'some';
+    return reads.every(read => read === 'read' || read === 'absent') ? 'none' : 'unknown';
   } catch {
     return 'unknown';
   }
@@ -105,16 +107,15 @@ async function pendingOf(
  * nothing asked; a working, unknown or empty prompt (Ferrets answers `{}` when it cannot read) is not idle. Any read that
  * throws, or answers nothing, makes the fact `unknown` or the whole read `undefined`: a refusal.
  */
-export function doneFacts(deps: DoneFactsDeps, nowMs: () => number): DoneCheckPorts['facts'] {
+export function doneFacts(deps: DoneFactsDeps): DoneCheckPorts['facts'] {
   return async (session, fleet): Promise<DoneFerret | undefined> => {
     const id = session.config.id;
-    const [found, asked, launch, handle] = await Promise.all([
+    const [found, asked, handle] = await Promise.all([
       deps.ferrets.get(id as FerretId),
       deps.ferrets.prompt?.(id as FerretId),
-      deps.launch(id),
       deps.ferrets.handle(id as FerretId),
     ]);
-    if (found === undefined || asked === undefined || launch === undefined) return undefined;
+    if (found === undefined || asked === undefined || handle === undefined) return undefined;
     const atPrompt =
       found.state === 'idle' &&
       session.state.turnState === 'your-turn' &&
@@ -123,14 +124,15 @@ export function doneFacts(deps: DoneFactsDeps, nowMs: () => number): DoneCheckPo
       asked.dialog === undefined &&
       asked.prompt === undefined;
     const [pending, held, focus] = await Promise.all([
-      pendingOf(deps.conversation, id as FerretId, nowMs()),
+      pendingOf(deps.conversation, id as FerretId),
       deps.held(id).catch(() => 'whether a person holds it could not be read'),
       deps.focusTask(id).catch(() => undefined),
     ]);
     return {
       sessionId: id,
       name: session.config.teammate ?? id,
-      launch,
+      // A new pane is a new life. Handle reuse after a server restart is refused by the changed prompt turn stamp.
+      launch: handle,
       handle,
       state: found.state,
       mode: found.mode ?? 'interactive',
@@ -138,7 +140,7 @@ export function doneFacts(deps: DoneFactsDeps, nowMs: () => number): DoneCheckPo
       waiting: found.waiting !== undefined,
       ...(found.working === undefined ? {} : { workingUntil: found.working.until }),
       finished: found.finishedAt !== undefined,
-      ...(atPrompt && session.state.turnStateAt !== undefined ? { idleSince: session.state.turnStateAt } : {}),
+      ...(atPrompt && asked.turnStateAt !== undefined ? { idleSince: asked.turnStateAt } : {}),
       liveHelpers: liveHelpersOf(id, fleet),
       pending,
       held,

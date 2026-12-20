@@ -56,7 +56,7 @@ function world(options: Options = {}) {
     await ferrets.attach(ferretId('f1'), ferrets.launchOf(ferretId('f1')) as never);
     ferrets.setState(ferretId('f1'), 'idle');
   };
-  ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn' });
+  ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn', turnStateAt: IDLE_SINCE });
   ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
   if (options.helper === true)
     ferrets.add({ id: ferretId('h1'), mode: 'auto', state: 'working', parent: ferretId('f1') });
@@ -105,6 +105,7 @@ function world(options: Options = {}) {
   const { asks } = wardenAsks();
   const hold = { held: options.held ?? false };
   let disarm: (() => void) | undefined;
+  let launched: (id: string) => void;
   const boot = () => {
     const subsystem = createWardenSubsystem({
       kernel: fake.kernel,
@@ -119,6 +120,7 @@ function world(options: Options = {}) {
       monotonicMs: () => fake.kernel.clock.nowMs(),
     });
     disarm = subsystem.arm();
+    launched = id => subsystem.launched(id);
   };
   boot();
   const settle = async (): Promise<void> => {
@@ -132,6 +134,7 @@ function world(options: Options = {}) {
     passive,
     /** The ferret is on a runner handle (needed for every stop). */
     attach,
+    launched: (id: string) => launched(id),
     /** Lets `seconds` pass in whole ticks, each one settled before the next. */
     pass: async (seconds: number): Promise<void> => {
       for (let elapsed = 0; elapsed < seconds * 1000; elapsed += TICK) {
@@ -145,7 +148,11 @@ function world(options: Options = {}) {
       boot();
     },
     /** A reply: the ferret worked and went idle again, later than the question. */
-    replied: () => ferrets.add(summary(new Date(fake.clock.nowMs() - 60_000).toISOString())),
+    replied: () =>
+      ferrets.setPrompt(ferretId('f1'), {
+        turnState: 'your-turn',
+        turnStateAt: new Date(fake.clock.nowMs() - 60_000).toISOString(),
+      }),
     typedTo: async (ferret: string) => (await conversation.sends(ferretId(ferret))).sends.map(send => send.message),
     state: async () => {
       const read = await fake.kernel.state.read(WARDEN_STATE);
@@ -278,11 +285,49 @@ describe('the races between the question and the stop', () => {
 
     // Act
     w.replied();
+    w.restart();
     await w.pass(40 * 60);
 
     // Assert
     should(w.ferrets.stops).eql([]);
     should(await questions(w)).have.length(1);
+  });
+
+  it('should refuse a reply written to the prompt only after the conditional stop enters its queue', async () => {
+    const w = await askedWorld();
+    const stop = w.ferrets.stop.bind(w.ferrets);
+    w.ferrets.stop = async (id, how, reason, only) => {
+      w.replied();
+      await stop(id, how, reason, only);
+    };
+    await w.pass(20 * 60);
+    w.restart();
+    await w.pass(20 * 60);
+    should(w.ferrets.stops).eql([]);
+    should(await questions(w)).have.length(1);
+  });
+
+  it('should keep the same question when a delayed sweep launch counter catches up', async () => {
+    const w = await askedWorld();
+    w.launched('f1');
+    await w.pass(8 * 60);
+    should(await questions(w)).have.length(1);
+    await w.pass(20 * 60);
+    should(w.ferrets.stops).have.length(1);
+  });
+
+  it('should not claim a stop or tell the lead when the target ended before its conditional stop entered the queue', async () => {
+    const w = await askedWorld();
+    const stop = w.ferrets.stop.bind(w.ferrets);
+    w.ferrets.stop = async (id, how, reason, only) => {
+      w.ferrets.setState(id, 'stopped');
+      await stop(id, how, reason, only);
+    };
+    await w.pass(20 * 60);
+    w.restart();
+    await w.pass(10 * 60);
+    should(w.ferrets.stops).eql([]);
+    should((await w.typedTo('boss')).filter(text => text.includes(TOLD))).eql([]);
   });
 
   it('should not stop a ferret that was launched again on the old question: the new launch is asked, and waited for, itself', async () => {

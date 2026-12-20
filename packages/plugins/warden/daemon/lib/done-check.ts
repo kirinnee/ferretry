@@ -82,7 +82,7 @@ export interface DoneTask {
 export interface DoneFerret {
   readonly sessionId: string;
   readonly name: string;
-  /** The launch it is on (`L<n>`): an episode belongs to one launch. */
+  /** The runner handle: an episode belongs to one launch, independent of the sweep's asynchronous launch counter. */
   readonly launch: string;
   /** The runner handle of its pane, which Ferrets' conditional stop is judged on; `undefined` when it could not be read. */
   readonly handle: string | undefined;
@@ -243,10 +243,11 @@ export function decodeMemory(raw: Readonly<Record<string, readonly string[]>>): 
       typeof text === 'string';
     memory[sessionId] = readable
       ? {
-          launch,
+          launch: /^L\d+$/.test(launch) ? handle : launch,
           handle,
           key,
-          phase: phaseRead,
+          // Old counter-based identities cannot prove this launch: keep their receipt, but never stop from it.
+          phase: /^L\d+$/.test(launch) ? 'answered' : phaseRead,
           idleAt: Number(idleAt),
           at: Number(at),
           attempts: Number(attempts),
@@ -328,6 +329,8 @@ function decideWithEpisode(
       ? { do: 'tell', episode: { ...episode, phase: 'stopped' } }
       : { do: 'forget' };
   }
+  // A corrupt receipt has no identity to compare. Keep its conservative answered state until proven gone.
+  if (episode.launch === '' || episode.handle === '' || ferret.handle === undefined) return { do: 'none' };
   // Another launch is another ferret's: nothing said or counted before it carries over.
   if (ferret.launch !== episode.launch || ferret.handle !== episode.handle) return { do: 'forget' };
   switch (episode.phase) {

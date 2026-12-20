@@ -46,8 +46,6 @@ type StopIfOutcome = 'stopped' | 'moved' | 'declined';
 
 export interface DoneCheckPorts {
   config(): Promise<DoneConfig>;
-  /** Every ferret, live and ended. Throws when it cannot be read. */
-  fleet(): Promise<readonly WardenSessionView[]>;
   /** The roster read afresh and proved COMPLETE; `undefined` when it is incomplete or cannot be read. */
   fresh(): Promise<readonly WardenSessionView[] | undefined>;
   /** One ferret's facts as the rule reads them; `undefined` when they could not be read (a refusal). */
@@ -91,7 +89,8 @@ export class WardenDoneCheck {
       const config = await this.ports.config();
       if (!config.enabled) return;
       const may: DoneMay = { ask: config.mayNudge, stop: config.mayKill };
-      const fleet = await this.ports.fleet();
+      const fleet = await this.ports.fresh();
+      if (fleet === undefined) return;
       const byId = new Map(fleet.map(session => [session.config.id, session]));
       const ids = new Set<string>(Object.keys(await this.stored()));
       for (const session of fleet) if (this.candidate(session)) ids.add(session.config.id);
@@ -227,8 +226,6 @@ export class WardenDoneCheck {
    */
   private async holds(id: string, episode: DoneEpisode, act: 'ask' | 'stop'): Promise<boolean> {
     try {
-      const config = await this.ports.config();
-      if (!config.enabled || !config.mayKill || (act === 'ask' && !config.mayNudge)) return false;
       const fleet = await this.ports.fresh();
       const session = fleet?.find(each => each.config.id === id);
       if (fleet === undefined || session === undefined || isTerminalStatus(session.state.status)) return false;
@@ -236,7 +233,10 @@ export class WardenDoneCheck {
       if (live === undefined || live.launch !== episode.launch || live.handle !== episode.handle) return false;
       if (instantMs(live.idleSince ?? '') !== episode.idleAt) return false;
       const verdict = doneVerdict(live, this.ports.nowMs());
-      return 'suspect' in verdict && verdict.suspect.key === episode.key;
+      if (!('suspect' in verdict) || verdict.suspect.key !== episode.key) return false;
+      // Last read: a setting changed while any other evidence was awaited must still veto the act.
+      const config = await this.ports.config();
+      return config.enabled && config.mayKill && (act === 'stop' || config.mayNudge);
     } catch {
       return false;
     }
@@ -270,12 +270,13 @@ export class WardenDoneCheck {
     await this.patch(id, stopping);
     const asked: DoneEpisode = { ...stopping, phase: 'asked' };
     let outcome: StopIfOutcome;
+    let confirmed = false;
     try {
       outcome = await this.ports.stopIf(
         id,
         episode.handle,
         doneStopReason(episode),
-        async () => await this.holds(id, episode, 'stop'),
+        async () => (confirmed = await this.holds(id, episode, 'stop')),
       );
     } catch (error) {
       this.pausedAt.set(id, this.ports.nowMs());
@@ -293,6 +294,11 @@ export class WardenDoneCheck {
       this.ports.journal.record('fleet.warden_done_held', { sessionId: id, act: 'stop' });
       // Nothing was tried on the ferret, so no attempt is spent: what could not be proved now may be proved after the pause.
       await this.patch(id, { ...asked, attempts: episode.attempts });
+      return;
+    }
+    // Ferrets also returns OK for an already-ended target, without calling confirm. We stopped nothing.
+    if (!confirmed) {
+      await this.patch(id, { ...asked, phase: 'answered' });
       return;
     }
     this.ports.journal.record('fleet.warden_done_stopped', { sessionId: id });

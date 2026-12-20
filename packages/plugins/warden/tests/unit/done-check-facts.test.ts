@@ -4,8 +4,6 @@ import { doneFacts, doneFresh, doneTaskOf, liveHelpersOf, type DoneFactsDeps } f
 import type { WardenFocusTask, WardenSessionView } from '../../daemon/lib/index.ts';
 import { session } from './sweep-harness.ts';
 
-const NOW = Date.parse('2026-12-20T20:00:00.000Z');
-
 const view = (id: string, parent?: string, status: 'running' | 'stopped' = 'running'): WardenSessionView => {
   const base = session({ id, status, state: { turnState: 'your-turn', turnStateAt: '2026-12-20T19:40:00.000Z' } });
   return { ...base, config: { ...base.config, teammate: `name-${id}`, ...(parent === undefined ? {} : { parent }) } };
@@ -127,7 +125,6 @@ describe('doneFacts', () => {
     overrides: {
       readonly found?: Record<string, unknown> | undefined;
       readonly prompt?: Record<string, unknown> | undefined;
-      readonly launch?: string | undefined;
       readonly handle?: string | undefined;
       readonly queue?: () => Promise<{ messages: unknown[] }>;
       readonly sends?: () => Promise<{ sends: Record<string, unknown>[]; nextCursor: string | null }>;
@@ -139,7 +136,10 @@ describe('doneFacts', () => {
     ({
       ferrets: {
         get: async () => ('found' in overrides ? overrides.found : found),
-        prompt: async () => ('prompt' in overrides ? overrides.prompt : { turnState: 'your-turn' }),
+        prompt: async () =>
+          'prompt' in overrides
+            ? overrides.prompt
+            : { turnState: 'your-turn', turnStateAt: '2026-12-20T19:40:00.000Z' },
         handle: async () => ('handle' in overrides ? overrides.handle : 'pane-1'),
       },
       conversation: {
@@ -149,11 +149,10 @@ describe('doneFacts', () => {
       },
       focusTask: overrides.focus ?? (async () => focus()),
       held: overrides.held ?? (async () => undefined),
-      launch: async () => ('launch' in overrides ? overrides.launch : 'L3'),
     }) as unknown as DoneFactsDeps;
 
   const read = async (o: Parameters<typeof deps>[0] = {}, s = view('f1', 'lead')) =>
-    await doneFacts(deps(o), () => NOW)(s, [s, view('lead')]);
+    await doneFacts(deps(o))(s, [s, view('lead')]);
 
   const delivered = (over: Record<string, unknown> = {}) => ({
     sendId: 's1',
@@ -170,7 +169,7 @@ describe('doneFacts', () => {
     should(facts).containDeep({
       sessionId: 'f1',
       name: 'name-f1',
-      launch: 'L3',
+      launch: 'pane-1',
       handle: 'pane-1',
       state: 'idle',
       mode: 'auto',
@@ -210,11 +209,11 @@ describe('doneFacts', () => {
     // Assert
     should(await read({ found: undefined })).be.undefined();
     should(await read({ prompt: undefined })).be.undefined();
-    should(await read({ launch: undefined })).be.undefined();
-    should((await read({ handle: undefined }))?.handle).be.undefined();
+    should(await read({ handle: undefined })).be.undefined();
   });
 
   const notAtPrompt: readonly (readonly [string, Record<string, unknown>])[] = [
+    ['an idle prompt without its own turn stamp', { turnState: 'your-turn' }],
     ['an empty prompt, which is how Ferrets answers when it cannot read', {}],
     ['a working turn', { turnState: 'working' }],
     ['a question open', { turnState: 'needs-input' }],
@@ -229,6 +228,11 @@ describe('doneFacts', () => {
     });
   }
 
+  it('should use the observer turn stamp even while the roster still has the previous idle turn', async () => {
+    const stamp = '2026-12-20T19:59:00.000Z';
+    should((await read({ prompt: { turnState: 'your-turn', turnStateAt: stamp } }))?.idleSince).equal(stamp);
+  });
+
   it('should say it is not at its prompt when Ferrets says working, or the fleet does not say when its turn ended', async () => {
     // Arrange
     const noStamp = { ...view('f1'), state: { status: 'running', turnState: 'your-turn' } } as WardenSessionView;
@@ -238,7 +242,7 @@ describe('doneFacts', () => {
     } as WardenSessionView;
 
     // Assert
-    should(await read({}, noStamp)).not.have.property('idleSince');
+    should((await read({}, noStamp))?.idleSince).equal('2026-12-20T19:40:00.000Z');
     should(await read({}, working)).not.have.property('idleSince');
     should(await read({ found: { ...found, state: 'working' } })).not.have.property('idleSince');
   });
@@ -274,12 +278,12 @@ describe('doneFacts', () => {
     );
   });
 
-  it('should leave sends older than a week out of the unread look', async () => {
+  it('should refuse an unread passive notice even after it is more than a week old', async () => {
     // Arrange
     const sends = async () => ({ sends: [delivered({ acceptedAt: '2026-12-01T00:00:00.000Z' })], nextCursor: null });
 
-    // Assert: even a Mailbox that would say unread is not asked
-    should((await read({ sends, passiveRead: async () => 'unread' }))?.pending).equal('none');
+    // Assert: unread receipts never expire
+    should((await read({ sends, passiveRead: async () => 'unread' }))?.pending).equal('some');
   });
 
   it('should ask about a send whose time does not read: it is not known to be old', async () => {
@@ -306,6 +310,53 @@ describe('doneFacts', () => {
     should((await read({ sends: many, passiveRead: async () => 'read' }))?.pending).equal('unknown');
     should((await read({ queue: async () => Promise.reject(new Error('down')) }))?.pending).equal('unknown');
     should((await read({ sends: async () => Promise.reject(new Error('down')) }))?.pending).equal('unknown');
+  });
+
+  it('should refuse an unavailable or invalid passive-read answer', async () => {
+    const sends = async () => ({ sends: [delivered()], nextCursor: null });
+    for (const status of [undefined, null, 'unknown', '']) {
+      should((await read({ sends, passiveRead: async () => status as string }))?.pending).equal('unknown');
+    }
+  });
+
+  it('should refuse a truncated ledger even when every page read looks empty', async () => {
+    let pages = 0;
+    const sends = async () => ({ sends: [], nextCursor: String(++pages) });
+    should((await read({ sends }))?.pending).equal('unknown');
+    should(pages).equal(64);
+  });
+
+  it('should read notices on later pages, and ignore ordinary sends when bounding passive probes', async () => {
+    let pages = 0;
+    const sends = async () =>
+      ++pages === 1
+        ? {
+            sends: Array.from({ length: 101 }, () => delivered({ senderKind: 'agent', path: 'direct' })),
+            nextCursor: 'next',
+          }
+        : {
+            sends: [delivered({ senderKind: 'daemon', path: 'direct', acceptedAt: '2020-01-01T00:00:00.000Z' })],
+            nextCursor: null,
+          };
+    const probed: string[] = [];
+    should(
+      (
+        await read({
+          sends,
+          passiveRead: async (_f, id) => {
+            probed.push(id);
+            return 'unread';
+          },
+        })
+      )?.pending,
+    ).equal('some');
+    should(probed).eql(['s1']);
+    should(pages).equal(2);
+    const ordinary = async () => ({
+      sends: [delivered({ senderKind: 'daemon', path: 'turn-file' })],
+      nextCursor: null,
+    });
+    should((await read({ sends: ordinary, passiveRead: null }))?.pending).equal('none');
   });
 
   it('should give the hold reason, and a reason of its own when the hold cannot be read', async () => {

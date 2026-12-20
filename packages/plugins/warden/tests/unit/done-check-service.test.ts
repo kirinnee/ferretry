@@ -24,7 +24,7 @@ const IDLE_AT = START - 15 * MIN;
 const done = (id = 'f1', overrides: Partial<DoneFerret> = {}): DoneFerret => ({
   sessionId: id,
   name: `name-${id}`,
-  launch: 'L1',
+  launch: `pane-${id}`,
   handle: `pane-${id}`,
   state: 'idle',
   mode: 'auto',
@@ -68,7 +68,9 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
     delivered: true,
     askFails: false,
     stopThrows: false,
-    stopOutcome: undefined as 'moved' | undefined,
+    stopOutcome: undefined as 'moved' | 'noop' | undefined,
+    beforeFacts: undefined as (() => void) | undefined,
+    beforeConfirm: undefined as (() => void) | undefined,
     fleetFails: false,
     memoryFails: false,
     auditFails: false,
@@ -86,16 +88,14 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
   const factReads: string[] = [];
   const ports: DoneCheckPorts = {
     config: async () => state.config,
-    fleet: async () => {
-      if (state.fleetFails) throw new Error('fleet unreadable');
-      return state.sessions;
-    },
     fresh: async () => {
+      if (state.fleetFails) throw new Error('fleet unreadable');
       if (state.roster === 'throws') throw new Error('roster unreadable');
       return state.roster === 'complete' ? state.sessions : undefined;
     },
     facts: async s => {
       factReads.push(s.config.id);
+      state.beforeFacts?.();
       if (state.factsQueue.length > 0) return state.factsQueue.shift();
       return state.facts[s.config.id];
     },
@@ -108,6 +108,8 @@ function world(initial: { ids?: readonly string[]; sessions?: readonly WardenSes
       stopCalls.push({ id, handle, reason });
       if (state.stopThrows) throw new Error('would not stop');
       if (state.stopOutcome === 'moved') return 'moved';
+      if (state.stopOutcome === 'noop') return 'stopped';
+      state.beforeConfirm?.();
       if (!(await confirm())) return 'declined';
       stopped.push(id);
       return 'stopped';
@@ -275,7 +277,7 @@ describe('the done check: a ferret that finished and never said so', () => {
     // Arrange
     const w = world();
     w.state.memory = {
-      f1: ['L1', 'pane-f1', 'T-f1:pr:12', 'asking', String(IDLE_AT), String(START), '0', 'its PR #12 is merged'],
+      f1: ['pane-f1', 'pane-f1', 'T-f1:pr:12', 'asking', String(IDLE_AT), String(START), '0', 'its PR #12 is merged'],
     };
 
     // Act
@@ -365,7 +367,7 @@ describe('the done check: a ferret that finished and never said so', () => {
     // Arrange: the record says the stop was about to be made; the ferret is now ended
     const w = world();
     w.state.memory = {
-      f1: ['L1', 'pane-f1', 'T-f1:pr:12', 'stopping', String(IDLE_AT), String(START), '1', 'its PR #12 is merged'],
+      f1: ['pane-f1', 'pane-f1', 'T-f1:pr:12', 'stopping', String(IDLE_AT), String(START), '1', 'its PR #12 is merged'],
     };
     w.state.sessions = [{ ...view('f1'), state: { status: 'stopped' } } as WardenSessionView];
 
@@ -398,11 +400,108 @@ async function asked() {
 }
 
 describe('the done check: proof before every act', () => {
+  it('should re-read settings after the final facts read, including inside the conditional stop', async () => {
+    for (const act of ['ask', 'stop']) {
+      const w = act === 'ask' ? world() : await asked();
+      if (act === 'stop') w.advance(DONE_REPLY_MS);
+      let reads = 0;
+      w.state.beforeFacts = () => {
+        if (++reads === 2) w.state.config = { enabled: true, mayNudge: false, mayKill: false };
+      };
+      await w.look();
+      should(w.stopped).eql([]);
+      should(w.told).eql([]);
+      should(w.asked).have.length(act === 'ask' ? 0 : 1);
+    }
+  });
+
+  it('should refuse a new prompt stamp arriving only inside confirm while the roster stamp stays unchanged', async () => {
+    const w = await asked();
+    w.advance(DONE_REPLY_MS);
+    w.state.beforeConfirm = () => {
+      w.state.facts.f1 = done('f1', { idleSince: isoFromMs(w.state.now - MIN) });
+    };
+    await w.look();
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+    should(w.state.sessions[0]?.state.turnStateAt).equal(isoFromMs(IDLE_AT));
+    await w.look();
+    w.restart();
+    w.advance(60 * MIN);
+    await w.look();
+    should(w.asked).have.length(1);
+    should(w.phase('f1')).equal('answered');
+  });
+
+  it('should pause declined stops for five full minutes, then retry', async () => {
+    const w = await asked();
+    w.advance(DONE_REPLY_MS);
+    w.state.factsQueue = [done(), done('f1', { held: 'a person holds it' })];
+    await w.look();
+    for (let minute = 0; minute < 5; minute++) {
+      await w.look();
+      should(w.stopCalls).have.length(1);
+      w.advance(MIN);
+    }
+    await w.look();
+    should(w.stopCalls).have.length(2);
+    should(w.stopped).eql(['f1']);
+  });
+
+  it('should end the episode on a reply during the pause after a declined stop', async () => {
+    const w = await asked();
+    w.advance(DONE_REPLY_MS);
+    w.state.factsQueue = [done(), done('f1', { held: 'a person holds it' })];
+    await w.look();
+    w.advance(MIN);
+    w.state.facts.f1 = done('f1', { idleSince: isoFromMs(w.state.now) });
+    await w.look();
+    w.advance(60 * MIN);
+    w.restart();
+    await w.look();
+    should(w.phase('f1')).equal('answered');
+    should(w.stopCalls).have.length(1);
+    should(w.asked).have.length(1);
+    should(w.stopped).eql([]);
+  });
+
+  it('should record no stop and tell nobody when Ferrets returns OK without calling confirm for an ended target', async () => {
+    const w = await asked();
+    w.advance(DONE_REPLY_MS);
+    w.state.stopOutcome = 'noop';
+    await w.look();
+    w.restart();
+    await w.look();
+    should(w.phase('f1')).equal('answered');
+    should(w.stopCalls).have.length(1);
+    should(w.stopped).eql([]);
+    should(w.told).eql([]);
+    should(w.actions.filter(action => action.action === 'stop')).eql([]);
+    should(w.journal).not.containEql('fleet.warden_done_stopped');
+  });
   const stale: readonly (readonly [string, (w: ReturnType<typeof world>) => void])[] = [
     [
       'an incomplete roster',
       w => {
-        w.state.roster = 'incomplete';
+        w.state.beforeConfirm = () => {
+          w.state.roster = 'incomplete';
+        };
+      },
+    ],
+    [
+      'an unreadable final roster',
+      w => {
+        w.state.beforeConfirm = () => {
+          w.state.roster = 'throws';
+        };
+      },
+    ],
+    [
+      'a target absent from the final roster',
+      w => {
+        w.state.beforeConfirm = () => {
+          w.state.sessions = [];
+        };
       },
     ],
     [
@@ -420,7 +519,7 @@ describe('the done check: proof before every act', () => {
     [
       'a new launch',
       w => {
-        w.state.facts.f1 = done('f1', { launch: 'L2' });
+        w.state.facts.f1 = done('f1', { launch: 'pane-other' });
       },
     ],
     [
@@ -624,6 +723,65 @@ describe('the done check: proof before every act', () => {
 });
 
 describe('the done check: state', () => {
+  it('should preserve an asked episode when a restart first sees an incomplete roster without its target', async () => {
+    const w = await asked();
+    const sessions = w.state.sessions;
+    w.restart();
+    w.state.roster = 'incomplete';
+    w.state.sessions = [];
+    await w.look();
+    should(w.phase('f1')).equal('asked');
+    w.restart();
+    w.state.roster = 'complete';
+    w.state.sessions = sessions;
+    await w.look();
+    should(w.asked).have.length(1);
+    w.advance(DONE_REPLY_MS);
+    await w.look();
+    should(w.stopped).have.length(1);
+  });
+
+  it('should keep a corrupt receipt conservatively across restarts and repeated looks', async () => {
+    const w = world();
+    w.state.memory = { f1: ['broken'] };
+    for (let look = 0; look < 3; look++) {
+      w.restart();
+      await w.look();
+      w.advance(60 * MIN);
+    }
+    should(w.state.memory.f1).eql(['broken']);
+    should(w.asked).eql([]);
+    should(w.stopped).eql([]);
+  });
+
+  it('should keep an asked receipt when the runner handle is unknown for one look after a restart', async () => {
+    const w = await asked();
+    w.restart();
+    w.state.facts.f1 = done('f1', { handle: undefined });
+    await w.look();
+    should(w.phase('f1')).equal('asked');
+    w.restart();
+    w.state.facts.f1 = done();
+    await w.look();
+    should(w.asked).have.length(1);
+    w.advance(DONE_REPLY_MS);
+    await w.look();
+    should(w.stopped).have.length(1);
+  });
+
+  it('should treat an old counter-based receipt as answered on the same runner handle', async () => {
+    const w = world();
+    w.state.memory = {
+      f1: ['L3', 'pane-f1', 'T-f1:pr:12', 'asked', String(IDLE_AT), String(START), '0', 'its PR #12 is merged'],
+    };
+    w.restart();
+    w.advance(DONE_REPLY_MS);
+    await w.look();
+    await w.look();
+    should(w.asked).eql([]);
+    should(w.stopped).eql([]);
+    should(w.told).eql([]);
+  });
   it('should keep an asked record when the audit write fails, and ask each of two candidates once across a restart', async () => {
     // Arrange: two ferrets, and an audit file that cannot be written
     const w = world({ ids: ['a', 'b'] });
