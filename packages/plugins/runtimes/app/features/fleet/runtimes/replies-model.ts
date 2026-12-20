@@ -27,6 +27,8 @@ export type RepliesControl =
       readonly value: RepliesChoice;
       /** Why Live cannot be picked right now, with a way to the switch that holds it; absent when it can. */
       readonly liveHeld?: string;
+      /** Why `Live (default)` holds only sometimes (Kiro: a trusted workspace); absent when the default is plain. */
+      readonly condition?: string;
     };
 
 const PROTOCOL_WORDS = { 'app-server': 'Codex app-server', acp: 'its streaming protocol' } as const;
@@ -42,7 +44,7 @@ export const repliesControl = (runtime: Pick<RuntimeView, 'channel'>): RepliesCo
   const channel = runtime.channel;
   if (channel === undefined) return { kind: 'none' };
   if (channel.replies.control === 'line') return { kind: 'line', line: channel.replies.line };
-  const { defaultsTo, liveRepliesOn, protocol } = channel.replies;
+  const { defaultsTo, liveRepliesOn, protocol, defaultCondition } = channel.replies;
   // `default` is not a card: it is whichever card the harness would pick now, marked "(default)".
   const value: RepliesChoice = channel.asked === 'default' ? defaultsTo : channel.asked;
   const held = !liveRepliesOn && value !== 'protocol';
@@ -50,16 +52,27 @@ export const repliesControl = (runtime: Pick<RuntimeView, 'channel'>): RepliesCo
     kind: 'choice',
     value,
     ...(held ? { liveHeld: LIVE_OFF_REASON } : {}),
+    ...(defaultCondition === undefined ? {} : { condition: defaultCondition }),
     cards: [
       {
         id: 'protocol',
-        title: defaultsTo === 'protocol' ? 'Live (default)' : 'Live',
+        title:
+          defaultsTo === 'protocol'
+            ? defaultCondition === undefined
+              ? 'Live (default)'
+              : 'Live (default when trusted)'
+            : 'Live',
         line: held ? LIVE_OFF_REASON : `Words appear as the agent writes them (${PROTOCOL_WORDS[protocol]}).`,
         disabled: held,
       },
       {
         id: 'typed',
-        title: defaultsTo === 'typed' ? 'Normal (default)' : 'Normal',
+        title:
+          defaultsTo === 'typed'
+            ? 'Normal (default)'
+            : defaultCondition === undefined
+              ? 'Normal'
+              : 'Normal (default otherwise)',
         line: 'The reply appears when it is finished.',
         disabled: false,
       },
@@ -78,5 +91,11 @@ export const repliesChange = (
 ): Extract<AccountChange, { kind: 'runtime.channel' }> => ({
   kind: 'runtime.channel',
   name: runtime.name,
-  channel: channel.replies.control === 'choice' && picked === channel.replies.defaultsTo ? 'default' : picked,
+  // A conditional default is not a plain default: a person who picks Live means Live always, so it is written, never the key removed.
+  channel:
+    channel.replies.control === 'choice' &&
+    channel.replies.defaultCondition === undefined &&
+    picked === channel.replies.defaultsTo
+      ? 'default'
+      : picked,
 });

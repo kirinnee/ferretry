@@ -242,16 +242,18 @@ describe('runnerFor follows the runtime’s own channel key', () => {
     expect(new Set(reads)).toEqual(new Set(['channel']));
     await f.host.stop();
   });
-  test('a runtime left on default stays a pane even with Live replies on (the default is typed until the app can switch it back)', async () => {
+  test('a runtime left on default is Live (the ACP runner) while Live replies is on: the same answer the Replies view gives', async () => {
     reads.length = 0;
-    const f = await fixture({ channels: { plain: 'default' } });
-    expect(await f.harness.runnerFor?.('plain')).toBeUndefined();
+    const f = await fixture({ channels: { plain: 'default', normal: 'typed' } });
+    expect(await f.harness.runnerFor?.('plain')).toBe('acp');
+    // The explicit Normal switch still works: a typed runtime is the pane.
+    expect(await f.harness.runnerFor?.('normal')).toBeUndefined();
     expect(new Set(reads)).toEqual(new Set(['channel']));
     await f.host.stop();
   });
-  test('a runtime with no channel recorded is a pane', async () => {
+  test('a runtime whose file says nothing is `default`: Live while Live replies is on', async () => {
     const f = await fixture({ channels: { live: 'protocol' } });
-    expect(await f.harness.runnerFor?.('other')).toBeUndefined();
+    expect(await f.harness.runnerFor?.('other')).toBe('acp');
     await f.host.stop();
   });
   test('no answer means the pane: no runtime, no ACP runner; no Runtimes half is a failed read (Ferrets stamps its pane and says why)', async () => {
@@ -307,6 +309,18 @@ describe('runnerFor follows the runtime’s own channel key', () => {
     );
     expect(await quick.runnerFor?.('live')).toBe('acp');
     expect(timers.map(timer => timer.cancelled)).toEqual([true, true]);
+    // Live replies off: a default runtime has nothing to stream, so it is the pane; an explicit protocol still runs ACP.
+    const off = (asked: 'default' | 'protocol') =>
+      opencodeHarness(
+        kernel,
+        () => ({ permissionMode: 'skip' }),
+        async () => ({ choices: [] }),
+        undefined,
+        () => fakeAcp().api,
+        { asked: async () => asked, liveOn: () => false },
+      );
+    expect(await off('default').runnerFor?.('plain')).toBeUndefined();
+    expect(await off('protocol').runnerFor?.('plain')).toBe('acp');
     await f.host.stop();
   });
   test('a ferret created on ACP keeps its runner after the runtime says typed: its launch reads the record, never the runtime', async () => {
@@ -343,8 +357,8 @@ describe('the pane route is unchanged byte for byte', () => {
     expect(f.acp.environment).toEqual([]);
     await f.host.stop();
   });
-  test('a runtime left on default with Live replies on launches the pane, argv byte-identical to a typed one', async () => {
-    const f = await fixture({ channels: { plain: 'default' } });
+  test('a runtime set to Normal (typed) with Live replies on launches the pane, argv byte-identical to before', async () => {
+    const f = await fixture({ channels: { plain: 'typed' } });
     expect(await f.harness.runnerFor?.('plain')).toBeUndefined();
     const started = await launched(f, new FakeRunner());
     if (!started.answer.ok || started.run === undefined) throw new Error('the start did not run');

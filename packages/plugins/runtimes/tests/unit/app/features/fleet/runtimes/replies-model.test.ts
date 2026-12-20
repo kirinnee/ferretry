@@ -72,6 +72,19 @@ describe('repliesControl', () => {
     expect(control.cards[0]).toMatchObject({ id: 'protocol', disabled: false });
   });
 
+  it('says the default is conditional when the daemon names a condition, and passes the sentence on', () => {
+    const defaultCondition =
+      'Kiro starts Live by default only when its workspace is trusted (trustWorkspace); otherwise it stays Normal.';
+    const control = repliesControl({ channel: choice({}, { protocol: 'acp', defaultCondition }) });
+    if (control.kind !== 'choice') throw new Error('expected a choice');
+    expect(control.condition).toBe(defaultCondition);
+    expect(control.cards.map(card => card.title)).toEqual([
+      'Live (default when trusted)',
+      'Normal (default otherwise)',
+    ]);
+    expect(repliesControl({ channel: choice() })).not.toHaveProperty('condition');
+  });
+
   it('names the protocol a choice would use', () => {
     const control = repliesControl({ channel: choice({}, { protocol: 'acp' }) });
     if (control.kind !== 'choice') throw new Error('expected a choice');
@@ -92,6 +105,12 @@ describe('repliesChange', () => {
       name: 'codex-work',
       channel: 'default',
     });
+  });
+
+  it('writes protocol for Live when its default is conditional: a person who picks Live means always Live', () => {
+    const conditional = choice({}, { defaultCondition: 'only when trusted' });
+    expect(repliesChange(runtime, conditional, 'protocol').channel).toBe('protocol');
+    expect(repliesChange(runtime, conditional, 'typed').channel).toBe('typed');
   });
 
   it('writes typed or protocol for the other card', () => {

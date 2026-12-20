@@ -19,6 +19,15 @@ export interface ChannelResolution {
   readonly why?: string;
 }
 
+/**
+ * Harnesses whose launch applies a gate of its own AFTER `resolveChannel` that the resolver cannot see, so a `default` that resolves to
+ * the protocol may still launch the pane. The Replies view must not say plain "Live (default)" for them; it says when it is Live.
+ * Kiro: ACP cannot express an untrusted workspace, so a `default` runtime stays on the pane unless `trustWorkspace` is on.
+ */
+const GATED_DEFAULT_WORDS: Readonly<Record<string, string>> = {
+  kiro: 'Kiro starts Live by default only when its workspace is trusted (trustWorkspace); otherwise it stays Normal.',
+};
+
 /** Claude Code declares no protocol: it is typed, and the words say where its live text comes from. */
 const CLAUDE_CODE_KEY = 'claude-code';
 
@@ -94,12 +103,19 @@ export function channelViewOf(input: {
   const resolution = resolveChannel(asked, protocol, liveRepliesOn, displayName);
   const defaults = resolveChannel(undefined, protocol, liveRepliesOn, displayName).channel;
   const offered = protocol?.streams === true && protocol.typedRoute;
+  const defaultCondition = defaults === 'protocol' ? GATED_DEFAULT_WORDS[harnessKey] : undefined;
   return {
     asked: asked ?? 'default',
     resolved: resolution.channel,
     ...(resolution.why === undefined ? {} : { why: resolution.why }),
     replies: offered
-      ? { control: 'choice', protocol: protocol.kind, defaultsTo: defaults, liveRepliesOn }
+      ? {
+          control: 'choice',
+          protocol: protocol.kind,
+          defaultsTo: defaults,
+          liveRepliesOn,
+          ...(defaultCondition === undefined ? {} : { defaultCondition }),
+        }
       : { control: 'line', line: noSwitchLine(harnessKey, displayName, protocol) },
   };
 }

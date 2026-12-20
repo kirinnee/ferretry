@@ -11,7 +11,12 @@ export default implementDaemon(manifest, {
     // How a NEW ferret's route is chosen: its runtime's `channel` (Runtimes' narrow cached read, never the catalog), resolved in `runnerFor`.
     // GAP: Live replies has no hook to read yet, so it reads as on, as Runtimes' own Replies control does (replies-catalog source).
     const channel: CopilotChannelSource = {
-      asked: async runtime => await ctx.uses.runtimes.current()?.channel(RuntimeIdSchema.parse(runtime)),
+      asked: async runtime => {
+        const runtimes = ctx.uses.runtimes.current();
+        // Not readable is not `default`: a left-out channel is Live now, so a missing Runtimes throws and Ferrets stamps the pane and says why.
+        if (runtimes === undefined) throw new Error('The runtime channel is not available');
+        return await runtimes.channel(RuntimeIdSchema.parse(runtime));
+      },
       liveOn: () => true,
     };
     return {

@@ -66,6 +66,11 @@ export function RepliesSection({
           Open Settings
         </a>
       )}
+      {control.condition === undefined ? null : (
+        <p className="m-0 text-cell leading-base text-muted" data-runtime-replies-condition="">
+          {control.condition}
+        </p>
+      )}
       {runtime.channel.why === undefined ? null : (
         <p className="m-0 text-cell leading-base text-warn" data-runtime-replies-why="">
           {runtime.channel.why}

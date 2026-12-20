@@ -171,20 +171,19 @@ describe('Copilot declares a streaming protocol with a normal route', () => {
       kind: 'acp',
       streams: true,
       typedRoute: true,
-      defaultsTyped: true,
       evidence: 'GitHub Copilot CLI 1.0.121 --acp: 575 chunks over 14.8 s, first 0.06 s (fake BYOK endpoint)',
     });
     await f.host.stop();
   });
 });
 
-describe('runnerFor resolves the runtime channel the one way (docs/reply-streaming.md): only an explicit protocol runs ACP', () => {
+describe('runnerFor resolves the runtime channel the one way (docs/reply-streaming.md): default is Live while Live replies is on, typed is the pane', () => {
   const channels: Channels = { live: 'protocol', normal: 'typed', plain: 'default' };
   test.each([
     ['channel: protocol → the ACP runner', 'live', 'acp'],
     ['channel: typed → the pane', 'normal', undefined],
-    ['channel: default, Live replies on → STILL the pane (Copilot defaults typed)', 'plain', undefined],
-    ['a runtime whose file says nothing → the pane', 'silent', undefined],
+    ['channel: default, Live replies on → the ACP runner (Copilot streams, so it defaults Live)', 'plain', 'acp'],
+    ['a runtime whose file says nothing is default → the ACP runner', 'silent', 'acp'],
     ['a start that names no runtime → the pane', undefined, undefined],
   ] as const)('%s', async (_name, runtime, expected) => {
     const f = await fixture({ channels });
@@ -200,9 +199,10 @@ describe('runnerFor resolves the runtime channel the one way (docs/reply-streami
     await f.host.stop();
   });
 
-  test('without Runtimes or the ACP runner it never names acp; a Runtimes that fails is left to Ferrets, which stamps tmux', async () => {
+  test('without the ACP runner it never names acp; no Runtimes or a Runtimes that fails is left to Ferrets, which stamps tmux', async () => {
+    // Not readable is not `default` (that is Live now): the read throws rather than guessing.
     const noRuntimes = await fixture({ noRuntimes: true });
-    expect(await noRuntimes.harness.runnerFor?.('live')).toBeUndefined();
+    await expect(noRuntimes.harness.runnerFor?.('live')).rejects.toThrow('not available');
     const noAcp = await fixture({ channels, noAcp: true });
     expect(await noAcp.harness.runnerFor?.('live')).toBeUndefined();
     const broken = await fixture({ channels: new Error('runtimes down') });
@@ -219,8 +219,8 @@ describe('runnerFor resolves the runtime channel the one way (docs/reply-streami
 
 describe('a typed launch is today’s, byte for byte', () => {
   test('golden pane argv after the environment prefix, with the ACP runner present and Live replies on', async () => {
-    const f = await fixture({ channels: { plain: 'default' } });
-    // A `default` Copilot runtime with Live replies on is created on the pane: the runner is none said, and the launch is the pane's.
+    const f = await fixture({ channels: { plain: 'typed' } });
+    // A Copilot runtime set to Normal is created on the pane: the runner is none said, and the launch is the pane's.
     expect(await f.harness.runnerFor?.('plain')).toBeUndefined();
     const { result, run } = await launched(f, 'start', 'tmux');
     expect(result.ok).toBe(true);

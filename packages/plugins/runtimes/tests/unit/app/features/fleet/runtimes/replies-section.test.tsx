@@ -104,6 +104,16 @@ describe('the Replies section', () => {
     expect(view.container.querySelector('[data-runtime-replies-settings]')).toBeNull();
   });
 
+  it('shows the condition under the cards when the default is conditional', async () => {
+    const { view } = await open({
+      ...CHOICE,
+      replies: { ...CHOICE.replies, defaultCondition: 'Starts Live only when trusted.' } as ChannelView['replies'],
+    });
+    expect(view.container.querySelector('[data-runtime-replies-condition]')?.textContent).toBe(
+      'Starts Live only when trusted.',
+    );
+  });
+
   it('sends Normal as typed, and reads the machine again', async () => {
     const { view, calls, reads } = await open(CHOICE);
     await interact(() =>

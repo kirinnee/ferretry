@@ -1,4 +1,5 @@
 import { describe, expect, test } from 'bun:test';
+import { channelViewOf } from '@ferretry/plugin-runtimes/contract';
 import { acpArguments, COPILOT_ACP_NAMES, COPILOT_PROTOCOL, copilotRunnerFor } from '../../daemon/lib/acp.ts';
 import { COPILOT_HOME_ENV } from '../../daemon/lib/environment.ts';
 import { COPILOT_FACTS } from '../../daemon/lib/home.ts';
@@ -38,7 +39,6 @@ describe('what Copilot declares about its protocol', () => {
       kind: 'acp',
       streams: true,
       typedRoute: true,
-      defaultsTyped: true,
       evidence: 'GitHub Copilot CLI 1.0.121 --acp: 575 chunks over 14.8 s, first 0.06 s (fake BYOK endpoint)',
     });
     expect(COPILOT_FACTS.protocol).toBe(COPILOT_PROTOCOL);
@@ -46,12 +46,34 @@ describe('what Copilot declares about its protocol', () => {
 });
 
 describe('the runner a channel names', () => {
-  test('only an explicit protocol is the ACP runner, Live replies on or off; typed, default and nothing said are the pane', () => {
+  test('an explicit protocol is the ACP runner, Live replies on or off; typed is always the pane', () => {
     for (const live of [true, false]) {
       expect(copilotRunnerFor('protocol', live)).toBe('acp');
       expect(copilotRunnerFor('typed', live)).toBeUndefined();
-      expect(copilotRunnerFor('default', live)).toBeUndefined();
-      expect(copilotRunnerFor(undefined, live)).toBeUndefined();
+    }
+  });
+
+  test('default and nothing said follow Live replies: ACP while it is on, the pane while it is off', () => {
+    expect(copilotRunnerFor('default', true)).toBe('acp');
+    expect(copilotRunnerFor(undefined, true)).toBe('acp');
+    expect(copilotRunnerFor('default', false)).toBeUndefined();
+    expect(copilotRunnerFor(undefined, false)).toBeUndefined();
+  });
+});
+
+describe('the Replies view says what the launch does', () => {
+  test('for every channel and both Live replies states, the view resolves to the runner copilotRunnerFor names', () => {
+    for (const asked of [undefined, 'default', 'typed', 'protocol'] as const) {
+      for (const liveRepliesOn of [true, false]) {
+        const view = channelViewOf({
+          asked,
+          harnessKey: 'copilot',
+          displayName: 'GitHub Copilot',
+          protocol: COPILOT_PROTOCOL,
+          liveRepliesOn,
+        });
+        expect(view.resolved === 'protocol').toBe(copilotRunnerFor(asked, liveRepliesOn) === 'acp');
+      }
     }
   });
 });

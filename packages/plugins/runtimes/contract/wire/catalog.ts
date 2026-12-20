@@ -572,6 +572,8 @@ export const ChannelViewSchema = z.strictObject({
       protocol: z.enum(['app-server', 'acp']),
       /** What `default` means for this runtime now (it follows the Live replies switch). */
       defaultsTo: z.enum(['typed', 'protocol']),
+      /** Set when `defaultsTo: protocol` holds only under a condition the view cannot see (Kiro: a trusted workspace): the sentence that says so. */
+      defaultCondition: NonEmptyStringSchema.optional(),
       /** The machine's Live replies switch: off, the Live row is shown but cannot be chosen by default. */
       liveRepliesOn: z.boolean(),
     }),
