@@ -37,7 +37,10 @@ const watched = (sessionId: string, over: Partial<WatchedDialogWords> = {}): Wat
 });
 
 /** The watch over fakes: what the fleet shows now, what the memory holds, and every notice raised or closed. */
-function stand(initial: Record<string, readonly string[]> = {}, lead?: (watched: WatchedDialog) => Promise<boolean>) {
+function stand(
+  initial: Record<string, readonly string[]> = {},
+  lead?: (watched: WatchedDialog, episode: string) => Promise<boolean>,
+) {
   let memory: Record<string, readonly string[]> = initial;
   const log = { raised: [] as DialogNotice[], cleared: [] as string[], events: [] as string[] };
   const state = { dialogs: [] as readonly WatchedDialog[], refuse: false, unreadable: false };
