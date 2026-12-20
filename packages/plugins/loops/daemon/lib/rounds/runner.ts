@@ -187,7 +187,7 @@ export const checksWaitReason = (read: ChecksVerdict, head: string): string | un
     : `${unsettled.join(', ')} still ${unsettled.length === 1 ? 'has' : 'have'} no result on ${head.slice(0, 10)}. A check GitHub skipped on this head reads pending: if that is why, name a check that always runs in the spec's \`Built check\``;
 };
 
-export const pendingVerifiers = (queue: ReturnType<typeof verifyQueue>): readonly string[] => [
+const pendingVerifiers = (queue: ReturnType<typeof verifyQueue>): readonly string[] => [
   ...queue.pending,
   ...queue.toStart.map(finding => pendingName(verifySlot(finding.id))),
 ];
