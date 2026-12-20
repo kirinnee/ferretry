@@ -17,24 +17,39 @@ const USABLE = /^[^\0\s]{1,250}$/u;
 export const DEFAULT_BRANCH_TIMEOUT_MS = 3_000;
 /** How long one answer is kept per repository. A rename of the default branch is unprotected for at most this long. */
 export const DEFAULT_BRANCH_TTL_MS = 3 * 60_000;
+/** The answers that will not change by asking again: the token expired (401), cannot see the repository (403, 404). */
+const PERMANENT_STATUS: ReadonlySet<number> = new Set([401, 403, 404]);
 /** The most repositories remembered at once; the oldest answer goes first. */
 const MAX_REMEMBERED = 256;
 
+/**
+ * GitHub said no to reading the repository (401, 403 or 404): the account's token expired or cannot see it. Asking again
+ * in a moment will not change that, so the sentence tells the person to reconnect the account instead.
+ */
+export const UNREAD_FOR_GOOD = Object.freeze({ unread: 'for-good' as const });
+export type UnreadForGood = typeof UNREAD_FOR_GOOD;
+
+/** What a read of the default branch gives: its name, nothing yet (a failure that may pass), or a refusal that will not. */
+export type DefaultBranchRead = string | undefined | UnreadForGood;
+
 export interface DefaultBranchDeps {
   readonly mayPushDefault: (ferret: string, project: ProjectInfo['id']) => Promise<boolean>;
-  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<string | undefined>;
+  readonly defaultBranch: (account: GitAccount['id'], repository: string) => Promise<DefaultBranchRead>;
 }
 
-/** What a push by this ferret may not touch: nothing (granted), these refs, or "cannot say yet" (refuse the push). */
+/**
+ * What a push by this ferret may not touch: nothing (granted), these refs, or "cannot say yet" (the push may then only
+ * CREATE branches: a new branch cannot be the one that is the default). `forGood` says asking again will not help.
+ */
 export type DefaultBranchRefs =
   | { readonly kind: 'free' }
   | { readonly kind: 'protect'; readonly refs: readonly string[] }
-  | { readonly kind: 'unknown' };
+  | { readonly kind: 'unknown'; readonly forGood: boolean };
 
 /**
  * The refs this push may not change. Never throws: a failure to read the grant is "no grant", and a failure to read the
- * default branch is `unknown`, which the check turns into a refusal (a push fails closed while GitHub cannot be asked, as it
- * would anyway; guessing main/master/trunk/develop left a repository with another default open).
+ * default branch is `unknown`, which the check turns into "create branches only" (a push that changes an existing branch
+ * fails closed while GitHub cannot be asked; guessing main/master/trunk/develop left a repository with another default open).
  */
 export async function defaultBranchRefs(
   deps: DefaultBranchDeps,
@@ -46,7 +61,8 @@ export async function defaultBranchRefs(
   const granted = await deps.mayPushDefault(ferret, project).catch(() => false);
   if (granted) return { kind: 'free' };
   const named = await deps.defaultBranch(account, repository).catch(() => undefined);
-  if (named === undefined || !USABLE.test(named)) return { kind: 'unknown' };
+  if (named === UNREAD_FOR_GOOD) return { kind: 'unknown', forGood: true };
+  if (typeof named !== 'string' || !USABLE.test(named)) return { kind: 'unknown', forGood: false };
   return { kind: 'protect', refs: [`refs/heads/${named}`] };
 }
 
@@ -68,11 +84,11 @@ export interface DefaultBranchReaderDeps {
  */
 export class DefaultBranchReader {
   readonly #kept = new Map<string, { readonly branch: string; readonly until: number }>();
-  readonly #reading = new Map<string, Promise<string | undefined>>();
+  readonly #reading = new Map<string, Promise<DefaultBranchRead>>();
 
   constructor(private readonly deps: DefaultBranchReaderDeps) {}
 
-  read = async (account: GitAccount['id'], repository: string): Promise<string | undefined> => {
+  read = async (account: GitAccount['id'], repository: string): Promise<DefaultBranchRead> => {
     const key = `${account}\0${repository.toLowerCase()}`;
     const now = this.deps.nowMs();
     const kept = this.#kept.get(key);
@@ -81,7 +97,7 @@ export class DefaultBranchReader {
     if (running !== undefined) return await running;
     const asked = this.#ask(account, repository)
       .then(branch => {
-        if (branch !== undefined) this.#remember(key, branch);
+        if (typeof branch === 'string') this.#remember(key, branch);
         return branch;
       })
       .finally(() => this.#reading.delete(key));
@@ -89,11 +105,12 @@ export class DefaultBranchReader {
     return await asked;
   };
 
-  async #ask(account: GitAccount['id'], repository: string): Promise<string | undefined> {
+  async #ask(account: GitAccount['id'], repository: string): Promise<DefaultBranchRead> {
     const timeout = this.deps.sleep(this.deps.timeoutMs ?? DEFAULT_BRANCH_TIMEOUT_MS).then(() => undefined);
     const answer = this.deps.api(account, { method: 'GET', path: `/repos/${repository}` }).then(
       done => {
         const branch = (done.body as { default_branch?: unknown } | null)?.default_branch;
+        if (PERMANENT_STATUS.has(done.status)) return UNREAD_FOR_GOOD;
         return done.status === 200 && typeof branch === 'string' && USABLE.test(branch) ? branch : undefined;
       },
       () => undefined,

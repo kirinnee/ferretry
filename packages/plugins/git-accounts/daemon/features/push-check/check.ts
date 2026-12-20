@@ -36,6 +36,12 @@ interface Resolved {
 const isPush = (invocation: GitSshInvocation): boolean =>
   invocation.argv.at(-1)?.startsWith('git-receive-pack ') === true;
 
+/** What the helper says when a push would change an existing branch while the default branch is unknown. */
+const unreadDefaultSentence = (repository: string, forGood: boolean): string =>
+  forGood
+    ? `Refused: GitHub would not tell Ferretry which branch is ${repository}’s default (this account’s token has expired or cannot see the repository), so a push may only create new branches. Reconnect the Git account, or check that its token can see the repository.`
+    : `Refused: Ferretry could not read which branch is ${repository}’s default, so a push may only create new branches, not change one. Try again in a moment.`;
+
 /** The daemon chooses the project from the caller's credential, never a path/account claimed by the client. */
 export class GitSshCheck {
   constructor(private readonly deps: GitSshCheckDeps) {}
@@ -80,14 +86,13 @@ export class GitSshCheck {
     const guarded = isPush(invocation)
       ? await defaultBranchRefs(this.deps, ferret as string, project.id, account.id, invocation.command.repository)
       : ({ kind: 'free' } as const);
-    // GitHub could not say which branch is the default: a ferret's push is refused rather than guessed at.
-    if (guarded.kind === 'unknown')
-      return {
-        refused: `Refused: Ferretry could not read which branch is ${invocation.command.repository}’s default, so it cannot tell whether this push changes it. Try again in a moment.`,
-      };
+    // GitHub could not say which branch is the default: nothing is guessed at, so the push may only create new branches.
     return {
       ...(isPush(invocation) ? { pushed: true as const } : {}),
       ...(guarded.kind === 'protect' ? { protect: [...guarded.refs] } : {}),
+      ...(guarded.kind === 'unknown'
+        ? { createOnly: unreadDefaultSentence(invocation.command.repository, guarded.forGood) }
+        : {}),
       program: await this.deps.ssh(),
       argv: [
         '-F',
