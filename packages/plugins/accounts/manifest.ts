@@ -33,6 +33,7 @@ import {
   NARROW,
   NARROW_CONFIGURE,
   SignInsChanged,
+  SshAgentsPort,
   SKIP_BY_SERVICE,
   SKIP_READ,
   SKIP_UNRECORDED,
@@ -83,7 +84,8 @@ export default definePlugin({
     /** "What agents may control": a command copy needs the Terminals switch, as any terminal act does. */
     agentControl: AgentControlPort,
   },
-  provides: { accounts: AccountsPort },
+  /** `sshAgents`: the one `ssh-agent` supervisor of the machine; Git accounts keeps its project keys in agents it makes (W3-3b). */
+  provides: { accounts: AccountsPort, sshAgents: SshAgentsPort },
 
   actions: {
     routes: [

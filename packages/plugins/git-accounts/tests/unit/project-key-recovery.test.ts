@@ -10,7 +10,8 @@ import {
   projectKeyName,
 } from '../../contract/index.ts';
 import { ProjectKeyService } from '../../daemon/features/project-keys/service.ts';
-import type { AgentSupervisor } from '../../daemon/features/ssh-keys/agents.ts';
+import type { KeyAgents } from '../../daemon/lib/key-agents.ts';
+import { lentAgents } from './run-folder.ts';
 import { AccountLocks } from '../../daemon/lib/account-locks.ts';
 
 const P = '3f2b8c1e-aaaa-4bbb-8ccc-123456789abc';
@@ -51,6 +52,7 @@ function world(initial = [project()]) {
   const accounts = new Map([A, B].map(id => [id, account(id)]));
   const registrations: { id: number; key: string; title: string; path: string; account: string }[] = [];
   const calls: { account: string; call: GitApiCall }[] = [];
+  const nameOf = (project: string, account: string) => `${project}:${account}`;
   const live = new Set<string>();
   const publicFiles = new Set<string>();
   const locks = new AccountLocks();
@@ -58,26 +60,27 @@ function world(initial = [project()]) {
   let intercept: ((id: string, call: GitApiCall) => Promise<void>) | undefined;
   const flags = { offline: false, refuseDelete: false, losePost: false };
   const agents = {
-    release: async (name: string) => {
-      live.delete(name);
-      publicFiles.delete(name);
+    release: async (project: string, account: string) => {
+      live.delete(nameOf(project, account));
+      publicFiles.delete(nameOf(project, account));
     },
-    socketFor: async (name: string, privateKey: () => Promise<string | undefined>) => {
+    socketFor: async (project: string, account: string, privateKey: () => Promise<string | undefined>) => {
       if ((await privateKey()) === undefined) return undefined;
-      live.add(name);
-      return `/agent/${name}.sock`;
+      live.add(nameOf(project, account));
+      return `/agent/${nameOf(project, account)}.sock`;
     },
-    publicKeyFile: async (name: string) => {
-      publicFiles.add(name);
-      return `/agent/${name}.pub`;
+    publicKeyFile: async (project: string, account: string) => {
+      publicFiles.add(nameOf(project, account));
+      return `/agent/${nameOf(project, account)}.pub`;
     },
+    generateKey: lentAgents.generateKey,
     knownHostsFile: async () => '/agent/known_hosts',
   };
   const deps = {
     state,
     sealed,
     locks,
-    agents: agents as unknown as AgentSupervisor,
+    agents: agents as unknown as KeyAgents,
     projects: async () => projects.value,
     accounts: {
       find: async (id: string) => accounts.get(id),
@@ -213,11 +216,11 @@ describe('durable project key recovery', () => {
     await w.service.launchKit(A, P);
     await w.service.launchKit(A, Q);
     const release = w.agents.release;
-    w.agents.release = async name => {
+    w.agents.release = async (project, account) => {
       const file = await w.service.read();
       expect(file.keys).toEqual([]);
       expect(file.pending).toHaveLength(4);
-      await release(name);
+      await release(project, account);
     };
     w.flags.refuseDelete = true;
     w.intercept(async (_id, call) => {
@@ -292,8 +295,8 @@ describe('durable project key recovery', () => {
       const w = world();
       await w.service.reconcile();
       const socketFor = w.agents.socketFor;
-      w.agents.socketFor = async (name, read) => {
-        const result = await socketFor(name, read);
+      w.agents.socketFor = async (project, account, read) => {
+        const result = await socketFor(project, account, read);
         w.projects.value = [];
         return result;
       };

@@ -2733,11 +2733,20 @@ may **use** it and can never **read** it. There is no key per account any more, 
   the old private half is gone. Boot and every later change retry it, and the account screen says it is waiting.
   Disconnect writes records for every key before destroying any local capability or removing the token. Missing accounts
   do not discard waiting records: reconnect retries them, including registrations whose POST response was lost.
-- **Used through an ssh-agent, one per project key.** The daemon starts `ssh-agent -D -a <socket>` on the first ask for a
+- **Used through an ssh-agent, one per project key, supervised by Accounts (W3-3b).** The ONE supervisor of the machine's
+  `ssh-agent`s is Accounts' (`packages/plugins/accounts/daemon/lib/ssh-agents/`), lent to this plugin through `SshAgentsPort`
+  (a port, because the borrower is the plugin that uses it); Git accounts passes its own folder, its pinned GitHub
+  `known_hosts` text and its own `agent_unavailable` refusal, and runs the supervisor over its own spawn, clock and log, so its
+  agents are its children and every path below is byte-for-byte what it was. The loan is built for ONE borrower (`perNeeder`,
+  the kernel's id of the plugin): a supervisor is a frozen object of its own methods that signals only children it started, a
+  folder belongs to the first borrower that supervises it, and no process table, listing or sweep is reachable through it, so a
+  borrower cannot see or stop another's agents. The agents' NAMES and the BOOT SWEEP stay Git accounts' own, so they work with
+  Accounts off: an unclean exit's leftover agent is ended at the next boot and an unlink removes its files whether or not
+  Accounts can start new agents; with Accounts off only a new start refuses, and a push says its key is unavailable. The daemon starts `ssh-agent -D -a <socket>` on the first ask for a
   key's socket (a launch asks, as does `GitAccountsApi.agentSocket(account, project)`), then feeds the key with `ssh-add -`
   **on stdin**. The key is never an argument, an environment variable or a file; the children run `sealed` (only the
   nine inherited names plus `SSH_AUTH_SOCK`). The sockets, the pinned `known_hosts` and the public key files live in one
-  private folder at a **stable path**: the plugin's own kernel-made `downloads` folder
+  private folder at a **stable path**: Git accounts' own kernel-made `downloads` folder
   (`<home>/state/git-accounts/downloads`, checked private before each use). The socket is `pk-<16 hex>.sock`, a short digest
   of the project and account ids; the actual path is checked in UTF-8 bytes before starting, with a 100-byte limit below
   macOS's 104-byte maximum. A state path too long is refused. The socket is

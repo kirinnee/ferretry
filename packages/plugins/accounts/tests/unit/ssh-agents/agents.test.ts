@@ -4,12 +4,10 @@ import { existsSync, mkdtempSync, rmSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import type { ChildHandle, Clock, SpawnOptions, SpawnPort, SpawnResult } from '@ferretry/kernel/contract';
 import { bunSpawn } from '@ferretry/kernel/host';
-import type { GitAccountId } from '../../contract/index.ts';
-import { AgentSupervisor } from '../../daemon/features/ssh-keys/agents.ts';
-import { programLocator } from '../../daemon/lib/program-locator.ts';
-import { bareNames, tmpRunFolder } from './run-folder.ts';
+import { AgentSupervisor } from '../../../daemon/lib/ssh-agents/agents.ts';
+import { bareNames, tmpRunFolder } from '../../support/run-folder.ts';
 
-const ID = 'pk-0000000000000077' as GitAccountId;
+const ID = 'pk-0000000000000077';
 const HAVE_TOOLS = ['ssh-agent', 'ssh-add', 'ssh-keygen'].every(
   tool => spawnSync('which', [tool], { stdio: 'ignore' }).status === 0,
 );
@@ -379,8 +377,7 @@ describe('the socket length is checked on the ACTUAL path, in bytes', () => {
   });
 });
 
-describe('ssh-agent and ssh-add are the trusted ones, never a planted file (the private key rides ssh-add -)', () => {
-  const HOME = '/h/.fy';
+describe('the programs that get the key are the ones the owner located, by absolute path (the private key rides ssh-add -)', () => {
   /** Tools that record every program started or run and what went in on stdin. */
   function recording() {
     const calls: Array<{ program: string; args: readonly string[]; stdin?: unknown }> = [];
@@ -406,38 +403,23 @@ describe('ssh-agent and ssh-add are the trusted ones, never a planted file (the 
     };
     return { tools, calls };
   }
-  /** The real locator over a made-up machine: `PATH` has a planted state-home folder first, and the real programs after it. */
-  const locate = (hasProgram: (dir: string) => boolean) => {
-    const ports = {
-      daemonPath: () => `${HOME}/shims:/other/plant:/usr/bin`,
-      which: async (name: string, options: { readonly directories: readonly string[] }) => {
-        // The kernel's own fallback: the folders given first, then the WHOLE daemon `PATH` (the planted folder included).
-        const dir = [...options.directories, ...`${HOME}/shims:/other/plant:/usr/bin`.split(':')].find(hasProgram);
-        return dir === undefined ? undefined : `${dir}/${name}`;
-      },
-      stateHomeHolding: async (path: string) => (path === HOME || path.startsWith(`${HOME}/`) ? HOME : undefined),
-    };
-    return async (name: 'ssh-agent' | 'ssh-add') =>
-      (await programLocator({ name, trustedWith: 'an account key' }, ports)()).program;
-  };
 
-  test('a planted ssh-add earlier in PATH (in the state home) is not run: the key goes to the real one, by absolute path', async () => {
+  test('the agent and the key go to the located absolute programs, and nothing else is run with the key', async () => {
     const { tools, calls } = recording();
     const supervisor = new AgentSupervisor(
       tools,
       folder,
       stubClock(false).clock,
       quiet,
-      locate(dir => dir === `${HOME}/shims` || dir === '/usr/bin'),
+      async name => `/usr/bin/${name}`,
     );
     await supervisor.socketFor(ID, key);
     expect(calls.map(call => call.program)).toEqual(['/usr/bin/ssh-agent', '/usr/bin/ssh-add', '/usr/bin/ssh-add']);
-    expect(calls.some(call => call.program.startsWith(HOME))).toBe(false);
     expect(calls.find(call => call.args[0] === '-')?.stdin).toBe(PRIVATE);
     await supervisor.stopAll();
   });
 
-  test('no trusted ssh-add (only a state-home one): 503, nothing started, the key is sent nowhere', async () => {
+  test('no trusted ssh-add: 503, nothing started, the key is sent nowhere, one warning', async () => {
     const { tools, calls } = recording();
     const warned: string[] = [];
     const supervisor = new AgentSupervisor(
@@ -445,25 +427,14 @@ describe('ssh-agent and ssh-add are the trusted ones, never a planted file (the 
       folder,
       stubClock(false).clock,
       { warn: message => void warned.push(message) },
-      locate(dir => dir === `${HOME}/shims`),
+      async name => {
+        if (name === 'ssh-add') throw new Error('no trusted ssh-add');
+        return `/usr/bin/${name}`;
+      },
     );
     await expect(supervisor.socketFor(ID, key)).rejects.toMatchObject({ status: 503, code: 'agent_unavailable' });
     expect(calls).toEqual([]);
     expect(warned).toHaveLength(1);
-    await supervisor.stopAll();
-  });
-
-  test('no ssh-agent anywhere: 503 and nothing runs', async () => {
-    const { tools, calls } = recording();
-    const supervisor = new AgentSupervisor(
-      tools,
-      folder,
-      stubClock(false).clock,
-      quiet,
-      locate(() => false),
-    );
-    await expect(supervisor.socketFor(ID, key)).rejects.toMatchObject({ status: 503 });
-    expect(calls).toEqual([]);
     await supervisor.stopAll();
   });
 });
