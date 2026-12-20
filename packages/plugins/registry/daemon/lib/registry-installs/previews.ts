@@ -31,7 +31,8 @@ export interface HeldPreview {
   readonly publicDoor?: true;
   readonly placeholders: readonly string[];
   /** Bind the plan to the install it reviewed; null means the destination had no committed install. */
-  readonly parts?: RegistryPartsPlan & { readonly predecessorInstallId: RegistryInstallId | null };
+  readonly predecessorInstallId: RegistryInstallId | null;
+  readonly parts?: RegistryPartsPlan;
   /** Only a Replace: the edits the person reviewed, by the hash each had. An apply refuses unless they are still exactly these. */
   readonly edited?: EditedHashes;
 }

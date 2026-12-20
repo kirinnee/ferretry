@@ -199,7 +199,7 @@ describe('signed package installs', () => {
       // Assert
       await expect(actual).rejects.toMatchObject({
         code: 'registry_install_conflict',
-        message: 'The installed package changed after this review. Preview the item again. Nothing was written.',
+        message: 'This changed since you read it. Open it again.',
       });
       expect(subject.partWrites).toEqual(writes);
       expect([...subject.state]).toEqual(parts);

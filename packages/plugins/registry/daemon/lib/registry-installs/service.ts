@@ -444,7 +444,8 @@ export class RegistryInstallService {
         target,
         allowOlder,
         placeholders,
-        ...(parts === undefined ? {} : { parts: { ...parts, predecessorInstallId: replaces?.installId ?? null } }),
+        predecessorInstallId: replaces?.installId ?? null,
+        ...(parts === undefined ? {} : { parts }),
         ...(editedNow === undefined ? {} : { edited }),
       },
       now,
@@ -549,11 +550,8 @@ export class RegistryInstallService {
       // The machine may have moved on since the review: judge again against what is true now.
       const state = await this.deps.store.read();
       const judged = judgeProvenance(state, held.provenance, held.revision, held.target, held.allowOlder);
-      if (held.parts !== undefined && held.parts.predecessorInstallId !== (judged.replaces?.installId ?? null))
-        refuse(
-          'registry_install_conflict',
-          'The installed package changed after this review. Preview the item again. Nothing was written.',
-        );
+      if (held.predecessorInstallId !== (judged.replaces?.installId ?? null))
+        refuse('registry_install_conflict', 'This changed since you read it. Open it again.');
       await this.#bundleRules(held.item, held.target, held.publicDoor === true);
       const resolved = await this.#resolveTarget(held.item, held.target);
       const { replaces, reading, edited, entrySeen } = await this.#destinationState(

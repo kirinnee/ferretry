@@ -40,6 +40,7 @@ function held(n: number, createdAt = 1_000, caller = CALLER): HeldPreview {
     revision: 1,
     target: { scope: 'project', projectRoot: '/srv/app', harness: 'claude' },
     allowOlder: false,
+    predecessorInstallId: null,
     placeholders: [],
   };
 }
