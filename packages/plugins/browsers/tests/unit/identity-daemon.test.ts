@@ -12,7 +12,7 @@ import { Tabs } from '../support/tabs.ts';
 const FERRETS = { get: async (id: string) => (id === 'f1' ? { name: id } : undefined) };
 
 /** The daemon half as `build` composes it, with one fake Chrome per identity: what the launcher is asked for is the identity. */
-async function built() {
+async function built(identities: Record<string, unknown> = { a: {}, b: {} }) {
   const chromes = new Map<string, Tabs>();
   const launched: string[] = [];
   const chromeOf = (identity: string): Tabs => {
@@ -24,7 +24,7 @@ async function built() {
     }
     return tabs;
   };
-  const identities = new TypedIdentities(() => Date.parse('2026-11-27T10:00:00.000Z'));
+  const signIns = new TypedIdentities(() => Date.parse('2026-11-27T10:00:00.000Z'));
   const half = implementDaemon(daemon.manifest, {
     build: ctx =>
       buildBrowsers(ctx, {
@@ -34,7 +34,7 @@ async function built() {
             return chromeOf(identity ?? 'agent').automation;
           },
         },
-        identities,
+        identities: signIns,
       }),
   });
   const gate = new StandInAdmission(request =>
@@ -47,7 +47,7 @@ async function built() {
     gate,
     secrets: [],
     // `a` and `b` are configured; `old` is a retired identity whose profile folder may still be on disk.
-    config: { 'browsers.yaml': { identities: { a: {}, b: {} } } },
+    config: { 'browsers.yaml': { identities } },
   });
   return { host, chromeOf, launched };
 }
@@ -57,6 +57,24 @@ describe('the browsers daemon half, per identity', () => {
   afterEach(async () => {
     await host?.stop();
     host = undefined;
+  });
+
+  it('should close an identity’s browser when its machine changes, and leave the others’ alone (a sign-in must not outlive its worker)', async () => {
+    // Arrange — `a` lives on one worker and `b` on another, both running
+    const x = 'fy_device_id_AAAAAAAAAAAAAAAAAAAAAA';
+    const y = 'fy_device_id_BBBBBBBBBBBBBBBBBBBBBB';
+    const world = await built({ a: { machine: x }, b: { machine: y } });
+    host = world.host;
+    await host.tool('browser_open', { name: 'one', identity: 'a' }, { as: ferret('f1') });
+    await host.tool('browser_open', { name: 'two', identity: 'b' }, { as: ferret('f1') });
+
+    // Act — the owner moves `a` onto the other worker
+    host.setConfig('browsers.yaml', { identities: { a: { machine: y }, b: { machine: y } } });
+    await new Promise(resolve => setTimeout(resolve, 0));
+
+    // Assert
+    should(world.chromeOf('a').calls).containEql('close');
+    should(world.chromeOf('b').calls).not.containEql('close');
   });
 
   it('should open a page in the identity browser_open names and list its identity', async () => {

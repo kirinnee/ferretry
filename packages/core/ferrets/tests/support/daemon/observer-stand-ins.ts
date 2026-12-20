@@ -19,14 +19,8 @@ import type {
   QuestionDocument,
   StructuredQuestionProjection,
 } from '../../../daemon/lib/session/peers/question.ts';
-import type {
-  SendEvidenceReading,
-  TranscriptSendEvidence,
-  TranscriptSendEvidenceFactory,
-} from '../../../daemon/lib/session/peers/send.ts';
 import type { PaneMetadata, PaneParsers, PaneState } from '../../../daemon/lib/session/peers/tmux.ts';
 import type {
-  IncrementalTranscriptTailFactory,
   ObservedHumanInput,
   TranscriptBatch,
   TranscriptEvent,
@@ -568,55 +562,6 @@ export function scriptedTranscriptSource(harness: TranscriptHarness): Transcript
     },
   };
 }
-
-/** The incremental tail over a source: the events of the file as it stands, read again on each call. */
-export const SCRIPTED_TAIL: IncrementalTranscriptTailFactory = (source, file, sessionId, limit) => ({
-  file,
-  read: async () => (await source.read(file, { sessionId })).events.slice(-limit),
-});
-
-/** The question file Claude's hook wrote: a `PreToolUse` record for `AskUserQuestion` naming this transcript. */
-export async function scriptedReadAskedQuestion(
-  file: string,
-  transcript: string | undefined,
-): Promise<AskedQuestion | undefined> {
-  const text = await readFile(file, 'utf8').catch(() => undefined);
-  if (text === undefined) return undefined;
-  let payload: Record<string, unknown>;
-  try {
-    payload = JSON.parse(text) as Record<string, unknown>;
-  } catch {
-    return undefined;
-  }
-  if (payload.hook_event_name !== 'PreToolUse' || payload.tool_name !== QUESTION_TOOL) return undefined;
-  if (payload.transcript_path !== transcript || typeof payload.tool_use_id !== 'string') return undefined;
-  const questions = questionsOf(payload.tool_input);
-  if (questions.length === 0) return undefined;
-  return { toolUseId: payload.tool_use_id, questions, input: payload.tool_input as never, askedAtMs: 0 };
-}
-
-/** The send tracker's evidence over one transcript: the human inputs its file holds, or nothing when no transcript is bound. */
-export const SCRIPTED_SEND_EVIDENCE: TranscriptSendEvidenceFactory = (target, reader) => {
-  const evidence: TranscriptSendEvidence = {
-    read: async (id, since): Promise<SendEvidenceReading> => {
-      const bound = await target(id);
-      if (bound === undefined) return { readable: false, inputs: [] };
-      const start = Number.isFinite(Date.parse(since))
-        ? ({ at: 'since', instant: since } as const)
-        : ({ at: 'beginning' } as const);
-      const window = await reader.window(bound, start);
-      if (window === undefined) return { readable: false, inputs: [] };
-      const inputs: ObservedHumanInput[] = [];
-      for (;;) {
-        const step = await window.next();
-        inputs.push(...(step.batch?.observedInputs ?? []));
-        if (!step.more) break;
-      }
-      return { readable: true, inputs };
-    },
-  };
-  return evidence;
-};
 
 // ── the limits the panes prove (usage) ──────────────────────────────────────────────────────────
 
