@@ -426,7 +426,10 @@ describe('a ferret launch carries its login’s environment', () => {
 
   test('a harness that cannot say where its program is names none the Vault can prove: an empty program', async () => {
     const f = fixture({ loginEnv: env({ TOKEN: '${secret:API_KEY}' }) });
-    f.harness.discover = async () => ({ found: false as const, reason: 'not installed' });
+    f.harness.discover = (async () => ({
+      found: false,
+      reason: 'not installed',
+    })) as unknown as typeof f.harness.discover;
 
     await f.service.start({ folder: '/work', harness: 'claude-code', login: 'gw', by: 'owner' }, PERSON_ORIGIN);
 
