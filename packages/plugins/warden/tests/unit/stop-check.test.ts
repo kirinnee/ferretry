@@ -35,6 +35,10 @@ interface World {
   onHold?: (ferret: string) => void;
   /** Ferrets answers this without asking `confirm`. */
   answers?: StopCheckStopped;
+  /** Ferrets' deadline on `confirm`: `stalled` passes while it still reads, `dropped` passes just after its yes. */
+  deadline?: 'stalled' | 'dropped';
+  /** What a stalled hold read waits for. */
+  holdWaits?: Promise<void>;
   /** The hold check itself fails. */
   holdFails: boolean;
   /** The permission read or the lead telling fails. */
@@ -77,6 +81,7 @@ function subject(ferrets: readonly string[] = ['a']) {
     launchedSince: (ferret, ms) => (world.launches.get(ferret) ?? Number.NEGATIVE_INFINITY) > ms,
     held: async ferret => {
       world.onHold?.(ferret);
+      await world.holdWaits;
       if (world.holdFails) throw new Error('unreadable');
       return world.holds.get(ferret);
     },
@@ -87,7 +92,9 @@ function subject(ferrets: readonly string[] = ['a']) {
       if (world.answers !== undefined) return world.answers;
       if (world.states.get(ferret) === 'ended') return 'stopped';
       if (wanted !== launch(ferret)) return 'moved';
-      if (!(await confirm())) return 'declined';
+      const answer = confirm();
+      if (world.deadline === 'stalled') return 'declined';
+      if (!(await answer) || world.deadline === 'dropped') return 'declined';
       world.stops.push({ ferret, reason });
       stopped += 1;
       // Ferrets announces `ferret.stop_intent` on every stop attempt, the check's own included.
@@ -683,6 +690,44 @@ describe('the stop check against a newer stop', () => {
     // Assert
     should(world.stops).deepEqual([]);
     should(world.told).deepEqual([]);
+  });
+});
+
+describe('the stop check when its own answer comes after Ferrets’ deadline', () => {
+  it('should not let a read that finishes late hide the next stop of the same launch', async () => {
+    // Arrange: the hold read stalls, so Ferrets gives up on the answer
+    const { world, check, pass } = subject();
+    let release: () => void = () => {};
+    world.holdWaits = new Promise<void>(resolve => (release = resolve));
+    world.deadline = 'stalled';
+    check.stopping('a', 'stop', 'pane-0');
+    pass(afterGrace);
+    await check.check();
+    // Act: the read ends after that, then the ferret is stopped again and survives again
+    release();
+    await new Promise(resolve => setTimeout(resolve, 0));
+    delete world.deadline;
+    check.stopping('a', 'stop', 'pane-0');
+    const watching = check.watching;
+    pass(afterGrace);
+    await check.check();
+    // Assert
+    should(watching).equal(1);
+    should(world.stops).eql([{ ferret: 'a', reason: STOP_CHECK_REASON }]);
+  });
+
+  it('should watch the launch again when Ferrets dropped a yes that was already given', async () => {
+    // Arrange
+    const { world, check, pass } = subject();
+    world.deadline = 'dropped';
+    check.stopping('a', 'stop', 'pane-0');
+    pass(afterGrace);
+    await check.check();
+    // Act
+    check.stopping('a', 'stop', 'pane-0');
+    // Assert
+    should(world.stops).be.empty();
+    should(check.watching).equal(1);
   });
 });
 
