@@ -111,7 +111,10 @@ describe('the action toast over the Bottom bar and the Terminal keys', () => {
           };
         });
         expect(found.nav.height).toBeGreaterThan(40);
-        expect(found.published).toBe(`${found.nav.height}px`);
+        // The bar's own height, rounded as the browser rounds an offset height (never short of it).
+        const published = Number.parseFloat(found.published);
+        expect(published).toBeGreaterThanOrEqual(found.nav.height);
+        expect(published).toBeLessThan(found.nav.height + 1);
         // The stand-in key bar ends exactly where the real bar begins, as the workspace column does.
         expect(Math.abs(found.bar.bottom - found.nav.top)).toBeLessThan(1);
         expect(found.keys.length).toBe(8);

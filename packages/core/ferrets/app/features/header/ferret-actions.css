@@ -392,6 +392,10 @@
   font-size: var(--text-sm);
   transform: translateX(-50%);
 }
+/* With the phone's Bottom bar the bar sits under the page, so the toast rises by the bar's own height (`--bottom-nav-h`, published by the bar; it already pays the home inset): it clears the bar and a bar of keys above it (the terminal's), never covering a key. */
+.fy-frame--nav-bottom .fy-action-toast {
+  bottom: calc(96px + var(--bottom-nav-h, 0px));
+}
 .fy-action-toast__text {
   margin: 0;
 }
