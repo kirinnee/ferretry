@@ -51,6 +51,12 @@ import {
   McpOAuthSignedOutSchema,
   type McpOAuthStartRequest,
   McpOAuthStartRequestSchema,
+  type McpStoredList,
+  McpStoredListSchema,
+  type McpStoredUsed,
+  McpStoredUsedSchema,
+  type McpStoredUseRequest,
+  McpStoredUseRequestSchema,
   McpSwitchRequestSchema,
   type McpSwitched,
   McpSwitchedSchema,
@@ -341,5 +347,22 @@ export const approveRepoFiles = async (
     await client.call('POST /v1/ferrets/:ferretId/mcp/repo-files/approve', {
       params: { ferretId },
       body: RepoFilesApproveRequestSchema.parse({ digest }),
+    }),
+  );
+
+/** Every server stored on this machine, on or not. */
+export const readStoredMcpServers = async (client: McpClient, press: ReadPress = {}): Promise<McpStoredList> =>
+  McpStoredListSchema.parse(await client.call('GET /v1/mcp/stored', press));
+
+/** Says who gets one stored server; the etag is of the server as the person saw it. */
+export const setStoredMcpServer = async (
+  client: McpClient,
+  name: string,
+  request: McpStoredUseRequest,
+): Promise<McpStoredUsed> =>
+  McpStoredUsedSchema.parse(
+    await client.call('POST /v1/mcp/stored/:name/use', {
+      params: { name },
+      body: McpStoredUseRequestSchema.parse(request),
     }),
   );
