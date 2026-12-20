@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import type { GeneratedHosted } from '../../../host/generated-registry.ts';
 import { nodeFiles, realTailsLinkPorts, runRealTailsLink } from '../../../host/link/adapters/tails-link-real.ts';
 
-const REGISTRY: GeneratedHosted = { hostedPrograms: [], tailHalves: [] };
+const REGISTRY: GeneratedHosted = { hostedPrograms: [], tailHalves: [], linkRelayDirectories: [] };
 let folder = '';
 let saved: string | undefined;
 
@@ -113,6 +113,59 @@ describe('the real ports of `fyd tails link`', () => {
         ['SIGTERM', before.term],
       ] as const)
         for (const listener of process.listeners(name)) if (!kept.includes(listener)) process.off(name, listener);
+      server.stop(true);
+    }
+  });
+
+  test("hand the build's relay directory the kernel's fetch, and have none when no package brought one", async () => {
+    // Arrange
+    const asked: string[] = [];
+    const server = Bun.serve({ hostname: '127.0.0.1', port: 0, fetch: () => new Response('here') });
+    try {
+      const ports = realTailsLinkPorts([], {
+        ...REGISTRY,
+        linkRelayDirectories: [
+          fetcher => async () => {
+            asked.push(await (await fetcher(`http://127.0.0.1:${server.port}/`)).text());
+            return { kind: 'none', sentence: 'none here' };
+          },
+        ],
+      });
+
+      // Act
+      const read = await ports.relayDirectory?.();
+
+      // Assert
+      expect(read).toEqual({ kind: 'none', sentence: 'none here' });
+      expect(asked).toEqual(['here']);
+      expect(realTailsLinkPorts([], REGISTRY).relayDirectory).toBeUndefined();
+    } finally {
+      server.stop(true);
+    }
+  });
+
+  test('dials a rendezvous kept alive, and reports why one refused', async () => {
+    // Arrange: a server that is not a rendezvous closes at once.
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: (request, bound) => (bound.upgrade(request) ? undefined : new Response('no', { status: 400 })),
+      websocket: { message: () => {}, open: socket => socket.close(4404, 'no daemon holds this rendezvous') },
+    });
+    const ends: number[] = [];
+    try {
+      // Act
+      const dialed = await realTailsLinkPorts([], REGISTRY).dialRelay(
+        `http://127.0.0.1:${server.port}`,
+        'daemon',
+        undefined,
+        end => ends.push(end.code),
+      );
+
+      // Assert
+      expect(dialed).toBeUndefined();
+      expect(ends).toEqual([4404]);
+    } finally {
       server.stop(true);
     }
   });

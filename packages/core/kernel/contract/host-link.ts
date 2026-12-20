@@ -29,3 +29,19 @@ export interface HostLinkAdmission {
 export interface HostLinkAdmitter {
   admission(options: HostLinkOptions): HostLinkAdmission;
 }
+
+/** What a host machine learns from the hosted relay directory: an address to dial now, or why there is none. */
+export type LinkRelayAdvertised =
+  | { readonly kind: 'available'; readonly relayUrl: string }
+  | { readonly kind: 'none'; readonly sentence: string };
+
+/** Asks the directory, fresh each time. */
+export type LinkRelayDirectory = (signal?: AbortSignal) => Promise<LinkRelayAdvertised>;
+
+/**
+ * How the plugin that owns the directory hands its reader to `fyd tails link`: through the generated hosted registry
+ * (`<package>/tail/link-relay.ts`), so the kernel imports no plugin. The fetch is the kernel's.
+ */
+export type LinkRelayDirectoryFactory = (
+  fetcher: (url: string, init?: RequestInit) => Promise<Response>,
+) => LinkRelayDirectory;

@@ -17,4 +17,6 @@ export interface GeneratedRegistry {
 export interface GeneratedHosted {
   readonly hostedPrograms: readonly HostedProgramFactory[];
   readonly tailHalves: readonly TailImplementation[];
+  /** Readers of the hosted relay directory, for a Tail host linking from another machine (at most one is used). */
+  readonly linkRelayDirectories: readonly LinkRelayDirectoryFactory[];
 }

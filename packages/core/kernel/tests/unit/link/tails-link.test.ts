@@ -176,6 +176,7 @@ async function world(
       dials.push(`${url}|${id}`);
       return rig.connect().carrier;
     },
+    dialRelay: async () => undefined,
     crypto: relayCrypto,
     clock: fixedClock(),
     say: line => void said.push(line),
@@ -193,16 +194,25 @@ describe('reading the words after `tails link`', () => {
     expect(readLinkArguments(['CODE', '--url', 'u', '--fingerprint', 'f', '--name', 'n'])).toEqual({
       code: 'CODE',
       url: 'u',
+      relay: undefined,
       fingerprint: 'f',
       name: 'n',
     });
+    expect(readLinkArguments(['--relay', 'r'])).toMatchObject({ relay: 'r' });
     expect(readLinkArguments(['--name', 'n', 'CODE'])).toEqual({
       code: 'CODE',
       url: undefined,
+      relay: undefined,
       fingerprint: undefined,
       name: 'n',
     });
-    expect(readLinkArguments([])).toEqual({ code: undefined, url: undefined, fingerprint: undefined, name: undefined });
+    expect(readLinkArguments([])).toEqual({
+      code: undefined,
+      url: undefined,
+      relay: undefined,
+      fingerprint: undefined,
+      name: undefined,
+    });
   });
 
   test.each([[['--url']], [['--url', '--name']], [['--bogus']], [['ONE', 'TWO']]])(
@@ -223,7 +233,12 @@ describe('`fyd tails link`', () => {
   test.each([
     ['a bad word', ['--bogus'], 'is not an option'],
     ['no code on a machine that never paired', [], 'not paired with a daemon yet'],
-    ['a code with no address', ['GOOD'], "needs the daemon's address"],
+    ['a code with no fingerprint', ['GOOD'], "needs the daemon's fingerprint"],
+    [
+      'a relay that is plain http elsewhere',
+      ['GOOD', '--relay', 'http://relay.test'],
+      '--relay must be an https or wss',
+    ],
   ])('stops with a sentence for %s, and runs nothing', async (_name, args, sentence) => {
     const { ports, said, program } = await world();
     expect(await runTailsLink(ports(args))).toBe(64);
@@ -428,6 +443,159 @@ describe('`fyd tails link`', () => {
     expect(reads.count).toBe(1);
     expect(code).toBe(0);
     expect(closed).toMatchObject({ ok: false, error: { code: 'closed' } });
+  });
+
+  test('with no --url it pairs and links over the relay the directory names, and says which carrier', async () => {
+    // Arrange
+    const { ports, said, rig, machine, registry, stop, dials } = await world();
+    const relayed: string[] = [];
+    const over = ports(['GOOD', '--fingerprint', rig.daemonId], {
+      relayDirectory: async () => ({ kind: 'available', relayUrl: 'wss://relay.test' }),
+      dialRelay: async (url, id) => {
+        relayed.push(`${url}|${id}`);
+        return rig.connect().carrier;
+      },
+    });
+
+    // Act
+    const running = runTailsLink(over);
+    await until(
+      () => isUp(registry) && said.includes('linked to the daemon (relay)'),
+      'the host linked over the relay',
+    );
+    stop();
+
+    // Assert
+    expect(await running).toBe(0);
+    expect(dials).toEqual([]);
+    expect(relayed.length).toBeGreaterThanOrEqual(2);
+    expect(new Set(relayed)).toEqual(new Set([`wss://relay.test/|${rig.daemonId}`]));
+    expect(machine.saved.get(`${tailsLinkFolder(HOME)}/link.json`)).toBe(JSON.stringify({ daemonId: rig.daemonId }));
+  });
+
+  test("a direct address that answers nothing is passed over for the owner's own relay, which is kept for next time", async () => {
+    // Arrange
+    const { ports, rig, machine, registry, stop, program } = await world();
+    const relayed: string[] = [];
+    const more: Partial<TailsLinkPorts> = {
+      dial: async () => undefined,
+      relayDirectory: async () => {
+        throw new Error('a named relay asks no directory');
+      },
+      dialRelay: async url => {
+        relayed.push(url);
+        return rig.connect().carrier;
+      },
+    };
+    const pair = runTailsLink(
+      ports(['GOOD', '--url', URL, '--relay', 'https://own.test', '--fingerprint', rig.daemonId], more),
+    );
+    await until(() => isUp(registry) && program.events.length === 1, 'the first link');
+    stop();
+    await pair;
+    await until(() => !isUp(registry), 'the first link ending');
+    relayed.length = 0;
+    let stopAgain: () => void = () => undefined;
+    const again = new Promise<void>(resolve => (stopAgain = resolve));
+
+    // Act: no flags at all.
+    const running = runTailsLink(ports([], { ...more, stopped: () => again }));
+    await until(() => isUp(registry) && program.events.length === 3, 'the second link');
+    stopAgain();
+
+    // Assert
+    expect(await running).toBe(0);
+    expect(relayed).toEqual(['https://own.test/']);
+    expect(machine.saved.get(`${tailsLinkFolder(HOME)}/link.json`)).toBe(
+      JSON.stringify({ url: URL, daemonId: rig.daemonId, relay: 'https://own.test' }),
+    );
+  });
+
+  test('a carrier that reaches something else spends nothing: the next one is tried, and the code goes to the proven daemon', async () => {
+    // Arrange: the direct address is another daemon; the relay reaches the one that was pinned.
+    const { ports, rig, registry, stop, said } = await world();
+    const impostor = await makeLinkRig({
+      pair: {
+        principalKind: 'none',
+        redeem: async () => {
+          throw new Error('the code reached a daemon that was never proved');
+        },
+      },
+    });
+
+    // Act
+    const running = runTailsLink(
+      ports(['GOOD', '--url', URL, '--relay', 'wss://relay.test', '--fingerprint', rig.daemonId], {
+        dial: async () => impostor.connect().carrier,
+        dialRelay: async () => rig.connect().carrier,
+      }),
+    );
+    await until(() => isUp(registry), 'linked over the relay');
+    stop();
+
+    // Assert
+    expect(await running).toBe(0);
+    expect(said).toContain('Paired. This machine is now a linked host of that daemon.');
+  });
+
+  test('says why for each carrier when neither reaches a daemon', async () => {
+    const { ports, said } = await world();
+    expect(
+      await runTailsLink(
+        ports(['GOOD', '--url', URL, '--fingerprint', 'x'], {
+          dial: async () => undefined,
+          relayDirectory: async () => ({ kind: 'none', sentence: 'no relay could be discovered: offline' }),
+        }),
+      ),
+    ).toBe(64);
+    expect(said.at(-1)).toBe(
+      'The daemon could not be reached. direct: it could not be reached; relay: no relay could be discovered: offline',
+    );
+  });
+
+  test.each([
+    ['a dial that never comes back', 'dial'],
+    ['a daemon that never says hello', 'hello'],
+    ['a daemon that never answers the code', 'code'],
+  ])('pairing gives up on %s at the deadline', async (_name, stuck) => {
+    // Arrange
+    const { ports, rig, said } = await world();
+    let sent = 0;
+    const silent = () => {
+      const real = rig.connect().carrier;
+      return {
+        ...real,
+        send: (bytes: Uint8Array) => {
+          sent += 1;
+          // The hello goes through for 'code'; the record that carries the code is swallowed.
+          if (stuck === 'code' && sent === 1) real.send(bytes);
+        },
+      };
+    };
+
+    // Act
+    let code: number | undefined;
+    const running = runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], {
+        clock: rig.clock,
+        dial: stuck === 'dial' ? () => new Promise(() => undefined) : async () => silent(),
+      }),
+    ).then(exit => (code = exit));
+    for (let step = 0; step < 200 && code === undefined; step += 1) {
+      await rig.clock.advance(milliseconds(1_000));
+      await new Promise(resolve => setTimeout(resolve, 5));
+    }
+    await running;
+
+    // Assert
+    expect(code).toBe(64);
+    expect(said.at(-1)).toContain(
+      stuck === 'code'
+        ? 'did not answer the code in time'
+        : stuck === 'dial'
+          ? 'could not be reached'
+          : 'did not prove',
+    );
   });
 
   test('exits as not started, and says why, when the program refuses to build', async () => {

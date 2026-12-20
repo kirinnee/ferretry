@@ -3,6 +3,7 @@ import should from 'should';
 import manifest from '../../../../manifest.ts';
 import {
   PAIRING_CODE_PATH,
+  CARRIERS_ROUTE,
   PAIRING_ROUTES,
   ProtocolPairingGateway,
   pairingCodePath,
@@ -119,6 +120,32 @@ describe('protocol pairing gateway', () => {
 
     // Act + Assert
     await should(subject.status(PAIRING_ID)).be.rejected();
+  });
+});
+
+describe("protocol pairing gateway, the owner's own relay", () => {
+  it('should read the carriers and answer only a relay the owner wrote down', async () => {
+    const calls: Call[] = [];
+    const subject = new ProtocolPairingGateway(
+      fakeClient(
+        {
+          carriers: [
+            { kind: 'direct', url: 'https://box.example' },
+            { kind: 'relay', url: 'wss://hosted.example' },
+            { kind: 'relay', url: 'wss://own.example', source: 'configured' },
+          ],
+        },
+        calls,
+      ),
+    );
+
+    should(await subject.ownRelay()).equal('wss://own.example');
+    should(calls.map(call => call.route)).eql([CARRIERS_ROUTE]);
+  });
+
+  it('should name none when there is none, or when the carriers cannot be read', async () => {
+    should(await new ProtocolPairingGateway(fakeClient({ carriers: [] })).ownRelay()).be.undefined();
+    should(await new ProtocolPairingGateway(fakeClient({ error: 'connections is off' })).ownRelay()).be.undefined();
   });
 });
 

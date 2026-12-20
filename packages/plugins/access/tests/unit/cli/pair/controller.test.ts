@@ -430,6 +430,7 @@ describe('fy pair --host', () => {
     should(screen).containEql(
       `fyd tails link ${HOST_MINT.code} --url '${HOST_MINT.daemonUrl}' --fingerprint '${HOST_MINT.daemonId}'`,
     );
+    should(screen).not.containEql('--relay');
     should(screen).containEql('no fleet, terminals, browsers, files or secrets');
     should(screen).not.containEql('QR');
     should(h.browser.opened).eql([]);
@@ -450,11 +451,55 @@ describe('fy pair --host', () => {
 
     // Assert
     const screen = h.screen.writes.join('\n');
-    should(screen).containEql('Another machine cannot link to this one yet');
+    should(screen).containEql('Another machine cannot link to this one');
     should(screen).not.containEql(unreachable.code);
     should(screen).not.containEql('fyd tails link');
     should(h.exit.code).equal(1);
     should(gateway.polled).eql([]);
+  });
+});
+
+describe('fy pair --host, over a relay', () => {
+  const hostMint = (mint: PairingCodeMintResponse) => PairingCodeMintResponseSchema.parse({ ...mint, grants: 'host' });
+
+  async function screenFor(mint: PairingCodeMintResponse, relay?: string) {
+    const gateway = new ScriptedPairGateway([redeemed('build box')], hostMint(mint));
+    gateway.relay = relay;
+    const h = harness({}, gateway);
+    await h.subject.pair({ host: true, wait: false });
+    return { screen: h.screen.writes.join('\n'), gateway, code: h.exit.code };
+  }
+
+  it('should print a command with no address and no relay when the hosted relay carries a loopback daemon', async () => {
+    const mint = hostMint(RELAY_LOCAL_ONLY_MINT);
+
+    const { screen, gateway, code } = await screenFor(RELAY_LOCAL_ONLY_MINT);
+
+    // A loopback address would dial the host itself, and the host reads the directory on its own.
+    should(screen).containEql(`fyd tails link ${mint.code} --fingerprint '${mint.daemonId}'`);
+    should(screen).not.containEql('--url');
+    should(screen).not.containEql('--relay');
+    should(gateway.relayReads).equal(0);
+    should(code).not.equal(1);
+  });
+
+  it("should name the owner's own relay, which no directory would tell the host", async () => {
+    const mint = hostMint(LOCAL_ONLY_MINT);
+
+    const { screen } = await screenFor(LOCAL_ONLY_MINT, 'wss://own.example');
+
+    should(screen).containEql(
+      `fyd tails link ${mint.code} --relay 'wss://own.example' --fingerprint '${mint.daemonId}'`,
+    );
+    should(screen).not.containEql('--url');
+  });
+
+  it('should show no code when the daemon published no address at all, relay or not', async () => {
+    const { screen, code } = await screenFor(NO_LINK_MINT, 'wss://own.example');
+
+    should(screen).containEql('Another machine cannot link to this one');
+    should(screen).not.containEql('fyd tails link');
+    should(code).equal(1);
   });
 });
 
