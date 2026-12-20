@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import type { ContextAnalysis, ContextCompaction } from '../../../contract/index.ts';
 import { axisTicks, clockText, tokensText } from './format.ts';
+import { GrowthData } from './growth-data.tsx';
 
 /** One colour per ferret, from the theme's chart tokens; the same order everywhere (`swatchOf`). */
 const SERIES = [
@@ -198,6 +199,7 @@ export function GrowthChart({
           older ones are left out.
         </p>
       ) : null}
+      <GrowthData analysis={analysis} />
     </div>
   );
 }

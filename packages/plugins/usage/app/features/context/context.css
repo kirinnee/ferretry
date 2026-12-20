@@ -515,3 +515,26 @@
   border-radius: var(--radius-dot);
   border: 1.6px solid var(--fg-soft);
 }
+.ctx-chart-data {
+  margin-top: var(--gap-sm);
+  font-size: var(--text-xs);
+}
+.ctx-chart-data summary {
+  cursor: pointer;
+  color: var(--fg-soft);
+}
+.ctx-chart-data table {
+  width: 100%;
+  table-layout: fixed;
+}
+.ctx-chart-data th,
+.ctx-chart-data td {
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+.ctx-chart-data-pages {
+  display: flex;
+  align-items: center;
+  gap: var(--gap-sm);
+  margin-top: var(--gap-sm);
+}
