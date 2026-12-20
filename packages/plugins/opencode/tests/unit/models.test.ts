@@ -538,3 +538,53 @@ test('a preset or catalog names the provider, and metadata alone still lists not
   ]);
   expect((await opencodeModels(f.logins, 'key', now)).choices.length).toBeGreaterThan(0);
 });
+
+test('Bedrock: a bearer token alone lists; a key id alone does not; the key id with its secret does (an explicit credential rule, not a suffix)', async () => {
+  const f = fixture({ preset: false, provider: 'amazon-bedrock' });
+  // The provider's env list, as models.dev gives it: the key pair, the region (metadata) and the bearer token.
+  f.sources.discovery!.providers['amazon-bedrock']!.env = [
+    'AWS_ACCESS_KEY_ID',
+    'AWS_SECRET_ACCESS_KEY',
+    'AWS_REGION',
+    'AWS_BEARER_TOKEN_BEDROCK',
+  ];
+  const give = (env: Record<string, string>) =>
+    f.logins.setTemplates([{ id: 'key', kind: 'templates', harness: HarnessKeySchema.parse('opencode'), env }]);
+  const ref = (name: string) => `\${secret:${name}}`;
+  give({ AWS_BEARER_TOKEN_BEDROCK: ref('B') });
+  expect((await opencodeModels(f.logins, 'key', now)).choices.length).toBeGreaterThan(0);
+  give({ AWS_ACCESS_KEY_ID: ref('A') });
+  expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
+  give({ AWS_ACCESS_KEY_ID: ref('A'), AWS_REGION: 'us-east-1' });
+  expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
+  give({ AWS_SECRET_ACCESS_KEY: ref('S') });
+  expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
+  give({ AWS_ACCESS_KEY_ID: ref('A'), AWS_SECRET_ACCESS_KEY: ref('S') });
+  expect((await opencodeModels(f.logins, 'key', now)).choices.length).toBeGreaterThan(0);
+  // A named preset or catalog reaches the same rule (the provider is named, the credential still has to be one).
+  f.sources.presets = [{ id: 'bedrock', catalog: 'amazon-bedrock', variables: {} }];
+  f.logins.setTemplates([
+    {
+      id: 'key',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('opencode'),
+      preset: 'bedrock',
+      env: { AWS_ACCESS_KEY_ID: ref('A') },
+    },
+  ]);
+  expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
+});
+
+test('a key ID is never a credential by itself, for any provider without an explicit rule (the suffix rule stops at KEY, TOKEN, SECRET, CREDENTIALS)', async () => {
+  const f = fixture({ preset: false });
+  f.sources.discovery!.providers.deepseek!.env = ['DEEPSEEK_ACCESS_KEY_ID', 'DEEPSEEK_API_KEY'];
+  f.logins.setTemplates([
+    {
+      id: 'key',
+      kind: 'templates',
+      harness: HarnessKeySchema.parse('opencode'),
+      env: { DEEPSEEK_ACCESS_KEY_ID: 'id-only' },
+    },
+  ]);
+  expect(await opencodeModels(f.logins, 'key', now)).toEqual({ choices: [] });
+});

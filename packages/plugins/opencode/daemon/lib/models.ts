@@ -48,16 +48,35 @@ const HOSTED_PROVIDER_KEYS: Readonly<Record<string, readonly string[]>> = {
 };
 
 /**
- * Whether a provider variable is a CREDENTIAL (a key, token, secret or credentials file). A provider's `env` list also names account
- * and resource METADATA (`AZURE_RESOURCE_NAME`, `CLOUDFLARE_ACCOUNT_ID`, `*_BASE_URL`), which authenticates nothing: holding only
- * those never makes a login eligible for a provider's list.
+ * What a CREDENTIAL is for a provider whose own rule the checked-in catalog (models.dev's `env`) cannot say by a variable's name: a
+ * list of ALTERNATIVES, each the variables that TOGETHER authenticate. Amazon Bedrock takes a bearer token OR an access key id WITH
+ * its secret access key; its `AWS_REGION` is metadata and a key id alone is half a pair, so neither authenticates by itself.
  */
-const CREDENTIAL_NAME = /(?:KEY|TOKEN|SECRET|CREDENTIALS)(?:_ID)?$/u;
-const isCredentialName = (name: string): boolean => CREDENTIAL_NAME.test(name);
+const CREDENTIAL_SETS: Readonly<Record<string, readonly (readonly string[])[]>> = {
+  'amazon-bedrock': [['AWS_BEARER_TOKEN_BEDROCK'], ['AWS_ACCESS_KEY_ID', 'AWS_SECRET_ACCESS_KEY']],
+};
 
-/** Whether the variables a login hands OpenCode (its own half, or a legacy shared environment) include a CREDENTIAL among `names`. */
-const holdsKey = (given: Readonly<Record<string, string>>, names: readonly string[] | undefined): boolean =>
-  names?.some(name => isCredentialName(name) && Object.hasOwn(given, name)) === true;
+/**
+ * Every other provider: a variable that ends in KEY, TOKEN, SECRET or CREDENTIALS is a credential. A provider's `env` list also names
+ * account and resource METADATA (`AZURE_RESOURCE_NAME`, `CLOUDFLARE_ACCOUNT_ID`, `*_BASE_URL`) and key IDS (`*_KEY_ID`), which
+ * authenticate nothing alone: holding only those never makes a login eligible for a provider's list.
+ */
+const CREDENTIAL_SUFFIX = /(?:KEY|TOKEN|SECRET|CREDENTIALS)$/u;
+
+/**
+ * Whether the variables a login hands OpenCode (its own half, or a legacy shared environment) hold a CREDENTIAL for `provider`: the
+ * provider's own explicit set where there is one, else a variable of `names` the suffix rule calls a credential.
+ */
+const holdsCredential = (
+  given: Readonly<Record<string, string>>,
+  provider: string,
+  names: readonly string[] | undefined,
+): boolean => {
+  const sets = CREDENTIAL_SETS[provider];
+  return sets !== undefined
+    ? sets.some(set => set.every(name => Object.hasOwn(given, name)))
+    : names?.some(name => CREDENTIAL_SUFFIX.test(name) && Object.hasOwn(given, name)) === true;
+};
 
 /**
  * Presets whose Claude or Codex half names the SAME ids OpenCode's provider serves (checked against models.dev): only
@@ -145,12 +164,12 @@ export async function opencodeModels(
   if (sources.discovery === undefined) {
     const named =
       presetProvider ?? (catalogId === undefined ? undefined : (PROVIDER_OF_CATALOG[catalogId] ?? catalogId));
-    return named === undefined || catalogId === undefined || !holdsKey(given, HOSTED_PROVIDER_KEYS[named])
+    return named === undefined || catalogId === undefined || !holdsCredential(given, named, HOSTED_PROVIDER_KEYS[named])
       ? { choices: [] }
       : hostedChoices(sources.catalogs[catalogId], named, template.preset);
   }
   const providers = sources.discovery.providers;
-  const matches = Object.entries(providers).filter(([, provider]) => holdsKey(given, provider.env));
+  const matches = Object.entries(providers).filter(([id, provider]) => holdsCredential(given, id, provider.env));
   const providerId =
     presetProvider ??
     (catalogId === undefined
@@ -162,7 +181,7 @@ export async function opencodeModels(
   if (provider === undefined || providerId === undefined) return { choices: [] };
   // Whatever named the provider (a preset, a catalog or a variable), the login must hold the key THIS provider reads: another provider's
   // key, or a variable that merely exists, authenticates nothing here.
-  if (!holdsKey(given, provider.env)) return { choices: [] };
+  if (!holdsCredential(given, providerId, provider.env)) return { choices: [] };
   const today = new Date(nowMs).toISOString().slice(0, 10);
   const choices = Object.entries(provider.models).flatMap(([id, model]) => {
     if (
