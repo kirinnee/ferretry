@@ -9,7 +9,6 @@
 
 import {
   REGISTRY_FIND_DEFAULT_LIMIT,
-  type RegistryFindAnswer,
   type RegistryFindItem,
   type RegistryFindList,
   type RegistryFindListType,
@@ -211,7 +210,7 @@ export type FailureKind = 'offline' | 'unreachable' | 'failed';
 
 export interface EmptyInput {
   readonly filter: FindFilter;
-  readonly answer: Pick<RegistryFindAnswer, 'lists' | 'indexing'> | undefined;
+  readonly answer: { readonly lists: readonly RegistryFindList[]; readonly indexing: boolean } | undefined;
   /** What went wrong when there is no answer at all. */
   readonly failure: FailureKind | undefined;
 }
