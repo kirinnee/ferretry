@@ -13,7 +13,6 @@ import {
   type RemoteOpenOptions,
   type RemoteOpen,
   type RemoteProcess,
-  type RemotesApi,
   type WorkerFrame,
   WorkerFrameSchema,
 } from '../../contract/index.ts';
@@ -50,7 +49,7 @@ class LinkChannels {
     private readonly log: Log,
     onOver: () => void,
   ) {
-    this.#frames = new FrameLink<WorkerFrame, HostFrame>(worker.bytes, WorkerFrameSchema);
+    this.#frames = new FrameLink<WorkerFrame, HostFrame>(worker.lane('processes'), WorkerFrameSchema);
     this.#frames.onFrame(frame => this.#hear(frame));
     this.#frames.onEnd(why => {
       this.#over = true;
@@ -172,11 +171,11 @@ class LinkChannels {
 }
 
 /**
- * The seam other plugins reach worker machines through ({@link RemotesApi}): the live links by name, and what was once seen. A
+ * The seam other plugins reach worker machines through (the process half of `RemotesApi`): the live links by name, and what was once seen. A
  * name is what the worker CALLS itself, so two live links with one name are refused rather than guessed between, and a
  * launch for a machine that is not linked is refused and never run anywhere else.
  */
-export class RemoteChannels implements RemotesApi {
+export class RemoteChannels {
   readonly #links = new Map<string, LinkChannels>();
   readonly #seen = new Set<string>();
 

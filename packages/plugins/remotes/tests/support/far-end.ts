@@ -42,6 +42,7 @@ export function linkedWorker(
       capabilities,
       linkedAt: '2026-12-19T09:00:00.000Z',
       bytes: daemonEnd,
+      lane: () => daemonEnd,
       end: close => {
         ended.push(close);
         daemonEnd.close();

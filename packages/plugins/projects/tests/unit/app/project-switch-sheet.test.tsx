@@ -270,7 +270,7 @@ describe('a pin on the Projects list', () => {
     await mounted.unmount();
   });
 
-  it('pins a two-machine group from either copy and unpins all its keys without changing its board routes', async () => {
+  it('reads a two-machine group by the key the switch sheet reads (this machine’s copy), not by another machine’s pin', async () => {
     const copied = {
       ...CHARLIE,
       repos: [{ path: '.', remote: 'https://github.com/fake-org/shared', provider: 'github' as const }],
@@ -284,7 +284,8 @@ describe('a pin on the Projects list', () => {
       'laptop',
     );
     const toggled: string[] = [];
-    const keys = [pinKey('box', remote.id), pinKey('laptop', copied.id)];
+    const here = pinKey('laptop', copied.id);
+    const other = pinKey('box', remote.id);
     const hub = (keys: readonly string[]) => (
       <ProjectsHub
         slice={{ projects: [ALPHA, copied], status: 'ready', error: null, readAt: 1 }}
@@ -299,21 +300,29 @@ describe('a pin on the Projects list', () => {
         pins={{ keys, toggle: key => toggled.push(key) }}
       />
     );
-    const mounted = await mount(hub([keys[0] as string]));
-    expect(
+    // Pinned only from the other machine: here the row is NOT pinned, exactly as the switch sheet shows it.
+    const mounted = await mount(hub([other]));
+    const names = (): (string | null)[] =>
       [...mounted.container.querySelectorAll('[data-project-card]')].map(card =>
         card.getAttribute('data-project-card'),
-      ),
-    ).toEqual(['charlie', 'alpha']);
+      );
+    expect(names()).toEqual(['alpha', 'charlie']);
+    expect(
+      mounted.container.querySelector('[data-project-card="charlie"] [data-project-pin]')?.getAttribute('aria-pressed'),
+    ).toBe('false');
+    await mounted.render(hub([here]));
+    expect(names()).toEqual(['charlie', 'alpha']);
     const card = must(mounted.container.querySelector('[data-project-card="charlie"]'), 'the group');
-    const pin = must(card.querySelector('[data-project-pin]'), 'the group pin');
-    expect(pin.getAttribute('aria-pressed')).toBe('true');
     const hrefs = [...card.querySelectorAll('a')].map(link => link.getAttribute('href'));
     expect(hrefs.some(href => href?.includes(`/d/box/projects/${remote.id}`))).toBe(true);
     expect(hrefs.some(href => href?.includes(`/d/laptop/projects/${copied.id}`))).toBe(true);
-    await mounted.render(hub(keys));
-    await press(pin);
-    expect(toggled).toEqual(keys);
+    const pin2 = must(
+      mounted.container.querySelector('[data-project-card="charlie"] [data-project-pin]'),
+      'the group pin',
+    );
+    expect(pin2.getAttribute('aria-pressed')).toBe('true');
+    await press(pin2);
+    expect(toggled, 'one key, the one the switch sheet reads').toEqual([here]);
     await mounted.unmount();
   });
 });

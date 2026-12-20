@@ -1,9 +1,9 @@
-import type { BytePipe } from '../../contract/index.ts';
+import type { ByteLink } from '../../contract/index.ts';
 
 /** Two ends of an in-memory byte pipe: what one writes the other hears at once, and closing either ends both. */
-export function pipePair(options: { readonly takes?: number } = {}): [BytePipe, BytePipe] {
+export function pipePair(options: { readonly takes?: number } = {}): [ByteLink, ByteLink] {
   const make = (): {
-    pipe: BytePipe;
+    pipe: ByteLink;
     data: Set<(chunk: Uint8Array) => void>;
     writable: Set<() => void>;
     closed: Set<() => void>;
@@ -11,7 +11,7 @@ export function pipePair(options: { readonly takes?: number } = {}): [BytePipe, 
     const data = new Set<(chunk: Uint8Array) => void>();
     const writable = new Set<() => void>();
     const closed = new Set<() => void>();
-    const pipe: BytePipe = {
+    const pipe: ByteLink = {
       write: () => 0,
       onData: l => {
         data.add(l);

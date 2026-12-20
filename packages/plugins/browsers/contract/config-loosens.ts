@@ -62,6 +62,11 @@ export const browsersLoosens: Loosens<BrowsersConfig> = (before, after) => {
       sentences.push(
         `the ${identity} browser identity now sends its traffic through the proxy at ${setting.proxy.url}`,
       );
+  // An identity dropped from the file altogether leaves the pool too.
+  for (const identity of new Set([...Object.keys(before?.identities ?? {}), ...Object.keys(after.identities ?? {})])) {
+    const moved = poolMoved(before?.identities?.[identity], after.identities?.[identity] ?? {});
+    if (moved !== undefined) sentences.push(`the ${identity} browser identity ${moved}`);
+  }
   // A profile put on another machine is the same act for that identity: its cookies and sign-ins now live on a computer the
   // daemon does not run on. Back to `local` (or dropping the field) tightens and applies at once.
   for (const [identity, setting] of Object.entries(after.identities ?? {}))
@@ -70,11 +75,6 @@ export const browsersLoosens: Loosens<BrowsersConfig> = (before, after) => {
       (before?.identities?.[identity]?.machine ?? LOCAL_BROWSER_MACHINE) !== setting.machine
     )
       sentences.push(`the ${identity} browser identity's profile now lives on the machine ${setting.machine}`);
-  // An identity dropped from the file altogether leaves the pool too.
-  for (const identity of new Set([...Object.keys(before?.identities ?? {}), ...Object.keys(after.identities ?? {})])) {
-    const moved = poolMoved(before?.identities?.[identity], after.identities?.[identity] ?? {});
-    if (moved !== undefined) sentences.push(`the ${identity} browser identity ${moved}`);
-  }
   if (after.captcha !== undefined && before?.captcha === undefined) sentences.push(CAPTCHA_SENTENCE);
   const machineNewlyOn = stealthOn(after) && (before === undefined || !stealthOn(before));
   if (machineNewlyOn) sentences.push(STEALTH_LOOSENING);

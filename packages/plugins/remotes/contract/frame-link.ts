@@ -1,19 +1,6 @@
 import type { z } from 'zod';
-import { FRAME_MAX_BYTES } from './channel.ts';
-
-/**
- * The five calls a byte link gives (the daemon's `StreamByteLink` over a session's `data` frames, the worker's own over its
- * socket). `write` never waits: it takes what the link can take NOW, says how many bytes that was, and calls `onWritable`
- * when it can take more.
- */
-export interface BytePipe {
-  write(bytes: Uint8Array): number;
-  onData(listener: (chunk: Uint8Array) => void): () => void;
-  onWritable(listener: () => void): () => void;
-  /** The pipe ended, from either side. Called once. */
-  onClose(listener: () => void): () => void;
-  close(): void;
-}
+import type { ByteLink } from './byte-link.ts';
+import { FRAME_MAX_BYTES } from './process-channel.ts';
 
 /** Past this many unsent bytes the other end is not reading: the link ends rather than grow without bound. */
 export const OUTBOX_MAX_BYTES = 8 * 1_048_576;
@@ -23,7 +10,7 @@ const encoder = new TextEncoder();
 const decoder = new TextDecoder('utf-8', { fatal: true });
 
 /**
- * Length-prefixed JSON frames over a {@link BytePipe}, checked at the edge: a frame over {@link FRAME_MAX_BYTES} is refused
+ * Length-prefixed JSON frames over a {@link ByteLink}, checked at the edge: a frame over {@link FRAME_MAX_BYTES} is refused
  * BEFORE any of it is allocated, and bytes that are not JSON of the expected shape end the link with a sentence, never a
  * guess. `send` never waits; what the pipe cannot take yet waits in an outbox of at most {@link OUTBOX_MAX_BYTES}.
  */
@@ -40,7 +27,7 @@ export class FrameLink<In, Out> {
   #bodyFilled = 0;
 
   constructor(
-    private readonly pipe: BytePipe,
+    private readonly pipe: ByteLink,
     private readonly schema: z.ZodType<In>,
   ) {
     this.#stops = [

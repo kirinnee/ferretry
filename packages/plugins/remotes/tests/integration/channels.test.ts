@@ -3,9 +3,10 @@ import { type ApiRequest, type CarrierKey, errorResponse } from '@ferretry/kerne
 import { session } from '@ferretry/kernel/host';
 import { fixedClock } from '@ferretry/kernel/testing';
 import {
-  type BytePipe,
+  type ByteLink,
   FrameLink,
   HostFrameSchema,
+  LaneMux,
   REMOTES_PROTOCOL,
   type HostFrame,
   type WorkerFrame,
@@ -27,11 +28,11 @@ const hello = JSON.stringify({ t: 'hello', protocol: REMOTES_PROTOCOL, name: 'ma
 const LAUNCH = '{"v":1,"identity":"work"}';
 
 /** The worker's bytes as a pipe: what it writes goes up in `data` records, what the daemon sent is read after each pump. */
-function workerPipe(client: WorkerClient): { pipe: BytePipe; pump: () => Promise<void> } {
+function workerPipe(client: WorkerClient): { pipe: ByteLink; pump: () => Promise<void> } {
   const data = new Set<(chunk: Uint8Array) => void>();
   let heard = 0;
   let sending = Promise.resolve();
-  const pipe: BytePipe = {
+  const pipe: ByteLink = {
     write: bytes => {
       sending = sending.then(async () => await client.data(bytes));
       return bytes.length;
@@ -82,7 +83,11 @@ async function machine() {
     await client.open(identity.daemonId, worker, LINK);
     await client.data(hello);
     const far = workerPipe(client);
-    const frames = new FrameLink<HostFrame, WorkerFrame>(far.pipe, HostFrameSchema);
+    // The worker's end of the link is the same lane mux the daemon runs; the channels ride the `processes` lane.
+    const lanes = new LaneMux(far.pipe, sentence => {
+      throw new Error(sentence);
+    });
+    const frames = new FrameLink<HostFrame, WorkerFrame>(lanes.lane('processes'), HostFrameSchema);
     const heard: HostFrame[] = [];
     frames.onFrame(frame => heard.push(frame));
     return { worker, client, frames, heard, pump: far.pump };

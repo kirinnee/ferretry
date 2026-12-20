@@ -1,5 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
+import { PairingCodeMintResponseSchema } from '../../../../contract/index.ts';
 import {
   PAIR_POLL_INTERVAL_MS,
   PairController,
@@ -15,6 +16,7 @@ import {
   expired,
   FakeClock,
   FixedTerminalSize,
+  HOST_MINT,
   LIMITED_MINT,
   LOCAL_ONLY_MINT,
   LOCAL_PAIR_URL,
@@ -409,6 +411,56 @@ describe('fy pair --open', () => {
     screen.should.match(/fy pair/);
     // Nothing about it is an error: the exit status belongs to the pairing.
     should.not.exist(h.exit.code);
+  });
+});
+
+describe('fy pair --host', () => {
+  it('should ask for a host code and print the command to run on the other machine, with no QR and no browser', async () => {
+    // Arrange
+    const gateway = new ScriptedPairGateway([redeemed('build box')], HOST_MINT);
+    const h = harness({}, gateway);
+
+    // Act
+    await h.subject.pair({ host: true, open: true });
+
+    // Assert
+    should(gateway.mintedWith).eql(['host']);
+    const screen = h.screen.writes.join('\n');
+    should(screen).containEql('Pair a Tail host');
+    should(screen).containEql(`fyd tails link '${HOST_MINT.pairUrl}'`);
+    should(screen).containEql('no fleet, terminals, browsers, files or secrets');
+    should(screen).not.containEql('QR');
+    should(h.browser.opened).eql([]);
+    should(h.progress.events.join('\n')).containEql('build box is paired');
+  });
+
+  it('should print the code alone when the machine publishes no address, and stop at once under --no-wait', async () => {
+    // Arrange
+    const refusal = PairingCodeMintResponseSchema.parse({ ...NO_LINK_MINT, grants: 'host' });
+    const gateway = new ScriptedPairGateway([redeemed()], refusal);
+    const h = harness({}, gateway);
+
+    // Act
+    await h.subject.pair({ host: true, wait: false });
+
+    // Assert
+    should(h.screen.writes.join('\n')).containEql('publishes no address a host could dial');
+    should(gateway.polled).eql([]);
+  });
+});
+
+describe('fy pair --host --worker', () => {
+  it('should ask for a WORKER code and never draw a host invitation, whatever the daemon answered', async () => {
+    // Arrange: a daemon that (wrongly) answered a host mint, to prove the host path is closed by the flag and not the answer.
+    const gateway = new ScriptedPairGateway([redeemed('build box')], HOST_MINT);
+    const h = harness({}, gateway);
+
+    // Act
+    await h.subject.pair({ host: true, worker: true, wait: false });
+
+    // Assert
+    should(gateway.mintedKinds).eql(['worker']);
+    should(h.screen.writes.join('\n')).not.containEql('Pair a Tail host');
   });
 });
 

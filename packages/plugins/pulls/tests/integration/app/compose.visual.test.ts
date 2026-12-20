@@ -271,5 +271,47 @@ describe('quote and comment', () => {
         await context.close();
       }
     });
+
+    it(`${variant.name}: the Review sheet opens on the verdicts (Approve, Request changes, Comment) and fits the screen`, async () => {
+      const { context, tab, problems } = await open(variant, 'ok');
+      try {
+        await tab.waitForFunction(() => document.querySelector('[data-review-open]') !== null);
+        await tab.locator('[data-review-open]').click();
+        await tab.waitForSelector('[data-review-sheet]');
+        await tab.waitForTimeout(400); // the sheet slides in
+        const sheet = await tab.evaluate(() => {
+          const panel = document
+            .querySelector('[data-review-sheet]')
+            ?.closest('[role="dialog"]')
+            ?.getBoundingClientRect();
+          const radios = [...document.querySelectorAll<HTMLInputElement>('[data-review-event]')].map(radio => {
+            const row = (radio.closest('label') ?? radio).getBoundingClientRect();
+            return {
+              event: radio.dataset.reviewEvent,
+              disabled: radio.disabled,
+              width: row.width,
+              height: row.height,
+              right: row.right,
+            };
+          });
+          return { left: panel?.left ?? -1, right: panel?.right ?? 0, width: window.innerWidth, radios };
+        });
+        expect(sheet.radios.map(radio => radio.event)).toEqual(['APPROVE', 'REQUEST_CHANGES', 'COMMENT']);
+        expect(
+          sheet.radios.every(radio => !radio.disabled),
+          'a reviewer who is not the author may pick any verdict',
+        ).toBe(true);
+        expect(sheet.left, 'the sheet starts inside the window').toBeGreaterThanOrEqual(0);
+        expect(sheet.right, 'the sheet ends inside the window').toBeLessThanOrEqual(sheet.width);
+        for (const radio of sheet.radios) expect(radio.right, `${radio.event} fits`).toBeLessThanOrEqual(sheet.width);
+        await tab.locator('[data-review-event="REQUEST_CHANGES"]').check();
+        await shot(tab, variant, '9-review-open');
+        await noSideways(tab);
+        expect(((await sent(tab)) as unknown[]).length, 'opening and choosing a verdict posts nothing').toBe(0);
+        expect(problems).toEqual([]);
+      } finally {
+        await context.close();
+      }
+    });
   }
 });

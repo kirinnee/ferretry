@@ -87,6 +87,8 @@ export interface BrowserGuardPage {
   login?(names: readonly string[]): Promise<BrowserLoginFacts | undefined>;
   /** The host the page is on now, read from the live page inside its queue; `undefined` when it can't be read. */
   host?(): Promise<string | undefined>;
+  /** The top-level origin the page is on now, read from the live page inside its queue; `undefined` when it can't be read. */
+  origin?(): Promise<string | undefined>;
   /** The host of the page AND of every frame in it (`undefined` when any cannot be told), read inside its queue. */
   hosts?(): Promise<readonly (string | undefined)[] | undefined>;
   /** What a read of the page and its frames could show now (visible text, accessibility tree, markup), read inside its queue; `undefined` when it can't be read. */
@@ -175,7 +177,7 @@ export interface BrowserPageClosed {
 
 /** The ferrets the browser serves: whether one exists, and the spoken name a page is grouped under (Ferrets' own). */
 export interface BrowserSessionDirectory {
-  get(sessionId: string): Promise<{ readonly name?: string } | undefined>;
+  get(sessionId: string): Promise<{ readonly name?: string; readonly secureBrowser?: boolean } | undefined>;
 }
 
 /** What can be done to ONE named page: the agent tools' browser verbs. */
@@ -372,6 +374,8 @@ export class BrowserSessionService implements BrowserSubsystem {
   private readonly serial = new Map<string, Promise<void>>();
   /** Session id → the agent's spoken name (its first name, else its task title), as last read. */
   private readonly sessionNames = new Map<string, string>();
+  /** Sessions started in secure browser mode, as Ferrets last said: every page they open is a throwaway one. */
+  private readonly secure = new Set<string>();
 
   constructor(
     private readonly sessions: BrowserSessionDirectory,
@@ -901,7 +905,13 @@ export class BrowserSessionService implements BrowserSubsystem {
         );
       const opened = await run.driver.newPage({
         ...(options.url === undefined ? {} : { url: options.url }),
-        ...(options.incognito === true ? { incognito: true } : {}),
+        // A secure ferret's pages share ONE throwaway context, kept until its last page closes; an explicit incognito page
+        // of an ordinary ferret still gets its own, closed with its last page.
+        ...(this.secure.has(sessionId)
+          ? { incognito: true, secureContext: sessionId }
+          : options.incognito === true
+            ? { incognito: true }
+            : {}),
       });
       run.owners.set(opened.actedPageId, sessionId);
       this.observe(run, pageOf(opened));
@@ -1297,6 +1307,11 @@ export class BrowserSessionService implements BrowserSubsystem {
           .inputDocument(pageId)
           .then(found => found.host)
           .catch(() => undefined),
+      origin: async () =>
+        await run.driver
+          .inputDocument(pageId)
+          .then(found => found.origin)
+          .catch(() => undefined),
       hosts: async () =>
         await run.driver
           .inputDocument(pageId)
@@ -1428,6 +1443,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     if (session === undefined) throw new BrowserSessionError('not_found', 'the session does not exist');
     const name = session.name;
     if (typeof name === 'string' && name !== '') this.sessionNames.set(sessionId, name);
+    if (session.secureBrowser === true) this.secure.add(sessionId);
+    else this.secure.delete(sessionId);
   }
 
   /** Work on one page runs in order; work on different pages runs side by side. `''` is the browser. */

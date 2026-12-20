@@ -350,3 +350,78 @@ describe('what a caller is told when the database does not answer', () => {
     );
   });
 });
+
+describe('closeIfRevision', () => {
+  const FUTURE = '2099-01-01T00:00:00.000Z' as never;
+
+  test('closes the ask open at that revision and says this call consumed it', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const ref = await api.raise(ask(1), { requestId: 'r1' });
+    const seen = (await api.show(ref))?.version as number;
+    expect(
+      await api.closeIfRevision(ref, seen, { reason: 'withdrawn', note: 'Answered' }, { requestId: 'c1' }),
+    ).toEqual({
+      consumed: true,
+    });
+    const after = await api.show(ref);
+    expect(after?.state).toBe('dismissed');
+    expect(after?.closeReason).toBe('withdrawn');
+  });
+
+  test('refuses a stale revision (the ask was edited since): nothing closes and the ask stays open', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const owner = rig.service().view('agenda');
+    const ref = await api.raise(ask(1), { requestId: 'r1' });
+    const seen = (await api.show(ref))?.version as number;
+    // Any change to the ask moves its version, as an agenda edit does.
+    await owner.snooze(ref, { until: FUTURE }, { requestId: 's1', ...OWNER });
+    expect(await api.closeIfRevision(ref, seen, { reason: 'withdrawn' }, { requestId: 'c1' })).toEqual({
+      consumed: false,
+    });
+    expect((await api.show(ref))?.state).toBe('open');
+    const now = (await api.show(ref))?.version as number;
+    expect(now).toBeGreaterThan(seen);
+    expect(await api.closeIfRevision(ref, now, { reason: 'withdrawn' }, { requestId: 'c2' })).toEqual({
+      consumed: true,
+    });
+  });
+
+  test('is not consumed by a call that finds the ask already closed, whoever closed it', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const owner = rig.service().view('agenda');
+    const ref = await api.raise(ask(1), { requestId: 'r1' });
+    const seen = (await api.show(ref))?.version as number;
+    await owner.close(ref, { reason: 'dismissed' }, { requestId: 'o1', ...OWNER });
+    expect(await api.closeIfRevision(ref, seen, { reason: 'withdrawn' }, { requestId: 'c1' })).toEqual({
+      consumed: false,
+    });
+    expect((await api.show(ref))?.closeReason).toBe('dismissed');
+  });
+
+  test('lets exactly one of two racing closes at the same revision consume it', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const ref = await api.raise(ask(1), { requestId: 'r1' });
+    const seen = (await api.show(ref))?.version as number;
+    const results = await Promise.all([
+      api.closeIfRevision(ref, seen, { reason: 'withdrawn', note: 'yes' }, { requestId: 'c1' }),
+      api.closeIfRevision(ref, seen, { reason: 'dismissed', note: 'no' }, { requestId: 'c2' }),
+    ]);
+    expect(results.filter(result => result.consumed)).toHaveLength(1);
+  });
+
+  test('keeps close’s authority: a caller that did not raise it is refused', async () => {
+    const rig = await fresh();
+    const api = rig.service().view('plugin-a');
+    const other = rig.service().view('plugin-b');
+    const ref = await api.raise(ask(1), { requestId: 'r1' });
+    const seen = (await api.show(ref))?.version as number;
+    expect(
+      await failure(other.closeIfRevision(ref, seen, { reason: 'withdrawn' }, { requestId: 'x1' })),
+    ).toBeInstanceOf(AskForbiddenError);
+    expect((await api.show(ref))?.state).toBe('open');
+  });
+});

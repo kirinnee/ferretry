@@ -1,5 +1,8 @@
-import { definePort } from '@ferretry/kernel/contract';
-import type { ChannelKind } from './channel.ts';
+import { type Cancel, definePort } from '@ferretry/kernel/contract';
+import type { ChannelKind } from './process-channel.ts';
+import type { ByteLink } from './byte-link.ts';
+import type { LaneName } from './lanes.ts';
+import type { RemoteCapability, RemoteWorker } from './wire.ts';
 
 /** What this daemon knows of a named worker machine: its link is up, it was seen and is down, or it has never been seen. */
 export type RemoteMachineState = 'online' | 'offline' | 'unknown';
@@ -29,18 +32,6 @@ export type RemoteOpen =
   | { readonly ok: true; readonly process: RemoteProcess }
   | { readonly ok: false; readonly sentence: string };
 
-/**
- * The seam other plugins reach worker machines through. A machine is named by what the worker CALLS itself (display text it
- * chose, not an identity): two live links with one name are refused, never guessed between. A launch never falls back to
- * this machine when the worker is not there.
- */
-export interface RemotesApi {
-  /** A machine is a worker's name or its device id. */
-  state(machine: string): RemoteMachineState;
-  /** Starts one process of `kind` on the machine. `launch` is the one text that kind's worker program reads. */
-  open(machine: string, kind: ChannelKind, launch: string, options?: RemoteOpenOptions): Promise<RemoteOpen>;
-}
-
 export interface RemoteOpenOptions {
   /**
    * Reach only the worker whose DEVICE ID is `machine`, never one that merely calls itself that. A name is text a worker chose;
@@ -52,6 +43,40 @@ export interface RemoteOpenOptions {
    * nothing (the audit record of a secret sent is written here, so no secret goes unrecorded).
    */
   readonly before?: (worker: string) => Promise<void>;
+}
+
+/** One worker whose link is up, with the way to talk to it. The id is the device id the session proved. */
+export interface LinkedWorker extends RemoteWorker {
+  /**
+   * One lane of this worker's link: a byte stream of its own that nothing else on the link can read or write (contract/lanes.ts).
+   * A plugin takes the lane for what it runs and frames it as it likes.
+   */
+  lane(name: LaneName): ByteLink;
+  /** Ends the link now, with the close that says its channel carried a frame nobody can read. */
+  endBadChannel(): void;
+}
+
+/**
+ * What Remotes lends another plugin that runs something over a worker's link. TWO WAYS IN, one link:
+ *
+ * - A LANE, for a plugin with a wire of its own (a phone's screen: pictures, touches, a text tree): who is linked, and a byte
+ *   stream per link. A listener is told of every worker as it links, BEFORE the worker's first bytes are read, so it sees them
+ *   all; end a lane's use by `lane(…).onClose`.
+ * - A PROCESS, for a plugin that runs a program on the worker and drives it as text in and out (a remote browser): Remotes
+ *   owns the channel numbering, the open/refused handshake, the caps and the end of each process.
+ *
+ * A machine is named by what the worker CALLS itself (display text it chose, not an identity): two live links with one name are
+ * refused, never guessed between. A launch never falls back to this machine when the worker is not there.
+ */
+export interface RemotesApi {
+  linked(): readonly LinkedWorker[];
+  onLinked(listener: (worker: LinkedWorker) => void): Cancel;
+  /** The capabilities a worker said it offers, when it is linked. */
+  offers(id: string): readonly RemoteCapability[] | undefined;
+  /** A machine is a worker's name or its device id. */
+  state(machine: string): RemoteMachineState;
+  /** Starts one process of `kind` on the machine. `launch` is the one text that kind's worker program reads. */
+  open(machine: string, kind: ChannelKind, launch: string, options?: RemoteOpenOptions): Promise<RemoteOpen>;
 }
 
 export const RemotesPort = definePort<RemotesApi>('remotes');

@@ -566,6 +566,8 @@ describe('the launch source', () => {
     const source = toolLaunchSource({
       toolsFor: async folder => (folder === '/work/ferretry' ? ['aws'] : []),
       tree: async tool => ({ tree: tool }) as never,
+      wrappersFor: async () => undefined,
+      publish: async () => '',
       warn: () => {},
     });
     expect(await source.parts(spec)).toMatchObject([{ kind: 'skill', name: 'aws' }]);
@@ -579,15 +581,19 @@ describe('the launch source', () => {
         throw new Error('state is damaged');
       },
       tree: async () => undefined,
+      wrappersFor: async () => undefined,
+      publish: async () => '',
       warn: sentence => void warned.push(sentence),
     });
     expect(await source.parts(spec)).toEqual([]);
-    expect(warned).toEqual(['Tools: ferret f1 started without its tool skills (state is damaged)']);
+    expect(warned).toEqual(['Tools: ferret f1 started without its tool skills and wrappers (state is damaged)']);
     const other = toolLaunchSource({
       toolsFor: async () => {
         throw 'plain';
       },
       tree: async () => undefined,
+      wrappersFor: async () => undefined,
+      publish: async () => '',
       warn: sentence => void warned.push(sentence),
     });
     await other.parts(spec);

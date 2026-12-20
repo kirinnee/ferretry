@@ -12,14 +12,14 @@ socket) like any stream. Its route declares `principal: 'worker'`: Gate admits a
 refuses that worker on every other route ([grants.md](grants.md#a-worker-machine-reaches-only-its-own-route)). The accept asks
 again that the session proved a device; the worker's id is **the device id the session proved**, never a word of its hello.
 
-| Frame                          | Meaning                                                                                                            |
-| ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| worker → daemon, text, first   | `{"t":"hello","protocol":"ferretry-remotes/1","name":"…","capabilities":[…]}`; within 10 s of the stream opening   |
-| daemon → worker, text          | `{"t":"welcome","protocol":"ferretry-remotes/1","worker":"<device id>"}`                                           |
-| either way, binary, after it   | the [process bus](process-bus.md): length-prefixed frames, in `data` frames; the bus parses and bounds every frame |
-| a text frame after the welcome | a protocol error: the link closes                                                                                  |
+| Frame                          | Meaning                                                                                                                          |
+| ------------------------------ | -------------------------------------------------------------------------------------------------------------------------------- |
+| worker → daemon, text, first   | `{"t":"hello","protocol":"ferretry-remotes/1","name":"…","capabilities":[…]}`; within 10 s of the stream opening                 |
+| daemon → worker, text          | `{"t":"welcome","protocol":"ferretry-remotes/1","worker":"<device id>"}`                                                         |
+| either way, binary, after it   | the [worker capability channel](#the-worker-capability-channel): length-prefixed frames, in `data` frames, read once and bounded |
+| a text frame after the welcome | a protocol error: the link closes                                                                                                |
 
-**Capabilities** are `android`, `ios`, `watchos`, `browser` and `proxy` (`REMOTE_CAPABILITIES`). A hello that offers any other
+**Capabilities** are `android`, `ios`, `ipados`, `watchos`, `browser` and `proxy` (`REMOTE_CAPABILITIES`). A hello that offers any other
 name, repeats one, is malformed, names another protocol or carries a field it does not know is refused **with one sentence**:
 the link closes `4400` and the close reason is the sentence (a close discards what is still queued, so a separate message
 would never arrive). A binary frame before the hello and no hello inside the deadline (`4408`) close it too. Nothing about a
@@ -63,14 +63,38 @@ stdio, socket and message-port links implement) over the stream's `data` frames;
 transport on top of it, so the length prefix, the size cap (`too-large`) and the `malformed` close stay the bus's own. A plugin
 does not import the kernel's engine, which is why the link is handed over as bytes. A bus byte is **never dropped**: a session
 drops a binary frame it is backed up on, so the link takes no more while more than 256 KiB wait in the session, answers `0`, and
-says `onWritable` when there is room. The registry hands each new worker's `bytes` to its listeners synchronously, before the link
-reads another frame, so a listener sees the worker's first bytes.
+says `onWritable` when there is room. The registry hands each new worker to its listeners synchronously, before the link
+reads another frame, so a listener sees the worker's first bytes. What a listener holds is a **lane** of that byte link (next section),
+never the whole of it.
+
+## Lanes: one link, more than one wire
+
+Two kinds of thing ride a worker's link after the welcome, and each has a framing of its own: a phone's screen ([the capability
+channel](#the-worker-capability-channel)) and a process the daemon asked the worker to run ([channels](#channels-what-runs-over-a-link)).
+Two readers on one byte stream would each take the other's frames for garbage, so the link is cut into **lanes** (`contract/lanes.ts`,
+one class that runs at both ends, so the daemon's reader and the worker's writer cannot drift):
+
+```
+u32 big-endian N (2 ≤ N ≤ 1 + 32 KiB), u8 lane id, then N - 1 bytes of that lane's stream
+lane 1  phones      the capability channel's own frames
+lane 2  processes   the channels' own frames
+```
+
+- **A lane is a byte stream, not messages.** A lane frame is a slice of it, cut anywhere; the reader on the lane (the capability
+  channel's, or the channels') puts it back together. A reader sees only its lane's bytes and nothing else can reach it.
+- **Fair by construction.** A lane frame is at most 32 KiB, a lane has one frame waiting at a time, and lanes take turns, so a megabyte
+  picture cannot hold the link while a browser's keystroke waits behind it.
+- **Fails closed.** A frame with no body or over the cap, or a lane id this contract does not name, ends the link (`4400`, `badChannel`).
+  A lane nobody reads (the plugin for it is off) drops its bytes, which is not a fault.
+- **A lane's `close` ends that lane's use only**; the link is Remotes'.
+- Remotes lends other plugins the links through `RemotesPort` two ways: `linked()` / `onLinked()` give each worker and its `lane(name)`
+  (Devices reads `phones`); `state()` and `open()` run a process on a named machine (Browsers).
 
 ## Channels: what runs over a link
 
 A **channel** is one process the daemon asked a worker machine to run, carried as two streams of text, so the daemon drives it the way
 it drives a child it started itself. Today the one kind is `browser` (a remote identity's browser: [browser-mode.md](browser-mode.md#an-identity-on-a-worker-machine)).
-The bytes after the welcome are **length-prefixed JSON frames** the plugin owns (`contract/channel.ts`, `contract/frame-link.ts`), not
+The `processes` lane carries **length-prefixed JSON frames** the plugin owns (`contract/process-channel.ts`, `contract/frame-link.ts`), not
 the kernel's framed transport: a plugin does not import the kernel's engine.
 
 - Daemon → worker: `open` (channel number, kind, one `launch` text of at most 16 KiB), `data` (a chunk of at most 32 KiB), `close`.
@@ -117,7 +141,7 @@ machine may be registered without a key here, and to remove it in the app.
 ## The worker program: staying connected
 
 `fyw run --offer <what this machine can run>` opens the link with the key `register` saved and stays. `--offer` is a comma list of
-`android`, `ios`, `watchos`, `browser`, `proxy` (or `FYW_OFFERS`): a worker with nothing to offer has no hello to send, so it says
+`android`, `ios`, `ipados`, `watchos`, `browser`, `proxy` (or `FYW_OFFERS`): a worker with nothing to offer has no hello to send, so it says
 `Say what this machine can run: fyw run --offer <…>` instead of guessing.
 
 - **Every dial starts from the file.** It reads the key (and refuses an exposed one, as above), reads the relay's advertisement
@@ -157,6 +181,49 @@ asks for `sudo` or a password.
 `fyw` ships with the daemon: the release archives, the Linux packages, the Homebrew cask and the Nix package carry it (named from the
 Remotes package's `bin`, like `fyd-browser-worker`).
 
+## The worker capability channel
+
+After the welcome, the `phones` lane carries **the capability channel** (`contract/channel.ts` is the one place that cuts it into frames and
+says what a frame may mean, so the daemon's reader and the worker's writer cannot drift):
+
+```
+u32 big-endian N (1 ≤ N ≤ MAX_FRAME_BYTES), then N bytes: u8 kind, then the payload
+kind 1  message  UTF-8 JSON, at most 64 KiB, one of two closed tables (daemon → worker, worker → daemon)
+kind 2  picture  worker → daemon only: u8 idLength, the phone id, u32 serial, u16 width, u16 height, a JPEG (at most 1 MiB)
+```
+
+**A reader fails closed.** A length that is zero or over the cap, an unknown kind, JSON that does not parse against its table, a picture that
+is not a JPEG: the channel ends and the link closes `4400` (`badChannel`). It holds at most one frame's bytes while one arrives, and joins a
+frame once, when whole. Remotes lends other plugins the links' lanes through `RemotesPort` (who is linked, each link's `lane('phones')`, what it
+offered); **one plugin reads the lane** (Devices today).
+
+## Phone screens: the Devices plugin
+
+`packages/plugins/devices` is the daemon half of the phone screen
+([design](https://ferretry-surfaces.pages.dev/devices/)); the phone itself runs on the worker, never here.
+
+- **The list.** A worker says `phones` (the whole list, every time; at most 16: id, kind, name, shape). A phone whose kind the worker did not
+  offer in its hello is not listed, and a phone that leaves the list ends its screen. `GET /v1/devices`.
+- **Open and close** (`device.configure`). `POST /v1/devices/:worker/:phone/open` asks the worker to start capturing and waits for its answer
+  (10 s, then "did not answer in time"); at most 8 phones are open on a machine. An offline worker, a phone not listed, a worker that refuses
+  (its one-line sentence is passed on) and a worker that goes away mid-act each refuse with a sentence. `close` tells every screen and the worker.
+- **The stream** (`device.use`). `GET /v1/devices/:worker/:phone/stream`, person-only: pictures down, a person's touch, keys and typing up as
+  small JSON (`touch` down/move/up with a pointer 0-9 for real multi-touch, `key`, `text`). **Newest wins and memory is bounded**, the
+  browser's rules: a screen holds at most one picture waiting (a newer one replaces it), pictures leave at most every 66 ms and only into a
+  stream with nothing buffered, a picture the transport dropped part-way is sent again whole under a new serial, and a screen that attaches
+  late is handed the newest picture at once. At most 4 screens watch one phone. Input to a worker that is not keeping up is **refused**
+  ("catching up"), never queued past 64 KiB.
+- **The text tree** (`device.use`). `GET …/tree`: rows of reference, role, label, bounds, actions, at most 500, read inside one redaction scope.
+- **Take over / hand back** (`device.use`). `POST …/control` `{act}`: while a person holds a phone an agent is refused with a sentence; a person
+  always may drive. Audited `phone.opened`, `phone.closed`, `phone.control` (ids only).
+- **Who may call.** Every route and the stream ask the `device` grant (and the passkey unlock for a governed device) and are `caller: 'person'`.
+  **A ferret is not admitted yet**: a ferret credential holds no grants, so a route open to it would drive a phone with no `device` grant at all.
+  The agent door is the agent tools of the design's build order, behind the owner's "what agents may control" switch; the take-over rule for an
+  agent is built and tested for them.
+- **Declared gaps.** A picture cannot be masked: test accounts only, until hiding is designed (the design page says so). Nothing yet draws the
+  stream (the app tab is its own piece) or answers the worker's side (the Android and Apple drivers are theirs): the contract and a fake worker
+  over a real link are what is proved.
+
 ## Key rotation (the worker's half)
 
 A key a daemon wants replaced is replaced without a moment where the worker has no key or two. The replacement is **kept beside** the
@@ -189,6 +256,27 @@ Not yet: nothing asks the Android driver to do anything (see the gaps). The phon
 calls it, and the VM runbook, are their own pieces. **Not exercised against a real adb**: the unit tests use a fake that records argv;
 a check on the EC2 Android VM is still to do.
 
+## The Apple driver (the worker's half)
+
+`packages/plugins/remotes/agent/drivers/apple` shows and drives iOS, iPadOS and watchOS **simulators that already exist** on a Mac worker
+(`xcrun simctl list devices available`). It never creates, erases, deletes or clones one, and installs nothing.
+
+- **What it does:** list, boot and shut down a simulator, a screen picture (`simctl io … screenshot --type=png -`), tap, swipe, text and
+  button input (`idb ui …`), and the screen's text tree (`idb ui describe-all --json`). An **Apple Watch** simulator gets pictures and
+  taps only. An iPad is told from an iPhone by its name; tvOS and visionOS are not offered.
+- **No shell, on either side.** `xcrun` and `idb` run with an argv array. A simulator id must be a UUID and must also appear in what
+  `simctl` just listed, and it is the listed spelling that reaches the command. Positions are bounded whole numbers, buttons come from a
+  table (`home`, `lock`, `siri`, `side`), and typed text (plain keyboard characters, at most 200) follows `--`, so text that looks like a
+  flag is still text. The text tree is parsed as data with a schema, capped at 500 nodes and 1 MiB.
+- **Every failure is one sentence**, control characters stripped; nothing throws for a bad request, a missing tool or a timeout.
+- **The hello says how many.** `fyw run --offer ios,ipados,watchos` offers each with `counts` (the simulators defined here, held to the
+  64 a hello may say), worked out at every dial. A family with none is left out with one line; a machine without `xcrun` (any Linux
+  worker) offers none of the three. `idb` is needed only to tap and read the tree: without it those calls are a sentence naming what to
+  install, while pictures and boot still work.
+
+Not yet: nothing asks the driver to do anything over the bus. **No hardware check — the Mac mini is not here yet**: the unit tests use
+fakes that record argv, so the real `simctl` JSON, `idb` flags and `describe-all` shape are still to be confirmed on a Mac.
+
 ## Declared gaps
 
 - **Nothing asks a worker to rotate yet.** Rotation rides a passkey ceremony (`POST /v1/unlock`, `/v1/step-up`) and Gate refuses a worker
@@ -199,8 +287,7 @@ a check on the EC2 Android VM is still to do.
   release (its service picks up the new binary on its next start).
 - **Only the hosted relay.** A daemon that dials a relay of its own cannot be reached by a worker: the link names no rendezvous
   (the same declared gap as [relay-protocol.md](relay-protocol.md) §13 for a fresh browser).
-- **`fyw run` ignores the channel frames yet.** The daemon half carries them and is proved against a scripted far end over a real session;
-  the worker's browser driver (it answers an `open` and runs Chrome beside it) is the next piece, so a `browser` offer is not yet honoured.
+- **`fyw run` ignores the lanes yet.** The daemon half carries the `phones` and `processes` lanes and is proved against scripted far ends over a real session; `fyw run` still ignores binary frames until the worker's own driver pieces read them. When FT-4 puts the bus on the link, a lane becomes one of its methods rather than a second reader of the same bytes.
 - **Link activity is not an audit line.** A worker has `worker.registered` and `worker.revoked`; a reconnect is not an event, and a
   flapping worker would flood the bounded log.
 - **Not exercised on a real service manager.** The unit and the LaunchAgent are rendered and driven through ports in tests; `systemctl --user`
