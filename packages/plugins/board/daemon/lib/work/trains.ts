@@ -1,249 +1,184 @@
 /**
- * MERGE TRAINS (Work wiring W3): which ready merge groups merge together in one run of CI. Pure: the caller hands over the groups
- * and what each waits for, read from the board's own rules (see `trains-read.ts`).
+ * MERGE TRAINS (Work wiring W3): which pull requests merge together in one run of CI. The rule only ORDERS and BATCHES the
+ * board's own verdicts; it decides nothing the board already decides. What a PR waits for is the merge gate's answer for it, asked
+ * of a board (`TrainBoard`) that can also say what a planned merge would do to that answer. The board is the oracle; this file never
+ * reads a task.
  *
- * A MERGE GROUP is what merges together: the tasks of one merge-gate unit, joined with any group that shares a task, so a pull
- * request is in exactly one group and never on two trains. A train is derived, never stored. The rules, in the order they decide:
- * - ONLY READY GROUPS ride: every task that links an open PR is ready to merge, no task waits on something merging cannot free, and
- *   the group is not too big for one train. A group that waits for a held group is held too ("behind"). A held group says why.
- * - A WAIT is strictly ORDERED: a group rides a LATER train than every group it waits for. The caller only draws that edge when the
- *   other group's merge supplies the event that frees the wait; any other wait is an open wait and holds the group. A STACKED group
- *   (E23's `stack-after`) rides WITH its base or after it, and inside one train the base merges first.
- * - NO TWO GROUPS THAT CLASH ride one train: they claim overlapping files of one project (`claimsClash`, the clash queue's own
- *   rule), so the later one goes to the next train that has no clash.
- * - A SIZE CAP in pull requests: a group is never split, so one larger than the cap is held ("oversize"), never let through.
+ * Trains are DERIVED, never stored. The rules, in the order they decide:
+ * - A PR RIDES only when the gate would pass it NOW: no wait of its merge unit and no earlier repo's PR of one of its cards open.
+ *   A prerequisite PR may be on the SAME train, ahead of its waiter, only when merging it frees that wait (the board is asked after
+ *   each planned merge); a wait that no merge frees (a release, a proof, a decision) holds the PR, with the gate's own reason.
+ * - NO TWO PRs THAT CLASH ride one train: they claim overlapping files of one project (`claimsClash`, the clash queue's own rule;
+ *   each claim is read with the project that owns it).
+ * - A SIZE CAP in pull requests, counted by the gate's identity of a PR (repository and number), so a spelling never makes two.
  *
- * Placement is the EARLIEST train that satisfies all of it, taking the groups in dependency order (ties by group id), so two
- * reads of one board answer the same, and every group that is not on the first train says what stopped it from each train before.
- * Every function is total and deterministic.
+ * Placement takes the PRs in task order (ties by key), one train at a time, and puts on the train the first PR that is free, then
+ * looks again: so a PR frees another on the same train in the order they merge. Every PR not on the first train says, for each train
+ * before its own, what stopped it. Every function is total and deterministic for one answer of the board.
  */
 import { claimsClash, normaliseClaim } from '../board/clash-queue.ts';
 import type { BoardProjectId, TaskId } from '../../../contract/index.ts';
 import {
-  type WorkMergeId,
+  type WorkPrKey,
   type WorkTrain,
-  type WorkTrainGroup,
-  type WorkTrainHeldGroup,
+  type WorkTrainBecause,
+  type WorkTrainHeld,
+  type WorkTrainHeldPr,
   type WorkTrainPassed,
+  type WorkTrainRepoWait,
+  type WorkTrainWait,
   workTrainIdOf,
 } from '../../../contract/work-trains.ts';
 
-/** One wait of a group on another group; `stack` means "rides with or after" (a stacked task), otherwise "rides after". */
-export interface GroupWait {
-  readonly on: WorkMergeId;
-  readonly stack: boolean;
+/** One claim of a task of a PR: the path as claimed, and the project that owns it. */
+export interface TrainClaim {
+  readonly project: BoardProjectId;
+  readonly path: string;
 }
 
-/** What the rule reads of a merge group. */
-export interface TrainGroup {
-  readonly id: WorkMergeId;
-  /** The project of its first task: only groups of one project clash. */
+/** What the rule reads of a PR it may place. */
+export interface TrainPr {
+  readonly key: WorkPrKey;
+  readonly url: string;
+  /** The project of its first task. */
   readonly project: BoardProjectId;
-  /** The tasks in the order they merge. */
+  /** The shaped tasks that ship in it, in task order. */
   readonly tasks: readonly TaskId[];
-  /** The pull requests it merges (a group of a task that links none has none). */
-  readonly prs: readonly string[];
-  /** The files the tasks claim. */
-  readonly files: readonly string[];
-  /** The tasks of the group that are not ready to merge yet. */
-  readonly building: readonly TaskId[];
-  /** Waits that merging cannot free, or on a task that rides no group: `task` of this group waits on `on`. */
-  readonly openWaits: readonly { readonly task: TaskId; readonly on: TaskId }[];
-  /** The most pull requests any work unit (one agent, one branch) holding a task of this group carries: a unit larger than the cap is held whole. */
-  readonly unitPrs?: number;
-  /** Waits on other groups whose merge frees them. */
-  readonly waits: readonly GroupWait[];
+  readonly claims: readonly TrainClaim[];
+  /** Why it rides no train whatever the board says (not ready to merge, its unit over the cap), or `undefined` when it may be placed. */
+  readonly held?: WorkTrainHeld;
+}
+
+/** What the merge gate holds a PR for. Empty on both: the gate passes it. */
+export interface GateVerdict {
+  readonly waits: readonly WorkTrainWait[];
+  readonly repoWaits: readonly WorkTrainRepoWait[];
+}
+
+/** The board the rule asks: the gate's verdict for a PR now, and the planned merge of one. */
+export interface TrainBoard {
+  verdict(pr: WorkPrKey): GateVerdict;
+  /** Plans the merge of a PR: every later `verdict` answers on a board where it has merged (and whatever that merge moves, moved). */
+  planMerge(pr: WorkPrKey): Promise<void>;
 }
 
 export interface TrainsPlan {
   readonly trains: readonly WorkTrain[];
-  readonly held: readonly WorkTrainHeldGroup[];
+  readonly held: readonly WorkTrainHeldPr[];
 }
 
-/** `merge-F12` before `merge-F100`: by the number of the first task, then the kind letter. */
-const compareGroups = (a: WorkMergeId, b: WorkMergeId): number => {
-  const byNumber = Number(a.slice(7)) - Number(b.slice(7));
+/** `F12` before `F100`: by number, then by kind letter, so the order is the one a person reads. */
+const compareIds = (a: TaskId, b: TaskId): number => {
+  const byNumber = Number(a.slice(1)) - Number(b.slice(1));
   if (byNumber !== 0) return byNumber;
   return a < b ? -1 : a > b ? 1 : 0;
 };
 
-/** The first path of `left` that clashes with a path of `right`, in the spelling `left` claimed it; `undefined` when none do. */
-const clashingPath = (left: readonly string[], right: readonly string[]): string | undefined =>
-  left.find(path => right.some(other => claimsClash(path, other)));
+const compareKeys = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
-/** The tasks of these groups, in group order. */
-const tasksOf = (groups: readonly TrainGroup[]): TaskId[] => groups.flatMap(group => group.tasks);
+/** The PRs in the order of each one's first task, then by key. */
+const byFirstTask = (a: TrainPr, b: TrainPr): number =>
+  compareIds(a.tasks[0] as TaskId, b.tasks[0] as TaskId) || compareKeys(a.key, b.key);
 
-/** The groups not placed yet whose every wait is placed, in group order. */
-const readyOf = (groups: readonly TrainGroup[], placed: ReadonlySet<WorkMergeId>): readonly TrainGroup[] =>
-  groups.filter(group => !placed.has(group.id) && group.waits.every(wait => placed.has(wait.on)));
+/** The first claim of `claims` that clashes with a claim of `others` (of the same project), as claimed. */
+const clashBetween = (claims: readonly TrainClaim[], others: readonly TrainClaim[]): string | undefined =>
+  claims.find(claim => others.some(other => other.project === claim.project && claimsClash(claim.path, other.path)))
+    ?.path;
 
-/** The pull requests a group carries, at least one (a group of a task with no PR still takes a place). */
-const sizeOf = (group: TrainGroup): number => Math.max(1, group.prs.length);
+const passes = (verdict: GateVerdict): boolean => verdict.waits.length === 0 && verdict.repoWaits.length === 0;
 
-type HeldWhy = WorkTrainHeldGroup['why'];
+/** The merge order inside one train, as built. */
+interface Boarded {
+  readonly pr: TrainPr;
+  readonly passed: readonly WorkTrainPassed[];
+}
 
-/** Why a group is held by what is its own: too big, not ready, or an open wait. `undefined` when it is ready. */
-const ownHold = (group: TrainGroup, cap: number): HeldWhy | undefined => {
-  const size = Math.max(sizeOf(group), group.unitPrs ?? 0);
-  if (size > cap) return { kind: 'oversize', size, cap };
-  if (group.building.length > 0) return { kind: 'building', tasks: [...group.building] };
-  const wait = group.openWaits[0];
-  return wait === undefined ? undefined : { kind: 'open-wait', task: wait.task, on: wait.on };
+/** Whether `candidate` can join `chosen` on a train of at most `cap`, the board answering on the merges already planned. */
+const mayJoin = (candidate: TrainPr, chosen: readonly TrainPr[], board: TrainBoard, cap: number): boolean =>
+  chosen.length < cap &&
+  passes(board.verdict(candidate.key)) &&
+  chosen.every(other => clashBetween(candidate.claims, other.claims) === undefined);
+
+/** What stopped `candidate` from the train `chosen` once it was planned: the gate's waits first, then a clash, then the cap. */
+const becauseOf = (
+  candidate: TrainPr,
+  chosen: readonly TrainPr[],
+  board: TrainBoard,
+  cap: number,
+): WorkTrainBecause => {
+  const verdict = board.verdict(candidate.key);
+  if (!passes(verdict)) return { kind: 'waits', waits: [...verdict.waits], repoWaits: [...verdict.repoWaits] };
+  for (const other of chosen) {
+    const path = clashBetween(candidate.claims, other.claims);
+    if (path !== undefined) return { kind: 'clash', with: other.key, path };
+  }
+  return { kind: 'full', used: chosen.length, cap };
 };
 
-/** The groups on a circle among these (each reaches itself through the waits), and the circle each one is on. */
-function circlesAmong(groups: readonly TrainGroup[]): ReadonlyMap<WorkMergeId, readonly TrainGroup[]> {
-  const byId = new Map(groups.map(group => [group.id, group] as const));
-  /** Every group reachable from this one by one or more waits. */
-  const reach = (from: TrainGroup): ReadonlySet<WorkMergeId> => {
-    const seen = new Set<WorkMergeId>();
-    const todo = [...from.waits];
-    for (let wait = todo.pop(); wait !== undefined; wait = todo.pop()) {
-      const next = byId.get(wait.on);
-      if (next === undefined || seen.has(next.id)) continue;
-      seen.add(next.id);
-      todo.push(...next.waits);
-    }
-    return seen;
+const trainOut = (boarded: readonly Boarded[], place: number): WorkTrain => {
+  const claimed = boarded.flatMap(({ pr }) => pr.claims.map(claim => normaliseClaim(claim.path) || '.'));
+  return {
+    id: workTrainIdOf(place),
+    prs: boarded.map(({ pr, passed }) => ({
+      pr: pr.key,
+      url: pr.url,
+      project: pr.project,
+      tasks: [...pr.tasks],
+      passed: [...passed],
+    })),
+    tasks: [...new Set(boarded.flatMap(({ pr }) => pr.tasks))],
+    files: [...new Set(claimed)].sort(),
   };
-  const reaches = new Map(groups.map(group => [group.id, reach(group)] as const));
-  const circles = new Map<WorkMergeId, readonly TrainGroup[]>();
-  for (const group of groups) {
-    if (reaches.get(group.id)?.has(group.id) !== true) continue;
-    circles.set(
-      group.id,
-      groups.filter(
-        other => reaches.get(group.id)?.has(other.id) === true && reaches.get(other.id)?.has(group.id) === true,
+};
+
+const heldOut = (pr: TrainPr, why: WorkTrainHeld): WorkTrainHeldPr => ({
+  pr: pr.key,
+  url: pr.url,
+  project: pr.project,
+  tasks: [...pr.tasks],
+  why,
+});
+
+/**
+ * The trains and the held PRs of these PRs. `cap` is the most pull requests one train carries (at least 1). `prs` has each PR once
+ * (by the gate's identity). The board is asked, and told of each planned merge, as the trains are planned in order.
+ */
+export async function composeTrains(prs: readonly TrainPr[], board: TrainBoard, cap: number): Promise<TrainsPlan> {
+  const ordered = [...prs].sort(byFirstTask);
+  const held = new Map<WorkPrKey, WorkTrainHeld>();
+  for (const pr of ordered) if (pr.held !== undefined) held.set(pr.key, pr.held);
+  const passedBy = new Map<WorkPrKey, WorkTrainPassed[]>();
+  const trains: WorkTrain[] = [];
+  let pool = ordered.filter(pr => !held.has(pr.key));
+  for (;;) {
+    const chosen: TrainPr[] = [];
+    const joining = (): TrainPr | undefined => pool.find(pr => !chosen.includes(pr) && mayJoin(pr, chosen, board, cap));
+    for (let next = joining(); next !== undefined; next = joining()) {
+      await board.planMerge(next.key);
+      chosen.push(next);
+    }
+    if (chosen.length === 0) break;
+    const rest = pool.filter(pr => !chosen.includes(pr));
+    const place = trains.length + 1;
+    for (const pr of rest)
+      passedBy.set(pr.key, [
+        ...(passedBy.get(pr.key) ?? []),
+        { train: place, because: becauseOf(pr, chosen, board, cap) },
+      ]);
+    trains.push(
+      trainOut(
+        chosen.map(pr => ({ pr, passed: passedBy.get(pr.key) ?? [] })),
+        place,
       ),
     );
+    pool = rest;
   }
-  return circles;
-}
-
-/**
- * The groups that can ride no train, with the reason: first those held by what is their own, then (until nothing new is held) those
- * that wait for a held group, and last the groups whose waits go in a circle ACROSS groups, which no order can place. Only the groups
- * ON a circle say `cycle` (naming its members); a group that merely waits behind one is `behind` it.
- */
-function holdGroups(groups: readonly TrainGroup[], cap: number): ReadonlyMap<WorkMergeId, HeldWhy> {
-  const held = new Map<WorkMergeId, HeldWhy>();
-  const known = new Set(groups.map(group => group.id));
-  for (const group of groups) {
-    const why = ownHold(group, cap);
-    if (why !== undefined) held.set(group.id, why);
-  }
-  for (let changed = true; changed; ) {
-    changed = false;
-    for (const group of groups.filter(each => !held.has(each.id))) {
-      const behind = group.waits.find(wait => held.has(wait.on) || !known.has(wait.on));
-      if (behind === undefined) continue;
-      held.set(group.id, { kind: 'behind', on: behind.on });
-      changed = true;
-    }
-  }
-  const free = groups.filter(group => !held.has(group.id));
-  const placed = new Set<WorkMergeId>();
-  for (let next = readyOf(free, placed); next.length > 0; next = readyOf(free, placed)) {
-    for (const group of next) placed.add(group.id);
-  }
-  const stuck = free.filter(group => !placed.has(group.id));
-  const circles = circlesAmong(stuck);
-  for (const group of stuck) {
-    const circle = circles.get(group.id);
-    const waitedOn = group.waits.find(wait => !placed.has(wait.on));
-    held.set(
-      group.id,
-      circle !== undefined
-        ? { kind: 'cycle', tasks: tasksOf(circle) }
-        : { kind: 'behind', on: (waitedOn as GroupWait).on },
-    );
-  }
-  return held;
-}
-
-/** A train as it is being filled. */
-interface Filling {
-  readonly groups: { readonly group: TrainGroup; readonly passed: readonly WorkTrainPassed[] }[];
-  /** Pull requests on it. */
-  used: number;
-}
-
-/** What stops `group` from riding train number `at` (from 0), checked in this order: a wait, a stack, a clash, the cap. */
-function obstacle(
-  group: TrainGroup,
-  train: Filling | undefined,
-  at: number,
-  trainOf: ReadonlyMap<WorkMergeId, number>,
-  cap: number,
-): WorkTrainPassed['because'] | undefined {
-  const rides = (on: WorkMergeId): number => trainOf.get(on) ?? 0;
-  const waits = group.waits.find(wait => !wait.stack && at <= rides(wait.on));
-  if (waits !== undefined) return { kind: 'waits', on: waits.on };
-  const stacked = group.waits.find(wait => wait.stack && at < rides(wait.on));
-  if (stacked !== undefined) return { kind: 'stacked', on: stacked.on };
-  if (train === undefined) return undefined;
-  for (const other of train.groups) {
-    const path = other.group.project === group.project ? clashingPath(group.files, other.group.files) : undefined;
-    if (path !== undefined) return { kind: 'clash', with: other.group.id, path };
-  }
-  if (train.used + sizeOf(group) > cap) return { kind: 'full', used: train.used, cap };
-  return undefined;
-}
-
-function trainOut(train: Filling, at: number): WorkTrain {
-  const members: WorkTrainGroup[] = train.groups.map(({ group, passed }) => ({
-    group: group.id,
-    project: group.project,
-    tasks: [...group.tasks],
-    prs: [...group.prs],
-    passed: [...passed],
-  }));
-  const claimed = new Set(train.groups.flatMap(({ group }) => group.files).map(file => normaliseClaim(file) || '.'));
-  return {
-    id: workTrainIdOf(at + 1),
-    groups: members,
-    tasks: tasksOf(train.groups.map(each => each.group)),
-    prs: train.groups.flatMap(each => each.group.prs),
-    files: [...claimed].sort(),
-  };
-}
-
-/**
- * The trains and the held groups of these groups. `cap` is the most PULL REQUESTS one train carries (at least 1); a group (or work
- * unit) larger than the cap is held whole.
- */
-export function composeTrains(groups: readonly TrainGroup[], cap: number): TrainsPlan {
-  const ordered = [...groups].sort((a, b) => compareGroups(a.id, b.id));
-  const hold = holdGroups(ordered, cap);
-  const free = ordered.filter(group => !hold.has(group.id));
-  const trainOf = new Map<WorkMergeId, number>();
-  const trains: Filling[] = [];
-  const placed = new Set<WorkMergeId>();
-  for (let batch = readyOf(free, placed); batch.length > 0; batch = readyOf(free, placed)) {
-    const group = batch[0];
-    if (group === undefined) break;
-    const passed: WorkTrainPassed[] = [];
-    let at = 0;
-    for (; ; at += 1) {
-      const because = obstacle(group, trains[at], at, trainOf, cap);
-      if (because === undefined) break;
-      passed.push({ train: at + 1, because });
-    }
-    const train = trains[at] ?? { groups: [], used: 0 };
-    trains[at] = train;
-    train.groups.push({ group, passed });
-    train.used += sizeOf(group);
-    trainOf.set(group.id, at);
-    placed.add(group.id);
+  for (const pr of pool) {
+    const verdict = board.verdict(pr.key);
+    held.set(pr.key, { kind: 'waits', waits: [...verdict.waits], repoWaits: [...verdict.repoWaits] });
   }
   return {
-    trains: trains.map((train, at) => trainOut(train, at)),
-    held: ordered.flatMap(group => {
-      const why = hold.get(group.id);
-      return why === undefined
-        ? []
-        : [{ group: group.id, project: group.project, tasks: [...group.tasks], prs: [...group.prs], why }];
-    }),
+    trains,
+    held: ordered.flatMap(pr => (held.has(pr.key) ? [heldOut(pr, held.get(pr.key) as WorkTrainHeld)] : [])),
   };
 }

@@ -43,7 +43,7 @@ const ELIGIBLE_STAGES: ReadonlySet<CardStage> = new Set<CardStage>(['plans', 'wo
 export const UNIT_READ_STAGES: readonly CardStage[] = [...ELIGIBLE_STAGES, 'stalled'];
 
 /** THE eligibility rule: whether an effective stage puts a task in a unit. */
-const isEligible = (stage: CardStage): boolean => ELIGIBLE_STAGES.has(stage);
+export const isEligible = (stage: CardStage): boolean => ELIGIBLE_STAGES.has(stage);
 
 /** What the rule reads of a task. */
 export interface UnitTask {

@@ -149,7 +149,7 @@ const readTree = (tree: Tree, source: string): boolean => {
  * is one. Green is read only with the head commit it was read for (`checksRevision`): a link that carries none (an older
  * one, or a rollup of another commit) is not green.
  */
-const mergedGreen = (task: Task): boolean => {
+export const mergedGreen = (task: Pick<Task, 'links'>): boolean => {
   const open = task.links.prs.filter(pr => pr.state !== 'closed');
   return (
     open.length > 0 &&

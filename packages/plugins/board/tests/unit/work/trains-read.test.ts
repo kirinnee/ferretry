@@ -1,291 +1,334 @@
 import { describe, expect, test } from 'bun:test';
 import { NO_FACTS, type PrLink, type Task, workSpecOf } from '../../../contract/index.ts';
 import { type WorkTrainsReport, WorkTrainsReportSchema } from '../../../contract/work-trains.ts';
-import { BoardIndex, type LaneSets } from '../../../daemon/lib/board/graph.ts';
-import { composeTrains } from '../../../daemon/lib/work/trains.ts';
-import { isReadyToMerge, trainGroupsOf, WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
-import { MACHINE, MemoryBoardStore, PROJECT, OTHER_PROJECT, oldQuickLanes } from '../../support/board.ts';
+import { WorkTrainsRead } from '../../../daemon/lib/work/trains-read.ts';
+import { FakeLanes, lanes, MACHINE, MemoryBoardStore, NOW, OTHER_PROJECT, PROJECT } from '../../support/board.ts';
 import { workTask } from '../../support/work.ts';
+import { triage } from './fixtures.ts';
 
-const pr = (number: number, over: Partial<PrLink> = {}): PrLink => ({
-  url: `https://github.com/o/r/pull/${String(number)}`,
-  number,
-  repo: 'o/r',
+const AT = '2026-12-20T10:00:00.000Z';
+const BUILT_CHECK_ASKS = '# Make spec\n\n## Built check\n\nmerged green\n';
+const BUILT_CHECK_ASKS_MORE = '# Make spec\n\n## Built check\n\nQA signs off\n';
+
+const link = (n: number, over: Partial<PrLink> = {}, repo = 'o/r'): PrLink => ({
+  url: `https://github.com/${repo}/pull/${String(n)}`,
+  number: n,
+  repo,
   state: 'open',
   draft: false,
   checks: 'passing',
+  checksRevision: 'b'.repeat(40),
   mergedAt: null,
   mergeSha: null,
   releasedIn: null,
-  polledAt: '2026-12-20T09:00:00.000Z',
+  polledAt: AT,
   ...over,
 });
+const mergedLink = (n: number, repo = 'o/r'): PrLink =>
+  link(n, { state: 'merged', mergedAt: AT, mergeSha: 'a'.repeat(40) }, repo);
 const links = (branch: string | null, ...prs: PrLink[]): Task['links'] => ({ prs, branch, commits: [], docs: [] });
-const task = (
-  id: string,
-  stage: Task['work'] extends infer W ? (W extends { stage: infer S } ? S : never) : never,
-  over: Partial<Task> = {},
-): Task => workTask({ stage }, { id, ...over });
-/** A task being made whose pull request(s) are open, not drafts, with passing checks. */
+type Stage = 'spec' | 'plans' | 'work' | 'built' | 'triage';
+const task = (id: string, stage: Stage, over: Partial<Task> = {}): Task =>
+  workTask(
+    { stage: stage as never, triage: triage(), discovery: { outcome: null, assumptions: [] } },
+    { id, laneId: 'implement', ...over },
+  );
+/** A shaped task being made, with a finished PR whose checks pass on a head. */
 const ready = (id: string, n: number, over: Partial<Task> = {}): Task =>
-  task(id, 'work', { links: links(null, pr(n)), ...over });
+  task(id, 'work', { links: links(null, link(n)), ...over });
+const specOf = (base: Task, markdown: string): Task => ({
+  ...base,
+  work: { ...(base.work as NonNullable<Task['work']>), spec: workSpecOf({ version: 1, markdown }) },
+});
 const waitOn = (id: string, until = 'shipped', over: object = {}): Task['dependsOn'][number] =>
   ({ task: { id }, until, ...over }) as Task['dependsOn'][number];
 
-const LANES: LaneSets = new Map([[PROJECT, oldQuickLanes()]]);
-const groupsOf = (...tasks: Task[]) =>
-  trainGroupsOf({ index: new BoardIndex(tasks, MACHINE), laneSets: LANES, unreadable: [] });
-const plan = (...tasks: Task[]) => composeTrains(groupsOf(...tasks), 12);
-const where = (tasks: ReturnType<typeof plan>) => tasks.trains.map(train => train.tasks);
+interface Options {
+  readonly cap?: number;
+  readonly orders?: ReadonlyMap<string, readonly string[]>;
+  readonly unreadable?: readonly string[];
+  readonly noLanes?: boolean;
+}
+const read = async (tasks: readonly Task[], options: Options = {}): Promise<WorkTrainsReport> => {
+  const store = new MemoryBoardStore(
+    tasks,
+    (options.unreadable ?? []).map(id => ({ id, reason: 'damaged' })),
+  );
+  const sets = options.noLanes === true ? new Map() : undefined;
+  const source = new FakeLanes(sets, new Map(), options.orders);
+  return await new WorkTrainsRead(
+    { store, lanes: source, machineId: () => MACHINE, now: () => AT },
+    options.cap,
+  ).read();
+};
+const prsOn = (report: WorkTrainsReport) => report.trains.map(train => train.prs.map(each => each.pr));
+const heldWhy = (report: WorkTrainsReport) => report.held.map(each => [each.pr, each.why] as const);
 
-describe('isReadyToMerge', () => {
-  test('a task being made with an open, finished, green pull request is ready', () => {
-    expect(isReadyToMerge(ready('F1', 1))).toBe(true);
-    expect(isReadyToMerge(task('F1', 'work', { links: links(null, pr(1), pr(2, { state: 'merged' })) }))).toBe(true);
-  });
-
-  test('no open pull request, a draft, checks that are not passing, or another stage is not ready', () => {
-    expect(isReadyToMerge(task('F1', 'work'))).toBe(false);
-    expect(isReadyToMerge(task('F1', 'work', { links: links(null, pr(1, { state: 'closed' })) }))).toBe(false);
-    expect(isReadyToMerge(task('F1', 'work', { links: links(null, pr(1, { draft: true })) }))).toBe(false);
-    for (const checks of ['none', 'pending', 'failing'] as const)
-      expect(isReadyToMerge(task('F1', 'work', { links: links(null, pr(1, { checks })) }))).toBe(false);
-    expect(isReadyToMerge(task('F1', 'work', { links: links(null, pr(1), pr(2, { checks: 'pending' })) }))).toBe(false);
-    expect(isReadyToMerge(task('F1', 'plans', { links: links(null, pr(1)) }))).toBe(false);
-    expect(isReadyToMerge(workTask({}, { id: 'F1', links: links(null, pr(1)), work: undefined }))).toBe(false);
-  });
-});
-
-describe('what merges together is the merge gate’s unit (r1 probes 1)', () => {
-  test('two cards on one green PR with a build-after on a card still in spec are ONE group, held whole', () => {
-    const both = plan(
+describe('the board reads the same PR the same way (r1 probes)', () => {
+  test('two tasks on one green PR with a build-after on a task still in spec: one PR, held, once', async () => {
+    const report = await read([
       ready('F1', 1, { files: ['a.ts'] }),
       ready('F2', 1, { files: ['b.ts'], dependsOn: [waitOn('F9')] }),
       task('F9', 'spec'),
-    );
-    expect(both.trains).toEqual([]);
-    expect(both.held).toHaveLength(1);
-    expect(both.held[0]).toMatchObject({
-      group: 'merge-F1',
-      tasks: ['F1', 'F2'],
-      why: { kind: 'open-wait', task: 'F2', on: 'F9' },
-    });
+    ]);
+    expect(report.trains).toEqual([]);
+    expect(heldWhy(report)).toEqual([
+      ['o/r#1', { kind: 'waits', waits: [{ task: 'F2', on: 'F9', until: 'shipped' }], repoWaits: [] }],
+    ]);
   });
 
-  test('13 cards on one green PR are one placement on one train', () => {
-    const cards = Array.from({ length: 13 }, (_, at) =>
+  test('13 tasks on one green PR are one PR on one train', async () => {
+    const tasks = Array.from({ length: 13 }, (_, at) =>
       ready(`F${String(at + 1)}`, 1, { files: [`f${String(at)}.ts`] }),
     );
-    const result = plan(...cards);
-    expect(result.trains).toHaveLength(1);
-    expect(result.trains[0]?.prs).toEqual(['https://github.com/o/r/pull/1']);
-    expect(result.trains[0]?.tasks).toHaveLength(13);
-    expect(result.held).toEqual([]);
+    const report = await read(tasks);
+    expect(prsOn(report)).toEqual([['o/r#1']]);
+    expect(report.trains[0]?.tasks).toHaveLength(13);
+    expect(report.held).toEqual([]);
   });
 
-  test('a card with PRs in two repos is one group, so a PR is never on two trains', () => {
-    const result = plan(
-      task('F1', 'work', {
-        links: links(null, pr(1), pr(2, { repo: 'o/other', url: 'https://github.com/o/other/pull/2' })),
-      }),
-    );
-    expect(result.trains).toHaveLength(1);
-    expect(result.trains[0]?.prs).toHaveLength(2);
+  test('a release-after across separate PRs holds the waiter, before and after the other PR merged', async () => {
+    const waiter = ready('F1', 1, { dependsOn: [waitOn('F2', 'release-after')] });
+    const before = await read([waiter, ready('F2', 2)]);
+    expect(prsOn(before)).toEqual([['o/r#2']]);
+    expect(heldWhy(before)).toEqual([
+      ['o/r#1', { kind: 'waits', waits: [{ task: 'F1', on: 'F2', until: 'release-after' }], repoWaits: [] }],
+    ]);
+    const merged = task('F2', 'built', { links: links(null, mergedLink(2)) });
+    const after = await read([waiter, merged]);
+    expect(after.trains).toEqual([]);
+    expect(after.held.map(each => each.pr)).toEqual(['o/r#1']);
   });
 
-  test('cards on separate PRs are separate groups that ride together when nothing joins them', () => {
-    expect(where(plan(ready('F1', 1, { files: ['a'] }), ready('F2', 2, { files: ['b'] })))).toEqual([['F1', 'F2']]);
-  });
-});
-
-describe('a prerequisite goes ahead only when its merge supplies the event (r1 probe 1, reverse)', () => {
-  test('a build-after across separate PRs puts the prerequisite on an earlier train', () => {
-    const result = plan(ready('F1', 1, { dependsOn: [waitOn('F2')] }), ready('F2', 2));
-    expect(where(result)).toEqual([['F2'], ['F1']]);
-  });
-
-  test('a release-after, a decision or a proven-after across separate PRs holds the waiter: merging cannot free it', () => {
-    for (const until of ['release-after', 'proven-after', 'done-after']) {
-      const result = plan(ready('F1', 1, { dependsOn: [waitOn('F2', until)] }), ready('F2', 2));
-      expect(where(result)).toEqual([['F2']]);
-      expect(result.held.map(held => held.why)).toEqual([{ kind: 'open-wait', task: 'F1', on: 'F2' }]);
-    }
-  });
-
-  test('after the prerequisite merged, the original event still holds the waiter, as the gate says', () => {
-    const merged = task('F2', 'built', {
-      links: links(null, pr(2, { state: 'merged', mergedAt: '2026-12-20T09:00:00.000Z', mergeSha: 'a'.repeat(40) })),
-    });
-    const result = plan(ready('F1', 1, { dependsOn: [waitOn('F2', 'release-after')] }), merged);
-    expect(result.trains).toEqual([]);
-    expect(result.held.map(held => held.why)).toEqual([{ kind: 'open-wait', task: 'F1', on: 'F2' }]);
-  });
-
-  test('a wait on a task nobody ships, in spec or unreadable, holds the group', () => {
-    expect(plan(ready('F1', 1, { dependsOn: [waitOn('F9')] }), task('F9', 'spec')).held).toHaveLength(1);
-    expect(plan(ready('F1', 1, { dependsOn: [waitOn('F404')] })).held).toHaveLength(1);
-  });
-
-  test('a wait on a task of another machine holds the group (it rides no train of this board)', () => {
-    const remote = ready('F1', 1, { dependsOn: [{ task: { id: 'F5', machineId: 'machine-2' }, until: 'shipped' }] });
-    expect(plan(remote).trains.length + plan(remote).held.length).toBe(1);
-  });
-
-  test('the clash queue’s wait orders two cards that claim one file: the one that claimed first rides first', () => {
-    const first = ready('F2', 2, { files: ['src/a.ts'], createdAt: '2026-12-01T09:00:00.000Z' });
-    const later = ready('F1', 1, { files: ['src/a.ts'], createdAt: '2026-12-20T09:00:00.000Z' });
-    expect(where(plan(later, first))).toEqual([['F2'], ['F1']]);
-  });
-});
-
-describe('E23’s stack resolution, before and after the keeper writes its row (r1 probe 2)', () => {
-  const lower = (): Task => ready('F2', 2, { links: links('base', pr(2)) });
-  const upper = (over: Partial<Task> = {}): Task => {
-    const base = ready('F1', 1, over);
-    return {
-      ...base,
-      work: {
-        ...(base.work as NonNullable<Task['work']>),
-        kind: 'make',
-        spec: workSpecOf({ version: 1, markdown: '# Make spec\n\n## Repos\n\no/r into base\n' }),
-      },
-    };
-  };
-
-  test('before the keeper has written the row, the base still rides first', () => {
-    expect(where(plan(upper(), lower()))).toEqual([['F2', 'F1']]);
-  });
-
-  test('with the keeper’s stack-after row the base rides first too', () => {
+  test('a stack rides after its base whether or not the keeper has written its row', async () => {
+    const upper = (over: Partial<Task> = {}): Task =>
+      specOf(ready('F1', 1, over), '# Make spec\n\n## Repos\n\no/r into base\n');
+    const lower = ready('F2', 2, { links: links('base', link(2)) });
+    expect(prsOn(await read([upper(), lower]))).toEqual([['o/r#2', 'o/r#1']]);
     const row = {
       task: { id: 'F2' },
       until: 'stack-after',
       freedBy: 'merged',
       note: 'stack: the spec names the branch of the task below',
     };
-    expect(where(plan(upper({ dependsOn: [row as never] }), lower()))).toEqual([['F2', 'F1']]);
+    expect(prsOn(await read([upper({ dependsOn: [row as never] }), lower]))).toEqual([['o/r#2', 'o/r#1']]);
   });
 
-  test('a stack the lead waived is no stack: the two ride as they are', () => {
-    const waived = upper({ files: ['x'] });
-    const withWaiver: Task = { ...waived, facts: { ...NO_FACTS, released: [{ id: 'F2' as never }] } };
-    const result = plan(withWaiver, lower());
-    expect(result.trains).toHaveLength(1);
-    expect(result.trains[0]?.groups.map(group => group.passed)).toEqual([[], []]);
-  });
-
-  test('a spec whose Repos cannot be read refuses the stack: nothing is drawn, nothing breaks', () => {
-    const broken = upper();
-    const bad: Task = {
-      ...broken,
-      work: {
-        ...(broken.work as NonNullable<Task['work']>),
-        spec: workSpecOf({ version: 1, markdown: '# Make spec\n\n## Repos\n\n- o/r into\n' }),
-      },
-    };
-    expect(plan(bad, lower()).trains).toHaveLength(1);
-  });
-});
-
-describe('legacy blockers read through the project’s real lane sets (r1 probe 3)', () => {
-  const legacy = (laneId: string): Task => workTask({}, { id: 'F2', laneId, work: undefined });
-
-  test('a blocker in an active lane holds the wait; in the closed lane the wait is freed', () => {
+  test('a legacy blocker is read through the real lane set of its project: active holds the wait, closed frees it', async () => {
+    const legacy = (laneId: string): Task => ({ ...workTask({}, { id: 'F2', laneId }), work: undefined }) as Task;
     const waiter = ready('F1', 1, { dependsOn: [waitOn('F2')] });
-    expect(plan(waiter, legacy('doing')).held.map(held => held.why)).toEqual([
-      { kind: 'open-wait', task: 'F1', on: 'F2' },
-    ]);
-    const freed = plan(waiter, legacy('closed'));
-    expect(where(freed)).toEqual([['F1']]);
-    expect(freed.held).toEqual([]);
+    expect(heldWhy(await read([waiter, legacy('implement')])).map(([, why]) => why.kind)).toEqual(['waits']);
+    expect(prsOn(await read([waiter, legacy('merged')]))).toEqual([['o/r#1']]);
   });
-});
 
-describe('the size cap and the work unit (r1 probe 4)', () => {
-  test('13 cards claiming one file, each on its own green PR, are one work unit over the cap: all held, none let through', () => {
-    const cards = Array.from({ length: 13 }, (_, at) => ready(`F${String(at + 1)}`, at + 1, { files: ['shared.ts'] }));
-    const result = plan(...cards);
-    expect(result.trains).toEqual([]);
-    expect(result.held).toHaveLength(13);
-    expect(result.held.every(held => held.why.kind === 'oversize' && held.why.size === 13 && held.why.cap === 12)).toBe(
+  test('13 tasks that claim one file, each on its own PR, are a unit over the cap of 12: all held, none let through', async () => {
+    const tasks = Array.from({ length: 13 }, (_, at) => ready(`F${String(at + 1)}`, at + 1, { files: ['shared.ts'] }));
+    const report = await read(tasks, { cap: 12 });
+    expect(report.trains).toEqual([]);
+    expect(report.held).toHaveLength(13);
+    expect(report.held.every(each => each.why.kind === 'oversize' && each.why.size === 13 && each.why.cap === 12)).toBe(
       true,
     );
-  });
-
-  test('12 of them fit', () => {
-    const cards = Array.from({ length: 12 }, (_, at) => ready(`F${String(at + 1)}`, at + 1, { files: ['shared.ts'] }));
-    expect(plan(...cards).held).toEqual([]);
+    const fits = await read(tasks.slice(0, 12), { cap: 12 });
+    expect(fits.held.some(each => each.why.kind === 'oversize')).toBe(false);
+    expect(prsOn(fits)).toEqual([['o/r#1']]);
   });
 });
 
-describe('groups name their project, tasks, PRs and files', () => {
-  test('a group of one project carries what its tasks claim', () => {
-    const [only, ...rest] = groupsOf(
-      ready('F1', 1, { files: ['a.ts'] }),
-      ready('F2', 2, { projectId: OTHER_PROJECT, files: ['b.ts'] }),
+describe('r2 probe 1: the gate is asked for each PR, never for the group', () => {
+  test('two PRs with a PR-free parent in common keep their own gate waits', async () => {
+    const parent = task('F10', 'plans');
+    const one = ready('F1', 1, { parent: { id: 'F10' } as never, dependsOn: [waitOn('F2', 'release-after')] });
+    const two = ready('F2', 2, { parent: { id: 'F10' } as never });
+    const report = await read([parent, one, two]);
+    expect(prsOn(report)).toEqual([['o/r#2']]);
+    expect(heldWhy(report).map(([pr, why]) => [pr, why.kind])).toEqual([['o/r#1', 'waits']]);
+  });
+
+  test('a card whose PRs are stored [argon#2, zinc#1] with the project order [zinc, argon] merges zinc first', async () => {
+    const both = ready('F1', 2, {
+      links: links(null, link(2, {}, 'o/argon'), link(1, {}, 'o/zinc')),
+    });
+    const report = await read([both], { orders: new Map([[PROJECT, ['o/zinc', 'o/argon']]]) });
+    expect(prsOn(report)).toEqual([['o/zinc#1', 'o/argon#2']]);
+    const none = await read([both]);
+    expect(none.trains[0]?.prs).toHaveLength(2);
+  });
+});
+
+describe('r2 probe 2: what a merge frees comes from the Work transition rules', () => {
+  const waiting = (spec: string): Task[] => [
+    ready('F1', 1, { dependsOn: [waitOn('F2', 'build-after')] }),
+    specOf(ready('F2', 2), spec),
+  ];
+
+  test('a build-after on a task whose spec asks for more than merged green stays a hold', async () => {
+    const report = await read(waiting(BUILT_CHECK_ASKS_MORE));
+    expect(prsOn(report)).toEqual([['o/r#2']]);
+    expect(heldWhy(report).map(([, why]) => why.kind)).toEqual(['waits']);
+  });
+
+  test('a build-after on a task whose spec asks for merged green is freed by that merge: it rides after, on the same train', async () => {
+    expect(prsOn(await read(waiting(BUILT_CHECK_ASKS)))).toEqual([['o/r#2', 'o/r#1']]);
+  });
+});
+
+describe('r2 probe 3: the keeper’s reconciliation, shared', () => {
+  const repos = (base: string): string => `# Make spec\n\n## Repos\n\no/r into ${base}\n`;
+
+  test('a PR-free helper whose spec names the base of another task stacks the PR it ships in', async () => {
+    const lead = ready('F1', 1);
+    const helper = specOf(task('F3', 'work', { parent: { id: 'F1' } as never }), repos('base'));
+    const base = ready('F2', 2, { links: links('base', link(2)) });
+    expect(prsOn(await read([lead, helper, base]))).toEqual([['o/r#2', 'o/r#1']]);
+  });
+
+  test('a stale keeper row is removed when the spec no longer names that base', async () => {
+    const row = {
+      task: { id: 'F2' },
+      until: 'stack-after',
+      freedBy: 'merged',
+      note: 'stack: the spec names the branch of the task below',
+    };
+    const stale = specOf(ready('F1', 1, { dependsOn: [row as never] }), repos('main'));
+    const draft = task('F2', 'work', { links: links('base', link(2, { draft: true })) });
+    const report = await read([stale, draft]);
+    expect(prsOn(report)).toEqual([['o/r#1']]);
+    expect(heldWhy(report)).toEqual([['o/r#2', { kind: 'building', tasks: ['F2'] }]]);
+  });
+
+  test('a stack that would close a loop is refused as the keeper refuses it: the PR stays free', async () => {
+    const upper = specOf(ready('F1', 1), repos('base'));
+    const lower = ready('F2', 2, { links: links('base', link(2)), dependsOn: [waitOn('F1', 'build-after')] });
+    const report = await read([upper, lower]);
+    expect(prsOn(report)[0]?.[0]).toBe('o/r#1');
+  });
+});
+
+describe('r2 probe 4: tasks that are not shaped neither ride nor hold', () => {
+  test("a task in triage, with no PR, under a PR's task is not on the train", async () => {
+    const unshaped = task('F2', 'triage', { parent: { id: 'F1' } as never });
+    const report = await read([ready('F1', 1), unshaped]);
+    expect(report.trains[0]?.tasks).toEqual(['F1']);
+  });
+
+  test('a task in triage that links a green PR does not hold it', async () => {
+    const report = await read([ready('F1', 1), task('F2', 'triage', { links: links(null, link(1)) })]);
+    expect(prsOn(report)).toEqual([['o/r#1']]);
+    expect(report.trains[0]?.tasks).toEqual(['F1']);
+  });
+
+  test('a PR only unshaped tasks link is on no train at all', async () => {
+    const report = await read([task('F1', 'triage', { links: links(null, link(1)) })]);
+    expect(report).toMatchObject({ trains: [], held: [] });
+  });
+});
+
+describe('r2 probe 5: each claim keeps its project', () => {
+  test('two PRs whose claims clash inside the project that owns them never share a train', async () => {
+    const lowA = ready('F1', 1, { files: ['a.ts'] });
+    const lowB = ready('F2', 1, { projectId: OTHER_PROJECT, files: ['same.ts'] });
+    const other = ready('F3', 3, {
+      projectId: OTHER_PROJECT,
+      files: ['same.ts'],
+      facts: { ...NO_FACTS, released: [{ id: 'F2' as never }] },
+    });
+    const report = await read([lowA, lowB, other]);
+    expect(prsOn(report)).toEqual([['o/r#1'], ['o/r#3']]);
+  });
+});
+
+describe('r2 probe 6: a PR is its repository and number, whatever the spelling', () => {
+  test('12 PRs and a second spelling of the first are 12 PRs: no oversize at the cap of 12', async () => {
+    const prs = Array.from({ length: 12 }, (_, at) => link(at + 1));
+    const shouting = { ...link(1), url: 'https://github.com/O/R/pull/1', repo: 'O/R' };
+    const report = await read([task('F1', 'work', { links: links(null, ...prs, shouting) })], { cap: 12 });
+    expect(report.held).toEqual([]);
+    expect(report.trains[0]?.prs).toHaveLength(12);
+  });
+
+  test('two tasks that link two spellings of one PR are one PR, under a cap of 1', async () => {
+    const report = await read(
+      [
+        ready('F1', 1),
+        task('F2', 'work', { links: links(null, { ...link(1), url: 'https://github.com/O/R/pull/1', repo: 'O/R' }) }),
+      ],
+      { cap: 1 },
     );
-    expect(rest).toHaveLength(1);
-    expect(only).toMatchObject({
-      id: 'merge-F1',
-      project: PROJECT,
-      tasks: ['F1'],
-      prs: ['https://github.com/o/r/pull/1'],
-      files: ['a.ts'],
-      building: [],
-    });
-  });
-
-  test('a dropped task and a task with no open PR are in no group', () => {
-    expect(
-      groupsOf(ready('F1', 1, { dropped: { reason: 'no', at: '2026-12-20T09:00:00.000Z' } }), task('F2', 'work')),
-    ).toEqual([]);
-  });
-
-  test('a task that links an open PR and is not ready makes its group wait to be built', () => {
-    const result = plan(ready('F1', 1), task('F2', 'work', { links: links(null, pr(1, { checks: 'failing' })) }));
-    expect(result.held[0]?.why).toEqual({ kind: 'building', tasks: ['F2'] });
+    expect(prsOn(report)).toEqual([['o/r#1']]);
+    expect(report.trains[0]?.tasks).toEqual(['F1', 'F2']);
   });
 });
 
-describe('WorkTrainsRead', () => {
-  const ports = (tasks: readonly Task[]) => ({
-    store: new MemoryBoardStore(tasks),
-    lanes: { laneSet: async () => oldQuickLanes() },
-    machineId: () => MACHINE,
-    now: () => '2026-12-20T10:00:00.000Z',
+describe('r2 probe 7: a green must name its head', () => {
+  test('a PR whose checks pass but name no head is not ready', async () => {
+    const { checksRevision: _head, ...bare } = link(1);
+    const report = await read([task('F1', 'work', { links: links(null, bare as PrLink) })]);
+    expect(report.trains).toEqual([]);
+    expect(heldWhy(report)).toEqual([['o/r#1', { kind: 'building', tasks: ['F1'] }]]);
   });
 
-  test('reads the open board once into trains and held groups, and the answer parses as the wire shape', async () => {
-    const report: WorkTrainsReport = await new WorkTrainsRead(
-      ports([
-        ready('F1', 1, { files: ['a'] }),
-        ready('F2', 2, { files: ['b'] }),
-        task('F3', 'work', { files: ['c'], links: links(null, pr(3, { draft: true })) }),
-      ]),
-      5,
-    ).read();
+  test('a draft, red checks and a task that is not being made are not ready either', async () => {
+    const report = await read([
+      task('F1', 'work', { links: links(null, link(1, { draft: true })) }),
+      task('F2', 'work', { links: links(null, link(2, { checks: 'failing' })) }),
+      task('F3', 'plans', { links: links(null, link(3)) }),
+    ]);
+    expect(report.held.map(each => each.why.kind)).toEqual(['building', 'building', 'building']);
+  });
+});
+
+describe('r2 probe 8: the board cannot be read', () => {
+  test('a task the daemon cannot read refuses the read: no train, and it says which', async () => {
+    const report = await read([ready('F1', 1)], { unreadable: ['F404'] });
+    expect(report).toEqual({ at: AT, cap: 12, unreadable: ['F404'], trains: [], held: [] });
+  });
+});
+
+describe('the read itself', () => {
+  test("answers in the wire shape, with the default cap and the clock's instant", async () => {
+    const report = await read([ready('F1', 1, { files: ['a'] }), ready('F2', 2, { files: ['b'] })]);
     expect(WorkTrainsReportSchema.parse(report)).toEqual(report);
-    expect(report.cap).toBe(5);
-    expect(report.at).toBe('2026-12-20T10:00:00.000Z');
+    expect(report).toMatchObject({ at: AT, cap: 12, unreadable: [] });
     expect(report.trains.map(train => train.tasks)).toEqual([['F1', 'F2']]);
-    expect(report.held.map(held => held.why.kind)).toEqual(['building']);
   });
 
-  test('uses the default cap, a machine id the daemon cannot name, and a board with no lane set; an empty board has nothing', async () => {
-    const noLanes = { ...ports([ready('F1', 1)]), lanes: { laneSet: async () => null }, machineId: () => undefined };
-    expect((await new WorkTrainsRead(noLanes).read()).trains).toHaveLength(1);
-    expect(await new WorkTrainsRead(ports([])).read()).toEqual({
-      at: '2026-12-20T10:00:00.000Z',
-      cap: 12,
-      trains: [],
-      held: [],
-    });
+  test('an empty board has nothing; a project with no lanes still has its PRs offered', async () => {
+    expect(await read([])).toEqual({ at: AT, cap: 12, unreadable: [], trains: [], held: [] });
+    const two = task('F1', 'work', { links: links(null, link(1), link(2)) });
+    const report = await read([two], { noLanes: true });
+    expect(prsOn(report)).toEqual([['o/r#1', 'o/r#2']]);
+  });
+
+  test("an unnamed machine falls back to the first task's", async () => {
+    const store = new MemoryBoardStore([ready('F1', 1)]);
+    const report = await new WorkTrainsRead({
+      store,
+      lanes: new FakeLanes(),
+      machineId: () => undefined,
+      now: () => AT,
+    }).read();
+    expect(prsOn(report)).toEqual([['o/r#1']]);
+  });
+
+  test('a stack whose lower task merged is spent: the upper rides', async () => {
+    const upper = specOf(ready('F1', 1), '# Make spec\n\n## Repos\n\no/r into base\n');
+    const lower = task('F2', 'built', { links: links('base', mergedLink(2)) });
+    expect(prsOn(await read([upper, lower]))).toEqual([['o/r#1']]);
+    void NOW;
+    void lanes;
   });
 });
 
-describe('the order of tasks inside a group', () => {
-  test('tasks of one number are ordered by the kind letter, the rest by number', () => {
-    const [only] = groupsOf(ready('F5', 1), ready('B5', 1), ready('F10', 1), ready('F9', 1));
-    expect(only?.tasks).toEqual(['B5', 'F5', 'F9', 'F10']);
+describe('the order of tasks on one PR', () => {
+  test('tasks of one number are ordered by the kind letter, the rest by number', async () => {
+    const shared = links(null, link(1));
+    const report = await read([
+      task('F5', 'work', { links: shared }),
+      task('B5', 'work', { links: shared }),
+      task('F10', 'work', { links: shared }),
+      task('F9', 'work', { links: shared }),
+    ]);
+    expect(report.trains[0]?.tasks).toEqual(['B5', 'F5', 'F9', 'F10']);
   });
 });
