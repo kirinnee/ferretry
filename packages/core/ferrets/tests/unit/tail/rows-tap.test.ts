@@ -19,6 +19,12 @@ import type { PollRead, PollRequest, Scan } from '../../../daemon/lib/tail-rows/
 import type { RowsFailure } from '../../../daemon/lib/tail-rows/serve.ts';
 import { decodeReader, encodeReader } from '../../../tail/lib/rows-state.ts';
 
+const LOST_ONE = {
+  events: [],
+  lost: { why: 'source-unreadable' },
+  incident: 1,
+  reader: encodeReader({ scan: {}, incident: 1, open: true }),
+};
 type Polled = Extract<PollRead, { ok: true }>;
 const row = (id: string): RawRow => ({ table: 'message', columns: { id } });
 
@@ -55,13 +61,21 @@ function source(name: string, log: string[]) {
   return { state, polls, made };
 }
 
-function rig(options: { open?: readonly string[]; ingest?: () => Result<unknown, IngestFailure> } = {}) {
-  let saved: string | undefined;
+function rig(
+  options: { open?: readonly string[]; ingest?: () => Result<unknown, IngestFailure>; saved?: string } = {},
+) {
+  let saved: string | undefined = options.saved;
   const log: string[] = [];
   const sources = new Map<string, ReturnType<typeof source>>();
   let now = 0;
   const timers: { at: number; fn: () => void; live: boolean }[] = [];
-  const ingests: { events: readonly unknown[]; cursor?: string; lost?: unknown; reader?: string }[] = [];
+  const ingests: {
+    events: readonly unknown[];
+    cursor?: string;
+    lost?: unknown;
+    reader?: string;
+    incident?: number;
+  }[] = [];
   let held: string | undefined = 'held-cursor';
   const planned: (string | undefined)[] = [];
   let ingested = 0;
@@ -89,6 +103,9 @@ function rig(options: { open?: readonly string[]; ingest?: () => Result<unknown,
         ingests.push({
           events: (input.input as { events: readonly unknown[] }).events,
           ...(reader === undefined ? {} : { reader }),
+          ...((input.input as { incident?: number }).incident === undefined
+            ? {}
+            : { incident: (input.input as { incident?: number }).incident }),
           ...((input.input as { lost?: unknown }).lost === undefined
             ? {}
             : { lost: (input.input as { lost?: unknown }).lost }),
@@ -145,7 +162,7 @@ describe('the rows tap', () => {
         capRows: CAP_ROWS,
       },
     ]);
-    expect(r.ingests).toEqual([{ events: ['m1', 'm2'], reader: encodeReader({ scan: {} }) }]);
+    expect(r.ingests).toEqual([{ events: ['m1', 'm2'], reader: encodeReader({ scan: {}, incident: 0, open: false }) }]);
     expect(r.ingested()).toBe(1);
     expect(r.tap.state()).toBe('idle');
     expect(r.planned[0]).toBe('held-cursor');
@@ -267,6 +284,56 @@ describe('where the read of the tables goes on from is the tap’s own position'
   });
 });
 
+describe('every incident has a number of its own', () => {
+  const incidents = (r: ReturnType<typeof rig>) =>
+    r.ingests.filter(ingest => ingest.lost !== undefined).map(ingest => ingest.incident);
+
+  test('fail, recover with an empty poll, fail again: two incidents, numbered 1 and 2', async () => {
+    const r = rig();
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    expect(incidents(r)).toEqual([1]);
+    // It recovers with a poll that finds no row at all.
+    r.first().state.failure = undefined;
+    await r.advance(LOOK_MS);
+    expect(r.tap.state()).toBe('idle');
+    r.first().state.failure = 'unreadable';
+    r.first().state.version = 2;
+    await r.advance(LOOK_MS);
+    expect(incidents(r)).toEqual([1, 2]);
+    expect(r.ingests.at(-1)?.reader).toBe(encodeReader({ scan: {}, incident: 2, open: true }));
+  });
+
+  test('the same incident is said once, and the number is kept in the saved state, not in memory', async () => {
+    const r = rig({ saved: encodeReader({ scan: {}, incident: 7, open: true }) });
+    r.first().state.failure = 'unreadable';
+    r.tap.poke();
+    await r.tap.settled();
+    await r.advance(LOOK_MS);
+    // A restarted tap that finds its incident still open says nothing again.
+    expect(incidents(r)).toEqual([]);
+    r.first().state.failure = undefined;
+    await r.advance(LOOK_MS);
+    expect(decodeReader(r.ingests.at(-1)?.reader)).toMatchObject({ incident: 7, open: false });
+    r.first().state.failure = 'unreadable';
+    r.first().state.version = 3;
+    await r.advance(LOOK_MS);
+    expect(incidents(r)).toEqual([8]);
+  });
+
+  test('a replaced position (a fresh read) never resets the number', async () => {
+    const r = rig({ saved: encodeReader({ scan: { messages: [1, 'a'] }, incident: 4, open: false }) });
+    r.tap.poke();
+    await r.tap.settled();
+    r.first().state.failure = 'replaced';
+    await r.advance(LOOK_MS);
+    r.first().state.failure = 'unreadable';
+    await r.advance(LOOK_MS);
+    expect(incidents(r)).toEqual([5]);
+  });
+});
+
 describe('what goes wrong is a state, then it recovers', () => {
   const cases: readonly [RowsFailure, string][] = [
     ['missing', 'missing'],
@@ -282,7 +349,7 @@ describe('what goes wrong is a state, then it recovers', () => {
       await r.tap.settled();
       expect(r.tap.state()).toBe(expected as never);
       // Only a database that cannot be read for good is said in the log; the others write nothing.
-      expect(r.ingests).toEqual(failure === 'unreadable' ? [{ events: [], lost: { why: 'source-unreadable' } }] : []);
+      expect(r.ingests).toEqual(failure === 'unreadable' ? [LOST_ONE] : []);
       r.first().state.failure = undefined;
       await r.advance(LOOK_MS);
       expect(r.tap.state()).toBe('idle');
@@ -366,7 +433,7 @@ describe('a database that cannot be read is said in the log, once per incident',
     r.tap.poke();
     await r.tap.settled();
     for (let look = 0; look < 5; look += 1) await r.advance(LOOK_MS);
-    expect(lostOf(r)).toEqual([{ events: [], lost: { why: 'source-unreadable' } }]);
+    expect(lostOf(r)).toEqual([LOST_ONE]);
     expect(r.ingested()).toBe(1);
     expect(r.tap.state()).toBe('stuck');
   });
@@ -437,11 +504,15 @@ describe('following another session, draining, stopping', () => {
     await r.tap.settled();
     expect(next.polls[0]?.session).toBe('ses_b');
     // The first read of the new session starts the translator afresh; the one after it goes on from there.
-    expect(r.ingests.at(-1)).toEqual({ events: [], cursor: '', reader: encodeReader({ scan: {} }) });
+    expect(r.ingests.at(-1)).toEqual({
+      events: [],
+      cursor: '',
+      reader: encodeReader({ scan: {}, incident: 0, open: false }),
+    });
     next.state.rows = [row('new')];
     next.state.version = 9;
     await r.advance(LOOK_MS);
-    expect(r.ingests.at(-1)).toEqual({ events: ['new'], reader: encodeReader({ scan: {} }) });
+    expect(r.ingests.at(-1)).toEqual({ events: ['new'], reader: encodeReader({ scan: {}, incident: 0, open: false }) });
   });
 
   test('drain reads to the end: true when whole, false when the read failed, true when there is no file to read', async () => {

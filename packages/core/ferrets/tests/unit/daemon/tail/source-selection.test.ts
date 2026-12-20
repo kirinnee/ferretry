@@ -134,6 +134,27 @@ test('a protocol source that cannot be read is one gap row, and its cursor and o
   expect(said.ok && said.value.offset).toBe(0);
 });
 
+test('two incidents of the same source are two gap rows, and one incident said twice is one', async () => {
+  const rig = subject();
+  const lost = (incident: number | undefined) =>
+    rig.runtime.ingest({
+      input: {
+        source: 'protocol',
+        events: [],
+        lost: { why: 'source-unreadable' },
+        ...(incident === undefined ? {} : { incident }),
+      },
+    });
+  const first = await lost(1);
+  expect(first.ok && first.value.stored).toBe(1);
+  const again = await lost(1);
+  expect(again.ok && again.value.stored).toBe(0);
+  const second = await lost(2);
+  expect(second.ok && second.value.stored).toBe(1);
+  const third = await lost(3);
+  expect(third.ok && third.value.stored).toBe(1);
+});
+
 test('what the tap keeps beside a protocol cursor is saved with it, never given to the translator, kept when an input names none, and restored after a restart', async () => {
   const rig = subject();
   const seen: unknown[] = [];

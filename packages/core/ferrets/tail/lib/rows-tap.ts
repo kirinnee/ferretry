@@ -80,19 +80,25 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   let readAtMs = -Infinity;
   /** The next ingest starts the translator afresh (a replaced database, another session). */
   let fresh = false;
-  /** The log was told of this incident (a database that cannot be read): once, until a read works again. */
-  let told = false;
   let cancel: Cancel | undefined;
 
   /** A database that cannot be read for good is said in the log, once per incident (a busy one is not an incident). */
   const reportLost = async (): Promise<void> => {
-    if (told) return;
+    const held = decodeReader(deps.runtime.reader('protocol'));
+    if (held.open) return;
+    // A new incident has a number of its own, saved with the marker: the gap row's id carries it, so this is a second row and
+    // not the first one's id again, and a restarted tap that finds the incident open says nothing more.
+    const incident = held.incident + 1;
     const said = await deps.runtime.ingest({
-      input: { source: 'protocol', events: [], lost: { why: 'source-unreadable' } },
+      input: {
+        source: 'protocol',
+        events: [],
+        lost: { why: 'source-unreadable' },
+        incident,
+        reader: encodeReader({ ...held, incident, open: true }),
+      },
     });
-    if (!said.ok) return;
-    told = true;
-    deps.onIngest();
+    if (said.ok) deps.onIngest();
   };
 
   /** Every failure is a state; a replaced database starts the translator afresh; an unreadable one is also said in the log. */
@@ -106,10 +112,12 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   };
 
   const read = async (version: number): Promise<'done' | 'more' | 'failed'> => {
-    const held = deps.runtime.cursor('protocol');
-    const plan = deps.half.plan(fresh ? undefined : held);
+    const cursor = deps.runtime.cursor('protocol');
+    const plan = deps.half.plan(fresh ? undefined : cursor);
     // Where the forward read goes on from is the tap's own state, saved with the ingest and never inside the translator's cursor.
-    const reader = fresh ? EMPTY_READER : decodeReader(deps.runtime.reader('protocol'));
+    const held = decodeReader(deps.runtime.reader('protocol'));
+    // A fresh read starts from the first row, but the number of incidents only goes up.
+    const reader = fresh ? { ...EMPTY_READER, incident: held.incident } : held;
     const polled = await source.poll({
       session: deps.session(target),
       scan: reader.scan,
@@ -129,7 +137,7 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       input: {
         source: 'protocol',
         events: events as readonly never[],
-        reader: encodeReader({ ...reader, scan: polled.value.scan }),
+        reader: encodeReader({ ...reader, scan: polled.value.scan, open: false }),
       },
       ...(fresh ? { cursor: '' } : {}),
     });
@@ -138,7 +146,6 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       return 'failed';
     }
     fresh = false;
-    told = false;
     readAt = version;
     readAtMs = deps.clock.nowMs();
     state = 'idle';

@@ -511,7 +511,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const staged = table.fork();
     const changed = staged.apply(maskOps(deps.masker, out.registers));
     const anchor = JSON.stringify(
-      source.source === 'transcript' ? [key, identity ?? null, start] : [key, input.cursor ?? start],
+      source.source === 'transcript'
+        ? [key, identity ?? null, start]
+        : source.source === 'protocol' && source.incident !== undefined
+          ? [key, input.cursor ?? start, source.incident]
+          : [key, input.cursor ?? start],
     );
     const masked = [
       ...out.gaps.map((gap, index) => {

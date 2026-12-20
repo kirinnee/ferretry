@@ -52,6 +52,11 @@ export type SourceInput<E> =
        * one already saved. Ids and times only: it is checked against the masks like a cursor.
        */
       readonly reader?: string;
+      /**
+       * Which incident of this source a `lost` marker reports: the tap raises it for every new incident and the gap row's id carries
+       * it, so a second incident is a second row and not the first one's id again (a log keeps the first content of an id).
+       */
+      readonly incident?: number;
     };
 
 export interface TranslatorInput<E> {

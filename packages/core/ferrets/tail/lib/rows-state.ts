@@ -4,6 +4,9 @@
  * Ids and times only, never words (the runtime checks the saved envelope against the masks like any cursor).
  *
  * - `scan`: the exact continuation key of each timed table, the last row the forward read took (see `daemon/lib/tail-rows/read.ts`).
+ * - `incident`: how many incidents (a source that could not be read, a source that was replaced) this one has had. It only goes up:
+ *   the gap row of an incident has an id of its own because the number is in it.
+ * - `open`: the latest incident has been said in the log and no read has worked since, so a look that fails again says nothing more.
  */
 import { z } from 'zod';
 import type { Scan } from '../../daemon/lib/tail-rows/read.ts';
@@ -12,19 +15,29 @@ const key = z
   .array(z.union([z.string().max(400), z.number().finite()]))
   .min(1)
   .max(8);
-const schema = z.strictObject({ v: z.literal(1), m: key.optional(), p: key.optional() });
+const schema = z.strictObject({
+  v: z.literal(1),
+  m: key.optional(),
+  p: key.optional(),
+  i: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER).default(0),
+  o: z.boolean().default(false),
+});
 
 export interface ReaderState {
   readonly scan: Scan;
+  readonly incident: number;
+  readonly open: boolean;
 }
 
-export const EMPTY_READER: ReaderState = { scan: {} };
+export const EMPTY_READER: ReaderState = { scan: {}, incident: 0, open: false };
 
 export const encodeReader = (state: ReaderState): string =>
   JSON.stringify({
     v: 1,
     ...(state.scan.messages === undefined ? {} : { m: state.scan.messages }),
     ...(state.scan.parts === undefined ? {} : { p: state.scan.parts }),
+    i: state.incident,
+    o: state.open,
   });
 
 /** The state a string holds, or an empty one for none or one this reader did not write (the read then starts from the first row). */
@@ -33,8 +46,12 @@ export function decodeReader(text: string | undefined): ReaderState {
   try {
     const parsed = schema.safeParse(JSON.parse(text));
     if (!parsed.success) return EMPTY_READER;
-    const { m, p } = parsed.data;
-    return { scan: { ...(m === undefined ? {} : { messages: m }), ...(p === undefined ? {} : { parts: p }) } };
+    const { m, p, i, o } = parsed.data;
+    return {
+      scan: { ...(m === undefined ? {} : { messages: m }), ...(p === undefined ? {} : { parts: p }) },
+      incident: i,
+      open: o,
+    };
   } catch {
     return EMPTY_READER;
   }
