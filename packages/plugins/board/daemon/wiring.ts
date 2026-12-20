@@ -77,6 +77,7 @@ import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
   actorOf,
   BoardService,
+  type BoardCaller,
   BoardSweep,
   requireValidTask,
   TaskAskLinks,
@@ -114,6 +115,7 @@ import {
 import type { ArchivedBoards } from './lib/board/archived.ts';
 import { prOf } from './lib/board/task-pr.ts';
 import { writeStamp } from './lib/board/working-index.ts';
+import { ProveService } from './lib/work/prove-service.ts';
 import { WorkService } from './lib/work/stage-service.ts';
 import { githubWatchJob, type GithubWatch } from './lib/github/index.ts';
 import {
@@ -161,6 +163,8 @@ export interface BoardWorld {
   readonly store: import('./lib/board/index.ts').BoardStore;
   /** Triage and stage moves of a Work task. */
   readonly work: WorkService;
+  /** What the end of a watch window does to a task (E14). */
+  readonly prove: ProveService;
   /** The board's Find (pages, deltas, history) and its counts: what the app paints from. */
   readonly find: FindReader;
   readonly counts: CountsReader;
@@ -390,21 +394,21 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   });
   board = service;
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
-  const work = new WorkService(
-    {
-      store,
-      lanes,
-      clock,
-      names,
-      machineId,
-      helpers,
-      serial,
-      archived,
-      valid: requireValidTask,
-      actorOf: caller => actorOf(caller, names),
-    },
-    service,
-  );
+  const workPorts = {
+    store,
+    lanes,
+    clock,
+    names,
+    machineId,
+    helpers,
+    serial,
+    archived,
+    valid: requireValidTask,
+    actorOf: (caller: BoardCaller) => actorOf(caller, names),
+  };
+  const work = new WorkService(workPorts, service);
+  // E14: what a watch window's end does to a task (the loops plugin tells it through the board port).
+  const prove = new ProveService(workPorts, service);
 
   // ── gates: the card's entry into a gate lane is an obligation Asks shows; answering it moves the task ─────────
   const gateTask = async (stored: Task, view?: TaskView): Promise<GateTask> => {
@@ -845,6 +849,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     service,
     store,
     work,
+    prove,
     find,
     counts,
     kickSearchIndex: indexed,
