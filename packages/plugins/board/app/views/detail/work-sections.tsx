@@ -100,7 +100,12 @@ function ApproveSpec({
         <Check aria-hidden="true" size={12} /> {state.pending ? 'Saving…' : `Approve version ${String(version)}`}
       </button>
       {state.refusal === null ? null : (
-        <p className="fy-work-approve__refusal" role="alert">
+        <p
+          className="fy-work-approve__refusal"
+          // A refusal that lands below the fold on a phone is brought into view: the button then reads as refused.
+          ref={node => node?.scrollIntoView?.({ block: 'nearest' })}
+          role="alert"
+        >
           {state.refusal}
         </p>
       )}

@@ -2,12 +2,15 @@
 .fy-work-facts {
   display: grid;
   margin: 0;
-  gap: var(--gap-xs);
+  /* One label column as wide as the longest label ("Performance"), shared by every row; the value takes the rest. */
+  grid-template-columns: max-content minmax(0, 1fr);
+  column-gap: var(--gap-md);
+  row-gap: var(--gap-xs);
 }
 .fy-work-facts__row {
   display: grid;
-  grid-template-columns: minmax(84px, 0.35fr) 1fr;
-  gap: var(--gap-md);
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
   font-size: var(--text-sm);
 }
 .fy-work-facts dt {
@@ -89,6 +92,7 @@
   gap: var(--gap-xs);
 }
 .fy-work-approve__refusal {
+  scroll-margin-block: var(--gap-md);
   margin: 0;
   color: var(--err);
   font-size: var(--text-sm);
