@@ -33,6 +33,7 @@ export interface RegistryCreateOptions extends RegistryCommandOptions {
 export interface RegistryAddOptions extends RegistryConfirmedOptions {
   readonly skill?: string;
   readonly mcp?: string;
+  readonly tool?: Extract<RegistryItemSource, { kind: 'tool' }>;
   /** An item this machine already keeps (id or name), listed here too. */
   readonly item?: string;
   readonly summary?: string;
@@ -122,8 +123,13 @@ export class RegistryController {
 
   /** Shows the frozen current version of an item this machine already keeps, and lists it here if the person says yes. */
   async #addExisting(registry: string, item: string, options: RegistryAddOptions): Promise<void> {
-    if (options.skill !== undefined || options.mcp !== undefined || options.summary !== undefined)
-      throw new Error('pass --item alone: --skill, --mcp and --summary are for something new');
+    if (
+      options.skill !== undefined ||
+      options.mcp !== undefined ||
+      options.tool !== undefined ||
+      options.summary !== undefined
+    )
+      throw new Error('pass --item alone: --skill, --mcp, --tool and --summary are for something new');
     const found = await this.#registry(registry);
     const target = resolveSharedItem((await this.gateway.listItems()).items, item);
     if (found.items.some(listed => listed.itemId === target.itemId && listed.withdrawnAt === undefined))
@@ -194,9 +200,19 @@ export class RegistryController {
     }
     const itemIds = (options.item ?? []).map(wanted => resolveItem(found, wanted).itemId);
     const shown = signedLines(found);
+    for (const item of found.items.filter(item => item.withdrawnAt === undefined && item.kind === 'tool')) {
+      const current = item.current ?? item.versions.at(-1)?.version;
+      const preview = await this.gateway.preview(found.id, { itemId: item.itemId });
+      if (preview.sameAsVersion !== current)
+        throw new Error('This tool source changed; review and publish its new version before signing.');
+      this.#showPreview({ ...preview, version: current! }, options);
+    }
     this.#showSigning(found, shown, options);
     await this.#confirm(`Sign ${found.name} with the items listed above?`, options);
-    const file = await this.gateway.export(found.id, itemIds.length === 0 ? {} : { itemIds });
+    const file = await this.gateway.export(found.id, {
+      revision: found.revision,
+      ...(itemIds.length === 0 ? {} : { itemIds }),
+    });
     const signed = file.signedManifest.manifest.items.map(entry => `${entry.name} v${entry.version} ${entry.digest}`);
     if (signed.length !== shown.length || signed.some((line, index) => line !== shown[index]))
       throw new Error('the daemon signed different items than the ones listed above — nothing was written');
@@ -247,10 +263,14 @@ function signedLines(registry: OwnedRegistry): readonly string[] {
     });
 }
 
-/** Exactly one of `--skill` and `--mcp`, so a request never guesses what the person meant. */
+/** One source, so a request never guesses what the person meant. */
 function requestedSource(options: RegistryAddOptions): RegistryItemSource {
-  if (options.skill !== undefined && options.mcp !== undefined) throw new Error('pass only one of --skill, --mcp');
+  if ([options.skill, options.mcp, options.tool].filter(value => value !== undefined).length > 1)
+    throw new Error('pass only one of --skill, --mcp, --tool');
+  if (options.tool !== undefined) return options.tool;
   if (options.skill !== undefined) return { kind: 'skill', skill: options.skill };
   if (options.mcp !== undefined) return { kind: 'mcp', mcp: options.mcp };
-  throw new Error('say what to add: --skill <SKILL.md path or name> or --mcp <inventory id or name>');
+  throw new Error(
+    'say what to add: --skill <SKILL.md path or name> or --mcp <inventory id or name> or --tool <source.json>',
+  );
 }

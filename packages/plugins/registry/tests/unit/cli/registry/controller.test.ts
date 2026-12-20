@@ -273,7 +273,7 @@ describe('fy registry export', () => {
     const { controller, gateway, files, out, prompt } = build({ answers: ['y'] });
     await controller.export('Team tools', {});
     const path = `${CWD}/team-tools.registry.json`;
-    should(gateway.calls.at(-1)).eql({ call: 'export', registryId: REGISTRY_ID, request: {} });
+    should(gateway.calls.at(-1)).eql({ call: 'export', registryId: REGISTRY_ID, request: { revision: 3 } });
     should(out.lines[0]).containEql('This will sign Team tools');
     should(out.lines[0]).containEql(`pdf-tools v1 ${DIGEST}`);
     should(out.lines[0]).containEql('published as laptop');
@@ -370,7 +370,7 @@ describe('fy registry export', () => {
     should(gateway.calls.at(-1)).eql({
       call: 'export',
       registryId: REGISTRY_ID,
-      request: { itemIds: [SKILL_ID, MCP_ID] },
+      request: { revision: 3, itemIds: [SKILL_ID, MCP_ID] },
     });
     should(files.written.get(`${CWD}/out/c.json`)?.overwrite).equal(true);
   });
@@ -469,4 +469,29 @@ describe('fy registry add --item', () => {
     await should(controller.add('Team tools', { item: 'x', mcp: 'y' })).rejectedWith(/--item alone/);
     await should(controller.add('Team tools', { item: 'x', summary: 'y' })).rejectedWith(/--item alone/);
   });
+});
+
+it('should show the whole frozen tool preview before offering the signing prompt, and refuse a changed source', async () => {
+  const item = skillItem({ kind: 'tool', current: 1 });
+  const gateway = new FakeGateway({
+    registries: [registry({ items: [item] })],
+    preview: preview({
+      kind: 'tool',
+      sameAsVersion: 1,
+      review: [{ label: 'Tool files', text: 'all portable bytes\nnext', document: true }],
+    }),
+  });
+  const subject = build({ gateway, answers: ['n'] });
+  await should(subject.controller.export('Team tools', {})).rejectedWith(/cancelled/);
+  should(subject.out.lines.join('\n')).containEql('all portable bytes');
+  should(subject.out.lines.join('\n')).containEql('next');
+  should(subject.prompt.asked).have.length(1);
+  should(gateway.calls.some(call => call.call === 'export')).equal(false);
+  const changed = build({
+    gateway: new FakeGateway({
+      registries: [registry({ items: [item] })],
+      preview: preview({ kind: 'tool', sameAsVersion: 2 }),
+    }),
+  });
+  await should(changed.controller.export('Team tools', {})).rejectedWith(/source changed/);
 });

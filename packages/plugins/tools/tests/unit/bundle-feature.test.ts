@@ -69,7 +69,7 @@ describe('tool bundle wiring', () => {
     expect(base.installs.writes).toBe(1);
   });
 
-  test('the portable plain skill use the regular skill launch seam, once per source', async () => {
+  test('the two portable plain skills use the regular skill launch seam, once per source', async () => {
     // Arrange
     const written: { name: string; text: string }[] = [];
     const subject = toolAuthoringSource({
@@ -86,10 +86,13 @@ describe('tool bundle wiring', () => {
     const actual = await subject.parts(spec);
     await subject.parts(spec);
     // Assert
-    expect(written).toHaveLength(1);
-    expect(written.map(file => file.name)).toEqual(['make-a-tool/SKILL.md']);
+    expect(written).toHaveLength(2);
+    expect(written.map(file => file.name)).toEqual(['make-a-tool/SKILL.md', 'pack-my-tools/SKILL.md']);
     expect(written.every(file => file.text.startsWith('---\nname:'))).toBe(true);
-    expect(actual).toMatchObject([{ kind: 'skill', name: 'make-a-tool' }]);
+    expect(actual).toMatchObject([
+      { kind: 'skill', name: 'make-a-tool' },
+      { kind: 'skill', name: 'pack-my-tools' },
+    ]);
   });
 
   test('a failed authoring-skill publication can be retried on the next launch', async () => {
@@ -107,6 +110,6 @@ describe('tool bundle wiring', () => {
     // Act / Assert
     await expect(subject.parts(spec)).rejects.toThrow('write failed');
     fail = false;
-    expect(await subject.parts(spec)).toHaveLength(1);
+    expect(await subject.parts(spec)).toHaveLength(2);
   });
 });

@@ -65,6 +65,8 @@ export interface RegistryPreparedRemoval {
 /** A new part kind plugs in here, without adding a branch to the registry transaction. */
 export interface RegistryPartProvider {
   readonly kind: string;
+  /** Validate portable publisher bytes using the same parser as prepare, without a destination, writes or builds. */
+  check?(part: RegistryPart): Promise<void>;
   /** Parse your own payload. Preparation reads only: no writes, downloads, processes or secret use. */
   prepare(input: {
     readonly part: RegistryPart;

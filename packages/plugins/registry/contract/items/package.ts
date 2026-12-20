@@ -87,3 +87,19 @@ export const RegistryPackageSchema = z
       ctx.issues.push({ code: 'custom', message: 'a package is at most 2 MiB of canonical JSON', input: ctx.value });
   });
 export type RegistryPackage = z.infer<typeof RegistryPackageSchema>;
+
+/** Portable bytes never refer to this machine's paths or its secret-store mappings. Names of slots remain plain names. */
+export function portableSourceRefusal(value: unknown): string | undefined {
+  const strings = (item: unknown): string[] =>
+    typeof item === 'string'
+      ? [item]
+      : item !== null && typeof item === 'object'
+        ? Object.values(item).flatMap(strings)
+        : [];
+  for (const text of strings(value)) {
+    if (/\$\{secret:/u.test(text)) return 'A shared tool source carries slot names only, never local secret mappings.';
+    if (/(?:^|[\s"'=(:])(?:\/(?!\/)[^\s"']|[A-Za-z]:[\\/]|~[\\/]|(?:path|file):)/u.test(text))
+      return 'A shared tool source cannot carry a path on this machine; use remote pinned flakes and relative skill paths.';
+  }
+  return undefined;
+}

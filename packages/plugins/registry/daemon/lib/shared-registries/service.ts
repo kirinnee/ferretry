@@ -13,6 +13,8 @@
  * The document is read, changed and written whole, so two writes at once would lose one. They queue.
  */
 import { basename, dirname } from 'node:path';
+import type { RegistryPartProvider, RegistryPackage } from '../../../contract/index.ts';
+import { checkToolSource } from './tool-source.ts';
 import {
   type AddRegistryItemRequest,
   REGISTRY_PUBLIC_UNAVAILABLE,
@@ -132,6 +134,7 @@ export interface SharedRegistryDeps {
   readonly documents: RegistryDocumentStore;
   readonly blobs: RegistryBlobStore;
   readonly skillTree: SkillTreePort;
+  readonly parts?: (kind: string) => RegistryPartProvider | undefined;
   readonly skills: SkillDirectory;
   readonly mcp: McpDirectory;
   readonly identity: RegistryIdentitySource;
@@ -215,7 +218,9 @@ class NeedsSummary extends RegistryRefusal {}
 const sameSource = (left: RegistrySourceReference, right: RegistrySourceReference): boolean =>
   left.kind === 'skill'
     ? right.kind === 'skill' && left.path === right.path
-    : right.kind === 'mcp' && left.id === right.id;
+    : left.kind === 'mcp'
+      ? right.kind === 'mcp' && left.id === right.id
+      : right.kind === 'tool' && left.name === right.name;
 
 /** The label cut by whole characters until `around(cut)` is a label the contract accepts (it counts UTF-16 units, not characters). */
 function cutToFit(label: string, around: (cut: string) => string): string {
@@ -1000,6 +1005,11 @@ export class SharedRegistryService {
     const identity = await this.#identity();
     const document = await this.#writable();
     const registry = findRegistry(document, registryId);
+    if (request.revision !== undefined && request.revision !== registry.revision)
+      throw new RegistryRefusal(
+        'changed_since_preview',
+        'This registry changed after review; preview the export again before signing.',
+      );
     const live = liveEntries(registry);
     const chosen = new Set(request.itemIds ?? live.map(entry => entry.itemId));
     for (const itemId of chosen) {
@@ -1101,6 +1111,11 @@ export class SharedRegistryService {
           };
         }),
       };
+      if (item.kind === 'tool')
+        for (const stored of offeredVersions(item, entry)) {
+          const frozen = await this.#frozen(registry.id, item, stored);
+          if (frozen.kind === 'tool') await this.#checkTool(frozen.package);
+        }
       const signed = await signRegistryItemVersions(this.deps.crypto, identity, versions);
       if (!signed.ok) throw new RegistryRefusal('store_damaged', signed.reason);
       this.#ledger.noteSigned(registry.id, registry.revision);
@@ -1129,11 +1144,22 @@ export class SharedRegistryService {
 
   // ── Internals ──────────────────────────────────────────────────────────────────────────────────
 
+  async #checkTool(pkg: RegistryPackage): Promise<void> {
+    await checkToolSource(pkg, this.deps.parts);
+  }
+
   async #signedManifest(
     document: RegistryDocument,
     identity: RegistrySigningIdentity,
     registry: StoredRegistry,
   ): Promise<SignedRegistryManifest> {
+    for (const entry of liveEntries(registry)) {
+      const item = itemOf(document, entry.itemId);
+      if (item.kind === 'tool') {
+        const frozen = await this.#frozen(registry.id, item, currentVersion(item));
+        if (frozen.kind === 'tool') await this.#checkTool(frozen.package);
+      }
+    }
     const entries: SharedRegistryManifestEntry[] = liveEntries(registry).map(entry => {
       const item = itemOf(document, entry.itemId);
       const version = currentVersion(item);
@@ -1480,6 +1506,7 @@ export class SharedRegistryService {
 
   /** What a person named, as the exact path or inventory id it is. */
   async #resolve(source: RegistryItemSource): Promise<RegistrySourceReference> {
+    if (source.kind === 'tool') return source;
     if (source.kind === 'skill') {
       const skills = await this.deps.skills.list();
       const exact = skills.find(skill => skill.path === source.skill);
@@ -1517,6 +1544,18 @@ export class SharedRegistryService {
 
   /** A resolved reference, read and converted. */
   async #read(reference: RegistrySourceReference) {
+    if (reference.kind === 'tool') {
+      await this.#checkTool(reference.package);
+      return {
+        reference,
+        location: reference.name,
+        name: reference.name,
+        harness: undefined,
+        body: { kind: 'tool', package: reference.package } as FrozenBody,
+        derived: { problem: 'Give this tool bundle a summary.' } as { problem: string } | { summary: string },
+        problems: [],
+      };
+    }
     if (reference.kind === 'skill') {
       const listed = (await this.deps.skills.list()).some(skill => skill.path === reference.path);
       if (!listed)

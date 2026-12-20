@@ -16,6 +16,7 @@
  * is NOT the digest in the signed manifest, which covers the identity as well.
  */
 import { z } from 'zod';
+import { RegistryPackageSchema } from '../items/package.ts';
 import { InstantSchema } from './foreign.ts';
 import { DaemonIdSchema } from './foreign.ts';
 import {
@@ -61,10 +62,18 @@ const RegistrySourceMcpSchema = z.strictObject({
   mcp: z.string().min(1).max(256),
 });
 
+/** A portable package prepared on the CLI machine; it contains bytes, never a path for the daemon to open. */
+const RegistrySourceToolSchema = z.strictObject({
+  kind: z.literal('tool'),
+  name: RegistryItemNameSchema,
+  package: RegistryPackageSchema,
+});
+
 /** What a person points at to add to a registry. */
 export const RegistryItemSourceSchema = z.discriminatedUnion('kind', [
   RegistrySourceSkillSchema,
   RegistrySourceMcpSchema,
+  RegistrySourceToolSchema,
 ]);
 export type RegistryItemSource = z.infer<typeof RegistryItemSourceSchema>;
 
@@ -72,6 +81,7 @@ export type RegistryItemSource = z.infer<typeof RegistryItemSourceSchema>;
 export const RegistrySourceReferenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('skill'), path: z.string().min(1).max(4_096) }),
   z.strictObject({ kind: z.literal('mcp'), id: z.string().min(1).max(128), name: z.string().min(1).max(256) }),
+  RegistrySourceToolSchema,
 ]);
 export type RegistrySourceReference = z.infer<typeof RegistrySourceReferenceSchema>;
 
@@ -337,6 +347,8 @@ export type WithdrawnRegistryItem = z.infer<typeof WithdrawnRegistryItemSchema>;
  * Without `itemIds`, every listed item travels, at its latest version.
  */
 export const ExportRegistryRequestSchema = z.strictObject({
+  /** Bind the signing act to the registry revision the person reviewed. */
+  revision: z.number().int().min(1).optional(),
   itemIds: z.array(SharedRegistryItemIdSchema).min(1).max(200).optional(),
 });
 export type ExportRegistryRequest = z.infer<typeof ExportRegistryRequestSchema>;

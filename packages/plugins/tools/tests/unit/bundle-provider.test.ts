@@ -422,3 +422,14 @@ describe('bundle ownership and project choices', () => {
     expect(await subject.contents()).toEqual(before);
   });
 });
+
+test('the publisher check uses the installer parser without building or changing a project', async () => {
+  const subject = bundleWorld();
+  await subject.provider.check!(part());
+  expect(subject.log).toEqual([]);
+  expect(subject.installs.writes).toBe(0);
+  await expect(subject.provider.check!({ ...part(), kind: 'plugin' })).rejects.toThrow('not a tool bundle');
+  await expect(subject.provider.check!({ ...part(), payload: { tools: [], secrets: {} } })).rejects.toThrow(
+    'invalid manifest',
+  );
+});

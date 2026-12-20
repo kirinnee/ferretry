@@ -505,9 +505,11 @@ function RegistryDetail({
           connection={connection}
           createClient={createClient}
           source={
-            publishing.source.kind === 'skill'
-              ? { kind: 'skill', skill: publishing.source.path }
-              : { kind: 'mcp', mcp: publishing.source.id }
+            publishing.source.kind === 'tool'
+              ? publishing.source
+              : publishing.source.kind === 'skill'
+                ? { kind: 'skill', skill: publishing.source.path }
+                : { kind: 'mcp', mcp: publishing.source.id }
           }
           label={publishing.name}
           publish={{ registryId: registry.id, itemId: publishing.itemId }}

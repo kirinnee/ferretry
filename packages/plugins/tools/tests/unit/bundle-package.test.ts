@@ -113,3 +113,15 @@ test('the copied ownership identity accepts exactly the registry owner’s ident
   for (const value of cases) expect(copied.safeParse(value).success).toBe(original.safeParse(value).success);
   expect(copied.parse(mark)).toEqual(original.parse(mark));
 });
+
+test('portable bundles refuse local paths and local secret-store mappings in any carried file', () => {
+  for (const content of ['notes\n/home/person/private', 'Use ${secret:PERSON_PROFILE}', 'C:\\Users\\person'])
+    expect(
+      ToolBundleSchema.safeParse({ tools: [{ ...member(), skill: [{ path: 'SKILL.md', content }] }] }).success,
+    ).toBe(false);
+  expect(
+    ToolBundleSchema.safeParse({
+      tools: [{ ...member(), manifest: manifest({ flake: { ...manifest().flake, ref: 'path:/work/private' } }) }],
+    }).success,
+  ).toBe(false);
+});

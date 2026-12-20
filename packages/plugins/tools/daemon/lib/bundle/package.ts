@@ -3,6 +3,7 @@ import { canonicalJson } from '@ferretry/std';
 import type { RegistryPartPreview } from '@ferretry/plugin-registry/contract';
 import { refusedLine } from '@ferretry/core-vault/contract';
 import { z } from 'zod';
+import { portableSourceRefusal } from '@ferretry/plugin-registry/contract';
 import { InstallNameSchema, SkillFileSchema, ToolPackageSchema, skillRefusal } from '../../../contract/index.ts';
 
 /** The wire format carries recipes and instructions, and secret slot NAMES only. */
@@ -38,7 +39,10 @@ export const ToolBundleSchema = z
       for (const secret of tool.manifest.secrets) slots.add(secret.name);
     }
     if (slots.size > 64) context.addIssue({ code: 'custom', message: 'a bundle asks for at most 64 secret names' });
-    if (refusedLine(JSON.stringify(bundle)))
+    const portable = JSON.stringify(bundle);
+    const portableRefusal = portableSourceRefusal(bundle);
+    if (portableRefusal !== undefined) context.addIssue({ code: 'custom', message: portableRefusal });
+    if (refusedLine(portable))
       context.addIssue({ code: 'custom', message: 'a bundle carries secret names only; remove the raw credential' });
   });
 export type ToolBundle = z.infer<typeof ToolBundleSchema>;

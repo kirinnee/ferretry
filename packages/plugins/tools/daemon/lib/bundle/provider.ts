@@ -162,6 +162,11 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
   };
   return {
     kind: 'tool',
+    async check(part) {
+      if (part.kind !== 'tool')
+        throw new RegistryItemRefusal('registry_item_invalid', 'This registry part is not a tool bundle');
+      parseBundle(part.payload);
+    },
     async prepare({ part, target, previous }) {
       if (part.kind !== 'tool')
         throw new RegistryItemRefusal('registry_install_conflict', 'This registry part is not a tool bundle');
