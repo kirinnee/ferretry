@@ -94,7 +94,8 @@ const open = async (size: (typeof WINDOWS)[number], failed = true, tabName = '')
   await tab.goto(
     `${origin}/?theme=studio-light${size.phone ? '&compact=1' : ''}${tabName === '' ? '' : `&tab=${tabName}`}`,
   );
-  await tab.waitForSelector('[data-composer-send]');
+  // On the Files tab the chat is mounted but hidden: its Send is attached, never visible.
+  await tab.waitForSelector('[data-composer-send]', { state: tabName === '' ? 'visible' : 'attached' });
   if (failed) await openFork(tab);
   return { tab, close: async () => await context.close() };
 };
