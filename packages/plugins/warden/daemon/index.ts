@@ -121,7 +121,7 @@ export default implementDaemon(manifest, {
       hooks: {
         // A stop of a ferret was attempted (anyone's, a whole tree's one by one): the stop check looks again after its grace. It reads
         // the intent, so a move's or a restart's release (which can fail with the old ferret still live) is never taken for a stop.
-        'ferret.stopping': payload => subsystem.stopping(payload.ferret, payload.intent, payload.launch),
+        'ferret.stop_intent': payload => subsystem.stopping(payload.ferret, payload.intent, payload.launch),
         'ferret.changed': payload => {
           if (payload.state === 'stopped') subsystem.nudgeSweep('paneDied');
           // A launch writes the ferret `starting` (a fresh start says `started`, an attach comes back `working` from

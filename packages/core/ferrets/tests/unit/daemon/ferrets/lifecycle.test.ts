@@ -734,13 +734,14 @@ test('U0c a move onto another login never carries fast observations across, and 
 
 type Heard = { readonly ferret: string; readonly intent: string; readonly launch?: string };
 
-test('ferret.stopping says WHY: a stop says `stop` with the launch it is of, a replacing release says `replace`, a settle says `ended`', async () => {
+test('ferret.stop_intent says WHY: a stop says `stop` with the launch it is of, a replacing release says `replace`, a settle says `ended`', async () => {
   const f = fixture();
   await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
   const handle = await f.service.handle(f.id);
   const heard: Heard[] = [];
-  f.ports.stopping = (ferret, intent, launch) =>
-    heard.push({ ferret, intent, ...(launch === undefined ? {} : { launch }) });
+  f.service.stopListeners.add((ferret, intent, launch) =>
+    heard.push({ ferret, intent, ...(launch === undefined ? {} : { launch }) }),
+  );
   // A restart's release says `replace`, and the same launch identity.
   const restarted = await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN, replaceLiveTerminal: true });
   expect(restarted.ok).toBe(true);
@@ -763,7 +764,7 @@ test('a restart whose release fails says `replace` and leaves the old ferret liv
   await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
   const handle = await f.service.handle(f.id);
   const heard: Heard[] = [];
-  f.ports.stopping = (ferret, intent) => heard.push({ ferret, intent });
+  f.service.stopListeners.add((ferret, intent) => heard.push({ ferret, intent }));
   f.harness.stop = async () => {
     throw new Error('the pane would not close');
   };
@@ -859,5 +860,20 @@ test('a conditional stop without a confirm stops the ferret when it is still in 
   await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
   const handle = (await f.service.handle(f.id))!;
   await stopOnly(f.service, f.id, 'polite', 'still running', DAEMON_ACTOR, { launch: handle });
+  expect(f.registry.get(f.id)?.state).toBe('stopped');
+});
+
+test('a stop listener that throws never breaks the stop, and the port hook and the listeners are told together, port first', async () => {
+  const f = fixture();
+  await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
+  const order: string[] = [];
+  f.ports.stopping = () => order.push('port');
+  f.service.stopListeners.add(() => {
+    order.push('thrower');
+    throw new Error('a listener broke');
+  });
+  f.service.stopListeners.add((_ferret, intent) => order.push(`heard:${intent}`));
+  await f.service.stop(f.id, 'now');
+  expect(order).toEqual(['port', 'thrower', 'heard:stop']);
   expect(f.registry.get(f.id)?.state).toBe('stopped');
 });

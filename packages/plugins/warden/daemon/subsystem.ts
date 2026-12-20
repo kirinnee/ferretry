@@ -167,7 +167,7 @@ export interface WardenSubsystem {
   nudgeSweep(trigger: 'turnEnd' | 'question' | 'paneDied'): void;
   /** A ferret was launched (started, resumed, revived, restarted, model switch): its quiet clock starts again now. */
   launched(ferret: string): void;
-  /** A stop of this ferret was attempted (`ferret.stopping`): a real stop of a known launch is watched, and looked at again after its grace. */
+  /** A stop of this ferret was attempted (`ferret.stop_intent`): a real stop of a known launch is watched, and looked at again after its grace. */
   stopping(ferret: string, intent: string | undefined, launch: string | undefined): void;
   arm(): () => void;
 }

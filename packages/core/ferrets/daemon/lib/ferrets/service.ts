@@ -106,6 +106,7 @@ import type { CompactAt } from '../../../contract/view/compact-at.ts';
 import { claimStartName, displayAgentName, type SessionNameClaims } from '../names/session-names.ts';
 import { formatSessionTitle, normalizeCallsign } from '../names/policy.ts';
 import { type RenameRefusal, RENAME_HTTP, RENAME_REFUSALS } from './rename-refusals.ts';
+import { StopListeners } from './stop-listeners.ts';
 
 export { RENAME_HTTP, type RenameRefusal };
 import type { SystemCallsignPrefix } from '../protocol/system-callsigns.ts';
@@ -132,7 +133,7 @@ import type { SessionId } from '../session-id.ts';
 import type { SessionEffectAdmission } from '../session/effects/types.ts';
 import type { StartAdmission } from './start-admission.ts';
 import { SessionMoveError } from '../runtime/mounts/session-move.ts';
-import type { AgentControl, FerretStoppingIntent, LimitsFile } from '../../../contract/index.ts';
+import type { AgentControl, LimitsFile } from '../../../contract/index.ts';
 import { type FerretTokenDirectory, issueToken, type TokenEntry } from '../tokens/tokens.ts';
 import type { SessionSpawnRequest } from '../session/provenance/types.ts';
 import {
@@ -276,7 +277,7 @@ export interface FerretsPorts {
   /** Ferrets typed into this ferret's pane (a delivery or a queued line landed): the turn watch looks again soon. */
   delivered?(ferret: FerretId): void;
   /** A stop of this ferret is being attempted (`ferret.stopping`), before anything in it can fail. */
-  stopping?(ferret: FerretId, intent: FerretStoppingIntent, launch?: string): void;
+  stopping?(ferret: FerretId): void;
   /**
    * Keeps the ferret's last screen (`last-snapshot.txt`, today's `launcher.snapshot`) just before its pane is stopped
    * or replaced: masked, bounded, best effort. It never rejects and never holds a stop past its own bound. Unbound:
@@ -750,6 +751,8 @@ class ResumeRefusal extends Error {
 
 export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 'stop'> {
   private readonly worktreeFolders = new FerretFolderGuard();
+  /** Who hears a pane being let go, and why (a feature subscribes; see `stop-listeners.ts`). */
+  readonly stopListeners = new StopListeners();
   async withWorktreeMove<T>(folder: string, move: () => Promise<T>): Promise<T> {
     return await this.worktreeFolders.move(folder, move);
   }
@@ -1361,7 +1364,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     if ((await this.ports.causes?.stopped(ferret, by, said, record.state === 'stopped')) === false)
       await this.ports.history?.(ferret, 'session.cause_unrecorded', { act: 'stop' }).catch(() => undefined);
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
-    this.ports.stopping?.(ferret, 'stop', record.handle);
+    this.ports.stopping?.(ferret);
+    this.stopListeners.tell(ferret, 'stop', record.handle);
     const harness = this.ports.harness(record.harness);
     const runner = this.ports.runner(ferret);
     if (record.handle !== undefined && (harness === undefined || runner === undefined))
@@ -1427,7 +1431,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       if (record === undefined || (record.state !== 'working' && record.state !== 'idle') || record.handle !== handle)
         return false;
       if (stillGone !== undefined && !(await stillGone().catch(() => false))) return false;
-      this.ports.stopping?.(ferret, 'ended', handle);
+      this.ports.stopping?.(ferret);
+      this.stopListeners.tell(ferret, 'ended', handle);
       await this.settle(record, 'stopped', 'stopped', { kind: 'terminal_gone', explained: exited.explained });
       await this.ports.history?.(ferret, 'session.exited', {
         reason: exited.reason,
@@ -1465,7 +1470,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
       if (record === undefined || (record.state !== 'working' && record.state !== 'idle') || record.handle !== handle)
         return false;
       if (!(await stillExited().catch(() => false))) return false;
-      this.ports.stopping?.(ferret, 'ended', handle);
+      this.ports.stopping?.(ferret);
+      this.stopListeners.tell(ferret, 'ended', handle);
       // What the pane still shows is kept as the stored last screen (0600, its own folder, masked again on every read),
       // never on the cause or in the journal: both are served to every caller. Best effort and bounded, like a stop's.
       const runner = this.ports.runner(ferret);
@@ -1991,7 +1997,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
    * as `stop`, settled as stopped. Refuses, leaving the ferret as it was, when the harness or runner to stop it is off.
    */
   private async releaseLive(record: FerretRecord): Promise<FerretRecord> {
-    this.ports.stopping?.(record.id, 'replace', record.handle);
+    this.ports.stopping?.(record.id);
+    this.stopListeners.tell(record.id, 'replace', record.handle);
     const harness = this.ports.harness(record.harness);
     const runner = this.ports.runner(record.id);
     if (record.handle !== undefined && (harness === undefined || runner === undefined))

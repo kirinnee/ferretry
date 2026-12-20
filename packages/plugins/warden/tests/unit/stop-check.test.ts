@@ -29,7 +29,7 @@ interface World {
   journal: string[];
   /** Called inside Ferrets' queue before the conditional stop is judged: the world moves on while the check waited for it. */
   beforeQueue?: (ferret: string) => void;
-  /** Called inside a stop, as Ferrets' own `ferret.stopping` would be. */
+  /** Called inside a stop, as Ferrets' own `ferret.stop_intent` would be. */
   onStop?: (ferret: string) => void;
   /** Called while a ferret's hold is read: the world moves on during the check's awaits. */
   onHold?: (ferret: string) => void;
@@ -90,7 +90,7 @@ function subject(ferrets: readonly string[] = ['a']) {
       if (!(await confirm())) return 'declined';
       world.stops.push({ ferret, reason });
       stopped += 1;
-      // Ferrets announces `ferret.stopping` on every stop attempt, the check's own included.
+      // Ferrets announces `ferret.stop_intent` on every stop attempt, the check's own included.
       check.stopping(ferret, 'stop', launch(ferret));
       world.onStop?.(ferret);
       if (world.refuses.has(ferret)) throw world.refuses.get(ferret);
@@ -108,7 +108,7 @@ function subject(ferrets: readonly string[] = ['a']) {
   const pass = (ms: number) => {
     world.now += ms;
   };
-  /** `ferret.stopping` for a stop of the ferret's current launch, as Ferrets says it. */
+  /** `ferret.stop_intent` for a stop of the ferret's current launch, as Ferrets says it. */
   const stop = (ferret: string) => check.stopping(ferret, 'stop', launch(ferret));
   return { world, check, pass, stop, launch };
 }
@@ -266,7 +266,7 @@ describe('the stop check when the second stop does not take', () => {
     pass(afterGrace * 6);
     await check.check();
 
-    // Assert — the check's own stop was heard by `ferret.stopping` and is not watched.
+    // Assert — the check's own stop was heard by `ferret.stop_intent` and is not watched.
     should(world.stops).have.length(1);
     should(check.watching).equal(0);
     should(world.journal).containEql('fleet.warden_stop_check_unfinished');

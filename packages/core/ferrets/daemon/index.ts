@@ -807,8 +807,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       }
       hooks.observe(FerretChanged, payload);
     },
-    stopping: (ferret, intent, launch) => {
-      hooks.observe(FerretStopping, { ferret, intent, ...(launch === undefined ? {} : { launch }) });
+    stopping: ferret => {
+      hooks.observe(FerretStopping, { ferret });
     },
     lastSnapshot: async (ferret, runner, handle, deadPane) =>
       await lastSnapshots.capture(ferret, runner, handle, deadPane),

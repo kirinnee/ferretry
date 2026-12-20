@@ -75,7 +75,7 @@ function world(
   const settle = async (): Promise<void> => {
     for (let turn = 0; turn < 4; turn += 1) await new Promise(resolve => setTimeout(resolve, 2));
   };
-  /** What Ferrets does for one ferret's stop: `ferret.stopping` first (before anything can fail), then the stop. */
+  /** What Ferrets does for one ferret's stop: `ferret.stop_intent` first (before anything can fail), then the stop. */
   const stopOne = async (id: string, intent: 'stop' | 'replace' = 'stop'): Promise<void> => {
     subsystem.stopping(id, intent, ferrets.launchOf(ferretId(id)));
     await ferrets.stop(ferretId(id), 'polite', 'stopped by owner').catch(() => undefined);
@@ -83,7 +83,7 @@ function world(
   return {
     ferrets,
     disarm,
-    /** A lead's stop: `ferret.stopping` for each, then the stop of each (the Warden hears the hook). A rejected one is the caller's to see. */
+    /** A lead's stop: `ferret.stop_intent` for each, then the stop of each (the Warden hears the hook). A rejected one is the caller's to see. */
     stopAll: async (...ids: readonly string[]): Promise<void> => {
       for (const id of ids) await stopOne(id);
     },
@@ -208,7 +208,7 @@ describe('a survivor somebody is looking at', () => {
 
 describe('a move or restart whose release fails', () => {
   it('should leave the old ferret alone: no stop check, no stop', async () => {
-    // Arrange — Ferrets said `ferret.stopping` for the release, the release failed, no new launch was announced.
+    // Arrange — Ferrets said `ferret.stop_intent` for the release, the release failed, no new launch was announced.
     const w = world();
     w.failedRelease('stubborn');
 

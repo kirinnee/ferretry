@@ -10,7 +10,7 @@ import {
   ACTIONS_ROW_SLOT,
   FerretChanged,
   FerretSignal,
-  FerretStopping,
+  FerretStopIntent,
   FerretsPort,
 } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
@@ -265,7 +265,7 @@ export default definePlugin({
   // The built-in dialog rules are the harness plugins' (`warden.dialog-rules.<harness>`): each takes its hook, this plugin
   // OFFERS them and reads what is provided (the Runtimes' component sources are the same shape).
   hooks: {
-    takes: [{ hook: FerretChanged }, { hook: FerretSignal }, { hook: FerretStopping }, { hook: TurnEnded }],
+    takes: [{ hook: FerretChanged }, { hook: FerretSignal }, { hook: FerretStopIntent }, { hook: TurnEnded }],
     offers: [{ hook: WardenDialogRulesClaude }, { hook: WardenDialogRulesCodex }],
   },
 

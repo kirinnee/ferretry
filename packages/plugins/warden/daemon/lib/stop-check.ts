@@ -2,7 +2,7 @@
  * THE STOP CHECK (Warden piece 32, lifecycle › "Stop needs two tries"): after a REPORTED failed stop, Warden checks the
  * ferret really ended, and stops a survivor ONCE more.
  *
- * WHAT IS WATCHED. Ferrets says `ferret.stopping` for every ferret a stop is attempted on, before anything in it can
+ * WHAT IS WATCHED. Ferrets says `ferret.stop_intent` for every ferret a stop is attempted on, before anything in it can
  * fail, whoever asked (the owner, a lead, a plugin, the Warden) and whether it came alone or as a lead's whole tree. The
  * same hook is said for a pane a MOVE or RESTART replaces and for a record settled over a pane already gone, so only
  * `intent: 'stop'` is watched: a failed replacement leaves the old ferret live with no new launch announced, and that is
@@ -29,7 +29,7 @@
  * - act while the Warden is off or the owner has not let it stop alone by rule (`mayActAlone.kill`, the one the stuck
  *   ladder's own stop sits on: this finishes a stop somebody else asked for, so it is a rule, never a verdict);
  * - try a SECOND time for a launch: once the check has stopped a launch, no later stop of that same launch is watched
- *   (its own `ferret.stopping` included, however late it is heard).
+ *   (its own `ferret.stop_intent` included, however late it is heard).
  *
  * THE CAUSE. The second stop goes through the same Ferrets stop as every Warden stop, so its cause line names the Warden
  * and says why. It can never weaken an earlier stop: an OWNER's stop is held by Ferrets in its own document, which no
@@ -107,7 +107,7 @@ export class WardenStopCheck {
   constructor(private readonly ports: StopCheckPorts) {}
 
   /**
-   * `ferret.stopping`: a stop of this ferret is being attempted. Only a real stop (`intent: 'stop'`) of a launch the hook
+   * `ferret.stop_intent`: a stop of this ferret is being attempted. Only a real stop (`intent: 'stop'`) of a launch the hook
    * named is watched; a move's replacement, a settle over a gone pane, a payload that says nothing and the stop of a
    * launch this check already stopped are not.
    */
