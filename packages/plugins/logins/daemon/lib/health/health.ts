@@ -1,7 +1,9 @@
 /**
- * The login health service: reads each login's OWN record on a cadence (and on a hint), keeps its sign-in counter and
- * ended level, tells Ferrets (`markLoginEnded` / `markLoginRestored`, idempotent on `loginId + signIn`), and renews an IDLE
- * Codex login before its refresh token goes stale.
+ * The login health service AND the refresher's agent-login group: reads each login's OWN record every minute (and on a
+ * hint), keeps its sign-in counter and ended level, tells Ferrets (`markLoginEnded` / `markLoginRestored`, idempotent on
+ * `loginId + signIn`), and renews an IDLE Codex login AHEAD of its expiry — at 80 % of its token's life or 10 minutes before
+ * expiry, whichever is first ({@link renewalDueAt}). A harness with no refresh that runs without a person (Claude) is not
+ * faked: when due it is marked `needs_you`, and the later groups (tools, MCP servers) run after this one in the same pass.
  *
  * ## What decides, and what only hints
  * Only the login's own record decides that it ended (Claude's file says `loginEnded`, or a Codex refresh was refused for
@@ -11,13 +13,15 @@
  * A pass has a 45 s budget and defers the rest (round-robin from where it stopped). The file read is async through the
  * kernel's `credentials` root, size-capped. A Codex refresh is STARTED and returned from — never awaited inside the lane.
  *
- * ## Codex refresh only when nobody can race it (MEASURED/READ labels in the PR body)
- * `store: ferretry` only; the login is alive; no live ferret on it (a list that cannot be read counts as "maybe"); no start
- * under way (the launch lease); `last_refresh` older than 6 days; at most 2 refreshes machine-wide at once.
+ * ## Codex refresh only when nobody can race it
+ * `store: ferretry` only; the login is alive and its renewal is due; no live ferret on it (a list that cannot be read counts
+ * as "maybe"); no start under way (the launch lease); no refresh already running on it; at most 2 refreshes machine-wide at
+ * once. A renewal that failed or changed nothing backs off ({@link renewalBackoffMs}); only the login's NAME is ever logged.
  */
 import type { Clock } from '@ferretry/kernel/contract';
 import type { LoginEnded, LoginHealthState, LoginView } from '../../../contract/index.ts';
 import { instantFromEpochMs, milliseconds } from '@ferretry/std';
+import type { RenewOutcome } from '../credentials/credential-status.ts';
 import { SingleFlight } from '../credentials/token-refresh.ts';
 import { type HarnessKind, isKind } from '../shared/harness.ts';
 import {
@@ -29,21 +33,18 @@ import {
   signedIn as signedInStep,
 } from './ended-state.ts';
 import type { RefreshLeases } from './refresh-leases.ts';
+import { renewalBackoffMs, renewalDueAt, type RenewalRecord, renewalView } from './renewal.ts';
 
-/** The cadence of one pass, before the one-time jitter the registration adds. */
-export const HEALTH_INTERVAL_MS = 15 * 60 * 1_000;
+/** The cadence of the one loop: every minute, so a renewal is never later than a minute past its due time. */
+export const HEALTH_INTERVAL_MS = 60 * 1_000;
 /** One pass's total time; what is left defers to the next pass. */
 export const HEALTH_BUDGET_MS = 45_000;
 /** A hint reads at most once per login in this window. */
 export const HINT_FLOOR_MS = 30_000;
-/** A Codex login is renewed once its `last_refresh` is older than this (Codex itself renews at 8 d; its access token lives 10 d). */
-export const CODEX_IDLE_REFRESH_AFTER_MS = 6 * 24 * 60 * 60 * 1_000;
 /** Every step that reaches another plugin (the logins list, the roster, a mark) is given this long; a timeout is a "maybe". */
 export const PORT_DEADLINE_MS = 5_000;
 /** A login's own file read is given this long (the housekeeping worker's own deadline is 30 s). */
 const READ_DEADLINE_MS = 25_000;
-/** After a renewal that changed nothing (or failed), the same login is left alone this long. */
-export const REFRESH_BACKOFF_MS = 12 * 60 * 60 * 1_000;
 /** Refreshes running at once, machine-wide. */
 const MAX_CONCURRENT_REFRESHES = 2;
 
@@ -58,6 +59,17 @@ export interface HealthReading {
   readonly observation: Observation;
   /** Codex: when `auth.json` was last refreshed (epoch ms), when it said. */
   readonly lastRefreshAt?: number;
+  /** When the access token expires (epoch ms), when the record says (Codex: the token's `exp`; Claude: its file's `expiresAt`). */
+  readonly expiresAt?: number;
+}
+
+/**
+ * A group of renewals that runs AFTER the agent logins in the same pass (the refresher's order: agent logins, then tools, then
+ * MCP servers). The slot exists so Tools (part B) and the MCP gateway add a group, not a second loop; it must never throw.
+ */
+export interface RenewalGroup {
+  readonly id: 'tools' | 'mcp-servers';
+  pass(signal: AbortSignal): Promise<void>;
 }
 
 export interface LoginHealthPorts {
@@ -67,8 +79,11 @@ export interface LoginHealthPorts {
   read(id: string): Promise<HealthReading | undefined>;
   /** Live ferrets spending the login now; `undefined` when that cannot be said (then no refresh runs). */
   liveFerrets(id: string): Promise<number | undefined>;
-  /** Runs the harness's own renewal for the login to its end (callers never await it inside the job). */
-  refresh(id: string): Promise<void>;
+  /**
+   * Runs the harness's own renewal for the login to its end (callers never await it inside the job) and says what it came to,
+   * as one closed word. No token, no output crosses this port.
+   */
+  refresh(id: string): Promise<RenewOutcome>;
   /** Ferrets' marks. Absent where Ferrets is not there or cannot do it. They may throw: that is counted, never fatal. */
   readonly marks?: {
     ended?(loginId: string, signIn: number, reason: string): Promise<void>;
@@ -86,6 +101,8 @@ export interface LoginHealthPorts {
 export interface LoginHealthOptions {
   readonly clock: Pick<Clock, 'nowMs' | 'after'>;
   readonly leases: Pick<RefreshLeases, 'tryHoldRefresh' | 'launching'>;
+  /** The groups after the agent logins, in order (none today: tools and MCP servers are later pieces). */
+  readonly groups?: readonly RenewalGroup[];
   /**
    * The daily Claude keep-alive switch. SHIPPED OFF and not implemented: it stays off until the idle-vs-cap measurement and a
    * terms check on synthetic turns are in (PLAN §1 Layer 1). Present so the decision is one visible place.
@@ -113,11 +130,18 @@ export class LoginHealth {
   readonly #flight = new SingleFlight<boolean>();
   readonly #lastRead = new Map<string, number>();
   readonly #refreshing = new Set<string>();
+  /** Per login, how many renewals have ended: a reading remembers the number it began under (never reset, so it only goes up). */
+  readonly #generation = new Map<string, number>();
   /** Logins whose mark to Ferrets is on its way (one at a time per login), and the newest one waiting behind it. */
   readonly #marking = new Set<string>();
   readonly #queuedMark = new Map<string, Effect>();
-  /** When a renewal last changed nothing (or failed) on a login: the back-off's start. */
-  readonly #noEffect = new Map<string, number>();
+  /** What the refresher knows of each login's renewals: the next due time, the last result, the back-off. */
+  readonly #renewals = new Map<string, RenewalRecord>();
+  /** Claude's file has an expiry and no issue time: the instant a NEW expiry was first seen stands for it (within a minute). */
+  readonly #tokens = new Map<
+    string,
+    { readonly expiresAt: number; readonly seenAt: number; readonly exact: boolean }
+  >();
   /** The held document was PRESENT but could not be read: it is never written over (the first warning is the only one). */
   #unreadable = false;
 
@@ -157,10 +181,15 @@ export class LoginHealth {
   }
 
   /** What a row carries: the counter and, while it holds, the ended level. A cache read; nothing before the first load. */
-  peek(id: string): Pick<LoginView, 'signInCounter' | 'ended'> | undefined {
+  peek(id: string): Pick<LoginView, 'signInCounter' | 'ended' | 'renewal'> | undefined {
     const entry = this.#held?.[id];
     if (entry === undefined) return undefined;
-    return { signInCounter: entry.signIn, ...(entry.ended === undefined ? {} : { ended: wireEnded(entry.ended) }) };
+    const renewal = renewalView(this.#renewals.get(id));
+    return {
+      signInCounter: entry.signIn,
+      ...(entry.ended === undefined ? {} : { ended: wireEnded(entry.ended) }),
+      ...(renewal === undefined ? {} : { renewal }),
+    };
   }
 
   /** Refreshes now running, for the machine-wide cap and for tests. */
@@ -173,6 +202,19 @@ export class LoginHealth {
    * single flight, so a hint arriving during the pass joins it.
    */
   async pass(signal: AbortSignal): Promise<PassResult> {
+    const result = await this.#agentLogins(signal);
+    // Agent logins are done; the later groups (tools, MCP servers) follow, in order. One group's trouble never stops the next.
+    for (const group of this.options.groups ?? []) {
+      if (signal.aborted) break;
+      await group.pass(signal).catch(() => {
+        this.ports.warn('a renewal group failed; the next pass tries again', { group: group.id });
+      });
+    }
+    return result;
+  }
+
+  /** The first group: every login whose store Ferretry owns, read and (Codex) renewed ahead. */
+  async #agentLogins(signal: AbortSignal): Promise<PassResult> {
     await this.load();
     const started = this.options.clock.nowMs();
     const listed = await this.#within(() => this.ports.logins(), PORT_DEADLINE_MS);
@@ -284,6 +326,8 @@ export class LoginHealth {
     const step = removedStep(held);
     await this.#apply(id, step.entry, step.changed, undefined);
     this.#lastRead.delete(id);
+    this.#renewals.delete(id);
+    this.#tokens.delete(id);
   }
 
   /** Reads one login, applies the step, and (a pass only) may start an idle Codex renewal: whether it did, and what was read. */
@@ -291,13 +335,15 @@ export class LoginHealth {
     login: HealthLogin,
     mayRefresh: boolean,
   ): Promise<{ readonly started: boolean; readonly reading: HealthReading | undefined }> {
+    // Which renewal generation of this login this reading belongs to: a reading begun before a renewal ended is stale after it.
+    const generation = this.#generation.get(login.id) ?? 0;
     const reading = await this.#readLogin(login);
     const prev = this.#held?.[login.id];
     const step = observe(prev, reading?.observation ?? { kind: 'unknown' }, this.options.clock.nowMs());
     await this.#apply(login.id, step.entry, step.changed, step.effect);
     if (!mayRefresh || reading === undefined || reading.observation.kind !== 'alive')
       return { started: false, reading };
-    return { started: await this.#maybeRefresh(login, reading), reading };
+    return { started: await this.#renewAhead(login, reading, generation), reading };
   }
 
   /** One bounded read; a timeout or a throw reads as "could not be made". */
@@ -371,49 +417,122 @@ export class LoginHealth {
     return this.#saving;
   }
 
-  async #maybeRefresh(login: HealthLogin, reading: HealthReading): Promise<boolean> {
-    if (!isKind(login.harness, 'codex')) return false;
-    const last = reading.lastRefreshAt;
-    if (last === undefined || this.options.clock.nowMs() - last <= CODEX_IDLE_REFRESH_AFTER_MS) return false;
-    if (this.#refreshing.size >= MAX_CONCURRENT_REFRESHES || this.#refreshing.has(login.id)) return false;
-    if (this.options.leases.launching(login.id)) return false;
-    const idle = this.#noEffect.get(login.id);
-    if (idle !== undefined && this.options.clock.nowMs() - idle < REFRESH_BACKOFF_MS) return false;
-    // "Maybe a ferret is on it" is a no: a roster that cannot be read, or not in time, never starts a renewal.
-    const asked = await this.#within(() => this.ports.liveFerrets(login.id), PORT_DEADLINE_MS).catch(() => undefined);
-    if (asked === undefined || asked.timedOut || asked.value !== 0) return false;
+  /** What a row reports changed: tell the rows (the cached lists are dropped) only when it differs. */
+  #record(id: string, next: RenewalRecord): void {
+    const before = JSON.stringify(renewalView(this.#renewals.get(id)));
+    this.#renewals.set(id, next);
+    if (JSON.stringify(renewalView(next)) !== before) this.ports.changed(id);
+  }
+
+  /** Records `needs_you` for the expiry that is due: said once for it, and again only when a new sign-in brings a new expiry. */
+  #noteNeedsYou(id: string, forExpiry: number): void {
+    const held = this.#renewals.get(id) ?? { failures: 0 };
+    this.#record(id, { ...held, forExpiry, last: { at: this.options.clock.nowMs(), result: 'needs_you' } });
+  }
+
+  /** When this login's access token was issued: Codex says (`last_refresh`); Claude's is when its newest expiry was first seen. */
+  #issuedAt(login: HealthLogin, reading: HealthReading, now: number): number | undefined {
+    if (reading.expiresAt === undefined) return undefined;
+    if (isKind(login.harness, 'codex')) return reading.lastRefreshAt;
+    const seen = this.#tokens.get(login.id);
+    if (seen === undefined) this.#tokens.set(login.id, { expiresAt: reading.expiresAt, seenAt: now, exact: false });
+    else if (seen.expiresAt !== reading.expiresAt)
+      this.#tokens.set(login.id, { expiresAt: reading.expiresAt, seenAt: now, exact: true });
+    const held = this.#tokens.get(login.id);
+    return held?.exact === true ? held.seenAt : undefined;
+  }
+
+  /** Works out when the login is next due (after any back-off), keeps it for the row, and returns the plain due time. */
+  #schedule(login: HealthLogin, reading: HealthReading, now: number): number | undefined {
+    const issuedAt = this.#issuedAt(login, reading, now);
+    const dueAt = renewalDueAt({
+      ...(issuedAt === undefined ? {} : { issuedAt }),
+      ...(reading.expiresAt === undefined ? {} : { expiresAt: reading.expiresAt }),
+    });
+    const known = this.#renewals.get(login.id) ?? { failures: 0 };
+    // A new expiry (signed back in) retires the `needs_you` said for the old one: the next due time says it afresh.
+    const stale = known.forExpiry !== undefined && known.forExpiry !== reading.expiresAt;
+    const held: RenewalRecord = stale ? { ...known, last: undefined, forExpiry: undefined } : known;
+    const nextAt = dueAt === undefined ? undefined : Math.max(dueAt, held.notBefore ?? 0);
+    this.#record(login.id, { ...held, ...(nextAt === undefined ? { nextAt: undefined } : { nextAt }) });
+    return dueAt;
+  }
+
+  /**
+   * The agent-login renewal. Not due: nothing. Due on a harness with no refresh that runs without a person: `needs_you` once
+   * for this expiry (part C asks), and only when no live ferret is on it (a live Claude renews its own login). Due on Codex:
+   * the guards, then the harness's own refresh, STARTED and returned from. When it ends, the result and the back-off are
+   * recorded FIRST and the login is released AFTER, with no wait between: a pass can never see it idle and not backed off.
+   */
+  async #renewAhead(login: HealthLogin, reading: HealthReading, generation: number): Promise<boolean> {
+    const dueAt = this.#schedule(login, reading, this.options.clock.nowMs());
+    if (dueAt === undefined || this.options.clock.nowMs() < dueAt) return false;
+    const live = async (): Promise<boolean> => {
+      // "Maybe a ferret is on it" is a no: a roster that cannot be read, or not in time, never starts a renewal.
+      const asked = await this.#within(() => this.ports.liveFerrets(login.id), PORT_DEADLINE_MS).catch(() => undefined);
+      return asked === undefined || asked.timedOut || asked.value !== 0;
+    };
+    if (!isKind(login.harness, 'codex')) {
+      const said = this.#renewals.get(login.id);
+      if (said?.last?.result === 'needs_you' && said.forExpiry === reading.expiresAt) return false;
+      if (!(await live()) && reading.expiresAt !== undefined) this.#noteNeedsYou(login.id, reading.expiresAt);
+      return false;
+    }
+    const blocked = (): boolean => {
+      const held = this.#renewals.get(login.id);
+      return (
+        this.#refreshing.size >= MAX_CONCURRENT_REFRESHES ||
+        this.#refreshing.has(login.id) ||
+        this.options.leases.launching(login.id) ||
+        (held?.notBefore ?? 0) > this.options.clock.nowMs() ||
+        // This reading began before the last renewal ended: it describes the login as it was, not as it is. A counter, not a
+        // clock: a renewal that ends in the same millisecond as a read began is still told apart.
+        generation !== (this.#generation.get(login.id) ?? 0)
+      );
+    };
+    if (blocked() || (await live())) return false;
     // Re-check after the await: another login's start may have taken the cap, or a start may have begun on this one.
-    if (this.#refreshing.size >= MAX_CONCURRENT_REFRESHES || this.#refreshing.has(login.id)) return false;
-    if (this.options.leases.launching(login.id)) return false;
+    if (blocked()) return false;
     const release = this.options.leases.tryHoldRefresh(login.id);
     if (release === undefined) return false;
     this.#refreshing.add(login.id);
-    // START AND RETURN: the lane never waits for the harness child. When it ends, the login is read once more.
+    // START AND RETURN: the lane never waits for the harness child.
     void this.ports
       .refresh(login.id)
-      .then(
-        () => true,
-        () => {
-          this.ports.warn('the idle Codex renewal could not be run', { login: login.id });
-          return false;
-        },
-      )
-      .then(async ran => {
+      .catch((): RenewOutcome => 'unavailable')
+      .then(async outcome => {
+        // Record the result and the back-off FIRST, then let the login go: no await between the two.
+        this.#renewed(login.id, outcome);
         this.#refreshing.delete(login.id);
         release();
-        // A renewal that changed nothing (Codex renews only when it is due itself) or failed is not repeated every pass.
+        // Then read the login once more, for its new expiry: the next due time follows it.
         const after: { reading?: HealthReading } = {};
         await this.#flight.run(login.id, async () => {
           this.#lastRead.set(login.id, this.options.clock.nowMs());
           after.reading = (await this.#examine(login, false)).reading;
           return false;
         });
-        const newest = after.reading?.lastRefreshAt;
-        const moved = newest !== undefined && newest > (reading.lastRefreshAt ?? 0);
-        if (!ran || !moved) this.#noEffect.set(login.id, this.options.clock.nowMs());
-        else this.#noEffect.delete(login.id);
+        // A read that joined the pass still running leaves no newer reading: the one that started this renewal stands.
+        this.#schedule(login, after.reading ?? reading, this.options.clock.nowMs());
       })
       .catch(() => undefined);
     return true;
+  }
+
+  /** Keeps what a renewal came to: the last result, and the back-off after one that moved nothing or failed. Name-only warning. */
+  #renewed(id: string, outcome: RenewOutcome): void {
+    const now = this.options.clock.nowMs();
+    const held = this.#renewals.get(id) ?? { failures: 0 };
+    this.#generation.set(id, (this.#generation.get(id) ?? 0) + 1);
+    const moved = outcome === 'advanced';
+    const failures = moved ? 0 : held.failures + 1;
+    if (outcome === 'refused') this.ports.warn('the Codex renewal was refused', { login: id });
+    if (outcome === 'unavailable') this.ports.warn('the Codex renewal could not be run', { login: id });
+    this.#record(id, {
+      ...held,
+      failures,
+      notBefore: moved ? undefined : now + renewalBackoffMs(failures),
+      last: { at: now, result: moved ? 'renewed' : outcome === 'unchanged' ? 'no_change' : 'failed' },
+    });
   }
 }
