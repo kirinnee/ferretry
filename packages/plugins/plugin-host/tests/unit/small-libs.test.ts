@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import { PLUGIN_TRUST_SENTENCE } from '../../contract/index.ts';
+import { PLUGIN_TRUST_SENTENCE, PluginListEntrySchema } from '../../contract/index.ts';
 import { answeredHeaders, forwardedHeaders, proxyRequest } from '../../daemon/lib/proxy.ts';
 import { clientUrl, listEntries } from '../../daemon/lib/list.ts';
 import { matchRoute } from '../../daemon/lib/route-match.ts';
@@ -96,6 +96,24 @@ describe('the list', () => {
     });
     expect(byId.late).toMatchObject({ state: 'parked', reason: 'crashed' });
     expect(byId.late?.client).toBeUndefined();
+  });
+
+  test('carries each built-in package’s description, a security path and one with no half included', () => {
+    const bridges = { consumes: ['board'], routes: ['GET /v1/x'], sockets: ['GET /v1/x/stream'], events: ['x.moved'] };
+    const entries = listEntries(
+      [
+        { id: 'access', version: '5.1.0', core: false, on: true, clientHash: 'b'.repeat(64), bridges },
+        { id: 'voice', version: '5.1.0', core: false, on: false, bridges },
+        { id: 'board', version: '5.1.0', core: false, on: true },
+      ],
+      [{ id: 'standup', version: '1.0.0', state: 'running', reason: undefined, clientHash: 'c'.repeat(64) }],
+    );
+    const byId = Object.fromEntries(entries.map(entry => [entry.id, entry]));
+    expect(byId.access?.bridges).toEqual(bridges);
+    expect(byId.voice?.bridges).toEqual(bridges);
+    expect(byId.board?.bridges).toBeUndefined();
+    expect(byId.standup?.bridges).toBeUndefined();
+    for (const entry of entries) expect(PluginListEntrySchema.parse(entry)).toEqual(entry);
   });
 });
 
