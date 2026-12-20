@@ -7,7 +7,12 @@ import { StateLeadAnswerCursor } from './adapters/state-store.ts';
 import { posix } from 'node:path';
 import { milliseconds } from '@ferretry/std';
 import { type AsksApiV2, isOwner, RaiseKeySchema } from '@ferretry/core-asks/contract/v2';
-import { type FerretId, type FerretsApi, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
+import {
+  type FerretId,
+  type FerretsApi,
+  type JobKeeperSource,
+  recordedFamilyOfKey,
+} from '@ferretry/core-ferrets/contract';
 import type { KernelPorts } from '@ferretry/kernel/contract';
 import type { BoardApi } from '@ferretry/plugin-board/contract';
 import type { BrowsersApi } from '@ferretry/plugin-browsers/contract';
@@ -57,11 +62,13 @@ import { maskedSummary } from './lib/masked-summary.ts';
 import { onceFiled } from './lib/filed-reports.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
 import { createWardenRemedies } from './remedies.ts';
+import { ferretRequestCoachPorts, sayNowOrTakeBack } from './request-coach.ts';
 import { ferretsWardenSpawner } from './spawner.ts';
 import { conversationStuckInbox, conversationStuckInput } from './stuck-ports.ts';
 import { agendaDialogNotices } from './dialogs.ts';
 import { ownerFacingDialog, watchableDialogs } from './login-ended-dialog.ts';
 import { ferretCommandPrompt } from './command-prompt.ts';
+import { type DoneFactsDeps, doneFacts, doneFresh, doneLast } from './done-check.ts';
 import { dialogRuleSource, ferretClearPane } from './dialog-clear.ts';
 import { ferretScreenState } from './screen-state.ts';
 import { dialogLearnService, dialogRulesView } from './dialog-learn.ts';
@@ -74,6 +81,10 @@ import {
   DIALOG_CLEAR_REF,
   DIALOG_PROPOSALS_REF,
   DIALOG_WATCH_REF,
+  DONE_CHECK_REF,
+  keptJobsSection,
+  REQUEST_COACH_REF,
+  WardenRequestCoach,
   DialogLearnRefused,
   INBOX_STUCK_REF,
   INPUT_STUCK_REF,
@@ -89,9 +100,12 @@ import {
   WardenAutoMoveService,
   WardenLeadTeller,
   COMMAND_PROMPT_REF,
+  type CommandPromptInput,
+  decideCommand,
   WardenCommandPrompts,
   WardenDialogClear,
   WardenDialogWatch,
+  WardenDoneCheck,
   type WardenAgentInventory,
   WardenLivenessMonitor,
   WardenReviveService,
@@ -112,6 +126,7 @@ import {
 import { hostLoad } from './host-load.ts';
 import { parseStoredWardenConfig, parseWardenConfigPatch } from './lib/config.ts';
 import { JevTriageGuard } from './lib/jev.ts';
+import type { WardenDecisions } from './lib/decisions.ts';
 import type {
   WardenAgendaView,
   WardenInvestigateView,
@@ -141,6 +156,8 @@ export interface WardenHost {
   readonly runtimes?: () => RuntimesApi | undefined;
   /** Board, when it is on: read at each sweep, never during build. */
   readonly board: () => BoardApi | undefined;
+  /** The Warden's own decision API, asked only for a command prompt the fixed rules have no opinion on; it may only refuse. Absent: rules only. */
+  readonly decisions?: Pick<WardenDecisions, 'decide'>;
   /** Terminals, when it is on: the liveness look at each ferret's own pane. Off, the liveness checks do not run. */
   readonly terminals?: () => TerminalsApi | undefined;
   /** Browsers, when it is on: it closes the browsers left under a ferret's pane. Off, that check does not run. */
@@ -157,6 +174,12 @@ export interface WardenHost {
    * provides none, or whose plugin is off, has none. Absent: no built-in rules at all.
    */
   readonly dialogRules?: () => readonly DialogRuleProvision[];
+  /**
+   * The job keeper, read now: a resumed ferret is told which kept jobs to re-attach to. NOT WIRED YET (GAP): Warden has no read of
+   * the `jobs.keeper` hook (it is Ferrets' to offer) nor a Terminals port method for kept jobs. Absent or
+   * unanswering: the turn names none, and the resume goes on.
+   */
+  readonly jobKeeper?: () => JobKeeperSource | undefined;
 }
 
 /** What the routes serve (today's `WardenSubsystem`, in the contract's words where they differ). */
@@ -199,6 +222,11 @@ const STOP_CHECK_HOLD_BOUND_MS = 5_000;
 
 /** How often the dialog look runs: a screen a rule can leave should not wait half a minute. */
 const WARDEN_DIALOG_TICK_SECONDS = 10;
+/** How often the request coach looks (a ferret that ended on a question is told within about this long). */
+const WARDEN_COACH_TICK_SECONDS = 30;
+
+/** How often the done check looks for a ferret that finished and idles (it acts only after minutes of idleness). */
+const WARDEN_DONE_TICK_SECONDS = 60;
 
 /** The binary's name, for sentences that name a command a ferret types; the other halves quote it the same way. */
 const BINARY = 'fy';
@@ -727,6 +755,20 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
     nowMs,
   });
+  /** The board as the Warden reads it (the sweep and the done check): off, no port. */
+  const wardenBoard = () => {
+    const board = host.board();
+    return board === undefined
+      ? undefined
+      : boardReader(board, {
+          // A helper is a ferret another ferret started: it may not move tasks, so its brief does not say to.
+          isHelper: async ferret => (await ferrets.get(ferret as FerretId))?.parent !== undefined,
+          jobsSection: async ferret => {
+            const kept = await host.jobKeeper?.()?.jobs(ferret);
+            return kept === undefined ? undefined : keptJobsSection(kept, nowMs());
+          },
+        });
+  };
   const service = new WardenSweepService(
     {
       investigationsHeld,
@@ -789,15 +831,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
       revive,
       autoMove,
       // Board off (or not loaded): no port, so no card is reported orphaned and none is cleared.
-      board: () => {
-        const board = host.board();
-        return board === undefined
-          ? undefined
-          : boardReader(board, {
-              // A helper is a ferret another ferret started: it may not move cards, so its brief does not say to.
-              isHelper: async ferret => (await ferrets.get(ferret as FerretId))?.parent !== undefined,
-            });
-      },
+      board: wardenBoard,
       // The send ledgers: a sub-ferret overdue on a report its parent asked for is flagged `report_overdue`, nudged
       // once, and its parent told (a ferret that declared a wait or said `signal done` is skipped).
       exchanges: { sends: async ferret => await exchangeSends(conversation, ferret as FerretId) },
@@ -832,17 +866,11 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
   // A ferret the owner drives is pressed only while idle and unheld: the same reads the stuck ladder makes, plus a typing look.
   const screenStateOf = ferretScreenState(ferrets, {
     accountsHold: id => host.accounts?.()?.ownerHold?.(id),
-    // SIDE terminals only (shells the ferret opened). GAP: Terminals' `of` swallows a failed read to `[]`, so an unreadable
-    // list counts as no side terminal; the ferret's own pane below is the read that fails closed.
-    viewers: async id => {
-      const open = await terminals()?.of(id as FerretId);
-      return open?.reduce((sum, terminal) => sum + terminal.viewers, 0);
-    },
-    // The ferret's OWN pane: the app's Console polling it, or a `tmux attach` client. Unreadable (or no Terminals): undefined, held.
-    ownPane: async id => {
-      const read = await terminals()?.paneWatchers(id as FerretId);
-      return read?.kind === 'read' ? read.watchers : undefined;
-    },
+    // SIDE terminals the ferret opened, and its OWN pane (the app's Console, a `tmux attach`): the same two reads the stuck ladder makes
+    // (`terminal-holds.ts`). A read that cannot be proved is `undefined`, which is held.
+    viewers: async id => await sideTerminalViewers(terminals(), id as FerretId),
+    ownPane: async id =>
+      await ownPaneViewers(terminals(), id as FerretId, async ferret => await ferrets.handle(ferret)),
     // No Browsers plugin: no page to hold. A plugin that cannot answer is an unread fact.
     pages: async id => (browsers() === undefined ? 0 : (await browsers()?.pagesOf(id as FerretId))?.length),
   });
@@ -857,6 +885,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
     memory: new StateMachineMembers(kernel.state, DIALOG_CLEAR_REF),
     record: (type, data) => kernel.log.info(type, data),
   });
+  const decisions = host.decisions;
   const commandPrompts = new WardenCommandPrompts({
     ...ferretCommandPrompt(ferrets, conversation),
     screenState: screenStateOf,
@@ -865,10 +894,16 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
     nowMs,
     fingerprint: episodeFingerprint(kernel.state),
     memory: new StateMachineMembers(kernel.state, COMMAND_PROMPT_REF),
-    acted: (sessionId, action, outcome, detail) => {
+    ...(decisions === undefined
+      ? {}
+      : {
+          later: async (input: CommandPromptInput) =>
+            await decideCommand({ ask: async request => await decisions.decide(request) }, input),
+        }),
+    acted: (sessionId, action, outcome, detail, by) => {
       acted(sessionId, action, outcome);
       void service
-        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: 'auto', detail })
+        .noteAct({ at: nowIso(), sessionId, action, outcome, by: 'warden', actor: by ?? 'auto', detail })
         .catch(error =>
           kernel.log.info('fleet.warden_command_prompt_unlisted', { reason: String(error).slice(0, 200) }),
         );
@@ -881,8 +916,74 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
     notices: agendaDialogNotices(agenda),
     clear: dialogClear,
     prompts: commandPrompts,
+    // A prompt of an autonomous ferret that Warden cannot answer and that has stood: its LEAD hears once (never an owner card).
+    // The lead is told through the teller's LEAD-ONLY delivery: it is kept and retried until a lead takes it, never put on the owner's list.
+    episode: () => String(nowMs()),
+    lead: async (watched, episode) =>
+      (await leadTeller.tell({
+        sessionId: watched.sessionId,
+        causeKey: `prompt:${watched.dialog.id}:${episode}`,
+        cause: { kind: 'prompt_stuck', why: { code: 'standing' } },
+      })) !== 'unsent',
     record: (type, data) => kernel.log.info(type, data),
   });
+
+  // ── the done check: a ferret that finished and idles is asked once, then stopped by Ferrets' CONDITIONAL stop ──
+  // Not a sweep step (`done-check.ts`): a rule over the task, the idle prompt and the owner's holds, with its own durable episodes.
+  const doneReads: DoneFactsDeps = {
+    ferrets, // its runner handle, independent of the sweep's queued launch counter
+    conversation,
+    focusTask: async ferret => await wardenBoard()?.focusCard(ferret),
+    // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
+    held: async ferret => await boundedHold(ladderHeld(ferret)),
+  };
+  const doneCheck = new WardenDoneCheck({
+    config: async () => {
+      const config = await service.currentConfig();
+      return { enabled: config.enabled, mayNudge: config.mayActAlone.nudge, mayKill: config.mayActAlone.kill };
+    },
+    fresh: doneFresh({ rosterComplete: async () => (await ferrets.rosterComplete?.()) === true, fleet: fleetNow }),
+    facts: doneFacts(doneReads),
+    ...doneLast(doneReads),
+    ask: async (ferret, message) => {
+      // Only a question Mailbox says was DELIVERED starts the ten minutes: without a receipt nothing is typed.
+      if (remedies.nudgeReceipt === undefined) throw new Error('delivery of the question cannot be confirmed');
+      return await remedies.nudgeReceipt(ferret, message);
+    },
+    stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm),
+    lead: async request => await leadTeller.tell(request),
+    memory: new StateMachineMembers(kernel.state, DONE_CHECK_REF),
+    // The audit line is a read-modify-write of the sweep's own state file: it runs in the sweep's chain, never beside it.
+    record: async action => await loop.exclusive(async () => await service.noteAct(action)),
+    journal: { record: (type, data) => kernel.log.info(type, data) },
+    nowMs,
+  });
+
+  // ── request coaching: a ferret that ended its turn on a question to the owner, with no Request open, is told once to raise one ──
+  // Not a flag and not a sweep step: its own look on its own tick (`lib/request-coach.ts`). It types nothing at a ferret someone holds.
+  const requestCoach = new WardenRequestCoach(
+    ferretRequestCoachPorts(
+      {
+        asks,
+        conversation,
+        fleet: fleetNow,
+        allowed: async () => {
+          // Optional work: it waits while the machine is overloaded, and the ferret is looked at again when that is over.
+          if (investigationsHeld()) return false;
+          const current = await service.currentConfig();
+          return current.enabled && current.mayActAlone.nudge;
+        },
+        ownerHold: ladderHeld,
+        nudge: async (sessionId, message) =>
+          await sayNowOrTakeBack(remedies.nudgeReceipt, conversation, sessionId, message),
+      },
+      {
+        memory: new StateMachineMembers(kernel.state, REQUEST_COACH_REF),
+        record: (type, data) => kernel.log.info(type, scalars(data)),
+        nowMs,
+      },
+    ),
+  );
 
   // ── teaching Ferretry a screen it does not know: a proposal the owner reads, then saves ──
   const dialogProposals = new StateMachineMembers(kernel.state, DIALOG_PROPOSALS_REF);
@@ -1100,6 +1201,33 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
         milliseconds(WARDEN_DIALOG_TICK_SECONDS * 1000),
         () => void lookForDialogs(),
       );
+      // The done check: its own tick, one at a time, off with the Warden.
+      let doneLooking = false;
+      const lookForDone = async (): Promise<void> => {
+        if (doneLooking || stopped) return;
+        doneLooking = true;
+        try {
+          await doneCheck.look();
+        } finally {
+          doneLooking = false;
+        }
+      };
+      const stopDone = kernel.clock.every(milliseconds(WARDEN_DONE_TICK_SECONDS * 1000), () => void lookForDone());
+
+      // The coach look: its own tick, one at a time, off with the Warden.
+      let coaching = false;
+      const lookToCoach = async (): Promise<void> => {
+        if (coaching || stopped) return;
+        coaching = true;
+        try {
+          await requestCoach.look();
+        } catch (error) {
+          kernel.log.warn('warden: a request coach look failed', { error: String(error) });
+        } finally {
+          coaching = false;
+        }
+      };
+      const stopCoach = kernel.clock.every(milliseconds(WARDEN_COACH_TICK_SECONDS * 1000), () => void lookToCoach());
       void loop.arm().then(
         off => {
           if (stopped) off();
@@ -1112,6 +1240,9 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
         stopLooking();
         stopChecking();
         stopDialogs();
+        stopDone();
+
+        stopCoach();
         if (livenessArmed) liveness.disarm();
         livenessArmed = false;
         disarm?.();

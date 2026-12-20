@@ -41,7 +41,8 @@ describe('CodexTranscriptParser', () => {
     });
     should(actual.events[6]).containDeep({
       usage: {
-        inputTokens: 20,
+        // Codex counts cache INSIDE input_tokens (20 = 7 uncached + 10 read + 3 written): the event carries the 7.
+        inputTokens: 7,
         outputTokens: 5,
         cachedInputTokens: 10,
         cacheCreationInputTokens: 3,
@@ -54,6 +55,53 @@ describe('CodexTranscriptParser', () => {
     should(actual.events[10]).containDeep({ kind: 'compaction', role: 'system' });
     should(actual.events[11]).containDeep({ kind: 'message', role: 'system', text: 'Synthetic context summary.' });
     should(actual.events[12]).containDeep({ error: { code: 'fixture_error', recoverable: true } });
+  });
+
+  it('should state a real Codex call as uncached input beside the cache read', () => {
+    // Arrange: input 13,140 INCLUDES the 12,992 cached tokens
+    const subject = new CodexTranscriptParser();
+
+    // Act
+    const actual = subject.parseRecord({
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        info: { last_token_usage: { input_tokens: 13_140, cached_input_tokens: 12_992, output_tokens: 30 } },
+      },
+    });
+
+    // Assert
+    should(actual.events[0]).containDeep({
+      kind: 'usage',
+      usage: { inputTokens: 148, cachedInputTokens: 12_992, outputTokens: 30, contextTokens: 13_170 },
+    });
+  });
+
+  it('should leave no negative input when Codex reports more cache than input', () => {
+    const subject = new CodexTranscriptParser();
+
+    const actual = subject.parseRecord({
+      type: 'event_msg',
+      payload: {
+        type: 'token_count',
+        info: { last_token_usage: { input_tokens: 5, cached_input_tokens: 9, cache_write_input_tokens: 2 } },
+      },
+    });
+
+    should(actual.events[0]).containDeep({ usage: { inputTokens: 0, cachedInputTokens: 9 } });
+  });
+
+  it('should leave the input unstated when Codex states only cache', () => {
+    const subject = new CodexTranscriptParser();
+
+    const actual = subject.parseRecord({
+      type: 'event_msg',
+      payload: { type: 'token_count', info: { last_token_usage: { cached_input_tokens: 9 } } },
+    });
+
+    const event = actual.events[0];
+    should(event?.kind).equal('usage');
+    if (event?.kind === 'usage') should(event.usage.inputTokens).be.undefined();
   });
 
   it('should preserve malformed embedded tool arguments and report them', () => {

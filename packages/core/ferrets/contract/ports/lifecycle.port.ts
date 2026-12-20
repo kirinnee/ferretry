@@ -146,6 +146,11 @@ export interface StartRequest {
   readonly login?: string;
   readonly folder: string;
   /**
+   * The linked Tail host to start it on (FT-24). Starting on another machine is not built yet (the host does not run ferrets):
+   * a start that names one is refused with a plain sentence, so the field can be read before the machine picker exists.
+   */
+  readonly machine?: string;
+  /**
    * The folder the ferret WORKS in, when it is not `folder` (a Warden investigator's own folder): an absolute, canonical
    * path (no `.`, `..` or empty segment, no trailing `/`) that the folder check accepts, or the start is refused with
    * `{ code: 'folder' }`. It is recorded as the ferret's folder in place of `folder`. Its report is read back with

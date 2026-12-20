@@ -1,7 +1,7 @@
 import { AgendaContext, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { Bearers, GatePort } from '@ferretry/core-gate/contract';
+import { Bearers, GatePort, HostRevoked } from '@ferretry/core-gate/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
-import { type ConfigDef, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
+import { type ConfigDef, SyncObjects, WORKTREE_GIT_READS } from '@ferretry/kernel/contract';
 import { definePlugin, panel, screen } from '@ferretry/kernel/manifest';
 import {
   ArchiveKeeps,
@@ -62,6 +62,8 @@ export default definePlugin({
   ],
   needs: { gate: GatePort, vault: VaultPort, asks: AsksPortV2 },
   provides: { ferrets: FerretsPort, workFolders: WorkFoldersPort, agentControl: AgentControlPort },
+  /** The Tail host's program (`fyd tails`): the kernel starts and supervises it; it asks the daemon to mask (`redaction.mask`) and nothing else. */
+  tail: { entry: 'tail/hosted.ts', hosts: 'tails', hostMethods: ['redaction.mask'] },
   actions,
   // The ferret's own pages and header (today's packages/pwa new-session page, migrate sheet, session top bar, Actions ▾,
   // Info and file browser). `new-ferret` and `move` OFFER the two account slots (contract/slots.ts) that Runtimes
@@ -102,6 +104,8 @@ export default definePlugin({
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast named above
     config: [LimitsConfigFile as ConfigDef<any>],
     publishes: [FerretsChanged],
+    // A linked Tail host Gate revoked: the ferrets recorded on it are not reachable again (FT-24).
+    subscribes: [HostRevoked],
   },
   hooks: {
     offers: [
@@ -130,10 +134,7 @@ export default definePlugin({
       { hook: FerretSignal },
       { hook: FerretWake },
     ],
-    takes: [
-      { hook: Bearers, key: 'ferret' },
-      { hook: AgendaContext, key: 'ferrets' },
-    ],
+    takes: [{ hook: Bearers, key: 'ferret' }, { hook: AgendaContext, key: 'ferrets' }, { hook: SyncObjects }],
   },
   // Moves and forks (copying today's reach): a harness home is read through the read-only `harness-history` root, a
   // pane's process tree through `ps` and procfs (tmux joins when the pane preflight is bound, through Terminals' runner).

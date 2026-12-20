@@ -179,6 +179,7 @@ export interface StatePort {
   removeEmptyDirectory(file: StateFileDef, name: string): Promise<void>;
   /** Own opaque named trees only. Exclusive mkdir, mode 0700; any existing entry is refused. */
   createPrivateDirectory(file: StateFileDef, name: string): Promise<void>;
+  /** Opaque named trees refuse symlink parents below the configured home; a link at the home itself is allowed. */
   remove(file: StateFileDef, name?: string): Promise<void>;
   sqlite(file: StateFileDef, name?: string): SqliteHandle;
   /**
