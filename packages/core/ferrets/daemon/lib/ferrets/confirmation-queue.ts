@@ -10,11 +10,31 @@ export class ConfirmationQueue {
 
   async run<T>(key: string, work: () => Promise<T>): Promise<T> {
     if (this.confirming.getStore()?.has(key))
-      throw new ApiError(409, 'a key confirmation cannot mutate the same ferret', 'form_key_reentry');
+      throw new ApiError(409, 'a launch confirmation cannot mutate the same ferret', 'form_key_reentry');
     return await this.serial.run(key, work);
   }
 
   confirm<T>(key: string, work: () => Promise<T>): Promise<T> {
     return this.confirming.run(new Set([...(this.confirming.getStore() ?? []), key]), work);
+  }
+
+  /** Keys and replacements share the same fixed deadline and re-entry context. Late answers are dropped. */
+  async checked(
+    key: string,
+    confirm: () => Promise<boolean>,
+    after: (ms: number, fire: () => void) => () => void,
+  ): Promise<boolean> {
+    let cancel = () => {};
+    const late = new Promise<false>(resolve => {
+      cancel = after(2_000, () => resolve(false));
+    });
+    try {
+      return (
+        (await Promise.race([this.confirm(key, async () => (await confirm()) === true).catch(() => false), late])) ===
+        true
+      );
+    } finally {
+      cancel();
+    }
   }
 }

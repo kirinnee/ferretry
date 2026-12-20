@@ -4,9 +4,6 @@ import type { HarnessFacadeDeps } from './harness-facade.ts';
 import { FORM_KEYS } from '../../../contract/index.ts';
 import type { ConfirmationQueue } from './confirmation-queue.ts';
 
-/** The deadline is Ferrets' own, including for a callback that never settles. */
-const CONFIRM_MS = 2_000;
-
 export async function formKeyOnly(
   { registry, ports, serial }: HarnessFacadeDeps & { readonly serial: ConfirmationQueue },
   ferret: FerretId,
@@ -19,27 +16,20 @@ export async function formKeyOnly(
       return err({ refused: 'confirmation_declined', reason: 'this call needs one supported form key' });
     const live = () => {
       const record = registry.get(ferret);
-      return record !== undefined && record.state !== 'stopped' && record.handle === only.launch;
+      return (
+        typeof only.launch === 'string' &&
+        only.launch !== '' &&
+        record !== undefined &&
+        record.state !== 'stopped' &&
+        record.handle === only.launch
+      );
     };
     if (!live()) return err({ refused: 'launch_changed', reason: 'this ferret is no longer in that live launch' });
     const runner = ports.runner(ferret);
     const press = runner?.formKey?.bind(runner);
     const after = ports.after;
     if (press === undefined || after === undefined) return err({ refused: 'plugin_unavailable' });
-    let cancel = () => {};
-    const late = new Promise<false>(resolve => {
-      cancel = after(CONFIRM_MS, () => resolve(false));
-    });
-    let confirmed = false;
-    try {
-      confirmed =
-        (await Promise.race([
-          serial.confirm(ferret, async () => (await only.confirm()) === true).catch(() => false),
-          late,
-        ])) === true;
-    } finally {
-      cancel();
-    }
+    const confirmed = await serial.checked(ferret, only.confirm, after);
     if (!confirmed)
       return err({ refused: 'confirmation_declined', reason: 'the key was called off when it was checked again' });
     if (!live()) return err({ refused: 'launch_changed', reason: 'this ferret is no longer in that live launch' });

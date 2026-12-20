@@ -95,7 +95,7 @@ export interface AskedQuestionFile {
 
 /** The form seam of {@link FerretHarness}: capture the pane, press one closed key, paste text. */
 export interface FormKeyOnly {
-  /** The live runner handle read by the caller; a changed or ended launch receives no key. */
+  /** FerretsApi.handle's runner handle, exactly as StopOnly.launch and RestartOnlyOptions.launch; changed or ended receives no key. */
   readonly launch: string;
   /**
    * Recapture and compare the exact request, including the person's hold, inside the ferret's mutation queue.
