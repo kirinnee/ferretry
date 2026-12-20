@@ -188,10 +188,19 @@ export function createTap(deps: TapDeps): Tap {
     changing = (async () => {
       const target = file;
       let drained = false;
+      let fixed: TranscriptRead | undefined;
       for (let attempt = 0; attempt < 3 && !stopped; attempt += 1) {
         const gate = Promise.withResolvers<void>();
         bound = { ready: gate.promise };
-        const snapshot = await read(target, 0, 0);
+        const snapshot = fixed === undefined ? await read(target, 0, 0) : { ok: true as const, value: fixed };
+        if (snapshot.ok && fixed === undefined) {
+          fixed = snapshot.value;
+          const identity = fixed.sourceId ?? `i:${fixed.identity}`;
+          const saved = deps.runtime.position(target, identity);
+          fromHere = fixed.size < saved ? 0 : saved;
+          seen = identity;
+          skipping = fromHere === saved && deps.runtime.skipping(target, identity);
+        }
         bound.end = snapshot.ok ? snapshot.value.size : deps.runtime.position(target);
         gate.resolve();
         if (!snapshot.ok) {
