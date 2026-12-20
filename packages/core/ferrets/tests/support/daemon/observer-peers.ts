@@ -14,13 +14,6 @@
 import type { QuestionStepPolicy } from '../../../daemon/lib/session/observer/question.ts';
 import { stepTurn, type TurnLook, type TurnStateChange } from '../../../daemon/lib/session/observer/turn.ts';
 import type { AnswerLedger, AnswerOperationRecord } from '../../../daemon/lib/session/peers/question.ts';
-import type { TranscriptSendEvidenceFactory } from '../../../daemon/lib/session/peers/send.ts';
-import type { PaneParsers } from '../../../daemon/lib/session/peers/tmux.ts';
-import type {
-  IncrementalTranscriptTailFactory,
-  TranscriptHarness,
-  TranscriptSource,
-} from '../../../daemon/lib/session/peers/transcript.ts';
 import {
   isTurnStatus,
   type SessionTurnPorts,
@@ -46,17 +39,6 @@ const unwired = (peer: string) => (): never => {
   throw new UnwiredPeer(peer);
 };
 
-/** A question part that finds no question, settles no receipt and observes no runtime. */
-export const INERT_QUESTIONS: QuestionStepPolicy = Object.freeze<QuestionStepPolicy>({
-  projectStructuredQuestion: () => ({ kind: 'none' as const }),
-  structuredQuestionStatePatch: () => ({}),
-  reconcileAnswerEvidence: records => ({ records, settlements: [] }),
-  withAskedQuestion: events => events,
-  projectObservedContext: () => undefined,
-  projectObservedRuntime: () => ({}),
-  observedRuntimeStatePatch: () => ({}),
-});
-
 /** The question part as the conversation and harness plugins implement it: not available in core. */
 export const UNWIRED_QUESTIONS: QuestionStepPolicy = Object.freeze({
   projectStructuredQuestion: unwired('projectStructuredQuestion (conversation)'),
@@ -66,16 +48,6 @@ export const UNWIRED_QUESTIONS: QuestionStepPolicy = Object.freeze({
   projectObservedContext: unwired('projectObservedContext (claude-code, codex)'),
   projectObservedRuntime: unwired('projectObservedRuntime (claude-code, codex)'),
   observedRuntimeStatePatch: unwired('observedRuntimeStatePatch (claude-code, codex)'),
-});
-
-/** Pane parsers that read nothing on any frame: no prompt, no work, no dialog. */
-export const INERT_PANE_PARSERS: PaneParsers = Object.freeze({
-  parsePermissionPrompt: () => undefined,
-  paneActiveWork: () => undefined,
-  paneShowsPermissionPrompt: () => false,
-  paneBlockingPrompt: () => undefined,
-  idlePromptShown: () => false,
-  parseHarnessDialog: () => undefined,
 });
 
 /** No tool command, no leftover browser, whatever runs under the pane. */
@@ -162,25 +134,3 @@ class TestTurnWatcher implements SessionTurnWatcher {
 
 /** Builds a {@link TestTurnWatcher}: the `turnWatcher` port a core host test hands in. */
 export const testTurnWatcher: SessionTurnWatcherFactory = ports => new TestTurnWatcher(ports);
-
-/** Today's `NodeTranscriptSource` over a harness's parser (conversation): every read throws, naming it. */
-export function unwiredTranscriptSource(harness: TranscriptHarness): TranscriptSource {
-  const peer = `NodeTranscriptSource(${harness === 'claude' ? 'ClaudeTranscriptParser' : 'CodexTranscriptParser'}) (conversation)`;
-  return {
-    harness,
-    read: unwired(peer),
-    follow: unwired(peer),
-    window: unwired(peer),
-  };
-}
-
-/** Today's `new IncrementalTranscriptTail(source, file, sessionId, limit)` (conversation): reading it throws. */
-export const UNWIRED_TAIL: IncrementalTranscriptTailFactory = (_source, file) => ({
-  file,
-  read: unwired('IncrementalTranscriptTail (conversation)'),
-});
-
-/** Today's `new TranscriptSendEvidence(target, reader)` (conversation): reading it throws. */
-export const UNWIRED_SEND_EVIDENCE: TranscriptSendEvidenceFactory = () => ({
-  read: unwired('TranscriptSendEvidence (conversation)'),
-});
