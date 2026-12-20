@@ -80,3 +80,29 @@ test('how a ferret ended: a lookup that throws, or an id that is none, reads as 
   expect(await api({ get: async () => Promise.reject(new Error('down')) }).endOf(LEAD)).toBe('crashed');
   expect(await api().endOf('')).toBe('crashed');
 });
+
+test('a resume that Ferrets refuses, throws, or that names no ferret is a sentence, never an exception', async () => {
+  const refused = api({ resume: async () => ({ ok: false, error: { reason: 'it is running' } }) });
+  expect(await refused.resume('f-9', 'go on')).toEqual({ ok: false, error: 'it is running' });
+  const thrown = api({
+    resume: async () => {
+      throw new Error('the pane is gone');
+    },
+  });
+  expect(await thrown.resume('f-9', 'go on')).toEqual({ ok: false, error: 'the pane is gone' });
+  expect(await api().resume('', 'go on')).toEqual({ ok: false, error: ' is not a ferret id' });
+});
+
+test('only a ferret whose record PROVES a parent is a helper; no record, no parent or no id is not', async () => {
+  const withParent = api({ get: async () => ({ state: 'running', parent: 'lead-1' }) });
+  expect(await withParent.isHelper('f-1')).toBe(true);
+  const noParent = api({ get: async () => ({ state: 'running' }) });
+  expect(await noParent.isHelper('f-1')).toBe(false);
+  const unreadable = api({
+    get: async () => {
+      throw new Error('no record');
+    },
+  });
+  expect(await unreadable.isHelper('f-1')).toBe(false);
+  expect(await api().isHelper('')).toBe(false);
+});
