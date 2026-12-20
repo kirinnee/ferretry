@@ -56,7 +56,7 @@ afterEach(async () => {
   await Promise.all(folders.splice(0).map(folder => rm(folder, { recursive: true, force: true })));
 });
 
-type Mode = 'real' | 'replaced-mid-read' | 'broken-read' | 'short-read';
+type Mode = 'real' | 'replaced-mid-read' | 'rewritten-mid-read' | 'broken-read' | 'short-read';
 
 async function world(mode: Mode = 'real', spendFromOffset?: number) {
   const folder = await mkdtemp('context-events-real-');
@@ -71,7 +71,14 @@ async function world(mode: Mode = 'real', spendFromOffset?: number) {
     if (mode === 'real') return trusted;
     return {
       ...trusted,
-      read: async () => {
+      read: async (offset, length) => {
+        if (mode === 'rewritten-mid-read') {
+          const bytes = await trusted.read(offset, length);
+          const { utimes } = await import('node:fs/promises');
+          await writeFile(path, lines().replace('40000', '50000'));
+          await utimes(path, 2, 2);
+          return bytes;
+        }
         if (mode === 'short-read') return new Uint8Array();
         throw mode === 'replaced-mid-read' ? new HarnessTranscriptReplaced() : new Error('the disk failed');
       },
@@ -140,6 +147,12 @@ describe('the context events of a real transcript file', () => {
 
     const rest = await w.contextEvents.page('lead', { from: page.end, file: page.file, checkpoint: page.checkpoint });
     expect(rest).toMatchObject({ events: [], end: page.size });
+  });
+
+  test('discards a page rewritten through its real descriptor while it was being read', async () => {
+    const w = await world('rewritten-mid-read');
+    await w.put(lines());
+    expect(await refusal(w.contextEvents.page('lead'))).toMatchObject({ failure: 'log_cursor_stale' });
   });
 
   test('refuses a same-inode rewrite with the same length and a longer replacement', async () => {

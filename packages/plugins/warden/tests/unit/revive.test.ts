@@ -134,6 +134,7 @@ describe('the plain words for a death', () => {
     // Act / Assert
     should(causeText({ kind: 'tmux_crashed' })).equal('several terminals ended together');
     should(causeText({ kind: 'terminal_gone' })).equal('its terminal disappeared');
+    should(causeText({ kind: 'reboot' })).equal('the machine restarted');
     should(causeText({ kind: 'signal', signal: 9 })).equal('it was killed by a signal (SIGKILL)');
     should(causeText({ kind: 'signal', signal: 15 })).equal('it was killed by a signal (SIGTERM)');
     should(causeText({ kind: 'signal', signal: 99 })).equal('it was killed by a signal (signal 99)');
@@ -145,6 +146,7 @@ describe('the plain words for a death', () => {
     // Act / Assert
     should(causeKey({ kind: 'tmux_crashed' })).equal('tmux_crashed');
     should(causeKey({ kind: 'terminal_gone' })).equal('terminal_gone');
+    should(causeKey({ kind: 'reboot' })).equal('reboot');
     should(causeKey({ kind: 'signal', signal: 9 })).equal('signal:SIGKILL');
     should(causeKey({ kind: 'agent_crashed', exitCode: 3 })).equal('exit:3');
   });
@@ -456,6 +458,17 @@ describe('who is revived, and who is refused', () => {
 
     // Assert
     should(planned.waves.flat().map(entry => [entry.crash, entry.move])).deepEqual([[2, false]]);
+  });
+
+  it('should plan a restart as a fleet-wide death: it waits for the terminal server, even for one ferret', () => {
+    // Act
+    const rebooted = plan([subject('a', { cause: { kind: 'reboot' } })]);
+    const crashed = plan([subject('a', { cause: { kind: 'signal', signal: 9 } })]);
+
+    // Assert
+    should(rebooted.cascade).equal(true);
+    should(rebooted.waves.flat().map(entry => entry.cause.kind)).deepEqual(['reboot']);
+    should(crashed.cascade).equal(false);
   });
 
   it('should report the first rule that applies', () => {

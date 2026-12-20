@@ -63,3 +63,37 @@ describe('a Ferretry harness’s tool call is a call event, named and fed as the
     expect(read.kind === 'read' && read.events.every(event => event.kind !== 'tool-call')).toBe(true);
   });
 });
+
+describe('Kiro’s own call and result ids pair a result with its call, and nothing else does', () => {
+  const kiro: readonly TranscriptEntry[] = [
+    { id: 'k1-call', role: 'tool', at, text: 'Run Command: ls', tools: { calls: ['toolu_9'] } },
+    { id: 'k1-result', role: 'tool', at, text: 'a.txt', tools: { results: ['toolu_9'] } },
+    // no call/result ids: a plain result keeps the entry's own id
+    { id: 'k2', role: 'tool', at, text: 'plain' },
+  ];
+
+  test('a Kiro call is a call event and its result answers it by the same id', async () => {
+    const read = await sourceOver('kiro', kiro).tail('f1', 20);
+    expect(read.kind).toBe('read');
+    if (read.kind !== 'read') return;
+    expect(read.events.map(event => event.kind)).toEqual(['tool-call', 'tool-result', 'tool-result']);
+    const [first, second, third] = read.events;
+    expect(first?.kind === 'tool-call' && first.call).toEqual({ id: 'toolu_9', name: 'Run Command: ls', input: {} });
+    expect(second?.kind === 'tool-result' && second.result.callId).toBe('toolu_9');
+    expect(third?.kind === 'tool-result' && third.result.callId).toBe('k2');
+  });
+
+  test('another harness with the same fields is still only results, so the pairing rule is not widened', async () => {
+    for (const harness of ['claude', 'copilot']) {
+      const read = await sourceOver(harness, kiro).tail('f1', 20);
+      expect(read.kind === 'read' && read.events.map(event => event.kind)).toEqual([
+        'tool-result',
+        'tool-result',
+        'tool-result',
+      ]);
+      expect(read.kind === 'read' && read.events[1]?.kind === 'tool-result' && read.events[1].result.callId).toBe(
+        'k1-result',
+      );
+    }
+  });
+});
