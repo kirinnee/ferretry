@@ -91,11 +91,21 @@ describe('Appendix D: the Accounts screen', () => {
     }
     // The seed has one path: the key form takes no seed field.
     expect(s.q('[data-accounts-key-form]')?.querySelector('input[type="password"], textarea') ?? null).toBeNull();
-    // A checked key says nothing about who may have a rule: a sign-in the owner never tapped in has no history.
-    const github = list().signIns.find(each => each.id === SI_GITHUB);
+    // A checked key says nothing about who may have a rule: a terminal sign-in the owner never tapped in has no history.
     expect(
-      ineligibleBecause({ place: github!.place, method: github!.method, via: undefined, observed: undefined }),
+      ineligibleBecause({
+        place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
+        method: { kind: 'password' },
+        via: undefined,
+        observed: undefined,
+      }),
     ).toBe('no-history');
+    // A page sign-in needs no taps: its first automatic fill of each form asks once, on a picture (W1-12c).
+    const github = list().signIns.find(each => each.id === SI_GITHUB);
+    if (github === undefined) throw new Error('the fixture has no GitHub sign-in');
+    expect(
+      ineligibleBecause({ place: github.place, method: github.method, via: undefined, observed: undefined }),
+    ).toBeUndefined();
   });
 
   it('S138 should draw a recipe as plain text, label a ferret’s recipe unreviewed, and show facts, never values', async () => {
