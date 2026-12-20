@@ -40,12 +40,12 @@ test('a durable empty selection stays invisible as a conversation head at attach
   const attach = () => connection.peer.call(nextId(), 'tails.attach', { ferretId: 'oak', harness: 'fake', file });
   expect(await attach()).toEqual({ ok: true, value: null });
   expect(await attach()).toEqual({ ok: true, value: null });
-  const resume = await connection.peer.call(nextId(), 'tails.resume', {});
+  const resume = await connection.peer.call(nextId(), 'tails.resume', null);
   expect(resume.ok && resume.value.ferrets).toEqual([]);
   const mirror = createTailMirror({ clock: rig.time, newId: nextId });
   await mirror.link(connection.peer);
   await mirror.attach('oak', 'fake', file);
-  expect(mirror.view('oak')?.head()).toBeUndefined();
+  expect(mirror.view('oak')?.all()).toEqual([]);
   await mirror.detach('oak');
   expect(await connection.peer.call(nextId(), 'tails.detach', { ferretId: 'oak' })).toEqual({ ok: true, value: null });
   mirror.unlink();

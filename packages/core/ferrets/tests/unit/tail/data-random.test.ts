@@ -6,7 +6,7 @@ const requested = process.env.FY_TAIL_DATA_SEEDS;
 if (requested !== undefined && !/^[1-9]\d{0,3}$/.test(requested))
   throw new Error('FY_TAIL_DATA_SEEDS must name a positive seed count');
 const seeds =
-  requested === undefined ? [19, 73, 421] : Array.from({ length: Number(requested) }, (_, index) => index + 1);
+  requested === undefined ? [19, 73, 283, 421] : Array.from({ length: Number(requested) }, (_, index) => index + 1);
 for (const seed of seeds)
   test(`seed ${seed}: transcript recovery preserves each record once in file order`, async () => {
     let randomState = seed;
