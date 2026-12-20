@@ -10,6 +10,7 @@ import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
 import { tailHostExemption } from './tail-host-exemption.ts';
+import { wardenBootRecoveryExemption } from './warden-boot-recovery-exemption.ts';
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 
 /**
@@ -214,6 +215,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
+  ({ edge }) => wardenBootRecoveryExemption(edge), // Warden's boot handoff proof drives core's real boot job
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test
 ];
 
