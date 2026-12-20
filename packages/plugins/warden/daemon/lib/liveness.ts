@@ -199,6 +199,7 @@ export function foldLivenessSample(
     ...(changed(base.transcriptHash, sample.transcriptHash) ? { lastTranscriptAt: at } : {}),
     ...(changed(base.paneHash, sample.paneHash) ? { lastPaneChangeAt: at } : {}),
     ...(changed(base.meaningfulPaneKey, meaningfulPaneKey) ? { lastMeaningfulPaneAt: at } : {}),
+    ...(sample.pane !== undefined && paneShowsActiveWork(sample.pane) ? { lastActiveWorkAt: at } : {}),
     ...(elapsedAdvanced || tokensAdvanced ? { lastCounterAdvanceAt: at } : {}),
     ...(tokensAdvanced ? { lastTokenAdvanceAt: at } : {}),
     ...(sample.subprocessAlive === true
@@ -382,6 +383,7 @@ export function withLivenessLedger(
     lastSubprocessAt: later(state.lastSubprocessAt, ledger.lastSubprocessAt),
     lastPaneAt: later(state.lastPaneAt, ledger.lastPaneChangeAt),
     lastMeaningfulPaneAt: ledger.lastMeaningfulPaneAt,
+    lastActiveWorkAt: later(state.lastActiveWorkAt, ledger.lastActiveWorkAt),
     frameQuietSince: ledger.lastMeaningfulPaneAt,
     subprocessSince: ledger.subprocessSince,
     subprocessKey: ledger.subprocessKey,

@@ -132,6 +132,8 @@ describe('a question Jev was not sure of', () => {
       fleet: [stuck()],
       guard: [{ answers: { waiting_on_real: yes(0.96), wait_reasonable: no(0.58) } }],
     });
+    // The sweep before saw the stuck command too: the owner is told only of a flag that stood on two (`second-look.ts`).
+    subject.setState({ ...subject.state(), susSeen: ['s1|sus_subprocess'] });
 
     // Act
     await subject.service.run({ force: false });

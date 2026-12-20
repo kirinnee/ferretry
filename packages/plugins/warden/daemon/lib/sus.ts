@@ -29,6 +29,24 @@ const LEDGER_FIELDS: Readonly<Record<LivenessSignal, keyof WardenLivenessLedger>
 
 export const DEFAULT_TICK_SECONDS = 30;
 
+/** The host's one-minute load and the cores that share it. */
+export interface HostLoad {
+  readonly load1: number;
+  readonly cores: number;
+}
+
+/** The most a loaded host stretches a threshold: past four times, a wedge is waited out by the other checks. */
+export const MAX_LOAD_FACTOR = 4;
+
+/**
+ * How much longer than usual everything takes on this host right now: the load per core, never below 1 and never above
+ * {@link MAX_LOAD_FACTOR}. A host whose load cannot be read is not loaded.
+ */
+export function loadFactor(load: HostLoad | undefined): number {
+  if (load === undefined || !(load.cores > 0) || !Number.isFinite(load.load1)) return 1;
+  return Math.min(MAX_LOAD_FACTOR, Math.max(1, load.load1 / load.cores));
+}
+
 type SusKind = 'sus_thinking' | 'sus_subprocess';
 
 export interface SusFinding {
@@ -51,6 +69,8 @@ export interface SusOptions {
   /** Turn start; signals never seen are floored here so a fresh turn is never
    *  instantly suspicious. */
   readonly anchorMs?: number;
+  /** How loaded the host is (`loadFactor`): both thresholds are stretched by it. Absent: 1. */
+  readonly loadFactor?: number;
 }
 
 /**
@@ -118,11 +138,18 @@ export function susFindings(ledger: WardenLivenessLedger, nowMs: number, options
   const commandRunningNow = ages.subprocess <= activeWithin && episodeStart !== undefined;
   if (waitingOnOwner(options.turnState, commandRunningNow)) return [];
   const findings: SusFinding[] = [];
+  // On a loaded host everything is slow: a command that looks wedged at 10 minutes may be fine at 28.
+  const stretch = Math.max(1, options.loadFactor ?? 1);
+  const thinkingSeconds = options.susThinkingSeconds * stretch;
+  const subprocessSeconds = options.susSubprocessSeconds * stretch;
+  // The harness says it is working right now ("esc to interrupt", its clock): a command it is waiting on is not a wedge to flag.
+  const workedAt = instantMs(ledger.lastActiveWorkAt);
+  const showsWork = workedAt !== undefined && nowMs - workedAt <= activeWithin * 1_000;
 
   const thinkingNow = ages.counterAdvance <= activeWithin;
   const tokensClimbing = ages.tokenAdvance <= activeWithin;
   const midTurn = options.turnState === undefined || options.turnState === 'working';
-  if (midTurn && thinkingNow && !tokensClimbing && ages.transcript >= options.susThinkingSeconds) {
+  if (midTurn && thinkingNow && !tokensClimbing && ages.transcript >= thinkingSeconds) {
     const forSeconds = Number.isFinite(ages.transcript) ? Math.floor(ages.transcript) : undefined;
     findings.push({
       kind: 'sus_thinking',
@@ -133,13 +160,13 @@ export function susFindings(ledger: WardenLivenessLedger, nowMs: number, options
     });
   }
 
-  if (commandRunningNow) {
+  if (commandRunningNow && !showsWork) {
     const forSeconds = Math.floor(Math.max(0, nowMs - episodeStart) / 1_000);
     // Quiet is measured from the episode's start at the earliest: what moved before the command began
     // says nothing about whether the command is stuck.
     const episodeAge = forSeconds;
     const quietSeconds = Math.min(ages.transcript, ages.tokenAdvance, ages.meaningfulPane, episodeAge);
-    if (forSeconds >= options.susSubprocessSeconds && quietSeconds >= options.susSubprocessSeconds) {
+    if (forSeconds >= subprocessSeconds && quietSeconds >= subprocessSeconds) {
       const background = options.turnState === 'your-turn' ? ' after its turn ended' : '';
       findings.push({
         kind: 'sus_subprocess',

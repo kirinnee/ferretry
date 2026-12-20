@@ -62,6 +62,8 @@ export interface WardenLivenessLedger {
   readonly lastPaneChangeAt?: string;
   /** A frame change that is not the harness's own spinner, clock or status line (`meaningfulPaneText`). */
   readonly lastMeaningfulPaneAt?: string;
+  /** The pane showed the harness's working indicator ("esc to interrupt", a spinner clock): it was working when last looked at. */
+  readonly lastActiveWorkAt?: string;
   /** Start of the current continuous subprocess episode. */
   readonly subprocessSince?: string;
   /** Which tool command the current episode is — a different one is a different episode. */
@@ -129,6 +131,8 @@ export interface WardenSessionState {
   readonly lastPaneAt?: string;
   /** A frame change that is not the harness's own spinner, clock or status line. */
   readonly lastMeaningfulPaneAt?: string;
+  /** The pane showed the harness's working indicator when the monitor last looked. */
+  readonly lastActiveWorkAt?: string;
   /**
    * Since when the pane's frame has not changed (B187): the monitor's last meaningful screen change. Read with
    * `turnState: 'working'` it says a turn that never ends; absent when no monitor has looked.
@@ -159,6 +163,7 @@ export function livenessLedgerOf(state: WardenSessionState): WardenLivenessLedge
     lastSubprocessAt: state.lastSubprocessAt,
     lastPaneChangeAt: state.lastPaneAt,
     lastMeaningfulPaneAt: state.lastMeaningfulPaneAt,
+    lastActiveWorkAt: state.lastActiveWorkAt,
     subprocessSince: state.subprocessSince,
     subprocessKey: state.subprocessKey,
   };

@@ -77,9 +77,13 @@ describe('folding a look into the ledger', () => {
     const blank = foldLivenessSample(frozen, { pane: 'nothing working here' }, 1, NOW + 120_000);
 
     // Assert
-    should(clock.ledger).deepEqual({ lastCounterAdvanceAt: at(30) });
-    should(tokens.ledger).deepEqual({ lastCounterAdvanceAt: at(60), lastTokenAdvanceAt: at(60) });
-    should(frozen.ledger).deepEqual(tokens.ledger);
+    should(clock.ledger).deepEqual({ lastCounterAdvanceAt: at(30), lastActiveWorkAt: at(30) });
+    should(tokens.ledger).deepEqual({
+      lastCounterAdvanceAt: at(60),
+      lastTokenAdvanceAt: at(60),
+      lastActiveWorkAt: at(60),
+    });
+    should(frozen.ledger).deepEqual({ ...tokens.ledger, lastActiveWorkAt: at(90) });
     should(blank.counters).deepEqual(frozen.counters);
   });
 
@@ -268,6 +272,31 @@ describe('laying the ledger over a ferret’s state', () => {
       lastCounterAdvanceAt: at(-1),
     });
     should(withLivenessLedger(state, undefined)).equal(state);
+  });
+
+  it('should carry the moment the pane last showed the working indicator, the later one winning', () => {
+    // Act / Assert
+    should(withLivenessLedger({ status: 'running' }, { lastActiveWorkAt: at(-1) }).lastActiveWorkAt).equal(at(-1));
+    should(
+      withLivenessLedger({ status: 'running', lastActiveWorkAt: at(-1) }, { lastActiveWorkAt: at(-9) })
+        .lastActiveWorkAt,
+    ).equal(at(-1));
+  });
+});
+
+describe('the pane showing the harness at work', () => {
+  it('should stamp every look at a pane that shows "esc to interrupt", and no look at one that does not', () => {
+    // Arrange
+    const first = foldLivenessSample(undefined, { pane: working('5m 1s', '1k') }, 1, NOW);
+
+    // Act
+    const again = foldLivenessSample(first, { pane: 'Done.\n❯ ' }, 1, NOW + 30_000);
+    const busy = foldLivenessSample(again, { pane: working('5m 31s', '1k') }, 1, NOW + 60_000);
+
+    // Assert
+    should(first.ledger.lastActiveWorkAt).equal(at(0));
+    should(again.ledger.lastActiveWorkAt).equal(at(0));
+    should(busy.ledger.lastActiveWorkAt).equal(at(60));
   });
 });
 

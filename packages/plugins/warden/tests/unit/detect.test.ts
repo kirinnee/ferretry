@@ -492,6 +492,28 @@ describe('fleet anomaly detection', () => {
     should(result.anomalies[0]?.ledger?.lastTranscriptAt).eql(ago(30));
   });
 
+  it('should not flag a command a working ferret waits on, and stretch the thresholds on a loaded host', () => {
+    // Arrange: a command that ran 30 minutes with nothing moving, and a ferret whose pane shows it working or not
+    const wedged = {
+      status: 'running' as const,
+      turnState: 'working' as const,
+      startedAt: ago(120),
+      lastSubprocessAt: ago(0.1),
+      subprocessSince: ago(30),
+      lastTranscriptAt: ago(40),
+    };
+
+    // Act
+    const stuck = detectAnomalies([view('s1', wedged)], NOW, options);
+    const working = detectAnomalies([view('s1', { ...wedged, lastActiveWorkAt: ago(0.1) })], NOW, options);
+    const loaded = detectAnomalies([view('s1', wedged)], NOW, { ...options, loadFactor: 3 });
+
+    // Assert
+    should(kinds(stuck.anomalies)).eql(['sus_subprocess']);
+    should(working.anomalies).be.empty();
+    should(loaded.anomalies).be.empty();
+  });
+
   it('should anchor a sus anomaly on when the weirdness started', () => {
     // Arrange
     const sessions = [

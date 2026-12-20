@@ -3,6 +3,8 @@ import should from 'should';
 import {
   ledgerAges,
   livenessLedgerOf,
+  loadFactor,
+  MAX_LOAD_FACTOR,
   susFindings,
   type WardenLivenessLedger,
   type WardenSessionState,
@@ -342,5 +344,66 @@ describe('stuck mid-turn', () => {
 
     // Assert
     should(findings).be.empty();
+  });
+});
+
+describe('a ferret that is plainly working is not stuck in a command', () => {
+  const stuck = { ...options, susSubprocessSeconds: 600, turnState: 'working' as const };
+  /** A command that ran 20 minutes with nothing moving: flagged, unless something says otherwise. */
+  const wedged: WardenLivenessLedger = {
+    lastSubprocessAt: ago(5),
+    subprocessSince: ago(1_200),
+    lastTranscriptAt: ago(1_300),
+    lastMeaningfulPaneAt: ago(1_250),
+  };
+
+  it('should not flag it while its pane shows the working indicator now ("esc to interrupt")', () => {
+    // Act / Assert
+    should(susFindings({ ...wedged, lastActiveWorkAt: ago(20) }, NOW, stuck)).be.empty();
+  });
+
+  it('should flag it once the indicator has been gone for more than two ticks, or was never seen', () => {
+    // Act / Assert
+    should(susFindings({ ...wedged, lastActiveWorkAt: ago(90) }, NOW, stuck).map(finding => finding.kind)).eql([
+      'sus_subprocess',
+    ]);
+    should(susFindings(wedged, NOW, stuck).map(finding => finding.kind)).eql(['sus_subprocess']);
+    should(susFindings({ ...wedged, lastActiveWorkAt: 'garbled' }, NOW, stuck).map(finding => finding.kind)).eql([
+      'sus_subprocess',
+    ]);
+  });
+
+  it('should stretch both thresholds by the load factor: 20 minutes is not stuck at three times the usual', () => {
+    // Act / Assert
+    should(susFindings(wedged, NOW, { ...stuck, loadFactor: 2 }).map(finding => finding.kind)).eql(['sus_subprocess']);
+    should(susFindings(wedged, NOW, { ...stuck, loadFactor: 3 })).be.empty();
+    should(
+      susFindings({ lastCounterAdvanceAt: ago(5), lastTranscriptAt: ago(900) }, NOW, {
+        ...options,
+        susThinkingSeconds: 600,
+        turnState: 'working',
+        loadFactor: 2,
+      }),
+    ).be.empty();
+    // A factor below one never shortens a threshold.
+    should(susFindings(wedged, NOW, { ...stuck, loadFactor: 0.1 }).map(finding => finding.kind)).eql([
+      'sus_subprocess',
+    ]);
+  });
+});
+
+describe('how loaded the host is', () => {
+  it('should be the load per core, from one up to four', () => {
+    // Act / Assert
+    should(loadFactor({ load1: 90, cores: 32 })).be.approximately(2.8125, 0.0001);
+    should(loadFactor({ load1: 8, cores: 32 })).equal(1);
+    should(loadFactor({ load1: 500, cores: 32 })).equal(MAX_LOAD_FACTOR);
+  });
+
+  it('should read a host whose load cannot be read as not loaded', () => {
+    // Act / Assert
+    should(loadFactor(undefined)).equal(1);
+    should(loadFactor({ load1: Number.NaN, cores: 32 })).equal(1);
+    should(loadFactor({ load1: 90, cores: 0 })).equal(1);
   });
 });
