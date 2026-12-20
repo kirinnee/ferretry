@@ -333,7 +333,22 @@ const WITH_REASON = new Set([
   'registry_install_edited',
 ]);
 
-export function installRefusal(error: unknown): InstallRefusal {
+/** The machine itself could not be reached, and nothing was written there: the person is told what to do. */
+export const MACHINE_OFFLINE = 'Your machine is offline. Connect it, then install.';
+/** The connection dropped while an install was being made: it may have landed, so nothing says to do it again. */
+export const INSTALL_RESULT_UNKNOWN =
+  'The connection dropped. It may already be installed: check Installed before you try again.';
+
+/**
+ * What a refused or failed install call means to the screen. A lost connection reads "offline" only when it surely cost
+ * nothing: a READ (`reading`: the review, the preview, opening an item) or a call proved never to have left (`unsent`).
+ * After the confirm press the call may have landed, so the sentence stays the unknown-result one and never says to install again.
+ */
+export function installRefusal(error: unknown, reading = false): InstallRefusal {
+  if (error instanceof DaemonCallError && error.carrier === true && (reading || error.delivery === 'unsent'))
+    return { sentence: MACHINE_OFFLINE, previewAgain: false, olderOffered: false, editedOffered: false };
+  if (error instanceof DaemonCallError && error.carrier === true)
+    return { sentence: INSTALL_RESULT_UNKNOWN, previewAgain: false, olderOffered: false, editedOffered: false };
   const code = error instanceof DaemonCallError ? error.code : undefined;
   const known = code === undefined ? undefined : INSTALL_REFUSALS[code];
   const reason =

@@ -302,7 +302,7 @@ function InstallSheetBody({
       } catch (error) {
         if (mine !== asked.current) return;
         setPreview(null);
-        setFailure(installRefusal(error));
+        setFailure(installRefusal(error, true));
       } finally {
         if (mine === asked.current) setBusy(false);
       }
