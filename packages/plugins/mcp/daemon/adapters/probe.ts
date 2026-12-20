@@ -10,6 +10,7 @@
 import type { MintedExchangeOutcome, MintedExchangeRequest } from '@ferretry/core-vault/contract';
 import type { ChildEnvironment, ChildHandle, KernelPorts } from '@ferretry/kernel/contract';
 import type { Result } from '@ferretry/std';
+import { readScreenResources, screenInitializeRequest } from '../features/screens/exchange.ts';
 import { type McpProbe, type McpProbeAnswer, McpProbeFailure, type McpProbeSpec } from '../lib/inventory/check.ts';
 import {
   initializedNotification,
@@ -78,11 +79,13 @@ const timedOut = (signal: AbortSignal): McpProbeFailure | undefined =>
 /** Runs the session-opening exchange over any request/response pair. */
 async function exchange(
   send: (message: string, id: number | undefined) => Promise<Record<string, unknown> | undefined>,
+  purpose?: 'screens',
 ): Promise<McpProbeAnswer> {
   try {
-    const initialized = await send(initializeRequest(1), 1);
+    const initialized = await send(purpose === 'screens' ? screenInitializeRequest(1) : initializeRequest(1), 1);
     if (initialized === undefined) throw new McpProbeFailure('protocol', 'It never answered initialize.');
     await send(initializedNotification(), undefined);
+    if (purpose === 'screens') return { tools: [], screens: await readScreenResources(send) };
     const tools: string[] = [];
     let cursor: string | undefined;
     for (let page = 0, id = 2; page < MCP_CHECK_TOOL_PAGES; page += 1, id += 1) {
@@ -193,7 +196,7 @@ async function probeStdio(
           );
         }
       }
-    });
+    }, spec.purpose);
   } catch (error) {
     throw timedOut(signal) ?? error;
   } finally {
@@ -425,7 +428,7 @@ async function probeHttp(ports: ProbePorts, secrets: ProbeSecrets | undefined, s
     const found = responseFor(await messagesOf(response, id), id);
     if (id === 1 && found !== undefined && typeof found.protocolVersion === 'string') protocol = found.protocolVersion;
     return found;
-  });
+  }, spec.purpose);
   if (session !== undefined)
     await send(
       ports,
@@ -500,7 +503,7 @@ async function probeSse(ports: ProbePorts, secrets: ProbeSecrets | undefined, sp
         if (found !== undefined) return found;
         if (!(await pump())) throw new McpProbeFailure('protocol', 'Its event stream ended before it answered.');
       }
-    });
+    }, spec.purpose);
   } catch (error) {
     throw timedOut(signal) ?? error;
   } finally {

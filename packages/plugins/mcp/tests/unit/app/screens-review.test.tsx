@@ -1,0 +1,59 @@
+import { afterEach, expect, test } from 'bun:test';
+import type { Mounted } from '@ferretry/app/testing';
+import { McpScreensPanel } from '../../../app/mcp-apps/review.tsx';
+import { sha256Hex } from '../../../contract/rules.ts';
+import { scriptedClient, type Call } from './mcp-fixtures.ts';
+import { click, mountSettled } from './mcp-view-support.tsx';
+
+const html = '<h1>Chart</h1>';
+const review = {
+  id: 'charts',
+  server: 'Charts',
+  source: 'This machine',
+  digest: 'a'.repeat(64),
+  snapshot: '11111111-1111-4111-8111-111111111111',
+  screens: [{ uri: 'ui://chart', name: 'Chart', html, sha256: sha256Hex(html), bytes: 14, tools: ['chart'] }],
+};
+let mounted: Mounted | undefined;
+afterEach(async () => {
+  await mounted?.unmount();
+  mounted = undefined;
+});
+test('the preview and full text use the daemon read, and the app draws the approval outside the frame', async () => {
+  const calls: Call[] = [];
+  mounted = await mountSettled(
+    <McpScreensPanel
+      id="charts"
+      client={scriptedClient(
+        {
+          'POST /v1/mcp/screens/read': review,
+          'POST /v1/mcp/screens/approve': { server: 'Charts', count: 1 },
+        },
+        calls,
+      )}
+    />,
+  );
+  const root = mounted.container;
+  expect(root.querySelector('iframe')).toBeNull();
+  await click(root, 'button');
+  expect(root.querySelector('pre')?.textContent).toBe(html);
+  const frame = root.querySelector('iframe');
+  expect(frame?.getAttribute('sandbox')).toBe('allow-scripts');
+  expect(root.querySelector('footer')?.textContent).toContain('Allow these 1 screens');
+  await click(root, 'footer button');
+  expect(calls.at(-1)?.body).toMatchObject({ snapshot: review.snapshot, pins: { 'ui://chart': sha256Hex(html) } });
+  expect(root.textContent).toContain('stay off');
+});
+test('a server that loads scripts stays readable, has no preview and cannot be approved', async () => {
+  const refused = {
+    ...review,
+    screens: [{ ...review.screens[0], refusal: 'This screen loads scripts from the web.' }],
+  };
+  mounted = await mountSettled(
+    <McpScreensPanel id="charts" client={scriptedClient({ 'POST /v1/mcp/screens/read': refused })} />,
+  );
+  await click(mounted.container, 'button');
+  expect(mounted.container.querySelector('iframe')).toBeNull();
+  expect(mounted.container.querySelector<HTMLButtonElement>('footer button')?.disabled).toBe(true);
+  expect(mounted.container.querySelector('pre')?.textContent).toBe(html);
+});

@@ -16,6 +16,7 @@
  */
 import { z } from 'zod';
 import { RepoFilesApprovalSchema, RepoFilesWaitingSchema } from './repo-files.ts';
+import { McpScreenApprovalSchema } from './screens.ts';
 
 const Switches = z.record(z.string().min(1).max(1024), z.boolean());
 
@@ -64,6 +65,8 @@ export const McpCatalogStateFileSchema = z.strictObject({
   grants: z.record(z.string().regex(/^[0-9a-f]{16}$/u), McpGrantSchema),
   projects: z.record(z.string().min(1).max(4096), Switches),
   ferrets: z.record(z.string().min(1).max(256), Switches),
+  /** Screens use the same definition digest and approval document as server trust. Missing means OFF. */
+  screens: z.record(Sha256, McpScreenApprovalSchema).default({}),
   /**
    * The repository harness files the person approved (docs/repo-trust.md), by `<claude|codex>\n<repository key>`: every
    * approved set (digest and the entries it covered), newest last. One approval covers the repository, every branch and
@@ -80,6 +83,7 @@ export const EMPTY_MCP_CATALOG_STATE: McpCatalogStateFile = {
   grants: {},
   projects: {},
   ferrets: {},
+  screens: {},
   files: {},
   waiting: {},
 };

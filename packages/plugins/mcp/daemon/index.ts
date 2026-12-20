@@ -52,6 +52,7 @@ import { combinedMcpOAuthServers, ProjectMcpOAuthServers } from './lib/inventory
 import { PublishedHomeDocuments, type PublishedHomes } from './lib/inventory/home-documents.ts';
 import { parseHarnessDocument } from './lib/inventory/parse-document.ts';
 import { accountsOf, componentsOf, layeredMcp } from './lib/inventory/runtime-wiring.ts';
+import { screensFeature } from './features/screens/index.ts';
 import { catalogItemsFeature } from './features/catalog-items/index.ts';
 import { McpLaunchParts } from './lib/launch-parts.ts';
 import { McpWrappers } from './lib/wrapper/directory.ts';
@@ -527,6 +528,8 @@ export default implementDaemon(manifest, {
       now: () => kernel.clock.nowMs(),
     });
 
+    const screens = screensFeature({ kernel, inventory, check, catalog, store: stateStore });
+
     const api: McpApi = {
       inventory: async ferret => (ferret === undefined ? await inventory.machine() : await inventory.ferret(ferret)),
       check: async (id, ferret) => await check.check(id, ferret),
@@ -605,6 +608,7 @@ export default implementDaemon(manifest, {
           },
         }),
         ...tokenRoutes(tokens),
+        ...screens.routes,
         ...sessionRoutes({
           list: id => session.list(id),
           previewProject: (id, request) => session.previewProject(id, request),

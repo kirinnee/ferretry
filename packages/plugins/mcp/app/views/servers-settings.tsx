@@ -1,3 +1,4 @@
+import { McpScreensPanel } from '../mcp-apps/review.tsx';
 /**
  * Settings › MCP servers: every MCP server on this machine, once each, with every runtime that sees it, where it stands,
  * Check and Sign in; and, for a server a Ferretry component configures, its sign-in section (who it is with, the secrets
@@ -117,6 +118,7 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
                 {/* A server with its own sign-in section leaves Sign in to that section. */}
                 <McpServerRow server={server} actions={actions} nowMs={nowMs} offerSignIn={!section} />
                 <McpServerDetails server={server} names={runtimeNames} />
+                <McpScreensPanel client={client} id={server.id} />
                 {section && server.signIn !== undefined ? (
                   <McpSignInSection
                     client={client}

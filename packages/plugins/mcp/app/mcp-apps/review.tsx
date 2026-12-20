@@ -1,0 +1,136 @@
+import { useState } from 'react';
+import { revealHidden } from '@ferretry/app/ui';
+import { McpScreensReviewSchema, type McpScreensReview } from '../../contract/screens.ts';
+import type { McpClient } from '../lib/client.ts';
+import { McpScreenPreview } from './preview.tsx';
+import { changeRefusalSentence } from '../lib/refusal.ts';
+
+export function McpScreensPanel({
+  client,
+  id,
+  ferretId,
+}: {
+  readonly client: McpClient;
+  readonly id: string;
+  readonly ferretId?: string;
+}) {
+  const [review, setReview] = useState<McpScreensReview>();
+  const [selected, setSelected] = useState(0);
+  const [busy, setBusy] = useState(false);
+  const [note, setNote] = useState('');
+  const read = async () => {
+    if (busy) return;
+    setBusy(true);
+    setNote('');
+    setReview(undefined);
+    try {
+      const answer = McpScreensReviewSchema.parse(
+        await client.call('POST /v1/mcp/screens/read', {
+          body: { id, ...(ferretId === undefined ? {} : { ferretId }) },
+        }),
+      );
+      setReview(answer);
+      setSelected(0);
+      if (answer.screens.length === 0) setNote('This server has no screens.');
+    } catch (error) {
+      setNote(changeRefusalSentence(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const approve = async () => {
+    if (busy || review === undefined) return;
+    setBusy(true);
+    try {
+      await client.call('POST /v1/mcp/screens/approve', {
+        body: {
+          id,
+          ...(ferretId === undefined ? {} : { ferretId }),
+          snapshot: review.snapshot,
+          pins: Object.fromEntries(review.screens.map(screen => [screen.uri, screen.sha256])),
+        },
+      });
+      setNote('Screens approved. They stay off until you switch them on for this server.');
+      setReview(undefined);
+    } catch (error) {
+      setNote(changeRefusalSentence(error));
+    } finally {
+      setBusy(false);
+    }
+  };
+  const screen = review?.screens[selected];
+  return (
+    <section className="flex min-w-0 flex-col gap-xs px-xs pb-sm" aria-label="Screens" data-mcp-screens={id}>
+      <div>
+        <button type="button" className="kt-btn kt-btn--quiet" disabled={busy} onClick={() => void read()}>
+          {busy ? 'Reading screens…' : 'Review screens'}
+        </button>
+      </div>
+      {review === undefined ? null : (
+        <div className="kt-panel flex min-w-0 flex-col gap-sm p-panel" data-mcp-screens-review="">
+          <header>
+            <h3 className="m-0 text-cell font-semibold">{revealHidden(review.server)} · Screens</h3>
+            <p className="m-0 break-words text-meta text-muted">{revealHidden(review.source)}</p>
+          </header>
+          <p className="m-0 text-meta text-muted">
+            Preview with no conversation data or tool access. Read the full page before approving it.
+          </p>
+          <fieldset className="m-0 flex min-w-0 gap-xs overflow-x-auto border-0 p-0" aria-label="Choose a screen">
+            {review.screens.map((item, index) => (
+              <button
+                key={item.uri}
+                type="button"
+                className="kt-btn kt-btn--quiet shrink-0"
+                aria-pressed={index === selected}
+                onClick={() => setSelected(index)}
+              >
+                {revealHidden(item.name)}
+              </button>
+            ))}
+          </fieldset>
+          {screen === undefined ? null : (
+            <article className="min-w-0">
+              <h4 className="m-0 text-cell font-semibold">{revealHidden(screen.name)}</h4>
+              <p className="m-0 text-meta text-muted">
+                {screen.bytes.toLocaleString()} bytes ·{' '}
+                {screen.tools.length === 0 ? 'No listed tools' : `Tools: ${screen.tools.map(revealHidden).join(', ')}`}
+              </p>
+              {screen.refusal === undefined ? (
+                <McpScreenPreview key={screen.sha256} html={screen.html} name={screen.name} />
+              ) : (
+                <p className="text-cell text-warn" role="alert">
+                  {screen.refusal}
+                </p>
+              )}
+              <p className="break-all font-mono text-meta text-muted">SHA-256 {screen.sha256}</p>
+              <details className="kt-panel min-w-0">
+                <summary className="cursor-pointer px-control-x py-2 text-cell">Show full text</summary>
+                <pre className="m-0 max-w-full overflow-x-auto whitespace-pre-wrap break-words p-control-x font-mono text-meta">
+                  {revealHidden(screen.html)}
+                </pre>
+              </details>
+            </article>
+          )}
+          <footer className="sticky bottom-0 flex flex-wrap gap-xs bg-bg py-2">
+            <button
+              type="button"
+              className="kt-btn"
+              disabled={busy || review.screens.length === 0 || review.screens.some(item => item.refusal !== undefined)}
+              onClick={() => void approve()}
+            >
+              Allow these {review.screens.length} screens
+            </button>
+            <button type="button" className="kt-btn kt-btn--quiet" onClick={() => setReview(undefined)}>
+              Cancel
+            </button>
+          </footer>
+        </div>
+      )}
+      {note === '' ? null : (
+        <p className="m-0 text-meta text-muted" role="status">
+          {note}
+        </p>
+      )}
+    </section>
+  );
+}

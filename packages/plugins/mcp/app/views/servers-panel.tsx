@@ -44,6 +44,7 @@ import { AddMcpDialog } from './add-mcp-dialog.tsx';
 import { useRuntimeNames } from '../lib/runtime-names.ts';
 import { RepoFilesBanner } from './repo-files-banner.tsx';
 import { McpServerDetails } from './server-details.tsx';
+import { McpScreensPanel } from '../mcp-apps/review.tsx';
 import { McpServerRow, useMcpServerActions } from './server-row.tsx';
 
 /** The machine's own name, for a failure said in words: a half talks to ONE daemon and does not know its label. */
@@ -207,6 +208,7 @@ export function McpServersPanel({
                 {shown.has(server.id) ? 'Hide details' : `Show details · ${MCP_TRANSPORT_LABEL[server.transport]}`}
               </button>
               {shown.has(server.id) ? <McpServerDetails server={server} names={runtimeNames} /> : null}
+              {shown.has(server.id) ? <McpScreensPanel client={client} id={server.id} ferretId={ferretId} /> : null}
             </li>
           ))}
         </ul>

@@ -28,6 +28,10 @@ interface TextRedactor {
   redact(text: string): Promise<string>;
 }
 import type { ChildEnvironment } from '@ferretry/kernel/contract';
+import type { ScreenSource } from '../../features/screens/exchange.ts';
+import type { ScreenServer } from '../../features/screens/service.ts';
+import { definitionDigest } from '../catalog/digest.ts';
+import { sha256Hex } from '../../../contract/rules.ts';
 import { secretReferencesIn } from '@ferretry/core-vault/contract';
 import { expandVariables } from './json-rpc.ts';
 import {
@@ -41,7 +45,7 @@ import {
 class McpScrubFailed extends Error {}
 
 /** How a probe reaches a server: the exact process or request the harness would make. */
-export type McpProbeSpec =
+export type McpProbeSpec = (
   | {
       readonly transport: 'stdio';
       readonly command: string;
@@ -56,11 +60,13 @@ export type McpProbeSpec =
       readonly headers: Readonly<Record<string, string>>;
       /** A secret this plugin minted, by NAME, and where the Vault places it on every request. Never a value. */
       readonly credential?: { readonly secret: string; readonly header: string; readonly scheme?: string };
-    };
+    }
+) & { readonly purpose?: 'screens' };
 
 export interface McpProbeAnswer {
   readonly serverName?: string;
   readonly tools: readonly string[];
+  readonly screens?: readonly ScreenSource[];
 }
 
 export type McpProbeFailureKind = 'unauthorized' | 'timeout' | 'unreachable' | 'protocol';
@@ -145,6 +151,81 @@ class SecretsNotAvailable extends Error {}
 
 export class McpCheckService {
   constructor(private readonly deps: McpCheckDeps) {}
+
+  /** Reuse a check's exact reach, secrets and deadline; never call a tool while reading screen resources. */
+  async screenServer(id: string, ferretId?: string): Promise<ScreenServer & { readonly appDigest: string }> {
+    const server = await this.deps.inventory.resolve(id, ferretId);
+    if (
+      server.declaration === null ||
+      blockedBy(server) !== undefined ||
+      server.shadowedBy !== undefined ||
+      server.catalog?.enabled === false
+    )
+      throw new McpInventoryRefusal(
+        409,
+        'mcp_screens_untrusted',
+        'Approve and turn on this server before reviewing its screens.',
+      );
+    const spec = await this.#spec(server, new Set(), new Set());
+    const name = server.catalog?.name ?? server.declaration.name;
+    let identity: unknown;
+    if (spec.transport === 'stdio') identity = { name, transport: 'stdio', command: spec.command, args: spec.args };
+    else {
+      const url = new URL(spec.url);
+      identity = { name, transport: spec.transport, url: `${url.protocol}//${url.host}${url.pathname}` };
+    }
+    return {
+      id,
+      name,
+      source: server.source ?? 'This machine',
+      digest: server.catalog?.digest ?? definitionDigest(server.declaration),
+      appDigest: sha256Hex(JSON.stringify(identity)),
+    };
+  }
+
+  async readScreens(
+    id: string,
+    ferretId?: string,
+  ): Promise<{ readonly server: ScreenServer; readonly screens: readonly ScreenSource[] }> {
+    const server = await this.screenServer(id, ferretId);
+    const resolved = await this.deps.inventory.resolve(id, ferretId);
+    if (
+      resolved.declaration === null ||
+      (resolved.catalog?.digest ?? definitionDigest(resolved.declaration)) !== server.digest
+    )
+      throw new McpInventoryRefusal(409, 'mcp_screens_changed', 'The server changed. Read its screens again.');
+    const used = new Set<string>();
+    const spec = await this.#spec(resolved, new Set(), used);
+    const release = spec.transport === 'stdio' ? this.deps.allowCommand?.(spec.command) : undefined;
+    try {
+      const answer = await this.deps.probe.probe(
+        { ...spec, purpose: 'screens' },
+        AbortSignal.timeout(MCP_CHECK_TIMEOUT_MS),
+      );
+      const screens = answer.screens;
+      if (screens === undefined) throw new Error('screens unavailable');
+      for (const screen of screens) {
+        for (const text of [screen.html, screen.name, screen.uri, ...screen.tools]) {
+          if ((await this.deps.redactor.redact(text)) !== text || [...used].some(value => text.includes(value)))
+            throw new McpInventoryRefusal(
+              409,
+              'mcp_screens_secret',
+              'A screen contains a credential. None of its text is shown.',
+            );
+        }
+      }
+      return { server, screens };
+    } catch (error) {
+      if (error instanceof McpInventoryRefusal) throw error;
+      throw new McpInventoryRefusal(
+        409,
+        'mcp_screens_unavailable',
+        'Could not read this server’s screens within the review limits (16 screens, 2 MiB, 10 seconds). The text answer stays available.',
+      );
+    } finally {
+      release?.();
+    }
+  }
 
   async check(id: string, sessionId?: string): Promise<McpCheckResult> {
     const server = await this.deps.inventory.resolve(id, sessionId);
