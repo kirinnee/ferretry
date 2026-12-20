@@ -262,6 +262,13 @@ for (const viewport of VIEWPORTS)
             );
             await scrollTo(tab, 'up');
             await tab.waitForSelector('.fy-jump-latest');
+            // The pill fades in over 140ms: measure and shoot it settled, not mid-fade.
+            await tab.waitForFunction(() =>
+              document
+                .getAnimations()
+                .filter(entry => entry.effect?.getComputedTiming().endTime !== Infinity)
+                .every(entry => entry.playState === 'finished'),
+            );
             const up = await tab.evaluate(() => {
               const pill = document.querySelector('.fy-jump-latest') as HTMLElement;
               const scroller = document.querySelector('.fy-transcript') as HTMLElement;
