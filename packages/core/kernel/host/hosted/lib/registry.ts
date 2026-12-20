@@ -70,7 +70,8 @@ export class HostedRegistry {
       return entry?.owner === plugin ? entry : undefined;
     };
     const joinedEntry = (kind: string): Entry | undefined =>
-      joins !== undefined && kind === joins && own(kind) === undefined
+      // A host linked from another machine is `tails@<id>`: a join names a plain kind, never one of those.
+      joins !== undefined && kind === joins && !kind.includes('@') && own(kind) === undefined
         ? this.entries.get(kind as ProcessKind)
         : undefined;
     return {

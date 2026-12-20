@@ -70,6 +70,10 @@ import { HttpChallengeProbe } from './lib/probe-challenge.ts';
 import { SessionMcpService } from './lib/session/service.ts';
 import { inventoryRoutes, oauthRoutes, repoFilesRoutes, sessionRoutes } from './routes.ts';
 
+/** What a sign-out says when the server's old wrapper could not be confirmed ended in time: it was signed out here, and the wrapper keeps being ended. */
+const WRAPPER_NOT_ENDED =
+  'The sign-in is removed, but the server’s old wrapper could not be confirmed ended yet. Ferretry keeps ending it.';
+
 /** Why the seams MCP may not fill itself refuse. Each says what is missing, in words. */
 const NOT_YET = (what: string): never => {
   throw new Error(`${what} is not available on this machine yet.`);
@@ -656,8 +660,10 @@ export default implementDaemon(manifest, {
           cancel: async flow => oauth.cancel(flow),
           signOut: async component => {
             const out = await oauth.signOut(component);
-            signInChanged(component);
-            return out;
+            kernel.events.publish(McpSignInChanged, { component });
+            // The wrapper is ENDED, not told, and waited for: "signed out" is not said while a wrapper may still hold the token.
+            const ended = await wrappers.signedOut(component).catch(() => false);
+            return ended ? out : { ...out, note: WRAPPER_NOT_ENDED };
           },
           refresh: async component => {
             const done = await oauth.refreshNow(component);

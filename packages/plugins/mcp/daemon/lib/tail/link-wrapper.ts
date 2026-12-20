@@ -15,6 +15,9 @@ import type { WrapperClock } from '../wrapper/proxy.ts';
 /** The wait between two tries to end a wrapper the host would not end. */
 export const MCP_LINK_KILL_RETRY_MS = 1_000;
 
+/** How long a wrapper being ended is waited for before the lane is told, in words, that it could not be confirmed (the host is still told to end it). */
+export const MCP_LINK_END_WAIT_MS = 5_000;
+
 /** Where the Tail host this link reaches runs. Only the host of THIS machine (same user, same machine) is ever sent a token. */
 export type TailPlacement = 'this-machine' | 'other-machine';
 
@@ -48,6 +51,10 @@ interface Live {
   readonly queue: Array<{ readonly command: McpWrapperCommand; readonly size: number }>;
   /** What the queue holds, in bytes. */
   queued: number;
+  /** Being ended on purpose: nothing more is sent, and `exited` settles when the host says it is gone. */
+  ending: boolean;
+  /** Stops the wait for the host's word that it is gone. */
+  cancelEndWait?: () => void;
 }
 
 /**
@@ -57,7 +64,9 @@ interface Live {
  *
  *   - A start the host cannot take is a crash like any other, so the lane's own restart rule applies; there is no second one.
  *     While the link is down a start waits (the lane's ten-second ready timeout ends it); it begins when the link is up.
- *   - A host that goes away means every wrapper started there has exited: each one's `exited` settles at once.
+ *   - `exited` is TRUE: it settles when the host says the wrapper is gone, when the host itself goes away (it has then exited every
+ *     wrapper it started), or after {@link MCP_LINK_END_WAIT_MS} with a line saying so (the host is still told, again and again,
+ *     to end it). A kill is never taken for an exit: a replacement must not start beside a wrapper that is still listening.
  *   - A closed link answers in words (the lane's parked reason), never hangs, and a command that was handed over is never
  *     sent again by itself: the wrapper exits and the lane starts a new one and tells it everything afresh.
  *   - TOKENS: a host on another machine is refused in words BEFORE anything is sent (see {@link TOKEN_STAYS_HERE}). A token
@@ -109,6 +118,7 @@ export class LinkWrapperLauncher implements WrapperLauncher {
       sending: false,
       queue: [],
       queued: 0,
+      ending: false,
     };
     this.live.set(id, live);
     if (this.up) this.begin(live);
@@ -167,14 +177,17 @@ export class LinkWrapperLauncher implements WrapperLauncher {
       .then(result => {
         // A start that was not answered with a yes (a deadline, a lost answer, a refusal) may still have started the wrapper,
         // and one the lane ended meanwhile is wanted by nobody: either way the host is told to end it, and surely.
-        if (live.phase === 'gone' || !result.ok) this.endAtHost(live.id);
+        if (live.phase === 'gone' || live.ending || !result.ok) this.endAtHost(live.id);
         if (live.phase === 'gone') return;
         if (!result.ok) {
           this.refusing = true;
           this.deps.say(`the Tail host would not start a wrapper: ${result.error.sentence}`);
-          this.finish(live, null);
+          // A refusal in words started nothing; anything else (a deadline, a lost answer) may have, so the host's word is awaited.
+          if (result.error.code === 'refused') this.finish(live, null);
+          else this.end(live);
           return;
         }
+        if (live.ending) return;
         live.phase = 'running';
         void this.flush(live);
       });
@@ -206,7 +219,7 @@ export class LinkWrapperLauncher implements WrapperLauncher {
   }
 
   private send(live: Live, command: McpWrapperCommand): void {
-    if (live.phase === 'gone') return;
+    if (live.phase === 'gone' || live.ending) return;
     // The same rule as at start, held again where the token would actually leave: a host elsewhere never gets one.
     if (
       command.type === 'token' &&
@@ -217,7 +230,7 @@ export class LinkWrapperLauncher implements WrapperLauncher {
     const size = JSON.stringify(command).length;
     if (live.queue.length >= MCP_TAIL_QUEUE_MAX || live.queued + size > MCP_TAIL_QUEUE_BYTES) {
       this.deps.say(QUEUE_FULL);
-      this.kill(live);
+      this.end(live);
       return;
     }
     live.queue.push({ command, size });
@@ -239,8 +252,7 @@ export class LinkWrapperLauncher implements WrapperLauncher {
         if (live.phase === 'gone') return;
         if (result === undefined || !result.ok) {
           this.deps.say(`the Tail host would not take a wrapper command: ${result?.error.sentence ?? NO_TAIL_HOST}`);
-          this.endAtHost(live.id);
-          this.finish(live, null);
+          this.end(live);
           return;
         }
       }
@@ -250,16 +262,35 @@ export class LinkWrapperLauncher implements WrapperLauncher {
   }
 
   private kill(live: Live): void {
-    if (live.phase === 'gone') return;
-    // A start the host has not answered yet is told to end the moment it answers (see `begin`); the lane is not kept waiting.
+    this.end(live);
+  }
+
+  /**
+   * Ends a wrapper on purpose. Its queue (and any token in it) is dropped at once. A wrapper the host was never asked to start is
+   * gone now; any other settles when the host says so, when the host goes away, or after {@link MCP_LINK_END_WAIT_MS}.
+   */
+  private end(live: Live): void {
+    if (live.phase === 'gone' || live.ending) return;
+    live.queue.length = 0;
+    live.queued = 0;
+    if (live.phase === 'waiting') {
+      this.finish(live, null);
+      return;
+    }
+    live.ending = true;
+    // A start the host has not answered yet is told to end the moment it answers (see `begin`).
     if (live.phase === 'running') this.endAtHost(live.id);
-    this.finish(live, null);
+    live.cancelEndWait = this.deps.clock.after(MCP_LINK_END_WAIT_MS, () => {
+      this.deps.say('the Tail host has not confirmed that a wrapper ended; it is being told again');
+      this.finish(live, null);
+    });
   }
 
   /** The wrapper is gone: its queue (and any token in it) is dropped, and the lane's `exited` settles. */
   private finish(live: Live | undefined, code: number | null): void {
     if (live === undefined || live.phase === 'gone') return;
     live.phase = 'gone';
+    live.cancelEndWait?.();
     live.queue.length = 0;
     live.queued = 0;
     this.live.delete(live.id);

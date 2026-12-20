@@ -27,7 +27,7 @@ interface Child extends HostedWrapper {
   exit(code: number | null): void;
 }
 
-function rig(options: { linked?: boolean; pipeFull?: boolean; failToStart?: boolean } = {}) {
+function rig(options: { linked?: boolean; pipeFull?: boolean; failToStart?: boolean; killFails?: boolean } = {}) {
   const children: Child[] = [];
   const announced: Array<{ topic: string; body: McpTailEventBody | McpTailExitBody }> = [];
   const said: string[] = [];
@@ -51,6 +51,7 @@ function rig(options: { linked?: boolean; pipeFull?: boolean; failToStart?: bool
           drained: () => new Promise<void>(resolve => (release = resolve)),
           kill: () => {
             child.killed += 1;
+            return options.killFails !== true;
           },
           exit: code => {
             release();
@@ -291,5 +292,23 @@ describe('the host holds what a daemon sends in a burst while the wrapper’s pi
     const refused = sent.filter(answer => !answer.ok);
     expect(refused.length).toBeGreaterThan(0);
     expect(sent.filter(answer => answer.ok).length * 60_000).toBeLessThanOrEqual(MCP_TAIL_QUEUE_BYTES + 120_000);
+  });
+});
+
+describe('the host says a wrapper is ended only when it is', () => {
+  test('a kill the child did not take is said once and answered not-ok, so the daemon asks again; the next one that takes is ok', async () => {
+    const t = rig({ killFails: true });
+    await t.call('mcp.wrapper.start', { wrapper: 'w1' });
+    await t.call('mcp.wrapper.send', { wrapper: 'w1', command: { type: 'grant', credential: 'g'.repeat(43) } });
+    const first = await t.call('mcp.wrapper.kill', { wrapper: 'w1' });
+    expect(first.ok === false && first.error.code === 'refused' && first.error.reason).toBe('not-ended');
+    const second = await t.call('mcp.wrapper.kill', { wrapper: 'w1' });
+    expect(second.ok).toBe(false);
+    expect(t.said).toEqual(['the Tail host could not end an MCP wrapper at once; the daemon asks again']);
+    // It exits at last: asking again finds nothing to end, and that is the end.
+    t.children[0]?.exit(null);
+    await t.settle();
+    expect(await t.call('mcp.wrapper.kill', { wrapper: 'w1' })).toEqual({ ok: true, value: null });
+    expect(t.announced.some(entry => entry.topic === 'mcp.wrapper.exit')).toBe(true);
   });
 });

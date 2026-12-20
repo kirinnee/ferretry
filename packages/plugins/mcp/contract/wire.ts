@@ -111,6 +111,8 @@ export const McpOAuthSignedOutSchema = z.strictObject({
   component: z.string().min(1).max(256),
   removed: z.boolean(),
   revoked: z.boolean(),
+  /** Said only when the server's old wrapper could not be confirmed ended in time (it keeps being ended). */
+  note: z.string().min(1).max(300).optional(),
 });
 export type McpOAuthSignedOut = z.infer<typeof McpOAuthSignedOutSchema>;
 

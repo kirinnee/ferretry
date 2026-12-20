@@ -1,3 +1,4 @@
+import { NO_HOSTED_PORT } from '@ferretry/kernel/contract';
 import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { LaunchPart, LaunchPartSource, LaunchSpec } from '@ferretry/core-ferrets/contract';
@@ -275,6 +276,7 @@ describe('MCP launch renewal through the daemon half', () => {
       },
       hooks: {} as never,
       kernel: {
+        hosted: NO_HOSTED_PORT,
         jobs: { add: () => undefined },
         identity: { binaries: { client: 'fy' } },
         config: { collection: () => ITEMS },

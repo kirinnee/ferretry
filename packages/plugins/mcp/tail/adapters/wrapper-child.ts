@@ -63,7 +63,7 @@ export function childWrapperSpawner(
             child.stdin.once('drain', resolve);
             child.once('close', () => resolve());
           }),
-        kill: () => void child.kill('SIGKILL'),
+        kill: () => child.kill('SIGKILL'),
         exited,
       };
     },

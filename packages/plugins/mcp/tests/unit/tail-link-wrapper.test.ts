@@ -4,6 +4,7 @@ import { MCP_TAIL_QUEUE_MAX, type McpWrapperCommand } from '../../contract/index
 import {
   HostOrSpawnLauncher,
   LinkWrapperLauncher,
+  MCP_LINK_END_WAIT_MS,
   NO_TAIL_HOST,
   TOKEN_STAYS_HERE,
 } from '../../daemon/lib/tail/link-wrapper.ts';
@@ -11,6 +12,8 @@ import { answered, type Call, linkRig, refusedBy } from '../support/tail-link-ri
 
 const TOKEN = 'invented-token-0123456789';
 const rig = linkRig;
+const firstWrapper = (t: ReturnType<typeof linkRig>): string =>
+  (t.calls.find(call => call.method === 'mcp.wrapper.start') as { body: { wrapper: string } }).body.wrapper;
 
 const configure: McpWrapperCommand = {
   type: 'configure',
@@ -98,6 +101,9 @@ describe('the wrapper launcher over the Tail host link', () => {
     await t.settle();
     t.answers.push(() => refusedBy('The Tail host refused this request.'));
     process.send(token);
+    await t.settle();
+    // It is ended on the host's word that it is gone, not on the daemon's own asking.
+    t.emit('mcp.wrapper.exit', { wrapper: firstWrapper(t), code: null });
     expect(await process.exited).toBeNull();
     expect(methods(t.calls)).toEqual(['mcp.wrapper.start', 'mcp.wrapper.send', 'mcp.wrapper.kill']);
     expect(t.said).toEqual(['the Tail host would not take a wrapper command: The Tail host refused this request.']);
@@ -110,6 +116,8 @@ describe('the wrapper launcher over the Tail host link', () => {
     await t.settle();
     t.losePeer();
     process.send(configure);
+    await t.settle();
+    t.state('down');
     expect(await process.exited).toBeNull();
     expect(t.said).toEqual([`the Tail host would not take a wrapper command: ${NO_TAIL_HOST}`]);
   });
@@ -119,6 +127,8 @@ describe('the wrapper launcher over the Tail host link', () => {
     const running = t.start();
     await t.settle();
     running.kill();
+    await t.settle();
+    t.emit('mcp.wrapper.exit', { wrapper: firstWrapper(t), code: null });
     expect(await running.exited).toBeNull();
     expect(methods(t.calls)).toEqual(['mcp.wrapper.start', 'mcp.wrapper.kill']);
     running.kill();
@@ -128,10 +138,11 @@ describe('the wrapper launcher over the Tail host link', () => {
     slow.answers.push(() => new Promise<BusResult<null>>(resolve => (release = () => resolve(answered))));
     const starting = slow.start();
     starting.kill();
-    expect(await starting.exited).toBeNull();
     release();
     await slow.settle();
     expect(methods(slow.calls)).toEqual(['mcp.wrapper.start', 'mcp.wrapper.kill']);
+    slow.emit('mcp.wrapper.exit', { wrapper: firstWrapper(slow), code: null });
+    expect(await starting.exited).toBeNull();
 
     const refused = rig();
     let deny: () => void = () => undefined;
@@ -270,5 +281,109 @@ describe('where each start runs', () => {
   test('a host that is up but is not there is not available', () => {
     const t = rig({ noPeer: true });
     expect(t.launcher.available).toBe(false);
+  });
+});
+
+describe('a wrapper’s exit is true: it settles when the host says the wrapper is gone, not when it was asked to end', () => {
+  const started = firstWrapper;
+
+  test('a kill does not settle it; the host’s exit event does, and the next start can then begin', async () => {
+    const t = linkRig();
+    const process = t.start();
+    await t.settle();
+    let exited = false;
+    void process.exited.then(() => (exited = true));
+    process.kill();
+    await t.settle();
+    expect(t.calls.filter(call => call.method === 'mcp.wrapper.kill')).toHaveLength(1);
+    expect(exited).toBe(false);
+    t.emit('mcp.wrapper.exit', { wrapper: started(t), code: null });
+    await t.settle();
+    expect(exited).toBe(true);
+  });
+
+  test('the host going away settles it', async () => {
+    const t = linkRig();
+    const process = t.start();
+    await t.settle();
+    let exited = false;
+    void process.exited.then(() => (exited = true));
+    process.kill();
+    await t.settle();
+    expect(exited).toBe(false);
+    t.state('down');
+    await t.settle();
+    expect(exited).toBe(true);
+  });
+
+  test('a host that answers nothing settles it after the wait, with a line saying so, and the host is still told again', async () => {
+    const t = linkRig();
+    t.byMethod.set('mcp.wrapper.kill', () => refusedBy('busy'));
+    const process = t.start();
+    await t.settle();
+    let exited = false;
+    void process.exited.then(() => (exited = true));
+    process.kill();
+    await t.settle();
+    await t.clock.advance(MCP_LINK_END_WAIT_MS - 1);
+    expect(exited).toBe(false);
+    await t.clock.advance(1);
+    expect(exited).toBe(true);
+    expect(t.said.some(line => line.includes('not confirmed'))).toBe(true);
+    const tries = t.calls.filter(call => call.method === 'mcp.wrapper.kill').length;
+    expect(tries).toBeGreaterThan(3);
+  });
+
+  test('a start the host never answered with a yes may exist: it is ended and its exit awaited; one it refused in words does not', async () => {
+    const lost = linkRig();
+    lost.byMethod.set('mcp.wrapper.start', () => ({ ok: false, error: { code: 'deadline' } }) as never);
+    const process = lost.start();
+    let exited = false;
+    void process.exited.then(() => (exited = true));
+    await lost.settle();
+    expect(lost.calls.filter(call => call.method === 'mcp.wrapper.kill')).toHaveLength(1);
+    expect(exited).toBe(false);
+    lost.emit('mcp.wrapper.exit', { wrapper: started(lost), code: 1 });
+    await lost.settle();
+    expect(exited).toBe(true);
+    const refused = linkRig();
+    refused.byMethod.set('mcp.wrapper.start', () => refusedBy('too many'));
+    let gone = false;
+    void refused.start().exited.then(() => (gone = true));
+    await refused.settle();
+    expect(gone).toBe(true);
+  });
+
+  test('a wrapper that is ended while its start is unanswered is ended the moment the host answers, and nothing is sent to it', async () => {
+    const t = linkRig();
+    let answer!: () => void;
+    t.byMethod.set(
+      'mcp.wrapper.start',
+      () => new Promise(resolve => (answer = () => resolve({ ok: true, value: null }))),
+    );
+    const process = t.start();
+    process.send({ type: 'grant', credential: 'g'.repeat(43) });
+    await t.settle();
+    process.kill();
+    await t.settle();
+    expect(t.calls.filter(call => call.method === 'mcp.wrapper.kill')).toHaveLength(0);
+    answer();
+    await t.settle();
+    expect(t.calls.filter(call => call.method === 'mcp.wrapper.kill')).toHaveLength(1);
+    expect(t.calls.filter(call => call.method === 'mcp.wrapper.send')).toHaveLength(0);
+    process.send({ type: 'grant', credential: 'h'.repeat(43) });
+    await t.settle();
+    expect(t.calls.filter(call => call.method === 'mcp.wrapper.send')).toHaveLength(0);
+  });
+
+  test('a wrapper that never reached the host is gone at once', async () => {
+    const t = linkRig({ state: 'starting' });
+    const process = t.start();
+    let exited = false;
+    void process.exited.then(() => (exited = true));
+    process.kill();
+    await t.settle();
+    expect(exited).toBe(true);
+    expect(t.calls).toEqual([]);
   });
 });

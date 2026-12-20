@@ -48,7 +48,7 @@ simply be false, and only redaction would keep the transcript clean.
 resolves it and spawns a child with the value in _that child's_ environment; only the child's output
 comes back, scrubbed. There is nothing in the agent's own process to echo into its conversation.
 
-**There is no route, command or API that returns a secret value** (one named, narrow exception: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token)). Not to an agent, not to `fy`, not
+**There is no route, command or API that returns a secret value** (two named, narrow exceptions, both a running ferret getting its OWN renewed token, and one bus command that carries a token without returning it: [a running ferret gets its own renewed MCP token](#the-one-exception-a-running-ferret-gets-its-own-renewed-mcp-token), [the token a wrapper is handed](#the-third-exception-a-different-shape-the-daemon-hands-a-servers-token-to-its-wrapper-in-this-machines-tail-host)). Not to an agent, not to `fy`, not
 to the browser, not to a debug endpoint. This is enforced by the types rather than by a check: the
 route table is handed a `SecretDirectory`, which has no method that opens ciphertext. Only six
 things hold a `SecretVault` — the redactor, the use executor, the fleet launch environment that
@@ -2059,9 +2059,23 @@ nothing to a caller; it is narrow in these ways at once:
   stdin, and is dropped when the wrapper is killed, exits or the host stops. Never in an argument, an environment, a log, an error, an
   event, a crash report or any saved form: an invented token is proved absent from every answer, event and line (unit tests below).
 - **A wrapper ends with its host.** Its stdin closes with the host's, and it leaves when stdin closes, however the host ended.
+- **Two places a wrapper can run, one rule.** The daemon chooses at every start: the Tail host when it is up, otherwise its own
+  launcher (the wrapper is then the daemon's child, with a sealed environment and the token on its stdin, as before). A wrapper lives
+  out its life where it started. In both, the token is on the wrapper's stdin and nowhere else.
+- **A sign-out ENDS the wrapper.** It is killed and waited for (the host's word that it is gone, or the host going away) before a new
+  one starts without a token, and a token that was being fetched for the old sign-in is dropped, not handed to the new wrapper. If
+  the old one cannot be confirmed gone in 5 s the sign-out answer says so and the ending is retried until it is.
+- **A kill is not an exit.** A launcher's `exited` settles when the process is gone (the host's exit event, or the host itself gone),
+  or after 5 s with a line saying so: a replacement never starts beside a wrapper that may still hold the token and the port.
+- **Where the token is, besides the wrapper:** a request that carries it is also held by the bus's own in-flight buffers (the engine's
+  pending request and the framed transport's write buffer) until the answer or the close. Those are in this process or its child, the
+  same user's memory, and are released at settlement; the answer carries no secret (it is `null` or a fixed sentence), so replaying an
+  answer repeats nothing sensitive.
 
 What this does NOT protect against: a process of the same user on this machine that can read the Tail host's or the wrapper's memory
-(`/proc/<pid>/mem`, a debugger) holds the token while it lives, as it could hold the daemon's. Tests:
+(`/proc/<pid>/mem`, a debugger) holds the token while it lives, as it could hold the daemon's; a core dump of the daemon, the host or the
+wrapper (the operating system writes it, not Ferretry) can hold it too. "Never in a crash report" is said only of the reports Ferretry
+writes itself. A host on another machine is refused today; the owner's yes to send a token there is a later change, not built. Tests:
 `packages/plugins/mcp/tests/unit/tail-wrapper-host.test.ts`, `packages/plugins/mcp/tests/unit/tail-link-wrapper.test.ts` and
 `packages/plugins/mcp/tests/integration/tail-wrapper-child.test.ts`.
 

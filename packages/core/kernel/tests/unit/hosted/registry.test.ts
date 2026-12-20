@@ -312,6 +312,26 @@ describe('a plugin that joins a hosted process it does not own', () => {
     expect(heard).toEqual([]);
   });
 
+  test('with a Tail host linked from another machine registered beside it, a joiner reaches this machine’s host only, and never the linked one', async () => {
+    const registry = new HostedRegistry();
+    const local = supervisor();
+    const linked = supervisor();
+    registry.register(KIND, OWNER, local.subject);
+    registry.register('tails@h1' as ProcessKind, OWNER, linked.subject);
+    for (const joins of ['tails', 'tails@h1', undefined]) {
+      const port = registry.portFor(JOINER, joins);
+      expect(port.peer('tails@h1')).toBeUndefined();
+      expect(port.peer('tails@h2')).toBeUndefined();
+    }
+    // The joiner's one way to a Tail host is the local one: it is the only peer it can be given.
+    const peer = registry.portFor(JOINER, 'tails').peer('tails') as Peer;
+    expect((await peer.call('r1', 'mcp.wrapper.send', null)).ok).toBe(true);
+    expect(local.asked).toHaveLength(1);
+    expect(linked.asked).toEqual([]);
+    // A plugin that would ask for the linked word as its join gets nothing, and the owner is the only one who owns it.
+    expect(registry.portFor(JOINER, 'tails@h1').peer('tails@h1')).toBeUndefined();
+  });
+
   test('a peer made while the process is already up is attached at once', () => {
     const registry = new HostedRegistry();
     const fake = restartable();

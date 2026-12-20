@@ -19,7 +19,8 @@ export interface HostedWrapper {
   write(line: string): boolean;
   /** Resolves when a full pipe can take more (or the wrapper is gone). */
   drained(): Promise<void>;
-  kill(): void;
+  /** Ends the wrapper. `false`: the signal was not delivered, so the wrapper may still be alive. */
+  kill(): boolean;
   /** Resolves once the process is gone, with its exit code (`null` when a signal ended it). */
   readonly exited: Promise<number | null>;
 }
@@ -54,6 +55,7 @@ export const TOO_MANY = 'The Tail host already runs the most wrappers it will.';
 const BAD_REQUEST = 'The Tail host could not read this wrapper request.';
 const NO_WRAPPER = 'The Tail host runs no wrapper by that name.';
 const BUSY = 'The wrapper is not reading its commands fast enough.';
+const NOT_ENDED = 'The Tail host could not end the wrapper yet.';
 const COULD_NOT_START = 'The Tail host could not start the wrapper.';
 
 interface Held {
@@ -80,6 +82,8 @@ interface Held {
  */
 export function createWrapperHost(deps: WrapperHostDeps): TailService {
   const held = new Map<string, Held>();
+  /** The wrappers a failed kill was already said for. */
+  const unended = new Set<string>();
 
   const guarded =
     <S extends z.ZodType>(schema: S, run: (body: z.infer<S>) => BusResult<null>): HostedHandler =>
@@ -92,6 +96,7 @@ export function createWrapperHost(deps: WrapperHostDeps): TailService {
   const end = (wrapper: string, entry: Held, code: number | null): void => {
     if (held.get(wrapper) !== entry) return;
     held.delete(wrapper);
+    unended.delete(wrapper);
     entry.queue.length = 0;
     entry.queued = 0;
     deps.announce('mcp.wrapper.exit', { wrapper, code });
@@ -141,12 +146,16 @@ export function createWrapperHost(deps: WrapperHostDeps): TailService {
     }),
     'mcp.wrapper.kill': guarded(McpTailKillSchema, ({ wrapper }) => {
       const entry = held.get(wrapper);
-      if (entry !== undefined) {
-        entry.queue.length = 0;
-        entry.queued = 0;
-        entry.child.kill();
+      if (entry === undefined) return { ok: true, value: null };
+      entry.queue.length = 0;
+      entry.queued = 0;
+      // A signal that was not delivered is no proof the wrapper is gone: it is said once and answered not-ok, so the daemon asks again.
+      if (entry.child.kill()) return { ok: true, value: null };
+      if (!unended.has(wrapper)) {
+        unended.add(wrapper);
+        deps.say('the Tail host could not end an MCP wrapper at once; the daemon asks again');
       }
-      return { ok: true, value: null };
+      return refused('not-ended', NOT_ENDED);
     }),
   };
   const methods: Record<string, HostedMethod> = Object.fromEntries(

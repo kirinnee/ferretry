@@ -43,6 +43,8 @@ export interface WrapperLaneDeps {
 export const WRAPPER_READY_TIMEOUT_MS = 10_000;
 /** The wait before a crashed wrapper is started again. */
 export const WRAPPER_RESTART_DELAY_MS = 1_000;
+/** How long a sign-out waits for the old wrapper to be gone before it says so, in words, that it could not confirm it (it goes on trying). */
+export const WRAPPER_END_WAIT_MS = 5_000;
 
 const PARKED_BY_START = (why: string): string =>
   `Ferretry could not start this server’s wrapper (${why.slice(0, 200)}). Sign in to the server again to try once more.`;
@@ -69,6 +71,8 @@ export class WrapperLane {
   private parked: string | undefined;
   private stopped = false;
   private renewing: Promise<void> | undefined;
+  /** Moves at every sign-out: a token read from the store under an older number is never handed over. */
+  private generation = 0;
 
   constructor(private readonly deps: WrapperLaneDeps) {}
 
@@ -118,6 +122,52 @@ export class WrapperLane {
     await this.pushToken();
   }
 
+  /**
+   * The sign-in ENDED. The wrapper is not told, it is ended: its process is killed and waited for (the process has really gone, or
+   * {@link WRAPPER_END_WAIT_MS} passed), then a new one starts on the same port with nothing but the store's own answer ("sign in
+   * again"). A token that was being fetched for the old one is dropped, so no wrapper holds a usable token once this answers `true`.
+   * `false`: the old one could not be confirmed gone in time; it is killed again until it is, and only then is the new one started.
+   * This end is not a crash and is not counted as one.
+   */
+  async signedOut(): Promise<boolean> {
+    this.generation += 1;
+    const old = this.child;
+    if (old === undefined) return true;
+    this.child = undefined;
+    this.ready = undefined;
+    let waiting!: () => void;
+    const timedOut = new Promise<false>(resolve => {
+      waiting = this.deps.clock.after(WRAPPER_END_WAIT_MS, () => resolve(false));
+    });
+    old.kill();
+    const confirmed = await Promise.race([old.exited.then(() => true as const), timedOut]);
+    waiting();
+    if (confirmed) {
+      this.startAfterSignOut();
+      return true;
+    }
+    const again = (): void => {
+      old.kill();
+      this.deps.clock.after(WRAPPER_RESTART_DELAY_MS, () => {
+        if (!gone) again();
+      });
+    };
+    let gone = false;
+    void old.exited.then(() => {
+      gone = true;
+      this.startAfterSignOut();
+    });
+    again();
+    return false;
+  }
+
+  /** The same port again, so a ferret that holds this wrapper's address finds it; it asks the store and is told there is no sign-in. */
+  private startAfterSignOut(): void {
+    if (this.stopped || this.parked !== undefined || this.child !== undefined || this.ready !== undefined) return;
+    if (this.port === undefined) return;
+    void this.start();
+  }
+
   stop(): void {
     this.stopped = true;
     this.child?.kill();
@@ -165,6 +215,8 @@ export class WrapperLane {
     const port = await reachable;
     cancel();
     if (port === undefined) return undefined;
+    // Ended on purpose (a sign-out) while it was starting: nothing more is told to it.
+    if (this.child !== child) return undefined;
     this.port = port;
     for (const credential of this.credentials.values()) child.send({ type: 'grant', credential });
     await this.pushToken();
@@ -204,7 +256,10 @@ export class WrapperLane {
   private async pushToken(): Promise<void> {
     const child = this.child;
     if (child === undefined) return;
+    // The sign-out number is taken BEFORE the store is read: a token read for a sign-in that has since ended is never handed over.
+    const generation = this.generation;
     const held = await this.deps.tokens.current();
+    if (this.generation !== generation || this.child !== child) return;
     if ('unavailable' in held) child.send({ type: 'unavailable', reason: held.unavailable });
     else
       child.send({
