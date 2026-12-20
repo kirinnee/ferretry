@@ -429,6 +429,28 @@ describe('sessionCost', () => {
 });
 
 describe('readMachineWindow', () => {
+  it('reads an old and a new daemon using each response version before dropping the envelope', async () => {
+    const row = rawRow({
+      id: 'same',
+      harness: 'codex',
+      inputTokens: 1200,
+      cachedInputTokens: 900,
+      cacheWriteInputTokens: 0,
+      outputTokens: 50,
+      tokens: 1250,
+    });
+    const read = (version: number, input: number) => async () => {
+      const response = rawResponse([{ ...row, inputTokens: input }]);
+      return { ...response, index: { ...response.index, schemaVersion: version } };
+    };
+    const [old, current] = await Promise.all([
+      readMachineWindow(read(4, 1200), ['2026-10-13'], THERE),
+      readMachineWindow(read(5, 300), ['2026-10-13'], { ...THERE, daemonId: 'new-daemon' }),
+    ]);
+    expect(old.rows[0]?.tokens).toEqual({ input: 300, cacheRead: 900, cacheWrite: 0, output: 50 });
+    expect(current.rows[0]?.tokens).toEqual(old.rows[0]?.tokens);
+  });
+
   it('tags every row and partial day with the machine it came from', async () => {
     const read = await readMachineWindow(
       async query =>

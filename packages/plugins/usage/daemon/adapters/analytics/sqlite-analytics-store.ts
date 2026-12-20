@@ -6,6 +6,7 @@ import {
 import type { SqliteHandle } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { InstantSchema } from '../../../contract/common.ts';
+import { normalizeAnalyticsTokens } from '../../../contract/analytics-token-schema.ts';
 import {
   ANALYTICS_INDEX_SCHEMA_VERSION,
   ANALYTICS_UPGRADABLE_FROM_VERSION,
@@ -489,8 +490,8 @@ function addPurposeColumn(database: SqliteHandle): void {
  * Schema 4 and 5 have the same columns; only the meaning of `input_tokens` moved (schema 4 priced input as gross of
  * cache, schema 5 holds it uncached). So each row keeps its cost, its cache and output counts, and:
  *  - with no cache counts, input and total mean the same under both meanings and stay as stored;
- *  - with a cache count, a stored input may or may not have included it, so the input and the total are set to
- *    unknown (null) rather than guessed;
+ *  - with cache counts, the stored harness establishes the old convention: Codex/Copilot input was gross,
+ *    Claude/OpenCode input was uncached. Only unmeasured harnesses become unknown;
  *  - the signature is prefixed ({@link CARRIED_SIGNATURE_PREFIX}), so the next pass folds the session again and replaces
  *    the carried row only when that fold succeeds.
  * One transaction with the version bump, and idempotent, so a crash part-way leaves a schema-4 file that carries again.
@@ -504,13 +505,49 @@ function carryFromSchema4(database: SqliteHandle): void {
     COLUMNS.filter(column => column !== 'purpose'),
   );
   if (!lacksPurpose && !sameNames(names, COLUMNS)) return;
-  const cached = 'COALESCE(cached_input_tokens, 0) + COALESCE(cache_write_input_tokens, 0) > 0';
   database.transaction(() => {
     if (lacksPurpose) database.run('ALTER TABLE analytics_sessions ADD COLUMN purpose TEXT');
+    let after = '';
+    while (true) {
+      const rows = database.query<
+        Pick<
+          SessionRow,
+          | 'id'
+          | 'harness'
+          | 'tokens'
+          | 'input_tokens'
+          | 'output_tokens'
+          | 'cached_input_tokens'
+          | 'cache_write_input_tokens'
+        >
+      >(
+        `SELECT id, harness, tokens, input_tokens, output_tokens, cached_input_tokens, cache_write_input_tokens
+       FROM analytics_sessions WHERE id > ? ORDER BY id LIMIT 256`,
+        [after],
+      );
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        const normalized = normalizeAnalyticsTokens(
+          {
+            harness: row.harness,
+            tokens: row.tokens,
+            inputTokens: row.input_tokens,
+            outputTokens: row.output_tokens,
+            cachedInputTokens: row.cached_input_tokens,
+            cacheWriteInputTokens: row.cache_write_input_tokens,
+          },
+          found,
+        );
+        database.run('UPDATE analytics_sessions SET input_tokens = ?, tokens = ? WHERE id = ?', [
+          normalized.inputTokens,
+          normalized.tokens,
+          row.id,
+        ]);
+      }
+      after = rows.at(-1)!.id;
+    }
     database.run(
       `UPDATE analytics_sessions SET
-         input_tokens = CASE WHEN ${cached} THEN NULL ELSE input_tokens END,
-         tokens = CASE WHEN ${cached} THEN NULL ELSE tokens END,
          signature = CASE WHEN signature LIKE ? THEN signature ELSE ? || signature END`,
       [`${CARRIED_SIGNATURE_PREFIX}%`, CARRIED_SIGNATURE_PREFIX],
     );

@@ -97,7 +97,8 @@ export function eventEntries(events: readonly EventLine[]): readonly TranscriptE
 }
 
 /**
- * One turn per `assistant.usage` event: the tokens the model reported for that call.
+ * One turn per model call, in file order. Legacy `assistant.usage` carries its counts in `data`;
+ * pinned CLI 1.0.121 `session.usage_record` carries them in `data.usage`. A resumed file may contain both.
  *
  * ONE MEANING (`TurnUsage`): `inputTokens` is the UNCACHED input. Copilot's `inputTokens` counts everything sent, cache reads
  * and writes included (docs/features/usage-and-billing.md#per-call-token-counts in the Copilot SDK), so both are
@@ -106,13 +107,23 @@ export function eventEntries(events: readonly EventLine[]): readonly TranscriptE
 export function eventUsage(events: readonly EventLine[]): readonly TurnUsage[] {
   const turns: TurnUsage[] = [];
   for (const event of events) {
-    if (event.type !== 'assistant.usage') continue;
-    const input = count.safeParse(event.data.inputTokens);
-    const output = count.safeParse(event.data.outputTokens);
+    const nested = event.data.usage;
+    const data =
+      event.type === 'assistant.usage'
+        ? event.data
+        : event.type === 'session.usage_record' &&
+            typeof nested === 'object' &&
+            nested !== null &&
+            !Array.isArray(nested)
+          ? (nested as Record<string, unknown>)
+          : undefined;
+    if (data === undefined) continue;
+    const input = count.safeParse(data.inputTokens);
+    const output = count.safeParse(data.outputTokens);
     if (!input.success || !output.success) continue;
-    const cacheRead = count.safeParse(event.data.cacheReadTokens);
-    const cacheWrite = count.safeParse(event.data.cacheWriteTokens);
-    const model = text(event.data.model);
+    const cacheRead = count.safeParse(data.cacheReadTokens);
+    const cacheWrite = count.safeParse(data.cacheWriteTokens);
+    const model = text(data.model);
     turns.push({
       turn: turns.length + 1,
       at: at(event),

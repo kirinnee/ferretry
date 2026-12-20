@@ -11,6 +11,31 @@ import {
 
 const fixture = async () => decodeEvents(await readFile(new URL('../fixtures/events.jsonl', import.meta.url), 'utf8'));
 
+test('pinned Copilot 1.0.121 calls keep 102 uncached input beside 15,808 cache reads', async () => {
+  const events = decodeEvents(
+    await readFile(new URL('../fixtures/events-1.0.121-usage.jsonl', import.meta.url), 'utf8'),
+  );
+  expect(eventUsage(events)).toMatchObject([
+    { turn: 1, inputTokens: 15_843, outputTokens: 49, cacheReadTokens: 0 },
+    { turn: 2, inputTokens: 102, outputTokens: 8, cacheReadTokens: 15_808, cacheWriteTokens: 0 },
+  ]);
+});
+
+test('a resumed file reads both usage formats, skipping malformed nested records without moving earlier turns', () => {
+  const data = { inputTokens: 1200, outputTokens: 50, cacheReadTokens: 900, cacheWriteTokens: 100 };
+  const source = [
+    wire('legacy', 'assistant.usage', data),
+    ...[undefined, null, [], 'invalid', {}, { inputTokens: -1, outputTokens: 5 }, { inputTokens: 1 }].map(
+      (usage, index) => wire(`bad-${index}`, 'session.usage_record', { usage }),
+    ),
+    wire('modern', 'session.usage_record', { usage: data }),
+  ].join('\n');
+  expect(eventUsage(decodeEvents(source))).toMatchObject([
+    { turn: 1, inputTokens: 200, cacheReadTokens: 900, cacheWriteTokens: 100 },
+    { turn: 2, inputTokens: 200, cacheReadTokens: 900, cacheWriteTokens: 100 },
+  ]);
+});
+
 test('a half-written last line, a non-JSON line and a repeated id never become events', async () => {
   const events = await fixture();
   expect(events.map(event => event.id)).toEqual(['e1', 'e2', 'e3', 'e4', 'e5', 'e6', 'e7', 'e8', 'e9', 'e10']);

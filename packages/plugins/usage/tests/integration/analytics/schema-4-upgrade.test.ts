@@ -9,6 +9,7 @@ import type { SqliteHandle } from '@ferretry/kernel/contract';
 import { instantFromEpochMs } from '@ferretry/std';
 import { CARRIED_SIGNATURE_PREFIX } from '../../../daemon/lib/analytics/store.ts';
 import { openAnalyticsIndexStore } from '../../../daemon/adapters/analytics/sqlite-analytics-store.ts';
+import { COLUMNS } from '../../../daemon/adapters/analytics/sqlite-analytics-statements.ts';
 import { AnalyticsIngestionService, type AnalyticsIngestCandidate } from '../../../daemon/lib/analytics/ingestion.ts';
 import type { AnalyticsPricingRate } from '../../../daemon/lib/analytics/pricing.ts';
 import { foldAnalyticsTurns, type TurnEvidence } from '../../../daemon/lib/analytics/turn-fold.ts';
@@ -160,6 +161,9 @@ describe('the analytics index a schema-4 daemon left behind', () => {
   it('should keep the cost and the cache counts but call the input and total unknown when the old meaning of input cannot be told', async () => {
     // Arrange — cache beside the input: a schema-4 input might have counted the cache or not.
     const file = await seedSchema4([{ ...SPEND[0]!, cacheReadTokens: 400 }], { input: 1_400, tokens: 1_900 });
+    const ambiguous = openDatabase(file);
+    ambiguous.exec("UPDATE analytics_sessions SET harness = 'unmeasured-harness'");
+    ambiguous.close();
 
     // Act
     const upgraded = ingestionOver(openDatabase(file), undefined);
@@ -173,6 +177,56 @@ describe('the analytics index a schema-4 daemon left behind', () => {
     should(row?.raw.outputTokens).equal(500);
     should(row?.raw.equivalentApiCostUsdMicros).equal(53_100);
     should(row?.usageRefusal).be.null();
+  });
+
+  for (const [harness, input, total] of [
+    ['codex', 300, 1_250],
+    ['copilot', 300, 1_250],
+    ['claude', 1_200, 2_150],
+    ['opencode', 1_200, 2_150],
+  ] as const) {
+    it(`should preserve known schema-4 ${harness} counts and its historical price without a transcript`, async () => {
+      const file = await seedSchema4([{ ...SPEND[0]!, cacheReadTokens: 900 }]);
+      const old = openDatabase(file);
+      old.exec(
+        `UPDATE analytics_sessions SET harness = '${harness}', input_tokens = 1200, output_tokens = 50, tokens = 1250`,
+      );
+      const price = old
+        .query<{ equivalent_api_cost_usd_micros: number }, []>(
+          'SELECT equivalent_api_cost_usd_micros FROM analytics_sessions',
+        )
+        .get()!.equivalent_api_cost_usd_micros;
+      old.close();
+
+      const upgraded = ingestionOver(openDatabase(file), undefined);
+      await upgraded.service.ingest();
+      const [row] = upgraded.store.rows();
+      should(row?.raw.inputTokens).equal(input);
+      should(row?.raw.tokens).equal(total);
+      should(row?.raw.cachedInputTokens).equal(900);
+      should(row?.raw.outputTokens).equal(50);
+      should(row?.raw.equivalentApiCostUsdMicros).equal(price);
+      // Restarting cannot subtract the cache a second time.
+      const again = ingestionOver(openDatabase(file), undefined);
+      should(again.store.rows()[0]?.raw.inputTokens).equal(input);
+      should(again.store.rows()[0]?.raw.tokens).equal(total);
+    });
+  }
+
+  it('should convert every row across bounded migration pages', async () => {
+    const file = await seedSchema4([{ ...SPEND[0]!, cacheReadTokens: 900 }]);
+    const old = openDatabase(file);
+    old.exec("UPDATE analytics_sessions SET harness = 'codex', input_tokens = 1200, output_tokens = 50, tokens = 1250");
+    const columns = COLUMNS.join(', ');
+    const selected = COLUMNS.map(column => (column === 'id' ? "'copy-' || n" : column)).join(', ');
+    old.exec(`WITH RECURSIVE copies(n) AS (SELECT 1 UNION ALL SELECT n + 1 FROM copies WHERE n < 260)
+      INSERT INTO analytics_sessions (${columns}) SELECT ${selected} FROM analytics_sessions, copies`);
+    old.close();
+
+    const upgraded = ingestionOver(openDatabase(file), undefined);
+    const rows = upgraded.store.rows();
+    should(rows).have.length(261);
+    should(rows.every(row => row.raw.inputTokens === 300 && row.raw.tokens === 1250)).be.true();
   });
 
   it('should replace the carried row by the fresh fold once the transcript can be read', async () => {

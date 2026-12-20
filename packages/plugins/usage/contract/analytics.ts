@@ -282,6 +282,8 @@ export const AnalyticsIndexStatusSchema = z.object({
 export type AnalyticsIndexStatus = z.infer<typeof AnalyticsIndexStatusSchema>;
 
 const AnalyticsResponseBaseShape = {
+  /** Token convention after client normalization; the index still reports the oldest daemon schema. */
+  tokenSchemaVersion: PositiveIntegerSchema.optional(),
   query: z.string(),
   parsed: z.object({
     aggregation: AnalyticsAggregationSchema.optional(),
