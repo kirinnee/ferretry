@@ -6,7 +6,7 @@
  *   - overlays: each box is inside the window, never wider than the window less its margin, and stays in its own corner;
  *   - layout: the bar with "Use normal layout" sits above the plugin's area, is a 44 px target on a phone, and the plugin's
  *     views share the width on a desktop and stack on a phone; the fallback line says why and keeps the normal page.
- * Set `FY_HOME_HOOKS_SHOTS_DIR` to keep `<scene>-<variant>.png` (fake data only).
+ * Set `FY_HOME_HOOKS_SHOTS_DIR` to keep `<scene>-<variant>.jpg` (small enough to carry in a log) (fake data only).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
 import { mkdtemp, readFile, rm } from 'node:fs/promises';
@@ -90,7 +90,8 @@ const open = async (variant: Variant, scene: string) => {
   await tab.goto(`${server?.url.origin ?? ''}/?theme=studio-${variant.scheme}&scene=${scene}`);
   await tab.waitForSelector('[data-case]');
   await tab.evaluate(async () => await document.fonts.ready);
-  if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${scene}-${variant.name}.png`) });
+  if (shotsDir !== '')
+    await tab.screenshot({ path: join(shotsDir, `${scene}-${variant.name}.jpg`), type: 'jpeg', quality: 60 });
   return { tab, close: async () => await context.close() };
 };
 
