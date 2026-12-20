@@ -305,6 +305,31 @@ describe('records from rows', () => {
     });
   });
 
+  test('while the masks are away the live stream says nothing and keeps its place; when they return it is woken and says it all', async () => {
+    const { reader, more } = await seeded(0);
+    let ready = true;
+    const sync = createTailSync({ reader, epoch: EPOCH, ready: () => ready });
+    sync.attach('oak', undefined);
+    await more(1, 2);
+    await sync.refresh('oak');
+    expect(items(sync)).toEqual(['oak:1', 'oak:2']);
+    ready = false;
+    expect(items(sync)).toEqual([]);
+    let woken = 0;
+    const stop = wire(sync).watch(() => {
+      woken += 1;
+    });
+    sync.wake();
+    expect(woken).toBe(1);
+    ready = true;
+    sync.wake();
+    expect(woken).toBe(2);
+    expect(items(sync)).toEqual(['oak:1', 'oak:2']);
+    stop();
+    sync.wake();
+    expect(woken).toBe(2);
+  });
+
   test('a body with no words is still its record; one that is not readable keeps its id, kind and version', () => {
     expect(recordOfRow(row('{}'))).toEqual({ recordId: 'r4', version: { epoch: 1, seq: 4 }, kind: 'tool-call' });
     expect(recordOfRow(row('not json'))).toEqual({ recordId: 'r4', version: { epoch: 1, seq: 4 }, kind: 'tool-call' });

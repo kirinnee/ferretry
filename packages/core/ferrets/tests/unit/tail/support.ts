@@ -11,7 +11,14 @@ import {
   welcome,
 } from '@ferretry/kernel/testing';
 import { err, instantFromEpochMs, ok } from '@ferretry/std';
-import type { RegisterOp, Translator, TranslatorOutput, UnifiedRecord } from '../../../contract/index.ts';
+import type {
+  ProofEventWire,
+  RegisterOp,
+  SettledEventWire,
+  Translator,
+  TranslatorOutput,
+  UnifiedRecord,
+} from '../../../contract/index.ts';
 import { createTailLogReader, type TailLogReader } from '../../../daemon/lib/tail-log/reader.ts';
 import { createTailLogWriter } from '../../../daemon/lib/tail-log/writer.ts';
 import type { TailsApi, RegistersWire } from '../../../tail/lib/api.ts';
@@ -35,7 +42,13 @@ const lineTranslator: Translator<never> = {
       .filter(line => line !== '')
       .map(
         line =>
-          JSON.parse(line) as { id: string; text?: string; kind?: UnifiedRecord['kind']; turn?: 'working' | 'idle' },
+          JSON.parse(line) as {
+            id: string;
+            text?: string;
+            kind?: UnifiedRecord['kind'];
+            turn?: 'working' | 'idle';
+            proves?: string;
+          },
       );
     const records: UnifiedRecord[] = parsed.map(item => ({
       recordId: item.id,
@@ -49,12 +62,16 @@ const lineTranslator: Translator<never> = {
         : [{ register: 'turn' as const, value: { state: item.turn, since: instantFromEpochMs(1_000) } }],
     );
     const consumed = new TextEncoder().encode(whole).length;
-    return { records, registers, proofs: [], gaps: [], cursor: String(input.from + consumed), consumed };
+    // A line that names a key proves the send that carried it.
+    const proofs = parsed.flatMap(item =>
+      item.proves === undefined ? [] : [{ key: item.proves, recordId: item.id, via: 'transcript' as const }],
+    );
+    return { records, registers, proofs, gaps: [], cursor: String(input.from + consumed), consumed };
   },
 };
 
-export const line = (id: string, text = `text of ${id}`, turn?: 'working' | 'idle'): string =>
-  `${JSON.stringify({ id, text, ...(turn === undefined ? {} : { turn }) })}\n`;
+export const line = (id: string, text = `text of ${id}`, turn?: 'working' | 'idle', proves?: string): string =>
+  `${JSON.stringify({ id, text, ...(turn === undefined ? {} : { turn }), ...(proves === undefined ? {} : { proves }) })}\n`;
 
 export interface MemoryFiles extends TranscriptFiles {
   readonly watched: Map<string, Set<() => void>>;
@@ -147,6 +164,9 @@ export function tailRig(
   const files = memoryFiles();
   const registers: RegistersWire[] = [];
   let emit: ((event: RegistersWire) => void) | undefined;
+  const settled: SettledEventWire[] = [];
+  const proofs: ProofEventWire[] = [];
+  let emitSend: { settled?: (event: SettledEventWire) => void; proof?: (event: ProofEventWire) => void } = {};
   /** Whether the newest host is running: `crash` cuts its files, so a host that was killed reads nothing more. */
   let alive = { on: true };
   const build = (boot: string): TailHost => {
@@ -163,6 +183,16 @@ export function tailRig(
       emit: event => {
         registers.push(event);
         emit?.(event);
+      },
+      send: {
+        settled: event => {
+          settled.push(event);
+          emitSend.settled?.(event);
+        },
+        proof: event => {
+          proofs.push(event);
+          emitSend.proof?.(event);
+        },
       },
       ...overrides,
     });
@@ -189,6 +219,10 @@ export function tailRig(
       sources: host.sources,
     });
     emit = event => process.emitter<TailsApi>().emit('tails.registers', event);
+    emitSend = {
+      settled: event => process.emitter<TailsApi>().emit('tails.settled', event),
+      proof: event => process.emitter<TailsApi>().emit('tails.proof', event),
+    };
     daemon.start();
     process.start();
     await settle();
@@ -207,6 +241,8 @@ export function tailRig(
     reader,
     files,
     registers,
+    settled,
+    proofs,
     connect,
     build,
     get host(): TailHost {

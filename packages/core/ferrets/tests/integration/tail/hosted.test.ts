@@ -1,0 +1,78 @@
+/** The Tail host's program on a real state folder: it opens its own database, asks the daemon to mask, and says why when it cannot start. */
+import { afterEach, describe, expect, test } from 'bun:test';
+import { mkdtemp, rm, stat } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import type { BusPayload, HostedProgramContext, ProcessIdentity } from '@ferretry/kernel/contract/bus';
+import { fixedClock } from '@ferretry/kernel/testing';
+import program from '../../../tail/hosted.ts';
+import { TAIL_STATE_FILE } from '../../../tail/lib/names.ts';
+
+const parents: string[] = [];
+afterEach(async () => {
+  for (const parent of parents.splice(0)) await rm(parent, { recursive: true, force: true });
+});
+
+function context(environment: Record<string, string>) {
+  const asked: { method: string; body: unknown }[] = [];
+  const announced: { topic: string; body: BusPayload }[] = [];
+  const made: HostedProgramContext = {
+    clock: fixedClock(),
+    say: () => undefined,
+    identity: {} as ProcessIdentity,
+    halves: [],
+    environment,
+    host: (async (_id: unknown, method: string, body: unknown) => {
+      asked.push({ method, body });
+      const { texts } = body as { texts: string[] };
+      return { ok: true, value: { masked: texts, partial: texts } };
+    }) as never,
+    announce: (topic, body) => announced.push({ topic, body }),
+  };
+  return { made, asked, announced };
+}
+
+describe('the Tail host program', () => {
+  test('is the program of the word `tails`', () => {
+    expect(program.word).toBe('tails');
+  });
+
+  test('says why it cannot start without a state folder, or with one it cannot make', async () => {
+    expect(await program.build(context({}).made)).toEqual({
+      refused: 'the daemon named no state folder for the Tail host',
+    });
+    expect(await program.build(context({ STATE: '' }).made)).toEqual({
+      refused: 'the daemon named no state folder for the Tail host',
+    });
+    expect(await program.build(context({ STATE: '/proc/nope/state' }).made)).toEqual({
+      refused: 'the Tail host could not make its state folder',
+    });
+  });
+
+  test('opens its own private log in the folder, offers the tails methods, asks the daemon for masks once up, and closes the log on stop', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+    parents.push(parent);
+    const folder = join(parent, 'tails');
+    const { made, asked } = context({ STATE: folder });
+    const built = await program.build(made);
+    if ('refused' in built) throw new Error(built.refused);
+    expect(Object.keys(built.methods).sort()).toEqual(
+      ['tails.attach', 'tails.detach', 'tails.read', 'tails.resume', 'tails.send'].sort(),
+    );
+    expect((await stat(join(folder, TAIL_STATE_FILE))).mode & 0o777).toBe(0o600);
+    expect((await stat(folder)).mode & 0o777).toBe(0o700);
+    built.start?.();
+    await new Promise(resolve => setImmediate(resolve));
+    expect(asked).toEqual([{ method: 'redaction.mask', body: { ferret: 'probe', texts: [] } }]);
+    await built.stop();
+  });
+
+  test('says why when its log cannot be opened', async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+    parents.push(parent);
+    await Bun.write(join(parent, TAIL_STATE_FILE), 'not a database');
+    expect(await program.build(context({ STATE: parent }).made)).toEqual({
+      refused: 'the Tail host could not open its tail log',
+    });
+  });
+});

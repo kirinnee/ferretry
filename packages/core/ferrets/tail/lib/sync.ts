@@ -37,6 +37,11 @@ export interface TailSyncDeps {
   /** Names this start of the host: a number that differs on every start, so a version of another start is never mistaken. */
   readonly epoch: number;
   readonly ring?: { readonly items: number; readonly bytes: number };
+  /**
+   * Whether stored text may be served right now (the masks are available). While it says no, the live stream reads nothing and
+   * says nothing new: rows are held in the log and the ring, never dropped, and never shown. Absent: always.
+   */
+  readonly ready?: () => boolean;
 }
 
 export interface TailSync {
@@ -59,6 +64,8 @@ export interface TailSync {
   head(ferret: string): Promise<Result<HeadWire | undefined, 'log-unreadable'>>;
   read(ferret: string, epoch: number, after: number): Promise<ReadWire | undefined>;
   has(ferret: string): boolean;
+  /** Tells every live reader to look again (the masks came back). */
+  wake(): void;
 }
 
 const BodyShape = z.object({
@@ -177,6 +184,7 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
   const live: StreamSource = {
     start: from => start(from),
     read: (after, max): readonly StreamItem[] => {
+      if (deps.ready?.() === false) return [];
       const seq = after === null ? first - 1 : after.seq;
       if (after !== null && after.epoch !== deps.epoch) return [];
       if (seq >= top()) return [];
@@ -226,5 +234,8 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
       return { records: page.value.rows.map(row => toWire(recordOfRow(row))), gapBefore: page.value.gapBefore };
     },
     has: ferret => entries.has(ferret),
+    wake: () => {
+      for (const wake of [...wakers]) wake();
+    },
   };
 }

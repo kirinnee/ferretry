@@ -243,7 +243,7 @@ describe('`fyd tails`, started for real', () => {
           product: 'ferretry',
           platform: 'linux',
           userManager: false,
-          // The state folder and harness homes the daemon names a hosted program.
+          // The program the generated registry names for `tails` opens its own log in the state folder the daemon names.
           environment: {
             PATH: process.env.PATH ?? '/usr/bin:/bin',
             [TAILS_STATE_ENVIRONMENT]: join(folder, 'tails'),

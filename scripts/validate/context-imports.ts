@@ -2,6 +2,7 @@
 import { type Check, type Finding, runMain } from '../gen/lib/check.ts';
 import type { Area, ImportEdge } from '../gen/lib/imports.ts';
 import { isRemotesWorkerImport } from './remotes-worker-imports.ts';
+import { tailHostExemption } from './tail-host-exemption.ts';
 import { exemptTestImport } from './test-import-exemptions.ts';
 const ZOD_ONLY = new Set(['zod']);
 
@@ -71,6 +72,7 @@ export function refusal(edge: ImportEdge): string | undefined {
       return undefined;
     // The half's own verb list (`cli/generated/verbs.ts`, written by the generator from `cli/verbs/`).
     if (from === 'cli' && to === 'generated' && /^\.\/generated\/verbs\.ts$/.test(edge.specifier)) return undefined;
+    if (tailHostExemption(edge)) return undefined; // the Ferrets daemon's end of the Tail link
     if (from === 'app' && (to === 'kernel-plugin' || to === 'kernel-manifest' || to === 'kernel-contract'))
       return undefined;
     return `the ${from} half imports its own ${to} files; halves share only the manifest and the contract`;

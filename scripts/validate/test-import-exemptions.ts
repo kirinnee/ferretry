@@ -9,6 +9,7 @@ import { mcpCodexRealExemption } from './mcp-codex-real-exemption.ts';
 import { isMoveRelayFixtureImport } from './move-relay-imports.ts';
 import { streamingRealRedactionExemption } from './streaming-real-redaction-exemption.ts';
 import { tailFenceExemption } from './tail-fence-exemption.ts';
+import { tailHostExemption } from './tail-host-exemption.ts';
 import { wardenMoveApprovalExemption } from './warden-move-approval-exemption.ts';
 
 /**
@@ -176,6 +177,7 @@ const ROWS: readonly Row[] = [
   ({ edge }) => acpSeamExemption(edge), // the fy acp slim root's seam
   ({ edge }) => mcpCodexRealExemption(edge), // MCP's real-Codex proof
   ({ edge }) => tailFenceExemption(edge), // The Tail host fences its own harness homes with the kernel's pinner
+  ({ edge }) => tailHostExemption(edge), // The Tail link's daemon end and the Tail host's own database, named in its own file
   ({ edge }) => boardPerfExemption(edge), // Board's perf tests boot Asks' real daemon half
   ({ edge }) => wardenMoveApprovalExemption(edge), // One real Asks/Warden approval-race integration test
   ({ edge }) => streamingRealRedactionExemption(edge), // Live replies' real-redaction test

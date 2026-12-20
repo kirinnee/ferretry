@@ -3,6 +3,7 @@ import type { BusError, BusPeer } from '@ferretry/kernel/contract/bus';
 import type { LiveWire, TailsApi } from '../../../tail/lib/api.ts';
 import { NO_CHANNEL, RETENTION_MS, SWEEP_MS } from '../../../tail/lib/host.ts';
 import { instantFromEpochMs } from '@ferretry/std';
+import { literalMasker } from '../daemon/tail/masking.ts';
 import { line, nextId, settle, tailRig } from './support.ts';
 
 const FILE = '/h/oak.jsonl';
@@ -313,5 +314,66 @@ describe('the Tail host over the bus', () => {
     await rig.time.advance(SWEEP_MS * 3);
     await catchUp();
     expect(rig.files.reads.length).toBe(reads);
+  });
+});
+
+describe('the Tail host: sending', () => {
+  const attempt = { n: 1, channel: 'mcp-channel', phase: 'prepared', at: instantFromEpochMs(1_000) } as const;
+  const send = (peer: BusPeer<TailsApi>, ferretId = 'oak', sendId = 's1') =>
+    peer.call(nextId(), 'tails.send', { ferretId, sendId, attempt, text: 'hello' });
+
+  test('an attempt for a ferret with no tail, or a body that does not fit, is refused as a value', async () => {
+    const { peer } = await connected();
+    expect(errorOf(await send(peer))).toBe('refused:no-tail');
+    expect(errorOf(await peer.call(nextId(), 'tails.send', { ferretId: 'oak' } as never))).toBe('refused:bad-request');
+  });
+
+  test('an attempt is handed to the tail and answered at once; what the channel made of it comes as one settled event naming the ferret', async () => {
+    const { rig, peer } = await connected();
+    await attach(peer);
+    expect(await send(peer)).toEqual({ ok: true, value: null });
+    await catchUp();
+    expect(rig.settled).toEqual([
+      {
+        ferretId: 'oak',
+        sendId: 's1',
+        n: 1,
+        result: { result: 'refused', reason: 'the channel refused the send' },
+      },
+    ]);
+  });
+
+  test('a proof the harness gave is told with its ferret; a detached tail tells nothing more', async () => {
+    const { rig, peer } = await connected();
+    rig.files.append(FILE, line('a', 'sent it', undefined, 'uuid-1'));
+    await attach(peer);
+    await catchUp();
+    expect(rig.proofs).toEqual([{ ferretId: 'oak', key: 'uuid-1', recordId: 'a', via: 'transcript' }]);
+    await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+    rig.files.append(FILE, line('b', 'again', undefined, 'uuid-2'));
+    await catchUp();
+    expect(rig.proofs).toHaveLength(1);
+  });
+
+  test('a masker that cannot check the saved cursors refuses the attach as a value, never throws, and a working one lets it through', async () => {
+    let broken = false;
+    const rig = tailRig({
+      masker: {
+        ...literalMasker(),
+        prepare: async () => {
+          if (broken) throw new Error('the daemon went away');
+          return true;
+        },
+      },
+    });
+    const { peer } = await connected(rig);
+    rig.files.append(FILE, line('a') + line('b'));
+    await attach(peer);
+    await catchUp();
+    await peer.call(nextId(), 'tails.detach', { ferretId: 'oak' });
+    broken = true;
+    expect(errorOf(await attach(peer))).toBe('refused:masks-unavailable');
+    broken = false;
+    expect(await attach(peer)).toEqual({ ok: true, value: { epoch: 1, seq: 2 } });
   });
 });
