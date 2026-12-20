@@ -962,7 +962,7 @@ describe('T-0034 every declared file outside the reach is refused on read, valid
 
   test('R-0073 the files kept out include the person-only ones and the ones whose loosenings are not ported', () => {
     const places = outside.map(({ def }) => placeOf(def));
-    for (const place of ['gate.yaml', 'plugins.yaml', 'catalogs.yaml', 'endpoints']) expect(places).toContain(place);
+    for (const place of ['gate.yaml', 'plugins.yaml', 'registries.yaml', 'endpoints']) expect(places).toContain(place);
   });
 
   for (const { plugin, def } of outside)

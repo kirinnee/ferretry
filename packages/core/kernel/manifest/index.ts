@@ -12,3 +12,5 @@ export * from './history-pool.ts';
 export * from './config-items.ts';
 export * from './fragment.ts';
 export * from './compose.ts';
+export * from './plugin-limits.ts';
+export * from './ui-hooks.ts';

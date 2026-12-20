@@ -284,8 +284,8 @@ and reads it, so the daemon and the browser cannot hold different opinions about
 readers require `url`/`code`/`fp`, ignore an unrecognised field name — a stray `relay=` included, which
 is therefore never honoured — and refuse a duplicated one.
 
-Two names are refused rather than ignored: `share`, which only a catalog share link carries, and `k`, which only a
-catalog download link (`/get#v1;b=…;k=…;fp=…`, [catalogs.md](catalogs.md) § Links) carries. A fragment holding a pairing
+Two names are refused rather than ignored: `share`, which only a registry share link carries, and `k`, which only a
+catalog download link (`/get#v1;b=…;k=…;fp=…`, [registry.md](registry.md) § Links) carries. A fragment holding a pairing
 code and either is read by no reader, and a download link is routed by its `/get` path, so it is never handed to this one.
 
 **A relayed first pairing needs nothing in the link when both ends resolve the same directory
@@ -298,7 +298,7 @@ redemption** and is never stored — what a device navigates by afterwards is th
 `carriers`, and the browser refuses a relayed pairing whose published set does not name the rendezvous
 the exchange crossed.
 
-**A catalog share link follows the same rule** ([catalogs.md](catalogs.md) "A link works on the carriers
+**A registry share link follows the same rule** ([registry.md](registry.md) "A link works on the carriers
 pairing uses"). The daemon's share gate is fed the same `discoverableRelayUrl`, so a loopback-bound machine
 on the hosted relay mints a share link exactly when it would draw a pairing QR, the link carries the same
 loopback `url` and `fp` and names no rendezvous, and the join is the sealed `join` record on whichever
@@ -497,11 +497,11 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
 - **Never show it to an agent.** What decides is the daemon's own record, in its own memory, **outside any page**:
   a pairing code is **live** from the instant `mint` runs — before its answer can leave — until it is redeemed, revoked,
   replaced, past its two minutes (with no one asking) or out of direct guesses (a spent relay budget alone does not end
-  it), and Catalogs keeps the same record for a **share invite** (its link and QR let a browser join without an existing
+  it), and Registry keeps the same record for a **share invite** (its link and QR let a browser join without an existing
   member passkey, so it is a credential too: live from the mint until it is ended, used up or expired, and read back from
   disk at start; an ending closes the interval only once its write has **committed**, because a write that is pending or fails
   puts the share back to joinable, so the interval stays open through it and until the share's own deadline). Each is a `LiveWindowLedger` (`@ferretry/std/live-window`) that remembers every interval, offered through
-  a Browsers-facing contract port (`PairingWindowPort` from Access, `ShareWindowPort` from Catalogs) that answers only
+  a Browsers-facing contract port (`PairingWindowPort` from Access, `ShareWindowPort` from Registry) that answers only
   **yes or no** to "was a credential live at any instant since T" — never a code, an id or a boundary. A ledger that
   overflows its history, or a catalogs list not yet read, answers yes for what it can no longer prove; a provider that is
   missing, throws or cannot say counts as live.
@@ -569,15 +569,15 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   released **after** the code's nodes are gone (the hook defers its removal past the commit; React runs a deleted component's
   cleanup before removing its host nodes).
   A mint's response is never shown either: `POST /v1/pair/code` is a person's route, Access has no agent tool, and
-  `browser_network` prints `(body not shown: a pairing code)` for that address, and for `/v1/catalog-shares` and what is under
+  `browser_network` prints `(body not shown: a pairing code)` for that address, and for `/v1/registry-shares` and what is under
   it (a share mint's answer carries the invite's code, link and QR text), on any page, live or not.
   Declared GAPs: the window cannot know a code that was minted by ANOTHER machine and pasted or scanned here (the pair screen
   holding a pasted link): for that the arriving fragment's taint and the app's own marker are all there is, and a page script
   can forge the marker only to lose its own reads, but it can also delete it; a window opened before the worker began watching
-  it has only what its frame tree said then; Catalogs' join screen holding a pasted invite link is covered the same way
+  it has only what its frame tree said then; Registry' join screen holding a pasted invite link is covered the same way
   (the fragment taint and `/join`'s own screen) and has no marker of its own; the share sheet itself sets no marker, so for it
   the ledger is the whole protection; the history of an overflowed target (more than 64 distinct origins) counts as having
-  touched the app; a switched-off Catalogs plugin makes every app-origin read refuse while it is off (an absent provider is
+  touched the app; a switched-off Registry plugin makes every app-origin read refuse while it is off (an absent provider is
   unknown, and unknown is live); the text of a JavaScript dialog an app page has open (`browser_dialog`: the page is frozen
   while it is open, so nothing can be asked of it first); and a marker inside a shadow root or a cross-site frame is not searched for.
 

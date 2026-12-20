@@ -18,7 +18,7 @@ export const SessionModes = defineHook('session.modes', {
   mode: 'provide',
   key: SessionModeKeySchema,
   value: z.custom<SessionMode>(),
-  takers: ['access', 'catalogs', 'gate'],
+  takers: ['access', 'registry', 'gate'],
 });
 
 /** One `fy doctor` check. `run` reads only the plugin's own ports; never a secret in `detail`. */

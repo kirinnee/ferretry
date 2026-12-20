@@ -3,7 +3,7 @@
  * of reading it as Claude or Codex. `fake-third` is a harness key the table has no row for.
  */
 import { describe, expect, it } from 'bun:test';
-import { skillsCatalogRuntime } from '../../daemon/lib/catalog-runtime.ts';
+import { skillsRegistryRuntime } from '../../daemon/lib/registry-runtime.ts';
 import {
   FerretSkillsInventorySchema,
   isSkillsAddSlotProps,
@@ -105,7 +105,7 @@ describe('the runtimes a catalog skill can be installed into', () => {
         { id: 'c', profile: 'work', harness: THIRD },
       ],
     };
-    const installer = skillsCatalogRuntime({ runtimes: () => runtimes as never, items: () => new Map() } as never);
+    const installer = skillsRegistryRuntime({ runtimes: () => runtimes as never, items: () => new Map() } as never);
 
     // Act
     const listed = await installer.runtimes();
