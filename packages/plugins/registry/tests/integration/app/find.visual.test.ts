@@ -1,6 +1,6 @@
 /**
  * FIND in a real browser over fake data (`fixtures/find-scene.tsx`): the real page and the stylesheet that ships.
- * Set `FY_FIND_SHOTS_DIR` to keep `find-<case>-<width>-<mode>-<rounding>.png` (390 and 1280, light and dark; Studio rounding
+ * Set `FY_FIND_SHOTS_DIR` to keep `find-<case>-<width>-<mode>-<rounding>.png` (`.jpeg` with `FY_FIND_SHOTS_TYPE=jpeg`) (390 and 1280, light and dark; Studio rounding
  * and Neumorphism, the highest).
  */
 import { afterAll, beforeAll, describe, expect, it, setDefaultTimeout } from 'bun:test';
@@ -13,6 +13,8 @@ import type { Browser } from 'playwright-core';
 setDefaultTimeout(60_000);
 const packageRoot = import.meta.dir;
 const shotsDir = process.env.FY_FIND_SHOTS_DIR ?? '';
+/** `FY_FIND_SHOTS_TYPE=jpeg` keeps small files (a test server's output is read back in pieces). */
+const shotType = process.env.FY_FIND_SHOTS_TYPE === 'jpeg' ? 'jpeg' : 'png';
 
 let browser: Browser;
 let directory = '';
@@ -101,7 +103,12 @@ describe('Find', () => {
               const shot = async (suffix = ''): Promise<void> => {
                 if (shotsDir !== '')
                   await tab.screenshot({
-                    path: join(shotsDir, `find-${kind}-${name}-${mode}-${rounding}${suffix}.png`),
+                    type: shotType,
+                    ...(shotType === 'jpeg' ? { quality: 70 } : {}),
+                    path: join(
+                      shotsDir,
+                      `find-${kind}-${name}-${mode}-${rounding}${suffix}.${shotType === 'jpeg' ? 'jpg' : 'png'}`,
+                    ),
                   });
               };
               await shot();

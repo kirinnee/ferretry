@@ -131,8 +131,8 @@ const { members } = fakeMembers({
   list: async () =>
     CASE === 'live'
       ? [
-          { daemonId: 'pub1', ownLabel: 'Studio', status: 'active' },
-          { daemonId: 'slow', ownLabel: 'Design lab', status: 'active' },
+          { daemonId: 'pub1', ownLabel: 'Studio', status: 'active' } as never,
+          { daemonId: 'slow', ownLabel: 'Design lab', status: 'active' } as never,
         ]
       : [],
   browse: async given => (given.daemonId === 'slow' ? await never : okAttempt(shared.browse)),
