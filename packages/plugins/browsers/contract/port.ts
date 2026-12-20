@@ -5,6 +5,7 @@
 import { defineEvent, definePort, type FerretId } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { BrowserPageIdSchema, type BrowserStateView, type SurfaceNameSchema } from './wire.ts';
+import type { BrowserStepField, BrowserStepKind, BrowserStepReading } from './step.ts';
 import type { BrowserElementTarget } from './wire/target.ts';
 
 export interface BrowserPageRef {
@@ -149,6 +150,8 @@ export interface BrowserLoginFacts {
   readonly verify: boolean;
   readonly login: boolean;
   readonly chooser: boolean;
+  /** What step the page is at (W1-16): read by what each box is for. Absent: not read, which a caller treats as unknown. */
+  readonly step?: BrowserStepReading;
 }
 
 /** The identity that holds a site's sign-in, several (never a silent pick) or none (the built-in `agent`). */
@@ -167,13 +170,23 @@ export type BrowserRecoveryAct =
       readonly provider: boolean;
     }
   /** Raise the Vault's input card for this sign-in on the page: a standing rule fills it, else the owner's card waits. */
-  | { readonly do: 'raise'; readonly signIn: string }
+  | {
+      readonly do: 'raise';
+      readonly signIn: string;
+      /** The boxes the step reader proved for this step (W1-16): the card asks for exactly these. Absent: the login facts' fields. */
+      readonly fields?: readonly BrowserStepField[];
+    }
   /**
    * The page needs a person (a passkey, "verify it's you"): hand it to the owner, press nothing. `because: 'authority'`:
    * the press (provider button or chooser) is one no existing approval covers for this profile and chain, so the owner
    * decides it instead.
    */
-  | { readonly do: 'hand-over'; readonly because?: 'authority' }
+  | {
+      readonly do: 'hand-over';
+      readonly because?: 'authority';
+      /** W1-16: the machine stopped at this step, and why, in a fixed sentence (never page text). Absent: a passkey or verify. */
+      readonly stop?: { readonly step: string; readonly why: string };
+    }
   | { readonly do: 'none' };
 
 /**
@@ -230,6 +243,23 @@ export interface BrowserIdentityGuide {
    * before the sign-out can never vouch for the sign-back-in. Optional: absent, nothing is forgotten (`since` still guards).
    */
   walled?(ask: { readonly page: string; readonly identity: string; readonly host: string }): Promise<void>;
+  /**
+   * The steps one recovery READ, in order (W1-16): kind and exact origin, and a consent screen's normalised lines. Never a value.
+   * Accounts turns a new order into a proposal for the owner; it never applies one. Optional: absent, nothing is kept.
+   */
+  seen?(ask: {
+    readonly ferret: string;
+    readonly identity: string;
+    readonly from: string;
+    readonly steps: readonly BrowserSeenStep[];
+  }): Promise<void>;
+}
+
+/** A step a recovery read: its kind (never `unknown`), the exact origin it was on, and a consent screen's lines. */
+export interface BrowserSeenStep {
+  readonly origin: string;
+  readonly kind: BrowserStepKind;
+  readonly asks?: readonly string[];
 }
 
 /**

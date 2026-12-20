@@ -1,3 +1,4 @@
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { VaultPort } from '@ferretry/core-vault/contract';
@@ -36,7 +37,7 @@ export default definePlugin({
   words: TOOLS_WORDS,
 
   /** The Vault opens an install's secret pointers for one child; Ferrets says which folder a calling ferret works in. */
-  needs: { vault: VaultPort, ferrets: FerretsPort },
+  needs: { vault: VaultPort, ferrets: FerretsPort, asks: AsksPortV2 },
 
   /** Projects: a tool installs into one. Optional, so a machine without it boots and says why an add cannot be done. */
   uses: { projects: ProjectsPort },
@@ -97,6 +98,18 @@ export default definePlugin({
           none: "the tool's output with every secret the Vault holds masked, or a refusal sentence; never a value",
         },
       }),
+      // A ferret asks, on its own credential: it raises ONE ask for the owner and installs nothing. The owner's answer (Asks' own passkey-guarded
+      // route) is what installs, so a ferret cannot widen what it can run by asking. The project is the folder the ferret works in.
+      route('POST /v1/tools/need', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: audit('fleet.configured:tool-need'),
+        guard: TEXT,
+        naturallyIdempotent:
+          'a repeat of a request while its ask is open answers that ask and raises no second one; nothing is installed by asking',
+      }),
       route('POST /v1/tools/use', {
         minimum: 'operator',
         caller: 'person',
@@ -146,6 +159,14 @@ export default definePlugin({
           },
         ],
         options: [],
+      }),
+      verb('tool need', {
+        summary: 'ask the owner for a tool this project does not have (the owner allows it; a ferret asks)',
+        args: [{ name: 'tool', help: 'the name of a tool already added on this machine' }],
+        options: [
+          { flag: '--why <reason>', help: 'one line: why this ferret needs it', required: true },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
       }),
       verb('tool ls', {
         summary: 'the tools added, and every install of them',
