@@ -21,3 +21,11 @@ describe('Copilot tail: the row contract', () => {
     expect<unknown>(new Set(out.records.map(record => JSON.stringify(record.source))).size).toBe(1);
   });
 });
+
+describe('Copilot tail: a send proof comes with its record', () => {
+  it('the user event gives its own id as the proof, beside its own record', () => {
+    const out = readPlaced(bytesOf(event('e1', 'user.message', { content: 'hi' })));
+    expect<unknown>(out.proofs).toEqual([{ key: 'e1', recordId: 'e1', via: 'transcript' }]);
+    expect(out.records.map(record => record.recordId)).toEqual(['e1']);
+  });
+});

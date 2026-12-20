@@ -100,3 +100,25 @@ describe('Codex rollout: the row contract', () => {
     expect<unknown>([out.registers, out.proofs]).toEqual([[], []]);
   });
 });
+
+describe('Codex rollout: a send proof comes with its record (the runtime stamps `sent` from the same batch)', () => {
+  it('a completed item, an older user event and a turn-id proof each give their proof beside their own record', () => {
+    const out = read(
+      bytesOf(
+        event('item_completed', {
+          turn_id: 'turn-a',
+          item: {
+            type: 'UserMessage',
+            id: 'u1',
+            client_id: 'c1',
+            content: [{ type: 'text', text: 'hi', text_elements: [] }],
+          },
+        }),
+        event('task_started', { turn_id: 'turn-b' }),
+        event('user_message', { message: 'older form' }),
+      ),
+    );
+    expect(out.proofs.length).toBeGreaterThan(1);
+    for (const proof of out.proofs) expect(out.records.some(record => record.recordId === proof.recordId)).toBe(true);
+  });
+});

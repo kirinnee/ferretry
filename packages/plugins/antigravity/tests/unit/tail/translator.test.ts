@@ -257,3 +257,11 @@ describe('the Antigravity tail: a turn that stopped with an error says so', () =
     expect<unknown>(ended('cancelled').records.map(record => record.kind)).toEqual(['turn']);
   });
 });
+
+describe('the Antigravity tail: a send proof comes with its record', () => {
+  it('the prompt leaving gives its proof (keyed by the request id) beside the user record in the same batch', () => {
+    const out = protocol([{ t: 'prompt-sent', requestId: '5', text: 'hello', at: AT }]);
+    expect<unknown>(out.proofs).toEqual([{ key: '5', recordId: 'agy:prompt:5', via: 'protocol-echo' }]);
+    expect(out.records.some(record => record.recordId === 'agy:prompt:5')).toBe(true);
+  });
+});

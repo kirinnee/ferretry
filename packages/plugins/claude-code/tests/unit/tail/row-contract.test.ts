@@ -132,3 +132,29 @@ describe('Claude transcript: the row contract', () => {
     expect<unknown>(out.proofs).toEqual([]);
   });
 });
+
+describe('Claude transcript: a send proof comes with its record (the runtime stamps `sent` from the same batch)', () => {
+  it('a typed message, a channel message and a drained queued prompt each give their proof beside their own record', () => {
+    const out = read(
+      bytesOf(
+        line('user', { uuid: 'u1', message: { content: 'typed' } }),
+        line('user', {
+          uuid: 'u2',
+          origin: { kind: 'channel', server: 'ferretry' },
+          message: { content: '<channel source="ferretry" send_id="s-9">\nvia channel\n</channel>' },
+        }),
+        line('attachment', {
+          uuid: 'q1',
+          attachment: { type: 'queued_command', commandMode: 'prompt', origin: { kind: 'human' }, prompt: 'queued' },
+        }),
+      ),
+    );
+    expect<unknown>(out.proofs.map(proof => [proof.key, out.records.some(r => r.recordId === proof.recordId)])).toEqual(
+      [
+        ['u1', true],
+        ['s-9', true],
+        ['q1', true],
+      ],
+    );
+  });
+});
