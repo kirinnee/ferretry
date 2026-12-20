@@ -2,6 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { BusPayload, BusResult } from '@ferretry/kernel/contract/bus';
 import {
+  MASK_CUT_BYTES,
+  MASK_CUT_REFUSED,
   MASK_REPROBE_MS,
   MASK_REQUEST_BYTES,
   MASKS_MISSING,
@@ -66,23 +68,26 @@ describe('the Tail host masker', () => {
     expect(asked.map(request => request.texts.length)).toEqual([2, 1]);
   });
 
-  test('a text too large for one request is held, not sent: nothing is masked and nothing is logged', async () => {
+  test('a text too large for one request is never sent whole: a prefix that fits is (more in the cut tests below)', async () => {
     const { supply, asked } = daemon();
     const oak = supply.forFerret('oak');
-    expect(await oak.prepare(['x'.repeat(MASK_REQUEST_BYTES + 1)])).toBe(false);
-    expect(asked).toEqual([]);
+    expect(await oak.prepare(['x'.repeat(MASK_REQUEST_BYTES + 1)])).toBe(true);
+    expect(asked).toHaveLength(1);
+    expect(asked[0]?.texts[0]?.length).toBeLessThan(MASK_REQUEST_BYTES);
   });
 
   test('a batch is measured as it is SENT: many quotes are over the limit where their raw bytes are not', async () => {
     const { supply, asked } = daemon();
     const oak = supply.forFerret('oak');
     const quotes = '"'.repeat(MASK_REQUEST_BYTES / 2 + 10); // each quote is two bytes on the wire
-    expect(await oak.prepare([quotes])).toBe(false);
+    expect(await oak.prepare([quotes])).toBe(true);
+    expect(oak.cutLength?.(quotes)).toBe(quotes.length);
+    asked.length = 0;
     expect(await oak.prepare(['"'.repeat(MASK_REQUEST_BYTES / 4), '"'.repeat(MASK_REQUEST_BYTES / 4 - 1)])).toBe(true);
     expect(asked.map(request => request.texts.length)).toEqual([1, 1]);
   });
 
-  test('a request the daemon calls too large is halved and asked again; one text that is too large alone fails closed', async () => {
+  test('a request the daemon calls too large is halved and asked again; one text that is too large alone is stored as a fixed sentence', async () => {
     const asked: number[] = [];
     let limit = 2;
     const transport: MaskTransport = {
@@ -97,7 +102,8 @@ describe('the Tail host masker', () => {
     expect(asked).toEqual([5, 3, 2, 1, 2]);
     expect(oak.mask('e')).toBe('e');
     limit = 0;
-    expect(await oak.prepare(['a'])).toBe(false);
+    expect(await oak.prepare(['a'])).toBe(true); // nothing short enough is left: a fixed sentence, and the tail goes on
+    expect(oak.mask('a')).toBe(MASK_CUT_REFUSED);
   });
 
   test('a daemon that does not answer, answers no or answers wrongly makes the masks unavailable', async () => {
@@ -192,5 +198,89 @@ describe('the masks are asked for again while they are unavailable', () => {
     await time.advance(MASK_REPROBE_MS * 3);
     await turns();
     expect(asked).toHaveLength(before + 1);
+  });
+});
+
+describe('a text too large to mask whole never stops a tail (review of part 2)', () => {
+  const big = (secretAt = -1): string => {
+    const head = 'a'.repeat(secretAt < 0 ? MASK_REQUEST_BYTES * 2 : secretAt);
+    return secretAt < 0 ? head : `${head}${SECRET}${'b'.repeat(MASK_REQUEST_BYTES * 2)}`;
+  };
+
+  test('a text over the limit is masked by a prefix that fits, from its PARTIAL only, and is marked as cut', async () => {
+    const { supply, asked } = daemon();
+    const oak = supply.forFerret('oak');
+    const text = big();
+    expect(await oak.prepare([text, 'small'])).toBe(true);
+    const sent = asked.flatMap(request => request.texts);
+    expect(sent.some(item => item.length > MASK_CUT_BYTES)).toBe(false);
+    const shown = oak.mask(text);
+    expect(shown.length).toBeGreaterThan(1000);
+    expect(shown.length).toBeLessThan(MASK_CUT_BYTES);
+    expect(text.startsWith(shown)).toBe(true);
+    expect(oak.cutLength?.(text)).toBe(text.length);
+    expect(oak.cutLength?.('small')).toBeUndefined();
+    expect(oak.mask('small')).toBe('small');
+  });
+
+  test('a secret that straddles the cut is not in what is shown, whole or in its first half', async () => {
+    const { supply } = daemon();
+    const oak = supply.forFerret('oak');
+    const text = big(MASK_CUT_BYTES - 4 - 10);
+    expect(await oak.prepare([text])).toBe(true);
+    const shown = oak.mask(text);
+    expect(shown).not.toContain(SECRET);
+    expect(shown).not.toContain('sk-live');
+    expect(shown).not.toContain('[MASKED]'.slice(0, 3) + 'x');
+  });
+
+  test('an answer the daemon calls too-large for one text is retried on a shorter prefix, and a text nothing fits says so in a fixed sentence', async () => {
+    const asked: number[] = [];
+    let limit = 3_000;
+    const transport: MaskTransport = {
+      ask: async (_ferret, texts) => {
+        asked.push(texts[0]?.length ?? 0);
+        if (texts.some(item => item.length > limit))
+          return { ok: false, error: { code: 'too-large', sentence: 'too large' } };
+        return {
+          ok: true,
+          value: { masked: texts, partial: texts.map(item => item.slice(0, Math.max(0, item.length - 11))) },
+        };
+      },
+    };
+    const oak = createMaskSupply({ transport, clock: fixedClock() }).forFerret('oak');
+    const text = 'c'.repeat(10_000);
+    expect(await oak.prepare([text])).toBe(true);
+    expect(oak.cutLength?.(text)).toBe(10_000);
+    expect(oak.mask(text).length).toBeLessThanOrEqual(3_000);
+    expect(oak.mask(text).length).toBeGreaterThan(0);
+    limit = 0;
+    expect(await oak.prepare([text])).toBe(true);
+    expect(oak.mask(text)).toBe(MASK_CUT_REFUSED);
+    expect(oak.cutLength?.(text)).toBe(10_000);
+  });
+
+  test('an empty partial leaves the fixed sentence and none of the original; a daemon that does not answer still keeps the place', async () => {
+    const { supply, state } = daemon();
+    const oak = supply.forFerret('oak');
+    const text = 'secretish '.repeat(MASK_REQUEST_BYTES / 5);
+    state.lie = undefined;
+    const quiet = createMaskSupply({
+      transport: { ask: async (_f, texts) => ({ ok: true, value: { masked: texts, partial: texts.map(() => '') } }) },
+      clock: fixedClock(),
+    }).forFerret('oak');
+    expect(await quiet.prepare([text])).toBe(true);
+    expect(quiet.mask(text)).toBe(MASK_CUT_REFUSED);
+    state.down = true;
+    expect(await oak.prepare([text])).toBe(false);
+  });
+
+  test('done() lets go of the last ingest: nothing it asked about is kept', async () => {
+    const { supply } = daemon();
+    const oak = supply.forFerret('oak');
+    expect(await oak.prepare(['kept for one ingest'])).toBe(true);
+    expect(oak.mask('kept for one ingest')).toBe('kept for one ingest');
+    oak.done?.();
+    expect(oak.mask('kept for one ingest')).toBe(MASKS_MISSING);
   });
 });
