@@ -19,17 +19,16 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
   '@ferretry/plugin-warden',
   '@ferretry/plugin-voice',
 ]);
-const CONTRACT_EXTERNALS = new Set(['zod']);
-const MANIFEST_EXTERNALS = new Set(['zod']);
+const ZOD_ONLY = new Set(['zod']);
 
 /** Why an edge is refused, or undefined when it is allowed. Pure; the planted-violation tests drive it. */
 export function refusal(edge: ImportEdge): string | undefined {
   const from = edge.fromArea;
   if (from === 'generated') return undefined;
   if (edge.external !== undefined) {
-    if ((from === 'contract' || from === 'kernel-contract') && !CONTRACT_EXTERNALS.has(edge.external))
+    if ((from === 'contract' || from === 'kernel-contract') && !ZOD_ONLY.has(edge.external))
       return `a contract imports only zod, @ferretry/std, @ferretry/kernel/contract and contracts, not ${edge.external}`;
-    if (from === 'manifest' && !MANIFEST_EXTERNALS.has(edge.external))
+    if (from === 'manifest' && !ZOD_ONLY.has(edge.external))
       return `a manifest imports only the kernel SDK, the kernel contract and contracts, not ${edge.external}`;
     return undefined;
   }
@@ -283,10 +282,8 @@ export function refusal(edge: ImportEdge): string | undefined {
   if (isMoveRelayFixtureImport(edge)) return undefined;
   if (copilotDeliveryExemption(edge)) return undefined; // the eleventh exemption, named in its own file
   if (kiroLoginExemption(edge) || acpSeamExemption(edge)) return undefined; // Kiro's launch SIT login; the fy acp slim root's seam
-  if (mcpCodexRealExemption(edge)) return undefined; // MCP’s real-Codex proof
-  if (boardPerfExemption(edge)) return undefined; // Board's perf tests boot Asks' real daemon half, named in its own file
-  if (wardenMoveApprovalExemption(edge)) return undefined; // One real Asks/Warden approval-race integration test
-  if (streamingRealRedactionExemption(edge)) return undefined; // Live replies' real-redaction test, named in its own file
+  if (mcpCodexRealExemption(edge) || boardPerfExemption(edge)) return undefined; // MCP’s real-Codex proof; Board's perf tests boot Asks' real half
+  if (wardenMoveApprovalExemption(edge) || streamingRealRedactionExemption(edge)) return undefined; // Asks/Warden approval race; live replies' redaction
   // Another package.
   switch (to) {
     case 'kernel-contract':

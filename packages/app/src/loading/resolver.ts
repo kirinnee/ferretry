@@ -54,6 +54,8 @@ export interface HalfBytesCache {
 export interface ResolverPorts {
   /** The client-half hash of each half compiled into this app, by plugin id (`SurfaceEntry.clientHash`). */
   readonly bundled: ReadonlyMap<string, string>;
+  /** Versions whose manifests the signed app knows. Absent means no compiled capability bridge is available. */
+  readonly versions?: ReadonlyMap<string, string>;
   /** Every plugin id this app ships, with or without a client half. */
   readonly shipped: ReadonlySet<string>;
   readonly isSecurityPath: (id: string) => boolean;
@@ -70,7 +72,10 @@ export const MAX_HALF_BYTES = 8 * 1024 * 1024;
 /** The one address a half's bytes may be fetched from: the list's own url must be exactly this, so it cannot name another plugin's. */
 const clientHalfUrl = (id: string, hash: string): string => `/v1/plugins/${id}/client/${hash}.js`;
 
-const UPDATE_APP = 'This daemon runs a version of this plugin that this app does not have. Update the app.';
+const updateApp = (entry: PluginListEntry): Resolution => ({
+  kind: 'update-app',
+  why: `This app does not know ${entry.id} ${entry.version}. Update the app.`,
+});
 
 /** The text of a half, or `undefined` for bytes that are not UTF-8 (a half is one JavaScript file). */
 function textOf(bytes: Uint8Array): string | undefined {
@@ -89,9 +94,10 @@ export async function resolveEntry(entry: PluginListEntry, ports: ResolverPorts)
   const client = entry.client;
   if (client === undefined) return { kind: 'no-client' };
   if (ports.bundled.get(entry.id) === client.hash) return { kind: 'bundled', hash: client.hash };
-  // From here the half is not the app's own. A security-path plugin, and a built-in whose bytes the daemon does not serve,
-  // are never fetched: the app is what must change.
-  if (ports.isSecurityPath(entry.id) || entry.origin === 'in-tree') return { kind: 'update-app', why: UPDATE_APP };
+  // A frame's description never grants authority. A built-in half can use only the manifest/version the signed app
+  // already knows; an unknown version waits for an app update until signed capability descriptors are implemented.
+  if (ports.isSecurityPath(entry.id) || (entry.origin === 'in-tree' && ports.versions?.get(entry.id) !== entry.version))
+    return updateApp(entry);
   if (client.url !== clientHalfUrl(entry.id, client.hash))
     return { kind: 'failed', why: 'The daemon listed an address for this half that is not its own.' };
 

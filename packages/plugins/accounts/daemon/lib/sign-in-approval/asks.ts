@@ -28,6 +28,7 @@ import { DeviceCodeIdSchema } from '../../../contract/wire.ts';
 import type { JustInTimeAsksPort, JustInTimeCard } from '../just-in-time/service.ts';
 import type { PhoneApprovalAsksPort, PhoneApprovalCard, PhoneApprovalClose } from '../phone-approval/ports.ts';
 import type { RecipeAgendaPort } from '../secrets/login-recipes.ts';
+import type { SignInStopAskCard, SignInStopAsksPort } from '../sign-in-stop/service.ts';
 import { TASK_PLAN_RESTART_NOTE, type TaskPlanAgendaPort, type TaskPlanCard } from '../task-plans/service.ts';
 
 /** One raise: the daemon's words only; the ferret this ask is about, so its sitrep shows it. */
@@ -390,6 +391,51 @@ export class PhoneApprovalAsksAdapter implements PhoneApprovalAsksPort {
    */
   async sweep(held: (approvalId: string) => boolean): Promise<void> {
     await this.base.sweep(PHONE_APPROVAL_KEY_PREFIX, ['notice'], held, PHONE_CLOSE['source-gone']);
+  }
+}
+
+/** The key every stopped-sign-in ask is raised under (W1-17), so a restart can find the ones nobody can answer any more. */
+const STOP_KEY_PREFIX = 'accounts.sign-in-stop:';
+
+/** A stopped sign-in's ask (W1-17): one task per stop; the daemon's own words, never the page's. */
+export class SignInStopAsksAdapter implements SignInStopAsksPort {
+  constructor(
+    private readonly asks: SignInApprovalAsks,
+    private readonly reads: Pick<AsksApiV2, 'find' | 'show'>,
+  ) {}
+
+  async raise(ferret: string, card: SignInStopAskCard): Promise<Raised> {
+    return await this.asks.raise(ferret, {
+      key: signInApprovalKey({ kind: 'sign-in-stop', stop: card.id }),
+      kind: 'task',
+      subject: card.subject,
+      context: card.context,
+      howToResolve: card.howToResolve,
+    });
+  }
+
+  async close(id: string, reason: CloseReason, note: string): Promise<void> {
+    await this.asks.close(id, reason, note);
+  }
+
+  async openStops(): Promise<readonly { readonly id: string }[]> {
+    const found: { id: string }[] = [];
+    let cursor: string | undefined;
+    for (let pages = 0; pages < MAX_OPEN_NOTICE_PAGES; pages += 1) {
+      const page = await this.reads.find({
+        type: ['task'],
+        state: ['open'],
+        limit: 200,
+        ...(cursor === undefined ? {} : { cursor }),
+      });
+      for (const row of page.rows) {
+        const full = await this.reads.show(row.id);
+        if (full?.raiseKey?.startsWith(STOP_KEY_PREFIX) === true) found.push({ id: full.id });
+      }
+      if (page.next === null) break;
+      cursor = page.next;
+    }
+    return found;
   }
 }
 

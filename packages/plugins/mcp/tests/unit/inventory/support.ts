@@ -148,6 +148,7 @@ export function inventoryWorld(files?: Map<string, unknown>): InventoryWorld {
   const built = { documents, connections: [] as McpOAuthConnection[] } as InventoryWorld;
   return Object.assign(built, {
     deps: {
+      definitionKey: new Uint8Array(32).fill(1),
       accounts: async () => ACCOUNTS,
       components: async () => COMPONENTS,
       folders: knownFolders(FOLDERS),

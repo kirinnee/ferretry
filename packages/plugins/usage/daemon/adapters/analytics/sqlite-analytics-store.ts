@@ -6,8 +6,11 @@ import {
 import type { SqliteHandle } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 import { InstantSchema } from '../../../contract/common.ts';
+import { normalizeAnalyticsTokens } from '../../../contract/analytics-token-schema.ts';
 import {
   ANALYTICS_INDEX_SCHEMA_VERSION,
+  ANALYTICS_UPGRADABLE_FROM_VERSION,
+  CARRIED_SIGNATURE_PREFIX,
   type AnalyticsIndexStore,
   type AnalyticsIngestedMarker,
   type AnalyticsStoredSession,
@@ -24,6 +27,11 @@ import type {
 } from '../../../contract/index.ts';
 import type { AnalyticsPricingUnknownReason, AnalyticsUsagePricingSnapshot } from '../../lib/analytics/pricing.ts';
 import type { AnalyticsUsageRefusal } from '../../lib/analytics/turn-fold.ts';
+import {
+  ANALYTICS_VERSION_TABLE,
+  readAnalyticsIndexVersion,
+  writeAnalyticsIndexVersion,
+} from './sqlite-analytics-version.ts';
 import { applyAnalyticsWrites, COLUMNS } from './sqlite-analytics-statements.ts';
 
 /** The only denomination a stored snapshot's amounts can be in; see `pricingProvenanceFromRow`. */
@@ -371,7 +379,8 @@ class SqliteAnalyticsStore implements AnalyticsIndexStore {
 function tableNames(database: SqliteHandle): readonly string[] {
   return database
     .query<{ name: string }>(
-      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' ORDER BY name",
+      "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> ? ORDER BY name",
+      [ANALYTICS_VERSION_TABLE],
     )
     .map(row => row.name);
 }
@@ -471,7 +480,7 @@ function configure(database: SqliteHandle): void {
  * still discarded by `decideAnalyticsIndexSchema`.
  */
 function addPurposeColumn(database: SqliteHandle): void {
-  const found = database.query<{ user_version: number }>('PRAGMA user_version')[0]?.user_version ?? 0;
+  const found = readAnalyticsIndexVersion(database);
   const withoutPurpose = COLUMNS.filter(column => column !== 'purpose');
   if (
     found === ANALYTICS_INDEX_SCHEMA_VERSION &&
@@ -481,15 +490,88 @@ function addPurposeColumn(database: SqliteHandle): void {
 }
 
 /**
+ * A schema-4 index is CARRIED to 5, not dropped: its rows are the only record of what those sessions cost once a
+ * transcript is gone, and dropping them turned a priced session into an unpriced one with no way back.
+ *
+ * Schema 4 and 5 have the same columns; only the meaning of `input_tokens` moved (schema 4 priced input as gross of
+ * cache, schema 5 holds it uncached). So each row keeps its cost, its cache and output counts, and:
+ *  - with no cache counts, input and total mean the same under both meanings and stay as stored;
+ *  - with cache counts, the stored harness establishes the old convention: Codex/Copilot input was gross,
+ *    Claude/OpenCode input was uncached. Only unmeasured harnesses become unknown;
+ *  - the signature is prefixed ({@link CARRIED_SIGNATURE_PREFIX}), so the next pass folds the session again and replaces
+ *    the carried row only when that fold succeeds.
+ * One transaction with the version bump, and idempotent, so a crash part-way leaves a schema-4 file that carries again.
+ */
+function carryFromSchema4(database: SqliteHandle): void {
+  const found = readAnalyticsIndexVersion(database);
+  if (found !== ANALYTICS_UPGRADABLE_FROM_VERSION || !sameNames(tableNames(database), EXPECTED_TABLES)) return;
+  const names = columnNames(database, 'analytics_sessions');
+  const lacksPurpose = sameNames(
+    names,
+    COLUMNS.filter(column => column !== 'purpose'),
+  );
+  if (!lacksPurpose && !sameNames(names, COLUMNS)) return;
+  database.transaction(() => {
+    if (lacksPurpose) database.run('ALTER TABLE analytics_sessions ADD COLUMN purpose TEXT');
+    let after = '';
+    while (true) {
+      const rows = database.query<
+        Pick<
+          SessionRow,
+          | 'id'
+          | 'harness'
+          | 'tokens'
+          | 'input_tokens'
+          | 'output_tokens'
+          | 'cached_input_tokens'
+          | 'cache_write_input_tokens'
+        >
+      >(
+        `SELECT id, harness, tokens, input_tokens, output_tokens, cached_input_tokens, cache_write_input_tokens
+       FROM analytics_sessions WHERE id > ? ORDER BY id LIMIT 256`,
+        [after],
+      );
+      if (rows.length === 0) break;
+      for (const row of rows) {
+        const normalized = normalizeAnalyticsTokens(
+          {
+            harness: row.harness,
+            tokens: row.tokens,
+            inputTokens: row.input_tokens,
+            outputTokens: row.output_tokens,
+            cachedInputTokens: row.cached_input_tokens,
+            cacheWriteInputTokens: row.cache_write_input_tokens,
+          },
+          found,
+        );
+        database.run('UPDATE analytics_sessions SET input_tokens = ?, tokens = ? WHERE id = ?', [
+          normalized.inputTokens,
+          normalized.tokens,
+          row.id,
+        ]);
+      }
+      after = rows.at(-1)!.id;
+    }
+    database.run(
+      `UPDATE analytics_sessions SET
+         signature = CASE WHEN signature LIKE ? THEN signature ELSE ? || signature END`,
+      [`${CARRIED_SIGNATURE_PREFIX}%`, CARRIED_SIGNATURE_PREFIX],
+    );
+    writeAnalyticsIndexVersion(database, ANALYTICS_INDEX_SCHEMA_VERSION);
+  });
+}
+
+/**
  * Opens the insights index on the kernel's handle: keeps it when its version and columns are this build's, otherwise
  * drops the tables and starts again. `rebuildRequired` says so, so the daemon owes a full pass rather than an
  * incremental one (a table that merely holds no finished ferret yet is not the same thing).
  */
 export function openAnalyticsIndexStore(database: SqliteHandle): OpenedAnalyticsIndexStore {
+  carryFromSchema4(database);
   const hasTables = tableNames(database).length > 0;
   addPurposeColumn(database);
   const decision = decideAnalyticsIndexSchema({
-    foundVersion: database.query<{ user_version: number }>('PRAGMA user_version')[0]?.user_version ?? 0,
+    foundVersion: readAnalyticsIndexVersion(database),
     hasTables,
     hasExpectedShape:
       sameNames(tableNames(database), EXPECTED_TABLES) &&
@@ -499,6 +581,6 @@ export function openAnalyticsIndexStore(database: SqliteHandle): OpenedAnalytics
     for (const table of tableNames(database)) database.run(`DROP TABLE IF EXISTS "${table.replaceAll('"', '""')}"`);
   }
   configure(database);
-  database.run(`PRAGMA user_version = ${String(ANALYTICS_INDEX_SCHEMA_VERSION)}`);
+  writeAnalyticsIndexVersion(database, ANALYTICS_INDEX_SCHEMA_VERSION);
   return { store: new SqliteAnalyticsStore(database), rebuildRequired: decision !== 'use' };
 }
