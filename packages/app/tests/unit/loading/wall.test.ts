@@ -3,7 +3,14 @@ import { DaemonWall, type FetchedPluginPort, type FrameHandlers } from '../../..
 import type { ToFrame } from '../../../src/loading/wall-wire.ts';
 
 interface Seen {
-  readonly sent: { pluginId: string; method: string; path: string; query?: unknown; body?: unknown }[];
+  readonly sent: {
+    pluginId: string;
+    method: string;
+    path: string;
+    query?: unknown;
+    body?: unknown;
+    signal?: AbortSignal;
+  }[];
   readonly listening: string[];
   readonly stopped: string[];
 }
@@ -45,13 +52,71 @@ const handlers = (log: string[] = []): FrameHandlers => ({
 const settle = () => new Promise(resolve => setTimeout(resolve, 0));
 
 describe('a frame gate', () => {
+  test('caller headers are filtered by the parent; quiet reads retain their flag', async () => {
+    const a = portFor('A');
+    const gate = new DaemonWall('d', a.port).open('hello', () => undefined, handlers());
+    gate.receive({
+      kind: 'request',
+      id: 1,
+      method: 'GET',
+      path: '/v1/hello/time',
+      quiet: true,
+      headers: { 'x-fy-request-id': 'example-id', 'x-fy-agenda-channel': '2', range: 'bytes=1-2', ignored: 'drop' },
+    });
+    gate.receive({
+      kind: 'request',
+      id: 2,
+      method: 'GET',
+      path: '/v1/hello/time',
+      headers: { 'x-fy-agenda-channel': '3', range: 'invalid' },
+    });
+    await settle();
+    expect(a.seen.sent[0]).toMatchObject({
+      headers: { 'x-fy-request-id': 'example-id', 'x-fy-agenda-channel': '2', range: 'bytes=1-2' },
+      quiet: true,
+    });
+    expect(a.seen.sent[0]).not.toHaveProperty('headers.ignored');
+    expect(a.seen.sent[1]).not.toHaveProperty('headers');
+    gate.close();
+  });
+
+  test('cancel and frame teardown abort only their own outstanding requests', async () => {
+    const signals: AbortSignal[] = [];
+    const releases: (() => void)[] = [];
+    const port: FetchedPluginPort = {
+      request: async (_plugin, input) => {
+        signals.push(input.signal as AbortSignal);
+        await new Promise<void>(resolve => releases.push(resolve));
+        return { status: 200, body: null };
+      },
+      listen: () => () => undefined,
+    };
+    const sent: ToFrame[] = [];
+    const first = new DaemonWall('a', port).open('hello', message => sent.push(message), handlers());
+    const second = new DaemonWall('b', port).open('hello', () => undefined, handlers());
+    first.receive({ kind: 'request', id: 1, method: 'GET', path: '/v1/hello/time' });
+    second.receive({ kind: 'request', id: 1, method: 'GET', path: '/v1/hello/time' });
+    first.receive({ kind: 'cancel', id: 99 });
+    expect(signals.map(signal => signal.aborted)).toEqual([false, false]);
+    first.receive({ kind: 'cancel', id: 1 });
+    expect(signals.map(signal => signal.aborted)).toEqual([true, false]);
+    first.close();
+    second.close();
+    expect(signals.map(signal => signal.aborted)).toEqual([true, true]);
+    for (const release of releases) release();
+    await settle();
+    expect(sent).toEqual([]);
+  });
+
   test("a request under the plugin's own prefix goes to ITS daemon's port and the answer comes back by id", async () => {
     const a = portFor('A');
     const sent: ToFrame[] = [];
     const gate = new DaemonWall('daemon-a', a.port).open('hello', m => sent.push(m), handlers());
     gate.receive({ kind: 'request', id: 7, method: 'GET', path: '/v1/hello/time', query: { x: '1' } });
     await settle();
-    expect(a.seen.sent).toEqual([{ pluginId: 'hello', method: 'GET', path: '/v1/hello/time', query: { x: '1' } }]);
+    expect(a.seen.sent).toEqual([
+      { pluginId: 'hello', method: 'GET', path: '/v1/hello/time', query: { x: '1' }, signal: expect.any(AbortSignal) },
+    ]);
     expect(sent).toEqual([{ kind: 'response', id: 7, status: 200, body: { ok: 'A' } }]);
   });
 
