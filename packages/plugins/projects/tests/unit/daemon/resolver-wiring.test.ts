@@ -179,7 +179,6 @@ describe('a project set up before the records held every clone', () => {
       }),
     ).toBe(0);
     const broken = {
-      home: async () => '/home/owner',
       browser: {
         home: async () => {
           throw new Error('disk gone');
@@ -259,6 +258,7 @@ describe('one owner for a repository, whatever its checkouts', () => {
       canonical: async (): Promise<string> => {
         throw new Error('gone');
       },
+      home: folders.home,
       gitCommonDirectory: folders.gitCommonDirectory,
     };
     expect(await folderClash([owner], other.id, broken, '/srv/zinc')).toBeUndefined();

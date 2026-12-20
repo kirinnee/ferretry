@@ -11,7 +11,7 @@ const checkoutsOf = (repo: Pick<ProjectRepo, 'path' | 'checkoutPaths'>): readonl
 ];
 
 /** The entries of `saved` first, then the ones of `found` that are new, cut at the cap, then sorted: a saved entry is never evicted. */
-const admitted = (saved: readonly string[], found: readonly string[]): readonly string[] =>
+const admitted = (saved: readonly string[], found: readonly string[]): string[] =>
   sorted([...new Set([...saved, ...found])].slice(0, MAX_CHECKOUT_PATHS));
 
 /**

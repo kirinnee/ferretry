@@ -292,7 +292,7 @@ export const addExtraRoute =
   (
     registry: ProjectRegistry,
     listChanged: (id: ProjectId) => void = () => undefined,
-    folders?: Pick<ProjectFolders, 'canonical' | 'gitCommonDirectory'>,
+    folders?: Pick<ProjectFolders, 'canonical' | 'gitCommonDirectory' | 'home'>,
   ): RouteHandler =>
   async call => {
     const id = projectId(call.params.get('id'));
