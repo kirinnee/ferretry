@@ -611,3 +611,41 @@ describe('a read belongs to one activation', () => {
     expect((await list.status()).state).toBe('reading');
   });
 });
+
+describe('the kept rows are read from disk once, however many ask at the same moment', () => {
+  test('status() and page() at once on a kept list make no full read', async () => {
+    // Arrange
+    const h = harness();
+    readBefore(h, { checkedAt: NOW - 60_000 });
+    let loads = 0;
+    const load = h.deps.cache.load;
+    h.deps.cache.load = async () => {
+      loads += 1;
+      await new Promise(resolve => setTimeout(resolve, 5));
+      return await load();
+    };
+    const list = new McpRegistryList(h.deps);
+
+    // Act
+    const [status, page] = await Promise.all([list.status(), list.page(undefined, signal)]);
+
+    // Assert
+    expect(h.urls).toEqual([]);
+    expect(loads).toBe(1);
+    expect([status.state, status.rows, names(page.entries)]).toEqual(['on', 2, ['a/one', 'a/two']]);
+  });
+
+  test('page() then status() at once the other way round reads the list from disk once as well', async () => {
+    // Arrange
+    const h = harness();
+    readBefore(h, { checkedAt: NOW - 60_000 });
+    const list = new McpRegistryList(h.deps);
+
+    // Act
+    const [page, status] = await Promise.all([list.page(undefined, signal), list.status()]);
+
+    // Assert
+    expect(h.urls).toEqual([]);
+    expect([page.entries.length, status.state]).toEqual([2, 'on']);
+  });
+});
