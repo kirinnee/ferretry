@@ -41,7 +41,10 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
   it holds back. Nothing in it is estimated: a figure the daemon did not measure is a dash whose reason is on screen.
 - `GET /v1/ferrets/:ferretId/pack/events?limit=` (`operator`, default 50, at most 200) is the Pack view's state-changes
   log, newest first, with `total` so the app can say how many a limit left out. It holds names, state words and PR
-  numbers, never a ferret's own words. A PR line is dated by the ferret's last state change: the board keeps no PR history.
+  numbers, never a ferret's own words. Every event is dated by ITS OWN source: a ferret's birth, end and prompt by the
+  Ferrets record's times, a PR's opening and merge by the times GitHub gave the board's PR cache (`openedAt`, `mergedAt` on
+  the row's `pr`). What has no time of its own — a failing check, a question waiting on you, a PR whose opening time was never
+  cached — is `status` ("Right now"): a present-tense line with no time, never an event dated by another clock.
 - Switching the machine off makes every `fy new` refuse `pack_off` at once; ferrets already running keep
   their instruction until their next launch. The sub-ferret **limits** hold either way.
 

@@ -79,6 +79,9 @@ export const PackRowSchema = z.strictObject({
       state: z.enum(['unknown', 'open', 'closed', 'merged']),
       draft: z.boolean(),
       checks: z.enum(['none', 'pending', 'passing', 'failing']),
+      /** When GitHub says it was opened, and merged, as the board's PR cache holds them; absent when the cache has no such time. */
+      openedAt: InstantSchema.optional(),
+      mergedAt: InstantSchema.optional(),
     })
     .optional(),
   /** The newest line a plugin added to its sitrep, cut to one line. */
@@ -127,7 +130,7 @@ export const PackTableSchema = z.strictObject({
 export type PackTable = z.infer<typeof PackTableSchema>;
 
 /** What happened in a pack, in the words of the State changes log. */
-export const PACK_EVENT_KINDS = ['started', 'ended', 'asked', 'pr-opened', 'ci-failed', 'merged', 'idle'] as const;
+export const PACK_EVENT_KINDS = ['started', 'ended', 'pr-opened', 'merged', 'idle'] as const;
 export const PackEventKindSchema = z.enum(PACK_EVENT_KINDS);
 export type PackEventKind = z.infer<typeof PackEventKindSchema>;
 
@@ -145,15 +148,36 @@ export const PackEventSchema = z.strictObject({
 });
 export type PackEvent = z.infer<typeof PackEventSchema>;
 
+/** What is true of a ferret right now but has no time of its own to date it by (see {@link PackEventsSchema}). */
+export const PACK_STATUS_KINDS = ['asked', 'ci-failing', 'pr-open', 'pr-merged'] as const;
+export const PackStatusKindSchema = z.enum(PACK_STATUS_KINDS);
+export type PackStatusKind = z.infer<typeof PackStatusKindSchema>;
+/** The most current-status lines one read returns. */
+export const PACK_STATUS_MAX = 50;
+
+export const PackStatusSchema = z.strictObject({
+  ferret: z.string().min(1),
+  kind: PackStatusKindSchema,
+  /** A short sentence in the present tense: names and numbers only. */
+  text: z.string().min(1),
+});
+export type PackStatus = z.infer<typeof PackStatusSchema>;
+
 /**
- * `GET /v1/ferrets/:ferretId/pack/events?limit=` — the pack's state changes, newest first. `total` counts every event
- * the daemon could build, so the app can say how many a `limit` left out. A PR line is dated by the time its task line
- * was last written (the board keeps no PR history), which is a declared approximation.
+ * `GET /v1/ferrets/:ferretId/pack/events?limit=` — the pack's state changes, newest first, each dated by ITS OWN source:
+ * a ferret's birth and state changes by the Ferrets record, a PR's opening and merge by the times GitHub gave the board.
+ * `total` counts every event, so the app can say how many a `limit` left out.
+ *
+ * What the daemon can only say is TRUE NOW — a failing check (GitHub gives no time for it), a question waiting on you (the
+ * ask's time is not read here), a PR whose opening time the board never cached — is `status`: current lines with no time,
+ * never an event dated by some other clock. `statusTotal` counts every such line before the cut at {@link PACK_STATUS_MAX}.
  */
 export const PackEventsSchema = z.strictObject({
   root: z.strictObject({ id: z.string().min(1), name: z.string().min(1) }),
   at: InstantSchema,
   total: NonNegativeIntegerSchema,
   events: z.array(PackEventSchema),
+  status: z.array(PackStatusSchema).default([]),
+  statusTotal: NonNegativeIntegerSchema.default(0),
 });
 export type PackEvents = z.infer<typeof PackEventsSchema>;

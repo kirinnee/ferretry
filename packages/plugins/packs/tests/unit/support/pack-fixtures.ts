@@ -132,10 +132,14 @@ export const mockupPack = (): PackTable => ({
 export const mockupEvents = (): PackEvents => ({
   root: base.root,
   at: instantAgo(0),
-  total: 9,
+  total: 7,
+  // True now, with no time of their own: a failing check and a question waiting on you.
+  status: [
+    { ferret: 'f-wren', kind: 'asked', text: 'wren is waiting on you' },
+    { ferret: 'f-tobi', kind: 'ci-failing', text: 'tobi’s #3874: CI failing' },
+  ],
+  statusTotal: 2,
   events: [
-    { at: instantAgo(38), ferret: 'f-tobi', kind: 'ci-failed', text: 'tobi’s #3874: CI failing' },
-    { at: instantAgo(71), ferret: 'f-wren', kind: 'asked', text: 'wren asked you a question' },
     { at: instantAgo(84), ferret: 'f-ines', kind: 'pr-opened', text: 'ines opened draft #3875' },
     { at: instantAgo(131), ferret: 'f-wren', kind: 'started', text: 'tobi started wren' },
     { at: instantAgo(136), ferret: 'f-ines', kind: 'started', text: 'tobi started ines' },

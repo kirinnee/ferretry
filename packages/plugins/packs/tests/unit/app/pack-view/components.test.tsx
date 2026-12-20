@@ -184,9 +184,28 @@ describe('last reported and state changes', () => {
     view = await mount(<StateLog nowMs={PACK_NOW} read={{ kind: 'ready', events }} />);
     expect(view.container.querySelectorAll('li')).toHaveLength(9);
     expect(view.container.textContent).toContain('tobi’s #3874: CI failing');
-    expect(view.container.textContent).toContain('31 more changes not shown');
+    expect(view.container.textContent).toContain('33 more changes not shown');
+    // What has no time of its own is said as a present-tense line under "Right now", with no time beside it.
+    const now = view.container.querySelector('[data-pack-status]');
+    expect([...(now?.querySelectorAll('li') ?? [])].map(item => item.textContent)).toEqual([
+      'wren is waiting on you',
+      'tobi’s #3874: CI failing',
+    ]);
+    expect(now?.querySelector('time')).toBeNull();
+    expect(view.container.querySelectorAll('[data-pack-changes] time')).toHaveLength(7);
     await view.render(
-      <StateLog nowMs={PACK_NOW} read={{ kind: 'ready', events: { ...events, events: [], total: 0 } }} />,
+      <StateLog
+        nowMs={PACK_NOW}
+        read={{ kind: 'ready', events: { ...events, events: [], total: 0, statusTotal: 52 } }}
+      />,
+    );
+    expect(view.container.textContent).toContain('50 more lines not shown');
+    expect(view.container.textContent).toContain('No change with a known time yet.');
+    await view.render(
+      <StateLog
+        nowMs={PACK_NOW}
+        read={{ kind: 'ready', events: { ...events, events: [], total: 0, status: [], statusTotal: 0 } }}
+      />,
     );
     expect(view.container.textContent).toContain('Nothing has changed');
     await view.render(<StateLog nowMs={PACK_NOW} read={{ kind: 'failed', message: 'This machine did not answer.' }} />);

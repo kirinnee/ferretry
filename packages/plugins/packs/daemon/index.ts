@@ -38,7 +38,7 @@ import { packRoutes } from './lib/routes.ts';
 import { PackService } from './lib/service.ts';
 import { packSwitchOutcome } from './lib/switch.ts';
 import { COMMON_SCRATCH_ROOTS, resolveScratchRoots } from './lib/scratch.ts';
-import { buildPackEvents, type PackFerretTimes } from './lib/pack-events.ts';
+import { buildPackEvents } from './lib/pack-events.ts';
 import { memoFigures, readFigures } from './lib/figures.ts';
 import { readPackTable } from './lib/table.ts';
 
@@ -245,10 +245,25 @@ export default implementDaemon(manifest, {
     ): Promise<PackEvents | undefined> => {
       const found = await table(ferret, caller);
       if (found === undefined) return undefined;
-      const times = new Map<string, PackFerretTimes>(
-        (await ferrets().list()).map(row => [row.id, { createdAt: row.createdAt, stateAt: row.stateAt }] as const),
-      );
-      return buildPackEvents(found, times, limit, kernel.clock.nowMs());
+      const listed = new Map((await ferrets().list()).map(row => [row.id, row] as const));
+      const members = found.rows.flatMap(row => {
+        const record = listed.get(row.id);
+        // A ferret that left the registry between the two reads has no times, so it yields no events rather than invented ones.
+        return record === undefined
+          ? []
+          : [
+              {
+                id: row.id,
+                name: row.name,
+                parent: row.parent,
+                state: row.state,
+                createdAt: record.createdAt,
+                stateAt: record.stateAt,
+                pr: row.pr,
+              },
+            ];
+      });
+      return buildPackEvents(found.root, members, limit, kernel.clock.nowMs());
     };
 
     const setSwitch = async (ferret: string, enabled: boolean): Promise<FerretPackPatchResult | undefined> => {
