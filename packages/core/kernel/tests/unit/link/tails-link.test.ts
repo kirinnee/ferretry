@@ -395,7 +395,7 @@ describe('`fyd tails link`', () => {
   });
 
   test('an unreadable or damaged link.json is the same as none', async () => {
-    const { ports, said, machine, rig } = await world();
+    const { ports, said, machine } = await world();
     machine.state.readError = true;
     expect(await runTailsLink(ports([]))).toBe(64);
     machine.state.readError = false;

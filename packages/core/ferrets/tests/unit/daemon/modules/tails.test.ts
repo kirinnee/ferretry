@@ -60,18 +60,44 @@ describe('the tails wiring', () => {
     expect(tails.port.tailView?.('live' as never)).toBeUndefined();
   });
 
-  test('asks the harness of every ferret that is not stopped, on a refresh and on every sweep', async () => {
+  test('asks the harness of every ferret that is not stopped, on a refresh and when the host comes up', async () => {
     // Arrange
-    const { tails, clock, asked } = world();
+    const { tails, state, asked } = world();
 
     // Act
     tails.refresh();
     await settled();
-    await clock.advance(5_000);
+    state.listener?.('up');
     await settled();
 
     // Assert
     expect(asked).toEqual(['live', 'live']);
+  });
+
+  test('sweeps only while the host is up: none before, one timer while up, none after it leaves', async () => {
+    // Arrange
+    const { clock, state, asked } = world();
+    const sweeps = async (): Promise<number> => {
+      const before = asked.length;
+      await clock.advance(5_000);
+      await settled();
+      return asked.length - before;
+    };
+
+    // Act
+    const beforeUp = await sweeps();
+    state.listener?.('up');
+    state.listener?.('up');
+    await settled();
+    const whileUp = await sweeps();
+    state.listener?.('stopped');
+    const afterwards = await sweeps();
+    state.listener?.('up');
+    await settled();
+    const again = await sweeps();
+
+    // Assert
+    expect([beforeUp, whileUp, afterwards, again]).toEqual([0, 1, 0, 1]);
   });
 
   test('speaks to the Tail host once it is up, and a daemon stop ends the sweep and the listening', async () => {
