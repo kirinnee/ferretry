@@ -39,7 +39,7 @@ export interface WardenRemedyHost {
 }
 
 /** An act the door refused: nothing was sent and nothing is recorded as a Warden act. */
-export class WardenActRefused extends Error {
+class WardenActRefused extends Error {
   override readonly name = 'WardenActRefused';
 }
 
