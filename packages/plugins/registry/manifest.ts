@@ -3,7 +3,7 @@ import { GITHUB_HOSTS } from './contract/github.ts';
 import { githubRoutesDeclaration } from './manifest/github.ts';
 import { Credentials, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort, SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { RegistryLinkKeys, RegistryInstallPrefs } from './contract/storage.ts';
+import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState } from './contract/storage.ts';
 import { RegistryConfigFile } from './contract/config.ts';
 import { defineState, SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, memberRoute, panel, route, screen, verb } from '@ferretry/kernel/manifest';
@@ -21,6 +21,7 @@ import {
   ShareWindowPort,
   RegistryItems,
   RegistryParts,
+  RegistryFindSources,
   CONFIGURE,
   GUARD_NONE,
   NARROW,
@@ -124,6 +125,22 @@ export default definePlugin({
         capability: USE.fleet,
         noStore: true,
         audit: SKIP_UNRECORDED,
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/registry-find', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_READ,
+        guard: GUARD_NONE,
+      }),
+      route('GET /v1/registry-find/:id', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: USE.fleet,
+        noStore: true,
+        audit: SKIP_READ,
         guard: GUARD_NONE,
       }),
       route('GET /v1/registry-installs', {
@@ -598,6 +615,28 @@ export default definePlugin({
       }),
     ],
     cli: [
+      verb('item ls', {
+        summary: 'search every list, one page at a time: the same rows as the Find screen',
+        args: [],
+        options: [
+          { flag: '--type <kind>', help: 'only mcp, skill, tool or plugin' },
+          { flag: '--search <text>', help: 'exact name first, then starts-with, then text matches' },
+          { flag: '--list <id>', help: 'only one list' },
+          { flag: '--downloaded', help: 'only what is already downloaded here' },
+          { flag: '--limit <n>', help: 'rows in a page (1 to 200, default 50)' },
+          { flag: '--cursor <cursor>', help: 'the cursor a page gave for the next one' },
+          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
+        ],
+      }),
+      verb('item show', {
+        summary: 'one item: what it is, which list it is from, signed or not, and whether it can be reviewed',
+        args: [{ name: 'id', help: 'an item id from "item ls"' }],
+        options: [{ flag: '--json', help: 'print the protocol payload instead of the human rendering' }],
+      }),
+      verb('item get', {
+        summary: 'say where to review and download an item; nothing is installed from here',
+        args: [{ name: 'id', help: 'an item id from "item ls"' }],
+      }),
       verb('registry install', {
         summary: 'install one skill or MCP setup from a signed registry file, after you review all of it',
         args: [{ name: 'file', help: 'a registry file' }],
@@ -825,6 +864,8 @@ export default definePlugin({
     ],
     screens: [
       screen('sharing', { path: 'sharing/:tab?', nav: { label: 'Sharing', icon: 'share-2', order: 20 } }),
+      // One search over every list; a row's Download opens the existing review sheet.
+      screen('find', { path: 'find', nav: { label: 'Find', icon: 'search', order: 21 } }),
       // Reached from Skills' `skills.add` slot (the panel above); the ferret's place rides in the query.
       screen('add-skills', { path: 'ferrets/:ferret/add-skills' }),
       // Daemon-less on purpose: a share link lands here, and what is shared with this browser spans daemons.
@@ -832,6 +873,9 @@ export default definePlugin({
       screen('shared', { path: '/shared', daemonless: true }),
     ],
   },
+
+  // Find's search index runs on this thread, off the daemon's main one: `fyd --check` starts and stops it.
+  workers: ['find-index'],
 
   /** Never reached by a ferret, through any root: link keys, member passkeys and member unlocks (`PrivacyDecl`). */
   privacy: {
@@ -858,13 +902,14 @@ export default definePlugin({
       defineState({ name: 'member-unlocks', path: 'member-unlocks.json', store: 'json', format: 1 }),
       defineState({ name: 'installs', path: 'installs.json', store: 'json', format: 1 }),
       RegistryInstallPrefs,
+      RegistryFindIndexState,
     ],
     readModels: ['installs'],
     publishes: [RegistryChanged],
   },
 
   hooks: {
-    offers: [{ hook: RegistryItems }, { hook: RegistryParts }],
+    offers: [{ hook: RegistryItems }, { hook: RegistryParts }, { hook: RegistryFindSources }],
     takes: [
       { hook: Credentials, key: 'member' },
       { hook: SessionModes, key: 'member' },

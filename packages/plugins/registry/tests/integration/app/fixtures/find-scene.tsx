@@ -1,0 +1,136 @@
+/**
+ * The browser entry for FIND: the REAL `FindPage` over a scripted engine answer (parsed by the contract's schema, as the real
+ * client does), with fake data only.
+ *
+ *   ?style=<style>&palette=<palette>&mode=light|dark
+ *   ?case=results | many | first-run | no-match | indexing | offline | failed-list | review
+ *
+ * `window.__shifts()` is the layout shift the page has seen since it first drew its rows: loading a page must add none.
+ */
+import { createRoot } from 'react-dom/client';
+import { FindPage } from '../../../../app/features/find/find-page.tsx';
+import { daemonConnection } from '../../../../app/lib/machine.ts';
+import { findClient, item, list, page } from '../../../unit/app/support/find-fake.ts';
+import { fakeClient } from '../../../unit/app/support/registry-client.ts';
+import { sharedItemFixture } from '../../../unit/app/support/shared-screens.ts';
+import type { RegistryFindItem } from '../../../../contract/index.ts';
+
+const params = new URLSearchParams(window.location.search);
+const html = document.documentElement;
+html.dataset.style = params.get('style') ?? 'studio';
+html.dataset.palette = params.get('palette') ?? 'studio';
+html.dataset.mode = params.get('mode') ?? 'light';
+html.dataset.theme = `${html.dataset.palette}-${html.dataset.mode}`;
+
+const CASE = params.get('case') ?? 'results';
+const TOTAL = CASE === 'many' ? 5_000 : 120;
+const SIZE = 50;
+
+const KINDS = ['skill', 'mcp', 'tool', 'plugin'] as const;
+const NAMES = ['pdf-forms', 'jq', 'ripgrep', 'postgres', 'github', 'figma', 'browser', 'notes', 'calendar', 'fetch'];
+const mcp = { id: 'mcp', name: 'MCP Registry', type: 'public' } as const;
+const team = { id: 'team', name: 'Team tools', type: 'joined' } as const;
+const mine = { id: 'mine', name: 'Mine', type: 'yours' } as const;
+
+const row = (n: number): RegistryFindItem => {
+  const from = n % 3 === 0 ? mcp : n % 3 === 1 ? mine : team;
+  return item(n + 1, {
+    kind: KINDS[n % 4] as RegistryFindItem['kind'],
+    name: `${NAMES[n % NAMES.length]}-${String(n)}`,
+    summary:
+      n % 5 === 0
+        ? 'A deliberately long line of text that a list wrote about this item, so that it has to wrap on a phone and still read well beside its button and its badges.'
+        : `Does thing ${String(n)}`,
+    version: `1.${String(n % 9)}.0`,
+    list: from,
+    signed: from.type !== 'public',
+    installed: n % 7 === 0,
+    update: n % 14 === 0,
+    screens: n % 11 === 0,
+  });
+};
+
+const lists =
+  CASE === 'failed-list'
+    ? [
+        list('mine'),
+        { ...list('mcp'), state: 'late' as const, readAt: new Date(Date.now() - 3 * 3_600_000).toISOString() },
+        {
+          id: 'team',
+          name: 'Team tools',
+          type: 'joined' as const,
+          state: 'failed' as const,
+          note: 'It did not answer.',
+        },
+      ]
+    : [list('mine'), list('mcp'), { id: 'team', name: 'Team tools', type: 'joined' as const, state: 'ready' as const }];
+
+const everything = Array.from({ length: TOTAL }, (_, n) => row(n));
+
+const fake = findClient(call => {
+  if (CASE === 'offline') return new Error('network');
+  if (CASE === 'first-run') return page([], { lists: [] });
+  if (CASE === 'indexing') return page([], { indexing: true });
+  const q = call.query.get('q') ?? '';
+  const kind = call.query.get('kind');
+  const matches = everything.filter(
+    entry =>
+      (q === '' || entry.name.includes(q.toLowerCase())) &&
+      (kind === null || entry.kind === kind) &&
+      call.query.get('installed') !== 'true',
+  );
+  const at = Number(call.query.get('cursor') ?? '0');
+  const slice = matches.slice(at, at + SIZE);
+  if (CASE === 'failed-list' && slice.length > 0)
+    return page(slice, { lists, ...(at + SIZE < matches.length ? { next: String(at + SIZE) } : {}) });
+  return page(slice, { lists, ...(at + SIZE < matches.length ? { next: String(at + SIZE) } : {}) });
+});
+
+if (CASE === 'offline') Object.defineProperty(navigator, 'onLine', { value: false, configurable: true });
+
+const shared = await sharedItemFixture();
+const install = fakeClient({ 'GET /v1/registry-installs': () => ({ installs: [] }) });
+
+let shifts = 0;
+let watching = false;
+(window as unknown as { __shifts: () => number }).__shifts = () => shifts;
+(window as unknown as { __watch: () => void }).__watch = () => {
+  if (watching) return;
+  watching = true;
+  shifts = 0;
+  new PerformanceObserver(entries => {
+    for (const entry of entries.getEntries()) {
+      const shift = entry as unknown as { value: number; hadRecentInput: boolean };
+      if (!shift.hadRecentInput) shifts += shift.value;
+    }
+  }).observe({ type: 'layout-shift', buffered: false });
+};
+
+const root = document.getElementById('root');
+if (root === null) throw new Error('❌ the find scene has no #root');
+createRoot(root).render(
+  <FindPage
+    client={fake.client}
+    members={
+      {
+        list: async () => [],
+        browse: async () => ({ kind: 'refused' }),
+        openItem: async () => ({ kind: 'refused' }),
+      } as never
+    }
+    machines={[{ connection: daemonConnection({ daemonId: 'alpha' }), name: 'Studio laptop' }]}
+    installHost={{ createClient: install.factory as never, projects: [{ name: 'app', path: '/work/app' }] }}
+    onAddRegistry={() => undefined}
+    open={async () =>
+      CASE === 'review'
+        ? {
+            kind: 'sheet',
+            shown: { item: shared.skill, opened: shared.opened, entry: shared.entries[0]! },
+            publisherLabel: 'Studio',
+          }
+        : { kind: 'sentence', sentence: 'This item can’t be reviewed from here yet.' }
+    }
+    debounceMs={50}
+    pollMs={100_000}
+  />,
+);
