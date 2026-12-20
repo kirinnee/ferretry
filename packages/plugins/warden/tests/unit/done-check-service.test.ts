@@ -534,7 +534,7 @@ describe('the done check: proof before every act', () => {
     should(w.asked).have.length(1);
   });
 
-  it('should keep the question and wait when the queue declines the stop, and give up only after the attempts are spent', async () => {
+  it('should keep the question and wait while the queue declines the stop, spending no attempt, and stop once the check says yes', async () => {
     // Arrange
     const w = await asked();
     w.advance(DONE_REPLY_MS);
@@ -548,13 +548,16 @@ describe('the done check: proof before every act', () => {
       await w.look();
       w.advance(6 * MIN);
     }
+    const whileDeclined = [...w.stopped];
+    const phaseWhileDeclined = w.phase('f1');
     w.state.factsQueue = [];
     await w.look();
 
-    // Assert: declined every time, and given up
-    should(w.stopped).eql([]);
-    should(w.stopCalls).have.length(DONE_STOP_ATTEMPTS);
-    should(w.phase('f1')).equal('answered');
+    // Assert: declined more often than the attempts allow, never given up, then stopped once
+    should(whileDeclined).eql([]);
+    should(phaseWhileDeclined).equal('asked');
+    should(w.stopCalls).have.length(DONE_STOP_ATTEMPTS + 2);
+    should(w.stopped).have.length(1);
   });
 
   it('should forget the episode when Ferrets says the ferret moved to another launch', async () => {

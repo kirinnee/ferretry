@@ -60,7 +60,7 @@ function world(options: Options = {}) {
   ferrets.setPrompt(ferretId('boss'), { turnState: 'working' });
   if (options.helper === true)
     ferrets.add({ id: ferretId('h1'), mode: 'auto', state: 'working', parent: ferretId('f1') });
-  const conversation = fakeConversation();
+  const conversation = fakeConversation({ now: () => new Date(fake.clock.nowMs()).toISOString() as never });
   const passive = { answer: 'absent' as 'absent' | 'read' | 'unread' };
   Object.assign(conversation, { passiveRead: async () => passive.answer });
   const prs =
@@ -285,17 +285,22 @@ describe('the races between the question and the stop', () => {
     should(await questions(w)).have.length(1);
   });
 
-  it('should not stop a ferret that was launched again', async () => {
+  it('should not stop a ferret that was launched again on the old question: the new launch is asked, and waited for, itself', async () => {
     // Arrange
     const w = await askedWorld();
 
-    // Act: a relaunch is a new pane, and the ferret is idle there
+    // Act: a relaunch is a new pane, and the ferret is idle there past the old question's ten minutes
     w.ferrets.relaunch(ferretId('f1'));
     await w.attach();
-    await w.pass(40 * 60);
+    await w.pass(9 * 60);
+    const stoppedOnTheOldQuestion = [...w.ferrets.stops];
+    const asked = await questions(w);
+    await w.pass(20 * 60);
 
     // Assert
-    should(w.ferrets.stops).eql([]);
+    should(stoppedOnTheOldQuestion).eql([]);
+    should(asked).have.length(2);
+    should(w.ferrets.stops).have.length(1);
   });
 
   it('should not stop a lead that started a helper', async () => {

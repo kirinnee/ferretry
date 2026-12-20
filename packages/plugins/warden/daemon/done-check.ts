@@ -87,7 +87,7 @@ async function pendingOf(
     )
       return 'some';
     const delivered = sends.filter(
-      send => send.fate === 'delivered' && nowMs - (instantMs(send.acceptedAt) ?? 0) < PASSIVE_LOOKBACK_MS,
+      send => send.fate === 'delivered' && nowMs - (instantMs(send.acceptedAt) ?? nowMs) < PASSIVE_LOOKBACK_MS,
     );
     if (delivered.length === 0) return 'none';
     if (conversation.passiveRead === undefined || delivered.length > MAX_PASSIVE_PROBES) return 'unknown';

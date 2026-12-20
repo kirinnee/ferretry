@@ -291,7 +291,8 @@ export class WardenDoneCheck {
     if (outcome === 'declined') {
       this.pausedAt.set(id, this.ports.nowMs());
       this.ports.journal.record('fleet.warden_done_held', { sessionId: id, act: 'stop' });
-      await this.patch(id, asked);
+      // Nothing was tried on the ferret, so no attempt is spent: what could not be proved now may be proved after the pause.
+      await this.patch(id, { ...asked, attempts: episode.attempts });
       return;
     }
     this.ports.journal.record('fleet.warden_done_stopped', { sessionId: id });

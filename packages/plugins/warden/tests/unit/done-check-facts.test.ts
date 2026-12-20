@@ -282,6 +282,14 @@ describe('doneFacts', () => {
     should((await read({ sends, passiveRead: async () => 'unread' }))?.pending).equal('none');
   });
 
+  it('should ask about a send whose time does not read: it is not known to be old', async () => {
+    // Arrange
+    const sends = async () => ({ sends: [delivered({ acceptedAt: 'garbled' })], nextCursor: null });
+
+    // Assert
+    should((await read({ sends, passiveRead: async () => 'unread' }))?.pending).equal('some');
+  });
+
   it('should say a pending message is unknown when Mailbox cannot be asked: no passiveRead, a failing read, too many sends, or an unreadable ledger', async () => {
     // Arrange
     const one = async () => ({ sends: [delivered()], nextCursor: null });
