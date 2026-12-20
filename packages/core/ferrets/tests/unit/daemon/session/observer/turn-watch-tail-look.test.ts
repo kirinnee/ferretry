@@ -74,7 +74,7 @@ describe('the turn watch hands each look to the tail', () => {
     // a runner that offers no status lines, or no frame, has nothing to hand on
     runner.screens.set(handle, { frame: 'f2', working: false, atPrompt: true, permission: false });
     await tick();
-    runner.screens.set(handle, { status: 'x', working: false, atPrompt: true, permission: false });
+    runner.screens.set(handle, { status: 'x', working: false, atPrompt: true, permission: false } as never);
     await tick();
     expect(looks).toHaveLength(1);
   });

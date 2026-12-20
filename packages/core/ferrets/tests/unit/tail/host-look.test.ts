@@ -3,6 +3,7 @@ import type { BusError } from '@ferretry/kernel/contract/bus';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { Translator } from '../../../contract/index.ts';
 import { LOOK_MAX_AGE_MS, LOOK_TEXT_MAX } from '../../../tail/lib/api.ts';
+import { literalMasker } from '../daemon/tail/masking.ts';
 import { line, nextId, settle, tailRig } from './support.ts';
 
 const FILE = '/h/oak.jsonl';
@@ -81,9 +82,9 @@ describe('tails.look: the daemon hands a pane look to the tail it is attached to
   test('a look for a ferret with no tail, a bad body and a look that is too long are refused as values', async () => {
     const { look, peer, now } = await attached();
     expect(errorOf(await look('x', now(), 'ghost'))).toBe('refused:no-tail');
-    expect(errorOf(await peer.call(nextId(), 'tails.look', { ferretId: 'oak', at: 'not a time', look: 'x' }))).toBe(
-      'refused:bad-request',
-    );
+    expect(
+      errorOf(await peer.call(nextId(), 'tails.look', { ferretId: 'oak', at: 'not a time', look: 'x' } as never)),
+    ).toBe('refused:bad-request');
     expect(errorOf(await look('x'.repeat(LOOK_TEXT_MAX + 1)))).toBe('refused:bad-request');
   });
 
@@ -102,7 +103,7 @@ describe('tails.look: the daemon hands a pane look to the tail it is attached to
   test('a look is not taken while the masks are not ready', async () => {
     const rig = tailRig({
       translators: harness => (harness === 'fake' ? paneTranslator : undefined),
-      masker: { mask: text => text, ready: () => false },
+      masker: { ...literalMasker(), ready: () => false },
     });
     rig.host.start();
     const { peer } = await rig.connect();

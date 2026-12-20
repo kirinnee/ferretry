@@ -124,7 +124,7 @@ describe('the look sender: one slot per ferret, sent once answered', () => {
     const { look, calls, sender, peer } = world();
     look('oak', 'f1');
     look('oak', 'f2');
-    sender.onState('down', () => peer);
+    sender.onState('stopped', () => peer);
     look('oak', 'f3');
     expect(calls).toHaveLength(1); // down: nothing is sent, nothing is kept
 
