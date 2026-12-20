@@ -5,6 +5,7 @@ import type { FerretId } from '../../../contract/index.ts';
 import type { ResumeWire, TailsApi, WireRecord } from '../../../tail/lib/api.ts';
 import {
   CATCH_UP_RETRY_MS,
+  LAST_WORDS_PAGES,
   REFOLLOW_MS,
   RPC_PARALLEL,
   RPC_PAUSE_MS,
@@ -982,9 +983,9 @@ describe('round 3: registers across a host restart', () => {
 
 describe('the tail mirror: a stop and a revive never leave a follower without a word (FT-14 blocker 1)', () => {
   const ids = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, i) => `r${from + i}`);
-  const rig = async (ferretHead: number) => {
+  const rig = async (ferretHead: number, page = 50) => {
     const { time, mirror } = make();
-    const log = logs({ oak: ferretHead });
+    const log = logs({ oak: ferretHead }, page);
     const host = fakePeer({
       'tails.resume': resumed([]),
       'tails.attach': () => okay({ epoch: 1, seq: log.head.oak ?? 0 }),
@@ -1005,7 +1006,7 @@ describe('the tail mirror: a stop and a revive never leave a follower without a 
     await mirror.detach('oak');
     await turns();
     expect(heard).toEqual(ids(1, 5));
-    expect(host.calls.map(call => call.method).slice(-2)).toEqual(['tails.detach', 'tails.read']);
+    expect(host.calls.map(call => call.method).slice(-3)).toEqual(['tails.detach', 'tails.read', 'tails.read']); // the last read answers nothing: that ends it
     expect(mirror.view('oak')).toBe(window); // parked: still answered, because somebody follows it
     log.head.oak = 7;
     await mirror.attach('oak', 'h', '/f');
@@ -1121,5 +1122,64 @@ describe('the tail mirror: a stop and a revive never leave a follower without a 
     for (const name of names.slice(0, 3)) mirror.view(name)?.subscribe(() => undefined);
     await Promise.all(names.map(name => mirror.detach(name)));
     expect(names.filter(name => mirror.view(name) !== undefined)).toEqual(['f0', 'f1', 'f2']);
+  });
+});
+
+describe('the tail mirror: the last words of a stopped ferret (round 3)', () => {
+  const ids = (from: number, to: number): string[] => Array.from({ length: to - from + 1 }, (_, i) => `r${from + i}`);
+  const rig = async (head: number, page: number, wrap: (read: Answer) => Answer = read => read) => {
+    const { mirror } = make();
+    const log = logs({ oak: head }, page);
+    const host = fakePeer({
+      'tails.resume': resumed([]),
+      'tails.attach': () => okay({ epoch: 1, seq: log.head.oak ?? 0 }),
+      'tails.read': wrap(log.read),
+    });
+    await mirror.link(host.peer);
+    await mirror.attach('oak', 'h', '/f');
+    return { mirror, log, host };
+  };
+
+  test('a last burst longer than one page is read on until an answer is empty', async () => {
+    const { mirror, log } = await rig(3, 2);
+    const heard = records(mirror);
+    await turns();
+    log.head.oak = 10;
+    await mirror.detach('oak');
+    await turns();
+    expect(heard).toEqual(ids(1, 10));
+    expect(log.reads.slice(-5).map(read => read.after)).toEqual([3, 5, 7, 9, 10]);
+  });
+
+  test('a burst longer than the page bound stops there; the next attach brings the rest', async () => {
+    const { mirror, log } = await rig(1, 1);
+    const heard = records(mirror);
+    await turns();
+    log.head.oak = 40;
+    await mirror.detach('oak');
+    await turns();
+    expect(heard).toEqual(ids(1, 1 + LAST_WORDS_PAGES));
+    await mirror.attach('oak', 'h', '/f');
+    await turns();
+    expect(heard.at(-1)).toBe('r40');
+  });
+
+  test('a revive that moved the window while the read was out is never taken back, whatever the read says', async () => {
+    let moved = false;
+    const { mirror, log } = await rig(3, 50, read => body => {
+      const answer = read(body) as { value: { records: unknown[] } };
+      if (!moved) return answer as never;
+      // The revive's own catch-up pushed r4 while this read was out; the read still says it saw older rows, with a gap.
+      mirror.view('oak')?.push({ recordId: 'r4', version: { epoch: 1, seq: 4 }, kind: 'assistant-text', text: 't4' });
+      return okay({ records: answer.value.records, gapBefore: true });
+    });
+    const heard = records(mirror);
+    await turns();
+    moved = true;
+    log.head.oak = 6;
+    await mirror.detach('oak');
+    await turns();
+    expect(heard).toEqual(ids(1, 4));
+    expect(heard).not.toContain('reset');
   });
 });

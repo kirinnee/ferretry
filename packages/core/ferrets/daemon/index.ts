@@ -858,6 +858,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       void tailRoster.refreshFerret(ferret);
     },
     changed: payload => {
+      // Also a turn that began (idle -> working, seen by the turn watch): a /clear or a resume typed in the terminal makes a new transcript.
       void tailRoster.refreshFerret(payload.ferret);
       followStatus(payload.ferret, payload.state, 'lifecycle');
       if (payload.state === 'stopped') {

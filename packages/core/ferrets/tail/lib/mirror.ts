@@ -44,6 +44,8 @@ export const REFOLLOW_MS = 1_000;
 export const RPC_PARALLEL = 8;
 /** How many times a request that may succeed later is sent, and the first pause between them (it doubles, up to 4 s). */
 export const RPC_TRIES = 5;
+/** How many pages of a stopped ferret's last words the mirror reads: a burst longer than this is brought by the next attach's catch-up. */
+export const LAST_WORDS_PAGES = 8;
 export const RPC_PAUSE_MS = 100;
 /** How long a ferret that could not be caught up waits before its first retry; the pause doubles up to the cap below. */
 export const CATCH_UP_RETRY_MS = 1_000;
@@ -320,18 +322,24 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       token.sealed = ++tick;
     });
 
-  /** One last read of what a ferret said before the host let it go, into the window a follower still holds. Never throws. */
+  /**
+   * What a ferret said before the host let it go, read into the window a follower still holds: page after page until an answer is
+   * empty (at most {@link LAST_WORDS_PAGES}). Each page is taken only while the window's head is exactly the one it was read from:
+   * a revive that moved the window meanwhile (its catch-up brings everything after it) is never taken back. Never throws.
+   */
   const lastWords = async (link: Link, ferret: string, window: TailWindow): Promise<void> => {
-    const head = window.head();
-    if (head === undefined) return;
-    const read = await rpc(link, 'tails.read', { ferretId: ferret, epoch: head.epoch, after: head.seq });
-    const parsed = read.ok ? ReadShape.safeParse(read.value) : undefined;
-    if (parsed === undefined || !parsed.success || parsed.data.records.length === 0) return;
-    // A revive that came meanwhile may have started another epoch in this window: old rows would start it over.
-    if (window.head()?.epoch !== head.epoch) return;
-    const records = parsed.data.records.map(fromWire);
-    if (parsed.data.gapBefore) window.reset(records);
-    else for (const record of records) window.push(record);
+    let from = window.head();
+    for (let page = 0; from !== undefined && page < LAST_WORDS_PAGES; page += 1) {
+      const read = await rpc(link, 'tails.read', { ferretId: ferret, epoch: from.epoch, after: from.seq });
+      const parsed = read.ok ? ReadShape.safeParse(read.value) : undefined;
+      if (parsed === undefined || !parsed.success || parsed.data.records.length === 0) return;
+      const now = window.head();
+      if (now?.epoch !== from.epoch || now.seq !== from.seq) return;
+      const records = parsed.data.records.map(fromWire);
+      if (parsed.data.gapBefore) window.reset(records);
+      else for (const record of records) window.push(record);
+      from = window.head();
+    }
   };
 
   /** Brings one ferret's window up to `want` from the log; `false` when a read failed or the host had nothing more to give. */
