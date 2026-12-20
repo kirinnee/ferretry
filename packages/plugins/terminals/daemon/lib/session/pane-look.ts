@@ -10,7 +10,13 @@
  *
  * NOTHING HERE ACTS. No key is typed, no size changed, no process signalled: closing a leftover browser is Browsers'.
  */
-import type { LivenessSample, PaneBrowser, PaneBrowsers, PaneBrowserStill } from '../../../contract/index.ts';
+import type {
+  LivenessSample,
+  PaneBrowser,
+  PaneBrowsers,
+  PaneBrowserStill,
+  PaneWatchers,
+} from '../../../contract/index.ts';
 import type { ProcessIncarnation } from '../protocol/process-incarnation.ts';
 import { SessionAttachError } from './attach/service.ts';
 import { type LivenessLook, livenessSampleOf, lookAtPaneProcesses, type TextDigest } from './liveness.ts';
@@ -39,6 +45,13 @@ export interface PaneLookPorts {
    * when it could not be read or a hold refused the read.
    */
   screen(paneId: string): Promise<string | undefined>;
+  /** Whether a person's Console read this ferret's live pane lately (`ConsoleWatch`). */
+  consoleOpen(ferret: string): boolean;
+  /**
+   * How many non-control tmux clients are attached to the ferret's session (a person's `tmux attach`; the daemon's own
+   * control-mode clients are not counted). `undefined` when tmux could not be asked or answered anything unreadable.
+   */
+  attachedClients(ferret: string): Promise<number | undefined>;
   readonly digest: TextDigest;
   readonly nowMs: () => number;
 }
@@ -115,6 +128,22 @@ export class PaneLook {
       ...lookAtPaneProcesses(observed.kind === 'observed' ? observed.processes : undefined),
     };
     return livenessSampleOf(look, this.ports.digest);
+  }
+
+  /**
+   * Who has the ferret's OWN pane open: the app's Console (its polling lease) plus every person's tmux client on the
+   * session. FAIL CLOSED: when the clients cannot be read, an open Console still counts, but nobody is never answered
+   * from a read that failed.
+   */
+  async watchers(ferret: string): Promise<PaneWatchers> {
+    const open = this.ports.consoleOpen(ferret) ? 1 : 0;
+    const clients = await Promise.resolve()
+      .then(() => this.ports.attachedClients(ferret))
+      .catch(() => undefined);
+    if (clients !== undefined) return { kind: 'read', watchers: open + clients };
+    return open > 0
+      ? { kind: 'read', watchers: open }
+      : { kind: 'unreadable', reason: 'the tmux clients of the ferret’s session could not be read' };
   }
 
   /** The top-level browsers the agent launched under the pane, read now; none counts while a tool command runs. */

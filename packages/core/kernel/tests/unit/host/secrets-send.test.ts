@@ -273,6 +273,7 @@ describe('the rule under both hosts (ownSecretsPort over outboundSecretTransport
         resolve: async () => {
           throw new Error(`sealed ${VALUE}`);
         },
+        mayGoTo: () => undefined,
       }),
       {
         hosts: ['api.jev.test'],
@@ -295,6 +296,7 @@ describe('the rule under both hosts (ownSecretsPort over outboundSecretTransport
           asked.push(name);
           return VALUE;
         },
+        mayGoTo: () => undefined,
       }),
       {
         hosts: ['api.jev.test'],
@@ -307,11 +309,88 @@ describe('the rule under both hosts (ownSecretsPort over outboundSecretTransport
     expect(asked).toEqual([]);
   });
 
+  test("the secret's OWN host limit holds on the send path: a manifest host outside its list is refused, before the value is read", async () => {
+    const reads: string[] = [];
+    const sent: string[] = [];
+    const asked: { name: string; host: string | undefined }[] = [];
+    const port = ownSecretsPort(
+      ['A_KEY'],
+      () => new Set(['A_KEY']),
+      () => ({
+        resolve: async name => {
+          reads.push(name);
+          return VALUE;
+        },
+        // The Vault's answer: this key may only go to api.listed.test.
+        mayGoTo: (name, host) => {
+          asked.push({ name, host });
+          return host === 'api.listed.test' ? undefined : 'A_KEY may only be sent to api.listed.test';
+        },
+      }),
+      {
+        hosts: ['api.jev.test', 'api.listed.test'],
+        mayReach: () => true,
+        transport: {
+          send: async request => {
+            sent.push(request.url);
+            return { kind: 'network' };
+          },
+        },
+        log: capture(),
+      },
+    );
+    expect(await port.send('A_KEY', POST)).toEqual({ kind: 'refused', refused: 'destination' });
+    expect(reads).toEqual([]);
+    expect(sent).toEqual([]);
+    expect(asked).toEqual([{ name: 'A_KEY', host: 'api.jev.test' }]);
+    expect(await port.send('A_KEY', { ...POST, url: 'https://api.listed.test/v1/check' })).toEqual({ kind: 'network' });
+    expect(sent).toEqual(['https://api.listed.test/v1/check']);
+  });
+
+  test('a limit check that throws refuses the send and the resolve (fail closed)', async () => {
+    const port = ownSecretsPort(
+      ['A_KEY'],
+      () => new Set(['A_KEY']),
+      () => ({
+        resolve: async () => VALUE,
+        mayGoTo: () => {
+          throw new Error('limits unreadable');
+        },
+      }),
+      {
+        hosts: ['api.jev.test'],
+        mayReach: () => true,
+        transport: { send: async () => ({ kind: 'network' }) },
+        log: capture(),
+      },
+    );
+    expect(await port.send('A_KEY', POST)).toEqual({ kind: 'refused', refused: 'destination' });
+    expect(await port.resolve('A_KEY')).toEqual({ refused: 'unknown' });
+  });
+
+  test('resolve names no host, so a secret limited to hosts is not handed to plugin code; one without a limit is', async () => {
+    const asked: (string | undefined)[] = [];
+    const port = ownSecretsPort(
+      ['A_KEY', 'B_KEY'],
+      () => new Set(['A_KEY', 'B_KEY']),
+      () => ({
+        resolve: async () => VALUE,
+        mayGoTo: (name, host) => {
+          asked.push(host);
+          return name === 'A_KEY' ? 'A_KEY has a host list' : undefined;
+        },
+      }),
+    );
+    expect(await port.resolve('A_KEY')).toEqual({ refused: 'unknown' });
+    expect('refused' in (await port.resolve('B_KEY'))).toBe(false);
+    expect(asked.every(host => host === undefined)).toBe(true);
+  });
+
   test('without sending wiring a send is refused, and exact hosts drop every pattern, item and resolver entry', async () => {
     const port = ownSecretsPort(
       ['A_KEY'],
       () => new Set(['A_KEY']),
-      () => ({ resolve: async () => VALUE }),
+      () => ({ resolve: async () => VALUE, mayGoTo: () => undefined }),
     );
     expect(await port.send('A_KEY', POST)).toEqual({ kind: 'refused', refused: 'destination' });
     expect(
@@ -325,7 +404,7 @@ describe('the rule under both hosts (ownSecretsPort over outboundSecretTransport
       ownSecretsPort(
         ['A_KEY'],
         () => new Set(['A_KEY']),
-        () => ({ resolve: async () => VALUE }),
+        () => ({ resolve: async () => VALUE, mayGoTo: () => undefined }),
         {
           hosts: ['api.jev.test'],
           mayReach: () => true,
@@ -348,7 +427,7 @@ describe('the rule under both hosts (ownSecretsPort over outboundSecretTransport
     const port = ownSecretsPort(
       ['A_KEY'],
       () => new Set(['A_KEY']),
-      () => ({ resolve: async () => VALUE }),
+      () => ({ resolve: async () => VALUE, mayGoTo: () => undefined }),
       {
         hosts: ['api.jev.test'],
         mayReach: () => true,

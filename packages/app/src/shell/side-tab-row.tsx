@@ -1,9 +1,10 @@
 /** A single thin row: one tab for each open instance and + for opening another. */
-import { Plus, X } from 'lucide-react';
+import { LayoutGrid, Plus, X } from 'lucide-react';
 import { type KeyboardEvent, useLayoutEffect, useRef, useState } from 'react';
 import { ContextMenu, type ContextMenuItem } from '../ui/context-menu.tsx';
 import { useInputModality } from '../ui/hooks/use-input-modality.ts';
-import { type NewTabChoice, nextTab, type PhoneTab, phoneChipId } from './ferret-workspace-model.ts';
+import { type NewTabChoice, nextTab, type PhoneTab, phoneChipId, tabNote } from './ferret-workspace-model.ts';
+import { InstanceTabGrid } from './instance-tab-grid.tsx';
 
 /** No module state remains; kept for existing scene reset callers. */
 export const forgetSideTabs = (): void => {};
@@ -16,6 +17,8 @@ export interface SideTabRowProps {
   readonly choices: readonly NewTabChoice[];
   readonly onChoose: (choice: NewTabChoice) => void;
   readonly label?: string;
+  /** A phone: a button beside + opens every tab as a grid of cards. */
+  readonly grid?: boolean;
 }
 export function SideTabRow({
   rowId,
@@ -26,6 +29,7 @@ export function SideTabRow({
   choices,
   onChoose,
   label = 'Side panel tabs',
+  grid = false,
 }: SideTabRowProps) {
   const chips = useRef(new Map<string, HTMLButtonElement>());
   const pills = useRef(new Map<string, HTMLDivElement>());
@@ -34,6 +38,7 @@ export function SideTabRow({
   const { touchAffected } = useInputModality();
   const [anchor, setAnchor] = useState<{ readonly x: number; readonly y: number } | null>(null);
   const [more, setMore] = useState(false);
+  const [gridOpen, setGridOpen] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [closing, setClosing] = useState<ReadonlySet<string>>(new Set());
   useLayoutEffect(() => {
@@ -53,8 +58,10 @@ export function SideTabRow({
     onSelect(next);
     chips.current.get(next)?.focus();
   };
+  const inFlight = useRef(new Set<string>());
   const close = async (key: string): Promise<void> => {
-    if (closing.has(key)) return;
+    if (inFlight.current.has(key)) return;
+    inFlight.current.add(key);
     setClosing(current => new Set([...current, key]));
     try {
       await onClose?.(key);
@@ -62,6 +69,7 @@ export function SideTabRow({
     } catch (error) {
       setProblem(error instanceof Error ? error.message : 'Could not close the tab.');
     } finally {
+      inFlight.current.delete(key);
       setClosing(current => new Set([...current].filter(item => item !== key)));
     }
   };
@@ -105,7 +113,6 @@ export function SideTabRow({
                 if (element === null) pills.current.delete(tab.key);
                 else pills.current.set(tab.key, element);
               }}
-              style={{ background: tab.key === active ? 'var(--select-fill)' : undefined }}
             >
               <button
                 type="button"
@@ -113,9 +120,9 @@ export function SideTabRow({
                 aria-selected={tab.key === active}
                 id={phoneChipId(rowId, tab.key)}
                 data-phone-chip={tab.key}
-                className="kt-tab max-w-[14rem] shrink-0"
+                className={`kt-tab max-w-[14rem] shrink-0 ${tab.key === active && onClose !== undefined && tab.key !== 'chat' ? '!rounded-r-none' : ''}`}
                 tabIndex={tab.key === active ? 0 : -1}
-                title={tab.label}
+                title={tabNote(tab) === '' ? tab.label : `${tab.label} · ${tabNote(tab)}`}
                 onClick={() => onSelect(tab.key)}
                 onKeyDown={onKeyDown}
                 ref={element => {
@@ -124,13 +131,30 @@ export function SideTabRow({
                 }}
               >
                 <span className="truncate">{tab.label}</span>
+                {tab.inUse === true ? (
+                  <span
+                    aria-label="in use"
+                    className="size-2 shrink-0 rounded-full bg-ok"
+                    data-instance-in-use=""
+                    role="img"
+                  />
+                ) : null}
+                {tab.state === 'ended' ? (
+                  <span
+                    className="ml-1 shrink-0 rounded-control border border-border-soft bg-surface-2 px-1 text-meta text-muted"
+                    data-instance-ended=""
+                  >
+                    ended
+                  </span>
+                ) : null}
               </button>
               {onClose === undefined || tab.key === 'chat' ? null : (
                 <button
                   type="button"
                   aria-label={`Close ${tab.label}`}
                   disabled={closing.has(tab.key)}
-                  className="kt-tab w-6 shrink-0 justify-center !px-0 max-md:-my-2 max-md:!h-11 max-md:!w-11"
+                  className={`kt-tab w-6 shrink-0 justify-center !px-0 max-md:-my-2 max-md:!h-11 max-md:!w-11 ${tab.key === active ? '!rounded-l-none' : ''}`}
+                  style={tab.key === active ? { background: 'var(--select-fill)' } : undefined}
                   onClick={() => void close(tab.key)}
                   data-close-instance={tab.key}
                 >
@@ -140,10 +164,24 @@ export function SideTabRow({
             </div>
           ))}
         </div>
+        {grid ? (
+          <button
+            type="button"
+            className="kt-tab shrink-0 gap-1 !px-2 max-md:-my-2 max-md:!h-11 max-md:!min-w-11"
+            aria-label={`Show all ${tabs.length} tabs`}
+            aria-haspopup="dialog"
+            aria-expanded={gridOpen}
+            data-instance-grid-open=""
+            onClick={() => setGridOpen(true)}
+          >
+            <LayoutGrid size={14} aria-hidden="true" />
+            <span className="text-meta">{tabs.length}</span>
+          </button>
+        ) : null}
         {choices.length === 0 ? null : (
           <button
             type="button"
-            className="kt-tab sticky right-0 shrink-0 !px-2"
+            className="kt-tab sticky right-0 shrink-0 !px-2 max-md:-my-2 max-md:!h-11 max-md:!min-w-11"
             aria-label="New tab"
             aria-haspopup="menu"
             aria-expanded={anchor !== null}
@@ -164,6 +202,17 @@ export function SideTabRow({
           {problem}
         </p>
       )}
+      {grid ? (
+        <InstanceTabGrid
+          open={gridOpen}
+          tabs={tabs}
+          active={active}
+          closing={closing}
+          onSelect={onSelect}
+          onClose={key => void close(key)}
+          onDismiss={() => setGridOpen(false)}
+        />
+      ) : null}
       <ContextMenu
         key={more ? 'more' : 'new'}
         anchor={anchor ?? { x: 0, y: 0 }}

@@ -35,6 +35,7 @@ const projects = Array.from({ length: count }, (_, index) =>
       ? {
           repos: [{ path: '.', remote: 'https://github.com/fake-org/site', provider: 'github' }],
           git: { commonDirectory: '/fake/p1/.git' },
+          lastActivity: '2026-08-06T10:00:00.000Z',
         }
       : {}),
   }),

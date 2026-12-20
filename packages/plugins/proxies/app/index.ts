@@ -1,5 +1,9 @@
 import { implementApp } from '@ferretry/kernel/manifest';
+import { createElement } from 'react';
 import manifest from '../manifest.ts';
+import { ProxyTab } from './features/proxy-tab.tsx';
 
-/** Proxies' app half: no screen yet. The settings UI (X7) reads `GET /v1/proxies`; until then this half contributes nothing. */
-export default implementApp(manifest, { build: () => ({}) });
+/** Proxies' app half: Settings › machine › Proxy, over this machine's own client. */
+export default implementApp(manifest, {
+  build: ({ client }) => ({ settings: { proxy: () => createElement(ProxyTab, { client }) } }),
+});

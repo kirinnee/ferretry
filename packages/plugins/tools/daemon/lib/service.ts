@@ -30,6 +30,7 @@ import {
 } from './ports.ts';
 import { KeyedLock } from './keyed-lock.ts';
 import { knownProjects, projectOfFolder, resolveProject } from './projects.ts';
+import { type ToolWrapper, wrappersFor } from './shims.ts';
 
 const held = (sentence: string): ToolHeldAnswer => ({ held: true, sentence });
 
@@ -42,7 +43,7 @@ export interface ToolsServiceDeps {
 
 /**
  * Tools as a store (REG-W4a): packages once, installs per project. Nothing here runs a tool or reads a secret: an install
- * holds pointers into the secret store, and running and expiry watching are 4b and 4c.
+ * holds pointers into the secret store; running one is `run-command.ts` (4b) and watching expiry is 4c.
  */
 export class ToolsService {
   /** One act at a time per tool: an add or a removal checks, awaits and then writes, and two on one tool would both pass the check. */
@@ -111,6 +112,20 @@ export class ToolsService {
           .filter(([, entry]) => Object.keys(entry.installs).length > 0)
           .map(([tool]) => tool)
           .toSorted();
+  }
+
+  /** The wrappers a ferret working in `folder` gets on its path: its project, and one per tool that project has installed. */
+  async wrappersForFolder(
+    folder: string,
+  ): Promise<{ readonly project: string; readonly wrappers: readonly ToolWrapper[] } | undefined> {
+    const project = await projectOfFolder(this.deps.projects, folder);
+    if (project === undefined) return undefined;
+    const found: ToolPackage[] = [];
+    for (const tool of await this.toolsForFolder(folder)) {
+      const read = await this.deps.packages.read(tool);
+      if (read !== undefined) found.push(read.package);
+    }
+    return { project: project.id, wrappers: wrappersFor(found) };
   }
 
   // ─── writes ────────────────────────────────────────────────────────────────────────────────────────────────────────

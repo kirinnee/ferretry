@@ -35,5 +35,12 @@ export interface ProxiesApi {
   resolve(name: string): Promise<ProxyResolution | undefined>;
   /** Every entry of the pool, resolved, in name order. */
   pool(): Promise<readonly ProxyResolution[]>;
+  /**
+   * The environment a process a ferret starts must carry NOW: the forwarder as `HTTP(S)_PROXY` / `ALL_PROXY` and
+   * `NO_PROXY` for the machine itself, while the machine switch is on with scope `ferrets`; `{}` when it is off. It
+   * holds the forwarder's own sign-in (never a proxy credential), so it is for a child's environment only. It REJECTS when
+   * the forwarder cannot start: a caller must refuse the launch, never start the process around the proxy.
+   */
+  ferretEnvironment(): Promise<Readonly<Record<string, string>>>;
 }
 export const ProxiesPort = definePort<ProxiesApi>('proxies');
