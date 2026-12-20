@@ -1,0 +1,59 @@
+import { createHash, randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import type { FerretId, FerretsApi } from '@ferretry/core-ferrets/contract';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import type { KernelPorts } from '@ferretry/kernel/contract';
+import { CommandOverrules, type CommandRefusals } from '../lib/command-overrules.ts';
+import { maskedSummary } from '../lib/masked-summary.ts';
+import { StateMachineMembers } from './state-store.ts';
+
+const ROW = z.strictObject({
+  ferret: z.string().min(1),
+  launch: z.string().min(1),
+  digest: z.string().regex(/^[a-f0-9]{64}$/u),
+  masked: z.string(),
+  at: z.number().finite(),
+  state: z.enum(['refused', 'allowed', 'used', 'expired']),
+  allowedAt: z.number().finite().optional(),
+  until: z.number().finite().optional(),
+});
+
+/** The shared state writer preserves every other feature's members; no raw command is ever handed to it. */
+export function commandOverrules(
+  kernel: Pick<KernelPorts, 'state' | 'clock' | 'redaction'>,
+  ferrets: Pick<FerretsApi, 'handle'>,
+  conversation: Pick<ConversationApi, 'send'>,
+): CommandOverrules {
+  const members = new StateMachineMembers(kernel.state, 'warden:command-overrules');
+  return new CommandOverrules({
+    store: {
+      read: async () => {
+        const rows: Record<string, z.infer<typeof ROW>> = {};
+        for (const [id, value] of Object.entries(await members.read())) {
+          if (value.length !== 1) throw new Error('The saved command refusals could not be read.');
+          try {
+            rows[id] = ROW.parse(JSON.parse(value[0]!));
+          } catch {
+            throw new Error('The saved command refusals could not be read.');
+          }
+        }
+        return rows;
+      },
+      write: async (rows: CommandRefusals) =>
+        await members.write(Object.fromEntries(Object.entries(rows).map(([id, row]) => [id, [JSON.stringify(row)]]))),
+    },
+    nowMs: () => kernel.clock.nowMs(),
+    id: randomUUID,
+    launch: async id => await ferrets.handle(id as FerretId),
+    digest: async command => createHash('sha256').update(command, 'utf8').digest('hex'),
+    mask: async command => await maskedSummary(kernel.redaction, command),
+    tell: async (ferret, message, id) => {
+      const sent = await conversation.send(
+        ferret as FerretId,
+        { kind: 'warden' },
+        { message, sendId: `warden-overrule-${id}`, label: 'action' },
+      );
+      if (!sent.ok) throw new Error('The permission was saved, but its retry note could not be queued.');
+    },
+  });
+}

@@ -36,6 +36,7 @@ import type { ClearableDialogWords } from './dialog-words.ts';
 import { interactiveMayPress, isDriven, type ScreenState, stateAllows } from './interactive-gate.ts';
 import type { MachineMembersStore } from './machine-notices.ts';
 import { SerialQueue } from './serial-queue.ts';
+import type { GuardedKey } from './guarded-key.ts';
 
 /** The key the keyed episodes are kept under in the Warden's state file. */
 export const DIALOG_CLEAR_REF = 'warden:dialog-clear';
@@ -54,6 +55,8 @@ const CURSOR_SETTLE_MS = 200;
 
 /** One read of a ferret's live frame: only what the clear decides on. Never logged, never stored. */
 export interface ClearFrame {
+  /** The launch the adapter read before and after this frame. Older hosts cannot supply it. */
+  readonly launch?: string;
   readonly visible: string;
   /** The runner's own reader says which kind blocks the frame (its closed code), or that nothing does. */
   readonly blocking: 'permission' | 'dialog' | false;
@@ -87,7 +90,7 @@ export interface DialogClearPorts {
    * Presses one key; `false` when nothing was pressed. The port reads the live frame immediately before it types and
    * presses ONLY if `stillOn` accepts that frame, so the screen a rule was planned for is the one the key lands on.
    */
-  key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean): Promise<boolean>;
+  key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean, only?: GuardedKey): Promise<boolean>;
   /** Types a message to the ferret as its next turn. Never awaited, never fails the clear: it may wait for the pane. */
   nudge(sessionId: string, text: string): void;
   sleep(ms: number): Promise<void>;
@@ -219,7 +222,17 @@ export class WardenDialogClear {
         handedOver = true;
         return false;
       }
-      return await this.ports.key(sessionId, key, stillOn);
+      return await this.ports.key(
+        sessionId,
+        key,
+        stillOn,
+        frame.launch === undefined
+          ? undefined
+          : {
+              launch: frame.launch,
+              confirm: async () => stateAllows(await this.screenStateOf(sessionId)) === 'press',
+            },
+      );
     };
     const failed = (): 'failed' | 'stale' => (handedOver ? 'stale' : 'failed');
     const frame = await this.ports.frame(sessionId);

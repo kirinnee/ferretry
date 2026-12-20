@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
-import type { RouteHandler } from '@ferretry/kernel/contract';
+import { jsonResponse, type RouteHandler } from '@ferretry/kernel/contract';
 import { composeWardenFeatures, mergeWardenRoutes } from '../../daemon/lib/feature-routes.ts';
 
-const route: RouteHandler = async () => ({ body: {}, status: 200 });
+const route: RouteHandler = async () => jsonResponse({});
 
 test('feature routes and ordinary port members survive composition and reach the route merge', () => {
   const composed = composeWardenFeatures(
