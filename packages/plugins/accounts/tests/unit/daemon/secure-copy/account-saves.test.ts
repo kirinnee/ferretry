@@ -27,6 +27,7 @@ interface Options {
 }
 
 function world(options: Options = {}) {
+  const live: { -readonly [K in keyof Options]: Options[K] } = { ...options };
   const index = new MemoryLoginIndex();
   const sealed = new MemorySecretDocuments();
   const cipher = new FakeSecretCipher();
@@ -77,8 +78,8 @@ function world(options: Options = {}) {
           })
         : directory,
     projectOf: async () =>
-      options.project === false ? undefined : { accounts: options.accounts ?? ['ACME'], profile: 'work' },
-    switchOf: () => options.switchOf ?? 'ask-first',
+      live.project === false ? undefined : { accounts: live.accounts ?? ['ACME'], profile: 'work' },
+    switchOf: () => live.switchOf ?? 'ask-first',
     asks: {
       raise: async (ferret, raise) => {
         if (options.asksFail === true) return { ok: false, message: 'no ask' };
@@ -97,7 +98,7 @@ function world(options: Options = {}) {
     newId: () => `cs_${String(++ids).padStart(24, '0')}`,
     waitMs: 60_000,
   });
-  return { saves, directory, vault, index, state, raised, closed, audits };
+  return { saves, directory, vault, index, state, raised, closed, audits, live };
 }
 
 const refused = async (work: Promise<unknown>): Promise<string> => {
@@ -347,6 +348,81 @@ describe('the edges of a save', () => {
   });
 });
 
+describe('what the owner saw is what Save writes against', () => {
+  const plain = async (w: ReturnType<typeof world>) => {
+    await w.directory.putAccount('ACME', {
+      label: 'Acme',
+      kind: 'api-key',
+      extras: [{ label: 'Region', value: 'eu', sealed: false }],
+    });
+  };
+  const revOf = async (w: ReturnType<typeof world>) =>
+    (await w.directory.list()).accounts.find(each => each.id === 'ACME')?.updatedAt as string;
+
+  it('should say it replaces a PLAIN field and carry every occupied label, plain and sealed', async () => {
+    const w = world();
+    await plain(w);
+    await w.saves.raise(FERRET, 'key' as never, { account: 'ACME', field: 'region' });
+    const [view] = await w.saves.list();
+    should(view?.field.replaces).equal(true);
+    should(view?.choices.accounts[0]?.fields).eql(['Region']);
+  });
+
+  it('should refuse a Save made against an older account revision and write nothing', async () => {
+    const w = world();
+    await plain(w);
+    await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    const [view] = await w.saves.list();
+    const seen = await revOf(w);
+    await w.directory.putAccount('ACME', {
+      label: 'Acme',
+      kind: 'api-key',
+      extras: [{ label: 'API key', value: 'sk-new', sealed: true }],
+    });
+    should(await refused(w.saves.save(view?.id as string, { seen }))).containEql('changed since the card was drawn');
+    should((await w.saves.list())[0]?.state).equal('pending');
+    should([...(await w.vault.values()).values()]).not.containEql(VALUE);
+    const again = (await w.saves.list())[0]?.choices.accounts[0]?.revision as string;
+    await w.saves.save(view?.id as string, { seen: again });
+    should([...(await w.vault.values()).values()]).containEql(VALUE);
+  });
+
+  it('should refuse a kept suggestion once the account left the project or went to Use automatically', async () => {
+    const left = world();
+    await plain(left);
+    await left.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    left.live.accounts = [];
+    const [a] = await left.saves.list();
+    should(await refused(left.saves.save(a?.id as string))).containEql('project uses');
+    const auto = world();
+    await plain(auto);
+    await auto.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
+    auto.live.switchOf = 'auto';
+    const [b] = await auto.saves.list();
+    should(await refused(auto.saves.save(b?.id as string, {}))).containEql('Use automatically');
+    should([...(await auto.vault.values()).values()]).not.containEql(VALUE);
+  });
+
+  it('should let two cards answer once: the second Save and a Decline report the first answer', async () => {
+    const w = world();
+    await plain(w);
+    await w.saves.raise(FERRET, 'key' as never, { account: 'ACME', field: 'First' });
+    const [view] = await w.saves.list();
+    const id = view?.id as string;
+    const [one, two, three] = await Promise.all([
+      w.saves.save(id, { field: 'First' }),
+      w.saves.save(id, { field: 'Second' }),
+      w.saves.decline(id),
+    ]);
+    should(one.state).equal('saved');
+    should(two.state).equal('saved');
+    should(three.state).equal('saved');
+    const [account] = (await w.directory.list()).accounts;
+    should(account?.extras?.map(each => each.label)).eql(['Region', 'First']);
+    should(w.state.uses).equal(1);
+  });
+});
+
 describe('a handle for a new account', () => {
   it('should read as an uppercase name, start with a letter and be free', () => {
     should(freshAccountHandle('dashboard.stripe.com', new Set())).equal('DASHBOARD_STRIPE_COM');
@@ -371,10 +447,13 @@ describe("the owner's choice on the card", () => {
     await w.directory.putAccount('NOTE', { label: 'Note', kind: 'secure-note' });
     await w.saves.raise(FERRET, 'key' as never, { account: 'ACME' });
     const [view] = await w.saves.list();
+    const rev = async (id: string) => (await w.directory.list()).accounts.find(each => each.id === id)?.updatedAt;
+    const acme = await rev('ACME');
+    const beta = await rev('BETA');
     should(view?.choices).eql({
       accounts: [
-        { id: 'ACME', label: 'Acme', fields: [] },
-        { id: 'BETA', label: 'Beta', fields: ['API key'] },
+        { id: 'ACME', label: 'Acme', fields: [], revision: acme },
+        { id: 'BETA', label: 'Beta', fields: ['API key'], revision: beta },
       ],
       canCreate: true,
     });

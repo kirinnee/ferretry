@@ -95,8 +95,8 @@ describe('the owner picks the account', () => {
     save({
       choices: {
         accounts: [
-          { id: 'ACME', label: 'Acme', fields: [] },
-          { id: 'BETA', label: 'Beta', fields: ['API key'] },
+          { id: 'ACME', label: 'Acme', fields: [], revision: 'r1' },
+          { id: 'BETA', label: 'Beta', fields: ['API key'], revision: 'r1' },
         ],
         canCreate: true,
       },
@@ -112,7 +112,7 @@ describe('the owner picks the account', () => {
     expect(card.q('[data-copy-save-account] [role="combobox"]')).not.toBeNull();
     await click(card.q('[data-copy-save-save]') as HTMLElement);
     await settle();
-    expect(sent).toEqual([{}]);
+    expect(sent).toEqual([{ seen: 'r1' }]);
   });
 
   it('should send the account the owner picked, and warn when its field already holds a value', async () => {
@@ -122,7 +122,7 @@ describe('the owner picks the account', () => {
     expect(card.q('[data-copy-save-replaces]')?.textContent).toBe(COPY_SAVE_WORDS.replaces);
     await click(card.q('[data-copy-save-save]') as HTMLElement);
     await settle();
-    expect(sent).toEqual([{ account: 'BETA' }]);
+    expect(sent).toEqual([{ account: 'BETA', seen: 'r1' }]);
   });
 
   it('should send a new account with its name, and the field label the owner typed', async () => {
@@ -148,7 +148,58 @@ describe('the owner picks the account', () => {
   });
 });
 
+describe('the overwrite warning and the name', () => {
+  it('should warn against a PLAIN field the account holds, with no picker, as the label changes', async () => {
+    const only = save({
+      choices: { accounts: [{ id: 'ACME', label: 'Acme', fields: ['Region'], revision: 'r7' }], canCreate: false },
+    });
+    const sent: (SaveCopyRequest | undefined)[] = [];
+    const card = await draw(only, async (_decision, choice) => void sent.push(choice));
+    expect(card.q('[data-copy-save-replaces]')).toBeNull();
+    await typeInto(card.q('[data-copy-save-field] input') as HTMLInputElement, 'region');
+    expect(card.q('[data-copy-save-replaces]')?.textContent).toBe(COPY_SAVE_WORDS.replaces);
+    await click(card.q('[data-copy-save-save]') as HTMLElement);
+    await settle();
+    expect(sent).toEqual([{ field: 'region', seen: 'r7' }]);
+  });
+
+  it('should let the owner rename the only destination, a new account', async () => {
+    const sent: (SaveCopyRequest | undefined)[] = [];
+    const fresh = save({
+      account: { label: 'dashboard.stripe.com', isNew: true },
+      choices: { accounts: [], canCreate: true },
+    });
+    const card = await draw(fresh, async (_decision, choice) => void sent.push(choice));
+    await typeInto(card.q('[data-copy-save-new-name] input') as HTMLInputElement, 'Stripe live');
+    await click(card.q('[data-copy-save-save]') as HTMLElement);
+    await settle();
+    expect(sent).toEqual([{ name: 'Stripe live' }]);
+  });
+});
+
 describe('the save-to-account host', () => {
+  it('should read the card again when Save is refused', async () => {
+    const reads: string[] = [];
+    const client = {
+      call: async (key: string) => {
+        reads.push(key);
+        if (key.startsWith('POST')) throw new Error('that account changed since the card was drawn');
+        return save();
+      },
+    } as never;
+    const view = await mount(<CopySaveHost client={client} saveId={ID} />);
+    mounted.push(view);
+    await settle();
+    await click(view.container.querySelector('[data-copy-save-save]') as HTMLElement);
+    await settle();
+    expect(reads).toEqual([
+      'GET /v1/copy-saves/:saveId',
+      'POST /v1/copy-saves/:saveId/save',
+      'GET /v1/copy-saves/:saveId',
+    ]);
+    expect(view.container.querySelector('[data-copy-save-refused]')?.textContent).toContain('changed');
+  });
+
   const clientOf = (answers: Record<string, unknown>, calls: string[]) =>
     ({
       call: async (key: string) => {

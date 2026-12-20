@@ -23,8 +23,8 @@ const base = {
   profile: 'work',
   choices: {
     accounts: [
-      { id: 'ACME', label: 'Acme production payments', fields: [] },
-      { id: 'BETA', label: 'Beta staging', fields: ['API key'] },
+      { id: 'ACME', label: 'Acme production payments', fields: [], revision: 'r1' },
+      { id: 'BETA', label: 'Beta staging', fields: ['API key'], revision: 'r1' },
     ],
     canCreate: true,
   },

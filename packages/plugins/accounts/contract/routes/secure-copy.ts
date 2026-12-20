@@ -768,7 +768,14 @@ export const CopySaveViewSchema = z.strictObject({
   choices: z.strictObject({
     accounts: z
       .array(
-        z.strictObject({ id: AccountIdSchema, label: boundedLine(80), fields: z.array(boundedLine(40)).readonly() }),
+        z.strictObject({
+          id: AccountIdSchema,
+          label: boundedLine(80),
+          /** Every field label the account holds, plain or sealed (never a value): an overwrite is shown for either. */
+          fields: z.array(boundedLine(40)).readonly(),
+          /** The account revision this card was drawn from; Save names it back and a different one is refused. */
+          revision: boundedLine(64),
+        }),
       )
       .readonly(),
     canCreate: z.boolean(),
@@ -786,6 +793,8 @@ export const SaveCopyRequestSchema = z.strictObject({
   account: z.union([AccountIdSchema, z.literal('new')]).optional(),
   field: boundedLine(40).optional(),
   name: boundedLine(80).optional(),
+  /** The revision of the picked existing account the card showed (`choices.accounts[].revision`): a different one is refused. */
+  seen: boundedLine(64).optional(),
 });
 export type SaveCopyRequest = z.infer<typeof SaveCopyRequestSchema>;
 

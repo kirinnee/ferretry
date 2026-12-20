@@ -30,8 +30,14 @@ export function CopySaveHost({ client, saveId, onDone }: CopySaveHostProps) {
   return (
     <CopySaveCard
       onDecide={async (decision, choice) => {
-        if (decision === 'save') await saveCopy(client, saveId, choice);
-        else await declineCopySave(client, saveId);
+        try {
+          if (decision === 'save') await saveCopy(client, saveId, choice);
+          else await declineCopySave(client, saveId);
+        } catch (cause) {
+          // A refusal (the account moved since the card was drawn) draws the card again from what the daemon holds now.
+          await readCopySave(client, saveId, { quiet: true }).then(setFound, () => undefined);
+          throw cause;
+        }
         onDone?.();
       }}
       save={found}

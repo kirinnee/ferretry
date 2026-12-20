@@ -369,8 +369,9 @@ without ever reading it. It is the same input request, with the store as the des
   declined, expired, changed, or "saved as <field> on <account>". Never a value, a prefix or a hash.
 - **Audit**: the ask is logged by account id, field label and source host; the Save is the account store's own
   `secrets.changed`. No value is in either.
-- **GAPs**: the ferret has no `input_wait` for an account save (it asks again instead); the owner cannot yet pick a
-  different account on the approval, only Save or Decline; a pending save lives in memory and a restart drops it with the
+- **GAPs**: the ferret has no `input_wait` for an account save (it asks again instead); the owner's picker offers only the project's
+  accounts, and Save is refused (the card is drawn again) if the picked account moved since the card showed it; one
+  decision answers a save, so a second card reports the first; a pending save lives in memory and a restart drops it with the
   copy; a project's list is the only "in the ferret's project" the daemon can read today.
 
 ### Approving in advance

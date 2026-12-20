@@ -22,7 +22,7 @@ const VIEW: CopySaveView = {
   account: { id: 'ACME', label: 'Acme', isNew: false },
   field: { label: 'API key', replaces: true },
   profile: 'work',
-  choices: { accounts: [{ id: 'ACME', label: 'Acme', fields: ['API key'] }], canCreate: true },
+  choices: { accounts: [{ id: 'ACME', label: 'Acme', fields: ['API key'], revision: 'r1' }], canCreate: true },
   raisedAt: '2026-12-20T09:00:00.000Z',
   expiresAt: '2026-12-20T09:15:00.000Z',
 };

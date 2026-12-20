@@ -112,6 +112,15 @@ interface Pending {
   ask: string | undefined;
   /** The owner picked the account or named it on the card: its handle is chosen again when it is written. */
   renamed?: boolean;
+  /** The one answer being worked out: a second card's Save or Decline joins it instead of racing it. */
+  deciding?: Promise<CopySaveView>;
+}
+/** A destination as ONE decision carries it into the write: never read from the shared record while it awaits. */
+interface Destination {
+  readonly account: Pending['account'];
+  readonly field: string;
+  readonly drawnAt: string | undefined;
+  readonly renamed: boolean;
 }
 type CopyState = CopySaveView['state'];
 
@@ -292,8 +301,7 @@ export class CopyAccountSaves {
 
   private view(save: Pending, accounts: readonly AccountSummary[]): CopySaveView {
     const current = save.account.isNew ? undefined : accounts.find(each => each.id === save.account.id);
-    const replaces =
-      current?.extras?.some(each => foldedLabel(each.label) === foldedLabel(save.field) && each.sealed) === true;
+    const replaces = current?.extras?.some(each => foldedLabel(each.label) === foldedLabel(save.field)) === true;
     return {
       id: save.id,
       ferret: save.ferret,
@@ -314,7 +322,8 @@ export class CopyAccountSaves {
           .map(each => ({
             id: each.id,
             label: each.label,
-            fields: (each.extras ?? []).filter(extra => extra.sealed).map(extra => extra.label),
+            fields: (each.extras ?? []).map(extra => extra.label),
+            revision: each.updatedAt,
           })),
         canCreate: save.host !== undefined,
       },
@@ -323,29 +332,45 @@ export class CopyAccountSaves {
     };
   }
 
+  /** One decision at a time: the first answer reserves the save before anything awaits, and every other card gets its outcome. */
+  private decide(save: Pending, work: () => Promise<CopySaveView>): Promise<CopySaveView> {
+    if (save.deciding !== undefined) return save.deciding;
+    const run: Promise<CopySaveView> = work().finally(() => {
+      if (save.deciding === run) save.deciding = undefined;
+    });
+    save.deciding = run;
+    return run;
+  }
+
   /** The owner's Save. Answers the save as it now stands; a refusal is a sentence and writes nothing. */
-  async save(id: string, choice: SaveCopyRequest = {}): Promise<CopySaveView> {
+  save(id: string, choice: SaveCopyRequest = {}): Promise<CopySaveView> {
     this.sweep();
     const save = this.pending.get(id);
-    if (save === undefined) throw new SecureCopyError('not_found', 'there is no such save waiting.');
-    if (save.state !== 'pending') throw new SecureCopyError('conflict', `that save is already ${save.state}.`);
-    await this.applyChoice(save, choice);
+    if (save === undefined) return Promise.reject(new SecureCopyError('not_found', 'there is no such save waiting.'));
+    if (save.state !== 'pending')
+      return save.deciding ?? Promise.reject(new SecureCopyError('conflict', `that save is already ${save.state}.`));
+    return this.decide(save, () => this.write(save, choice));
+  }
+
+  private async write(save: Pending, choice: SaveCopyRequest): Promise<CopySaveView> {
+    const dest = await this.applyChoice(save, choice);
     try {
       // After every refusal check above, the value is opened here and only here; `open` is bound to this capture.
       await this.deps.directory.transact(async draft => {
         const value = this.deps.copies.open(save.ferret, save.name, save.capturedAt);
         if (value === undefined) throw new SaveStopped('gone');
         const taken = new Set(Object.keys(draft.accounts));
-        if (save.account.isNew) {
+        if (dest.account.isNew) {
           // A name the owner typed gets its handle now, free in this very turn; the ferret's own was drawn earlier.
-          if (taken.has(save.account.id))
-            if (save.renamed) save.account = { ...save.account, id: freshAccountHandle(save.account.label, taken) };
+          let handle = dest.account.id;
+          if (taken.has(handle))
+            if (dest.renamed) handle = freshAccountHandle(dest.account.label, taken);
             else throw new SaveStopped('changed');
           const place = { kind: 'site' as const, domains: save.host === undefined ? [] : [save.host], match: [] };
-          const record = await this.deps.directory.applyAccount(draft, save.account.id, {
-            label: save.account.label,
+          const record = await this.deps.directory.applyAccount(draft, handle, {
+            label: dest.account.label,
             kind: 'api-key',
-            extras: [{ label: save.field, value, sealed: true }],
+            extras: [{ label: dest.field, value, sealed: true }],
           });
           if (save.host !== undefined)
             draft.signIns[this.deps.directory.freshSignInId(draft)] = {
@@ -356,17 +381,18 @@ export class CopyAccountSaves {
             } as never;
           return;
         }
-        const existing = Object.hasOwn(draft.accounts, save.account.id) ? draft.accounts[save.account.id] : undefined;
-        if (existing === undefined || existing.updatedAt !== save.drawnAt) throw new SaveStopped('changed');
+        if (this.deps.switchOf(dest.account.id) === 'auto') throw new SaveStopped('changed');
+        const existing = Object.hasOwn(draft.accounts, dest.account.id) ? draft.accounts[dest.account.id] : undefined;
+        if (existing === undefined || existing.updatedAt !== dest.drawnAt) throw new SaveStopped('changed');
         const held = existing.extras ?? [];
-        const match = held.find(each => foldedLabel(each.label) === foldedLabel(save.field));
+        const match = held.find(each => foldedLabel(each.label) === foldedLabel(dest.field));
         const keep = held
           .filter(each => each !== match)
           .map(each => ({ id: each.id, label: each.label, sealed: each.seal !== undefined }));
-        await this.deps.directory.applyAccount(draft, save.account.id, {
+        await this.deps.directory.applyAccount(draft, dest.account.id, {
           extras: [
             ...keep,
-            { ...(match === undefined ? {} : { id: match.id }), label: save.field, value, sealed: true },
+            { ...(match === undefined ? {} : { id: match.id }), label: dest.field, value, sealed: true },
           ],
         });
       });
@@ -389,12 +415,18 @@ export class CopyAccountSaves {
    * (never one set to Use automatically), `'new'` needs the host the copy came from. The ferret's `account` is only the
    * first suggestion. Nothing here reads or writes a value.
    */
-  private async applyChoice(save: Pending, choice: SaveCopyRequest): Promise<void> {
+  private async applyChoice(save: Pending, choice: SaveCopyRequest): Promise<Destination> {
     const field = choice.field?.trim();
     if (choice.field !== undefined && field === '') throw new SecureCopyError('bad_request', 'the field needs a name.');
     if (choice.account === undefined && choice.name !== undefined && !save.account.isNew)
       throw new SecureCopyError('bad_request', 'a name is for a new account: pick New account first.');
     const listing = await this.deps.directory.list();
+    // The project's accounts as they stand now, not as they stood when the ferret asked.
+    const project =
+      save.project === undefined ? undefined : await this.deps.projectOf(save.ferret).catch(() => undefined);
+    let account = save.account;
+    let drawnAt = save.drawnAt;
+    let renamed = save.renamed === true;
     if (choice.account === 'new') {
       if (save.host === undefined)
         throw new SecureCopyError(
@@ -403,38 +435,55 @@ export class CopyAccountSaves {
         );
       const label = (choice.name ?? save.host).trim();
       if (label === '') throw new SecureCopyError('bad_request', 'the new account needs a name.');
-      save.account = {
+      account = {
         id: freshAccountHandle(label, new Set(listing.accounts.map(each => each.id))),
         label,
         isNew: true,
       };
-      save.drawnAt = undefined;
-      save.renamed = true;
-    } else if (choice.account !== undefined) {
+      drawnAt = undefined;
+      renamed = true;
+    } else if (choice.account !== undefined || !account.isNew) {
+      const target = choice.account ?? account.id;
       if (choice.name !== undefined)
         throw new SecureCopyError('bad_request', 'a name is for a new account: leave it out with an account.');
-      const found = this.eligible(choice.account, listing.accounts, save.project);
-      save.account = { id: found.id, label: found.label, isNew: false };
-      save.drawnAt = found.updatedAt;
-      save.renamed = false;
+      const found = this.eligible(target, listing.accounts, project);
+      if (choice.seen !== undefined && choice.seen !== found.updatedAt)
+        throw new SecureCopyError(
+          'conflict',
+          'that account changed since the card was drawn: look at it again, then Save.',
+        );
+      account = { id: found.id, label: found.label, isNew: false };
+      drawnAt = choice.seen ?? (choice.account === undefined ? save.drawnAt : found.updatedAt);
+      renamed = false;
     } else if (choice.name !== undefined) {
       const label = choice.name.trim();
       if (label === '') throw new SecureCopyError('bad_request', 'the new account needs a name.');
-      save.account = { ...save.account, label };
-      save.renamed = true;
+      account = { ...account, label };
+      renamed = true;
     }
-    if (field !== undefined) save.field = field;
+    const dest: Destination = { account, field: field ?? save.field, drawnAt, renamed };
+    save.account = account;
+    save.field = dest.field;
+    save.drawnAt = drawnAt;
+    save.renamed = renamed;
+    return dest;
   }
 
   /** The owner's Decline: nothing is written. */
-  async decline(id: string): Promise<CopySaveView> {
+  decline(id: string): Promise<CopySaveView> {
     this.sweep();
     const save = this.pending.get(id);
-    if (save === undefined) throw new SecureCopyError('not_found', 'there is no such save waiting.');
-    if (save.state === 'pending') {
+    if (save === undefined) return Promise.reject(new SecureCopyError('not_found', 'there is no such save waiting.'));
+    // A write already in flight keeps its answer: a Decline from a second card reports it, never overrides it.
+    if (save.state !== 'pending') return save.deciding ?? this.shown(save);
+    return this.decide(save, async () => {
       save.state = 'declined';
       await this.finish(save, 'declined');
-    }
+      return this.shown(save);
+    });
+  }
+
+  private async shown(save: Pending): Promise<CopySaveView> {
     return this.view(save, (await this.deps.directory.list()).accounts);
   }
 

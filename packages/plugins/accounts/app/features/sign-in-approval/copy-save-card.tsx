@@ -63,17 +63,23 @@ export function CopySaveCard({ save, onDecide }: CopySaveCardProps) {
   const fieldLabel = field ?? save.field.label;
   const nameLabel = name ?? (save.account.isNew ? save.account.label : (save.from ?? ''));
   const held = save.choices.accounts.find(each => each.id === selected);
-  const replaces = canPick
-    ? held?.fields.some(each => folded(each) === folded(fieldLabel.trim())) === true
-    : save.field.replaces && fieldLabel.trim() === save.field.label;
+  // Whatever the account holds (plain or sealed) is checked against the CURRENT label, picker or not; only when the daemon
+  // named no accounts (no `secrets.use`) does the card fall back on its own word, and only for the label it was drawn with.
+  const replaces = creating
+    ? false
+    : held === undefined
+      ? save.field.replaces && fieldLabel.trim() === save.field.label
+      : held.fields.some(each => folded(each) === folded(fieldLabel.trim()));
 
   /** Only what the owner changed travels; `{}` keeps what the ferret asked. */
   const choice = (): SaveCopyRequest => {
-    const changed: { account?: string; field?: string; name?: string } = {};
+    const changed: { account?: string; field?: string; name?: string; seen?: string } = {};
     if (canPick && selected !== asked) changed.account = selected;
     if (fieldLabel.trim() !== save.field.label) changed.field = fieldLabel.trim();
-    if (creating && canPick && (selected !== asked || nameLabel.trim() !== save.account.label))
+    if (creating && ((canPick && selected !== asked) || nameLabel.trim() !== save.account.label))
       changed.name = nameLabel.trim();
+    // The revision the owner saw: Save is refused if the account has moved since.
+    if (!creating && held !== undefined) changed.seen = held.revision;
     return changed as SaveCopyRequest;
   };
 
@@ -127,7 +133,7 @@ export function CopySaveCard({ save, onDecide }: CopySaveCardProps) {
             />
           </div>
         ) : null}
-        {canPick && creating ? (
+        {creating ? (
           <div className="flex min-w-0 flex-col gap-1" data-copy-save-new-name="">
             <label className="text-cell font-medium text-fg" htmlFor={nameId}>
               New account name
@@ -169,7 +175,7 @@ export function CopySaveCard({ save, onDecide }: CopySaveCardProps) {
           busyLabel="Saving…"
           className="min-h-[44px]"
           data-copy-save-save=""
-          disabled={sending !== null || fieldLabel.trim() === '' || (creating && canPick && nameLabel.trim() === '')}
+          disabled={sending !== null || fieldLabel.trim() === '' || (creating && nameLabel.trim() === '')}
           icon={<Check aria-hidden="true" size={14} />}
           onClick={() => void answer('save')}
           type="button"
