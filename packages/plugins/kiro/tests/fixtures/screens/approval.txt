@@ -1,0 +1,40 @@
+       ⢸⣿⣿⣿⣿⣿⣿⣄⣼⣿⣄⣼⣿⣿⣿        Learn more: https://kiro.dev/docs/cli/v3/
+       ⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿
+      ⢰⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿        kiro-cli --v2   Launch the previous experience instead
+      ⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠃
+        ⠸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠁
+         ⠙⠛⠛⠛⠋⠁⠙⠛⠛⠉
+
+
+▸ What's new
+  Approve for me, cloud sessions, memory updates, local sandbox and specs.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  › reply with ok
+
+• Ok
+
+  turn 0.01 credits · session 0.01 credits · 1s
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  › line one
+    run the shell command: touch /home/demo/work1/kcap/touched
+
+◦ Working                                                                                                           2.7s
+  └ thinking…
+↓ Shell touch /home/demo/work1/kcap/touched
+    └ description=Create marker file in kcap directory, cwd=/home/demo/work1
+    └ waiting for your approval
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ Create marker file in kcap directory requires approval
+ shell → touch /home/demo/work1/kcap/touched
+
+ ❯ Allow once
+   Deny once
+   Create allow rule to approve future similar actions
+   Create deny rule to block future similar actions
+ ──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+   Allow once and enable Approve for me
+   Approve for me lets Kiro approve routine actions, block risky ones, and ask when unsure.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ esc to close · ↑↓ to navigate · ↵ to select · Tab to edit
+

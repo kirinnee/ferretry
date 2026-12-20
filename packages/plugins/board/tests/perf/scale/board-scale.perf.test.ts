@@ -150,7 +150,8 @@ class RealClock implements DrivenClock {
   /** Once set, a long sleep never ends: the watch stops ticking (the test host offers no stop for one job). */
   frozen = false;
   sleep = async (delay: number, signal?: AbortSignal): Promise<void> => {
-    const long = Number(delay) >= 1_000;
+    // Only the watch's own waits (20-30 s): the planner's 2 s kick window (Work E6) once read as a tick that never ran.
+    const long = Number(delay) >= 10_000;
     if (long) this.onLongSleep?.('start');
     if (long && this.frozen) return await new Promise<void>(() => undefined);
     await new Promise<void>((resolve, reject) => {

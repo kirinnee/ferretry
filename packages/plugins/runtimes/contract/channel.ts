@@ -19,6 +19,36 @@ export interface ChannelResolution {
   readonly why?: string;
 }
 
+/** What the Replies view says about one harness that the resolver alone cannot (every field optional; most harnesses have none). */
+interface RepliesFacts {
+  /**
+   * The launch applies a gate of its own AFTER `resolveChannel`, so a `default` that resolves to the protocol may still launch the pane
+   * and the view must not say plain "Live (default)". Kiro: ACP cannot express an untrusted workspace, so a `default` runtime stays on
+   * the pane unless `trustWorkspace` is on.
+   */
+  readonly defaultCondition?: string;
+  /** What each route does about the folder approval, said under its card (A703: docs/repo-trust.md). */
+  readonly choiceNotes?: { readonly protocol: string; readonly typed: string };
+  /** The harness fixes its runner when an agent is created, so a change never reaches an existing agent. */
+  readonly newAgentsOnly?: true;
+}
+
+const REPLIES_FACTS: Readonly<Record<string, RepliesFacts>> = {
+  kiro: {
+    defaultCondition:
+      'Kiro starts Live by default only when its workspace is trusted (trustWorkspace); otherwise it stays Normal.',
+    newAgentsOnly: true,
+  },
+  opencode: { newAgentsOnly: true },
+  copilot: {
+    choiceNotes: {
+      protocol: "No folder approval prompt: Copilot's native one is skipped.",
+      typed: "Keeps Copilot's native folder approval.",
+    },
+    newAgentsOnly: true,
+  },
+};
+
 /** Claude Code declares no protocol: it is typed, and the words say where its live text comes from. */
 const CLAUDE_CODE_KEY = 'claude-code';
 
@@ -94,12 +124,22 @@ export function channelViewOf(input: {
   const resolution = resolveChannel(asked, protocol, liveRepliesOn, displayName);
   const defaults = resolveChannel(undefined, protocol, liveRepliesOn, displayName).channel;
   const offered = protocol?.streams === true && protocol.typedRoute;
+  const facts = REPLIES_FACTS[harnessKey];
+  const defaultCondition = defaults === 'protocol' ? facts?.defaultCondition : undefined;
   return {
     asked: asked ?? 'default',
     resolved: resolution.channel,
     ...(resolution.why === undefined ? {} : { why: resolution.why }),
     replies: offered
-      ? { control: 'choice', protocol: protocol.kind, defaultsTo: defaults, liveRepliesOn }
+      ? {
+          control: 'choice',
+          protocol: protocol.kind,
+          defaultsTo: defaults,
+          liveRepliesOn,
+          ...(defaultCondition === undefined ? {} : { defaultCondition }),
+          ...(facts?.choiceNotes === undefined ? {} : { choiceNotes: facts.choiceNotes }),
+          ...(facts?.newAgentsOnly === true ? { newAgentsOnly: true } : {}),
+        }
       : { control: 'line', line: noSwitchLine(harnessKey, displayName, protocol) },
   };
 }
