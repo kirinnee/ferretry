@@ -1,8 +1,18 @@
 import type { DisplaySpan, PostProcessingTarget } from '@ferretry/kernel/manifest';
-import { type ClipboardEvent, type ReactNode, useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import {
+  type ClipboardEvent,
+  type ReactNode,
+  type RefCallback,
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+} from 'react';
 import { useOptionalShell } from '../shell/context.tsx';
 import { ExternalLink } from '../ui/external-link.tsx';
-import { postProcess, processorsFor } from './post-process.ts';
+import { type Processed, postProcessBy, processorsFor } from './post-process.ts';
 
 const NEVER = () => () => undefined;
 const ZERO = () => 0;
@@ -68,16 +78,8 @@ export function Spans({ spans }: { readonly spans: readonly DisplaySpan[] }): Re
   );
 }
 
-/**
- * `text` as the plugins of `daemon` that asked to post-process `target` would draw it, or `undefined` for the original.
- * The original is drawn first and at every moment a plugin has not answered: a slow or broken plugin never delays it.
- */
-export function usePostProcessed(
-  daemon: string | undefined,
-  target: PostProcessingTarget,
-  text: string,
-  skip = false,
-): readonly DisplaySpan[] | undefined {
+/** The processors of `daemon` that asked for `target` and whose frame is live now; none while `skip` or without a shell. */
+function useProcessors(daemon: string | undefined, target: PostProcessingTarget, skip: boolean) {
   const runtime = useOptionalShell()?.runtime;
   const hub = runtime?.loading;
   const bus = runtime?.hooks;
@@ -89,23 +91,82 @@ export function usePostProcessed(
     if (skip || daemon === undefined || hub === undefined || bus === undefined) return [];
     return processorsFor(hub.plugins(daemon), target).filter(item => bus.available(daemon, item.plugin));
   }, [daemon, target, skip, hub, bus, hubVersion, busVersion]);
-  const key = processors.map(item => `${item.plugin}.${item.decl}`).join(',');
-  const [made, setMade] = useState<{ readonly at: string; readonly spans: readonly DisplaySpan[] } | undefined>(
-    undefined,
+  return { processors, bus };
+}
+
+/** Whether any plugin of `daemon` would be asked about `target` right now: what a surface reads to know it must lay its text out for a processor. */
+export function useHasProcessors(daemon: string | undefined, target: PostProcessingTarget): boolean {
+  return useProcessors(daemon, target, false).processors.length > 0;
+}
+
+/**
+ * `false` until the element this ref is on has been on screen once, then `true` for good: a row nobody has scrolled to is never
+ * sent to a plugin, and one scrolled past keeps what it was given (no change of height behind the reader). `active` false asks
+ * nothing and observes nothing. Without an `IntersectionObserver` (a test) every row counts as seen.
+ */
+export function useSeenOnScreen(active: boolean): readonly [RefCallback<HTMLElement>, boolean] {
+  const [seen, setSeen] = useState(false);
+  const watching = useRef<IntersectionObserver | undefined>(undefined);
+  const ref = useCallback<RefCallback<HTMLElement>>(
+    element => {
+      watching.current?.disconnect();
+      watching.current = undefined;
+      if (element === null || !active) return;
+      if (typeof IntersectionObserver === 'undefined') {
+        setSeen(true);
+        return;
+      }
+      const observer = new IntersectionObserver(entries => {
+        if (entries.some(entry => entry.isIntersecting)) {
+          setSeen(true);
+          observer.disconnect();
+        }
+      });
+      observer.observe(element);
+      watching.current = observer;
+    },
+    [active],
   );
+  return [ref, seen];
+}
+
+/**
+ * `text` as the plugins of `daemon` that asked to post-process `target` would draw it, and which plugins made it so, or
+ * `undefined` for the original. The original is drawn first and at every moment a plugin has not answered: a slow or broken
+ * plugin never delays it.
+ */
+export function usePostProcessedBy(
+  daemon: string | undefined,
+  target: PostProcessingTarget,
+  text: string,
+  skip = false,
+): Processed | undefined {
+  const { processors, bus } = useProcessors(daemon, target, skip);
+  const key = processors.map(item => `${item.plugin}.${item.decl}`).join(',');
+  const [made, setMade] = useState<{ readonly at: string; readonly made: Processed } | undefined>(undefined);
   const at = `${daemon}\u0000${target}\u0000${key}\u0000${text}`;
   // biome-ignore lint/correctness/useExhaustiveDependencies: `at` names every input; `processors` follows `key`.
   useEffect(() => {
     if (processors.length === 0 || daemon === undefined || bus === undefined) return;
     let current = true;
-    void postProcess(bus, daemon, processors, text).then(spans => {
-      if (current && spans !== undefined) setMade({ at, spans });
+    void postProcessBy(bus, daemon, processors, text).then(result => {
+      if (current && result !== undefined) setMade({ at, made: result });
     });
     return () => {
       current = false;
     };
   }, [at]);
-  return made?.at === at ? made.spans : undefined;
+  return made?.at === at ? made.made : undefined;
+}
+
+/** {@link usePostProcessedBy}, as its spans alone. */
+export function usePostProcessed(
+  daemon: string | undefined,
+  target: PostProcessingTarget,
+  text: string,
+  skip = false,
+): readonly DisplaySpan[] | undefined {
+  return usePostProcessedBy(daemon, target, text, skip)?.spans;
 }
 
 /**
@@ -127,9 +188,10 @@ export function ProcessedText({
   readonly approval?: boolean;
   readonly children: ReactNode;
 }): ReactNode {
-  const spans = usePostProcessed(daemon, target, text, approval);
+  const processed = usePostProcessedBy(daemon, target, text, approval);
   const box = useRef<HTMLSpanElement | null>(null);
-  if (spans === undefined) return children;
+  if (processed === undefined) return children;
+  const { spans, by } = processed;
   const copyOriginal = (event: ClipboardEvent<HTMLSpanElement>): void => {
     const selection = window.getSelection();
     const root = box.current;
@@ -145,8 +207,16 @@ export function ProcessedText({
     event.preventDefault();
   };
   return (
-    <span ref={box} data-plugin-processed="" onCopy={copyOriginal}>
+    <span ref={box} data-plugin-processed={by.join(' ')} onCopy={copyOriginal}>
       <Spans spans={spans} />
+      {/* The app's own mark, never the plugin's words: a text a plugin changed says so, and which plugin did. */}
+      <span
+        className="ml-1 select-none text-meta text-muted"
+        data-plugin-mark=""
+        title={`Shown by plugin ${by.join(', ')}. The original is what is saved and copied.`}
+      >
+        {`(${by.join(', ')})`}
+      </span>
     </span>
   );
 }

@@ -5,6 +5,7 @@ import {
   MAX_TEXT_FOR_PLUGIN,
   plainTextOf,
   postProcess,
+  postProcessBy,
   processorsFor,
 } from '../../../src/hooks/post-process.ts';
 import type { LoadedPlugin } from '../../../src/loading/daemon-loader.ts';
@@ -95,4 +96,15 @@ test('the whole batch shares one budget, and empty or very long text is never se
   expect(silent.asked.length).toBeLessThanOrEqual(1);
   expect(await postProcess(silent.b, 'd', [one], '')).toBeUndefined();
   expect(await postProcess(silent.b, 'd', [one], 'x'.repeat(MAX_TEXT_FOR_PLUGIN + 1))).toBeUndefined();
+});
+
+test('it says which plugins made the result, each once, and a plugin that said nothing is not named', async () => {
+  const { b } = bus((request, hub) => {
+    if (request.hook === 'post-process' && request.decl !== 'y')
+      hub.answer(request.id, [{ kind: 'text', text: request.text }]);
+  });
+  const made = await postProcessBy(b, 'd', [one, two], 'raw');
+  expect(made?.by).toEqual([one.plugin]);
+  const silent = bus(() => undefined);
+  expect(await postProcessBy(silent.b, 'd', [one, two], 'raw', Date.now, 20)).toBeUndefined();
 });

@@ -1,12 +1,14 @@
-import type { ProseProps, ProseTerm } from '@ferretry/app';
+import { type ProseProps, type ProseTerm, useHasProcessors, useSeenOnScreen, useViewPlace } from '@ferretry/app';
+import type { PostProcessingTarget } from '@ferretry/kernel/manifest';
 import { DocumentView, type InlineDef } from 'durian-hypermedia/react/strict';
-import { memo, useId, useSyncExternalStore } from 'react';
+import { memo, useId, useMemo, useSyncExternalStore } from 'react';
 import { DrawableFyRenderBodies } from './fy-render-host.tsx';
 import { useGlossaryDocument } from './glossary-term.tsx';
 import { LITERAL_CODE_INLINES } from './literal-code.tsx';
 import { readLook, serverLook, subscribeToLook, variantOf } from './look.ts';
 import { PENDING_READING_ATTRIBUTE, PlainFallback } from './plain-fallback.tsx';
 import { HYPERMEDIA_COMPONENT_BLOCKS, HYPERMEDIA_PART_SLOTS, HYPERMEDIA_PARTS } from './parts.tsx';
+import { PLUGIN_TEXT_INLINE, PluginRun, withPluginText } from './plugin-text.tsx';
 import { ReferenceChip } from './reference-chip.tsx';
 import { ReferenceProofProvider } from './reference-proof.tsx';
 import { useDurianReading, useWarmedDurianReader } from './use-durian-reading.ts';
@@ -51,6 +53,7 @@ import { VoicePieces } from './voice-pieces.tsx';
  */
 const INLINES: readonly InlineDef[] = [
   { name: REFERENCE_INLINE, match: /(?!)/u, Component: ReferenceChip },
+  { name: PLUGIN_TEXT_INLINE, match: /(?!)/u, Component: PluginRun },
   ...LITERAL_CODE_INLINES,
 ];
 
@@ -59,7 +62,7 @@ const INLINES: readonly InlineDef[] = [
  * function, because the shell calls it as a view; `copyable` and `demoteHeadings` are Markdown's and a part has its own
  * copy, so they are not read. Headings are the surface's to restyle (`.dh-doc h1…h6`), as the agenda card does.
  */
-export function ProvidedProse({ text, className, terms }: ProseProps) {
+export function ProvidedProse({ text, className, terms, postProcessing }: ProseProps) {
   // A Work view is entered: the worker that reads its text is started now, if it is not already (the app also does at idle).
   useWarmedDurianReader();
   return (
@@ -67,6 +70,7 @@ export function ProvidedProse({ text, className, terms }: ProseProps) {
       text={text}
       {...(className === undefined ? {} : { className })}
       {...(terms === undefined ? {} : { terms })}
+      {...(postProcessing === undefined ? {} : { plugins: postProcessing })}
     />
   );
 }
@@ -84,6 +88,12 @@ export interface HypermediaProseProps {
    * (`glossary-term.tsx`). Absent: none. Equal terms are the same glossary, so a task refresh never redraws them.
    */
   readonly terms?: readonly ProseTerm[];
+  /**
+   * Plugins of this machine may change how the PROSE of this text is drawn (its words, never code, links' addresses or a part).
+   * Names the kind of text this is (`ferret-message`, `agenda-text`); set only by a surface that knows its text is a finished
+   * message or a description. Absent: never.
+   */
+  readonly plugins?: PostProcessingTarget;
 }
 
 const HypermediaDocument = memo(function HypermediaDocument({
@@ -91,6 +101,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
   className,
   arriving = false,
   terms,
+  plugins,
 }: HypermediaProseProps) {
   const { mode, shape, header } = useSyncExternalStore(subscribeToLook, readLook, serverLook);
   // The message is read in the Durian worker, never on this thread (`durian-reader.ts`): its plain text is drawn until the
@@ -99,12 +110,25 @@ const HypermediaDocument = memo(function HypermediaDocument({
   // ONE ID PER MESSAGE: the document is kept by text, so its ids carry a prefix made of the text; each message on screen puts its
   // own in place (`useId` is unique per mounted message and stable across its re-renders; keep only what an id may hold).
   const idPrefix = `dh-${useId().replace(/[^\w-]/gu, '')}-`;
-  const { inlines, rich } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
+  const { inlines, rich: read } = useGlossaryDocument(reading, idPrefix, terms, INLINES);
+  // A plugin changes only a FINISHED text that has been on screen (never one still arriving, never a row nobody has reached):
+  // until then the document is exactly what it was, so there is nothing to lay out twice.
+  const daemon = useViewPlace()?.daemon;
+  const offered = useHasProcessors(daemon, plugins ?? 'ferret-message');
+  const processed = plugins !== undefined && !arriving && offered;
+  const [seenRef, seen] = useSeenOnScreen(processed);
+  const shown = processed && seen;
+  const rich = useMemo(
+    () =>
+      shown && plugins !== undefined && read !== null ? { ...read, doc: withPluginText(read.doc, plugins) } : read,
+    [shown, plugins, read],
+  );
   return (
     <ReferenceProofProvider text={text}>
       <div
         className={`fy-hm min-w-0 max-w-full ${className ?? ''}`}
         data-fy-hypermedia=""
+        ref={seenRef}
         data-hm-header={header}
         {...(reading.kind === 'pending' ? { [PENDING_READING_ATTRIBUTE]: '' } : {})}
       >

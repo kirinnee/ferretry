@@ -132,6 +132,9 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       ? undefined
       : (askFromOf(shown, names) ?? (shown.raiser === 'mcp' ? { ferret: '', ferretName: '' } : undefined));
   const forms = shown === undefined || from === undefined ? {} : askFormFor(daemon, shown, from);
+  const decides =
+    open &&
+    (answers.length > 0 || forms.planForm !== undefined || forms.inputForm !== undefined || shown?.type === 'input');
   const sendable = phase.kind !== 'sending' && phase.kind !== 'sent';
   const spinning = (key: string): boolean => phase.kind === 'sending' && pressed === key;
   return (
@@ -227,7 +230,13 @@ export function AskPage({ runtime, ask: id, onBack }: AskPageProps) {
       {shown === undefined ? null : (
         <AskReferences ferret={subject.from} runtime={runtime}>
           <section className="fy-ask-page__section" data-ask-why="">
-            <WorkProse docKey={`agenda:${id}:why`} text={shown.why} />
+            <WorkProse
+              docKey={`agenda:${id}:why`}
+              // A plugin may change how the DESCRIPTION is drawn, never a question, an option or an answer: an item that is waiting
+              // for a decision (buttons, a plan or input form) is drawn exactly as the ferret wrote it.
+              {...(decides ? {} : { postProcessing: 'agenda-text' as const })}
+              text={shown.why}
+            />
           </section>
         </AskReferences>
       )}

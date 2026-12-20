@@ -278,6 +278,25 @@ generator, `scripts/gen/lib/client-hashes.ts`, writes it), so an app that holds 
 `plugin.approved`, `plugin.rejected`, `plugin.removed` (each route's own record) and `plugin.parked` (written by Plugin Host)
 are in [audit.md](audit.md): plugin ids only, never source.
 
+## Hooks: where they are shown today
+
+A plugin may register menu rows and text changes for any target the contract names. The app draws them only where a call site exists;
+a registration for any other target is accepted and shown nowhere, and Settings › Plugins says so on that plugin's row ("not shown
+anywhere yet"). `packages/app/src/hooks/wired.ts` is the one list.
+
+| Hook            | Target                                                 | Shown today | Where                                                                              |
+| --------------- | ------------------------------------------------------ | ----------- | ---------------------------------------------------------------------------------- |
+| menu row        | `ferret`                                               | yes         | the ferret's Actions menu and its row menu, under the app's "From plugins" heading |
+| menu row        | `task`, `ask`, `page`, `terminal`, `project`, `daemon` | no          | no menu of that kind exists yet                                                    |
+| text change     | `ferret-message`                                       | yes         | the prose of a finished assistant message that has been on screen                  |
+| text change     | `agenda-text`                                          | yes         | an agenda item's description, never its question, options or answer                |
+| text change     | `terminal-output`                                      | no          | needs its own design (the terminal draws coloured runs)                            |
+| overlay, layout | home machine only                                      | yes         | see the home machine contract                                                      |
+
+A plugin's text change never changes what is stored or copied (a copy of the drawing puts the original on the clipboard), is never
+applied to approval text, never reaches code, a link's address or a part (`fy-render` included), and is never run on a message still
+arriving or on a row nobody has scrolled to. Each changed text carries the app's own mark naming the plugin that changed it.
+
 ## Declared gaps
 
 - **No jail.** An approved daemon half runs with the owner's rights: it can read any file the owner can, **the secret store's

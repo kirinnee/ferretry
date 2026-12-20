@@ -3,7 +3,8 @@
  * its plugin layout. Kept in this browser, never on a machine, and never settable by a machine's data. One paired machine
  * is home with nothing to choose; with several, none is home until the person picks one.
  */
-import { Segmented, SettingGroup, SettingRow, SettingSwitch } from '../compose/setting-row.tsx';
+import { SettingGroup, SettingRow, SettingSwitch } from '../compose/setting-row.tsx';
+import { SelectBox } from '../ui/select-box.tsx';
 import { distinctDaemonName } from '../daemons/machine-names.ts';
 import { useSyncExternalStore } from 'react';
 import { useRuntimeVersion, useShell } from './context.tsx';
@@ -29,14 +30,14 @@ export function HomeMachineSettings() {
               : `${distinctDaemonName(homeName, everyone)} may add an overlay or a layout to this app`
           }
           explanation="Only the home machine can add an overlay or a layout to the whole app, and only if you pick it here. Other machines' plugins still add panels, menu rows and text changes for the ferrets on that machine. Removing or unpairing the home machine takes its overlay and layout away."
-          wide
           control={() => (
-            <Segmented
+            // A list, not a row of buttons: a long machine name or many machines never grows a control into many lines.
+            <SelectBox
               label="Home machine"
               onChange={choice => runtime.home.choose(choice === NONE ? undefined : choice)}
               options={[
-                { id: NONE, label: 'None' },
-                ...machines.map(entry => ({ id: entry.daemon, label: distinctDaemonName(entry, everyone) })),
+                { value: NONE, label: 'None' },
+                ...machines.map(entry => ({ value: entry.daemon, label: distinctDaemonName(entry, everyone) })),
               ]}
               value={home ?? NONE}
             />
