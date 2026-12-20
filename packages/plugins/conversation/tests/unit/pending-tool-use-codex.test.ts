@@ -512,3 +512,57 @@ describe('a pending Codex call needs positive proof it is in the live turn (ever
     });
   }
 });
+
+/** RED first (design A): a call written before this launch's record belongs to a dead process, whatever the rollout shows after it. */
+describe('a call written before the launch is never pending (cold resume with no boundary)', () => {
+  const stamped = (time: string, type: string, payload: object) => JSON.stringify({ timestamp: time, type, payload });
+  const eventsOf = async (lines: readonly string[]) => {
+    const parsed = new CodexTranscriptParser().parse({
+      text: lines.join('\n') + '\n',
+      source: 'rollout.jsonl',
+      sessionId: 's1',
+    });
+    expect(parsed.issues).toEqual([]);
+    const tail = await new TranscriptReadService(
+      { tail: async () => ({ kind: 'read', events: parsed.events }) },
+      { read: async () => ({ kind: 'unreadable' }) },
+      { tag: async (input: Uint8Array) => input, matches: async () => true },
+      {
+        redact: async (value: string) => value,
+        batch: async <T>(work: (scope: never) => Promise<T>) =>
+          await work({ text: async (value: string) => value, data: async (value: unknown) => value } as never),
+      } as never,
+    ).transcriptEvents('s1', undefined);
+    return tail.events;
+  };
+  const rollout = async (callAt: string) =>
+    await eventsOf([
+      stamped('2026-12-20T10:00:00.000Z', 'event_msg', { type: 'task_started', turn_id: 'turn-before' }),
+      stamped('2026-12-20T10:00:00.100Z', 'response_item', {
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'ok' }],
+      }),
+      stamped('2026-12-20T10:00:00.200Z', 'event_msg', { type: 'task_complete', turn_id: 'turn-before' }),
+      stamped('2026-12-20T10:01:00.000Z', 'event_msg', { type: 'task_started', turn_id: 'T' }),
+      stamped('2026-12-20T10:01:00.100Z', 'turn_context', { turn_id: 'T', model: 'fake-model' }),
+      stamped(callAt, 'response_item', {
+        type: 'function_call',
+        call_id: 'old',
+        name: 'exec_command',
+        arguments: JSON.stringify({ cmd: 'rm -rf build' }),
+      }),
+    ]);
+
+  test('the old process wrote the call, the rollout ends there and Codex was cold-resumed: undefined', async () => {
+    const events = await rollout('2026-12-20T10:01:05.000Z');
+    expect(pendingToolUseIn(events, { notBefore: '2026-12-20T10:30:00.000Z' as never })).toBeUndefined();
+  });
+
+  test('the same call written after the launch is pending', async () => {
+    const events = await rollout('2026-12-20T10:31:05.000Z');
+    expect(pendingToolUseIn(events, { notBefore: '2026-12-20T10:30:00.000Z' as never })).toMatchObject({
+      toolUseId: 'old',
+    });
+  });
+});
