@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { Runners, type Runner } from '@ferretry/core-ferrets/contract';
+import { Runners, AcpHarnesses, type Runner } from '@ferretry/core-ferrets/contract';
 import { emptyChildEnvironment, sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import { definePort } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
@@ -53,7 +53,7 @@ test('the mounted provider needs committed registry approval, reloads it at boot
       api: 5,
       core: true,
       kinds: [],
-      hooks: { offers: [{ hook: Runners }] },
+      hooks: { offers: [{ hook: Runners }, { hook: AcpHarnesses }] },
     }),
     { build: () => ({}) },
   );

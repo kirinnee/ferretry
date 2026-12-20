@@ -1,5 +1,5 @@
 import { definePlugin } from '@ferretry/kernel/manifest';
-import { Runners } from '@ferretry/core-ferrets/contract';
+import { Runners, AcpHarnesses } from '@ferretry/core-ferrets/contract';
 import { CatalogParts, CatalogsPort } from '@ferretry/plugin-catalogs/contract';
 import { AcpHarnessQuirks } from './contract/harness-quirks.ts';
 import { ACP_HARNESS_ENTRIES } from './contract/harness-directory.ts';
@@ -27,6 +27,7 @@ export default definePlugin({
     offers: [{ hook: AcpHarnessQuirks }],
     takes: [
       { hook: Runners, key: ACP },
+      { hook: AcpHarnesses, key: ACP },
       { hook: CatalogParts, key: 'harness' },
       { hook: AcpHarnessQuirks, key: 'standard' },
     ],

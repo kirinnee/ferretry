@@ -1,6 +1,8 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import { type Brand, InstantSchema, KEBAB_NAME } from '@ferretry/std';
 import { z } from 'zod';
+import { HarnessKeySchema } from './harness-key.ts';
+export { HarnessKeySchema, HarnessPluginKeySchema, AcpHarnessKeySchema } from './harness-key.ts';
 import {
   FerretProjectIdSchema,
   SessionProvenanceSchema,
@@ -73,12 +75,6 @@ export const isKnownHarnessKey = (key: string): key is KnownHarnessKey =>
  * machine has is decided by the registry, never by this type.
  */
 export type HarnessKey = KnownHarnessKey | (string & {});
-
-/** A harness key's SHAPE (kebab-case, at most 40). Membership is the registry's to decide, at the point of use. */
-export const HarnessKeySchema = z
-  .string()
-  .regex(KEBAB_NAME, 'a harness key is lowercase letters, digits and -')
-  .max(40);
 
 /** A runner key under `runners`: `tmux` (a pane) or `acp` (an agent spoken to over stdio JSON-RPC, no pane). */
 export const RUNNER_KEYS = ['tmux', 'acp'] as const;

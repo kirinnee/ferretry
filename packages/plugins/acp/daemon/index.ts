@@ -55,6 +55,7 @@ export default implementDaemon(manifest, {
       },
       hooks: {
         'runners:acp': runner,
+        'harnesses.acp:acp': directory,
         'catalog.parts:harness': harnessPartProvider(new AcpEntryInstaller(entries)),
         'acp.harness.quirks:standard': {},
       },
