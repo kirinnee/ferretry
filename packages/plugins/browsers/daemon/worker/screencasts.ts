@@ -109,15 +109,24 @@ export class Screencasts {
     await session.send('Page.enable');
     await capture.write(page, async () => await this.ports.applyViewport(page, viewport));
     await capture.prepareFrames(page).catch(() => this.rearm.refused());
-    this.casts.set(id, { session, listener, frames });
+    // The tab can close (or a newer start win) while the cast is prepared: its stop() found nothing to stop, so nothing is registered.
+    if (page.isClosed()) throw new Error('The page closed before its picture started.');
+    if (this.epochs.get(id) !== epoch) return;
+    const cast: Cast = { session, listener, frames };
+    this.casts.set(id, cast);
     session.on('Page.screencastFrame', listener);
-    await session.send('Page.startScreencast', {
-      format: 'jpeg',
-      quality: 50,
-      maxWidth: viewport.width,
-      maxHeight: viewport.height,
-      everyNthFrame: 1,
-    });
+    try {
+      await session.send('Page.startScreencast', {
+        format: 'jpeg',
+        quality: 50,
+        maxWidth: viewport.width,
+        maxHeight: viewport.height,
+        everyNthFrame: 1,
+      });
+    } catch (error) {
+      if (this.casts.get(id) === cast) await this.stop(id, false);
+      throw error;
+    }
   }
 
   async stop(id: string, cancelRearm = true): Promise<void> {

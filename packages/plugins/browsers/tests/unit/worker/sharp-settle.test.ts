@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'bun:test';
-import { SharpSettle, SHARP_CONFIRM_MS, SHARP_ECHO_MS, SHARP_SETTLE_MS } from '../../../daemon/worker/sharp-settle.ts';
+import {
+  SharpSettle,
+  SHARP_CONFIRM_MS,
+  SHARP_ECHO_MS,
+  SHARP_RETURN_MS,
+  SHARP_SETTLE_MS,
+} from '../../../daemon/worker/sharp-settle.ts';
 
 function deferred() {
   let resolve!: (value: string) => void;
@@ -645,5 +651,133 @@ describe('one cast frame state machine', () => {
     // Assert: one shot at a time, one visible picture per turn, not starvation until typing stops
     expect(r.sends).toHaveLength(8);
     expect(r.shots).toHaveLength(9);
+  });
+
+  /** A still page whose first shot saw B for a moment: B is a redraw hash of the content A, validated by the equal confirmation. */
+  async function learnedRedraw(guarded: boolean) {
+    const r = rig(guarded);
+    if (guarded) r.subject.arrived('A', 'A');
+    else {
+      await r.native('A');
+      r.fire(SHARP_SETTLE_MS);
+    }
+    r.subject.arrived('B', 'B');
+    r.subject.arrived('A', 'A');
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    r.fire(SHARP_CONFIRM_MS);
+    return r;
+  }
+
+  for (const guarded of [false, true]) {
+    const kind = guarded ? 'guarded' : 'ordinary';
+    it(`shows a final ${kind} change that reuses a learned redraw hash inside an equal confirmation`, async () => {
+      // Arrange
+      const r = await learnedRedraw(guarded);
+      // Act: the confirmation samples A, then the page moves to B for good while its window is open
+      await r.shot('sharp A');
+      r.subject.arrived('B', 'B');
+      r.fire(SHARP_ECHO_MS);
+      r.fire(SHARP_RETURN_MS);
+      await r.shot('sharp B');
+      r.fire(SHARP_ECHO_MS);
+      r.fire(SHARP_CONFIRM_MS);
+      await r.shot('sharp B');
+      r.fire(SHARP_ECHO_MS);
+      // Assert: B is shown, and the page is quiet again
+      expect(r.sends.at(-1)).toEqual({ pixels: 'sharp B', sharp: true, event: undefined });
+      expect(r.shots).toHaveLength(4);
+      expect(r.timers.size).toBe(0);
+    });
+  }
+
+  it('takes no extra shot when the redraw goes back, in the window or after it', async () => {
+    // Arrange
+    const r = await learnedRedraw(true);
+    // Act
+    await r.shot('sharp A');
+    const renderedAt = r.clock.now / 1000;
+    r.subject.arrived('B', 'B');
+    r.fire(SHARP_ECHO_MS);
+    r.subject.arrived('A', 'A', renderedAt);
+    // Assert
+    expect(r.shots).toHaveLength(2);
+    expect(r.timers.size).toBe(0);
+  });
+
+  it('looks at most twice at redraws that never go back, and sends nothing for them', async () => {
+    // Arrange
+    const r = await learnedRedraw(true);
+    await r.shot('sharp A');
+    // Act: every shot leaves another learned hash behind as the last one
+    for (const hash of ['B', 'A']) {
+      r.subject.arrived(hash, hash);
+      r.fire(SHARP_ECHO_MS);
+      r.fire(SHARP_RETURN_MS);
+      await r.shot('sharp A');
+    }
+    r.subject.arrived('B', 'B');
+    r.fire(SHARP_ECHO_MS);
+    // Assert
+    expect(r.sends).toHaveLength(1);
+    expect(r.shots).toHaveLength(4);
+    expect(r.timers.size).toBe(0);
+  });
+
+  it('waits for the shot in progress before it looks at a redraw that did not go back', async () => {
+    // Arrange: a late redraw X was shown, sharpened again, and its confirmation is still to come
+    const r = rig();
+    await r.native('A');
+    r.fire(SHARP_SETTLE_MS);
+    await r.shot('sharp A');
+    const renderedAt = r.clock.now / 1000;
+    r.fire(SHARP_ECHO_MS);
+    r.subject.arrived('X', 'X', renderedAt);
+    r.natives.at(-1)?.resolve('X');
+    await r.flush();
+    r.fire(SHARP_SETTLE_MS);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    // Act: A comes back late, and its time is up while the confirmation is being taken
+    r.subject.arrived('A', 'A', renderedAt);
+    r.fire(SHARP_CONFIRM_MS);
+    r.fire(SHARP_RETURN_MS);
+    expect(r.shots).toHaveLength(3);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    r.fire(SHARP_RETURN_MS);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    // Assert: one look after the confirmation, nothing new to send, quiet
+    expect(r.shots).toHaveLength(4);
+    expect(r.sends.at(-1)?.pixels).toBe('sharp A');
+    expect(r.timers.size).toBe(0);
+  });
+
+  it('lets an input replace the doubt', async () => {
+    // Arrange
+    const r = await learnedRedraw(true);
+    await r.shot('sharp A');
+    r.subject.arrived('B', 'B');
+    r.fire(SHARP_ECHO_MS);
+    // Act
+    r.subject.touched();
+    // Assert: its own change is the next shot
+    expect(r.timers.size).toBe(0);
+    r.subject.changed();
+    expect(r.shots).toHaveLength(3);
+  });
+
+  it('drops the doubt with the cast', async () => {
+    // Arrange
+    const r = await learnedRedraw(true);
+    await r.shot('sharp A');
+    r.subject.arrived('B', 'B');
+    r.fire(SHARP_ECHO_MS);
+    // Act
+    r.subject.stop();
+    // Assert
+    expect(r.timers.size).toBe(0);
+    expect(r.shots).toHaveLength(2);
   });
 });
