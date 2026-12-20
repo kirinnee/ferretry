@@ -71,9 +71,22 @@ export function mcpParts(
  * starts is never rewritten.
  */
 function plainConfig(item: McpItem, format: McpDocumentFormat | undefined): JsonValue {
-  const { harness: _harness, ...config } = item;
+  const { harness: _harness, pinned: _pinned, ...config } = item;
   if (item.url === undefined || format === undefined) return config as JsonValue;
   return addressEntry(item.url, format);
+}
+
+/** The harness whose own tool search a server's `alwaysLoad` key bypasses; no other harness reads it. */
+const PIN_HARNESS: HarnessKey = 'claude-code';
+
+/**
+ * A pinned server as the harness reads it: Claude's `alwaysLoad: true`, whatever shape the entry took (plain, signed in or
+ * wrapped). Every other harness is handed the entry unchanged, for none of them has a tool search the key would bypass.
+ */
+function pinnedPart(part: McpLaunchPart, harness: HarnessKey): McpLaunchPart {
+  const config = part.config;
+  if (harness !== PIN_HARNESS || typeof config !== 'object' || config === null || Array.isArray(config)) return part;
+  return { ...part, config: { ...config, alwaysLoad: true } };
 }
 
 /** A server at an address as the harness's document writes it, with no header, variable or sign-in of any kind. */
@@ -324,6 +337,9 @@ export class McpLaunchParts implements LaunchPartSource {
           : { ...part, config: signedInConfig(server.url, server.names.variable, format, this.deps.client) },
       );
     }
+    // A pinned machine server is always loaded by a harness that has a tool search to leave it behind.
+    for (const [at, part] of parts.entries())
+      if (part.kind === 'mcp' && items.get(part.name)?.pinned === true) parts[at] = pinnedPart(part, spec.harness);
     // Codex also reads a repository's own `.codex/config.toml` over the home's, key by key, so every server written for it
     // (this machine's included) is passed as a top-layer override too (`pin`, all its keys): the repository file cannot change
     // a key of it. A key it ADDS is stopped by the catalog instead: a repository name never shares a name with another server.
