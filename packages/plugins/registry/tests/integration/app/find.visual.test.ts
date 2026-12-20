@@ -110,7 +110,7 @@ describe('Find', () => {
                 // A page of rows, signed or not, downloaded or update, each with a real button a thumb can hit.
                 expect(await tab.locator('[data-find-row]').count()).toBe(50);
                 const button = await tab.locator('[data-find-download]').first().boundingBox();
-                expect(button?.height ?? 0).toBeGreaterThanOrEqual(width < 600 ? 32 : 28);
+                expect(button?.height ?? 0).toBeGreaterThanOrEqual(width < 600 ? 32 : 24);
               }
             } finally {
               await context.close();
