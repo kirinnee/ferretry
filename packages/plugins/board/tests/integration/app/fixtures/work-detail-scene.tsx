@@ -25,7 +25,7 @@ const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 
 const NOW = Date.parse('2026-08-01T12:00:00.000Z');
-const task = specTask({ title: 'Refuse a blank name when a task is made' });
+const task = specTask({ title: 'Refuse a blank name' });
 const refused = params.get('approve') === 'refused';
 
 const store = new DaemonBoardStore(

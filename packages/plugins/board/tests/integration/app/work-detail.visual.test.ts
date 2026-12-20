@@ -110,7 +110,11 @@ describe('a Work task’s detail', () => {
           for (const section of ['triage', 'spec', 'rounds', 'watch']) {
             await tab.$eval(`[data-section="${section}"]`, element => element.scrollIntoView({ block: 'start' }));
             if (shotsDir !== '')
-              await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-work-${section}.png`) });
+              await tab.screenshot({
+                path: join(shotsDir, `${name}-${scheme}-work-${section}.jpg`),
+                type: 'jpeg',
+                quality: 60,
+              });
           }
         } finally {
           await close();
@@ -124,7 +128,12 @@ describe('a Work task’s detail', () => {
           await tab.click('.fy-work-approve .kt-btn');
           await tab.waitForSelector('.fy-work-approve__refusal');
           expect(await tab.textContent('.fy-work-approve__refusal')).toContain('may not approve');
-          if (shotsDir !== '') await tab.screenshot({ path: join(shotsDir, `${name}-${scheme}-work-refused.png`) });
+          if (shotsDir !== '')
+            await tab.screenshot({
+              path: join(shotsDir, `${name}-${scheme}-work-refused.jpg`),
+              type: 'jpeg',
+              quality: 60,
+            });
         } finally {
           await close();
         }
