@@ -501,6 +501,19 @@ export interface RootHandle {
     beforeRename?: () => Promise<void>,
   ): Promise<void>;
   /**
+   * Work root only: move ONE entry into `.fy-trash/<13-digit-time>-<32-hex>/<original-relative-path>`.
+   * Every parent is reached from the held work root without following links; both sides must be on its device.
+   * Checks the expected device/inode before and after an atomic exclusive rename. Never overwrites or copies.
+   * An unavailable exclusive rename refuses `no_descriptor_reach`; a substituted source is preserved and refused.
+   * The caller creates the destination parents and checks the whole entry's policy before requesting the move.
+   */
+  trashRename?(
+    from: FencedPath,
+    to: FencedPath,
+    expectedIdentity: RootIdentity,
+    beforeRename?: () => Promise<void>,
+  ): Promise<void>;
+  /**
    * A symlink at `at` (today's "stored once, never copied" link from a runtime home to the host's credential or
    * history) whose text is the REAL path of `target` in one of THIS plugin's own root handles — the rule `copyTree`'s
    * `link` keeps for a folder, for a file too. Only into an internal, writable root that takes links (`fleet`,

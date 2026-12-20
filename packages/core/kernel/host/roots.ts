@@ -40,6 +40,7 @@ import type {
 import type { FileIdentity, HostFs, OpenedDirectory, OpenedFile } from './adapters/node-fs.ts';
 import { pinnedHome } from './harness-pin.ts';
 import { rootQuarantine, rootRemoval } from './root-removal.ts';
+import { rootTrash } from './root-trash.ts';
 import {
   readBytesOf,
   readCapped,
@@ -1167,6 +1168,7 @@ const removeChecked = rootRemoval<Scope>({
   removed: async (scope, identity) => await scope.base.guard?.removed(identity),
 });
 const quarantineChecked = rootQuarantine<Scope>({ openCheckedFolder, heldMember, refuse });
+const trashChecked = rootTrash<Scope>({ openCheckedFolder, heldMember, refuse });
 
 /** The names in a checked folder, each with its own (never followed) identity reached through that folder. */
 async function entriesChecked(
@@ -2966,6 +2968,14 @@ function rootHandle(setup: HandleSetup): RootHandle {
       const target = await realParent(to);
       if (source.full !== from || target.full !== to) return refuse('link_escape');
       await quarantineChecked(source.scope, source.full, target.full, expected, beforeRename);
+    },
+    trashRename: async (from, to, expected, beforeRename) => {
+      writable();
+      if (name !== 'work') return refuse('read_only');
+      gate(from, 'remove');
+      gate(to, 'remove');
+      const own = await real(base() as FencedPath);
+      await trashChecked(own.scope, from, to, expected, beforeRename);
     },
     linkTo: async (at: FencedPath, target: RootLinkTarget) => {
       writable();
