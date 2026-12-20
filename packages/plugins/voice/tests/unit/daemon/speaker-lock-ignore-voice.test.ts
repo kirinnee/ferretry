@@ -94,3 +94,40 @@ describe('speaker lock: ignore round 2 (end-to-end review)', () => {
     expect(drop(lock).asked).toBeUndefined();
   });
 });
+
+describe('speaker lock: ignore round 3 (the card keeps its own sample)', () => {
+  /** Locked on the caller; a voice is heard and dropped until the lock asks (question 0). */
+  const asking = (first: Float32Array): SpeakerLock => {
+    clock = 0;
+    const lock = new SpeakerLock();
+    windows(lock, CALLER, 4);
+    expect(lock.judge(turn())).toEqual({ verdict: 'me' });
+    windows(lock, first, 4);
+    drop(lock);
+    expect(drop(lock).asked).toBe(0);
+    return lock;
+  };
+
+  test('another voice outnumbers the asked-about one before the answer: ignoring still mutes the asked-about voice', () => {
+    const lock = asking(TV);
+    windows(lock, OTHER_TV, 12); // TV B is heard three times as long while the card waits
+    expect(lock.answer(0, 'ignore', clock)).toBe(true);
+    clock += ASK_COOLDOWN_MS;
+    windows(lock, TV, 4);
+    drop(lock);
+    expect(drop(lock).asked).toBeUndefined();
+  });
+
+  test('an already ignored voice fills the whole buffer while a card about another voice is open: ignoring still mutes that voice', () => {
+    const lock = ignoringTheTv();
+    windows(lock, OTHER_TV, 4);
+    drop(lock);
+    expect(drop(lock).asked).toBe(1);
+    windows(lock, TV, 130); // the ignored voice alone fills all 120 remembered windows
+    expect(lock.answer(1, 'ignore', clock)).toBe(true);
+    clock += ASK_COOLDOWN_MS;
+    windows(lock, OTHER_TV, 4);
+    drop(lock);
+    expect(drop(lock).asked).toBeUndefined();
+  });
+});
