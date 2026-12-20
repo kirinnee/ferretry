@@ -21,25 +21,21 @@ const settle = async (): Promise<void> => {
   });
 };
 
+const tree = (fake: FakeSync, daemon: ListDaemon) => (
+  <WithAppHooks provided={{}} sync={() => fake.sync}>
+    <RouterProvider screens={screen}>
+      <WithViewPlace place={{ daemon: 'alpha', machine: 'Laptop' } as never}>
+        <FerretList client={daemon.client} />
+      </WithViewPlace>
+    </RouterProvider>
+  </WithAppHooks>
+);
+
 async function draw(fake: FakeSync, daemon: ListDaemon) {
   localStorage.clear();
   deviceControls().setDeviceControls({ sessionsMode: 'all', showStopped: true, density: null });
   window.history.pushState(null, '', '/d/alpha/ferrets');
-  const mounted = await mount(
-    h(
-      WithAppHooks,
-      { provided: {}, sync: () => fake.sync },
-      h(
-        RouterProvider,
-        { screens: screen },
-        h(
-          WithViewPlace,
-          { place: { daemon: 'alpha', machine: 'Laptop' } as never },
-          h(FerretList, { client: daemon.client }),
-        ),
-      ),
-    ),
-  );
+  const mounted = await mount(tree(fake, daemon));
   await settle();
   return mounted;
 }
@@ -182,24 +178,10 @@ test('the real list clears old polled rows during a same-machine client replacem
   const replacement = listDaemon([]);
   const pending = Promise.withResolvers<void>();
   replacement.hold = pending.promise;
-  const tree = (daemon: ListDaemon) =>
-    h(
-      WithAppHooks,
-      { provided: {}, sync: () => fake.sync },
-      h(
-        RouterProvider,
-        { screens: screen },
-        h(
-          WithViewPlace,
-          { place: { daemon: 'alpha', machine: 'Laptop' } as never },
-          h(FerretList, { client: daemon.client }),
-        ),
-      ),
-    );
   const view = await draw(fake, original);
   try {
     expect(rowIds(view.container)).toEqual([running.id]);
-    await view.render(tree(replacement));
+    await view.render(tree(fake, replacement));
     await settle();
     expect(replacement.reads).toBe(1);
     expect(rowIds(view.container)).toEqual([]);
