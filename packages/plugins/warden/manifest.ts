@@ -230,6 +230,8 @@ export default definePlugin({
       panel('daemon.status', { id: 'warden-verdicts', order: 61 }),
       // Ferrets' own pages: the Warden's word about a ferret in its Info, and its row in the Actions ▾ menu.
       panel('ferret.side', { id: 'ferret-warden', order: 30 }),
+      // Why a ferret is stopped, or the stuck-ladder step it is on, beside Ferrets' own status (order 20).
+      panel('ferret.toolbar', { id: 'ferret-why', order: 21 }),
       panel(ACTIONS_ROW_SLOT, { id: 'ask-warden-row', order: 90 }),
       // The first-run step's body (the setup flow offers this slot): one simple page, not the Settings tab.
       panel('onboarding.step', { id: 'onboarding-step', order: 60 }),
