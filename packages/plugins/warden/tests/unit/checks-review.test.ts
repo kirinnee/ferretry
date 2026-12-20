@@ -171,7 +171,8 @@ test.each(['progress', 'idle', 'gone', 'intended'] as const)(
     };
     const monitor = new WardenLivenessMonitor(
       {
-        targets: async () => (kind === 'gone' ? [] : [{ ...target, status: kind === 'idle' ? 'idle' : 'running' }]),
+        targets: async () =>
+          kind === 'gone' ? [] : [{ ...target, status: kind === 'idle' ? 'awaiting_user' : 'running' }],
         sample: async () => ({ paneHash: 'same', transcriptHash: 'answer', model: { at: iso(NOW + 1000) } }),
         ownerHold: async () => (held ? 'owner' : undefined),
         nowMs: () => NOW + 2000,
@@ -350,7 +351,7 @@ test.each(['wait', 'question'] as const)('owed words keep an idle ferret watched
       targets: async () => [
         {
           ...target,
-          status: released ? 'running' : 'idle',
+          status: released ? 'running' : 'awaiting_user',
           waiting: !released && kind === 'wait',
           turnState: !released && kind === 'question' ? 'needs-input' : 'working',
         },

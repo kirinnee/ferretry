@@ -101,7 +101,7 @@ export interface WardenDialogs {
   learn(request: DialogLearnRequest): Promise<DialogLearnAnswer>;
 }
 export type WardenApi = WardenSubsystem & {
-  /** A compaction or renewed sign-in opens a quiet grace window. */
+  /** A compaction start/done report updates its monotonic grace window. */
   compacted(ferret: string, phase?: 'start' | 'done'): void;
   readonly dialogs: WardenDialogs;
   takeBootRecovery(input: AutoResumeDecideInput): Promise<HookDecision>;

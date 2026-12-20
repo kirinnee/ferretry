@@ -454,7 +454,8 @@ export class WardenLivenessMonitor {
     const complete =
       endMs >= nowMs && endMs - nowMs < LIVENESS_LAG_MS && endMono >= mono && endMono - mono < LIVENESS_LAG_MS;
     if (!blindToAll && complete) this.lastSightedTickMs = endMono;
-    if (!blindToAll && complete) for (const id of blind) this.missedLooks.set(id, (this.missedLooks.get(id) ?? 0) + 1);
+    if (!blindToAll && complete && !late)
+      for (const id of blind) this.missedLooks.set(id, (this.missedLooks.get(id) ?? 0) + 1);
     return events;
   }
 

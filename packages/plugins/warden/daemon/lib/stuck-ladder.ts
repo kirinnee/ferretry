@@ -11,8 +11,8 @@
  *                 step."
  *   `unanswered`  five minutes of VALID observation, counted from the moment the resume words were DELIVERED after a CONFIRMED
  *                 Escape, with nothing from the ferret → stop it as the Warden and tell its lead, once. `mayActAlone.kill` off:
- *                 only the telling, never the stop. Words that were not delivered (gated, failed, only queued) → the lead is told
- *                 once and the ferret is NEVER stopped for that episode: it was never given the chance to answer.
+ *                 only the telling, never the stop. An attempted send without delivery proof (failed, only queued) → the lead is told
+ *                 once and the ferret is NEVER stopped for that episode. A gate refusal before any send keeps the words owed.
  *   `answered`    the ferret did something after the press, was stopped or finished, declared a wait or was handed to the owner →
  *                 the episode is forgotten, so a later one starts at step 1 again.
  *
@@ -33,7 +33,7 @@
  * `stopped` (with the result) after it, so a crash in between is settled by reading the ferret, and the lead is told exactly once
  * — `told` lives in the episode, not in the teller's day-long receipts, and the teller's outbox is durable and retried.
  *
- * Total: nothing here throws at the caller.
+ * A storage failure propagates before another side effect; uncertain delivery is never replayed.
  */
 
 import type { WardenConfig } from '../../contract/wire.ts';
