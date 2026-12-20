@@ -59,7 +59,7 @@ class AdditiveFerrets extends FakeFerrets {
   };
 }
 
-function subject() {
+function subject(leadHeld = false) {
   const ferrets = new AdditiveFerrets();
   const { asks, store } = wardenAsks();
   const conversation = fakeConversation();
@@ -71,6 +71,7 @@ function subject() {
     conversation,
     acted: (ferret, action, outcome) => acted.push(`${ferret} ${action} ${outcome}`),
     noticeUndelivered: (ferret, reason) => undelivered.push(`${ferret}: ${reason}`),
+    leadHeld: () => leadHeld,
   });
   return { ferrets, asks, store, acted, undelivered, conversation, ...made };
 }
@@ -82,6 +83,19 @@ const refuseSends = (conversation: ConversationApi): void => {
 };
 
 describe('the Warden stops a ferret', () => {
+  it('should publish no stop act when a conditional stop returns OK for an already-ended ferret', async () => {
+    const { ferrets, stopIf, acted } = subject();
+    ferrets.add({ id: ferretId('f1'), state: 'stopped' });
+    let confirms = 0;
+    await stopIf('f1', 'old-pane', 'done', async () => {
+      confirms++;
+      return true;
+    });
+    should(confirms).equal(0);
+    should(ferrets.stops).eql([]);
+    should(acted).eql([]);
+  });
+
   it('should give Ferrets the Warden reason, so the history does not say "stopped by client"', async () => {
     // Arrange
     const { ferrets, remedies } = subject();
@@ -92,6 +106,55 @@ describe('the Warden stops a ferret', () => {
 
     // Assert
     should(ferrets.stops).eql([{ ferret: 'f1', how: 'polite', reason: 'it is burning time with no progress' }]);
+  });
+});
+
+describe('the Warden interrupts a ferret', () => {
+  it('should press the harness stop key through Conversation and say it was done', async () => {
+    // Arrange
+    const { remedies, conversation, acted } = subject();
+    const pressed: string[] = [];
+    const asked: unknown[] = [];
+    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async (ferret, request) => {
+      pressed.push(ferret);
+      asked.push(request);
+      return ok({ pressed: true });
+    };
+
+    // Act
+    const result = await remedies.interrupt('f1');
+
+    // Assert: confirmed pressed, and asked the unattended way (nothing is pressed at a prompt)
+    should(pressed).eql(['f1']);
+    should(asked).eql([{ refuseOverPrompt: true }]);
+    should(result).eql({ pressed: true });
+    should(acted).eql(['f1 interrupt done']);
+  });
+
+  it('should say the key was NOT pressed when Mailbox says ok and the harness withheld it', async () => {
+    // Arrange
+    const { remedies, conversation } = subject();
+    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async () => ok({ pressed: false });
+
+    // Act
+    const result = await remedies.interrupt('f1');
+
+    // Assert
+    should(result).eql({ pressed: false });
+  });
+
+  it('should throw, and say it failed, when Mailbox refuses the interrupt', async () => {
+    // Arrange
+    const { remedies, conversation, acted } = subject();
+    (conversation as { interrupt: ConversationApi['interrupt'] }).interrupt = async () =>
+      err({ code: 'unavailable', message: 'a question is open' } as never);
+
+    // Act
+    const refused = remedies.interrupt('f1');
+
+    // Assert
+    await should(refused).be.rejectedWith(/the interrupt was refused/u);
+    should(acted).eql(['f1 interrupt failed']);
   });
 });
 
@@ -496,12 +559,51 @@ describe('D2 #19 every word the Warden types is Conversation’s warden caller, 
     return seen;
   };
 
+  it('says what Mailbox did with a reflex nudge: delivered, queued with its send, or not at all', async () => {
+    const { ferrets, conversation, remedies, acted } = subject();
+    ferrets.add({ id: ferretId('f1'), state: 'working' });
+    const sends = [
+      { fate: 'delivered' as const, disposition: 'delivered' as const, sendId: 's1' },
+      { fate: 'queued' as const, disposition: 'queued' as const, sendId: 's2' },
+      { disposition: 'delivered' as const },
+      { disposition: 'queued' as const },
+    ];
+    const answers: unknown[] = [];
+    for (const send of sends) {
+      (conversation as { send: ConversationApi['send'] }).send = async ferret => ok({ ferret, ...send });
+      answers.push(await remedies.nudgeReceipt?.('f1', 'are you stuck?'));
+    }
+    (conversation as { send: ConversationApi['send'] }).send = async () =>
+      err({ code: 'unavailable', message: 'no' } as never);
+    const refused = remedies.nudgeReceipt?.('f1', 'are you stuck?');
+    should(answers).eql([
+      { delivered: true, sendId: 's1' },
+      { delivered: false, sendId: 's2' },
+      { delivered: true },
+      { delivered: false },
+    ]);
+    await should(refused).be.rejected();
+    should(acted.at(-1)).equal('f1 nudge failed');
+  });
+
   it('D2 #19 a nudge is sent as the warden caller', async () => {
     const { ferrets, conversation, remedies } = subject();
     const seen = callers(conversation);
     ferrets.add({ id: ferretId('f1'), state: 'working' });
     await remedies.nudge('f1', 'are you stuck?');
     should(seen).eql([{ ferret: 'f1', caller: { kind: 'warden' }, label: 'action' }]);
+  });
+
+  it('uses live-lead delivery for a courtesy and refuses an owner-held surface', async () => {
+    for (const held of [false, true]) {
+      const { conversation, remedies } = subject(held);
+      const seen = callers(conversation);
+      if (held) await should(remedies.nudge('f1', 'notice', 'live-lead')).be.rejected();
+      else await remedies.nudge('f1', 'notice', 'live-lead');
+      should(seen).eql(
+        held ? [] : [{ ferret: 'f1', caller: { kind: 'warden', delivery: 'live-lead' }, label: 'action' }],
+      );
+    }
   });
 
   it('D2 #19 the notice of a revive of a running ferret is sent as the warden caller', async () => {

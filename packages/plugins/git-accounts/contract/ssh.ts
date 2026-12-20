@@ -23,6 +23,27 @@ export const GitSshAnswerSchema = z.union([
     argv: z.array(z.string().max(8192)).min(2).max(64),
     /** Set for a push (`git-receive-pack`): when ssh then exits 0 the helper says so (`ssh/pushed`) so the PR strip looks now. */
     pushed: z.literal(true).optional(),
+    /**
+     * Set for a push by a ferret that holds no merge grant: the full ref names (`refs/heads/main`) the push may not change.
+     * The helper reads the pushed refs before ssh sends them and refuses the push if one is named (owner Q4: a helper
+     * never merges, and a lead only with the owner's grant, so the default branch is not pushed to directly).
+     */
+    protect: z
+      .array(
+        z
+          .string()
+          .max(300)
+          .regex(/^refs\/heads\/[^\0\s]+$/u),
+      )
+      .min(1)
+      .max(8)
+      .optional(),
+    /**
+     * Set for a push by a ferret that holds no merge grant while the daemon could not read which branch is the default: the
+     * push may only CREATE branches (a new branch cannot be the current default). The helper reads the pushed refs, as for
+     * `protect`, and prints this sentence and ends the push if any command changes or deletes an existing ref.
+     */
+    createOnly: z.string().min(1).max(1000).optional(),
   }),
   z.strictObject({ refused: z.string().min(1).max(1000) }),
 ]);

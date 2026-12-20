@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { CHANNEL_INSTRUCTIONS } from './channel.ts';
-import { AGENT_TOOL_MAX_TOTAL_WAIT_MS, MCP_TOOLS } from './tools.ts';
+import { AGENT_TOOL_MAX_TOTAL_WAIT_MS, MCP_TOOLS, type McpToolDefinition } from './tools.ts';
 
 /**
  * THE FERRETRY TOOLS AS AN MCP SERVER — JSON-RPC 2.0 over stdio, written out by hand (ported from v4).
@@ -33,6 +33,9 @@ export interface McpToolResult {
 /** What the server needs from the daemon: one tool call, by name, with its arguments. */
 export interface McpToolsPort {
   call(name: string, args: Readonly<Record<string, unknown>>): Promise<McpToolResult>;
+  /** Approved added-plugin definitions, discovered through the daemon's governed Plugin Host bridge. */
+  added?(): Promise<readonly McpToolDefinition[]>;
+  callAdded?(name: string, args: Readonly<Record<string, unknown>>): Promise<McpToolResult>;
   /**
    * Whether package `plugin` is on, by the daemon's plugin inventory (the one owner of on/off, `config/plugins.yaml`).
    * Absent where a build cannot read it: every tool is then listed, as before.
@@ -314,7 +317,27 @@ export class McpServer {
    * The tools to list: every one, less those whose owning package is off (an agent is never offered a tool the daemon
    * has no half for). An inventory that cannot be read lists everything: the daemon still refuses a tool it lacks.
    */
-  private async listed(): Promise<readonly (typeof MCP_TOOLS)[number][]> {
+  private async listed(): Promise<readonly McpToolDefinition[]> {
+    const [builtIn, added] = await Promise.all([this.staticListed(), this.addedListed()]);
+    return [...builtIn, ...added];
+  }
+
+  private async addedListed(): Promise<readonly McpToolDefinition[]> {
+    if (this.tools.added === undefined) return [];
+    const asked = this.tools.added().catch(() => []);
+    const found =
+      this.info.sleep === undefined
+        ? await asked
+        : await withinMs(this.info.sleep, this.info.discoveryWaitMs ?? TOOL_DISCOVERY_WAIT_MS, asked, []);
+    const names = new Set(MCP_TOOLS.map(tool => tool.name));
+    return found.filter(tool => {
+      if (names.has(tool.name)) return false;
+      names.add(tool.name);
+      return true;
+    });
+  }
+
+  private async staticListed(): Promise<readonly McpToolDefinition[]> {
     const isOn = this.tools.isOn?.bind(this.tools);
     if (isOn === undefined) return MCP_TOOLS;
     const owners = [...new Set(MCP_TOOLS.flatMap(tool => (tool.plugin === undefined ? [] : [tool.plugin])))];
@@ -360,10 +383,16 @@ export class McpServer {
       return failure(id, JSON_RPC_ERRORS.invalidParams, 'tools/call needs a tool name and its arguments');
     const { name } = parsed.data;
     const args = parsed.data.arguments ?? {};
-    if (!MCP_TOOLS.some(candidate => candidate.name === name))
+    const added = !MCP_TOOLS.some(candidate => candidate.name === name);
+    if (
+      added &&
+      (this.tools.callAdded === undefined || !(await this.addedListed()).some(candidate => candidate.name === name))
+    )
       return failure(id, JSON_RPC_ERRORS.invalidParams, `there is no tool ${name}`);
     const answer = (result: unknown): JsonRpcResponse => ({ jsonrpc: '2.0', id, result });
     try {
+      if (added && this.tools.callAdded !== undefined)
+        return answer(content(name, await this.tools.callAdded(name, args)));
       if (name === 'terminal_wait') {
         const wait = WaitArgumentsSchema.safeParse(args);
         if (!wait.success) return answer(toolError(refusal(wait.error)));

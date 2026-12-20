@@ -13,12 +13,12 @@ export const Carriers = defineHook('carriers', {
   takers: ['connections'],
 });
 
-export const SessionModeKeySchema = z.enum(['device', 'pair', 'member']);
+export const SessionModeKeySchema = z.enum(['device', 'pair', 'member', 'link']);
 export const SessionModes = defineHook('session.modes', {
   mode: 'provide',
   key: SessionModeKeySchema,
   value: z.custom<SessionMode>(),
-  takers: ['access', 'catalogs'],
+  takers: ['access', 'registry', 'gate'],
 });
 
 /** One `fy doctor` check. `run` reads only the plugin's own ports; never a secret in `detail`. */
@@ -120,6 +120,11 @@ export const PluginInventorySchema = z.strictObject({
   protocol: z.literal(PROTOCOL),
   daemonName: z.string().optional(),
   /**
+   * This daemon runs in simple mode (`simple: on` in `plugins.yaml` at its boot): only the core and the chat set run. Said
+   * only when true; the app uses it to hide the UI of a chat-set plugin that asks for that (`Manifest.simpleModeUi`).
+   */
+  simpleMode: z.literal(true).optional(),
+  /**
    * The wire version this daemon speaks (CORE-44): a client that does not speak it shows one sentence and "Update this
    * machine", and no older wire is spoken. Optional until the PR that sets it; a reader treats absent as "not yet named".
    */
@@ -179,4 +184,14 @@ export interface TailImplementation<Translator = unknown> {
   /** The plugin's id, as its manifest names it. */
   readonly plugin: string;
   readonly translator: Translator;
+  /**
+   * The file whose presence says this machine is signed in to the harness: what a linked host says of its own login without
+   * launching anything. `directory` is under the user's home unless the environment variable names another. Absent: the
+   * harness cannot be offered from a linked host yet.
+   */
+  readonly hostSignIn?: {
+    readonly directory: string;
+    readonly directoryVariable?: string;
+    readonly file: string;
+  };
 }

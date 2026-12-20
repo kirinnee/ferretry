@@ -3,6 +3,7 @@ import should from 'should';
 import manifest from '../../../../manifest.ts';
 import {
   PAIRING_CODE_PATH,
+  CARRIERS_ROUTE,
   PAIRING_ROUTES,
   ProtocolPairingGateway,
   pairingCodePath,
@@ -122,6 +123,32 @@ describe('protocol pairing gateway', () => {
   });
 });
 
+describe("protocol pairing gateway, the owner's own relay", () => {
+  it('should read the carriers and answer only a relay the owner wrote down', async () => {
+    const calls: Call[] = [];
+    const subject = new ProtocolPairingGateway(
+      fakeClient(
+        {
+          carriers: [
+            { kind: 'direct', url: 'https://box.example' },
+            { kind: 'relay', url: 'wss://hosted.example' },
+            { kind: 'relay', url: 'wss://own.example', source: 'configured' },
+          ],
+        },
+        calls,
+      ),
+    );
+
+    should(await subject.ownRelay()).equal('wss://own.example');
+    should(calls.map(call => call.route)).eql([CARRIERS_ROUTE]);
+  });
+
+  it('should name none when there is none, or when the carriers cannot be read', async () => {
+    should(await new ProtocolPairingGateway(fakeClient({ carriers: [] })).ownRelay()).be.undefined();
+    should(await new ProtocolPairingGateway(fakeClient({ error: 'connections is off' })).ownRelay()).be.undefined();
+  });
+});
+
 describe('protocol pairing gateway, the --open page', () => {
   it('should send the page to the daemon and answer only the directory the daemon made', async () => {
     const calls: Call[] = [];
@@ -154,6 +181,14 @@ describe('protocol pairing gateway, grant sets', () => {
     should(calls[0]?.init?.body).eql({});
   });
 
+  it('should name the form in the body when the host said one, with the grant set only when it is limited', async () => {
+    const calls: Call[] = [];
+    await new ProtocolPairingGateway(fakeClient({ ...MINT, form: 'phone' }, calls)).mint('full', 'phone');
+    await new ProtocolPairingGateway(fakeClient(MINT, calls)).mint('limited', 'laptop');
+    should(calls[0]?.init?.body).eql({ form: 'phone' });
+    should(calls[1]?.init?.body).eql({ grants: 'limited', form: 'laptop' });
+  });
+
   it('P39 should name the limited set in the body, and nothing else', async () => {
     // Arrange
     const calls: Call[] = [];
@@ -164,5 +199,31 @@ describe('protocol pairing gateway, grant sets', () => {
     // Assert
     should(calls[0]?.init?.body).eql({ grants: 'limited' });
     should(actual.grants).equal('limited');
+  });
+});
+
+describe('protocol pairing gateway (worker)', () => {
+  it('W23 names only the kind in the body of a worker mint, never a grant set', async () => {
+    const calls: Call[] = [];
+
+    const actual = await new ProtocolPairingGateway(
+      fakeClient({ ...MINT, kind: 'worker', grants: 'none' }, calls),
+    ).mint('full', undefined, 'worker');
+
+    should(calls[0]?.init?.body).eql({ kind: 'worker' });
+    should(actual.kind).equal('worker');
+    should(actual.grants).equal('none');
+  });
+
+  it('should send a form named beside a worker as written, so the daemon refuses the contradiction', async () => {
+    const calls: Call[] = [];
+
+    await new ProtocolPairingGateway(fakeClient({ ...MINT, kind: 'worker', grants: 'none' }, calls)).mint(
+      'full',
+      'phone',
+      'worker',
+    );
+
+    should(calls[0]?.init?.body).eql({ kind: 'worker', form: 'phone' });
   });
 });

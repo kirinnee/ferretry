@@ -1,6 +1,8 @@
 /** GraphQL answers as GitHub shapes them, for the watcher's tests. */
 export const REPO = 'kirinnee/ferretry';
 export const SHA = 'a'.repeat(40);
+/** The head commit of a PR node, and by default the commit its checks rollup is of. */
+export const HEAD_SHA = 'c'.repeat(40);
 
 export const prUrl = (number: number, repo = REPO): string => `https://github.com/${repo}/pull/${String(number)}`;
 
@@ -10,9 +12,15 @@ export interface NodeOptions {
   readonly draft?: boolean;
   readonly rollup?: string | null;
   readonly head?: string;
+  /** The branch it merges into; a node with none leaves the base unread. */
+  readonly base?: string | null;
   readonly createdAt?: string | null;
   readonly mergedAt?: string | null;
   readonly sha?: string | null;
+  /** The PR's head commit: `null` leaves it out of the node. */
+  readonly headOid?: string | null;
+  /** The commit the checks rollup is of: `null` leaves it out. */
+  readonly rollupOid?: string | null;
 }
 
 /** One `PullRequest` node. */
@@ -30,7 +38,18 @@ export const prNode = (number: number, options: NodeOptions = {}) => {
     mergeCommit:
       options.sha === undefined ? (merged ? { oid: SHA } : null) : options.sha === null ? null : { oid: options.sha },
     headRefName: options.head ?? `feat/pr-${String(number)}`,
-    commits: { nodes: [{ commit: { statusCheckRollup: rollup === null ? null : { state: rollup } } }] },
+    ...(options.base === undefined ? {} : { baseRefName: options.base }),
+    ...(options.headOid === null ? {} : { headRefOid: options.headOid ?? HEAD_SHA }),
+    commits: {
+      nodes: [
+        {
+          commit: {
+            ...(options.rollupOid === null ? {} : { oid: options.rollupOid ?? HEAD_SHA }),
+            statusCheckRollup: rollup === null ? null : { state: rollup },
+          },
+        },
+      ],
+    },
   };
 };
 
@@ -64,3 +83,7 @@ export const answer = (fields: {
       },
     },
   });
+
+/** The PR numbers one poll's `gh` arguments ask about (`p<n>: pullRequest(number: <n>)`): GitHub answers only those, never a PR nobody named. */
+export const askedNumbers = (args: readonly string[]): readonly number[] =>
+  [...args.join('\n').matchAll(/p\d+: pullRequest\(number: (\d+)\)/gu)].map(match => Number(match[1]));

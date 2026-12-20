@@ -8,6 +8,7 @@ import { defineConfig, defineEvent, definePort, defineState, neverLoosens } from
 import { defineSealedDocument } from '@ferretry/core-vault/contract';
 import { ITEM_NAME_PATTERN } from '@ferretry/std';
 import { z } from 'zod';
+import type { McpScreenUse, McpScreenDecision } from './screens.ts';
 import { configDef } from './config-def.ts';
 import { McpCatalogStateFileSchema } from './catalog-state.ts';
 import { McpOAuthStateFileSchema } from './oauth-state.ts';
@@ -20,11 +21,15 @@ import {
   McpItemSchema,
 } from './wire.ts';
 
+export * from './adopt.ts';
 export * from './catalog-state.ts';
 export * from './evening.ts';
+export * from './harness-trust.ts';
 export * from './oauth-state.ts';
+export * from './repo-files.ts';
 export * from './rules.ts';
 export * from './slots.ts';
+export * from './screens.ts';
 export * from './token.ts';
 export * from './trust.ts';
 export * from './trust-wire.ts';
@@ -39,6 +44,8 @@ export const MCP_WORDS: readonly Word[] = [{ word: 'MCP server', means: 'a progr
 
 /** What others and the app may read. The servers themselves reach a ferret through Ferrets' `launch.parts` hook. */
 export interface McpApi {
+  /** The harness must ask before serving exact bytes or running a screen's call. Missing means no screen. */
+  allowScreen?(use: McpScreenUse): Promise<McpScreenDecision>;
   /** Every server one ferret sees (with `ferret`), or the whole machine. */
   inventory(ferret?: string): Promise<McpInventory>;
   /** Connect to one server from an inventory and list its tools. Can start a command, so it is governed as running one. */
@@ -140,6 +147,8 @@ export const MCP_AUDIT = {
   addLogin: 'fleet.configured:mcp-add-login',
   /** One repository server approved (its definition's digest kept in `state/mcp/catalog.json`): the server's name and the repository, never its command. */
   approveProject: 'fleet.configured:mcp-approve-project',
+  /** A repository's harness files approved (hooks, env, status line, helpers, rules): the repository and the digest, never a command. */
+  approveRepoFiles: 'fleet.configured:mcp-approve-repo-files',
   /** An approval narrowed to a smaller scope, or taken back: the approval's id and scope, never a command. */
   trustChange: 'fleet.configured:mcp-trust-change',
   /** `scope: 'machine'`: an item on for every ferret. The server's NAME only. */

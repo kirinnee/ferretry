@@ -5,6 +5,7 @@ import type { ApiRequest, ApiResponse, RouteParameters } from './http.ts';
 import type { FerretId } from './ids.ts';
 import type { Cancel } from './ports.ts';
 import type { CallStanding, MemberRouteDescriptor, MemberStanding, ScopedRoute } from './route.ts';
+import type { HostLinkAdmitter } from './host-link.ts';
 import type { RootWriteJudgement } from './root-write.ts';
 export type { RootWriteJudgement, WritePinPermission } from './root-write.ts';
 
@@ -413,9 +414,31 @@ export const ChildEnvironmentPort = defineBoundPort<ChildEnvironmentOpener>('chi
  */
 export interface SecretResolver {
   resolve(name: string): Promise<string | undefined>;
+  /**
+   * The secret's OWN host limit (docs/secrets.md › Per-secret limits), asked before the value is read for a use the
+   * kernel itself makes: `undefined` = this secret may go to `host`; a sentence (never a value) = refused. FAIL CLOSED:
+   * a limit that cannot be read refuses, and so does a secret with a host list when `host` is `undefined` (the use
+   * names no destination, as `kernel.secrets.resolve` does not).
+   */
+  mayGoTo(name: string, host: string | undefined): string | undefined;
 }
 
 export const SecretResolverPort = defineBoundPort<SecretResolver>('secret-resolver', 'vault');
+
+/** Who may link a Tail host from another machine, and what its hello is answered with (FT-7b): the kernel builds the link's bus from it. */
+export const HostLinkPort = defineBoundPort<HostLinkAdmitter>('host-link', 'gate');
+export type {
+  HostLinkAdmission,
+  HostLinkAdmitter,
+  HostLinkHello,
+  HostLinkOptions,
+  LinkRelayAdvertised,
+  LinkRelayDirectory,
+  LinkRelayDirectoryFactory,
+  LinkOfferedFolder,
+  LinkHostLogin,
+  LinkHostOffer,
+} from './host-link.ts';
 
 /**
  * Kernel-bound ports no half may hold, not even through `needs` or `uses`: the kernel binds them into its own
@@ -426,6 +449,7 @@ export const KERNEL_ONLY_PORTS: readonly string[] = Object.freeze([ChildEnvironm
 
 export const KERNEL_BOUND_PORTS = [
   AdmissionPort,
+  HostLinkPort,
   OutputGuardPort,
   InputHoldsPort,
   RedactionPort,

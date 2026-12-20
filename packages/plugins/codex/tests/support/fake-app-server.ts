@@ -67,8 +67,14 @@ export class FakeAppServer {
   readonly overrides = new Map<string, unknown>();
   /** Written in the SAME socket write as the reply to the method, so a client reads both in one chunk. */
   readonly followUps = new Map<string, () => void>();
+  /** Notifications written before the method's snapshot reply, in the same socket write. */
+  readonly beforeReplies = new Map<string, () => void>();
   /** Pongs clients sent back to our pings. */
   pongs = 0;
+  /** Pings clients sent us. */
+  pings = 0;
+  /** A server that is gone without closing anything (a killed process behind a pipe that stays open): it answers NOTHING. */
+  mute = false;
   /** `refuse`: answer the WebSocket upgrade with a 403. */
   upgrade: 'accept' | 'refuse' = 'accept';
   /** How many clients ever connected. */
@@ -218,8 +224,10 @@ export class FakeAppServer {
       if (opcode === 0x8) {
         this.closes += 1;
         client.socket.end(serverFrame(0x8, payload.subarray(0, 2)));
-      } else if (opcode === 0x9) client.socket.write(serverFrame(0xa, payload));
-      else if (opcode === 0xa) this.pongs += 1;
+      } else if (opcode === 0x9) {
+        this.pings += 1;
+        if (!this.mute) client.socket.write(serverFrame(0xa, payload));
+      } else if (opcode === 0xa) this.pongs += 1;
       else if (opcode === 0x1) this.#message(client, JSON.parse(payload.toString('utf8')) as FakeReceived);
     }
   }
@@ -234,6 +242,7 @@ export class FakeAppServer {
 
   #message(client: FakeClient, message: FakeReceived): void {
     this.received.push(message);
+    if (this.mute) return;
     const { method, id } = message;
     // An answer to one of our requests, or a notification (`initialized`): recorded, nothing more.
     if (method === undefined || id === undefined || this.silent.has(method)) return;
@@ -243,7 +252,9 @@ export class FakeAppServer {
         ? this.#answer(client, method, (message.params ?? {}) as Record<string, unknown>)
         : { error: refused };
     const followUp = this.followUps.get(method);
-    this.#batch = followUp === undefined ? undefined : [];
+    const beforeReply = this.beforeReplies.get(method);
+    this.#batch = followUp === undefined && beforeReply === undefined ? undefined : [];
+    beforeReply?.();
     if ('error' in outcome) this.#send(client, { id, error: outcome.error });
     else this.#send(client, { id, result: this.overrides.has(method) ? this.overrides.get(method) : outcome.result });
     followUp?.();

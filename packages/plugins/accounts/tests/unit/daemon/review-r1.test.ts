@@ -27,7 +27,7 @@ import {
   type StoredStepUpProof,
 } from '../../../contract/routes/index.ts';
 import { proposalTarget } from '../../../daemon/lib/secrets/proposal-target.ts';
-import { DEVICE, tappedFact, world, approved, type FakeProofs } from './sign-in-rules/support.ts';
+import { DEVICE, tappedFact, world, approvedSwitch, type FakeProofs } from './sign-in-rules/support.ts';
 
 const PASSWORD = 'synthetic-accounts-review-password';
 const SEED = 'JBSWY3DPEHPK3PXP';
@@ -506,7 +506,7 @@ it('S120 stored rule validation calls Access with the registered credential and 
     const listing = (await h.request('GET', '/v1/accounts')).json<{ accounts: never[]; signIns: SignInSummary[] }>();
     const w = await world({ listing: { ...listing, keys: new Map([['REVIEW', index.accounts.REVIEW!.key]]) } });
     proofs = w.proofs;
-    await approved(w, { signIn: added.id, fields: ['password'] });
+    await approvedSwitch(w, { signIn: added.id, fields: ['password'] });
     const saved = w.store.document;
     if (saved === undefined) throw new Error('fixture missing');
     const def = accounts.manifest.data.state.find(file => file.name === 'sign-in-rules')!;

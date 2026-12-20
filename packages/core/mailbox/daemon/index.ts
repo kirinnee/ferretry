@@ -1,4 +1,4 @@
-import { err, ok } from '@ferretry/std';
+import { err, milliseconds, ok } from '@ferretry/std';
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import type { RouteHandler } from '@ferretry/kernel/contract';
 import {
@@ -23,6 +23,7 @@ import { addressedByCallsign } from './lib/ferret-address.ts';
 import { maskedBody } from './lib/masked-body.ts';
 import { type MailboxParts, sendApi, sendRoutes } from './mailbox-api.ts';
 import { buildSendHalf } from './send-half.ts';
+import { createTailDelivery } from './tail-delivery.ts';
 
 /**
  * The Mailbox's daemon half. It serves the queue (the one writer of a ferret's queue log, and the one place a change
@@ -150,6 +151,7 @@ export default implementDaemon(manifest, {
         'resubmitStuck',
         'retractedDraft',
         'deliveryLook',
+        'passiveRead',
       ].map(key => [key, deferred(key as keyof MailboxApi, () => parts().api)]),
     ]) as unknown as MailboxApi;
     // Stopping lets the hand-over already begun finish (never half a typing), and leaves no timer of the queue running.
@@ -186,12 +188,22 @@ export default implementDaemon(manifest, {
         },
       },
       beforeListen: async ({ kernel: booted }) => {
+        let slot: MailboxHost;
         try {
-          requireMailboxHost(source);
+          slot = requireMailboxHost(source);
         } catch {
           booted.log.error(MAILBOX_HOST_MISSING);
           return;
         }
+        // The Tail host's sends go through the channels this daemon already has (FT-A2c); the send path above is not touched.
+        const registered = needs.ferrets.registerTailDelivery?.(
+          createTailDelivery({
+            ferrets: needs.ferrets,
+            ...(slot.claudeChannel === undefined ? {} : { claude: slot.claudeChannel }),
+            sleep: async ms => await booted.clock.sleep(milliseconds(ms)),
+          }),
+        );
+        if (registered !== undefined) booted.lifecycle.onStop(registered);
         try {
           // Built now, not on the first send: a send that was open when the daemon stopped is looked at again at boot.
           parts();

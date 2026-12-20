@@ -38,6 +38,7 @@ import { createBargeInDetector, createSpeechCount } from './barge-in.ts';
 import { type BargeAction, createBargeConfirm } from './barge-confirm.ts';
 import { createSpeakerBarge } from './barge-speaker.ts';
 import { createSpeechWins } from './speech-wins.ts';
+import { createWorkGate } from './work-gate.ts';
 import { createWordClock, type SoundingWords } from './word-clock.ts';
 import type { LineWordsEvent } from '../stream/voice-stream.ts';
 
@@ -70,7 +71,7 @@ export interface BargeEffects {
   readonly resume: () => void;
   /** The reply is stopped; `turn`: the spoken turn whose words stopped it (none when sound alone did). */
   readonly stop: (turn?: number) => void;
-  readonly interruptWork: () => void;
+  readonly interruptWork: (turn: number) => void;
   /**
    * A turn's FINAL words, said over a playing reply, decided nothing, and why (a code, never a word): the reply's own words heard
    * back (`echo`, `reply_stop_word`) or the confirm machine's reason (`BargeDecline`). The panel logs it on the page.
@@ -144,8 +145,9 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   const speaker = createSpeakerBarge();
   /** The words the replies said, per reply (newest last): the one being read and, until it ends, the one cut before it. */
   const replies = createHeardReplies();
+  const work = createWorkGate(effects.interruptWork);
   const wins = createSpeechWins(turn => {
-    effects.interruptWork();
+    work.interrupt(turn);
     // The turn is being stopped: whatever it still had to say is dropped with it.
     replies.cut();
     effects.stop(turn);
@@ -169,8 +171,8 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
   /** Words that may count (not the reply's echo, and, while the lock is on, the person's or too short to tell apart): decide. */
   const deliver = (turn: number, text: string): void => {
     act(confirm.words(turn, text), turn);
-    // A turn another voice opened never interrupts the work from here, whoever it moved to: the WORK stop is the machine's.
-    if (!speaker.everOther(turn)) wins.words(turn, text);
+    // Not another voice's turn, and not a bare stop word while locked (its WORK stop is the machine's judge): speech wins for the rest.
+    if (!speaker.everOther(turn) && !speaker.ownsWorkStop(text)) wins.words(turn, text);
   };
   return {
     unit(samples, armed, isWorking, sounding = armed, echo = 0, raw, place, late) {
@@ -203,6 +205,7 @@ export function createBargeWiring(effects: BargeEffects): BargeWiring {
         replies.began(turn, began);
       }
       // Speaker lock: a turn judged another voice gives a paused reply back at once; one judged the person's lets its waiting words count.
+      work.snapshot(lock);
       const effect = speaker.snapshot({ state, turn, speaker: lock });
       if (effect.resume) act(confirm.release());
       for (const held of effect.release) deliver(held.turn, held.text);

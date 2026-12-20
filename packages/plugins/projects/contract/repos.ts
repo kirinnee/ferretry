@@ -29,21 +29,36 @@ export const ProjectAccountIdSchema = z
     message: 'an account id has no padding space or control character',
   });
 
+/** A folder relative to the project, `/`-separated, no `..`; `.` is the project folder itself. */
+const RepoPathSchema = z
+  .string()
+  .min(1)
+  .max(1024)
+  .refine(
+    path =>
+      path === '.' ||
+      (!path.startsWith('/') && !path.split('/').some(part => part === '' || part === '..' || part === '.')),
+    {
+      message: 'a repository path is relative to the project and has no . or .. in it',
+    },
+  );
+
+/** The one sentence for a path that is not absolute: a relative one would resolve against the daemon's own folder. */
+export const ExtraRepoMustBeAbsoluteMessage = 'a repository from elsewhere is named by its absolute folder';
+
+const absoluteFolder = z
+  .string()
+  .min(1)
+  .max(4096)
+  .refine(path => path.startsWith('/'), { message: ExtraRepoMustBeAbsoluteMessage });
+
+/** The most checkout folders one repository row remembers (the owner has a project of about 95). */
+export const MAX_CHECKOUT_PATHS = 200;
+
 /** One git repository inside a project folder. */
 export const ProjectRepoSchema = z.strictObject({
   /** Relative to the project folder, `/`-separated, no `..`; `.` is the project folder itself. */
-  path: z
-    .string()
-    .min(1)
-    .max(1024)
-    .refine(
-      path =>
-        path === '.' ||
-        (!path.startsWith('/') && !path.split('/').some(part => part === '' || part === '..' || part === '.')),
-      {
-        message: 'a repository path is relative to the project and has no . or .. in it',
-      },
-    ),
+  path: RepoPathSchema,
   /** Where `origin` points, as `https://<host>/<owner>/<name>`. Never the remote as written: it may carry a token. */
   remote: z.string().min(1).max(2048).optional(),
   provider: z.enum(GIT_PROVIDERS).optional(),
@@ -64,6 +79,18 @@ export const ProjectRepoSchema = z.strictObject({
    * linked work trees). `path` is the first of them. Absent means one; it is only ever written as 2 or more.
    */
   checkouts: z.number().int().min(1).max(100_000).optional(),
+  /**
+   * Where every one of those checkouts is (relative to the project folder, `path` included), so a ferret started in any
+   * clone is known as this repository's. Written only with `checkouts`, sorted, and cut at {@link MAX_CHECKOUT_PATHS}.
+   */
+  checkoutPaths: z.array(RepoPathSchema).min(2).max(MAX_CHECKOUT_PATHS).optional(),
+  /**
+   * Every Git common directory the row's checkouts really have (absolute, as the scan read them: a clone's own `.git`, or the
+   * main checkout's `.git` a linked work tree points at, which may sit outside the project folder). Written with the row, sorted
+   * and cut at {@link MAX_CHECKOUT_PATHS}. A row written before this existed has none: its directories are then assumed to be each
+   * checkout's own `.git`.
+   */
+  commonDirectories: z.array(absoluteFolder).min(1).max(MAX_CHECKOUT_PATHS).optional(),
   /** The account this repository uses instead of the project's first one. Kept across scans, by path. */
   account: ProjectAccountIdSchema.optional(),
 });
@@ -71,15 +98,6 @@ export type ProjectRepo = z.infer<typeof ProjectRepoSchema>;
 
 /** The most repositories from elsewhere one project keeps. */
 export const MAX_EXTRA_REPOS = 50;
-
-/** The one sentence for a path that is not absolute: a relative one would resolve against the daemon's own folder. */
-export const ExtraRepoMustBeAbsoluteMessage = 'a repository from elsewhere is named by its absolute folder';
-
-const absoluteFolder = z
-  .string()
-  .min(1)
-  .max(4096)
-  .refine(path => path.startsWith('/'), { message: ExtraRepoMustBeAbsoluteMessage });
 
 /**
  * One repository from elsewhere (owner Q1: "one home folder, plus adding repos from elsewhere"): a git repository that
@@ -95,6 +113,18 @@ export const ExtraRepoSchema = z.strictObject({
    */
   commonDirectory: absoluteFolder,
   addedAt: InstantSchema,
+  /**
+   * Where `origin` pointed when it was added, as `https://<host>/<owner>/<name>` (never the remote as written: it may carry a
+   * token). Absent when the repository had no remote Ferretry can read: such a repository matches no remote.
+   */
+  remote: z.string().min(1).max(2048).optional(),
+  provider: z.enum(GIT_PROVIDERS).optional(),
+  /** The SSH nickname the remote was written with, when it resolves to GitHub (as on a scanned repository). */
+  via: z
+    .string()
+    .regex(/^[A-Za-z0-9][A-Za-z0-9._-]{0,99}$/u, 'an SSH host is letters, digits, dots, hyphens and underscores')
+    .optional(),
+  viaPort: z.number().int().min(1).max(65_535).optional(),
 });
 export type ExtraRepo = z.infer<typeof ExtraRepoSchema>;
 

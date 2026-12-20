@@ -13,6 +13,7 @@ import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { LOGIN_METER_SLOT, type LoginView } from '../../contract/index.ts';
+import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { LoginScopeChip } from '../components/login-scope-chip.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
@@ -167,6 +168,21 @@ function Quota({
   );
 }
 
+/** The refresher's status under a login's status: when it renews next and what the last attempt did (a due Claude login says it needs you). */
+function RenewalLine({ login, now }: { readonly login: LoginView; readonly now: number }) {
+  const words = renewalWords(login.renewal, now);
+  if (words === undefined) return null;
+  const needsYou = login.renewal?.last?.result === 'needs_you' || login.renewal?.last?.result === 'failed';
+  return (
+    <span
+      className={cn('text-meta', needsYou ? 'text-warn' : 'text-muted')}
+      data-login-renewal={login.renewal?.last?.result ?? 'next'}
+    >
+      {words}
+    </span>
+  );
+}
+
 /** The badges a login carries: its scope, an environment login's preset, its label, a copied slot, the terminal. */
 /** `card`: a list card sits under its tool's heading and its name already says what kind of login it is, so those two chips are left out. */
 function LoginBadges({ login, card = false }: { readonly login: LoginView; readonly card?: boolean }) {
@@ -254,7 +270,12 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
       </div>
 
       <div className="fy-lg-group" data-login-status={word}>
-        <AccountStatus word={word} showLabel className="text-row font-semibold text-fg" />
+        <AccountStatus
+          word={word}
+          showLabel
+          {...(checking ? {} : { label: login.status.label })}
+          className="text-row font-semibold text-fg"
+        />
         <p className="m-0 text-cell leading-base text-muted">
           {checking ? (
             <Loading kind="bar" label={`Checking with ${harnessName(login.harness)}…`} />
@@ -262,6 +283,7 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
             loginExplanation(login)
           )}
         </p>
+        <RenewalLine login={login} now={now} />
         <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
       </div>
 
@@ -412,7 +434,7 @@ function LoginRow({
           data-login-row={login.id}
           onClick={onOpen}
         >
-          <AccountStatus word={login.status.word} className="mt-1" />
+          <AccountStatus word={login.status.word} label={login.status.label} className="mt-1" />
           <span className="flex min-w-0 flex-1 flex-col gap-1">
             <span className="block min-h-9 break-words pr-40 text-row text-fg" data-login-name="">
               {breakAtAt(loginName(login))}
@@ -421,6 +443,7 @@ function LoginRow({
             <span className="text-cell text-muted">
               {login.status.label} · {loginUse(login)}
             </span>
+            <RenewalLine login={login} now={now} />
             <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
           </span>
         </button>

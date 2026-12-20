@@ -51,6 +51,7 @@ function mover(moved: string[]): AutoMoveBasePorts {
     stopJobs: async () => ({ stopped: [], survivors: [] }),
     move: async sessionId => void moved.push(sessionId),
     resume: async () => undefined,
+    launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async () => 'claude-a-wrapper',
     ledger: {
       read: async () => memory,

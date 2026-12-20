@@ -16,7 +16,13 @@ import type {
 } from '../../../../contract/index.ts';
 import type { Masker } from '../../../../daemon/lib/tail/conversation.ts';
 import { LANE_LIMITS } from '../../../../daemon/lib/tail/lanes.ts';
-import { BODY_KEEP_OVER, createTailRuntime, type TailRuntimeDeps } from '../../../../daemon/lib/tail/runtime.ts';
+import {
+  BODY_KEEP_OVER,
+  CHECKPOINT_COALESCE_MS,
+  MAX_TRANSCRIPT_SOURCES,
+  createTailRuntime,
+  type TailRuntimeDeps,
+} from '../../../../daemon/lib/tail/runtime.ts';
 import { parseSavedRegisters, savedRegisters } from '../../../../daemon/lib/tail/registers.ts';
 import type { TailAppended, TailCheckpoint, TailEntry } from '../../../../daemon/lib/tail-log/writer.ts';
 
@@ -66,11 +72,16 @@ const transcript = (from: number): TranslatorInput<string> => ({
 const fakeLog = () => {
   const entries: TailEntry[] = [];
   const fail: DbFailure[] = [];
-  const hold: { gate?: Promise<void> } = {};
+  const hold: { gate?: Promise<void>; checkpoint?: Promise<void>; failCheckpoint?: boolean } = {};
+  const checkpoints: TailCheckpoint[] = [];
   return {
     entries,
     fail,
+    checkpoints,
     checkpoint: async (saved: TailCheckpoint) => {
+      checkpoints.push(saved);
+      await hold.checkpoint;
+      if (hold.failCheckpoint === true) return err<DbFailure>({ kind: 'failed', message: 'disk' });
       const last = entries.at(-1);
       if (last !== undefined)
         entries[entries.length - 1] = {
@@ -158,7 +169,7 @@ describe('ingest: translate → mask → log', () => {
     });
     expect(log.entries[0]!.view).toBeUndefined();
     expect(Object.values(JSON.parse(log.entries[1]!.view!.cursors!).sources)).toEqual([
-      { offset: 1_120, cursor: 'c-9' },
+      { offset: 1_120, cursor: 'c-9', file: 'a.jsonl' },
     ]);
     expect(parseSavedRegisters(log.entries[1]!.view!.registers!).turn?.value.state).toBe('working');
   });
@@ -390,6 +401,25 @@ describe('send and the other lanes', () => {
     expect(settled[0]?.result).toEqual({ result: 'unknown', reason: 'the channel could not confirm the send' });
   });
 
+  test('an unknown channel result keeps its proof key while its diagnostic stays safe', async () => {
+    const { runtime, channel } = rig(scripted());
+    channel.answer = async () => ({ result: 'unknown', key: 'client-demo', reason: 'invented private diagnostic' });
+    const settled = settledOf(runtime);
+    await runtime.deliver(request('unknown-key'));
+    await flush();
+    expect(settled).toEqual([
+      {
+        sendId: 'unknown-key',
+        n: 1,
+        result: {
+          result: 'unknown',
+          key: 'client-demo',
+          reason: 'the channel could not confirm the send',
+        },
+      },
+    ]);
+  });
+
   test('a send lane with no room refuses at once: provably nothing left', async () => {
     const limits = { ...LANE_LIMITS, send: { running: 1, waiting: 1, deadlineMs: 30_000 } };
     const { runtime, channel } = rig(scripted(), { limits });
@@ -417,5 +447,196 @@ describe('send and the other lanes', () => {
     await runtime.deliver(request('2'));
     await flush();
     expect(heard.map(h => h.sendId)).toEqual(['1']);
+  });
+});
+
+describe('FT-7b carry-overs', () => {
+  const onFile = (file: string, from = 0): TranslatorInput<string> => ({
+    input: { source: 'transcript', bytes: new Uint8Array(), from, file },
+  });
+  const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+
+  test('the checkpoint keeps the newest transcript files and the protocol and pane entries, so it can never outgrow its limit', async () => {
+    // Without the cap 700 files make the envelope past 64 KiB and every later ingest fails "unsafe" for ever.
+    const outputs = [
+      out({ cursor: 'p', consumed: 1 }),
+      ...Array.from({ length: 700 }, (_, i) => out({ records: [rec(`f${i}`)], cursor: `c${i}`, consumed: 1 })),
+    ];
+    const { runtime, log } = rig(scripted(...outputs));
+    await runtime.ingest(protocol('e'));
+    let last: Awaited<ReturnType<typeof runtime.ingest>> | undefined;
+    for (let i = 0; i < 700; i += 1) last = await runtime.ingest(onFile(`/t/${i}.jsonl`));
+    expect(last).toMatchObject({ ok: true });
+    const sources = Object.keys(JSON.parse(log.entries.at(-1)!.view!.cursors!).sources);
+    expect(sources.filter(key => key.startsWith('transcript:'))).toHaveLength(MAX_TRANSCRIPT_SOURCES);
+    expect(sources).toContain('protocol');
+  });
+
+  test('fat cursors never outgrow the envelope: the oldest files go first, by serialized bytes, so a new file always works', async () => {
+    // Four 14 KiB cursors fit; the fifth would pass the 64 KiB limit that every later ingest is held to.
+    const fat = (i: number) => out({ records: [rec(`f${i}`)], cursor: `${i}`.padEnd(14 * 1024, 'x'), consumed: 1 });
+    const { runtime, log } = rig(scripted(...Array.from({ length: 12 }, (_, i) => fat(i))));
+    const results: boolean[] = [];
+    for (let i = 0; i < 12; i += 1) results.push((await runtime.ingest(onFile(`/t/${i}.jsonl`))).ok);
+    expect(results).toEqual(Array.from({ length: 12 }, () => true));
+    const saved = log.entries.at(-1)!.view!.cursors!;
+    expect(saved.length).toBeLessThanOrEqual(64 * 1024);
+    const kept = Object.values(JSON.parse(saved).sources as Record<string, { cursor: string }>).map(source =>
+      source.cursor.slice(0, 2),
+    );
+    expect(kept.at(-1)).toBe('11'); // the newest file is always kept
+    expect(kept.length).toBeLessThan(5);
+  });
+
+  test('fat CJK cursors are weighed in UTF-8 bytes: the saved checkpoint never passes 64 KiB, the oldest files go first', async () => {
+    // 14 Ki UTF-16 units of CJK are 42 KiB of UTF-8: four of them passed a count of units and saved 172 KB.
+    const fat = (i: number) => out({ records: [rec(`f${i}`)], cursor: `${i}`.padEnd(14 * 1024, '字'), consumed: 1 });
+    const { runtime, log } = rig(scripted(...Array.from({ length: 6 }, (_, i) => fat(i))));
+    const results: boolean[] = [];
+    for (let i = 0; i < 6; i += 1) results.push((await runtime.ingest(onFile(`/t/${i}.jsonl`))).ok);
+    expect(results).toEqual(Array.from({ length: 6 }, () => true));
+    for (const saved of log.checkpoints.map(item => item.cursors).concat(log.entries.map(row => row.view!.cursors!)))
+      expect(new TextEncoder().encode(saved).length).toBeLessThanOrEqual(64 * 1024);
+    const kept = Object.values(
+      JSON.parse(log.entries.at(-1)!.view!.cursors!).sources as Record<string, { cursor: string }>,
+    );
+    expect(kept.at(-1)?.cursor.slice(0, 1)).toBe('5');
+    expect(kept.length).toBe(1);
+  });
+
+  test('entries that cannot be dropped and pass 64 KiB of UTF-8 are refused before any record is written', async () => {
+    // Two 16 Ki-unit CJK cursors are 32 Ki units but 96 KiB of bytes; neither is a transcript file, so none can be dropped.
+    const fat = (cursor: string) => out({ cursor: cursor.padEnd(16 * 1024, '字'), consumed: 1 });
+    const { runtime, log } = rig(scripted(fat('p'), fat('q'), out({ records: [rec('a')] })), { checkpointEveryMs: 0 });
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true });
+    expect(await runtime.ingest({ input: { source: 'pane', look: 'hi', at: instantFromEpochMs(1) } })).toMatchObject({
+      ok: false,
+      error: { kind: 'translator' },
+    });
+    expect(log.entries).toEqual([]);
+  });
+
+  test('the protocol and pane entries are never the ones dropped to make room, however old', async () => {
+    const fat = (cursor: string) => out({ cursor: cursor.padEnd(15 * 1024, 'x'), consumed: 1 });
+    const { runtime, log } = rig(scripted(fat('p'), fat('q'), fat('a'), fat('b'), fat('c')), { checkpointEveryMs: 0 });
+    await runtime.ingest(protocol('e'));
+    await runtime.ingest({ input: { source: 'pane', look: 'hi', at: instantFromEpochMs(1) } });
+    for (const name of ['a', 'b', 'c'])
+      expect(await runtime.ingest(onFile(`/t/${name}.jsonl`))).toMatchObject({ ok: true });
+    const sources = Object.keys(JSON.parse(log.checkpoints.at(-1)!.cursors).sources);
+    expect(sources).toContain('protocol');
+    expect(sources).toContain('pane');
+    expect(sources.filter(key => key.startsWith('transcript:')).length).toBeLessThan(3);
+    expect(log.checkpoints.at(-1)!.cursors.length).toBeLessThanOrEqual(64 * 1024);
+  });
+
+  test('an envelope that cannot be saved is refused BEFORE any record is written', async () => {
+    // A masker that dislikes the envelope as a whole (its file keys) though every cursor in it is clean.
+    const picky: Masker = { ...masker, mask: text => (text.includes('"transcript:') ? `${text}!` : masker.mask(text)) };
+    const { runtime, log } = rig(scripted(out({ records: [rec('a'), rec('b')], cursor: 'c' })), { masker: picky });
+    const result = await runtime.ingest(onFile('/t/a.jsonl'));
+    expect(result).toMatchObject({ ok: false, error: { kind: 'translator' } });
+    expect(log.entries).toEqual([]);
+  });
+
+  test("a NEW transcript file is handed the previous file's cursor, so its translator can say source-rotated", async () => {
+    const translator = scripted(out({ cursor: 'cursor-a' }), out({ cursor: 'cursor-b' }), out({ cursor: 'cursor-b2' }));
+    const { runtime } = rig(translator);
+    await runtime.ingest(onFile('/t/a.jsonl'));
+    await runtime.ingest(onFile('/t/b.jsonl'));
+    await runtime.ingest(onFile('/t/b.jsonl', 1));
+    expect(translator.asked.map(asked => asked.cursor)).toEqual([undefined, 'cursor-a', 'cursor-b']);
+  });
+
+  test('a send whose deadline fell while it still WAITED for a slot is refused: it never began, so nothing left (S-3)', async () => {
+    const limits = { ...LANE_LIMITS, send: { running: 1, waiting: 1, deadlineMs: 30_000 } };
+    const { runtime, channel, time } = rig(scripted(), { limits });
+    channel.answer = () => new Promise(() => undefined);
+    const settled: AttemptSettled[] = [];
+    runtime.onSettled(s => settled.push(s));
+    const request = (sendId: string): DeliverRequest => ({
+      sendId,
+      attempt: { n: 1, channel: 'typed', phase: 'handed', at: instantFromEpochMs(1) },
+      text: 'hi',
+    });
+
+    await runtime.deliver(request('running'));
+    await runtime.deliver(request('queued'));
+    await time.advance(30_000);
+    await flush();
+
+    expect(settled.map(s => [s.sendId, s.result.result])).toEqual([
+      ['running', 'unknown'],
+      ['queued', 'refused'],
+    ]);
+  });
+
+  test('a deadline that falls DURING the checkpoint save leaves memory with what the log holds, never behind it', async () => {
+    const op: RegisterOp = { register: 'turn', value: { state: 'working', since: instantFromEpochMs(1) } };
+    const { runtime, log, time } = rig(scripted(out({ records: [rec('a')], registers: [op], consumed: 40 })));
+    let release!: () => void;
+    log.hold.checkpoint = new Promise<void>(resolve => (release = resolve));
+
+    const ingest = runtime.ingest(transcript(100));
+    await flush();
+    await time.advance(LANE_LIMITS.translate.deadlineMs);
+    expect(await ingest).toEqual({ ok: false, error: { kind: 'timeout', lane: 'translate' } });
+    expect(runtime.position('a.jsonl')).toBe(0);
+    release();
+    await flush();
+
+    // The log saved it; memory has it too, so the next read starts after those bytes and the register is known.
+    expect(runtime.position('a.jsonl')).toBe(140);
+    expect(runtime.registers().turn?.value.state).toBe('working');
+  });
+
+  test('input that stored no row waits for company: one checkpoint after the pause, with the newest registers', async () => {
+    const turn = (state: 'working' | 'idle'): RegisterOp => ({
+      register: 'turn',
+      value: { state, since: instantFromEpochMs(1) },
+    });
+    const { runtime, log, time } = rig(
+      scripted(
+        out({ registers: [turn('working')], consumed: 1 }),
+        out({ registers: [turn('idle')], consumed: 1 }),
+        out({ registers: [turn('working')], consumed: 1 }),
+      ),
+    );
+    await runtime.ingest(protocol('1'));
+    await runtime.ingest(protocol('2'));
+    await runtime.ingest(protocol('3'));
+    expect(log.checkpoints).toHaveLength(0);
+    expect(runtime.registers().turn?.value.state).toBe('working');
+
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flush();
+
+    expect(log.checkpoints).toHaveLength(1);
+    expect(parseSavedRegisters(log.checkpoints[0]!.registers).turn?.value.state).toBe('working');
+    await runtime.flush();
+    expect(log.checkpoints).toHaveLength(1); // nothing is owed any more
+  });
+
+  test('flush saves what waits at once, and a save the log refused stays owed until the next flush', async () => {
+    const { runtime, log } = rig(scripted(out({ consumed: 1 }), out({ consumed: 1 })));
+    await runtime.ingest(protocol('1'));
+    log.hold.failCheckpoint = true;
+    await runtime.flush();
+    expect(log.checkpoints).toHaveLength(1);
+    log.hold.failCheckpoint = false;
+    await runtime.flush();
+    expect(log.checkpoints).toHaveLength(2);
+    await runtime.flush();
+    expect(log.checkpoints).toHaveLength(2);
+  });
+
+  test('an input that stores a row saves at once and owes nothing', async () => {
+    const { runtime, log, time } = rig(scripted(out({ consumed: 1 }), out({ records: [rec('a')], consumed: 1 })));
+    await runtime.ingest(protocol('1'));
+    await runtime.ingest(protocol('2'));
+    expect(log.checkpoints).toHaveLength(1);
+    await time.advance(CHECKPOINT_COALESCE_MS);
+    await flush();
+    expect(log.checkpoints).toHaveLength(1);
   });
 });

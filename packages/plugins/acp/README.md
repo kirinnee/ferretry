@@ -1,7 +1,9 @@
 # ACP runner
 
-The runner that speaks the Agent Client Protocol to an agent child (the Ferretry harness and dsh, Antigravity or Kiro
-when their `acp` switch is on, and Copilot when its runtime's channel is `protocol`). One child per ferret, one session per child, JSON-RPC over stdin and stdout.
+The runner that speaks the Agent Client Protocol to an agent child (the Ferretry harness and dsh always; Antigravity, Copilot
+and OpenCode when the runtime's `channel` resolves to `protocol`; Kiro only when it resolves to `protocol` and either the
+channel was set to `protocol` explicitly or the runtime trusts the workspace (`trustWorkspace`). None of the four has an `acp`
+switch of its own any more). One child per ferret, one session per child, JSON-RPC over stdin and stdout.
 
 ## What it speaks
 
@@ -16,7 +18,8 @@ when their `acp` switch is on, and Copilot when its runtime's channel is `protoc
 holds that conversation) and does not count the load as done on its answer alone: the start waits until no replayed update has
 come for 150 ms, and at most about 1 s whatever the agent still sends. Without this, replay an agent streams after its answer would be
 taken as live: it would open a message the next turn writes out as the agent's reply, and would show as a reply draft.
-`session/resume` replays nothing and does not wait. Replay that starts later than the quiet window after the answer is still
+`session/resume` replays no full history and does not wait (the Ferretry harness agent resends only the numbered journal
+entries after the last one the runner saw). Replay that starts later than the quiet window after the answer is still
 taken as live: that is the limit of a time-based rule (a v2 `replay_complete` update would be exact; see below).
 
 ## ACP v2: a declared gap

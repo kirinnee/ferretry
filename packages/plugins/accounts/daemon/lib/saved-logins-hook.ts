@@ -33,6 +33,7 @@ const ObservationSchema = z.strictObject({
   navigatedAway: z.boolean().optional(),
   secondFactor: z.enum(['push', 'code', 'none']).optional(),
   tapped: z.boolean().optional(),
+  shown: z.boolean().optional(),
 });
 
 const FieldsSchema = z.strictObject({ username: z.string().optional(), password: z.string().optional() });
@@ -49,6 +50,13 @@ export interface SavedLoginsDeps {
   /** Which browser identity a sign-in lives in: told of every fill, and what Browsers reports of a page (W-124 U6). */
   readonly identities?: Pick<IdentityObserver, 'noticed'>;
 }
+
+/**
+ * What a sign-in's summary says that the Vault's own strict copy of the listing does not read: the hosts its recipe is bound to
+ * (W1-15). The Vault refuses a listing with a key it does not know ("Accounts answered a listing Ferretry cannot read"), and
+ * a card needs none of these, so they are left behind here and the Vault's schema stays as strict as it was.
+ */
+const SIGN_IN_KEYS_THE_VAULT_DOES_NOT_READ: ReadonlySet<string> = new Set(['recipeHosts', 'recipeNeedsApproval']);
 
 export class AccountsSavedLogins implements SavedLoginsProvider {
   constructor(private readonly deps: SavedLoginsDeps) {}
@@ -68,7 +76,12 @@ export class AccountsSavedLogins implements SavedLoginsProvider {
             Object.entries(account).filter(([key]) => !owned.has(key)),
           ) as unknown as AccountList['accounts'][number],
       ),
-      signIns,
+      signIns: signIns.map(
+        signIn =>
+          Object.fromEntries(
+            Object.entries(signIn).filter(([key]) => !SIGN_IN_KEYS_THE_VAULT_DOES_NOT_READ.has(key)),
+          ) as unknown as AccountList['signIns'][number],
+      ),
     };
   }
 
@@ -131,6 +144,7 @@ export class AccountsSavedLogins implements SavedLoginsProvider {
       ...(observation.navigatedAway === undefined ? {} : { navigatedAway: observation.navigatedAway }),
       ...(observation.secondFactor === undefined ? {} : { secondFactor: observation.secondFactor }),
       ...(observation.tapped === undefined ? {} : { tapped: observation.tapped }),
+      ...(observation.shown === undefined ? {} : { shown: observation.shown }),
     });
   }
 

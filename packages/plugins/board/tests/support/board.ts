@@ -6,6 +6,7 @@ import {
   type BoardProjectId,
   type BoardQuarantinedTask,
   type BoardSkip,
+  type CardStage,
   type Task,
   type TaskId,
   defaultLaneTargets,
@@ -39,6 +40,8 @@ import {
   type LeasedBoardEffect,
   BoardError,
   type BoardStore,
+  type WriteGuard,
+  type WriteOptions,
   type WriteStamp,
   type BoardWrite,
   type DoneNotice,
@@ -298,7 +301,10 @@ export class MemoryBoardStore implements BoardStore {
   }
 
   /** The requests answered, by caller and id: a replay answers the first one's id and decides nothing (the real contract). */
-  private readonly requests = new Map<string, { readonly digest: string; readonly id: TaskId }>();
+  private readonly requests = new Map<
+    string,
+    { readonly digest: string; readonly id: TaskId; readonly answer?: unknown }
+  >();
 
   /** The effects written with changes and not yet completed (the real outbox, without leases' clock). */
   readonly outbox: { readonly effect: BoardEffect; attempts: number; dueAt: number; dead: boolean }[] = [];
@@ -418,6 +424,21 @@ export class MemoryBoardStore implements BoardStore {
     );
   }
 
+  async workAt(stages: readonly CardStage[]): Promise<readonly Task[]> {
+    return [...this.cards.values()].filter(
+      task => task.work !== undefined && stages.includes(task.work.stage) && task.dropped === null,
+    );
+  }
+
+  async workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]> {
+    return [...new Set(ferrets)].flatMap(ferret => {
+      const held = [...this.cards.values()]
+        .filter(task => task.assignee === ferret && task.work !== undefined)
+        .sort((left, right) => left.id.localeCompare(right.id))[0];
+      return held === undefined ? [] : [held];
+    });
+  }
+
   private byId(tasks: readonly Task[], page: { readonly limit: number; readonly after?: TaskId }): TaskPage<TaskId> {
     const ordered = [...tasks].sort((left, right) => left.id.localeCompare(right.id));
     const rest =
@@ -484,6 +505,13 @@ export class MemoryBoardStore implements BoardStore {
     return seen.id;
   }
 
+  async replayed(stamp: WriteStamp): Promise<{ readonly answer: unknown } | undefined> {
+    const seen = this.requests.get(`${stamp.caller}/${stamp.requestId}`);
+    if (seen === undefined) return undefined;
+    if (seen.digest !== stamp.digest) throw new Error('request id reused for another request');
+    return { answer: seen.answer };
+  }
+
   async requested(caller: string, requestId: string): Promise<boolean> {
     return this.requests.has(`${caller}/${requestId}`);
   }
@@ -543,20 +571,40 @@ export class MemoryBoardStore implements BoardStore {
 
   async write<T>(
     id: TaskId,
-    decide: (current: Task | undefined) => Promise<BoardWrite<T>>,
+    decide: (current: Task | undefined, reserved: readonly TaskId[]) => Promise<BoardWrite<T>>,
     stamp?: WriteStamp,
+    options: WriteOptions = {},
+    guard: WriteGuard = {},
   ): Promise<T> {
     if (stamp !== undefined && (await this.answered(stamp)) !== undefined) {
       stamp.onReplay?.();
       return undefined as T;
     }
-    const decision = await decide(this.cards.get(id));
-    if (stamp !== undefined) this.requests.set(`${stamp.caller}/${stamp.requestId}`, { digest: stamp.digest, id });
+    const reserved: TaskId[] = [];
+    for (const kind of options.creates ?? []) reserved.push(await this.allocateId(kind));
+    const decision = await decide(this.cards.get(id), reserved);
+    const born = decision.created ?? [];
+    if (born.length !== reserved.length || reserved.some((each, at) => born[at]?.id !== each))
+      throw new BoardUnavailableError(`a write to ${id} did not create exactly the tasks it reserved`);
+    if (decision.task !== null && guard.revision !== undefined && guard.revision !== this.feed.length)
+      throw new BoardError('version-conflict', 'the board moved after the decision read it');
+    if (stamp !== undefined)
+      this.requests.set(`${stamp.caller}/${stamp.requestId}`, {
+        digest: stamp.digest,
+        id,
+        answer: decision.answer,
+      });
     if (decision.task !== null) {
       this.cards.set(id, decision.task);
       this.writes.push(decision.task);
       this.mark(id);
+      for (const each of born) {
+        this.cards.set(each.id, each);
+        this.writes.push(each);
+        this.mark(each.id);
+      }
       this.enqueue(decision.effects);
+      guard.committed?.(this.feed.length);
     }
     return decision.result;
   }

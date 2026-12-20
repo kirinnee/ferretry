@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FerretId } from '@ferretry/kernel/contract';
 import {
   compactionExtrasOf,
@@ -11,9 +12,15 @@ import {
 import { FERRETRY_MCP_SERVER } from '@ferretry/plugin-runtimes/contract';
 import { err, ok, type Result } from '@ferretry/std';
 import { buildCodexLaunchArgv, codexCompactPrompt, codexExecChain } from '../../lib/index.ts';
+import {
+  appServerSocketPath,
+  protocolPaneCommand,
+  protocolWorkspaceArguments,
+  remoteAddress,
+} from '../../lib/app-server/launch.ts';
 import { pinnedLaunchPrefix } from '../../lib/pinned.ts';
-import { settingsFlags } from '../../lib/settings.ts';
-import { CODEX_LAUNCH_SETTINGS, type HarnessConfig } from '../../../contract/index.ts';
+import { settingsDocument, settingsFlags } from '../../lib/settings.ts';
+import { CODEX_LAUNCH_SETTINGS, type CodexLaunchSettingsRecord, type HarnessConfig } from '../../../contract/index.ts';
 import {
   CODEX_QUESTIONS_OFF,
   codexFixedArguments,
@@ -21,7 +28,8 @@ import {
   codexToolsServerArguments,
 } from '../../lib/fixed-layer.ts';
 import { codexLaunchSettingsRecord } from '../../lib/launch-settings.ts';
-import { codexCorrelationArguments } from '../../lib/transcript/rollout.ts';
+import { codexSignalArguments } from '../../lib/signal-hook.ts';
+import { codexCorrelationArguments, codexCorrelationServerArguments } from '../../lib/transcript/rollout.ts';
 import type { HarnessPart } from './context.ts';
 
 /**
@@ -41,10 +49,14 @@ export function pinnedMcpServers(parts: LaunchSpec['parts']): Record<string, unk
 /** The Vault-resolved environment a launch passes on unopened. */
 type ChildEnvironment = RunSpec['env'];
 
+/** The two ways a Codex ferret is launched (`resolveChannel`): the plain TUI, or an app-server in the pane with the TUI joined to it. */
+type LaunchChannel = NonNullable<CodexLaunchSettingsRecord['channel']>;
+
 /** Starting, resuming and stopping a ferret through whichever runner Ferrets hands over. */
 export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
   kernel,
   locate,
+  probe,
   permissionModeNow,
   settingsNow,
   hooksNow,
@@ -63,6 +75,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     executable: string,
     permissionMode: HarnessConfig['permissionMode'],
     sqliteHome: string,
+    channel: LaunchChannel,
     resume?: string,
   ): Promise<readonly string[]> => {
     const items = await settingsNow(spec.runtime);
@@ -70,32 +83,68 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     // tier) costs nothing extra, so it is passed as asked.
     const fast =
       spec.options?.fast === true && !(await options.fastVerified?.(spec.model)) ? undefined : spec.options?.fast;
+    // A failed version read removes optional signals, never the ability to launch Codex.
+    let version: string | undefined;
+    try {
+      version = await probe.launchVersion?.(executable, kernel.clock);
+    } catch {
+      /* unknown capability: omit the optional hook overlay */
+    }
+    // The ONE builder, for the TUI and (through its configuration overrides) for the app-server of a protocol launch.
+    const argv = buildCodexLaunchArgv({
+      executable,
+      settingsFlags: settingsFlags(items),
+      mcpServers: pinnedMcpServers(spec.parts),
+      compactPrompt: codexCompactPrompt(spec.ferret, compactionExtrasOf(spec.parts)),
+      harnessFlags: [
+        ...codexPermissionArguments(permissionMode),
+        ...codexFixedArguments(permissionMode, spec.folder),
+        // A TUI joined to a server refuses `--add-dir`: on a protocol launch the SERVER declares the root instead.
+        ...(channel === 'protocol' ? [] : codexCorrelationArguments(spec.home)),
+        ...CODEX_QUESTIONS_OFF,
+        ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
+        ...codexSignalArguments(version, settingsFlags(items)),
+      ],
+      ...(resume === undefined ? {} : { resume }),
+      ...(spec.model === undefined ? {} : { model: spec.model }),
+      ...(spec.effort === undefined ? {} : { effort: spec.effort }),
+      // The recorded start's fast mode, on every launch (a start, a resume, a revive all rebuild the spec from the
+      // ferret's details). Unset (or priority nobody verified) passes nothing, so Codex's own tier stays in charge.
+      ...(fast === undefined ? {} : { fast }),
+      ...(channel === 'protocol' ? { remote: remoteAddress(appServerSocketPath(spec.home)) } : {}),
+    });
+    const workspace =
+      channel === 'protocol'
+        ? protocolWorkspaceArguments(
+            argv,
+            (settingsDocument(items).sandbox_workspace_write as { writable_roots?: unknown } | undefined)
+              ?.writable_roots,
+          )
+        : undefined;
     return [
       'env',
       `CODEX_HOME=${spec.home}`,
       `CODEX_SQLITE_HOME=${sqliteHome}`,
       // Ferretry's own copy needs its `codex-path` (rg, ...) first on PATH, as Codex's npm launcher puts it; no other copy does.
       ...pinnedLaunchPrefix(executable),
-      ...buildCodexLaunchArgv({
-        executable,
-        settingsFlags: settingsFlags(items),
-        mcpServers: pinnedMcpServers(spec.parts),
-        compactPrompt: codexCompactPrompt(spec.ferret, compactionExtrasOf(spec.parts)),
-        harnessFlags: [
-          ...codexPermissionArguments(permissionMode),
-          ...codexFixedArguments(permissionMode, spec.folder),
-          ...codexCorrelationArguments(spec.home),
-          ...CODEX_QUESTIONS_OFF,
-          ...codexToolsServerArguments(options.fyCommand ?? 'fy'),
-        ],
-        ...(resume === undefined ? {} : { resume }),
-        ...(spec.model === undefined ? {} : { model: spec.model }),
-        ...(spec.effort === undefined ? {} : { effort: spec.effort }),
-        // The recorded start's fast mode, on every launch (a start, a resume, a revive all rebuild the spec from the
-        // ferret's details). Unset (or priority nobody verified) passes nothing, so Codex's own tier stays in charge.
-        ...(fast === undefined ? {} : { fast }),
-      }),
+      ...(workspace === undefined
+        ? argv
+        : protocolPaneCommand({
+            argv: workspace.argv,
+            serverArgv: argv,
+            home: spec.home,
+            serverOverrides: codexCorrelationServerArguments(spec.home, workspace.roots),
+          })),
     ];
+  };
+
+  /** The channel this launch runs on. Total: no answer, a refusal or anything but `protocol` is `typed`, today's launch. */
+  const channelNow = async (runtime: string | undefined): Promise<LaunchChannel> => {
+    try {
+      return (await options.channel?.(runtime)) === 'protocol' ? 'protocol' : 'typed';
+    } catch {
+      return 'typed';
+    }
   };
 
   const launch = async (
@@ -104,6 +153,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     env: ChildEnvironment,
     harnessConversation?: string,
   ): Promise<Result<Started, StartRefusal>> => {
+    await options.protocol?.threads.release(spec.ferret);
     // ONE read of the permission mode per launch: the argv and the record describe the same setting.
     const permissionMode = permissionModeNow();
     const location = await locate();
@@ -111,7 +161,16 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     await ensureHome(spec);
     // The pool's database folder for a pooled ferret; Codex's own default (its home) otherwise, said out loud.
     const pooledSqlite = await poolHistory(spec.ferret);
-    const argv = await command(spec, location.path, permissionMode, pooledSqlite ?? spec.home, harnessConversation);
+    // Read FRESH at every launch (a start, a resume, a revive): a runtime changed since the last one is followed now.
+    const channel = await channelNow(spec.runtime);
+    const argv = await command(
+      spec,
+      location.path,
+      permissionMode,
+      pooledSqlite ?? spec.home,
+      channel,
+      harnessConversation,
+    );
     const execChain = codexExecChain(location.path);
     await rollouts.launched(spec, harnessConversation);
     await recordLaunchSettings(
@@ -119,6 +178,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
       permissionMode,
       spec.runtime,
       pooledSqlite === undefined ? 'own' : 'pooled',
+      channel,
     );
     const running =
       harnessConversation === undefined
@@ -143,14 +203,17 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     permissionMode: HarnessConfig['permissionMode'],
     runtime: string | undefined,
     sqlite: 'pooled' | 'own',
+    channel: LaunchChannel,
   ): Promise<void> => {
-    const record = codexLaunchSettingsRecord(
+    const settings = codexLaunchSettingsRecord(
       permissionMode,
       await settingsNow(runtime),
       await hooksNow(runtime),
       runtime,
       sqlite,
+      channel,
     );
+    const record = { ...settings, launchId: randomUUID() };
     try {
       await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, ferret);
     } catch {
@@ -174,6 +237,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
         // The handle is a pane id, which names another ferret's pane once the server has restarted: stop only THIS ferret's.
         await runner.stop(handle, how, ferret);
       } finally {
+        await options.protocol?.threads.release(ferret);
         // What was proved about this ferret's rollout is only a cache: a stopped ferret keeps none, and a read that
         // comes later proves it afresh.
         rollouts.forget(ferret);

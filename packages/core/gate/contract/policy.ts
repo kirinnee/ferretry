@@ -21,6 +21,7 @@ export const CAPABILITY_NAMES = [
   'secrets',
   'sharing',
   'voice',
+  'device',
 ] as const;
 export type CapabilityName = (typeof CAPABILITY_NAMES)[number];
 
@@ -41,6 +42,7 @@ export const CAPABILITIES = {
   secrets: capability('secrets'),
   sharing: capability('sharing'),
   voice: capability('voice'),
+  device: capability('device'),
 } as const satisfies { readonly [K in CapabilityName]: CapabilityRef<K> };
 
 export const CapabilityNameSchema = z.enum(CAPABILITY_NAMES);
@@ -70,6 +72,8 @@ const grantsWhere = (grant: (name: CapabilityName) => CapabilityGrant): Capabili
 
 /** Today's daemon-wide default: everything granted; the owner narrows (docs/grants.md, permissive by default). */
 export const DEFAULT_CAPABILITY_GRANTS: CapabilityGrants = grantsWhere(() => ({ use: true, configure: true }));
+/** A worker machine: nothing at all. It dials in to be driven and holds no authority over this daemon (docs/pairing.md). */
+export const NO_DEVICE_GRANTS: CapabilityGrants = grantsWhere(() => ({ use: false, configure: false }));
 /** A limited device: the fleet to use, nothing else (today's `LIMITED_DEVICE_GRANTS`). */
 export const LIMITED_DEVICE_GRANTS: CapabilityGrants = grantsWhere(name => ({
   use: name === 'fleet',
@@ -103,8 +107,9 @@ export const CAPABILITY_NOUNS: Readonly<Record<CapabilityName, string>> = {
   warden: 'fleet supervision',
   pairing: 'device pairing',
   secrets: 'the secret store',
-  sharing: 'catalog sharing',
+  sharing: 'registry sharing',
   voice: 'speech and voice',
+  device: 'phone screens on workers',
 };
 
 /** The `use` capabilities that ask a step-up when governed (today's `STEP_UP_USE_CAPABILITIES`). */
@@ -114,6 +119,7 @@ export const STEP_UP_USE_CAPABILITIES: readonly CapabilityName[] = [
   'pairing',
   'secrets',
   'sharing',
+  'device',
 ];
 
 // ─── remedies and audit kinds ─────────────────────────────────────────────────────────────────────────────────────
@@ -129,6 +135,11 @@ export const AUDIT_KIND_NAMES = [
   'device.paired',
   'device.revoked',
   'device.expired',
+  'host.paired',
+  'host.linked',
+  'host.revoked',
+  'worker.registered',
+  'worker.revoked',
   'pairing.code-minted',
   'pairing.refused',
   'session.opened',
@@ -143,30 +154,30 @@ export const AUDIT_KIND_NAMES = [
   'grants.changed',
   'secrets.used',
   'secrets.changed',
-  'catalog.changed',
-  'catalog.exported',
-  'catalog.share.minted',
-  'catalog.share.ended',
-  'catalog.member.joined',
-  'catalog.member.passkey-added',
-  'catalog.member.unlocked',
-  'catalog.member.join-refused',
-  'catalog.member.join-proved',
-  'catalog.member.join-proof-refused',
-  'catalog.member.new-passkey-used',
-  'catalog.share.new-passkey-marked',
-  'catalog.share.new-passkey-cleared',
-  'catalog.member.revoked',
-  'catalog.member.key-removed',
-  'catalog.member.catalog-removed',
-  'catalog.member.renamed',
-  'catalog.share.cross-member',
-  'catalog.link.minted',
-  'catalog.link.copied',
-  'catalog.link.ended',
-  'catalog.link.moved',
-  'catalog.link.changed',
-  'catalog.link.revived',
+  'registry.changed',
+  'registry.exported',
+  'registry.share.minted',
+  'registry.share.ended',
+  'registry.member.joined',
+  'registry.member.passkey-added',
+  'registry.member.unlocked',
+  'registry.member.join-refused',
+  'registry.member.join-proved',
+  'registry.member.join-proof-refused',
+  'registry.member.new-passkey-used',
+  'registry.share.new-passkey-marked',
+  'registry.share.new-passkey-cleared',
+  'registry.member.revoked',
+  'registry.member.key-removed',
+  'registry.member.registry-removed',
+  'registry.member.renamed',
+  'registry.share.cross-member',
+  'registry.link.minted',
+  'registry.link.copied',
+  'registry.link.ended',
+  'registry.link.moved',
+  'registry.link.changed',
+  'registry.link.revived',
   'security.changed',
   'device.key-rotated',
   'pairing.code-revoked',
@@ -211,29 +222,33 @@ export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switch
   'device.paired',
   'device.revoked',
   'device.expired',
+  'host.paired',
+  'host.revoked',
+  'worker.registered',
+  'worker.revoked',
   'device.key-rotated',
   'passkey.registered',
   'grants.changed',
   'secrets.changed',
-  'catalog.changed',
-  'catalog.exported',
-  'catalog.share.minted',
-  'catalog.share.ended',
-  'catalog.member.joined',
-  'catalog.member.passkey-added',
-  'catalog.member.join-proved',
-  'catalog.member.new-passkey-used',
-  'catalog.share.new-passkey-marked',
-  'catalog.share.new-passkey-cleared',
-  'catalog.member.revoked',
-  'catalog.member.key-removed',
-  'catalog.member.catalog-removed',
-  'catalog.share.cross-member',
-  'catalog.link.minted',
-  'catalog.link.copied',
-  'catalog.link.ended',
-  'catalog.link.moved',
-  'catalog.link.changed',
+  'registry.changed',
+  'registry.exported',
+  'registry.share.minted',
+  'registry.share.ended',
+  'registry.member.joined',
+  'registry.member.passkey-added',
+  'registry.member.join-proved',
+  'registry.member.new-passkey-used',
+  'registry.share.new-passkey-marked',
+  'registry.share.new-passkey-cleared',
+  'registry.member.revoked',
+  'registry.member.key-removed',
+  'registry.member.registry-removed',
+  'registry.share.cross-member',
+  'registry.link.minted',
+  'registry.link.copied',
+  'registry.link.ended',
+  'registry.link.moved',
+  'registry.link.changed',
   'security.changed',
   'warden.configured',
   'browser.stealth.switched', // a plugin's kind (browsers): a security-setting change, kept past rotation
@@ -243,13 +258,14 @@ export const AUDIT_KEPT_KINDS: readonly (AuditKindName | 'browser.stealth.switch
 
 export const STEP_UP_ACT_NAMES = [
   'add-device',
+  'register-worker',
   'widen-device',
   'enable-agent-control',
   'loosen-config',
   'clone-secrets',
   'loosen-security',
-  'catalog-install',
-  'share-catalog',
+  'registry-install',
+  'share-registry',
   'share-link',
   'add-2fa-key',
   'allow-profile-targets',
@@ -261,6 +277,7 @@ export const STEP_UP_ACT_NAMES = [
   'test-browser-proxy',
   'show-sign-in-plans',
   'approve-connector',
+  'approve-sign-in-grant',
   'approve-plugin',
   'approve-account-default',
   'relocate-ferret',
@@ -279,13 +296,14 @@ const act = <const N extends StepUpActName>(name: N): StepUpActRef<N> =>
  */
 export const STEP_UP_ACTS = {
   addDevice: act('add-device'),
+  registerWorker: act('register-worker'),
   widenDevice: act('widen-device'),
   enableAgentControl: act('enable-agent-control'),
   loosenConfig: act('loosen-config'),
   cloneSecrets: act('clone-secrets'),
   loosenSecurity: act('loosen-security'),
-  catalogInstall: act('catalog-install'),
-  shareCatalog: act('share-catalog'),
+  registryInstall: act('registry-install'),
+  shareRegistry: act('share-registry'),
   shareLink: act('share-link'),
   addTwoFactorKey: act('add-2fa-key'),
   allowProfileTargets: act('allow-profile-targets'),
@@ -297,6 +315,7 @@ export const STEP_UP_ACTS = {
   testBrowserProxy: act('test-browser-proxy'),
   showSignInPlans: act('show-sign-in-plans'),
   approveConnector: act('approve-connector'),
+  approveSignInGrant: act('approve-sign-in-grant'),
   approvePlugin: act('approve-plugin'),
   approveAccountDefault: act('approve-account-default'),
   relocateFerret: act('relocate-ferret'),
@@ -377,6 +396,10 @@ export type StepUpSubjectOf<A extends EveryCallerStepUpAct> =
 export const STEP_UP_REQUIRED_CODE = 'grant_step_up_required' as const;
 /** The error code when the unlock is on and this holder has not unlocked. */
 export const UNLOCK_REQUIRED_CODE = 'unlock_required' as const;
+/** A worker machine called a route that is not a worker route (`403 worker_not_admitted`). */
+export const WORKER_NOT_ADMITTED_CODE = 'worker_not_admitted' as const;
+/** Anyone but a worker machine called a worker route (`403 worker_only`). */
+export const WORKER_ONLY_CODE = 'worker_only' as const;
 /** A person route refused to a ferret (`403 owner_only`). */
 export const OWNER_ONLY_CODE = 'owner_only' as const;
 /** Today's `ownerOnlyWords`. */

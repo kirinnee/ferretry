@@ -26,6 +26,7 @@ export const COMPARED = [
   'ferretDoor',
   'privilegedOnly',
   'unlockExempt',
+  'principal',
   'capability',
   'consultsGrants',
   'wardenRemedy',
@@ -34,7 +35,7 @@ export const COMPARED = [
   'precedence',
   'available',
   'member',
-  'catalog',
+  'registry',
 ] as const;
 
 /** One manifest's descriptors in the fixture's row shape. */

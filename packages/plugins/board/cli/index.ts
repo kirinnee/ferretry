@@ -2,6 +2,10 @@ import { implementCli, type TerminalIo, type VerbHandler, type VerbInvocation } 
 import manifest from '../manifest.ts';
 import { BoardController } from './lib/board-controller.ts';
 import { checkMergeGate } from './lib/merge-gate.ts';
+import { boardPlan } from './lib/plan-command.ts';
+import { boardUnits } from './lib/units-command.ts';
+import { boardTrains } from './lib/trains-command.ts';
+import { boardJoin } from './lib/join-command.ts';
 import { extrasOf, filesOf, ownFerretOf } from './lib/context.ts';
 import { CliInputError } from './lib/errors.ts';
 import { ClientBoardGateway, ClientLaneGateway } from './lib/gateway.ts';
@@ -9,6 +13,7 @@ import { list, listOrUndefined, on, text, wantsJson } from './lib/invocation.ts'
 import { LaneController } from './lib/lane-controller.ts';
 import type { BoardOutput } from './lib/ports.ts';
 import { RelatedCheck } from './lib/related.ts';
+import { ClientWorkGateway, WorkController } from './lib/work-commands.ts';
 
 /** The binary name the help texts quote; the shell single-sources it (`packages/cli/package.json` `bin`). */
 const BINARY = 'fy';
@@ -60,7 +65,13 @@ export default implementCli(manifest, {
       environment: extras.env !== undefined,
       related: new RelatedCheck(gateway, output, own),
     });
-    const verb = (work: (invocation: VerbInvocation) => Promise<unknown>): VerbHandler => guarded(io, work);
+    const work = new WorkController({
+      gateway: new ClientWorkGateway(client),
+      output,
+      files: filesOf(extras),
+      binary: BINARY,
+    });
+    const verb = (job: (invocation: VerbInvocation) => Promise<unknown>): VerbHandler => guarded(io, job);
     const json = wantsJson;
     const target = (invocation: VerbInvocation) => ({ project: text(invocation, 'project'), json: json(invocation) });
     const withJson = (invocation: VerbInvocation) => ({ json: json(invocation) });
@@ -154,6 +165,33 @@ export default implementCli(manifest, {
         }),
         'task move': verb(async invocation => {
           await board.move(first(invocation), invocation.args[1] ?? '', withReason(invocation));
+        }),
+        'task triage': verb(async invocation => {
+          await work.triage(first(invocation), {
+            json: json(invocation),
+            file: text(invocation, 'file') ?? text(invocation, 'f'),
+            kind: text(invocation, 'kind'),
+            size: text(invocation, 'size'),
+            risk: text(invocation, 'risk'),
+            tag: list(invocation, 'tag'),
+            no: list(invocation, 'no'),
+            goalUnclear: on(invocation, 'goalUnclear'),
+            assume: list(invocation, 'assume'),
+            assumeBlocking: list(invocation, 'assumeBlocking'),
+            discovery: list(invocation, 'discovery'),
+            emergency: on(invocation, 'emergency'),
+            perf: list(invocation, 'perf'),
+            perfMode: text(invocation, 'perfMode'),
+          });
+        }),
+        'task stage': verb(async invocation => {
+          await work.stage(first(invocation), invocation.args[1] ?? '', {
+            json: json(invocation),
+            reason: text(invocation, 'reason'),
+            discoveryFile: text(invocation, 'discoveryFile'),
+            clear: on(invocation, 'clear'),
+            settle: list(invocation, 'settle'),
+          });
         }),
         'task progress': verb(async invocation => {
           await board.progress(first(invocation), {
@@ -260,6 +298,22 @@ export default implementCli(manifest, {
           await board.file(first(invocation), invocation.args[1] ?? '', {
             json: json(invocation),
             remove: on(invocation, 'remove'),
+            reason: text(invocation, 'reason'),
+          });
+        }),
+        'board plan': verb(async invocation => {
+          await boardPlan(client, output, { json: json(invocation) });
+        }),
+        'board units': verb(async invocation => {
+          await boardUnits(client, output, { json: json(invocation) });
+        }),
+        'board trains': verb(async invocation => {
+          await boardTrains(client, output, { json: json(invocation) });
+        }),
+        'board join': verb(async invocation => {
+          return await boardJoin(client, output, first(invocation), {
+            json: json(invocation),
+            replaces: text(invocation, 'replaces'),
             reason: text(invocation, 'reason'),
           });
         }),

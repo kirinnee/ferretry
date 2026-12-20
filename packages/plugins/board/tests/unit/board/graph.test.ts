@@ -9,11 +9,11 @@ import {
   blockedBy,
   taskCategory,
   type DerivationInputs,
-  dependencyCycle,
   deriveView,
   gatherDerivation,
   rollupOf,
   shippedIn,
+  storedCategory,
   suggestedLaneOf,
   UNOBSERVED,
 } from '../../../daemon/lib/board/index.ts';
@@ -86,6 +86,31 @@ describe('a card category', () => {
     should(taskCategory(boardTask({ laneId: 'review' }), laneSets)).equal('review');
     should(taskCategory(boardTask({ projectId: 'unfiled' }), laneSets)).be.undefined();
     should(taskCategory(boardTask({ laneId: 'gone' }), laneSets)).be.undefined();
+  });
+});
+
+describe('the category a write stores', () => {
+  const never = async (): Promise<never> => {
+    throw new Error('the lane file of this project is damaged');
+  };
+
+  it('should come from the stage of a Work task and read NO lane set for it, even a damaged one', async () => {
+    // Act
+    const stalled = await storedCategory(workTask({ stage: 'stalled', resumeTo: 'work' }), never);
+    const failed = await storedCategory(workTask({ stage: 'failed' }), never);
+
+    // Assert
+    should(stalled).equal(taskCategory(workTask({ stage: 'stalled', resumeTo: 'work' }), new Map()));
+    should(failed).equal('closed');
+  });
+
+  it('should come from the lane of a task with no work block, looked up for that task only', async () => {
+    // Act / Assert
+    should(await storedCategory(boardTask({ laneId: 'review' }), async () => lanes(PROJECT))).equal('review');
+    should(await storedCategory(boardTask({ laneId: 'review' }), async () => null)).be.undefined();
+    await should(storedCategory(boardTask({ laneId: 'review' }), never)).be.rejectedWith(
+      'the lane file of this project is damaged',
+    );
   });
 });
 
@@ -374,52 +399,6 @@ describe('blocked by', () => {
 
     // Assert
     should(refs).eql([]);
-  });
-});
-
-describe('the dependency cycle check', () => {
-  it('should name the cycle an edge two hops away would close', () => {
-    // Arrange
-    const tasks = [
-      boardTask({ id: 'F1' }),
-      boardTask({ id: 'F2', dependsOn: [{ task: { id: 'F3' }, until: 'shipped' }] }),
-      boardTask({ id: 'F3', dependsOn: [{ task: { id: 'F1' }, until: 'shipped' }] }),
-    ];
-
-    // Act
-    const cycle = dependencyCycle(new BoardIndex(tasks, MACHINE), 'F1', { id: 'F2' });
-
-    // Assert
-    should(cycle).equal('&F1 → &F2 → &F3 → &F1');
-  });
-
-  it('should pass an acyclic graph with shared ancestors and remote edges', () => {
-    // Arrange
-    const tasks = [
-      boardTask({ id: 'F1' }),
-      boardTask({
-        id: 'F2',
-        dependsOn: [
-          { task: { id: 'F4' }, until: 'shipped' },
-          { task: { id: 'F3' }, until: 'shipped' },
-        ],
-      }),
-      boardTask({
-        id: 'F3',
-        dependsOn: [
-          { task: { id: 'F4' }, until: 'shipped' },
-          { task: { id: 'F1', machineId: 'mac' }, until: 'shipped' },
-        ],
-      }),
-      boardTask({ id: 'F4' }),
-    ];
-
-    // Act
-    const cycle = dependencyCycle(new BoardIndex(tasks, MACHINE), 'F1', { id: 'F2' });
-
-    // Assert
-    should(cycle).be.null();
-    should(dependencyCycle(new BoardIndex(tasks, MACHINE), 'F1', { id: 'F2', machineId: 'mac' })).be.null();
   });
 });
 

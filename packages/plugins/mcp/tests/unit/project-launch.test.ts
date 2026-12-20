@@ -2,6 +2,7 @@ import { StubAsksV2 } from '@ferretry/core-asks/contract/v2/testing';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type { FerretId, FencedPath, RootHandle } from '@ferretry/kernel/contract';
 import {
+  LaunchPartsRefusal,
   LaunchRefusal,
   type LaunchPart,
   type LaunchPartSource,
@@ -350,6 +351,7 @@ const projectsWith = (list: readonly ProjectInfo[]): ProjectsApi => ({
     throw new Error('a launch removes no project');
   },
   mergeConsent: async () => 'ask',
+  homeProfileOf: async () => undefined,
   settings: async () => undefined,
   setAccounts: async () => {
     throw new Error('a launch links no account');
@@ -747,7 +749,7 @@ describe('a catalog refusal refuses the launch (REG-W1 fail closed)', () => {
     expect(serverParts(await s.launch.parts(spec(SUBFOLDER))).map(part => part.name)).toEqual(['docs']);
   });
 
-  test('an unexpected failure of the catalog is not a refusal sentence: Ferrets gives it the generic one (and a required source is never skipped)', async () => {
+  test('an unexpected failure of the catalog refuses with a sentence that names MCP and carries no error text (and a required source is never skipped)', async () => {
     const launch = new McpLaunchParts({
       client: 'fy',
       items: () => new Map(),
@@ -767,7 +769,110 @@ describe('a catalog refusal refuses the launch (REG-W1 fail closed)', () => {
       () => undefined,
       (error: unknown) => error,
     );
-    expect(caught).toBeInstanceOf(Error);
-    expect(caught).not.toBeInstanceOf(LaunchRefusal);
+    expect(caught).toBeInstanceOf(LaunchPartsRefusal);
+    expect((caught as Error).message).toBe(
+      'The MCP servers for this launch could not be checked, so it was not started.',
+    );
+    expect((caught as Error).message).not.toContain('fixture-private-text');
+  });
+
+  test('the host log names the swallowed failure: its type, ferret, harness and throw site, never its text', async () => {
+    const lines: Array<{ message: string; fields: Record<string, unknown> | undefined }> = [];
+    const launch = new McpLaunchParts({
+      client: 'fy',
+      items: () => new Map(),
+      held: async () => new Set(),
+      renewal: { refreshForLaunch: async () => undefined },
+      mcpFormat: () => 'toml',
+      layered: async () => new Set(),
+      catalog: {
+        live: async () => {
+          throw new TypeError('read fixture-private-text failed');
+        },
+      },
+      log: { warn: (message, fields) => void lines.push({ message, fields }) },
+    });
+
+    await launch.parts(spec(REPO, 'codex')).catch(() => undefined);
+
+    expect(lines).toHaveLength(1);
+    expect(lines[0]?.message).toBe('mcp: the launch servers could not be checked; the launch was refused');
+    expect(lines[0]?.fields).toMatchObject({ harness: 'codex', error: 'TypeError' });
+    expect(String(lines[0]?.fields?.at)).toStartWith('at ');
+    expect(JSON.stringify(lines)).not.toContain('fixture-private-text');
+  });
+
+  test('a message with a line that reads `at SECRET` is never taken for the throw site', async () => {
+    const lines: Array<Record<string, unknown> | undefined> = [];
+    const launch = new McpLaunchParts({
+      client: 'fy',
+      items: () => new Map(),
+      held: async () => new Set(),
+      renewal: { refreshForLaunch: async () => undefined },
+      mcpFormat: () => 'toml',
+      layered: async () => new Set(),
+      catalog: {
+        live: async () => {
+          throw new TypeError('read failed\n    at SECRET-VALUE (/repo/.mcp.json:1:1)\nat SECRET-TWO');
+        },
+      },
+      log: { warn: (_message, fields) => void lines.push(fields) },
+    });
+
+    await launch.parts(spec(REPO, 'codex')).catch(() => undefined);
+
+    expect(lines).toHaveLength(1);
+    expect(String(lines[0]?.at)).toStartWith('at ');
+    expect(String(lines[0]?.at)).not.toContain('SECRET');
+    expect(JSON.stringify(lines)).not.toContain('SECRET');
+  });
+
+  test('a stack that does not begin with the error’s own header is read for no site at all', async () => {
+    const lines: Array<Record<string, unknown> | undefined> = [];
+    const failure = new TypeError('first');
+    failure.message = 'changed\nat SECRET-VALUE';
+    failure.stack = 'unrelated\nat SECRET-VALUE (/repo/.mcp.json:1:1)';
+    const launch = new McpLaunchParts({
+      client: 'fy',
+      items: () => new Map(),
+      held: async () => new Set(),
+      renewal: { refreshForLaunch: async () => undefined },
+      mcpFormat: () => 'toml',
+      layered: async () => new Set(),
+      catalog: {
+        live: async () => {
+          throw failure;
+        },
+      },
+      log: { warn: (_message, fields) => void lines.push(fields) },
+    });
+
+    await launch.parts(spec(REPO, 'codex')).catch(() => undefined);
+
+    expect(lines).toEqual([expect.objectContaining({ error: 'TypeError', at: undefined })]);
+    expect(JSON.stringify(lines)).not.toContain('SECRET');
+  });
+
+  test('a thrown non-Error is logged by its type alone, with no throw site', async () => {
+    const lines: Array<Record<string, unknown> | undefined> = [];
+    const launch = new McpLaunchParts({
+      client: 'fy',
+      items: () => new Map(),
+      held: async () => new Set(),
+      renewal: { refreshForLaunch: async () => undefined },
+      mcpFormat: () => 'toml',
+      layered: async () => new Set(),
+      catalog: {
+        live: async () => {
+          throw 'fixture-private-text';
+        },
+      },
+      log: { warn: (_message, fields) => void lines.push(fields) },
+    });
+
+    await launch.parts(spec(REPO, 'codex')).catch(() => undefined);
+
+    expect(lines).toEqual([expect.objectContaining({ error: 'string', at: undefined })]);
+    expect(JSON.stringify(lines)).not.toContain('fixture-private-text');
   });
 });

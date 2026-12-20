@@ -231,10 +231,10 @@ describe('the passkey routes', () => {
     });
 
     // Act
-    await stepUpOptions(client, ORIGIN, STEP_UP_ACTS.catalogInstall);
+    await stepUpOptions(client, ORIGIN, STEP_UP_ACTS.registryInstall);
 
     // Assert
-    should(bodyOf(client.calls[0])).eql({ origin: ORIGIN, act: 'catalog-install' });
+    should(bodyOf(client.calls[0])).eql({ origin: ORIGIN, act: 'registry-install' });
   });
 
   it('should submit the assertion as the body and read back when the step-up lapses', async () => {

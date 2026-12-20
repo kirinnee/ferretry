@@ -23,6 +23,9 @@ import {
   IdentityLinksViewSchema,
   LinkedAgainIdentitySchema,
   type AddTwoFactorKeyRequest,
+  type DeviceCode,
+  type DeviceCodeList,
+  DeviceCodeListSchema,
   type PhoneApproval,
   type PhoneApprovalList,
   PhoneApprovalListSchema,
@@ -43,6 +46,8 @@ import {
   RemovedTwoFactorKeySchema,
   type SignInId,
   type SignInSummary,
+  type SignInTreesView,
+  SignInTreesViewSchema,
   SignInSummarySchema,
   type StageTwoFactorSeedRequest,
   StageTwoFactorSeedRequestSchema,
@@ -161,6 +166,11 @@ export async function readLookAlike(client: AccountsClient): Promise<AccountLook
 /** Where each account lives (the browser identities its sign-ins are live in): keys, names and times, never a value. */
 export async function readIdentityLinks(client: AccountsClient, read: ReadMode = {}): Promise<IdentityLinksView> {
   return await ask(client, 'GET /v1/accounts/identity-links', IdentityLinksViewSchema, quietInit(read));
+}
+
+/** The sign-in tree of each browser profile (W1-7): Google → GitHub → another site. Ids, names, places and times only. */
+export async function readSignInTrees(client: AccountsClient, read: ReadMode = {}): Promise<SignInTreesView> {
+  return await ask(client, 'GET /v1/accounts/sign-in-trees', SignInTreesViewSchema, quietInit(read));
 }
 
 /** "Forget this link": the graph's edge only. The account, its sign-in and the login in the browser all stay. */
@@ -300,6 +310,24 @@ export async function readSeedStage(
 /** The approve-on-phone cards still waiting (owner only). Nothing is cached: the daemon is the only source of a number. */
 export async function listPhoneApprovals(client: AccountsClient, read: ReadMode = {}): Promise<PhoneApprovalList> {
   return await ask(client, 'GET /v1/phone-approvals', PhoneApprovalListSchema, quietInit(read));
+}
+
+// ─── the device-code card (W3-2) ─────────────────────────────────────────────────────────────────────────────────
+
+/** The device-code requests (owner only). The code lives only in the daemon's memory, so nothing is cached. */
+export async function listDeviceCodes(client: AccountsClient, read: ReadMode = {}): Promise<DeviceCodeList> {
+  return await ask(client, 'GET /v1/device-codes', DeviceCodeListSchema, quietInit(read));
+}
+
+/** "Not me — stop": the only answer the card gives. There is no route that approves; the owner does that on their phone. */
+export async function dismissDeviceCode(
+  client: AccountsClient,
+  request: Pick<DeviceCode, 'id' | 'ferret'>,
+): Promise<void> {
+  await ask(client, 'POST /v1/ferrets/:ferretId/device-codes/:requestId/dismiss', z.unknown(), {
+    params: { ferretId: request.ferret, requestId: request.id },
+    body: {},
+  });
 }
 
 /** "Not me — stop": the only answer a card gives. There is no route that says the owner approved. */

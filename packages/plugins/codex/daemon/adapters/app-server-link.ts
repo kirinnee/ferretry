@@ -6,6 +6,7 @@ import { type CodexEvent, parseServerMessage, parseThreadReply } from '../lib/ap
 import { CodexRpc, notification, RPC_DEFAULT_TIMEOUT_MS } from '../lib/app-server/rpc.ts';
 import {
   encodeClose,
+  encodePing,
   encodePong,
   encodeText,
   readUpgradeResponse,
@@ -92,11 +93,18 @@ export interface CodexLinkOptions {
   readonly backoff?: { readonly baseMs: number; readonly capMs: number };
   /** Events a reader may fall behind by before it is told it lost some. */
   readonly maxQueuedEvents?: number;
+  /**
+   * How a server that is GONE is told from one that is quiet. The `proxy` is a byte pipe that does not close its output when
+   * the server behind it dies (measured, codex-cli 0.174.0, a killed server), so silence is the only sign: every `intervalMs` a
+   * ready connection pings, and one that heard NOTHING (a pong or any frame) for `missedLimit` intervals in a row is lost.
+   */
+  readonly heartbeat?: { readonly intervalMs: number; readonly missedLimit: number };
 }
 
 const DEFAULT_CONNECT_TIMEOUT_MS = 10_000;
 const DEFAULT_BACKOFF = { baseMs: 250, capMs: 15_000 } as const;
 const DEFAULT_MAX_QUEUED = 5_000;
+const DEFAULT_HEARTBEAT = { intervalMs: 5_000, missedLimit: 2 } as const;
 /** How long a signalled proxy gets to die before the next signal (it is a byte pipe; it dies at once). */
 const REAP_GRACE_MS = 250;
 const CLOSE_NORMAL = 1000;
@@ -117,14 +125,21 @@ interface Connection {
   readonly rpc: CodexRpc;
   readonly waiters: Map<number, Waiter>;
   readonly cancelDeadline: () => void;
+  /** Heartbeat intervals that passed with nothing heard; any byte from the server sets it back to 0. */
+  silent: number;
+  cancelBeat: (() => void) | undefined;
   phase: Phase;
   head: Uint8Array;
-  /** Events heard before the resume answered: they come AFTER the snapshot that re-states the thread, in order. */
+  /** Events held while opening. The reply's wire position separates older events from newer ones. */
   readonly held: CodexEvent[];
+  snapshotAt: number;
 }
 
 interface Subscription {
   readonly queue: CodexEvent[];
+  /** Set while a reader that fell behind waits for a FRESH snapshot: events heard meanwhile come after it, in order. */
+  resync: CodexEvent[] | undefined;
+  resyncOverflow: boolean;
   wake: (() => void) | undefined;
   closed: boolean;
 }
@@ -173,7 +188,13 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
   }
 
   events(): AsyncIterable<CodexEvent> {
-    const subscription: Subscription = { queue: [], wake: undefined, closed: this.#stopped };
+    const subscription: Subscription = {
+      queue: [],
+      resync: undefined,
+      resyncOverflow: false,
+      wake: undefined,
+      closed: this.#stopped,
+    };
     this.#subscriptions.add(subscription);
     const end = (): void => {
       subscription.closed = true;
@@ -242,13 +263,16 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
         milliseconds(this.#options.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS),
         () => this.#lost(connection, 'the connection did not finish opening in time'),
       ),
+      silent: 0,
+      cancelBeat: undefined,
       phase: 'upgrading',
       head: new Uint8Array(0),
       held: [],
+      snapshotAt: 0,
     };
     this.#connection = connection;
     // The proxy's own words are not read: it is a byte pipe, and what it says on stderr may name a path.
-    void this.#discard(child.stderr);
+    void this.#discard(child);
     const gone = (): void => this.#lost(connection, 'the proxy exited');
     child.exited.then(gone, gone);
     void this.#pump(connection);
@@ -258,12 +282,29 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     );
   }
 
-  /** Let go of a stream nobody reads; a stream that cannot be cancelled is already finished. */
-  async #discard(stream: ReadableStream<Uint8Array>): Promise<void> {
+  /** Drain without retaining or logging diagnostics. Closing this pipe can kill a proxy that writes a warning. */
+  async #discard(child: ChildHandle): Promise<void> {
+    const reader = child.stderr.getReader();
+    let done = false;
+    let cancelGrace: (() => void) | undefined;
+    const afterExit = (): void => {
+      if (done) return;
+      // A descendant can inherit fd 2 after the proxy exits. Drain its final bytes, then release our retired pipe.
+      cancelGrace = this.#options.clock.after(milliseconds(REAP_GRACE_MS), () => {
+        void reader.cancel().catch(() => undefined);
+      });
+    };
+    void child.exited.then(afterExit, afterExit);
     try {
-      await stream.cancel();
+      while (!(await reader.read()).done) {
+        // Discard each chunk as it arrives; even an unbounded diagnostic stream uses bounded memory.
+      }
     } catch {
-      // Nothing to release.
+      // The proxy's diagnostics cannot break its protocol connection.
+    } finally {
+      done = true;
+      cancelGrace?.();
+      reader.releaseLock();
     }
   }
 
@@ -283,6 +324,7 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
 
   #bytes(connection: Connection, chunk: Uint8Array): void {
     if (connection.phase === 'over') return;
+    connection.silent = 0;
     if (connection.phase !== 'upgrading') {
       this.#frames(connection, chunk);
       return;
@@ -318,15 +360,34 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     if (connection.phase === 'over') return;
     connection.phase = 'ready';
     connection.cancelDeadline();
+    this.#beat(connection);
     this.#attempts = 0;
     this.#state = 'ready';
     this.#log({ event: 'ready' });
-    // The stream's gap marker comes BEFORE the snapshot: the view ends its open drafts on the first and re-states the
-    // thread on the second.
+    // Older handshake events cannot overwrite the authoritative snapshot. A reply and NEW events can share one read,
+    // so use the reply's wire position, rather than the later async handshake continuation, as the boundary.
+    // The gap belongs to the old socket: it must precede EVERY event heard on this one, including before resume replied.
     if (this.#everReady) this.#emit({ type: 'reconnected', threadId });
     this.#everReady = true;
+    const older = connection.held.splice(0, connection.snapshotAt);
+    for (const event of older) this.#emit(event);
     this.#emit(snapshot);
     for (const event of connection.held.splice(0)) this.#emit(event);
+  }
+
+  /** Ping at every interval, and give up on a connection that heard nothing for the limit's worth of them. */
+  #beat(connection: Connection): void {
+    const { intervalMs, missedLimit } = this.#options.heartbeat ?? DEFAULT_HEARTBEAT;
+    connection.cancelBeat = this.#options.clock.after(milliseconds(intervalMs), () => {
+      if (connection.phase !== 'ready') return;
+      if (connection.silent >= missedLimit) {
+        this.#lost(connection, 'the server went silent');
+        return;
+      }
+      connection.silent += 1;
+      this.#write(connection, encodePing(new Uint8Array(0), this.#random(4)));
+      this.#beat(connection);
+    });
   }
 
   #frames(connection: Connection, bytes: Uint8Array): void {
@@ -369,6 +430,8 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
           this.#log({ event: 'late-reply', id: outcome.id });
           return;
         }
+        if (connection.phase === 'handshaking' && connection.waiters.get(outcome.id)?.method === 'thread/resume')
+          connection.snapshotAt = connection.held.length;
         this.#settle(
           connection,
           outcome.id,
@@ -405,8 +468,7 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
         // An event. The server writes every thread's notifications to every client, so only this ferret's thread (and
         // the account's own `threadId: null` events) go on.
         if (message.threadId !== null && message.threadId !== this.#options.threadId) return;
-        // Behind the resume reply in the same read, an event can arrive before the handshake has finished: it waits for
-        // the snapshot (bounded by the connect deadline), so the stream always reads snapshot first.
+        // The handshake emits events on the correct side of its snapshot, even when they share the reply's read.
         if (connection.phase === 'ready') this.#emit(message);
         else connection.held.push(message);
     }
@@ -418,7 +480,7 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     const wait = timeoutMs ?? this.#options.requestTimeoutMs ?? RPC_DEFAULT_TIMEOUT_MS;
     const { clock } = this.#options;
     let frame: Uint8Array;
-    const asked = connection.rpc.request(method, params, clock.nowMs(), wait);
+    const asked = connection.rpc.request(method, params);
     try {
       frame = this.#text(asked);
     } catch {
@@ -435,16 +497,17 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
       connection.waiters.set(asked.id, {
         method,
         settle: resolve,
-        cancel: clock.after(milliseconds(wait), () => this.#expire(connection)),
+        // ITS OWN timer settles ITS OWN id: no reading of the wall clock, so a clock that steps back cannot leave a request waiting.
+        cancel: clock.after(milliseconds(wait), () => this.#timedOut(connection, asked.id)),
       });
       this.#write(connection, frame);
     });
   }
 
-  /** A deadline passed: fail the requests that are overdue, and no others. */
-  #expire(connection: Connection): void {
-    for (const overdue of connection.rpc.expire(this.#options.clock.nowMs()))
-      this.#settle(connection, overdue.id, { ok: false, reason: 'timeout', method: overdue.method });
+  /** One request's own deadline passed: fail that request, and no other. */
+  #timedOut(connection: Connection, id: number): void {
+    const overdue = connection.rpc.abandon(id);
+    if (overdue !== undefined) this.#settle(connection, id, { ok: false, reason: 'timeout', method: overdue.method });
   }
 
   #settle(connection: Connection, id: number, result: CodexRequestResult): void {
@@ -477,6 +540,7 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     if (connection.phase === 'over') return;
     connection.phase = 'over';
     connection.cancelDeadline();
+    connection.cancelBeat?.();
     const reason = this.#stopped ? 'stopped' : 'link-down';
     connection.rpc.failAll();
     for (const [id, waiter] of [...connection.waiters])
@@ -490,6 +554,12 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
     if (this.#stopped || this.#connection !== connection) return;
     this.#connection = undefined;
     this.#state = 'down';
+    // A pending snapshot belongs to the dead connection. Reconnect will supply a new gap and snapshot.
+    for (const subscription of this.#subscriptions) {
+      subscription.resync = undefined;
+      subscription.resyncOverflow = false;
+      subscription.queue.length = 0;
+    }
     this.#attempts += 1;
     const { baseMs, capMs } = this.#options.backoff ?? DEFAULT_BACKOFF;
     const delayMs = Math.min(capMs, baseMs * 2 ** (this.#attempts - 1));
@@ -521,15 +591,58 @@ export class CodexAppServerLink implements CodexLink<CodexEvent> {
   #emit(event: CodexEvent): void {
     const limit = this.#options.maxQueuedEvents ?? DEFAULT_MAX_QUEUED;
     for (const subscription of this.#subscriptions) {
+      if (subscription.resync !== undefined) {
+        // Waiting for a snapshot: this event belongs AFTER it.
+        if (subscription.resync.length >= limit) {
+          subscription.resync.length = 0;
+          subscription.resyncOverflow = true;
+        }
+        subscription.resync.push(event);
+        continue;
+      }
       if (subscription.queue.length >= limit) {
         // A reader this far behind has lost events; say so the one way the view understands.
         subscription.queue.length = 0;
         subscription.queue.push({ type: 'reconnected', threadId: this.#options.threadId });
         this.#log({ event: 'overflow' });
+        // The gap marker alone leaves the view with a thread it can no longer state: ask the server for it again.
+        if (this.#resnapshot(subscription, [event])) continue;
       }
       subscription.queue.push(event);
       subscription.wake?.();
     }
+  }
+
+  /**
+   * Ask for the thread afresh, for ONE reader that lost events. Said whether the question was asked (the link is ready);
+   * a link that is not ready re-states the thread by itself when it is, so this reader has nothing to wait for.
+   */
+  #resnapshot(subscription: Subscription, pending: CodexEvent[] = []): boolean {
+    const connection = this.#connection;
+    if (connection === undefined || connection.phase !== 'ready') return false;
+    const { threadId } = this.#options;
+    subscription.resync = pending;
+    subscription.resyncOverflow = false;
+    void this.#call(connection, 'thread/resume', { threadId }).then(resumed => {
+      if (subscription.closed || subscription.resync !== pending || connection.phase !== 'ready') return;
+      const snapshot = resumed.ok ? parseThreadReply(resumed.result) : undefined;
+      if (snapshot?.type !== 'thread-snapshot') {
+        if (snapshot !== undefined)
+          this.#log({ event: 'wire-error', method: 'thread/resume', fields: snapshot.reason });
+        this.#lost(connection, 'the overflow snapshot failed');
+        return;
+      }
+      if (subscription.resyncOverflow) {
+        // Events were lost AFTER this request began. Only a newer snapshot can fill that gap.
+        this.#resnapshot(subscription);
+        return;
+      }
+      subscription.queue.push(snapshot);
+      for (const event of pending) subscription.queue.push(event);
+      subscription.resync = undefined;
+      subscription.wake?.();
+    });
+    return true;
   }
 
   #log(entry: CodexLinkLogEntry): void {

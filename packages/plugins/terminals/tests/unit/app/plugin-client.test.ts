@@ -7,7 +7,7 @@ import {
   STREAM_DROPPED_CODE,
 } from '../../../app/lib/plugin-client.ts';
 import { daemonConnection, daemonSessionScope } from '../../../app/shell.ts';
-import { TerminalHoldersViewSchema } from '../../../contract/index.ts';
+import { TerminalChanged, TerminalHoldersViewSchema } from '../../../contract/index.ts';
 import { shouldReopenTerminalStream } from '../../../app/lib/terminal-co-control.ts';
 import { terminalListing, terminalView } from '../../support/app/terminal-deck.ts';
 
@@ -18,7 +18,6 @@ const HOST: TerminalDeckHost = {
     throw new Error('not in a unit test');
   },
   watchTheme: () => () => undefined,
-  confirmClose: () => true,
   confirmLink: () => true,
   writeClipboard: async () => undefined,
 };
@@ -40,6 +39,32 @@ const scope = daemonSessionScope(DAEMON, 'wren');
 const WREN_LISTING = terminalListing([terminalView(TERMINAL, {}, 'wren')], 'wren');
 
 describe('pluginTerminalDeckDependencies', () => {
+  it('tells the deck a shell of its own ferret ended, and nothing else the daemon says about terminals', () => {
+    let deliver: (payload: unknown) => void = () => undefined;
+    let stopped = 0;
+    const client: PluginClient = {
+      call: async () => undefined as never,
+      subscribe: ((event: { name: string }, listener: (payload: unknown) => void) => {
+        expect(event.name).toBe(TerminalChanged.name);
+        deliver = listener;
+        return () => {
+          stopped += 1;
+        };
+      }) as PluginClient['subscribe'],
+    };
+    const heard: string[] = [];
+    const stop = pluginTerminalDeckDependencies(client, HOST).onTerminalEnded?.(DAEMON, scope, id => heard.push(id));
+
+    deliver({ ferret: 'wren', terminal: TERMINAL, change: 'closed' });
+    deliver({ ferret: 'other', terminal: '0a0b0c0d0e0f', change: 'closed' });
+    deliver({ ferret: 'wren', terminal: '1a1b1c1d1e1f', change: 'opened' });
+    deliver({ ferret: 'wren', terminal: '2a2b2c2d2e2f', change: 'taken-over' });
+    expect(heard).toEqual([TERMINAL]);
+
+    stop?.();
+    expect(stopped).toBe(1);
+  });
+
   it('lists a ferret’s terminals by the manifest route key, parsing the answer', async () => {
     const { calls, client } = recording(() => WREN_LISTING);
     const deps = pluginTerminalDeckDependencies(client, HOST);

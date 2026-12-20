@@ -1,5 +1,5 @@
 /**
- * `@ferretry/core-gate/contract/testing` (§7.8): Gate's fakes and conformance suites. Access and Catalogs run their
+ * `@ferretry/core-gate/contract/testing` (§7.8): Gate's fakes and conformance suites. Access and Registry run their
  * `credentials` and `step-up` values through the suites below; the fakes pass the same suites (tests/unit).
  */
 import { describe, expect, test } from 'bun:test';
@@ -29,6 +29,7 @@ import type {
   CredentialProvider,
   DeviceHolderStanding,
   FerretBearerDirectory,
+  HolderPlatform,
   HolderStanding,
 } from '../credentials.ts';
 import { asksStepUpPerAction, DEFAULT_GATE_CONFIG, type GateConfig } from '../gate-config.ts';
@@ -80,11 +81,17 @@ export class FakeDeviceProvider implements CredentialProvider<DeviceHolderStandi
     }
   }
 
-  enrol(id: HolderId, grants: CapabilityGrants = FULL_DEVICE_GRANTS, unlockedUntil?: Instant): void {
+  enrol(
+    id: HolderId,
+    grants: CapabilityGrants = FULL_DEVICE_GRANTS,
+    unlockedUntil?: Instant,
+    platform: HolderPlatform = 'browser',
+  ): void {
     this.#holders.set(id, {
       kind: 'device',
       holder: id,
       grants,
+      platform,
       ...(unlockedUntil === undefined ? {} : { unlockedUntil }),
     });
     this.#moved();
@@ -151,6 +158,11 @@ export class FakeGate implements GateApi {
   }
   setPolicy(policy: GateConfig | undefined): void {
     this.#policy = policy;
+  }
+  /** The host ids `knownHosts` answers (`undefined`: Gate cannot say). Empty by default. */
+  hostIds: readonly string[] | undefined = [];
+  async knownHosts(): Promise<readonly string[] | undefined> {
+    return this.hostIds;
   }
 }
 
@@ -236,7 +248,7 @@ export interface CredentialProviderSubject<S extends HolderStanding = HolderStan
   /** Enrols a fresh holder the provider will answer for; returns its id. */
   enrol(): HolderId | Promise<HolderId>;
   revoke(id: HolderId): void | Promise<void>;
-  /** Narrows the holder's grants (devices) or catalogs (members). */
+  /** Narrows the holder's grants (devices) or registries (members). */
   narrow?(id: HolderId): void | Promise<void>;
 }
 

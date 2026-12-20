@@ -83,7 +83,7 @@ describe('E-224 the actual artifact verifier refuses unrelated Worker resources'
     ],
     [
       'link-store-hosted.yaml',
-      'packages/plugins/catalogs/worker/wrangler.link-store.hosted.json',
+      'packages/plugins/registry/worker/wrangler.link-store.hosted.json',
       'link-store-bundle',
       'wrangler.link-store.hosted.json',
     ],

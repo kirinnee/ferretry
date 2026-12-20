@@ -15,7 +15,7 @@ import {
   type StoredStepUpProof,
 } from '../../../contract/routes/index.ts';
 import { AUDIT } from '../../../contract/policy.ts';
-import { approved, DEVICE, tappedFact, world, type FakeProofs } from './sign-in-rules/support.ts';
+import { approvedSwitch, DEVICE, tappedFact, world, type FakeProofs } from './sign-in-rules/support.ts';
 
 const PASSWORD = 'synthetic-accounts-r2-password';
 const security = {
@@ -76,7 +76,7 @@ async function plantRule(h: TestHost, added: SignInSummary, registry: { proofs?:
   const listing = (await h.request('GET', '/v1/accounts')).json<{ accounts: never[]; signIns: SignInSummary[] }>();
   const w = await world({ listing: { ...listing, keys: new Map([['REVIEW', index.accounts.REVIEW!.key]]) } });
   registry.proofs = w.proofs;
-  await approved(w, { signIn: added.id, fields: ['username', 'password'] });
+  await approvedSwitch(w, { signIn: added.id, fields: ['username', 'password'] });
   if (w.store.document === undefined) throw new Error('fixture missing');
   h.state('accounts').plant(stateDef('sign-in-rules'), JSON.stringify({ format: 1, ...w.store.document }));
   await h.runJob('accounts.sign-in-rules');

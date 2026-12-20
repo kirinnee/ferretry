@@ -1,6 +1,8 @@
 import type { FerretId } from '@ferretry/kernel/contract';
 import { type Brand, InstantSchema, KEBAB_NAME } from '@ferretry/std';
 import { z } from 'zod';
+import { HarnessKeySchema } from './harness-key.ts';
+export { HarnessKeySchema, HarnessPluginKeySchema, AcpHarnessKeySchema } from './harness-key.ts';
 import {
   FerretProjectIdSchema,
   SessionProvenanceSchema,
@@ -9,6 +11,7 @@ import {
   TranscriptViewSchema,
 } from './records.ts';
 import { SessionOutdatedSchema } from './view/ferret-view.ts';
+import { LinkChipSchema, TailHostIdSchema } from './tail/link.ts';
 
 /**
  * Ferret identity (§2.2): ids, names, parent/child, packs, the state machine. `FerretId` is the kernel's (it only
@@ -73,12 +76,6 @@ export const isKnownHarnessKey = (key: string): key is KnownHarnessKey =>
  * machine has is decided by the registry, never by this type.
  */
 export type HarnessKey = KnownHarnessKey | (string & {});
-
-/** A harness key's SHAPE (kebab-case, at most 40). Membership is the registry's to decide, at the point of use. */
-export const HarnessKeySchema = z
-  .string()
-  .regex(KEBAB_NAME, 'a harness key is lowercase letters, digits and -')
-  .max(40);
 
 /** A runner key under `runners`: `tmux` (a pane) or `acp` (an agent spoken to over stdio JSON-RPC, no pane). */
 export const RUNNER_KEYS = ['tmux', 'acp'] as const;
@@ -158,6 +155,11 @@ export const FerretRecordSchema = z.strictObject({
   runner: RunnerKeySchema,
   runtime: RuntimeNameSchema.optional(),
   login: LoginNameSchema.optional(),
+  /**
+   * The linked Tail host this ferret lives on, by the host id its KEY proved (Gate's), never a name a host sent. Absent: this
+   * machine. A record written before the field existed reads unchanged, as a ferret on this machine.
+   */
+  machine: TailHostIdSchema.optional(),
   /** The folder it was started in: the one `WorkFolders` lets it work in. */
   folder: z.string().min(1).max(4_096),
   state: FerretStateSchema,
@@ -283,6 +285,11 @@ export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handl
   movedTo: z
     .strictObject({ daemonId: z.string().min(1), ferretId: z.string().min(1), machine: z.string().min(1) })
     .optional(),
+  /**
+   * Present only while a ferret on another machine cannot be reached: since when, and how many sends wait. Derived when the
+   * list or the view is read (`link-mark.ts`), never stored; a ferret on this machine, or on a reachable one, has none.
+   */
+  link: LinkChipSchema.optional(),
   /** The latest launch's advisory sentence, recorded with its effective options. */
   notice: z.string().min(1).max(4096).optional(),
   /** The ownership label given to start, independent of pack membership. */
@@ -301,6 +308,8 @@ export const FerretSummarySchema = FerretRecordSchema.omit({ format: true, handl
   effort: z.string().min(1).optional(),
   /** Whether it was launched in the harness's fast mode. */
   fast: z.boolean().optional(),
+  /** Whether it was started in secure browser mode: a fresh throwaway profile for every page it opens. */
+  secureBrowser: z.boolean().optional(),
   /** The task it works on, from the stored start option `task`. */
   task: FerretCardIdSchema.optional(),
   /** The former name of `task`: read for one release, never written. */

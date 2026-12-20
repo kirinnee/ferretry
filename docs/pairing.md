@@ -114,9 +114,18 @@ contract is [relay-protocol.md](relay-protocol.md) §13.
 
 **A newly paired device can do anything on this machine — once it unlocks it with its passkey**
 (owner decision 2026-10-14; [design/zero-trust.md](design/zero-trust.md) B1 and B5; [grants.md](grants.md)).
-Before its first unlock it can do nothing but unlock and register its first passkey. Every unlock lasts the
+Before its first unlock it can do nothing but unlock and register its first passkey (a device paired as a **phone** is asked for no unlock at all, [below](#what-a-new-device-may-do)). Every unlock lasts the
 machine's unlock period (8 hours unless the owner changed it), for every page of that device, and a revoke
 ends it at once.
+
+**Phone or laptop** (owner ruling 2026-12-17). The person who mints a code says what the device is — `POST /v1/pair/code`
+takes `{ "form": "phone" | "laptop" }`, and a mint that says nothing is a `laptop`. The machine cannot tell them apart and
+what a redeeming device says about itself is untrusted, so the choice is the minter's, held with the code (the QR and the
+link carry nothing extra). A **phone** starts with the machine unlock OFF (its own screen lock is the check); a **laptop**
+with it ON. The mint answers `form`, so the host's screen says which it drew. Turning the unlock off later is a loosening
+that needs a passkey ([grants](grants.md#the-unlock-is-per-device)). Add a device asks "Phone or laptop?" (prefilled from the minting browser, one sentence each) and `fy pair --phone|--laptop`
+says it at a terminal (default `--laptop`); each paired device's row in Settings › Devices holds its own unlock switch, and
+turning it off asks for the passkey.
 
 **`fy pair --limited`** mints a code whose redemption gives the device `fleet.use` only: it can read the
 fleet and work with sessions (send, stop, resume, rename, signal, pin), and terminals, files, the browser, secrets,
@@ -275,8 +284,8 @@ and reads it, so the daemon and the browser cannot hold different opinions about
 readers require `url`/`code`/`fp`, ignore an unrecognised field name — a stray `relay=` included, which
 is therefore never honoured — and refuse a duplicated one.
 
-Two names are refused rather than ignored: `share`, which only a catalog share link carries, and `k`, which only a
-catalog download link (`/get#v1;b=…;k=…;fp=…`, [catalogs.md](catalogs.md) § Links) carries. A fragment holding a pairing
+Two names are refused rather than ignored: `share`, which only a registry share link carries, and `k`, which only a
+catalog download link (`/get#v1;b=…;k=…;fp=…`, [registry.md](registry.md) § Links) carries. A fragment holding a pairing
 code and either is read by no reader, and a download link is routed by its `/get` path, so it is never handed to this one.
 
 **A relayed first pairing needs nothing in the link when both ends resolve the same directory
@@ -289,7 +298,7 @@ redemption** and is never stored — what a device navigates by afterwards is th
 `carriers`, and the browser refuses a relayed pairing whose published set does not name the rendezvous
 the exchange crossed.
 
-**A catalog share link follows the same rule** ([catalogs.md](catalogs.md) "A link works on the carriers
+**A registry share link follows the same rule** ([registry.md](registry.md) "A link works on the carriers
 pairing uses"). The daemon's share gate is fed the same `discoverableRelayUrl`, so a loopback-bound machine
 on the hosted relay mints a share link exactly when it would draw a pairing QR, the link carries the same
 loopback `url` and `fp` and names no rendezvous, and the join is the sealed `join` record on whichever
@@ -407,6 +416,36 @@ FY_TRY_INSTANCE=1 ./scripts/release/compile.sh`, or the nix `#preview` package);
 - **The link may be copied onto the owner's agenda item.** That is an owner-accepted residual for try instances only: the copy is a
   live credential until its code is paired or expires (two hours at most).
 
+### Workers: another machine that dials in
+
+A **worker** is a second kind of grant for the SAME redemption path: a machine (a build box, a Mac, a VM) that dials this
+daemon to be driven. A mint takes `kind: "device" | "worker"` (absent is `device`); the redemption is the sealed `pair` record
+above, unchanged, so a worker registers its own key and the daemon keeps only the public half.
+
+- **Minted from the app only, with a passkey for this act.** The refusal for a governed caller who has not confirmed is
+  `403 grant_step_up_required` with `demand.act: "register-worker"`. It is its own act: a passkey proved for `add-device` buys
+  no worker, and one proved for `register-worker` buys no device. The owner's passkey, once, is the whole authorisation —
+  no approval waits anywhere.
+- **The host admin token is refused**, not asked: `fy pair --worker` answers `403 worker_registration_from_app` with a
+  sentence that names the app (Machines › Add machine). A host command line cannot give a passkey, and a browser on the host
+  is an ordinary governed device that can.
+- **Every grant is off.** The record is `platform: "worker"` with `NO_DEVICE_GRANTS`; a worker code names no grant set (a request
+  that does is refused) and the mint answers `grants: "none"`. No route can give a worker grants — the machine included:
+  `PATCH /v1/pair/devices/:deviceId/grants` refuses it. To change what a worker is, remove it and register it again.
+- **A live link counts as seen.** While the worker holds a session it never idles out, a lease renewal keeps the on-disk
+  "last seen" moving (so a restart after weeks connected does not expire it), and its idle period counts from the moment
+  the link ended. A worker offline for **30 days** expires like a device. A browser's open tab does NOT count: only a
+  worker is kept alive by a link.
+- **It is audited by its own kinds** — `worker.registered` (instead of `device.paired`) and `worker.revoked` (instead of
+  `device.expired`) — and still counts toward the 32-device ceiling and the hourly grant limit below. The other devices are
+  still sent the new-device alert.
+
+- **It reaches one route.** Gate admits a worker session only on a route that declares `principal: 'worker'` and refuses it on every
+  other (`403 worker_not_admitted`), the pairing mint and the passkey routes included; see [grants.md](grants.md#a-worker-machine-reaches-only-its-own-route).
+
+The worker program is [`fyw`](remotes.md#the-worker-program-registering): `register` redeems the code, `run` stays connected, `install` keeps it running; what the daemon then asks of it is another piece
+([surfaces design](https://ferretry-surfaces.pages.dev/workers/)); this section is the registration.
+
 ### What bounds how many devices
 
 A paired device may mint a code and redeem it itself, so guesses are not the only thing to bound. A
@@ -458,11 +497,11 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
 - **Never show it to an agent.** What decides is the daemon's own record, in its own memory, **outside any page**:
   a pairing code is **live** from the instant `mint` runs — before its answer can leave — until it is redeemed, revoked,
   replaced, past its two minutes (with no one asking) or out of direct guesses (a spent relay budget alone does not end
-  it), and Catalogs keeps the same record for a **share invite** (its link and QR let a browser join without an existing
+  it), and Registry keeps the same record for a **share invite** (its link and QR let a browser join without an existing
   member passkey, so it is a credential too: live from the mint until it is ended, used up or expired, and read back from
   disk at start; an ending closes the interval only once its write has **committed**, because a write that is pending or fails
   puts the share back to joinable, so the interval stays open through it and until the share's own deadline). Each is a `LiveWindowLedger` (`@ferretry/std/live-window`) that remembers every interval, offered through
-  a Browsers-facing contract port (`PairingWindowPort` from Access, `ShareWindowPort` from Catalogs) that answers only
+  a Browsers-facing contract port (`PairingWindowPort` from Access, `ShareWindowPort` from Registry) that answers only
   **yes or no** to "was a credential live at any instant since T" — never a code, an id or a boundary. A ledger that
   overflows its history, or a catalogs list not yet read, answers yes for what it can no longer prove; a provider that is
   missing, throws or cannot say counts as live.
@@ -530,15 +569,15 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   released **after** the code's nodes are gone (the hook defers its removal past the commit; React runs a deleted component's
   cleanup before removing its host nodes).
   A mint's response is never shown either: `POST /v1/pair/code` is a person's route, Access has no agent tool, and
-  `browser_network` prints `(body not shown: a pairing code)` for that address, and for `/v1/catalog-shares` and what is under
+  `browser_network` prints `(body not shown: a pairing code)` for that address, and for `/v1/registry-shares` and what is under
   it (a share mint's answer carries the invite's code, link and QR text), on any page, live or not.
   Declared GAPs: the window cannot know a code that was minted by ANOTHER machine and pasted or scanned here (the pair screen
   holding a pasted link): for that the arriving fragment's taint and the app's own marker are all there is, and a page script
   can forge the marker only to lose its own reads, but it can also delete it; a window opened before the worker began watching
-  it has only what its frame tree said then; Catalogs' join screen holding a pasted invite link is covered the same way
+  it has only what its frame tree said then; Registry' join screen holding a pasted invite link is covered the same way
   (the fragment taint and `/join`'s own screen) and has no marker of its own; the share sheet itself sets no marker, so for it
   the ledger is the whole protection; the history of an overflowed target (more than 64 distinct origins) counts as having
-  touched the app; a switched-off Catalogs plugin makes every app-origin read refuse while it is off (an absent provider is
+  touched the app; a switched-off Registry plugin makes every app-origin read refuse while it is off (an absent provider is
   unknown, and unknown is live); the text of a JavaScript dialog an app page has open (`browser_dialog`: the page is frozen
   while it is open, so nothing can be asked of it first); and a marker inside a shadow root or a cross-site frame is not searched for.
 
@@ -626,6 +665,74 @@ the revoke — and turning it back on is a local act. See [grants.md](grants.md)
 Revoking the credential **you are currently using** is legitimate — handing a laptop back is exactly that
 — so it is offered rather than blocked. What is not acceptable is being surprised by it, which is why each
 row states what its revoke will do before the press.
+
+## Pairing a host
+
+A **Tail host** on another machine is paired with the same two-minute, single-use code, but it is not a device. `fy pair --host` mints
+a code that, when redeemed, registers the redeemer's key as a **linked host** with Gate instead of adding a device. Minting needs
+what `full` needs: the machine, or a device that holds every capability (with its passkey step-up).
+
+1. **Mint.** `fy pair --host` prints a command and a code to paste on the other machine. The command carries the code and the
+   daemon's fingerprint, so the host can PIN the daemon; there is no QR, because nobody can point a camera at a server. How the
+   host finds the daemon:
+   - `--url` is printed only when the daemon publishes an address another machine may dial (a loopback one would dial the host
+     itself).
+   - On the hosted relay nothing more is printed: the host reads the same directory the daemon read.
+   - On a relay the owner wrote into this daemon's carriers, `--relay <address>` is printed, only when no hosted relay
+     address came with the code. A relay on the daemon's own loopback is of use to a host on that same machine only.
+   - With none of the three, the command says so in one sentence, shows no code and exits with a failure.
+     A tunnel or a port forward to this daemon is not a supported way: neither has been tried.
+2. **Redeem.** On the other machine that command (`fyd tails link <code> --fingerprint …`) makes the host generate an Ed25519 key, then
+   tries the daemon's address and then the relay (relay-protocol §18), proves the daemon holds the fingerprint, and sends the
+   ordinary `pair` record (§14) with its PUBLIC half. A new code is a new pairing: only the flags typed with it count, and they
+   replace what an earlier pairing kept. The
+   daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
+   same refusal a wrong code gets. A host name longer than 64 characters (a pairing name may be 100) is refused **before** the code is
+   spent, so a corrected name still redeems it. A host never names this machine: a `machineName` sent beside a host code is ignored.
+   Every other enrolled device is told, as for a new device: "A new host was linked", with where to revoke it.
+3. **Link.** The host opens a `link` session (relay-protocol §18) as that id. A hello from a host on another build is refused with a
+   sentence that tells the owner to update that machine; there is one build, never a negotiation.
+4. **Revoke.** Settings › Devices › Linked hosts, or `DELETE /v1/hosts/:id`. The host is removed and **every open link of it ends at once**
+   (`4406`, relay-protocol §18); it cannot renew a lease it no longer holds. A linked machine that hears `4406` twice, ten
+   minutes apart, stops the ferrets it runs for this daemon; a daemon where linking is only switched off says `4403`, and
+   stops nothing.
+
+### What the linked machine allows
+
+Nothing is allowed on a linked machine until its owner types it **there**:
+
+- `fyd tails allow <folder> --harness claude-code [--auto] [--name <name>]`: a ferret may be started in that folder. `--auto`
+  also allows unattended ferrets. The folder's real path is kept; it is refused inside the Ferretry home or a harness home,
+  **and as a parent of one** (so not `~` and not `/`). Allowing the same folder again replaces what was allowed for it.
+- `fyd tails deny <folder or name> [--stop]` takes it back; `--stop` also has this machine stop the ferrets running in
+  that folder (within a second, or when its link process next starts). `fyd tails allowed` shows the list and the logins.
+
+A folder is remembered by its path **and** which folder that was (device, inode, birth time). One that was moved, deleted
+and made again, or replaced is refused until it is allowed again. A filesystem with no birth time may give a new folder the
+old one's inode; that case is not caught.
+
+The list is `allow.json`, `0600` beside the host key, and it is given to **one daemon**: `allow` needs a pairing first, and
+after pairing with another daemon the old list allows nothing, and a link still running to the earlier daemon ends itself
+the next time it is asked what is offered. Two commands at once take turns. No bus method writes it, and a file anybody else could have written
+allows nothing. The daemon can ask what is offered (`tails.offer`): folder **names** and login **names** (with whether they
+look signed in), never a path or a credential.
+
+**What this does not protect.** An allowed folder is where an agent starts, not a sandbox: a ferret there can do what the
+host's user can, including editing `allow.json`. A separate OS user for the host is the boundary. Starting ferrets on a
+linked machine is not built yet: the linked machine answers `tails.start` and `tails.stop`, but it has nothing to run a
+ferret with (`not-available`), and nothing on the daemon asks it, or `tails.offer`.
+
+The Tail host on **this** machine is paired by the admin token over the local listener (`POST /v1/hosts/local`, decided only by
+`arrivedOnHost`: how the call arrived, never a peer address or a header). The same key answers the host already paired.
+
+A linked host holds exactly one grant, `tails.link`: no fleet, terminal, browser, filesystem, warden, pairing or secrets. A link
+session carries process-bus frames only, so a `link` principal reaches no route at all, and the bus stamps its requests
+`{ kind: 'host', hostId }`. The log names it `linked-host` (never "this computer") and records `host.paired`, `host.linked` and
+`host.revoked`.
+
+**Key at rest.** The host's private key is an Ed25519 key in a `0600` file inside a `0700` folder on its own machine. That is weaker than a
+phone's non-extractable key (a process running as the same user can read it); the gap is listed in [known gaps](security/known-gaps.md).
+A key file others can read is refused, not used.
 
 ## Where it lives
 

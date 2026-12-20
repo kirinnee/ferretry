@@ -118,9 +118,13 @@ const UNROUTED: Omit<ScopedRoute, 'method' | 'path'> = Object.freeze({
 const ADMISSION_UNAVAILABLE = (): PlainApiResponse =>
   errorResponse(503, 'The daemon cannot check who is calling right now, so it refuses.', 'admission_unavailable');
 
-/** A route `minimum: 'none'` without a warden remedy is the only thing served while admission is missing (§7.1). */
+/**
+ * A route `minimum: 'none'` without a warden remedy is the only thing served while admission is missing (§7.1). A route
+ * declaring a `principal` is never one of them: only Gate can tell a worker from anyone else, so without it the call
+ * fails closed (`minimum: 'none'` does not make a worker route public).
+ */
 const servableWithoutAdmission = (descriptor: ScopedRoute): boolean =>
-  descriptor.minimum === 'none' && descriptor.wardenRemedy === undefined;
+  descriptor.minimum === 'none' && descriptor.wardenRemedy === undefined && descriptor.principal === undefined;
 
 /** The withheld answer `late` chooses when a hold began after the body was built (§7.3). */
 const withheld = (): PlainApiResponse => errorResponse(409, WITHHELD_SENTENCE, 'withheld');
@@ -610,12 +614,22 @@ export class Dispatcher {
           if (closed) throw new Error('this stream is no longer admitted');
           try {
             handler = await attach({
-              send: (frame, permit) => {
+              send: (frame, permit, onDenied) => {
                 if (!allowed()) {
                   end();
                   return undefined;
                 }
-                return downstream.send(frame, () => allowed() && (permit === undefined || permit() === true));
+                return downstream.send(
+                  frame,
+                  () => allowed() && (permit === undefined || permit() === true),
+                  // A frame's own denial drops that frame; a caller that lost standing still ends the whole stream.
+                  onDenied === undefined
+                    ? undefined
+                    : () => {
+                        if (allowed()) onDenied();
+                        else end();
+                      },
+                );
               },
               close: (code, reason) => {
                 closed = true;
@@ -623,6 +637,7 @@ export class Dispatcher {
                 downstream.close(code, reason);
               },
               bufferedBytes: () => downstream.bufferedBytes(),
+              ...(downstream.drained === undefined ? {} : { drained: downstream.drained.bind(downstream) }),
             });
             if (closed) {
               handler.close(SOCKET_CLOSES.unauthorized);

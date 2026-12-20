@@ -12,7 +12,7 @@ files' state), each plugin's `contract/` (its file's schema and what a loosening
 | File                                                                                                                                                                                                                                                                                                                                                                    | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `host.yaml`                                                                                                                                                                                                                                                                                                                                                             | what the owner calls this machine (`name`); absent, the host name is the name. A v4 home's `machine.yaml` is not read — the 5.0 code does not use it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
-| `plugins.yaml`, `gate.yaml`, `catalogs.yaml`                                                                                                                                                                                                                                                                                                                            | person-only files: which plugins are on or off (turning one on is held), Gate's unlock, step-up and member settings, and the catalog publisher settings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
+| `plugins.yaml`, `gate.yaml`, `registries.yaml`                                                                                                                                                                                                                                                                                                                          | person-only files: which plugins are on or off (turning one on is held), Gate's unlock, step-up and member settings, and the catalog publisher settings                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `logins/<id>.yaml`                                                                                                                                                                                                                                                                                                                                                      | one login (a credential): `harness`, `store`, `label`, `env`, `disabled` ([disabling.md](disabling.md)), `budget` ([budgets.md](budgets.md)), `allowAutoMove` ([auto-moves.md](auto-moves.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
 | `profiles/<name>.yaml`                                                                                                                                                                                                                                                                                                                                                  | `contents:` — components and other profiles, in order; a later entry overrides an earlier one; optional `compactAt` ([compact-at.md](compact-at.md))                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `runtimes/<name>.yaml`                                                                                                                                                                                                                                                                                                                                                  | one runtime: `login`, `profile`, `disabled` ([disabling.md](disabling.md)), `compactAt` ([compact-at.md](compact-at.md)), `channel` (`default` / `typed` / `protocol`: how its replies are talked to, [reply-streaming.md](reply-streaming.md); never a loosening)                                                                                                                                                                                                                                                                                                                                                                                                             |
@@ -30,6 +30,7 @@ files' state), each plugin's `contract/` (its file's schema and what a loosening
 | `accounts.yaml`                                                                                                                                                                                                                                                                                                                                                         | which account a sign-in input offers first (4.x: `account-defaults.yaml`) — see [Default accounts](#default-accounts); and `switches` (what a ferret may do with each account, by handle: `auto`, `ask-first` or `never`; turning one to `auto` is a loosening, held unless the route proved the owner's `approve-account-default` passkey, [input-requests.md](input-requests.md#the-account-switch)); and `signInApproval` (`app` by default, `passkey`, `off`): how strong a ferret's just-in-time sign-in grant is ([input-requests.md](input-requests.md#the-just-in-time-grant)). Lowering it is a loosening, held unless somebody at the machine or a passkey proved it |
 | `voice.yaml`                                                                                                                                                                                                                                                                                                                                                            | who cleans up dictated text (provider, style, your own prompts, conversation context), and `defaultEngine` — the speech engine (`parakeet` or `browser`) a device uses until it picks its own ([voice.md](voice.md)); transcription always runs on the device                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `search.yaml`                                                                                                                                                                                                                                                                                                                                                           | web search for ferrets whose runtime has none: `providers` (an ordered list, tried first to last, each `provider` (one of serper, firecrawl, brave, perplexity, exa, tavily) with its own `key`, only that provider's `${secret:NAME}` reference; there is no default provider, an agent's write that adds a key is held for the owner, and without it nothing is sent) and `dailyCap` (searches a day over all the providers, a fall-through to the next provider counting as a search; default 200; its own cap, outside the creative-tools spend cap; a raise is held for the owner)                                                                                        |
+| `vault-limits/<NAME>.yaml`                                                                                                                                                                                                                                                                                                                                              | one secret's limits: `hosts` it may be sent to and `programs` that may receive it, empty = any, never a value ([secrets.md](secrets.md#per-secret-limits)); adding a host or program, clearing a list or deleting the file is a loosening, held for the owner                                                                                                                                                                                                                                                                                                                                                                                                                  |
 | `agenda.yaml`, `board.yaml`, `browsers.yaml`, `usage.yaml`, `conversation.yaml`, `retention.yaml` (what leaves memory and disk, and when: [docs/retention.md](retention.md)), `terminals.yaml`, `layout.yaml`, `pulls.yaml`, `git-accounts.yaml`, `connections.yaml`, `connector.yaml`, `create.yaml`, `tidy.yaml`, `updates.yaml`, `vault.yaml`, `warden-dialogs.yaml` | one file per plugin that has settings, each named for the plugin; the agent-reachable ones and what they replaced are in the table under [Agents](#agents)                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                     |
 
 Every file Ferretry writes starts with `# yaml-language-server: $schema=…`, pointing at
@@ -93,7 +94,7 @@ that is not there). Three rules, in order:
 2. **Loosening waits for the owner.** An edit that loosens what the machine may spend or what agents may do
    is HELD and the tighter version stays in effect: a Warden layer that spends switched on (Jev, LLM),
    a cap raised, something it may now do alone, its concurrency raised or its cadence shortened; lesson mining turned on or its caps raised; Pack mode switched on, Jev choosing sub-ferret models, a sub-ferret limit or depth raised; an agent control turned on (Ferretry
-   settings and Page scripts included); Agent permissions set to `skip`; the public usage feed switched on; dictated text sent to a provider; a login's budget limit raised or removed, a budgeted login deleted or a runtime moved off one, or `timeZone` set or changed ([budgets.md](budgets.md)); a login marked `allowAutoMove: true` ([auto-moves.md](auto-moves.md)); a model's own context window (`ownContext` in `config/models/<name>.yaml`) raised above what the model list allows (its usable part: Codex 95 %), because it overrides the window the harness measured and lets a too-large compact-at or a move onto a smaller real window pass — lowering it applies at once, and the harness's per-turn report is a runtime fact the file judge cannot read, so the list stands in for it (declared gap) ([model-catalog.md](model-catalog.md)). Tightening always
+   settings and Page scripts included); Agent permissions set to `skip`; the public usage feed switched on; dictated text sent to a provider; a login's budget limit raised or removed, a budgeted login deleted or a runtime moved off one, or `timeZone` set or changed ([budgets.md](budgets.md)); a login marked `allowAutoMove: true` ([auto-moves.md](auto-moves.md)); a secret's limits widened — a host or program added, a list cleared to any, or the file deleted ([secrets.md](secrets.md#per-secret-limits)); a model's own context window (`ownContext` in `config/models/<name>.yaml`) raised above what the model list allows (its usable part: Codex 95 %), because it overrides the window the harness measured and lets a too-large compact-at or a move onto a smaller real window pass — lowering it applies at once, and the harness's per-turn report is a runtime fact the file judge cannot read, so the list stands in for it (declared gap) ([model-catalog.md](model-catalog.md)). Tightening always
    applies at once. A plugin's own write holds every `${secret:NAME}` reference it adds; its one exception is
    `ConfigPort.writeAsCaller`, judged exactly as `write` except that the reference goes into effect when the
    ambient call (read by the kernel, never passed by the plugin, and judged from the standing as it is when the write
@@ -419,6 +420,29 @@ waiting for you is not paid for every sweep.
 layers off, `llm` is `layers.llm` alone, and `jev` is both on (Jev in front of an investigation). An explicit
 `layers:` wins over it field by field, and the next write leaves `triage` out.
 
+### The decision API
+
+`decisionApi` in `warden.yaml` is the one hosted yes/no model the Warden shares with Work's watches. Like `jev`, it is a
+file key and not a setting: a settings save never writes it. **Which line turns on what:** `jev.key` names the key (and lets the
+triage guard spend it); `decisionApi.enabled: true` lets the decision port spend it. The port needs both, and the block has no
+key of its own, so naming the key alone never switches the port on and switching the port on alone never names the key.
+
+| Key                 | Default                                | Meaning                                                               |
+| ------------------- | -------------------------------------- | --------------------------------------------------------------------- |
+| `enabled`           | `false`                                | the port may spend the key `jev.key` names; off: no asks              |
+| `provider`          | `jev`                                  | the only provider today                                               |
+| `endpoint`          | `https://api.typesafe.ai/v1/systemone` | `https:` only, and the kernel sends only to a host the manifest names |
+| `model`             | `jev-latest`                           | what `decide` asks                                                    |
+| `cheapModel`        | none                                   | what `decideCheap` asks; unset: the cheap model gives no answer       |
+| `handoffConfidence` | `0.8`                                  | `decide` answers below this are handed on (no answer); 0.8 to 1       |
+| `timeoutMs`         | `3000`                                 | one ask, 500 to 10000                                                 |
+| `callsPerHour`      | `60`                                   | every caller together; over it, no answer                             |
+
+The decision port answers a verdict (`wake` or `quiet`) with its confidence, or **no answer** (`null`) when it is not
+switched on or `jev.key` is not named, the key is not held, the hour's allowance is spent, the call failed, the reply was unreadable or the
+confidence was below the handoff. A caller reads no answer as doubt: a watch wakes its lead. Switching it on, a new
+address or model, a lower handoff and more asks an hour are each held for the owner.
+
 **Jev is the first responder, and it answers yes/no questions.** Instead of picking one act from seven
 with one confidence — which spread its confidence so thin it was rarely sure of any — Jev walks a short
 **decision tree** (`packages/daemon/src/lib/warden/jev-tree.ts`). The daemon answers every **fact**
@@ -716,6 +740,17 @@ of closing. No Jev, no investigation, nothing spent. It is `mayActAlone.closeLef
 with it off the Warden lists the recommendation once under Recent triggers instead. Every close is listed
 there too, and journalled as `fleet.warden_leftover_closed`.
 
+**A silent ferret climbs a ladder: watch, nudge, interrupt, stop.** A ferret the reflex nudged that still shows no strong
+life sign (no transcript growth, counter, tokens or running command) for its frozen time is interrupted: the Warden presses
+Escape through Mailbox and types "You looked stuck. Resume, or retry the last step.", writing `interruptedAt` to its
+state first, so a restart never presses it twice. Five minutes after that with still no strong life sign (the first minute
+is the interrupt's own echo and does not count; a restarted daemon counts five minutes it watched itself) the ferret is
+stopped as the Warden, with the reason "no answer after a nudge and an interrupt", and its lead is told once (the owner
+gets a quiet notice when it has none). A strong life sign at any point ends the ladder. It never enters a ferret the owner
+stopped, one waiting on its owner or on a declared wait, an interactive one, or one with something of the owner's open (an
+input, a prompt, a dialog): there Escape would be typing into their screen. The stop is `mayActAlone.kill` (default **on**;
+turning it back on from off is held for the owner); with it off the lead is only told, and the ferret keeps running.
+
 ### Moving a ferret that hit a limit
 
 > **5.0: the Warden proposes, you approve.** Every move this section describes goes to a different login, and the Warden
@@ -823,10 +858,20 @@ revive, one that exited 0, a Warden investigator, or a ferret whose lead was sto
 
 **How it is paced.**
 
-- Only deaths from the last `windowMinutes` (15); at most once per ferret per `cooldownMinutes` (30), kept across restarts.
+- Only deaths from the last `windowMinutes` (15).
+- **Backoff:** a ferret that dies again waits before each revive: 10 s, then 20 s, 40 s … up to 5 minutes, counted from
+  the death. A quiet 10 minutes starts the count over. A wait that has not run out is not a refusal: nothing is
+  recorded and the next sweep asks again. A lead that is waiting holds its due helpers with it.
+- **Move:** the third death in a row on one login is not revived there. The Warden PROPOSES another login to you (the
+  auto-move guard: its lock, the hold read and the hourly cap) and starts nothing until you answer. The count belongs to
+  one login: a ferret moved to another login starts that login's count at one. The ferret is started again on the login
+  it keeps dying on ONLY when no login at all can take it. If the proposal is held (you hold the ferret, an approval is
+  already open, or the Warden cannot tell), it is left stopped and the lead is told.
+- Right before a ferret is started, its end is read again: a stop, a completion, a start by someone else or another death
+  since the plan leaves it alone. (A stop that lands between that read and Ferrets' own launch is the one race left; it is
+  closed only by Ferrets refusing a resume whose death identity changed, which core/ferrets does not offer yet.)
 - Never more than 3 revives of one ferret in a rolling hour; the next death is left stopped and you get one notice per
-  ferret per hour. With the default 30-minute cooldown a ferret can be revived at most twice an hour, so this cap only
-  binds when `cooldownMinutes` is set below 20.
+  ferret per hour.
 - A death that happened while the machine's "Auto-resume after restart" switch was off is not revived when it is turned
   back on: only deaths after the switch-on count. A switch that cannot be read counts as neither on nor off.
   The switch going off and coming back on are each journalled once (`fleet.warden_revive_switched_off` /
@@ -834,14 +879,14 @@ revive, one that exited 0, a Warden investigator, or a ferret whose lead was sto
 - 3 or more deaths within 10 s are a fleet-wide death (a guess at a tmux crash, so the notice says only that "several terminals ended together"): the Warden waits until the
   tmux server answers, then revives in waves of `waveSize` (max 3), at least `waveGapSeconds` (min 10) apart.
   Interactive ferrets and leads go first; children of a revived lead go in a later wave.
-- **Circuit breaker:** if a revived ferret dies abnormally again within 2 minutes, or more than half of a wave
-  does, all auto-revives stop for `breakerMinutes` (30) and you get one notice. Open and close are journalled
+- **Circuit breaker:** if two or more revived ferrets die abnormally again within 2 minutes, or more than half of a wave
+  of two or more does (counted across sweeps, so members that die one after the other still add up), all auto-revives stop for `breakerMinutes` (30) and you get one notice. Open and close are journalled
   (`fleet.warden_revive_breaker_opened` / `_closed`).
 
 **What the ferret is told.** An automatic ferret is told why in plain words and to re-read its last turn file and
 continue. An interactive one gets only a notice ("Ferretry started your terminal again: it ended because ...", with the time in Pacific) and
 its turn, with no instruction to act. Each ferret's own log gets `warden.revive_planned`, `warden.revived` or
-`warden.revive_refused` (`stopped`, `cooldown`, `breaker_open`, `too_old`, `parent_stopped`, `refused:<reason>`);
+`warden.revive_refused` (`stopped`, `hourly_cap`, `breaker_open`, `too_old`, `parent_stopped`, `refused:<reason>`);
 each revive is a row under Recent triggers and a `fleet.warden_revived` line.
 
 **GAP — no out-of-memory data.** Nothing records whether the kernel's OOM killer ended a process, so the Warden
@@ -849,8 +894,10 @@ never says "out of memory"; an OOM kill shows as a signal (SIGKILL). Archived fe
 flag of their own. A death refused by the breaker is not retried when it lapses.
 
 **Turn it off:** `revive: { enabled: false }` in `warden.yaml`. It is also off whenever `mayActAlone.resume` is
-`false`: a revive is a resume of a dead agent, so a Warden that may not resume alone may not revive alone. Other keys: `windowMinutes`, `cooldownMinutes`,
-`waveSize`, `waveGapSeconds`, `breakerMinutes`.
+`false`: a revive is a resume of a dead agent, so a Warden that may not resume alone may not revive alone. Other keys: `windowMinutes`,
+`waveSize`, `waveGapSeconds`, `breakerMinutes`. **`cooldownMinutes` is no longer read:** it is still accepted, so no
+file breaks, but nothing reads it (the backoff and the move replaced it), and a file that states it gets one warning
+in Settings › Warden › warnings to remove it.
 
 **When it sweeps.** Every `intervalMinutes` (1, 2, 5, 10 or 15; default 2), and also soon after a turn ends,
 a question is waiting or a pane dies (`events.turnEnd`, `events.question`, `events.paneDied`), at most one
@@ -964,7 +1011,7 @@ The tools reach the files that now hold what they always reached, and no more:
 | `machine.yaml`: the agent permission mode                         | `harness-claude-code.yaml`, `harness-codex.yaml` (see below); the machine has no permission-mode setting of its own: a v4 `agentPermissions` is not carried over, `fy machine set agent-permissions` is gone, and the runtime view, an autonomous start's refusal and every launch read these two files |
 | `components/modelSets/`                                           | `model-sets/`                                                                                                                                                                                                                                                                                           |
 
-Any other file, and every person-only one (`gate.yaml`, `plugins.yaml`, `catalogs.yaml`), is refused on read,
+Any other file, and every person-only one (`gate.yaml`, `plugins.yaml`, `registries.yaml`), is refused on read,
 check and write. A file whose text holds anything shaped like a secret — parsed or not, in a comment or a tag
 included — is never shown, and an agent's text that holds one is refused.
 

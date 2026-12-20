@@ -2,6 +2,7 @@ import type { PluginClient } from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import { type ChannelPort, ChannelRefusal, parseChannelMessages } from './channel.ts';
 import type { McpToolResult, McpToolsPort } from './server.ts';
+import type { McpToolDefinition } from './tools.ts';
 import { AGENT_TOOL_DEFAULT_WAIT_MS, AGENT_TOOL_MAX_TOTAL_WAIT_MS, AGENT_TOOL_MAX_WAIT_MS } from './tools.ts';
 
 /** The kernel's `ToolResult`, as the tool door answers it. Loose: a field the door adds later is not this port's to refuse. */
@@ -9,6 +10,19 @@ const ToolResultSchema = z.looseObject({
   text: z.string(),
   isError: z.boolean().optional(),
   data: z.unknown().optional(),
+});
+
+/** Plugin Host's bridge is a fixed, generated tool-door fact; added names never bypass that door. */
+const AddedToolsSchema = z.strictObject({
+  tools: z
+    .array(
+      z.strictObject({
+        name: z.string().min(1).max(100),
+        description: z.string().min(1).max(500),
+        inputSchema: z.record(z.string(), z.json()),
+      }),
+    )
+    .max(10_000),
 });
 
 const ClaimSchema = z.looseObject({ claimed: z.boolean(), writeBudgetMs: z.number().positive() });
@@ -67,6 +81,14 @@ export function clientToolsPort(client: PluginClient): McpToolsPort {
   };
 
   return {
+    async added(): Promise<readonly McpToolDefinition[]> {
+      const answer = await once('plugin_tools_list', {});
+      if (answer.isError === true) return [];
+      return AddedToolsSchema.parse(answer.data).tools;
+    },
+    async callAdded(name, input) {
+      return await once('plugin_tool_call', { name, input });
+    },
     async call(name, args) {
       if (name === 'terminal_wait') return await sliced(name, args, result => matchedOf(result) === true);
       if (name === 'browser_wait_for') {

@@ -1,7 +1,7 @@
 # Installing the CLI
 
 The product is **ferretry**; it ships the **`fy`** CLI, the **`fyd`** per-host daemon and the daemon's
-**`fyd-browser-worker`** as standalone binaries (no Bun/Node runtime required). Supported targets: linux amd64, linux arm64,
+**`fyd-browser-worker`** (and **`fyw`**, the worker program for a machine that dials a daemon: [remotes](docs/remotes.md)) as standalone binaries (no Bun/Node runtime required). Supported targets: linux amd64, linux arm64,
 macOS arm64 (no Intel mac).
 
 > **macOS caveat — unsigned binaries.** The binaries are not code-signed. On macOS, Gatekeeper
@@ -112,7 +112,7 @@ sudo dnf install fy
 
 ## Homebrew (macOS)
 
-The cask lives in this repo (no separate tap repository) and installs `fy`, `fyd` and `fyd-browser-worker`:
+The cask lives in this repo (no separate tap repository) and installs `fy`, `fyd`, `fyd-browser-worker` and `fyw`:
 
 ```bash
 brew tap kirinnee/ferretry https://github.com/kirinnee/ferretry

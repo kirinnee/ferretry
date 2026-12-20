@@ -47,9 +47,25 @@ export interface WardenLeftoverClose {
  */
 export const WARDEN_SWEEP_ORIGIN: LaunchOrigin = AGENT_ORIGIN;
 
+/** What Mailbox said of a typed message. */
+export interface NudgeReceipt {
+  readonly delivered: boolean;
+  readonly sendId?: string;
+}
+
+/** What an interrupt did. */
+interface InterruptResult {
+  readonly pressed: boolean;
+}
+
 /** Carrying out a verdict. Each method throws when the act did not take. */
 export interface WardenRemedyPort {
-  nudge(sessionId: string, message: string): Promise<void>;
+  nudge(sessionId: string, message: string, delivery?: 'live-lead'): Promise<void>;
+  /**
+   * The same nudge, answering what Mailbox said of it: `delivered` only when the message is already in the ferret (a receipt), and
+   * its `sendId` so a later look can see a queued one land. The reflex's nudge goes this way: step 3 follows only a delivered one.
+   */
+  nudgeReceipt?(sessionId: string, message: string): Promise<NudgeReceipt>;
   /**
    * Resume the ferret. `message`, when given, is the turn it is handed instead of the resume domain's default
    * one: the Warden gives one only to a ferret with a focus card, naming the card (`focus-card.ts`).
@@ -58,6 +74,12 @@ export interface WardenRemedyPort {
   /** Relaunch a dead or frozen process with its conversation intact, even over a pane that looks alive. */
   restart(sessionId: string, message: string | undefined, origin: LaunchOrigin): Promise<void>;
   stop(sessionId: string, reason: string): Promise<void>;
+  /**
+   * Press the harness's stop key (Escape): the ferret's turn is cut short. The stuck ladder's third step. It answers whether
+   * the key was REALLY pressed (`pressed: false`: the harness withheld it), and presses nothing at a pane that shows a
+   * blocking prompt or a startup wait. Throws when it was refused.
+   */
+  interrupt(sessionId: string): Promise<InterruptResult>;
   /**
    * Close the browsers a ferret launched that still run under its pane — the ferret itself untouched.
    * The process tree is read again at the moment of closing, and each browser re-proved just before its signal;
@@ -71,7 +93,7 @@ export type WardenVerdictAct =
   | {
       readonly action: Exclude<
         WardenActionKind,
-        'bless' | 'failover' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command'
+        'bless' | 'failover' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command' | 'interrupt'
       >;
       readonly reason: string;
     }
@@ -79,7 +101,10 @@ export type WardenVerdictAct =
 
 const DEFAULT_REASONS: Readonly<
   Record<
-    Exclude<WardenActionKind, 'bless' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command'>,
+    Exclude<
+      WardenActionKind,
+      'bless' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command' | 'interrupt'
+    >,
     string
   >
 > = {

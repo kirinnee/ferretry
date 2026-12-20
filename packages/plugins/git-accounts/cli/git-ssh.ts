@@ -1,7 +1,7 @@
 import type { CliContext, VerbHandler } from '@ferretry/kernel/manifest';
 import { GitSshAnswerSchema, type GitSshRequest, GitSshRequestSchema } from '../contract/ssh.ts';
 import type manifest from '../manifest.ts';
-import { runGitSsh } from './adapters/ssh.ts';
+import { type GitSshOptions, runGitSsh } from './adapters/ssh.ts';
 
 /** How long the helper waits to tell the daemon about a finished push before it lets git go on. */
 const NUDGE_MS = 2_000;
@@ -22,7 +22,7 @@ async function nudge(context: CliContext<typeof manifest>, request: GitSshReques
 
 export function gitSshVerb(
   context: CliContext<typeof manifest>,
-  run: (program: string, argv: readonly string[]) => Promise<number> = runGitSsh,
+  run: (program: string, argv: readonly string[], options?: GitSshOptions) => Promise<number> = runGitSsh,
   nudgeMs = NUDGE_MS,
 ): VerbHandler {
   return async invocation => {
@@ -40,7 +40,16 @@ export function gitSshVerb(
       context.io.err(`${answer.refused}\n`);
       return 1;
     }
-    const code = await run(answer.program, answer.argv);
+    const code = await run(
+      answer.program,
+      answer.argv,
+      answer.protect === undefined && answer.createOnly === undefined
+        ? undefined
+        : {
+            ...(answer.protect === undefined ? {} : { protect: answer.protect }),
+            ...(answer.createOnly === undefined ? {} : { createOnly: answer.createOnly }),
+          },
+    );
     // The push already happened: a nudge to the PR look is best effort, short, and never changes the exit status.
     if (code === 0 && answer.pushed === true) await nudge(context, request.data, nudgeMs);
     return code;

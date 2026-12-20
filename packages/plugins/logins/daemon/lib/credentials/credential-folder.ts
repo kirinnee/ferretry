@@ -95,7 +95,7 @@ export interface CredentialFolderCount {
   readonly id: string;
   /** Entries counted, never more than {@link CREDENTIAL_FOLDER_COUNT_CAP}. */
   readonly entries: number;
-  /** The count stopped at the cap: there are at least this many. */
+  /** The count is a floor, not the whole: it stopped at the cap or the time bound, or skipped a folder it could not open. */
   readonly capped: boolean;
   /** The cache names found directly in the folder, sorted. */
   readonly caches: readonly string[];

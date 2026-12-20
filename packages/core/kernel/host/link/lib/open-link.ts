@@ -78,7 +78,13 @@ function parseRecord(plaintext: Uint8Array): z.infer<typeof DaemonLinkRecord> | 
  * Present the credential on a handshaken client and wait for `link-opened`. The refusal is one sentence whatever the cause,
  * as the daemon's is: the end of the session says it, and this only reports that the link did not open.
  */
-export async function openHostLink(client: LinkClient, signer: HostKeySigner, appSession: string): Promise<OpenedLink> {
+export async function openHostLink(
+  client: LinkClient,
+  signer: HostKeySigner,
+  appSession: string,
+  /** Told when the daemon, sealed, ends the session as revoked (`4406`): at the open or later. */
+  revoked?: () => void,
+): Promise<OpenedLink> {
   const transcript = client.transcript;
   if (transcript === undefined) return { ok: false, reason: 'the session has no handshake to sign' };
   const proof = toBase64Url(await signer.sign(linkAuthMessage(transcript, signer.linkId, appSession)));
@@ -114,7 +120,9 @@ export async function openHostLink(client: LinkClient, signer: HostKeySigner, ap
         else for (const listener of [...data]) listener(bytes);
         return;
       }
-      // `session-end` is sealed ahead of the carrier's own close and says nothing the close does not; it ends the session.
+      // `session-end` is sealed ahead of the carrier's own close; it ends the session. Only here is "revoked" heard: the
+      // carrier's close code is not the daemon's word.
+      if (record.code === SESSION_CLOSE_CODES.linkRevoked) revoked?.();
       client.close(record.code, record.reason);
     });
     client.onEnd(() => {

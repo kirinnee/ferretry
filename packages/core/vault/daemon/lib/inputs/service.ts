@@ -24,6 +24,7 @@ import {
   INPUT_BROWSER_HOLD_SECONDS,
   INPUT_DEFAULT_EXPIRY_SECONDS,
   INPUT_MAX_CHECK_FAILURES,
+  INPUT_MAX_REDACTION_SECONDS,
   INPUT_MAX_PENDING_PER_FERRET,
   INPUT_MAX_RAISES_PER_HOUR,
   INPUT_MAX_REBINDS,
@@ -40,7 +41,7 @@ import {
 import {
   INPUT_ERROR_CODES,
   INPUT_JOURNAL_EVENT_TYPES,
-  INPUT_CODE_VISIBLE_NOTICE,
+  INPUT_CODE_HIDDEN_NOTICE,
   INPUT_PLAIN_VALUE_NOTICE,
   INPUT_SINGLE_FIELD_ID,
   type InputActor,
@@ -73,7 +74,7 @@ import type { EphemeralValues } from './ephemeral-values.ts';
 import { InputRequestError } from './errors.ts';
 import { barredFromLoginPassword, FIELD_LABELS, pickedOnPage } from './field-kinds.ts';
 import { lookAlike, matchable, passwordTarget, spellsPassword } from './lock.ts';
-import type { LoginDelivery, LoginObserver } from './login-observer.ts';
+import { identityOf, type LoginDelivery, type LoginObserver, placeOf } from './login-observer.ts';
 import type {
   InputAgendaPort,
   InputAgentNotifier,
@@ -95,7 +96,7 @@ import type {
   ProfileProgram,
   TypeResult,
 } from './ports.ts';
-import { actionOriginsOf, bindingOf, mayRebind, replacedAsShown } from './rebind.ts';
+import { actionOriginsOf, bindingOf, mayRebind, replacedAsShown, sameSignIn } from './rebind.ts';
 import {
   codeCardKeys,
   type SavedListing,
@@ -164,6 +165,9 @@ const LOGIN_TITLE = 'Needs a login';
 /** The longest a chain is counted: a login is a few steps, not a loop. */
 const MAX_STEP = 16;
 
+/** Who moved a page a card waits on: `site` (its own redraw or redirect) or `ferret` (it acted, or this could not be told). */
+export type PageMovedBy = 'site' | 'ferret';
+
 interface Held {
   request: InputRequest;
   /**
@@ -183,6 +187,11 @@ interface Held {
   raisedOn?: string;
   /** Where the page's forms sent what is typed when the card was raised (`actionOriginsOf`): a card redrawn onto others says so. */
   raisedActions?: string;
+  /**
+   * Who moved the page since the card was raised, noted when a Send found it on another document
+   * ({@link InputRequestService.pageMovedBy}): the site's own redraw or redirect, or a ferret. Once `ferret`, always.
+   */
+  movedBy?: PageMovedBy;
   /** The card's title as raised, so a card opened again for a code that did not go through reads the same. */
   readonly title?: string;
   /**
@@ -192,6 +201,8 @@ interface Held {
   readonly formerCards: AgendaId[];
   /** The target's key for saved logins (`sudo@kirin-box`), from what the DAEMON saw; never from the agent. */
   matchKey?: string;
+  /** The browser said this page has no shared profile (secure mode): no saved sign-in is offered, typed by name or filled on it. */
+  noSavedSignIns?: true;
   /**
    * The account (or `si_…`) the ferret said it expects. It can only order the sign-ins the daemon matched here
    * (`chosenSignIn`): one it names is the primary, "Ferret chose this"; one matched nowhere here is only tagged.
@@ -214,6 +225,12 @@ interface Held {
   readonly upgraded: Set<string>;
   /** A rule matched this card only through a program from the owner's profile: what the write and the log name. */
   pastedInto?: ProfileProgram;
+  /**
+   * A Use-automatically rule met a form it has never filled and the owner is asked ONCE, on the picture (W1-12c): the
+   * sign-in and the form's identity, as the DAEMON saw them. Cleared when the owner says yes (the form is then kept as
+   * seen) or the request ends. RAM only.
+   */
+  formAsk?: { readonly signIn: SignInId; readonly identity: string };
 }
 
 /**
@@ -282,16 +299,18 @@ export interface InputRequestServiceDependencies {
    * (docs/input-requests.md, "Login recipes") come only from here, and so does whether a code Ferretry made went
    * through (`codeTyped`). Absent: no facts are kept.
    */
-  readonly observer?: Pick<LoginObserver, 'delivered' | 'tainted'> &
+  readonly observer?: Pick<LoginObserver, 'delivered' | 'tainted' | 'shown'> &
     Partial<Pick<LoginObserver, 'codeTyped' | 'pageSteer'>>;
 }
 
 const instant = (ms: number): string => new Date(ms).toISOString();
 
 /** The target key a card offers saved accounts for, set from the latest sighting, or cleared when it names none. */
-function rekey(held: Held, matchKey: string | undefined): void {
+function rekey(held: Held, matchKey: string | undefined, noSavedSignIns: boolean): void {
   if (matchKey === undefined) delete held.matchKey;
   else held.matchKey = matchKey;
+  if (noSavedSignIns) held.noSavedSignIns = true;
+  else delete held.noSavedSignIns;
 }
 
 /** What a card offers from a store that cannot be read: nothing, and the owner can still type. */
@@ -408,7 +427,14 @@ export class InputRequestService {
     const requestId = this.deps.ids.requestId();
     // A code aimed at a password is a secret (observedAs): what the card, the lock, the mask and the journal all use.
     const upgraded = new Set<string>();
-    const fields = observedAs(raised.map(cardField), seen.facts, upgraded, raise.prompt, seen.codeProgram === true);
+    const fields = observedAs(
+      raised.map(cardField),
+      seen.facts,
+      upgraded,
+      raise.prompt,
+      seen.codeProgram === true,
+      this.pageSteered(sessionId, seen.facts, instant(now)),
+    );
     const sensitivity = strongestSensitivity(fields);
     // A page is pictured now, before the owner is asked and long before anything is typed into it.
     const shot =
@@ -416,7 +442,7 @@ export class InputRequestService {
         ? await this.deps.target.shoot?.(sessionId, target, seen.facts).catch(() => undefined)
         : undefined;
     const step = raise.chain === undefined ? undefined : this.stepAfter(sessionId, raise.chain);
-    const matchKey = targetMatchKey(seen.facts, this.deps.hostName ?? '');
+    const matchKey = this.matchKeyOf(seen);
     const title =
       copy === undefined
         ? ((await this.codeTitle(sessionId, fields, matchKey, raise.secretHint, raise.factor)) ?? titleOf(fields))
@@ -541,6 +567,7 @@ export class InputRequestService {
           ? { raisedOn: seen.facts.navigationId, raisedActions: actionOriginsOf(seen.facts) }
           : {}),
         ...(matchKey === undefined ? {} : { matchKey }),
+        ...(seen.noSavedSignIns === true ? { noSavedSignIns: true as const } : {}),
         ...(raise.secretHint === undefined ? {} : { hint: raise.secretHint }),
         ...(await this.redactedTypedUsername(sessionId, seen.facts, matchKey)),
         deliveries: new Map(),
@@ -555,7 +582,7 @@ export class InputRequestService {
         const reserved = ruleId;
         ruleId = undefined;
         await this.underRule(held, reserved, seen.facts, raise.submit, seen.profileProgram);
-      } else if (copy === undefined) await this.underGrant(held, seen.facts, raise);
+      } else if (copy === undefined) await this.underGrant(held, seen.facts, raise.submit);
       return this.view(held);
     } finally {
       // A rule reserved for a card that was never raised or held is given back: nothing was typed under it.
@@ -668,7 +695,7 @@ export class InputRequestService {
    * view only), and stops a plan line or suspends a rule when the miss says so. A use is spent synchronously by the one
    * ledger; it is given back only when nothing may have been typed. Total: a fill that cannot be tried is a normal card.
    */
-  private async underGrant(held: Held, facts: InputTargetFacts, raise: InputRaise): Promise<void> {
+  private async underGrant(held: Held, facts: InputTargetFacts, submit: InputRaise['submit']): Promise<void> {
     // Bound once for the whole fill: reserve, write and settle all happen on one instance, whatever Accounts does meanwhile.
     const grants = this.deps.grants?.bound?.() ?? this.deps.grants;
     const { sessionId } = held.request;
@@ -681,7 +708,13 @@ export class InputRequestService {
     try {
       const decided = await this.decideGrant(held, facts, here, grants);
       chosen = decided.grant;
-      if (!decided.ok) return await this.grantMissed(held, decided.grant, decided.reason, decided.misses);
+      if (!decided.ok) {
+        // A Use-automatically rule on a form it has never filled: the card asks ONCE, on the picture (W1-12c).
+        const identity = facts.kind === 'page' ? identityOf(facts, placeOf(facts, held.matchKey) ?? '') : undefined;
+        if (decided.reason === 'form-unseen' && decided.grant.source === 'rule' && identity !== undefined)
+          held.formAsk = { signIn: decided.grant.signIn, identity };
+        return await this.grantMissed(held, decided.grant, decided.reason, decided.misses);
+      }
       const { grant, match, reservation, project } = decided;
       // The grants tried before this one (a plan line that missed, say) are carried to whatever this one comes to (R3,
       // C24): a later miss still reports the plan's words, and a fill still stops a line its own miss stops.
@@ -698,7 +731,7 @@ export class InputRequestService {
         signIn: grant.signIn,
         ...(match.factor !== undefined && match.fills.includes('totp') ? { factor: match.factor } : {}),
         // Under a grant nobody else could press Send: Enter goes after the last value unless the ferret submits itself.
-        submit: raise.submit !== 'agent',
+        submit: submit !== 'agent',
       };
       let written = false;
       // The form a fill pins for its field set; a rule's join-only code step pins nothing.
@@ -870,6 +903,7 @@ export class InputRequestService {
       new Set(held.upgraded),
       request.prompt,
       looked.codeProgram === true,
+      this.pageSteered(request.sessionId, looked.facts, request.raisedAt),
     );
     const seen = await this.sightingOf(held, looked.facts, fields, [grant], grants);
     if (seen === undefined) return { ok: false, reason: 'sign-in-gone' };
@@ -887,7 +921,7 @@ export class InputRequestService {
     grants: readonly SignInGrant[],
     source: SignInGrantSource,
   ): Promise<GrantSighting | undefined> {
-    const listing = await this.deps.logins?.listing().catch(() => undefined);
+    const listing = await this.listingOf(held);
     if (listing === undefined) return undefined;
     const accounts = new Set(
       grants.flatMap(grant => listing.signIns.filter(each => each.id === grant.signIn).map(each => each.account)),
@@ -904,7 +938,7 @@ export class InputRequestService {
     return {
       sessionId,
       facts,
-      matchKey: targetMatchKey(facts, this.deps.hostName ?? ''),
+      matchKey: held.matchKey,
       // A secret the page says is a payment or code field is no sign-in's password: the matcher never covers a `private` value.
       fields: fields.map(field =>
         barredFromLoginPassword(facts, field) ? { ...field, sensitivity: 'private' as const } : field,
@@ -1066,6 +1100,44 @@ export class InputRequestService {
   }
 
   /**
+   * THE OWNER SAYS YES TO A FORM'S PICTURE (`POST …/approve-form`, W1-12c): a Use-automatically rule met a form it had
+   * never filled, and the card asked once on the daemon's picture of it. Yes records this form as seen (one entry in the
+   * sign-in's form history, never a tap) and runs the fill again; every later fill of this form asks nothing. The page is
+   * looked at again first and must still be the form the owner was shown (same digest, same identity): a page that changed
+   * under the picture records nothing and fills nothing. No is nothing sent: the card stays an ordinary card. Never a value.
+   */
+  async approveForm(sessionId: string, requestId: string, caller: InputCaller): Promise<InputRequest> {
+    requireOwner(caller);
+    await this.sweep();
+    const held = this.held.get(requestId);
+    if (held === undefined || held.request.sessionId !== sessionId)
+      throw new InputRequestError('not_found', 'no such input request');
+    if (isFinal(held.request)) throw new InputRequestError('gone', `the request is already ${held.request.state}`);
+    await this.lock.run(sessionId, async () => {
+      const { request, formAsk } = held;
+      if (request.state !== 'pending' || formAsk === undefined || request.target.kind !== 'page')
+        throw new InputRequestError('conflict', 'no form is waiting for a yes on this request');
+      const looked = await this.deps.target
+        .observe(sessionId, request.target, request.fields.map(pointerOf))
+        .catch((): ObserveResult => ({ ok: false, reason: 'target_gone' }));
+      const place = looked.ok ? placeOf(looked.facts, held.matchKey) : undefined;
+      if (
+        !looked.ok ||
+        place === undefined ||
+        digestFacts(looked.facts) !== request.observedDigest ||
+        identityOf(looked.facts, place) !== formAsk.identity
+      )
+        throw new InputRequestError('conflict', 'the page is not the form you were shown, so nothing was recorded');
+      await this.deps.observer?.shown(formAsk.signIn, looked.facts, held.matchKey);
+      delete held.formAsk;
+      const { preapproval: _asked, ...rest } = held.request;
+      held.request = rest;
+      await this.underGrant(held, looked.facts, request.submit);
+    });
+    return await this.exposed(held);
+  }
+
+  /**
    * The owner's card looks at its target again (`POST …/observe`): the same look the Send guard takes, run on request, so
    * a card left open a while is redrawn from what the target shows NOW before anything is typed. The held facts are the
    * only thing that changes: the SAME target with something else changed is redrawn (a new picture, digest and risk),
@@ -1139,7 +1211,7 @@ export class InputRequestService {
   private async savedView(held: Held): Promise<InputRequest['saved']> {
     const { logins } = this.deps;
     if (logins === undefined || held.request.state !== 'pending') return undefined;
-    const listing = await logins.listing().catch((): SavedListing => NO_ACCOUNTS);
+    const listing = (await this.listingOf(held)) ?? NO_ACCOUNTS;
     return savedForFields(loginFields(held), held.matchKey, listing, {
       ...(await this.choiceOf(held.request.sessionId)),
       hint: held.hint,
@@ -1184,6 +1256,26 @@ export class InputRequestService {
   /** The audit detail: ids, kinds and flags, never a program the pane named. */
   private auditOf(request: InputRequest): InputAuditDetail {
     return auditDetail(request);
+  }
+
+  /**
+   * The key saved sign-ins are matched on, from what the DAEMON saw. None for a page the browser says has no shared profile
+   * (a secure ferret's throwaway page): every offer, typed-by-name pick, plan-line fill and standing-rule fill keys on this,
+   * so such a page gets no saved sign-in at all, while the owner can still type into its card.
+   */
+  private matchKeyOf(seen: Extract<ObserveResult, { readonly ok: true }>): string | undefined {
+    return seen.noSavedSignIns === true ? undefined : targetMatchKey(seen.facts, this.deps.hostName ?? '');
+  }
+
+  /**
+   * The saved accounts this card may use: none for a page the browser says has no shared profile (secure mode), whatever the
+   * owner or a rule asks for, so an offer, a typed-by-name pick, a plan line and a standing rule all find nothing. `undefined`:
+   * the store cannot be read (or none is wired). `swallow: false` lets a read failure reject, for the one caller that wants it.
+   */
+  private async listingOf(held: Held, swallow = true): Promise<SavedListing | undefined> {
+    if (held.noSavedSignIns === true) return NO_ACCOUNTS;
+    const read = this.deps.logins?.listing();
+    return swallow ? await read?.catch(() => undefined) : await read;
   }
 
   private async project(sessionId: string, facts: InputTargetFacts): Promise<InputTargetFacts> {
@@ -1257,8 +1349,11 @@ export class InputRequestService {
     target: { readonly kind: string; readonly key: string },
     options?: { readonly typing?: boolean },
   ): AgendaId | undefined {
+    const now = this.deps.clock.now();
     for (const { request } of this.held.values()) {
       if (request.sessionId !== sessionId || isFinal(request)) continue;
+      // A request past its expiry no longer holds, even in the seconds before the sweep writes its final state.
+      if (Date.parse(request.expiresAt) <= now) continue;
       if (options?.typing === true && request.fields.every(field => field.sensitivity === 'code')) continue;
       if (request.target.kind === target.kind && request.target.key === target.key) return request.agendaItemId;
     }
@@ -1411,7 +1506,14 @@ export class InputRequestService {
       const now = this.deps.clock.now();
       const expiresAt = instant(now + INPUT_DEFAULT_EXPIRY_SECONDS * 1000);
       const names = [...new Set([...held.names, request.target.key, ...(seen.names ?? [])])];
-      const fields = observedAs(request.fields, seen.facts, held.upgraded, request.prompt, seen.codeProgram === true);
+      const fields = observedAs(
+        request.fields,
+        seen.facts,
+        held.upgraded,
+        request.prompt,
+        seen.codeProgram === true,
+        this.pageSteered(request.sessionId, seen.facts, request.raisedAt),
+      );
       const shown = await this.project(sessionId, seen.facts);
       const shot =
         seen.facts.kind === 'page'
@@ -1437,7 +1539,7 @@ export class InputRequestService {
       held.checkFailures = 0;
       held.rebinds = 0;
       held.binding = bindingOf(seen.facts);
-      rekey(held, targetMatchKey(seen.facts, this.deps.hostName ?? ''));
+      rekey(held, this.matchKeyOf(seen), seen.noSavedSignIns === true);
       if (seen.facts.kind === 'page') {
         held.raisedOn = seen.facts.navigationId;
         held.raisedActions = actionOriginsOf(seen.facts);
@@ -1625,8 +1727,15 @@ export class InputRequestService {
     held.names = [target.key, ...(seen.names ?? [])];
     held.binding = bindingOf(seen.facts);
     // Always the key of what was seen NOW: a prompt that left line mode (or a page that names no key) keeps no one-tap.
-    rekey(held, targetMatchKey(seen.facts, this.deps.hostName ?? ''));
-    const fields = observedAs(request.fields, seen.facts, held.upgraded, request.prompt, seen.codeProgram === true);
+    rekey(held, this.matchKeyOf(seen), seen.noSavedSignIns === true);
+    const fields = observedAs(
+      request.fields,
+      seen.facts,
+      held.upgraded,
+      request.prompt,
+      seen.codeProgram === true,
+      this.pageSteered(request.sessionId, seen.facts, request.raisedAt),
+    );
     held.request = {
       ...request,
       fields,
@@ -1808,7 +1917,14 @@ export class InputRequestService {
       held.names = [...new Set([...held.names, request.target.key, ...(seen.names ?? [])])];
       // Checked again at the write, AFTER any saved value was opened (so a saved login still fills the role the owner
       // chose): a code field now going into a password is held, masked and recorded as a secret. Never back.
-      const fields = observedAs(request.fields, seen.facts, held.upgraded, request.prompt, seen.codeProgram === true);
+      const fields = observedAs(
+        request.fields,
+        seen.facts,
+        held.upgraded,
+        request.prompt,
+        seen.codeProgram === true,
+        this.pageSteered(request.sessionId, seen.facts, request.raisedAt),
+      );
       held.request = { ...held.request, fields, sensitivity: strongestSensitivity(fields) };
       try {
         await this.journal(held.request, 'delivering', undefined, undefined, body.deliveryId);
@@ -1829,8 +1945,14 @@ export class InputRequestService {
       const clearMs = clear === undefined || !submitted ? CLEAR_UNSUBMITTED_MS : INPUT_BROWSER_HOLD_SECONDS * 1000;
       // Every value that is masked is held before it is typed, so a read racing the write already hides it.
       for (const [index, field] of fields.entries())
-        if (maskedFromReads(field, typed))
-          this.deps.values.hold(request.sessionId, (values[index] as InputFieldValue).text, request.agendaItemId);
+        if (maskedFromReads(field))
+          // A code is held the longest: a device code can live 15 minutes or more, and the terminal keeps what it echoed.
+          this.deps.values.hold(
+            request.sessionId,
+            (values[index] as InputFieldValue).text,
+            request.agendaItemId,
+            field.sensitivity === 'code' ? INPUT_MAX_REDACTION_SECONDS : undefined,
+          );
       // A grant fill types only while its line is still held: a revoke, an expiry or a stop since the last look ends it
       // here, with nothing awaited between this check and the write.
       if (grant !== undefined && !grant.held()) {
@@ -2195,7 +2317,7 @@ export class InputRequestService {
     const { request } = held;
     if (observer === undefined || request.target.kind === 'secret' || request.source !== undefined) return;
     try {
-      const listing = login === undefined ? undefined : await this.deps.logins?.listing();
+      const listing = login === undefined ? undefined : await this.listingOf(held, false);
       const account = listing?.accounts.find(each => each.id === login);
       const signIn =
         listing === undefined || account === undefined
@@ -2237,6 +2359,22 @@ export class InputRequestService {
   }
 
   /**
+   * Whether the ferret could have steered THIS page since the card was raised ({@link LoginObserver.pageSteer}): what
+   * decides if a code's card may say "the ferret never sees it". Fails closed: no observer, an unreadable time, a
+   * terminal or a secret target all answer `true` for a page and `false` for the rest (a terminal reads its program).
+   */
+  private pageSteered(sessionId: string, facts: InputTargetFacts, raisedAt: string): boolean {
+    if (facts.kind !== 'page') return false;
+    const since = Date.parse(raisedAt);
+    const pageSteer = this.deps.observer?.pageSteer;
+    if (pageSteer === undefined) return true;
+    return (
+      pageSteer.call(this.deps.observer, sessionId, { id: facts.pageId, host: hostOf(facts.origin) }, since) !==
+      undefined
+    );
+  }
+
+  /**
    * A deliver that types from a saved account types only what the card would offer NOW, drawn by the same
    * `savedForFields` over the fields the owner did not type: never a 2FA code from an account that does not sign in here,
    * nothing by hand on a page a sign-in reaches through a provider, never a provider where it is not matched. A
@@ -2251,7 +2389,7 @@ export class InputRequestService {
     makesCode: boolean,
     factor: TwoFactorId | undefined,
   ): Promise<TwoFactorId | undefined> {
-    const listing = await this.deps.logins?.listing().catch(() => undefined);
+    const listing = await this.listingOf(held);
     if (listing === undefined)
       throw new InputRequestError('unavailable', 'Ferretry could not read the saved accounts, so nothing was typed');
     if (!listing.accounts.some(account => account.id === entry))
@@ -2298,7 +2436,14 @@ export class InputRequestService {
     codeFields: readonly InputRequestField[],
   ): void {
     const { request } = held;
-    const now = observedAs(request.fields, seen.facts, held.upgraded, request.prompt, seen.codeProgram === true);
+    const now = observedAs(
+      request.fields,
+      seen.facts,
+      held.upgraded,
+      request.prompt,
+      seen.codeProgram === true,
+      this.pageSteered(request.sessionId, seen.facts, request.raisedAt),
+    );
     if (codeFields.some(field => now.find(each => each.id === field.id)?.sensitivity === 'secret')) {
       held.request = { ...held.request, fields: now, sensitivity: strongestSensitivity(now) };
       throw new InputRequestError(
@@ -2430,13 +2575,9 @@ export class InputRequestService {
     // A page that re-rendered the field as the owner read the card: the ONE element PROVED the same (its label, form, frame and
     // document included) is typed into at once. A fact that differs is another kind of field maybe (a label that became a card's),
     // so the card is redrawn and classified again from what is seen now (`rebind`), and the owner approves what it says.
-    if (
-      !underGrant &&
-      alone &&
-      held.binding !== undefined &&
-      replacedAsShown(held.binding, held.request.observed, again.facts)
-    )
-      return again;
+    // A code box is found again by what it is FOR, in the same sign-in the site moved, or the page did not (`sameSignIn`); any other field is
+    // proved by being the very same one, nearly where it was (`replacedAsShown`).
+    if (!underGrant && alone && this.provedSame(held, again.facts)) return again;
     if (underGrant) throw new GrantUnchecked();
     return await this.redrawOrRefuse(held, again, looked.ok ? 'target_changed' : 'target_gone');
   }
@@ -2496,10 +2637,11 @@ export class InputRequestService {
     held.rebinds += 1;
     held.names = [...new Set([...held.names, request.target.key, ...(seen.names ?? [])])];
     // Always the key of what was seen NOW: a prompt that left line mode (or a page that names no key) keeps no one-tap.
-    rekey(held, targetMatchKey(seen.facts, this.deps.hostName ?? ''));
+    rekey(held, this.matchKeyOf(seen), seen.noSavedSignIns === true);
     // A card redrawn onto another document than the one it was raised on says so, above any other flag but red.
     const moved =
       seen.facts.kind === 'page' && held.raisedOn !== undefined && seen.facts.navigationId !== held.raisedOn;
+    if (moved) this.noteMove(held, seen.facts);
     // A form that now sends what is typed to another origin says so the same way, whatever else the card says.
     const flags = [
       ...(moved ? [NEW_DOCUMENT_FLAG] : []),
@@ -2507,7 +2649,14 @@ export class InputRequestService {
         ? [ACTION_MOVED_FLAG]
         : []),
     ];
-    const classified = observedAs(request.fields, seen.facts, held.upgraded, request.prompt, seen.codeProgram === true);
+    const classified = observedAs(
+      request.fields,
+      seen.facts,
+      held.upgraded,
+      request.prompt,
+      seen.codeProgram === true,
+      this.pageSteered(request.sessionId, seen.facts, request.raisedAt),
+    );
     const fields = classified.map(field =>
       flags.length === 0 ? field : { ...field, risk: worstRisk([...flags, field.risk]) as InputRisk },
     );
@@ -2533,6 +2682,53 @@ export class InputRequestService {
       ...(shot === undefined ? {} : { pictured: true as const }),
     };
     await this.record(held.request, 'input.rebound', { kind: 'daemon' }, this.auditOf(held.request));
+  }
+
+  /**
+   * Files WHO moved the page (docs/input-requests.md, "Who moved the page"): the site when the login observer says the
+   * ferret never acted on this page (or one sharing its storage) or ran a script in this session, else the ferret. It
+   * asks from the beginning of time, not from the raise: the ferret picks when the card is raised, and an act it made
+   * just before can land after it. The commit time of the raised-on document is not known, so every act counts. No
+   * observer, or one that cannot be asked, files the ferret: what cannot be told is never trusted.
+   */
+  private noteMove(held: Held, facts: InputTargetFacts): void {
+    if (held.movedBy === 'ferret') return;
+    const { request } = held;
+    const observer = this.deps.observer;
+    const page = { id: request.target.key, host: placeOf(facts, undefined) };
+    const unsteered =
+      observer?.pageSteer !== undefined &&
+      observer.pageSteer(request.sessionId, page, Number.NEGATIVE_INFINITY) === undefined;
+    held.movedBy = unsteered ? 'site' : 'ferret';
+  }
+
+  /**
+   * Whether what a re-find saw is the field the card showed, typed into on the same approval: a code card's box by what it is for
+   * in the same sign-in ({@link sameSignIn}, once who moved the page is filed), any other field by being provably the same one.
+   */
+  private provedSame(held: Held, now: InputTargetFacts): boolean {
+    const shown = held.request.observed;
+    if (!held.request.fields.every(field => field.sensitivity === 'code'))
+      return held.binding !== undefined && replacedAsShown(held.binding, shown, now);
+    if (now.kind === 'page' && held.raisedOn !== undefined && now.navigationId !== held.raisedOn)
+      this.noteMove(held, now);
+    // The page's own word for the field may have changed what it is (a label that became a card number): that is a redraw.
+    return (
+      sameSignIn(shown, now, { movedBy: held.movedBy }) &&
+      observedAs(held.request.fields, now, new Set(held.upgraded), held.request.prompt, false, false).every(
+        field => field.sensitivity === 'code',
+      )
+    );
+  }
+
+  /**
+   * Who moved the page this request waits on, once a Send found it on another document than the one it was raised on:
+   * `site` (a redraw or redirect only the site made, which a re-find may trust) or `ferret`. `undefined`: the page has
+   * not been seen to move, or the request is not a page's, or it has ended. The daemon's own record, never shown to a ferret.
+   */
+  pageMovedBy(requestId: string): PageMovedBy | undefined {
+    const held = this.held.get(requestId);
+    return held === undefined || isFinal(held.request) ? undefined : held.movedBy;
   }
 
   /** A check failed: nothing was typed. Three failures end the request; fewer leave it pending. */
@@ -2879,6 +3075,8 @@ function observedAs(
   prompt: string,
   /** The daemon saw a code program this account cannot replace in the foreground (`ObserveResult.codeProgram`). */
   codeProgram: boolean,
+  /** The ferret could have steered the page this card is on ({@link LoginObserver.pageSteer}); never for a terminal. */
+  steered: boolean,
 ): InputRequestField[] {
   return fields.map(raised => {
     const field = pickedOnPage(facts, raised, FIELD_LABELS);
@@ -2887,9 +3085,12 @@ function observedAs(
       word => PASSWORD_WORDS.test(matchable(word)) || spellsPassword(word) || lookAlike(word),
     );
     if (field.sensitivity === 'code' && (said || passwordTarget(facts, field.id, codeProgram))) upgraded.add(field.id);
-    if (!upgraded.has(field.id)) return { ...field, risk: riskOf(field, facts) };
+    if (!upgraded.has(field.id)) return { ...field, risk: riskOf(field, facts, { codeProgram, steered }) };
     const secret = { ...field, sensitivity: 'secret' as const };
-    return { ...secret, risk: { level: AMBER_AT_LEAST[riskOf(secret, facts).level], reason: UPGRADED_FLAG } };
+    return {
+      ...secret,
+      risk: { level: AMBER_AT_LEAST[riskOf(secret, facts, { codeProgram, steered }).level], reason: UPGRADED_FLAG },
+    };
   });
 }
 
@@ -2965,14 +3166,12 @@ function typedValues(request: InputRequest, body: InputDeliverBody): Map<string,
 }
 
 /**
- * Whether a delivered value is held in the redaction window (masked from every read): a `secret` and a `private`
- * value always; a `plain` value never; a one-time `code` only when the DAEMON made it from a saved 2FA seed (not in
- * `typed`): defence in depth for text reads. No tool, result or route RETURNS a daemon-made code; the ferret may still
- * see it on screen (a screenshot, a scripted read), which the owner allowed. A code the owner typed is not secret.
+ * Whether a delivered value is held in the redaction window (masked from every read): everything but a `plain` value.
+ * A one-time `code` is masked like a `secret` (owner ruling 17 Dec: typed for the ferret, never shown to it), whether
+ * the owner typed it or the daemon made it from a saved 2FA seed. Fails closed: a sensitivity this does not name is masked.
  */
-function maskedFromReads(field: InputRequestField, typed: ReadonlyMap<string, string>): boolean {
-  if (field.sensitivity === 'plain') return false;
-  return field.sensitivity !== 'code' || !typed.has(field.id);
+function maskedFromReads(field: InputRequestField): boolean {
+  return field.sensitivity !== 'plain';
 }
 
 const PLAIN_FLAG = INPUT_PLAIN_VALUE_NOTICE;
@@ -2993,24 +3192,48 @@ const ACTION_MOVED_FLAG: InputRisk = {
 };
 const PRIVATE_FLAG =
   'This value will show on screen as it is typed, and the ferret can read the terminal as soon as you send it.';
-/** A one-time code is not secret: neutral, neither the red of a plain value nor the amber of a private one. */
-const CODE_FLAG: InputRisk = { level: 'neutral', reason: INPUT_CODE_VISIBLE_NOTICE };
-const CODE_ASK = INPUT_CODE_VISIBLE_NOTICE;
+/**
+ * A one-time code at a PROVED reader (a recognised program, or a code program Ferretry proved, on a page the ferret did
+ * not steer): Ferretry holds it out of every read of the ferret, so the card says so, neutral. It is never shown for a
+ * reader that is not proved: the code reaches that program in clear and the ferret may read what it writes
+ * ({@link riskOf}, {@link pageRiskOf}).
+ */
+const CODE_FLAG: InputRisk = { level: 'neutral', reason: INPUT_CODE_HIDDEN_NOTICE };
+/** A code where the reader is not proved: it is held out of the ferret's reads, but the card promises nothing more. */
+const CODE_UNPROVED_ASK =
+  'One-time code: Ferretry holds it out of what the ferret reads, but where it goes is not proved.';
+/** A code on a page the ferret used since it asked: a script of the ferret's own could read or re-encode it. */
+const CODE_STEERED_FLAG: InputRisk = {
+  level: 'amber',
+  reason:
+    'The ferret used this page after asking you, so it could read the code as you type it: send it only if you meant this page.',
+};
 
 /**
  * The flag a card carries, from what was seen at the target: it is never a refusal, the owner decides. The
  * sentence is fixed text (no program name, nothing the terminal showed), so it is safe to show and to log.
  */
-function riskOf(field: Pick<InputRequestField, 'id' | 'sensitivity'>, facts: InputTargetFacts): InputRisk {
+function riskOf(
+  field: Pick<InputRequestField, 'id' | 'sensitivity'>,
+  facts: InputTargetFacts,
+  seen: { readonly codeProgram: boolean; readonly steered: boolean },
+): InputRisk {
   const { sensitivity } = field;
   if (sensitivity === 'plain') return { level: 'red', reason: PLAIN_FLAG };
   if (facts.kind === 'secret')
     return facts.exists
       ? { level: 'amber', reason: 'This replaces the value the secret holds now; the old value is gone for good.' }
       : { level: 'green', reason: 'Saved encrypted on this machine; ferrets can use it by name and never read it.' };
-  if (facts.kind === 'page') return pageRiskOf(field, facts);
+  if (facts.kind === 'page') return pageRiskOf(field, facts, seen.steered);
   if (sensitivity === 'private') return { level: 'amber', reason: PRIVATE_FLAG };
-  if (sensitivity === 'code') return CODE_FLAG;
+  // A code may echo, so the echo checks are skipped, but WHO reads it is checked first: "the ferret never sees it" is
+  // promised only for a proved reader, never for a program Ferretry could not prove (it may write the code where the ferret reads it).
+  if (sensitivity === 'code') {
+    if (facts.program === undefined) return UNVERIFIED_FLAG;
+    if (facts.canonical !== true) return RELAY_FLAG;
+    if (!facts.recognisedConsumer && !seen.codeProgram) return UNKNOWN_PROGRAM_FLAG;
+    return CODE_FLAG;
+  }
   if (facts.echo === 'on')
     return {
       level: 'amber',
@@ -3024,14 +3247,15 @@ function riskOf(field: Pick<InputRequestField, 'id' | 'sensitivity'>, facts: Inp
     };
   if (facts.program === undefined) return UNVERIFIED_FLAG;
   if (facts.canonical !== true) return RELAY_FLAG;
-  if (!facts.recognisedConsumer)
-    return {
-      level: 'amber',
-      reason:
-        'The program reading the terminal is a bare shell or not one known to ask for secrets, so the value may land somewhere unexpected.',
-    };
+  if (!facts.recognisedConsumer) return UNKNOWN_PROGRAM_FLAG;
   return { level: 'green', reason: 'Typing is hidden and the program is one known to ask for a password.' };
 }
+
+const UNKNOWN_PROGRAM_FLAG: InputRisk = {
+  level: 'amber',
+  reason:
+    'The program reading the terminal is a bare shell or not one known to ask for secrets, so the value may land somewhere unexpected.',
+};
 
 /**
  * The program reading the terminal could not be PROVED: a process of its foreground group is not a program the kernel
@@ -3064,6 +3288,8 @@ const PAGE_PRIVATE_FLAG = 'This value will show on the page, and the ferret can 
 function pageRiskOf(
   field: Pick<InputRequestField, 'id' | 'sensitivity'>,
   facts: Extract<InputTargetFacts, { readonly kind: 'page' }>,
+  /** The ferret could have steered this page since it asked ({@link LoginObserver.pageSteer}). */
+  steered = true,
 ): InputRisk {
   const found = facts.fields.find(each => each.fieldId === field.id);
   if (found === undefined || !found.visible)
@@ -3082,7 +3308,8 @@ function pageRiskOf(
     return { level: 'amber', reason: 'This field is inside a frame from another site, not the page itself.' };
   if (field.sensitivity === 'private') return { level: 'amber', reason: PAGE_PRIVATE_FLAG };
   // Where a code lands still counts (the checks above): a code typed into the wrong place is the one way to abuse it.
-  if (field.sensitivity === 'code') return CODE_FLAG;
+  // A page the ferret steered is one its own script could read, so the card promises nothing there.
+  if (field.sensitivity === 'code') return steered ? CODE_STEERED_FLAG : CODE_FLAG;
   // Only a password input masks what is typed. `autocomplete="current-password"` is a hint about the field's role
   // and leaves a text input showing the value, so it never earns green.
   if (found.field.type?.toLowerCase() !== 'password')
@@ -3136,10 +3363,14 @@ function titleOf(fields: readonly InputRequestField[]): string {
 }
 
 function askOf(facts: InputTargetFacts, fields: readonly InputRequestField[]): string {
+  // The ask repeats the card's promise, so it makes it only where the field's own flag does (a code at a proved reader).
+  const codeAsk = fields.some(field => field.sensitivity === 'code' && field.risk?.level !== 'neutral')
+    ? CODE_UNPROVED_ASK
+    : INPUT_CODE_HIDDEN_NOTICE;
   const it = fields.length === 1 ? 'it' : 'them';
   const where = facts.kind === 'terminal' ? 'Type it into the terminal' : `Type ${it} into the page`;
   if (fields.some(field => field.sensitivity === 'plain')) return `${where}. ${PLAIN_FLAG}`;
-  return fields.some(field => field.sensitivity === 'code') ? `${where}. ${CODE_ASK}` : where;
+  return fields.some(field => field.sensitivity === 'code') ? `${where}. ${codeAsk}` : where;
 }
 
 function auditDetail(request: InputRequest): InputAuditDetail {

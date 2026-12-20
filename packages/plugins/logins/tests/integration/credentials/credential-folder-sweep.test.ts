@@ -315,6 +315,21 @@ describe('the warning', () => {
 
     expect(await f.store.folderCounts()).toEqual([]);
   });
+
+  test('should say "at least" when the time bound stops the walk of a folder part way', async () => {
+    let calls = 0;
+    const f = await fixture(() => NOW + (++calls > 2 ? 6_000 : 0)); // the folder opens, its first sub-folder does not
+    const home = folderOf(f.base, 'team');
+    await keepers(home);
+    await mkdir(join(home, 'deep', 'inner'), { recursive: true });
+
+    const counts = await f.store.folderCounts();
+    const found = await loginFoldersCheck(async () => counts.map(count => ({ ...count, entries: 900 }))).run();
+
+    expect(counts.map(count => [count.id, count.capped])).toEqual([['team', true]]);
+    expect(counts[0]?.entries).toBeLessThan(10_000);
+    expect(found.detail).toContain('"team" holds at least 900 entries');
+  });
 });
 
 describe('a folder that cannot be opened', () => {
@@ -329,6 +344,7 @@ describe('a folder that cannot be opened', () => {
 
       expect(counts.map(count => count.id)).toEqual(['team']);
       expect(counts[0]?.entries).toBeGreaterThanOrEqual(KEPT.length + 1);
+      expect(counts[0]?.capped).toBe(true); // a folder it could not open: the count is a floor, so it says "at least"
     } finally {
       await chmod(join(home, 'locked'), 0o700);
     }

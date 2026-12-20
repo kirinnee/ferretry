@@ -22,7 +22,12 @@ type AuditRecordView = AuditView['records'][number];
 const EVENT_WORDS: Readonly<Record<AuditKindName, string>> = {
   'device.paired': 'A device was paired',
   'device.revoked': 'A device was removed',
+  'host.paired': 'A Tail host was paired',
+  'host.linked': 'A paired Tail host opened its link',
+  'host.revoked': 'A paired Tail host was revoked, and its link ended',
   'device.expired': 'A device’s access expired',
+  'worker.registered': 'A worker machine was registered',
+  'worker.revoked': 'A worker machine was removed',
   'device.key-rotated': 'A device’s key was replaced',
   'pairing.code-minted': 'A pairing code was made',
   'pairing.code-revoked': 'A pairing code was withdrawn',
@@ -39,30 +44,30 @@ const EVENT_WORDS: Readonly<Record<AuditKindName, string>> = {
   'grants.changed': 'Remote permissions were changed',
   'secrets.used': 'A secret was used',
   'secrets.changed': 'A secret was stored or deleted',
-  'catalog.changed': 'A catalog this machine publishes was changed',
-  'catalog.exported': 'A catalog was exported as a signed file',
-  'catalog.share.minted': 'A catalog share code was made',
-  'catalog.share.ended': 'A catalog share code was ended',
-  'catalog.member.joined': 'A browser joined and can now read shared catalogs',
-  'catalog.member.passkey-added': 'A person who reads shared catalogs added a passkey',
-  'catalog.member.unlocked': 'A person who reads shared catalogs unlocked with a passkey',
-  'catalog.member.join-refused': 'A share code was turned away',
-  'catalog.member.join-proved': 'A new browser joined a person after one of their passkeys proved it',
-  'catalog.member.join-proof-refused': "A browser was turned away because it could not prove the person's passkey",
-  'catalog.member.new-passkey-used': 'A browser joined a person on an invite approved for a new passkey',
-  'catalog.share.new-passkey-marked': 'An invite was approved to let a person set up a new passkey',
-  'catalog.share.new-passkey-cleared': 'The approval for a new passkey was taken off an invite',
-  'catalog.member.revoked': 'A person who reads shared catalogs was removed',
-  'catalog.member.key-removed': 'One browser of a person who reads shared catalogs was removed',
-  'catalog.member.catalog-removed': 'A shared catalog was taken away from a person',
-  'catalog.member.renamed': 'A person who reads shared catalogs was given a different name',
-  'catalog.share.cross-member': "A share code made for one person was used by another person's browser",
-  'catalog.link.minted': 'A download link was made',
-  'catalog.link.copied': 'A download link was copied',
-  'catalog.link.ended': 'A download link was turned off',
-  'catalog.link.moved': 'A download link was moved to another version',
-  'catalog.link.changed': "A download link's end or limit was changed",
-  'catalog.link.revived': 'A download link was put back after the link store let it lapse',
+  'registry.changed': 'A registry this machine publishes was changed',
+  'registry.exported': 'A registry was exported as a signed file',
+  'registry.share.minted': 'A registry share code was made',
+  'registry.share.ended': 'A registry share code was ended',
+  'registry.member.joined': 'A browser joined and can now read shared registries',
+  'registry.member.passkey-added': 'A person who reads shared registries added a passkey',
+  'registry.member.unlocked': 'A person who reads shared registries unlocked with a passkey',
+  'registry.member.join-refused': 'A share code was turned away',
+  'registry.member.join-proved': 'A new browser joined a person after one of their passkeys proved it',
+  'registry.member.join-proof-refused': "A browser was turned away because it could not prove the person's passkey",
+  'registry.member.new-passkey-used': 'A browser joined a person on an invite approved for a new passkey',
+  'registry.share.new-passkey-marked': 'An invite was approved to let a person set up a new passkey',
+  'registry.share.new-passkey-cleared': 'The approval for a new passkey was taken off an invite',
+  'registry.member.revoked': 'A person who reads shared registries was removed',
+  'registry.member.key-removed': 'One browser of a person who reads shared registries was removed',
+  'registry.member.registry-removed': 'A shared registry was taken away from a person',
+  'registry.member.renamed': 'A person who reads shared registries was given a different name',
+  'registry.share.cross-member': "A share code made for one person was used by another person's browser",
+  'registry.link.minted': 'A download link was made',
+  'registry.link.copied': 'A download link was copied',
+  'registry.link.ended': 'A download link was turned off',
+  'registry.link.moved': 'A download link was moved to another version',
+  'registry.link.changed': "A download link's end or limit was changed",
+  'registry.link.revived': 'A download link was put back after the link store let it lapse',
   'security.changed': 'A security setting was changed',
   'push.changed': 'Notifications were turned on or off for a device',
   'warden.configured': 'The supervisor was reconfigured',
@@ -110,12 +115,19 @@ function localTime(at: string): string {
   return `${String(date.getFullYear())}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
 }
 
+/** A linked Tail host on another machine: named as one, never as this computer, with its short id. */
+function describeLinkedHost(actor: AuditActor): string {
+  const id = actor.deviceId === undefined ? '' : ` (${auditShortId(actor.deviceId)})`;
+  return actor.deviceName === undefined ? `a linked host${id}` : `linked host “${actor.deviceName}”${id}`;
+}
+
 /** Who did it, in words. A device's name is untrusted text: quoted, marked as a device, with a short id. */
 export function describeActor(actor: AuditActor): string {
   if (actor.kind === 'host') return 'this computer';
   if (actor.kind === 'connector') return 'a remote MCP connector';
   if (actor.kind === 'warden') return 'a supervising agent';
   if (actor.kind === 'anonymous') return 'someone who is not paired';
+  if (actor.kind === 'linked-host') return describeLinkedHost(actor);
   const id = actor.deviceId === undefined ? '' : ` (${auditShortId(actor.deviceId)})`;
   if (actor.deviceName !== undefined) return `device “${actor.deviceName}”${id}`;
   return actor.deviceId === undefined ? 'a paired device' : `device ${auditShortId(actor.deviceId)}`;

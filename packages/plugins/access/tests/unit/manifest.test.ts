@@ -15,7 +15,7 @@ describe('access manifest', () => {
   });
 
   test("declares today's pairing, passkey, unlock and push routes, and not the daemon-wide grants", () => {
-    expect(routes).toHaveLength(21);
+    expect(routes).toHaveLength(23);
     // DECISIONS-1 #4: the seen route is Agenda's; Access keeps push subscriptions.
     expect(routes.map(route => route.key as string)).not.toContain('POST /v1/push/seen');
     expect(byKey.has('POST /v1/push/subscriptions')).toBe(true);
@@ -37,6 +37,19 @@ describe('access manifest', () => {
     expect(redirect?.capability).toBeUndefined();
     // Pinned to the host: a relayed arrival carrying the admin bearer is refused by the gate (R262).
     expect(redirect?.privilegedOnly).toBe(true);
+  });
+  test("a worker's key rotation is a worker-only route: no capability, no unlock, never stored, no body of its own in the log", () => {
+    const rotate = byKey.get('POST /v1/workers/key');
+    expect(rotate?.principal).toBe('worker');
+    expect(rotate?.minimum).toBe('authenticated');
+    expect(rotate?.caller).toBe('person');
+    expect(rotate?.noStore).toBe(true);
+    expect(rotate?.capability).toBeUndefined();
+    expect(rotate?.unlockExempt).toBeUndefined();
+    // Every OTHER Access route is for a browser or the owner: none but this one may name the worker principal.
+    expect(routes.filter(route => route.principal === 'worker').map(route => route.key)).toEqual([
+      'POST /v1/workers/key',
+    ]);
   });
   test('revoking a device only narrows, so it is never harder than granting', () => {
     expect(byKey.get('DELETE /v1/pair/devices/:deviceId')?.capability?.narrowing).toBe(true);

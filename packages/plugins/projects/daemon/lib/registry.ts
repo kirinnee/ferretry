@@ -27,7 +27,8 @@ import {
   type RegisterProjectRequest,
 } from '../../contract/index.ts';
 import type { ReportProgress } from '../features/jobs/index.ts';
-import { parseGitRemote } from '../features/repos/remote.ts';
+import { describeRemoteVia, parseGitRemote } from '../features/repos/remote.ts';
+import { type HostOf, onceEach } from '../features/repos/ssh-alias.ts';
 import type { ProjectFolders, RegistryClock, RegistryStore } from './ports.ts';
 
 /** A repository address as one comparable key (`host/owner/name`, lower case), or the trimmed text when it is not one git names. */
@@ -76,10 +77,13 @@ const overlaps = (a: string, b: string): boolean => isAtOrUnder(a, b) || isAtOrU
  * The Git common directories a project is known to hold: its folder's, the repositories its scan found (a main checkout keeps
  * its own `.git`), and the ones it was given from elsewhere. A repository has ONE owner however many checkouts it has (a main
  * checkout and its linked work trees share one common directory), so a clash is judged on these, not on checkout paths alone.
+ * A project that is the home folder or above lists whatever its scan reaches, which owns nothing: its scan rows are left out.
  */
-const commonDirectoriesOf = (project: ProjectInfo): string[] => [
+const commonDirectoriesOf = (project: ProjectInfo, home: string): string[] => [
   ...(project.git === undefined ? [] : [project.git.commonDirectory]),
-  ...(project.repos ?? []).map(repo => join(project.path, repo.path, '.git')),
+  ...(isHomeOrAbove(project.path, home) ? [] : (project.repos ?? [])).map(repo =>
+    join(project.path, repo.path, '.git'),
+  ),
   ...(project.extraRepos ?? []).map(extra => extra.commonDirectory),
 ];
 
@@ -123,7 +127,7 @@ const moveClash = (
   const shares = others.find(
     other =>
       (other.extraRepos ?? []).some(extra => overlaps(extra.path, root)) ||
-      (git !== undefined && commonDirectoriesOf(other).includes(git.commonDirectory)),
+      (git !== undefined && commonDirectoriesOf(other, home).includes(git.commonDirectory)),
   );
   if (same !== undefined) return clashRefusal(`${name} is already the folder of the project ${same.name}.`, same);
   if (holder !== undefined) return insideRefusal(root, holder);
@@ -150,13 +154,20 @@ export interface MoveOptions extends RegisterOptions {
    * it is now, the folder's resolved root and the Git attachment that will be written. A refusal it answers is the move's
    * answer; it may throw (the route's own errors).
    */
-  readonly vet?: (project: ProjectInfo, root: string, git: ProjectInfo['git']) => Promise<ProjectRefusal | undefined>;
+  readonly vet?: (
+    project: ProjectInfo,
+    root: string,
+    git: ProjectInfo['git'],
+    home: string,
+  ) => Promise<ProjectRefusal | undefined>;
 }
 
 export interface RegistryDeps {
   readonly store: RegistryStore;
   readonly folders: ProjectFolders;
   readonly clock: RegistryClock;
+  /** Where an SSH nickname in a remote really goes; without it a nickname stays as written. */
+  readonly hostOf?: HostOf;
   readonly newId: () => string;
   /** Said after the write landed (§7.4). */
   readonly registered: (id: ProjectId) => void;
@@ -171,8 +182,12 @@ export interface RegistryDeps {
   readonly accountsChanged?: (id: ProjectId) => void;
   /** Said after a project record was really rewritten (a rename, repositories, accounts). */
   readonly changed?: (id: ProjectId) => void;
-  /** Said after a project’s folder really changed (what is held about the old folder is stale). */
-  readonly moved?: (id: ProjectId) => void;
+  /**
+   * Said after a project’s folder really changed, with the folder it left and the one it is in now (what is held about the
+   * old folder is stale). Awaited, so what follows the folder is settled before `move` answers; a failure there never
+   * undoes the move, so the caller catches its own.
+   */
+  readonly moved?: (id: ProjectId, from: string, to: string) => void | Promise<void>;
 }
 
 /**
@@ -409,19 +424,21 @@ export class ProjectRegistry {
     let refused: ProjectRefusal | undefined;
     let answer: ProjectInfo | undefined;
     let wrote = false;
+    let left = '';
     await this.deps.store.update(async current => {
       const project = current.projects.find(each => each.id === id);
       if (project === undefined) {
         refused = { code: 'not_found', message: `no project ${id}` };
         return current;
       }
+      left = project.path;
       if (project.path === root) {
         answer = project;
         return current;
       }
       refused = moveClash(current.projects, project, root, git, home);
       if (refused !== undefined) return current;
-      refused = await options.vet?.(project, root, git);
+      refused = await options.vet?.(project, root, git, home);
       if (refused !== undefined) return current;
       const { git: _before, ...rest } = project;
       const next: ProjectInfo = { ...rest, path: root, ...(git === undefined ? {} : { git }) };
@@ -433,7 +450,7 @@ export class ProjectRegistry {
     if (answer === undefined) return err({ code: 'not_found', message: `no project ${id}` });
     if (wrote) {
       this.deps.changed?.(id);
-      this.deps.moved?.(id);
+      await this.deps.moved?.(id, left, root);
     }
     return ok(answer);
   }
@@ -510,6 +527,7 @@ export class ProjectRegistry {
     if (isHomeOrAbove(named, home)) return err(homeRefusal(named));
     let root: string;
     let common: string;
+    let origin: Awaited<ReturnType<typeof describeRemoteVia>>;
     try {
       if (!(await folders.isDirectory(named))) return err(failure('That folder does not exist.'));
       if (!(await folders.mayName(named))) return err(failure('That folder is one Ferretry keeps for itself.'));
@@ -518,6 +536,11 @@ export class ProjectRegistry {
       if (found === undefined || !(await folders.isCheckout(root, found)))
         return err(failure(`${basename(root) || root} is not the top of a git repository.`));
       common = found;
+      // What the repository's origin names, read now so a push or a PR from it can be matched to the project later. An
+      // unreadable remote is no reason to refuse the folder: it is just a repository no remote matches.
+      const url = await folders.gitRemote(root).catch(() => undefined);
+      origin =
+        url === undefined ? undefined : await describeRemoteVia(url, onceEach(this.deps.hostOf ?? (async () => null)));
     } catch (error) {
       return err(refusal(error));
     }
@@ -553,15 +576,15 @@ export class ProjectRegistry {
         const holds =
           (!isHomeOrAbove(other.path, home) && overlaps(root, other.path)) ||
           (other.extraRepos ?? []).some(extra => overlaps(root, extra.path)) ||
-          commonDirectoriesOf(other).includes(common);
+          commonDirectoriesOf(other, home).includes(common);
         if (holds)
           refused = clashRefusal(`${name} already belongs to the project ${other.name}. Remove it there first.`, other);
       }
       if (refused !== undefined) return current;
       const next: ProjectInfo = {
         ...project,
-        extraRepos: [...own, { path: root, commonDirectory: common, addedAt: this.deps.clock.now() }].sort((a, b) =>
-          a.path < b.path ? -1 : a.path > b.path ? 1 : 0,
+        extraRepos: [...own, { path: root, commonDirectory: common, addedAt: this.deps.clock.now(), ...origin }].sort(
+          (a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0),
         ),
       };
       answer = next;

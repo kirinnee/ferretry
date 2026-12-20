@@ -152,7 +152,7 @@ describe('Jev acting as first responder', () => {
     const subject = harness({
       config: layers(false),
       fleet: [looping(NOW)],
-      state: { actions: [nudgedBefore] },
+      state: { actions: [nudgedBefore], susSeen: ['s1|sus_subprocess|cmd:pid:40'] },
       guard: [jev('stop', 0.99)],
     });
 
@@ -178,7 +178,12 @@ describe('Jev acting as first responder', () => {
 
   it('should leave a flag Jev is not sure of to the owner when investigations are off', async () => {
     // Arrange
-    const subject = harness({ config: layers(false), fleet: [stuck(NOW)], guard: [JEV_INVESTIGATE] });
+    const subject = harness({
+      config: layers(false),
+      fleet: [stuck(NOW)],
+      state: { susSeen: ['s1|sus_subprocess|cmd:pid:40'] },
+      guard: [JEV_INVESTIGATE],
+    });
 
     // Act
     await subject.service.run({ force: false });
@@ -214,7 +219,12 @@ describe('Jev acting as first responder', () => {
 
   it('should leave a failed Jev to the owner when investigations are off', async () => {
     // Arrange
-    const subject = harness({ config: layers(false), fleet: [stuck(NOW)], guard: [new Error('down')] });
+    const subject = harness({
+      config: layers(false),
+      fleet: [stuck(NOW)],
+      state: { susSeen: ['s1|sus_subprocess|cmd:pid:40'] },
+      guard: [new Error('down')],
+    });
 
     // Act
     await subject.service.run({ force: false });

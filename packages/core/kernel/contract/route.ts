@@ -67,6 +67,12 @@ export interface ScopedRoute extends RoutePattern {
   readonly privilegedOnly?: true;
   /** Served before the device has unlocked (first passkey, the unlock itself, the inventory read). */
   readonly unlockExempt?: true;
+  /**
+   * `'worker'`: a route ONLY a registered worker machine may call (its link). A worker session is admitted on a route
+   * declaring this and refused on every other; a route declaring this refuses every other caller, and asks no unlock (a
+   * worker holds no passkey). Absent = not a worker route, so a worker is refused: the gate fails closed.
+   */
+  readonly principal?: 'worker';
   /** Absent = ungoverned, not unguarded. */
   readonly capability?: CapabilityDemand;
   /** Ungoverned route with one governed act: the boundary derives `governance` for the handler. */
@@ -159,8 +165,8 @@ export interface ApiRoute<Standing extends object = CallStanding> extends RouteD
 export interface MemberRouteDescriptor extends RoutePattern {
   /** `key`: the member's key alone (join, unlock, passkeys in the 10-minute window, R606); `unlocked`: an unlocked member session. */
   readonly member: 'key' | 'unlocked';
-  /** Re-reads the member's grant for the catalog named in the path on every request (R617). */
-  readonly catalog?: 'path';
+  /** Re-reads the member's grant for the registry named in the path on every request (R617). */
+  readonly registry?: 'path';
   /** Member answers are no-store (R619). */
   readonly noStore: true;
   readonly audit: AuditDeclaration;
