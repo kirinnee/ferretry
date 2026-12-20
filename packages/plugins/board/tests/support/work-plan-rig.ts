@@ -27,6 +27,8 @@ export interface Rig {
     work: WorkConfig;
     live: Set<string>;
     roles: Map<string, number>;
+    /** How many of a task's round ferrets (the first ones) belong to a round that has CLOSED: they hold a place but fill no reservation. */
+    closed: Map<string, number>;
     spend: () => Promise<never> | undefined;
     /** The board's change counter now: the plan is read at it, and every commit (a test's own, a write's) bumps it. */
     revision: number;
@@ -53,6 +55,7 @@ export const rig = (
     work: WorkConfigSchema.parse(over.dispatching === true ? { dispatch: 'on', ...(work as object) } : work),
     live: new Set<string>(),
     roles: new Map<string, number>(),
+    closed: new Map<string, number>(),
     spend: (): Promise<never> | undefined => undefined,
     revision: 1,
     beforeWrite: undefined as (() => void) | undefined,
@@ -60,7 +63,12 @@ export const rig = (
   // `set.roles` says how many round ferrets a task runs: each is a distinct live ferret working that task in the rig's project
   const roundRows = (): RoundRole[] =>
     [...set.roles].flatMap(([task, count]) =>
-      Array.from({ length: count }, (_, each) => ({ task, ferret: `${task}-round-${each}`, project: PROJECT })),
+      Array.from({ length: count }, (_, each) => ({
+        task,
+        ferret: `${task}-round-${each}`,
+        project: PROJECT,
+        ...(each < (set.closed.get(task) ?? 0) ? { open: false } : {}),
+      })),
     );
   const roundFerrets = (): string[] => roundRows().map(row => row.ferret);
   const ports: PlannerPorts & Pick<DeadlineSweepPorts, 'candidates'> = {

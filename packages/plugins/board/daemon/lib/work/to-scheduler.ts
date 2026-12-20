@@ -272,7 +272,11 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       running.push({ card: task.id, as: leaf || holder.round ? 'helper' : 'lead', ferret: holder.ferret });
     // A run's reservation is keyed by the RUN: what it has not launched yet, whoever holds its task and whatever its shape.
     const weight = facts.startFerrets?.get(task.id);
-    if (weight !== undefined) rounds.push({ card: task.id, pending: Math.max(0, weight - holders.length) });
+    if (weight !== undefined)
+      rounds.push({
+        card: task.id,
+        pending: Math.max(0, weight - holders.filter(holder => holder.closed !== true).length),
+      });
     const topic = effectiveTopicOf(task, index);
     return {
       id: task.id,

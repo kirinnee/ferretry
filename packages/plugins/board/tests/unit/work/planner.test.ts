@@ -192,6 +192,25 @@ describe('one capacity rule keyed by the active runs (the helper, the builder or
     expect((await r.planner.preview()).plan?.stalled.map(each => each.card)).toEqual(['F2']);
   });
 
+  test('E6h item 1: a reviewer of a CLOSED round still holds its place but does not fill the next round’s reservation: another task never takes the places the next round will launch', async () => {
+    // cap 4: the make task F1 weighs 3 (helper + builder + 1 reviewer); the helper and ONE closed-round reviewer run, nothing of the open round yet
+    const r = rig(
+      [named('F1', { kind: 'make' }, { assignee: 'h-1' }), named('F2', { kind: 'find-out' })],
+      { capacity: { defaultProject: { maxRunning: 4 } } },
+      weighed({ F1: 3 }),
+    );
+    r.set.live.add('h-1');
+    r.set.roles.set('F1', 1);
+    r.set.closed.set('F1', 1);
+    // held: helper + the closed reviewer = 2; reserved for the next round: 3 - 1 (the helper alone) = 2; 4 of 4: F2 waits
+    const closed = await r.planner.preview();
+    expect(closed.plan?.assign).toEqual([]);
+    expect(closed.plan?.stalled.map(each => each.card)).toEqual(['F2']);
+    // the same reviewer in the OPEN round fills the reservation (helper + reviewer held = 2, 1 still to launch = 3 of 4): F2 starts
+    r.set.closed.clear();
+    expect((await r.planner.preview()).plan?.assign).toEqual([{ card: 'F2', to: 'helper' }]);
+  });
+
   test('nothing ready is no question, and no source at all is one ferret each', async () => {
     const seen: string[][] = [];
     await rig([named('F1', { kind: 'find-out' })], {}, weighed({}, seen)).planner.preview();
