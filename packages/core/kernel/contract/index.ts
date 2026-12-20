@@ -39,3 +39,4 @@ export * from './session.ts';
 export * from './snapshot.ts';
 export * from './socket.ts';
 export * from './sync.ts';
+export * from './sync-log.ts';

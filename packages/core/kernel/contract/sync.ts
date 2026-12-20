@@ -44,6 +44,13 @@ export interface SyncSnapshot {
   readonly more: boolean;
 }
 
+/**
+ * Who may follow any object: a person's paired device, the one rule of every source. A browser is always a paired device,
+ * and a session principal of any other kind, a ferret's or the Warden's token (which arrive with none) and the host's own
+ * CLI never follow. The grants and the lock are the socket's (`fleet.use`), asked again while the stream is open.
+ */
+export const deviceAudience = (request: ApiRequest): boolean => request.principal?.kind === 'device';
+
 export interface SyncSource {
   /** The id prefix this source serves: `ferret` serves `ferret:<anything>`. Lowercase letters, digits and `-`. */
   readonly kind: string;
@@ -73,7 +80,7 @@ export interface SyncSource {
 
 /**
  * Plugins and core pieces that own live state contribute their source here; the kernel serves them on `GET /v1/sync`.
- * NOT YET OFFERED in the kernel manifest: a hook nothing takes is an unwired seam (§7.9), so the offer lands in the
- * same change as its first taker (Ferrets' fleet rows). Until then the kernel reads an empty list and every object is gone.
+ * The kernel offers it and Ferrets (fleet rows, one ferret's status) and Asks (the agenda summary) take it. With no taker
+ * the kernel reads an empty list and every object is gone.
  */
 export const SyncObjects = defineHook('sync.objects', { mode: 'contribute', item: z.custom<SyncSource>() });

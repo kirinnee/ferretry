@@ -9,6 +9,7 @@ import {
   policyRef,
   RetentionConfigFile,
   SessionModes,
+  SyncObjects,
   WORK_PLUGINS,
 } from './contract/index.ts';
 import { MachineNameSchema } from './contract/kernel.ts';
@@ -310,9 +311,12 @@ export default definePlugin({
         guard: 'secrets',
       }),
       // Device Sync (CORE-44): the objects a device keeps a copy of, resumed by version. Each object is guarded by its source.
+      // `fleet.use`: an object here is a fleet row or an agenda count, and a device narrowed off `fleet.use` is refused those
+      // routes today, so it may not follow them. The unlock is asked as it is of every route.
       socket('GET /v1/sync', {
         minimum: 'authenticated',
         caller: 'any',
+        capability: FLEET_USE,
         audit: { skip: 'a live feed of changes records nothing' },
         guard: 'secrets',
       }),
@@ -336,6 +340,6 @@ export default definePlugin({
   },
   data: { publishes: [PluginsChanged, ConfigChanged], config: [PluginsConfig, HostConfigFile, RetentionConfigFile] },
   hooks: {
-    offers: [{ hook: Carriers }, { hook: SessionModes }, { hook: DoctorChecks }],
+    offers: [{ hook: Carriers }, { hook: SessionModes }, { hook: DoctorChecks }, { hook: SyncObjects }],
   },
 });
