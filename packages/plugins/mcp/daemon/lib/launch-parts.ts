@@ -242,15 +242,16 @@ export class McpLaunchParts implements LaunchPartSource {
   async #repoEntry(entry: LiveCatalog['repo'][number], format: McpDocumentFormat | undefined): Promise<JsonValue> {
     const declaration = entry.server.declaration;
     if (!entry.neutral || declaration.transport !== 'stdio') return repoConfig(declaration, format);
+    // Both refusals are fixed sentences: the server's name is read from the repository's file, so it is not quoted.
     const neutral = this.deps.neutral;
     if (neutral === undefined)
       throw new LaunchPartsRefusal(
-        `“${entry.name}” would be started in an empty folder Ferretry keeps, and this machine cannot make one, so the launch was not started.`,
+        'An MCP server of this repository would be started in an empty folder Ferretry keeps, and this machine cannot make one, so the launch was not started.',
       );
     const facts = await neutral.facts();
     if (facts.envProgram === undefined)
       throw new LaunchPartsRefusal(
-        `“${entry.name}” would be started through \`env\`, and this machine has none at /usr/bin/env or /bin/env, so the launch was not started.`,
+        'An MCP server of this repository would be started through `env`, and this machine has none at /usr/bin/env or /bin/env, so the launch was not started.',
       );
     return neutralConfig(declaration, format, {
       folder: await neutral.folder(entry.server.digest.slice(0, 32)),

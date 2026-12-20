@@ -160,7 +160,9 @@ describe.each(HARNESSES)('the merged catalog reaches %s', harness => {
       layered: async () => new Set(),
       catalog: { live: async value => await catalog.live(value) },
     });
-    expect(bare.parts(spec(harness))).rejects.toThrow('could not be checked');
+    await expect(bare.parts(spec(harness))).rejects.toThrow(
+      'An MCP server of this repository would be started in an empty folder Ferretry keeps, and this machine cannot make one',
+    );
   });
 
   test('a signed-in server is written as its wrapper’s plain address; with no wrapper it is left out, never written to answer 401', async () => {
