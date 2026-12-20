@@ -180,6 +180,12 @@ export const OUTSIDE_THE_KERNEL: readonly { readonly pkg: string; readonly folde
         "the Tail host's transcript reader: the Tail host is its own process (fyd tails, possibly on another machine), outside any kernel; it reads a harness transcript by position through the kernel's descriptor walk over its own harness homes, and watches the file with fs.watch",
     },
     {
+      pkg: 'kernel',
+      folder: 'worker-db/local.ts',
+      reason:
+        'the worker database of a hosted process with no worker thread or state port: it opens its one file and makes it private (0600) itself',
+    },
+    {
       pkg: 'connections',
       folder: 'daemon/adapters/webrtc/node-datachannel-engine.ts',
       reason: 'the WebRTC native engine (node-datachannel), loaded below the carrier rather than through a port',

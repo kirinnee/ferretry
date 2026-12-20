@@ -6,7 +6,10 @@ import { HOSTED_ENVIRONMENT, planLaunch } from '../../../host/hosted/lib/launch.
 import { HostedSupervisor } from '../../../host/hosted/lib/supervisor.ts';
 import { systemClock } from '../../../host/adapters/clock.ts';
 import { BUILD, INSTANCE, OWNER, TAILS } from '../../unit/hosted/rig.ts';
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
+import { TAILS_ROOTS_ENVIRONMENT, TAILS_STATE_ENVIRONMENT } from '../../../host/hosted/lib/mount.ts';
 import { EventEmitter } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { spawn } from 'node:child_process';
@@ -224,6 +227,7 @@ describe('the scope proof', () => {
 describe('`fyd tails`, started for real', () => {
   test('is welcomed, stays up, drains on a stop and exits without counting a crash', async () => {
     // Arrange
+    const folder = mkdtempSync(join(tmpdir(), 'fyd-tails-'));
     const supervisor = new HostedSupervisor({
       kind: TAILS,
       owner: OWNER,
@@ -239,7 +243,12 @@ describe('`fyd tails`, started for real', () => {
           product: 'ferretry',
           platform: 'linux',
           userManager: false,
-          environment: { PATH: process.env.PATH ?? '/usr/bin:/bin' },
+          // The state folder and harness homes the daemon names a hosted program.
+          environment: {
+            PATH: process.env.PATH ?? '/usr/bin:/bin',
+            [TAILS_STATE_ENVIRONMENT]: join(folder, 'tails'),
+            [TAILS_ROOTS_ENVIRONMENT]: '[]',
+          },
         }),
       declaration: () => ({}),
     });
@@ -248,6 +257,7 @@ describe('`fyd tails`, started for real', () => {
     await supervisor.start();
     await until('the Tail host says hello and is welcomed', () => supervisor.status().state === 'up');
     await supervisor.stop();
+    rmSync(folder, { recursive: true, force: true });
 
     // Assert
     const status = supervisor.status();

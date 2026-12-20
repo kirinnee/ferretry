@@ -3,6 +3,7 @@
  * start and hook order, hashes every contract (§9.6), and writes:
  *
  *   packages/core/kernel/src/generated/plugins.ts   daemon halves in start order + contract hashes
+ *   packages/core/kernel/src/generated/hosted.ts    the hosted programs (`<package>/tail/hosted.ts`) and every plugin's `tail` half (`<package>/tail/index.ts`)
  *   packages/core/kernel/src/generated/glossary.ts  every manifest's words
  *   packages/core/kernel/src/generated/instructions.ts  the text of every manifest instruction, for the kernel snapshot
  *   packages/core/kernel/src/generated/client-binary.ts  the client binary name (`bin` key of packages/cli/package.json)
@@ -50,6 +51,7 @@ import { clientHalfHash } from './lib/client-hashes.ts';
 import { factsOf } from '../../packages/cli/src/lib/facts.ts';
 import { harnessCommandWords } from './lib/harness-words.ts';
 import { readPendingApps } from './lib/pending-apps.ts';
+import { hostedRegistry } from './lib/hosted-registry.ts';
 import { THEME_PACKS_CSS, THEME_PACKS_TS, themePackFiles } from './lib/theme-packs.ts';
 import {
   HALVES,
@@ -64,6 +66,7 @@ import {
 
 export const GENERATED = {
   plugins: 'packages/core/kernel/src/generated/plugins.ts',
+  hosted: 'packages/core/kernel/src/generated/hosted.ts',
   glossary: 'packages/core/kernel/src/generated/glossary.ts',
   instructions: 'packages/core/kernel/src/generated/instructions.ts',
   clientBinary: 'packages/core/kernel/src/generated/client-binary.ts',
@@ -882,6 +885,7 @@ export function generateGlobal(model: Model): ReadonlyMap<string, string> {
       GENERATED.plugins,
       halfRegistry(model, GENERATED.plugins, 'daemon', 'DaemonImplementation', 'daemonImplementations'),
     ],
+    [GENERATED.hosted, hostedRegistry(model.ws, startOrder(model), join(model.ws.root, GENERATED.hosted), HEADER)],
     [GENERATED.glossary, glossary(model)],
     [GENERATED.instructions, instructionTexts(model)],
     [GENERATED.clientBinary, clientBinary(model)],
