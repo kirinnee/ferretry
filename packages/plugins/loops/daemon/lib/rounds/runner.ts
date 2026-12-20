@@ -1062,11 +1062,8 @@ export class RoundRunner {
       const history: DesignRound[] = [];
       for (const each of mine)
         history.push({ n: each.n, findings: each.headSha === null ? [] : await rounds.findings(run.task, each.n) });
-      const first = mine[0];
-      const base =
-        first === undefined
-          ? undefined
-          : (await ledger.starts(run.task, first.n)).find(intent => intent.slot === 'worker')?.baseSha;
+      const opened = (await ledger.starts(run.task, mine[0]?.n ?? round.n)).find(intent => intent.slot === 'worker');
+      const base = opened?.baseSha;
       const now = await this.ledgerOf(run, facts);
       const trigger = evaluateStepBack({ rounds: now.rounds.map(each => [...each.needs]), fired: false });
       return {

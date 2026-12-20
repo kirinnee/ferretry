@@ -368,3 +368,26 @@ describe('who may answer, and what the store keeps', () => {
     expect(await r.rounds.designs.of('F99', 1)).toBeUndefined();
   });
 });
+
+describe('a design answer out of turn', () => {
+  test('a design reviewer seated in a round that is not designing is refused with a conflict', async () => {
+    const r = await rig();
+    green(r, HEAD_A);
+    await toReviewing(r, HEAD_A, 1);
+    await r.rounds.addRole('seat-1', {
+      task: 'F12',
+      round: 1,
+      ferret: 'fy-designer',
+      role: 'design-reviewer',
+      lead: 'fy-lead',
+      startedAt: 1,
+    });
+    const status = await verbs(r)
+      .submitDesign({ kind: 'ferret', ferret: 'fy-designer' }, 'd-1', 'F12', DESIGN)
+      .then(
+        () => 0,
+        (error: unknown) => (error instanceof ApiError ? error.status : -1),
+      );
+    expect(status).toBe(409);
+  });
+});
