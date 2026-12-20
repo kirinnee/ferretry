@@ -2,6 +2,13 @@ import { describe, expect, test } from 'bun:test';
 import { encodeHostMessage, HostMessageSchema, LineSplitter, parseChildLine } from '../../daemon/lib/channel.ts';
 
 describe('the channel framing', () => {
+  test('a scope report is bounded bootstrap data, distinct from plugin readiness', () => {
+    expect(parseChildLine('{"t":"prepared","cgroup":"0::/user.slice/plugin.scope"}')).toEqual({
+      t: 'prepared',
+      cgroup: '0::/user.slice/plugin.scope',
+    });
+    expect(parseChildLine('{"t":"prepared","cgroup":""}')).toBeUndefined();
+  });
   test('lines are split across pushes and the unfinished one is held', () => {
     const splitter = new LineSplitter();
     expect(splitter.push('{"a":1}\n{"b"')).toEqual(['{"a":1}']);

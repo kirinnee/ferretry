@@ -14,5 +14,6 @@ export async function openNeeds(deps: {
     project: { id: need.project, name: names.get(need.project) ?? need.project },
     ...(need.ferret === undefined ? {} : { ferret: need.ferret }),
     at: need.at,
+    ...(need.update === undefined ? {} : { update: need.update }),
   }));
 }

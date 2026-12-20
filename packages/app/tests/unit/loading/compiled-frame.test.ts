@@ -355,3 +355,22 @@ test('a socket frame over one MiB is dropped before it reaches the daemon', () =
   expect(s.sockets[0]?.sent).toEqual(['fine']);
   s.close();
 });
+
+test('a hook host answer reaches the frame handler of its gate, and only while the gate is open', () => {
+  const answers: unknown[] = [];
+  const wall = new DaemonWall('one', {
+    request: async () => ({ status: 200, body: null }),
+    listen: () => () => undefined,
+  });
+  const gate = wall.open('notes', () => undefined, {
+    ...handlers,
+    onHookResult: (id, result) => answers.push([id, result]),
+  });
+  gate.receive({ kind: 'hook-result', id: 3, result: [{ kind: 'text', text: 'x' }] });
+  gate.receive({ kind: 'hook-result', id: -1, result: null });
+  const bare = wall.open('notes', () => undefined, handlers);
+  bare.receive({ kind: 'hook-result', id: 4, result: 1 });
+  gate.close();
+  gate.receive({ kind: 'hook-result', id: 5, result: 1 });
+  expect(answers).toEqual([[3, [{ kind: 'text', text: 'x' }]]]);
+});

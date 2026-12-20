@@ -470,7 +470,7 @@ describe('the unlock and the step-up', () => {
     w.enrol('phone');
     const { decision } = admit(w, fleetUse, { device: 'phone' });
     if (decision.outcome !== 'admitted') throw new Error('expected admitted');
-    for (const act of [STEP_UP_ACTS.addDevice, STEP_UP_ACTS.widenDevice, STEP_UP_ACTS.catalogInstall])
+    for (const act of [STEP_UP_ACTS.addDevice, STEP_UP_ACTS.widenDevice, STEP_UP_ACTS.registryInstall])
       expect(decision.standing.claimFreshStepUp?.(act)).toBe(false);
   });
 

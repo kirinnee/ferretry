@@ -7,6 +7,8 @@ import { definePlugin, route, settingsTab, verb } from '@ferretry/kernel/manifes
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import {
   TOOL_INSTALLS_CONFIG,
+  TOOLS_APPROVALS_STATE,
+  TOOLS_BUILDS_STATE,
   TOOLS_PACKAGES_STATE,
   CHANNEL_HOST,
   CHANNEL_RELEASE_HOST,
@@ -69,6 +71,43 @@ export default definePlugin({
         guard: {
           none: 'package names, versions, descriptions and licences from the public Nix channel; never a secret',
         },
+      }),
+      // What can be updated or undone, per project. It reads versions with Nix and the pinned list; nothing changes.
+      route('GET /v1/tools/updates', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: { none: 'tool names, project names and versions; never a secret value' },
+      }),
+      // The exact program an update would move to, resolved before anyone approves it (Nix fetches the revision).
+      route('GET /v1/tools/update-offer', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: { none: 'a tool name, versions, flake addresses and their hashes; never a secret value' },
+      }),
+      // A person's acts, per project: which program that project runs. A ferret asks instead (`fy tool need --update`).
+      route('POST /v1/tools/update', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: configure,
+        noStore: true,
+        audit: audit('fleet.configured:tool-update'),
+        guard: TEXT,
+        naturallyIdempotent: 'the revision is named in the request, so a repeat leaves the same file',
+      }),
+      route('POST /v1/tools/undo', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: configure,
+        noStore: true,
+        audit: audit('fleet.configured:tool-undo'),
+        guard: TEXT,
+        naturallyIdempotent: 'one update is remembered, so a repeat finds nothing to undo and changes nothing',
       }),
       // The requests the owner has not answered, for the Tools page. Answering one stays on the ask itself.
       route('GET /v1/tools/needs', {
@@ -193,6 +232,25 @@ export default definePlugin({
         args: [{ name: 'tool', help: 'the name of a tool already added on this machine' }],
         options: [
           { flag: '--why <reason>', help: 'one line: why this ferret needs it', required: true },
+          { flag: '--update', help: 'ask for the newer version of a tool this project already has' },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
+      verb('tool update', {
+        summary: 'see what a newer version of a project’s tool would change, and update to it (a person)',
+        args: [{ name: 'tool', help: 'the tool’s name' }],
+        options: [
+          { flag: '--project <project>', help: 'the project, when more than one has this tool' },
+          { flag: '--to <revision>', help: 'update to the revision shown; without it, nothing changes' },
+          { flag: '--seen <mark>', help: 'the mark printed beside that revision: what you read is what you approve' },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
+      verb('tool undo', {
+        summary: 'go back to the version a project’s tool ran before its last update',
+        args: [{ name: 'tool', help: 'the tool’s name' }],
+        options: [
+          { flag: '--project <project>', help: 'the project, when more than one has this tool' },
           { flag: '--json', help: 'print the answer as JSON' },
         ],
       }),
@@ -251,7 +309,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE, TOOLS_SEARCH_STATE],
+    state: [TOOLS_PACKAGES_STATE, TOOLS_SKILLS_STATE, TOOLS_SEARCH_STATE, TOOLS_BUILDS_STATE, TOOLS_APPROVALS_STATE],
     config: [TOOL_INSTALLS_CONFIG],
   },
 
@@ -268,7 +326,8 @@ export default definePlugin({
     // The Nix channel: its revision and package list (TL-1), read once per pin.
     network: [CHANNEL_HOST, CHANNEL_RELEASE_HOST],
     // `nix` builds a tool's pinned flake; the program of a run is allowed only while it runs (`tool-programs`).
-    spawn: ['nix', { resolver: 'tool-programs' }],
+    // test checks the declared executable with fixed -f/-x arguments; Nix itself registers the chosen GC root.
+    spawn: ['nix', 'test', { resolver: 'tool-programs' }],
     secrets: [],
   },
 });
