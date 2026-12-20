@@ -182,6 +182,11 @@ describe('a card’s facts', () => {
     should(factsFromHistory([created, depended(2, daemon)]).claimWaits).eql([{ id: 'F2' }]);
     should(factsFromHistory([created, depended(2, daemon), depended(3, daemon)]).claimWaits).eql([{ id: 'F2' }]);
     should(factsFromHistory([created, depended(2, lead)]).claimWaits).eql([]);
+    // The wait a spec stands for (`stack-after`, kept by the daemon) is a block, never a claim-time wait.
+    should(factsFromHistory([created, depended(2, daemon, { until: 'stack-after' })]).claimWaits).eql([]);
+    should(
+      factsFromHistory([created, depended(2, daemon), depended(3, daemon, { until: 'stack-after' })]).claimWaits,
+    ).eql([]);
     should(factsFromHistory([created, depended(2, daemon), depended(3, lead)]).claimWaits).eql([]);
     should(
       factsFromHistory([created, depended(2, daemon, { override: { by: 'owner', reason: 'ok', at: T2 } })]).claimWaits,
