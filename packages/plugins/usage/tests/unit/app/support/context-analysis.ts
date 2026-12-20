@@ -1,14 +1,16 @@
 /** An invented pack's Context answer, shaped like the daemon's: three ferrets, a compaction, a model switch, a TTL gap. */
+import type { FerretId } from '@ferretry/core-ferrets/contract';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { type ContextAnalysis, ContextAnalysisSchema } from '../../../../contract/index.ts';
 
 const START = Date.UTC(2026, 11, 20, 9, 0, 0);
 const at = (minutes: number): string => new Date(START + minutes * 60_000).toISOString();
 const est = (tokens: number) => ({ tokens, estimated: true as const });
 
-export const IDS = { mara: 'f-mara', tobi: 'f-tobi', ines: 'f-ines' } as const;
+export const IDS = { mara: ferretId('f-mara'), tobi: ferretId('f-tobi'), ines: ferretId('f-ines') } as const;
 
 const turn = (
-  ferret: string,
+  ferret: FerretId,
   n: number,
   minutes: number,
   patch: Partial<ContextAnalysis['turns'][number]> = {},

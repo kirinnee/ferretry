@@ -10,7 +10,7 @@ import { isActionsRowSlotProps } from '@ferretry/core-ferrets/contract';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { useEffect } from 'react';
 
-export const OPEN_CONTEXT_ROW_ID = 'open-context';
+const OPEN_CONTEXT_ROW_ID = 'open-context';
 /** The id the manifest declares for the Context view on `ferret.side`. */
 export const CONTEXT_PANEL_ID = 'context';
 

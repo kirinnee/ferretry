@@ -66,7 +66,7 @@ export interface TurnDraft {
   toolCalls: number;
 }
 
-export interface Totals {
+interface Totals {
   calls: number;
   turns: number;
   inCache: number;
@@ -84,14 +84,14 @@ export interface ToolTotals {
 }
 
 /** The sources of the context at its next call, in bytes' worth of estimated tokens; the rest of the context is the fixed load. */
-export interface Buckets {
+interface Buckets {
   fileReads: number;
   toolResults: number;
   messages: number;
 }
 
 /** What a tool call said about itself, kept until its result arrives. */
-export interface PendingCall {
+interface PendingCall {
   readonly tool: string;
   readonly label: string;
 }

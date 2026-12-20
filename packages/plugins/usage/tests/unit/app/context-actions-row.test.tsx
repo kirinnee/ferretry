@@ -2,16 +2,18 @@ import { describe, expect, it } from 'bun:test';
 import { FerretWorkspaceActionsProvider } from '@ferretry/app';
 import { mount } from '@ferretry/app/testing';
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
+import type { PanelProps } from '@ferretry/kernel/manifest';
 import { ContextActionsRow, CONTEXT_PANEL_ID } from '../../../app/features/context/context-actions-row.tsx';
 
-const slot = (offered: (ActionsRowOffer | null)[]) => ({
-  ferret: 'f1',
-  name: 'mara',
-  canControl: true,
-  offer: (_id: string, row: ActionsRowOffer | null) => {
-    offered.push(row);
-  },
-});
+const slot = (offered: (ActionsRowOffer | null)[]): PanelProps =>
+  ({
+    ferret: 'f1',
+    name: 'mara',
+    canControl: true,
+    offer: (_id: string, row: ActionsRowOffer | null) => {
+      offered.push(row);
+    },
+  }) as unknown as PanelProps;
 
 const inWorkspace = (ferret: string, shows: boolean, shown: string[], offered: (ActionsRowOffer | null)[]) => (
   <FerretWorkspaceActionsProvider

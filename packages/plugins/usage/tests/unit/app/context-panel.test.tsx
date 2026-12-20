@@ -15,13 +15,13 @@ import {
 } from '../../../app/features/context/format.ts';
 import { DaemonCallError } from '../../../app/shell.ts';
 import { contextAnalysis, IDS } from './support/context-analysis.ts';
-import { fakeClient, refusingClient } from './support/client.ts';
+import { fakeClient, type RecordedCall, refusingClient } from './support/client.ts';
 
 const ROUTE = 'GET /v1/ferrets/:ferretId/context';
 const NOW = Date.UTC(2026, 11, 20, 9, 0, 0) + 192 * 60_000;
 const text = (container: HTMLElement): string => container.textContent ?? '';
 
-const open = async (answer: unknown, scope: 'pack' | 'self' = 'pack') => {
+const open = async (answer: (call: RecordedCall) => unknown, scope: 'pack' | 'self' = 'pack') => {
   const client = fakeClient({ [ROUTE]: answer });
   const view = await mount(<ContextPanel client={client} subject={IDS.mara} initialScope={scope} now={() => NOW} />);
   return { client, view };
