@@ -16,7 +16,7 @@ export interface MailboxResume {
   readonly request: TypedSend;
   readonly words: { readonly text: string; readonly fromName?: string };
   readonly carry: { readonly block: string; readonly notices: readonly string[] };
-  beforeBytes(shape: SendSettlement): Promise<void>;
+  beforeBytes(shape: Pick<SendSettlement, 'path' | 'matchText' | 'turn'>): Promise<void>;
 }
 
 /** Reuses today's transport for exactly one never-typed public row; it grants no force or new acceptance. */
@@ -61,11 +61,15 @@ export class MailboxResumes {
           const marked = await this.deps.ledger.settle(ferret, sendId, {
             ...shape,
             untyped: undefined,
-            fate: 'accepted',
             attemptAt: this.deps.clock.now(),
             deadlineAt: undefined,
           });
-          if (marked === undefined || marked.untyped === true)
+          if (
+            marked === undefined ||
+            marked.untyped === true ||
+            marked.owner === 'tail' ||
+            (marked.fate !== 'accepted' && marked.fate !== 'queued')
+          )
             throw new Error('the first delivery could not be marked');
           claimed = true;
         },
