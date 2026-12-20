@@ -3,6 +3,7 @@ import type { ChannelKind } from './send.ts';
 import type { Translator } from './translator.ts';
 
 export * from './channel.ts';
+export * from './control-wire.ts';
 export * from './delivery.ts';
 export * from './feed.ts';
 export * from './link.ts';

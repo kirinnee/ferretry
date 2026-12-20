@@ -15,10 +15,13 @@ import {
   credentialCodexProvider,
   credentialHalves,
   credentialHarnesses,
+  credentialEnvironments,
   credentialVariables,
   hasHalves,
 } from './halves.ts';
 import { type HarnessKind, harnessKey, harnessKind, isKind } from './harness.ts';
+import { copilotHalfIssues } from './copilot-half.ts';
+import { opencodeHalfIssues } from './opencode-half.ts';
 
 export type Credential = Omit<LoginFile, 'harness'> & { readonly harness: HarnessKind };
 
@@ -31,7 +34,16 @@ export function credentialOf(file: LoginFile): Credential {
 export function credentialIssues(credential: Credential): readonly string[] {
   const issues: string[] = [];
   if (credential.store !== 'environment') {
-    for (const field of ['env', 'preset', 'cloudCredential', 'codexProvider', 'claude', 'codex'] as const) {
+    for (const field of [
+      'env',
+      'preset',
+      'cloudCredential',
+      'codexProvider',
+      'claude',
+      'codex',
+      'copilot',
+      'opencode',
+    ] as const) {
       if (credential[field] === undefined) continue;
       issues.push(
         `"${field}" belongs only to a login with store: environment — this one is store: ${credential.store}`,
@@ -57,9 +69,21 @@ export function credentialIssues(credential: Credential): readonly string[] {
       `"codexProvider" points Codex at a model provider — this login is for ${harnessName(harnessKey(credential.harness))}`,
     );
   }
+  if (credential.copilot !== undefined) {
+    if (credential.copilot.codexProvider !== undefined)
+      issues.push('"codexProvider" points Codex at a model provider — it goes in "codex:", not "copilot:"');
+    issues.push(...copilotHalfIssues(credential.copilot.env));
+  }
+  if (credential.opencode !== undefined) {
+    if (credential.opencode.codexProvider !== undefined)
+      issues.push('"codexProvider" points Codex at a model provider — it goes in "codex:", not "opencode:"');
+    issues.push(...opencodeHalfIssues(credential.opencode.env));
+  }
+  // Any half's variable authenticates it: a tool half (Copilot, OpenCode) counts as much as a CLI half.
   const all = credentialVariables(credential);
+  const sets = credentialEnvironments(credential);
   if (
-    Object.keys(all).length === 0 &&
+    !sets.some(env => Object.keys(env).length > 0) &&
     credentialCodexProvider(credential) === undefined &&
     credential.cloudCredential === undefined
   ) {
