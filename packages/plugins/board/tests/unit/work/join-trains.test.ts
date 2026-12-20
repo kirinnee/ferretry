@@ -78,6 +78,25 @@ describe('join projections through the published W3 rules', () => {
       { unit: 'unit-F3', before: null, after: 'train-1' },
     ]);
   });
+  test('should keep a local wait when a remote task has the same number', async () => {
+    // Arrange
+    const source = [
+      task('F1', ['a'], {
+        dependsOn: [
+          { task: { id: 'F3', machineId: 'elsewhere' }, until: 'stack-after' },
+          { task: { id: 'F3' }, until: 'shipped' },
+        ],
+      }),
+      task('F3', ['b'], { projectId: OTHER_PROJECT }),
+    ];
+    // Act
+    const report = await read(source).read('F3');
+    // Assert
+    expect(report.trains).toEqual([
+      { unit: 'unit-F1', before: null, after: 'train-2' },
+      { unit: 'unit-F3', before: null, after: 'train-1' },
+    ]);
+  });
   test('should project an empty graph as no train', () => {
     // Act + Assert
     expect([...joinTrainsOf([]).positions([], [], [])]).toEqual([]);
