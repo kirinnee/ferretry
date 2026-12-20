@@ -133,6 +133,7 @@ test('a: the store forgets its values and echo bodies the moment the held store 
   expect(JSON.stringify(store.get('a:1'))).not.toContain('secret-value');
   expect(store.get('a:1')).toMatchObject({ status: 'loading', value: undefined, version: undefined });
   expect(JSON.stringify(store.echo.entries())).not.toContain('secret-body');
+  transport.last.open();
   expect(sent(transport.last).at(-1)).toEqual({ t: 'sync-subscribe', objects: [{ id: 'a:1', from: 'none' }] });
 });
 
@@ -162,7 +163,7 @@ test('b: a rollback the server made explicit is written; a smaller number alone 
   await cache.commit('d1', [held('a:1', 7)], []);
   await cache.commit('d1', [held('a:1', 3)], []);
   expect((await cache.load('d1'))[0]?.version.seq).toBe(7);
-  await cache.commit('d1', [{ ...held('a:1', 3), rollback: true }], []);
+  await cache.commit('d1', [{ ...held('a:1', 3), rollbackFrom: v(7) }], []);
   expect((await cache.load('d1'))[0]?.version.seq).toBe(3);
 });
 

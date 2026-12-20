@@ -1,4 +1,10 @@
-import type { SocketListeners, TransportSocket } from '../client/transport.ts';
+import { KERNEL_REFUSALS } from '@ferretry/kernel/contract';
+import {
+  DaemonCallError,
+  DEVICE_REFUSED_CODE,
+  type SocketListeners,
+  type TransportSocket,
+} from '../client/transport.ts';
 
 /** What the keeper dials with: the session transport's `socket` (any object that opens a stream by path). */
 export interface SyncTransport {
@@ -24,14 +30,6 @@ export const WAKE_PROBE_MS = 5000;
 
 /** Close codes that mean "this daemon will not have you": never retried by the clock, only by a person or a wake. */
 const REFUSALS: ReadonlySet<number> = new Set([1008, 4401, 4403]);
-
-/**
- * A structured refusal that no retry changes: the daemon has no such stream (an older daemon: 404, 405) or will not have
- * this device on it (403, a grant that does not hold `fleet.use`). It is waited on like a close code of {@link REFUSALS}:
- * dialled again only by a wake or a person, never by the clock. Any other refusal (a 401 that is not an unlock, a 408, 429
- * or a server fault) keeps the backoff, which is how a credential that comes back or a daemon that restarts is found again.
- */
-const refusesFor = (status: number): boolean => status === 403 || status === 404 || status === 405;
 
 /** `locked`: the machine wants its unlock (a structured `401 unlock_required` on the stream): no clock redials it. */
 export type LinkState = 'stopped' | 'connecting' | 'open' | 'waiting' | 'refused' | 'locked';
@@ -125,8 +123,14 @@ export class LinkKeeper {
   /** Hand one frame to an open link. `false` means the link is not open and the frame was dropped. */
   send(text: string): boolean {
     if (this.#state !== 'open' || this.#socket === undefined) return false;
-    this.#socket.send(text);
-    return true;
+    const generation = this.#generation;
+    try {
+      this.#socket.send(text);
+      return generation === this.#generation;
+    } catch (error) {
+      if (generation === this.#generation) this.#failed(error);
+      return false;
+    }
   }
 
   /**
@@ -159,11 +163,17 @@ export class LinkKeeper {
     this.#state = 'connecting';
     const generation = ++this.#generation;
     const current = (): boolean => generation === this.#generation;
-    this.#socket = this.deps.transport.socket(SYNC_PATH, {
+    let openedEarly = false;
+    const opened = (): void => {
+      this.#state = 'open';
+      this.deps.onOpen();
+    };
+    const listeners: SocketListeners = {
       onOpen: () => {
         if (!current()) return;
-        this.#state = 'open';
-        this.deps.onOpen();
+        // A constructor may call back before returning its handle. Subscribing must wait until send can use it.
+        if (this.#socket === undefined) openedEarly = true;
+        else opened();
       },
       onFrame: frame => {
         if (!current()) return;
@@ -173,18 +183,47 @@ export class LinkKeeper {
       },
       onClose: (reason, code, refusal) => {
         if (!current()) return;
-        if (refusal !== undefined && this.deps.isUnlockRefusal?.(refusal) === true) {
-          this.#teardown();
-          this.#state = 'locked';
-          this.deps.onDown(reason, true);
-          return;
-        }
-        this.#lost(
-          reason,
-          (code !== undefined && REFUSALS.has(code)) || (refusal !== undefined && refusesFor(refusal.status)),
-        );
+        this.#closed(reason, code, refusal);
       },
-    });
+    };
+    try {
+      const socket = this.deps.transport.socket(SYNC_PATH, listeners);
+      if (!current()) {
+        try {
+          socket.close(1000, 'leaving');
+        } catch {
+          /* An already lost handle has no state left to change. */
+        }
+        return;
+      }
+      this.#socket = socket;
+      if (openedEarly) opened();
+    } catch (error) {
+      if (current()) this.#failed(error);
+    }
+  }
+
+  #failed(error: unknown): void {
+    if (error instanceof DaemonCallError) {
+      const code =
+        error.code === DEVICE_REFUSED_CODE || error.code === KERNEL_REFUSALS.pluginPaused.code ? 1008 : undefined;
+      this.#closed(error.message, code, { status: error.status, body: error.body });
+    } else {
+      this.#lost(error instanceof Error ? error.message : 'the sync socket is unavailable', false);
+    }
+  }
+
+  #closed(reason: string, code?: number, refusal?: { readonly status: number; readonly body: unknown }): void {
+    if (refusal !== undefined && this.deps.isUnlockRefusal?.(refusal) === true) {
+      this.#teardown();
+      this.#state = 'locked';
+      this.deps.onDown(reason, true);
+      return;
+    }
+    this.#lost(
+      reason,
+      (code !== undefined && REFUSALS.has(code)) || (refusal !== undefined && [403, 404, 405].includes(refusal.status)),
+    );
   }
 
   /** The link is gone (closed under us, silent after a wake, or refused): tell the store once, then wait or stop trying. */
@@ -192,7 +231,7 @@ export class LinkKeeper {
     this.#teardown();
     this.#state = refused ? 'refused' : 'waiting';
     this.deps.onDown(reason, refused);
-    if (refused) return;
+    if (this.#state !== 'waiting') return;
     const delay = retryDelay(this.#attempt, this.deps.random);
     this.#attempt += 1;
     this.#cancelRetry = this.deps.timers.after(delay, () => {
@@ -210,6 +249,10 @@ export class LinkKeeper {
     this.#cancelProbe = undefined;
     const socket = this.#socket;
     this.#socket = undefined;
-    socket?.close(1000, 'leaving');
+    try {
+      socket?.close(1000, 'leaving');
+    } catch {
+      /* Teardown already invalidated every callback of this socket. */
+    }
   }
 }
