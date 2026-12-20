@@ -372,7 +372,8 @@ function openMemberClientOver(
       }
       if (!response.ok) {
         const error = await errorOf(response);
-        if (keyGone(error)) throw new MemberRefusedError();
+        // This response was carried INSIDE the verified session, unlike a socket's 4403 close.
+        if (keyGone(error)) throw new MemberRefusedError(true);
         throw error;
       }
       if (response.status === 204) return schema.parse(undefined);

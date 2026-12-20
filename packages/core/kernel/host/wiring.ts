@@ -1,4 +1,6 @@
 import type { Manifest } from '../manifest/types.ts';
+import { httpsWebIO } from './public-web/adapters/https.ts';
+import { publicWeb } from './public-web/lib/get.ts';
 import { systemClock } from './adapters/clock.ts';
 import { nodeFs } from './adapters/node-fs.ts';
 import { homedir, hostname } from 'node:os';
@@ -252,6 +254,7 @@ export function realAdapters(
       transcriptRoots: harnessTranscriptRoots(homedir(), home),
     }),
     fetch: globalFetch(),
+    publicWeb: publicWeb(httpsWebIO(clock)),
     workers: bunWorkers(),
     websocket: bunWebSockets(),
     hostname: () => hostname(),

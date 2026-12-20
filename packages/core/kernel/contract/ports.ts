@@ -33,3 +33,4 @@ export * from './ports/timings.ts';
 export * from './ports/update-host.ts';
 export * from './ports/websocket.ts';
 export * from './ports/workers.ts';
+export * from './ports/public-web.ts';

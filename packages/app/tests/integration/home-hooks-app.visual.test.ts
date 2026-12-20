@@ -4,7 +4,7 @@
  * for an overlay in every corner at 100 000 x 100 000 px and for a layout. 390 and 1280, light and dark.
  *
  *   - however large it asks, an overlay is clamped, drawn only inside the main page area (never over the drawer, the
- *     machine picker, the Settings entry or the top strip), and carries the app's own "From plugin evil" line and Hide;
+ *     machine picker, the Settings entry or the top strip), and carries the app's own line (the plugin's name first, then "from plugin" when there is room) and Hide;
  *   - every protected control answers a real tap (hit-tested at its centre, then clicked): the machine picker opens its
  *     menu, the Settings entry goes to Settings (where no overlay is drawn), "Use normal layout" puts the normal page back;
  *   - ONLY the home machine adds an overlay or a layout: with "lap" as home, "ws" (whose plugin asks) adds neither; and
@@ -168,7 +168,10 @@ describe('P3 in the real shell: a hostile plugin cannot cover the app', () => {
             expect(box.y, 'the top strip is never covered').toBeGreaterThanOrEqual(main.y + strip - 1);
         const lines = await tab.$$eval('[data-overlay-attribution]', els => els.map(el => el.textContent ?? ''));
         expect(lines).toHaveLength(3);
-        for (const line of lines) expect(line).toContain('From plugin evil');
+        for (const line of lines) expect(line).toContain('evil');
+        // The plugin's name is what is shown and is never the part that is cut off.
+        const cut = await tab.$$eval('[data-overlay-plugin]', els => els.map(el => el.scrollWidth > el.clientWidth));
+        expect(cut, 'no overlay name is truncated').toEqual([false, false, false]);
 
         await openMenuIfPhone(tab, variant);
         expect(await tapLandsOn(tab, '[data-daemon-picker]'), 'the machine picker is not covered').toBe(true);

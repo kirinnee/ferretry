@@ -1,11 +1,17 @@
 import { ApiError, type RouteHandler, type MemberRouteHandler } from '@ferretry/kernel/contract';
+import { buildGitHubRoutes } from './features/share/index.ts';
 import { implementDaemon, type DaemonHalf } from '@ferretry/kernel/manifest';
 import { auditKind } from '@ferretry/core-gate/contract';
 import { milliseconds } from '@ferretry/std';
 import { createHash } from './adapters/share-code-hasher.ts';
 import manifest from '../manifest.ts';
-import { RegistryChanged, RegistryInstallSummarySchema, RegistryParts } from '../contract/index.ts';
-import { RegistryLinkKeys, RegistryInstallPrefs } from '../contract/storage.ts';
+import {
+  RegistryChanged,
+  RegistryFindSources,
+  RegistryInstallSummarySchema,
+  RegistryParts,
+} from '../contract/index.ts';
+import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState } from '../contract/storage.ts';
 import { RegistryConfigFile, MEMBER_UNLOCK_DAYS } from '../contract/config.ts';
 import {
   documentStore,
@@ -17,6 +23,10 @@ import {
   installsDamage,
 } from './adapters/state.ts';
 import { itemProviders } from './adapters/items.ts';
+import { FIND_INDEX_WORKER_URL, findIndexClient } from './adapters/find/index-client.ts';
+import { RegistryFindService } from './lib/find/service.ts';
+import { findInstalledFacts, findOwnLists } from './lib/find/own-lists.ts';
+import { registryFindRoutes } from './lib/routes/registry-find.ts';
 import { APP_ORIGIN, DIRECTORY_ORIGIN, connectionFacts, type RegistryKernel } from './adapters/host-facts.ts';
 import { toBase64Url } from './lib/relay-wire/index.ts';
 import { WebCryptoSessionCrypto } from './adapters/web-crypto.ts';
@@ -60,6 +70,8 @@ import type { DocumentDamage } from './adapters/state.ts';
 
 /** Composition moved from today's daemon/bin/fyd.ts registry block; all IO is through declared ports. */
 export default implementDaemon(manifest, {
+  // Find's index thread: `fyd --check` starts and stops it, so a binary that did not carry it is seen at once.
+  workers: { 'find-index': FIND_INDEX_WORKER_URL },
   build(ctx) {
     const kernel = ctx.kernel as RegistryKernel;
     const now = () => kernel.clock.nowMs();
@@ -71,8 +83,12 @@ export default implementDaemon(manifest, {
       if (declared === undefined) throw new TypeError(`Registries did not declare ${name}.`);
       return declared;
     };
-    const changed = (change: 'registry' | 'share' | 'member' | 'link' | 'install') =>
+    /** Set once Find is built below: it reads registries and installs again after either changes. */
+    let findChanged = (): void => undefined;
+    const changed = (change: 'registry' | 'share' | 'member' | 'link' | 'install') => {
+      if (change === 'registry' || change === 'install') findChanged();
       kernel.events.publish(RegistryChanged, { change });
+    };
     // read-scoped: none — declared typed state stores are composed here; no file or secret text is displayed.
     function store<T>(
       name: string,
@@ -208,6 +224,10 @@ export default implementDaemon(manifest, {
       documents: registryDocuments,
       blobs: blobStore(kernel.state, file('blobs')),
       skillTree: providers.tree,
+      parts: kind => {
+        const provider = ctx.hooks.provider(RegistryParts, kind);
+        return provider === 'unavailable' ? undefined : provider;
+      },
       skills: providers.skills,
       mcp: providers.mcp,
       identity,
@@ -278,7 +298,39 @@ export default implementDaemon(manifest, {
       () => !kernel.lifecycle.stopping(),
     );
     approvedReaders.wire();
+    const findAfter = (ms: number, run: () => void) => kernel.clock.after(milliseconds(ms), run);
+    const findIndex = findIndexClient({
+      workers: kernel.workers,
+      clock: kernel.clock,
+      remove: async () => await kernel.state.remove(RegistryFindIndexState),
+      rebuild: () => void find.rebuilt().catch(() => undefined),
+    });
+    const find = new RegistryFindService({
+      index: findIndex,
+      own: async () =>
+        await findOwnLists({ registries: async () => await registries.list(), installs: () => installs.list() }),
+      installed: async () => findInstalledFacts(await installs.list()),
+      // A list whose plugin is off provides nothing, so its rows go.
+      lists: () =>
+        [...ctx.hooks.providers(RegistryFindSources)].map(([id, list]) => ({
+          id,
+          source: `hook:${id}`,
+          name: list.name,
+          type: 'public' as const,
+          ...(list.active === undefined ? {} : { active: () => list.active?.() ?? true }),
+          page: async (cursor: string | undefined, signal: AbortSignal) => await list.page(cursor, signal),
+        })),
+      now,
+      after: findAfter,
+    });
+    findChanged = () => find.changed();
+    kernel.lifecycle.onStop(async () => {
+      await find.close();
+      await findIndex.close();
+    });
     const main = [
+      ...buildGitHubRoutes(kernel),
+      ...registryFindRoutes(find),
       ...sharedRegistryRoutes({ registries }),
       ...registryMemberRoutes({ members }),
       ...registryLinkRoutes({ links }),
@@ -370,6 +422,23 @@ export default implementDaemon(manifest, {
       kernel.jobs.add({ id: `${id}-boot`, schedule: { onceAfterStart: true }, run });
       kernel.jobs.add({ id, schedule: { every: milliseconds(every) }, run });
     }
+    // Find's lists: read at boot and then hourly. A search never waits for this.
+    kernel.jobs.add({
+      id: 'registries-find-boot',
+      schedule: { onceAfterStart: true },
+      lane: 'worker',
+      run: async signal => find.start(signal),
+    });
+    kernel.jobs.add({
+      id: 'registries-find',
+      schedule: { every: milliseconds(60 * 60_000) },
+      run: async signal => find.start(signal),
+    });
+    kernel.jobs.add({
+      id: 'registries-find-sources',
+      schedule: { every: milliseconds(60_000) },
+      run: async signal => find.start(signal, true),
+    });
     // `network: [{ resolver: 'link-store' }]`: the stores a link may reach, asked at each fetch with nothing about it.
     const linkStoreNetwork = (): readonly string[] => {
       const setting = kernel.config.file(RegistryConfigFile)?.linkStore;
