@@ -132,7 +132,3 @@ export function judgeCommand(
   if (detail !== undefined) return refused(allowed ? 'described' : refusalKindOf(text));
   return allowed ? { safe: true } : refused(refusalKindOf(text));
 }
-
-/** A verdict from any decider, held to the same rule: no Yes without a transcript command. */
-export const requireTrusted = (judgement: CommandJudgement, provenance: CommandProvenance): CommandJudgement =>
-  judgement.safe && provenance !== 'transcript' ? refused('untrusted') : judgement;

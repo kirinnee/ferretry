@@ -30,11 +30,6 @@ export const DecisionApiFileSchema = z.strictObject({
   enabled: z.boolean().optional(),
   /** The model the decision API asks. */
   model: ModelName.optional(),
-  /**
-   * The smart model: the one that may answer a command prompt YES. Pressing Yes is risky, so the decision API alone never does;
-   * unset, no model approves a command the fixed rules do not (design: how-it-works "Who decides"). Naming one is held for the owner.
-   */
-  smartModel: ModelName.optional(),
   /** The cheap model a watch's model filter asks (`decideCheap`). Unset: there is no cheap model and `decideCheap` answers nothing. */
   cheapModel: ModelName.optional(),
   /**
@@ -59,7 +54,6 @@ export interface DecisionApiSettings {
   readonly endpoint: string;
   readonly model: string;
   readonly cheapModel: string | undefined;
-  readonly smartModel: string | undefined;
   readonly handoffConfidence: number;
   readonly timeoutMs: number;
   readonly callsPerHour: number;
@@ -72,7 +66,6 @@ export const effectiveDecisionApi = (file: DecisionApiFile | undefined, jevKeyNa
   endpoint: file?.endpoint ?? DEFAULT_DECISION_ENDPOINT,
   model: file?.model ?? DEFAULT_DECISION_MODEL,
   cheapModel: file?.cheapModel,
-  smartModel: file?.smartModel,
   handoffConfidence: file?.handoffConfidence ?? DEFAULT_DECISION_HANDOFF,
   timeoutMs: file?.timeoutMs ?? DEFAULT_DECISION_TIMEOUT_MS,
   callsPerHour: file?.callsPerHour ?? DEFAULT_DECISION_CALLS_PER_HOUR,
@@ -94,8 +87,6 @@ export function decisionApiLoosens(
   if (!was.enabled && now.enabled) out.push('the decision API may spend the Jev key');
   if (now.endpoint !== was.endpoint) out.push('the decision API is aimed at another address');
   if (now.model !== was.model || now.cheapModel !== was.cheapModel) out.push('the decision API asks another model');
-  if (now.smartModel !== undefined && now.smartModel !== was.smartModel)
-    out.push('a smart model may answer Yes on a command prompt');
   if (now.handoffConfidence < was.handoffConfidence) out.push('the decision API answers at a lower confidence');
   if (now.callsPerHour > was.callsPerHour) out.push('more decision API asks an hour are allowed');
   return out;

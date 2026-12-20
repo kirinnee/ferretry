@@ -64,7 +64,6 @@ import {
   judgeCommand,
   type RefusalKind,
   refusalNudge,
-  requireTrusted,
 } from './command-judge.ts';
 import type { ClearFrame } from './dialog-clear.ts';
 import type { WatchedDialog } from './dialog-watch.ts';
@@ -109,23 +108,23 @@ export interface CommandPromptRead {
   readonly firstKind?: string | undefined;
 }
 
-/** What a later decider is asked (the ferret's task rides along for deciders that read it). */
+/** A refusal: the only verdict a later decider may give. */
+type RefusedJudgement = Extract<CommandJudgement, { readonly safe: false }>;
+
+/** What a later decider is asked: the command only (the ferret's free task text is never sent out). */
 export interface CommandPromptInput {
   readonly sessionId: string;
   readonly command: string;
-  readonly task?: string | undefined;
 }
 
 export interface CommandPromptPorts {
   /** The recorded prompt of a ferret, or `undefined` when it cannot be read. */
   read(sessionId: string): Promise<CommandPromptRead | undefined>;
-  /** The ferret's task, for the deciders that read it. */
-  task?(sessionId: string): Promise<string | undefined>;
   /**
-   * A decision API or smart model, asked only when the rules have no opinion. `undefined`: no opinion either. A verdict may say
-   * who made it (`by`), which Activity then shows; one that does not is the fixed rules' (`auto`).
+   * The decision API, asked only when the rules have no opinion. It may only REFUSE (`undefined`: no opinion, the rules' refusal
+   * stands); a `safe` answer is never read as a Yes. A refusal says who made it (`by`), which Activity then shows.
    */
-  later?(input: CommandPromptInput): Promise<(CommandJudgement & { readonly by?: 'jev' | 'llm' }) | undefined>;
+  later?(input: CommandPromptInput): Promise<(RefusedJudgement & { readonly by?: 'jev' }) | undefined>;
   frame(sessionId: string): Promise<ClearFrame | undefined>;
   /** Presses one key only if `stillOn` accepts the pane read immediately before it; `false` when nothing was pressed. */
   key(sessionId: string, key: FormKey, stillOn: (frame: ClearFrame) => boolean): Promise<boolean>;
@@ -150,7 +149,7 @@ export interface CommandPromptPorts {
     outcome: 'done' | 'failed',
     detail: string,
     /** Who decided: absent is the fixed rules (`auto`). */
-    by?: 'jev' | 'llm',
+    by?: 'jev',
   ): void;
   record(type: string, data: Readonly<Record<string, string>>): void;
 }
@@ -419,7 +418,7 @@ export class WardenCommandPrompts {
       }
       if (verdict === 'wait') return toldBefore ? this.stillTold(sessionId, episode, next) : mine;
     }
-    const judged = await this.judge(sessionId, read, await this.ports.task?.(sessionId));
+    const judged = await this.judge(sessionId, read);
     // The owner's prompt that is not judged safe is theirs: never an Esc, never a hint.
     if (driven && !judged.safe) return this.theOwners(sessionId, episode, next);
     const answered = await this.answer(watched, read, judged, episode, next, driven);
@@ -454,30 +453,27 @@ export class WardenCommandPrompts {
     return (await this.ports.screenState?.(sessionId).catch(() => undefined)) ?? 'unknown';
   }
 
-  private async judge(
-    sessionId: string,
-    read: CommandPromptRead,
-    task: string | undefined,
-  ): Promise<CommandJudgement & { readonly by?: 'jev' | 'llm' }> {
+  private async judge(sessionId: string, read: CommandPromptRead): Promise<CommandJudgement & { readonly by?: 'jev' }> {
     const ruled = judgeCommand(read.command, read.detail, read.provenance);
     // A command with a byte outside plain printable ASCII is never put to a later decider: it judged text it cannot see whole.
     if (ruled.safe || ruled.kind !== 'other' || read.command === undefined || !isPlainCommand(read.command))
       return ruled;
-    const later = await this.ports.later?.({ sessionId, command: read.command, task });
-    return later === undefined ? ruled : requireTrusted(later, read.provenance);
+    const later = await this.ports.later?.({ sessionId, command: read.command });
+    // A later decider can only refuse: whatever it says, "safe" is not a Yes (and a port that returned one is ignored).
+    return later === undefined || later.safe ? ruled : later;
   }
 
   /** Press for the verdict, and say so. The prompt is forgotten once it is gone; kept as `failed` while it stays. */
   private async answer(
     watched: WatchedDialog,
     read: CommandPromptRead,
-    verdict: CommandJudgement & { readonly by?: 'jev' | 'llm' },
+    verdict: CommandJudgement & { readonly by?: 'jev' },
     episode: string,
     next: Record<string, readonly string[]>,
     driven: boolean,
   ): Promise<{ readonly tell: boolean; readonly pressed: number }> {
     const { sessionId } = watched;
-    let judged: CommandJudgement & { readonly by?: 'jev' | 'llm' } = verdict;
+    let judged: CommandJudgement & { readonly by?: 'jev' } = verdict;
     let result = await this.press(sessionId, read, judged.safe, driven);
     // A command the rules judged safe, on a frame that fails only the Yes checks (a rule or a `Bash command` line in the
     // scrollback, a tall command): left alone it would be parked on in silence every look until Claude's timer refuses it.
@@ -509,7 +505,7 @@ export class WardenCommandPrompts {
       action,
       'done',
       judged.safe
-        ? `Pressed Yes on a command prompt: ${judged.by === undefined ? 'a plain read-only command' : 'the smart model judged it safe'}.`
+        ? 'Pressed Yes on a command prompt: a plain read-only command.'
         : `Declined a command prompt (${judged.kind}) and told the ferret how to send it again.`,
       judged.by,
     );

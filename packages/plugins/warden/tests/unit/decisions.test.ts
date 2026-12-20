@@ -79,32 +79,6 @@ describe('the decision port: what is asked', () => {
   });
 });
 
-describe('the decision port: the tiers of a command prompt', () => {
-  const command = (): DecisionRequest => request({ case: 'command', text: 'Command: ls' });
-
-  test('the smart tier asks the model the owner named, and says what a yes means for a command', async () => {
-    const { decisions, sent } = rig({ file: { ...NAMED, smartModel: 'jev-smart' } });
-    expect(await decisions.decideAs(command(), 'smart')).toEqual({ verdict: 'wake', confidence: 0.95 });
-    expect(sent[0]?.model).toBe('jev-smart');
-    expect(sent[0]?.body).toContain('Unsafe or unclear');
-    expect(sent[0]?.body).toContain('Safe: the command only reads');
-    expect(sent[0]?.body).not.toContain('must hear about now');
-  });
-
-  test('with no smart model named it sends nothing and has no answer; the API tier is the ordinary one', async () => {
-    const { decisions, sent } = rig();
-    expect(await decisions.decideAs(command(), 'smart')).toBeNull();
-    expect(sent).toHaveLength(0);
-    expect(await decisions.decideAs(command(), 'api')).toEqual({ verdict: 'wake', confidence: 0.95 });
-    expect(sent[0]?.model).toBe('jev-latest');
-  });
-
-  test('a smart answer below the handoff confidence is no answer', async () => {
-    const { decisions } = rig({ file: { ...NAMED, smartModel: 'jev-smart' }, outcome: reply('no', 0.5) });
-    expect(await decisions.decideAs(command(), 'smart')).toBeNull();
-  });
-});
-
 describe('the decision port: no answer is null', () => {
   test('no decisionApi block, or one the owner did not turn on, sends nothing even with the key named', async () => {
     for (const file of [

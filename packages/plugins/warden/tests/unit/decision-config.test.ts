@@ -25,7 +25,6 @@ describe('decisionApi in warden.yaml', () => {
       endpoint: 'https://api.typesafe.ai/v1/systemone',
       model: 'jev-latest',
       cheapModel: undefined,
-      smartModel: undefined,
       handoffConfidence: 0.8,
       timeoutMs: 3000,
       callsPerHour: 60,
@@ -81,12 +80,6 @@ describe('what loosens', () => {
     expect(decisionApiLoosens({ ...named, handoffConfidence: 0.9 }, { ...named, handoffConfidence: 0.85 })).toEqual([
       'the decision API answers at a lower confidence',
     ]);
-    expect(decisionApiLoosens(named, { ...named, smartModel: 'big' })).toEqual([
-      'a smart model may answer Yes on a command prompt',
-    ]);
-    expect(decisionApiLoosens({ ...named, smartModel: 'big' }, { ...named, smartModel: 'bigger' })).toEqual([
-      'a smart model may answer Yes on a command prompt',
-    ]);
     expect(decisionApiLoosens(named, { ...named, callsPerHour: 61 })).toEqual([
       'more decision API asks an hour are allowed',
     ]);
@@ -98,8 +91,6 @@ describe('what loosens', () => {
       [],
     );
     expect(decisionApiLoosens(undefined, undefined)).toEqual([]);
-    expect(decisionApiLoosens({ ...named, smartModel: 'big' }, named)).toEqual([]);
-    expect(decisionApiLoosens({ ...named, smartModel: 'big' }, { ...named, smartModel: 'big' })).toEqual([]);
   });
 
   test('the warden’s own loosening list carries them', () => {

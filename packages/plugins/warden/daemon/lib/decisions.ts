@@ -38,12 +38,9 @@ const MEANINGS: Readonly<Record<DecisionRequest['case'], { readonly yes: string;
   },
   command: {
     yes: 'Unsafe or unclear: the command could delete, overwrite, send, install or run other code, or it reads a secret.',
-    no: 'Safe: the command only reads plain files or state inside the ferret’s own folder and changes nothing.',
+    no: 'Not clearly unsafe: the command only reads plain files or state inside the ferret’s own folder and changes nothing.',
   },
 };
-
-/** Which decider asked: the decision API (a fast, cheap model) or the smart model (the one that may say Yes). */
-export type DecisionTier = 'api' | 'smart';
 
 /** An hour's allowance, counted over a sliding hour. Its state is its own and its clock is handed in. */
 export class CallBudget {
@@ -101,18 +98,8 @@ export class WardenDecisions implements DecisionApi {
   constructor(private readonly deps: DecisionDeps) {}
 
   async decide(request: DecisionRequest): Promise<DecisionAnswer | null> {
-    return await this.decideAs(request, 'api');
-  }
-
-  /**
-   * One tier's answer, handed on (`null`) below the confidence the owner set. The smart tier has no model unless the owner named
-   * one, and then asks nothing at all.
-   */
-  async decideAs(request: DecisionRequest, tier: DecisionTier): Promise<DecisionAnswer | null> {
     const settings = this.settings();
-    const model = tier === 'api' ? settings.model : settings.smartModel;
-    if (model === undefined) return null;
-    const answer = await this.ask(request, settings, model);
+    const answer = await this.ask(request, settings, settings.model);
     return answer !== null && answer.confidence >= settings.handoffConfidence ? answer : null;
   }
 

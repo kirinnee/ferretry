@@ -130,8 +130,8 @@ export interface WardenHost {
   readonly runtimes?: () => RuntimesApi | undefined;
   /** Board, when it is on: read at each sweep, never during build. */
   readonly board: () => BoardApi | undefined;
-  /** The Warden's own decision API and smart model, asked only for a command prompt the fixed rules have no opinion on. Absent: rules only. */
-  readonly decisions?: Pick<WardenDecisions, 'decideAs'>;
+  /** The Warden's own decision API, asked only for a command prompt the fixed rules have no opinion on; it may only refuse. Absent: rules only. */
+  readonly decisions?: Pick<WardenDecisions, 'decide'>;
   /** Terminals, when it is on: the liveness look at each ferret's own pane. Off, the liveness checks do not run. */
   readonly terminals?: () => TerminalsApi | undefined;
   /** Browsers, when it is on: it closes the browsers left under a ferret's pane. Off, that check does not run. */
@@ -782,19 +782,11 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     nowMs,
     fingerprint: episodeFingerprint(kernel.state),
     memory: new StateMachineMembers(kernel.state, COMMAND_PROMPT_REF),
-    // The ferret's task is its focus card's title, when the board is on and has one: a title, never the brief.
-    task: async sessionId =>
-      (
-        await host
-          .board()
-          ?.focusOf(sessionId as FerretId)
-          .catch(() => undefined)
-      )?.card.title,
     ...(decisions === undefined
       ? {}
       : {
           later: async (input: CommandPromptInput) =>
-            await decideCommand({ ask: async (request, tier) => await decisions.decideAs(request, tier) }, input),
+            await decideCommand({ ask: async request => await decisions.decide(request) }, input),
         }),
     acted: (sessionId, action, outcome, detail, by) => {
       acted(sessionId, action, outcome);

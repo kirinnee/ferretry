@@ -2,25 +2,23 @@ import { describe, expect, test } from 'bun:test';
 import type { DecisionAnswer, DecisionRequest } from '../../contract/index.ts';
 import {
   type CommandDecidePorts,
+  commandForm,
   commandRequest,
   decideCommand,
   REFUSAL_HINTS,
-  TASK_SHOWN_LIMIT,
 } from '../../daemon/lib/index.ts';
-import type { DecisionTier } from '../../daemon/lib/decisions.ts';
 
-/** Who decides a command the rules left open: the API may only say no; only the smart model may say yes; nobody means no opinion. */
+/** Who decides a command the rules left open: the API may only refuse; nothing is ever a Yes; and only a bounded form leaves. */
 
 type Reply = DecisionAnswer | null | Error;
 const wake: DecisionAnswer = { verdict: 'wake', confidence: 0.95 };
 const quiet: DecisionAnswer = { verdict: 'quiet', confidence: 0.95 };
 
-function rig(replies: { api: Reply; smart: Reply }) {
-  const asked: { tier: DecisionTier; request: DecisionRequest }[] = [];
+function rig(reply: Reply) {
+  const asked: DecisionRequest[] = [];
   const ports: CommandDecidePorts = {
-    ask: async (request, tier) => {
-      asked.push({ tier, request });
-      const reply = replies[tier];
+    ask: async request => {
+      asked.push(request);
       if (reply instanceof Error) throw reply;
       return reply;
     },
@@ -28,78 +26,63 @@ function rig(replies: { api: Reply; smart: Reply }) {
   return { ports, asked };
 }
 
-describe('the question every tier is asked', () => {
-  test('is the command and the task, with a kind and counts as facts and "yes" meaning NOT safe', () => {
-    const request = commandRequest({ command: 'cargo test', task: ' run the tests ' });
-    expect(request.case).toBe('command');
-    expect(request.text).toBe('Command: cargo test\nTask: run the tests');
-    expect(request.context.facts).toEqual({ kind: 'shell', commandLength: 10, taskKnown: true });
-    expect(request.context.question).toContain('unsafe or unclear');
+describe('what leaves the machine: a bounded form built here', () => {
+  test('keeps the program, plain flags and plain relative paths', () => {
+    expect(commandForm('cargo test --release -p core src/lib.rs')).toBe('cargo test --release -p core src/lib.rs');
+    expect(commandForm('  ls   -la  ')).toBe('ls -la');
   });
 
-  test('has no task line when the task is unknown or blank, and clips a long task', () => {
-    expect(commandRequest({ command: 'x' }).text).toBe('Command: x');
-    expect(commandRequest({ command: 'x', task: '   ' }).context.facts).toMatchObject({ taskKnown: false });
-    expect(commandRequest({ command: 'x', task: 'a'.repeat(TASK_SHOWN_LIMIT + 50) }).text).toHaveLength(
-      'Command: x\nTask: '.length + TASK_SHOWN_LIMIT,
+  test('hides a credential the vault does not know, however it is spelled', () => {
+    const token = 'ghp_aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jK5';
+    expect(commandForm(`curl -H Authorization:${token} https://x.test`)).not.toContain(token);
+    expect(commandForm(`deploy --token ${token}`)).toBe('deploy <arg> <arg>');
+    expect(commandForm(`API_KEY=${token} run`)).toBe('<arg>=<arg> run');
+    expect(commandForm('cat .env')).toBe('cat <arg>');
+    expect(commandForm('cat ~/.ssh/id_rsa')).toBe('cat <arg>');
+    expect(commandForm('run --password hunter2')).toBe('run <arg> <arg>');
+  });
+
+  test('hides what cannot be classified: quotes, substitutions, urls, long blobs and absolute paths', () => {
+    expect(commandForm('echo "a b" $(whoami) `id` https://u:p@h.test /etc/hosts')).toBe(
+      'echo <arg> <arg> <arg> <arg> <arg> <arg>',
     );
+    expect(commandForm(`run ${'a'.repeat(41)}`)).toBe('run <arg>');
+  });
+
+  test('keeps at most 24 words', () => {
+    expect(commandForm(Array.from({ length: 40 }, (_, at) => `w${String(at)}`).join(' ')).split(' ')).toHaveLength(24);
   });
 });
 
-describe('the order of deciders', () => {
-  test('the API saying NO refuses by itself, as jev, and the smart model is never asked', async () => {
-    const { ports, asked } = rig({ api: wake, smart: quiet });
+describe('the question', () => {
+  test('carries the form, never the raw command, and says how many words were hidden', () => {
+    const request = commandRequest({ command: 'deploy --token ghp_aB3dE5gH7jK9mN1pQ3sT5vW7yZ9bD1fH3jK5' });
+    expect(request.case).toBe('command');
+    expect(request.text).toBe('Command: deploy <arg> <arg>');
+    expect(request.text).not.toContain('ghp_');
+    expect(request.context.facts).toEqual({ kind: 'shell', words: 3, hidden: 2 });
+    expect(request.context.question).toContain('unsafe or unclear');
+  });
+});
+
+describe('the decision', () => {
+  test('the API saying NO refuses, as jev', async () => {
+    const { ports, asked } = rig(wake);
     expect(await decideCommand(ports, { command: 'frobnicate' })).toEqual({
       safe: false,
       kind: 'other',
       hint: REFUSAL_HINTS.other,
       by: 'jev',
     });
-    expect(asked.map(each => each.tier)).toEqual(['api']);
+    expect(asked).toHaveLength(1);
   });
 
-  test('the API saying SAFE is not enough for a Yes: the smart model decides, and its yes is by llm', async () => {
-    const { ports, asked } = rig({ api: quiet, smart: quiet });
-    expect(await decideCommand(ports, { command: 'frobnicate' })).toEqual({ safe: true, by: 'llm' });
-    expect(asked.map(each => each.tier)).toEqual(['api', 'smart']);
-    expect(asked[0]?.request).toEqual(asked[1]?.request);
+  test('the API saying SAFE is no opinion, never a Yes: the rules refuse', async () => {
+    expect(await decideCommand(rig(quiet).ports, { command: 'frobnicate' })).toBeUndefined();
   });
 
-  test('the smart model saying NO refuses, as llm', async () => {
-    const { ports } = rig({ api: quiet, smart: wake });
-    expect(await decideCommand(ports, { command: 'frobnicate' })).toMatchObject({
-      safe: false,
-      kind: 'other',
-      by: 'llm',
-    });
-  });
-
-  test('an API with no answer hands on to the smart model', async () => {
-    const { ports, asked } = rig({ api: null, smart: quiet });
-    expect(await decideCommand(ports, { command: 'frobnicate' })).toEqual({ safe: true, by: 'llm' });
-    expect(asked.map(each => each.tier)).toEqual(['api', 'smart']);
-  });
-});
-
-describe('nobody answered is no opinion, never a yes', () => {
-  test('no API answer and no smart answer leaves the rules to stand', async () => {
-    const { ports } = rig({ api: null, smart: null });
-    expect(await decideCommand(ports, { command: 'frobnicate' })).toBeUndefined();
-  });
-
-  test('an API that only said safe, and a smart model that said nothing, is no yes', async () => {
-    const { ports } = rig({ api: quiet, smart: null });
-    expect(await decideCommand(ports, { command: 'frobnicate' })).toBeUndefined();
-  });
-
-  test('a port that throws is no answer: the API failing hands on, the smart model failing is no opinion', async () => {
-    expect(await decideCommand(rig({ api: new Error('down'), smart: quiet }).ports, { command: 'x' })).toEqual({
-      safe: true,
-      by: 'llm',
-    });
-    expect(await decideCommand(rig({ api: quiet, smart: new Error('down') }).ports, { command: 'x' })).toBeUndefined();
-    expect(
-      await decideCommand(rig({ api: new Error('a'), smart: new Error('b') }).ports, { command: 'x' }),
-    ).toBeUndefined();
+  test('no answer, or a port that throws, is no opinion', async () => {
+    expect(await decideCommand(rig(null).ports, { command: 'x' })).toBeUndefined();
+    expect(await decideCommand(rig(new Error('down')).ports, { command: 'x' })).toBeUndefined();
   });
 });

@@ -835,13 +835,13 @@ describe('a counting-down prompt is one episode', () => {
 });
 
 describe('the later deciders', () => {
-  it('are asked only where the rules have no opinion, with the ferret’s task', async () => {
+  it('are asked only where the rules have no opinion, and their "safe" is never a Yes', async () => {
     const asked: CommandPromptInput[] = [];
-    const yes: CommandJudgement = { safe: true };
+    // A port that wrongly says safe (the type does not allow it): ignored, the rules' refusal stands.
+    const yes = { safe: true } as never;
     const run = stand(
       { command: 'cargo test' },
       {
-        task: async () => 'run the unit tests',
         later: async input => {
           asked.push(input);
           return yes;
@@ -849,8 +849,9 @@ describe('the later deciders', () => {
       },
     );
     await run.prompts.handle([watched()]);
-    should(asked).eql([{ sessionId: 's1', command: 'cargo test', task: 'run the unit tests' }]);
-    should(run.pressed).eql(['Enter']);
+    should(asked).eql([{ sessionId: 's1', command: 'cargo test' }]);
+    should(run.pressed).eql(['Escape']);
+    should(run.acts.map(act => act.action)).eql(['refuse_command']);
   });
 
   it('keep the rules’ refusal when they have none either, and are never asked about a delete or a safe command', async () => {
@@ -872,21 +873,7 @@ describe('the later deciders', () => {
 });
 
 describe('Activity says who decided', () => {
-  const later = (verdict: CommandJudgement & { by?: 'jev' | 'llm' }) => async () => verdict;
-
-  it('lists a Yes by the smart model as llm, with its own words', async () => {
-    const run = stand({ command: 'cargo test' }, { later: later({ safe: true, by: 'llm' }) });
-    await run.prompts.handle([watched()]);
-    should(run.pressed).eql(['Enter']);
-    should(run.acts).eql([
-      {
-        action: 'approve_command',
-        outcome: 'done',
-        detail: 'Pressed Yes on a command prompt: the smart model judged it safe.',
-        by: 'llm',
-      },
-    ]);
-  });
+  const later = (verdict: { safe: false; kind: 'other'; hint: string; by: 'jev' }) => async () => verdict;
 
   it('lists a refusal by the decision API as jev', async () => {
     const run = stand(
@@ -898,14 +885,13 @@ describe('Activity says who decided', () => {
     should(run.acts[0]).containEql({ action: 'refuse_command', outcome: 'done', by: 'jev' });
   });
 
-  it('lists a failed key by whoever decided, and never lets a model Yes through on a pane command', async () => {
-    const stuck = stand({ command: 'cargo test', stuck: true }, { later: later({ safe: true, by: 'llm' }) });
+  it('lists a failed refusal key by whoever decided', async () => {
+    const stuck = stand(
+      { command: 'frobnicate', stuck: true },
+      { later: later({ safe: false, kind: 'other', hint: 'x', by: 'jev' }) },
+    );
     await stuck.prompts.handle([watched()]);
-    should(stuck.acts[0]).containEql({ outcome: 'failed', by: 'llm' });
-    const pane = stand({ command: 'frobnicate', provenance: 'pane' }, { later: later({ safe: true, by: 'llm' }) });
-    await pane.prompts.handle([watched()]);
-    should(pane.pressed).eql(['Escape']);
-    should(pane.acts[0]).containEql({ action: 'refuse_command' });
+    should(stuck.acts[0]).containEql({ outcome: 'failed', by: 'jev' });
   });
 });
 
@@ -1332,15 +1318,13 @@ describe('Yes needs a command from the transcript: a command read off the pane i
     should(run.nudges[0]?.text).match(/safe delete/u);
   });
 
-  it('holds a later decider to the same rule: its Yes on a pane command is a refusal', async () => {
-    const later = async (): Promise<CommandJudgement | undefined> => ({ safe: true });
-    const pane = stand({ command: 'cargo test', provenance: 'pane' }, { later });
-    await pane.prompts.handle([watched()]);
-    should(pane.pressed).eql(['Escape']);
-    should(pane.nudges[0]?.text).match(/can't approve this one yet/u);
-    const transcript = stand({ command: 'cargo test', provenance: 'transcript' }, { later });
-    await transcript.prompts.handle([watched()]);
-    should(transcript.pressed).eql(['Enter']);
+  it('never lets a later decider press Yes, on the transcript or the pane', async () => {
+    const later = async () => ({ safe: true }) as never;
+    for (const provenance of ['pane', 'transcript'] as const) {
+      const run = stand({ command: 'cargo test', provenance }, { later });
+      await run.prompts.handle([watched()]);
+      should(run.pressed).not.containEql('Enter');
+    }
   });
 });
 
@@ -1382,9 +1366,9 @@ describe('the transcript command is judged as RAW bytes: only printable ASCII, n
 
   it('never asks a later decider about a command that holds a byte outside plain ASCII', async () => {
     let asked = 0;
-    const later = async (): Promise<CommandJudgement | undefined> => {
+    const later = async (): Promise<undefined> => {
       asked += 1;
-      return { safe: true };
+      return undefined;
     };
     const run = stand({ command: 'cargo test\r', paneCommand: 'cargo test', provenance: 'transcript' }, { later });
     await run.prompts.handle([watched()]);
