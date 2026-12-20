@@ -1,11 +1,11 @@
 /**
  * What waits on the owner in one project is COUNTED by the daemon from the board's indexed lane counts and Asks' list of
  * the owner's asks, never by walking pages (review rounds 2 and 3 of PJ-4). Real store on a real worker for the tasks and
- * their counts; Asks, the ask-to-task links and the ferret stamps are fakes that count how often they are read.
+ * their counts; Asks, the ask-to-task links and the ferrets' projects are fakes that count how often they are read.
  */
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { type BoardProjectId, type Task, type TaskId } from '../../../contract/index.ts';
+import type { BoardProjectId, Task, TaskId } from '../../../contract/index.ts';
 import { FindReader } from '../../../daemon/find/index.ts';
 import {
   BoardService,
@@ -45,10 +45,11 @@ const open = async (options: {
   /** `false`: the read of the asks' links was incomplete. */
   readonly linksComplete?: boolean;
   readonly owner?: readonly OwnerRow[];
-  /** Per ferret: the project it was stamped onto; a ferret not named is unstamped. */
-  readonly stamped?: Readonly<Record<string, string>>;
+  /** Per ferret: the project it works in; a ferret not named is in none. */
+  readonly works?: Readonly<Record<string, string>>;
   readonly counts?: Readonly<Record<string, number>>;
   readonly asksFail?: boolean;
+  readonly revision?: () => string;
 }) => {
   const rig = await boardDbRig();
   rigs.push(rig);
@@ -70,7 +71,7 @@ const open = async (options: {
     laneSetOf: async id => (await service.laneSetsFor([id])).get(id) ?? null,
     viewsOf: async tasks => await views.viewsOf(tasks),
   });
-  const reads = { asks: 0, stamps: 0, linkReads: 0, taskReads: 0, lanePages: 0, counts: 0 };
+  const reads = { asks: 0, ferrets: 0, linkReads: 0, taskReads: 0, lanePages: 0, counts: 0 };
   const source: OwnerAsksSource = {
     rows: async () => {
       reads.asks += 1;
@@ -85,9 +86,10 @@ const open = async (options: {
         };
       });
     },
-    stampedProject: async ferret => {
-      reads.stamps += 1;
-      return options.stamped?.[ferret];
+    projectsRevision: async () => options.revision?.() ?? 'r1',
+    projectsOf: async ferrets => {
+      reads.ferrets += ferrets.length;
+      return new Map(ferrets.map(ferret => [ferret, options.works?.[ferret] ?? 'unfiled']));
     },
   };
   const owners = new OwnerAsksByProject(source);
@@ -194,7 +196,7 @@ describe('the tasks that wait on the owner in a project', () => {
     const { reader } = await open({
       tasks: waiting(3),
       owner: [{ id: 'A1', from: 'f1' }],
-      stamped: { f1: none },
+      works: { f1: none },
     });
 
     // Act
@@ -210,7 +212,7 @@ describe('the tasks that wait on the owner in a project', () => {
     const { reader, reads } = await open({
       tasks: waiting(1),
       owner: [{ id: 'A4', from: 'f1' }],
-      stamped: { f1: PROJECT },
+      works: { f1: PROJECT },
     });
 
     // Act
@@ -233,7 +235,7 @@ describe('the owner’s asks in a project', () => {
         { id: 'A3', from: 'elsewhere' },
         { id: 'A1', from: 'f1' },
       ],
-      stamped: { f1: PROJECT, f2: PROJECT, elsewhere: OTHER_PROJECT },
+      works: { f1: PROJECT, f2: PROJECT, elsewhere: OTHER_PROJECT },
     });
 
     // Act
@@ -243,14 +245,14 @@ describe('the owner’s asks in a project', () => {
     should(needs.asks).eql({ count: 2 });
   });
 
-  it('should count an ask raised by one ferret about another once for each project, and an unstamped ferret’s ask for none', async () => {
+  it('should count an ask raised by one ferret about another once for each project, and the ask of a ferret in no project for none', async () => {
     // Arrange
     const { reader } = await open({
       owner: [
         { id: 'A1', from: 'f1', about: 'f2' },
         { id: 'A2', from: 'ghost' },
       ],
-      stamped: { f1: PROJECT, f2: OTHER_PROJECT },
+      works: { f1: PROJECT, f2: OTHER_PROJECT },
     });
 
     // Act / Assert
@@ -270,7 +272,7 @@ describe('the owner’s asks in a project', () => {
         { id: 'A1', from: 'f1' },
         { id: 'A2', from: 'f1' },
       ],
-      stamped: { f1: PROJECT },
+      works: { f1: PROJECT },
     });
 
     // Act
@@ -291,7 +293,7 @@ describe('the owner’s asks in a project', () => {
       tasks: [proving],
       links: { A1: ['F9'] },
       owner: [{ id: 'A1', from: 'f1' }],
-      stamped: { f1: PROJECT },
+      works: { f1: PROJECT },
     });
 
     // Act
@@ -308,7 +310,7 @@ describe('the owner’s asks in a project', () => {
       tasks: [boardTask({ id: 'F1' as TaskId, laneId: 'todo' })],
       links: { A1: ['F1'] },
       owner: [{ id: 'A1', from: 'f1' }],
-      stamped: { f1: PROJECT },
+      works: { f1: PROJECT },
     });
 
     // Act
@@ -324,7 +326,7 @@ describe('the owner’s asks in a project', () => {
       tasks: waiting(1),
       linksComplete: false,
       owner: [{ id: 'A1', from: 'f1' }],
-      stamped: { f1: PROJECT },
+      works: { f1: PROJECT },
     });
 
     // Act / Assert
@@ -338,7 +340,7 @@ describe('the owner’s asks in a project', () => {
     const { reader, reads } = await open({
       asksFail: true,
       owner: [{ id: 'A1', from: 'f1' }],
-      stamped: { f1: PROJECT },
+      works: { f1: PROJECT },
     });
 
     // Act
@@ -354,8 +356,9 @@ describe('the owner’s asks in a project', () => {
     // Arrange: 2,000 asks over 100 ferrets in 3 projects
     const projects = [PROJECT, OTHER_PROJECT, '33333333-3333-4333-8333-333333333333'];
     const owner = Array.from({ length: 2000 }, (_, n) => ({ id: `A${n + 1}`, from: `f${n % 100}` }));
-    const stamped = Object.fromEntries(Array.from({ length: 100 }, (_, n) => [`f${n}`, projects[n % 3] as string]));
-    const { reader, owners, reads } = await open({ owner, stamped });
+    const works = Object.fromEntries(Array.from({ length: 100 }, (_, n) => [`f${n}`, projects[n % 3] as string]));
+    let revision = 'r1';
+    const { reader, owners, reads } = await open({ owner, works, revision: () => revision });
 
     // Act: every project, twice (two callers)
     const answers = [];
@@ -365,7 +368,7 @@ describe('the owner’s asks in a project', () => {
     // Assert: 100 ferrets over 3 projects, 2,000 asks: every ask is on exactly one project
     should(answers.slice(0, 3).reduce((sum, each) => sum + (each.asks?.count ?? 0), 0)).equal(2000);
     should(reads.asks).equal(1);
-    should(reads.stamps).equal(100);
+    should(reads.ferrets).equal(100);
     // No task is looked up for asks that no task carries; each project reads its links once a call.
     should(reads.taskReads).equal(0);
     should(reads.linkReads).equal(6);
@@ -373,5 +376,9 @@ describe('the owner’s asks in a project', () => {
     owners.invalidate();
     await reader.read(project(PROJECT), true);
     should(reads.asks).equal(2);
+    // So does a change of the project list: an ask is never left filed under a project that moved or went away.
+    revision = 'r2';
+    await reader.read(project(PROJECT), true);
+    should(reads.ferrets).equal(300);
   });
 });

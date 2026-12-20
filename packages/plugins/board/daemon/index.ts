@@ -234,7 +234,7 @@ export default implementDaemon(manifest, {
       store: world.store,
       find: world.find,
       asks: ctx.needs.asks,
-      facts: world.ferretFacts,
+      laneFacts: world.laneFacts,
       links: world.askLinks,
       nowMs: () => kernel.clock.nowMs(),
     });

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
+import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeProjects } from '@ferretry/plugin-projects/contract/testing';
 import { as, boot } from './harness.ts';
 
@@ -27,6 +28,24 @@ describe('GET …/needs', () => {
 
     expect(owner.status).toBe(200);
     expect(owner.json()).toMatchObject({ tasks: { count: 0 }, asks: { count: 0 } });
+  });
+
+  test('counts the asks of ferrets at work in the project, which nothing ever stamped onto it', async () => {
+    const { host, asks, ferrets, needs } = await newProject();
+    ferrets.add({ id: ferretId('inside'), folder: `${FOLDER}/packages` });
+    ferrets.add({ id: ferretId('helper'), folder: '/tmp/try', parent: ferretId('inside') });
+    ferrets.add({ id: ferretId('outside'), folder: '/work/other' });
+    for (const from of ['inside', 'helper', 'outside'])
+      await asks
+        .view(from)
+        .raise(
+          { kind: 'task', title: `From ${from}`, why: 'It needs a word.', raisedBy: 'agent', from },
+          { requestId: from },
+        );
+
+    const owner = await host.request('GET', needs, { headers: as('owner') });
+
+    expect(owner.json()).toMatchObject({ tasks: { count: 0 }, asks: { count: 2 } });
   });
 
   test('gives a ferret the tasks alone: the asks are left out, which is not zero asks', async () => {

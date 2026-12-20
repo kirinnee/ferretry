@@ -1,11 +1,12 @@
 /**
  * THE OWNER'S OPEN ASKS, GROUPED BY PROJECT, read once per Asks change and shared by every project and every caller (the
  * generation pattern `TaskAskLinks` uses): Asks' `in: me` list (notices left out) is read ONCE, each ferret it names is
- * looked up ONCE for the project it was stamped onto, and each ask is filed under the project of every ferret whose board it
- * is on (the ferret that raised it, or the one it is about). A board change alone never reads it again.
+ * resolved ONCE to its project by the board's own rule, and each ask is filed under the project of every ferret whose board it
+ * is on (the ferret that raised it, or the one it is about). A board change alone never reads it again; a change of the project
+ * list files the asks anew.
  *
- * A ferret that was never stamped belongs to no project here: no folder is resolved and no Git is run, so a machine with
- * thousands of asks over hundreds of ferrets costs one Asks read and one stamp lookup per ferret, whoever asks.
+ * The cost on a machine with thousands of asks over hundreds of ferrets is one Asks read, one read of the project list and one
+ * lookup per ferret, whoever asks; Git runs once per folder that was never seen (`KeptRepositories`).
  */
 
 /** One ask waiting on the owner, as the strip needs it. */
@@ -18,12 +19,14 @@ export interface OwnerAsk {
   readonly ferret: string;
 }
 
-/** What the index reads: the owner's asks, and the project a ferret was stamped onto. */
+/** What the index reads: the owner's asks, and which project each ferret works in. */
 export interface OwnerAsksSource {
   /** Every ask on the owner's turn, notices left out, with the ferrets whose board each is on (one read of Asks). */
   rows(): Promise<readonly (OwnerAsk & { readonly ferrets: readonly string[] })[]>;
-  /** The project a ferret was stamped onto, or `undefined` for one that was never stamped. Never resolves a folder. */
-  stampedProject(ferret: string): Promise<string | undefined>;
+  /** The project list as one string: it changes when a project is added, moved, removed or learns a repository. */
+  projectsRevision(): Promise<string>;
+  /** The project each ferret works in (the board's rule; Unfiled for one in no project). */
+  projectsOf(ferrets: readonly string[]): Promise<ReadonlyMap<string, string>>;
 }
 
 type Grouped = ReadonlyMap<string, readonly OwnerAsk[]>;
@@ -31,7 +34,9 @@ type Grouped = ReadonlyMap<string, readonly OwnerAsk[]>;
 export class OwnerAsksByProject {
   /** Bumped by every Asks change, so a read that began before one is never kept as the answer after it. */
   private generation = 0;
-  private kept: { readonly generation: number; readonly grouped: Promise<Grouped> } | undefined;
+  private kept:
+    | { readonly generation: number; readonly revision: string; readonly grouped: Promise<Grouped> }
+    | undefined;
 
   constructor(private readonly source: OwnerAsksSource) {}
 
@@ -46,27 +51,25 @@ export class OwnerAsksByProject {
     return (await this.grouped()).get(project) ?? [];
   }
 
-  private grouped(): Promise<Grouped> {
+  private async grouped(): Promise<Grouped> {
+    const revision = await this.source.projectsRevision();
     const generation = this.generation;
-    if (this.kept?.generation === generation) return this.kept.grouped;
+    if (this.kept?.generation === generation && this.kept.revision === revision) return await this.kept.grouped;
     const grouped = this.group();
-    this.kept = { generation, grouped };
+    this.kept = { generation, revision, grouped };
     grouped.catch(() => {
       if (this.kept?.grouped === grouped) this.kept = undefined;
     });
-    return grouped;
+    return await grouped;
   }
 
   private async group(): Promise<Grouped> {
     const rows = await this.source.rows();
-    const ferrets = [...new Set(rows.flatMap(row => row.ferrets))];
-    const stamped = new Map(
-      await Promise.all(ferrets.map(async ferret => [ferret, await this.source.stampedProject(ferret)] as const)),
-    );
+    const projects = await this.source.projectsOf([...new Set(rows.flatMap(row => row.ferrets))]);
     const byProject = new Map<string, Map<string, OwnerAsk>>();
     for (const { ferrets: boards, ...ask } of rows) {
       for (const ferret of boards) {
-        const project = stamped.get(ferret);
+        const project = projects.get(ferret);
         if (project === undefined) continue;
         const asks = byProject.get(project) ?? new Map<string, OwnerAsk>();
         asks.set(ask.id, ask);
