@@ -509,6 +509,56 @@ describe('`fyd tails link`', () => {
     expect(believed).toEqual({ revoked: true, folders: ['old'] });
   });
 
+  test.each([
+    ['clears the homes of ended ferrets first', false],
+    ['says when those homes cannot be cleared, and links all the same', true],
+  ])('hands the program the means to run ferrets, and %s', async (_name, sweepFails) => {
+    const program = recordingProgram();
+    const { ports, rig, stop, said } = await world({ program });
+    const consent = { folder: async () => ({ refused: 'none' }), stops: async () => [] };
+    const made: string[] = [];
+    const running = runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], {
+        consent,
+        ferrets: ({ stateFolder, folder }) => {
+          made.push(stateFolder);
+          return {
+            start: async asked => ({ failed: JSON.stringify(await folder(asked.folder.name)) }),
+            stop: async () => true,
+            alive: async () => false,
+            sweep: async () => {
+              made.push('swept');
+              if (sweepFails) throw new Error('busy');
+            },
+          };
+        },
+      }),
+    );
+    await until(() => program.events.includes('start'), 'the host linked');
+    const held = program.context()?.ferrets;
+    expect(made).toEqual([tailsStateFolder(HOME), 'swept']);
+    expect(await held?.alive('f1')).toBe(false);
+    expect(await held?.start({ folder: { name: 'work' } } as never)).toEqual({ failed: '{"refused":"none"}' });
+    expect(said.some(line => line.includes('could not be cleared'))).toBe(sweepFails);
+    stop();
+    await running;
+  });
+
+  test('a machine that cannot run ferrets says why and does not link', async () => {
+    const program = recordingProgram();
+    const { ports, rig, said } = await world({ program });
+    const consent = { folder: async () => ({ refused: 'none' }), stops: async () => [] };
+    const code = await runTailsLink(
+      ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], {
+        consent,
+        ferrets: () => ({ refused: 'the state folder path is too long' }),
+      }),
+    );
+    expect(code).toBe(64);
+    expect(said).toContain('the state folder path is too long');
+    expect(program.built).toEqual([]);
+  });
+
   test('says when a revoke cannot be noted, and lets a note that cannot be cleared be', async () => {
     // Arrange: a disk that refuses the note.
     const program = recordingProgram();

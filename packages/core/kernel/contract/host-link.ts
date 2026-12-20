@@ -112,6 +112,8 @@ export type LinkedPanesFactory = (ports: {
   readonly spawn: SpawnPort;
   /** The private tmux socket, in this host's state folder. */
   readonly socketPath: string;
+  /** The names of the environment `spawn` gives, never a value. */
+  readonly environmentNames: readonly string[];
   readonly now: () => number;
   readonly sleep: (ms: number) => Promise<void>;
 }) => LinkedPanes;
