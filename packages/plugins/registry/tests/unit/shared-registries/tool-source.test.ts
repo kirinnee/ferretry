@@ -226,6 +226,7 @@ describe('portable tool publisher source', () => {
     await expect(subject.service.linkSubject({ itemId: published.itemId, version: 1 })).rejects.toThrow(
       'signed registry file',
     );
+    await expect(subject.service.linkSubject({ source: input }, 'Cloud tools')).rejects.toThrow('signed registry file');
     expect(subject.documents.writes).toBe(writes);
   });
 
