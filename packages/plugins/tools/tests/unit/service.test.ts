@@ -217,20 +217,21 @@ describe('a held add (REG-W4a-2)', () => {
     installs.heldProjects.clear();
     await expect(service.show('aws')).rejects.toBeInstanceOf(ToolsRefused);
     expect(packages.stored.size).toBe(0);
-    // An add in flight holds its tool: a sweep asked meanwhile waits for it, then finds the install in effect.
+    // An add in flight holds its package: a sweep asked meanwhile takes nothing, and the list says it is not in effect yet.
     let release = (): void => undefined;
     installs.pause = new Promise<void>(resolve => (release = resolve));
     const adding = service.add(addRequest());
     await Bun.sleep(5);
     const listing = service.list();
     await Bun.sleep(5);
+    expect((await listing).packages).toMatchObject([{ name: 'aws', installs: 0, pending: true }]);
     release();
     await adding;
-    expect((await listing).packages).toMatchObject([{ name: 'aws', installs: 1 }]);
+    expect((await service.list()).packages).toMatchObject([{ name: 'aws', installs: 1, pending: false }]);
     expect(packages.stored.has('aws')).toBe(true);
   });
 
-  test('a sweep asked while a HELD add is in flight waits for it, then keeps the package the held edit needs', async () => {
+  test('a sweep asked while a HELD add is in flight keeps the package the held edit needs', async () => {
     const { service, installs, packages } = world();
     installs.holdNext.add(ID_A);
     let release = (): void => undefined;

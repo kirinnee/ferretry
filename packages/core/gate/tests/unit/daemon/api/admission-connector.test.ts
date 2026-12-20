@@ -57,7 +57,7 @@ test('only start and restart waive fleet.configure confirmation, keeping extra p
     expect(admit(w, route, { arrival }).outcome).toBe('admitted');
     expect(admit(w, { ...route, method: 'DELETE' }, { arrival }).outcome).toBe('403 grant_step_up_required');
     expect(
-      admit(w, { ...route, capability: cap('fleet', 'configure', { act: STEP_UP_ACTS.catalogInstall }) }, { arrival })
+      admit(w, { ...route, capability: cap('fleet', 'configure', { act: STEP_UP_ACTS.registryInstall }) }, { arrival })
         .outcome,
     ).toBe('403 grant_step_up_required');
     expect(admit(w, { ...route, capability: cap('secrets', 'use') }, { arrival }).outcome).toBe(
