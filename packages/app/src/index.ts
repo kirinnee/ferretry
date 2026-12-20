@@ -211,8 +211,12 @@ export {
   type AppHookProviders,
   useAppHook,
   useCompiledPlugins,
+  useDeviceSync,
   usePluginOffered,
 } from './shell/app-hooks.ts';
+/** @public §14: what a screen reads of Device Sync — the machine's sealed copy and stream, and where the screen reads from (`shell/device-sync.ts`). */
+export type { DeviceSync, SyncMode } from './shell/device-sync.ts';
+export type { Connection, ObjectView } from './sync/store.ts';
 /** @public This device's theme, read on any screen, daemon-less ones included (§5.2: a device setting; shell contract S9). */
 export {
   type DevicePaired,

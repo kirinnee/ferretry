@@ -11,7 +11,7 @@
  * halves `fy restart` prints.
  */
 import { useState } from 'react';
-import type { FerretSummary, RestartRequest, RestartResult } from '../../../contract/index.ts';
+import type { ListedFerret, RestartRequest, RestartResult } from '../../../contract/index.ts';
 import { OUTDATED_REQUEST, outdatedFerrets, restartSummary } from './outdated-model.ts';
 import { useRestartOverlay } from './restart-overlay.ts';
 
@@ -36,7 +36,7 @@ const failureMessage = (error: unknown): string =>
 /** The restart's state, kept once by the list so the menu that presses it and the line that answers agree. */
 export function useRestartOutdated(
   overlayKey: object | undefined,
-  ferrets: readonly FerretSummary[] | null,
+  ferrets: readonly ListedFerret[] | null,
   onRestart: (request: RestartRequest) => Promise<RestartResult>,
 ): RestartOutdated {
   const [outcome, setOutcome] = useState<Outcome>({ kind: 'idle' });

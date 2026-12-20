@@ -58,13 +58,15 @@ describe('summaryDocument', () => {
 function rig(counts: () => Promise<readonly AgendaCountRow[]>) {
   const timers: (() => void)[] = [];
   const warnings: string[] = [];
+  const waits: { run: () => void; ms: number }[] = [];
   const source = new AgendaSummarySource({
     count: counts,
     epoch: 3,
     defer: run => void timers.push(run),
+    after: (run, ms) => void waits.push({ run, ms }),
     warn: message => void warnings.push(message),
   });
-  return { source, timers, warnings };
+  return { source, timers, warnings, waits };
 }
 
 describe('AgendaSummarySource', () => {
@@ -147,6 +149,28 @@ describe('AgendaSummarySource', () => {
       throw 'plain text';
     });
     await odd.source.load();
-    expect(odd.warnings).toEqual(['the agenda summary could not be read: plain text']);
+    expect(odd.warnings).toEqual(['the agenda summary could not be read yet: plain text']);
+  });
+
+  test('the kernel waits on ready until the first count is in; a first count that fails is tried again with a growing wait, said once', async () => {
+    let fail = true;
+    const { source, warnings, waits } = rig(async () => {
+      if (fail) throw new Error('not open yet');
+      return [row('yesno', 'owner', 1)];
+    });
+    let ready = false;
+    void source.ready().then(() => {
+      ready = true;
+    });
+    await source.load();
+    await source.load();
+    expect(ready).toBe(false);
+    expect(warnings).toEqual(['the agenda summary could not be read yet: not open yet']);
+    expect(waits.map(wait => wait.ms)).toEqual([1000, 2000]);
+    fail = false;
+    waits[1]?.run();
+    for (let turn = 0; turn < 8; turn += 1) await Promise.resolve();
+    expect(ready).toBe(true);
+    expect(source.allows(AGENDA_OBJECT, device)).toBe(true);
   });
 });

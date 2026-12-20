@@ -19,10 +19,15 @@ interface Marks {
   one(summary: FerretSummary): Promise<FerretSummary>;
 }
 
+/** The link mark, with the same mark answered at once for a reader that is not a request (Device Sync's rows); identity is kept the same way. */
+interface LinkMarks extends Marks {
+  readonly mark: (summary: FerretSummary) => FerretSummary;
+}
+
 const sameChip = (a: LinkChip, b: LinkChip): boolean =>
   a.show === 'unreachable' && b.show === 'unreachable' && a.since === b.since && a.held === b.held;
 
-export function linkMark(ports: LinkMarkPorts): Marks {
+export function linkMark(ports: LinkMarkPorts): LinkMarks {
   const made = new WeakMap<FerretSummary, { readonly chip: LinkChip; readonly summary: FerretSummary }>();
   const one = (summary: FerretSummary): FerretSummary => {
     if (summary.machine === undefined) return summary;
@@ -37,6 +42,7 @@ export function linkMark(ports: LinkMarkPorts): Marks {
   return {
     list: async summaries => summaries.map(one),
     one: async summary => one(summary),
+    mark: one,
   };
 }
 
