@@ -34,6 +34,7 @@ import {
 } from '../../../contract/index.ts';
 import { isFileBackedQueue, queuedMessageInstruction } from '../protocol/turn-handoff.ts';
 import type { FerretRegistry } from '../registry/registry.ts';
+import { paneIdentityKey } from '../moves/pane-identity.ts';
 import type { FerretsPorts } from './service.ts';
 
 /** The optional Auto check is a fact of the installed harness member, never a list of harness names. */
@@ -187,6 +188,16 @@ export async function openHarness(
   const openedHarness = opened === undefined ? undefined : ports.harness(opened.harness);
   const offersBytes = openedHarness === undefined || openedHarness.transcriptBytes !== undefined;
   return {
+    ...(ports.runner(ferret)?.identify === undefined
+      ? {}
+      : {
+          processIdentity: async () => {
+            const found = pane();
+            if (!found.ok) return undefined;
+            const { runner, handle } = found.value;
+            return paneIdentityKey(await runner.identify?.(handle, ferret).catch(() => undefined));
+          },
+        }),
     sendProtocol: async text => {
       if (nativeCommand(text))
         return { outcome: 'unavailable', reason: 'native slash commands belong to the terminal' };

@@ -112,6 +112,8 @@ export interface HarnessForm {
  * value — only `composer_occupied` carries the person's own draft, as today's refusal does.
  */
 export interface FerretHarness {
+  /** The current runner process (handle, pid, process start). Unknown is never proof of the same process. */
+  processIdentity?(): Promise<string | undefined>;
   /** One protocol attempt on this ferret, with its proof key. Uncertain is never a reason to type it again. */
   sendProtocol?(text: string): Promise<HarnessProtocolSendResult>;
   /**
