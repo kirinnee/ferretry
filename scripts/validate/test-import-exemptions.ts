@@ -38,6 +38,18 @@ const FLOW_DRIVING_TESTS: ReadonlySet<string> = new Set([
 const inside = (edge: ImportEdge): string => edge.from.slice(edge.fromPkg.dir.length + 1);
 
 const ROWS: readonly Row[] = [
+  // One source-path regression needs the daemon's real redaction and Vault values to prove checkpoints stay safe.
+  ({ edge, from, toPkg }) =>
+    from === 'tests' &&
+    edge.fromPkg.name === '@ferretry/core-ferrets' &&
+    inside(edge) === 'tests/unit/tail/source-paths.test.ts' &&
+    [
+      ['@ferretry/core-vault', 'daemon/lib/secrets/read-scope.ts'],
+      ['@ferretry/kernel', 'host/hosted/lib/mask-handler.ts'],
+    ].some(
+      ([name, file]) =>
+        toPkg.name === name && resolve(dirname(edge.from), edge.specifier) === resolve(toPkg.dir, file!),
+    ),
   // The one-gap regression needs the shipped Codex cursor decoder together with Ferrets' real tail runtime.
   ({ edge, from, toPkg }) =>
     from === 'tests' &&
