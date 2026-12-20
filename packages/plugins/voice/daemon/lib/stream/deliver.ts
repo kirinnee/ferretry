@@ -6,6 +6,7 @@ import type { Announcer } from './announce.ts';
 import type { ReplyOut } from './reply-out.ts';
 import { StopAlone } from './stop-alone.ts';
 import { StopNote } from './stop-note.ts';
+import { type SendMessage, SendNow } from './send-now.ts';
 
 /** HANDING A TURN TO THE FERRET (V-0): the one send of a finished turn (a stable id) and the note that says what was heard of a cut-off reply. */
 const NOTE_RETRY_MS = 2_000; // a refused cut-off note is sent again after this, doubling each time...
@@ -13,8 +14,6 @@ const NOTE_RETRY_MAX_MS = 30_000; // ...up to this
 
 /** What a send answers: the ferret has it, or a code (never a sentence). */
 type SendResult = { readonly ok: true } | { readonly ok: false; readonly code: string };
-
-export type SendMessage = (ferretId: string, message: string, sendId: string) => Promise<SendResult>;
 
 /** What the sending half of the stream needs from the rest of the daemon. */
 interface DeliverParts {
@@ -68,11 +67,12 @@ const lap = (from: number, to: number): number => Math.max(0, Math.round(to - fr
 
 export class Deliverer {
   private readonly sentTurns = new Set<number>();
+  readonly sendNow = new SendNow();
   private readonly stop: StopNote;
   private readonly alone: StopAlone;
 
   constructor(private readonly host: DeliverHost) {
-    this.stop = new StopNote(host.out, host.idle);
+    this.stop = new StopNote(host.out, host.idle, this.sendNow.interrupts);
     this.alone = new StopAlone(host, this.stop);
   }
 
@@ -124,7 +124,7 @@ export class Deliverer {
     let result: SendResult;
     const sendStartMs = parts.clock.nowMs();
     try {
-      result = await parts.send(ferretId, message, sendId);
+      result = await parts.send(ferretId, message, sendId, this.sendNow.forTurn(text, turn));
     } catch {
       result = { ok: false, code: 'send_refused' };
     }
@@ -176,8 +176,8 @@ export class Deliverer {
   }
 
   /** Turn `turn` was a bare stop over the reply (or `idle`: nothing playing): any stop may cut the AUDIO, only one the lock vouches for (`callers`) stops the WORK ({@link StopNote.stopped}). */
-  bareStopped(turn: number, callers: boolean, idle = false): void {
-    this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined, idle);
+  bareStopped(turn: number, callers: boolean, idle = false, vouched = false): void {
+    this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined, idle, this.sendNow.held(turn, vouched));
     if (callers) this.alone.arm(turn); // the page cuts for it, or the machine sends the stop itself
   }
 
@@ -215,7 +215,7 @@ export class Deliverer {
       const { text, n } = sending.note;
       const waits = this.stop.waitsToGo;
       void parts
-        .send(ferretId, waits ? formatCutOnlyTurn(text) : text, `${parts.streamId}:heard:${n}`)
+        .send(ferretId, waits ? formatCutOnlyTurn(text) : text, `${parts.streamId}:heard:${n}`, this.stop.noteNow())
         .catch(() => undefined)
         .then(sent => {
           if (sent?.ok === true) {

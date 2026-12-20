@@ -39,17 +39,24 @@ export class StopAlone {
 
   /** The stop dropped as turn `turn` is owed to the ferret: if nothing has taken it on after the bound, it goes by itself. */
   arm(turn: number, ms = STOP_ALONE_MS, attempt = 0): void {
-    const { host } = this;
+    const host = this.host;
     host.parts.clock.after(milliseconds(ms), () => {
       const { parts } = host;
       const ferretId = host.ferretId();
       if (host.ended() || ferretId === undefined || parts.send === undefined || !parts.mayChat()) return;
       if (!this.stop.owes(turn)) return;
       // A note that waits is the page's cut: it goes with the instruction to wait, by its own path.
-      if (host.out.said.note() !== undefined) return this.stop.stopped(turn, true, true);
+      if (host.out.said.note() !== undefined) return this.stop.stopped(turn, true, true, false, this.stop.vouchedStop);
+      // Only a stop vouched by a speaker reading, on a turn the page did not interrupt, ends the ferret's active turn (a send-now); any other goes plain.
+      const now = this.stop.claimNow(turn);
       this.stop.take(turn);
       void parts
-        .send(ferretId, formatCutOnlyTurn(noteText([])), `${parts.streamId}:stop:${turn}`)
+        .send(
+          ferretId,
+          formatCutOnlyTurn(noteText([])),
+          `${parts.streamId}:stop:${turn}`,
+          now ? { now: true } : undefined,
+        )
         .catch(() => undefined)
         .then(sent => {
           if (sent?.ok === true) {
