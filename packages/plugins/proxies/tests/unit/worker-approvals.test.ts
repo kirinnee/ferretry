@@ -141,3 +141,34 @@ test('restored consent is read as a record; state damage refuses, and a failed s
   await expect(restored.pair('unknown', 'home')).rejects.toThrow('current worker');
   await expect(restored.pair(worker, 'missing')).rejects.toThrow('current worker');
 });
+
+test('a config change in the claim or while the record is being saved wins over the approval', async () => {
+  // Arrange
+  const { subject, set } = world();
+  // Act + assert
+  await expect(
+    subject.approve(worker, 'home', (() => {
+      set({ pool: { home: entry }, machine: { via: 'off' } });
+      return true;
+    }) as ClaimFreshStepUp),
+  ).rejects.toThrow('changed; approve it again');
+  let during!: WorkerProxyApprovals;
+  let fired = false;
+  during = new WorkerProxyApprovals({
+    file: () => ProxiesFileSchema.parse({ pool: { home: entry } }),
+    workers: async () => [{ id: worker, name: 'worker', platform: 'worker' }],
+    state: {
+      read: async () => ({ ok: true, value: undefined }),
+      write: async () => {
+        if (!fired) {
+          fired = true;
+          during.changed(true);
+        }
+      },
+    },
+  });
+  await expect(during.approve(worker, 'home', (() => true) as ClaimFreshStepUp)).rejects.toThrow(
+    'changed during approval',
+  );
+  expect((await during.view())[0]?.approved).toEqual([]);
+});

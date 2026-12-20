@@ -77,8 +77,15 @@ describe('Settings › Proxies worker approval', () => {
           expect(await tab.locator('[data-proxy-workers]').innerText()).toContain('Not approved for home');
           expect(await tab.locator('[data-proxy-workers]').innerText()).toContain('W'.repeat(64));
           expect(await tab.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth)).toBe(true);
-          if (shotsDir !== '')
+          if (shotsDir !== '') {
             await tab.screenshot({ path: join(shotsDir, `${viewport.name}-${scheme}.png`), fullPage: true });
+            await tab.screenshot({
+              path: join(shotsDir, `${viewport.name}-${scheme}.jpg`),
+              type: 'jpeg',
+              quality: 30,
+              fullPage: true,
+            });
+          }
         } finally {
           await context.close();
         }
