@@ -167,4 +167,28 @@ describe('the link chip in the synced objects', () => {
     expect(rows().alpha).not.toHaveProperty('link');
     expect(status('alpha')).not.toHaveProperty('link');
   });
+
+  test('a link that moves with no registry change reaches a following device in one batch: the chip appears, and goes when the machine is back', async () => {
+    let down = false;
+    const { sources, rows, loads, tick } = rig(summary =>
+      summary.id === 'beta' && down ? ({ ...summary, link: chip } as FerretSummary) : summary,
+    );
+    loads[0]?.resolve(new Map());
+    await Promise.resolve();
+    const told: unknown[] = [];
+    const head = sources.fleet.head('fleet:rows');
+    if (head === undefined) throw new Error('no head');
+    sources.fleet.follow('fleet:rows', record => told.push(record));
+    down = true;
+    sources.changed('beta');
+    sources.changed('beta');
+    await tick();
+    expect(told).toHaveLength(1);
+    expect((rows().beta as { link?: unknown }).link).toEqual(chip);
+    down = false;
+    sources.changed('beta');
+    await tick();
+    expect(told).toHaveLength(2);
+    expect(rows().beta).not.toHaveProperty('link');
+  });
 });

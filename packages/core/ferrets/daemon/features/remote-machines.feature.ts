@@ -74,7 +74,15 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     () => log.warn('the ferrets on other machines were not looked for: the ferret records did not load'),
   );
-  kernel.lifecycle.onStop(async () => remote.close());
+  // A link that goes down or comes back changes the chip of every ferret on that machine with no registry change behind it:
+  // Device Sync is told for each (one coalesced batch), so a device sees "Unreachable since" appear and go.
+  const stopTelling = linkState.onChange(({ host }) => {
+    for (const ferret of registry.list()) if (ferret.machine === host) f.linkChanged(ferret.id);
+  });
+  kernel.lifecycle.onStop(async () => {
+    stopTelling();
+    remote.close();
+  });
   return undefined;
 }
 

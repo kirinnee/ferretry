@@ -1150,6 +1150,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     displayModelOf,
     ingestEvidenceOf,
     outdated: { sections: outdatedFor, marks: outdatedMarks },
+    linkChanged: ferret => fleetSync.changed(ferret),
     resolveFerret,
     reviveForWrite,
     // Reads its own writes: what the index holds in memory is committed before the database is asked who is due.
