@@ -31,6 +31,7 @@ export interface CatalogInstallDeps {
 }
 
 export interface CatalogInstallOptions {
+  readonly machine?: boolean;
   readonly item?: string;
   readonly project?: string;
   readonly harness?: string;
@@ -150,9 +151,14 @@ export class CatalogInstallController {
   #target(options: CatalogInstallOptions): CatalogInstallTarget {
     const project = options.project !== undefined;
     const runtime = options.runtime !== undefined;
+    if (options.machine === true) {
+      if (project || runtime || options.profile !== undefined || options.harness !== undefined)
+        throw new Stop('--machine cannot be combined with project or runtime target options.');
+      return { scope: 'machine' };
+    }
     if (project === runtime)
       throw new Stop(
-        `Name where it goes: either --project <root> --harness ${installHarnesses().join('|')}, or --runtime <name> --profile <name>.`,
+        `Name where it goes: --project <root> --harness ${installHarnesses().join('|')}, --runtime <name> --profile <name>, or --machine for a package.`,
       );
     if (project) {
       if (options.harness === undefined || !isInstallHarness(options.harness))
