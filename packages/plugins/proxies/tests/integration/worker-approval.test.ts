@@ -209,13 +209,13 @@ test('a failed approval write while another approved launch awaits its final sen
     fakes: {
       vault: new FakeVault(),
       sealed: {
-        open: (own, document) => {
-          const held = sealed.open(own, document);
+        open: (...opened: Parameters<FakeSealedDocuments['open']>) => {
+          const held = sealed.open(...opened);
           return {
             ...held,
-            put: async (name, value) => {
+            put: async (...written: Parameters<typeof held.put>) => {
               if (failing) throw new Error('disk full');
-              await held.put(name, value);
+              await held.put(...written);
             },
           };
         },
