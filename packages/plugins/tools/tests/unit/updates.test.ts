@@ -56,7 +56,9 @@ async function updateWorld() {
       prepare: flake => void prepared.push(flake.ref),
       state: flake => states.get(flake.ref) ?? { state: 'ready' },
     },
+    change: async (project, work) => await w.service.change(project, work),
   });
+  w.moves.current = updates;
   await w.service.add({ project: 'ferretry', as: 'main', package: { manifest: jq, skill: skill() } });
   const entry = (project = ID_A) => w.installs.files.get(project)?.tools['jq'];
   return { ...w, updates, prepared, states, versions, listed, locked, entry };

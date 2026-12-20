@@ -15,7 +15,7 @@ import {
   type ToolUpdateRow,
   type ToolUpdatesAnswer,
 } from '../../../contract/index.ts';
-import { KeyedLock } from '../keyed-lock.ts';
+import type { ChangeProject, PreparedUpdate } from '../project-change.ts';
 import {
   type FlakeFacts,
   type InstallFiles,
@@ -37,6 +37,8 @@ export interface ToolUpdatesDeps {
   readonly list: (attribute: string) => Promise<ListedEntry>;
   readonly facts: FlakeFacts;
   readonly programs: Pick<ToolPrograms, 'prepare' | 'state'>;
+  /** The one way a project's tools are written (`ToolsService.change`). */
+  readonly change: ChangeProject;
 }
 
 /** What an update would do, for a person or an ask: from the version run now to the one at a revision of the pinned list. */
@@ -60,8 +62,6 @@ const named = (project: KnownProject) => ({ id: project.id, name: project.name }
  * version before running until the new one has built.
  */
 export class ToolUpdates {
-  readonly #locks = new KeyedLock();
-
   constructor(private readonly deps: ToolUpdatesDeps) {}
 
   /** The tools of a project (or of every project) that can be updated or have been. */
@@ -142,51 +142,65 @@ export class ToolUpdates {
 
   /** Pins the project's tool to a revision of nixpkgs. The caller has decided that this revision was approved. */
   async move(project: KnownProject, tool: string, rev: string): Promise<ToolMovedAnswer | ToolHeldAnswer> {
+    const step = await this.prepare(tool, rev);
+    return await this.deps.change(project.id, async tx => await tx.update(step));
+  }
+
+  /** The slow half of an update, done BEFORE the project's lock: fetches the revision and reads the version there. */
+  async prepare(tool: string, rev: string): Promise<PreparedUpdate> {
     const installed = await this.#installed(tool);
     if (installed === undefined) throw new ToolsRefused(409, this.#notUpdatable(tool));
     const target = await this.#target(installed.attribute, rev);
     if ('refused' in target) throw new ToolsRefused(503, target.refused);
-    const pin = { rev, lock: target.lock, version: target.version };
-    return await this.#locks.run(tool, async () => {
-      const { file, entry, etag } = await this.#read(project, tool);
-      const current = pinnedFlake(installed.pkg, entry.pin);
-      const version = await this.#version(installed.pkg, entry);
-      if (entry.pin?.rev === rev && entry.pin.lock === pin.lock) {
-        this.deps.programs.prepare(current);
-        return this.#moved(project, tool, pin.version, entry.previous?.pin?.version ?? entry.previous?.version);
-      }
-      if (version === pin.version) throw new ToolsRefused(409, `${tool} is already at ${version}`);
-      // An update on top of one that never built keeps the last version that did run as the one to fall back to.
-      const before: ToolPrevious =
-        entry.previous !== undefined && this.deps.programs.state(current).state !== 'ready'
-          ? entry.previous
-          : {
-              ...(entry.pin === undefined ? {} : { pin: entry.pin }),
-              ...(version === undefined ? {} : { version }),
-            };
-      const written = await this.#write(project, file, tool, { ...entry, pin, previous: before }, etag);
-      if (written !== undefined) return written;
-      this.deps.programs.prepare(pinnedFlake(installed.pkg, pin));
-      this.deps.programs.prepare(pinnedFlake(installed.pkg, before.pin));
-      return this.#moved(project, tool, pin.version, before.pin?.version ?? before.version);
-    });
+    return { tool, pin: { rev, lock: target.lock, version: target.version } };
+  }
+
+  /** The write half of an update; only `ToolsService.change` calls it, inside the project's lock. */
+  async apply(project: KnownProject, { tool, pin }: PreparedUpdate): Promise<ToolMovedAnswer | ToolHeldAnswer> {
+    const installed = await this.#installed(tool);
+    if (installed === undefined) throw new ToolsRefused(409, this.#notUpdatable(tool));
+    const { rev } = pin;
+    const { file, entry, etag } = await this.#read(project, tool);
+    const current = pinnedFlake(installed.pkg, entry.pin);
+    const version = await this.#version(installed.pkg, entry);
+    if (entry.pin?.rev === rev && entry.pin.lock === pin.lock) {
+      this.deps.programs.prepare(current);
+      return this.#moved(project, tool, pin.version, entry.previous?.pin?.version ?? entry.previous?.version);
+    }
+    if (version === pin.version) throw new ToolsRefused(409, `${tool} is already at ${version}`);
+    // An update on top of one that never built keeps the last version that did run as the one to fall back to.
+    const before: ToolPrevious =
+      entry.previous !== undefined && this.deps.programs.state(current).state !== 'ready'
+        ? entry.previous
+        : {
+            ...(entry.pin === undefined ? {} : { pin: entry.pin }),
+            ...(version === undefined ? {} : { version }),
+          };
+    const written = await this.#write(project, file, tool, { ...entry, pin, previous: before }, etag);
+    if (written !== undefined) return written;
+    this.deps.programs.prepare(pinnedFlake(installed.pkg, pin));
+    this.deps.programs.prepare(pinnedFlake(installed.pkg, before.pin));
+    return this.#moved(project, tool, pin.version, before.pin?.version ?? before.version);
   }
 
   /** Back to exactly what the project ran before its last update, whether or not that update ever built. */
   async undo(request: ToolUndoRequest): Promise<ToolMovedAnswer | ToolHeldAnswer> {
     const project = await this.#holder(request.tool, request.project);
-    return await this.#locks.run(request.tool, async () => {
-      const { file, entry, etag } = await this.#read(project, request.tool);
-      const before = entry.previous;
-      if (before === undefined) throw new ToolsRefused(409, `${request.tool} has no update to undo in ${project.name}`);
-      const { pin, previous: _previous, ...rest } = entry;
-      const next = before.pin === undefined ? rest : { ...rest, pin: before.pin };
-      const written = await this.#write(project, file, request.tool, next, etag);
-      if (written !== undefined) return written;
-      const installed = await this.#installed(request.tool);
-      if (installed !== undefined) this.deps.programs.prepare(pinnedFlake(installed.pkg, before.pin));
-      return this.#moved(project, request.tool, before.pin?.version ?? before.version, pin?.version);
-    });
+    return await this.deps.change(project.id, async tx => await tx.undo(request.tool));
+  }
+
+  /** The write half of an undo; only `ToolsService.change` calls it, inside the project's lock. */
+  async back(project: KnownProject, tool: string): Promise<ToolMovedAnswer | ToolHeldAnswer> {
+    const { file, entry, etag } = await this.#read(project, tool);
+    const before = entry.previous;
+    if (before === undefined) throw new ToolsRefused(409, `${tool} has no update to undo in ${project.name}`);
+    const { pin, previous: _previous, ...rest } = entry;
+    const next = before.pin === undefined ? rest : { ...rest, pin: before.pin };
+    const written = await this.#write(project, file, tool, next, etag);
+    if (written !== undefined) return written;
+    const installed = await this.#installed(tool);
+    if (installed !== undefined) this.deps.programs.prepare(pinnedFlake(installed.pkg, before.pin));
+    return this.#moved(project, tool, before.pin?.version ?? before.version, pin?.version);
   }
 
   // ─── private ───────────────────────────────────────────────────────────────────────────────────────────────────────

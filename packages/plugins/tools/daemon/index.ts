@@ -43,6 +43,11 @@ export default implementDaemon(manifest, {
       installs,
       projects,
       now: () => instantFromEpochMs(kernel.clock.nowMs()),
+      // Late-bound: update and undo are written below, and only ever run after this build.
+      moves: {
+        apply: async (project, step) => await updates.apply(project, step),
+        back: async (project, tool) => await updates.back(project, tool),
+      },
     });
     const reach = new ProgramReach();
     // One instance: it remembers what it built, so a tool is built once (in the background) however many runs follow.
@@ -97,6 +102,7 @@ export default implementDaemon(manifest, {
       list: async attribute => await search.entry(attribute),
       facts: new NixFacts(kernel.spawn),
       programs,
+      change: async (project, work) => await service.change(project, work),
     });
     const shims = new RootShimFolders(kernel.roots);
     const workFolder = async (ferret: string) => (await needs.ferrets.workFolder(ferret as FerretId))?.folder;
