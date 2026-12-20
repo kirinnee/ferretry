@@ -40,6 +40,13 @@ import {
   WardenVerdictKindSchema,
 } from './protocol.ts';
 import { z } from 'zod';
+import {
+  LadderNudgeSchema,
+  LadderRetrySchema,
+  LadderRestartCountsSchema,
+  type LadderNudge,
+} from '../../contract/state.ts';
+import type { Tries } from './fix-ladder.ts';
 import type { BackoffStore, InvestigationBackoff } from './backoff.ts';
 import type { Blessing, BlessingStore, ClearStreak, ClearStreakStore } from './bless.ts';
 import type { WardenAnomaly, WardenAnomalyKind } from './detect.ts';
@@ -64,14 +71,17 @@ const Instant = z.string().min(1);
  *   stop-requested  written before the stop is asked for; a crash after it leaves it, and the next pass reads the ferret to settle it.
  *   stopped         the stop was asked for and answered; the lead is told until `told`.
  */
-export type InterruptPhase = 'intended' | 'pressed' | 'stop-requested' | 'stopped';
+export type InterruptPhase = 'intended' | 'pressed' | 'restart-requested' | 'stop-requested' | 'stopped';
 
 const InterruptEpisodeSchema = z.object({
   /** When the interrupt was intended. */
   at: Instant,
   /** The launch this episode belongs to (`L<n>`). A record with none (older) is never acted on. */
   launch: z.string().min(1).optional(),
-  phase: z.enum(['intended', 'pressed', 'stop-requested', 'stopped']).optional(),
+  phase: z.enum(['intended', 'pressed', 'restart-requested', 'stop-requested', 'stopped']).optional(),
+  /** Stable episode identity, kept while its own restart changes the launch. */
+  episode: Instant.optional(),
+  restartAt: Instant.optional(),
   pressedAt: Instant.optional(),
   /**
    * What became of the resume words typed after the key: `delivered` only when Mailbox's receipt says they reached the ferret. The
@@ -399,6 +409,9 @@ export interface WardenRuntimeState {
   readonly blessings?: BlessingStore;
   /** The stuck ladder's durable episodes (`stuck-ladder.ts`), one per ferret. Forgotten when it answers or is launched again. */
   readonly interrupted?: Readonly<Record<string, InterruptEpisode>>;
+  readonly ladderNudges?: Readonly<Record<string, LadderNudge>>;
+  readonly ladderRetries?: Readonly<Record<string, Tries>>;
+  readonly ladderRestarts?: Readonly<Record<string, readonly string[]>>;
   /** How many times each ferret was launched, as this Warden heard it: an episode belongs to ONE launch (`launch` in the record). */
   readonly launches?: Readonly<Record<string, number>>;
   /** The stuck flags (`session|kind`) the last sweep saw: one must stand on two sweeps before the owner is told (`second-look.ts`). */
@@ -535,6 +548,9 @@ const RuntimeStateSchema = z.object({
   assignedQueue: z.array(AnomalySchema).optional(),
   failover: FailoverStateSchema.optional(),
   interrupted: z.record(z.string(), InterruptEpisodeSchema).optional(),
+  ladderNudges: z.record(z.string(), LadderNudgeSchema).optional(),
+  ladderRetries: z.record(z.string(), LadderRetrySchema).optional(),
+  ladderRestarts: LadderRestartCountsSchema.optional(),
   launches: z.record(z.string(), z.number().int().nonnegative()).optional(),
   susSeen: z.array(z.string()).optional(),
   triageDay: TriageDaySchema.optional(),

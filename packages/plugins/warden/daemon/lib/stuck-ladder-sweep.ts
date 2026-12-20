@@ -39,7 +39,12 @@ export async function runReflex(
   const config = parseStoredWardenConfig(await ports.config.read()).config;
   let state = parseWardenRuntimeState(await ports.state.read());
   // A ladder episode with a step still owed (a stop's result, a lead not yet told) is settled whether or not a tick has news.
-  if (events.length === 0 && Object.keys(state.interrupted ?? {}).length === 0) return { frozen: false, nudges };
+  if (
+    events.length === 0 &&
+    Object.keys(state.interrupted ?? {}).length === 0 &&
+    Object.keys(state.ladderNudges ?? {}).length === 0
+  )
+    return { frozen: false, nudges };
   const at = new Date(ports.nowMs()).toISOString();
   const ladderEvents: LadderEvent[] = [];
   for (const event of events) {
@@ -56,6 +61,12 @@ export async function runReflex(
       continue;
     }
     if (!config.enabled || !config.mayActAlone.nudge) continue;
+    if (ports.ladder !== undefined) {
+      const pass = await ports.ladder.nudge(event.sessionId, state, async next => await ports.state.write(next));
+      state = pass.act === undefined ? pass.state : record(pass.state, pass.act);
+      if (pass.receipt !== undefined) nudges.push({ sessionId: event.sessionId, ...pass.receipt });
+      continue;
+    }
     const base = {
       at,
       sessionId: event.sessionId,
@@ -92,16 +103,20 @@ export async function runReflex(
 
 /** The ladder's episodes (id → where each stands): the monitor's next tick watches the ones that wait for an answer. */
 export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, InterruptWatch> =>
-  new Map(
-    Object.entries(state.interrupted ?? {}).map(([id, entry]) => [
-      id,
-      {
-        phase: entry.phase ?? 'intended',
-        ...(entry.pressedAt === undefined ? {} : { pressedAt: entry.pressedAt }),
-        ...(entry.messaged === undefined ? {} : { messaged: entry.messaged }),
-      },
-    ]),
-  );
+  new Map([
+    ...Object.keys(state.ladderNudges ?? {}).map(id => [id, { phase: 'intended' as const }] as const),
+    ...Object.entries(state.interrupted ?? {}).map(
+      ([id, entry]) =>
+        [
+          id,
+          {
+            phase: entry.phase ?? 'intended',
+            ...(entry.pressedAt === undefined ? {} : { pressedAt: entry.pressedAt }),
+            ...(entry.messaged === undefined ? {} : { messaged: entry.messaged }),
+          },
+        ] as const,
+    ),
+  ]);
 
 /** One more launch of a ferret, as this Warden heard it: an episode that began before it is for a ferret that is gone. */
 export const withLaunch = (state: WardenRuntimeState, sessionId: string): WardenRuntimeState => ({

@@ -48,6 +48,7 @@ import {
   reflexStep,
   workCountersMoved,
 } from './liveness.ts';
+import { WAIT_FIRST_MS } from './fix-ladder.ts';
 import type { StuckVerdict } from './stuck-judge.ts';
 import { waitingOnOwner } from './sus.ts';
 import type { InterruptPhase } from './state.ts';
@@ -159,6 +160,7 @@ export class WardenLivenessMonitor {
   private readonly delivered = new Map<string, number>();
   /** Nudges accepted but not yet delivered: the send to look for. */
   private readonly receipts = new Map<string, string>();
+  private readonly lostNudges = new Set<string>();
   /** The last launch announced for each ferret, ever this run: a gate refuses an act planned before it. */
   private readonly lastLaunch = new Map<string, number>();
   private readonly paces = new Map<string, PaceTrack>();
@@ -195,6 +197,7 @@ export class WardenLivenessMonitor {
     this.missedLooks.delete(sessionId);
     this.delivered.delete(sessionId);
     this.receipts.delete(sessionId);
+    this.lostNudges.delete(sessionId);
     this.silent.delete(sessionId);
     this.firstLookAt.set(sessionId, nowMs);
     this.launchedAt.set(sessionId, nowMs);
@@ -239,6 +242,7 @@ export class WardenLivenessMonitor {
    * Step 3 follows a DELIVERED nudge only: a failed, queued-forever or skipped one is never one. Cleared by a launch and by any life sign.
    */
   nudgeSent(sessionId: string, sendId: string | undefined, delivered: boolean): void {
+    if (!delivered && sendId === undefined) this.lostNudges.add(sessionId);
     if (delivered) this.delivered.set(sessionId, this.ports.nowMs());
     else if (sendId !== undefined) this.receipts.set(sessionId, sendId);
   }
@@ -324,6 +328,7 @@ export class WardenLivenessMonitor {
       this.launchedAt.delete(id);
       this.paces.delete(id);
       this.marks.delete(id);
+      this.lostNudges.delete(id);
     }
     const events: (ReflexEvent | LadderEvent)[] = [];
     const blind: string[] = [];
@@ -335,7 +340,12 @@ export class WardenLivenessMonitor {
       const looked = foldLivenessSample(this.tracks.get(target.id), sample, target.turn, nowMs);
       // A launch announced since the last look: the clock began then, not at this look.
       const folded = launchMs === undefined ? looked : { ...looked, anchorAt: new Date(launchMs).toISOString() };
-      const anchored = late ? { ...folded, anchorAt: new Date(nowMs).toISOString(), frozenTicks: 0 } : folded;
+      const lostAt = instantMs(folded.nudgedAt);
+      const retry = this.lostNudges.has(target.id) && lostAt !== undefined && nowMs - lostAt >= WAIT_FIRST_MS;
+      const { nudgedAt: _lost, ...withoutNudge } = folded;
+      if (retry) this.lostNudges.delete(target.id);
+      const retryable = retry ? { ...withoutNudge, frozenTicks: 0 } : folded;
+      const anchored = late ? { ...retryable, anchorAt: new Date(nowMs).toISOString(), frozenTicks: 0 } : retryable;
       // A ferret at its prompt or on a question is waiting on its owner: a nudge would only type into
       // their conversation. (Its helpers used to look like a live subprocess and hid this.)
       const handedBack = target.waiting || target.mode === 'interactive';

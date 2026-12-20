@@ -1,41 +1,14 @@
 /**
- * THE STUCK LADDER, STEPS 3 AND 4 (Surfaces S3): interrupt a ferret that did not answer a nudge, then stop it when it
- * does not answer that either.
- *
- *   1 watch → 2 nudge → 3 interrupt → 4 stop
- *
- * Steps 1 and 2 are the liveness reflex (`liveness.ts`). This is what the monitor's events lead to once a nudge was DELIVERED
- * and the ferret still shows no strong life sign:
- *
- *   `interrupt`   confirmed frozen after a delivered nudge → press Escape, then type "You looked stuck. Resume, or retry the last
- *                 step."
- *   `unanswered`  five minutes of VALID observation, counted from the moment the resume words were DELIVERED after a CONFIRMED
- *                 Escape, with nothing from the ferret → stop it as the Warden and tell its lead, once. `mayActAlone.kill` off:
- *                 only the telling, never the stop. Words that were not delivered (gated, failed, only queued) → the lead is told
- *                 once and the ferret is NEVER stopped for that episode: it was never given the chance to answer.
- *   `answered`    the ferret did something after the press, was stopped or finished, declared a wait or was handed to the owner →
- *                 the episode is forgotten, so a later one starts at step 1 again.
- *
- * ═══ CONSERVATIVE, AND ONE LIVE GATE BEFORE EACH SIDE EFFECT ═══
- *
- * Escape, the words after it and the stop each go through `ports.gate` IMMEDIATELY before they happen: it reads the ferret
- * live (launch, state, mode, waits, long work, questions, anything of the owner's, fresh progress) and anything it cannot read
- * is a refusal. A refusal does nothing, lists a `held` act and is retried after a pause. When in doubt the ladder does nothing.
- *
- * ═══ A DURABLE EPISODE PER FERRET AND LAUNCH (`state.interrupted`) ═══
- *
- *   intended → pressed → stop-requested → stopped
- *
- * `intended` is written BEFORE the key; `pressed` only when the runner said the key WAS pressed for this launch, and `messaged`
- * (`delivered` / `undelivered`) only once the words after it have a receipt or a refusal. A crash between
- * the two, a Mailbox answer that pressed nothing or any other ambiguity is `intended`, which can never lead to a stop: it is
- * retried once on a later tick through the gate, then told to the lead. `stop-requested` is written before the stop and
- * `stopped` (with the result) after it, so a crash in between is settled by reading the ferret, and the lead is told exactly once
- * — `told` lives in the episode, not in the teller's day-long receipts, and the teller's outbox is durable and retried.
- *
- * Total: nothing here throws at the caller.
+ * Durable fix ladder: nudge (2 attempts), resume (1), restart (3 per ferret in 30 minutes), then stop and tell its lead once.
+ * A resume needs confirmed Escape and delivered words; only valid observation after them can advance the ladder.
+ * Every side effect goes through the same live gate. Intents precede actions, so a daemon crash cannot repeat an ambiguous
+ * key or restart. Nudges replay with Conversation’s stable send id. The production stop is conditional inside Ferrets’ queue.
+ * Restart stamps outlive episodes and daemon restarts; only retry delays reset after ten quiet minutes. The lead’s existing
+ * durable outbox owns its one final word. A write that cannot be confirmed propagates before any further action.
  */
 
+import { recordTry, waitLeftMs, RESUME_BUDGET, restartAllowed, withRestart } from './fix-ladder.ts';
+import { runLadderNudge, settleNudges } from './fix-ladder-nudge.ts';
 import type { WardenConfig } from '../../contract/wire.ts';
 import { INTERRUPT_MESSAGE } from './liveness.ts';
 import type { LadderEvent } from './liveness-monitor.ts';
@@ -51,14 +24,15 @@ export const LADDER_STOP_REASON = 'no answer after a nudge and an interrupt';
 /** How long an act that failed or was refused is left alone before the ladder tries it again. */
 const RETRY_MS = 5 * 60_000;
 
-/** The most times Escape is attempted for one episode, and stops asked for. A further one is told to the lead, never made. */
+/** At most two failed stop calls; resume has its own one-attempt budget. */
 const MAX_ATTEMPTS = 2;
 
 /** The three side effects the gate guards. */
-export type LadderAct = 'interrupt' | 'message' | 'stop';
+export type LadderAct = 'nudge' | 'interrupt' | 'message' | 'restart' | 'stop';
 
 export interface StuckLadderPorts {
-  readonly remedies: Pick<WardenRemedyPort, 'interrupt' | 'nudgeReceipt' | 'stop'>;
+  readonly remedies: Pick<WardenRemedyPort, 'interrupt' | 'nudgeReceipt' | 'stop'> &
+    Partial<Pick<WardenRemedyPort, 'restart'>>;
   /**
    * The final live check before one side effect, given the episode it belongs to when it has one. Answers why the act must NOT
    * happen, or `undefined`. A check that cannot be made answers a reason (fails closed); a throw is read the same way.
@@ -69,6 +43,8 @@ export interface StuckLadderPorts {
   /** Whether the ferret has ended (stopped or gone), is still live, or could not be read. */
   ended(sessionId: string): Promise<'ended' | 'live' | 'unknown'>;
   readonly lead: TellLead;
+  /** Production uses Ferrets’ conditional stop inside its queue, with the same gate checked again. */
+  readonly stop?: (id: string, reason: string, episode: InterruptEpisode) => Promise<void>;
   readonly journal: { record(type: string, data: Readonly<Record<string, unknown>>): void };
   nowMs(): number;
 }
@@ -82,9 +58,6 @@ export interface LadderPass {
 type Write = (state: WardenRuntimeState) => Promise<void>;
 
 export class WardenStuckLadder {
-  /** When each ferret's act was last refused or failed: not tried again for {@link RETRY_MS}. In memory — it only spares noise. */
-  private readonly pausedAt = new Map<string, number>();
-
   constructor(private readonly ports: StuckLadderPorts) {}
 
   async run(
@@ -94,7 +67,8 @@ export class WardenStuckLadder {
     write: Write,
   ): Promise<LadderPass> {
     const acts: WardenAction[] = [];
-    let state = await this.reconcile(start, write);
+    let state = await this.reconcile(start, write, config.enabled);
+    if (config.enabled) state = await settleNudges(this.ports, state, write);
     if (config.enabled) state = await this.settle(state, acts, write);
     for (const event of events) {
       const id = event.sessionId;
@@ -103,10 +77,15 @@ export class WardenStuckLadder {
         // A ferret that was stopped (or is being) is no answer: its episode stays until the lead has been told.
         if (record !== undefined && record.phase !== 'stop-requested' && record.phase !== 'stopped')
           state = await this.forget(state, id, write);
-        this.pausedAt.delete(id);
+        if (state.ladderNudges?.[id] !== undefined || state.ladderRetries?.[id] !== undefined) {
+          const { [id]: _nudge, ...nudges } = state.ladderNudges ?? {};
+          const { [id]: _tries, ...retries } = state.ladderRetries ?? {};
+          state = { ...state, ladderNudges: nudges, ladderRetries: retries };
+          await write(state);
+        }
         continue;
       }
-      if (!config.enabled || this.paused(id)) continue;
+      if (!config.enabled || this.paused(id, state)) continue;
       if (event.kind === 'interrupt') {
         if (!config.mayActAlone.nudge) continue;
         const done = await this.interrupt(state, id, write);
@@ -122,14 +101,17 @@ export class WardenStuckLadder {
     return { state, acts };
   }
 
-  private paused(id: string): boolean {
-    const at = this.pausedAt.get(id);
-    return at !== undefined && this.ports.nowMs() - at < RETRY_MS;
+  private paused(id: string, state: WardenRuntimeState): boolean {
+    return waitLeftMs(state.ladderRetries?.[id], this.ports.nowMs()) > 0;
+  }
+
+  nudge(id: string, state: WardenRuntimeState, write: Write, message?: string) {
+    return runLadderNudge(this.ports, id, state, write, message);
   }
 
   private act(
     id: string,
-    action: 'interrupt' | 'stop',
+    action: 'interrupt' | 'restart' | 'stop',
     outcome: 'done' | 'held' | 'failed',
     detail: string,
   ): WardenAction {
@@ -150,10 +132,28 @@ export class WardenStuckLadder {
   }
 
   /** An episode belongs to ONE launch: a ferret launched since (or a record that names none) is another ferret's, and is dropped. */
-  private async reconcile(start: WardenRuntimeState, write: Write): Promise<WardenRuntimeState> {
+  private async reconcile(start: WardenRuntimeState, write: Write, enabled: boolean): Promise<WardenRuntimeState> {
     let state = start;
     for (const [id, record] of Object.entries(start.interrupted ?? {})) {
       if (record.phase === 'stop-requested') continue;
+      if (record.phase === 'restart-requested') {
+        if (!enabled || record.told) continue;
+        const launch = await this.ports.launch(id).catch(() => undefined);
+        if (launch === undefined) continue;
+        if (launch === record.launch) {
+          // A crash may have preceded the launch. Never repeat an ambiguous restart.
+          state = await this.tell(state, id, record, 'kept', write);
+        } else {
+          const at = isoFromMs(this.ports.nowMs());
+          state = await this.put(
+            state,
+            id,
+            { ...record, launch, at, pressedAt: at, phase: 'pressed', messaged: 'delivered' },
+            write,
+          );
+        }
+        continue;
+      }
       // A stopped episode stays until the lead has been told; after that a ferret launched again (revived) is a new ferret's, and may be laddered again.
       if (record.phase === 'stopped' && record.told !== true) continue;
       const launch = await this.ports.launch(id).catch(() => undefined);
@@ -199,14 +199,14 @@ export class WardenStuckLadder {
     if (before?.told === true) return { state };
     const attempts = before?.attempts ?? 0;
     if (before !== undefined) {
-      if (attempts >= MAX_ATTEMPTS) return { state: await this.tell(state, id, before, 'unconfirmed', write) };
+      if (attempts >= RESUME_BUDGET) return { state: await this.tell(state, id, before, 'unconfirmed', write) };
       if (this.ports.nowMs() - Date.parse(before.at) < RETRY_MS) return { state };
     }
     const early = await this.guard(id, 'interrupt');
-    if (early !== undefined) return this.refused(state, id, 'interrupt', `Not interrupted: ${early}.`);
+    if (early !== undefined) return this.refused(state, id, 'interrupt', `Not interrupted: ${early}.`, write);
     const launch = await this.ports.launch(id).catch(() => undefined);
     if (launch === undefined)
-      return this.refused(state, id, 'interrupt', 'Not interrupted: its launch could not be told.');
+      return this.refused(state, id, 'interrupt', 'Not interrupted: its launch could not be told.', write);
     const intent: InterruptEpisode = {
       at: isoFromMs(this.ports.nowMs()),
       launch,
@@ -218,17 +218,23 @@ export class WardenStuckLadder {
     const late = await this.guard(id, 'interrupt', intent);
     if (late !== undefined) {
       const refused = await this.forget(recorded, id, write);
-      return this.refused(refused, id, 'interrupt', `Not interrupted: ${late}.`);
+      return this.refused(refused, id, 'interrupt', `Not interrupted: ${late}.`, write);
     }
     let pressed: boolean;
     try {
       pressed = (await this.ports.remedies.interrupt(id)).pressed;
     } catch (error) {
       // Whether anything was pressed is unknown: the intent stands, and it can never lead to a stop.
-      return this.failed(recorded, id, 'interrupt', `The interrupt did not take: ${reasonOf(error)}.`);
+      return this.failed(recorded, id, 'interrupt', `The interrupt did not take: ${reasonOf(error)}.`, write);
     }
     if (!pressed)
-      return this.failed(recorded, id, 'interrupt', 'Escape was not pressed: the harness withheld it at its screen.');
+      return this.failed(
+        recorded,
+        id,
+        'interrupt',
+        'Escape was not pressed: the harness withheld it at its screen.',
+        write,
+      );
     const confirmed: InterruptEpisode = { ...intent, phase: 'pressed', pressedAt: isoFromMs(this.ports.nowMs()) };
     const state2 = await this.put(recorded, id, confirmed, write);
     const gated = await this.guard(id, 'message', confirmed);
@@ -270,18 +276,25 @@ export class WardenStuckLadder {
   ): Promise<{ state: WardenRuntimeState; act?: WardenAction }> {
     // Never stop a ferret that was not given the words: it had no chance to answer.
     if (record.messaged !== 'delivered') return { state: await this.tell(state, id, record, 'words', write) };
+    if (
+      config.mayActAlone.restart &&
+      this.ports.remedies.restart !== undefined &&
+      restartAllowed(state.ladderRestarts?.[id], this.ports.nowMs())
+    )
+      return await this.restart(state, id, record, write);
     if (!config.mayActAlone.kill) return { state: await this.tell(state, id, record, 'kept', write) };
     if ((record.stopAttempts ?? 0) >= MAX_ATTEMPTS) return { state: await this.tell(state, id, record, 'kept', write) };
     const early = await this.guard(id, 'stop', record);
-    if (early !== undefined) return this.refused(state, id, 'stop', `Not stopped: ${early}.`);
+    if (early !== undefined) return this.refused(state, id, 'stop', `Not stopped: ${early}.`, write);
     const requested = await this.put(state, id, { ...record, phase: 'stop-requested' }, write);
     const late = await this.guard(id, 'stop', record);
     if (late !== undefined) {
       const reverted = await this.put(requested, id, record, write);
-      return this.refused(reverted, id, 'stop', `Not stopped: ${late}.`);
+      return this.refused(reverted, id, 'stop', `Not stopped: ${late}.`, write);
     }
     try {
-      await this.ports.remedies.stop(id, LADDER_STOP_REASON);
+      if (this.ports.stop !== undefined) await this.ports.stop(id, LADDER_STOP_REASON, record);
+      else await this.ports.remedies.stop(id, LADDER_STOP_REASON);
     } catch (error) {
       const again = { ...record, stopAttempts: (record.stopAttempts ?? 0) + 1 };
       return this.failed(
@@ -289,6 +302,7 @@ export class WardenStuckLadder {
         id,
         'stop',
         `The stop did not take: ${reasonOf(error)}.`,
+        write,
       );
     }
     this.ports.journal.record('fleet.warden_ladder_stopped', { sessionId: id });
@@ -298,6 +312,47 @@ export class WardenStuckLadder {
       state: await this.tell(done, id, stopped, 'stopped', write),
       act: this.act(id, 'stop', 'done', stopped.stopResult ?? 'Stopped.'),
     };
+  }
+
+  /** Intent and rolling count precede a restart; a crash can never repeat that intent. */
+  private async restart(
+    state: WardenRuntimeState,
+    id: string,
+    record: InterruptEpisode,
+    write: Write,
+  ): Promise<{ state: WardenRuntimeState; act?: WardenAction }> {
+    const early = await this.guard(id, 'restart', record);
+    if (early !== undefined) return this.refused(state, id, 'restart', `Not restarted: ${early}.`, write);
+    const intent: InterruptEpisode = {
+      ...record,
+      phase: 'restart-requested',
+      episode: record.episode ?? record.at,
+      restartAt: isoFromMs(this.ports.nowMs()),
+    };
+    let next: WardenRuntimeState = {
+      ...state,
+      ladderRestarts: { ...state.ladderRestarts, [id]: withRestart(state.ladderRestarts?.[id], this.ports.nowMs()) },
+    };
+    next = await this.put(next, id, intent, write);
+    const late = await this.guard(id, 'restart', record);
+    if (late !== undefined)
+      return this.refused(await this.put(next, id, record, write), id, 'restart', `Not restarted: ${late}.`, write);
+    try {
+      await this.ports.remedies.restart!(
+        id,
+        'You stayed silent after a nudge and resume. Continue the task; check the last step before repeating it.',
+        'agent',
+      );
+    } catch (error) {
+      return this.failed(
+        await this.put(next, id, record, write),
+        id,
+        'restart',
+        `The restart did not take: ${reasonOf(error)}.`,
+        write,
+      );
+    }
+    return { state: next, act: this.act(id, 'restart', 'done', 'Restarted within the per-ferret rolling budget.') };
   }
 
   private async guard(id: string, act: LadderAct, episode?: InterruptEpisode): Promise<string | undefined> {
@@ -320,7 +375,7 @@ export class WardenStuckLadder {
     const outcome = await this.ports
       .lead({
         sessionId: id,
-        causeKey: `unanswered:${record.launch ?? ''}:${record.at}:${why === 'stopped'}`,
+        causeKey: `unanswered:${record.episode ?? record.at}`,
         cause: {
           kind: 'unanswered',
           stopped: why === 'stopped',
@@ -333,14 +388,34 @@ export class WardenStuckLadder {
     return await this.put(state, id, { ...record, told: true }, write);
   }
 
-  private refused(state: WardenRuntimeState, id: string, action: 'interrupt' | 'stop', detail: string) {
-    this.pausedAt.set(id, this.ports.nowMs());
+  private async refused(
+    state: WardenRuntimeState,
+    id: string,
+    action: 'interrupt' | 'restart' | 'stop',
+    detail: string,
+    write: Write,
+  ) {
+    state = {
+      ...state,
+      ladderRetries: { ...state.ladderRetries, [id]: recordTry(state.ladderRetries?.[id], this.ports.nowMs()) },
+    };
+    await write(state);
     this.ports.journal.record('fleet.warden_ladder_held', { sessionId: id, action, detail });
     return { state, act: this.act(id, action, 'held', detail) };
   }
 
-  private failed(state: WardenRuntimeState, id: string, action: 'interrupt' | 'stop', detail: string) {
-    this.pausedAt.set(id, this.ports.nowMs());
+  private async failed(
+    state: WardenRuntimeState,
+    id: string,
+    action: 'interrupt' | 'restart' | 'stop',
+    detail: string,
+    write: Write,
+  ) {
+    state = {
+      ...state,
+      ladderRetries: { ...state.ladderRetries, [id]: recordTry(state.ladderRetries?.[id], this.ports.nowMs()) },
+    };
+    await write(state);
     return { state, act: this.act(id, action, 'failed', detail) };
   }
 }

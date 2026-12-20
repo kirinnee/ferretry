@@ -391,7 +391,7 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
     should(w.done).eql([]);
   });
 
-  it('should retry the key once, on a later tick, through the gate — and tell the lead after a second unconfirmed one', async () => {
+  it('should spend its one resume intent even when Escape is unconfirmed, and tell the lead once', async () => {
     // Arrange
     const w = world();
     w.key = 'withheld';
@@ -409,8 +409,8 @@ describe('step 3: interrupt a ferret that did not answer a delivered nudge', () 
 
     // Assert
     should(soon).eql([]);
-    should(retried).eql(['interrupt:failed']);
-    should(w.done.filter(step => step === 'interrupt')).have.length(2);
+    should(retried).eql([]);
+    should(w.done.filter(step => step === 'interrupt')).have.length(1);
     should(third).eql([]);
     should(again).eql([]);
     should(w.told).have.length(1);

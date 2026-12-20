@@ -1,3 +1,4 @@
+import { LadderNudgeSchema, LadderRetrySchema, LadderRestartCountsSchema } from './ladder-state.ts';
 /**
  * Warden's wire schemas, copied from today's `protocol/src/lib/warden.ts` and `config-files.ts` (warden section) with the
  * words renamed (session -> ferret, task -> card, `FleetAgendaItem` -> `WardenAgendaItem`) and every compatibility path
@@ -713,7 +714,12 @@ export const WardenAgendaViewSchema = z.strictObject({
 
 // ─── stored files ────────────────────────────────────────────────────────────────────────────────────────────────
 /** `state/warden/state.json`: sweep memory (fingerprint, last spawn, liveness ledgers). Condensed. */
-export const WardenStateFileSchema = z.looseObject({ format: z.literal(1) });
+export const WardenStateFileSchema = z.looseObject({
+  format: z.literal(1),
+  ladderNudges: z.record(z.string(), LadderNudgeSchema).optional(),
+  ladderRetries: z.record(z.string(), LadderRetrySchema).optional(),
+  ladderRestarts: LadderRestartCountsSchema.optional(),
+});
 /**
  * `state/warden/episode-key.json` (`0600`): the random secret the command prompts' episodes are keyed with (HMAC-SHA256), so
  * the memory kept of a prompt is never a bare hash of its command. Never logged, never in a route or an Activity line.

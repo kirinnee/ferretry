@@ -84,13 +84,13 @@ export async function liveGate(
     const began = Date.parse(episode.at);
     if (!Number.isFinite(began) || ports.launchedSince(sessionId, began))
       return 'it was launched again since the episode began';
-  } else if (act !== 'interrupt') return 'there is no episode for it';
+  } else if (act !== 'interrupt' && act !== 'nudge') return 'there is no episode for it';
   const asked = await ports.prompt(sessionId);
   if (asked === undefined) return 'what its screen asks could not be read';
   const notReady = notReadyReason({ ...asked, compacting: ports.compacting?.(sessionId) });
   if (notReady !== undefined) return notReady;
   // Escape needs the turn to be worked right now: a prompt that came back is a ferret that finished, not one that is stuck.
-  if (act === 'interrupt' && (ferret.state !== 'working' || asked.turnState !== 'working'))
+  if ((act === 'interrupt' || act === 'nudge') && (ferret.state !== 'working' || asked.turnState !== 'working'))
     return 'it is not in the middle of a turn';
   const held = await ports.ownerHold(sessionId);
   if (held !== undefined) return held;
