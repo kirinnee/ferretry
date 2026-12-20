@@ -41,7 +41,7 @@ async function claudeJsonText(
   return mergeClaudeJson(await home.readText(path, MAX_CLAUDE_JSON_BYTES), fresh, version);
 }
 
-export interface HomeFilesInput {
+interface HomeFilesInput {
   readonly spec: LaunchSpec;
   readonly inputs: LaunchSettingsInputs & { readonly channels?: boolean; readonly tokenLogin?: boolean };
   /** The installed Claude's version, when known. */

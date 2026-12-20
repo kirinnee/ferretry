@@ -22,7 +22,7 @@ import type { LaunchSettingsInputs } from './launch-settings.ts';
 /** Whether the login hands Claude a 1-year token (its name is in the launch environment; the value never is here). */
 export const claudeTokenLogin = (env: ChildEnvironment): boolean => env.names.includes(CLAUDE_TOKEN_HANDOFF_ENV);
 
-export interface ClaudeRunInput {
+interface ClaudeRunInput {
   readonly spec: LaunchSpec;
   readonly env: ChildEnvironment;
   readonly binary: string;
@@ -31,7 +31,7 @@ export interface ClaudeRunInput {
   readonly conversation: { readonly kind: 'new' | 'resume'; readonly id: string };
 }
 
-export interface ClaudeRun {
+interface ClaudeRun {
   readonly start: RunSpec;
   readonly channels: boolean;
   readonly conversationId: string;
