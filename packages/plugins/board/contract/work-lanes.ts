@@ -248,3 +248,6 @@ export const linkedUnder = (work: WorkBlock | undefined): { readonly specVersion
  */
 export const prCoversSpec = (pr: { readonly specVersion?: number | undefined }, work: WorkBlock | undefined): boolean =>
   work?.spec === undefined || (pr.specVersion ?? 1) === work.spec.version;
+
+/** The one place a task's PR links are chosen (see the module): re-exported with the work-lane facts they decide. */
+export * from './pr-selection.ts';
