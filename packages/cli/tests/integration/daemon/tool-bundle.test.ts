@@ -61,7 +61,10 @@ esac
           selfMaintaining: false,
         }),
       );
-      await writeFile(join(packagePath, 'skill', 'SKILL.md'), `# ${name}\nUse the cloud command.\n`);
+      await writeFile(
+        join(packagePath, 'skill', 'SKILL.md'),
+        `# ${name}\nUse the cloud command. Save it to /tmp/out.json; use /help.\n`,
+      );
       const added = await daemon.fy('owner', [
         'tool',
         'add',
@@ -132,6 +135,36 @@ esac
       '--json',
     ]);
     expect(added.code, added.err).toBe(0);
+    // The same tool-source name reviews and publishes a new version without keeping its bytes in listings.
+    const first = added.json as { itemId: string };
+    source.package.source.revision = '2';
+    await writeFile(sourcePath, JSON.stringify(source));
+    const updated = await daemon.fy('owner', [
+      'registry',
+      'add',
+      registryId,
+      '--tool',
+      sourcePath,
+      '--summary',
+      'Cloud tools together',
+      '--yes',
+      '--json',
+    ]);
+    expect(updated.code, updated.err).toBe(0);
+    expect(updated.json).toMatchObject({ itemId: first.itemId, itemVersion: 2 });
+    const repeated = await daemon.fy('owner', [
+      'registry',
+      'add',
+      registryId,
+      '--tool',
+      sourcePath,
+      '--summary',
+      'Cloud tools together',
+      '--yes',
+      '--json',
+    ]);
+    expect(repeated.code, repeated.err).toBe(0);
+    expect(repeated.json).toMatchObject({ outcome: 'unchanged', itemId: first.itemId, itemVersion: 2 });
     const exportPath = join(folder, 'cloud.registry.json');
     const noAgentSign = await daemon.fy('packer', [
       'registry',

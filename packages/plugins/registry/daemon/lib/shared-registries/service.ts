@@ -1,6 +1,6 @@
 /**
- * The publisher side of registries (docs/registry.md § The publisher side): make a registry, freeze skills
- * and MCP setups into it, publish new versions, withdraw, and export a signed file.
+ * The publisher side of registries (docs/registry.md § The publisher side): make a registry, freeze skills,
+ * MCP setups and tool bundles into it, publish new versions, withdraw, and export a signed file.
  *
  * ## What the person read is what gets frozen
  *
@@ -12,20 +12,26 @@
  *
  * The document is read, changed and written whole, so two writes at once would lose one. They queue.
  */
-import { basename, dirname } from 'node:path';
-import type { RegistryPartProvider, RegistryPackage } from '../../../contract/index.ts';
-import { checkToolSource } from './tool-source.ts';
+import type { RegistryPartProvider } from '../../../contract/index.ts';
+import { checkToolSource, checkToolSummary, readPublisherItem } from './tool-source.ts';
+import {
+  readSource,
+  resolveSource,
+  storedSource,
+  sourcePreparation,
+  toolUpdateNotice,
+  type SourcePreparation,
+  type ResolvedSource,
+} from './sources.ts';
 import {
   type AddRegistryItemRequest,
   REGISTRY_PUBLIC_UNAVAILABLE,
   type RegistryChanges,
-  RegistryItemNameSchema,
   type RegistryItemPreview,
   type RegistryItemPreviewRequest,
   type RegistryItemSource,
   RegistryLabelSchema,
   type RegistrySourceProblem,
-  type RegistrySourceReference,
   type RegistrySourceState,
   type CreateRegistryRequest,
   registryItemChanges,
@@ -113,12 +119,8 @@ import {
   itemForRegistry,
   NORMALISED_REGISTRY_ID,
   NORMALISED_ITEM_ID,
-  readItem,
   sharedCopy,
-  skillOf,
-  skillSummary,
 } from './freeze.ts';
-import { describeMcpServer, lookupMcpServer, mcpSetupOf } from './mcp-source.ts';
 import type {
   RegistryBlobStore,
   RegistryDocumentStore,
@@ -128,7 +130,7 @@ import type {
   SkillDirectory,
 } from './ports.ts';
 import { RegistryRefusal } from './refusal.ts';
-import { readSkillFolder, type SkillTreePort } from './skill-source.ts';
+import type { SkillTreePort } from './skill-source.ts';
 import { UndoLedger } from './undo-ledger.ts';
 export interface SharedRegistryDeps {
   readonly documents: RegistryDocumentStore;
@@ -157,7 +159,7 @@ export interface RegistryMembership {
 /** A source read and frozen as far as a preview goes. */
 interface Prepared {
   readonly existing: StoredSharedItem | undefined;
-  readonly reference: RegistrySourceReference;
+  readonly reference: ResolvedSource;
   readonly body: FrozenBody;
   readonly name: string;
   readonly harness: StoredSharedItem['harness'];
@@ -215,7 +217,7 @@ const instant = (ms: number): string => new Date(ms).toISOString();
 /** A source with nothing to say about itself and no summary given: one-tap Add answers `review` instead of failing. */
 class NeedsSummary extends RegistryRefusal {}
 
-const sameSource = (left: RegistrySourceReference, right: RegistrySourceReference): boolean =>
+const sameSource = (left: ResolvedSource, right: ResolvedSource): boolean =>
   left.kind === 'skill'
     ? right.kind === 'skill' && left.path === right.path
     : left.kind === 'mcp'
@@ -303,8 +305,9 @@ export class SharedRegistryService {
     const prepared =
       'itemId' in request
         ? await this.#prepare({ ...this.#listed(document, registry, request.itemId) })
-        : await this.#prepare({ source: request.source, summary: request.summary });
-    return { registryId: registry.id, ...(await this.#preview(identity, document, prepared)) };
+        : await this.#prepare(sourcePreparation(document, registry, request));
+    const preview = await this.#preview(identity, document, prepared);
+    return { registryId: registry.id, ...preview, ...toolUpdateNotice(registry, request, prepared.existing, preview) };
   }
 
   /** One shared item, as the list shows it. */
@@ -334,7 +337,7 @@ export class SharedRegistryService {
       size: stored.size,
       publishedAt: stored.publishedAt,
       ...(stored.retiredAt === undefined ? {} : { retiredAt: stored.retiredAt }),
-      ...readItem(shared),
+      ...readPublisherItem(shared),
     };
   }
 
@@ -400,7 +403,7 @@ export class SharedRegistryService {
       ...(retired === undefined ? {} : { sameAsRetiredVersion: retired.version }),
       digest: print.contentDigest,
       size: print.size,
-      ...readItem(item),
+      ...readPublisherItem(item),
       problems: prepared.problems,
       ...(existing === undefined || current === undefined
         ? {}
@@ -565,7 +568,12 @@ export class SharedRegistryService {
       const identity = await this.#identity();
       const document = await this.#writable();
       const registry = findRegistry(document, registryId);
-      const prepared = await this.#prepare({ source: request.source, summary: request.summary });
+      const prepared = await this.#prepare(sourcePreparation(document, registry, request));
+      if (prepared.existing !== undefined) {
+        const listed = this.#listed(document, registry, prepared.existing.itemId);
+        const next = await this.#publish(identity, document, listed, request.digest, prepared);
+        return await this.#published(next, identity, findRegistry(next, registryId), prepared.existing.itemId);
+      }
       await this.#bind(identity, prepared, request.digest);
       const itemId = randomId(this.deps.crypto, 'itm_');
       const version = await this.#version(identity, registry.id, prepared, itemId, 1, [registry.id]);
@@ -634,9 +642,7 @@ export class SharedRegistryService {
       const matches =
         'itemId' in request
           ? [findItem(document, request.itemId)]
-          : document.items.filter(item =>
-              sameSource(currentVersion(item).source, reference as RegistrySourceReference),
-            );
+          : document.items.filter(item => sameSource(currentVersion(item).source, reference as ResolvedSource));
       if (matches.length > 1)
         throw new RegistryRefusal(
           'source_ambiguous',
@@ -644,7 +650,7 @@ export class SharedRegistryService {
         );
       const kept = matches[0];
       return kept === undefined
-        ? await this.#quickAddNew(caller, identity, document, reference as RegistrySourceReference)
+        ? await this.#quickAddNew(caller, identity, document, reference as ResolvedSource)
         : await this.#quickAddKept(caller, identity, document, kept);
     });
   }
@@ -653,7 +659,7 @@ export class SharedRegistryService {
     caller: string,
     identity: RegistrySigningIdentity,
     document: RegistryDocument,
-    reference: RegistrySourceReference,
+    reference: ResolvedSource,
   ): Promise<QuickAddAnswer> {
     let prepared: Prepared;
     try {
@@ -663,7 +669,7 @@ export class SharedRegistryService {
       throw error;
     }
     const frozen = freezeItem(this.#input(identity, NORMALISED_REGISTRY_ID, prepared, NORMALISED_ITEM_ID, 1));
-    const reading = readItem(frozen);
+    const reading = readPublisherItem(frozen);
     const reasons = [
       ...(reading.warnings.length > 0 ? (['warnings'] as const) : []),
       ...(prepared.problems.length > 0 ? (['problems'] as const) : []),
@@ -724,7 +730,7 @@ export class SharedRegistryService {
         itemVersion: kept.current,
       };
     const shared = await this.#sharedCopy(kept, currentVersion(kept));
-    if (readItem(shared).warnings.length > 0)
+    if (readPublisherItem(shared).warnings.length > 0)
       return { outcome: 'review', reasons: ['warnings'], preview: await this.#currentPreview(kept) };
     const target = this.#defaultRegistry(document);
     const next = await this.#listExisting(target.document, target.registryId, kept, kept.current);
@@ -950,9 +956,10 @@ export class SharedRegistryService {
     document: RegistryDocument,
     listed: { readonly item: StoredSharedItem; readonly entry?: RegistryEntry },
     digest: string,
+    candidate?: Prepared,
   ): Promise<RegistryDocument> {
     const { item } = listed;
-    const prepared = await this.#prepare(listed);
+    const prepared = candidate ?? (await this.#prepare(listed));
     await this.#bind(identity, prepared, digest);
     const version = await this.#version(
       identity,
@@ -963,11 +970,13 @@ export class SharedRegistryService {
       registriesListing(document, item.itemId).map(other => other.id),
     );
     const current = currentVersion(item);
-    if (version.contentDigest === current.contentDigest)
+    if (version.contentDigest === current.contentDigest) {
+      if (candidate !== undefined) return document;
       throw new RegistryRefusal(
         'nothing_to_publish',
         `${item.name} has not changed since version ${current.version}, so there is nothing new to publish.`,
       );
+    }
     // Only a version make-current would accept is a version to point back to: a retired one, or one a registry that
     // joined later may not serve, is published again as a new number instead, so the two never refuse each other.
     const same = item.versions.find(
@@ -1118,7 +1127,7 @@ export class SharedRegistryService {
       if (item.kind === 'tool')
         for (const stored of offeredVersions(item, entry)) {
           const frozen = await this.#frozen(registry.id, item, stored);
-          if (frozen.kind === 'tool') await this.#checkTool(frozen.package);
+          if (frozen.kind === 'tool') await this.#checkTool(frozen);
         }
       const signed = await signRegistryItemVersions(this.deps.crypto, identity, versions);
       if (!signed.ok) throw new RegistryRefusal('store_damaged', signed.reason);
@@ -1148,8 +1157,9 @@ export class SharedRegistryService {
 
   // ── Internals ──────────────────────────────────────────────────────────────────────────────────
 
-  async #checkTool(pkg: RegistryPackage): Promise<void> {
-    await checkToolSource(pkg, this.deps.parts);
+  async #checkTool(item: Extract<SharedRegistryItem, { kind: 'tool' }>): Promise<void> {
+    await checkToolSource(item.package, this.deps.parts);
+    checkToolSummary(item.kind, item.summary);
   }
 
   async #signedManifest(
@@ -1161,7 +1171,7 @@ export class SharedRegistryService {
       const item = itemOf(document, entry.itemId);
       if (item.kind === 'tool') {
         const frozen = await this.#frozen(registry.id, item, currentVersion(item));
-        if (frozen.kind === 'tool') await this.#checkTool(frozen.package);
+        if (frozen.kind === 'tool') await this.#checkTool(frozen);
       }
     }
     const entries: SharedRegistryManifestEntry[] = liveEntries(registry).map(entry => {
@@ -1305,7 +1315,7 @@ export class SharedRegistryService {
       version: current.version,
       digest: current.contentDigest,
       size: current.size,
-      ...readItem(shared),
+      ...readPublisherItem(shared),
       problems: [],
     };
   }
@@ -1435,7 +1445,7 @@ export class SharedRegistryService {
         version,
         publishedAt,
         summary: prepared.summary,
-        source: prepared.reference,
+        source: storedSource(prepared.reference, shared.digest),
         contentDigest: shared.digest,
         size: shared.size,
         ...(fileCount === undefined ? {} : { fileCount }),
@@ -1461,26 +1471,21 @@ export class SharedRegistryService {
    * Reads a source and decides what it would be called and say. A new item names its source; a new
    * version of an item reads the source that item's latest version remembers.
    */
-  async #prepare(
-    from:
-      | { readonly source: RegistryItemSource; readonly summary?: string | undefined }
-      | { readonly reference: RegistrySourceReference; readonly summary?: string | undefined }
-      | { readonly item: StoredSharedItem; readonly entry?: RegistryEntry },
-  ): Promise<Prepared> {
+  async #prepare(from: SourcePreparation): Promise<Prepared> {
     const existing = 'item' in from ? from.item : undefined;
     if ('item' in from && from.entry?.withdrawnAt !== undefined)
       throw new RegistryRefusal('item_withdrawn', `${from.item.name} was withdrawn, so it takes no new version.`);
     const reference = existing === undefined ? undefined : currentVersion(existing).source;
     const read =
-      'item' in from
-        ? await this.#read(reference as RegistrySourceReference)
-        : await this.#read('reference' in from ? from.reference : await this.#resolve(from.source));
+      'source' in from && from.source !== undefined
+        ? await this.#read(await this.#resolve(from.source))
+        : await this.#read('reference' in from ? from.reference : (reference as ResolvedSource));
     if (existing !== undefined && existing.name !== read.name)
       throw new RegistryRefusal(
         'source_refused',
         `The source is now called ${read.name}, not ${existing.name}. Add it as a new item instead.`,
       );
-    const own = 'item' in from ? undefined : from.summary;
+    const own = from.summary;
     const summary =
       own ??
       (existing?.ownSummary === true
@@ -1490,6 +1495,7 @@ export class SharedRegistryService {
           : read.body.kind === 'mcp'
             ? defaultMcpSummary(read.name)
             : this.#noSummary(read.derived));
+    checkToolSummary(read.body.kind, summary);
     return {
       existing,
       reference: read.reference,
@@ -1508,99 +1514,12 @@ export class SharedRegistryService {
     throw new NeedsSummary('source_refused', 'problem' in derived ? derived.problem : 'This needs a summary.');
   }
 
-  /** What a person named, as the exact path or inventory id it is. */
-  async #resolve(source: RegistryItemSource): Promise<RegistrySourceReference> {
-    if (source.kind === 'tool') return source;
-    if (source.kind === 'skill') {
-      const skills = await this.deps.skills.list();
-      const exact = skills.find(skill => skill.path === source.skill);
-      if (exact !== undefined) return { kind: 'skill', path: exact.path };
-      const named = skills.filter(
-        skill => skill.name === source.skill || basename(dirname(skill.path)) === source.skill,
-      );
-      const paths = [...new Set(named.map(skill => skill.path))];
-      const only = paths[0];
-      if (only === undefined)
-        throw new RegistryRefusal(
-          'source_unknown',
-          `This machine lists no skill ${JSON.stringify(source.skill)}. Name a SKILL.md path from the skills inventory, or the skill's name.`,
-        );
-      if (paths.length > 1)
-        throw new RegistryRefusal(
-          'source_ambiguous',
-          `More than one skill is called ${JSON.stringify(source.skill)}. Name one by its SKILL.md path: ${paths.join(', ')}`,
-        );
-      return { kind: 'skill', path: only };
-    }
-    const lookup = lookupMcpServer(await this.deps.mcp.servers(), source.mcp);
-    if (lookup.kind === 'unknown')
-      throw new RegistryRefusal(
-        'source_unknown',
-        `This machine declares no MCP server ${JSON.stringify(source.mcp)}. Name an id or a name from the MCP inventory.`,
-      );
-    if (lookup.kind === 'ambiguous')
-      throw new RegistryRefusal(
-        'source_ambiguous',
-        `More than one MCP server is called ${JSON.stringify(source.mcp)}. Name one by its id: ${lookup.candidates.map(server => `${server.id} = ${describeMcpServer(server)}`).join('; ')}`,
-      );
-    return { kind: 'mcp', id: lookup.server.id, name: lookup.server.name };
+  #resolve(source: RegistryItemSource): Promise<ResolvedSource> {
+    return resolveSource(this.deps, source);
   }
 
-  /** A resolved reference, read and converted. */
-  async #read(reference: RegistrySourceReference) {
-    if (reference.kind === 'tool') {
-      await this.#checkTool(reference.package);
-      return {
-        reference,
-        location: reference.name,
-        name: reference.name,
-        harness: undefined,
-        body: { kind: 'tool', package: reference.package } as FrozenBody,
-        derived: { problem: 'Give this tool bundle a summary.' } as { problem: string } | { summary: string },
-        problems: [],
-      };
-    }
-    if (reference.kind === 'skill') {
-      const listed = (await this.deps.skills.list()).some(skill => skill.path === reference.path);
-      if (!listed)
-        throw new RegistryRefusal('source_unknown', `${reference.path} is not a skill this machine lists any more.`);
-      const name = basename(dirname(reference.path));
-      if (!RegistryItemNameSchema.safeParse(name).success)
-        throw new RegistryRefusal(
-          'source_refused',
-          `${JSON.stringify(name)} is not a name a registry item can have: use letters, digits, - and _.`,
-        );
-      const folder = await readSkillFolder(this.deps.skillTree, reference.path);
-      if (folder.refusal !== undefined) throw new RegistryRefusal('source_refused', folder.refusal);
-      const skill = skillOf(folder.files);
-      if (typeof skill === 'string') throw new RegistryRefusal('source_refused', `${name} cannot be shared: ${skill}.`);
-      return {
-        reference,
-        location: reference.path,
-        name,
-        harness: undefined,
-        body: { kind: 'skill', skill } as FrozenBody,
-        derived: skillSummary(skill),
-        problems: folder.problems,
-      };
-    }
-    const server = (await this.deps.mcp.servers()).find(candidate => candidate.id === reference.id);
-    if (server === undefined)
-      throw new RegistryRefusal(
-        'source_unknown',
-        `${reference.name} is not an MCP server this machine declares any more.`,
-      );
-    const converted = mcpSetupOf(server);
-    if (!converted.ok) throw new RegistryRefusal('source_refused', converted.reason);
-    return {
-      reference,
-      location: describeMcpServer(server),
-      name: server.name,
-      harness: converted.harness,
-      body: { kind: 'mcp', mcp: converted.setup } as FrozenBody,
-      derived: { problem: 'An MCP setup has no description of its own.' } as { problem: string } | { summary: string },
-      problems: converted.problems,
-    };
+  #read(reference: ResolvedSource) {
+    return readSource(this.deps, reference);
   }
 
   /** Whether the source has changed since the latest version was frozen. */

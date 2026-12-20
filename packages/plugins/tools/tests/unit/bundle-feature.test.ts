@@ -2,6 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { toolAuthoringSource } from '../../daemon/features/bundle/authoring.ts';
 import { createToolBundleProvider } from '../../daemon/features/bundle/index.ts';
 import { ToolsRefused } from '../../daemon/lib/ports.ts';
+import { ToolBundleSchema } from '../../daemon/lib/bundle/package.ts';
 import { RegistryItemRefusal } from '@ferretry/plugin-registry/contract';
 import { approval, part, target } from './bundle-support.ts';
 import { PROJECTS, world } from './support.ts';
@@ -89,6 +90,15 @@ describe('tool bundle wiring', () => {
     expect(written).toHaveLength(2);
     expect(written.map(file => file.name)).toEqual(['make-a-tool/SKILL.md', 'pack-my-tools/SKILL.md']);
     expect(written.every(file => file.text.startsWith('---\nname:'))).toBe(true);
+    const bundle = ToolBundleSchema.parse(part().payload);
+    for (const file of written) {
+      expect(
+        ToolBundleSchema.safeParse({
+          tools: [{ ...bundle.tools[0]!, skill: [{ path: 'SKILL.md', content: file.text }] }],
+        }).success,
+        file.name,
+      ).toBe(true);
+    }
     expect(actual).toMatchObject([
       { kind: 'skill', name: 'make-a-tool' },
       { kind: 'skill', name: 'pack-my-tools' },

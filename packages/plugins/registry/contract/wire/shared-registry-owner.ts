@@ -77,11 +77,11 @@ export const RegistryItemSourceSchema = z.discriminatedUnion('kind', [
 ]);
 export type RegistryItemSource = z.infer<typeof RegistryItemSourceSchema>;
 
-/** What a version remembers of where it came from, resolved: the exact path or the exact inventory id. */
+/** A resolved path, inventory id, or the digest of an existing frozen tool blob. Package bytes never enter a listing. */
 export const RegistrySourceReferenceSchema = z.discriminatedUnion('kind', [
   z.strictObject({ kind: z.literal('skill'), path: z.string().min(1).max(4_096) }),
   z.strictObject({ kind: z.literal('mcp'), id: z.string().min(1).max(128), name: z.string().min(1).max(256) }),
-  RegistrySourceToolSchema,
+  z.strictObject({ kind: z.literal('tool'), name: RegistryItemNameSchema, digest: RegistryDigestSchema }),
 ]);
 export type RegistrySourceReference = z.infer<typeof RegistrySourceReferenceSchema>;
 
@@ -273,6 +273,10 @@ export type RegistryItemPreviewRequest = z.infer<typeof RegistryItemPreviewReque
 /** Exactly what an installer would see of the frozen candidate, and the digest that binds it. */
 export const RegistryItemPreviewSchema = z.strictObject({
   registryId: SharedRegistryIdSchema,
+  /** A same-name tool source publishes a new version, or says explicitly that nothing changed. */
+  updateNotice: z.string().min(1).max(1_024).optional(),
+  /** The tool source is the current frozen version, so confirming it writes nothing. */
+  sameAsCurrent: z.literal(true).optional(),
   /** Set when this would be a new version of an existing item. */
   itemId: SharedRegistryItemIdSchema.optional(),
   kind: RegistryItemKindSchema,

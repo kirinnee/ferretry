@@ -92,6 +92,7 @@ export function renderPreview(preview: RegistryItemPreview): string {
     `Read from: ${preview.location}`,
     '',
   ];
+  if (preview.updateNotice !== undefined) lines.unshift(preview.updateNotice, '');
   if (preview.changes !== undefined) lines.push(renderChanges(preview.changes), '');
   lines.push('What an installer would get:');
   for (const entry of preview.review) {

@@ -116,7 +116,20 @@ export class RegistryController {
     const summary = options.summary === undefined ? {} : { summary: options.summary };
     const preview = await this.gateway.preview(found.id, { source, ...summary });
     this.#showPreview(preview, options);
-    await this.#confirm(`Add ${preview.kind} ${preview.name} to ${found.name} exactly as shown above?`, options);
+    if (preview.sameAsCurrent === true) {
+      this.#report(
+        { outcome: 'unchanged', registryId: found.id, itemId: preview.itemId, itemVersion: preview.sameAsVersion },
+        options,
+        () => preview.updateNotice!,
+      );
+      return;
+    }
+    await this.#confirm(
+      preview.updateNotice === undefined
+        ? `Add ${preview.kind} ${preview.name} to ${found.name} exactly as shown above?`
+        : `${preview.updateNotice} Publish exactly as shown above?`,
+      options,
+    );
     const published = await this.gateway.add(found.id, { source, digest: preview.digest, ...summary });
     this.#report(published, options, () => renderPublished(published));
   }

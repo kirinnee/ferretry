@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { RegistryController } from '../../../../cli/lib/registry/controller';
+import { RegistryController, type RegistryAddOptions } from '../../../../cli/lib/registry/controller';
 import {
   AT,
   REGISTRY_ID,
@@ -32,6 +32,23 @@ function build(
 }
 
 const writes = (gateway: FakeGateway) => gateway.calls.filter(call => call.call !== 'list' && call.call !== 'preview');
+
+const TOOL_SOURCE: NonNullable<RegistryAddOptions['tool']> = {
+  kind: 'tool',
+  name: 'my-tools',
+  package: {
+    source: {
+      type: 'public',
+      url: 'https://example.invalid/tools',
+      namespace: 'example/tools',
+      revision: '1',
+      signedByPerson: false,
+    },
+    pin: { digest: DIGEST, size: 1, publishedAt: AT },
+    license: 'MIT',
+    parts: [{ id: 'tools', kind: 'tool', name: 'My tools', payload: { tools: [] } }],
+  },
+};
 
 describe('fy registry ls', () => {
   it('should print the registries, or the payload with --json', async () => {
@@ -100,6 +117,61 @@ describe('fy registry rm', () => {
 });
 
 describe('fy registry add', () => {
+  it('shows the existing name, registry, next version and changes before asking, then sends the reviewed digest', async () => {
+    const notice = 'my-tools is already in Team tools. This publishes version 3.';
+    const changes = {
+      entries: [{ label: 'Origin revision', change: 'changed' as const, document: false, before: '1', after: '2' }],
+      unchanged: 1,
+      newWarnings: [],
+      goneWarnings: [],
+    };
+    const gateway = new FakeGateway({
+      registries: [registry()],
+      preview: preview({ kind: 'tool', name: 'my-tools', itemId: SKILL_ID, version: 3, updateNotice: notice, changes }),
+    });
+    const { controller, out, prompt } = build({ gateway, answers: ['y'] });
+    const ask = prompt.ask.bind(prompt);
+    prompt.ask = async question => {
+      should(out.text).containEql(notice);
+      should(out.text).containEql('What changed since the version installers get now:');
+      should(out.text).containEql('~ Origin revision');
+      return await ask(question);
+    };
+    await controller.add('Team tools', { tool: TOOL_SOURCE, summary: 'Tools' });
+    should(prompt.asked[0]).startWith(notice);
+    should(gateway.calls.at(-1)).eql({
+      call: 'add',
+      registryId: REGISTRY_ID,
+      request: { source: TOOL_SOURCE, summary: 'Tools', digest: NEW_DIGEST },
+    });
+  });
+
+  it('says nothing changed for the current tool bytes and neither asks nor writes', async () => {
+    for (const json of [false, true]) {
+      const notice = 'my-tools is already in Team tools. Nothing changed.';
+      const gateway = new FakeGateway({
+        registries: [registry()],
+        preview: preview({
+          kind: 'tool',
+          name: 'my-tools',
+          itemId: SKILL_ID,
+          version: 3,
+          sameAsVersion: 2,
+          sameAsCurrent: true,
+          updateNotice: notice,
+        }),
+      });
+      const { controller, out, prompt } = build({ gateway });
+      await controller.add('Team tools', { tool: TOOL_SOURCE, json });
+      should(writes(gateway)).have.length(0);
+      should(prompt.asked).have.length(0);
+      if (json) {
+        should(JSON.parse(out.text).outcome).equal('unchanged');
+        should(JSON.parse(out.diagnostics[0]!).preview.updateNotice).equal(notice);
+      } else should(out.text).containEql('Nothing changed.');
+    }
+  });
+
   it('should preview, show it all, ask, then add with the preview digest', async () => {
     const { controller, gateway, out, prompt } = build({ answers: ['Yes'] });
     await controller.add('Team tools', { skill: '/s/pdf-tools/SKILL.md', summary: 'mine' });

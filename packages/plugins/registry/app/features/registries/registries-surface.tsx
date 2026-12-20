@@ -500,16 +500,14 @@ function RegistryDetail({
           onClose={() => setSharing(false)}
         />
       ) : null}
-      {publishing === null ? null : (
+      {publishing === null || publishing.source.kind === 'tool' ? null : (
         <AddToRegistrySheet
           connection={connection}
           createClient={createClient}
           source={
-            publishing.source.kind === 'tool'
-              ? publishing.source
-              : publishing.source.kind === 'skill'
-                ? { kind: 'skill', skill: publishing.source.path }
-                : { kind: 'mcp', mcp: publishing.source.id }
+            publishing.source.kind === 'skill'
+              ? { kind: 'skill', skill: publishing.source.path }
+              : { kind: 'mcp', mcp: publishing.source.id }
           }
           label={publishing.name}
           publish={{ registryId: registry.id, itemId: publishing.itemId }}
@@ -660,7 +658,14 @@ function ItemRow({
           ))}
         </ul>
       </details>
-      {state?.canPublish === true ? (
+      {item.kind === 'tool' && !withdrawn ? (
+        <div className="flex min-w-0 flex-col items-start gap-xs" data-registry-tool-update="">
+          <p className="m-0 text-meta font-semibold text-fg">Publish update</p>
+          <p className="m-0 text-meta text-muted">
+            Prepare a new source file with your ferret, then run <code>fy registry add</code>.
+          </p>
+        </div>
+      ) : state?.canPublish === true ? (
         <div className="flex min-w-0 flex-col items-start gap-xs">
           <p className="m-0 text-meta text-muted">{PUBLISH_COPY_NOTE}</p>
           <Button
