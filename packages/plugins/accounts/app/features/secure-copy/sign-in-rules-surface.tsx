@@ -266,12 +266,15 @@ export function SignInRulesSurface({ client, askPasskey: ask, pollMs = POLL_MS, 
 
   if (read.kind === 'loading') return <Loading kind="page" label="Reading this daemon’s standing sign-in rules…" />;
 
+  // Only sudo, su and doas rules are made and changed here: a website account's one rule is its switch, set on the account (W1-12b).
+  const handRules = read.kind === 'ready' ? read.list.rules.filter(rule => rule.place.kind === 'terminal') : [];
+
   return (
     <section className="kt-panel p-panel" aria-label="Standing sign-in rules" data-sign-in-rules="">
       <h3 className="m-0 text-row font-semibold text-fg">Standing sign-in rules</h3>
       <p className="mb-0 mt-1 text-cell leading-base text-muted">
-        Sign-ins you approved once, for any ferret, with a passkey. They end on time, on their cap, or the moment you
-        revoke them.
+        Sudo, su and doas sign-ins you approved once, for any ferret, with a passkey (a website account uses its Use
+        automatically switch). They end on time, on their cap, or the moment you revoke them.
       </p>
       <p className="mb-0 mt-1 text-cell leading-base text-muted" data-sign-in-rules-limit="">
         {RULE_HONEST_LIMIT}
@@ -341,12 +344,12 @@ export function SignInRulesSurface({ client, askPasskey: ask, pollMs = POLL_MS, 
               staged={staged}
             />
           ))}
-          {read.list.rules.length === 0 && read.list.stages.length === 0 ? (
+          {handRules.length === 0 && read.list.stages.length === 0 ? (
             <p className="m-0 text-ui text-faint" data-sign-in-rules-empty="">
               No standing rules. Every sign-in asks you.
             </p>
           ) : (
-            read.list.rules.map(rule => (
+            handRules.map(rule => (
               <SignInRuleCard
                 busy={busy}
                 canUsePasskey={ask !== undefined}

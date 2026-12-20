@@ -9,16 +9,16 @@ import should from 'should';
 import { fixedClock } from '@ferretry/kernel/testing';
 import type { LoginHealthState } from '../../../contract/index.ts';
 import {
-  CODEX_IDLE_REFRESH_AFTER_MS,
   HEALTH_BUDGET_MS,
   PORT_DEADLINE_MS,
-  REFRESH_BACKOFF_MS,
   type HealthLogin,
   type HealthReading,
   HINT_FLOOR_MS,
   LoginHealth,
   type LoginHealthPorts,
 } from '../../../daemon/lib/health/health.ts';
+import { renewalBackoffMs } from '../../../daemon/lib/health/renewal.ts';
+import type { RenewOutcome } from '../../../daemon/lib/credentials/credential-status.ts';
 import { RefreshLeases } from '../../../daemon/lib/health/refresh-leases.ts';
 
 const DAY = 24 * 60 * 60 * 1_000;
@@ -28,7 +28,7 @@ function harness(logins: readonly HealthLogin[], override: Partial<LoginHealthPo
   const readings = new Map<string, HealthReading | undefined>();
   const reads: string[] = [];
   const refreshes: string[] = [];
-  const releases = new Map<string, () => void>();
+  const releases = new Map<string, (outcome?: RenewOutcome) => void>();
   const marks: string[] = [];
   const changed: string[] = [];
   const live = new Map<string, number | undefined>();
@@ -44,9 +44,9 @@ function harness(logins: readonly HealthLogin[], override: Partial<LoginHealthPo
     },
     liveFerrets: async id => (live.has(id) ? live.get(id) : 0),
     refresh: id =>
-      new Promise<void>(resolve => {
+      new Promise<RenewOutcome>(resolve => {
         refreshes.push(id);
-        releases.set(id, resolve);
+        releases.set(id, (outcome = 'advanced') => resolve(outcome));
       }),
     marks: {
       ended: async (id, signIn, reason) => {
@@ -93,6 +93,12 @@ function harness(logins: readonly HealthLogin[], override: Partial<LoginHealthPo
 const alive = (lastRefreshAt?: number): HealthReading => ({
   observation: { kind: 'alive' },
   ...(lastRefreshAt === undefined ? {} : { lastRefreshAt }),
+});
+/** A Codex login whose 10-day token is 90 % through its life (due: 80 % was at 8 d; the harness's own 10-min lead is later). */
+const due = (now: number): HealthReading => ({
+  observation: { kind: 'alive' },
+  lastRefreshAt: now - 9 * DAY,
+  expiresAt: now + DAY,
 });
 const ended: HealthReading = { observation: { kind: 'ended', reason: 'time_limit' } };
 
@@ -210,7 +216,7 @@ describe('the counter is monotonic per login id for ever', () => {
         logins: async () => list,
         read: async () => alive(),
         liveFerrets: async () => 0,
-        refresh: async () => undefined,
+        refresh: async () => 'advanced',
         store: { load: async () => h.saved.at(-1) ?? {}, save: async () => undefined },
         changed: () => undefined,
         warn: () => undefined,
@@ -222,12 +228,12 @@ describe('the counter is monotonic per login id for ever', () => {
   });
 });
 
-describe('idle Codex refresh', () => {
+describe('idle Codex refresh (the refresher’s agent-login group)', () => {
   const codex = [{ id: 'cx', harness: 'codex' }] as const;
 
   it('6 d + 1 s since last_refresh → exactly one refresh, started and returned from', async () => {
     const h = harness(codex);
-    h.readings.set('cx', alive(h.clock.nowMs() - CODEX_IDLE_REFRESH_AFTER_MS - 1_000));
+    h.readings.set('cx', due(h.clock.nowMs()));
     const result = await h.pass();
     should(result.refreshesStarted).equal(1);
     should(h.refreshes).eql(['cx']);
@@ -239,16 +245,29 @@ describe('idle Codex refresh', () => {
     should(h.leases.refreshing('cx')).be.false();
   });
 
-  it('exactly 6 d (and less) → none', async () => {
+  it('1 s before 80 % of the token’s life → none; at 80 % → one', async () => {
     const h = harness(codex);
-    h.readings.set('cx', alive(h.clock.nowMs() - CODEX_IDLE_REFRESH_AFTER_MS));
+    const now = h.clock.nowMs();
+    h.readings.set('cx', {
+      observation: { kind: 'alive' },
+      lastRefreshAt: now - 8 * DAY + 1_000,
+      expiresAt: now + 2 * DAY + 1_000,
+    });
     await h.pass();
     should(h.refreshes).eql([]);
+    await h.clock.advance(1_000);
+    h.readings.set('cx', {
+      observation: { kind: 'alive' },
+      lastRefreshAt: now - 8 * DAY + 1_000,
+      expiresAt: now + 2 * DAY + 1_000,
+    });
+    await h.pass();
+    should(h.refreshes).eql(['cx']);
   });
 
   it('a live ferret on the login → none; a list that cannot be read → none', async () => {
     const h = harness(codex);
-    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    h.readings.set('cx', due(h.clock.nowMs()));
     h.live.set('cx', 1);
     await h.pass();
     should(h.refreshes).eql([]);
@@ -262,7 +281,7 @@ describe('idle Codex refresh', () => {
 
   it('a start under way (launch lease) → none; once it ends, the next pass renews', async () => {
     const h = harness(codex);
-    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    h.readings.set('cx', due(h.clock.nowMs()));
     const done = await h.leases.holdLaunch('cx');
     await h.pass();
     should(h.refreshes).eql([]);
@@ -273,7 +292,7 @@ describe('idle Codex refresh', () => {
 
   it('never a second refresh of the login already renewing', async () => {
     const h = harness(codex);
-    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    h.readings.set('cx', due(h.clock.nowMs()));
     await h.pass();
     await h.pass();
     should(h.refreshes).eql(['cx']);
@@ -281,7 +300,7 @@ describe('idle Codex refresh', () => {
 
   it('at most 2 at once machine-wide: five due → two start', async () => {
     const h = harness(['a', 'b', 'c', 'd', 'e'].map(id => ({ id, harness: 'codex' as const })));
-    for (const id of ['a', 'b', 'c', 'd', 'e']) h.readings.set(id, alive(h.clock.nowMs() - 7 * DAY));
+    for (const id of ['a', 'b', 'c', 'd', 'e']) h.readings.set(id, due(h.clock.nowMs()));
     const result = await h.pass();
     should(result.refreshesStarted).equal(2);
     should(h.refreshes).have.length(2);
@@ -398,7 +417,7 @@ describe('every step into another plugin is bounded (M1)', () => {
 
   it('a roster that never answers means no refresh', async () => {
     const h = harness([{ id: 'cx', harness: 'codex' }], { liveFerrets: () => never() });
-    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    h.readings.set('cx', due(h.clock.nowMs()));
     const pass = h.pass();
     for (let step = 0; step < 4; step += 1) {
       await tick();
@@ -483,29 +502,29 @@ describe('a renewal that changed nothing is not repeated every pass (L4)', () =>
 
   it('last_refresh did not move → no new renewal for the back-off, then one more', async () => {
     const h = harness(codex);
-    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    h.readings.set('cx', due(h.clock.nowMs()));
     await h.pass();
     should(h.refreshes).eql(['cx']);
-    h.releases.get('cx')?.();
+    h.releases.get('cx')?.('unchanged');
     await tick();
     await tick();
     await h.pass();
     should(h.refreshes).eql(['cx']);
-    await h.clock.advance(REFRESH_BACKOFF_MS);
-    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    await h.clock.advance(renewalBackoffMs(1));
+    h.readings.set('cx', due(h.clock.nowMs()));
     await h.pass();
     should(h.refreshes).eql(['cx', 'cx']);
   });
 
   it('last_refresh moved → it is a normal renewal and nothing is held back', async () => {
     const h = harness(codex);
-    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    h.readings.set('cx', due(h.clock.nowMs()));
     await h.pass();
     h.readings.set('cx', alive(h.clock.nowMs()));
     h.releases.get('cx')?.();
     await tick();
     await tick();
-    h.readings.set('cx', alive(h.clock.nowMs() - 7 * DAY));
+    h.readings.set('cx', due(h.clock.nowMs()));
     await h.pass();
     should(h.refreshes).eql(['cx', 'cx']);
   });

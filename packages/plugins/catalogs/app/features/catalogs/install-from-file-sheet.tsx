@@ -16,6 +16,7 @@ import {
 } from '../../../contract/wire/index.ts';
 import { WebCryptoRelayCrypto, type RelayCrypto } from '@ferretry/app';
 import { CircleCheck, FileUp } from 'lucide-react';
+import { catalogItemKindLabel } from '../../../contract/words.ts';
 import { type ReactNode, useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
@@ -223,8 +224,13 @@ function InstallSheetBody({
     () => ({
       projects: projects.map(project => ({ root: project.path, label: project.name })),
       runtimes,
+      machine:
+        opened?.manifest.items.some(
+          item => item.itemId === itemId && (item.kind === 'tool' || item.kind === 'plugin'),
+        ) === true,
+      machineOnly: opened?.manifest.items.some(item => item.itemId === itemId && item.kind === 'plugin') === true,
     }),
-    [projects, runtimes],
+    [projects, runtimes, opened, itemId],
   );
 
   const startOver = (): void => {
@@ -517,8 +523,7 @@ function OpenedFile({
             />
             <span className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="break-words text-cell text-fg">
-                {revealHidden(row.entry.name)} · {row.entry.kind === 'skill' ? 'Skill' : 'MCP server'} · version{' '}
-                {row.entry.version}
+                {revealHidden(row.entry.name)} · {catalogItemKindLabel(row.entry.kind)} · version {row.entry.version}
               </span>
               <span className="break-words text-meta text-muted">{revealHidden(row.entry.summary)}</span>
               {row.unavailable === null ? null : <span className="text-meta text-err">{row.unavailable}</span>}
@@ -590,12 +595,19 @@ function TargetPicker({
             id={where}
             label="Install into"
             value={draft.scope ?? ''}
-            onChange={scope => onDraft(scope === 'project' || scope === 'runtime' ? { scope } : {})}
+            onChange={scope =>
+              onDraft(scope === 'project' || scope === 'runtime' || scope === 'machine' ? { scope } : {})
+            }
             disabled={busy}
             options={[
               { value: '', label: CHOOSE_PLACEHOLDER },
-              { value: 'project', label: 'A project' },
-              { value: 'runtime', label: 'A runtime' },
+              ...(options.machineOnly === true
+                ? []
+                : [
+                    { value: 'project', label: 'A project' },
+                    { value: 'runtime', label: 'A runtime' },
+                  ]),
+              ...(options.machine === true ? [{ value: 'machine', label: 'This machine' }] : []),
             ]}
           />
         </div>
