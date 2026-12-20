@@ -4,6 +4,16 @@ import { MachineLoadGuard } from '../../../host/lib/machine-load-guard.ts';
 const healthy = { loadPerCpu: 0.5, freeMemoryRatio: 0.5, daemonRssBytes: 1024 ** 3 };
 
 describe('machine pressure', () => {
+  test('a caller cannot change the shared decision through a returned snapshot', () => {
+    const guard = new MachineLoadGuard();
+    Reflect.set(guard.view(), 'holdStarts', true);
+    expect(guard.view().holdStarts).toBe(false);
+    Reflect.set(guard.sample(0, 3_000, healthy), 'holdStarts', false);
+    expect(guard.view().holdStarts).toBe(true);
+    Reflect.set(guard.sample(1_000, 0, undefined), 'shedOptional', false);
+    expect(guard.view().shedOptional).toBe(true);
+  });
+
   test('sheds optional work after one full minute of delay, and clears on recovery', () => {
     const guard = new MachineLoadGuard();
     expect(guard.view().reason).toBe('healthy');

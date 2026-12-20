@@ -13,7 +13,11 @@ const LOAD_GUARD_LIMITS = {
 export class MachineLoadGuard {
   private slowSince: number | undefined;
   private lastAt: number | undefined;
-  private current: MachineHold = { shedOptional: false, holdStarts: false, reason: 'healthy' };
+  private current: MachineHold = Object.freeze({
+    shedOptional: false,
+    holdStarts: false,
+    reason: 'healthy',
+  });
 
   constructor(private readonly limits = LOAD_GUARD_LIMITS) {}
 
@@ -27,7 +31,7 @@ export class MachineLoadGuard {
       (this.lastAt !== undefined && atMs < this.lastAt)
     ) {
       this.slowSince = undefined;
-      this.current = { shedOptional: true, holdStarts: false, reason: 'unknown' };
+      this.current = Object.freeze({ shedOptional: true, holdStarts: false, reason: 'unknown' });
       return this.current;
     }
     this.lastAt = atMs;
@@ -39,11 +43,11 @@ export class MachineLoadGuard {
     const holdStarts = memory || load || lagMs > this.limits.holdLagMs;
     const shedOptional =
       holdStarts || (this.slowSince !== undefined && atMs - this.slowSince >= this.limits.shedAfterMs);
-    this.current = {
+    this.current = Object.freeze({
       shedOptional,
       holdStarts,
       reason: memory ? 'memory' : load ? 'load' : shedOptional ? 'delay' : 'healthy',
-    };
+    });
     return this.current;
   }
 
