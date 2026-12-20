@@ -5,6 +5,12 @@ import { JOIN_AT, joinBoard, joinGreen, joinReader, joinTask } from '../../suppo
 import { OTHER_PROJECT } from '../../support/board.ts';
 
 describe('async canonical W3 projection on a no-write snapshot', () => {
+  test('reports no move when an existing PR keeps its train and disjoint incoming work has no PR yet', async () => {
+    const tasks = [joinGreen('F1', { files: ['old'] }), joinTask('F3', {}, { files: ['new'] })];
+    const report = await joinReader(tasks, joinTrainsOf).read('F3');
+    expect(report.units[0]?.tasks).toEqual(['F3']);
+    expect(report.trains).toEqual([]);
+  });
   test('uses canonical PR identity and the same fixed time without mutating source rows', async () => {
     const tasks = [joinGreen('F3')];
     const before = structuredClone(tasks);
