@@ -12,6 +12,7 @@ import {
   type PackConfig,
   type PacksFile,
   packConfigFromFile,
+  type PackEvents,
   type PackTable,
   type PackView,
 } from '../contract/index.ts';
@@ -37,6 +38,8 @@ import { packRoutes } from './lib/routes.ts';
 import { PackService } from './lib/service.ts';
 import { packSwitchOutcome } from './lib/switch.ts';
 import { COMMON_SCRATCH_ROOTS, resolveScratchRoots } from './lib/scratch.ts';
+import { buildPackEvents, type PackFerretTimes } from './lib/pack-events.ts';
+import { memoFigures, readFigures } from './lib/figures.ts';
 import { readPackTable } from './lib/table.ts';
 
 /** The shipped command name every printed command uses. */
@@ -189,6 +192,27 @@ export default implementDaemon(manifest, {
      * today — its lead's (the asked ferret may touch the caller). The excerpts are masked whole inside ONE
      * `Redaction.read` before they are cut, and a redactor that fails withholds them (`readPackTable`).
      */
+    // Spend and context per member: measured from the ferret's own turns, priced by Usage once the session is priced.
+    // Remembered for half a minute, so a panel that refreshes does not re-read every transcript each time.
+    const figures = memoFigures(
+      async (id, ended) => {
+        const usage = uses.usage.current();
+        const api = ferrets();
+        return await readFigures(
+          {
+            turns: async ferret => await api.turnUsage(ferret as FerretId),
+            ...(usage === undefined ? {} : { cost: async ferret => await usage.sessionCostUsd(ferret) }),
+            ...(api.ingestEvidence === undefined
+              ? {}
+              : { evidence: async ferret => await api.ingestEvidence?.(ferret as FerretId) }),
+          },
+          id,
+          ended,
+        );
+      },
+      () => kernel.clock.nowMs(),
+      30_000,
+    );
     const table = async (ferret: string, caller?: string): Promise<PackTable | undefined> => {
       const api = ferrets();
       const root = await api.get(ferret as FerretId);
@@ -208,8 +232,23 @@ export default implementDaemon(manifest, {
         },
         redact: async texts => await maskedTexts(kernel.redaction, texts),
         model: async id => await api.displayModel?.(id as FerretId),
+        figures,
         nowMs: kernel.clock.nowMs(),
       });
+    };
+
+    /** The pack's state-changes log: the table's rows plus each ferret's birth and last state-change times. */
+    const events = async (
+      ferret: string,
+      caller: string | undefined,
+      limit: number,
+    ): Promise<PackEvents | undefined> => {
+      const found = await table(ferret, caller);
+      if (found === undefined) return undefined;
+      const times = new Map<string, PackFerretTimes>(
+        (await ferrets().list()).map(row => [row.id, { createdAt: row.createdAt, stateAt: row.stateAt }] as const),
+      );
+      return buildPackEvents(found, times, limit, kernel.clock.nowMs());
     };
 
     const setSwitch = async (ferret: string, enabled: boolean): Promise<FerretPackPatchResult | undefined> => {
@@ -246,6 +285,7 @@ export default implementDaemon(manifest, {
           },
           result,
           table,
+          events,
           setSwitch,
         },
         kernel.redaction,

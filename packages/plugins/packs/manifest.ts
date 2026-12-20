@@ -129,6 +129,14 @@ export default definePlugin({
         audit: { skip: 'a read of a lead’s pack table' },
         guard: 'secrets',
       }),
+      route('GET /v1/ferrets/:ferretId/pack/events', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: packUse,
+        noStore: true,
+        audit: { skip: 'a read of a lead’s pack state changes' },
+        guard: { none: 'ferret names, state words and PR numbers only; no ferret text' },
+      }),
       route('PATCH /v1/ferrets/:ferretId/pack', {
         minimum: 'operator',
         caller: 'person',

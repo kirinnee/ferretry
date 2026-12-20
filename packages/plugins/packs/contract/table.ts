@@ -26,6 +26,35 @@ export type PackRowState = z.infer<typeof PackRowStateSchema>;
 /** The task a row's ferret works on: its reference and the lane it sits in. */
 const PackRowTaskSchema = z.strictObject({ ref: z.string().min(1), lane: z.string().min(1).optional() });
 
+/**
+ * What a ferret has spent: tokens MEASURED from its turns, and the dollar cost when Usage has priced it. A cost not yet
+ * priced says why in `costWhy` (a live ferret is priced after it ends); it is never a zero.
+ */
+export const PackSpendSchema = z.strictObject({
+  /** Gross input tokens over every turn (cache reads and writes included). */
+  inputTokens: NonNegativeIntegerSchema,
+  outputTokens: NonNegativeIntegerSchema,
+  /** The part of `inputTokens` served from the cache. */
+  cachedInputTokens: NonNegativeIntegerSchema,
+  turns: NonNegativeIntegerSchema,
+  /** Dollars at the prices in force when Usage priced the session; absent while unpriced (see `costWhy`). */
+  costUsd: z.number().finite().nonnegative().optional(),
+  costWhy: z.string().min(1).optional(),
+});
+export type PackSpend = z.infer<typeof PackSpendSchema>;
+
+/**
+ * How full the context window is. `now` is the last reading of a live ferret; `last` is the final one of an ended
+ * ferret. It is NOT a peak: the peak is not recorded per ferret yet (`contextWhy` on the row says so).
+ */
+export const PackContextSchema = z.strictObject({
+  percent: z.number().finite().min(0).max(100),
+  basis: z.enum(['now', 'last']),
+  tokens: NonNegativeIntegerSchema.optional(),
+  window: PositiveIntegerSchema.optional(),
+});
+export type PackContext = z.infer<typeof PackContextSchema>;
+
 export const PackRowSchema = z.strictObject({
   id: z.string().min(1),
   /** The ferret's name. */
@@ -67,8 +96,19 @@ export const PackRowSchema = z.strictObject({
     .optional(),
   /** When it ended; present exactly on an `ended` row. */
   endedAt: InstantSchema.optional(),
+  /** What it has spent. Optional so an older reader keeps parsing; absent, `spendWhy` says why. */
+  spend: PackSpendSchema.optional(),
+  /** One plain sentence on why `spend` is absent (never read, or its harness cannot be asked). */
+  spendWhy: z.string().min(1).optional(),
+  /** How full its context is; absent, `contextWhy` says why. */
+  context: PackContextSchema.optional(),
+  contextWhy: z.string().min(1).optional(),
 });
 export type PackRow = z.infer<typeof PackRowSchema>;
+
+/** The asked ferret as the tree's root: a row at depth 0, read like the rest but not one of `rows`. */
+export const PackSelfRowSchema = PackRowSchema.extend({ depth: NonNegativeIntegerSchema });
+export type PackSelfRow = z.infer<typeof PackSelfRowSchema>;
 
 /** The task a row names, whichever key the table carried it under (`task`, or the `card` it was called before). */
 export const taskOfRow = (row: PackRow): PackRow['task'] => row.task ?? row.card;
@@ -79,7 +119,41 @@ export const PackTableSchema = z.strictObject({
   at: InstantSchema,
   /** The window an ended ferret stays listed for. */
   endedWindowMs: NonNegativeIntegerSchema,
+  /** The asked ferret itself (depth 0), so a reader can draw the whole tree and total the pack; absent in an older table. */
+  self: PackSelfRowSchema.optional(),
   /** Tree order: a ferret, then its own helpers, then the next sibling. */
   rows: z.array(PackRowSchema),
 });
 export type PackTable = z.infer<typeof PackTableSchema>;
+
+/** What happened in a pack, in the words of the State changes log. */
+export const PACK_EVENT_KINDS = ['started', 'ended', 'asked', 'pr-opened', 'ci-failed', 'merged', 'idle'] as const;
+export const PackEventKindSchema = z.enum(PACK_EVENT_KINDS);
+export type PackEventKind = z.infer<typeof PackEventKindSchema>;
+
+/** The most events one read may ask for, and what it gets without asking. */
+export const PACK_EVENTS_MAX = 200;
+export const PACK_EVENTS_DEFAULT = 50;
+
+export const PackEventSchema = z.strictObject({
+  at: InstantSchema,
+  /** The ferret the line is about. */
+  ferret: z.string().min(1),
+  kind: PackEventKindSchema,
+  /** A short sentence: names and numbers only, never a ferret's own words. */
+  text: z.string().min(1),
+});
+export type PackEvent = z.infer<typeof PackEventSchema>;
+
+/**
+ * `GET /v1/ferrets/:ferretId/pack/events?limit=` — the pack's state changes, newest first. `total` counts every event
+ * the daemon could build, so the app can say how many a `limit` left out. A PR line is dated by the time its task line
+ * was last written (the board keeps no PR history), which is a declared approximation.
+ */
+export const PackEventsSchema = z.strictObject({
+  root: z.strictObject({ id: z.string().min(1), name: z.string().min(1) }),
+  at: InstantSchema,
+  total: NonNegativeIntegerSchema,
+  events: z.array(PackEventSchema),
+});
+export type PackEvents = z.infer<typeof PackEventsSchema>;

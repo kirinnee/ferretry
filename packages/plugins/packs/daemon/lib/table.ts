@@ -18,6 +18,7 @@ import {
   type PackTable,
 } from '../../contract/index.ts';
 import { mapBounded } from './bounded.ts';
+import { type PackFigures, unreadWhy } from './figures.ts';
 
 /** One member of the pack, in tree order. */
 export interface PackMember {
@@ -240,6 +241,12 @@ export interface PackTableReads {
    * or `undefined` when it cannot say, and the row then shows the model it was started with.
    */
   model?(ferret: string): Promise<string | undefined>;
+  /**
+   * One member's spend and context fullness (`readFigures`), read only for the members that get an excerpt: the same
+   * bound, so a pack of 60 live and 300 ended ferrets costs at most {@link PackTableLimits.excerptRows} reads. The rest
+   * say, in a sentence, that they were not read.
+   */
+  figures?(ferret: string, ended: boolean): Promise<PackFigures>;
   readonly nowMs: number;
   readonly endedWindowMs?: number;
 }
@@ -254,7 +261,10 @@ export async function readPackTable(
   reads: PackTableReads,
   limits: PackTableLimits = PACK_TABLE_LIMITS,
 ): Promise<PackTable> {
-  const members = packMembers(reads.ferrets, reads.root.id.trim(), reads.nowMs, reads.endedWindowMs);
+  // The asked ferret is read like the rest (depth 0) so the Pack view can draw it as the tree's root; it leaves `rows` and
+  // becomes `self`, so every existing reader of `rows` sees what it saw.
+  const below = packMembers(reads.ferrets, reads.root.id.trim(), reads.nowMs, reads.endedWindowMs);
+  const members: readonly PackMember[] = [{ ferret: reads.root, depth: 0 }, ...below];
   const sitreps = await mapBounded(members, limits.concurrency, async ({ ferret }) => {
     try {
       return await reads.sitrep(ferret.id);
@@ -269,25 +279,35 @@ export async function readPackTable(
       return undefined;
     }
   });
-  const eligible = excerptEligible(members, limits);
+  // The bounds are the members' alone: the asked ferret is always read, and takes no slot or byte of theirs.
+  const eligible = new Set([0, ...[...excerptEligible(below, limits)].map(position => position + 1)]);
+  const figures = await mapBounded(members, limits.concurrency, async ({ ferret }, index) => {
+    if (reads.figures === undefined || !eligible.has(index)) return undefined;
+    try {
+      return await reads.figures(ferret.id, isEnded(ferret));
+    } catch {
+      return undefined;
+    }
+  });
   let remaining = limits.textBytes;
   const candidates = members.map((member, index) => {
     if (!eligible.has(index)) return undefined;
     const candidate = newestLine(member.ferret, sitreps[index]?.lines ?? []);
     if (candidate === undefined) return undefined;
     const bytes = new TextEncoder().encode(candidate.text).length;
-    if (bytes > limits.rowBytes || bytes > remaining) return undefined;
-    remaining -= bytes;
+    if (bytes > limits.rowBytes || (index > 0 && bytes > remaining)) return undefined;
+    if (index > 0) remaining -= bytes;
     return candidate;
   });
   const lasts = await excerpts(candidates, reads.redact);
-  const rows = members.map(({ ferret, depth }, index): PackRow => {
+  const [self, ...rows] = members.map(({ ferret, depth }, index) => {
     const lines = sitreps[index]?.lines ?? [];
     const state = packRowState(ferret.state, sitreps[index]?.blockers ?? 0);
     const parent = parentOf(ferret);
     const task = taskOf(lines);
     const pr = prOf(lines);
     const last = lasts[index];
+    const measured = figures[index];
     return {
       id: ferret.id,
       name: ferret.name,
@@ -300,13 +320,15 @@ export async function readPackTable(
       ...(pr === undefined ? {} : { pr }),
       ...(last === undefined ? {} : { last }),
       ...(state === 'ended' ? { endedAt: ferret.stateAt } : {}),
+      ...(reads.figures === undefined ? {} : (measured ?? unreadWhy(limits.excerptRows))),
     };
   });
   return {
     root: { id: reads.root.id, name: reads.root.name },
     at: instantFromEpochMs(reads.nowMs),
     endedWindowMs: reads.endedWindowMs ?? PACK_ENDED_WINDOW_MS,
-    rows,
+    ...(self === undefined ? {} : { self }),
+    rows: rows as PackRow[],
   };
 }
 

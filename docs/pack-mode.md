@@ -28,6 +28,12 @@ machine's switch and its depth) rather than nothing; a stored value still wins.
 - `PATCH /v1/ferrets/:ferretId/pack {enabled}` (`operator`) switches one ferret. Like Hypermedia, a running
   ferret is not re-instructed — the change is in its system prompt from its next launch, and the answer's
   `note` says so — but switching it **off** makes `fy new` refuse it `pack_off` at once.
+- `GET /v1/ferrets/:ferretId/pack` rows carry `spend` (tokens measured from the ferret's own turns; `costUsd` only
+  once Usage has priced the session, else `costWhy`) and `context` (how full the window is: `now` for a live ferret,
+  `last` for an ended one; not a peak). Only the first 64 members are measured; the rest say so in `spendWhy`.
+- `GET /v1/ferrets/:ferretId/pack/events?limit=` (`operator`, default 50, at most 200) is the Pack view's state-changes
+  log, newest first, with `total` so the app can say how many a limit left out. It holds names, state words and PR
+  numbers, never a ferret's own words. A PR line is dated by the ferret's last state change: the board keeps no PR history.
 - Switching the machine off makes every `fy new` refuse `pack_off` at once; ferrets already running keep
   their instruction until their next launch. The sub-ferret **limits** hold either way.
 
