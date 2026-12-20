@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { ferretId } from '@ferretry/core-ferrets/contract/testing';
-import { AcpCommandRegistrationSchema, AcpHarnessEntrySchema } from '../../contract/harness-entry.ts';
+import { emptyChildEnvironment, fenced, ferretId } from '@ferretry/core-ferrets/contract/testing';
+import { AcpLaunchRegistrationSchema, AcpHarnessEntrySchema } from '../../contract/harness-entry.ts';
 
 const input = {
   key: 'new-agent',
@@ -45,21 +45,39 @@ describe('a registry ACP harness entry', () => {
     expect(AcpHarnessEntrySchema.safeParse({ ...input, ...change }).success).toBe(false);
   });
 
-  test('a command registration requires the resolved program and a harness key', () => {
-    expect(
-      AcpCommandRegistrationSchema.parse({
-        harness: 'acp:new-agent',
-        ferret: 'f1',
-        command: ['/opt/agent', '--stdio'],
-      }),
-    ).toEqual({ harness: 'acp:new-agent', ferret: ferretId('f1'), command: ['/opt/agent', '--stdio'] });
-    expect(
-      AcpCommandRegistrationSchema.safeParse({
-        harness: 'acp:new-agent',
-        ferret: 'f1',
-        command: ['agent', '--stdio'],
-      }).success,
-    ).toBe(false);
-    expect(AcpCommandRegistrationSchema.safeParse({ command: ['/opt/agent'] }).success).toBe(false);
+  test('a launch registration requires every private selector, a working folder and the opaque environment', () => {
+    const env = emptyChildEnvironment();
+    const launch = {
+      harness: 'acp:new-agent',
+      ferret: 'f1',
+      program: 'env',
+      args: [
+        'HOME=/private',
+        'XDG_CONFIG_HOME=/private/config',
+        'XDG_DATA_HOME=/private/data',
+        'XDG_STATE_HOME=/private/state',
+        'XDG_CACHE_HOME=/private/cache',
+        'TMPDIR=/private/tmp',
+        '/opt/agent',
+        '--stdio',
+      ],
+      cwd: '/work',
+      env,
+    };
+    const parsed = AcpLaunchRegistrationSchema.parse(launch);
+    expect(parsed).toEqual({ ...launch, program: 'env' as const, ferret: ferretId('f1'), cwd: fenced('/work') });
+    expect(parsed.env).toBe(env);
+    for (const change of [
+      { program: 'sh' },
+      { args: ['/opt/agent'] },
+      { args: [...launch.args.slice(0, 6), 'relative'] },
+      { args: ['HOME=/other', ...launch.args.slice(1)] },
+      { cwd: 'relative' },
+      { env: undefined },
+      { env: {} },
+      { env: { names: 'invalid' } },
+      { env: [] },
+    ])
+      expect(AcpLaunchRegistrationSchema.safeParse({ ...launch, ...change }).success).toBe(false);
   });
 });

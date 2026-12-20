@@ -25,8 +25,8 @@ import type { ChildHandle, Clock, FerretId, Log, Redaction, SpawnPort } from '@f
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
   ACP_PROTOCOL_VERSION,
-  AcpCommandRegistrationSchema,
-  type AcpCommandRegistration,
+  AcpLaunchRegistrationSchema,
+  type AcpLaunchRegistration,
   AcpLaunchSchema,
   type AcpApi,
   type AcpExtensionMethod,
@@ -50,7 +50,7 @@ import { AgentChild } from './adapters/child.ts';
 import type { ChildLedger } from './adapters/children.ts';
 import type { PendingTurns, TranscriptFiles } from './adapters/transcripts.ts';
 import { isSettableName, refusedArgv } from './lib/argv.ts';
-import { refusedRegisteredArgv } from './lib/registered-argv.ts';
+import { refusedRegisteredLaunch } from './lib/registered-launch.ts';
 import { counted } from './lib/count.ts';
 import { codeLabel } from './lib/codec.ts';
 import { hasUnmaskable, maskDeepAsync, scopeText, scrubber, type Scrubber, secretValues } from './lib/scrub.ts';
@@ -185,10 +185,10 @@ export class AcpRunner implements Runner, AcpApi {
   /** The executables a harness registered: the only programs a command may name. */
   readonly #trusted = new Set<string>();
   /** Registry commands are exact and local to their harness key; replacing one revokes the old argv. */
-  readonly #entryCommands = new Map<
+  readonly #entryLaunches = new Map<
     string,
     {
-      readonly command: readonly string[];
+      readonly descriptor: AcpLaunchRegistration;
       readonly approved: () => boolean | Promise<boolean>;
     }
   >();
@@ -207,16 +207,16 @@ export class AcpRunner implements Runner, AcpApi {
     return this.deps.harnesses?.();
   }
 
-  registerCommand(registration: AcpCommandRegistration, approved: () => boolean | Promise<boolean>): void {
-    const parsed = AcpCommandRegistrationSchema.parse(registration);
-    this.#entryCommands.set(`${parsed.harness}\0${parsed.ferret}`, {
-      command: Object.freeze([...parsed.command]),
+  registerLaunch(registration: AcpLaunchRegistration, approved: () => boolean | Promise<boolean>): void {
+    const parsed = AcpLaunchRegistrationSchema.parse(registration);
+    this.#entryLaunches.set(`${parsed.harness}\0${parsed.ferret}`, {
+      descriptor: parsed,
       approved,
     });
   }
 
-  unregisterCommand(harness: string, ferret: FerretId): void {
-    this.#entryCommands.delete(`${harness}\0${ferret}`);
+  unregisterLaunch(harness: string, ferret: FerretId): void {
+    this.#entryLaunches.delete(`${harness}\0${ferret}`);
   }
 
   trust(executables: readonly string[]): void {
@@ -273,8 +273,8 @@ export class AcpRunner implements Runner, AcpApi {
     } finally {
       this.#starting.delete(spec.ferret);
       // A registration is spent by the start that matched it. A refused command (wrong argv) never burns it.
-      if (used.registration !== undefined && this.#entryCommands.get(used.registration) === used.command)
-        this.#entryCommands.delete(used.registration);
+      if (used.registration !== undefined && this.#entryLaunches.get(used.registration) === used.command)
+        this.#entryLaunches.delete(used.registration);
     }
   }
 
@@ -293,13 +293,13 @@ export class AcpRunner implements Runner, AcpApi {
       log.warn('an ACP start was refused: its launch block is not valid', { ferret: spec.ferret });
       return err('failed');
     }
-    const entryCommand =
-      spec.harness === undefined ? undefined : this.#entryCommands.get(`${spec.harness}\0${spec.ferret}`);
-    if (spec.harness?.startsWith('acp:') && entryCommand === undefined) return err('failed');
+    const entryLaunch =
+      spec.harness === undefined ? undefined : this.#entryLaunches.get(`${spec.harness}\0${spec.ferret}`);
+    if (spec.harness?.startsWith('acp:') && entryLaunch === undefined) return err('failed');
     const refused =
-      entryCommand === undefined
+      entryLaunch === undefined
         ? refusedArgv(spec.command, this.#trusted, undefined, this.#settable)
-        : refusedRegisteredArgv(spec.command, entryCommand.command, this.#settable);
+        : refusedRegisteredLaunch(spec, entryLaunch.descriptor);
     if (refused !== undefined) {
       log.warn('an ACP start was refused by the argv guard', {
         ferret: spec.ferret,
@@ -307,9 +307,9 @@ export class AcpRunner implements Runner, AcpApi {
       });
       return err('failed');
     }
-    if (entryCommand !== undefined) {
+    if (entryLaunch !== undefined) {
       used.registration = `${spec.harness}\0${spec.ferret}`;
-      used.command = entryCommand;
+      used.command = entryLaunch;
     }
     const held = this.#byFerret.get(spec.ferret);
     if (held !== undefined && held.view.phase !== 'exited') {
@@ -342,7 +342,11 @@ export class AcpRunner implements Runner, AcpApi {
     }
     // The child's own slice (Linux) or lowered priority (macOS), for every ACP agent: the wrapper execs in place, so the pid and
     // the process group below are the agent's. The guard above has already checked the command it wraps.
-    const placed = this.deps.place === undefined ? ok(spec.command) : await this.deps.place(spec.ferret, spec.command);
+    const ownedCommand =
+      entryLaunch === undefined
+        ? spec.command
+        : Object.freeze([entryLaunch.descriptor.program, ...entryLaunch.descriptor.args]);
+    const placed = this.deps.place === undefined ? ok(ownedCommand) : await this.deps.place(spec.ferret, ownedCommand);
     if (!placed.ok || placed.value.length === 0) {
       // Only the owner's own `enabled: true` that this host cannot honour gets here; the words of the refusal are never logged.
       log.warn('an ACP start was refused: the ferret limits cannot be applied to the agent', { ferret: spec.ferret });
@@ -355,19 +359,20 @@ export class AcpRunner implements Runner, AcpApi {
     const [program, ...args] = placed.value;
     // Any await above may have yielded to an update or revoke. Never spawn an entry from an earlier approval.
     if (
-      entryCommand !== undefined &&
+      entryLaunch !== undefined &&
       (!(await Promise.resolve()
-        .then(entryCommand.approved)
+        .then(entryLaunch.approved)
         .catch(() => false)) ||
-        this.#entryCommands.get(`${spec.harness}\0${spec.ferret}`) !== entryCommand ||
-        this.#closing)
+        this.#entryLaunches.get(`${spec.harness}\0${spec.ferret}`) !== entryLaunch ||
+        this.#closing ||
+        refusedRegisteredLaunch(spec, entryLaunch.descriptor) !== undefined)
     )
       return err('failed');
     let handle: ChildHandle;
     try {
       handle = this.deps.spawn.start(program as string, args, {
-        cwd: spec.cwd,
-        env: spec.env,
+        cwd: entryLaunch?.descriptor.cwd ?? spec.cwd,
+        env: entryLaunch?.descriptor.env ?? spec.env,
         ownGroup: true,
         forFerret: spec.ferret,
       });

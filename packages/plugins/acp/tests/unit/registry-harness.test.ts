@@ -6,7 +6,6 @@ import type { AcpApi } from '../../contract/index.ts';
 import { AcpHarnessEntrySchema } from '../../contract/harness-entry.ts';
 import { acpHarness, type AcpHarnessDeps } from '../../daemon/lib/harness.ts';
 import type { AcpHarnessQuirk } from '../../contract/harness-quirks.ts';
-import { registryAcpCommand } from '../../daemon/lib/harness-command.ts';
 import { registryAcpMcp } from '../../daemon/lib/harness-mcp.ts';
 
 const entry = AcpHarnessEntrySchema.parse({
@@ -47,14 +46,13 @@ function fixture(overrides: Partial<AcpHarnessDeps> = {}, input = entry) {
     acp: () => port,
     locate: async () => '/opt/agent',
     commands: {
-      registerCommand: value => {
+      registerLaunch: value => {
         registrations.push(value);
       },
-      unregisterCommand() {},
+      unregisterLaunch() {},
     },
     approved: () => true,
     quirks: new Map(),
-    command: registryAcpCommand,
     mcp: registryAcpMcp,
     ...overrides,
   };
@@ -104,8 +102,8 @@ describe('a standard ACP harness from registry data', () => {
         return { files: [], args: [] };
       },
       commands: {
-        registerCommand() {},
-        unregisterCommand: (key, ferret) => {
+        registerLaunch() {},
+        unregisterLaunch: (key, ferret) => {
           unregistered = `${key}/${ferret}`;
         },
       },
@@ -127,9 +125,17 @@ describe('a standard ACP harness from registry data', () => {
     expect(await f.subject.start({ ...spec, model: 'chosen', effort: 'high' }, f.runner, env)).toEqual(
       ok({ running, harnessConversation: 'session-1' }),
     );
-    expect(f.registrations).toEqual([
-      { harness: `acp:${entry.key}`, ferret: spec.ferret, command: ['/opt/agent', '--stdio'] },
-    ]);
+    expect(f.registrations).toHaveLength(1);
+    expect(f.registrations[0]).toMatchObject({
+      harness: 'acp:new-agent',
+      ferret: spec.ferret,
+      program: 'env',
+      cwd: spec.folder,
+      env,
+    });
+    const launched = f.launches[0];
+    if (launched === undefined) throw new Error('launch missing');
+    expect((f.registrations[0] as { args: readonly string[] }).args).toEqual(launched.command.slice(1));
     expect(f.launches[0]).toMatchObject({
       harness: `acp:${entry.key}`,
       cwd: spec.folder,
@@ -153,7 +159,7 @@ describe('a standard ACP harness from registry data', () => {
       '--stdio',
     ]);
     expect(f.prepared).toHaveLength(1);
-    expect(f.names).toHaveLength(1);
+    expect(f.names).toHaveLength(0);
     expect(f.subject.facts).toMatchObject({ displayName: 'New Agent', transcriptFormat: 'acp-v1' });
   });
 

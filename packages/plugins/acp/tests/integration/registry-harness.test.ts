@@ -9,6 +9,7 @@ import { AcpHarnessEntrySchema } from '../../contract/harness-entry.ts';
 import { registryAcpHomes } from '../../daemon/adapters/harness-home.ts';
 import { registryAcpProgram } from '../../daemon/adapters/harness-program.ts';
 import { createAcpHarness } from '../../daemon/harness.ts';
+import { launchRegistration } from '../../daemon/lib/registered-launch.ts';
 import { registryAcpCommand } from '../../daemon/lib/harness-command.ts';
 import { FERRET, type World, world } from '../support/world.ts';
 
@@ -160,12 +161,26 @@ describe('a registry command speaking real ACP over stdio', () => {
       new URL('../fixtures/fake-acp-agent.ts', import.meta.url).pathname,
       '--new-stdio',
     ] as [string, ...string[]];
-    const command = ['env', ...resolved];
+    const command = registryAcpCommand('/private', resolved);
     const mine = { ...(await w.spec()), harness: 'acp:fake-acp', command };
     const theirs = { ...(await w.spec({}, {}, undefined, other)), harness: 'acp:fake-acp', command };
-    w.runner.registerCommand({ harness: 'acp:fake-acp', ferret: FERRET, command: resolved }, () => true);
-    w.runner.registerCommand({ harness: 'acp:fake-acp', ferret: other, command: resolved }, () => true);
-    w.runner.unregisterCommand('acp:fake-acp', FERRET);
+    w.runner.registerLaunch(
+      launchRegistration(
+        { harness: 'acp:fake-acp', ferret: FERRET, home: fenced('/private'), folder: mine.cwd },
+        resolved,
+        mine.env,
+      ),
+      () => true,
+    );
+    w.runner.registerLaunch(
+      launchRegistration(
+        { harness: 'acp:fake-acp', ferret: other, home: fenced('/private'), folder: theirs.cwd },
+        resolved,
+        theirs.env,
+      ),
+      () => true,
+    );
+    w.runner.unregisterLaunch('acp:fake-acp', FERRET);
     expect((await w.runner.start(mine)).ok).toBe(false);
     const started = await w.runner.start(theirs);
     expect(started.ok).toBe(true);
@@ -181,10 +196,17 @@ describe('a registry command speaking real ACP over stdio', () => {
       new URL('../fixtures/fake-acp-agent.ts', import.meta.url).pathname,
       '--new-stdio',
     ] as [string, ...string[]];
-    const command = ['env', ...resolved];
+    const command = registryAcpCommand('/private', resolved);
     const registered = { ...spec, harness: 'acp:fake-acp' };
     expect((await w.runner.start({ ...registered, command })).ok).toBe(false);
-    w.runner.registerCommand({ harness: 'acp:fake-acp', ferret: FERRET, command: resolved }, () => true);
+    w.runner.registerLaunch(
+      launchRegistration(
+        { harness: 'acp:fake-acp', ferret: FERRET, home: fenced('/private'), folder: spec.cwd },
+        resolved,
+        spec.env,
+      ),
+      () => true,
+    );
     expect((await w.runner.start({ ...registered, command: [...command, '--extra'] })).ok).toBe(false);
     expect((await w.runner.start({ ...registered, command, harness: 'other-agent' })).ok).toBe(false);
     expect((await w.runner.start({ ...registered, command, harness: undefined })).ok).toBe(false);
@@ -192,19 +214,26 @@ describe('a registry command speaking real ACP over stdio', () => {
     const started = await w.runner.start({ ...registered, command });
     expect(started.ok).toBe(true);
     if (started.ok) await w.runner.stop(started.value.handle, 'now');
-    w.runner.registerCommand(
-      {
-        harness: 'acp:fake-acp',
-        ferret: FERRET,
-        command: [resolved[0], ...resolved.slice(1, 2), '--newer-stdio'],
-      },
+    w.runner.registerLaunch(
+      launchRegistration(
+        { harness: 'acp:fake-acp', ferret: FERRET, home: fenced('/private'), folder: spec.cwd },
+        [resolved[0], ...resolved.slice(1, 2), '--newer-stdio'],
+        spec.env,
+      ),
       () => true,
     );
     expect((await w.runner.start({ ...registered, command })).ok).toBe(false);
-    w.runner.unregisterCommand('acp:fake-acp', FERRET);
+    w.runner.unregisterLaunch('acp:fake-acp', FERRET);
     expect((await w.runner.start({ ...registered, command })).ok).toBe(false);
     expect(() =>
-      w.runner.registerCommand({ harness: 'acp:fake-acp', ferret: FERRET, command: ['relative'] }, () => true),
+      w.runner.registerLaunch(
+        launchRegistration(
+          { harness: 'acp:fake-acp', ferret: FERRET, home: fenced('/private'), folder: spec.cwd },
+          ['relative'],
+          spec.env,
+        ),
+        () => true,
+      ),
     ).toThrow();
     expect(registryAcpCommand('/home/private', resolved)[0]).toBe('env');
   });
