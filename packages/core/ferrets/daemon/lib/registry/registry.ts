@@ -71,6 +71,7 @@ export function summaryOf(
   const model = details.options?.model;
   const effort = details.options?.effort;
   const fast = details.options?.fast;
+  const secureBrowser = details.options?.secureBrowser;
   const task = details.options?.card;
   const label = details.options?.label;
   const purpose = details.options?.purpose;
@@ -85,6 +86,7 @@ export function summaryOf(
     ...(model === undefined ? {} : { model }),
     ...(effort === undefined ? {} : { effort }),
     ...(fast === undefined ? {} : { fast }),
+    ...(secureBrowser === undefined ? {} : { secureBrowser }),
     ...(task === undefined ? {} : { task: task }),
     ...(label === undefined ? {} : { label }),
     ...(purpose === undefined ? {} : { purpose }),

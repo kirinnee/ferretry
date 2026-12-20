@@ -76,13 +76,18 @@ export class GitSshCheck {
     if (kit === undefined || !kit.auth)
       return { refused: 'Refused: this project’s SSH key is unavailable. Open the Git accounts page and try again.' };
     // A push by a ferret without the owner's grant may not change the default branch: the helper reads the pushed refs and
-    // refuses before anything is sent. A doubt about the grant or about which branch is the default only ever protects more.
-    const protect = isPush(invocation)
+    // refuses before anything is sent. A doubt about the grant protects more; a doubt about which branch is the default refuses the push.
+    const guarded = isPush(invocation)
       ? await defaultBranchRefs(this.deps, ferret as string, project.id, account.id, invocation.command.repository)
-      : undefined;
+      : ({ kind: 'free' } as const);
+    // GitHub could not say which branch is the default: a ferret's push is refused rather than guessed at.
+    if (guarded.kind === 'unknown')
+      return {
+        refused: `Refused: Ferretry could not read which branch is ${invocation.command.repository}’s default, so it cannot tell whether this push changes it. Try again in a moment.`,
+      };
     return {
       ...(isPush(invocation) ? { pushed: true as const } : {}),
-      ...(protect === undefined ? {} : { protect }),
+      ...(guarded.kind === 'protect' ? { protect: [...guarded.refs] } : {}),
       program: await this.deps.ssh(),
       argv: [
         '-F',

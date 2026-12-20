@@ -8,8 +8,8 @@ const oneOf = (given: unknown, allowed: readonly unknown[]): boolean =>
   allowed.some(each => JSON.stringify(each) === JSON.stringify(given));
 
 describe('accounts manifest', () => {
-  test("declares today's account, rule, secure-copy, task-plan and phone-approval routes and the two just-in-time grant routes", () => {
-    expect(routes).toHaveLength(72);
+  test("declares today's account, rule, secure-copy, task-plan and phone-approval routes, the two just-in-time grant routes and the two stopped-sign-in routes", () => {
+    expect(routes).toHaveLength(74);
   });
   test("the just-in-time grant's yes needs secrets use and its own fresh passkey act; reading its cards never does (W1-9)", () => {
     const read = routes.find(entry => entry.key === 'GET /v1/sign-in-grants');

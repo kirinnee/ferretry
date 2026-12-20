@@ -35,6 +35,10 @@ const gateWaiting = (...first: string[]): BoardMergeGateResponse =>
     unreadable: [],
   }) as never;
 
+/** A gate answer where the board set tasks aside as unreadable; `unit` is the readable tasks that name this PR. */
+const gateUnreadable = (unit: readonly { id: string }[], unreadable: readonly string[]): BoardMergeGateResponse =>
+  ({ pr: 'https://github.com/octo/demo/pull/7', unit, waits: [], repoWaits: [], unreadable }) as never;
+
 type Gate = (pr: string) => Promise<BoardMergeGateResponse>;
 
 async function boot(options: { gate?: Gate | null } = {}) {
@@ -165,6 +169,11 @@ describe('the project’s repo order holds a merge back (#3576)', () => {
     expect((await w.send('merge')).status).toBe(200);
   });
 
+  test('tasks the board set aside as unreadable do not stop the person either', async () => {
+    const w = await boot({ gate: async () => gateUnreadable([], ['F9']) });
+    expect((await w.send('merge')).status).toBe(200);
+  });
+
   test('a board that cannot be read does not stop the person, who could merge anyway', async () => {
     const w = await boot({
       gate: async () => {
@@ -224,6 +233,21 @@ describe('readMergeOrder', () => {
     expect(await readMergeOrder({}, repo, 7)).toBeUndefined();
   });
 
+  test('tasks the board could not read leave a ferret’s merge waiting only when no readable task names the PR', async () => {
+    const ferret = { refuseUnreadable: true };
+    const none = await readMergeOrder({ mergeGate: async () => gateUnreadable([], ['F9']) }, repo, 7, ferret);
+    expect(none?.waitsOn).toEqual([]);
+    expect(none?.words).toContain('could not read 1 task,');
+    const some = await readMergeOrder({ mergeGate: async () => gateUnreadable([], ['F9', 'F10']) }, repo, 7, ferret);
+    expect(some?.words).toContain('could not read 2 tasks,');
+    // The PR is known (a readable task ships it), nothing was set aside, or this is the owner's read: nothing holds it.
+    expect(
+      await readMergeOrder({ mergeGate: async () => gateUnreadable([{ id: 'F1' }], ['F9']) }, repo, 7, ferret),
+    ).toBeUndefined();
+    expect(await readMergeOrder({ mergeGate: async () => gateUnreadable([], []) }, repo, 7, ferret)).toBeUndefined();
+    expect(await readMergeOrder({ mergeGate: async () => gateUnreadable([], ['F9']) }, repo, 7)).toBeUndefined();
+  });
+
   test('a board that cannot be read rejects: the caller decides', async () => {
     await expect(
       readMergeOrder(
@@ -253,5 +277,12 @@ describe('the port a ferret’s gh asks (PullsApi.mergeOrder)', () => {
       },
     });
     await expect(down.host.provided(PullsPort).mergeOrder(repo, 7)).rejects.toThrow('board down');
+  });
+
+  test('a ferret’s merge waits when the board has unreadable tasks and none readable names the PR; the person’s does not', async () => {
+    const unsure = await boot({ gate: async () => gateUnreadable([], ['F9']) });
+    expect(await unsure.host.provided(PullsPort).mergeOrder(repo, 7)).toContain('could not read 1 task');
+    const known = await boot({ gate: async () => gateUnreadable([{ id: 'F1' }], ['F9']) });
+    expect(await known.host.provided(PullsPort).mergeOrder(repo, 7)).toBeUndefined();
   });
 });

@@ -18,7 +18,6 @@ const HOST: TerminalDeckHost = {
     throw new Error('not in a unit test');
   },
   watchTheme: () => () => undefined,
-  confirmClose: () => true,
   confirmLink: () => true,
   writeClipboard: async () => undefined,
 };

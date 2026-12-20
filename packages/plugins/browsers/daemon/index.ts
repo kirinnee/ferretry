@@ -69,7 +69,7 @@ import { loopbackFirewallDoctor } from './proxy/firewall/doctor.ts';
 import { BrowserProfileStore } from './worker/control/adapters/profile-store.ts';
 import { stealthLaunchFor } from './worker/control/policy.ts';
 import type { StartWorker } from './worker/client.ts';
-import { NodeSessionBrowserLauncher } from './worker/launcher.ts';
+import { machineRefusal, NodeSessionBrowserLauncher, type MachineState } from './worker/launcher.ts';
 import { engineFor } from './worker/engine.ts';
 import { workerCommand } from './worker/program.ts';
 
@@ -178,6 +178,10 @@ export function buildBrowsers(
   });
   const proxySecrets = async (setting: BrowserProxySetting): Promise<ReadonlyMap<string, string>> =>
     await readProxySecrets(setting, kernelProxyReader(kernel.secrets), PROXY_SECRET_NAMES);
+  // Where an identity's profile lives, and what is known of that machine: one read for the agent launch AND the sign-in window.
+  const machineOf = (identity: string): string | undefined => config()?.identities?.[identity]?.machine;
+  // GAP (piece 30): the remotes registry is not reachable from this plugin yet, so every named machine is unknown.
+  const machineState = (_machine: string): MachineState => 'unknown';
   const launcher =
     seams.launcher ??
     new NodeSessionBrowserLauncher(
@@ -199,6 +203,8 @@ export function buildBrowsers(
           const setting = current?.identities?.[identity]?.proxy ?? current?.proxy;
           return setting === undefined ? undefined : resolveBrowserProxy(setting, await proxySecrets(setting));
         },
+        machine: machineOf,
+        machineState,
         engine: identity => engineFor(config()?.identities?.[identity]?.engine ?? config()?.engine),
         // Stealth (docs/browser-mode.md): the machine switch in EFFECT (a held `on` is not read) is on, and this identity has not
         // opted out. Its zone and language come from where its proxy exits, and a direct launch keeps the machine's own.
@@ -284,7 +290,9 @@ export function buildBrowsers(
         {
           get: async sessionId => {
             const ferret = await ctx.uses.ferrets.current()?.get(sessionId as FerretId);
-            return ferret === undefined ? undefined : { name: ferret.name };
+            return ferret === undefined
+              ? undefined
+              : { name: ferret.name, ...(ferret.secureBrowser === true ? { secureBrowser: true } : {}) };
           },
         },
         launcher,
@@ -356,6 +364,11 @@ export function buildBrowsers(
     // Only the identity being signed in has its agent browser closed: every other identity's pages stay live.
     closeAgentBrowsers: async identity => await pages.closeIdentity(identity),
     configured: identity => isConfiguredIdentity(config(), identity),
+    // A remote identity's profile is never opened here: the same sentence a launch gives, before anything is closed or leased.
+    machineRefusal: identity => {
+      const machine = machineOf(identity);
+      return machineRefusal(identity, machine, machine === undefined ? 'unknown' : machineState(machine));
+    },
   });
 
   // ── the proxy test and state ─────────────────────────────────────────────────────────────────────────────────
@@ -393,6 +406,7 @@ export function buildBrowsers(
   let identityGuide: BrowserIdentityGuide | undefined;
   const recovery = new LoginRecovery({
     guide: () => identityGuide,
+    secure: async sessionId => (await ctx.uses.ferrets.current()?.get(sessionId as FerretId))?.secureBrowser === true,
     browser: pages,
     act: kernel.act,
     sleep: async delay => await kernel.clock.sleep(milliseconds(delay)),
@@ -470,6 +484,7 @@ export function buildBrowsers(
     kernel,
     pages: {
       inputOnPage: (ferret, key, work) => pages.inputOnPage(ferret, key, work),
+      profileOf: async (ferret, key) => await pages.profileOf(ferret, key),
       isTakenOver: (ferret, page) => tools.isTakenOver(ferret, page),
     },
     // The Browsers switch, at the one boundary every write into a page on a ferret's behalf passes (S2): the same policy,

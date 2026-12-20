@@ -346,6 +346,20 @@
   .fy-slot[data-slot='ferret.toolbar'] > .fy-panel[data-panel$='.actions'] {
     order: -2;
   }
+  /* A ferret the Warden stopped says why in a sentence ("Stopped by the Warden: no answer after a nudge and an interrupt"),
+     and on one swiping row that reason would sit past the screen edge. So the row WRAPS just then, and the reason takes its
+     own line under the name and status, wrapping to two lines, whole on screen with nothing to swipe to. Every other ferret
+     keeps the one swiping row; the controls after the reason wrap beneath it. */
+  .fy-slot[data-slot='ferret.toolbar']:has(> .fy-panel[data-panel$='.ferret-why'] [data-stopped-by='warden']) {
+    flex-wrap: wrap;
+    overflow-x: hidden;
+  }
+  .fy-slot[data-slot='ferret.toolbar']:has(> .fy-panel[data-panel$='.ferret-why'] [data-stopped-by='warden'])
+    > .fy-panel[data-panel$='.ferret-why'] {
+    order: -1;
+    flex: 0 0 100%;
+    white-space: normal;
+  }
 }
 
 /* A ferret's side pane (`ferret.side`, drawn beside the chat by Conversation's page): the default layout lists every panel

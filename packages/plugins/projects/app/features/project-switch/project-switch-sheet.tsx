@@ -2,7 +2,7 @@
  * THE SWITCH SHEET: pick another project from anywhere in a project's screens.
  *
  * Search on top, then Pinned, Recent and All (a search shows one list of results). Each row opens that project; its pin
- * button pins or unpins without leaving the sheet. One frame, two shapes: a bottom sheet on a phone and a centred dialog
+ * (a borderless icon button with a 44px hit area) pins or unpins without leaving the sheet. One frame, two shapes: a bottom sheet on a phone and a centred dialog
  * everywhere else, both modal with Escape, focus-in and focus-back. Presentational: the projects, the pins and what to do
  * on a pick are handed in, so the unit tier mounts the shipped component.
  */
@@ -55,6 +55,7 @@ function Row({
       <button
         type="button"
         className="kt-btn h-11 w-11 shrink-0 self-center p-0"
+        data-variant="ghost"
         aria-pressed={row.pinned}
         aria-label={`${row.pinned ? 'Unpin' : 'Pin'} ${row.project.name}`}
         data-switch-pin={row.pinned ? 'on' : 'off'}

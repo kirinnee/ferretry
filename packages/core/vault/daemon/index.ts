@@ -342,6 +342,7 @@ export default implementDaemon(manifest, {
       // narrows who is handed which; a needer outside both lists is handed none (fail closed).
       pushNumber: async (ferret, key) => await inputs.phoneReach.pushNumber(ferret, key),
       observeTerminal: async (ferret, key) => await inputs.phoneReach.observeTerminal(ferret, key),
+      terminalLook: async (ferret, key) => await inputs.phoneReach.terminalLook(ferret, key),
       tainted: (ferret, kind, since) => inputs.phoneReach.tainted(ferret, kind, since),
       raisePhoneApproval: async (ferret, ask) => await inputs.phoneReach.raisePhoneApproval(ferret, ask),
       // A secure copy (docs/secure-copy.md): the command it captures runs with NO shell and an environment that holds
@@ -487,6 +488,7 @@ export default implementDaemon(manifest, {
       const {
         pushNumber,
         observeTerminal,
+        terminalLook,
         tainted,
         raisePhoneApproval,
         captureCommand,
@@ -502,7 +504,9 @@ export default implementDaemon(manifest, {
         ...(needer.id === SECURE_COPY_OWNER ? { captureCommand, maskCopy } : {}),
         // Browsers alone reports a takeover: the report ends waiting pastes, so no other plugin may make one.
         ...(needer.id === 'browsers' ? { pageTakenOver, pageNoticed } : {}),
-        ...(needer.id === PHONE_APPROVAL_LOOKER ? { pushNumber, observeTerminal, tainted, inputOpen } : {}),
+        ...(needer.id === PHONE_APPROVAL_LOOKER
+          ? { pushNumber, observeTerminal, terminalLook, tainted, inputOpen }
+          : {}),
         ...(PHONE_APPROVAL_RAISERS.includes(needer.id) ? { raisePhoneApproval } : {}),
         // LIST reach: the secrets this needer may use or mints itself. WRITE reach is narrower: only the names it MINTS, so a
         // plugin cannot overwrite or delete a secret it merely uses (an owner's GITHUB_TOKEN named in its records), nor see

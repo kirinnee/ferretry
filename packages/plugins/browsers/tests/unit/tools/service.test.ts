@@ -280,6 +280,7 @@ async function harness(
         : agentControlPolicy(options.control),
     files: rootFiles(workRoots(work, join(work, '.fy')), nodeStagedFiles(join(root, 'upload'), clock)),
     binaryName: 'fy',
+    ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
     ...(options.typedIdentities === undefined ? {} : { typedIdentities: options.typedIdentities }),
     ...(options.recovery === undefined ? {} : { recovery: options.recovery }),
     // No credential is live in these worlds and no page is the app's (`pairing-screen*.test.ts` is where they are).
@@ -382,6 +383,25 @@ describe('the browser tools — what a page says is masked (S16)', () => {
     should(read).be.instanceOf(PageHeld);
     should((read as PageHeld).message).equal(holdSentence('held', '%browser:app', 'agent'));
     should(browser.acts).deepEqual(['press']);
+  });
+});
+
+describe('the browser tools — an agent open asks the sign-in tree on behalf of its own ferret', () => {
+  it('hands the calling ferret and the incognito choice to the recovery, so a secure ferret is never answered', async () => {
+    const asked: unknown[] = [];
+    const recovery = {
+      identityFor: async (call: { incognito?: boolean }, sessionId?: string) => {
+        asked.push([sessionId, call.incognito]);
+        return undefined;
+      },
+    } as unknown as NonNullable<BrowserToolPorts['recovery']>;
+    const { tools } = await harness({ recovery });
+    await tools.call(agent, { tool: 'browser.open', name: 'app', url: 'https://example.test/login' });
+    await tools.call(agent, { tool: 'browser.open', name: 'two', url: 'https://example.test/', incognito: true });
+    should(asked).eql([
+      ['s1', undefined],
+      ['s1', true],
+    ]);
   });
 });
 
