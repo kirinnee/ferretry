@@ -70,9 +70,9 @@ afterEach(async () => {
   for (const home of homes.splice(0)) await rm(home, { recursive: true, force: true });
 });
 
-async function fixture() {
-  const home = await mkdtemp(join(tmpdir(), 'fy-bundle-'));
-  homes.push(home);
+async function fixture(existingHome?: string) {
+  const home = existingHome ?? (await mkdtemp(join(tmpdir(), 'fy-bundle-')));
+  if (existingHome === undefined) homes.push(home);
   let act: (provider: RegistryPartProvider) => Promise<unknown> = async () => ({});
   const adapters = realAdapters(home, () => {}, { binary: 'fy' });
   const outcome = await bootHost({
@@ -82,7 +82,7 @@ async function fixture() {
       ...adapters,
       spawn: {
         ...adapters.spawn,
-        run: async () => ({ exitCode: 0, stdout: '/nix/store/aaaaaaaa-tools\n', stderr: '' }),
+        run: async () => ({ exitCode: 0, signal: null, stdout: '/nix/store/aaaaaaaa-tools\n', stderr: '' }),
       },
     },
     implementations: [
@@ -102,7 +102,11 @@ async function fixture() {
             'POST /v1/bundle-test': async () => {
               const provider = hooks.provider(RegistryParts, 'tool');
               if (provider === 'unavailable') throw new Error('The tools provider did not register');
-              return jsonResponse(await act(provider));
+              try {
+                return jsonResponse(await act(provider));
+              } catch (error) {
+                return jsonResponse({ error: error instanceof Error ? error.message : 'test operation failed' }, 409);
+              }
             },
           },
         }),
@@ -124,20 +128,47 @@ async function fixture() {
     arrival: testArrival(owner()),
     text: async () => '',
   });
+  const call = async (work: typeof act) => {
+    act = work;
+    return await host.dispatch(request('POST', '/v1/bundle-test'));
+  };
   return {
     home,
     host,
-    call: async (work: typeof act) => {
-      act = work;
-      return await host.dispatch(request('POST', '/v1/bundle-test'));
+    call,
+    applyBuilt: async (prepared: RegistryPreparedPart, after?: () => Promise<void>) => {
+      for (let attempt = 0; attempt < 200; attempt += 1) {
+        const response = await call(async () => {
+          try {
+            const state = await prepared.apply(approval);
+            await after?.();
+            return { state };
+          } catch (error) {
+            if (error instanceof Error && error.message.includes('building')) return { waiting: true };
+            throw error;
+          }
+        });
+        if (response.status !== 200) throw new Error(response.body);
+        const answer = JSON.parse(response.body);
+        if (answer.waiting !== true) return answer.state as Awaited<ReturnType<RegistryPreparedPart['apply']>>;
+        await Bun.sleep(10);
+      }
+      throw new Error('The fake pinned tool builds did not finish');
     },
     list: async () => await host.dispatch(request('GET', '/v1/tools')),
   };
 }
 
+async function restart(subject: Awaited<ReturnType<typeof fixture>>) {
+  const index = hosts.indexOf(subject.host);
+  if (index >= 0) hosts.splice(index, 1);
+  await subject.host.stop();
+  return await fixture(subject.home);
+}
+
 describe('tool bundles on a real host', () => {
   test('the registry hook reviews every file, starts all pinned builds, then one ordinary tools file holds both installs', async () => {
-    const subject = await fixture();
+    let subject = await fixture();
     let prepared!: RegistryPreparedPart;
     const preview = await subject.call(async provider => {
       prepared = await provider.prepare({ part: part(), target, previous: undefined });
@@ -155,12 +186,7 @@ describe('tool bundles on a real host', () => {
       }
     });
     expect(building.status).toBe(200);
-    let state: Awaited<ReturnType<RegistryPreparedPart['apply']>>;
-    const installed = await subject.call(async () => {
-      state = await prepared.apply(approval);
-      return state;
-    });
-    expect(installed.status).toBe(200);
+    const state = await subject.applyBuilt(prepared);
     const file = await readFile(join(subject.home, 'config', 'tool-installs', `${ID_A}.yaml`), 'utf8');
     expect(file).toContain('aws:');
     expect(file).toContain('cloud:');
@@ -170,6 +196,7 @@ describe('tool bundles on a real host', () => {
     );
     expect(JSON.parse((await subject.list()).body).installs).toHaveLength(2);
     // Simulate a crash AFTER the tools file was written but BEFORE the registry recorded the receipt: retry is done.
+    subject = await restart(subject);
     expect(
       (
         await subject.call(async provider => {
@@ -178,8 +205,9 @@ describe('tool bundles on a real host', () => {
         })
       ).status,
     ).toBe(200);
+    expect(await readFile(join(subject.home, 'config', 'tool-installs', `${ID_A}.yaml`), 'utf8')).toBe(file);
     // An interrupted removal is likewise finished by repeating it with the retained receipt.
-    for (let attempt = 0; attempt < 2; attempt += 1)
+    for (let attempt = 0; attempt < 2; attempt += 1) {
       expect(
         (
           await subject.call(async provider => {
@@ -189,6 +217,8 @@ describe('tool bundles on a real host', () => {
           })
         ).status,
       ).toBe(200);
+      if (attempt === 0) subject = await restart(subject);
+    }
     expect(JSON.parse((await subject.list()).body).installs).toEqual([]);
   });
 
@@ -204,15 +234,7 @@ describe('tool bundles on a real host', () => {
       }
       return {};
     });
-    expect(
-      (
-        await subject.call(async () => {
-          await prepared.apply(approval);
-          await prepared.rollback(); // The registry's record write failed in this same caller request.
-          return {};
-        })
-      ).status,
-    ).toBe(200);
+    await subject.applyBuilt(prepared, async () => await prepared.rollback());
     expect(JSON.parse((await subject.list()).body).installs).toEqual([]);
   });
 });

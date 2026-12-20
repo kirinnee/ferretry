@@ -126,9 +126,22 @@ export interface LivenessSample extends PaneLivenessSample {
   readonly model?: { readonly at?: string };
 }
 
+/**
+ * How long a real command that was just seen keeps its episode when a look shows only the background-terminal footer. Terminals leaves a
+ * child out of a look when its process row could not be read, so one such look is a gap in the reading, not the end of the command.
+ */
+const REAL_CHILD_GAP_MS = 120_000;
+/**
+ * How long after it was last seen the same command key still names the same command. Terminals' key is the process id, and an id can be
+ * handed to another process: past this, a command is measured from when it is seen again.
+ */
+const REAL_CHILD_RESUME_MS = 15 * 60_000;
+
 /** What the liveness layer remembers of one ferret between ticks. */
 export interface LivenessTrack {
   readonly ledger: WardenLivenessLedger;
+  /** The real command last seen: the same one seen again soon (REAL_CHILD_RESUME_MS) is the same episode, whatever looks came between. */
+  readonly realChild?: { readonly key: string; readonly since: string; readonly seenAt: string };
   /** The turn this track measures; a new turn starts every clock again. */
   readonly turn: number;
   /** When this track started watching the turn — no silence is measured from before it. */
@@ -187,37 +200,72 @@ export function foldLivenessSample(
     before?.tokens !== undefined && counters?.tokens !== undefined && counters.tokens > before.tokens;
   const meaningfulPaneKey = sample.pane === undefined ? undefined : textFingerprint(meaningfulPaneText(sample.pane));
   const { subprocessSince: _episode, subprocessKey: _key, ...closed } = base.ledger;
+  // What Terminals says a live child IS: a concrete command carries its key; the harness's background-terminal footer alone does not.
+  const realChild = sample.subprocessAlive === true && sample.subprocessKey !== undefined;
+  // A footer alone, right after a real command was seen, is a look that missed the command (REAL_CHILD_GAP_MS), not shells at rest.
+  const realSeenMs =
+    base.ledger.subprocessKey === undefined || base.ledger.lastRealChildAt === undefined
+      ? Number.NaN
+      : Date.parse(base.ledger.lastRealChildAt);
+  const missedLook =
+    sample.subprocessAlive === true && sample.subprocessKey === undefined && nowMs - realSeenMs <= REAL_CHILD_GAP_MS;
+  const footerOnly = sample.subprocessAlive === true && sample.subprocessKey === undefined && !missedLook;
   const otherCommand =
+    realChild && base.ledger.subprocessKey !== undefined && sample.subprocessKey !== base.ledger.subprocessKey;
+  // An episode is of ONE kind of evidence: a footer that turns into a real command (or the other way) is a new episode, never the old one's age.
+  const otherKind =
     sample.subprocessAlive === true &&
-    sample.subprocessKey !== undefined &&
-    base.ledger.subprocessKey !== undefined &&
-    sample.subprocessKey !== base.ledger.subprocessKey;
-  const episodeOpen = sample.subprocessAlive !== false && !otherCommand;
+    !missedLook &&
+    base.ledger.subprocessSince !== undefined &&
+    (sample.subprocessKey === undefined) !== (base.ledger.subprocessKey === undefined);
+  // The key is a process id: unseen for longer than REAL_CHILD_RESUME_MS it may name another process, so its open episode is over too.
+  const expired = realChild && base.ledger.subprocessKey !== undefined && !(nowMs - realSeenMs <= REAL_CHILD_RESUME_MS);
+  const episodeOpen = sample.subprocessAlive !== false && !otherCommand && !otherKind && !expired;
   const commandKey = sample.subprocessKey ?? (episodeOpen ? base.ledger.subprocessKey : undefined);
+  const known = base.realChild;
+  const resumed =
+    realChild &&
+    known !== undefined &&
+    known.key === sample.subprocessKey &&
+    nowMs - Date.parse(known.seenAt) <= REAL_CHILD_RESUME_MS
+      ? known.since
+      : undefined;
+  const episodeSince = resumed ?? (episodeOpen ? base.ledger.subprocessSince : undefined) ?? at;
   const ledger: WardenLivenessLedger = {
     ...(episodeOpen ? base.ledger : closed),
     ...(changed(base.transcriptHash, sample.transcriptHash) ? { lastTranscriptAt: at } : {}),
     ...(changed(base.paneHash, sample.paneHash) ? { lastPaneChangeAt: at } : {}),
     ...(changed(base.meaningfulPaneKey, meaningfulPaneKey) ? { lastMeaningfulPaneAt: at } : {}),
+    ...(sample.pane !== undefined && paneShowsActiveWork(sample.pane) ? { lastActiveWorkAt: at } : {}),
+    ...(footerOnly ? { lastFooterOnlyAt: at } : {}),
+    ...(realChild ? { lastRealChildAt: at } : {}),
     ...(elapsedAdvanced || tokensAdvanced ? { lastCounterAdvanceAt: at } : {}),
     ...(tokensAdvanced ? { lastTokenAdvanceAt: at } : {}),
     ...(sample.subprocessAlive === true
       ? {
           lastSubprocessAt: at,
-          subprocessSince: (episodeOpen ? base.ledger.subprocessSince : undefined) ?? at,
+          subprocessSince: episodeSince,
           ...(commandKey === undefined ? {} : { subprocessKey: commandKey }),
         }
       : {}),
   };
+  // Only a look that read every child and found none ends it for good; a different command takes its place.
+  const realChildNow =
+    sample.subprocessAlive === false
+      ? undefined
+      : sample.subprocessAlive === true && sample.subprocessKey !== undefined
+        ? { key: sample.subprocessKey, since: episodeSince, seenAt: at }
+        : base.realChild;
   const { leftoverBrowserSince: _leftover, ...withoutLeftover } = base;
   const observed = sample.subprocessAlive !== undefined;
   // A browser only becomes a leftover once nothing of the agent's own runs beside it: while a command
   // runs it may be that command's browser, so the clock starts again.
   const leftoverNow = sample.leftoverBrowser === true && sample.subprocessAlive === false;
-  const next = observed && !leftoverNow ? withoutLeftover : base;
+  const { realChild: _realChild, ...next } = observed && !leftoverNow ? withoutLeftover : base;
   return {
     ...next,
     ledger,
+    ...(realChildNow === undefined ? {} : { realChild: realChildNow }),
     ...(sample.paneHash === undefined ? {} : { paneHash: sample.paneHash }),
     ...(meaningfulPaneKey === undefined ? {} : { meaningfulPaneKey }),
     ...(sample.transcriptHash === undefined ? {} : { transcriptHash: sample.transcriptHash }),
@@ -382,6 +430,9 @@ export function withLivenessLedger(
     lastSubprocessAt: later(state.lastSubprocessAt, ledger.lastSubprocessAt),
     lastPaneAt: later(state.lastPaneAt, ledger.lastPaneChangeAt),
     lastMeaningfulPaneAt: ledger.lastMeaningfulPaneAt,
+    lastActiveWorkAt: later(state.lastActiveWorkAt, ledger.lastActiveWorkAt),
+    lastFooterOnlyAt: later(state.lastFooterOnlyAt, ledger.lastFooterOnlyAt),
+    lastRealChildAt: later(state.lastRealChildAt, ledger.lastRealChildAt),
     frameQuietSince: ledger.lastMeaningfulPaneAt,
     subprocessSince: ledger.subprocessSince,
     subprocessKey: ledger.subprocessKey,

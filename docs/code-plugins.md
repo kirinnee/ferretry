@@ -273,6 +273,13 @@ security-path plugin. A built-in plugin's entry carries the hash of its client h
 generator, `scripts/gen/lib/client-hashes.ts`, writes it), so an app that holds that hash uses it at once.
 `PluginListChanged` (`plugin-host.list-changed`) is published whenever the list changes.
 
+**The client-capability descriptor.** A built-in entry may also carry `bridges: { consumes, routes, sockets, events }`: what the
+**running** version of that package declares in its own manifest, and the ids of the packages whose contracts it consumes. An app
+built before that version has no manifest for it; because `bridges` is inside the signed document, the app can open exactly those
+declared bridges to the fetched half. A half's authority is its own package's keys plus those of every id in `consumes`, each read
+from that id's entry; an id with no `bridges` means none at all. It grants nothing on the daemon, which still checks the device's
+grants on every call. An added plugin never carries it: its calls stay under its own `/v1/<id>/` prefix.
+
 ## Security log
 
 `plugin.approved`, `plugin.rejected`, `plugin.removed` (each route's own record) and `plugin.parked` (written by Plugin Host)

@@ -135,6 +135,9 @@ describe('tool bundles through the common installer', () => {
     await expect(
       subject.provider.prepare({ part: { ...part(), kind: 'harness' }, target, previous: undefined }),
     ).rejects.toThrow('not a tool bundle');
+    await expect(
+      subject.provider.prepare({ part: { ...part(), payload: { tools: [] } }, target, previous: undefined }),
+    ).rejects.toThrow('invalid manifest');
   });
 
   test('removal commits once, and retry after an interrupted registry removal finds everything already absent', async () => {

@@ -452,10 +452,12 @@ describe('a ferret asks for the newer version', () => {
     expect(w.raised[0]?.about).toEqual(
       expect.arrayContaining([
         '**jq: 1.7.1 → 1.8.0**',
-        'Now: `address nixpkgs#jq`',
-        `\`hash ${LOCK}\``,
-        `New: \`revision ${REV}\``,
-        `\`hash ${NEW_LOCK}\``,
+        'Now:',
+        '- address `nixpkgs#jq`',
+        `- hash \`${LOCK}\``,
+        'New:',
+        `- revision \`${REV}\``,
+        `- hash \`${NEW_LOCK}\``,
       ]),
     );
     expect(w.entry()).not.toHaveProperty('pin');

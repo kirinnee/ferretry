@@ -1,3 +1,4 @@
+import { RegistryItemRefusal } from '@ferretry/plugin-registry/contract';
 import { toolBundleProvider, type ToolBundleProviderDeps } from '../../lib/bundle/provider.ts';
 import type { ToolPrograms } from '../../lib/ports.ts';
 
@@ -13,7 +14,8 @@ export function createToolBundleProvider(
       for (const member of bundle.tools) {
         const found = input.programs.locate(member.manifest.flake, member.manifest.bin ?? member.manifest.name);
         if (!found.ok)
-          throw new Error(
+          throw new RegistryItemRefusal(
+            'registry_install_conflict',
             found.state === 'building'
               ? 'The bundle tools are building. No tools were installed; apply the reviewed bundle again when all builds finish'
               : 'A pinned bundle tool failed to build. No tools were installed',

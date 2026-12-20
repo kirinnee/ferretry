@@ -1,3 +1,4 @@
+import { RegistryItemRefusal } from '@ferretry/plugin-registry/contract';
 import { z } from 'zod';
 import type { RegistryPartProvider, RegistryPreparedPart } from '@ferretry/plugin-registry/contract';
 import { SECRET_REFERENCE } from '../../../contract/index.ts';
@@ -14,6 +15,12 @@ import {
 import { ToolBundleSchema, bundleFingerprint, bundlePlaceholders, bundleReview, type ToolBundle } from './package.ts';
 
 const Receipt = z.strictObject({ projectId: z.string(), owner: z.string(), contents: BundleContentsSchema });
+const parseBundle = (payload: unknown): ToolBundle => {
+  const parsed = ToolBundleSchema.safeParse(payload);
+  if (!parsed.success)
+    throw new RegistryItemRefusal('registry_item_invalid', 'This tool bundle has an invalid manifest or skill file');
+  return parsed.data;
+};
 const namesOf = (bundle: ToolBundle): string[] => bundle.tools.map(tool => tool.manifest.name);
 const mapping = (member: BundleMember, contents: BundleContents): Record<string, string> =>
   Object.fromEntries(
@@ -40,7 +47,10 @@ function mappedSecrets(
     for (const slot of tool.manifest.secrets) {
       const name = bindings[slot.name];
       if (name === undefined || (name === null && slot.required))
-        throw new Error(`Choose a secret name for ${slot.name} before installing this tool bundle`);
+        throw new RegistryItemRefusal(
+          'registry_install_conflict',
+          `Choose a secret name for ${slot.name} before installing this tool bundle`,
+        );
       if (name !== null) secrets[slot.name] = name;
     }
     mapped.set(tool.manifest.name, secrets);
@@ -53,9 +63,17 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
   const contents = async (project: string, names: readonly string[]) =>
     await bundleContents(deps.packages, deps.installs, project, names);
   const projectFor = async (target: Parameters<RegistryPartProvider['prepare']>[0]['target']) => {
-    if (target.scope !== 'project') throw new Error('Tools install per project; choose a registered project');
+    if (target.scope !== 'project')
+      throw new RegistryItemRefusal(
+        'registry_install_conflict',
+        'Tools install per project; choose a registered project',
+      );
     const project = (await deps.projects())?.find(item => item.path === target.projectRoot);
-    if (project === undefined) throw new Error('Register this project before installing a tool bundle');
+    if (project === undefined)
+      throw new RegistryItemRefusal(
+        'registry_install_conflict',
+        'Register this project before installing a tool bundle',
+      );
     return project;
   };
   const rollback = async (
@@ -74,7 +92,8 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
           if (sameInstalledMember(current, after, member)) await tx.remove(member.manifest.name, member.as);
         for (const member of removed) {
           const replaced = changed.some(item => item.manifest.name === member.manifest.name && item.as === member.as);
-          if (!replaced && memberPresent(current, member)) throw new Error('A tool changed before rollback');
+          if (!replaced && memberPresent(current, member))
+            throw new RegistryItemRefusal('registry_install_conflict', 'A tool changed before rollback');
           const install = before.project!.tools[member.manifest.name]!.installs[member.as]!;
           await tx.add(
             {
@@ -94,26 +113,31 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
           );
         }
       });
-      if (answer !== undefined && 'held' in answer) throw new Error(answer.sentence);
+      if (answer !== undefined && 'held' in answer)
+        throw new RegistryItemRefusal('registry_install_conflict', answer.sentence);
     } catch {
-      throw new Error(`The bundle rollback needs the owner; check the tools left in this project: ${names.join(', ')}`);
+      throw new RegistryItemRefusal(
+        'registry_install_conflict',
+        `The bundle rollback needs the owner; check the tools left in this project: ${names.join(', ')}`,
+      );
     }
   };
   return {
     kind: 'tool',
     async prepare({ part, target, previous }) {
-      if (part.kind !== 'tool') throw new Error('This registry part is not a tool bundle');
-      const bundle = ToolBundleSchema.parse(part.payload);
+      if (part.kind !== 'tool')
+        throw new RegistryItemRefusal('registry_install_conflict', 'This registry part is not a tool bundle');
+      const bundle = parseBundle(part.payload);
       const project = await projectFor(target);
       const owner = bundleFingerprint({ part, target });
       const prior = previous === undefined ? undefined : Receipt.parse(previous.state);
-      const oldBundle = previous === undefined ? undefined : ToolBundleSchema.parse(previous.part.payload);
+      const oldBundle = previous === undefined ? undefined : parseBundle(previous.part.payload);
       if (
         prior !== undefined &&
         (prior.projectId !== project.id ||
           prior.owner !== bundleFingerprint({ part: previous!.part, target: previous!.target }))
       )
-        throw new Error('This receipt belongs to another tool bundle');
+        throw new RegistryItemRefusal('registry_install_conflict', 'This receipt belongs to another tool bundle');
       const names = [
         ...new Set([...namesOf(bundle), ...(oldBundle === undefined ? [] : namesOf(oldBundle))]),
       ].toSorted();
@@ -137,7 +161,10 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
           const answer = await deps.change(project.id, async tx => {
             const current = await contents(project.id, names);
             if (bundleFingerprint(current) !== bundleFingerprint(before))
-              throw new Error('The project tools changed after review; preview the bundle again');
+              throw new RegistryItemRefusal(
+                'registry_install_conflict',
+                'The project tools changed after review; preview the bundle again',
+              );
             // First try the desired state: a previous request may have committed the tools file before it crashed.
             let already = false;
             try {
@@ -188,7 +215,8 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
               nextAdded.push(member);
             }
           });
-          if (answer !== undefined && 'held' in answer) throw new Error(answer.sentence);
+          if (answer !== undefined && 'held' in answer)
+            throw new RegistryItemRefusal('registry_install_conflict', answer.sentence);
           added = nextAdded;
           removed = nextRemoved;
           after = await contents(project.id, names);
@@ -202,15 +230,16 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
       };
     },
     async prepareRemove(receipt) {
-      if (receipt.part.kind !== 'tool') throw new Error('This registry receipt does not own a tool bundle');
-      const bundle = ToolBundleSchema.parse(receipt.part.payload);
+      if (receipt.part.kind !== 'tool')
+        throw new RegistryItemRefusal('registry_install_conflict', 'This registry receipt does not own a tool bundle');
+      const bundle = parseBundle(receipt.part.payload);
       const recorded = Receipt.parse(receipt.state);
       const project = await projectFor(receipt.target);
       if (
         recorded.projectId !== project.id ||
         recorded.owner !== bundleFingerprint({ part: receipt.part, target: receipt.target })
       )
-        throw new Error('This receipt belongs to another tool bundle');
+        throw new RegistryItemRefusal('registry_install_conflict', 'This receipt belongs to another tool bundle');
       const names = namesOf(bundle);
       const before = await contents(project.id, names);
       for (const member of bundle.tools) sameInstalledMember(before, recorded.contents, member);
@@ -227,7 +256,8 @@ export function toolBundleProvider(deps: ToolBundleProviderDeps): RegistryPartPr
                 nextRemoved.push(member);
               }
           });
-          if (answer !== undefined && 'held' in answer) throw new Error(answer.sentence);
+          if (answer !== undefined && 'held' in answer)
+            throw new RegistryItemRefusal('registry_install_conflict', answer.sentence);
           removed = nextRemoved;
           after = await contents(project.id, names);
         },

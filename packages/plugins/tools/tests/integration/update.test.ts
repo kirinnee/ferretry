@@ -251,10 +251,10 @@ describe('update and undo on a real host', () => {
     // The ask's page shows `why`: both versions and both programs, whole, ahead of the ferret's own words.
     for (const words of [
       'aws: 1.0.0 → 2.0.0',
-      'address nixpkgs#aws',
-      `hash ${LOCK}`,
-      `revision ${PIN}`,
-      `hash ${NEW_LOCK}`,
+      'address `nixpkgs#aws`',
+      `hash \`${LOCK}\``,
+      `revision \`${PIN}\``,
+      `hash \`${NEW_LOCK}\``,
       'f1 says: a fix',
     ])
       expect(shown?.why).toContain(words);

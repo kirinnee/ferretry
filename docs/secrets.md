@@ -1795,6 +1795,33 @@ It does NOT protect against:
   the bundle and the import id in both security logs.
 - **The receiving machine.** Once copied, a secret is that machine's, under that machine's threat model.
 
+### A proxy's sign-in on a worker machine: a declared gap
+
+A browser identity placed on a worker machine (`machine:` in `browsers.yaml`, [browser-mode.md](browser-mode.md#an-identity-on-a-worker-machine))
+that goes through a proxy with a user name and password needs that sign-in ON the worker, because the relay that answers the proxy's challenge
+runs there and Chrome never holds it. So this is a **copy of a secret to another machine**, and it is allowed only with all of:
+
+1. **Only after the owner placed the identity on that worker.** Putting an identity on a machine is a loosening held for the owner's passkey;
+   until it is confirmed the identity stays where it was. The sign-in is sent on no other trigger than a launch of that identity there.
+2. **Only to that worker's device id.** A worker's name is text it chose, so a launch that carries the sign-in reaches only the worker whose
+   device id is `machine:`; a name is refused with a sentence that says so. It rides the end-to-end session to that worker's device key and nothing else.
+3. **On the worker, memory only, inside the proxy relay.** It arrives on the browser program's stdin, never an argument, an environment
+   variable, a file or a log line; the program's whole state dies with it when the link drops or the browser ends. **It also leaves when
+   the identity does:** when `browsers.yaml` (the version in effect, so a held edit counts for nothing) moves an identity off its worker, changes its
+   machine or its proxy, or removes it, the daemon closes that identity's browser over the link and its pages end with a sentence.
+4. **Recorded before it is sent, by names and ids.** `browser.proxy-credential.sent` carries the identity name and the worker's device id and
+   has no field for a value; if it cannot be written, nothing is sent.
+5. **The residual, stated plainly:** on the worker the value lives in the memory of a process of the same user the worker's ferrets run as,
+   so a same-user process there could read it, as with "In every terminal". The worker machine is inside this trust.
+
+A proxy that answers with a challenge (Digest, NTLM) could be answered daemon-side and not sent at all; Basic cannot. That is not built.
+
+**What the owner types into a remote page crosses too.** A page of an identity on a worker runs on the worker, so a value the owner
+types into it (`browser_request_input`, `secure_paste`) must reach that machine to be typed. It travels the same way (only to the
+worker whose device id `machine:` names, inside the end-to-end session, never written to the worker's disk by Ferretry) and carries the same
+residual: on the worker it passes through the memory of a process of the same user the worker's ferrets run as, and a same-user process
+there could read it. Putting an identity on a worker is putting the pages the owner types into on that machine.
+
 ## Speed-up keys: the fifth holder
 
 Settings › This machine › **Speed-ups** takes four optional keys, stored here like any other secret:

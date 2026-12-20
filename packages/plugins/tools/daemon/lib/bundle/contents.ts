@@ -1,3 +1,4 @@
+import { RegistryItemRefusal } from '@ferretry/plugin-registry/contract';
 import { z } from 'zod';
 import {
   ProjectToolsFileSchema,
@@ -51,7 +52,10 @@ export function memberPresent(
     packagePrint(pkg.manifest, pkg.skill) !== packagePrint(member.manifest, member.skill) ||
     entry?.pin !== undefined
   )
-    throw new Error(`Tool ${member.manifest.name} differs from the reviewed bundle; nothing was changed`);
+    throw new RegistryItemRefusal(
+      'registry_install_conflict',
+      `Tool ${member.manifest.name} differs from the reviewed bundle; nothing was changed`,
+    );
   if (
     secrets !== undefined &&
     bundleFingerprint(install.secrets) !==
@@ -59,7 +63,10 @@ export function memberPresent(
         Object.fromEntries(Object.entries(secrets).map(([slot, name]) => [slot, secretReferenceTo(name)])),
       )
   )
-    throw new Error(`Tool ${member.manifest.name} has different secret names; nothing was changed`);
+    throw new RegistryItemRefusal(
+      'registry_install_conflict',
+      `Tool ${member.manifest.name} has different secret names; nothing was changed`,
+    );
   return true;
 }
 
@@ -69,6 +76,9 @@ export function sameInstalledMember(now: BundleContents, before: BundleContents,
   const current = now.project!.tools[member.manifest.name]!.installs[member.as]!;
   const earlier = before.project?.tools[member.manifest.name]?.installs[member.as];
   if (earlier === undefined || bundleFingerprint(current.secrets) !== bundleFingerprint(earlier.secrets))
-    throw new Error(`Tool ${member.manifest.name} was edited here; nothing was changed`);
+    throw new RegistryItemRefusal(
+      'registry_install_conflict',
+      `Tool ${member.manifest.name} was edited here; nothing was changed`,
+    );
   return true;
 }
