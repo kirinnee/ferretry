@@ -1,7 +1,14 @@
-import { type ToolNeedAnswer, type ToolNeedRequest, type ToolPackage, expiryWords } from '../../contract/index.ts';
+import {
+  expiryWords,
+  revisionOf,
+  type ToolApproval,
+  type ToolNeedAnswer,
+  type ToolNeedRequest,
+  type ToolPackage,
+  updateLines,
+} from '../../contract/index.ts';
 import type { InstallFiles, NeedAsks, NeedRequest, PackageFiles, ProjectDirectory } from './ports.ts';
 import { projectOfFolder } from './projects.ts';
-import type { UpdateOffer } from './update/updates.ts';
 
 export interface ToolNeedServiceDeps {
   readonly projects: ProjectDirectory;
@@ -11,7 +18,7 @@ export interface ToolNeedServiceDeps {
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
   readonly asks: NeedAsks;
   /** The newer version this project could move to, or why there is none. */
-  readonly offer: (project: string, tool: string) => Promise<UpdateOffer | { readonly refused: string }>;
+  readonly offer: (project: string, tool: string) => Promise<ToolApproval | { readonly refused: string }>;
 }
 
 const aboutLines = (pkg: ToolPackage): readonly string[] => [
@@ -24,13 +31,6 @@ const aboutLines = (pkg: ToolPackage): readonly string[] => [
   pkg.setup.kind === 'none'
     ? 'needs no sign-in, so it works as soon as it is installed'
     : `signs in with ${pkg.setup.kind}: it waits on the sign-in list until you sign in`,
-];
-
-const updateLines = (tool: string, offer: UpdateOffer): readonly string[] => [
-  `${tool}: ${offer.from ?? 'the version it runs now'} → ${offer.version}`,
-  `from NixOS/nixpkgs at ${offer.rev.slice(0, 12)}, the revision the Nix list stands for`,
-  'the new program is handed the same secrets; its skill, secrets and sign-in stay as they are',
-  'the version before keeps running until the new one has built, and undo goes back to it',
 ];
 
 /**
@@ -63,7 +63,9 @@ export class ToolNeedService {
         return { refused: `${request.tool} is not installed in this project: ask for it first, without --update` };
       const offer = await this.deps.offer(project.id, request.tool);
       if ('refused' in offer) return offer;
-      need = { ...asked, about: updateLines(request.tool, offer), update: offer };
+      const rev = revisionOf(offer.to.ref);
+      if (rev === undefined) return { refused: 'the newer version names no revision, so nothing can be asked' };
+      need = { ...asked, about: updateLines(request.tool, offer), update: { rev, approval: offer } };
     } else {
       if (installed) return { installed: true, tool: request.tool, project: { id: project.id, name: project.name } };
       need = { ...asked, about: aboutLines(found.package) };

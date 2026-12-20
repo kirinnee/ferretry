@@ -1,23 +1,41 @@
 import { describe, expect, it } from 'bun:test';
 import { mount, must } from '@ferretry/app/testing';
-import type { ToolUpdateRow, ToolUpdatesAnswer } from '../../../contract/index.ts';
+import type { ToolApproval, ToolUpdateRow, ToolUpdatesAnswer } from '../../../contract/index.ts';
 import { ToolUpdates } from '../../../app/features/tool-updates.tsx';
 import { updateView } from '../../../app/lib/tools-model.ts';
 import { type Call, click, PROJECT, recordingClient, settle } from './support.tsx';
 
 const REV = 'a'.repeat(40);
+const lock = (letter: string) => `sha256-${letter.repeat(43)}=`;
+const OLD = { ref: 'nixpkgs#jq', lock: lock('A'), version: '1.7.1' };
+const NEW = { ref: `github:NixOS/nixpkgs/${REV}#jq`, lock: lock('B'), version: '1.8.0' };
+const approval: ToolApproval = { install: 'p/jq/then', from: OLD, to: NEW };
 const row = (over: Partial<ToolUpdateRow> = {}): ToolUpdateRow => ({
   project: { id: PROJECT, name: 'ferretry' },
   tool: 'jq',
+  install: approval.install,
+  current: OLD,
   version: '1.7.1',
   ...over,
 });
 const offered = row({ next: { version: '1.8.0', rev: REV } });
-const updated = row({ version: '1.8.0', pinned: REV, undo: { version: '1.7.1' } });
+const updated = row({ version: '1.8.0', current: NEW, undo: { version: '1.7.1' }, runs: undefined });
 const moved = { project: { id: PROJECT, name: 'ferretry' }, tool: 'jq' };
+const building = { ...updated, build: { state: 'building' as const }, runs: { version: '1.7.1' } };
+const failed = { ...updated, build: { state: 'failed' as const, sentence: 'nix said no' }, runs: { version: '1.7.1' } };
 
-const group = async (rows: () => ToolUpdatesAnswer, post: (call: Call) => unknown = () => moved) => {
-  const recorded = recordingClient(call => (call.route === 'GET /v1/tools/updates' ? rows() : post(call)));
+const group = async (
+  rows: () => ToolUpdatesAnswer,
+  post: (call: Call) => unknown = () => moved,
+  offer: () => unknown = () => approval,
+) => {
+  const recorded = recordingClient(call =>
+    call.route === 'GET /v1/tools/updates'
+      ? rows()
+      : call.route === 'GET /v1/tools/update-offer'
+        ? offer()
+        : post(call),
+  );
   const view = await mount(
     <ToolUpdates client={recorded.client} project={PROJECT} titleOf={name => name.toUpperCase()} />,
   );
@@ -43,12 +61,12 @@ describe('an update row in words', () => {
   });
 
   it('says what is building or did not build, and what still runs', () => {
-    expect(updateView({ ...updated, build: { state: 'building' } })).toMatchObject({
+    expect(updateView(building)).toMatchObject({
       lines: ['1.8.0 is building. 1.7.1 runs until it is ready.'],
       undo: true,
       retry: false,
     });
-    expect(updateView({ ...updated, build: { state: 'failed', sentence: 'nix said no' } })).toMatchObject({
+    expect(updateView(failed)).toMatchObject({
       badge: { tone: 'err' },
       lines: ['1.8.0 did not build. 1.7.1 still runs.', 'Nix said no'],
       retry: true,
@@ -56,14 +74,24 @@ describe('an update row in words', () => {
     });
   });
 
+  it('claims no version runs when the daemon says none can', () => {
+    expect(updateView({ ...building, runs: undefined }).lines).toEqual([
+      '1.8.0 is building. Nothing runs until it is ready.',
+    ]);
+    expect(updateView({ ...failed, runs: undefined }).lines[0]).toBe(
+      '1.8.0 did not build. Nothing built before can run.',
+    );
+    expect(updateView({ ...building, runs: {} }).lines[0]).toBe('1.8.0 is building. 1.7.1 runs until it is ready.');
+  });
+
   it('copes with a version nix could not read', () => {
-    const unknown = row({ pinned: REV });
+    const unknown = row();
     delete (unknown as { version?: string }).version;
     expect(updateView({ ...unknown, build: { state: 'building' } }).lines).toEqual([
-      'the current version is building.',
+      'the current version is building. Nothing runs until it is ready.',
     ]);
     expect(updateView({ ...unknown, build: { state: 'failed', sentence: 's' } }).lines[0]).toBe(
-      'the current version did not build.',
+      'the current version did not build. Nothing built before can run.',
     );
   });
 
@@ -94,37 +122,75 @@ describe('the Updates group', () => {
     await page.view.unmount();
   });
 
-  it('updates to the revision shown, saying so at once, and draws the new state', async () => {
+  it('shows both programs whole first, and approves exactly them', async () => {
     let now: ToolUpdatesAnswer = { rows: [offered] };
+    let found: (value: unknown) => void = () => undefined;
     let release: (value: unknown) => void = () => undefined;
     const page = await group(
       () => now,
       () => new Promise(resolve => (release = resolve)),
+      () => new Promise(resolve => (found = resolve)),
     );
     expect(page.text()).toContain('JQ');
     await click(page.button('Update'), 'update');
-    expect(page.text()).toContain('Updating…');
+    expect(page.text()).toContain('Looking up…');
     expect(page.button('Update')).toBeUndefined();
-    now = { rows: [{ ...updated, build: { state: 'building' } }] };
+    found(approval);
+    await settle();
+    expect(page.text()).toContain('1.7.1 → 1.8.0');
+    for (const whole of ['nixpkgs#jq', lock('A'), REV, lock('B')]) expect(page.text()).toContain(whole);
+    expect(page.posts()).toEqual([]);
+    const copies = [...page.view.container.querySelectorAll('button[aria-label^="Copy the"]')];
+    expect(copies.map(button => button.getAttribute('aria-label'))).toEqual([
+      'Copy the address of the current jq',
+      'Copy the hash of the current jq',
+      'Copy the revision of the new jq',
+      'Copy the hash of the new jq',
+    ]);
+    await click(page.button('Approve update'), 'approve');
+    expect(page.text()).toContain('Updating…');
+    now = { rows: [building] };
     release(moved);
     await settle();
     expect(page.text()).toContain('1.8.0 is building. 1.7.1 runs until it is ready.');
     expect(page.posts()[0]).toMatchObject({
       route: 'POST /v1/tools/update',
-      body: { project: PROJECT, tool: 'jq', to: REV },
+      body: { project: PROJECT, tool: 'jq', approve: approval },
     });
     expect(page.posts()[0]?.quiet).toBeUndefined();
     await page.view.unmount();
   });
 
-  it('tries a failed build again with the pinned revision, and undoes', async () => {
-    const page = await group(() => ({
-      rows: [{ ...updated, build: { state: 'failed', sentence: 'nix said no' } }],
-    }));
+  it('can be cancelled after the look, and says why a look failed', async () => {
+    const page = await group(() => ({ rows: [offered] }));
+    await click(page.button('Update'), 'update');
+    await click(page.button('Cancel'), 'cancel');
+    expect(page.text()).not.toContain(REV);
+    expect(page.button('Update')).toBeDefined();
+    expect(page.posts()).toEqual([]);
+    await page.view.unmount();
+
+    const broken = await group(
+      () => ({ rows: [offered] }),
+      () => moved,
+      () => {
+        throw new Error('Nix could not fetch that revision');
+      },
+    );
+    await click(broken.button('Update'), 'update');
+    expect(broken.text()).toContain('That did not work: Nix could not fetch that revision');
+    await broken.view.unmount();
+  });
+
+  it('tries a failed build again with what is already asked for, and undoes', async () => {
+    const page = await group(() => ({ rows: [failed] }));
     await click(page.button('Try again'), 'try again');
     await click(page.button('Undo'), 'undo');
     expect(page.posts().map(call => [call.route, call.body])).toEqual([
-      ['POST /v1/tools/update', { project: PROJECT, tool: 'jq', to: REV }],
+      [
+        'POST /v1/tools/update',
+        { project: PROJECT, tool: 'jq', approve: { install: approval.install, from: NEW, to: NEW } },
+      ],
       ['POST /v1/tools/undo', { project: PROJECT, tool: 'jq' }],
     ]);
     await page.view.unmount();
@@ -137,16 +203,18 @@ describe('the Updates group', () => {
       () => answer,
     );
     await click(held.button('Update'), 'update');
+    await click(held.button('Approve update'), 'approve');
     expect(held.text()).toContain('the change waits for you');
     await held.view.unmount();
 
-    answer = new Error('the Nix list has moved');
+    answer = new Error('This changed since you looked');
     const refused = await group(
       () => ({ rows: [offered] }),
       () => answer,
     );
     await click(refused.button('Update'), 'update');
-    expect(refused.text()).toContain('That did not work: the Nix list has moved');
+    await click(refused.button('Approve update'), 'approve');
+    expect(refused.text()).toContain('That did not work: This changed since you looked');
     expect(must(refused.button('Update') ?? null, 'update stays')).toBeTruthy();
     await refused.view.unmount();
   });

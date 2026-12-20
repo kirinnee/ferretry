@@ -17,6 +17,8 @@ import {
   ToolHeldAnswerSchema,
   ToolMovedAnswerSchema,
   type ToolUndoRequest,
+  type ToolApproval,
+  ToolApprovalSchema,
   type ToolUpdateRequest,
   type ToolUpdatesAnswer,
   ToolUpdatesAnswerSchema,
@@ -87,6 +89,10 @@ const heldWords = (answer: unknown): string | undefined => {
   const parsed = MovedSchema.parse(answer);
   return isToolHeld(parsed) ? parsed.sentence : undefined;
 };
+
+/** The exact old and new program of one update. The first time, Nix fetches the revision: it can take a minute. */
+export const readOffer = async (client: ToolsClient, project: string, tool: string): Promise<ToolApproval> =>
+  ToolApprovalSchema.parse(await client.call('GET /v1/tools/update-offer', { quiet: true, query: { project, tool } }));
 
 export const updateTool = async (client: ToolsClient, body: ToolUpdateRequest): Promise<string | undefined> =>
   heldWords(await client.call('POST /v1/tools/update', { body }));

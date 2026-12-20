@@ -174,7 +174,7 @@ describe('fy tool run on a real host', () => {
     // One build, pinned by hash, never a search.
     const built = (await readFile(nixLog, 'utf8')).trim().split('\n');
     expect(built).toHaveLength(1);
-    expect(built[0]).toContain('build --no-link --print-out-paths');
+    expect(built[0]).toMatch(/^build --out-link \S+\/agent-homes\/tools\/builds\/\S+\/out --print-out-paths /u);
     expect(built[0]).toContain('github:example/aws-login?narHash=sha256-');
     expect(built[0]).not.toContain('search');
   }, 60_000);
@@ -231,21 +231,23 @@ describe('fy tool run on a real host', () => {
     expect((await readFile(nixLog, 'utf8')).trim().split('\n')).toHaveLength(1);
   }, 60_000);
 
-  test('a flake with a package attribute is built with the hash before the #, and a daemon that boots with installs builds them ahead without a run', async () => {
+  test('a flake with a package attribute is built with the hash before the #, and a daemon started again uses what it kept without building', async () => {
+    const lines = async () => (await readFile(nixLog, 'utf8')).trim().split('\n');
+    const builds = async () => (await lines()).filter(line => line.startsWith('build '));
     const host = await boot();
     await addAws(host, {
       package: awsPackage({ flake: { ref: 'github:NixOS/nixpkgs/0123abcd#awscli2', lock: manifest().flake.lock } }),
     });
     expect((await whenBuilt(host)).json.exitCode).toBe(3);
-    const first = (await readFile(nixLog, 'utf8')).trim().split('\n');
+    const first = await builds();
     expect(first).toHaveLength(1);
     expect(first[0]).toMatch(/github:NixOS\/nixpkgs\/0123abcd\?narHash=sha256-[A-Za-z0-9%]+#awscli2$/u);
     await hosts.pop()?.stop();
-    await boot();
-    // No run was made: the boot alone started the build of the install that was already there.
-    for (let tries = 0; tries < 100 && (await readFile(nixLog, 'utf8')).trim().split('\n').length < 2; tries += 1)
-      await new Promise(resolve => setTimeout(resolve, 20));
-    expect((await readFile(nixLog, 'utf8')).trim().split('\n')).toHaveLength(2);
+    const again = await boot();
+    // The first run after a restart finds the program there: nothing is built for it.
+    expect((await run(again, { argv: ['s3', 'ls'] })).json.exitCode).toBe(3);
+    expect((await lines()).some(line => line.startsWith('path-info '))).toBeTrue();
+    expect(await builds()).toHaveLength(1);
   }, 60_000);
 
   test('a known print command is refused in a sentence before anything is opened or run', async () => {

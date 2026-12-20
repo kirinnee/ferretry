@@ -178,6 +178,21 @@ describe('one change at a time per project', () => {
   });
 });
 
+describe('an install put back as it was', () => {
+  test('keeps its sign-in state and dates, not new ones', async () => {
+    const w = await withJq();
+    const was = { signIn: 'ok', addedAt: '2026-01-01T00:00:00.000Z', signedInAt: '2026-01-02T00:00:00.000Z' } as const;
+    await w.service.change('ferretry', async tx => {
+      await tx.remove('jq', 'main');
+      await tx.add({ as: 'main', package: given(jq) }, { exactSecrets: true, keep: was as never });
+      await tx.add({ as: 'other', tool: 'jq' }, { keep: { signIn: 'needed', addedAt: was.addedAt as never } });
+    });
+    const installs = w.installs.files.get(ID_A)?.tools['jq']?.installs;
+    expect(installs?.['main']).toEqual({ secrets: {}, ...was } as never);
+    expect(installs?.['other']).toEqual({ secrets: {}, signIn: 'needed', addedAt: was.addedAt } as never);
+  });
+});
+
 describe('an add whose secret names are exact', () => {
   const two = manifest({
     name: 'aws',

@@ -7,7 +7,7 @@ import type { Word } from '@ferretry/kernel/contract';
 import { defineConfig, definePort, defineState } from '@ferretry/kernel/contract';
 import type { ConfigDef } from '@ferretry/kernel/contract';
 import { PROJECT_FILE_NAME, type ProjectToolsFile, ProjectToolsFileSchema } from './install.ts';
-import { pinLoosens } from './update.ts';
+import { AskedUpdatesSchema, KeptBuildsSchema, pinLoosens } from './update.ts';
 import type { ToolCommand, ToolCommandResult } from './run.ts';
 import type { ToolSearchAnswer, ToolSearchQuery } from './search.ts';
 import type { ToolListAnswer, ToolSignInRow } from './wire.ts';
@@ -46,6 +46,26 @@ export const TOOLS_PACKAGES_STATE = defineState({ name: 'packages', path: 'packa
 
 /** `state/tools/skills/<tool>/…`: the skill folder itself, the one source a launch shares from. */
 export const TOOLS_SKILLS_STATE = defineState({ name: 'skills', path: 'skills/*', store: 'opaque', format: 1 });
+
+/** `state/tools/builds.json`: the built programs kept alive (TL-5). Lost or damaged, they are built again. */
+export const TOOLS_BUILDS_STATE = defineState({
+  name: 'builds',
+  path: 'builds.json',
+  store: 'json',
+  format: 1,
+  schema: KeptBuildsSchema,
+  maxBytes: 1024 * 1024,
+});
+
+/** `state/tools/approvals.json`: what each request for a newer version asked to approve (TL-5). */
+export const TOOLS_APPROVALS_STATE = defineState({
+  name: 'approvals',
+  path: 'approvals.json',
+  store: 'json',
+  format: 1,
+  schema: AskedUpdatesSchema,
+  maxBytes: 1024 * 1024,
+});
 
 /** `state/tools/search/<pin>.json`: the Nix channel's package list as compact entries, one copy, for the pin it was read at (TL-1). */
 export const TOOLS_SEARCH_STATE = defineState({ name: 'search', path: 'search/*', store: 'opaque', format: 1 });

@@ -1,8 +1,10 @@
 import { type ApplyingAnswer, isOwner } from '@ferretry/core-asks/contract/v2';
 import {
+  CHANGED_SINCE,
   isToolHeld,
   type ToolAddAnswer,
   type ToolAddRequest,
+  type ToolApproval,
   type ToolHeldAnswer,
   type ToolMovedAnswer,
 } from '../../contract/index.ts';
@@ -14,8 +16,10 @@ export interface NeedApplyDeps {
   readonly installs: Pick<InstallFiles, 'all'>;
   /** The same add `fy tool add <tool>` makes. */
   readonly add: (request: ToolAddRequest) => Promise<ToolAddAnswer | ToolHeldAnswer>;
-  /** The same move `fy tool update` makes, to the revision the ask named. */
-  readonly update: (project: string, tool: string, rev: string) => Promise<ToolMovedAnswer | ToolHeldAnswer>;
+  /** What the ask recorded it was asking to change. */
+  readonly asked: (raiseKey: string) => Promise<ToolApproval | undefined>;
+  /** The same move `fy tool update` makes, of exactly what the ask recorded. */
+  readonly update: (project: string, tool: string, approval: ToolApproval) => Promise<ToolMovedAnswer | ToolHeldAnswer>;
 }
 
 type Applied = 'applied' | { readonly refused: string };
@@ -44,15 +48,18 @@ export class NeedApply {
       return { refused: `${about.tool} is no longer installed in that project, so nothing can be updated` };
     if ((await this.deps.packages.read(about.tool)) === undefined)
       return { refused: `${about.tool} is no longer a tool on this machine, so nothing can be installed` };
+    const approval = about.rev === undefined ? undefined : await this.deps.asked(answer.raiseKey ?? '');
+    const stale = `${CHANGED_SINCE}. Choose Not now; the ferret can ask again.`;
+    if (about.rev !== undefined && approval === undefined) return { refused: stale };
     try {
       const done =
-        about.rev === undefined
+        approval === undefined
           ? await this.deps.add({ project: about.project, as: about.tool, tool: about.tool })
-          : await this.deps.update(about.project, about.tool, about.rev);
+          : await this.deps.update(about.project, about.tool, approval);
       return isToolHeld(done) ? { refused: done.sentence } : 'applied';
     } catch (error) {
-      if (error instanceof ToolsRefused) return { refused: error.message };
-      throw error;
+      if (!(error instanceof ToolsRefused)) throw error;
+      return { refused: error.message.startsWith(CHANGED_SINCE) ? stale : error.message };
     }
   }
 }

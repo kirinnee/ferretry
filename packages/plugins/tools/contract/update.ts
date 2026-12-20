@@ -62,18 +62,102 @@ export function pinLoosens(
 
 export const RevisionSchema = z.string().regex(/^[0-9a-f]{40}$/u, 'the full revision the update list names');
 
+const LockSchema = z.string().regex(/^sha256-[A-Za-z0-9+/]{43}=$/u);
+
+/** One program a project can run: the flake's full address (a pin's revision is inside it) and the hash that locks it. */
+export const ToolBuildSchema = z.strictObject({
+  ref: z.string().min(1).max(500),
+  lock: LockSchema,
+  version: z.string().max(100).optional(),
+});
+export type ToolBuild = z.infer<typeof ToolBuildSchema>;
+
+/**
+ * What a person or an ask approves: THIS install of the tool, the exact program it runs now and the exact one it would run.
+ * Applying compares all three, so an approval of something that has since changed is refused.
+ */
+export const ToolApprovalSchema = z.strictObject({
+  install: z.string().min(1).max(200),
+  from: ToolBuildSchema,
+  to: ToolBuildSchema,
+});
+export type ToolApproval = z.infer<typeof ToolApprovalSchema>;
+
+/** The refusal of a stale approval, wherever it is met. */
+export const CHANGED_SINCE = 'This changed since you looked';
+
+export const sameBuild = (a: Flake, b: Flake): boolean => a.ref === b.ref && a.lock === b.lock;
+
+/** The full nixpkgs revision an address names, when it names one. */
+export const revisionOf = (ref: string): string | undefined =>
+  /^github:NixOS\/nixpkgs\/([0-9a-f]{40})(?:#|$)/iu.exec(ref)?.[1];
+
+/** A program as two lines a person reads and can copy whole: its full revision (or address) and its full hash. */
+export const buildWords = (build: Flake): readonly [string, string] => {
+  const rev = revisionOf(build.ref);
+  return [rev === undefined ? `address ${build.ref}` : `revision ${rev}`, `hash ${build.lock}`];
+};
+
+/** What an Allow changes, whole: both versions and both programs, each with its full revision and hash. */
+export const updateLines = (tool: string, { from, to }: ToolApproval): readonly string[] => {
+  const [oldAt, oldHash] = buildWords(from);
+  const [newAt, newHash] = buildWords(to);
+  return [
+    `**${tool}: ${from.version ?? 'the version it runs now'} → ${to.version ?? 'a newer version'}**`,
+    '',
+    `Now: \`${oldAt}\``,
+    `\`${oldHash}\``,
+    '',
+    `New: \`${newAt}\``,
+    `\`${newHash}\``,
+    '',
+    'Only the program changes: its skill, secrets and sign-in stay, and the new program is handed the same secrets. The version before keeps running until the new one has built, and undo goes back to it.',
+  ];
+};
+
+/**
+ * A short mark of one approval, for the terminal: `fy tool update … --seen <mark>` says which offer the person read. It is a
+ * check against change (FNV-1a), not a secret and not a signature.
+ */
+export const approvalMark = (approval: ToolApproval): string => {
+  let hash = 0xcbf29ce484222325n;
+  const text = [approval.install, approval.from.ref, approval.from.lock, approval.to.ref, approval.to.lock].join('\n');
+  for (const byte of new TextEncoder().encode(text)) hash = BigInt.asUintN(64, (hash ^ BigInt(byte)) * 0x100000001b3n);
+  return hash.toString(16).padStart(16, '0');
+};
+
+/** `state/tools/builds.json`: every built program kept alive on disk (a Nix GC root), by what it was built from. */
+export const KeptBuildsSchema = z.strictObject({
+  format: z.literal(1),
+  builds: z.array(
+    z.strictObject({ ref: z.string(), lock: z.string(), out: z.string(), version: z.string().optional() }),
+  ),
+});
+export type KeptBuildsFile = z.infer<typeof KeptBuildsSchema>;
+
+/** `state/tools/approvals.json`: what each request for a newer version asked to approve, by its raise key. */
+export const AskedUpdatesSchema = z.strictObject({
+  format: z.literal(1),
+  asks: z.array(z.strictObject({ key: z.string(), approval: ToolApprovalSchema })),
+});
+export type AskedUpdatesFile = z.infer<typeof AskedUpdatesSchema>;
+
 /** One tool of one project that can be updated, or has been. */
 export const ToolUpdateRowSchema = z.strictObject({
   project: z.strictObject({ id: z.string().min(1), name: z.string().min(1) }),
   tool: ToolNameSchema,
-  /** The version the project's pin is (`undefined`: Nix could not say). */
+  /** Which install of the tool this is: a removed and re-added tool is another. */
+  install: z.string().min(1).max(200),
+  /** The program the project asks for now. */
+  current: ToolBuildSchema,
+  /** The version of the program the project asks for (`undefined`: Nix could not say). */
   version: z.string().optional(),
   /** What the pinned Nix list holds, when it is a different version. */
   next: z.strictObject({ version: z.string(), rev: RevisionSchema }).optional(),
-  /** The revision the project is pinned to, so its build can be asked for again. */
-  pinned: RevisionSchema.optional(),
   /** Present after an update: what undo goes back to. */
   undo: z.strictObject({ version: z.string().optional() }).optional(),
+  /** Beside `build`: the version that runs meanwhile. Absent: nothing built before can run. */
+  runs: z.strictObject({ version: z.string().optional() }).optional(),
   /** Set after an update whose program is not built yet: the version before keeps running until it is. */
   build: z
     .union([
@@ -96,8 +180,8 @@ const ProjectText = z.string().trim().min(1).max(500);
 export const ToolUpdateRequestSchema = z.strictObject({
   tool: ToolNameSchema,
   project: ProjectText.optional(),
-  /** The revision the person was shown. It must still be the list's: nothing is applied that was not seen. */
-  to: RevisionSchema,
+  /** What the person was shown and approved: nothing is applied that was not seen. */
+  approve: ToolApprovalSchema,
 });
 export type ToolUpdateRequest = z.infer<typeof ToolUpdateRequestSchema>;
 

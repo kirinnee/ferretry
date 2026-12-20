@@ -1,11 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import type { ApplyingAnswer } from '@ferretry/core-asks/contract/v2';
 import {
+  approvalMark,
+  CHANGED_SINCE,
   nixpkgsAttribute,
   pinLoosens,
   pinnedFlake,
   projectFlakes,
   type ProjectToolsFile,
+  type ToolApproval,
   type ToolPin,
 } from '../../contract/index.ts';
 import { buildAhead } from '../../daemon/lib/build-ahead.ts';
@@ -40,6 +43,8 @@ async function updateWorld() {
   ]);
   const listed: { current: ListedEntry } = { current: { pin: REV, entry: { attr: 'jq', version: '1.8.0' } } };
   const locked: { refused?: string; meanwhile?: () => void } = {};
+  /** What the kept builds know of a version, asked before Nix. */
+  const keptVersions = new Map<string, string>();
   const updates = new ToolUpdates({
     packages: w.packages,
     installs: w.installs,
@@ -57,12 +62,29 @@ async function updateWorld() {
       state: flake => states.get(flake.ref) ?? { state: 'ready' },
     },
     change: async (project, work) => await w.service.change(project, work),
+    kept: { ready: Promise.resolve(), version: flake => keptVersions.get(flake.ref) },
   });
   w.moves.current = updates;
   await w.service.add({ project: 'ferretry', as: 'main', package: { manifest: jq, skill: skill() } });
   const entry = (project = ID_A) => w.installs.files.get(project)?.tools['jq'];
-  return { ...w, updates, prepared, states, versions, listed, locked, entry };
+  /** The offer a person would be shown now. */
+  const offered = async (project?: string) => await updates.offered('jq', project);
+  /** Look, then approve what was shown. */
+  const go = async (project?: string) =>
+    await updates.update({
+      tool: 'jq',
+      ...(project === undefined ? {} : { project }),
+      approve: await offered(project),
+    });
+  return { ...w, updates, prepared, states, versions, listed, locked, keptVersions, entry, offered, go };
 }
+
+/** An approval of a move to `rev`, as one was shown before the list said anything else. */
+const to = (approval: ToolApproval, rev: string): ToolApproval => ({
+  ...approval,
+  to: { ...approval.to, ref: at(rev) },
+});
+const installed = `${ID_A}/jq/`;
 
 describe('which tools can be updated', () => {
   test('one package of nixpkgs can, in either spelling; any other flake cannot', () => {
@@ -125,6 +147,8 @@ describe('what a project can update or undo', () => {
         {
           project: { id: ID_A, name: 'ferretry' },
           tool: 'jq',
+          install: expect.stringContaining(installed),
+          current: { ref: 'nixpkgs#jq', lock: LOCK, version: '1.7.1' },
           version: '1.7.1',
           next: { version: '1.8.0', rev: REV },
         },
@@ -141,7 +165,7 @@ describe('what a project can update or undo', () => {
     expect((await w.updates.rows()).rows[0]).not.toHaveProperty('next');
 
     w.listed.current = { pin: REV, entry: { attr: 'jq', version: '1.8.0' } };
-    await w.updates.update({ tool: 'jq', project: 'ferretry', to: REV });
+    await w.go('ferretry');
     w.listed.current = { unavailable: 'offline' };
     expect(await w.updates.rows()).toEqual({
       unavailable: 'offline',
@@ -149,8 +173,9 @@ describe('what a project can update or undo', () => {
         {
           project: { id: ID_A, name: 'ferretry' },
           tool: 'jq',
+          install: expect.stringContaining(installed),
+          current: { ref: at(REV), lock: NEW_LOCK, version: '1.8.0' },
           version: '1.8.0',
-          pinned: REV,
           undo: { version: '1.7.1' },
         },
       ],
@@ -159,9 +184,14 @@ describe('what a project can update or undo', () => {
 
   test('a pin that has not built says so: building, failed with nix’s sentence, or asked for when nothing has', async () => {
     const w = await updateWorld();
-    await w.updates.update({ tool: 'jq', to: REV });
+    await w.go();
     w.states.set(at(REV), { state: 'building' });
     expect((await w.updates.rows()).rows[0]?.build).toEqual({ state: 'building' });
+    // What runs meanwhile is said only when it can: the version before, built.
+    expect((await w.updates.rows()).rows[0]?.runs).toEqual({ version: '1.7.1' });
+    w.states.set('nixpkgs#jq', { state: 'building' });
+    expect((await w.updates.rows()).rows[0]).not.toHaveProperty('runs');
+    w.states.delete('nixpkgs#jq');
     w.states.set(at(REV), { state: 'failed', sentence: 'its flake did not build' });
     expect((await w.updates.rows()).rows[0]?.build).toEqual({ state: 'failed', sentence: 'its flake did not build' });
     w.states.set(at(REV), { state: 'unknown' });
@@ -176,6 +206,9 @@ describe('what a project can update or undo', () => {
     const [row] = (await w.updates.rows()).rows;
     expect(row).not.toHaveProperty('version');
     expect(row?.next).toEqual({ version: '1.8.0', rev: REV });
+    // A kept build names its own version, with Nix not asked.
+    w.keptVersions.set('nixpkgs#jq', '1.7.1');
+    expect((await w.updates.rows()).rows[0]?.version).toBe('1.7.1');
   });
 });
 
@@ -184,7 +217,7 @@ describe('update, per project', () => {
     const w = await updateWorld();
     await w.service.add({ project: 'liftoff-infra', as: 'main', tool: 'jq' });
     w.prepared.length = 0;
-    expect(await w.updates.update({ tool: 'jq', project: 'ferretry', to: REV })).toEqual({
+    expect(await w.go('ferretry')).toEqual({
       project: { id: ID_A, name: 'ferretry' },
       tool: 'jq',
       version: '1.8.0',
@@ -197,86 +230,102 @@ describe('update, per project', () => {
 
   test('asking again for the pinned revision only starts its build again, even after the list moved on', async () => {
     const w = await updateWorld();
-    await w.updates.update({ tool: 'jq', to: REV });
+    const approve = await w.offered();
+    await w.updates.update({ tool: 'jq', approve });
     const writes = w.installs.writes;
     w.listed.current = { pin: NEXT, entry: { attr: 'jq', version: '1.9.0' } };
     w.prepared.length = 0;
-    expect(await w.updates.update({ tool: 'jq', to: REV })).toMatchObject({ version: '1.8.0', from: '1.7.1' });
+    expect(await w.updates.update({ tool: 'jq', approve })).toMatchObject({ version: '1.8.0', from: '1.7.1' });
+    // "Try again" sends what the row already asks for, from and to alike.
+    const [row] = (await w.updates.rows()).rows as [NonNullable<Awaited<ReturnType<typeof w.updates.rows>>['rows'][0]>];
+    w.prepared.length = 0;
+    expect(
+      await w.updates.update({ tool: 'jq', approve: { install: row.install, from: row.current, to: row.current } }),
+    ).toMatchObject({ version: '1.8.0' });
     expect(w.installs.writes).toBe(writes);
     expect(w.prepared).toEqual([at(REV)]);
   });
 
   test('an update on top of one that never built keeps the last version that ran to go back to', async () => {
     const w = await updateWorld();
-    await w.updates.update({ tool: 'jq', to: REV });
+    await w.go();
     w.states.set(at(REV), { state: 'failed', sentence: 'broken' });
     w.listed.current = { pin: NEXT, entry: { attr: 'jq', version: '1.9.0' } };
-    expect(await w.updates.update({ tool: 'jq', to: NEXT })).toMatchObject({ version: '1.9.0', from: '1.7.1' });
+    expect(await w.go()).toMatchObject({ version: '1.9.0', from: '1.7.1' });
     expect(w.entry()?.previous).toEqual({ version: '1.7.1' });
   });
 
   test('an update on top of one that built goes back to that one', async () => {
     const w = await updateWorld();
-    await w.updates.update({ tool: 'jq', to: REV });
+    await w.go();
     w.listed.current = { pin: NEXT, entry: { attr: 'jq', version: '1.9.0' } };
-    await w.updates.update({ tool: 'jq', to: NEXT });
+    await w.go();
     expect(w.entry()?.previous).toEqual({ pin: pin(REV, '1.8.0'), version: '1.8.0' });
   });
 
   test('refuses a revision that is not the list’s, and changes nothing', async () => {
     const w = await updateWorld();
-    await expect(w.updates.update({ tool: 'jq', to: NEXT })).rejects.toThrow('the Nix list has moved');
+    const approve = await w.offered();
+    await expect(w.updates.update({ tool: 'jq', approve: to(approve, NEXT) })).rejects.toThrow(
+      'the Nix list has moved',
+    );
     w.listed.current = { unavailable: 'offline' };
-    await expect(w.updates.update({ tool: 'jq', to: REV })).rejects.toThrow('offline');
+    await expect(w.updates.update({ tool: 'jq', approve })).rejects.toThrow('offline');
     expect(w.entry()).not.toHaveProperty('pin');
   });
 
   test('a revision that cannot be fetched, or has no version, or is the version already run, changes nothing', async () => {
     const w = await updateWorld();
+    const approve = await w.offered();
     w.locked.refused = 'Nix could not fetch that revision';
-    await expect(w.updates.update({ tool: 'jq', to: REV })).rejects.toThrow('could not fetch');
+    await expect(w.updates.update({ tool: 'jq', approve })).rejects.toThrow('could not fetch');
+    await expect(w.offered()).rejects.toThrow('could not fetch');
     delete w.locked.refused;
     w.versions.delete(at(REV));
-    await expect(w.updates.update({ tool: 'jq', to: REV })).rejects.toThrow('no version of jq');
+    await expect(w.updates.update({ tool: 'jq', approve })).rejects.toThrow('no version of jq');
     w.versions.set(at(REV), '1.7.1');
-    await expect(w.updates.update({ tool: 'jq', to: REV })).rejects.toThrow('already at 1.7.1');
+    await expect(w.updates.update({ tool: 'jq', approve })).rejects.toThrow('already at 1.7.1');
     expect(w.entry()).not.toHaveProperty('pin');
   });
 
   test('a change the writer holds is an answer, and a held file is not written over', async () => {
     const w = await updateWorld();
+    const approve = await w.offered();
     w.installs.holdNext.add(ID_A);
-    expect(await w.updates.update({ tool: 'jq', to: REV })).toMatchObject({ held: true });
-    await expect(w.updates.update({ tool: 'jq', to: REV })).rejects.toThrow('waits for the owner');
+    expect(await w.updates.update({ tool: 'jq', approve })).toMatchObject({ held: true });
+    await expect(w.updates.update({ tool: 'jq', approve })).rejects.toThrow('waits for the owner');
   });
 
   test('a tool removed while its revision was fetched is not written back', async () => {
     const w = await updateWorld();
+    const approve = await w.offered();
     w.locked.meanwhile = () => void w.installs.files.delete(ID_A);
-    await expect(w.updates.update({ tool: 'jq', project: 'ferretry', to: REV })).rejects.toThrow('not installed');
+    await expect(w.updates.update({ tool: 'jq', project: 'ferretry', approve })).rejects.toThrow('not installed');
     expect(w.installs.files.has(ID_A)).toBe(false);
   });
 
   test('says which project: one that lacks the tool, none at all, or two', async () => {
     const w = await updateWorld();
-    await expect(w.updates.update({ tool: 'jq', project: 'liftoff-infra', to: REV })).rejects.toThrow(
+    const approve = await w.offered();
+    await expect(w.updates.update({ tool: 'jq', project: 'liftoff-infra', approve })).rejects.toThrow(
       'not installed in liftoff-infra',
     );
-    await expect(w.updates.update({ tool: 'gh', to: REV })).rejects.toThrow('not installed in any project');
+    await expect(w.updates.update({ tool: 'gh', approve })).rejects.toThrow('not installed in any project');
     await w.service.add({ project: 'liftoff-infra', as: 'main', tool: 'jq' });
-    await expect(w.updates.update({ tool: 'jq', to: REV })).rejects.toThrow('name one with --project');
+    await expect(w.updates.update({ tool: 'jq', approve })).rejects.toThrow('name one with --project');
   });
 
   test('a tool that is not from nixpkgs is refused by sentence, for a person and for an approved move', async () => {
     const w = await updateWorld();
+    const approve = await w.offered();
     await w.service.add({ project: 'ferretry', as: 'personal', package: { manifest: manifest(), skill: skill() } });
-    await expect(w.updates.update({ tool: 'aws', to: REV })).rejects.toThrow('cannot be updated here');
-    await expect(w.updates.move(FERRETRY, 'aws', REV)).rejects.toThrow('cannot be updated here');
+    await expect(w.updates.update({ tool: 'aws', approve })).rejects.toThrow('cannot be updated here');
+    await expect(w.updates.move(FERRETRY, 'aws', approve)).rejects.toThrow('cannot be updated here');
   });
 
   test('adding and removing another install keeps the project’s pin', async () => {
     const w = await updateWorld();
-    await w.updates.update({ tool: 'jq', to: REV });
+    await w.go();
     await w.service.add({ project: 'ferretry', as: 'second', tool: 'jq' });
     expect(w.entry()?.pin).toEqual(pin(REV, '1.8.0'));
     await w.service.remove('jq', 'main', 'ferretry');
@@ -284,10 +333,60 @@ describe('update, per project', () => {
   });
 });
 
+describe('an approval of what has since changed is refused', () => {
+  test('the program it replaces, the install it was of, and the new program are each compared', async () => {
+    const w = await updateWorld();
+    const approve = await w.offered();
+    const file = () => w.installs.files.get(ID_A) as ProjectToolsFile;
+    const rewrite = (change: Record<string, unknown>) =>
+      w.installs.files.set(ID_A, { tools: { ...file().tools, jq: { ...file().tools['jq']!, ...change } } });
+    const original = structuredClone(file());
+
+    // The project moved to another program since the look.
+    rewrite({ pin: pin(NEXT, '1.9.0') });
+    await expect(w.updates.update({ tool: 'jq', approve })).rejects.toThrow(CHANGED_SINCE);
+
+    // The tool was removed and added again: the same pin, another install.
+    w.installs.files.set(ID_A, original);
+    const main = original.tools['jq']!.installs['main']!;
+    rewrite({ installs: { main: { ...main, addedAt: '2027-01-01T00:00:00.000Z' } } });
+    await expect(w.updates.update({ tool: 'jq', approve })).rejects.toThrow(CHANGED_SINCE);
+
+    // What would be run is not what was read.
+    w.installs.files.set(ID_A, original);
+    await expect(
+      w.updates.update({ tool: 'jq', approve: { ...approve, to: { ...approve.to, lock: LOCK } } }),
+    ).rejects.toThrow('the new program is another');
+    await expect(
+      w.updates.update({ tool: 'jq', approve: { ...approve, to: { ...approve.to, ref: 'github:else/where#jq' } } }),
+    ).rejects.toThrow('not a newer version of this tool');
+    expect(w.entry()).not.toHaveProperty('pin');
+    expect(await w.updates.update({ tool: 'jq', approve })).toMatchObject({ version: '1.8.0' });
+  });
+
+  test('the offer names both programs whole, and its mark moves with any of the three', async () => {
+    const w = await updateWorld();
+    const approve = await w.offered();
+    expect(approve).toEqual({
+      install: expect.stringContaining(installed),
+      from: { ref: 'nixpkgs#jq', lock: LOCK, version: '1.7.1' },
+      to: { ref: at(REV), lock: NEW_LOCK, version: '1.8.0' },
+    });
+    const mark = approvalMark(approve);
+    expect(mark).toMatch(/^[0-9a-f]{16}$/u);
+    for (const other of [
+      { ...approve, install: 'x' },
+      { ...approve, from: { ...approve.from, lock: NEW_LOCK } },
+      { ...approve, to: { ...approve.to, ref: at(NEXT) } },
+    ])
+      expect(approvalMark(other)).not.toBe(mark);
+  });
+});
+
 describe('undo goes back to exactly what ran before', () => {
   test('to the package’s own flake, leaving no pin behind', async () => {
     const w = await updateWorld();
-    await w.updates.update({ tool: 'jq', to: REV });
+    await w.go();
     w.states.set(at(REV), { state: 'failed', sentence: 'broken' });
     expect(await w.updates.undo({ tool: 'jq' })).toEqual({
       project: { id: ID_A, name: 'ferretry' },
@@ -302,9 +401,9 @@ describe('undo goes back to exactly what ran before', () => {
 
   test('to the pin before, byte for byte', async () => {
     const w = await updateWorld();
-    await w.updates.update({ tool: 'jq', to: REV });
+    await w.go();
     w.listed.current = { pin: NEXT, entry: { attr: 'jq', version: '1.9.0' } };
-    await w.updates.update({ tool: 'jq', to: NEXT });
+    await w.go();
     w.prepared.length = 0;
     expect(await w.updates.undo({ tool: 'jq', project: 'ferretry' })).toMatchObject({
       version: '1.8.0',
@@ -316,7 +415,7 @@ describe('undo goes back to exactly what ran before', () => {
 
   test('a held undo is an answer', async () => {
     const w = await updateWorld();
-    await w.updates.update({ tool: 'jq', to: REV });
+    await w.go();
     w.installs.holdNext.add(ID_A);
     expect(await w.updates.undo({ tool: 'jq' })).toMatchObject({ held: true });
   });
@@ -349,8 +448,16 @@ describe('a ferret asks for the newer version', () => {
       ask: 'A7',
       repeat: false,
     });
-    expect(w.raised[0]?.update).toEqual({ rev: REV, version: '1.8.0', from: '1.7.1' });
-    expect(w.raised[0]?.about[0]).toBe('jq: 1.7.1 → 1.8.0');
+    expect(w.raised[0]?.update).toEqual({ rev: REV, approval: await w.offered() });
+    expect(w.raised[0]?.about).toEqual(
+      expect.arrayContaining([
+        '**jq: 1.7.1 → 1.8.0**',
+        'Now: `address nixpkgs#jq`',
+        `\`hash ${LOCK}\``,
+        `New: \`revision ${REV}\``,
+        `\`hash ${NEW_LOCK}\``,
+      ]),
+    );
     expect(w.entry()).not.toHaveProperty('pin');
   });
 
@@ -396,19 +503,28 @@ describe('a ferret asks for the newer version', () => {
 
   test('Allow moves the project to the revision asked, through the same update; Not now changes nothing', async () => {
     const w = await updateWorld();
+    let recorded: ToolApproval | undefined = await w.offered();
     const apply = new NeedApply({
       packages: w.packages,
       installs: w.installs,
       add: async () => {
         throw new Error('not an add');
       },
-      update: async (_project, tool, rev) => await w.updates.move(FERRETRY, tool, rev),
+      asked: async () => recorded,
+      update: async (_project, tool, approval) => await w.updates.move(FERRETRY, tool, approval),
     });
     expect(await apply.apply(answer('reject'))).toBe('applied');
     expect(w.entry()).not.toHaveProperty('pin');
     w.listed.current = { pin: NEXT, entry: { attr: 'jq', version: '1.9.0' } };
     expect(await apply.apply(answer('approve'))).toBe('applied');
     expect(w.entry()?.pin?.rev).toBe(REV);
+    // Asked against what the project ran before that: stale now, so the ask stays open and says what to do.
+    w.listed.current = { pin: NEXT, entry: { attr: 'jq', version: '1.9.0' } };
+    const stale = { refused: `${CHANGED_SINCE}. Choose Not now; the ferret can ask again.` };
+    recorded = to(recorded as ToolApproval, NEXT);
+    expect(await apply.apply({ ...answer('approve'), raiseKey: needKey(ID_A, 'jq', 2, NEXT) })).toEqual(stale);
+    recorded = undefined;
+    expect(await apply.apply(answer('approve'))).toEqual(stale);
     w.installs.files.clear();
     expect(await apply.apply(answer('approve'))).toEqual({
       refused: 'jq is no longer installed in that project, so nothing can be updated',
@@ -427,7 +543,7 @@ describe('a ferret asks for the newer version', () => {
 describe('the version before keeps running until the new one has built', () => {
   async function runWorld(located: Record<string, ProgramLocated>) {
     const w = await updateWorld();
-    await w.updates.update({ tool: 'jq', to: REV });
+    await w.go();
     const logs: string[] = [];
     const spawned: string[] = [];
     const run = async () =>
@@ -479,15 +595,25 @@ describe('the version before keeps running until the new one has built', () => {
 describe('build ahead and the pinned list', () => {
   test('a pinned project builds its own flake and the one before it', async () => {
     const w = await updateWorld();
-    await w.updates.update({ tool: 'jq', to: REV });
+    await w.go();
     const prepared: string[] = [];
-    await buildAhead({
-      installs: w.installs,
-      packages: w.packages,
-      programs: { prepare: flake => void prepared.push(flake.ref) },
-      warn: () => undefined,
-    });
+    const swept: (readonly string[])[] = [];
+    const ahead = async () =>
+      await buildAhead({
+        installs: w.installs,
+        packages: w.packages,
+        programs: { prepare: flake => void prepared.push(flake.ref) },
+        sweep: async wanted => void swept.push(wanted.map(flake => flake.ref)),
+        warn: () => undefined,
+      });
+    await ahead();
     expect(prepared).toEqual([at(REV), 'nixpkgs#jq']);
+    // Exactly those are kept; anything else a project no longer asks for is let go.
+    expect(swept).toEqual([[at(REV), 'nixpkgs#jq']]);
+    // A package that cannot be read says nothing about its programs, so then nothing is let go.
+    w.packages.stored.clear();
+    await ahead();
+    expect(swept).toHaveLength(1);
   });
 
   test('one attribute is read from the pinned list by its exact name', async () => {

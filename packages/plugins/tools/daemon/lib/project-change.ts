@@ -7,7 +7,9 @@
 import type {
   ToolAddAnswer,
   ToolAddRequest,
+  ToolApproval,
   ToolHeldAnswer,
+  ToolInstall,
   ToolInstalls,
   ToolMovedAnswer,
   ToolPin,
@@ -19,6 +21,8 @@ import type { KnownProject } from './ports.ts';
 export interface PreparedUpdate {
   readonly tool: string;
   readonly pin: ToolPin;
+  /** What a person or an ask approved; when given, the change refuses a tool that is no longer as they saw it. */
+  readonly approval?: ToolApproval;
 }
 
 export interface AddOptions {
@@ -27,6 +31,11 @@ export interface AddOptions {
    * required one with none refuses the add. For a caller whose approval listed each name.
    */
   readonly exactSecrets?: true;
+  /**
+   * Put an install back as it was read before (a caller undoing its own removal): its sign-in state and dates, not new
+   * ones. The write is still the caller's, held by the same rules.
+   */
+  readonly keep?: Pick<ToolInstall, 'signIn' | 'addedAt' | 'signedInAt'>;
 }
 
 /**
