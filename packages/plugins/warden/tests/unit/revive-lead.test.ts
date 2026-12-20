@@ -8,6 +8,7 @@ import {
   type ReviveEvent,
   type ReviveState,
   type WardenConfig,
+  type WardenMoveAttempt,
   type WardenResumeOutcome,
   WardenReviveService,
   type WardenSessionView,
@@ -59,7 +60,7 @@ function harness(
     resume?: WardenResumeOutcome;
     autoResume?: boolean | undefined;
     withLead?: boolean;
-    moveLogin?: () => Promise<{ readonly agent: string }>;
+    moveLogin?: () => Promise<WardenMoveAttempt>;
   } = {},
 ) {
   const told: LeadRequest[] = [];
@@ -212,13 +213,50 @@ describe('a ferret that died and was NOT revived: the lead hears the real reason
     should(why(h.told)).eql({ code: 'parent_stopped' });
   });
 
-  it('should say a ferret that keeps crashing was sent to another login for the owner to approve', async () => {
-    // Arrange: revived twice in the last 6 minutes on `work`; this is its third crash in a row.
-    const h = harness({ a: [crashed()] }, { moveLogin: async () => ({ agent: 'home' }) });
+  it('should say a ferret whose move could not be asked was not started on the login it keeps dying on', async () => {
+    // Arrange
+    const h = harness(
+      { a: [crashed()] },
+      { moveLogin: async () => ({ kind: 'held', reason: 'you were already asked about moving it off work' }) },
+    );
     const previous: ReviveState = {
       ...EMPTY_REVIVE_STATE,
       sessions: {
-        a: { revivedAt: ago(120), attempts: 2, crashRevives: 2, login: 'work', recent: [ago(360), ago(120)] },
+        a: {
+          revivedAt: ago(120),
+          attempts: 2,
+          crashRevives: 2,
+          streak: { login: 'work', times: [ago(360), ago(120)] },
+          recent: [ago(360), ago(120)],
+        },
+      },
+    };
+
+    // Act
+    await h.run([view('a', { agent: 'work' })], previous);
+
+    // Assert
+    should(h.resumed).eql([]);
+    should(why(h.told)).eql({
+      code: 'refused',
+      reason:
+        'it died 3 times in a row on work, and moving it to another login could not be asked (you were already asked about moving it off work), so it was not started there',
+    });
+  });
+
+  it('should say a ferret that keeps crashing was sent to another login for the owner to approve', async () => {
+    // Arrange: revived twice in the last 6 minutes on `work`; this is its third crash in a row.
+    const h = harness({ a: [crashed()] }, { moveLogin: async () => ({ kind: 'proposed', agent: 'home' }) });
+    const previous: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: {
+        a: {
+          revivedAt: ago(120),
+          attempts: 2,
+          crashRevives: 2,
+          streak: { login: 'work', times: [ago(360), ago(120)] },
+          recent: [ago(360), ago(120)],
+        },
       },
     };
 

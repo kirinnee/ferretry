@@ -5,10 +5,10 @@
  * ferret"). A ferret that dies is brought back after a wait that doubles with each death in a row — 10 s, 20 s, 40 s … up to
  * 5 minutes — and a quiet 10 minutes starts it over. The THIRD death in a row on one login is not revived in place: the
  * ferret is moved to another login (the move itself is `auto-move`'s guard, never decided here). One clean revive — no death
- * for a quiet stretch — turns the count off, and so does a move: the count belongs to one login.
+ * for a quiet stretch — turns the count off, and so does a move: the count belongs to ONE login.
  *
- * The count is not stored: it is read from the revives the Warden already keeps for the hourly cap (`recent`), so a document
- * written before this rule reads as the streak it really was.
+ * The streak is kept on its own ({@link ReviveStreak}: the login and the revives made on it), apart from the rolling-hour history
+ * the cap reads (`recent`, which spans logins): a ferret revived on A, moved to B and dead again on B starts B's count at one.
  *
  * Pure: no IO, no clock, no globals.
  */
@@ -27,13 +27,27 @@ export const REVIVE_QUIET_RESET_MS = 10 * 60_000;
 /** The death that goes to another login rather than being revived in place: the third in a row on one login. */
 export const REVIVE_MOVE_AT_CRASH = 3;
 
+/** How many revives of one streak are kept: far more than the move needs, so the document stays small. */
+export const REVIVE_STREAK_KEPT = 10;
+
+/** The revives of ONE login that follow each other (oldest first). `login` is absent for a ferret whose record names none. */
+export interface ReviveStreak {
+  readonly login?: string;
+  readonly times: readonly string[];
+}
+
 /** What the Warden remembers of one ferret's revives, as far as the streak reads it. */
 export interface ReviveStreakRecord {
-  readonly revivedAt: string;
-  /** Every revive still remembered, oldest first. Absent in a document that predates the hourly cap: its one `revivedAt`. */
-  readonly recent?: readonly string[];
-  /** The login the ferret was on when it was last revived. */
-  readonly login?: string;
+  readonly streak?: ReviveStreak;
+}
+
+/** The streak after a revive at `at` on `login`: the same login carries on, another login starts over at one. */
+export function withRevive(previous: ReviveStreak | undefined, login: string | undefined, at: string): ReviveStreak {
+  const same = previous !== undefined && previous.login === login;
+  return {
+    ...(login === undefined ? {} : { login }),
+    times: [...(same ? previous.times : []), at].slice(-REVIVE_STREAK_KEPT),
+  };
 }
 
 /** How long a ferret waits before its `attempt`-th revive in a streak (1 is the first): 10 s, 20 s, 40 s … 5 min. */
@@ -44,17 +58,17 @@ export function reviveWaitMs(attempt: number): number {
 
 /**
  * How many times the ferret was revived in the streak this death (at `diedMs`) ends: walking back from the death, a revive
- * counts while no quiet stretch lies between it and the next one. A ferret now on another login than its last revive starts a
- * streak of its own.
+ * counts while no quiet stretch lies between it and the next one. A ferret on another login than the streak's starts a
+ * streak of its own (none recorded reads as none: the login is part of the identity).
  */
 export function reviveStreak(
   record: ReviveStreakRecord | undefined,
   login: string | undefined,
   diedMs: number,
 ): number {
-  if (record === undefined) return 0;
-  if (record.login !== undefined && login !== undefined && record.login !== login) return 0;
-  const revives = (record.recent ?? [record.revivedAt])
+  const streak = record?.streak;
+  if (streak === undefined || streak.login !== login) return 0;
+  const revives = streak.times
     .map(at => instantMs(at))
     .filter((ms): ms is number => ms !== undefined && ms < diedMs)
     .toSorted((left, right) => right - left);

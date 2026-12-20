@@ -122,6 +122,7 @@ import {
   applyWardenConfigPatch,
   assignedCooldownMs,
   parseStoredWardenConfig,
+  unreadKeyWarnings,
   type ResolvedWardenLogin,
   resolveWardenLogin,
   type StoredWardenConfig,
@@ -388,6 +389,8 @@ export interface WardenStateStore {
 
 export interface WardenConfigStore {
   read(): Promise<unknown>;
+  /** The settings no longer read the file in effect still states (`revive.cooldownMinutes`): accepted, ignored, and told to the owner. */
+  unreadKeys?(): readonly string[];
   /**
    * Persist `config` — the settings in effect with the owner's `patch` applied. The patch travels too, so only
    * the changed keys are written. While the file holds an edit the owner has not confirmed yet, the store REFUSES
@@ -879,7 +882,11 @@ export class WardenSweepService {
     return {
       config: stored.config,
       accounts: [...resolved.accounts],
-      warnings: [...stored.warnings, ...wardenConfigWarnings(stored.config, resolved)],
+      warnings: [
+        ...stored.warnings,
+        ...wardenConfigWarnings(stored.config, resolved),
+        ...unreadKeyWarnings(this.ports.config.unreadKeys?.() ?? []),
+      ],
       login: resolved.login,
     };
   }

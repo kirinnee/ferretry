@@ -488,13 +488,15 @@ const ReviveStateSchema = z.object({
         revivedAt: Instant,
         attempts: z.number().int().min(0),
         crashRevives: z.number().int().min(0),
-        login: z.string().min(1).optional(),
+        streak: z.object({ login: z.string().min(1).optional(), times: z.array(Instant) }).optional(),
         recent: z.array(Instant).optional(),
         capNoticedAt: Instant.optional(),
       }),
     )
     .default({}),
-  batches: z.array(z.object({ at: Instant, ids: z.array(z.string().min(1)) })).default([]),
+  batches: z
+    .array(z.object({ at: Instant, ids: z.array(z.string().min(1)), again: z.array(z.string().min(1)).optional() }))
+    .default([]),
   breaker: z.object({ openedAt: Instant, until: Instant, why: z.string() }).optional(),
   refused: z.record(z.string(), Instant).default({}),
   offSince: Instant.optional(),

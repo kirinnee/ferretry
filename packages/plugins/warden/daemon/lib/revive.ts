@@ -32,7 +32,7 @@
 
 import type { WardenReviveConfig } from './protocol.ts';
 import { focusTaskBrief, type WardenFocusTask } from './focus-task.ts';
-import { reviveStep } from './revive-backoff.ts';
+import { type ReviveStreak, reviveStep } from './revive-backoff.ts';
 import { instantMs, pacificOf } from './time.ts';
 
 /** One journal event, as the revive reads it. */
@@ -233,10 +233,13 @@ export interface ReviveSessionRecord {
   readonly revivedAt: string;
   /** How many times it was revived, ever. */
   readonly attempts: number;
-  /** How many of those were for a non-zero exit — only one is ever allowed. */
+  /** How many of those were for a non-zero exit (a count for the record; no rule reads it any more). */
   readonly crashRevives: number;
-  /** The login it was on when it was last revived: a ferret on another login starts a new streak (`revive-backoff.ts`). */
-  readonly login?: string;
+  /**
+   * The revives of ONE login in a row, kept apart from `recent` (the rolling hour across logins): the backoff and the move read
+   * this, so a ferret moved to another login starts that login's count at one (`revive-backoff.ts`).
+   */
+  readonly streak?: ReviveStreak;
   /**
    * When it was revived, newest last, kept for the last {@link REVIVE_CAP_WINDOW_MS} only: the rolling-hour cap counts
    * these. Absent in a document written before the cap existed, which reads as its one `revivedAt`.
@@ -249,6 +252,11 @@ export interface ReviveSessionRecord {
 interface ReviveBatchRecord {
   readonly at: string;
   readonly ids: readonly string[];
+  /**
+   * The members seen dying again after the wave was revived, remembered across sweeps: a member that died and was handled
+   * (revived again) is no longer a failed session, so the next sweep could not count it without this.
+   */
+  readonly again?: readonly string[];
 }
 
 export interface ReviveBreaker {
@@ -345,16 +353,38 @@ export function breakerVerdict(
   for (const batch of state.batches) {
     // A wave of one is one ferret: its dying again is the backoff's, not a storm.
     if (batch.ids.length < QUICK_DEATHS_TO_OPEN) continue;
-    const again = batch.ids.filter(id => {
-      const subject = subjects.find(candidate => candidate.id === id);
-      const batchMs = instantMs(batch.at);
-      const diedMs = subject === undefined ? undefined : instantMs(subject.diedAt);
-      return batchMs !== undefined && diedMs !== undefined && diedMs > batchMs;
-    });
+    const again = diedAgainOf(batch, subjects);
     if (again.length * 2 > batch.ids.length)
       return open(`${again.length} of the ${batch.ids.length} sessions revived together died again`);
   }
   return undefined;
+}
+
+/** The members of `batch` that died after it was revived: the ones remembered from earlier sweeps and the ones seen now. */
+function diedAgainOf(batch: ReviveBatchRecord, subjects: readonly ReviveSubject[]): readonly string[] {
+  const batchMs = instantMs(batch.at);
+  const seen = subjects.flatMap(subject => {
+    const diedMs = instantMs(subject.diedAt);
+    return batchMs !== undefined && diedMs !== undefined && diedMs > batchMs && batch.ids.includes(subject.id)
+      ? [subject.id]
+      : [];
+  });
+  return [...new Set([...(batch.again ?? []).filter(id => batch.ids.includes(id)), ...seen])];
+}
+
+/**
+ * Remember, on each wave, which of its members were seen dying again (every death seen now, handled or not), so the breaker counts
+ * the WHOLE wave even when its members die across several sweeps. Pure: the waves come back with the new facts and nothing else.
+ */
+export function noteDiedAgain(state: ReviveState, subjects: readonly ReviveSubject[]): ReviveState {
+  let changed = false;
+  const batches = state.batches.map(batch => {
+    const again = diedAgainOf(batch, subjects);
+    if (again.length === (batch.again ?? []).length) return batch;
+    changed = true;
+    return { ...batch, again };
+  });
+  return changed ? { ...state, batches } : state;
 }
 
 /** One session placed in a wave. */
@@ -395,8 +425,9 @@ function ancestorStopped(id: string, fleet: ReadonlyMap<string, ReviveFleetEntry
 /**
  * Who is revived now, in which wave, and who is refused and why.
  *
- * Refusals are checked in a fixed order — too old, breaker open, a stopped ancestor, cooldown, a repeat
- * crash — so a session reports the first reason that applies. What survives is ordered into waves of at most
+ * Refusals are checked in a fixed order — too old, breaker open, a stopped ancestor, the hourly cap — so a session reports the
+ * first reason that applies. What survives waits out its backoff (`waiting`: neither refused nor recorded; a lead that waits holds
+ * its due helpers with it) and is ordered into waves of at most
  * `waveSize`: interactive sessions first (a person may be waiting), then leads, then the earliest to die; a
  * child never shares a wave with, or precedes, a lead that is itself being revived.
  *
@@ -443,6 +474,22 @@ export function planRevives(
     else {
       accepted.push(subject);
       steps.set(subject.id, { crash: step.crash, move: step.kind === 'move' });
+    }
+  }
+
+  // A lead waiting out its backoff holds back its due helpers: a child never goes before the lead it belongs to (as it never
+  // shares a wave with one that is being revived). Transitive: a helper's own helpers wait with it.
+  for (let held = true; held; ) {
+    held = false;
+    for (const index of accepted.keys()) {
+      const child = accepted[index] as ReviveSubject;
+      const lead = deferred.find(entry => entry.subject.id === child.parent);
+      if (lead === undefined) continue;
+      deferred.push({ subject: child, dueAt: lead.dueAt });
+      steps.delete(child.id);
+      accepted.splice(index, 1);
+      held = true;
+      break;
     }
   }
 

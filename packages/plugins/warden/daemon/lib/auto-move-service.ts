@@ -635,6 +635,8 @@ export class WardenAutoMoveService {
       readonly sessionId: string;
       readonly source: { readonly agent: string; readonly harness: AutoMoveSubject['harness'] };
       readonly named: string;
+      /** Why it is asked, in the owner's words (a revive's "died 3 times in a row"); absent: an investigation found it stuck. */
+      readonly because?: string;
     },
     config: WardenConfig,
     nowMs: number,
@@ -660,7 +662,7 @@ export class WardenAutoMoveService {
           `not moved: you were already asked about moving it off ${source.agent}, so it was not proposed again`,
         );
       const moves = movesInLastHour(memory, sessionId, nowMs);
-      const because = verdictWords(source.agent);
+      const because = request.because ?? verdictWords(source.agent);
       if (moves >= config.autoMove.maxMovesPerHour) {
         await this.toLead(sessionId, `${source.agent}->${named}:cap`, {
           kind: 'move_rejected',

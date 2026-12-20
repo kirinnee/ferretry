@@ -186,6 +186,20 @@ export function wardenConfigWarnings(config: WardenConfig, resolved: ResolvedWar
   return warnings;
 }
 
+/**
+ * `revive.cooldownMinutes` is no longer read: a revive now waits 10 s, 20 s, 40 s … up to 5 minutes between deaths and a ferret's third
+ * death in a row on one login goes to another login (`revive-backoff.ts`). The key stays valid so an older `warden.yaml` still loads;
+ * a file that STATES it (whatever its value: the store reads the file, not the merged settings) is told so, once, in the warnings.
+ */
+export const UNREAD_KEY_WARNINGS: Readonly<Record<string, string>> = {
+  'revive.cooldownMinutes':
+    'revive.cooldownMinutes is no longer read: a revive now waits 10 s, 20 s, 40 s … up to 5 minutes between deaths, and a third death in a row moves the ferret to another login. Remove it from warden.yaml',
+};
+
+/** The warning for each key no longer read a file states, in the order stated; a key nobody stopped reading says nothing. */
+export const unreadKeyWarnings = (stated: readonly string[]): readonly string[] =>
+  stated.flatMap(key => (UNREAD_KEY_WARNINGS[key] === undefined ? [] : [UNREAD_KEY_WARNINGS[key]]));
+
 /** What is wrong with the investigation login, in the operator's words. */
 function loginWarnings(resolved: ResolvedWardenLogin): readonly string[] {
   const warnings: string[] = [];

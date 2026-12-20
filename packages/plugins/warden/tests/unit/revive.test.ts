@@ -9,6 +9,7 @@ import {
   classifyEnd,
   deathKey,
   EMPTY_REVIVE_STATE,
+  noteDiedAgain,
   planRevives,
   type ReviveEvent,
   type ReviveState,
@@ -344,7 +345,9 @@ describe('who is revived, and who is refused', () => {
     // Arrange: revived 5 minutes ago and dead again 5 s ago: its second wait is 20 s.
     const state: ReviveState = {
       ...EMPTY_REVIVE_STATE,
-      sessions: { a: { revivedAt: ago(300), attempts: 1, crashRevives: 0 } },
+      sessions: {
+        a: { revivedAt: ago(300), attempts: 1, crashRevives: 0, streak: { times: [ago(300)] } },
+      },
     };
 
     // Act
@@ -381,7 +384,13 @@ describe('who is revived, and who is refused', () => {
     const state: ReviveState = {
       ...EMPTY_REVIVE_STATE,
       sessions: {
-        a: { revivedAt: ago(120), attempts: 2, crashRevives: 2, login: 'work', recent: [ago(360), ago(120)] },
+        a: {
+          revivedAt: ago(120),
+          attempts: 2,
+          crashRevives: 2,
+          streak: { login: 'work', times: [ago(360), ago(120)] },
+          recent: [ago(360), ago(120)],
+        },
       },
     };
 
@@ -392,6 +401,61 @@ describe('who is revived, and who is refused', () => {
     // Assert
     should(moving.waves.flat().map(entry => [entry.crash, entry.move])).deepEqual([[3, true]]);
     should(moved.waves.flat().map(entry => [entry.crash, entry.move])).deepEqual([[1, false]]);
+  });
+
+  it('should hold back a due helper while its lead waits out its backoff, and its helpers with it', () => {
+    // Arrange: the lead died again 5 s ago (20 s wait); its helper and the helper's own helper died 60 s ago and are due.
+    const state: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: { lead: { revivedAt: ago(300), attempts: 1, crashRevives: 0, streak: { times: [ago(300)] } } },
+    };
+    const fleet = [
+      { id: 'lead', status: 'failed' },
+      { id: 'kid', status: 'failed', parent: 'lead' },
+      { id: 'grandkid', status: 'failed', parent: 'kid' },
+      { id: 'other', status: 'failed' },
+    ];
+
+    // Act
+    const planned = plan(
+      [
+        subject('lead', { diedAt: ago(5) }),
+        subject('kid', { parent: 'lead', diedAt: ago(60) }),
+        subject('grandkid', { parent: 'kid', diedAt: ago(60) }),
+        subject('other', { diedAt: ago(60) }),
+      ],
+      { fleet, state },
+    );
+
+    // Assert: only the one that is not under the waiting lead goes; the others wait for the lead's due time
+    should(planned.waves.flat().map(entry => entry.id)).deepEqual(['other']);
+    should(planned.waiting.map(entry => [entry.subject.id, entry.dueAt])).containDeep([
+      ['lead', new Date(NOW + 15_000).toISOString()],
+      ['kid', new Date(NOW + 15_000).toISOString()],
+      ['grandkid', new Date(NOW + 15_000).toISOString()],
+    ]);
+  });
+
+  it('should not move a ferret on the second death on a new login: the old login’s revives are not its streak', () => {
+    // Arrange: one revive on A 6 minutes ago, and one on B 2 minutes ago (the hourly history spans both).
+    const state: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: {
+        a: {
+          revivedAt: ago(120),
+          attempts: 2,
+          crashRevives: 0,
+          streak: { login: 'B', times: [ago(120)] },
+          recent: [ago(360), ago(120)],
+        },
+      },
+    };
+
+    // Act
+    const planned = plan([subject('a', { login: 'B', diedAt: ago(60) })], { state });
+
+    // Assert
+    should(planned.waves.flat().map(entry => [entry.crash, entry.move])).deepEqual([[2, false]]);
   });
 
   it('should report the first rule that applies', () => {
@@ -495,6 +559,47 @@ describe('the circuit breaker', () => {
   it('should leave one ferret dying again within two minutes to its backoff', () => {
     // Act / Assert
     should(breakerVerdict(revivedState(ago(100)), [subject('a', { diedAt: ago(10) })], NOW, config)).equal(undefined);
+  });
+
+  it('should count a wave whose members die across several sweeps, once the first is handled', () => {
+    // Arrange: a wave of three was revived; a died again and was seen (and handled) by an earlier sweep, which noted it.
+    const wave: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      sessions: {
+        a: { revivedAt: ago(900), attempts: 1, crashRevives: 0 },
+        b: { revivedAt: ago(900), attempts: 1, crashRevives: 0 },
+        c: { revivedAt: ago(900), attempts: 1, crashRevives: 0 },
+      },
+      batches: [{ at: ago(900), ids: ['a', 'b', 'c'] }],
+    };
+    const afterA = noteDiedAgain(wave, [subject('a', { diedAt: ago(600) })]);
+
+    // Act: a is running again; now b dies, alone
+    const alone = breakerVerdict(afterA, [subject('b', { diedAt: ago(10) })], NOW, config);
+    const forgotten = breakerVerdict(wave, [subject('b', { diedAt: ago(10) })], NOW, config);
+
+    // Assert
+    should(afterA.batches[0]?.again).deepEqual(['a']);
+    should(alone?.why).equal('2 of the 3 sessions revived together died again');
+    should(forgotten).equal(undefined);
+  });
+
+  it('should note a death only once, ignore one older than the wave and one that is not a member', () => {
+    // Arrange
+    const wave: ReviveState = {
+      ...EMPTY_REVIVE_STATE,
+      batches: [{ at: ago(900), ids: ['a', 'b'] }],
+    };
+
+    // Act
+    const once = noteDiedAgain(noteDiedAgain(wave, [subject('a', { diedAt: ago(600) })]), [
+      subject('a', { diedAt: ago(600) }),
+    ]);
+    const unchanged = noteDiedAgain(wave, [subject('a', { diedAt: ago(1200) }), subject('z', { diedAt: ago(600) })]);
+
+    // Assert
+    should(once.batches[0]?.again).deepEqual(['a']);
+    should(unchanged).equal(wave);
   });
 
   it('should not read a wave of one ferret dying again as a storm', () => {

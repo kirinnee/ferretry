@@ -8,6 +8,7 @@ import {
   type ReviveState,
   WARDEN_LABEL,
   type WardenFocusTask,
+  type WardenMoveAttempt,
   type WardenResumeOutcome,
   type WardenReviveNotice,
   WardenReviveService,
@@ -81,7 +82,9 @@ const harness = (
     tmux?: (probe: number) => boolean;
     focusCard?: (id: string) => Promise<WardenFocusTask | undefined>;
     /** Absent: the service has no mover. Present: what asking for another login answers. */
-    moveLogin?: (id: string, from: string) => { agent: string } | Error;
+    moveLogin?: (id: string, from: string) => WardenMoveAttempt | Error;
+    /** What the journal says from the SECOND read of a ferret's end on (the read right before the resume): a change after the plan. */
+    afterPlan?: (id: string) => readonly ReviveEvent[];
   } = {},
 ): Harness => {
   const resumed: { id: string; message: string }[] = [];
@@ -92,9 +95,14 @@ const harness = (
   const sleeps: number[] = [];
   const persisted: { revive: ReviveState; actions: readonly WardenAction[] }[] = [];
   let probes = 0;
+  const reads = new Map<string, number>();
   const service = new WardenReviveService({
     events: {
-      read: async id => events[id] ?? [],
+      read: async id => {
+        const count = (reads.get(id) ?? 0) + 1;
+        reads.set(id, count);
+        return count > 1 && options.afterPlan !== undefined ? options.afterPlan(id) : (events[id] ?? []);
+      },
       emit: async (id, type, data) => {
         emitted.push({ id, type, data });
       },
@@ -291,7 +299,9 @@ describe('auto-revive of a session that died', () => {
     const h = harness({ a: [gone(ago(5))] });
     const previous: ReviveState = {
       ...EMPTY_REVIVE_STATE,
-      sessions: { a: { revivedAt: ago(300), attempts: 1, crashRevives: 0 } },
+      sessions: {
+        a: { revivedAt: ago(300), attempts: 1, crashRevives: 0, streak: { times: [ago(300)] }, recent: [ago(300)] },
+      },
     };
 
     // Act
@@ -313,13 +323,20 @@ describe('auto-revive of a session that died', () => {
     const third = (): ReviveState => ({
       ...EMPTY_REVIVE_STATE,
       sessions: {
-        a: { revivedAt: ago(120), attempts: 2, crashRevives: 0, login: 'work', recent: [ago(360), ago(120)] },
+        a: {
+          revivedAt: ago(120),
+          attempts: 2,
+          crashRevives: 0,
+          streak: { login: 'work', times: [ago(360), ago(120)] },
+          recent: [ago(360), ago(120)],
+        },
       },
     });
+    const proposed = (): WardenMoveAttempt => ({ kind: 'proposed', agent: 'home' });
 
     it('should ask for another login and not start it on the one it keeps dying on', async () => {
       // Arrange
-      const h = harness({ a: [gone()] }, { moveLogin: () => ({ agent: 'home' }) });
+      const h = harness({ a: [gone()] }, { moveLogin: proposed });
 
       // Act
       const result = await run(h, [view('a', { agent: 'work' })], third());
@@ -339,7 +356,7 @@ describe('auto-revive of a session that died', () => {
 
     it('should not ask again for the same death on the next sweep', async () => {
       // Arrange
-      const h = harness({ a: [gone()] }, { moveLogin: () => ({ agent: 'home' }) });
+      const h = harness({ a: [gone()] }, { moveLogin: proposed });
 
       // Act
       const first = await run(h, [view('a', { agent: 'work' })], third());
@@ -350,9 +367,9 @@ describe('auto-revive of a session that died', () => {
       should(h.resumed).deepEqual([]);
     });
 
-    it('should revive it where it was, journalling why, when no other login can take it', async () => {
+    it('should revive it where it was, journalling why, ONLY when no other login can take it at all', async () => {
       // Arrange
-      const h = harness({ a: [gone()] }, { moveLogin: () => new Error('no login could take it') });
+      const h = harness({ a: [gone()] }, { moveLogin: () => ({ kind: 'none', reason: 'no login could take it' }) });
 
       // Act
       const result = await run(h, [view('a', { agent: 'work' })], third());
@@ -360,18 +377,41 @@ describe('auto-revive of a session that died', () => {
       // Assert
       should(result.revived.has('a')).equal(true);
       should(h.resumed.map(entry => entry.id)).deepEqual(['a']);
-      should(h.journal.find(entry => entry.type === 'fleet.warden_revive_move_refused')?.data).containEql({
+      should(h.journal.find(entry => entry.type === 'fleet.warden_revive_move_none')?.data).containEql({
         sessionId: 'a',
         from: 'work',
         message: 'no login could take it',
       });
-      should(result.revive.sessions.a?.login).equal('work');
+      should(result.revive.sessions.a?.streak).containEql({ login: 'work' });
     });
 
-    it('should journal a refusal that is not an Error as its text', async () => {
+    it('should NOT start it on that login when the proposal is held, and say so once', async () => {
+      // Arrange: the owner holds the ferret, or an approval is already open, or whether one was asked could not be read.
+      const h = harness(
+        { a: [gone()] },
+        { moveLogin: () => ({ kind: 'held', reason: 'not moved: you were already asked about moving it off work' }) },
+      );
+
+      // Act
+      const first = await run(h, [view('a', { agent: 'work' })], third());
+      await run(h, [view('a', { agent: 'work' })], first.revive);
+
+      // Assert
+      should(h.resumed).deepEqual([]);
+      should(h.moved).have.length(1);
+      should(first.revived.size).equal(0);
+      should(first.actions.map(action => action.outcome)).deepEqual(['held']);
+      should(first.actions[0]?.detail).containEql(
+        'it died 3 times in a row on work, and moving it to another login could not be asked (not moved: you were already asked about moving it off work), so it was not started there',
+      );
+      should(h.emitted.filter(entry => entry.type === 'warden.revive_refused')).have.length(1);
+      should(h.journal.map(entry => entry.type)).containEql('fleet.warden_revive_move_held');
+    });
+
+    it('should read a mover that throws as held, an Error or not: an approval may be open', async () => {
       // Arrange
-      const h = harness({ a: [gone()] }, { moveLogin: () => ({ agent: 'x' }) });
-      const service = new WardenReviveService({
+      const h = harness({ a: [gone()] }, { moveLogin: () => new Error('ferrets did not answer') });
+      const odd = new WardenReviveService({
         events: { read: async () => [gone()], emit: async () => undefined },
         resume: async () => ({ ok: true }),
         tmuxReady: async () => true,
@@ -383,15 +423,72 @@ describe('auto-revive of a session that died', () => {
       });
 
       // Act
+      const first = await run(h, [view('a', { agent: 'work' })], third());
+      await odd.run(
+        { fleet: [view('a', { agent: 'work' })], config: config(), revive: third(), nowMs: NOW },
+        h.persist,
+      );
+
+      // Assert
+      should(h.resumed).deepEqual([]);
+      should(first.actions[0]?.detail).containEql('ferrets did not answer');
+      should(
+        h.journal.filter(entry => entry.type === 'fleet.warden_revive_move_held').map(entry => entry.data),
+      ).containEql({
+        sessionId: 'a',
+        from: 'work',
+        message: 'the mover is down',
+      });
+    });
+
+    it('should not start it after a daemon restart lost the proposal it had already raised', async () => {
+      // Arrange: the first sweep proposes; the daemon dies before the revive state is written, so the next sweep starts from
+      // the old state, and the mover now says an approval is already open.
+      let asked = 0;
+      const h = harness(
+        { a: [gone()] },
+        {
+          moveLogin: () =>
+            ++asked === 1 ? proposed() : { kind: 'held', reason: 'you were already asked about moving it off work' },
+        },
+      );
+
+      // Act
+      await run(h, [view('a', { agent: 'work' })], third());
+      const restarted = await run(h, [view('a', { agent: 'work' })], third());
+
+      // Assert
+      should(h.resumed).deepEqual([]);
+      should(restarted.revived.size).equal(0);
+      should(restarted.actions.map(action => action.outcome)).deepEqual(['held']);
+    });
+
+    it('should word the ask in the owner’s terms, not as an investigation verdict', async () => {
+      // Arrange
+      const reasons: string[] = [];
+      const h = harness({ a: [gone()] });
+      const service = new WardenReviveService({
+        events: { read: async () => [gone()], emit: async () => undefined },
+        resume: async () => ({ ok: true }),
+        tmuxReady: async () => true,
+        autoResume: async () => true,
+        sleep: async () => undefined,
+        notifyOwner: async () => undefined,
+        moveLogin: async (_id, _from, _config, _now, because) => {
+          reasons.push(because);
+          return { kind: 'proposed', agent: 'home' };
+        },
+        journal: { record: () => undefined },
+      });
+
+      // Act
       await service.run(
         { fleet: [view('a', { agent: 'work' })], config: config(), revive: third(), nowMs: NOW },
         h.persist,
       );
 
       // Assert
-      should(h.journal.find(entry => entry.type === 'fleet.warden_revive_move_refused')?.data).containEql({
-        message: 'the mover is down',
-      });
+      should(reasons).deepEqual(['it died 3 times in a row on work']);
     });
 
     it('should revive it where it was when the service has no mover', async () => {
@@ -404,6 +501,127 @@ describe('auto-revive of a session that died', () => {
       // Assert
       should(result.revived.has('a')).equal(true);
       should(h.moved).deepEqual([]);
+    });
+  });
+
+  describe('a ferret that was moved to another login', () => {
+    it('should count its deaths on the new login from one, not carry the old login’s on', async () => {
+      // Arrange: one revive on A; the ferret was moved; one revive on B follows; it dies on B again within the quiet stretch.
+      const events: Record<string, readonly ReviveEvent[]> = { a: [gone()] };
+      const h = harness(events, { moveLogin: () => ({ kind: 'proposed', agent: 'home' }) });
+      const onA: ReviveState = {
+        ...EMPTY_REVIVE_STATE,
+        sessions: {
+          a: {
+            revivedAt: ago(600),
+            attempts: 1,
+            crashRevives: 0,
+            streak: { login: 'A', times: [ago(600)] },
+            recent: [ago(600)],
+          },
+        },
+      };
+
+      // Act: dead on B (its first death there): revived, and the streak is B's own
+      const first = await run(h, [view('a', { agent: 'B' })], onA);
+      events.a = [gone(new Date(NOW + 110_000).toISOString())];
+      const second = await h.service.run(
+        {
+          fleet: [view('a', { agent: 'B', finishedAt: new Date(NOW + 110_000).toISOString() })],
+          config: config(),
+          revive: first.revive,
+          nowMs: NOW + 130_000,
+        },
+        h.persist,
+      );
+
+      // Assert: neither death on B is a third in a row, so no proposal is made
+      should(first.revive.sessions.a?.streak).deepEqual({ login: 'B', times: [new Date(NOW).toISOString()] });
+      should(h.moved).deepEqual([]);
+      should(h.emitted.filter(entry => entry.type === 'warden.revive_planned').map(entry => entry.data)).deepEqual([
+        { cause: 'terminal_gone', wave: 1, crash: 1 },
+        { cause: 'terminal_gone', wave: 1, crash: 2 },
+      ]);
+      should(second.revived.has('a')).equal(true);
+      should(second.revive.sessions.a?.streak?.times).have.length(2);
+    });
+  });
+
+  describe('a death that changed after the plan', () => {
+    const stopped = (id: string): readonly ReviveEvent[] => [{ type: 'session.stopped', time: ago(5), data: { id } }];
+
+    it('should not start a ferret that was stopped after it was planned', async () => {
+      // Arrange
+      const h = harness({ a: [gone()] }, { afterPlan: stopped });
+
+      // Act
+      const result = await run(h, [view('a')]);
+
+      // Assert
+      should(h.resumed).deepEqual([]);
+      should(result.revived.size).equal(0);
+      should(result.actions.map(action => action.outcome)).deepEqual(['held']);
+      should(result.actions[0]?.detail).containEql('its end changed after the revive was planned');
+      should(h.emitted.filter(entry => entry.type === 'warden.revive_refused')).have.length(1);
+      should(result.revive.sessions).deepEqual({});
+    });
+
+    it('should not start one that was finished, started by someone else, or ended again a different way', async () => {
+      // Arrange
+      const completed: ReviveEvent[] = [{ type: 'session.completed', time: ago(5), data: {} }];
+      const running: ReviveEvent[] = [];
+      const diedAgain = [gone(ago(2))];
+      const cases = [completed, running, diedAgain];
+
+      for (const after of cases) {
+        const h = harness({ a: [gone()] }, { afterPlan: () => after });
+
+        // Act
+        const result = await run(h, [view('a')]);
+
+        // Assert
+        should(h.resumed).deepEqual([]);
+        should(result.revived.size).equal(0);
+      }
+    });
+
+    it('should start it when the death is still the one that was planned', async () => {
+      // Arrange
+      const h = harness({ a: [gone()] }, { afterPlan: () => [gone()] });
+
+      // Act
+      const result = await run(h, [view('a')]);
+
+      // Assert
+      should(h.resumed).have.length(1);
+      should(result.revived.has('a')).equal(true);
+    });
+
+    it('should read a journal that cannot be read again as changed', async () => {
+      // Arrange
+      let reads = 0;
+      const h = harness({ a: [gone()] });
+      const service = new WardenReviveService({
+        events: {
+          read: async () => (++reads > 1 ? Promise.reject(new Error('unreadable')) : [gone()]),
+          emit: async () => undefined,
+        },
+        resume: async id => {
+          h.resumed.push({ id, message: '' });
+          return { ok: true };
+        },
+        tmuxReady: async () => true,
+        autoResume: async () => true,
+        sleep: async () => undefined,
+        notifyOwner: async () => undefined,
+        journal: { record: () => undefined },
+      });
+
+      // Act
+      await service.run({ fleet: [view('a')], config: config(), revive: undefined, nowMs: NOW }, h.persist);
+
+      // Assert
+      should(h.resumed).deepEqual([]);
     });
   });
 
@@ -526,6 +744,60 @@ describe('the circuit breaker', () => {
       { id: 'b', type: 'warden.revive_refused', data: { why: 'breaker_open' } },
     ]);
     should(second.revive.breaker).not.be.undefined();
+  });
+
+  it('should open when the members of one wave die across two sweeps, and not open again when it closes', async () => {
+    // Arrange: a wave of three is revived; a dies again and is revived again; later b dies, alone.
+    const iso = (offsetMs: number): string => new Date(NOW + offsetMs).toISOString();
+    const events: Record<string, readonly ReviveEvent[]> = {
+      a: [gone(ago(30))],
+      b: [gone(ago(30))],
+      c: [gone(ago(30))],
+    };
+    const h = harness(events);
+    const first = await run(h, [
+      view('a', { finishedAt: ago(30) }),
+      view('b', { finishedAt: ago(30) }),
+      view('c', { finishedAt: ago(30) }),
+    ]);
+
+    // Act
+    events.a = [gone(iso(90_000))];
+    const second = await h.service.run(
+      {
+        fleet: [
+          view('a', { finishedAt: iso(90_000) }),
+          view('b', { status: 'running' }),
+          view('c', { status: 'running' }),
+        ],
+        config: config(),
+        revive: first.revive,
+        nowMs: NOW + 130_000,
+      },
+      h.persist,
+    );
+    events.b = [gone(iso(300_000))];
+    const third = await h.service.run(
+      {
+        fleet: [
+          view('a', { status: 'running' }),
+          view('b', { finishedAt: iso(300_000) }),
+          view('c', { status: 'running' }),
+        ],
+        config: config(),
+        revive: second.revive,
+        nowMs: NOW + 320_000,
+      },
+      h.persist,
+    );
+
+    // Assert: a's second death alone is its backoff's; b's death makes two of the three, so the breaker opens and b is not revived
+    should(second.revive.breaker).be.undefined();
+    should(second.revived.has('a')).equal(true);
+    should(third.revive.breaker?.why).equal('2 of the 3 sessions revived together died again');
+    should(third.revive.batches).deepEqual([]);
+    should(h.resumed.map(entry => entry.id)).deepEqual(['a', 'b', 'c', 'a']);
+    should(h.notices.map(notice => notice.sessionId)).deepEqual(['b']);
   });
 
   it('should close once its pause has passed, and journal that', async () => {
