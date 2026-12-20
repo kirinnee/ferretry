@@ -26,6 +26,7 @@ import {
   MintsFile,
   VaultFile,
   VaultKeyFile,
+  VaultKeyMovedFile,
   VaultPort,
 } from './contract/index.ts';
 
@@ -71,7 +72,8 @@ export default definePlugin({
    * whichever host a secret's own allowlist names, so neither can be listed here. `'*'` is the kernel's to admit and it
    * admits it from a core piece alone: `effectivePermissions` drops it from any other manifest at run time.
    */
-  permissions: { spawn: ['*'], network: ['*'] },
+  permissions: { spawn: ['*'], network: ['*'], which: true },
+  doctor: ['vault-key'],
   needs: { gate: GatePort, asks: AsksPortV2 },
   actions: {
     routes: [
@@ -240,12 +242,20 @@ export default definePlugin({
   },
   /** Never reached by a ferret, through any root: the sealed secrets and the key that opens them (`PrivacyDecl`). */
   privacy: {
-    private: ['vault.key', 'vault.json', 'mints.json'],
+    private: ['vault.key', 'vault.key.moved', 'vault.json', 'mints.json'],
   },
   data: {
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast Gate, Asks and Ferrets use for a typed config def
     config: [VaultConfigFile as ConfigDef<any>],
-    state: [VaultFile, VaultKeyFile, MintsFile, InputRequestFiles, InputAnswersCursorFile, ScriptRecordFile],
+    state: [
+      VaultFile,
+      VaultKeyFile,
+      VaultKeyMovedFile,
+      MintsFile,
+      InputRequestFiles,
+      InputAnswersCursorFile,
+      ScriptRecordFile,
+    ],
     publishes: [SecretsChanged, HoldsChanged],
     subscribes: [AsksChangedV2, AskAnsweredV2, FerretsChanged],
   },

@@ -1,9 +1,11 @@
 import type { StatePort } from '@ferretry/kernel/contract';
-import { VaultFile, VaultKeyFile } from '../../../contract/index.ts';
+import { VaultFile, VaultKeyFile, VaultKeyMovedFile } from '../../../contract/index.ts';
 import { SecretStoreError } from '../../lib/secrets/types.ts';
 
 /** The two files the sealed store rests in: `state/vault/vault.json` and `state/vault/vault.key` (spine D16). */
 type SealedFile = 'vault' | 'key';
+/** Key placement also keeps `state/vault/vault.key.moved`: the marker that says the key went into a keychain. */
+type PlacedSealedFile = SealedFile | 'moved';
 
 /**
  * The sealed store's files as text, over the kernel's state port (today's `FileSystemPort.readText` /
@@ -18,10 +20,20 @@ export interface SealedFiles {
   writeText(file: SealedFile, text: string): Promise<void>;
 }
 
-const DEFS = { vault: VaultFile, key: VaultKeyFile } as const;
+/** The same files plus the marker, and the one more thing key placement does to them: take the key file or the marker away. */
+export interface RemovableSealedFiles extends SealedFiles {
+  readText(file: PlacedSealedFile): Promise<string | undefined>;
+  writeText(file: PlacedSealedFile, text: string): Promise<void>;
+  remove(file: 'key' | 'moved'): Promise<void>;
+}
 
-export function kernelSealedFiles(state: StatePort): SealedFiles {
+const DEFS = { vault: VaultFile, key: VaultKeyFile, moved: VaultKeyMovedFile } as const;
+
+export function kernelSealedFiles(state: StatePort): RemovableSealedFiles {
   return {
+    async remove(file) {
+      await state.remove(DEFS[file]);
+    },
     async readText(file) {
       const read = await state.read(DEFS[file]);
       if (!read.ok) throw new SecretStoreError('unreadable', `${DEFS[file].path} could not be read`);

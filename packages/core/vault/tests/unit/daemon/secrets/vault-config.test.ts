@@ -114,7 +114,7 @@ describe('the VaultConfigFile definition', () => {
 
   test('is strict: an unknown key and a recipe that is not an environment variable name are refused', () => {
     expect(VaultConfigSchema.safeParse({ secretEnvironment: {} }).success).toBe(true);
-    expect(VaultConfigSchema.safeParse({}).data).toEqual({ secretEnvironment: {} });
+    expect(VaultConfigSchema.safeParse({}).data).toEqual({ secretEnvironment: {}, key: 'auto' });
     expect(VaultConfigSchema.safeParse({ secretEnvironment: {}, surprise: 1 }).success).toBe(false);
     expect(VaultConfigSchema.safeParse({ secretEnvironment: { 'NOT A NAME': 'x' } }).success).toBe(false);
     expect(VaultConfigSchema.safeParse({ secretEnvironment: { AUTH: 1 } }).success).toBe(false);
@@ -159,7 +159,37 @@ describe('the VaultConfigFile definition', () => {
     expect(reference.ok).toBe(true);
   });
 
-  test('no edit of it loosens: a recipe is only ever earned, never widened', () => {
-    expect(VaultConfigFile.loosens(undefined, { secretEnvironment: { AUTH: 'Bearer ${secret:TOKEN}' } })).toEqual([]);
+  test('no recipe edit loosens: a recipe is only ever earned, never widened', () => {
+    expect(
+      VaultConfigFile.loosens(undefined, { secretEnvironment: { AUTH: 'Bearer ${secret:TOKEN}' }, key: 'auto' }),
+    ).toEqual([]);
+  });
+});
+
+describe('vault.yaml: where the key rests (`key:`)', () => {
+  const loosens = (before: unknown, after: unknown) =>
+    VaultConfigFile.loosens(
+      before === undefined ? undefined : VaultConfigSchema.parse(before),
+      VaultConfigSchema.parse(after),
+    );
+
+  test('is auto, file or keychain, and nothing else', () => {
+    expect(VaultConfigSchema.parse({ key: 'keychain' }).key).toBe('keychain');
+    expect(VaultConfigSchema.parse({ key: 'file' }).key).toBe('file');
+    expect(VaultConfigSchema.safeParse({ key: 'cloud' }).success).toBe(false);
+  });
+
+  test('choosing the file is a loosening the owner must confirm: from auto, from nothing, or from a keychain', () => {
+    for (const before of [undefined, {}, { key: 'auto' }, { key: 'keychain' }])
+      expect(loosens(before, { key: 'file' })).toHaveLength(1);
+    expect(loosens({}, { key: 'file' })[0]).toContain('copy of the state folder alone would open every secret');
+  });
+
+  test('every other change is a tightening or a no-op and waits for nobody', () => {
+    expect(loosens({ key: 'file' }, { key: 'file' })).toEqual([]);
+    expect(loosens({ key: 'file' }, { key: 'auto' })).toEqual([]);
+    expect(loosens({ key: 'file' }, { key: 'keychain' })).toEqual([]);
+    expect(loosens({}, { key: 'keychain' })).toEqual([]);
+    expect(loosens(undefined, {})).toEqual([]);
   });
 });

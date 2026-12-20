@@ -48,7 +48,8 @@ function utf8(value: string): CryptoBytes {
  * and read on every open.
  *
  * Read the honest threat model on `FileSecretDocumentStore`. In short: this key protects the
- * ciphertext against travelling WITHOUT it, and against nothing else.
+ * ciphertext against travelling WITHOUT it, and against nothing else. "The key file" is read and written through
+ * the sealed files, which may keep it in a system keychain instead (`key-placement.ts`): this class is unchanged by that.
  */
 export class FileSecretKey {
   constructor(
