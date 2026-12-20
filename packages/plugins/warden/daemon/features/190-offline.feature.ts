@@ -20,8 +20,7 @@ function register({
   nowMs,
   remedies,
   ladderHeld,
-  late,
-}: Pick<WardenContext, 'kernel' | 'ferrets' | 'conversation' | 'nowMs' | 'remedies' | 'ladderHeld' | 'late'>) {
+}: Pick<WardenContext, 'kernel' | 'ferrets' | 'conversation' | 'nowMs' | 'remedies' | 'ladderHeld'>) {
   const store = new StateOutageStore(kernel.state);
   const probe = new ProviderProbe(kernel.fetch, kernel.clock);
   const connectivity = new Connectivity({
@@ -113,7 +112,7 @@ function register({
 
   return {
     bindings: { door },
-    lifecycleOrder: 8,
+    lifecycleOrder: 99,
     arm: (stopped: () => boolean) => {
       const stopTick = kernel.clock.every(milliseconds(SIGN_LOOK_SECONDS * 1000), () => {
         if (!stopped()) void tick();

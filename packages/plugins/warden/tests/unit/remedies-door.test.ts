@@ -4,7 +4,7 @@ import { PERSON_ORIGIN } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
 import { ok } from '@ferretry/std';
-import { createWardenRemedies, WardenActRefused } from '../../daemon/remedies.ts';
+import { createWardenRemedies } from '../../daemon/remedies.ts';
 import { wardenAsks } from '../support/asks.ts';
 
 /** The one door of every act: while it refuses, nothing is sent, pressed, stopped or resumed, and no act is recorded. */
@@ -40,24 +40,24 @@ const closed = async (): Promise<string | undefined> => DOWN;
 describe('the door of every Warden act, closed', () => {
   it('should send no nudge', async () => {
     const w = subject(closed);
-    await should(w.remedies.nudge('f1', 'hello')).rejectedWith(WardenActRefused, { message: DOWN });
-    await should(w.remedies.nudgeReceipt?.('f1', 'hello')).rejectedWith(WardenActRefused);
+    await should(w.remedies.nudge('f1', 'hello')).rejectedWith(/the internet is down/u);
+    await should(w.remedies.nudgeReceipt?.('f1', 'hello')).rejectedWith(/the internet is down/u);
     should(w.sent).eql([]);
     should(w.acted).eql([]);
   });
 
   it('should press no Escape', async () => {
     const w = subject(closed);
-    await should(w.remedies.interrupt('f1')).rejectedWith(WardenActRefused);
+    await should(w.remedies.interrupt('f1')).rejectedWith(/the internet is down/u);
     should(w.pressed).eql([]);
     should(w.acted).eql([]);
   });
 
   it('should stop, restart and resume nothing', async () => {
     const w = subject(closed);
-    await should(w.remedies.stop('f1', 'why')).rejectedWith(WardenActRefused);
-    await should(w.remedies.restart('f1', undefined, PERSON_ORIGIN)).rejectedWith(WardenActRefused);
-    await should(w.remedies.resume('f1', undefined, PERSON_ORIGIN)).rejectedWith(WardenActRefused);
+    await should(w.remedies.stop('f1', 'why')).rejectedWith(/the internet is down/u);
+    await should(w.remedies.restart('f1', undefined, PERSON_ORIGIN)).rejectedWith(/the internet is down/u);
+    await should(w.remedies.resume('f1', undefined, PERSON_ORIGIN)).rejectedWith(/the internet is down/u);
     should(w.ferrets.stops).eql([]);
     should(w.acted).eql([]);
   });
