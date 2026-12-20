@@ -95,6 +95,41 @@ therefore imports values from a leaf subpath — `@ferretry/protocol/<module>`,
 `@ferretry/fleet/pane-contract`, `@ferretry/fleet/user-home` — and keeps `import type` on the barrel,
 which costs nothing at run time.
 
+## Every fy call is small
+
+Agents run `fy` thousands of times (`send`, `status`, `task`, `agenda`, the status line), and in 5.0 every call paid for the
+whole CLI before it read its arguments. Measured with `/usr/bin/time` on Linux x64 against a running daemon, the same build
+before and after (2026-12-20, Bun 1.4.4, median of 5, CPU-s is user + system, on a box at load 20):
+
+| Command            | Before             | After             |
+| ------------------ | ------------------ | ----------------- |
+| `fy --version`     | 0.98 CPU-s, 202 MB | 0.00 CPU-s, 24 MB |
+| `fy --help`        | 0.90 CPU-s, 203 MB | 0.04 CPU-s, 44 MB |
+| `fy ps`            | 1.06 CPU-s, 208 MB | 0.15 CPU-s, 71 MB |
+| `fy status <id>`   | 1.01 CPU-s, 207 MB | 0.19 CPU-s, 68 MB |
+| `fy daemon status` | 1.10 CPU-s, 207 MB | 0.13 CPU-s, 57 MB |
+
+On a quieter box (load 13) `fy --version` went from 0.74 to 0.00 CPU-s and `fy ps` from 0.77 to 0.13.
+
+Where it went, and what changed:
+
+1. **Every plugin's manifest was imported.** The generated registry imported all of them, and a manifest evaluates every
+   contract it names: zod schemas built at import, about 0.4 CPU-s. The registry now carries each manifest's **facts** as
+   data (`packages/cli/src/lib/facts.ts`: title, kinds, verbs, routes, tools, ports); routing, help and the client's guard
+   read those, and only the plugin whose verb runs is imported. `tests/unit/facts.test.ts` holds the facts equal to the
+   manifests.
+2. **The shell's own verbs and adapters were imported.** Each shell verb (`daemon`, `config`, `plugin`, `machine`, ...)
+   loads when it runs, and so do the daemon control and the update machine. Runtimes' harness words, which the verb
+   table names, come through the generated registry instead of Runtimes' contract barrel.
+3. **Parsing the bundle cost about 0.1 CPU-s and 35 MB.** In one bundle a lazy module is not run but is still parsed.
+   The release compiles `fy` split, so a call parses only the chunks it imports, and as ES-module bytecode, which skips
+   most of that parse (`scripts/release/compile-executable.ts`, `isCliEntry`). `fy --version` is its own slice
+   (`bin/version.ts`).
+
+What is left in a plugin verb is mostly that plugin's own contract: its zod schemas, built at import. The budget is pinned
+by `packages/cli/tests/perf/startup.test.ts` on the compiled binary: `fy --version` at most 0.05 CPU-s, and `fy ps`
+against a stand-in daemon at most 0.15 CPU-s and 80 MB (p90 of 11 calls, the shared helper's rule).
+
 ## A busy disk
 
 When other programs keep the disk busy, writing a file and waiting for it to reach the disk (`fsync`)

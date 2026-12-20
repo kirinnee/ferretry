@@ -17,6 +17,8 @@ import {
   SharedCatalogIdSchema,
 } from '../boundary.ts';
 import { z } from 'zod';
+import { CatalogPartReceiptSchema } from '../../../contract/items/parts.ts';
+import { CatalogPackageSchema } from '../../../contract/items/package.ts';
 
 export const CATALOG_INSTALLS_SCHEMA_VERSION = 1 as const;
 
@@ -28,32 +30,60 @@ export const CatalogInstalledFileSchema = z.strictObject({
 });
 export type CatalogInstalledFile = z.infer<typeof CatalogInstalledFileSchema>;
 
-export const CatalogInstallRecordSchema = z.strictObject({
-  installId: CatalogInstallIdSchema,
-  installedAt: InstantSchema,
-  provenance: CatalogProvenanceSchema,
-  target: CatalogInstallTargetSchema,
-  destination: z.string().min(1),
-  /** Where it lands, one value per place: two installs with the same key would overwrite each other. */
-  key: z.string().min(1).max(4_200),
-  files: z.array(CatalogInstalledFileSchema),
-  secretBindings: CatalogSecretBindingsSchema,
-  /**
-   * A project skill's folder, relative to `root`, and the normalised root it was written under. Removal
-   * works from these, never from the words in `destination`, so a root spelled with `/./` or a trailing
-   * slash removes what was written.
-   */
-  root: z.string().min(1).max(4_096).optional(),
-  folder: z.string().min(1).max(4_096).optional(),
-  /**
-   * A runtime install: the SHA-256 of the stored component in its canonical form, taken when it landed. A
-   * hand edit (`fy config`) changes it even though the component still says where it came from.
-   */
-  componentSha256: z
-    .string()
-    .regex(/^[0-9a-f]{64}$/u)
-    .optional(),
-});
+export const CatalogInstallRecordSchema = z
+  .strictObject({
+    installId: CatalogInstallIdSchema,
+    installedAt: InstantSchema,
+    provenance: CatalogProvenanceSchema,
+    target: CatalogInstallTargetSchema,
+    destination: z.string().min(1),
+    /** Where it lands, one value per place: two installs with the same key would overwrite each other. */
+    key: z.string().min(1).max(4_200),
+    files: z.array(CatalogInstalledFileSchema),
+    /** Each part's owner can remove or replace exactly what the transaction installed. */
+    parts: z.array(CatalogPartReceiptSchema).max(32).optional(),
+    package: CatalogPackageSchema.optional(),
+    secretBindings: CatalogSecretBindingsSchema,
+    /**
+     * A project skill's folder, relative to `root`, and the normalised root it was written under. Removal
+     * works from these, never from the words in `destination`, so a root spelled with `/./` or a trailing
+     * slash removes what was written.
+     */
+    root: z.string().min(1).max(4_096).optional(),
+    folder: z.string().min(1).max(4_096).optional(),
+    /**
+     * A runtime install: the SHA-256 of the stored component in its canonical form, taken when it landed. A
+     * hand edit (`fy config`) changes it even though the component still says where it came from.
+     */
+    componentSha256: z
+      .string()
+      .regex(/^[0-9a-f]{64}$/u)
+      .optional(),
+  })
+  .check(ctx => {
+    const { provenance, parts, package: content } = ctx.value;
+    const packaged = provenance.kind === 'tool' || provenance.kind === 'plugin';
+    if (!packaged && ctx.value.target.scope === 'machine')
+      ctx.issues.push({ code: 'custom', message: 'only packages have machine targets', input: ctx.value });
+    if (packaged ? parts === undefined || content === undefined : parts !== undefined || content !== undefined)
+      ctx.issues.push({
+        code: 'custom',
+        message: 'package installs need both package content and part receipts; other kinds carry neither',
+        input: ctx.value,
+      });
+    if (
+      parts !== undefined &&
+      content !== undefined &&
+      (parts.length !== content.parts.length ||
+        new Set(parts.map(receipt => receipt.part.id)).size !== parts.length ||
+        parts.some(
+          receipt =>
+            JSON.stringify(receipt.target) !== JSON.stringify(ctx.value.target) ||
+            !content.parts.some(part => part.id === receipt.part.id && part.kind === receipt.part.kind),
+        ))
+    )
+      ctx.issues.push({ code: 'custom', message: 'part receipts must match the installed package', input: ctx.value });
+  });
 export type CatalogInstallRecord = z.infer<typeof CatalogInstallRecordSchema>;
 
 export const CatalogInstallStateSchema = z.strictObject({

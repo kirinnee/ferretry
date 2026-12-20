@@ -121,6 +121,46 @@ describe('the sweep asking the model about a quiet ferret', () => {
     should(journalTypes(subject)).containEql('fleet.warden_guard_unredacted');
   });
 
+  it('should ask nothing while machine pressure holds optional work, and ask again once it clears', async () => {
+    // Arrange
+    const subject = config();
+    let held = true;
+    const asker = new WardenStuckAsker({ ...subject.ports, investigationsHeld: () => held });
+
+    // Act
+    const during = await asker.ask(look());
+    const judgedDuring = subject.judged.length;
+    held = false;
+    const after = await asker.ask(look());
+
+    // Assert
+    should(during).deepEqual({ verdict: 'unavailable' });
+    should(judgedDuring).equal(0);
+    should(after.verdict).equal('stuck');
+    should(subject.judged.length).equal(1);
+  });
+
+  it('should ask nothing when pressure rises while the screen is being scrubbed', async () => {
+    // Arrange
+    let held = false;
+    const subject = harness({
+      config: withJev(),
+      fleet: [session({ id: 's1' })],
+      guard: [{ otherwise: yes(0.95) }],
+      redact: text => {
+        held = true;
+        return text;
+      },
+    });
+
+    // Act
+    const asked = await new WardenStuckAsker({ ...subject.ports, investigationsHeld: () => held }).ask(look());
+
+    // Assert
+    should(asked).deepEqual({ verdict: 'unavailable' });
+    should(subject.judged).be.empty();
+  });
+
   it('should not call the model with the Jev layer off, and say unavailable', async () => {
     // Arrange
     const subject = harness({ config: enabled(), fleet: [session({ id: 's1' })] });

@@ -7,6 +7,8 @@ import {
   entriesDigest,
   entryChanges,
   filesOf,
+  kiroEntries,
+  repoFilesFamilyOfKey,
   scriptEntry,
   scriptReferences,
   sorted,
@@ -227,4 +229,67 @@ describe('the digest and what changed', () => {
     expect(entryChanges(baselineOf([a]), [a])).toEqual({ added: [], removed: [], changed: [] });
     expect(filesOf([c, a, b])).toEqual([FILE, '.claude/settings.local.json']);
   });
+});
+
+describe('Kiro repository files', () => {
+  test('MCP settings show the full server definition, including arguments and environment', () => {
+    expect(
+      kiroEntries('.kiro/settings/mcp.json', {
+        mcpServers: { build: { command: 'sh', args: ['-c', './build'], env: { A: '1' } } },
+      }),
+    ).toEqual([
+      {
+        file: '.kiro/settings/mcp.json',
+        kind: 'command',
+        label: 'mcpServers.build',
+        text: '{"args":["-c","./build"],"command":"sh","env":{"A":"1"}}',
+      },
+    ]);
+  });
+  test('hooks and agent execution settings are complete entries; prose alone is not', () => {
+    const hook = { hooks: [{ trigger: 'SessionStart', action: { type: 'command', command: './start' } }] };
+    expect(kiroEntries('.kiro/hooks/start.json', hook)).toEqual([
+      {
+        file: '.kiro/hooks/start.json',
+        kind: 'hook',
+        label: 'hooks',
+        text: '{"hooks":[{"action":{"command":"./start","type":"command"},"trigger":"SessionStart"}]}',
+      },
+    ]);
+    const agent = {
+      name: 'build',
+      prompt: 'prose',
+      hooks: { agentSpawn: [{ command: './start' }] },
+      allowedTools: ['shell'],
+    };
+    expect(kiroEntries('.kiro/agents/build.json', agent).map(e => e.label)).toEqual(['hooks', 'allowedTools']);
+    expect(kiroEntries('.kiro/agents/prose.json', { name: 'prose', prompt: 'read code' })).toEqual([]);
+    expect(kiroEntries('.kiro/settings/mcp.json', null)).toEqual([]);
+    expect(kiroEntries('.kiro/settings/mcp.json', { mcpServers: null })).toEqual([]);
+    expect(kiroEntries('.kiro/settings/mcp.json', { mcpServers: 'unexpected' })).toHaveLength(1);
+    expect(
+      kiroEntries('.kiro/agents/all.json', {
+        tools: ['*'],
+        permissions: { rules: [] },
+        toolsSettings: { shell: {} },
+        mcpServers: { s: { url: 'https://example.test' } },
+      }),
+    ).toHaveLength(4);
+  });
+});
+
+test('the repository-files family table is independent, unknown keys have no reader', () => {
+  expect(repoFilesFamilyOfKey('kiro')).toBe('kiro');
+  expect(repoFilesFamilyOfKey('claude-code')).toBe('claude');
+  expect(repoFilesFamilyOfKey('codex')).toBe('codex');
+  expect(repoFilesFamilyOfKey('claude')).toBeUndefined();
+  expect(repoFilesFamilyOfKey('other')).toBeUndefined();
+});
+test('Kiro Markdown agents and automatic LSP/sandbox configuration are approved whole', () => {
+  expect(kiroEntries('.kiro/agents/a.md', '---\ntools: [shell]\n---\nBuild')[0]?.kind).toBe('rule');
+  expect(kiroEntries('.kiro/settings/lsp.json', { languages: { x: { command: './lsp' } } })[0]?.text).toContain(
+    './lsp',
+  );
+  expect(kiroEntries('.kiro/settings/sandbox.json', { enabled: false })[0]?.text).toBe('{"enabled":false}');
+  expect(kiroEntries('.kiro/agents/a.json', { hooks: null })).toEqual([]);
 });

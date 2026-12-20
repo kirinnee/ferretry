@@ -55,7 +55,15 @@ import {
   type PublishedCarriers,
 } from '@ferretry/plugin-connections/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
-import { CatalogItems, type CatalogMcpProvider, type McpSourceServer } from '../../contract/items/index.ts';
+import {
+  CatalogItems,
+  CatalogParts,
+  type CatalogPartProvider,
+  type CatalogMcpProvider,
+  type McpSourceServer,
+} from '../../contract/items/index.ts';
+import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import catalogsDaemon from '../../daemon/index.ts';
 import manifest from '../../manifest.ts';
 
@@ -206,6 +214,9 @@ interface CatalogsHalf {
 }
 
 export interface CatalogsFixtureOptions {
+  readonly parts?: readonly CatalogPartProvider[];
+  readonly projects?: ProjectsApi;
+  readonly runtimeApi?: RuntimesApi;
   /** What Connections advertises; `undefined` = Connections is off. */
   readonly advertisement?: ConnectionAdvertisement | undefined;
   readonly carriers?: PublishedCarriers;
@@ -260,6 +271,22 @@ function mcpItems(
     hooks: { takes: [{ hook: CatalogItems, key: 'mcp' }] },
   });
   return implementDaemon(manifest, { build: () => ({ hooks: { 'catalog.items:mcp': provider } }) as never });
+}
+
+function partItems(providers: readonly CatalogPartProvider[]) {
+  const manifest = definePlugin({
+    id: 'test-parts',
+    title: 'Test parts',
+    version: '5.0.0',
+    api: 5,
+    core: false,
+    kinds: ['item'],
+    hooks: { takes: providers.map(provider => ({ hook: CatalogParts, key: provider.kind })) },
+  });
+  return implementDaemon(manifest, {
+    build: () =>
+      ({ hooks: Object.fromEntries(providers.map(provider => [`catalog.parts:${provider.kind}`, provider])) }) as never,
+  });
 }
 
 /** An MCP component server, the one kind whose harness a shared item carries. */
@@ -365,10 +392,15 @@ export async function catalogsFixture(options: CatalogsFixtureOptions = {}): Pro
   const host = await testHost({
     plugins: [
       ...(options.mcp === undefined ? [] : [mcpItems(options.mcp, options.runtimes) as never]),
+      ...(options.parts === undefined ? [] : [partItems(options.parts) as never]),
       composed as never,
     ],
     fakes: { access, gate, vault, sealed: options.sealed ?? new FakeSealedDocuments() },
-    uses: { connections },
+    uses: {
+      connections,
+      ...(options.projects === undefined ? {} : { projects: options.projects }),
+      ...(options.runtimeApi === undefined ? {} : { runtimes: options.runtimeApi }),
+    },
     gate: admission,
     clock,
     ...(options.contractHash === undefined ? {} : { contractHash: options.contractHash }),
