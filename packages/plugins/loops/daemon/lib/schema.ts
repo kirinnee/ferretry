@@ -252,4 +252,21 @@ export const LOOPS_SCHEMA: readonly string[] = [
      send_id TEXT NOT NULL,
      message TEXT NOT NULL,
      PRIMARY KEY (task, tick_at)) WITHOUT ROWID`,
+  // E14 (appended): HOW A WINDOW ENDED, kept until it is told. Written by the same write that ends or stops the watch (so a crash
+  // loses nothing), then delivered in two steps, each recorded: the BOARD is told (`board_reason` is its answer, null until then;
+  // it moves the watch task and, for a quiet covered window, proves its parent) and the LEAD is told (the row is then deleted).
+  // Keyed (task, generation): a restarted watch is a new one. `notify` is 0 when the lead made the stop himself.
+  `CREATE TABLE window_ends (
+     task TEXT NOT NULL,
+     generation INTEGER NOT NULL,
+     lead TEXT NOT NULL,
+     state TEXT NOT NULL CHECK (state IN ('passed-quiet','passed-with-wakes','stopped')),
+     can_prove INTEGER NOT NULL CHECK (can_prove IN (0,1)),
+     checks INTEGER NOT NULL,
+     wakes INTEGER NOT NULL,
+     expected INTEGER NOT NULL,
+     notify INTEGER NOT NULL CHECK (notify IN (0,1)),
+     ended_at INTEGER NOT NULL,
+     board_reason TEXT,
+     PRIMARY KEY (task, generation)) WITHOUT ROWID`,
 ];
