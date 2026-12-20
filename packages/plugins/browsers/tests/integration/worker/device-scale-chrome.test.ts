@@ -417,10 +417,13 @@ describe('a screen that watches the page sharply', () => {
       // A page update (no input, so nothing ends the echo window) is made at every offset around the moment its predecessor's sharp
       // picture is being taken, 150 ms after that update's 1x frame: some land before the shot, some inside it, some in the 15 ms after it,
       // some later. Every one must end the viewer on the new content, sharp, and quiet.
-      let at = 60;
+      const spots = [60, 140, 220];
+      let spot = 0;
       for (const offset of [100, 120, 135, 145, 150, 155, 160, 165, 170, 175, 180, 190, 210]) {
-        const before = at;
-        at = before > 200 ? 60 : before + 80;
+        // The box sits at spot k, moves to k+1 (the 1x frame that starts the clock), then to k+2 by itself.
+        const before = spots[(spot + 1) % 3] ?? 0;
+        const at = spots[(spot + 2) % 3] ?? 0;
+        spot = (spot + 2) % 3;
         const mark = seen.base.mark();
         await placeBox(before);
         await seen.base.next(each => scaleOf(each) === 1, `the 1x frame of the box at ${String(before)}`, mark);
