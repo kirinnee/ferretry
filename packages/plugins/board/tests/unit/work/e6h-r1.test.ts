@@ -310,3 +310,19 @@ test('exhaustion never stops a carrier that currently holds another open step', 
   expect(r.tasks.get('F2')?.assignee).toBeNull();
   expect(r.tasks.get('F9')?.assignee).toBe('helper-1');
 });
+
+test('an exhausted carrier is kept untouched when dispatch turns off during its lineage read', async () => {
+  const r = dispatchRig(
+    [source(), step('F2', { starts: 1, delivery: { ...intent(), retries: 4 } }, { assignee: 'helper-1' })],
+    { delivery: { send: async () => 'failed', fateOf: async () => 'failed', retry: async () => 'gone' } },
+  );
+  r.live.add('helper-1');
+  r.set.helper = () => {
+    r.set.enabled = false;
+    return true;
+  };
+  const out = await r.dispatcher.run(held(), []);
+  expect(out.held).toBe('dispatch off');
+  expect(r.stops).toEqual([]);
+  expect(r.tasks.get('F2')?.assignee).toBe('helper-1');
+});
