@@ -45,8 +45,8 @@ export default implementDaemon(manifest, {
       now: () => instantFromEpochMs(kernel.clock.nowMs()),
       // Late-bound: update and undo are written below, and only ever run after this build.
       moves: {
-        apply: async (project, step) => await updates.apply(project, step),
-        back: async (project, tool) => await updates.back(project, tool),
+        apply: async (project, entry, step) => await updates.apply(project, entry, step),
+        back: async (project, tool, entry) => await updates.back(project, tool, entry),
       },
     });
     const reach = new ProgramReach();

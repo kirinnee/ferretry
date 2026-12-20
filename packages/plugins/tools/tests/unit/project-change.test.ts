@@ -2,15 +2,131 @@ import { describe, expect, test } from 'bun:test';
 import type { ToolsChange } from '../../daemon/lib/project-change.ts';
 import { ID_A, ID_B, manifest, skill, world } from './support.ts';
 
-const jq = manifest({ name: 'jq', secrets: [], setup: { kind: 'none' } });
-const yq = manifest({ name: 'yq', secrets: [], setup: { kind: 'none' } });
+const plain = (name: string, over: Partial<Parameters<typeof manifest>[0]> = {}) =>
+  manifest({ name, secrets: [], setup: { kind: 'none' }, ...over });
+const jq = plain('jq');
+const yq = plain('yq');
+const gh = plain('gh');
 const given = (pkg: typeof jq) => ({ manifest: pkg, skill: skill() });
+/** Lets everything that can run, run: a write that never answers stays unanswered. */
+const settle = () => new Promise(resolve => setTimeout(resolve, 5));
 
 async function withJq() {
   const w = world();
   await w.service.add({ project: 'ferretry', as: 'main', package: given(jq) });
   return w;
 }
+
+/** Three steps: two new tools, and the one that was there goes. */
+const bundle = async (tx: ToolsChange) => {
+  await tx.add({ as: 'main', package: given(yq) });
+  await tx.add({ as: 'main', package: given(gh) });
+  await tx.remove('jq', 'main');
+  return 'done' as const;
+};
+
+const tools = (w: ReturnType<typeof world>) => Object.keys(w.installs.files.get(ID_A)?.tools ?? {}).toSorted();
+const stored = (w: ReturnType<typeof world>) => [...w.packages.stored.keys()].toSorted();
+
+describe('a change to a project’s tools is all or nothing', () => {
+  test('three steps make one write, each step seeing the ones before it', async () => {
+    const w = await withJq();
+    const writes = w.installs.writes;
+    await w.service.change('ferretry', async tx => {
+      await tx.add({ as: 'work', package: given(yq) });
+      await tx.add({ as: 'home', tool: 'yq' });
+      await expect(tx.add({ as: 'home', tool: 'yq' })).rejects.toThrow('already installed');
+      expect(await tx.remove('yq', 'work')).toMatchObject({ defaultNow: 'home', packageRemoved: false });
+      expect(await tx.remove('jq', 'main')).toMatchObject({ packageRemoved: true });
+      expect(w.installs.writes).toBe(writes);
+      expect(stored(w)).toEqual(['jq', 'yq']);
+    });
+    expect(w.installs.writes).toBe(writes + 1);
+    expect(tools(w)).toEqual(['yq']);
+    expect(stored(w)).toEqual(['yq']);
+  });
+
+  test('a throw part way through writes nothing and leaves no package behind', async () => {
+    const w = await withJq();
+    const file = structuredClone(w.installs.files.get(ID_A));
+    const writes = w.installs.writes;
+    await expect(
+      w.service.change('ferretry', async tx => {
+        await tx.add({ as: 'main', package: given(yq) });
+        await tx.add({ as: 'main', tool: 'nothing-of-this-name' });
+        await tx.remove('jq', 'main');
+      }),
+    ).rejects.toThrow('has been added yet');
+    expect(w.installs.writes).toBe(writes);
+    expect(w.installs.files.get(ID_A)).toEqual(file as never);
+    expect(stored(w)).toEqual(['jq']);
+  });
+
+  test('a crash just before the write leaves the old tools, and the leftovers are swept', async () => {
+    const w = await withJq();
+    w.installs.crash = 'before';
+    void w.service.change('ferretry', bundle);
+    await settle();
+    expect(tools(w)).toEqual(['jq']);
+    expect(stored(w)).toEqual(['gh', 'jq', 'yq']);
+    const again = w.restart();
+    await again.add({ project: 'ferretry', as: 'second', tool: 'jq' });
+    expect(tools(w)).toEqual(['jq']);
+    expect(stored(w)).toEqual(['jq']);
+  });
+
+  test('a crash just after the write leaves the new tools, and the removed one’s package is swept', async () => {
+    const w = await withJq();
+    w.installs.crash = 'after';
+    void w.service.change('ferretry', bundle);
+    await settle();
+    expect(tools(w)).toEqual(['gh', 'yq']);
+    expect(stored(w)).toEqual(['gh', 'jq', 'yq']);
+    const again = w.restart();
+    await again.add({ project: 'ferretry', as: 'second', tool: 'gh' });
+    expect(tools(w)).toEqual(['gh', 'yq']);
+    expect(stored(w)).toEqual(['gh', 'yq']);
+  });
+
+  test('a write held for the owner holds the whole change and says so once; its packages wait with it', async () => {
+    const w = await withJq();
+    const writes = w.installs.writes;
+    w.installs.holdNext.add(ID_A);
+    const answer = await w.service.change('ferretry', bundle);
+    expect(answer).toMatchObject({ held: true, sentence: expect.stringContaining('waits for the owner') });
+    expect(w.installs.writes).toBe(writes);
+    expect(tools(w)).toEqual(['jq']);
+    expect(stored(w)).toEqual(['gh', 'jq', 'yq']);
+    await expect(w.service.change('ferretry', bundle)).rejects.toMatchObject({ status: 409 });
+  });
+
+  test('a package a change has not written yet is not swept, and is not swapped for another', async () => {
+    const w = await withJq();
+    const gate = Promise.withResolvers<void>();
+    const holding = w.service.change('ferretry', async tx => {
+      await tx.add({ as: 'main', package: given(yq) });
+      await gate.promise;
+    });
+    await settle();
+    await w.service.list();
+    await w.service.add({ project: 'liftoff-infra', as: 'main', tool: 'jq' });
+    expect(stored(w)).toEqual(['jq', 'yq']);
+    await expect(
+      w.service.add({ project: 'liftoff-infra', as: 'main', package: given(plain('yq', { title: 'another' })) }),
+    ).rejects.toThrow('different package');
+    gate.resolve();
+    await holding;
+    expect(tools(w)).toEqual(['jq', 'yq']);
+  });
+
+  test('a change that changes nothing writes nothing', async () => {
+    const w = await withJq();
+    const writes = w.installs.writes;
+    expect(await w.service.change('ferretry', async () => 'looked')).toBe('looked');
+    await w.service.use({ tool: 'jq', install: 'main' });
+    expect(w.installs.writes).toBe(writes);
+  });
+});
 
 describe('one change at a time per project', () => {
   test('a second change to a project waits for the first; another project does not', async () => {
@@ -82,65 +198,6 @@ describe('an add whose secret names are exact', () => {
     });
     expect(w.installs.files.get(ID_A)?.tools['aws']?.installs['work']?.secrets).toEqual({
       AWS_PROFILE: '${secret:MINE}',
-    });
-  });
-});
-
-describe('putting a project back', () => {
-  test('after adds and a removal, the file and the packages are exactly as they were', async () => {
-    const w = await withJq();
-    const file = structuredClone(w.installs.files.get(ID_A));
-    await w.service.change('ferretry', async tx => {
-      const before = await tx.snapshot(['jq', 'yq']);
-      expect(before.packages['yq']).toBeNull();
-      await tx.add({ as: 'main', package: given(yq) });
-      await tx.remove('jq', 'main');
-      expect(w.packages.stored.has('jq')).toBeFalse();
-      await tx.restore(before);
-    });
-    expect(w.installs.files.get(ID_A)).toEqual(file as never);
-    expect([...w.packages.stored.keys()]).toEqual(['jq']);
-    expect(w.packages.stored.get('jq')?.skill).toEqual(skill());
-  });
-
-  test('a project that had nothing is left with nothing, and an unchanged one is not written', async () => {
-    const w = world();
-    await w.service.change('ferretry', async tx => {
-      const before = await tx.snapshot(['jq']);
-      expect(before).toEqual({ project: null, packages: { jq: null } });
-      await tx.add({ as: 'main', package: given(jq) });
-      await tx.restore(before);
-      const writes = w.installs.writes;
-      await tx.restore(before);
-      expect(w.installs.writes).toBe(writes);
-    });
-    expect(w.installs.files.size).toBe(0);
-    expect(w.packages.stored.size).toBe(0);
-  });
-
-  test('a package another project has since installed is not overwritten or taken away', async () => {
-    const w = await withJq();
-    await w.service.change('ferretry', async tx => {
-      const before = await tx.snapshot(['jq']);
-      await w.service.add({ project: 'liftoff-infra', as: 'main', tool: 'jq' });
-      await tx.remove('jq', 'main');
-      const theirs = { package: manifest({ name: 'jq', title: 'theirs' }), skill: skill() };
-      w.packages.stored.set('jq', theirs);
-      await tx.restore(before);
-      expect(w.packages.stored.get('jq')).toBe(theirs);
-    });
-  });
-
-  test('a restore the writer holds for the owner throws with its sentence, and the project stays unchangeable', async () => {
-    const w = await withJq();
-    await w.service.change('ferretry', async tx => {
-      const before = await tx.snapshot(['jq']);
-      await tx.remove('jq', 'main');
-      w.installs.holdNext.add(ID_A);
-      await expect(tx.restore(before)).rejects.toThrow('waits for the owner');
-    });
-    await expect(w.service.add({ project: 'ferretry', as: 'again', tool: 'jq' })).rejects.toMatchObject({
-      status: 409,
     });
   });
 });
