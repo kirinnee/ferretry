@@ -397,7 +397,7 @@ export const remoteViewportForContainer = (
  * The least a layout viewport must shrink, from the tallest it has been at this width, to count as an on-screen keyboard.
  * A phone's address bar collapsing moves it by tens of pixels; no soft keyboard is shorter than this.
  */
-export const KEYBOARD_MIN_SHRINK_PX = 120;
+const KEYBOARD_MIN_SHRINK_PX = 120;
 
 /** What one reading of the visible window says, and the tallest it has been since its width last changed. */
 export interface ViewportTrack {
