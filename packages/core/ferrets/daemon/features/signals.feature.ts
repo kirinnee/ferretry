@@ -36,6 +36,7 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     record: ferret => registry.get(ferret),
     resolve: resolveFerret,
     waitingOf: ferret => registry.waitingOf(ferret),
+    workingOf: ferret => registry.workingOf(ferret),
     creditOf: async ferret => (await parkedFile(ferret)).creditSeconds,
     saveWaiting: async (ferret, waiting, creditSeconds) => {
       const { waiting: _before, creditSeconds: _credit, ...kept } = await parkedFile(ferret);
@@ -50,6 +51,11 @@ function register(f: FerretsContext): FeatureContribution | undefined {
       );
       registry.putWaiting(ferret, waiting);
     },
+    saveWorking: async (ferret, working) => {
+      const { working: _before, ...kept } = await parkedFile(ferret);
+      await kernel.state.write(FerretWaitFiles, { ...kept, ...(working === undefined ? {} : { working }) }, ferret);
+      registry.putWorking(ferret, working);
+    },
     saveFinished: async (ferret, at) => {
       await kernel.state.write(FerretWaitFiles, { ...(await parkedFile(ferret)), finishedAt: at as never }, ferret);
       registry.putFinished(ferret, at);
@@ -59,7 +65,8 @@ function register(f: FerretsContext): FeatureContribution | undefined {
     },
     history: appendHistory,
     // `signal done` is the ferret ending on its own word: its cause is `completed`, not a stop.
-    stop: async (ferret, reason) => await service.stop(ferret, 'now', reason, { kind: 'completed' }),
+    stop: async (ferret, reason) =>
+      await service.stop(ferret, 'now', reason, { kind: 'completed' }, { kind: 'ferret', id: ferret }),
   };
   const signalRepository = new FerretSignalRepository(signalHost);
   const signalService = new SessionSignalService({

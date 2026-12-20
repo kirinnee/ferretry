@@ -35,6 +35,7 @@ import {
   type WardenCapSchema,
   type WardenDayStatsSchema,
   type WardenJevCheckSchema,
+  type WardenLadderStepSchema,
   type WardenJevCheckWhySchema,
   type WardenJevPathStepSchema,
   type WardenReviveResultsSchema,
@@ -243,12 +244,16 @@ export const WARDEN_REVIVE_ACTIONS: readonly WardenStatActionKind[] = ['revive',
 export const WARDEN_REVIVE_PROGRESS_MINUTES = 10;
 
 export type WardenJevCheckWhy = z.infer<typeof WardenJevCheckWhySchema>;
-type WardenJevAct = Exclude<WardenActionKind, 'bless' | 'close_leftover' | 'revive'>;
+type WardenJevAct = Exclude<
+  WardenActionKind,
+  'bless' | 'close_leftover' | 'revive' | 'approve_command' | 'refuse_command' | 'interrupt'
+>;
 
 type WardenJevPathStep = z.infer<typeof WardenJevPathStepSchema>;
 
 /** One check Jev made of a flag (the contract's: it names the ferret). */
 export type WardenJevCheck = z.infer<typeof WardenJevCheckSchema>;
+export type WardenLadderStep = z.infer<typeof WardenLadderStepSchema>;
 
 /** What Jev did about a flag before an investigation (or an act) that followed it. */
 export interface WardenJevBefore {
@@ -392,6 +397,8 @@ export interface WardenStatusView {
   readonly actionTotals?: readonly WardenActionTally[];
   readonly reviveTotals?: WardenReviveResults;
   readonly jevChecks?: readonly WardenJevCheck[];
+  /** The live ladder step of each ferret that is on one; absent from an older daemon. */
+  readonly ladder?: readonly WardenLadderStep[];
 }
 
 // ─── pure helpers ────────────────────────────────────────────────────────────────────────────────────────────────

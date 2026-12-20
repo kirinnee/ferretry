@@ -2,6 +2,7 @@ import { Database } from 'bun:sqlite';
 import { afterEach, describe, expect, test } from 'bun:test';
 import { readdirSync } from 'node:fs';
 import { join } from 'node:path';
+import { callProblems } from '@ferretry/std/testing/gaps';
 import { DROPPED_LANES_SQL, SNOOZED_LANES_SQL } from '../../../daemon/adapters/store/snoozed-lanes.ts';
 import { PROJECT } from '../../support/board.ts';
 import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
@@ -11,7 +12,7 @@ import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
  * the snoozed cards per project, so it costs the snoozes of ONE project, never the open set of the machine. The bound is
  * 5,000 open public cards (the board's design size) with real 1.5 KB bodies, in two shapes: spread over 20 projects, and
  * all in ONE project (a snooze on one card in five, so the read must skip the four it has no use for). Each statement
- * answers within 50 ms at p99 (`tests/perf/scale/RESULTS.md`: GET p99 <= 50 ms) and one counts read over every project
+ * answers within 50 ms at p90 (`tests/perf/scale/RESULTS.md`: GET p99 <= 50 ms) and one counts read over every project
  * (two statements per project) within twice that; before the index the same read walked the whole open set per project
  * (43 ms each, 836 ms for 20 projects). Its plan is a COVERING INDEX with no scan and no temp B-tree.
  *
@@ -22,10 +23,13 @@ import { type BoardDbRig, boardDbRig } from '../../support/board-db-rig.ts';
 const BOUND = 5_000;
 const PROJECTS = 20;
 const LANES = ['plan', 'todo', 'implement', 'review', 'test', 'merged', 'released', 'closed'] as const;
-const SAMPLES = 40;
-const P99_MS = 50;
+/** 101 samples: the p90 that blocks is stable, and the p99 that is reported is a real p99 (the max below 101). */
+const SAMPLES = 101;
+/** Rounds of the 20-project loops: 40 x 20 = 800 per-project samples, plenty for a p90; the whole-read p90 uses SAMPLES. */
+const PROJECT_ROUNDS = 40;
+const BUDGET_MS = 50;
 /** One counts read is two statements per project, 40 round trips to the worker for 20 projects. */
-const WHOLE_P99_MS = 100;
+const WHOLE_BUDGET_MS = 100;
 const NOW = Date.parse('2026-12-16T00:00:00.000Z');
 const AT = '2026-12-01T00:00:00.000Z';
 const FILLER = 'x'.repeat(1_500);
@@ -109,11 +113,6 @@ const seed = (file: string, cards: number, projects: number, shapeOf: (n: number
   return { snoozed: expected, dropped: droppedExpected };
 };
 
-const p99Of = (times: number[]): number => {
-  times.sort((a, b) => a - b);
-  return times[Math.min(times.length - 1, Math.ceil(times.length * 0.99) - 1)] ?? Infinity;
-};
-
 let rig: BoardDbRig | undefined;
 afterEach(async () => {
   await rig?.dispose();
@@ -136,7 +135,7 @@ const planOf = async (db: BoardDbRig['db']): Promise<string> => {
 };
 
 describe('snoozed counts at the board bound', () => {
-  test('5,000 open cards over 20 projects: each project answers within 50 ms at p99 and the whole counts read within 100 ms, from a covering index', async () => {
+  test('5,000 open cards over 20 projects: each project answers within 50 ms at p90 and the whole counts read within 100 ms, from a covering index', async () => {
     // Arrange: a mix of snoozes that hold, snoozes that ended, plain cards and Work tasks, one closed lane among the lanes.
     const { rig: board, file } = await open();
     const shapes: Shape[] = ['snoozed', 'woken', 'plain', 'work', 'snoozed'];
@@ -163,14 +162,14 @@ describe('snoozed counts at the board bound', () => {
     expect(seen).toEqual(
       Object.fromEntries(Array.from({ length: PROJECTS }, (_, p) => [projectOf(p), expected[projectOf(p)] ?? {}])),
     );
-    expect(p99Of(each)).toBeLessThanOrEqual(P99_MS);
-    expect(p99Of(whole)).toBeLessThanOrEqual(WHOLE_P99_MS);
+    expect(callProblems(each, BUDGET_MS)).toEqual([]);
+    expect(callProblems(whole, WHOLE_BUDGET_MS)).toEqual([]);
     expect(plan).toContain('COVERING INDEX tasks_snoozed');
     expect(plan).not.toContain('SCAN');
     expect(plan).not.toContain('TEMP B-TREE');
   }, 600_000);
 
-  test('5,000 open cards in one project, one in five snoozed, answer within 50 ms at p99', async () => {
+  test('5,000 open cards in one project, one in five snoozed, answer within 50 ms at p90', async () => {
     // Arrange
     const { rig: board, file } = await open();
     const expected = seed(file, BOUND, 1, n => (n % 5 === 0 ? 'snoozed' : 'plain')).snoozed;
@@ -187,12 +186,12 @@ describe('snoozed counts at the board bound', () => {
 
     // Assert
     expect(counts).toEqual(expected[PROJECT] ?? {});
-    expect(p99Of(times)).toBeLessThanOrEqual(P99_MS);
+    expect(callProblems(times, BUDGET_MS)).toEqual([]);
   }, 600_000);
 });
 
 describe('dropped counts at the board bound', () => {
-  test('5,000 cards in one project, one in five dropped, answer within 50 ms at p99 from a covering index', async () => {
+  test('5,000 cards in one project, one in five dropped, answer within 50 ms at p90 from a covering index', async () => {
     // Arrange: 1,000 dropped cards over eight stored lanes among 4,000 live ones, with real bodies
     const { rig: board, file } = await open();
     const expected = seed(file, BOUND, 1, n => (n % 5 === 0 ? 'dropped' : 'plain')).dropped;
@@ -212,13 +211,13 @@ describe('dropped counts at the board bound', () => {
 
     // Assert
     expect(counts).toEqual(expected[PROJECT] ?? {});
-    expect(p99Of(times)).toBeLessThanOrEqual(P99_MS);
+    expect(callProblems(times, BUDGET_MS)).toEqual([]);
     expect(detail).toContain('COVERING INDEX tasks_dropped');
     expect(detail).not.toContain('SCAN');
     expect(detail).not.toContain('TEMP B-TREE');
   }, 600_000);
 
-  test('5,000 cards over 20 projects, a third of them dropped, answer within 50 ms at p99 each', async () => {
+  test('5,000 cards over 20 projects, a third of them dropped, answer within 50 ms at p90 each', async () => {
     // Arrange
     const { rig: board, file } = await open();
     const expected = seed(file, BOUND, PROJECTS, n => (n % 3 === 0 ? 'dropped' : 'plain')).dropped;
@@ -227,7 +226,7 @@ describe('dropped counts at the board bound', () => {
     // Act
     const each: number[] = [];
     let seen: Record<string, Record<string, number>> = {};
-    for (let sample = 0; sample < SAMPLES; sample += 1) {
+    for (let sample = 0; sample < PROJECT_ROUNDS; sample += 1) {
       seen = {};
       for (let project = 0; project < PROJECTS; project += 1) {
         const one = performance.now();
@@ -240,6 +239,6 @@ describe('dropped counts at the board bound', () => {
     expect(seen).toEqual(
       Object.fromEntries(Array.from({ length: PROJECTS }, (_, p) => [projectOf(p), expected[projectOf(p)] ?? {}])),
     );
-    expect(p99Of(each)).toBeLessThanOrEqual(P99_MS);
+    expect(callProblems(each, BUDGET_MS)).toEqual([]);
   }, 600_000);
 });

@@ -1,26 +1,44 @@
 import { describe, expect, it } from 'bun:test';
-import { launchContextWindow, resolveLaunchCompactAt } from '../../../daemon/lib/launch-compact-at.ts';
+import { launchContextWindow, launchWindow, resolveLaunchCompactAt } from '../../../daemon/lib/launch-compact-at.ts';
 
 const facts = {
   defaultModel: 'small',
-  models: [{ id: 'small', context: 128_000 }, { id: 'big', context: 1_000_000 }, { id: 'plain' }],
+  models: [
+    { id: 'small', context: 128_000 },
+    { id: 'big', context: 1_000_000 },
+    { id: 'plain' },
+    { id: 'owned', context: 300_000, contextOwn: true as const },
+  ],
 };
 
-describe('launchContextWindow (v4 contextWindowFor)', () => {
+describe('launchContextWindow (the usable window of windowOf)', () => {
   it('should use the declared window of the model the launch names, else the login’s default model', () => {
-    expect(launchContextWindow('big', facts)).toBe(1_000_000);
-    expect(launchContextWindow(undefined, facts)).toBe(128_000);
+    expect(launchContextWindow('claude-code', 'big', facts)).toBe(1_000_000);
+    expect(launchContextWindow('claude-code', undefined, facts)).toBe(128_000);
   });
 
   it('should let a [1m] selector state 1M over a smaller declared window, and ignore the selector otherwise', () => {
-    expect(launchContextWindow('small[1m]', facts)).toBe(1_000_000);
-    expect(launchContextWindow('small[fast]', facts)).toBe(128_000);
+    expect(launchContextWindow('claude-code', 'small[1m]', facts)).toBe(1_000_000);
+    expect(launchContextWindow('claude-code', 'small[fast]', facts)).toBe(128_000);
+    expect(launchContextWindow('claude-code', 'unlisted[1m]', facts)).toBe(1_000_000);
   });
 
-  it('should plan a model that states no window on the 200k default', () => {
-    expect(launchContextWindow('plain', facts)).toBe(200_000);
-    expect(launchContextWindow('unlisted', facts)).toBe(200_000);
-    expect(launchContextWindow(undefined, { models: [] })).toBe(200_000);
+  it('should be UNKNOWN, never 200,000, for a model that states no window', () => {
+    expect(launchContextWindow('claude-code', 'plain', facts)).toBeUndefined();
+    expect(launchContextWindow('claude-code', 'unlisted', facts)).toBeUndefined();
+    expect(launchContextWindow('claude-code', undefined, { models: [] })).toBeUndefined();
+  });
+
+  it('should use 95 % of a listed window on Codex, and the owner’s own number as it stands', () => {
+    expect(launchContextWindow('codex', 'big', { models: [{ id: 'big', context: 500_000 }] })).toBe(475_000);
+    expect(launchContextWindow('codex', 'owned', facts)).toBe(300_000);
+    expect(launchWindow('codex', 'owned', facts)).toEqual({ full: 300_000, usable: 300_000, source: 'owner' });
+  });
+
+  it('should let a harness report beat the list, and the owner beat the report', () => {
+    expect(launchWindow('codex', 'big', facts, 475_000)?.usable).toBe(475_000);
+    expect(launchWindow('codex', 'big', facts, 475_000)?.source).toBe('harness');
+    expect(launchWindow('codex', 'owned', facts, 475_000)?.usable).toBe(300_000);
   });
 });
 
@@ -37,6 +55,11 @@ describe('resolveLaunchCompactAt (v4 resolveCompactAt)', () => {
   it('should write nothing for Auto, or for a value the model’s window cannot honour', () => {
     expect(resolveLaunchCompactAt({ own: undefined, accountDefault: undefined, window: 200_000 })).toBeUndefined();
     expect(resolveLaunchCompactAt({ own: undefined, accountDefault: 200_000, window: 128_000 })).toBeUndefined();
+  });
+
+  it('should write nothing when the window is unknown: a number cannot be shown to fit it', () => {
+    expect(resolveLaunchCompactAt({ own: 300_000, accountDefault: 200_000, window: undefined })).toBeUndefined();
+    expect(resolveLaunchCompactAt({ own: undefined, accountDefault: 200_000, window: undefined })).toBeUndefined();
   });
 
   it('should drop an oversized own value to Auto rather than fall back to the login’s default', () => {

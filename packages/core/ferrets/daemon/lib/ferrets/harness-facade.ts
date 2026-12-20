@@ -27,6 +27,7 @@ import {
   type RunnerHeldAt,
   type RunnerLook,
   type RunnerPaneObservation,
+  type RunnerReplyPane,
   type RunnerRequestAnswer,
   type RunnerRequestOutcome,
   type TranscriptReader,
@@ -252,7 +253,7 @@ export async function openHarness(
       if (queued.ok) ports.delivered?.(ferret);
       return queued;
     },
-    interrupt: async (): Promise<Result<HarnessInterrupted, HarnessRefusal>> => {
+    interrupt: async (options): Promise<Result<HarnessInterrupted, HarnessRefusal>> => {
       const found = pane();
       if (!found.ok) return found;
       const { handle, runner } = found.value;
@@ -265,7 +266,17 @@ export async function openHarness(
       const whenIdle = record?.mode === 'interactive' && stop.safeWhenIdle;
       try {
         // As `deliver`: the runner acts on this pane for its one keystroke, so it is NOT wrapped in a second act here.
-        return ok(await stopTurn(handle, { key: stop.key, whenIdle }, ferret));
+        return ok(
+          await stopTurn(
+            handle,
+            {
+              key: stop.key,
+              whenIdle,
+              ...(options?.refuseOverPrompt === true ? { refuseOverPrompt: true as const } : {}),
+            },
+            ferret,
+          ),
+        );
       } catch (error) {
         const failure = runnerDeliveryFailure(error);
         if (failure?.kind === 'held') return err({ refused: failure.code });
@@ -412,6 +423,15 @@ export async function openHarness(
         return await written(async () => await paste(handle, text, ferret));
       },
     } satisfies HarnessForm,
+    replyPane: async (): Promise<Result<RunnerReplyPane, HarnessRefusal>> => {
+      const found = pane();
+      if (!found.ok) return found;
+      const { handle, runner } = found.value;
+      const capture = runner.replyPane?.bind(runner);
+      if (capture === undefined) return err({ refused: 'plugin_unavailable' });
+      const seen = await capture(handle, ferret).catch(() => undefined);
+      return seen === undefined ? err({ refused: 'no_pane' }) : ok(seen);
+    },
     // Bound to the ferret this seam was opened for: there is no target to name, so it cannot read another ferret's.
     transcript: {
       read: async (after, limit) => await reader().read(ferret, after, limit),

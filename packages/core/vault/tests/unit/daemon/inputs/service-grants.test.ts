@@ -79,7 +79,7 @@ describe('a task-plan line fills a sign-in at the raise', () => {
 /**
  * No lock after an answer: the ferret reads the surface at once. The deadline of the field's own cleanup (and of the
  * grant's did-not-move-on check) is a separate fact: a submitted 5 s browser window, run 2 s early,
- * whatever the ferret reads or does after the fill. Terminal quarantine keeps its independent duration.
+ * whatever the ferret reads or does after the fill. There is no terminal quarantine.
  */
 const proven = () => ({
   accounts: [account()],
@@ -98,6 +98,40 @@ const proven = () => ({
       ],
     }),
   ],
+});
+
+describe('a page with no shared profile gets no saved sign-in (secure browser mode)', () => {
+  it('should offer the owner a saved sign-in on an ordinary page and none on a throwaway one', async () => {
+    const shared = world({ facts: page(), accounts: github() });
+    const throwaway = world({ facts: page(), accounts: github(), noSavedSignIns: true });
+
+    await shared.service.raise(SESSION, PAGE_LOGIN);
+    await throwaway.service.raise(SESSION, PAGE_LOGIN);
+
+    should((await shared.pending()).saved?.offers.length ?? 0).be.above(0);
+    should((await throwaway.pending()).saved?.offers.length ?? 0).equal(0);
+  });
+
+  it('should leave a task-plan line unused on a throwaway page: the card waits for the owner', async () => {
+    const w = world({ facts: page(), grants: [planLine()], accounts: github(), noSavedSignIns: true });
+
+    const view = await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(view.state).equal('pending');
+    should(w.writes).eql([]);
+    should(w.grantLog.used).eql([]);
+  });
+
+  it('should leave a standing rule unused on a throwaway page: nothing is typed and no use is spent', async () => {
+    const rule = ruleGrant();
+    const w = world({ facts: page(), grants: [rule], accounts: github(), noSavedSignIns: true });
+
+    const view = await w.service.raise(SESSION, PAGE_LOGIN);
+
+    should(view.state).equal('pending');
+    should(w.writes).eql([]);
+    should(w.grantLog.used).eql([]);
+  });
 });
 
 describe('the cleanup deadline of a grant fill is independent of what the ferret reads', () => {
@@ -185,7 +219,6 @@ describe('the cleanup deadline of a grant fill is independent of what the ferret
     const view = await w.service.raise(SESSION, PAGE_LOGIN);
 
     should(await w.service.agentView(SESSION, view.id, 0)).not.have.property('lockSeconds');
-    should(w.service.pageHeld(SESSION, ['github.com'])).be.undefined();
   });
 });
 

@@ -12,9 +12,15 @@
  * made against the rows the app already has.
  */
 import {
+  DIFFERENT_REPO_CODE,
   HOME_FOLDER_CODE,
   INSIDE_PROJECT_CODE,
   isFinishedPhase,
+  type MoveProjectAnswer,
+  MoveProjectAnswerSchema,
+  MoveProjectRequestSchema,
+  type ProjectFolderStatus,
+  ProjectFolderStatusSchema,
   type ProjectInfo,
   ProjectInfoSchema,
   type ProjectJob,
@@ -42,6 +48,8 @@ export const REGISTER_ROUTE = 'POST /v1/projects';
 export const REMOVE_ROUTE = 'DELETE /v1/projects/:id';
 const REMOVAL_ROUTE = 'GET /v1/projects/:id/removal';
 export const RENAME_ROUTE = 'PATCH /v1/projects/:id';
+export const MOVE_ROUTE = 'POST /v1/projects/:id/move';
+export const FOLDER_ROUTE = 'GET /v1/projects/:id/folder';
 export const JOB_ROUTE = 'GET /v1/projects/jobs/:id';
 export const SCAN_ROUTE = 'POST /v1/projects/:id/repos/scan';
 
@@ -189,6 +197,10 @@ export const insideProjectOf = (cause: unknown): ProjectRef | undefined => {
 export const isHomeFolderRefusal = (cause: unknown): boolean =>
   typeof cause === 'object' && cause !== null && (cause as { code?: unknown }).code === HOME_FOLDER_CODE;
 
+/** Whether a refused move was a folder whose repository is not the project's (the person is asked "Move anyway?"). */
+export const isDifferentRepoRefusal = (cause: unknown): boolean =>
+  typeof cause === 'object' && cause !== null && (cause as { code?: unknown }).code === DIFFERENT_REPO_CODE;
+
 /** What deleting one project would do to its worktrees: unpushed work, uncommitted files, live ferrets. Reads only. */
 export const readRemovalPreview = async (client: ProjectsClient, id: string): Promise<ProjectRemovalPreview> =>
   ProjectRemovalPreviewSchema.parse(await client.call(REMOVAL_ROUTE, { params: { id } }));
@@ -210,7 +222,33 @@ export const renameProject = async (client: ProjectsClient, id: string, name: st
   );
 
 /**
- * Whether the daemon's answer is a folder it had already registered, decided by record `id` against the rows already
+ * Points a project at the folder it was moved to and answers the record the daemon now holds: the id, name and settings stay, and
+ * how its linked worktrees fared. `confirmHome` and `confirmDifferent` are the person’s own yes to the home folder and to a
+ * folder with another repository, each sent only after the daemon asked.
+ */
+export const moveProject = async (
+  client: ProjectsClient,
+  id: string,
+  folder: string,
+  confirm: { readonly home?: boolean; readonly different?: boolean } = {},
+): Promise<MoveProjectAnswer> =>
+  MoveProjectAnswerSchema.parse(
+    await client.call(MOVE_ROUTE, {
+      params: { id },
+      body: MoveProjectRequestSchema.parse({
+        folder,
+        ...(confirm.home === true ? { confirmHome: true } : {}),
+        ...(confirm.different === true ? { confirmDifferent: true } : {}),
+      }),
+    }),
+  );
+
+/** Whether the folder a project was registered at is still a folder on the machine. */
+export const readFolderStatus = async (client: ProjectsClient, id: string): Promise<ProjectFolderStatus> =>
+  ProjectFolderStatusSchema.parse(await client.call(FOLDER_ROUTE, { params: { id } }));
+
+/**
+ * Whether the daemon’s answer is a folder it had already registered, decided by record `id` against the rows already
  * read — `id` is what the registry treats as identity; a path is not one.
  *
  * IT PROVES ONE DIRECTION ONLY. `true` means this app had already read that record. `false` means it had not — which

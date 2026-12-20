@@ -88,7 +88,10 @@ export default implementDaemon(manifest, {
     });
 
     return {
-      routes: updateRoutes(service, configDoorOf(kernel.config), ready),
+      routes: updateRoutes(service, configDoorOf(kernel.config), ready, {
+        clientName: names.client,
+        launch: async () => await port.launchRestart(),
+      }),
       provides: {
         updates: {
           status: async () => {

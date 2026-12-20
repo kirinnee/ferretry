@@ -130,6 +130,14 @@ export interface Scrub {
     additional?: readonly MaskValue[],
     minimumValueLength?: number,
   ): Promise<readonly TextRange[]>;
+  /**
+   * How many trailing characters of `text` could be the START of a known value that a longer text would complete: what a
+   * GROWING text (a reply draft) must keep back until more arrives. The rule is the cut output's: a prefix of 12 or more
+   * characters is found by the matcher's anchor (and a plain value's exact prefix), and a shorter one cannot be known
+   * without a hash of a short prefix, so the last 11 characters are always held. Never less than min(11, length). Synchronous,
+   * so at most 64 KiB (it throws above that, as {@link text} does).
+   */
+  heldBack(text: string, additional?: readonly MaskValue[]): number;
   /** A keyed digest of every value this scrub masks, for keeping a verdict while the set is unchanged. Never a value. */
   fingerprint(additional?: readonly MaskValue[]): string;
 }
@@ -240,24 +248,40 @@ export function scrubValues(opened: () => OpenedMasks): Scrub {
       );
     return value;
   };
-  /** {@link data} walking the same shapes, every string masked by the sliced cover, and a turn handed back wherever the walk has held the thread for a slice. */
+  /**
+   * {@link data} walking the same shapes, every string masked by the sliced cover, and a turn handed back wherever the walk
+   * has held the thread for a slice. The walk is paced by WORK: a string, a key and every other node (a number, a null, a
+   * list's item) each count, so a value of a million numbers or an object of a hundred thousand keys is not one long run.
+   */
   const dataAsync = async (value: unknown, found: Masks, pace: Pace): Promise<unknown> => {
     if (typeof value === 'string') {
       const masked = await redactOutputAsync(value, found, false);
-      await pace();
+      await pace(STRING_UNITS);
       return masked;
     }
     if (Array.isArray(value)) {
       const items: unknown[] = [];
-      for (const item of value) items.push(await dataAsync(item, found, pace));
+      for (const item of value) {
+        // A leaf that is not text (a number, a boolean, null) is itself, with no call of its own.
+        items.push(isLeaf(item) ? item : await dataAsync(item, found, pace));
+        await pace(NODE_UNITS);
+      }
       return items;
     }
     if (value !== null && typeof value === 'object') {
-      const entries: [string, unknown][] = [];
-      for (const [key, item] of Object.entries(value))
-        entries.push([await redactOutputAsync(key, found, false), await dataAsync(item, found, pace)]);
-      await pace();
-      return Object.fromEntries(entries);
+      // Built key by key (what `Object.fromEntries` does in one step): a key named `__proto__` stays an own property.
+      const out: Record<string, unknown> = {};
+      for (const [key, item] of Object.entries(value)) {
+        const masked = await redactOutputAsync(key, found, false);
+        Object.defineProperty(out, masked, {
+          value: await dataAsync(item, found, pace),
+          writable: true,
+          enumerable: true,
+          configurable: true,
+        });
+        await pace(STRING_UNITS);
+      }
+      return out;
     }
     return value;
   };
@@ -279,6 +303,12 @@ export function scrubValues(opened: () => OpenedMasks): Scrub {
       return redactOutput(text, found, cut);
     },
     textAsync: async (text, cut = false, additional) => await redactOutputAsync(text, masks(additional), cut),
+    heldBack: (text, additional) => {
+      const found = masks(additional);
+      if (text.length > SYNC_MASK_LIMIT)
+        throw new Error(`${text.length} characters are too large for the synchronous heldBack`);
+      return heldBackOf(text, found);
+    },
     data: (value, additional) => data(value, masks(additional)),
     dataAsync: async (value, additional) => await dataAsync(value, masks(additional), pacer()),
     cover: (text, additional, minimumValueLength) =>
@@ -375,11 +405,25 @@ async function matchesAsync(text: string, masks: Masks, cut: boolean, minimumVal
 /** Milliseconds the walk of a large value holds the thread before it hands the event loop a turn (a macrotask: `Bun.sleep(0)`, never `setImmediate`). */
 const SLICE_MS = 8;
 
-/** `await pace()` hands the event loop a turn once the caller has held the thread for {@link SLICE_MS}. */
-type Pace = () => Promise<void>;
+/** A value the walk returns as it is: neither text, a list nor an object. */
+const isLeaf = (value: unknown): boolean => typeof value !== 'string' && (value === null || typeof value !== 'object');
+
+/**
+ * `await pace(units)` hands the event loop a turn once the caller has held the thread for {@link SLICE_MS}. The clock is
+ * read only after {@link LOOK_UNITS} of work have been reported (a clock read per number would cost more than the number):
+ * a string or a key is a whole look, a plain node a small part of one.
+ */
+type Pace = (units: number) => Promise<void>;
+const LOOK_UNITS = 256;
+const STRING_UNITS = LOOK_UNITS;
+const NODE_UNITS = 1;
 function pacer(): Pace {
   let turn = performance.now();
-  return async () => {
+  let owed = 0;
+  return async units => {
+    owed += units;
+    if (owed < LOOK_UNITS) return;
+    owed = 0;
     if (performance.now() - turn < SLICE_MS) return;
     await Bun.sleep(0);
     turn = performance.now();
@@ -424,6 +468,25 @@ function collect(
     }
   }
   return found.sort((a, b) => a.start - b.start || b.end - a.end);
+}
+
+/**
+ * Where a cut output would be masked from, as a count of trailing characters: the SAME rule {@link collect} applies to a cut
+ * output (the longest plain-value prefix, the matcher's anchor hit, the last 11 characters before any trailing U+FFFD),
+ * answered as a length so a caller can hold those characters back from a text that is still growing.
+ */
+function heldBackOf(text: string, masks: Masks): number {
+  const ordered = masks.plain.filter(entry => entry.value !== '');
+  let end = text.length;
+  while (end > 0 && text.charCodeAt(end - 1) === 0xfffd) end--;
+  let start = Math.max(0, end - CUT_BLANK_CHARS);
+  const plain = cutValue(text, ordered);
+  if (plain !== undefined) start = Math.min(start, plain.start);
+  for (const matcher of masks.matchers) {
+    const tail = matcher.cut(text);
+    if (tail !== undefined) start = Math.min(start, tail.start);
+  }
+  return text.length - start;
 }
 
 /** Today's whole-value and cut-prefix rules, with their ranges collected before replacing any bytes. */

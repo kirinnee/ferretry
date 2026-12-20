@@ -190,6 +190,65 @@ describe('a card’s facts', () => {
     should(waived.claimWaits).eql([]);
     should(waived.released).eql([{ id: 'F2' }]);
     should(factsFromHistory([created, undepended, { ...undepended, seq: 6 }]).released).eql([{ id: 'F2' }]);
+    // The daemon taking out its own claim wait (the claims stopped asking for it) is a retirement, never a waiver
+    const retired = factsFromHistory([created, depended(2, daemon), { ...undepended, actor: daemon }]);
+    should(retired.claimWaits).eql([]);
+    should(retired.released).eql([]);
+  });
+
+  it('should treat a typed unblock that waives a clash as a wait taken out on purpose, and any other as nothing', () => {
+    const depended: TaskEvent = {
+      seq: 2,
+      at: T2,
+      actor: daemon,
+      type: 'depended',
+      task: { id: 'F2' },
+      until: 'shipped',
+    };
+    const unblocked = (extra: Partial<Extract<TaskEvent, { type: 'unblocked' }>>): TaskEvent => ({
+      seq: 5,
+      at: T3,
+      actor: lead,
+      type: 'unblocked',
+      kind: 'release-after',
+      reason: null,
+      ...extra,
+    });
+
+    const waiver = { on: { id: 'F2' }, waives: true } as const;
+    const freed = factsFromHistory([created, depended, unblocked(waiver)]);
+    should(freed.released).eql([{ id: 'F2' }]);
+    should(freed.claimWaits).eql([]);
+    should(factsFromHistory([created, unblocked(waiver), unblocked(waiver)]).released).eql([{ id: 'F2' }]);
+    const world = factsFromHistory([created, depended, unblocked({})]);
+    should(world.released).eql([]);
+    should(world.claimWaits).eql([{ id: 'F2' }]);
+    // a waiver with no task to name changes nothing either
+    should(factsFromHistory([created, unblocked({ waives: true })]).released).eql([]);
+  });
+
+  it('should leave the clash order alone for a typed unblock that does not waive (another kind, or no clash yet)', () => {
+    const depended: TaskEvent = {
+      seq: 2,
+      at: T2,
+      actor: daemon,
+      type: 'depended',
+      task: { id: 'F2' },
+      until: 'shipped',
+    };
+    const legal: TaskEvent = {
+      seq: 5,
+      at: T3,
+      actor: lead,
+      type: 'unblocked',
+      kind: 'legal-review',
+      reason: null,
+      on: { id: 'F2' },
+    };
+    const facts = factsFromHistory([created, depended, legal]);
+
+    should(facts.released).eql([]);
+    should(facts.claimWaits).eql([{ id: 'F2' }]);
   });
 
   it('should leave the facts alone for an event that sets none', () => {

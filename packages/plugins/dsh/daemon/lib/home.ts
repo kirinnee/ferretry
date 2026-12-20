@@ -18,6 +18,13 @@ export const DSH_FACTS: HarnessFacts = {
   mcp: { format: 'json', file: 'mcp.json', acp: true },
   transcriptFormat: 'acp-v1',
   catalogHalf: 'dsh',
+  // ACP is dsh's only route (no pane), and it was measured NOT to stream: its bridge builds a chunk only from a committed message.
+  protocol: {
+    kind: 'acp',
+    streams: false,
+    typedRoute: false,
+    evidence: 'dsh 0.2.2-rc.5, 2026-12-17: one agent_message_chunk (the whole 3445-char reply) at 14.77 s',
+  },
 };
 
 /**

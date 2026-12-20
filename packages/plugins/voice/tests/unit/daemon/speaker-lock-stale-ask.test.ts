@@ -85,7 +85,7 @@ describe('speaker lock: an answer to a question asked under another print is sta
     expect(lock.judge(notMe()).asked).toBe(0);
     expect(lock.answer(0, 'me', clock)).toBe(true);
     expect(lock.state).toBe('learning');
-    expect(heard(lock, TV, LOUDEST).label).toBe('other');
+    expect(heard(lock, TV, QUIET + 5).label).toBe('other');
   });
 
   test('a second `me` during learning restarts it without throwing; the person is learned after', () => {

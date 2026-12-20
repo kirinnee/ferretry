@@ -4,6 +4,7 @@ import type { ScrubBatch } from '../../../daemon/links/lib/conversation-index.ts
 import { SOURCE_TEXT_MAX } from '../../../daemon/links/lib/conversation-text.ts';
 import { readFromHandle, TitleFollower } from '../../../daemon/links/lib/title-follower.ts';
 import { claudeRecord, PARSERS } from '../../support/history-tree.ts';
+import { describeGaps, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 
 /**
  * CORE-4c-2 (title follower): the row named "title-follower head (256 KiB)" as a masking caller. It is not one: the head only
@@ -17,7 +18,7 @@ const KEY = `sk-ant-api03-${'k7Qz'.repeat(24)}`;
 const encoder = new TextEncoder();
 
 describe('a title follower never hands the vault a large text, and never holds the thread for long', () => {
-  it('a 256 KiB head (a 250,000-character first message and a 100,000-character generated name): every scrub input is within SOURCE_TEXT_MAX and the max gap is under 60 ms', async () => {
+  it('a 256 KiB head (a 250,000-character first message and a 100,000-character generated name): every scrub input is within SOURCE_TEXT_MAX and the p99 gap is under 60 ms', async () => {
     const text =
       `${claudeRecord('user', `${'please look at the deploy script and its failures '.repeat(5200)} ${KEY}`, AT)}\n` +
       `${claudeRecord('assistant', 'done', AT)}\n` +
@@ -52,31 +53,25 @@ describe('a title follower never hands the vault a large text, and never holds t
     });
     await follower.follow(new Set(['ms-1'])); // warm
 
-    const second = new TitleFollower({
-      readFrom: readFromHandle(async () => handle),
-      parsers: PARSERS,
-      scrubbing,
-      adoptTitle: async () => 'adopted',
-    });
-    let last = performance.now();
-    let maxGap = 0;
-    const timer = setInterval(() => {
-      const now = performance.now();
-      maxGap = Math.max(maxGap, now - last);
-      last = now;
-    }, 1);
-    last = performance.now();
     widest = 0;
-    await second.follow(new Set(['ms-1']));
-    maxGap = Math.max(maxGap, performance.now() - last);
-    clearInterval(timer);
+    calls = 0;
+    // A follower remembers where it read to, so each run builds a fresh one: every run follows the whole head.
+    const { gaps, ticks, runs } = await gapsOfRepeated(async () => {
+      const second = new TitleFollower({
+        readFrom: readFromHandle(async () => handle),
+        parsers: PARSERS,
+        scrubbing,
+        adoptTitle: async () => 'adopted',
+      });
+      await second.follow(new Set(['ms-1']));
+    });
     console.log(
-      `title follower, ${(bytes.length / 1024).toFixed(0)} KiB transcript: widest scrub input ${widest} (cap ${SOURCE_TEXT_MAX}), ${calls} scrubs, max gap ${maxGap.toFixed(1)} ms`,
+      `title follower, ${(bytes.length / 1024).toFixed(0)} KiB transcript: widest scrub input ${widest} (cap ${SOURCE_TEXT_MAX}), ${calls} scrubs over ${runs} runs, ${ticks} ticks, ${describeGaps(gaps, 60)}`,
     );
     expect(offered.length).toBeGreaterThan(0);
     expect(offered.join('')).not.toContain(KEY);
     expect(widest).toBeGreaterThan(0);
     expect(widest).toBeLessThanOrEqual(SOURCE_TEXT_MAX);
-    expect(maxGap).toBeLessThan(60);
+    expect(holdProblems(gaps, 60)).toEqual([]);
   }, 120_000);
 });

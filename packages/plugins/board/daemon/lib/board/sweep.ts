@@ -155,10 +155,16 @@ const shippedBlockers = (
 ): readonly string[] => {
   const words: string[] = [];
   for (const dependency of view.dependsOn) {
-    if (dependency.override !== undefined || !previous.includes(refKey(dependency.task))) continue;
+    if (
+      dependency.override !== undefined ||
+      dependency.freedAt !== undefined ||
+      !previous.includes(refKey(dependency.task))
+    )
+      continue;
     const blocker = localView(view, dependency.task, byId);
     if (blocker === undefined) continue;
-    if (!blockerDone(blocker, dependency.until, board.laneSets, blocker.shippedIn !== null)) continue;
+    if (!blockerDone(blocker, dependency.until, board.laneSets, blocker.shippedIn !== null, dependency.freedBy))
+      continue;
     words.push(`${formatTaskRef(blocker)} ${laneName(board, blocker, blocker.laneId).toLowerCase()}`);
   }
   return words;

@@ -25,6 +25,7 @@ import { type McpChip, MCP_SEARCH_LABEL, mcpChips, sortedMcpServers, visibleMcpS
 import './mcp.css';
 import { MACHINE_NAME } from './servers-panel.tsx';
 import { McpSignInSection } from './sign-in-section.tsx';
+import { McpTrustSection } from './trust-section.tsx';
 import { McpServerDetails } from './server-details.tsx';
 import { McpServerRow, useMcpServerActions } from './server-row.tsx';
 
@@ -134,6 +135,7 @@ export function McpSettings({ client, now = Date.now, origin }: McpSettingsProps
         </ul>
       )}
       {actions.sheet}
+      <McpTrustSection client={client} canChange={authority?.kind !== 'refused'} />
       {adding ? (
         <AddMcpDialog
           client={client}

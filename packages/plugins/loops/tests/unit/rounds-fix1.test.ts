@@ -53,14 +53,18 @@ describe('a request id is the caller’s one request: replay goes by the stored 
   test('the same id with the same words but another severity or evidence is a 409, not the old answer', async () => {
     const { w, post } = await rig();
     w.as(w.helper);
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] }, 'req-c')).status).toBe(200);
+    expect((await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] }, 'req-c')).status).toBe(200);
     const severity = await post(
       `/v1/rounds/${TASK}/findings`,
-      { findings: [{ ...FINDING, severity: 'low' }] },
+      { sha: HEAD, findings: [{ ...FINDING, severity: 'low' }] },
       'req-c',
     );
     expect(severity.status).toBe(409);
-    const evidence = await post(`/v1/rounds/${TASK}/findings`, { findings: [{ ...FINDING, evidence: [] }] }, 'req-c');
+    const evidence = await post(
+      `/v1/rounds/${TASK}/findings`,
+      { sha: HEAD, findings: [{ ...FINDING, evidence: [] }] },
+      'req-c',
+    );
     expect(evidence.status).toBe(409);
     expect(w.db.rows('SELECT id FROM findings')).toHaveLength(1);
     await w.host.stop();
@@ -81,8 +85,8 @@ describe('a request id is the caller’s one request: replay goes by the stored 
       });
     }
     w.as(w.helper);
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] }, 'req-b')).status).toBe(200);
-    expect((await post('/v1/rounds/F13/findings', { findings: [FINDING] }, 'req-b')).status).toBe(409);
+    expect((await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] }, 'req-b')).status).toBe(200);
+    expect((await post('/v1/rounds/F13/findings', { sha: HEAD, findings: [FINDING] }, 'req-b')).status).toBe(409);
     expect(w.db.rows("SELECT id FROM findings WHERE task = 'F13'")).toHaveLength(0);
     await w.host.stop();
   });
@@ -90,10 +94,10 @@ describe('a request id is the caller’s one request: replay goes by the stored 
   test('a verdict sent under a finding’s request id (and the reverse) is a 409', async () => {
     const { w, post } = await rig();
     w.as(w.helper);
-    await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] }, 'req-x');
+    await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] }, 'req-x');
     expect((await post(`/v1/rounds/${TASK}/verdict`, { verdict: 'ready', sha: HEAD }, 'req-x')).status).toBe(409);
     await post(`/v1/rounds/${TASK}/verdict`, { verdict: 'ready', sha: HEAD }, 'req-v');
-    expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] }, 'req-v')).status).toBe(409);
+    expect((await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] }, 'req-v')).status).toBe(409);
     expect(w.db.rows('SELECT sha FROM verdicts')).toHaveLength(1);
     await w.host.stop();
   });
@@ -116,14 +120,14 @@ describe('a request id is the caller’s one request: replay goes by the stored 
     w.as(w.helper);
     const first = await post(
       `/v1/rounds/${TASK}/findings`,
-      { findings: [FINDING, { ...FINDING, text: 'two' }] },
+      { sha: HEAD, findings: [FINDING, { ...FINDING, text: 'two' }] },
       'req-n',
     );
     await store.updateRound('closed-1', TASK, 1, { state: 'closed' });
     await store.openRound('open-2', { task: TASK, n: 2, startedAt: 20, headSha: 'b'.repeat(40) });
     const retry = await post(
       `/v1/rounds/${TASK}/findings`,
-      { findings: [FINDING, { ...FINDING, text: 'two' }] },
+      { sha: HEAD, findings: [FINDING, { ...FINDING, text: 'two' }] },
       'req-n',
     );
     expect(retry.status).toBe(200);
@@ -141,6 +145,7 @@ describe('a submission cannot add words once the review has ended', () => {
       {
         task: TASK,
         round: 1,
+        sha: HEAD,
         findings: [
           { ...FINDING, ...(issue === undefined ? {} : { issue }) } as never,
           { ...FINDING, text: 'b' } as never,
@@ -176,7 +181,7 @@ describe('a ruling is built from the stored finding', () => {
   test('an empty `given` still weighs the finding’s own evidence, so its own proof cannot reopen the dispute', async () => {
     const { w, post, store } = await rig();
     w.as(w.helper);
-    const sent = (await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] })).json<FindingsAnswer>()
+    const sent = (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] })).json<FindingsAnswer>()
       .findings[0];
     const stored = await store.finding(TASK, sent?.id ?? '');
     if (stored === undefined) throw new Error('not stored');
@@ -198,7 +203,7 @@ describe('a ruling is built from the stored finding', () => {
   test('an id that is not this task’s finding is refused, and nothing a caller holds can change the stored finding or issue', async () => {
     const { w, post, store } = await rig();
     w.as(w.helper);
-    await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] });
+    await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] });
     expect(
       (await store.addRuling('r-2', 'fy-lead', TASK, { findingId: 'fnd-77', round: 1, ruledBy: 'l', reason: 'x' })).ok,
     ).toBe(false);
@@ -217,7 +222,7 @@ describe('a ruling is built from the stored finding', () => {
   test('a ruling’s words are bounded so its row always fits one read', async () => {
     const { w, post, store } = await rig();
     w.as(w.helper);
-    await post(`/v1/rounds/${TASK}/findings`, { findings: [FINDING] });
+    await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [FINDING] });
     const big = (n: number) => 'x'.repeat(n);
     const too = (given: number, reason: number) =>
       store.addRuling(`r-${String(given)}-${String(reason)}`, 'fy-lead', TASK, {
@@ -280,14 +285,15 @@ describe('what is written can be read back, and a write answers ids', () => {
         detail: `${'e'.repeat(1990)}${String(e)}${String(at).padStart(9, '0')}`,
       })),
     }));
-    const written = await post(`/v1/rounds/${TASK}/findings`, { findings: batch }, 'big');
+    const written = await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: batch }, 'big');
     expect(written.status).toBe(200);
     expect(written.json<FindingsAnswer>().findings).toHaveLength(25);
     expect(JSON.stringify(written.json()).length).toBeLessThan(2_000);
     expect(w.db.rows('SELECT id FROM findings')).toHaveLength(25);
     // and the exact retry is answered from the ids, with no bodies
     expect(
-      (await post(`/v1/rounds/${TASK}/findings`, { findings: batch }, 'big')).json<FindingsAnswer>().findings,
+      (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: batch }, 'big')).json<FindingsAnswer>()
+        .findings,
     ).toHaveLength(25);
     expect((await (await rig()).get()).status).toBe(200);
     const read = await w.host.request('GET', `/v1/rounds/${TASK}`);
@@ -300,13 +306,13 @@ describe('what is written can be read back, and a write answers ids', () => {
     const { w, post } = await rig();
     w.as(w.helper);
     for (let at = 0; at < 14; at += 1)
-      expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [worst('界', `w${String(at)}`)] })).status).toBe(
-        200,
-      );
+      expect(
+        (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [worst('界', `w${String(at)}`)] })).status,
+      ).toBe(200);
     for (let at = 0; at < 12; at += 1)
-      expect((await post(`/v1/rounds/${TASK}/findings`, { findings: [worst(CTRL, `c${String(at)}`)] })).status).toBe(
-        200,
-      );
+      expect(
+        (await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [worst(CTRL, `c${String(at)}`)] })).status,
+      ).toBe(200);
     const { findings } = await readAll(w);
     expect(findings).toHaveLength(26);
     expect(findings.map(f => f.id)).toEqual(Array.from({ length: 26 }, (_v, at) => `fnd-${String(at + 1)}`));
@@ -317,7 +323,7 @@ describe('what is written can be read back, and a write answers ids', () => {
     const { w, post, store } = await rig();
     w.as(w.helper);
     for (let at = 0; at < 6; at += 1)
-      await post(`/v1/rounds/${TASK}/findings`, { findings: [worst(CTRL, `f${String(at)}`)] });
+      await post(`/v1/rounds/${TASK}/findings`, { sha: HEAD, findings: [worst(CTRL, `f${String(at)}`)] });
     for (let at = 0; at < 6; at += 1) {
       const ruled = await store.addRuling(`rule-${String(at)}`, 'fy-lead', TASK, {
         findingId: `fnd-${String(at + 1)}`,

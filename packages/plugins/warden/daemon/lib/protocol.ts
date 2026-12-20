@@ -19,6 +19,7 @@ import {
   WardenFailoverPolicySchema,
   WardenGuardConfigSchema,
   WardenJevActsSchema,
+  WardenLadderStepSchema,
   WardenLayerStatusSchema,
   WardenLayersSchema,
   WardenLeaveDurationSchema,
@@ -301,6 +302,9 @@ const WardenActionKindSchema = z.enum([
   'failover',
   'close_leftover',
   'revive',
+  'approve_command',
+  'refuse_command',
+  'interrupt',
 ]);
 export type WardenActionKind = z.infer<typeof WardenActionKindSchema>;
 const WardenActionOutcomeSchema = z.enum(['done', 'held', 'failed']);
@@ -349,6 +353,9 @@ export function wardenActionOutcome(action: Pick<WardenAction, 'action' | 'outco
       return 'stopped';
     case 'close_leftover':
       return undefined;
+    case 'approve_command':
+    case 'refuse_command':
+      return 'cleared';
   }
 }
 const WardenActorCountsSchema = z.object({
@@ -402,7 +409,14 @@ export const WardenJevCheckSchema = z.object({
   sessionId: z.string().min(1),
   anomalyKind: WardenAnomalyKindSchema,
   verdict: WardenJevCheckVerdictSchema,
-  act: WardenActionKindSchema.exclude(['bless', 'close_leftover', 'revive']).optional(),
+  act: WardenActionKindSchema.exclude([
+    'bless',
+    'close_leftover',
+    'revive',
+    'approve_command',
+    'refuse_command',
+    'interrupt',
+  ]).optional(),
   why: WardenJevCheckWhySchema.optional(),
   route: WardenJevCheckRouteSchema.optional(),
   confidence: z.number().min(0).max(1),
@@ -492,6 +506,7 @@ export const WardenStatusViewSchema = z.object({
   history: z.array(WardenDayStatsSchema).optional(),
   actionTotals: z.array(WardenActionTallySchema).optional(),
   reviveTotals: WardenReviveResultsSchema.optional(),
+  ladder: z.array(WardenLadderStepSchema).optional(),
   jevChecks: z.array(WardenJevCheckSchema).optional(),
 });
 export type WardenStatusView = z.infer<typeof WardenStatusViewSchema>;

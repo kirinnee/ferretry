@@ -1,0 +1,38 @@
+name: Codex Wire Types
+
+# THE DRIFT CHECK for the generated Codex app-server wire types (scripts/local/codex-wire.ts): the checked-in tree under
+# packages/plugins/codex/contract/app-server/generated/ must be exactly what the Codex release the plugin pins
+# (daemon/lib/release.ts) generates. The script downloads that release, refuses it unless its size and SHA-256 are the pinned
+# ones, runs `app-server generate-ts --experimental`, keeps the closure of roots.txt and fails on any file that differs, is
+# missing or is stale.
+#
+# A workflow of its own, not a job of ci.yaml, so that the native `paths` filter is the whole trigger: it downloads a ~150 MB
+# release, which must not run for a pull request that touches none of these files, and Full CI's verdict (scripts/ci/full-status.sh)
+# should not have to know a job that only exists for some pull requests. It is its own check on the pull request.
+on:
+  pull_request:
+    branches: [rebuild/5.0-after]
+    paths:
+      - 'packages/plugins/codex/daemon/lib/release.ts'
+      - 'packages/plugins/codex/contract/app-server/**'
+      - 'scripts/local/codex-wire.ts'
+      - '.github/workflows/codex-wire.yaml'
+
+concurrency:
+  group: codex-wire-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  codex-wire:
+    name: Codex Wire Types
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/install-nix
+      - name: Check the generated wire types against the pinned release
+        run: ./scripts/ci/in-devshell.sh bun scripts/local/codex-wire.ts check

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, expect, test } from 'bun:test';
 import { generateKeyPairSync } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
 import { resolve } from 'node:path';
 import { FULL_DEVICE_GRANTS } from '@ferretry/core-gate/contract';
 import { WebCryptoSessionCrypto, toBase64Url } from '@ferretry/kernel/session';
@@ -66,7 +67,7 @@ async function boot() {
 }
 
 beforeAll(async () => {
-  box = await mkdtemp('/tmp/pf2-');
+  box = await mkdtemp(`${tmpdir()}/pf2-`);
   home = `${box}/fy`;
   for (const folder of ['user', 'work', 'fy/config', 'fy/state/kernel', 'fy/state/access'])
     await mkdir(`${box}/${folder}`, { recursive: true, mode: 0o700 });

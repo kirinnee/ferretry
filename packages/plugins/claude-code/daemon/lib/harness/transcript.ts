@@ -234,6 +234,45 @@ export function parseUsage(text: string): readonly TurnUsage[] {
 
 const TAIL_USER_ROLES = new Set(['user', 'assistant']);
 
+/**
+ * Whether a record is the harness's own writing, not a person's: a meta record, a side chain, a record only the transcript
+ * view shows, or one with an origin other than a human's. Ferretry's own channel is written as a meta record but carries a
+ * ferret's or the daemon's words: a message, like a typed one.
+ */
+function writtenByHarness(record: Json): boolean {
+  const origin = asObject(record.origin)?.kind;
+  return (
+    !fromFerretryChannel(record.origin) &&
+    (record.isMeta === true ||
+      record.isSidechain === true ||
+      record.isVisibleInTranscriptOnly === true ||
+      (typeof origin === 'string' && origin !== '' && origin !== 'human'))
+  );
+}
+
+/**
+ * The entries of a transcript window that a reply draft counts a turn and its replies by (`docs/reply-streaming.md`): every
+ * entry, but a user record the harness wrote (the summary after a compaction, a meta record, a side chain) is left out, so
+ * it never starts a turn. The same rule {@link parseTail} reads user records by.
+ */
+export function parseReplyEntries(bytes: Uint8Array): readonly TranscriptEntry[] {
+  const entries: TranscriptEntry[] = [];
+  for (const line of new TextDecoder().decode(bytes).split('\n')) {
+    if (line.trim() === '') continue;
+    let record: Json | undefined;
+    try {
+      record = asObject(JSON.parse(line));
+    } catch {
+      continue;
+    }
+    if (record === undefined) continue;
+    if (record.type === 'user' && (record.isCompactSummary === true || writtenByHarness(record))) continue;
+    const entry = parseEntry(line);
+    if (entry !== undefined) entries.push(entry);
+  }
+  return entries;
+}
+
 /** An error code is a short identifier (`overloaded_error`, `429`); anything else is text and is not carried. */
 const ERROR_CODE = /^[\w.:-]{1,64}$/u;
 
@@ -319,14 +358,7 @@ export function parseTail(text: string, partial: boolean): readonly HarnessTailR
       block => block?.type === 'tool_use' || block?.type === 'tool_result' || block?.type === 'thinking',
     );
     const hasText = typeof content === 'string' || blocks.some(block => block?.type === 'text');
-    const origin = asObject(record.origin)?.kind;
-    // Ferretry's own channel is written as a meta record but carries a ferret's or the daemon's words: a message, like a typed one.
-    const harnessWrote =
-      !fromFerretryChannel(record.origin) &&
-      (record.isMeta === true ||
-        record.isSidechain === true ||
-        record.isVisibleInTranscriptOnly === true ||
-        (typeof origin === 'string' && origin !== '' && origin !== 'human'));
+    const harnessWrote = writtenByHarness(record);
     if (record.type === 'user') {
       if (hasText && !working)
         records.push({

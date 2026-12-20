@@ -1079,6 +1079,7 @@ describe('a session started with a brief', () => {
     const projectLanes = {
       projectOf: async (ferret: string) => await stored.projectOf(ferret),
       laneSet: async (projectId: BoardProjectId) => (proposedYet ? await stored.laneSet(projectId) : null),
+      repoOrder: async () => [],
     };
     const subject = new FerretTasks({
       board: new BoardService(world({ lanes: projectLanes })),

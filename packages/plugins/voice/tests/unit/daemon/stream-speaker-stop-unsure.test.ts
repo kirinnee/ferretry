@@ -27,7 +27,7 @@ const hushed = async (lock: 'on' | 'off', said = 'Stop.') => {
 };
 
 describe('speaker lock: a stop word is never dropped unsure', () => {
-  test('"Stop." said just after the reply was hushed, in a voice the lock does not know, settles as with the lock off', async () => {
+  test('"Stop." said just after the reply was hushed, in a voice the lock does not know, is NOT the caller\'s stop: with the lock off it is sent, locked it is dropped', async () => {
     const result: Record<string, unknown> = {};
     for (const lock of ['off', 'on'] as const) {
       const { r, fake } = await hushed(lock);
@@ -35,9 +35,10 @@ describe('speaker lock: a stop word is never dropped unsure', () => {
       await r.talk(600, true);
       await r.talk(2_500);
       result[lock] = r.snapshot().last?.outcome;
+      if (lock === 'on') expect(r.sent).toHaveLength(1); // only the enrolment turn: no stop and wait for a voice that is not the caller's
     }
     expect(result.off).toBe('sent');
-    expect(result.on).toEqual(result.off);
+    expect(result.on).toBe('dropped');
   });
 
   test('other words said in that voice just after the reply are still dropped by the lock', async () => {

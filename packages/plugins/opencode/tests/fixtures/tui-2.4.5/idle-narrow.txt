@@ -1,0 +1,17 @@
+  New session               +
+  ┃  Read the file turn-001.md now,
+  ┃  then follow every instruction
+  ┃
+
+  + 1 thought, 1 read
+
+  ok
+
+  Build · GLM-4.7-Flash · 1m 28s
+
+  ┃
+  ┃
+  ┃
+  ┃  Build auto · GLM-4.7-Flash Z.AI
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+  /work/project:main                   6.2K (3%)  

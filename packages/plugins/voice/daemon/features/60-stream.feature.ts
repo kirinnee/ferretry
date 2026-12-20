@@ -1,5 +1,7 @@
+import { DEFAULT_VOICE_CONFIG, VOICE_CONFIG } from '../../contract/index.ts';
 import { codecOverThread, type CodecPort, type OpusThread } from '../lib/stream/opus.ts';
 import { type VoiceStreamDeps, voiceStreamAccept } from '../lib/stream/accept.ts';
+import { ContextFeed, recentMessages } from '../lib/stream/context-feed.ts';
 import { StreamRegistry } from '../lib/stream/registry.ts';
 import { type VoiceFeature, built } from './types.ts';
 
@@ -31,6 +33,12 @@ export default {
       const address = await ferrets.resolve(reference);
       return address.kind === 'ferret' ? address.id : undefined;
     };
+    // What a turn is repaired from: the ferret's last messages, read in the background, never in the turn (the person's switch is read at each ask).
+    const contextFeed = new ContextFeed({
+      read: async ferretId => await recentMessages(f.daemon.uses.conversation.current())(ferretId),
+      clock: kernel.clock,
+      enabled: () => (kernel.config.file(VOICE_CONFIG) ?? DEFAULT_VOICE_CONFIG).contextTerms,
+    });
     const fleetUseGranted = (): boolean => gate.policy()?.grants.fleet.use === true;
     const log: VoiceStreamDeps['log'] = { info: (message, fields) => streamLog.info(message, fields) };
     f.late.stream = { registry, send, resolveFerret, fleetUseGranted, log };
@@ -45,9 +53,15 @@ export default {
           codecs,
           reply: built(f.late.replyVoice, 'reply voice'),
           speaker: f.late.speaker,
+          // Read at each stream: the person's switch in voice.yaml (default on) and the engine's spotter, when this machine has one.
+          spotter: async () =>
+            (kernel.config.file(VOICE_CONFIG) ?? DEFAULT_VOICE_CONFIG).keywordSpotter
+              ? await built(f.late.engine, 'speech engine').spotter()
+              : undefined,
           clock: kernel.clock,
           registry,
           send,
+          terms: ferretId => contextFeed.terms(ferretId),
           resolveFerret,
           fleetUseGranted,
           audit: async draft => await gate.audit(draft),

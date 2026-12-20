@@ -5,6 +5,7 @@ import type {
   FormKey,
   PickerKey,
   RunnerFormCapture,
+  RunnerReplyPane,
   PaneNotReadyReason,
   QueueOutcome,
   RunnerComposerCleared,
@@ -57,6 +58,11 @@ export interface HarnessQueueOptions {
    * name the app reads the send back by. One outside the protocol's grammar (`[\w-]{1,128}`) is not used; a fresh id is.
    */
   readonly sendId?: string;
+}
+
+/** How an interrupt is asked: `refuseOverPrompt` presses nothing at a pane showing a blocking prompt (see `RunnerStop`). */
+export interface HarnessInterruptOptions {
+  readonly refuseOverPrompt?: true;
 }
 
 /**
@@ -132,7 +138,7 @@ export interface FerretHarness {
    * `interruptLocked`): a session whose last stop was never confirmed (`kill_failed`, the session layer's status), a
    * pending structured question (a stop would answer it by accident), and a session with no running turn.
    */
-  interrupt(): Promise<Result<HarnessInterrupted, HarnessRefusal>>;
+  interrupt(options?: HarnessInterruptOptions): Promise<Result<HarnessInterrupted, HarnessRefusal>>;
   /**
    * Additive (send path): ONE read of the ferret's pane for a send (the runner's `observe`). Reads only. `no_pane` when
    * the ferret has no live pane or nothing could be read; `plugin_unavailable` when the runner cannot observe.
@@ -201,6 +207,13 @@ export interface FerretHarness {
    * `capture` answers `no_pane` / `plugin_unavailable` as `observe` does; `key` and `paste` answer as `deliver` does.
    */
   readonly form?: HarnessForm;
+  /**
+   * Additive (reply streaming, `docs/reply-streaming.md`): ONE masked capture of the ferret's pane for a harness's own
+   * PANE DRAFT parser (the runner's `replyPane`; reads only, nothing typed). `no_pane` when the ferret has no live pane
+   * or the read was refused or held, `plugin_unavailable` when the runner cannot capture. The capture goes to the
+   * harness's parser only and is never stored or quoted. Bound to the seam's own ferret.
+   */
+  replyPane?(): Promise<Result<RunnerReplyPane, HarnessRefusal>>;
   /**
    * Additive (ACP): answers the permission request the ferret's runner holds (its `RunnerLook.request`, digest
    * `requestId`) with a person's choice: the runner's `answerRequest`, no key pressed. `unsupported` when the ferret's

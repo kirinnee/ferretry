@@ -163,11 +163,24 @@ describe('speaker lock: judging a turn', () => {
     expect(lock.judge(turn({ seconds: 0.5, best: 0.35, atMs: end + 10_000 }))).toMatchObject({ verdict: 'unsure' });
   });
 
-  test('a stop word said over the reply is accepted; the same word with no reply playing is not', () => {
+  test("a stop word said over the reply is accepted in a voice that scores as the caller's (bareStopScore); the same word with no reply playing is not", () => {
     const lock = locked();
     const late = clock + 60_000;
-    const stop = { seconds: 0.5, best: 0, words: 'Stop.' };
+    const stop = { seconds: 0.5, best: 0.42, words: 'Stop.' };
     expect(lock.judge(turn({ ...stop, atMs: late, overReply: true }))).toEqual({ verdict: 'me' });
+    // Another voice's short words over the reply, or just after its sound, are never the caller's turn: only the page's cut of the audio is theirs.
+    expect(lock.judge(turn({ ...stop, best: 0.35, atMs: late + 5_000, overReply: true }))).toMatchObject({
+      verdict: 'unsure',
+    });
+    expect(lock.judge(turn({ ...stop, best: 0.35, atMs: late + 7_000, nearReply: true }))).toMatchObject({
+      verdict: 'unsure',
+    });
+    expect(lock.judge(turn({ ...stop, best: 0.42, atMs: late + 9_000, nearReply: true }))).toEqual({ verdict: 'me' });
+    expect(
+      lock.judge(turn({ ...stop, best: 0.35, atMs: late + 11_000, overReply: true, words: 'come on now' })),
+    ).toMatchObject({
+      verdict: 'unsure',
+    });
     expect(lock.judge(turn({ ...stop, atMs: late + 20_000, overReply: false }))).toMatchObject({ verdict: 'unsure' });
     expect(lock.judge(turn({ ...stop, atMs: late + 40_000, overReply: true, words: 'mm-hm' }))).toMatchObject({
       verdict: 'unsure',
@@ -373,6 +386,28 @@ describe('speaker lock: a continuation is not a second dropped turn', () => {
 describe('speaker lock: stage 2, the turn as one stretch against the current print', () => {
   const stretched = (score: number, seconds: number) => ({ stretch: { seconds, embedding: scoring(score) } });
 
+  test.each([
+    [0.39, 1.5],
+    [0.44, 3],
+  ])('joined evidence cannot override a failing embedded stretch at %s for %s seconds', (score, seconds) => {
+    const lock = locked();
+    expect(lock.judge(turn({ ...stretched(score, seconds), joined: { seconds: 0.6, best: 0.42 } }))).toMatchObject({
+      verdict: 'other',
+      code: 'other_speaker',
+      stage: expect.closeTo(score, 5),
+    });
+  });
+
+  test.each([undefined, { seconds: 0.6 }, { seconds: 3 }])(
+    'joined evidence without a usable stretch requires a strong score (%j)',
+    stretch => {
+      const lock = locked();
+      const summary = { stretch, seconds: 0.6, best: 0.41, joined: { seconds: 0.6, best: 0.41 }, atMs: 1_000_000 };
+      expect(lock.judge(turn(summary))).not.toMatchObject({ verdict: 'me' });
+      expect(lock.judge(turn({ ...summary, best: 0.46 }))).toMatchObject({ verdict: 'me' });
+    },
+  );
+
   test('a stretch of 3 s or more must score 0.47: a lookalike that passed window by window is dropped', () => {
     const lock = locked();
     expect(lock.judge(turn(stretched(0.46, 3)))).toEqual({
@@ -503,9 +538,9 @@ describe('speaker lock: learning again after "me"', () => {
     expect(lock.judging).toBe(true);
   });
 
-  test('the voice thrown away is never learned, and its windows score nothing', () => {
+  test('the voice thrown away is not learned at its own level or up to 5 dB over it, and its windows score nothing', () => {
     const lock = thrownAway();
-    expect(heard(lock, tv, LOUD)).toEqual({ label: 'other', score: 0 });
+    expect(heard(lock, tv, QUIET + 5)).toEqual({ label: 'other', score: 0 });
     expect(lock.voices).toBe(0);
   });
 
@@ -570,7 +605,7 @@ describe('speaker lock: learning again after "me"', () => {
   test('a window turned away only for being quiet is not the thrown voice: the bar does not renew itself', () => {
     const lock = thrownAway();
     roomHeard(lock); // the thrown-away voice: -30 dB
-    // The person at -28.5 dB is under even the relaxed bar (-27 dB), and however long they go on (30 s, inside the room window) the bar stays
+    // The person at -28.5 dB is under the bar (-27 dB), and however long they go on (30 s, inside the room window) the bar stays
     // where the thrown voice put it: their quiet windows are not added to it.
     for (let index = 0; index < 40; index += 1) expect(heard(lock, A, -28.5).label).toBe('other');
     expect(lock.state).toBe('learning');
@@ -587,9 +622,9 @@ describe('speaker lock: learning again after "me"', () => {
     for (let index = 0; index < 8; index += 1) expect(heard(lock, ME, -4).label).toBe('other');
     expect(lock.judge(turn()).asked).toBe(0);
     expect(lock.answer(0, 'me', clock)).toBe(true);
-    // The television's other host (not the voice thrown away) is quieter than 5 dB over the TV's first host: not learned.
+    // The television's other host (not the voice thrown away) is under 3 dB over the TV's first host: not learned.
     expect(heard(lock, tvHostTwo, -12).label).toBe('other');
-    expect(heard(lock, tvHostTwo, -8).label).toBe('other');
+    expect(heard(lock, tvHostTwo, -9.5).label).toBe('other');
     expect(lock.voices).toBe(0);
     // The person is 8 dB over the television: learned, and locked after 3 s.
     for (let index = 0; index < 4; index += 1) expect(heard(lock, ME, -4).label).toBe('me');
@@ -671,7 +706,7 @@ describe('speaker lock: learning again after "me"', () => {
     const lock = askedWhileHalfLearned();
     expect(lock.answer(1, 'me', clock)).toBe(true);
     expect(lock.voices).toBe(0);
-    expect(heard(lock, tv, LOUD).label).toBe('other');
+    expect(heard(lock, tv, QUIET + 5).label).toBe('other');
     learnedAgain(lock);
   });
 
@@ -681,7 +716,7 @@ describe('speaker lock: learning again after "me"', () => {
     expect(lock.answer(1, 'admit', clock)).toBe(true);
     expect(lock.ask).toBeUndefined();
     expect(lock.voices).toBe(before);
-    expect(heard(lock, tv, LOUD).label).toBe('other');
+    expect(heard(lock, tv, QUIET + 5).label).toBe('other');
     learnedAgain(lock);
   });
 });

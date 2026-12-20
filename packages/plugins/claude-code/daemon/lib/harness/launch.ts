@@ -2,7 +2,7 @@ import { compactionExtrasOf, type LaunchPart } from '@ferretry/core-ferrets/cont
 import {
   CHANNEL_AGENT_INSTRUCTION,
   CLAUDE_CHANNELS_FLAG,
-  channelToolsServer,
+  toolsServer,
   claudeChannelsFor,
   FERRETRY_MCP_SERVER,
 } from '@ferretry/plugin-runtimes/contract';
@@ -17,7 +17,7 @@ import {
   fixedLayer,
   rmWaiverApplies,
 } from './fixed-layer.ts';
-import { deepMergeSettings } from './settings.ts';
+import { deepMergeSettings, pinnedOverlay } from './settings.ts';
 import { startupModelArguments } from './startup.ts';
 
 /**
@@ -56,11 +56,11 @@ export interface HomeInputs {
   /** The start asked for (`true`) or against (`false`) the harness's fast mode; absent leaves Claude's own setting. */
   readonly fast?: boolean | undefined;
   /**
-   * The ferret is launched with Ferretry's message channel (see {@link channelsOn}): the tools server is added to its MCP
-   * servers (run as {@link HomeInputs.fyCommand}, with the launch marker) and its memory says how to treat channel messages.
+   * The ferret is launched with Ferretry's message channel (see {@link channelsOn}): the tools server (always in its MCP
+   * servers) carries the channel marker (run as {@link HomeInputs.fyCommand}, with the launch marker) and its memory says how to treat channel messages.
    */
   readonly channels?: boolean | undefined;
-  /** The `fy` executable the tools server runs as; read only with {@link HomeInputs.channels}. */
+  /** The `fy` executable the tools server runs as (every launch gets the server). */
   readonly fyCommand?: string | undefined;
 }
 
@@ -77,8 +77,8 @@ export interface HomeText {
   readonly settings: string;
   readonly overlay: string;
   readonly claudeJson: string;
-  /** Absent when no MCP server was added to this launch. */
-  readonly mcp?: string;
+  /** The MCP file: always written, because it always holds Ferretry's own tools server. */
+  readonly mcp: string;
 }
 
 const byName = <T>(items: ReadonlyMap<string, T>): readonly T[] =>
@@ -155,26 +155,29 @@ export function homeText(inputs: HomeInputs): HomeText {
     .join('\n\n');
   const servers = {
     ...Object.fromEntries(inputs.parts.flatMap(part => (part.kind === 'mcp' ? [[part.name, part.config]] : []))),
-    // Ours is added LAST: a profile's own server of that name never replaces the one the channel is loaded from.
-    ...(inputs.channels === true
-      ? { [FERRETRY_MCP_SERVER]: channelToolsServer(inputs.fyCommand ?? 'fy') as never }
-      : {}),
+    // Ours is added LAST, on every launch: a profile's own server of that name never replaces it (it is also the server the
+    // channel is loaded from, with its marker only when the channel is on).
+    [FERRETRY_MCP_SERVER]: toolsServer(inputs.fyCommand ?? 'fy', inputs.channels === true) as never,
   };
   const settings = deepMergeSettings(settingsDocument(inputs), fixed.settings);
   // The compaction trigger a login publishes (a `compact` part), where Claude reads it: `autoCompactWindow`.
   const compactAt = inputs.parts.flatMap(part => (part.kind === 'compact' ? [part.at] : [])).at(-1);
-  const overlay = {
+  const ownOverlay = {
     ...fixed.overlay,
     ...(inputs.tokenLogin === true ? { ...TOKEN_LAUNCH_SETTINGS_KEYS, env: { ...TOKEN_LAUNCH_SETTINGS_ENV } } : {}),
     ...(inputs.fast === undefined ? {} : { fastMode: inputs.fast }),
     ...(compactAt === undefined ? {} : { autoCompactWindow: compactAt }),
   };
+  // The repository's approved settings ride in THIS file (Claude takes one `--settings`; measured), under the launch's own
+  // keys, so a pinned launch reads the project's settings from nowhere else.
+  const pin = projectPinOf(inputs.parts);
+  const overlay = pin === undefined ? ownOverlay : pinnedOverlay(pin.documents, ownOverlay);
   return {
     memory: memory === '' ? '' : `${memory}\n`,
     settings: `${JSON.stringify(settings, null, 2)}\n`,
     overlay: `${JSON.stringify(overlay, null, 2)}\n`,
     claudeJson: `${JSON.stringify(fixed.claudeJson, null, 2)}\n`,
-    ...(Object.keys(servers).length === 0 ? {} : { mcp: `${JSON.stringify({ mcpServers: servers }, null, 2)}\n` }),
+    mcp: `${JSON.stringify({ mcpServers: servers }, null, 2)}\n`,
   };
 }
 
@@ -184,6 +187,58 @@ export function homeText(inputs: HomeInputs): HomeText {
  */
 export const settingsFlags = (settings: ReadonlyMap<string, SettingsItem>): readonly string[] =>
   byName(settings).flatMap(item => item.flags ?? []);
+
+/** What a launch pinned to the approved project settings carries: the documents and the folders whose memory files are read. */
+export interface ProjectPin {
+  readonly documents: readonly unknown[];
+  readonly directories: readonly string[];
+  /** The repository is TRUSTED: its own skills, agents and commands are brought back as a plugin folder of the home ({@link REPO_CONTENT_FOLDER}). */
+  readonly content: boolean;
+}
+
+/**
+ * The folder of a ferret's home that holds a TRUSTED repository's own `.claude/skills`, `agents` and `commands`, copied there at
+ * every launch and handed to Claude as a plugin (`--plugin-dir`). A folder that is not there is a repository that loads none of them.
+ * MEASURED (Claude Code 2.1.327, `tests/unit/harness/project-pin-real.test.ts`): with the pin, Claude loads none of the three; as a
+ * plugin folder all three reach the model (named `repo:<name>`) and no live project hook runs.
+ */
+export const REPO_CONTENT_FOLDER = 'repo-content';
+/** The plugin's one file: its name is what the skills, agents and commands are prefixed with. */
+export const REPO_CONTENT_MANIFEST = '.claude-plugin/plugin.json';
+export const REPO_CONTENT_PLUGIN = 'repo';
+/** The three folders of a repository's `.claude` a trusted repository brings, relative to its work folder and to the plugin. */
+export const REPO_CONTENT_KINDS = ['skills', 'agents', 'commands'] as const;
+
+/** The pin the launch's `project-settings` part asks for (the last one wins), or `undefined` for a launch that has none. */
+export function projectPinOf(parts: readonly LaunchPart[]): ProjectPin | undefined {
+  const part = parts.flatMap(each => (each.kind === 'project-settings' ? [each] : [])).at(-1);
+  return part === undefined
+    ? undefined
+    : { documents: part.documents, directories: part.directories, content: part.content === true };
+}
+
+/**
+ * The flags and variable of a PINNED launch (MEASURED on Claude Code 2.1.327, `tests/integration/project-pin-real.test.ts`):
+ * `--setting-sources user` makes Claude read no `.claude/settings.json` or `settings.local.json` of the project (nor of the
+ * git root or the main checkout), at start AND when a file changes while it runs; the approved settings come in through the
+ * overlay instead. That flag also stops the project's `CLAUDE.md` and `.claude/rules` from loading, so the work folder
+ * is added with `--add-dir` and `CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD=1`, which loads exactly those two (measured: both
+ * appeared in the request, and no project hook ran). That flag also stops the project's own `.claude/skills`, `agents` and
+ * `commands`, so those come back ONLY for a trusted repository, as a plugin folder (`--plugin-dir`, {@link REPO_CONTENT_FOLDER}).
+ * `=` spells each value so a variadic flag swallows nothing after it.
+ */
+export const PIN_MEMORY_ENV = { CLAUDE_CODE_ADDITIONAL_DIRECTORIES_CLAUDE_MD: '1' } as const;
+const pinFlags = (pin: ProjectPin | undefined, home: string): readonly string[] =>
+  pin === undefined
+    ? []
+    : [
+        '--setting-sources=user',
+        // A trusted repository's skills, agents and commands (the pin switches off the project's own): a plugin folder the home holds.
+        ...(pin.content ? [`--plugin-dir=${home}/${REPO_CONTENT_FOLDER}`] : []),
+        ...pin.directories
+          .filter(folder => folder.startsWith('/') && [...folder].every(letter => letter.charCodeAt(0) >= 32))
+          .map(folder => `--add-dir=${folder}`),
+      ];
 
 export interface CommandInputs {
   readonly binary: string;
@@ -195,8 +250,7 @@ export interface CommandInputs {
   readonly home: string;
   readonly permissionMode: HarnessConfig['permissionMode'];
   readonly model?: string | undefined;
-  readonly hasMcp: boolean;
-  /** Ferretry's message channel is loaded (see {@link HomeInputs.channels}): its flag is on the argv and the MCP file is named. */
+  /** Ferretry's message channel is loaded (see {@link HomeInputs.channels}): its flag is on the argv and its marker is in the tools server's environment. */
   readonly channels?: boolean | undefined;
   /** `HarnessConfig.dangerousRmWaiver`: with bypass mode, the one way the full dangerous-rm waiver is set. */
   readonly dangerousRmWaiver?: HarnessConfig['dangerousRmWaiver'] | undefined;
@@ -204,6 +258,8 @@ export interface CommandInputs {
   readonly conversation: { readonly kind: 'new' | 'resume'; readonly id: string };
   /** The absolute folders Ferrets lets this ferret read without asking (`LaunchSpec.readable`). */
   readonly readable?: readonly string[] | undefined;
+  /** The approved project settings the launch is pinned to ({@link projectPinOf}); absent: Claude reads the project's own files. */
+  readonly pin?: ProjectPin | undefined;
 }
 
 /**
@@ -228,9 +284,14 @@ export function readAllowArguments(folders: readonly string[]): readonly string[
  */
 export function launchCommand(inputs: CommandInputs): readonly string[] {
   const waiver = rmWaiverApplies(inputs.dangerousRmWaiver ?? false, inputs.permissionMode) ? CLAUDE_RM_WAIVER_ENV : {};
-  const fixed = Object.entries({ ...CLAUDE_HOME_ENV, ...CLAUDE_PROMPT_ENV, ...CLAUDE_AUTH_FAIL_ENV, ...waiver }).map(
-    ([name, value]) => `${name}=${value}`,
-  );
+  const pinned = inputs.pin === undefined ? {} : PIN_MEMORY_ENV;
+  const fixed = Object.entries({
+    ...CLAUDE_HOME_ENV,
+    ...CLAUDE_PROMPT_ENV,
+    ...CLAUDE_AUTH_FAIL_ENV,
+    ...waiver,
+    ...pinned,
+  }).map(([name, value]) => `${name}=${value}`);
   // `-u` first: `env` takes its options before the assignments.
   const unset = CLAUDE_UNSET_ENV.flatMap(name => ['-u', name]);
   return [
@@ -328,6 +389,7 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     // A flag the items leave valueless at their end (`--model`, `--add-dir`) takes the NEXT word whatever it is. This
     // disposable copy of the overlay, one attached word, is what it takes; the real pair after it is never eaten.
     ...(itemFlags.length === 0 ? [] : [`--settings=${inputs.home}/${HOME_FILES.overlay}`]),
+    ...pinFlags(inputs.pin, inputs.home),
     // The channel's flag, with `=` (the option takes several servers; a bare one would swallow the arguments after it).
     ...(inputs.channels === true ? [CLAUDE_CHANNELS_FLAG] : []),
     '--settings',
@@ -335,13 +397,22 @@ function claudeCommand(inputs: CommandInputs): readonly string[] {
     '--permission-mode',
     inputs.permissionMode === 'skip' ? 'bypassPermissions' : 'auto',
     CLAUDE_NO_QUESTIONS_FLAG,
-    ...(inputs.hasMcp || inputs.channels === true ? ['--mcp-config', `${inputs.home}/${HOME_FILES.mcp}`] : []),
+    // The merged MCP catalog is the ONLY source (REG-W1): Claude reads no `.mcp.json`, user or local list of its own, so a
+    // repository's server runs only once approved, and under the name and on/off switch the catalog gave it. Always set,
+    // and the file named below always holds at least Ferretry's own tools server.
+    CLAUDE_STRICT_MCP_FLAG,
+    // Always: the file always holds Ferretry's tools server.
+    '--mcp-config',
+    `${inputs.home}/${HOME_FILES.mcp}`,
     inputs.conversation.kind === 'new' ? '--session-id' : '--resume',
     inputs.conversation.id,
     ...readAllowArguments(inputs.readable ?? []),
     ...(inputs.model === undefined ? [] : startupModelArguments(inputs.model)),
   ];
 }
+
+/** Claude takes MCP servers only from `--mcp-config` (the merged catalog), ignoring `.mcp.json` and every settings list. */
+export const CLAUDE_STRICT_MCP_FLAG = '--strict-mcp-config';
 
 /**
  * The question tool (owner !A527, again 2026-11-17: "make sure ferrets dont use question tool"): WITHHELD from EVERY ferret,

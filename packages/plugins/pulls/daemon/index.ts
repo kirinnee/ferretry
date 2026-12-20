@@ -8,6 +8,7 @@ import { GithubClient } from './adapters/github/client.ts';
 import { configDoorOf } from './features/watch/config-door.ts';
 import { watchFeature } from './features/watch/index.ts';
 import { branchPullsPort } from './features/branches/index.ts';
+import { readMergeOrder } from './features/merge/order.ts';
 import { checksPort } from './features/ci/port.ts';
 import { prFlowLaunchParts } from './features/ferret/index.ts';
 import { PullsCache } from './lib/cache/store.ts';
@@ -130,6 +131,9 @@ export default implementDaemon(manifest, {
           // E8: the round judge's required checks and per-check results, read by commit.
           ...checksPort({ github, projects: needs.projects }),
           poke: async request => await watch.service.poke(request),
+          // The project's repo order: a ferret's `gh pr merge` asks it before any merge goes out (rejects when Board cannot be read).
+          mergeOrder: async (repo, number) =>
+            (await readMergeOrder(uses.board.current(), repo, number, { refuseUnreadable: true }))?.words,
         },
       },
       routes: {
@@ -144,6 +148,7 @@ export default implementDaemon(manifest, {
             ferret: { ferrets: () => uses.ferrets.current(), projects: needs.projects },
             nowMs: () => kernel.clock.nowMs(),
             ferrets: () => uses.ferrets.current(),
+            board: () => uses.board.current(),
             // E7: a post is recorded through Gate, or it is not made.
             post: {
               record: () => {
@@ -178,6 +183,10 @@ export default implementDaemon(manifest, {
           await cache.purgeProject(id);
           await watch.service.forgetProject(id);
           await webhooks.retireWhere(hook => hook.project === id);
+        },
+        // A scan or a move that drops a repository: the hook it held comes down with it, not with the project.
+        'projects.changed': async () => {
+          await webhooks.retireUnlisted();
         },
         // A reconnect of the same GitHub user reuses the id, so the old cache must be gone before it can be read again.
         'git-accounts.removed': async payload => {

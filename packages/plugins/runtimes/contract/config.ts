@@ -4,6 +4,7 @@
  * `ModelSetComponentSchema`, the machine's `defaultRuntime`), with the words of §1: a runtime names a **login**, not a
  * credential. Every file is strict; a raw secret never belongs in one (the kernel's config layer refuses it).
  */
+import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { InstantSchema, ITEM_NAME_PATTERN, NonEmptyStringSchema } from '@ferretry/std';
 import { z } from 'zod';
 import { BrowserFirewallFailureSchema, BrowserPortsSettingSchema } from './wire/shared.ts';
@@ -135,6 +136,12 @@ export const RuntimeFileSchema = z.preprocess(
     shell: ItemNameSchema.optional(),
     disabled: DisabledConfigSchema.optional(),
     compactAt: CompactAtSchema.optional(),
+    /**
+     * How this runtime's ferrets are talked to: `default` (left out) lets the harness choose, `typed` keys words into the pane,
+     * `protocol` uses the harness's own streaming protocol. A protocol the harness does not stream is never used (contract/channel.ts).
+     * Not a loosening: same login, same spend, same approvals.
+     */
+    channel: z.enum(RUNTIME_CHANNELS).optional(),
     /** Set when the owner typed this runtime's name (not one an import or the app made); it is then shown as typed. */
     namedByOwner: z.literal(true).optional(),
     /** The source's origin key for this runtime, set by Clone: how a repeat copy finds it again. */

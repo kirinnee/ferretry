@@ -1,11 +1,26 @@
 import { audit, cap } from '@ferretry/core-gate/contract';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { FerretsPort } from '@ferretry/core-ferrets/contract';
+import { BoardPort, RoundRoles } from '@ferretry/plugin-board/contract';
+import { ConversationPort } from '@ferretry/plugin-conversation/contract';
+import { PullsPort } from '@ferretry/plugin-pulls/contract';
+import { RuntimesPort } from '@ferretry/plugin-runtimes/contract';
+import { PlacementPort } from '@ferretry/plugin-terminals/contract';
 import { definePlugin, route, verb } from '@ferretry/kernel/manifest';
-import { LOOP_CEILING_CONFIG, LOOP_PROJECTS_CONFIG, LOOPS_CONFIG, LOOPS_STORE, LoopsPort } from './contract/index.ts';
+import {
+  DecisionPort,
+  LOOP_CEILING_CONFIG,
+  LOOP_PROJECTS_CONFIG,
+  LOOPS_CONFIG,
+  LOOPS_STORE,
+  LoopsPort,
+  WATCH_CONFIG,
+} from './contract/index.ts';
 
 const use = cap('fleet', 'use');
 const configure = cap('fleet', 'configure');
 const configured = audit('fleet.configured');
+const watched = audit('fleet.configured:watch');
 const reviewed = audit('fleet.configured:round-reviewed');
 
 const READ = { skip: 'a read of loops' } as const;
@@ -18,7 +33,8 @@ const PATCH = 'the same change twice leaves the same file';
 /**
  * Loops (PLAN §5): repeating work toward one outcome. L1 is the definition side — the loop files, a project's settings and the
  * machine ceiling (all config, default-deny loosening), the `loops.sqlite` rows, and the `fy loop` verbs, which are the ONLY
- * door an agent has to a loop. There is no runner here (L2) and no screen (L4).
+ * door an agent has to a loop. There is no loop runner here (L2) and no screen (L4). The ROUND runner (E10, `fy round start`)
+ * drives a make task's rounds.
  */
 export default definePlugin({
   id: 'loops',
@@ -29,7 +45,22 @@ export default definePlugin({
   kinds: ['command'],
 
   needs: { ferrets: FerretsPort },
+  // E10: the round runner reads the task (Board), CI by commit (Pulls), types to ferrets (Conversation) and runs a spec's check
+  // commands inside the lead's limits (Placement), and names who MAKES each reviewer runtime (Runtimes), so two reviewers of one maker
+  // are refused at the start. Each is optional: a plugin that is off leaves a run waiting, never failing.
+  /** Also Conversation: the wake of a watch (E12, caller `loops`); Placement: the lead's limits slice for a probe; Decisions (E13): the Warden's decision API and cheap model, asked only when a watch's rules leave a doubt. */
+  uses: {
+    board: BoardPort,
+    asks: AsksPortV2,
+    pulls: PullsPort,
+    conversation: ConversationPort,
+    placement: PlacementPort,
+    runtimes: RuntimesPort,
+    decisions: DecisionPort,
+  },
   provides: { loops: LoopsPort },
+  // The live ferrets of every round, for the board's capacity plan (Board declares `board.round-roles`; it never imports Loops).
+  hooks: { takes: [{ hook: RoundRoles }] },
 
   actions: {
     routes: [
@@ -156,12 +187,89 @@ export default definePlugin({
         guard: TEXT,
         naturallyIdempotent: STORED,
       }),
+      // E10: the round runner. A lead puts a make task on rounds (this starts ferrets, so it asks what a start asks); its lead or the
+      // owner stops them; anyone reads where they stand.
+      route('POST /v1/rounds/:task/start', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: configure,
+        noStore: true,
+        audit: configured,
+        guard: TEXT,
+        naturallyIdempotent: STORED,
+      }),
+      route('POST /v1/rounds/:task/stop', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: configure,
+        noStore: true,
+        audit: configured,
+        guard: TEXT,
+        naturallyIdempotent: 'stopping rounds that already ended changes nothing',
+      }),
+      route('POST /v1/rounds/:task/rule', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: configure,
+        noStore: true,
+        audit: configured,
+        guard: TEXT,
+        naturallyIdempotent: STORED,
+      }),
+      route('GET /v1/rounds/:task/run', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: TEXT,
+      }),
       route('POST /v1/rounds/:task/verdict', {
         minimum: 'operator',
         caller: 'any',
         capability: use,
         noStore: true,
         audit: reviewed,
+        guard: TEXT,
+        naturallyIdempotent: STORED,
+      }),
+      // E12: the watch store. Anyone may read one. A start asks fleet.use, so a --limited device or a ferret can make one, but it is
+      // stored WAITING unless the asker could approve it (`mayApprove`: a person with fleet.configure, and terminal.use for a command
+      // or file probe, read from the grants the boundary hands the handler: `consultsGrants`). /approve asks the same question.
+      route('GET /v1/watches/:task', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: TEXT,
+      }),
+      route('POST /v1/watches/:task', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        consultsGrants: true,
+        noStore: true,
+        audit: watched,
+        guard: TEXT,
+        naturallyIdempotent: STORED,
+      }),
+      route('POST /v1/watches/:task/stop', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: watched,
+        guard: TEXT,
+        naturallyIdempotent: 'a stopped watch stays stopped',
+      }),
+      route('POST /v1/watches/:task/approve', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: configure,
+        consultsGrants: true,
+        noStore: true,
+        audit: configured,
         guard: TEXT,
         naturallyIdempotent: STORED,
       }),
@@ -265,6 +373,58 @@ export default definePlugin({
           { flag: '--json', help: 'print the protocol payload' },
         ],
       }),
+      verb('round start', {
+        summary:
+          "put a make task on rounds: a fresh builder, then reviewers, until the judge passes it (the task's lead)",
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [
+          { flag: '--folder <path>', help: "the task's work folder (the lead's own, or inside it)", required: true },
+          { flag: '--builder <runtime>', help: 'the runtime of the builder (round 1)', required: true },
+          {
+            flag: '--fixer <runtime>',
+            help: "the runtime of each fixer (default: the builder's); a fresh ferret every round",
+          },
+          {
+            flag: '--reviewer <runtime>',
+            help: 'a reviewer runtime; the task needs one or two (write it twice), all different',
+            required: true,
+          },
+          { flag: '--repo <owner/name>', help: 'the GitHub repository, to read CI by commit and branch protection' },
+          { flag: '--branch <name>', help: 'the branch the work is on (needed with --repo)' },
+          {
+            flag: '--verifier <runtime>',
+            help: "the runtime of a verifier (default: the first reviewer's); it never runs on the builder's",
+          },
+          { flag: '--lead <ferret>', help: "the owner names the lead; a ferret's own start is under itself" },
+          { flag: '--json', help: 'print the protocol payload' },
+        ],
+      }),
+      verb('round stop', {
+        summary: "stop a task's rounds: live roles are asked to stop, the run ends (the task's lead or the owner)",
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [
+          { flag: '--reason <words>', help: 'why' },
+          { flag: '--json', help: 'print the protocol payload' },
+        ],
+      }),
+      verb('round rule', {
+        summary:
+          "rule that a disputed need does not block: locked, so the same issue re-opens only with new proof (the task's lead or the owner)",
+        args: [
+          { name: 'task', help: 'the task, for example F12' },
+          { name: 'issue', help: 'the issue id shown by round show, for example iss-4' },
+        ],
+        options: [
+          { flag: '--reason <words>', help: 'why it does not block', required: true },
+          { flag: '--evidence <kind:detail>', help: 'the proof you were shown (repeatable)' },
+          { flag: '--json', help: 'print the protocol payload' },
+        ],
+      }),
+      verb('round status', {
+        summary: "where a task's rounds stand: active, passed, tripped or stopped, with the reason",
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [{ flag: '--json', help: 'print the protocol payload' }],
+      }),
       verb('round show', {
         summary:
           "a make task's round: its head commit, reviewers, findings, verdicts, and the issues and rulings so far",
@@ -278,6 +438,7 @@ export default definePlugin({
         summary: 'a reviewer sends one finding (or several with --json); the engine gives each its id',
         args: [{ name: 'task', help: 'the task, for example F12' }],
         options: [
+          { flag: '--sha <commit>', help: 'the full commit you reviewed: it must still be the head', required: true },
           { flag: '--lens <name>', help: 'spec-fit | rules | edge-cases | security | data | performance' },
           { flag: '--severity <level>', help: 'low | medium | high' },
           { flag: '--text <words>', help: 'what is wrong' },
@@ -286,7 +447,10 @@ export default definePlugin({
           { flag: '--issue <id>', help: 'an issue you were handed: the same problem again' },
           { flag: '--outside-diff', help: 'it is in code this change did not touch' },
           { flag: '--reach <words>', help: 'how this change reaches that code' },
-          { flag: '--json <text>', help: 'a JSON array of findings (or {"findings":[…]}) instead of the flags' },
+          {
+            flag: '--json <text>',
+            help: 'a JSON array of findings (or {"sha":…,"findings":[…]}) instead of the flags',
+          },
         ],
       }),
       verb('round verdict', {
@@ -300,6 +464,59 @@ export default definePlugin({
             help: 'the full commit you reviewed (the head shown by round show)',
             required: true,
           },
+          {
+            flag: '--resolved <ids>',
+            help: 'open needs (finding ids, comma separated) that are fixed on this commit: this closes them',
+          },
+          {
+            flag: '--not-reproduced <ids>',
+            help: 'open needs (finding ids, comma separated) that do not reproduce on this commit: this closes them',
+          },
+        ],
+      }),
+      verb('watch start', {
+        summary:
+          'start a watch: Ferretry runs a probe on a schedule and wakes the lead only when something happened (waits for the owner to approve unless the owner starts it)',
+        args: [{ name: 'task', help: 'the task the watch belongs to, for example F12' }],
+        options: [
+          { flag: '--probe <kind>', help: 'command | http | file | github', required: true },
+          {
+            flag: '--target <text>',
+            help: 'the command line, the URL, the path in the lead folder, or owner/repo[#n]',
+            required: true,
+          },
+          { flag: '--every <seconds>', help: 'seconds between checks (30 to 2592000)', required: true },
+          { flag: '--timeout <seconds>', help: 'a probe is killed after this long (default 30, at most the interval)' },
+          {
+            flag: '--until <instant>',
+            help: 'stop after this time (an ISO instant); without it the watch runs until stopped',
+          },
+          { flag: '--wake <ferret>', help: 'the ferret that hears it: a name or an id', required: true },
+          {
+            flag: '--rule <rule>',
+            help: 'exit-nonzero | above:N | below:N | contains:TEXT | icontains:TEXT | not-contains:TEXT | inot-contains:TEXT | changed (repeatable)',
+          },
+          { flag: '--api', help: 'ask the decision API when the rules leave a doubt' },
+          { flag: '--model', help: 'ask the cheap model when the rules leave a doubt' },
+          { flag: '--json', help: 'print the protocol payload' },
+        ],
+      }),
+      verb('watch stop', {
+        summary: 'stop a watch (the owner, the ferret that started it, or the lead it wakes)',
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [{ flag: '--json', help: 'print the protocol payload' }],
+      }),
+      verb('watch show', {
+        summary: 'a watch: its probe, rules, quiet count, last checks and the digest to approve',
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [{ flag: '--json', help: 'print the protocol payload' }],
+      }),
+      verb('watch approve', {
+        summary: "approve exactly the spec you read (the owner's): until then a ferret's watch never runs",
+        args: [{ name: 'task', help: 'the task, for example F12' }],
+        options: [
+          { flag: '--digest <hex>', help: 'the digest `fy watch show` printed', required: true },
+          { flag: '--json', help: 'print the protocol payload' },
         ],
       }),
     ],
@@ -307,8 +524,21 @@ export default definePlugin({
 
   data: {
     state: [LOOPS_STORE],
-    config: [LOOPS_CONFIG, LOOP_PROJECTS_CONFIG, LOOP_CEILING_CONFIG],
+    config: [LOOPS_CONFIG, LOOP_PROJECTS_CONFIG, LOOP_CEILING_CONFIG, WATCH_CONFIG],
   },
 
   workers: ['loops-db'],
+
+  /**
+   * E10: `git rev-parse HEAD` (sealed, read only) and `sh -c` for a spec's APPROVED check commands, started as the lead inside its
+   * limits. E12: `sh` runs a command probe's text and `curl` an http probe, ONLY for an owner-approved watch, as the lead, in its
+   * limits slice and with the kernel's sealed environment (see daemon/lib/watch/probes.ts). `env`, `systemd-run`, `ionice`,
+   * `taskpolicy` and `nice` are what Terminals' Placement wraps a child in (docs/ferret-limits.md).
+   */
+  permissions: {
+    spawn: ['git', 'sh', 'curl', 'env', 'systemd-run', 'ionice', 'taskpolicy', 'nice'],
+    network: [],
+    secrets: [],
+    roots: ['work'],
+  },
 });

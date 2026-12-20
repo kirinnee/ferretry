@@ -74,6 +74,6 @@ export async function launchDaemon(ports: LaunchPorts): Promise<LaunchResult> {
     ? { started: true, baseUrl: last.baseUrl }
     : {
         started: false,
-        why: `started ${DAEMON_BINARY}, but it is not answering at ${last.baseUrl} (${last.why}); see its log under the home's logs/`,
+        why: `started ${DAEMON_BINARY}, but nothing answered for ${last.baseUrl}: ${last.why}; see its log under the home's logs/`,
       };
 }

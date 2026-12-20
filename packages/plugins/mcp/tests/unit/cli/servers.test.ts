@@ -46,7 +46,13 @@ const INVENTORY: McpInventory = {
       id: 'id-linear-p',
       name: 'linear',
       runtimes: [{ runtime: 'claude-work', approval: 'approved' }],
-      connection: { component: 'linear..abc', state: 'signed-in', renewable: true, secrets: [] } as never,
+      connection: {
+        component: 'linear..abc',
+        state: 'signed-in',
+        renewable: true,
+        origin: { kind: 'repo', name: 'app' },
+        secrets: [],
+      } as never,
     }),
     server({
       id: 'id-search',
@@ -253,5 +259,15 @@ describe('the mcp cli half', () => {
     const { verbs, err } = built();
     should(await verbs['mcp check']?.({ args: [], options: {} })).equal(2);
     should(err.join('')).containEql('name the server to check');
+  });
+});
+
+describe('fy mcp ls on a harness with no family', () => {
+  it('should name the harness after the server, as it does Codex', () => {
+    const inventory = {
+      servers: [server({ id: 'id-aws', name: 'aws', scope: 'user', harness: 'opencode', runtimes: [] })],
+      problems: [],
+    };
+    should(renderMcpInventory(inventory as never)).containEql('aws (opencode)');
   });
 });

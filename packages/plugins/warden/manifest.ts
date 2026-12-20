@@ -6,7 +6,7 @@ import { TerminalsPort } from '@ferretry/plugin-terminals/contract';
 import { VoicePort } from '@ferretry/plugin-voice/contract';
 import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { ACTIONS_ROW_SLOT, FerretChanged, FerretsPort } from '@ferretry/core-ferrets/contract';
+import { ACTIONS_ROW_SLOT, FerretChanged, FerretSignal, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GatePort } from '@ferretry/core-gate/contract';
 import { AccountsPort, LoginsPort, UsagePort } from './contract/others.ts';
 import {
@@ -19,8 +19,10 @@ import {
   WardenConfigChanged,
   WardenFlagged,
   WardenPort,
+  DecisionPort,
   WARDEN_CONFIG,
   WARDEN_DIALOG_FRAMES,
+  WARDEN_EPISODE_KEY,
   WARDEN_DIALOG_RULES,
   WardenDialogRulesClaude,
   WardenDialogRulesCodex,
@@ -82,7 +84,7 @@ export default definePlugin({
     voice: VoicePort,
     gate: GatePort,
   },
-  provides: { warden: WardenPort },
+  provides: { warden: WardenPort, decisions: DecisionPort },
 
   actions: {
     routes: [
@@ -228,6 +230,8 @@ export default definePlugin({
       panel('daemon.status', { id: 'warden-verdicts', order: 61 }),
       // Ferrets' own pages: the Warden's word about a ferret in its Info, and its row in the Actions ▾ menu.
       panel('ferret.side', { id: 'ferret-warden', order: 30 }),
+      // Why a ferret is stopped, or the stuck-ladder step it is on, beside Ferrets' own status (order 20).
+      panel('ferret.toolbar', { id: 'ferret-why', order: 21 }),
       panel(ACTIONS_ROW_SLOT, { id: 'ask-warden-row', order: 90 }),
       // The first-run step's body (the setup flow offers this slot): one simple page, not the Settings tab.
       panel('onboarding.step', { id: 'onboarding-step', order: 60 }),
@@ -236,19 +240,26 @@ export default definePlugin({
   },
 
   data: {
-    state: [WARDEN_STATE, WARDEN_REPORTS, WARDEN_JEV_CHECKS, WARDEN_REMEMBERED, WARDEN_DIALOG_FRAMES],
+    state: [
+      WARDEN_STATE,
+      WARDEN_REPORTS,
+      WARDEN_JEV_CHECKS,
+      WARDEN_REMEMBERED,
+      WARDEN_DIALOG_FRAMES,
+      WARDEN_EPISODE_KEY,
+    ],
     config: [WARDEN_CONFIG, WARDEN_DIALOG_RULES],
     readModels: ['flags', 'verdicts', 'agenda', 'config'],
     publishes: [WardenFlagged, WardenActed, WardenConfigChanged],
   },
 
   // A screen a person taught Ferretry is a screen of their work: its frame is owner-only and pinned by identity.
-  privacy: { private: ['dialog-frames'] },
+  privacy: { private: ['dialog-frames', 'episode-key.json'] },
 
   // The built-in dialog rules are the harness plugins' (`warden.dialog-rules.<harness>`): each takes its hook, this plugin
   // OFFERS them and reads what is provided (the Runtimes' component sources are the same shape).
   hooks: {
-    takes: [{ hook: FerretChanged }, { hook: TurnEnded }],
+    takes: [{ hook: FerretChanged }, { hook: FerretSignal }, { hook: TurnEnded }],
     offers: [{ hook: WardenDialogRulesClaude }, { hook: WardenDialogRulesCodex }],
   },
 

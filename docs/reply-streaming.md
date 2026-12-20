@@ -7,29 +7,162 @@ Owner order, 2026-12-17: "those that can stream, should stream".
 
 ## Where the words come from
 
-| Harness                     | Source                                                                      | Why                                                                    |
-| --------------------------- | --------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
-| ACP (Ferretry harness, dsh) | the agent's own message chunks, held in memory until the message ends       | native, every chunk                                                    |
-| Copilot                     | the `assistant.message_delta` pieces in its `events.jsonl`                  | native, in the file it already writes                                  |
-| Claude Code, Codex          | the harness's own reply as its TUI paints it in the pane (a **pane draft**) | their transcript files get a message only when it is finished          |
-| Antigravity, Kiro           | none                                                                        | Ferretry reads no transcript for them yet, so there is nothing to grow |
+| Harness                     | Source                                                                                                                                                | Why                                                                                                                                                                                                                    |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ACP (Ferretry harness, dsh) | the agent's own message chunks, held in memory until the message ends                                                                                 | native, every chunk                                                                                                                                                                                                    |
+| Antigravity                 | the ACP chunks of `agy acp`, using the host login linked in place; `channel: typed` keeps the pane with no draft                                      | agy streams over ACP (agy 1.5.32: 10 chunks about 0.12 s apart on a 15-line reply); the private-HOME host-link path completed a live authenticated turn                                                                |
+| Kiro                        | **opt-in:** ACP chunks when the ferret was created with `acp: true` (`harness-kiro.yaml`); **none by default**                                        | the default run is a pane whose conversation Ferretry cannot read. The ACP route streams (kiro-cli 3.11.1: 9 chunks about 0.25 s apart on a 15-line reply)                                                             |
+| Copilot                     | **ACP chunks** (`copilot --acp`) when its runtime says `channel: protocol`; **by default** the `assistant.message_delta` pieces in its `events.jsonl` | the ACP route streams every delta (575 chunks over 14.8 s, first at 0.06 s, measured), but its GitHub sign-in has never run live, so it is opt-in; the pane route writes the same deltas to the file it already writes |
+| Claude Code, Codex (Normal) | the harness's own reply as its TUI paints it in the pane (a **pane draft**)                                                                           | their transcript files get a message only when it is finished                                                                                                                                                          |
 
 Measured 2026-12-17 with a fake model streaming ~3.7k characters over ~15 s: the Claude Code TUI painted text 0.42 s after
 Enter and repainted about every 0.55 s; Codex painted at 0.32 s and repainted about every 0.1 s; both transcript files got
 the reply only at ~15 s. Running either harness in a structured streaming mode was rejected: it gives up the interactive
 pane, approvals and the queue.
 
+A pane draft is a masked capture of the ferret's pane (`Runner.replyPane`: the screen and at most 400 lines of scrollback,
+held 150 ms so any number of readers cost one capture), read by the harness's own pure parser: the last assistant block after
+the last user prompt, never a tool call, with the TUI's hard wraps re-joined where it had to wrap. Anything that is not the
+assistant's words is skipped: Claude's tool headings (also wrapped ones and a collapsed or live group's
+`(ctrl+o to expand)` row) and status rows; Codex's work cells (a `└` or `│` row, a diff row, an `(+N -M)` edit heading),
+an approval overlay (`Would you like to …`, or a choice open in the composer) and the `Worked for` row that ends a turn,
+indented or ruled. It is offered only while the turn runs. It is `covered`, and so not offered, once the transcript's newest
+assistant text opens with the draft's first 60 letters and digits (a draft shorter than 60 is covered only when it equals
+that whole text, so a new short block that merely starts like the landed one is still drafted). Its id is the turn's start
+plus how many assistant messages the transcript already holds, so the next block is a new draft. When the turn is not
+known (no proved transcript, or its start is outside the tail read) there is no id and no way to tell a landed block from a
+new one, so **no draft is offered** and the reply lands as it did before.
+
 A pane draft is the TUI's rendering, not the model's markdown: hard wraps are re-joined and formatting marks may be gone.
 It is only ever shown until the real message replaces it.
+
+### Antigravity and Kiro
+
+**Antigravity** is chosen once per ferret, from its runtime. A runtime file's `channel` key (`default`, `typed`, `protocol`) is resolved
+by the one resolver (`resolveChannel`) when a NEW ferret is created: `protocol` is the ACP runner (`agy acp`, no pane), anything else
+a pane. The answer is the ferret's own `runner` in its record, and every later launch, resume, message, draft and transcript read
+follows that record, never the live setting: a ferret that started as a pane stays one, and a ferret created on ACP keeps its
+runner whatever its runtime says later. An old `acp:` line in `harness-antigravity.yaml` is dropped when the file is read, with no
+conversion. The one exception is Stop, which Ferrets reads as a property of the harness with no ferret to ask: Antigravity names it
+for every ferret, so an ACP ferret keeps its Stop (`session/cancel`) and a default pane ferret gets Escape while its pane shows work.
+Measured live (agy 1.5.32, 2026-12-18): Escape cancels a turn in the pane (`Interrupted · What should Antigravity CLI do instead?`,
+back to the idle `>` prompt).
+
+**Measured on agy 1.5.32** (host login, 2026-12-17; one sample each, not a benchmark): `initialize` 0.2 s, `session/new` 1.1 s. A one-word
+reply came as 1 chunk (first text 2.4 s after `session/prompt`), a 12-line count as 2 chunks 0.02 s apart, and a 15-line reply as
+**10 chunks about 0.12 s apart**, mid-sentence, after 5.4 s of thinking (answered at 7.6 s). So **agy streams over ACP**, which is the
+fact the harness declares (`HarnessFacts.protocol`: `acp`, streams, a pane to fall back to).
+
+**ACP is now offered by default.** The real kernel credential path was proved in a private HOME: the token linked to the host,
+an empty unified-session marker, ACP initialization, a new session and one authenticated `OK` turn; the token stayed a symlink.
+Logins mints fresh opaque capabilities for each creation and revive. The kernel links the host token and, when present,
+the owner's existing onboarding record in place, never copying either or generating consent. A missing host token refuses
+launch with one sign-in sentence; unshareable files fail closed. `channel: typed` keeps the normal pane route.
+The current daemon wiring assumes Live replies is on because it has no switch-read hook yet; explicit `typed` remains effective.
+
+**Kiro** has an ACP mode (`kiro-cli acp`, documented at kiro.dev/docs/cli/acp, streaming `agent_message_chunk`, `session/load`,
+`session/set_config_option` for `model` and `effortLevel`). It is **untested live**: only run against fixtures (no Kiro is installed
+on the machine it was built on), the runner's launch guard cannot pass `--agent-engine=v3` or `--workspace-trust` (so the engine comes
+from a `acp.agentEngine` setting and the folder is trusted, Kiro's documented ACP default), and the documented flags post-date the
+pinned 3.8.1. Without the opt-in Kiro stays a pane with no readable conversation, so it cannot stream; a pane draft for it would
+need a working Kiro TUI to fixture, which is out of scope.
+
+**OpenCode** (`opencode acp`, OpenCode 2.4.5) **streams: measured** against a fake OpenAI-compatible endpoint (a 3445-character reply as 138 chunks
+over 14.9 s, the first at 0.18 s), so it declares that as `HarnessFacts.protocol` (`streams: true`, with its pane to fall back to) and **the route
+is its runtime's `channel`**. **Its default stays Normal for now:** only an explicit `channel: protocol` runs `opencode acp`; a runtime left on `default` keeps the pane even
+with Live replies on, because Settings › Runtimes cannot yet switch a runtime of a harness other than Claude Code or Codex back to Normal, so a live
+default would have no off switch in the app (one line, `OPENCODE_DEFAULT_IS_LIVE`, flips it once that write works). **Declared GAP:** until then the
+Replies control reads `default` as Live for OpenCode while the route is the pane. A NEW ferret whose runtime resolves to the protocol
+is created on the ACP runner, which runs `<opencode> acp` through the same wrapper, private home and child environment as the pane (the login's
+environment, a BYOK key included, reaches it the same way and is never copied or printed); a `typed` runtime keeps today's pane, argv unchanged.
+The choice is the record's own `runner`: a ferret never changes route when its runtime's channel changes later. The route is read from the runtime's own `channel` key through Runtimes' cached narrow `channel(id)` read (no catalog build, no credentials or tool discovery) and
+`resolveChannel`, so it never depends on how loaded the machine is; a read that fails throws and Ferrets stamps the pane and says why. Over ACP the transcript and
+usage are the runner's own `acp-v1` record and the reply draft is the runner's; a pane ferret keeps the session-export reader and has no draft.
+**Declared GAP, folder trust (owner rule A703, W1d gate):** OpenCode has no folder-trust step and runs with its cwd = the work folder. It merges a project
+`opencode.json(c)` up to the git root and the project's `.opencode/` (agents, commands and plugins, which are JS/TS it executes), and the wrapper does not
+disable project config. This is the same exposure as the pane, now also on the ACP route, and OpenCode is not yet in the W1d gate table, so nothing gates it.
+**Declared GAP:** after a daemon restart an ACP ferret with no ACP record yet reads the pane's session export, and right after a start `port.session()` can still be empty, so
+that start records no `harnessConversation`. **Declared GAP:** an ACP OpenCode ferret has no Stop yet (a harness names Stop for every ferret, and OpenCode's pane has none today, so naming
+one would change the pane); OpenCode's ACP `session/resume` was not run live here.
+
+## Live or Normal, per runtime
+
+**A runtime's `channel` says whether its ferrets are talked to over the harness's own streaming protocol (Live) or by typing into the pane (Normal).** It is one key in `config/runtimes/<name>.yaml`: `default` (left out), `typed` or `protocol`. The Replies control on Settings › Runtimes › the runtime writes it (`fy runtime set <name> --channel <way>` does the same).
+
+Only a protocol that was **measured to stream** is ever offered. A harness declares that as data (`HarnessFacts.protocol`: kind, `streams`, `typedRoute`, one evidence line); `resolveChannel` (`packages/plugins/runtimes/contract/channel.ts`) is the one place that decides:
+
+| Asked      | The harness's protocol             | Live replies | Runs on                                                                                           |
+| ---------- | ---------------------------------- | ------------ | ------------------------------------------------------------------------------------------------- |
+| `typed`    | has a normal route                 | any          | typed                                                                                             |
+| `default`  | streams, has a normal route        | on           | protocol (typed when the harness says `defaultsTyped` or `defaultChannel: typed`: Copilot, Codex) |
+| `default`  | streams, has a normal route        | off          | typed (nothing would stream)                                                                      |
+| `protocol` | streams, has a normal route        | any          | protocol (an explicit ask beats the global switch)                                                |
+| any        | none, or does not stream           | any          | typed; the reason is said when `protocol` was asked                                               |
+| any        | the protocol is its **only** route | any          | protocol, never typed                                                                             |
+
+| Harness          | Protocol              | Streams (measured 2026-12-17)                                                                                       | Control shown                                                    |
+| ---------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| Codex            | app-server            | yes: 628 deltas over 16.6 s, first at 126 ms                                                                        | Normal (default) / Live (explicit opt-in)                        |
+| Claude Code      | none                  | n/a                                                                                                                 | one line: shows live text from its screen, nothing to switch     |
+| Ferretry harness | ACP, the only route   | yes: 139 chunks over 14.7 s                                                                                         | one line: replies always stream live                             |
+| dsh              | ACP, the only route   | **no**: one chunk, the whole reply at the end                                                                       | one line: sends its reply when it is finished                    |
+| OpenCode         | ACP                   | yes: 138 chunks over 14.9 s, first at 0.18 s                                                                        | Live / Normal (the default stays Normal for now)                 |
+| Antigravity      | ACP (`agy acp`)       | yes (agy 1.5.32): 10 chunks about 0.12 s apart on a 15-line reply; authenticated private-HOME host-link path proved | Live (default) / Normal                                          |
+| Copilot          | ACP (`copilot --acp`) | yes: 575 chunks over 14.8 s, first at 0.06 s, GitHub Copilot CLI 1.0.121 on a fake BYOK endpoint                    | Live / Normal (default): Normal until a person picks Live        |
+| Kiro             | none declared yet     | not declared                                                                                                        | one line: has no live route in Ferretry yet, so it runs normally |
+
+A harness with nothing to switch shows **one plain line and no choice, never a disabled Live**. Codex currently defaults to Normal even with Live replies on: its protocol is offered but stays opt-in until P6 connects production drafts. An explicit `protocol` stays chosen. Switching to `protocol` is not a loosening: same login, same spend, same approvals.
+
+**Copilot** is the first harness whose launch reads it, and **its default stays Normal (the pane)**: the ACP route's GitHub sign-in has never run live (only a fake bring-your-own-provider endpoint did), so Copilot declares `defaultsTyped` and only an explicit `channel: protocol` runs `copilot --acp`. On a `default` Copilot runtime, with Live replies on, a NEW ferret still runs the pane with argv byte-identical to before. A NEW ferret on a runtime whose channel is `protocol` is stamped with the ACP runner (`Harness.runnerFor`, asked once at creation; it reads only that runtime file's `channel` and Live replies, never the whole catalog) and runs `copilot --acp` over stdio with no pane — the same wrapper, private home, login environment and safety flags as the pane. A ferret keeps the runner its record names, so changing the channel later never moves one. Its transcript, usage and reply drafts come from the ACP runner; a pane ferret keeps reading `events.jsonl`. **The Replies control writes the key** for Copilot and for every harness that declares a protocol with a normal route (OpenCode included once it does): the write edits only the `channel` key and keeps the file's comments. A harness with no protocol, or whose protocol is its only route, still has no control and a write is refused. Not yet measured: a real GitHub sign-in over ACP.
+
+**Declared GAP (folder trust, owner rule A703, W1d gate):** `copilot --acp` showed **no folder-trust dialog**, so the ACP route effectively trusts the work folder and loads that folder's own instructions, hooks and agents (`.github/…`) with no prompt; after PR #3524 both routes trust it. Copilot is **not yet in the W1d gate table** (docs/harness-dialogs.md), so nothing proves a person agreed to that trust. This is why the ACP route is opt-in and not the default.
+
+**The production daemon does not construct the Codex app-server link yet.** P6 connects it and supplies reply drafts; P7 adds protocol send/stop. Only an explicit `channel: protocol` uses the app-server launch; `default` stays typed until P6.
+
+**Built, and what is not.** The resolver, the control and the Codex **launch** are built: a Codex ferret reads its runtime's resolved channel at every start, resume and revive and runs the route below (**The Codex route**). Not built yet: reply drafts from the app-server's deltas (a Live Codex ferret still shows the pane draft), and sending and stopping a turn over the protocol (they still use `codex queue` and Escape). Copilot's ACP runner is built (above); Antigravity picks its runner from its runtime's channel (above); the Kiro ACP runner choice is a later change, and Live replies reads as on until the streaming plugin provides it to Runtimes. A Codex ferret follows its runtime's channel at every launch; an ACP harness at creation only.
+
+## The Codex route
+
+**A Live Codex ferret runs one `codex app-server` in its own pane, and its TUI joins it with `--remote`.** The link adapter can join as a second client (as the SIT does); production wiring waits for P6/P7.
+
+```text
+pane (supervisor, tmux)                     daemon (P6/P7)
+  sh -c  ──forks──▶ codex app-server  ◀──── codex app-server proxy --sock <home>/fy/app.sock
+         ──forks──▶ codex --remote unix://<home>/fy/app.sock   (the TUI)
+```
+
+- **One app-server per ferret**, started by the pane's own shell with `--listen unix://<ferret CODEX_HOME>/fy/app.sock` (folder `fy/`, mode 0700; its log is `fy/app-server.log`, never the pane). The shell supervises both children. On exit or HUP it sends TERM, waits at most one second, then sends KILL and reaps them. The pane-death SIT starts a slow turn before killing the pane.
+- **One launch builder.** The TUI argv is the same `buildCodexLaunchArgv` every Codex launch uses, with `--remote unix://…` after the `resume <id>` pair. The server gets that argv's `-c` overrides and nothing else of it, so the model settings, permission, project trust, MCP servers and the `ferretry` tools server (`-c mcp_servers.ferretry…`) are the TUI's, from one place. Each value in the pane's script is quoted for `sh` one by one; nothing is spliced.
+- **Bounded wait.** The shell looks for the socket every 0.1 s for at most 10 s. A server that dies, or never opens it, ends the pane with one sentence and the last lines of its log, and the launch is refused. An existing socket is probed with the Codex proxy first. A successful or timed-out connection refuses the launch; only a failed connection permits removing the stale socket.
+- **A typed runtime is untouched**: its argv is byte-identical to a launch that was never told a channel (a golden test), and the launch record names the channel it ran on (`channel` in `CODEX_LAUNCH_SETTINGS`, not a fingerprinted section).
+- **The thread's identity moves to the server.** A TUI joined to a server refuses `--add-dir` ("is not supported with --remote") and any `sandbox_workspace_write.writable_roots` of its own, so the correlation root (`<home>/codex-correlation/unreachable`) is given to the SERVER as `-c sandbox_workspace_write.writable_roots=[…]`. The thread it starts writes it into `session_meta.runtime_workspace_roots`, exactly as `--add-dir` did, in a sandbox that grants nothing too (measured). The effective configured roots (settings document, then command-line overrides) and settings `--add-dir` paths are merged with the correlation root on the server. Workspace flags are removed from the remote TUI. Both attached `-cKEY=value` and separate `-c KEY=value` overrides reach the server.
+- **The link tells a gone server from a quiet one.** The `proxy` child does **not** close its output when the server behind it is killed (measured), so the link pings every 5 s and drops a connection that heard nothing for two intervals; it then reconnects with a gap marker and a fresh snapshot.
+- **Approvals stay on the TUI**: the link never answers a server request.
+- **Remote resume takes permissions from the server.** Codex 0.174 refuses permission overrides on `resume --remote`, so the resumed TUI omits the approval/sandbox switches and their `-c` overrides; the server keeps them. A normal typed resume keeps its original argv.
+
+Measured on the pinned codex-cli 0.174.0, a fake model, a private tmux server, `tests/realworld/protocol-launch.test.ts`:
+
+| #   | Question                                                        | Result                                                                                                                                                                                                                                                                                                                                                           |
+| --- | --------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| M10 | Does `codex queue` still land for a `--remote` TUI?             | **Yes.** `Queued message … for thread …`; the turn ran, 160 `item/agentMessage/delta` reached the link, the reply is in the rollout.                                                                                                                                                                                                                             |
+| M11 | Does Escape in the `--remote` TUI interrupt the shared turn?    | **Yes.** The link saw `turn/completed` with status `interrupted`.                                                                                                                                                                                                                                                                                                |
+| M12 | The app-server dies (SIGKILL) while the TUI lives               | The link reconnects on the same socket. TUI recovery varied: a prompt ran after restart in one run, but a repeat submitted no prompt within 8 s. Automatic TUI recovery is not guaranteed; relaunch may be needed. **A turn cut by server death was not measured**: the restart checks killed an idle server. Escape interruption was measured separately (M11). |
+| M13 | Do the TUI's flags reach the thread?                            | `--model`, `--ask-for-approval`, `--sandbox` and `-c` are accepted; the rollout's `turn_context` shows the model, `effort: low`, `approval_policy: never` and the danger-full-access sandbox. `--add-dir` and `writable_roots` are **refused** over `--remote` (see above), so the server declares them.                                                         |
+| —   | A managed `app-server-daemon/` folder beside the pane's server? | **None** under the home after a run.                                                                                                                                                                                                                                                                                                                             |
+| —   | Pane killed                                                     | Supervisor, TUI and server before; the SIT kills the pane **mid-turn** and requires **0** matching processes after.                                                                                                                                                                                                                                              |
+| M16 | macOS: socket path, `sh` launcher, proxy                        | **Not measured** (this host is Linux).                                                                                                                                                                                                                                                                                                                           |
+
+A box whose sandbox cannot make user namespaces (bubblewrap) cannot start the app-server in `workspace-write` (it exits with Codex's own sentence, now shown in the pane); that is the same sandbox a typed TUI needs.
 
 ## The wire
 
 `GET /v1/events?sessionId=<id>&draft=1` adds `draft` frames to a session's own stream
 (`SessionReplyDraftSchema`, `packages/core/ferrets/contract/view/session-live.ts`):
 
-- `{ kind: 'draft', draft: { sessionId, id, at, from, text } }` — from character `from` on, the draft is `text`. The
+- `{ kind: 'draft', draft: { sessionId, id, turn?, at, from, text } }` — from character `from` on, the draft is `text`. The
   first frame a socket gets for an `id` has `from: 0`. A reader applies it with `applyDraftPiece`; a piece past what it
-  holds means it missed one, and it waits for the next `from: 0`.
+  holds means it missed one, and it waits for the next `from: 0`. `turn` (optional) names the turn the block belongs to: every
+  block of one turn shares it and a new turn has a new one (Claude Code and Codex send it; a harness that cannot tell omits it).
 - `{ kind: 'draft', draft: { sessionId, id, at, end: true } }` — that draft is over.
 
 A draft frame is not a journal event: nothing is stored and nothing replays. At most one burst of frames per 150 ms per
@@ -48,7 +181,10 @@ socket. Characters are UTF-16 code units (JavaScript `length`) everywhere:
   device that may read the chat learns nothing it would not read there.
 
 A harness offers drafts through the optional `Harness.replyDraft(ferret, signal)`: the whole draft so far and a stable id,
-asked only while a `?draft=1` reader watches a working turn.
+asked only while a `?draft=1` reader watches a working turn. An ACP source holds back its own runner-only secret values
+(an MCP server's env and headers, which the daemon's redaction does not know): a trailing run that may be the start of one is
+cut from the draft until the value is whole and masked, while the daemon's hold-back covers the vault's values. Its id names
+the agent's life as well as the block, so the first reply after a restart or resume is a new id.
 
 ## The chat
 
@@ -56,9 +192,23 @@ The app applies pieces where the socket is (one held text per draft id) and hand
 reads it, so a reader that joins mid-draft never needs a `from: 0` of its own.
 
 The draft is drawn as the last assistant message until the transcript holds a message that **covers** it: an assistant
-message after the turn's last user message whose text, reduced to lowercase letters and digits, starts with the draft's
-first 60 such characters. The draft goes in the same render the real message appears, so there is no duplicate, no
-flicker and nothing lost. A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
+message after the turn's last user message (or a send of theirs still landing) that the chat did NOT already hold when it first
+held the draft, that no other draft covered, and whose text, reduced to lowercase letters and digits, starts with the draft's
+first 60 such characters (a draft with fewer than 60 is covered only by a message that reduces to exactly the same text). The draft
+goes in the same render the real message appears, so there is no duplicate, no
+flicker and nothing lost.
+
+**A held spoken turn and a draft.** A spoken send the harness holds (native inline, native file, revive, or Ferretry's own
+queue) trails the conversation until the harness takes it up. Only a draft of a turn AFTER the one the send was held in proves that, and only for a send still
+travelling (sending or queued): the next block of the SAME turn, and a draft after a settled (cancelled or timed-out) note, take
+nothing up. The chat remembers the turn a send was held in when it first sees the send pending, and only when it has seen a
+draft of the current turn (no later user message since). When it has not (a turn that opens with a tool and has written no text
+yet, or a reload in the middle of a turn) that turn is UNKNOWN and no draft takes the send up: it trails until delivery evidence
+or the echo. The same holds when the person's own direct message (one the harness does not hold) is still travelling and not yet echoed:
+it already opens a new turn the chat cannot see, so a send held after it has an UNKNOWN held-in turn too. "Has a user message arrived since" is judged on the rows as DRAWN (the person's own delivered send wears its echo as `send:<id>`), because the remembered draft's row ids are drawn ids. A draft that names no turn keeps the older rule: any new draft takes the oldest held send up. The anchor is chosen
+once, kept in draw memory and persisted on this device until the echo lands.
+
+A draft that ended and is never covered (an interrupted turn) goes 10 s after its end or when the
 next user message appears.
 
 ## Voice
@@ -70,7 +220,47 @@ again. The unclosed answer is said once at turn end, as before (`docs/voice/repl
 The machine-side tail speaker (`startTailSpeak`) is still not connected: it needs a tail host that does not exist yet.
 While the chat is open, the phone path above speaks the draft.
 
+## The switch
+
+Live replies is a plugin: **`streaming`, shown as "Live replies", on by default** (a plugin is on unless
+`config/plugins.yaml` says off). It owns the policy over a draft: masking before cutting, the cap and one shared ask per
+ferret. Ferrets owns the rest: the `?draft=1` flag, the sampler, the per-socket diff and the read of the harness.
+
+- **Where to switch it.** `fy plugin off streaming` / `fy plugin on streaming`, or the line `streaming: off` under
+  `plugins:` in `config/plugins.yaml` (person-only; turning it on again is held for the owner, like any plugin). The daemon
+  picks its plugins at boot, so the change takes a restart (`fy plugin` does it). In the app, Settings › General ›
+  Plugins has the Live replies row: the page says "Restart to apply" and offers Restart now
+  (`docs/design/plugin-system.md` §4.4).
+- **Off is today's behaviour exactly.** Ferrets offers the hook `ferrets.reply-drafts` and the plugin fills it; with no
+  provider a `?draft=1` stream starts no sampler and sends no `draft` frame, and no harness's `replyDraft` is ever
+  called, so no pane is captured for a draft. A reply appears when the transcript has it.
+- **A runtime's own switch** (Settings › Runtimes › the runtime › Replies, or `channel:` in its file) decides Live or Normal for that runtime's Codex ferrets at their next launch. The global switch only moves what `default` means.
+- **Voice follows the switch.** Voice speaks a draft's closed lines early only because the draft row exists; with no
+  draft row the voice reader sees only the transcript's message, as before.
+
+## Mask before you cut
+
+The plugin masks the whole draft with the daemon's redaction, then holds back the trailing characters that could be the
+start of a secret value (`RedactionScope.heldBack`, the Vault's: the last 11 characters, and more when the matcher's
+anchor sees a longer prefix of a value). A prefix shorter than 12 characters cannot be recognised without a hash of it, so
+a draft never shows its last 11 characters until more text arrives; the final message carries them, masked. A redaction
+that cannot say what to hold back sends no draft.
+
+## One ask per ferret
+
+The plugin shares one harness ask per ferret across every reader (within 150 ms). That ask runs under its **own** abort signal,
+handed to `Harness.replyDraft` through `read(signal)`: it is aborted when it is given up (still unanswered after 5 s, so a
+hung pane capture never stacks a second ask behind it) and when no reader still waits on it. One reader's socket closing only
+ends that reader's wait. A ferret nobody has asked about for 60 s is forgotten, so the table follows the ferrets being read.
+
 ## Status
 
-Built: the wire contract and the `Harness.replyDraft` member. In flight under &F10067: the daemon's `draft` frames, the
-ACP, Copilot and pane sources, the chat's draft row and Voice's `speechId`. Each piece corrects this line when it lands.
+Built: the wire contract, the `Harness.replyDraft` member, the daemon's `draft` frames (`?draft=1`, sampled every 150 ms
+while a turn works, diffed per socket, split into frames of at most 8 000 characters, `end` once per id), the Live
+replies plugin with its switch, the ACP drafts (`AcpApi.draft`, served by the Ferretry harness and dsh;
+Antigravity only for a ferret created on the ACP runner, Kiro only with `acp: true`), the pane
+drafts for Claude Code and Codex (the runner's `replyPane` capture, one pure parser per harness, `replyDraft` in both
+harnesses), the Copilot source (it tail-reads the last 256 KiB of the proved `events.jsonl`, skipped when the file has
+not moved, and drafts nothing when a block began before that window), the chat's draft row, the `covered` rule and
+`speechId` on the covering message (Conversation `app/chat/reply-draft.ts`), and Voice keying every row by
+`speechId ?? id` (reader and reply picker), and the Codex protocol launch (the app-server in the pane, the TUI joined with `--remote`, the daemon's link beside it, read at every launch from the runtime's channel). Not built: drafts from the app-server's deltas, and send and stop over the protocol. Each piece corrects this line when it lands.

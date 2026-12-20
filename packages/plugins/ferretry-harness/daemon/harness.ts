@@ -209,6 +209,10 @@ export function ferretryHarness(deps: HarnessDeps): Harness {
       if ((await port.session(ferret)) === undefined) return { kind: 'unresolved' };
       return { kind: 'read', records: transcriptTail(await records(ferret)).slice(-Math.max(0, Math.floor(limit))) };
     },
+    // The reply the agent is writing now, straight from the ACP runner's memory (reply streaming).
+    async replyDraft(ferret) {
+      return acp()?.draft(ferret);
+    },
     transcript: {
       async read(ferret, after, limit) {
         const entries = await entriesOf(ferret);

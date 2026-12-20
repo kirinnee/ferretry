@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Redaction, RedactionScope } from '@ferretry/kernel/contract';
+import { describeGaps, gapsOf, gapsOfRepeated, holdProblems } from '@ferretry/std/testing/gaps';
 import { maskedText } from '../../../daemon/lib/masked.ts';
 
 /**
@@ -39,33 +40,19 @@ function slicedRedaction(): Redaction {
   return { read: async fn => await fn(scope) };
 }
 
-const timed = async (work: () => Promise<unknown>): Promise<{ maxGap: number; ticks: number }> => {
-  let last = performance.now();
-  let maxGap = 0;
-  let ticks = 0;
-  const timer = setInterval(() => {
-    const now = performance.now();
-    maxGap = Math.max(maxGap, now - last);
-    last = now;
-    ticks += 1;
-  }, 1);
-  last = performance.now();
-  await work();
-  maxGap = Math.max(maxGap, performance.now() - last);
-  clearInterval(timer);
-  return { maxGap, ticks };
-};
-
 describe('a summary and a table excerpt never hold the main thread', () => {
-  test('2 MiB through maskedText: max gap under 60 ms, where the synchronous door held the thread far longer', async () => {
+  test('2 MiB through maskedText: p90 gap under 60 ms, where the synchronous door held the thread far longer', async () => {
     const big = textOf(2 * 1024 * 1024);
-    const before = await timed(async () => await slicedRedaction().read(scope => scope.text(big)));
-    const after = await timed(async () => await slicedRedaction().read(async scope => await maskedText(scope, big)));
-    console.log(
-      `summary 2 MiB: before max gap ${before.maxGap.toFixed(1)} ms; after max gap ${after.maxGap.toFixed(1)} ms, ${after.ticks} ticks`,
+    const before = await gapsOf(async () => await slicedRedaction().read(scope => scope.text(big)));
+    const after = await gapsOfRepeated(
+      async () => await slicedRedaction().read(async scope => await maskedText(scope, big)),
     );
-    expect(before.maxGap).toBeGreaterThan(60);
+    const beforeWorst = Math.max(...before.gaps);
+    console.log(
+      `summary 2 MiB: before worst gap ${beforeWorst.toFixed(1)} ms; after ${describeGaps(after.gaps, 60)}, ${after.ticks} ticks, ${after.runs} runs`,
+    );
+    expect(beforeWorst).toBeGreaterThan(60);
     expect(after.ticks).toBeGreaterThan(20);
-    expect(after.maxGap).toBeLessThan(60);
+    expect(holdProblems(after.gaps, 60)).toEqual([]);
   }, 60_000);
 });

@@ -25,7 +25,13 @@ export interface SessionView {
   readonly generation: number;
   /** Message or thought chunks not yet committed: one record per message, written when the message ends. */
   readonly merging:
-    | { readonly kind: 'assistant' | 'thought'; readonly text: string; readonly seq: number | undefined }
+    | {
+        readonly kind: 'assistant' | 'thought';
+        readonly text: string;
+        readonly seq: number | undefined;
+        /** The `generation` this block began at: fixed while it grows (`seq` is the LAST chunk's and moves), so it names the block. */
+        readonly started: number;
+      }
     | undefined;
 }
 
@@ -101,7 +107,13 @@ export function reduce(view: SessionView, event: SessionEvent): { view: SessionV
         return {
           view: bump(same ? view : closed, {
             // A merged message is as far along as its LAST chunk: a resume re-sends nothing the record already holds.
-            merging: { kind, text: (same ? view.merging?.text : '') + update.content.text, seq: event.seq },
+            merging: {
+              kind,
+              text: (same ? view.merging?.text : '') + update.content.text,
+              seq: event.seq,
+              // The generation this very event produces (`bump` adds one): a continuing block keeps the one it began at.
+              started: (same ? view.merging?.started : undefined) ?? view.generation + 1,
+            },
           }),
           records: same ? [] : settled,
         };
