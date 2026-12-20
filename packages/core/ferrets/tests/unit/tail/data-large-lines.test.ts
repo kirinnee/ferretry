@@ -22,11 +22,12 @@ test('discard progress survives a failed write and a crash inside an unfinished 
   const rig = tailRig();
   const file = '/demo/unfinished.jsonl';
   rig.host.start();
-  rig.db.fail.push({ kind: 'failed', message: 'invented disk outage' });
-  rig.files.append(file, 'x'.repeat(MAX_LINE_BYTES + READ_CHUNK_BYTES));
+  rig.files.append(file, '');
   let connection = await rig.connect();
   const attach = () => connection.peer.call(nextId(), 'tails.attach', { ferretId: 'oak', harness: 'fake', file });
-  await attach();
+  expect((await attach()).ok).toBe(true);
+  rig.db.fail.push({ kind: 'failed', message: 'invented disk outage' });
+  rig.files.append(file, 'x'.repeat(MAX_LINE_BYTES + READ_CHUNK_BYTES));
   for (let turn = 0; turn < 10; turn += 1) await settle();
   await rig.time.advance(1000);
   for (let turn = 0; turn < 10; turn += 1) await settle();
