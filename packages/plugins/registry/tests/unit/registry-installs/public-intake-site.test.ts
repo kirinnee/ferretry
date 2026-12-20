@@ -69,7 +69,7 @@ describe('a download from a marketplace site', () => {
       const read = await intake.read({ ...locator, list: repo.id });
       if (read.kind !== 'public') throw new Error('expected a public read');
       expect(read.provenance.find?.name).toBe('github.com/kirin/market');
-      return read.review.map(entry => entry.text);
+      return (read.review ?? []).map(entry => entry.text);
     };
     expect(await reviewOf('https://github.com/kirin/market')).toContain('Read from the default branch; it can change.');
     expect(await reviewOf('https://github.com/kirin/market/tree/v1')).not.toContain(

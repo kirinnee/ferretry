@@ -11,6 +11,7 @@ import {
   RegistryProvenanceSchema,
   registryItemReview,
   type RegistryPublicLocator,
+  type RegistryReviewEntry,
   type RegistryReviewItem,
   type RegistryPublicProvenance,
   type RegistryPublicOpened,
