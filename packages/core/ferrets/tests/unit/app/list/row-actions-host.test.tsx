@@ -390,4 +390,30 @@ describe('the row actions host', () => {
     expect(focused).toEqual([true]);
     expect(closes).toEqual([true, true]);
   });
+
+  describe('a row drawn from the lean fleet document', () => {
+    const lean = { id: ferretA.id, name: 'hadi', state: 'idle', stateAt: ferretA.stateAt, folder: '/work/a1' } as never;
+
+    it('reads the whole ferret once when its menu opens, then offers the same actions', async () => {
+      const h = harness();
+      h.answers.set('GET /v1/ferrets/:ferretId', ferretA);
+      const root = await mountHost(hostProps(h, { ferret: lean }));
+      expect(h.calls.filter(call => call === 'GET /v1/ferrets/:ferretId')).toHaveLength(1);
+      expect(items(root).length).toBeGreaterThan(0);
+    });
+
+    it('says why when the whole ferret cannot be read, and offers no action', async () => {
+      const h = harness();
+      h.refuse.set('GET /v1/ferrets/:ferretId', new Error('the ferret is gone'));
+      const root = await mountHost(hostProps(h, { ferret: lean }));
+      expect(root.querySelector('[data-ferret-alert]')?.textContent).toContain('the ferret is gone');
+      expect(items(root)).toEqual([]);
+    });
+
+    it('a whole summary needs no read', async () => {
+      const h = harness();
+      await mountHost(hostProps(h));
+      expect(h.calls).not.toContain('GET /v1/ferrets/:ferretId');
+    });
+  });
 });
