@@ -15,7 +15,7 @@ function rig(transport: SyncTransport) {
     wake,
     random: () => 1,
     onOpen: () => undefined,
-    onFrame: () => undefined,
+    onFrame: () => true,
     onDown: (_reason, refused) => {
       downs.push(refused);
     },
