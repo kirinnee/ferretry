@@ -32,10 +32,14 @@ function rig(options: { archived?: Set<string> } = {}) {
   const timers: (() => void)[] = [];
   const archived = options.archived ?? new Set<string>();
   const holder: { sources?: FerretSyncSources } = {};
+  const reads = { live: 0 };
   const registry = new FerretRegistry([], change => holder.sources?.changed(change.ferret));
   const live = (summary: FerretSummary): boolean => !(archived.has(summary.id) && summary.state === 'stopped');
   const sources = new FerretSyncSources({
-    live: () => registry.list().filter(live),
+    live: () => {
+      reads.live += 1;
+      return registry.list().filter(live);
+    },
     summary: ferret => {
       const found = registry.summary(ferretId(ferret));
       return found !== undefined && live(found) ? found : undefined;
@@ -47,6 +51,7 @@ function rig(options: { archived?: Set<string> } = {}) {
   return {
     registry,
     sources,
+    reads,
     archived,
     timers,
     tick: () => {
@@ -143,12 +148,38 @@ describe('changes', () => {
     const { sources, registry, tick } = rig();
     registry.put(record('a'));
     const from = must(sources.fleet.head('fleet:rows'));
+    sources.fleet.follow('fleet:rows', () => {});
     registry.put(record('a', { state: 'working' }));
     tick();
     registry.put(record('b'));
     tick();
     expect(sources.fleet.since('fleet:rows', from, 10)).toHaveLength(2);
     expect(sources.fleet.head('fleet:rows')?.seq).toBe(from.seq + 2);
+  });
+
+  test('with nobody following, a change rebuilds nothing; the next device to ask finds it read once, fresh', () => {
+    const { sources, registry, tick, reads } = rig();
+    registry.put(record('a'));
+    const from = must(sources.fleet.head('fleet:rows'));
+    const cancel = sources.fleet.follow('fleet:rows', () => {});
+    cancel();
+    cancel();
+    const before = reads.live;
+    registry.put(record('a', { state: 'working' }));
+    tick();
+    registry.put(record('b'));
+    tick();
+    expect(reads.live).toBe(before);
+    // The first to ask reads it once, and a resume from before gets the one record that carries both changes.
+    expect(sources.fleet.since('fleet:rows', from, 10)).toHaveLength(1);
+    expect(reads.live).toBe(before + 1);
+    expect(Object.keys(must(sources.fleet.snapshot('fleet:rows', 100_000)).page as object)).toEqual(['b', 'a']);
+    expect(reads.live).toBe(before + 1);
+    // A ferret'\''s status is the same: stale until asked.
+    const status = must(sources.ferret.head('ferret:a'));
+    registry.put(record('a', { state: 'idle' }));
+    tick();
+    expect(sources.ferret.since('ferret:a', status, 10)).toHaveLength(1);
   });
 
   test('an object nobody follows costs no read at a tick', () => {

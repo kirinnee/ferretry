@@ -1,7 +1,7 @@
 /**
  * Pins in Device Sync: `GET /v1/ferrets` stamps `pinnedAt` on each summary from the owner's pins, so the synced fleet rows
- * and `ferret:<id>` must carry it too (one view, `withPinned`'s own marker), and a device must never be told "not pinned"
- * for a ferret that is, because the pins had not been read yet.
+ * and `ferret:<id>` must carry it too (one view, `withPinned`'s own marker). The pins are read at start; a device that asks
+ * sooner is never answered with an empty fleet or an absent ferret, and each ferret is told changed when they arrive.
  */
 import { describe, expect, test } from 'bun:test';
 import { ferretSyncSources } from '../../../../daemon/modules/sync-source.ts';
@@ -40,10 +40,12 @@ function rig() {
 }
 
 describe('pins in the synced objects', () => {
-  test('nothing is answered before the pins are read: no row ever says "not pinned" by mistake', async () => {
+  test('asked before the pins are read, every row is there (never an empty fleet or an absent ferret) and then gains its pin', async () => {
     const { rows, status, loads, tick } = rig();
-    expect(rows()).toEqual({});
-    expect(status('alpha')).toBeUndefined();
+    expect(Object.keys(rows()).sort()).toEqual(['alpha', 'beta']);
+    expect(status('alpha')).toBeDefined();
+    expect(rows().alpha).not.toHaveProperty('pinnedAt');
+    // The read began at the first ask.
     expect(loads).toHaveLength(1);
     loads[0]?.resolve(new Map([['alpha', PIN]]));
     await Promise.resolve();
