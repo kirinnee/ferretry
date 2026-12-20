@@ -189,6 +189,13 @@ per-provider segment, so every address the page handed over failed the path chec
 2026-12-20 and under `wrangler pages dev`; the directory (`/oauth/mcp-callback/`, the `/app/` spelling) answers `200`
 with the path intact, and `packages/app/tests/unit/release/mcp-callback-route.test.ts` pins it.
 
+**A byte-identical copy stays at `public/oauth/mcp-callback.html` through the upgrade.** The release keeper installs a
+new manifest independently of worker activation, so a worker still controlling an open tab can run the OLD rewrite
+(`→ /oauth/mcp-callback.html`) against the NEW file list. Without that file the lookup falls through to the landing
+page and a valid callback never reaches the tab. Both files are listed in the signed manifest; the same test runs the old
+and the new rules against the real file list. Delete the copy (and that test block) once no worker with the old rules can
+remain. The copy is never the rewrite target, so Pages still answers the issuer path `200` from the directory.
+
 **Supabase-backed servers (measured with Mobbin, 2026-12-20).** Supabase's OAuth 2.1 server registers a public
 client with our per-provider PWA address unchanged (`201`) and answers the authorize request with a `302` to the
 APP's own consent page on the server's site (`https://<site>/oauth/consent?authorization_id=…`), not to a login of

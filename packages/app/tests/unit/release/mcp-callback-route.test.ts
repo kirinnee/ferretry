@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'bun:test';
-import { existsSync, readFileSync } from 'node:fs';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { parseReleaseRewrites, releasePathForRequest } from '../../../src/release/manifest.ts';
 
@@ -24,7 +24,6 @@ describe('how the MCP callback page is served', () => {
       parseReleaseRewrites(redirects).filter(rule => rule.to.endsWith('.html') && rule.to !== '/index.html'),
     ).toEqual([]);
     expect(existsSync(join(publicDir, 'oauth/mcp-callback/index.html'))).toBe(true);
-    expect(existsSync(join(publicDir, 'oauth/mcp-callback.html'))).toBe(false);
   });
 
   it('is what the service worker answers every provider’s callback path with, before the landing fallback', () => {
@@ -38,6 +37,52 @@ describe('how the MCP callback page is served', () => {
     );
     expect(releasePathForRequest({ pathname: `${CALLBACK_PATH}.js`, navigate: false }, files, rewrites)).toBe(
       'oauth/mcp-callback.js',
+    );
+  });
+});
+
+/**
+ * THE TRANSITION: A WORKER FROM BEFORE THE DIRECTORY MOVE MEETS THE NEW FILE LIST. A service worker that still
+ * controls an open tab keeps the rewrite rules it was compiled with, yet the keeper installs the new manifest
+ * independently of worker activation, so for a while OLD rules run against the NEW file list. Those rules answered
+ * the callback with `oauth/mcp-callback.html`; were that file gone the lookup fell through to the landing page and a
+ * valid callback never reached the tab. The page therefore stays at the legacy path too, byte for byte, until no
+ * worker with the old rules can be left (delete the copy then, together with this block).
+ */
+describe('the callback page across a signed-release upgrade', () => {
+  /** `_redirects` as it was before the directory move (commit 72f8ca6d72^), which is what an old worker compiled. */
+  const oldRedirects = redirects.replace(
+    `${CALLBACK_PATH}/* ${CALLBACK_PATH}/ 200`,
+    `${CALLBACK_PATH}/* ${CALLBACK_PATH}.html 200`,
+  );
+  const page = readFileSync(join(publicDir, 'oauth/mcp-callback/index.html'));
+  /** The file list the signed manifest lists for these pages: whatever `public/` really holds, plus the landing page. */
+  const listedUnder = (dir: string): string[] =>
+    readdirSync(join(publicDir, dir), { withFileTypes: true }).flatMap(entry =>
+      entry.isDirectory() ? listedUnder(join(dir, entry.name)) : [join(dir, entry.name)],
+    );
+  const newFileList: Record<string, string> = Object.fromEntries(
+    ['index.html', ...listedUnder('oauth')].map(path => [path, 'listed']),
+  );
+  const issuerPath = `${CALLBACK_PATH}/0123456789abcdef`;
+
+  it('keeps a byte-identical copy at the legacy path next to the directory page', () => {
+    expect(oldRedirects).toContain(`${CALLBACK_PATH}/* ${CALLBACK_PATH}.html 200`);
+    expect(existsSync(join(publicDir, 'oauth/mcp-callback.html'))).toBe(true);
+    expect(readFileSync(join(publicDir, 'oauth/mcp-callback.html')).equals(page)).toBe(true);
+  });
+
+  it('the OLD compiled rules run against the NEW file list reach the callback page, not the landing page', () => {
+    const oldRules = parseReleaseRewrites(oldRedirects);
+    expect(releasePathForRequest({ pathname: issuerPath, navigate: true }, newFileList, oldRules)).toBe(
+      'oauth/mcp-callback.html',
+    );
+  });
+
+  it('the NEW compiled rules run against the same file list reach the directory page', () => {
+    const rules = parseReleaseRewrites(redirects);
+    expect(releasePathForRequest({ pathname: issuerPath, navigate: true }, newFileList, rules)).toBe(
+      'oauth/mcp-callback/index.html',
     );
   });
 });
