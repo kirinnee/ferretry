@@ -12,6 +12,7 @@ import { systemClock } from '../../adapters/clock.ts';
 import { harnessTranscriptRoots, makePrivateFolder } from '../../hosted/adapters/real.ts';
 import type { ConsentPlaces, ConsentStore } from '../lib/consent.ts';
 
+const nothing = (): undefined => undefined;
 const codeOf = (error: unknown): string | undefined => (error as NodeJS.ErrnoException | undefined)?.code;
 
 /** Far above 64 folders with the longest paths: a file past it is not one this command wrote. */
@@ -60,7 +61,7 @@ async function takeTurn(lockPath: string): Promise<FileHandle> {
     } catch (error) {
       if (codeOf(error) !== 'EEXIST') throw error;
     }
-    const held = await lstat(lockPath).catch(() => undefined);
+    const held = await lstat(lockPath).catch(nothing);
     if (held !== undefined && clock.nowMs() - held.mtimeMs > LOCK_STALE_MS) await rm(lockPath, { force: true });
     else if (clock.nowMs() >= giveUp)
       throw new Error('Another `fyd tails allow` or `deny` is running on this machine: try again.');
@@ -134,10 +135,7 @@ export function hostLogins(
       if (kept === undefined) continue;
       const moved = kept.directoryVariable === undefined ? undefined : env[kept.directoryVariable];
       const directory = moved?.startsWith('/') === true ? moved : join(userHome, kept.directory);
-      const signedIn = await stat(join(directory, kept.file)).then(
-        found => found.isFile(),
-        () => false,
-      );
+      const signedIn = (await stat(join(directory, kept.file)).catch(nothing))?.isFile() === true;
       logins.push({ harness: half.plugin, name: 'host', signedIn });
     }
     return logins;

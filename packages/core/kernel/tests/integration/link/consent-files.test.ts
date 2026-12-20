@@ -188,6 +188,10 @@ describe('`fyd tails allow` on this machine', () => {
     try {
       expect(await runRealTailsConsent(['allow', work, '--harness', 'claude-code'], REGISTRY)).toBe(64);
       expect(write.mock.calls.join('')).toContain('pair first');
+      // A pairing that cannot be read is no pairing.
+      await mkdir(join(home, 'state', 'tails-link', 'link.json'));
+      expect(await runRealTailsConsent(['allow', work, '--harness', 'claude-code'], REGISTRY)).toBe(64);
+      await rm(join(home, 'state', 'tails-link', 'link.json'), { recursive: true });
       await writeFile(join(home, 'state', 'tails-link', 'link.json'), '{"daemonId":"daemon-one"}', { mode: 0o600 });
       expect(await runRealTailsConsent(['allow', work, '--harness', 'claude-code'], REGISTRY)).toBe(0);
       expect(write.mock.calls.join('')).toContain(`fyd tails: Allowed ${work} as "work"`);

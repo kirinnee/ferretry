@@ -361,7 +361,10 @@ describe('a list that cannot be trusted allows nothing', () => {
     const disk = box();
     disk.distrust('allow.json is not private');
     expect((await disk.run('allowed')).said).toBe('allow.json is not private');
-    const odd: ConsentStore = { read: () => Promise.reject('nope'), write: async () => {} };
+    const odd: ConsentStore = {
+      read: () => Promise.reject('nope'),
+      lock: () => Promise.reject(new Error('never asked')),
+    };
     expect(
       (
         await hostOffer(
