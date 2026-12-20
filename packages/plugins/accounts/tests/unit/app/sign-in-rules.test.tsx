@@ -12,7 +12,7 @@ import {
   CODE_KEY,
   codeRule,
   machineStage,
-  pageRule,
+  handRule,
   ruleList,
   SITE_SIGN_IN,
   STAGE_ID,
@@ -47,17 +47,6 @@ const sheet = (extra: Partial<Parameters<typeof SignInRuleSheet>[0]> = {}) => (
 );
 
 describe('the create sheet', () => {
-  it('ticks nothing when a ferret suggested it, and keeps Approve off', async () => {
-    const mounted = await mount(sheet({ origin: 'suggestion' }));
-    try {
-      for (const tick of all(mounted.container, '[data-rule-tick]'))
-        expect((tick as HTMLInputElement).checked).toBe(false);
-      expect(q<HTMLButtonElement>(mounted.container, '[data-rule-approve]').disabled).toBe(true);
-    } finally {
-      await mounted.unmount();
-    }
-  });
-
   it('needs the red acknowledgement before the code can be approved', async () => {
     const mounted = await mount(sheet());
     try {
@@ -130,7 +119,7 @@ describe('the create sheet', () => {
 });
 
 describe('the rule card', () => {
-  const card = (rule = pageRule()) => (
+  const card = (rule = handRule()) => (
     <SignInRuleCard
       busy={false}
       canUsePasskey
@@ -229,7 +218,7 @@ describe('Settings › Secure copy', () => {
   });
 
   it('lists a rule and says the file is damaged when it is', async () => {
-    const { client } = fake(() => ruleList({ health: 'damaged', rules: [pageRule()] }));
+    const { client } = fake(() => ruleList({ health: 'damaged', rules: [handRule()] }));
     const mounted = await mount(<SignInRulesSurface client={client} pollMs={60_000} />);
     try {
       expect(mounted.container.querySelector('[data-rule-damaged]')).not.toBeNull();

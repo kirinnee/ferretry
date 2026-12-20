@@ -48,12 +48,15 @@ export async function runHostedChild(ports: ChildPorts): Promise<number> {
   const { launched } = decoded;
   // The program is built before the engine exists (it supplies the engine's methods), so its way to the daemon is bound late.
   let engine: BusEngine | undefined;
+  // True once the host has welcomed this process: before that the host has not said it will listen, so nothing is sent to it.
+  let welcomed = false;
   const host: BusPeer<HostApi>['call'] = (id, method, body, ...rest) =>
-    engine === undefined
+    engine === undefined || !welcomed
       ? Promise.resolve({ ok: false, error: { code: 'closed', sentence: BUS_ERROR_SENTENCES.closed } })
       : engine.peer<HostApi>({ caller: launched.identity.owner }).call(id, method, body, ...rest);
-  const announce = (topic: string, body: BusPayload): void =>
-    (engine?.emitter() as { emit(topic: string, body: BusPayload): void } | undefined)?.emit(topic, body);
+  const announce = (topic: string, body: BusPayload): void => {
+    if (welcomed) (engine?.emitter() as { emit(topic: string, body: BusPayload): void } | undefined)?.emit(topic, body);
+  };
   const context: HostedProgramContext = {
     host,
     announce,
@@ -68,6 +71,12 @@ export async function runHostedChild(ports: ChildPorts): Promise<number> {
     ports.say(built.refused);
     return CHILD_EXIT.notStarted;
   }
+  // ONE cleanup, shared by a drain and by a bus that ends: the program saves what waits exactly once.
+  let cleanup: Promise<void> | undefined;
+  const stopProgram = (): Promise<void> => {
+    cleanup ??= built === undefined ? Promise.resolve() : built.stop().catch(() => undefined);
+    return cleanup;
+  };
   engine = new BusEngine({
     side: 'process',
     transport: new FramedTransport<ProcessToHostFrame>(ports.link, BUS_LIMITS.maxFrameBytes),
@@ -81,13 +90,14 @@ export async function runHostedChild(ports: ChildPorts): Promise<number> {
           ...(built.sources === undefined ? {} : { sources: built.sources }),
           ...(built.lanes === undefined ? {} : { lanes: built.lanes }),
         }),
+    // The program saves what waits BEFORE the process says it is drained: the host ends it right after.
+    hooks: { beforeDrained: stopProgram },
   });
   const running = engine;
   const closed = new Promise<number>(resolve => {
     running.onClosed(why => {
-      // The program saves what waits BEFORE the process says it is done; a program that fails to stop changes nothing.
-      const stopped = built === undefined ? Promise.resolve() : built.stop().catch(() => undefined);
-      void stopped.then(() => {
+      // A drain already ran the cleanup; any other end runs it now. A program that fails to stop changes nothing.
+      void stopProgram().then(() => {
         if (why.code === 'drained') resolve(CHILD_EXIT.drained);
         else {
           ports.say(why.sentence);
@@ -97,6 +107,11 @@ export async function runHostedChild(ports: ChildPorts): Promise<number> {
     });
   });
   running.start();
-  built?.start?.();
+  // The program starts once the host has welcomed this process, and only then may it call the daemon or announce.
+  void running.ready.then(welcome => {
+    if (welcome === undefined) return;
+    welcomed = true;
+    built?.start?.();
+  });
   return await closed;
 }

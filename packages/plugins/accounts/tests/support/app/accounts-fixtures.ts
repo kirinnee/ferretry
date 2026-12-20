@@ -111,3 +111,24 @@ export const list = (over: { health?: 'ready' | 'damaged'; diagnosis?: string } 
       },
     ],
   });
+
+/** The sudo sign-in the accounts list gains for the rule UI's tests: only sudo, su and doas have rules since W1-12b. */
+export const SI_SUDO = 'si_0000000000000004';
+
+/** `list()` plus one account with a sudo sign-in on a terminal (the one place a rule is still made by hand). */
+export const withSudoSignIn = (base: AccountList): AccountList =>
+  AccountListSchema.parse({
+    ...base,
+    accounts: [...base.accounts, account('SUDO_BOX', 'kirin', { username: 'kirin', signIns: [SI_SUDO] })],
+    signIns: [
+      ...base.signIns,
+      {
+        id: SI_SUDO,
+        account: 'SUDO_BOX',
+        place: { kind: 'terminal', tool: 'sudo', host: 'kirin-box' },
+        method: { kind: 'password' },
+        createdAt: AT,
+        updatedAt: AT,
+      },
+    ],
+  });
