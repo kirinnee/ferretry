@@ -4,3 +4,4 @@ export * from './port.ts';
 export * from './wire.ts';
 export * from './words.ts';
 export * from './jobs.ts';
+export * from './held-pipes.ts';

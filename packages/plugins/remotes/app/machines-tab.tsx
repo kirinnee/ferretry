@@ -5,7 +5,7 @@ import {
 } from '@ferretry/plugin-access/contract';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { Loading } from '@ferretry/app/ui';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { joinMachines, MACHINE_ROUTES, type Machine, RemotesAnswerSchema } from '../contract/index.ts';
 import { MachinesCard } from './machines-card.tsx';
 
@@ -27,6 +27,13 @@ async function mintWorkerCode(client: MachinesClient): Promise<PairingCodeMintRe
   return PairingCodeMintResponseSchema.parse(await client.call(MACHINE_ROUTES.mint, { body: { kind: 'worker' } }));
 }
 
+/** Turns a minted code off, so one nobody used stops working now rather than at its two minutes. Safe on a code already used. */
+async function revokeCode(client: MachinesClient, pairingId: string): Promise<void> {
+  await client.call(MACHINE_ROUTES.revokeCode, { params: { pairingId } });
+}
+
+const UNUSED_CODE_STAYS = 'The code could not be turned off, so it works until its two minutes run out.';
+
 async function revokeMachine(client: MachinesClient, id: string): Promise<void> {
   await client.call(MACHINE_ROUTES.revoke, { params: { deviceId: id } });
 }
@@ -45,19 +52,32 @@ export interface MachinesTabProps {
  */
 export function MachinesTab({ client, now = Date.now }: MachinesTabProps) {
   const [machines, setMachines] = useState<readonly Machine[] | null>(null);
-  const [failure, setFailure] = useState<string | null>(null);
+  // Two failures, two lifetimes: a failed READ is gone when the next read works; a failed ACT stays until the owner's next act, so
+  // the 10 s refresh never wipes a sentence before it is read.
+  const [readFailure, setReadFailure] = useState<string | null>(null);
+  const [actFailure, setActFailure] = useState<string | null>(null);
+  const failure = actFailure ?? readFailure;
   const [busy, setBusy] = useState(false);
   const [asking, setAsking] = useState<Machine | null>(null);
   const [invite, setInvite] = useState<PairingCodeMintResponse | null>(null);
   const [nowMs, setNowMs] = useState(() => now());
+  // The code on screen, kept where an unmount can reach it: leaving the tab with a code open turns it off too.
+  const open = useRef<{ readonly client: MachinesClient; readonly pairingId: string } | null>(null);
+  open.current = invite === null ? null : { client, pairingId: invite.pairingId };
+  useEffect(
+    () => () => {
+      if (open.current !== null) void revokeCode(open.current.client, open.current.pairingId).catch(() => undefined);
+    },
+    [],
+  );
 
   const refresh = useCallback(
     async (quiet: boolean) => {
       try {
         setMachines(await readMachines(client, quiet));
-        setFailure(null);
+        setReadFailure(null);
       } catch (cause) {
-        setFailure(sentence(cause));
+        setReadFailure(sentence(cause));
       }
     },
     [client],
@@ -79,11 +99,11 @@ export function MachinesTab({ client, now = Date.now }: MachinesTabProps) {
 
   const act = useCallback(async (run: () => Promise<void>) => {
     setBusy(true);
-    setFailure(null);
+    setActFailure(null);
     try {
       await run();
     } catch (cause) {
-      setFailure(sentence(cause));
+      setActFailure(sentence(cause));
     } finally {
       setBusy(false);
     }
@@ -116,7 +136,10 @@ export function MachinesTab({ client, now = Date.now }: MachinesTabProps) {
         })
       }
       onDoneInvite={() => {
+        const unused = invite;
         setInvite(null);
+        // A code nobody used is turned off at once. A failure is said and stays said; the list refresh does not clear it.
+        if (unused !== null) void revokeCode(client, unused.pairingId).catch(() => setActFailure(UNUSED_CODE_STAYS));
         void refresh(false);
       }}
     />

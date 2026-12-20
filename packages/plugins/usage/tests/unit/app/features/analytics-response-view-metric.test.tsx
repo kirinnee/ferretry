@@ -4,6 +4,7 @@ import { AnalyticsResponseView } from '../../../../app/features/analytics/analyt
 import { aggregateResponse, group } from '../support/analytics-query-fixtures.ts';
 import { rawResponse, rawRow } from '../support/analytics-rows.ts';
 import { render } from '@ferretry/app/testing';
+import { mergeAnalyticsResponses } from '../../../../contract/analytics-merge.ts';
 
 const textOf = (node: unknown): string => {
   if (typeof node === 'string') return node;
@@ -14,6 +15,35 @@ const textOf = (node: unknown): string => {
 };
 
 describe('AnalyticsResponseView with a metric', () => {
+  it('marks a mixed-fleet token ranking incomplete when an older daemon discarded the real winner', () => {
+    const parsed = { groupBy: [], matchers: [], metric: 'tokens_input' as const };
+    const old = rawResponse(
+      [
+        rawRow({
+          id: 'old-gross',
+          harness: 'codex',
+          inputTokens: 1200,
+          cachedInputTokens: 900,
+          cacheWriteInputTokens: 0,
+          outputTokens: 50,
+          tokens: 1250,
+        }),
+      ],
+      'tokens_input',
+      true,
+    );
+    const current = rawResponse([rawRow({ id: 'new-500', inputTokens: 500 })], 'tokens_input');
+    if (old.kind !== 'raw' || current.kind !== 'raw') throw new Error('expected raw fixture responses');
+    // The older daemon discarded an uncached 700-token row before returning its gross 1,200-token row.
+    const response = mergeAnalyticsResponses([
+      { ...old, parsed, limit: 1, scope: { ...old.scope, matched: 2 }, index: { ...old.index, schemaVersion: 4 } },
+      { ...current, parsed, limit: 1 },
+    ]);
+    const body = textOf(render(<AnalyticsResponseView response={response} />).toJSON());
+    expect(body).toContain('Ranking incomplete');
+    expect(body).toContain('new-500');
+  });
+
   it('shows each raw session by the asked metric, a gap as Unknown', () => {
     const response = {
       ...rawResponse(
