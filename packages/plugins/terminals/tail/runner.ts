@@ -27,19 +27,27 @@ const unheld: ActRunner = async (_target, _op, fn) => ({
   value: await fn(undefined as unknown as ActPermit),
 });
 
-/** Its own server never reads the machine user's `tmux.conf`: what that file runs is nobody's consent. */
-const withoutUserConfig = (spawn: SpawnPort): SpawnPort => {
+/**
+ * What every program here is run with: the port's own environment (the runner's handle of names is not one to open), and,
+ * for tmux, no user `tmux.conf` — what that file runs is nobody's consent.
+ */
+const asPanes = (spawn: SpawnPort): SpawnPort => {
   const words = (program: string, args: readonly string[]) =>
     program === TMUX_PROGRAM ? ['-f', '/dev/null', ...args] : args;
+  const own = <Options extends { readonly env?: unknown }>(options: Options | undefined): Options | undefined => {
+    if (options === undefined) return undefined;
+    const { env: _env, ...rest } = options;
+    return rest as Options;
+  };
   return {
-    run: async (program, args, options) => await spawn.run(program, words(program, args), options),
-    runBytes: async (program, args, options) => await spawn.runBytes(program, words(program, args), options),
-    start: (program, args, options) => spawn.start(program, words(program, args), options),
+    run: async (program, args, options) => await spawn.run(program, words(program, args), own(options)),
+    runBytes: async (program, args, options) => await spawn.runBytes(program, words(program, args), own(options)),
+    start: (program, args, options) => spawn.start(program, words(program, args), own(options)),
   };
 };
 
 export const linkedPanes: LinkedPanesFactory = ports => {
-  const spawn = withoutUserConfig(ports.spawn);
+  const spawn = asPanes(ports.spawn);
   const runner = new TmuxRunner({
     tmux: new KernelTmuxProcess(spawn, ports.socketPath),
     spawn,
@@ -93,7 +101,7 @@ export const linkedPanes: LinkedPanesFactory = ports => {
       ferret: pane.ferret as FerretId,
       command: pane.command,
       cwd: pane.cwd,
-      // Only the names: the kernel's spawn port gives every program here the one environment, whatever it is passed.
+      // Only the names: every program here is run with the spawn port's own environment (`asPanes`).
       env: { names: ports.environmentNames },
       execChain: pane.execChain,
       harness: pane.harness,

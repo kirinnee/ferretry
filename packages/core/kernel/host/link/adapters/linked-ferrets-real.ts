@@ -52,6 +52,14 @@ export function linkedHomes(root: string): LinkedHomes {
       if (!keep.includes(entry.name)) await rm(`${home}/${entry.name}`, { recursive: true, force: true });
     return found.some(entry => keep.includes(entry.name));
   };
+  /** Removes an emptied home, or whatever else stands in its place: a link goes, what it points at stays. */
+  const drop = async (home: string): Promise<void> => {
+    try {
+      await ((await lstat(home)).isDirectory() ? rmdir(home) : rm(home));
+    } catch (error) {
+      if (!absent(error)) throw error;
+    }
+  };
   return {
     make: async (ferret, keep) => {
       const home = of(ferret);
@@ -65,8 +73,7 @@ export function linkedHomes(root: string): LinkedHomes {
     },
     write: async (home, name, text) => await writeFile(`${home}/${named(name)}`, text, { mode: 0o600, flag: 'wx' }),
     clear: async (ferret, keep) => {
-      if (!(await strip(of(ferret), keep)))
-        await rmdir(of(ferret)).catch((error: unknown) => (absent(error) ? undefined : Promise.reject(error)));
+      if (!(await strip(of(ferret), keep))) await drop(of(ferret));
       // Last: a clear that stopped halfway is tried again at the next start.
       await rm(`${open}/${ferret}`, { force: true });
     },

@@ -61,9 +61,10 @@ describe('the homes of ferrets on a linked machine', () => {
     await symlink(outside, join(home, 'link'));
     await symlink(outside, join(state, 'homes', 'f2'));
 
+    await expect(homes.make('f2', [])).rejects.toThrow();
     await homes.clear('f1', []);
     await homes.clear('f2', []);
-    await expect(homes.make('f2', [])).rejects.toThrow();
+    await homes.clear('f2', []);
 
     expect(await readFile(join(outside, 'mine'), 'utf8')).toBe('x');
     expect(await homes.list()).toEqual([]);
