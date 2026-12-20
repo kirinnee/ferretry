@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import type { FerretId } from '@ferretry/kernel/contract';
 import {
   compactionExtrasOf,
@@ -194,7 +195,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
     sqlite: 'pooled' | 'own',
     channel: LaunchChannel,
   ): Promise<void> => {
-    const record = codexLaunchSettingsRecord(
+    const settings = codexLaunchSettingsRecord(
       permissionMode,
       await settingsNow(runtime),
       await hooksNow(runtime),
@@ -202,6 +203,7 @@ export const lifecyclePart: HarnessPart<'start' | 'resume' | 'stop'> = ({
       sqlite,
       channel,
     );
+    const record = { ...settings, launchId: randomUUID() };
     try {
       await kernel.state.write(CODEX_LAUNCH_SETTINGS, record, ferret);
     } catch {
