@@ -19,7 +19,7 @@ export const HOT_MS = 15_000;
 /** The ticks (5 s each) in which every ferret is seen at least once, whatever changed: a minute. */
 export const ROTATION_TICKS = 12;
 /** A stamp gets one second; an unresolved lookup is shared with later passes, never multiplied. */
-export const STAMP_TIMEOUT_MS = 1_000;
+const STAMP_TIMEOUT_MS = 1_000;
 const STAMP_PARALLEL = 8;
 
 export interface RosterSource {
