@@ -12,7 +12,7 @@
  */
 import type { ReplyState, StreamSnapshot } from '../../../../contract/index.ts';
 import type { MicSource, ReplyPlayer } from '../../../../app/lib/stream/voice-stream.ts';
-import { COLD_LINK_CLASS, downUnit, replyUnit, unitOf } from '../../../support/app/stream-wire.ts';
+import { PANEL_CLASS, downUnit, replyUnit, unitOf } from '../../../support/app/stream-wire.ts';
 import type { SpeakerPort } from '../../../../app/lib/voice-chat/ports.ts';
 
 type State = 'not_installed' | 'installing' | 'ready' | 'failed';
@@ -111,7 +111,7 @@ export function machine(params: URLSearchParams) {
     },
   };
 
-  const snapshot = (patch: Partial<StreamSnapshot>): Uint8Array => downUnit(patch, [], COLD_LINK_CLASS);
+  const snapshot = (patch: Partial<StreamSnapshot>): Uint8Array => downUnit(patch, [], PANEL_CLASS);
   const words = (text: string, final: boolean) => ({
     turn: 1,
     rev: final ? 2 : 1,

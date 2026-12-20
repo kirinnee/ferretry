@@ -4,7 +4,7 @@ import type { ReactElement } from 'react';
 import { type StreamSnapshot, UNIT_SAMPLES } from '../../../contract/index.ts';
 import { VoiceModeSlot } from '../../../app/components/voice-mode-panel.tsx';
 import { ReadAloudProvider } from '../../../app/hooks/use-read-aloud.ts';
-import type { StreamPlace } from '../../../app/lib/voice-mode/link-switch.ts';
+import { SLOW_LINK_NOTE, type StreamPlace } from '../../../app/lib/voice-mode/link-switch.ts';
 import type { MicSource, MicUnit, ReplyPlayer } from '../../../app/lib/stream/voice-stream.ts';
 import { createVoiceModeStore } from '../../../app/lib/voice-mode/voice-mode-store.ts';
 import { createReadAloud } from '../../../app/lib/voice-chat/read-aloud.ts';
@@ -13,7 +13,8 @@ import { interact, type Mounted, mount } from '../../support/app/dom.ts';
 import { replyUnit, sentUnit, unitOf } from '../../support/app/stream-wire.ts';
 
 /**
- * A class switch (clean ↔ A) at the 10 s boundary drains first: the stream is closed and reopened only
+ * A call opens in one class and stays; only a link that has failed to carry it for a sustained time steps it down to A, once, and
+ * it says so on screen. The step down at the 10 s boundary drains first: the stream is closed and reopened only
  * once the machine has looked at every unit sent by the boundary and no line of its voice is playing. Ending it sooner drops the
  * person's unscanned audio (the daemon ends on `end`) and cuts the machine's voice mid-word. A switch that waits too long is
  * deferred to the next boundary, never forced.
@@ -28,13 +29,15 @@ afterEach(async () => {
 const NONCE = 'eeeeeeeeeeeeeeee';
 const QUIET = new Int16Array(UNIT_SAMPLES).fill(60);
 const BOUNDARY_MS = 40;
+/** How long the link must fail without a break before the stream steps down (the page's is a minute). */
+const DOWN_AFTER_MS = 80;
 const WAIT_MS = 400;
 const SENT = 50;
 
 const unit = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
   replyUnit({ nonce: NONCE, reply: 'ready', ...patch }, 'clean');
 
-function rig() {
+function rig(options: { readonly flapping?: boolean } = {}) {
   const starts: Record<string, unknown>[] = [];
   const closes: (number | undefined)[] = [];
   /** Every control the device said upstream (`end` is the person leaving voice mode). */
@@ -81,7 +84,14 @@ function rig() {
     stop: () => undefined,
   };
   let reading: StreamPlace = 'clean';
-  const classSwitch = { everyMs: BOUNDARY_MS, start: () => 'clean' as const, place: () => reading };
+  /** Every other look at the link reads worse: a detector that flaps. */
+  let looks = 0;
+  const classSwitch = {
+    everyMs: BOUNDARY_MS,
+    downAfterMs: DOWN_AFTER_MS,
+    start: () => 'clean' as const,
+    place: (): StreamPlace => (options.flapping === true ? (looks++ % 2 === 0 ? 'a' : 'clean') : reading),
+  };
   const controller = createReadAloud({ speaker: device, language: () => 'en-US' });
   const store = createVoiceModeStore();
   const tree = (): ReactElement => (
@@ -113,6 +123,7 @@ function rig() {
     playFor: (ms: number) => {
       remaining = ms;
     },
+    sentence: () => store.get('ferret-1').status.sentence,
     open: () => interact(() => listeners.onOpen?.()),
     frame: (patch: Partial<StreamSnapshot>) => interact(() => listeners.onFrame?.(unit(patch))),
     sendUnits: (count: number) =>
@@ -197,6 +208,57 @@ describe('a class switch drains the stream before it closes it', () => {
     await wait(BOUNDARY_MS);
     await r.open(); // the next stream's socket opens: it says its start
     expect(r.starts).toHaveLength(2);
+  });
+});
+
+describe('a call stays in its class: only a sustained failure steps it down, once, saying so', () => {
+  test('a detector that flaps never reopens the stream', async () => {
+    const r = rig({ flapping: true });
+    await begin(r);
+    await r.frame({ scanned: SENT });
+    await pass(BOUNDARY_MS * 40);
+    expect(r.closes).toEqual([]);
+    expect(r.starts).toHaveLength(1);
+    expect(r.sentence()).not.toContain(SLOW_LINK_NOTE);
+  });
+
+  test('a link that fails for the whole wait steps down once, says so on screen, and never goes back up', async () => {
+    const r = rig();
+    await begin(r);
+    await r.frame({ scanned: SENT });
+    expect(r.sentence()).not.toContain(SLOW_LINK_NOTE);
+    r.linkReads('a');
+    await until(() => r.closes.length === 1, 'the sustained failure to step the stream down');
+    expect(r.closes).toEqual([1001]);
+    await wait(BOUNDARY_MS);
+    await r.open();
+    expect(r.starts).toHaveLength(2);
+    expect(r.starts[1]).toMatchObject({ class: 'a' });
+    await until(() => r.sentence().includes(SLOW_LINK_NOTE), 'the status line to say the sound quality is lower');
+    // The link recovers, for far longer than any boundary: the call stays in A and keeps saying so.
+    r.linkReads('clean');
+    await pass(BOUNDARY_MS * 40);
+    expect(r.starts).toHaveLength(2);
+    expect(r.closes).toEqual([1001]);
+    expect(r.sentence()).toContain(SLOW_LINK_NOTE);
+  });
+
+  test('while a reply is sounding the stream is not reopened, however long the link has failed', async () => {
+    const r = rig();
+    await begin(r);
+    await r.frame({ scanned: SENT });
+    r.playFor(60_000);
+    await interact(
+      () =>
+        void r.store
+          .live('ferret-1')
+          ?.say({ id: 'Working on it.', text: 'Working on it.', kind: 'first' }, () => undefined),
+    );
+    r.linkReads('a');
+    await pass(WAIT_MS * 2 + BOUNDARY_MS * 6); // far past the failure wait, and past the drain bound: nothing closed
+    expect(r.closes).toEqual([]);
+    expect(r.starts).toHaveLength(1);
+    expect(r.sentence()).not.toContain(SLOW_LINK_NOTE);
   });
 });
 
