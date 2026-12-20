@@ -149,7 +149,6 @@ export function openLocalWorkerDb(options: OpenLocalWorkerDbOptions): DbResult<L
     lease?.close();
     return { ok: false, error: failure(error instanceof Error ? error.message : String(error)) };
   }
-  const database = raw as Database;
   const held = lease as Database;
   const deadlineMs = options.deadlineMs ?? DB_LIMITS.deadlineMs;
   let ids = 0;
