@@ -76,7 +76,7 @@ export function unitTasksOf(tasks: readonly Task[]): readonly UnitTask[] {
         stage: task.work.stage === 'stalled' ? (task.work.resumeTo ?? 'stalled') : task.work.stage,
         files: task.files,
         waitsOn: [...new Set(waitsOn)],
-        orderedBy: [...new Set(effectiveBlocks(task, index).map(block => block.on))],
+        orderedBy: [...new Set(effectiveBlocks(task, index).flatMap(block => (block.on === null ? [] : [block.on])))],
       },
     ];
   });
