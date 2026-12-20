@@ -386,6 +386,48 @@ describe('`fyd tails link`', () => {
     links.stop();
   });
 
+  test("a relay that refuses this machine is left alone for five minutes by the host's own clock", async () => {
+    // Arrange: paired already, then the daemon's address answers nothing and the relay says no.
+    const { ports, rig, stop } = await world();
+    await runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId], { stopped: async () => {} }));
+    let refused = 0;
+    let walks = 0;
+    const running = runTailsLink(
+      ports([], {
+        clock: rig.clock,
+        dial: async () => {
+          walks += 1;
+          return undefined;
+        },
+        relayDirectory: async () => ({ kind: 'available', relayUrl: 'wss://relay.test' }),
+        dialRelay: async (_url, _id, _signal, ended) => {
+          refused += 1;
+          ended?.({ code: 4431, reason: 'daemon not allowed' });
+          return undefined;
+        },
+      }),
+    );
+    const walkFor = async (ms: number) => {
+      for (let passed = 0; passed < ms; passed += 30_000) {
+        await rig.clock.advance(milliseconds(30_000));
+        await new Promise(resolve => setTimeout(resolve, 2));
+      }
+    };
+
+    // Act
+    await until(() => refused === 1, 'the first refusal');
+    await walkFor(4 * 60_000);
+    const within = { refused, walks };
+    await walkFor(3 * 60_000);
+    stop();
+    await running;
+
+    // Assert: the walk went on the whole time, and only the relay was held back.
+    expect(within.refused).toBe(1);
+    expect(within.walks).toBeGreaterThan(3);
+    expect(refused).toBe(2);
+  });
+
   test('a host that paired before links again from what it kept, with no code', async () => {
     // Arrange
     const { ports, rig, registry, stop, machine, program } = await world();
