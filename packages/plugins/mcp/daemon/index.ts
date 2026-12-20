@@ -229,18 +229,19 @@ export default implementDaemon(manifest, {
     // The daemon is the source of truth: a wrapper is handed the token the Vault holds (read back through the one getter
     // this plugin has, for a secret it minted) over its control channel, and asks here to renew it.
     // Each start runs in this machine's Tail host while it is up and in the daemon otherwise (FT-22).
+    const wrapperClock = {
+      nowMs: () => kernel.clock.nowMs(),
+      after: (delayMs: number, fn: () => void) => kernel.clock.after(milliseconds(delayMs), fn),
+    };
     const tailHost = chosenWrapperLauncher({
       hosted: kernel.hosted,
-      nowMs: () => kernel.clock.nowMs(),
+      clock: wrapperClock,
       say: line => kernel.log.warn(line),
       fallback: new SpawnWrapperLauncher(kernel.spawn, wrapperCommand(process.execPath)),
     });
     const wrappers = new McpWrappers({
       launcher: tailHost.launcher,
-      clock: {
-        nowMs: () => kernel.clock.nowMs(),
-        after: (delayMs, fn) => kernel.clock.after(milliseconds(delayMs), fn),
-      },
+      clock: wrapperClock,
       address: () => kernel.config.file(MCP_WRAPPER_CONFIG) ?? McpWrapperAddressSchema.parse({}),
       credential: () => randomBytes(32).toString('base64url'),
       tokens: access => ({

@@ -1,86 +1,17 @@
 import { describe, expect, test } from 'bun:test';
-import type { BusPeer, BusResult, ProcessState } from '@ferretry/kernel/contract/bus';
-import type { McpTailApi, McpWrapperCommand, McpWrapperEvent, TailWrapperLink } from '../../contract/index.ts';
+import type { BusResult, ProcessState } from '@ferretry/kernel/contract/bus';
+import type { McpWrapperCommand } from '../../contract/index.ts';
 import {
   HostOrSpawnLauncher,
   LinkWrapperLauncher,
   MCP_LINK_QUEUE_MAX,
   NO_TAIL_HOST,
   TOKEN_STAYS_HERE,
-  type TailPlacement,
 } from '../../daemon/lib/tail/link-wrapper.ts';
+import { answered, type Call, linkRig, refusedBy } from '../support/tail-link-rig.ts';
 
 const TOKEN = 'invented-token-0123456789';
-const answered = { ok: true, value: null } as const;
-const refusedBy = (sentence: string): BusResult<null> => ({
-  ok: false,
-  error: { code: 'refused', reason: 'x', sentence },
-});
-
-interface Call {
-  readonly method: string;
-  readonly id: string;
-  readonly body: unknown;
-}
-
-/** A host link whose peer records every call, answers from a script, and can push events. */
-function rig(
-  options: { placement?: TailPlacement; allow?: () => boolean; state?: ProcessState; noPeer?: boolean } = {},
-) {
-  const calls: Call[] = [];
-  const said: string[] = [];
-  const answers: Array<(call: Call) => Promise<BusResult<null>> | BusResult<null>> = [];
-  const listeners = new Map<string, (body: unknown) => void>();
-  const cancelled: string[] = [];
-  let peerGone = options.noPeer === true;
-  const peer = {
-    call: async (id: string, method: string, body: unknown) => {
-      const call = { id, method, body };
-      calls.push(call);
-      return (answers.shift() ?? (() => answered))(call);
-    },
-    cancel: () => undefined,
-    onEvent: (topic: string, listener: (body: unknown) => void) => {
-      listeners.set(topic, listener);
-      return () => void cancelled.push(topic);
-    },
-    open: () => () => undefined,
-  } as unknown as BusPeer<McpTailApi>;
-  let notify: (state: ProcessState) => void = () => undefined;
-  const link: TailWrapperLink = {
-    peer: () => (peerGone ? undefined : peer),
-    onState: listener => {
-      notify = listener;
-      listener(options.state ?? 'up');
-      return () => void cancelled.push('state');
-    },
-  };
-  const launcher = new LinkWrapperLauncher({
-    link,
-    placement: options.placement ?? 'this-machine',
-    ...(options.allow === undefined ? {} : { ownerAllowsRemoteTokens: options.allow }),
-    boot: 'b1',
-    say: line => said.push(line),
-  });
-  const events: McpWrapperEvent[] = [];
-  const start = () => launcher.start(event => events.push(event));
-  const settle = () => new Promise<void>(resolve => setTimeout(resolve, 0));
-  return {
-    launcher,
-    start,
-    calls,
-    said,
-    answers,
-    events,
-    settle,
-    emit: (topic: string, body: unknown) => listeners.get(topic)?.(body),
-    state: (state: ProcessState) => notify(state),
-    cancelled,
-    losePeer: () => {
-      peerGone = true;
-    },
-  };
-}
+const rig = linkRig;
 
 const configure: McpWrapperCommand = {
   type: 'configure',
@@ -210,7 +141,8 @@ describe('the wrapper launcher over the Tail host link', () => {
     never.kill();
     deny();
     await refused.settle();
-    expect(methods(refused.calls)).toEqual(['mcp.wrapper.start']);
+    // A start the host refused may still have started something: it is told to end it too (and it has nothing by that name).
+    expect(methods(refused.calls)).toEqual(['mcp.wrapper.start', 'mcp.wrapper.kill']);
 
     const waiting = rig({ state: 'stopped' });
     const idle = waiting.start();

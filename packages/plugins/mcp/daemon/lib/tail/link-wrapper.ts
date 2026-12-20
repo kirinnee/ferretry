@@ -8,9 +8,18 @@ import {
   type TailWrapperLink,
 } from '../../../contract/index.ts';
 import type { WrapperLauncher, WrapperProcess } from '../wrapper/lane.ts';
+import type { WrapperClock } from '../wrapper/proxy.ts';
 
-/** The most commands one wrapper may have waiting for the host (the start not answered yet, or an earlier send in flight). */
-export const MCP_LINK_QUEUE_MAX = 32;
+/**
+ * What one wrapper may have waiting for the host (the start not answered yet, or an earlier send in flight): this many commands
+ * AND this many bytes. The lane sends one `grant` per ferret in a loop at every (re)start, so the bound is for a server used by
+ * hundreds of ferrets (a grant is about 80 bytes), never for a handful.
+ */
+export const MCP_LINK_QUEUE_MAX = 2_048;
+export const MCP_LINK_QUEUE_BYTES = 1024 * 1024;
+
+/** The wait between two tries to end a wrapper the host would not end. */
+export const MCP_LINK_KILL_RETRY_MS = 1_000;
 
 /** Where the Tail host this link reaches runs. Only the host of THIS machine (same user, same machine) is ever sent a token. */
 export type TailPlacement = 'this-machine' | 'other-machine';
@@ -25,6 +34,8 @@ export interface LinkWrapperDeps {
   readonly placement: TailPlacement;
   /** The owner's yes to send a token to a host on another machine. Absent or `false`: never. */
   readonly ownerAllowsRemoteTokens?: () => boolean;
+  /** Time, for the pause between two tries to end a wrapper. */
+  readonly clock: WrapperClock;
   /** Names this start of the daemon, so a wrapper name and a request id are never reused across daemon restarts. */
   readonly boot: string;
   /** A line for the daemon's log. Never carries a command. */
@@ -39,8 +50,10 @@ interface Live {
   readonly settle: (code: number | null) => void;
   phase: Phase;
   sending: boolean;
-  /** Commands in order. A `token` sits here only until it is written to the host, and is dropped with the wrapper. */
-  readonly queue: McpWrapperCommand[];
+  /** Commands in order, with their size. A `token` sits here only until it is written to the host, and is dropped with the wrapper. */
+  readonly queue: Array<{ readonly command: McpWrapperCommand; readonly size: number }>;
+  /** What the queue holds, in bytes. */
+  queued: number;
 }
 
 /**
@@ -62,6 +75,11 @@ export class LinkWrapperLauncher implements WrapperLauncher {
   private readonly cancels: Array<() => void> = [];
   private up = false;
   private count = 0;
+  private closed = false;
+  /** The host is up but would not start a wrapper: starts go to the fallback until its next `up`. */
+  private refusing = false;
+  /** The wrappers the host is being told to end, and the pause before the next try. */
+  private readonly ending = new Map<string, (() => void) | undefined>();
 
   constructor(private readonly deps: LinkWrapperDeps) {
     const peer = deps.link.peer();
@@ -96,6 +114,7 @@ export class LinkWrapperLauncher implements WrapperLauncher {
       phase: 'waiting',
       sending: false,
       queue: [],
+      queued: 0,
     };
     this.live.set(id, live);
     if (this.up) this.begin(live);
@@ -106,14 +125,20 @@ export class LinkWrapperLauncher implements WrapperLauncher {
     };
   }
 
-  /** Whether a start now would run in the host: there is one and it is up. Asked at EVERY start by {@link HostOrSpawnLauncher}. */
+  /**
+   * Whether a start now would run in the host: there is one, it is up, and it has not just refused to start a wrapper (until its
+   * next `up`). Asked at EVERY start by {@link HostOrSpawnLauncher}.
+   */
   get available(): boolean {
-    return this.up && this.deps.link.peer() !== undefined;
+    return this.up && !this.refusing && this.deps.link.peer() !== undefined;
   }
 
   /** The daemon is stopping: nothing is heard from the host any more. The wrappers themselves are ended by `kill`. */
   close(): void {
+    this.closed = true;
     for (const cancel of this.cancels.splice(0)) cancel();
+    for (const cancel of this.ending.values()) cancel?.();
+    this.ending.clear();
   }
 
   private name(): string {
@@ -133,6 +158,7 @@ export class LinkWrapperLauncher implements WrapperLauncher {
   /** The host's state moved: when it is up, waiting wrappers begin; when it is not, every wrapper started there has exited. */
   private moved(state: ProcessState): void {
     this.up = state === 'up';
+    if (this.up) this.refusing = false;
     for (const live of [...this.live.values()]) {
       if (this.up) {
         if (live.phase === 'waiting') this.begin(live);
@@ -145,12 +171,12 @@ export class LinkWrapperLauncher implements WrapperLauncher {
     void this.peer()
       ?.call(this.requestId(live.id, 'start'), 'mcp.wrapper.start', { wrapper: live.id })
       .then(result => {
-        if (live.phase === 'gone') {
-          // Ended while the start was in flight: the host may now hold a wrapper nobody wants.
-          if (result.ok) this.tell(live, 'kill');
-          return;
-        }
+        // A start that was not answered with a yes (a deadline, a lost answer, a refusal) may still have started the wrapper,
+        // and one the lane ended meanwhile is wanted by nobody: either way the host is told to end it, and surely.
+        if (live.phase === 'gone' || !result.ok) this.endAtHost(live.id);
+        if (live.phase === 'gone') return;
         if (!result.ok) {
+          this.refusing = true;
           this.deps.say(`the Tail host would not start a wrapper: ${result.error.sentence}`);
           this.finish(live, null);
           return;
@@ -160,8 +186,29 @@ export class LinkWrapperLauncher implements WrapperLauncher {
       });
   }
 
-  private tell(live: Live, what: 'kill'): void {
-    void this.peer()?.call(this.requestId(live.id, what), 'mcp.wrapper.kill', { wrapper: live.id });
+  /**
+   * Ends a wrapper at the host and is SURE of it: a wrapper that stays alive holds the server's token and its port, and the next
+   * start on that port would fail. A refused kill is repeated, with a pause, until the host takes it, goes away (a host that is
+   * not up has exited every wrapper) or the launcher is closed.
+   */
+  private endAtHost(id: string): void {
+    if (this.ending.has(id)) return;
+    const attempt = (): void => {
+      this.ending.set(id, undefined);
+      const peer = this.peer();
+      if (peer === undefined || !this.up || this.closed) {
+        this.ending.delete(id);
+        return;
+      }
+      void peer.call(this.requestId(id, 'kill'), 'mcp.wrapper.kill', { wrapper: id }).then(result => {
+        if (result.ok || !this.up || this.closed) {
+          this.ending.delete(id);
+          return;
+        }
+        this.ending.set(id, this.deps.clock.after(MCP_LINK_KILL_RETRY_MS, attempt));
+      });
+    };
+    attempt();
   }
 
   private send(live: Live, command: McpWrapperCommand): void {
@@ -173,12 +220,14 @@ export class LinkWrapperLauncher implements WrapperLauncher {
       this.deps.ownerAllowsRemoteTokens?.() !== true
     )
       return;
-    if (live.queue.length >= MCP_LINK_QUEUE_MAX) {
+    const size = JSON.stringify(command).length;
+    if (live.queue.length >= MCP_LINK_QUEUE_MAX || live.queued + size > MCP_LINK_QUEUE_BYTES) {
       this.deps.say(QUEUE_FULL);
       this.kill(live);
       return;
     }
-    live.queue.push(command);
+    live.queue.push({ command, size });
+    live.queued += size;
     if (live.phase === 'running') void this.flush(live);
   }
 
@@ -187,15 +236,16 @@ export class LinkWrapperLauncher implements WrapperLauncher {
     if (live.sending) return;
     live.sending = true;
     try {
-      for (let command = live.queue.shift(); command !== undefined; command = live.queue.shift()) {
+      for (let next = live.queue.shift(); next !== undefined; next = live.queue.shift()) {
+        live.queued -= next.size;
         const result = await this.peer()?.call(this.requestId(live.id, 'send'), 'mcp.wrapper.send', {
           wrapper: live.id,
-          command,
+          command: next.command,
         });
         if (live.phase === 'gone') return;
         if (result === undefined || !result.ok) {
           this.deps.say(`the Tail host would not take a wrapper command: ${result?.error.sentence ?? NO_TAIL_HOST}`);
-          this.tell(live, 'kill');
+          this.endAtHost(live.id);
           this.finish(live, null);
           return;
         }
@@ -208,7 +258,7 @@ export class LinkWrapperLauncher implements WrapperLauncher {
   private kill(live: Live): void {
     if (live.phase === 'gone') return;
     // A start the host has not answered yet is told to end the moment it answers (see `begin`); the lane is not kept waiting.
-    if (live.phase === 'running') this.tell(live, 'kill');
+    if (live.phase === 'running') this.endAtHost(live.id);
     this.finish(live, null);
   }
 
@@ -217,6 +267,7 @@ export class LinkWrapperLauncher implements WrapperLauncher {
     if (live === undefined || live.phase === 'gone') return;
     live.phase = 'gone';
     live.queue.length = 0;
+    live.queued = 0;
     this.live.delete(live.id);
     live.settle(code);
   }

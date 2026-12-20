@@ -1,6 +1,7 @@
 import type { HostedPort } from '@ferretry/kernel/contract';
 import type { McpTailApi, TailWrapperLink } from '../../contract/index.ts';
 import type { WrapperLauncher } from '../lib/wrapper/lane.ts';
+import type { WrapperClock } from '../lib/wrapper/proxy.ts';
 import { HostOrSpawnLauncher, LinkWrapperLauncher } from '../lib/tail/link-wrapper.ts';
 
 /** The Tail host's kind: this machine's own host, the one the daemon launches. A host linked from another machine has a kind of its own and is never reached through this. */
@@ -9,7 +10,8 @@ const TAIL_HOST = 'tails';
 export interface LinkLauncherDeps {
   /** `kernel.hosted`: with `tail.joins: 'tails'` it answers a peer confined to `mcp.` names. */
   readonly hosted: HostedPort;
-  readonly nowMs: () => number;
+  /** The daemon's clock, as the lane holds it: it names this start of the daemon and paces the retry of a kill. */
+  readonly clock: WrapperClock;
   /** A line for the daemon's log. */
   readonly say: (line: string) => void;
   /** Where a start runs when the Tail host is not up: the daemon's own spawn launcher. */
@@ -33,7 +35,8 @@ export function chosenWrapperLauncher(deps: LinkLauncherDeps): { readonly launch
   const host = new LinkWrapperLauncher({
     link,
     placement: 'this-machine',
-    boot: deps.nowMs().toString(36),
+    boot: deps.clock.nowMs().toString(36),
+    clock: deps.clock,
     say: deps.say,
   });
   return { launcher: new HostOrSpawnLauncher(host, deps.fallback), close: () => host.close() };

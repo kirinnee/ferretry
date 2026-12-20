@@ -4,6 +4,7 @@ import type { BusPeer, ProcessState } from '@ferretry/kernel/contract/bus';
 import type { McpWrapperEvent } from '../../contract/index.ts';
 import { chosenWrapperLauncher, tailWrapperLink } from '../../daemon/adapters/link-launcher.ts';
 import type { WrapperLauncher, WrapperProcess } from '../../daemon/lib/wrapper/lane.ts';
+import { FakeClock } from '../support/wrapper-fakes.ts';
 
 const TOKEN = 'invented-token-0123456789';
 
@@ -70,7 +71,7 @@ describe('the launcher that runs wrappers in this machine’s Tail host, or the 
     const { hosted } = port({ owned: false });
     const { fallback } = spawnDouble();
     expect(tailWrapperLink(hosted)).toBeUndefined();
-    const chosen = chosenWrapperLauncher({ hosted, nowMs: () => 1, say: () => undefined, fallback });
+    const chosen = chosenWrapperLauncher({ hosted, clock: new FakeClock(), say: () => undefined, fallback });
     expect(chosen.launcher).toBe(fallback);
     chosen.close();
   });
@@ -78,7 +79,7 @@ describe('the launcher that runs wrappers in this machine’s Tail host, or the 
   test('a host that is up runs the wrapper, and a token goes to the host of this machine', async () => {
     const { hosted, calls } = port({ owned: true });
     const { fallback, started } = spawnDouble();
-    const chosen = chosenWrapperLauncher({ hosted, nowMs: () => 1_000_000, say: () => undefined, fallback });
+    const chosen = chosenWrapperLauncher({ hosted, clock: new FakeClock(), say: () => undefined, fallback });
     const process = chosen.launcher.start(() => undefined);
     process.send({ type: 'token', token: TOKEN });
     await settle();
@@ -92,7 +93,7 @@ describe('the launcher that runs wrappers in this machine’s Tail host, or the 
     for (const state of ['starting', 'restarting', 'parked', 'stopped'] as const) {
       const { hosted, calls } = port({ owned: true, state });
       const { fallback, started, sent } = spawnDouble();
-      const chosen = chosenWrapperLauncher({ hosted, nowMs: () => 1, say: () => undefined, fallback });
+      const chosen = chosenWrapperLauncher({ hosted, clock: new FakeClock(), say: () => undefined, fallback });
       chosen.launcher.start(() => undefined).send({ type: 'token', token: TOKEN });
       await settle();
       expect(started).toHaveLength(1);
@@ -104,7 +105,12 @@ describe('the launcher that runs wrappers in this machine’s Tail host, or the 
   test('a host that dies with a live wrapper: it has exited, ONE restart runs on the daemon, never two at once; the next start after the host is back runs in it', async () => {
     const host = port({ owned: true });
     const { fallback, started } = spawnDouble();
-    const chosen = chosenWrapperLauncher({ hosted: host.hosted, nowMs: () => 1, say: () => undefined, fallback });
+    const chosen = chosenWrapperLauncher({
+      hosted: host.hosted,
+      clock: new FakeClock(),
+      say: () => undefined,
+      fallback,
+    });
     const inHost = chosen.launcher.start(() => undefined);
     await settle();
     expect(methods(host.calls)).toEqual(['mcp.wrapper.start']);

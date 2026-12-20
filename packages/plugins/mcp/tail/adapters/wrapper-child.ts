@@ -1,6 +1,7 @@
 import { spawn } from 'node:child_process';
 import { type McpWrapperEvent, McpWrapperEventSchema } from '../../contract/index.ts';
 import { wrapperCommand } from '../../daemon/adapters/wrapper-process.ts';
+import { eachLine } from '../lib/lines.ts';
 import type { HostedWrapper, WrapperSpawner } from '../lib/wrapper-host.ts';
 
 /**
@@ -16,20 +17,6 @@ function childEnvironment(source: Readonly<Record<string, string | undefined>>):
     if (typeof value === 'string') picked[name] = value;
   }
   return picked;
-}
-
-/** Reads a byte stream as lines, whole, until it ends. */
-async function eachLine(stream: AsyncIterable<Buffer | string>, onLine: (line: string) => void): Promise<void> {
-  let pending = '';
-  for await (const chunk of stream) {
-    pending += typeof chunk === 'string' ? chunk : chunk.toString('utf8');
-    let end = pending.indexOf('\n');
-    while (end >= 0) {
-      onLine(pending.slice(0, end));
-      pending = pending.slice(end + 1);
-      end = pending.indexOf('\n');
-    }
-  }
 }
 
 /**
