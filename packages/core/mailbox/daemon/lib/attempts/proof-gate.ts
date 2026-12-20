@@ -1,6 +1,6 @@
 import type { LedgerRecord, ObservedHumanInput, SendEvidence, SessionId } from '../../../contract/index.ts';
 
-interface PermittedEvidence {
+export interface PermittedEvidence {
   readonly evidence: SendEvidence;
   readonly aliases?: readonly string[];
 }
