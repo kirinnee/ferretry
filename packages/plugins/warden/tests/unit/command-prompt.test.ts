@@ -4,7 +4,6 @@ import type { FormKey } from '@ferretry/core-ferrets/contract';
 import {
   type ClearFrame,
   COMMAND_PROMPT_REF,
-  type CommandJudgement,
   type CommandPromptInput,
   type CommandPromptRead,
   type CommandProvenance,
@@ -12,6 +11,7 @@ import {
   episodeOf,
   isPlainCommand,
   judgeCommand,
+  MAX_KEY_TRIES,
   type ScreenState,
   showsPrompt,
   WardenCommandPrompts,
@@ -72,6 +72,25 @@ const shown = (command: string, options?: Parameters<typeof paneOf>[1]): ClearFr
   visible: paneOf(command, options),
   blocking: 'permission',
 });
+/** The pane Codex draws for a shell approval (`tests/fixtures/codex-permission-prompts/codex-0.164.0-shell.txt` in Claude Code's plugin). */
+const CODEX_QUESTION = 'Would you like to run the following command?';
+function codexPaneOf(command: string, detail?: string): string {
+  return [
+    `• Running ${command}`,
+    '',
+    `  ${CODEX_QUESTION}`,
+    '',
+    '  Environment: local',
+    ...(detail === undefined ? [] : [`  Reason: ${detail}`]),
+    `  $ ${command}`,
+    '',
+    '› 1. Yes, proceed (y)',
+    "  2. Yes, and don't ask again for commands that start with `ls` (p)",
+    '  3. No, and tell Codex what to do differently (esc)',
+    '',
+    '  Press enter to confirm or esc to cancel',
+  ].join('\n');
+}
 const IDLE: ClearFrame = { visible: '\n ❯ \n', blocking: false };
 
 const watched = (over: Partial<WatchedDialog> = {}): WatchedDialog => ({
@@ -84,6 +103,8 @@ const watched = (over: Partial<WatchedDialog> = {}): WatchedDialog => ({
 });
 
 interface Setup {
+  /** The prompt is Codex's: its pane, its tool, its record. */
+  codex?: boolean;
   command: string | undefined;
   /** What the pane shows when it is not what the record says (the record is a cached observation that can lag). */
   paneCommand?: string;
@@ -103,6 +124,8 @@ interface Setup {
   /** From the second read of the record on: another id (or `none`: the record is gone). */
   laterId?: string;
   gone: boolean;
+  /** The transcript call the prompt was read for. */
+  toolUseId?: string;
   /** The key does not take: the prompt stays. */
   stuck: boolean;
   /** Runs just before the guarded key reads the pane (the prompt changing under us). */
@@ -111,6 +134,8 @@ interface Setup {
   onFrame?: (setup: Setup, read: number) => void;
   now: number;
   frameUnreadable: boolean;
+  /** The pane cannot be read after a key was written. */
+  afterKeyUnreadable?: boolean;
 }
 
 function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<typeof WardenCommandPrompts>[0]> = {}) {
@@ -130,11 +155,13 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
   let writes = 0;
   const pressed: FormKey[] = [];
   const nudges: { sessionId: string; text: string }[] = [];
-  const acts: { action: string; outcome: string; detail: string }[] = [];
+  const acts: { action: string; outcome: string; detail: string; by?: string }[] = [];
   const events: { type: string; data: Readonly<Record<string, string>> }[] = [];
   const currentFrame = (): ClearFrame | undefined => {
-    if (setup.frameUnreadable) return undefined;
+    if (setup.frameUnreadable || (setup.afterKeyUnreadable === true && pressed.length > 0)) return undefined;
     if (setup.gone) return IDLE;
+    if (setup.codex === true)
+      return { visible: codexPaneOf(setup.paneCommand ?? setup.command ?? '', setup.detail), blocking: 'permission' };
     return shown(setup.paneCommand ?? setup.command ?? '', {
       cursor: setup.cursor,
       ...(setup.detail === undefined ? {} : { detail: setup.detail }),
@@ -147,9 +174,11 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
     recordReads += 1;
     if (recordReads > 1 && setup.laterId === 'none') return undefined;
     return {
-      provenance: setup.provenance ?? 'transcript',
+      provenance: setup.provenance ?? (setup.codex === true ? 'pane' : 'transcript'),
+      ...(setup.codex === true ? { harness: 'codex' as const } : {}),
       id: recordReads > 1 && setup.laterId !== undefined ? setup.laterId : ID,
       tool: setup.tool,
+      ...(setup.toolUseId === undefined ? {} : { toolUseId: setup.toolUseId }),
       question: `${QUESTION}${setup.countdown === undefined ? '' : ` (auto-refuse in ${setup.countdown})`}`,
       ...(setup.command === undefined ? {} : { command: setup.command }),
       ...(setup.detail === undefined ? {} : { detail: setup.detail }),
@@ -176,6 +205,8 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
       nudges.push({ sessionId, text });
     },
     fingerprint,
+    // Nobody holds the pane unless a test says so: every ferret, the autonomous ones too, is asked.
+    screenState: async () => 'idle',
     sleep: async () => undefined,
     nowMs: () => setup.now,
     memory: {
@@ -185,8 +216,8 @@ function stand(over: Partial<Setup> = {}, extra: Partial<ConstructorParameters<t
         memory = next;
       },
     },
-    acted: (_session, action, outcome, detail) => {
-      acts.push({ action, outcome, detail });
+    acted: (_session, action, outcome, detail, by) => {
+      acts.push({ action, outcome, detail, ...(by === undefined ? {} : { by }) });
     },
     record: (type, data) => {
       events.push({ type, data });
@@ -517,6 +548,10 @@ describe('a command that is not safe is declined with one hint', () => {
   });
 });
 
+/** The episode a standing prompt is kept under. */
+const ID_EPISODE = (run: { memory: () => Record<string, readonly string[]> }): string | undefined =>
+  run.memory().s1?.[0];
+
 describe('the prompt must still be the one judged', () => {
   it('presses nothing when the prompt changed between the judge and the press', async () => {
     const run = stand({ command: 'ls' });
@@ -532,17 +567,17 @@ describe('the prompt must still be the one judged', () => {
     should(run.acts).eql([]);
   });
 
-  it('presses nothing when it changes under the guarded key itself, and reports the key failed', async () => {
+  it('presses nothing when it changes under the guarded key itself: a stale guard is not a key that failed', async () => {
     const run = stand({ command: 'ls' });
     run.setup.beforeKey = setup => {
       setup.gone = true;
     };
     const result = await run.prompts.handle([watched()]);
     should(run.pressed).eql([]);
-    should(result.toTell).eql([watched()]);
-    should(run.acts.map(act => act.outcome)).eql(['failed']);
-    should(run.events.map(event => event.type)).eql(['fleet.warden_command_prompt_failed']);
-    should(run.memory().s1?.[1]).equal('failed');
+    should(result).eql({ toTell: [], pressed: 0 });
+    should(run.acts).eql([]);
+    should(run.events).eql([]);
+    should(run.memory()).eql({});
   });
 
   it('presses nothing when the pane cannot be read, or shows no prompt', async () => {
@@ -554,21 +589,136 @@ describe('the prompt must still be the one judged', () => {
     should(idle.acts).eql([]);
   });
 
-  it('hands the prompt back once when the key did not take, and never presses it twice', async () => {
+  it('retries a key that did not land, a bounded number of times, then hands the prompt back and presses no more', async () => {
     const run = stand({ stuck: true });
-    const first = await run.prompts.handle([watched()]);
-    const second = await run.prompts.handle([watched()]);
-    should(run.pressed).eql(['Enter']);
-    should(first.toTell).eql([watched()]);
-    should(second.toTell).eql([watched()]);
-    should(run.acts.map(act => act.outcome)).eql(['failed']);
+    const looks = [];
+    for (let at = 0; at < MAX_KEY_TRIES + 2; at += 1) looks.push(await run.prompts.handle([watched()]));
+    should(run.pressed).eql(Array.from({ length: MAX_KEY_TRIES }, () => 'Enter'));
+    should(looks.map(look => look.toTell.length)).eql([0, 0, 1, 1, 1]);
+    should(run.acts.map(act => act.outcome)).eql(Array.from({ length: MAX_KEY_TRIES }, () => 'failed'));
+    should(run.memory().s1).eql([ID_EPISODE(run), 'failed', String(MAX_KEY_TRIES)]);
   });
 
-  it('counts a key the pane refused as not pressed', async () => {
+  it('counts a key the pane never took (the write failed) as a failed try, not as a stale guard', async () => {
     const run = stand({}, { key: async () => false });
-    const result = await run.prompts.handle([watched()]);
-    should(result.toTell).eql([watched()]);
-    should(run.acts[0]?.outcome).equal('failed');
+    for (let at = 0; at < MAX_KEY_TRIES; at += 1) await run.prompts.handle([watched()]);
+    should(run.acts.map(act => act.outcome)).eql(Array.from({ length: MAX_KEY_TRIES }, () => 'failed'));
+    should((await run.prompts.handle([watched()])).toTell).eql([watched()]);
+  });
+
+  it('keeps the count of failed tries through a look that is stale, and starts over when the prompt is gone', async () => {
+    const run = stand({ stuck: true });
+    await run.prompts.handle([watched()]);
+    const kept = run.memory().s1;
+    should(kept?.[1]).equal('failed');
+    // A stale look (the prompt changes under the guarded key): the count is kept.
+    run.setup.stuck = false;
+    run.setup.beforeKey = setup => {
+      setup.gone = true;
+    };
+    await run.prompts.handle([watched()]);
+    should(run.memory().s1).eql(kept);
+    run.setup.beforeKey = undefined;
+    // The record cannot be read for a look while the dialog still stands: the count is kept (an intermittent read never resets the cap).
+    run.setup.gone = true;
+    await run.prompts.handle([watched()]);
+    should(run.memory().s1).eql(kept);
+    // The dialog is gone on two readable looks in a row: forgotten (one look is not believed).
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(run.memory()).eql({});
+  });
+
+  it('keeps the count through an unreadable pane, so the cap holds across flaky reads', async () => {
+    const run = stand({ stuck: true });
+    await run.prompts.handle([watched()]);
+    const kept = run.memory().s1;
+    run.setup.frameUnreadable = true;
+    const unreadable = await run.prompts.handle([watched()]);
+    should(unreadable.toTell).have.length(1);
+    should(run.memory().s1).eql(kept);
+    run.setup.frameUnreadable = false;
+    for (let look = 0; look < 4; look += 1) await run.prompts.handle([watched()]);
+    // 1 (kept through the flaky look) + 2 more = the cap; after it nothing more is pressed.
+    should(run.pressed).have.length(MAX_KEY_TRIES);
+    should(run.memory().s1?.[2]).equal(String(MAX_KEY_TRIES));
+  });
+
+  it('keeps the saved attempts of a ferret whose prompt list could not be read, and of one shown no prompt for a single look', async () => {
+    // Arrange: one failed key is saved.
+    const run = stand({ stuck: true });
+    await run.prompts.handle([watched()]);
+    const kept = run.memory().s1;
+
+    // Act: the inventory could not read the ferret's prompt (a failed read is not "no prompt"), twice.
+    await run.prompts.handle([], ['s1']);
+    await run.prompts.handle([], ['s1']);
+    const afterUnreadable = run.memory().s1;
+    // A readable "none" for ONE look is not believed either (a failed stored-state read reads as none too).
+    await run.prompts.handle([]);
+    const afterOneNone = run.memory().s1;
+    // The same prompt is back: the saved count is still in force, so the cap holds.
+    run.setup.gone = false;
+    for (let look = 0; look < 4; look += 1) await run.prompts.handle([watched()]);
+
+    // Assert
+    should(afterUnreadable).eql(kept);
+    should(afterOneNone?.slice(0, 3)).eql(kept?.slice(0, 3));
+    should(afterOneNone?.[4]).equal('1');
+    should(run.pressed).have.length(MAX_KEY_TRIES);
+  });
+
+  it('forgets the saved attempts once two readable looks in a row show no prompt, and a seen prompt resets that count', async () => {
+    const run = stand({ stuck: true });
+    await run.prompts.handle([watched()]);
+    await run.prompts.handle([]);
+    should(run.memory().s1?.[4]).equal('1');
+    // The prompt is seen again between: the absence count starts over.
+    run.setup.gone = false;
+    await run.prompts.handle([watched()]);
+    should(run.memory().s1?.[4]).be.undefined();
+    await run.prompts.handle([]);
+    await run.prompts.handle([]);
+    should(run.memory()).eql({});
+  });
+
+  it('hands a prompt back carrying the transcript call id as its request id, and none when the read has none', async () => {
+    const withId = stand({ stuck: true, toolUseId: 'toolu_9' });
+    for (let at = 0; at < MAX_KEY_TRIES + 1; at += 1) await withId.prompts.handle([watched()]);
+    const handed = await withId.prompts.handle([watched()]);
+    should(handed.toTell.map(each => each.requestId)).eql(['toolu_9']);
+    const without = stand({ frameUnreadable: true });
+    should((await without.prompts.handle([watched()])).toTell[0]?.requestId).be.undefined();
+  });
+
+  it('counts a key whose result cannot be read as unconfirmed: no refusal nudge, no done, and it is tried again', async () => {
+    const run = stand({ afterKeyUnreadable: true });
+    await run.prompts.handle([watched()]);
+    should(run.nudges).eql([]);
+    should(run.acts.map(act => act.outcome)).eql(['failed']);
+    should(run.memory().s1?.[1]).equal('failed');
+  });
+
+  it('hands a prompt that a hold that lasts keeps blocked to the watch after a few looks, pressing nothing', async () => {
+    const run = stand({}, { screenState: async () => 'held' });
+    const told: boolean[] = [];
+    for (let look = 0; look < 4; look += 1) told.push((await run.prompts.handle([watched()])).toTell.length > 0);
+    should(told).eql([false, false, true, true]);
+    should(run.pressed).eql([]);
+  });
+
+  it('never retries a key in a ferret the owner drives: one try, then the notice', async () => {
+    const run = stand({ stuck: true }, { screenState: async () => 'idle' });
+    const owner = watched({ mode: 'interactive' });
+    for (let at = 0; at < 4; at += 1) await run.prompts.handle([owner]);
+    should(run.pressed.length).be.belowOrEqual(1);
+  });
+
+  it('hands an auto ferret whose pane cannot be read to the watch, so a prompt is never parked on in silence', async () => {
+    const run = stand({ frameUnreadable: true });
+    should((await run.prompts.handle([watched()])).toTell).eql([watched()]);
+    const owner = stand({ frameUnreadable: true });
+    should((await owner.prompts.handle([watched({ mode: 'interactive' })])).toTell).eql([]);
   });
 });
 
@@ -603,7 +753,7 @@ describe('a ferret the owner drives is never typed into', () => {
     ['an unreadable prompt', undefined],
   ] as const)
     it(`presses, declines and nudges nothing on ${name}, and hands it to the notice path unchanged`, async () => {
-      const run = stand({ command });
+      const run = stand({ command }, { screenState: async () => 'unknown' });
       for (const dialog of [owner(), unknown]) {
         const result = await run.prompts.handle([dialog]);
         should(result).eql({ toTell: [dialog], pressed: 0 });
@@ -747,13 +897,58 @@ describe('a ferret the owner drives gets a Yes on a safe command while idle, and
     for (const run of [codex, edit]) should(run.pressed).eql([]);
   });
 
-  it('never asks the gate for an autonomous ferret, which is answered as before', async () => {
-    const held = gate('held');
-    const run = stand({ command: 'rm -rf build' }, { screenState: held.screenState });
-    const result = await run.prompts.handle([watched()]);
-    should(result).eql({ toTell: [], pressed: 1 });
-    should(run.pressed).eql(['Escape']);
-    should(held.asked).eql([]);
+  it('asks the gate for an autonomous ferret too: a pane a person holds is never typed into, Yes or Esc', async () => {
+    for (const command of ['rm -rf build', 'ls -la']) {
+      for (const state of ['held', 'typing', 'unknown'] as const) {
+        const seen = gate(state);
+        const run = stand({ command }, { screenState: seen.screenState });
+        const result = await run.prompts.handle([watched()]);
+        should(result).eql({ toTell: [], pressed: 0 });
+        should(run.pressed).eql([]);
+        should(run.nudges).eql([]);
+        should(seen.asked).not.eql([]);
+      }
+    }
+  });
+
+  it('presses nothing when no hold reader is wired at all: an unread hold is a held pane', async () => {
+    const run = stand({ command: 'ls -la' }, { screenState: undefined } as never);
+    should((await run.prompts.handle([watched()])).pressed).equal(0);
+    should(run.pressed).eql([]);
+  });
+
+  it('presses once an autonomous pane is idle, and re-asks the hold right before the key', async () => {
+    const seen = gate('idle');
+    const run = stand({ command: 'ls -la' }, { screenState: seen.screenState });
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Enter']);
+    should(seen.asked.length).be.aboveOrEqual(1);
+  });
+
+  it('presses nothing when the record moved between the judge and the key: another command, another call', async () => {
+    let reads = 0;
+    const run = stand(
+      { command: 'ls -la' },
+      {
+        read: async () => {
+          reads += 1;
+          const base = {
+            provenance: 'transcript' as const,
+            id: ID,
+            tool: 'Bash',
+            question: QUESTION,
+            selected: 1,
+            firstKind: 'allow',
+          };
+          // The 1st read judges 'ls -la', the 2nd is the press's own; the 3rd (right before the key) says the call is another.
+          return reads >= 3
+            ? { ...base, command: 'ls -lah', toolUseId: 'b' }
+            : { ...base, command: 'ls -la', toolUseId: 'a' };
+        },
+      },
+    );
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql([]);
   });
 });
 
@@ -784,9 +979,10 @@ describe('a counting-down prompt is one episode', () => {
       run.setup.now += 10_000;
       await run.prompts.handle([watched()]);
     }
-    should(run.pressed).eql(['Enter']);
-    should(run.acts).have.length(1);
-    should(run.events.filter(event => event.type === 'fleet.warden_command_prompt_failed')).have.length(1);
+    // One episode: the tries are bounded across the whole two minutes, never one per tick.
+    should(run.pressed).eql(Array.from({ length: MAX_KEY_TRIES }, () => 'Enter'));
+    should(run.acts).have.length(MAX_KEY_TRIES);
+    should(run.events.filter(event => event.type === 'fleet.warden_command_prompt_failed')).have.length(MAX_KEY_TRIES);
     should(Object.keys(run.memory())).eql(['s1']);
   });
 
@@ -811,13 +1007,13 @@ describe('a counting-down prompt is one episode', () => {
 });
 
 describe('the later deciders', () => {
-  it('are asked only where the rules have no opinion, with the ferret’s task', async () => {
+  it('are asked only where the rules have no opinion, and their "safe" is never a Yes', async () => {
     const asked: CommandPromptInput[] = [];
-    const yes: CommandJudgement = { safe: true };
+    // A port that wrongly says safe (the type does not allow it): ignored, the rules' refusal stands.
+    const yes = { safe: true } as never;
     const run = stand(
       { command: 'cargo test' },
       {
-        task: async () => 'run the unit tests',
         later: async input => {
           asked.push(input);
           return yes;
@@ -825,13 +1021,14 @@ describe('the later deciders', () => {
       },
     );
     await run.prompts.handle([watched()]);
-    should(asked).eql([{ sessionId: 's1', command: 'cargo test', task: 'run the unit tests' }]);
-    should(run.pressed).eql(['Enter']);
+    should(asked).eql([{ sessionId: 's1', command: 'cargo test' }]);
+    should(run.pressed).eql(['Escape']);
+    should(run.acts.map(act => act.action)).eql(['refuse_command']);
   });
 
   it('keep the rules’ refusal when they have none either, and are never asked about a delete or a safe command', async () => {
     const asked: string[] = [];
-    const later = async (input: CommandPromptInput): Promise<CommandJudgement | undefined> => {
+    const later = async (input: CommandPromptInput): Promise<undefined> => {
       asked.push(input.command);
       return undefined;
     };
@@ -847,6 +1044,142 @@ describe('the later deciders', () => {
   });
 });
 
+describe('Activity says who decided', () => {
+  const later = (verdict: { safe: false; kind: 'other'; hint: string; by: 'jev' }) => async () => verdict;
+
+  it('lists a refusal by the decision API as jev', async () => {
+    const run = stand(
+      { command: 'frobnicate' },
+      { later: later({ safe: false, kind: 'other', hint: 'Use plain read-only commands.', by: 'jev' }) },
+    );
+    await run.prompts.handle([watched()]);
+    should(run.pressed).eql(['Escape']);
+    should(run.acts[0]).containEql({ action: 'refuse_command', outcome: 'done', by: 'jev' });
+  });
+
+  it('lists a failed refusal key by whoever decided', async () => {
+    const stuck = stand(
+      { command: 'frobnicate', stuck: true },
+      { later: later({ safe: false, kind: 'other', hint: 'x', by: 'jev' }) },
+    );
+    await stuck.prompts.handle([watched()]);
+    should(stuck.acts[0]).containEql({ outcome: 'failed', by: 'jev' });
+  });
+});
+
+describe('a Codex shell prompt is read, and only ever declined', () => {
+  const codex = (over: Partial<Setup> = {}) => stand({ codex: true, tool: 'Shell', ...over });
+  const codexWatched = watched({ harness: 'codex', dialog: { id: ID, harness: 'codex', kind: 'permission' } });
+
+  it('presses Escape and sends the hint of its own kind on a delete, and records a refusal', async () => {
+    const run = codex({ command: 'rm -rf build' });
+    const result = await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Escape']);
+    should(result).eql({ toTell: [], pressed: 1 });
+    should(run.nudges[0]?.text).match(/safe delete/u);
+    should(run.acts.map(act => `${act.action}/${act.outcome}`)).eql(['refuse_command/done']);
+  });
+
+  it('never presses Yes on a command the rules would allow: its source is the pane, so it is declined the gentle way, at once', async () => {
+    const run = codex({ command: 'ls -la' });
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Escape']);
+    should(run.nudges[0]?.text).match(/can't approve this one yet/u);
+    should(run.memory()).eql({});
+  });
+
+  it('declines a prompt with a Reason line, whose description is read as the second line', async () => {
+    const run = codex({ command: 'ls', detail: 'Look at the folder' });
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Escape']);
+    should(run.nudges[0]?.text).match(/can't approve this one yet/u);
+  });
+
+  it('declines a prompt whose command could not be read, and says to send it again', async () => {
+    const run = codex({ command: undefined });
+    await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql(['Escape']);
+    should(run.nudges[0]?.text).match(/Send it again in plain commands/u);
+  });
+
+  it('presses nothing when the screen shows another command than the record, and tells the notice path', async () => {
+    const run = codex({ command: 'ls', paneCommand: 'ls; rm -rf ~' });
+    const result = await run.prompts.handle([codexWatched]);
+    should(run.pressed).eql([]);
+    should(result.toTell).have.length(1);
+  });
+
+  it('presses nothing when the pane shows no Codex approval, or a reason the record does not have', async () => {
+    const idle = codex({ command: 'rm x' });
+    idle.setup.gone = true;
+    should((await idle.prompts.handle([codexWatched])).pressed).equal(0);
+    const quiet = codex({ command: 'rm x' });
+    const view = codexPaneOf('rm x', 'Why');
+    quiet.setup.paneCommand = 'rm x';
+    should(
+      showsPrompt(
+        { visible: view, blocking: 'permission' },
+        { id: ID, harness: 'codex', provenance: 'pane', tool: 'Shell', question: CODEX_QUESTION, command: 'rm x' },
+      ),
+    ).equal(true);
+    should(
+      showsPrompt(
+        { visible: codexPaneOf('rm x'), blocking: 'permission' },
+        {
+          id: ID,
+          harness: 'codex',
+          provenance: 'pane',
+          tool: 'Shell',
+          question: CODEX_QUESTION,
+          command: 'rm x',
+          detail: 'Why',
+        },
+      ),
+    ).equal(false);
+    should(
+      showsPrompt(
+        { visible: view, blocking: 'dialog' },
+        { id: ID, harness: 'codex', provenance: 'pane', tool: 'Shell', question: CODEX_QUESTION },
+      ),
+    ).equal(false);
+    should(
+      showsPrompt(
+        { visible: 'no question here', blocking: 'permission' },
+        { id: ID, harness: 'codex', provenance: 'pane', tool: 'Shell', question: CODEX_QUESTION },
+      ),
+    ).equal(false);
+    should(
+      showsPrompt(
+        { visible: view, blocking: 'permission' },
+        { id: ID, harness: 'codex', provenance: 'pane', tool: 'Shell', question: CODEX_QUESTION },
+        true,
+      ),
+    ).equal(false);
+    should(
+      yesIsSelected(
+        { visible: view, blocking: 'permission' },
+        { id: ID, harness: 'codex', provenance: 'pane', tool: 'Shell', question: CODEX_QUESTION },
+      ),
+    ).equal(false);
+  });
+
+  it("does not take a Claude ferret's Bash record for a Codex prompt, nor a Codex one for Claude", async () => {
+    const wrongTool = codex({ command: 'rm x', tool: 'Bash' });
+    should((await wrongTool.prompts.handle([codexWatched])).toTell).have.length(1);
+    const other = stand({ command: 'rm x', tool: 'Shell' });
+    should((await other.prompts.handle([watched()])).toTell).have.length(1);
+  });
+});
+
+describe('a harness with no shell prompt', () => {
+  it('is answered nothing and handed back to the notice path', async () => {
+    const run = stand({ command: 'rm x' });
+    const other = watched({ harness: undefined, dialog: { id: ID, kind: 'permission' } });
+    should(await run.prompts.handle([other])).eql({ toTell: [other], pressed: 0 });
+    should(run.pressed).eql([]);
+  });
+});
+
 describe('the memory', () => {
   it('is written only when it changed', async () => {
     const run = stand();
@@ -857,6 +1190,26 @@ describe('the memory', () => {
 });
 
 describe('the recorded prompt, as the adapter reads it', () => {
+  it('reads a Codex shell request as a pane read of the codex harness', async () => {
+    const request = {
+      id: ID,
+      harness: 'codex',
+      tool: 'Shell',
+      what: 'rm -rf build',
+      detail: 'Clean',
+      question: CODEX_QUESTION,
+    };
+    should(await recordedCommandPrompt({ prompt: async () => ({ permissionRequest: request }) } as never, 's1')).eql({
+      id: ID,
+      harness: 'codex',
+      provenance: 'pane',
+      tool: 'Shell',
+      question: CODEX_QUESTION,
+      command: 'rm -rf build',
+      detail: 'Clean',
+    });
+  });
+
   const prompt = (permissionRequest: unknown) => ({ prompt: async () => ({ permissionRequest }) });
   it('reads a Bash request and its command', async () => {
     const request = { id: ID, tool: 'Bash', what: 'ls -la', question: QUESTION };
@@ -935,6 +1288,39 @@ describe('the recorded prompt, as the adapter reads it', () => {
   });
 });
 
+describe('the key cap holds at the production seam when the prompt list fails between looks', () => {
+  it('counts every key of a standing prompt across looks whose inventory could not be read', async () => {
+    // Arrange: the real watch over the real prompt handler; the inventory fails on every other look.
+    const run = stand({ stuck: true });
+    let look = 0;
+    let memory: Record<string, readonly string[]> = {};
+    const watch = new WardenDialogWatch({
+      dialogs: async () => {
+        look += 1;
+        // Failing looks: ferrets could not read the prompt at all (named), or showed none (a failed stored-state read reads as none).
+        if (look % 4 === 2) return { dialogs: [], unreadable: ['s1'] };
+        if (look % 4 === 0) return { dialogs: [], unreadable: [] };
+        return { dialogs: [watched()], unreadable: [] };
+      },
+      memory: {
+        read: async () => memory,
+        write: async next => {
+          memory = next;
+        },
+      },
+      notices: { raise: async () => 'created', clear: async () => undefined },
+      prompts: run.prompts,
+      record: () => undefined,
+    });
+
+    // Act
+    for (let at = 0; at < 14; at += 1) await watch.look(true);
+
+    // Assert: the prompt never got more than MAX_KEY_TRIES keys, whatever the failing looks did.
+    should(run.pressed.length).be.belowOrEqual(MAX_KEY_TRIES);
+  });
+});
+
 describe('the dialog watch asks the command prompt before it tells anyone', () => {
   function watch(
     prompts:
@@ -945,7 +1331,7 @@ describe('the dialog watch asks the command prompt before it tells anyone', () =
     const events: string[] = [];
     let memory: Record<string, readonly string[]> = {};
     const look = new WardenDialogWatch({
-      dialogs: async () => [watched()],
+      dialogs: async () => ({ dialogs: [watched()], unreadable: [] }),
       memory: {
         read: async () => memory,
         write: async next => {
@@ -971,13 +1357,15 @@ describe('the dialog watch asks the command prompt before it tells anyone', () =
     should(run.raised).eql([]);
   });
 
-  it('raises the notice for a prompt it hands back, and when it is absent', async () => {
+  it("makes NO card for an autonomous ferret's prompt it hands back, or when it is absent: the log says it stands unanswered", async () => {
     const back = watch({ handle: async dialogs => ({ toTell: dialogs }) });
     await back.look.look(true);
-    should(back.raised).eql([ID]);
+    should(back.raised).eql([]);
+    should(back.events).containEql('fleet.warden_prompt_unanswered');
     const absent = watch(undefined);
     await absent.look.look(true);
-    should(absent.raised).eql([ID]);
+    should(absent.raised).eql([]);
+    should(absent.events).containEql('fleet.warden_prompt_unanswered');
   });
 
   it('falls back to the notice, and says why, when the command prompt throws; and is not asked while the Warden is off', async () => {
@@ -987,7 +1375,7 @@ describe('the dialog watch asks the command prompt before it tells anyone', () =
       },
     });
     await broken.look.look(true);
-    should(broken.raised).eql([ID]);
+    should(broken.raised).eql([]);
     should(broken.events).containEql('fleet.warden_command_prompt_unavailable');
     let asked = 0;
     const off = watch({
@@ -1015,7 +1403,7 @@ describe('a damaged episode key approves nothing', () => {
     const raised: string[] = [];
     let memory: Record<string, readonly string[]> = {};
     const look = new WardenDialogWatch({
-      dialogs: async () => [watched()],
+      dialogs: async () => ({ dialogs: [watched()], unreadable: [] }),
       memory: {
         read: async () => memory,
         write: async next => {
@@ -1035,7 +1423,7 @@ describe('a damaged episode key approves nothing', () => {
     await look.look(true);
     should(run.pressed).eql([]);
     should(run.nudges).eql([]);
-    should(raised).eql([ID]);
+    should(raised).eql([]);
   });
 });
 
@@ -1135,15 +1523,13 @@ describe('Yes needs a command from the transcript: a command read off the pane i
     should(run.nudges[0]?.text).match(/safe delete/u);
   });
 
-  it('holds a later decider to the same rule: its Yes on a pane command is a refusal', async () => {
-    const later = async (): Promise<CommandJudgement | undefined> => ({ safe: true });
-    const pane = stand({ command: 'cargo test', provenance: 'pane' }, { later });
-    await pane.prompts.handle([watched()]);
-    should(pane.pressed).eql(['Escape']);
-    should(pane.nudges[0]?.text).match(/can't approve this one yet/u);
-    const transcript = stand({ command: 'cargo test', provenance: 'transcript' }, { later });
-    await transcript.prompts.handle([watched()]);
-    should(transcript.pressed).eql(['Enter']);
+  it('never lets a later decider press Yes, on the transcript or the pane', async () => {
+    const later = async () => ({ safe: true }) as never;
+    for (const provenance of ['pane', 'transcript'] as const) {
+      const run = stand({ command: 'cargo test', provenance }, { later });
+      await run.prompts.handle([watched()]);
+      should(run.pressed).not.containEql('Enter');
+    }
   });
 });
 
@@ -1185,9 +1571,9 @@ describe('the transcript command is judged as RAW bytes: only printable ASCII, n
 
   it('never asks a later decider about a command that holds a byte outside plain ASCII', async () => {
     let asked = 0;
-    const later = async (): Promise<CommandJudgement | undefined> => {
+    const later = async (): Promise<undefined> => {
       asked += 1;
-      return { safe: true };
+      return undefined;
     };
     const run = stand({ command: 'cargo test\r', paneCommand: 'cargo test', provenance: 'transcript' }, { later });
     await run.prompts.handle([watched()]);

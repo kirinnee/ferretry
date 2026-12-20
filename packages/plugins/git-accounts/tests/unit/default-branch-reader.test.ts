@@ -4,6 +4,7 @@ import {
   DEFAULT_BRANCH_TIMEOUT_MS,
   DEFAULT_BRANCH_TTL_MS,
   DefaultBranchReader,
+  UNREAD_FOR_GOOD,
   defaultBranchReader,
   defaultBranchRefs,
 } from '../../daemon/features/push-check/default-branch.ts';
@@ -91,7 +92,7 @@ describe('the default-branch read is fast, cached and shared', () => {
       async () => {
         throw new Error('GitHub down');
       },
-      async () => answered(404, { message: 'Not Found' }),
+      async () => answered(500, { message: 'Server Error' }),
       async () => answered(200, null),
       async () => answered(200, { default_branch: 42 }),
       async () => answered(200, { default_branch: 'has space' }),
@@ -100,6 +101,21 @@ describe('the default-branch read is fast, cached and shared', () => {
     const w = world({ reply: async () => await (replies.shift() as () => Promise<GitApiAnswer>)() });
     for (let i = 0; i < 6; i += 1) expect(await w.reader.read(ACCOUNT, 'acme/app')).toBeUndefined();
     expect(w.calls).toHaveLength(6);
+  });
+
+  test('a 401, 403 or 404 is unread for good: it is said apart, never kept, and the next push asks again', async () => {
+    const statuses = [401, 403, 404];
+    const w = world({
+      reply: async () => {
+        const status = statuses.shift();
+        return status === undefined
+          ? answered(200, { default_branch: 'trunk-2' })
+          : answered(status, { message: 'no' });
+      },
+    });
+    for (let i = 0; i < 3; i += 1) expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe(UNREAD_FOR_GOOD);
+    expect(w.calls).toHaveLength(3);
+    expect(await w.reader.read(ACCOUNT, 'acme/app')).toBe('trunk-2');
   });
 
   test('pushes made at the same time share one read', async () => {
@@ -156,7 +172,7 @@ describe('the default-branch read is fast, cached and shared', () => {
 });
 
 describe('defaultBranchRefs', () => {
-  const ask = (named: string | undefined | Error) =>
+  const ask = (named: string | undefined | typeof UNREAD_FOR_GOOD | Error) =>
     defaultBranchRefs(
       {
         defaultBranch: async () => {
@@ -171,6 +187,7 @@ describe('defaultBranchRefs', () => {
   test('the named default is protected, and anything else is unknown', async () => {
     expect(await ask('release')).toEqual({ kind: 'protect', refs: ['refs/heads/release'] });
     for (const named of [undefined, new Error('down'), 'a b', ''])
-      expect(await ask(named)).toEqual({ kind: 'unknown' });
+      expect(await ask(named)).toEqual({ kind: 'unknown', forGood: false });
+    expect(await ask(UNREAD_FOR_GOOD)).toEqual({ kind: 'unknown', forGood: true });
   });
 });

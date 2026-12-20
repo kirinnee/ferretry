@@ -77,7 +77,7 @@ describe('board manifest', () => {
       expect(person.has(key)).toBe(true);
     expect([...person].filter(key => key.includes('/plans'))).toEqual([]);
   });
-  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving and board.round-roles', () => {
+  test('it takes start.decide, sitrep.lines, turn.ended, ferret.started (D2 #12) and Conversation’s search.sources and reference.catalog (&), Ferrets’ ferret.changed (a ferret’s archive archives its steps) and session.archive-keeps, Asks’ agenda.context (board) and topic.activity (board), Ferrets’ launch.parts (the compaction lines), uses Conversation and Usage, and offers card.moving, board.round-roles and board.work-dispatch', () => {
     expect(manifest.hooks.takes.map(take => take.hook.name)).toEqual([
       'start.decide',
       'sitrep.lines',
@@ -91,16 +91,21 @@ describe('board manifest', () => {
       'topic.activity',
       'launch.parts',
     ]);
-    expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual(['task.moving', 'board.round-roles']);
+    expect(manifest.hooks.offers.map(offer => offer.hook.name)).toEqual([
+      'task.moving',
+      'board.round-roles',
+      'board.work-dispatch',
+    ]);
     expect(Object.keys(manifest.uses ?? {})).toEqual(['projects', 'conversation', 'usage']);
   });
-  test('state files are the cards database, the boards, the sweep, the answers cursor and the watch, all format 1', () => {
+  test('state files are the cards database, the boards, the sweep, the answers cursor, the watch and the planning skill, all format 1', () => {
     expect(manifest.data.state.map(file => [file.path, file.format])).toEqual([
       ['board.sqlite', 1],
       ['boards/*.json', 1],
       ['sweep.json', 1],
       ['answers.json', 1],
       ['github.json', 1],
+      ['planning-skill/*', 1],
     ]);
   });
 });

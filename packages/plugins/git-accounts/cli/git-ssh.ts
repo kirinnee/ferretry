@@ -43,10 +43,11 @@ export function gitSshVerb(
     const code = await run(
       answer.program,
       answer.argv,
-      answer.protect === undefined
+      answer.protect === undefined && answer.createOnly === undefined
         ? undefined
         : {
-            protect: answer.protect,
+            ...(answer.createOnly === undefined ? {} : { createOnly: answer.createOnly }),
+            ...(answer.protect === undefined ? {} : { protect: answer.protect }),
             ask: async change => {
               const said = GitSshAskAnswerSchema.parse(
                 await context.client.call<unknown>('POST /v1/git-accounts/ssh/ask', {

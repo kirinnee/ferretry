@@ -9,6 +9,7 @@ import { GitSshCheck } from '../../daemon/features/push-check/check.ts';
 import { gitSshRoutes } from '../../daemon/features/push-check/routes.ts';
 import type { AuditDraft } from '@ferretry/core-gate/contract';
 import type { MergeVerdict } from '../../daemon/features/merge-consent/resolver.ts';
+import { UNREAD_FOR_GOOD } from '../../daemon/features/push-check/default-branch.ts';
 import { gitRemoteCommand, gitSshInvocation, projectWriteRefusal } from '../../daemon/features/push-check/policy.ts';
 import { ghWriteRefusal } from '../../daemon/features/push-check/gh-write.ts';
 import { gitEnvironment } from '../../daemon/features/launch/environment.ts';
@@ -474,7 +475,7 @@ describe('a push to the default branch needs the owner’s yes (Q4, D18)', () =>
   const PUSH = { argv: ['git@github.com', "git-receive-pack 'Acme/App.git'"] };
   const ASK = { ...PUSH, ref: 'refs/heads/main', from: '1'.repeat(40), to: '2'.repeat(40) };
   const without = (options: {
-    branch?: string | undefined | Error;
+    branch?: string | undefined | typeof UNREAD_FOR_GOOD | Error;
     asked?: unknown[];
     verdict?: MergeVerdict;
     audits?: AuditDraft[];
@@ -505,14 +506,26 @@ describe('a push to the default branch needs the owner’s yes (Q4, D18)', () =>
     expect(asked).toEqual([['default', account.id, 'acme/app']]);
   });
 
-  test('when GitHub cannot say which branch is the default, a ferret’s push is refused, with the reason and a retry', async () => {
+  test('when GitHub cannot say which branch is the default, a ferret’s push may only create branches, and is told to retry', async () => {
     for (const branch of [undefined, new Error('GitHub down'), 'has space', '', 'x'.repeat(300)]) {
       const answer = await without({ branch }).check('mine', PUSH);
-      expect(answer).toEqual({
-        refused:
-          'Refused: Ferretry could not read which branch is acme/app’s default, so it cannot tell whether this push changes it. Try again in a moment.',
+      expect(answer).toMatchObject({
+        pushed: true,
+        createOnly:
+          'Refused: Ferretry could not read which branch is acme/app’s default, so a push may only create new branches, not change one. Try again in a moment.',
       });
+      expect(answer).not.toHaveProperty('protect');
+      expect(answer).not.toHaveProperty('refused');
     }
+  });
+
+  test('a 401, 403 or 404 on the default branch is permanent: the sentence says to reconnect the account, not to try again', async () => {
+    const answer = await without({ branch: UNREAD_FOR_GOOD }).check('mine', PUSH);
+    expect(answer).toMatchObject({ pushed: true });
+    const said = (answer as { createOnly: string }).createOnly;
+    expect(said).toContain('Reconnect the Git account');
+    expect(said).toContain('can see the repository');
+    expect(said).not.toContain('Try again');
   });
 
   test('an unreadable default branch refuses nothing else: a fetch goes on', async () => {
@@ -605,6 +618,29 @@ describe('a push to the default branch needs the owner’s yes (Q4, D18)', () =>
     await verb(invocation);
     await verb(invocation);
     expect(runs).toEqual([{ protect: ['refs/heads/main'], ask: expect.any(Function) }, undefined]);
+  });
+
+  test('a create-only answer reaches the runner as its sentence, with or without a protected ref', async () => {
+    const runs: unknown[] = [];
+    const base = { program: '/usr/bin/ssh', argv: ['-F', 'none', 'git@github.com', PUSH.argv[1]] };
+    const answers = [
+      { ...base, createOnly: 'Refused: only new branches.' },
+      { ...base, protect: ['refs/heads/main'], createOnly: 'Refused: only new branches.' },
+    ];
+    const verb = gitSshVerb(
+      { client: { call: async () => answers.shift() }, io: { err: () => undefined } } as never,
+      async (_program, _argv, options) => {
+        runs.push(options);
+        return 0;
+      },
+    );
+    const invocation = { words: ['--', ...PUSH.argv], args: [], options: {} };
+    await verb(invocation);
+    await verb(invocation);
+    expect(runs).toEqual([
+      { createOnly: 'Refused: only new branches.' },
+      { protect: ['refs/heads/main'], createOnly: 'Refused: only new branches.' },
+    ]);
   });
 });
 

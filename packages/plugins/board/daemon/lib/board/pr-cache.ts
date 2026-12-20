@@ -24,6 +24,7 @@
  */
 import {
   type Task,
+  type TaskId,
   formatTaskRef,
   type LaneTrigger,
   type PrChangeKind,
@@ -94,6 +95,24 @@ export interface PrUpdateOutcome {
   readonly nudges: readonly PrNudge[];
   /** Set by the Work wiring: the task is a make task at `work` merged and green, and its spec does not ask for the automatic build. */
   readonly declinedBuild?: true;
+  /** Set by the service: the write moved something the clash queue judges (`queueMoved`), so the queue is owed a settle. */
+  readonly queueMoved?: true;
+}
+
+/**
+ * What the watcher's batch may do while it holds the board's dependency section (the one section every queue-dependent write
+ * takes): write one task's update, and settle the queue. Nothing else on the board can interleave between the calls.
+ */
+export interface PrBatch {
+  /** One task's update; `cacheOnly` caches what GitHub said and moves no stage (the build waits for a settled queue). It never settles by itself. */
+  recordPullRequests(
+    id: TaskId,
+    update: PrUpdate,
+    seen: number | undefined,
+    cacheOnly: boolean,
+  ): Promise<PrUpdateOutcome>;
+  /** Settles the board's clash queue now (already inside the section). */
+  settle(): Promise<void>;
 }
 
 /** A newly linked PR: nothing GitHub has said yet. */

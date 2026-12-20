@@ -38,6 +38,7 @@ export function rig(over: { handing?: (host: string, send: string) => Promise<vo
     raise: async (): Promise<void> => undefined,
     resume: async (): Promise<void> => undefined,
     failed: async (): Promise<void> => undefined,
+    refused: async (): Promise<void> => undefined,
   };
   const attempts: AttemptSettling = {
     dropped: async host => {
@@ -55,6 +56,10 @@ export function rig(over: { handing?: (host: string, send: string) => Promise<vo
     failed: async (request, reason) => {
       calls.push(`failed ${request.sendId} ${reason}`);
       await behaviour.failed();
+    },
+    refused: async (request, reason) => {
+      calls.push(`refused ${request.sendId}#${request.attempt.n} ${reason}`);
+      await behaviour.refused();
     },
   };
   const approvals: ApprovalRaising = {

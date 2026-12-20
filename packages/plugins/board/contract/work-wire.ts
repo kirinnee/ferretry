@@ -164,6 +164,11 @@ export const WorkBlockSchema = z
     milestones: WorkMilestonesSchema.optional(),
     /** The live proof of a built task; absent while none runs (and on every task not yet built). */
     proof: WorkProofSchema.optional(),
+    /**
+     * How many times the scheduler has handed this task to a ferret. It names the next start (`work:<task>:<starts>`), so a start
+     * that crashed before it was recorded replays as the SAME start (one ferret), and a later start is a new one.
+     */
+    starts: NonNegativeIntegerSchema.optional(),
   })
   .superRefine((work, context) => {
     if (work.proof !== undefined && work.stage !== 'built')

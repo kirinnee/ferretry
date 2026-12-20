@@ -38,6 +38,12 @@ export const GitSshAnswerSchema = z.union([
       .min(1)
       .max(8)
       .optional(),
+    /**
+     * Set for a push while the daemon could not read which branch is the default: the
+     * push may only CREATE branches (a new branch cannot be the current default). The helper reads the pushed refs, as for
+     * `protect`, and prints this sentence and ends the push if any command changes or deletes an existing ref.
+     */
+    createOnly: z.string().min(1).max(1000).optional(),
   }),
   z.strictObject({ refused: z.string().min(1).max(1000) }),
 ]);

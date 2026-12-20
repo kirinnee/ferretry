@@ -43,6 +43,8 @@ export interface RoundsWiring {
   readonly runner: RoundRunner;
   /** Whether the judge passed a task on a commit, for the merge paths (`LoopsApi.judgePassed`). */
   readonly judged: (task: string, head: string) => Promise<boolean>;
+  /** The runs the runner keeps: read by the board's scheduler orders (`board.work-dispatch`). */
+  readonly runs: RunStore;
 }
 
 export function buildRounds(input: {
@@ -111,5 +113,5 @@ export function buildRounds(input: {
       await runner.tick();
     },
   });
-  return { service, runner, judged: judgePassedOn({ runs, rounds: input.rounds, board }) };
+  return { service, runner, runs, judged: judgePassedOn({ runs, rounds: input.rounds, board }) };
 }

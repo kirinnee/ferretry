@@ -36,14 +36,6 @@
 import { byHarness, type HarnessKind } from './harness.ts';
 
 /**
- * How close to expiry an access token still counts as expired.
- *
- * A token that expires during the command that just decided it was fine is not fine, and a clock a
- * minute out of step should not produce a `valid` reading either.
- */
-const CREDENTIAL_EXPIRY_SKEW_MS = 60_000;
-
-/**
  * What is known about one home's credential.
  *
  * `missing` means positively absent or positively dead — an empty home, or an expired token with no
@@ -99,12 +91,15 @@ const isPresent = (value: unknown): boolean => typeof value === 'string' && valu
  */
 function classifyTokens(shape: CredentialTokenShape, now: number): CredentialReading {
   const { hasAccess, hasRefresh, expiresAt } = shape;
-  if (!hasAccess && !hasRefresh) return { state: 'missing' };
+  // An `expiresAt` of exactly 0 is Claude Code's own "ended" stamp (a blanked file): dead and dated, even with its tokens omitted.
+  if (!hasAccess && !hasRefresh) return expiresAt === 0 ? { state: 'missing', expiresAt } : { state: 'missing' };
   if (!hasAccess) return { state: 'refreshable' };
   if (expiresAt === undefined) {
     return { state: 'unreadable', reason: 'the credential has an access token but no readable expiry' };
   }
-  if (expiresAt > now + CREDENTIAL_EXPIRY_SKEW_MS) return { state: 'valid', expiresAt };
+  // The exact boundary: a token is valid until its expiry instant, so one with 30 seconds left is not "signed out" (and
+  // never blocks a launch). Anything the clock has reached is expired.
+  if (expiresAt > now) return { state: 'valid', expiresAt };
   return hasRefresh ? { state: 'refreshable', expiresAt } : { state: 'missing', expiresAt };
 }
 
@@ -127,11 +122,18 @@ interface CredentialTokenShape {
  */
 export type CredentialShape = { readonly kind: 'decided'; readonly reading: CredentialReading } | CredentialTokenShape;
 
+/**
+ * The last instant the wire can name (`9999-12-31T23:59:59.999Z`): an ISO instant has four-digit years, so an expiry past
+ * it (or before 1970) is finite yet cannot be published as a time, and converting it would throw for the whole list.
+ */
+const MAX_WIRE_EXPIRY_MS = 253_402_300_799_999;
+
 const tokenShape = (accessToken: unknown, refreshToken: unknown, expiresAt: number | undefined): CredentialShape => ({
   kind: 'tokens',
   hasAccess: isPresent(accessToken),
   hasRefresh: isPresent(refreshToken),
-  ...(expiresAt === undefined ? {} : { expiresAt }),
+  // An expiry the wire cannot represent is no readable expiry at all (the existing unreadable fallback), never a status time.
+  ...(expiresAt === undefined || expiresAt < 0 || expiresAt > MAX_WIRE_EXPIRY_MS ? {} : { expiresAt }),
 });
 
 /** The reading a shape gives at `now`. {@link classifyCredential} is exactly this over {@link credentialShape}. */

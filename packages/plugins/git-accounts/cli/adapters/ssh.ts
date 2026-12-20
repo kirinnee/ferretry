@@ -6,6 +6,11 @@ export interface GitSshOptions {
   readonly protect?: readonly string[];
   /** Asks whether one protected change may go now; answers the refusal sentence, or `undefined` for yes. Absent: never. */
   readonly ask?: (change: RefChange) => Promise<string | undefined>;
+  /**
+   * The sentence to print for a push that changes or deletes an existing ref: set while the default branch is unknown, when
+   * a push may only create branches. Absent: no such rule.
+   */
+  readonly createOnly?: string;
   /** What git writes to the helper (its stdin). */
   readonly input?: ReadableStream<Uint8Array>;
   /** Where the refusal sentence is written. */
@@ -21,9 +26,10 @@ const refusalOf = (ref: string | undefined): string =>
  * Runs the pinned ssh. A plain call (a fetch, or a push the ferret may make) lets the streams go directly between git and
  * SSH; never buffer a pack in fy or the daemon.
  *
- * A push the daemon marked `protect` is held at its FIRST bytes: git sends the command list (which refs change) before
- * the pack, and those bytes are read here, checked, and only then given to ssh. A push that names a protected ref the
- * daemon does not allow is ended with nothing sent, so the remote never sees it; one that names none is replayed from the start and then streamed
+ * A push the daemon marked `protect` (or `createOnly`) is held at its FIRST bytes: git sends the command list (which refs
+ * change) before the pack, and those bytes are read here, checked, and only then given to ssh. A push that names a protected
+ * ref the daemon does not allow is ended with nothing sent, so the remote never sees it; one that names none is replayed from
+ * the start and then streamed
  * through unread. At most {@link MAX_COMMAND_BYTES} are held; the pack is never buffered.
  */
 export const runGitSsh = async (
@@ -31,12 +37,14 @@ export const runGitSsh = async (
   argv: readonly string[],
   options: GitSshOptions = {},
 ): Promise<number> => {
-  if (options.protect === undefined)
+  if (options.protect === undefined && options.createOnly === undefined)
     return await Bun.spawn([program, ...argv], { stdin: 'inherit', stdout: 'inherit', stderr: 'inherit' }).exited;
-  const protect = new Set(options.protect);
+  const protect = new Set(options.protect ?? []);
+  const createOnly = options.createOnly;
   /** The command list, once every protected change in it has been allowed; a refusal ends the scan at that change. */
   const scanned = async (held: Uint8Array): Promise<PushScan> => {
-    let scan = scanPushCommands(held, protect);
+    const look = (): PushScan => scanPushCommands(held, protect, createOnly !== undefined);
+    let scan = look();
     while (scan.kind === 'refused' && scan.change !== undefined && options.ask !== undefined) {
       const { change } = scan;
       const no = await options.ask(change).catch(() => refusalOf(change.ref));
@@ -45,7 +53,7 @@ export const runGitSsh = async (
         return scan;
       }
       protect.delete(change.ref);
-      scan = scanPushCommands(held, protect);
+      scan = look();
     }
     return scan;
   };
@@ -72,7 +80,9 @@ export const runGitSsh = async (
       const scan = await scanned(held);
       if (scan.kind === 'more') continue;
       if (scan.kind === 'refused') {
-        refusal = said ?? refusalOf(scan.change?.ref);
+        refusal =
+          said ??
+          (scan.existing === true && createOnly !== undefined ? `${createOnly}\n` : refusalOf(scan.change?.ref));
         return;
       }
       decided = true;

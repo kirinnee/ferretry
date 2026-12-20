@@ -119,6 +119,39 @@ describe('the helper reads the pushed refs before ssh sends them', () => {
     expect(said[0]).toContain('could not read which branches');
   });
 
+  test('while the default is unknown (createOnly) a push that only creates branches reaches ssh whole', async () => {
+    const list = `${command('refs/heads/new-one')}${command('refs/tags/v1')}0000`;
+    const ssh = await recording();
+    const said: string[] = [];
+    const code = await runGitSsh(ssh.program, [ssh.got], {
+      createOnly: 'Refused: only new branches.',
+      input: streamOf(list, PACK),
+      err: text => said.push(text),
+    });
+    expect(code).toBe(0);
+    expect(await ssh.read()).toBe(`${list}${PACK}`);
+    expect(said).toEqual([]);
+  });
+
+  test('while the default is unknown (createOnly) a push that updates or deletes a ref is ended with the daemon’s sentence', async () => {
+    const update = pkt(`${NEW} ${'b'.repeat(40)} refs/heads/existing\0report-status`);
+    const remove = pkt(`${NEW} ${OLD} refs/heads/existing\0report-status`);
+    // Git takes a command whose ids are BOTH zero as a delete, so it must not pass as a create.
+    const removeUnseen = pkt(`${OLD} ${OLD} refs/heads/existing\0report-status`);
+    for (const line of [update, remove, removeUnseen]) {
+      const ssh = await recording();
+      const said: string[] = [];
+      const code = await runGitSsh(ssh.program, [ssh.got], {
+        createOnly: 'Refused: only new branches. Reconnect the Git account.',
+        input: streamOf(command('refs/heads/new-one'), line, '0000', PACK),
+        err: text => said.push(text),
+      });
+      expect(code).toBe(1);
+      expect(await ssh.read()).toBe('');
+      expect(said).toEqual(['Refused: only new branches. Reconnect the Git account.\n']);
+    }
+  });
+
   test('git ending before it named any ref sends ssh nothing', async () => {
     const ssh = await recording();
     const code = await runGitSsh(ssh.program, [ssh.got], {
@@ -174,7 +207,7 @@ describe('a real git push through the helper', () => {
     });
 
   /** A bare "remote" and a clone with `main` and a `feature` branch; `git push` reaches the remote only through the helper. */
-  async function fixture(protect: readonly string[]) {
+  async function fixture(protect: readonly string[], createOnly?: string) {
     const remote = join(root, 'remote.git');
     const work = join(root, 'work');
     expect(git(root, 'init', '--bare', '-b', 'main', remote).exitCode).toBe(0);
@@ -191,7 +224,7 @@ describe('a real git push through the helper', () => {
     await writeFile(
       helper,
       `import { runGitSsh } from ${JSON.stringify(join(import.meta.dir, '../../../cli/adapters/ssh.ts'))};\n` +
-        `process.exit(await runGitSsh(${JSON.stringify(fake)}, process.argv.slice(2), { protect: ${JSON.stringify(protect)} }));\n`,
+        `process.exit(await runGitSsh(${JSON.stringify(fake)}, process.argv.slice(2), { protect: ${JSON.stringify(protect)}, createOnly: ${JSON.stringify(createOnly)} }));\n`,
     );
     const ssh = `${process.execPath} ${helper}`;
     const push = (...refspecs: string[]) =>
@@ -221,6 +254,19 @@ describe('a real git push through the helper', () => {
     expect(push('feature:refs/heads/feature').exitCode).toBe(0);
     expect(push(':refs/heads/main').exitCode).not.toBe(0);
     expect(heads()).toBe('refs/heads/feature');
+  });
+
+  test('with the default unknown, a new branch lands and an update of an existing one is refused before the remote sees it', async () => {
+    const { push, heads, work } = await fixture([], 'Refused: only new branches.');
+    expect(push('feature:refs/heads/brand-new').exitCode).toBe(0);
+    expect(heads()).toBe('refs/heads/brand-new');
+    await writeFile(join(work, 'a.txt'), 'two\n');
+    git(work, 'commit', '-am', 'two');
+    const refused = push('main:refs/heads/brand-new');
+    expect(refused.exitCode).not.toBe(0);
+    expect(refused.stderr.toString()).toContain('Refused: only new branches.');
+    expect(push(':refs/heads/brand-new').exitCode).not.toBe(0); // a delete is refused too
+    expect(heads()).toBe('refs/heads/brand-new');
   });
 
   test('with nothing protected (a lead holding the grant) the default branch is pushed', async () => {
