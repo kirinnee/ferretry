@@ -500,3 +500,74 @@ test('turning supervision off freezes an existing loop window', async () => {
   await t.tick();
   expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
 });
+
+test.each(['hold', 'unknown'] as const)(
+  'a refused final rung cannot bypass the five-minute window after a later %s',
+  async kind => {
+    const t = world();
+    await t.resumeRung();
+    t.w.config = { ...t.w.config, mayActAlone: { ...t.w.config.mayActAlone, restart: false } };
+    t.advance();
+    t.add();
+    await t.tick();
+    for (let i = 0; i < 9; i++) {
+      t.advance();
+      t.add(1);
+      await t.tick();
+    }
+    t.w.gate = 'owner took it at the final gate';
+    t.advance();
+    t.add(1);
+    await t.tick();
+    expect(t.w.state.looping?.f?.owed).toBe('unanswered');
+    expect(t.w.acts).not.toContain('stop');
+    if (kind === 'hold') t.w.held = true;
+    else t.w.unknown = true;
+    t.advance();
+    t.add(1);
+    await t.tick();
+    t.w.held = t.w.unknown = false;
+    t.w.gate = undefined;
+    t.advance();
+    t.add(1);
+    await t.tick();
+    expect(t.w.acts).not.toContain('stop');
+    for (let i = 0; i < 9; i++) {
+      t.advance();
+      t.add(1);
+      await t.tick();
+    }
+    expect(t.w.acts).not.toContain('stop');
+    t.advance();
+    t.add(1);
+    await t.tick();
+    expect(t.w.acts.at(-1)).toBe('stop');
+    expect(t.w.told).toHaveLength(1);
+  },
+);
+test('a refused Escape also earns its window again after a hold, without counting held failures', async () => {
+  const t = world();
+  await t.nudge();
+  t.advance(1000);
+  t.add();
+  await t.tick();
+  t.w.gate = 'owner took it';
+  t.advance(10000);
+  t.add(1);
+  await t.tick();
+  expect(t.w.state.looping?.f?.owed).toBe('interrupt');
+  t.w.held = true;
+  t.advance(10000);
+  t.add();
+  await t.tick();
+  t.w.held = false;
+  t.w.gate = undefined;
+  t.advance(10000);
+  t.add(1);
+  await t.tick();
+  expect(t.w.acts).toEqual(['nudge']);
+  t.advance(10000);
+  t.add(1);
+  await t.tick();
+  expect(t.w.acts).toEqual(['nudge', 'interrupt', 'words']);
+});

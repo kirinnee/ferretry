@@ -155,7 +155,9 @@ export class WardenLoopDetector {
               cursor: reading.trace!.at(-1) ?? old.cursor,
               ...(proof === undefined ? {} : { provenAt: proof, proofSendId: proofKey }),
             };
-      let owed = episode.owed;
+      // A refused rung must still earn a valid observation window after any hold or unreadable period.
+      // Only a nudge replays its durable send; Escape/restart/stop intents are already owned by the ladder.
+      let owed: LoopEpisode['owed'] = episode.owed === 'nudge' ? 'nudge' : undefined;
       if (owed === undefined) {
         // A saved key intent is already spent; the ladder owes its lead a word, never another Escape.
         if (interrupted?.phase === 'intended') owed = 'interrupt';
