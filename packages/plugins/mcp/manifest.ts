@@ -4,7 +4,7 @@ import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
 import { ACTIONS_ROW_SLOT, FerretsChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { SealedDocumentsPort, VaultPort } from '@ferretry/core-vault/contract';
-import { CatalogItems } from '@ferretry/plugin-catalogs/contract';
+import { RegistryItems } from '@ferretry/plugin-registry/contract';
 import { ClaudeCodePort } from '@ferretry/plugin-claude-code/contract';
 import { ConversationPort } from '@ferretry/plugin-conversation/contract';
 import { LoginsPort } from '@ferretry/plugin-logins/contract';
@@ -35,7 +35,6 @@ import {
   McpSignInChanged,
   SIGN_IN_SECRET_NAME,
 } from './contract/index.ts';
-
 /**
  * MCP (§2.3): MCP servers as items. Routes are today's mounts (`mcp-inventory.ts`, `mcp-oauth.ts`, `session-mcp.ts`),
  * descriptor fields copied exactly. Paths follow §3.2/§1.4: `/v1/fleet/mcp-auth…` → `/v1/mcp/auth…`;
@@ -54,14 +53,11 @@ export default definePlugin({
   core: false,
   kinds: ['item', 'command', 'view'],
   words: MCP_WORDS,
-
   // The wrapper (`mcp-wrapper`): one child process per signed-in remote server, started as `fyd --plugin-child mcp-wrapper`.
   // `fyd --check` starts it, so a binary without it is seen at once.
   workers: ['mcp-wrapper'],
-
   // `sealed`: the sign-in's own refresh tokens and client secrets (MCP_OAUTH_SECRETS), never another plugin's.
   needs: { ferrets: FerretsPort, vault: VaultPort, sealed: SealedDocumentsPort, asks: AsksPortV2 },
-
   // Optional (lead ruling): Claude Code answers which project servers it approved for a ferret, read from its OWN
   // home (MCP has no root there); Projects answers the registered roots a launch folder belongs to. Off = fail closed
   // (no project server bound) and each folder its own project. Codex is not asked: its answer is always `not-taken`
@@ -80,7 +76,6 @@ export default definePlugin({
     runtimes: RuntimesPort,
     usage: UsagePort,
   },
-
   provides: { mcp: McpPort },
 
   actions: {
@@ -481,8 +476,8 @@ export default definePlugin({
     takes: [
       { hook: LaunchParts },
       { hook: ProfileMcpSource, key: PROFILE_COMPONENTS_KEY },
-      // Catalogs shares this plugin's servers and installs a catalog's servers through it (the kind it owns).
-      { hook: CatalogItems, key: 'mcp' },
+      // Registry shares this plugin's servers and installs a catalog's servers through it (the kind it owns).
+      { hook: RegistryItems, key: 'mcp' },
     ],
   },
 

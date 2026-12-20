@@ -88,7 +88,7 @@ jobs:
           # shellcheck disable=SC2016 # expanded by the inner shell, on purpose
           LINK_STORE_BUILT="${built}" nix develop .#ci -c bash -c '
             set -euo pipefail
-            cd packages/plugins/catalogs/worker
+            cd packages/plugins/registry/worker
             bun install --frozen-lockfile
             wrangler deploy --dry-run --config wrangler.link-store.hosted.json --outdir "$LINK_STORE_BUILT/out" >/dev/null
           '
@@ -106,7 +106,7 @@ jobs:
           set -euo pipefail
           jq --argjson keys "$HANDOFF_CONFIG_KEYS" \
             'with_entries(select(.key as $k | $keys | index($k))) | .main = "worker.js"' \
-            packages/plugins/catalogs/worker/wrangler.link-store.hosted.json >"${RUNNER_TEMP}/link-store-bundle/wrangler.link-store.hosted.json"
+            packages/plugins/registry/worker/wrangler.link-store.hosted.json >"${RUNNER_TEMP}/link-store-bundle/wrangler.link-store.hosted.json"
       # Uploaded under a name of its own and of this attempt: a re-run of `deploy` alone finds no earlier attempt's
       # bundle and fails closed; re-run the whole workflow.
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2

@@ -75,11 +75,6 @@ export const ONE_TIME_UNWIRED_ALLOWANCE: readonly { readonly seam: string; reado
     reason:
       'the harness seam is open (runtimes plan U4a): the hook is how a third harness plugin declares its transcript parser, and no such plugin exists yet; Claude Code and Codex are built in',
   },
-  {
-    seam: 'hook:catalog.parts',
-    reason:
-      'RG-0b opens the package-parts extension hook; its first real takers are R-acp ACP harness entries and TL-6 tool bundles. Until they land, ports-pending/unwired/hook-catalog-parts.json records the unavailable providers; package installs refuse without writing.',
-  },
 ];
 
 // ─── facts ────────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -374,7 +369,7 @@ export function unwiredFindings(
   if (base !== undefined) {
     for (const entry of entries)
       if (
-        !base.some(b => b.seam === entry.seam) &&
+        !base.some(b => b.seam.replace(/^hook:catalog\./u, 'hook:registry.') === entry.seam) &&
         !ONE_TIME_UNWIRED_ALLOWANCE.some(allowed => allowed.seam === entry.seam)
       )
         at(PORTS_PENDING, `unwired "${entry.seam}" was added; the list may only shrink`);

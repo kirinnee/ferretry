@@ -99,8 +99,8 @@ describe('stamping the proof with the act', () => {
     // Arrange
     const { gate, stamped } = acts();
     const waiting = [
-      gate.require(first, 'install a catalog item', 'explicit', STEP_UP_ACTS.catalogInstall),
-      gate.require(first, 'install a catalog item', 'explicit', STEP_UP_ACTS.catalogInstall),
+      gate.require(first, 'install a catalog item', 'explicit', STEP_UP_ACTS.registryInstall),
+      gate.require(first, 'install a catalog item', 'explicit', STEP_UP_ACTS.registryInstall),
     ];
 
     // Act
@@ -108,7 +108,7 @@ describe('stamping the proof with the act', () => {
     await Promise.all(waiting);
 
     // Assert
-    should(stamped).eql(['catalog-install']);
+    should(stamped).eql(['registry-install']);
   });
 
   it('P61 raises the one passkey prompt for a `grant_step_up_required` add-device refusal, and lets it retry once', async () => {
@@ -139,10 +139,10 @@ describe('stamping the proof with the act', () => {
   it('should leave the proof unstamped when a request named no act, or several acts share the prompt', async () => {
     // Arrange
     const unnamed = acts();
-    const named = unnamed.gate.require(first, 'install a catalog item', 'explicit', STEP_UP_ACTS.catalogInstall);
+    const named = unnamed.gate.require(first, 'install a catalog item', 'explicit', STEP_UP_ACTS.registryInstall);
     const other = unnamed.gate.require(first);
     const mixed = acts();
-    const one = mixed.gate.require(first, 'install a catalog item', 'explicit', STEP_UP_ACTS.catalogInstall);
+    const one = mixed.gate.require(first, 'install a catalog item', 'explicit', STEP_UP_ACTS.registryInstall);
     const two = mixed.gate.require(first, 'loosen a file', 'explicit', STEP_UP_ACTS.loosenConfig);
 
     // Act
