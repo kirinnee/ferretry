@@ -17,14 +17,15 @@
  */
 
 import { cn } from '../ui.ts';
-import type { FerretState, FerretSummary } from '../../contract/index.ts';
+import type { FerretState, FerretSummary, ListedWaiting } from '../../contract/index.ts';
 
 type StatusShape = 'circle' | 'diamond' | 'square';
 type StatusClass = 'active' | 'waiting' | 'finished';
 type StatusTone = 'ok' | 'warn' | 'err' | 'pend' | 'accent';
 
 /** The fields a mark is drawn from. */
-export type MarkedFerret = Pick<FerretSummary, 'state'> & Partial<Pick<FerretSummary, 'waiting' | 'finishedAt'>>;
+export type MarkedFerret = Pick<FerretSummary, 'state'> &
+  Partial<Pick<FerretSummary, 'finishedAt'>> & { readonly waiting?: ListedWaiting };
 
 /** A ferret that is over: a stopped one can resume, but nothing is moving it now. */
 const isFerretOver = (state: FerretState): boolean => state === 'stopped';

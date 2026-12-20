@@ -1,6 +1,6 @@
 import type { JsonValue } from '@ferretry/std';
 import { jsonBytes } from '@ferretry/kernel/contract';
-import type { FerretSummary } from '../../../contract/index.ts';
+import { type FerretSummary, toFleetRow } from '../../../contract/index.ts';
 
 /** The one object that carries the live ferrets' rows: a window of them ({@link fleetWindow}). */
 export const FLEET_OBJECT = 'fleet:rows';
@@ -14,27 +14,6 @@ export function ferretOfObject(object: string): string | undefined {
   return object.startsWith(prefix) && object.length > prefix.length ? object.slice(prefix.length) : undefined;
 }
 
-/** What a list row says of a ferret: who it is, where it stands and what it works on. Never a path or a handle. */
-const ROW_FIELDS = [
-  'id',
-  'name',
-  'title',
-  'state',
-  'stateAt',
-  'parent',
-  'pack',
-  'role',
-  'mode',
-  'harness',
-  'runtime',
-  'task',
-  'createdAt',
-  'pinnedAt',
-  'finishedAt',
-  'cause',
-  'movedTo',
-] as const;
-
 const rows = new WeakMap<FerretSummary, JsonValue>();
 const statuses = new WeakMap<FerretSummary, JsonValue>();
 
@@ -42,18 +21,15 @@ const statuses = new WeakMap<FerretSummary, JsonValue>();
 const asJson = (value: unknown): JsonValue => JSON.parse(JSON.stringify(value)) as JsonValue;
 
 /**
- * One fleet row. The same instance comes back while the summary has not moved, so the diff of two fleet documents
- * skips every unchanged row by identity. `waiting` and `working` are stated as flags: the row says THAT a ferret waits, and
- * the status object says what for.
+ * One fleet row: the contract's lean `FleetRow` (`toFleetRow`: only what the list reads, the usual values left out, a wait
+ * cut to who and what for). The same instance comes back while the summary has not moved, so the diff of two fleet
+ * documents skips every unchanged row by identity. The folder is the one the device already reads from `GET /v1/ferrets`
+ * behind the same `fleet.use`; there is still no handle and no notice.
  */
 export function fleetRow(summary: FerretSummary): JsonValue {
   const known = rows.get(summary);
   if (known !== undefined) return known;
-  const picked: Record<string, unknown> = {};
-  for (const field of ROW_FIELDS) if (summary[field] !== undefined) picked[field] = summary[field];
-  if (summary.waiting !== undefined) picked.waiting = true;
-  if (summary.working !== undefined) picked.working = true;
-  const row = asJson(picked);
+  const row = asJson(toFleetRow(summary));
   rows.set(summary, row);
   return row;
 }
@@ -82,13 +58,17 @@ export interface FleetWindow {
 
 /**
  * The fleet document: a window over the given ferrets (oldest first). Every ferret that is not stopped comes before any
- * stopped one, newest first within each, and rows are taken until the next one would pass `maxBytes`.
+ * stopped one, then the pinned stopped ones before the rest, newest first within each, and rows are taken until the next
+ * one would pass `maxBytes`. So a stopped row in the window proves every running ferret is in it (a device that must not
+ * miss a running one reads exactly that), and a pinned stopped ferret is the first to be kept after them.
  */
 export function fleetWindow(summaries: readonly FerretSummary[], maxBytes = FLEET_WINDOW_MAX_BYTES): FleetWindow {
   const newest = [...summaries].reverse();
+  const stopped = newest.filter(summary => summary.state === 'stopped');
   const ranked = [
     ...newest.filter(summary => summary.state !== 'stopped'),
-    ...newest.filter(summary => summary.state === 'stopped'),
+    ...stopped.filter(summary => summary.pinnedAt !== undefined),
+    ...stopped.filter(summary => summary.pinnedAt === undefined),
   ];
   const document: Record<string, JsonValue> = {};
   let bytes = 2;
