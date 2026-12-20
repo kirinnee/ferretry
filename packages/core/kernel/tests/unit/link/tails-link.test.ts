@@ -511,6 +511,81 @@ describe('`fyd tails link`', () => {
     );
   });
 
+  describe('a new code is a new pairing: only what was typed counts', () => {
+    const LINK_JSON = `${tailsLinkFolder(HOME)}/link.json`;
+
+    /** A machine that paired once with these flags, then stopped. */
+    async function pairedOnce(flags: readonly string[]) {
+      const made = await world();
+      const { ports, rig, registry, stop, program } = made;
+      const running = runTailsLink(
+        ports(['GOOD', ...flags, '--fingerprint', rig.daemonId], { dialRelay: async () => rig.connect().carrier }),
+      );
+      await until(() => isUp(registry) && program.events.length === 1, 'the first link');
+      stop();
+      await running;
+      await until(() => !isUp(registry), 'the first link ending');
+      return made;
+    }
+
+    test.each([
+      ["an owner's relay", ['--relay', 'https://own.test']],
+      ['a direct address', ['--url', URL]],
+    ])(
+      '%s from the last pairing is forgotten: the directory is asked, and nothing of it is saved',
+      async (_name, flags) => {
+        // Arrange
+        const { ports, rig, machine } = await pairedOnce(flags);
+        const dialled: string[] = [];
+        let asked = 0;
+
+        // Act: a new code with neither flag, as `fy pair --host` prints it on the hosted relay.
+        const code = await runTailsLink(
+          ports(['GOOD', '--fingerprint', rig.daemonId], {
+            dial: async url => {
+              dialled.push(url);
+              return rig.connect().carrier;
+            },
+            relayDirectory: async () => {
+              asked += 1;
+              return { kind: 'available', relayUrl: 'wss://hosted.test' };
+            },
+            dialRelay: async url => {
+              dialled.push(url);
+              return rig.connect().carrier;
+            },
+            stopped: async () => {},
+          }),
+        );
+
+        // Assert
+        expect(code).toBe(0);
+        expect(asked).toBeGreaterThan(0);
+        expect(new Set(dialled)).toEqual(new Set(['wss://hosted.test/']));
+        expect(machine.saved.get(LINK_JSON)).toBe(JSON.stringify({ daemonId: rig.daemonId }));
+      },
+    );
+
+    test('a new code with no fingerprint typed is refused, whatever was saved', async () => {
+      const { ports, said } = await pairedOnce(['--url', URL]);
+      expect(await runTailsLink(ports(['GOOD']))).toBe(64);
+      expect(said.at(-1)).toContain("needs the daemon's fingerprint");
+    });
+
+    test('a pairing that fails leaves the old link as it was', async () => {
+      const { ports, rig, machine } = await pairedOnce(['--url', URL]);
+      const before = machine.saved.get(LINK_JSON);
+      expect(
+        await runTailsLink(
+          ports(['WRONG', '--relay', 'https://other.test', '--fingerprint', rig.daemonId], {
+            dialRelay: async () => rig.connect().carrier,
+          }),
+        ),
+      ).toBe(64);
+      expect(machine.saved.get(LINK_JSON)).toBe(before);
+    });
+  });
+
   test('a carrier that reaches something else spends nothing: the next one is tried, and the code goes to the proven daemon', async () => {
     // Arrange: the direct address is another daemon; the relay reaches the one that was pinned.
     const { ports, rig, registry, stop, said } = await world();

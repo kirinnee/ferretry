@@ -683,7 +683,8 @@ what `full` needs: the machine, or a device that holds every capability (with it
      A tunnel or a port forward to this daemon is not a supported way: neither has been tried.
 2. **Redeem.** On the other machine that command (`fyd tails link <code> --fingerprint …`) makes the host generate an Ed25519 key, then
    tries the daemon's address and then the relay (relay-protocol §18), proves the daemon holds the fingerprint, and sends the
-   ordinary `pair` record (§14) with its PUBLIC half. The
+   ordinary `pair` record (§14) with its PUBLIC half. A new code is a new pairing: only the flags typed with it count, and they
+   replace what an earlier pairing kept. The
    daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
    same refusal a wrong code gets. A host name longer than 64 characters (a pairing name may be 100) is refused **before** the code is
    spent, so a corrected name still redeems it. A host never names this machine: a `machineName` sent beside a host code is ignored.

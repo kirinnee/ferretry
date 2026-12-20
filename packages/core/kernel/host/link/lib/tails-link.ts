@@ -3,7 +3,8 @@
  * docs/pairing.md "Pairing a host"). The owner mints a code with `fy pair --host`; this machine makes its own key (a `0600` file in
  * a `0700` folder under its own home), presents the code and the key's PUBLIC half to the daemon proved against the pinned
  * fingerprint, keeps the id the daemon answers, and then runs THE SAME Tail host program `fyd tails` runs under a daemon, with its
- * bus on a link to that daemon. With no code, a host that paired before links again from what it kept (`link.json` and the key).
+ * bus on a link to that daemon. With no code, a host that paired before links again from what it kept (`link.json` and the key);
+ * with a code, nothing kept is read: the address, the relay and the fingerprint are the ones typed with it.
  *
  * The daemon is reached DIRECT first (`--url`, when it was given), then over a relay: the owner's own (`--relay`) or the hosted
  * one the directory advertises (`relay-dial.ts`). Pairing walks the same two; the code is sent only to a daemon that proved itself.
@@ -145,9 +146,11 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
   const savedPath = `${folder}/link.json`;
   const text = await ports.files.read(savedPath).catch(() => undefined);
   const saved = readSaved(text);
-  const url = asked.url ?? saved?.url;
-  const relay = asked.relay ?? saved?.relay;
-  const daemonId = asked.fingerprint ?? saved?.daemonId;
+  // A new code is a new pairing: only what was typed counts, or an address saved by the last one would be dialled for ever.
+  const kept = asked.code === undefined ? saved : undefined;
+  const url = asked.url ?? kept?.url;
+  const relay = asked.relay ?? kept?.relay;
+  const daemonId = asked.fingerprint ?? kept?.daemonId;
   if (relay !== undefined && relayAddress(relay) === undefined) {
     ports.say('--relay must be an https or wss address (plain http or ws only on this machine itself).');
     return CHILD_EXIT.notStarted;
