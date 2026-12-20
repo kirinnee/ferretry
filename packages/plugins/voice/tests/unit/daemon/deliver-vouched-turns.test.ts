@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
-import { type DeliverHost, Deliverer, type SendOptions } from '../../../daemon/lib/stream/deliver.ts';
+import { type DeliverHost, Deliverer } from '../../../daemon/lib/stream/deliver.ts';
+import type { SendOptions } from '../../../daemon/lib/stream/send-now.ts';
 import { Announcer } from '../../../daemon/lib/stream/announce.ts';
 import { createSaid } from '../../../daemon/lib/stream/said.ts';
 
@@ -37,25 +38,25 @@ const deliverer = () => {
 describe('the vouch is per turn', () => {
   test('another turn ending before the stop is sent does not take the vouch: the stop is a send-now', async () => {
     const { sends, deliverer: d } = deliverer();
-    d.vouch(5, true);
-    d.vouch(6, false); // a TV turn that ended while the stop waited
+    d.sendNow.vouch(5, true);
+    d.sendNow.vouch(6, false); // a TV turn that ended while the stop waited
     await d.deliver('Stop.', 5);
     expect(sends[0]?.options).toEqual({ now: true });
   });
 
   test('a turn whose reading does not vouch stays plain, whatever another turn holds', async () => {
     const { sends, deliverer: d } = deliverer();
-    d.vouch(5, true);
-    d.vouch(6, false);
+    d.sendNow.vouch(5, true);
+    d.sendNow.vouch(6, false);
     await d.deliver('Stop.', 6);
     expect(sends[0]?.options).toBeUndefined();
   });
 
   test('a turn asked again with no vouch loses only its own', async () => {
     const { sends, deliverer: d } = deliverer();
-    d.vouch(5, true);
-    d.vouch(6, true);
-    d.vouch(5, false);
+    d.sendNow.vouch(5, true);
+    d.sendNow.vouch(6, true);
+    d.sendNow.vouch(5, false);
     await d.deliver('Stop.', 6);
     expect(sends[0]?.options).toEqual({ now: true });
     await d.deliver('Stop.', 5);
