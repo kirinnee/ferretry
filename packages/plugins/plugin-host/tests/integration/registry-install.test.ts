@@ -162,3 +162,33 @@ test('startup repairs the missing-folder crash point before scanning; dot stagin
     JSON.parse((await send(host, 'GET', '/v1/plugins/added')).body).plugins.map((plugin: { id: string }) => plugin.id),
   ).toEqual(['standup']);
 }, 60_000);
+
+test.each([false, true])(
+  'restart clears an abandoned origin only when approval is also absent (approved: %s)',
+  async approved => {
+    const initial = await boot();
+    const part = partOf();
+    const install = await initial.provider.prepare({ part, target, previous: undefined });
+    const state = await install.apply({ provenance, bindings: {}, governance: undefined });
+    const receipt = { part, target, state };
+    if (approved) {
+      const row = JSON.parse((await send(initial.host, 'GET', '/v1/plugins/added')).body).plugins[0];
+      expect(
+        (await send(initial.host, 'POST', '/v1/plugins/added/standup/approve', { hash: row.pending.hash })).status,
+      ).toBe(200);
+    }
+    await initial.host.stop();
+    hosts.splice(hosts.indexOf(initial.host), 1);
+    await rm(join(initial.home, 'plugins/standup'), { recursive: true, force: true });
+    const restarted = await boot(initial.parent);
+    await wait(async () =>
+      approved
+        ? JSON.parse((await send(restarted.host, 'GET', '/v1/plugins/added')).body).plugins.some(
+            (entry: { id: string; state: string }) => entry.id === 'standup' && entry.state === 'running',
+          )
+        : (await restarted.provider.status!(receipt)) === 'removed',
+    );
+    expect(await restarted.provider.status!(receipt)).toBe(approved ? undefined : 'removed');
+  },
+  60_000,
+);
