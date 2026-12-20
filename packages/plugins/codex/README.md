@@ -1,6 +1,6 @@
 # Codex
 
-The Codex harness: it launches `codex` for a ferret, reads its rollout as the transcript, and supports an explicit protocol launch with an app-server in its pane. **The production daemon does not construct the link yet** (P6/P7).
+The Codex harness: it launches `codex` for a ferret, reads its rollout as the transcript, and supports an explicit protocol launch with an app-server in its pane. The production daemon joins that server for live reply drafts.
 
 ## Live or Normal
 
@@ -40,5 +40,5 @@ Re-run it: `CODEX_SIT_BINARY=<the pinned codex> bun test packages/plugins/codex/
 
 ## Not built
 
-Production link construction and reply drafts (P6), and send and stop over the protocol (P7) (they still use `codex queue` and Escape). macOS (the
-socket path, the `sh` launcher, the proxy) is unmeasured. The claim that a turn cut by server death reads `interrupted` is also unmeasured; the restart SIT kills an idle server. `default` stays typed until P6 connects drafts.
+Send and stop over the protocol (P7) (they still use `codex queue` and Escape). macOS (the
+socket path, the `sh` launcher, the proxy) is unmeasured. The claim that a turn cut by server death reads `interrupted` is also unmeasured; the restart SIT kills an idle server. `default` stays typed; selecting `protocol` enables protocol drafts.

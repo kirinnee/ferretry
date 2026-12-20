@@ -90,10 +90,10 @@ function reply(number: number): Response {
 }
 
 test.skipIf(binary === undefined)(
-  'pinned 0.174 streams through the pane app-server into the harness draft, then ends it',
+  'pinned 0.170 streams through the pane app-server into the harness draft, then ends it',
   async () => {
-    if (binary === undefined) throw new Error('CODEX_SIT_BINARY must name pinned Codex 0.174.0');
-    expect(Bun.spawnSync([binary, '--version']).stdout.toString()).toContain('0.174.0');
+    if (binary === undefined) throw new Error('CODEX_SIT_BINARY must name pinned Codex 0.170.0');
+    expect(Bun.spawnSync([binary, '--version']).stdout.toString()).toContain('0.170.0');
     const root = await mkdtemp(join(tmpdir(), 'codex-draft-sit-'));
     const home = join(root, 'home');
     const work = join(root, 'work');
