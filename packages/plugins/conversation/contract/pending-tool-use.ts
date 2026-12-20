@@ -34,6 +34,53 @@ function holdsMessageStart(events: readonly TranscriptEvent[], call: TranscriptE
   });
 }
 
+/** The turn a Codex message or call belongs to (the reader carries it forward from the rollout's turn markers), when it names one. */
+const turnOf = (event: TranscriptEvent): string | undefined =>
+  event.kind === 'tool-result' ? undefined : event.turnId;
+
+/**
+ * Whether the window PROVABLY holds the start of the Codex turn that made `call`: the first record of that turn is not the
+ * window's first, and a record of a DIFFERENT turn sits before it. A record that names no turn (before the window's first
+ * marker, or after a turn's end) is no proof, and neither is a result. A turn longer than the window is simply refused.
+ */
+function holdsTurnStart(events: readonly TranscriptEvent[], call: TranscriptEvent): boolean {
+  const id = turnOf(call);
+  if (id === undefined) return false;
+  const first = events.findIndex(event => turnOf(event) === id);
+  if (first <= 0) return false;
+  return events.slice(0, first).some(event => {
+    const other = turnOf(event);
+    return other !== undefined && other !== id;
+  });
+}
+
+/**
+ * Whether the turn of `call` is still the newest thing the transcript says: the turn was not completed or aborted after the
+ * call (`turnEnded`: a call with no output by then was cancelled with it), and no message or call of another turn, or of none,
+ * follows it (a later turn began). A later result is an answer to an earlier call and says nothing of the turn.
+ */
+function turnStillOpen(events: readonly TranscriptEvent[], newest: TranscriptEvent): boolean {
+  if (newest.kind !== 'tool-call' || newest.turnEnded === true) return false;
+  const after = events.slice(events.lastIndexOf(newest) + 1);
+  return after.every(event => event.kind === 'tool-result' || turnOf(event) === newest.turnId);
+}
+
+/**
+ * The command of a CODEX shell call, exactly as the pinned Codex prints it after `$ ` on its approval prompt. MEASURED (codex
+ * 0.170.0, a fake model endpoint, a private tmux; fixtures `tests/fixtures/codex-approval`): the model's shell tool is
+ * `exec_command`, its `cmd` string is the prompt's command verbatim (a multi-line command keeps its lines, a long one only
+ * wraps at the pane's edge), and `workdir`, `login`, `shell`, `prefix_rule`, `justification` and `sandbox_permissions` change
+ * nothing of it. The older `shell` / `shell_command` / `local_shell` forms are not offered by that Codex, so their prompt form is
+ * unproved and they answer `undefined`.
+ */
+function codexCommand(call: { readonly name: string; readonly input: unknown }): string | undefined {
+  if (call.name !== 'exec_command') return undefined;
+  const input = call.input;
+  if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined;
+  const cmd = (input as Readonly<Record<string, unknown>>).cmd;
+  return typeof cmd === 'string' ? cmd : undefined;
+}
+
 /**
  * THE SHELL CALL A FERRET IS WAITING ON, read from the newest events of its own transcript (`ConversationApi.pendingToolUse`).
  *
@@ -53,6 +100,11 @@ function holdsMessageStart(events: readonly TranscriptEvent[], call: TranscriptE
  *   refused, however many results sit between its calls;
  * - its input is an object whose `command` is a string.
  *
+ * - A CODEX call (it names its turn, `turnId`) is held to the same standard with the TURN in the place of the message:
+ *   `holdsTurnStart`, and `turnStillOpen` (the turn was not completed or aborted after the call and no other turn follows),
+ *   and its command is the `cmd` of `exec_command` (`codexCommand`). Pane (TUI) ferrets only: a protocol ferret's approval
+ *   arrives with its exact command over the wire and is not read from here.
+ *
  * It returns the id, the tool and the command: nothing else of the call, and none of the conversation around it.
  */
 export function pendingToolUseIn(events: readonly TranscriptEvent[]): PendingToolUse | undefined {
@@ -64,9 +116,15 @@ export function pendingToolUseIn(events: readonly TranscriptEvent[]): PendingToo
   const newest = events.findLast(event => event.kind === 'tool-call');
   if (newest?.kind !== 'tool-call') return undefined;
   const call = newest.call;
-  if (!holdsMessageStart(events, newest)) return undefined;
+  const codex = newest.turnId !== undefined;
+  if (codex ? !holdsTurnStart(events, newest) || !turnStillOpen(events, newest) : !holdsMessageStart(events, newest))
+    return undefined;
   if (answered.has(call.id)) return undefined;
   if (open.some(other => other.name === call.name && other.id !== call.id)) return undefined;
+  if (codex) {
+    const cmd = codexCommand(call);
+    return cmd === undefined ? undefined : { toolUseId: call.id, tool: call.name, input: { command: cmd } };
+  }
   const input = call.input;
   if (typeof input !== 'object' || input === null || Array.isArray(input)) return undefined;
   const command = (input as Readonly<Record<string, unknown>>).command;

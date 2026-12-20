@@ -1,0 +1,195 @@
+import { describe, expect, test } from 'bun:test';
+import { readFileSync } from 'node:fs';
+import { createHmac } from 'node:crypto';
+import { pendingToolUseIn, type TranscriptEvent } from '../../contract/index.ts';
+import { TranscriptReadService } from '../../daemon/reader/lib/reads.ts';
+import { CodexTranscriptParser } from '../../daemon/reader/lib/transcript/codex.ts';
+
+/**
+ * The shell call a CODEX ferret waits on. Codex writes no turn on a call, so the reader carries the turn forward from the
+ * rollout's turn markers (`turnId`, and `turnEnded` for a turn that was completed or aborted later in the read) and the
+ * Warden's read groups a call by it, as it groups a Claude call by its assistant message.
+ */
+
+const call = (
+  id: string,
+  input: unknown,
+  turnId: string | null = 't2',
+  name = 'exec_command',
+  extra = {},
+): TranscriptEvent =>
+  ({
+    kind: 'tool-call',
+    role: 'assistant',
+    ...(turnId === null ? {} : { turnId }),
+    call: { id, name, input },
+    ...extra,
+  }) as TranscriptEvent;
+const result = (callId: string): TranscriptEvent => ({
+  kind: 'tool-result',
+  role: 'tool',
+  result: { callId, content: 'ok', isError: false },
+});
+const said = (turnId: string | null, role: 'user' | 'assistant' = 'assistant'): TranscriptEvent =>
+  ({ kind: 'message', role, text: 'x', ...(turnId === null ? {} : { turnId }) }) as TranscriptEvent;
+/** What proves turn t2 began inside the window: a record of the turn before it. */
+const before = [said('t1'), said('t2', 'user')];
+
+describe('a Codex shell call is the one a ferret waits on (pendingToolUseIn)', () => {
+  test('answers with the id, the tool and the cmd as the command, when the window holds the start of the call’s turn', () => {
+    expect(
+      pendingToolUseIn([...before, call('c1', { cmd: 'rm -rf build', workdir: '/w', justification: 'j' })]),
+    ).toEqual({
+      toolUseId: 'c1',
+      tool: 'exec_command',
+      input: { command: 'rm -rf build' },
+    });
+  });
+
+  test('is none when the window starts inside the turn: nothing of another turn comes before it', () => {
+    expect(pendingToolUseIn([call('c1', { cmd: 'ls' })])).toBeUndefined();
+    expect(pendingToolUseIn([said('t2', 'user'), call('c1', { cmd: 'ls' })])).toBeUndefined();
+  });
+
+  test('a record that names no turn proves nothing about where a turn starts', () => {
+    expect(pendingToolUseIn([said(null), said('t2', 'user'), call('c1', { cmd: 'ls' })])).toBeUndefined();
+  });
+
+  test('is none for a call that names no turn (before any turn marker, or after a turn ended with no new start)', () => {
+    expect(pendingToolUseIn([...before, call('c1', { cmd: 'ls' }, null)])).toBeUndefined();
+  });
+
+  test('is none when the call already has its output', () => {
+    expect(pendingToolUseIn([...before, call('c1', { cmd: 'ls' }), result('c1')])).toBeUndefined();
+  });
+
+  test('is none when another shell call of the tail is still waiting, in either order', () => {
+    expect(pendingToolUseIn([...before, call('c0', { cmd: 'pwd' }), call('c1', { cmd: 'ls' })])).toBeUndefined();
+    expect(pendingToolUseIn([...before, call('c0', { cmd: 'pwd' }), result('c0'), call('c1', { cmd: 'ls' })])).toEqual({
+      toolUseId: 'c1',
+      tool: 'exec_command',
+      input: { command: 'ls' },
+    });
+  });
+
+  test('is none for a call of a turn that was completed or aborted with no output for it (a cancelled turn)', () => {
+    expect(
+      pendingToolUseIn([...before, call('c1', { cmd: 'ls' }, 't2', 'exec_command', { turnEnded: true })]),
+    ).toBeUndefined();
+  });
+
+  test('is none when a record of ANOTHER turn came after the call (a later turn began)', () => {
+    expect(pendingToolUseIn([...before, call('c1', { cmd: 'ls' }), said('t3', 'user')])).toBeUndefined();
+    expect(pendingToolUseIn([...before, call('c1', { cmd: 'ls' }), said(null)])).toBeUndefined();
+  });
+
+  test('a record of the same turn after the call does not hide it', () => {
+    expect(pendingToolUseIn([...before, call('c1', { cmd: 'ls' }), said('t2')])).toMatchObject({ toolUseId: 'c1' });
+  });
+
+  test('is none for any form that is not the measured one: another tool, a missing or non-string cmd, the Claude field', () => {
+    for (const [name, input] of [
+      ['shell', { command: ['bash', '-lc', 'ls'] }],
+      ['shell_command', { command: 'ls' }],
+      ['local_shell', { action: { command: ['ls'] } }],
+      ['exec_command', { command: 'ls' }],
+      ['exec_command', {}],
+      ['exec_command', { cmd: 3 }],
+      ['exec_command', { cmd: ['ls'] }],
+      ['exec_command', 'ls'],
+      ['exec_command', null],
+      ['exec_command', ['ls']],
+    ] as const)
+      expect(pendingToolUseIn([...before, call('c1', input, 't2', name)])).toBeUndefined();
+  });
+
+  test('another tool waiting earlier in the turn does not hide the shell call', () => {
+    expect(
+      pendingToolUseIn([...before, call('c0', { path: 'x' }, 't2', 'view_image'), call('c1', { cmd: 'ls' })]),
+    ).toMatchObject({
+      toolUseId: 'c1',
+    });
+  });
+});
+
+describe('the command is the one the real pinned Codex shows on its approval screen', () => {
+  const dir = new URL('../fixtures/codex-approval/', import.meta.url);
+  const codec = {
+    tag: async (input: Uint8Array) => new Uint8Array(createHmac('sha256', 'k').update(input).digest()),
+    matches: async () => true,
+  };
+  const noMask = {
+    redact: async (text: string) => text,
+    batch: async <T>(work: (scope: never) => Promise<T>) =>
+      await work({ text: async (value: string) => value, data: async (value: unknown) => value } as never),
+  };
+  /** An earlier, finished turn: the proof that the call's own turn starts inside the window (a ferret's first turn has none). */
+  const priorTurn = [
+    { type: 'event_msg', payload: { type: 'task_started', turn_id: 'turn-before' } },
+    {
+      type: 'response_item',
+      payload: { type: 'message', role: 'assistant', content: [{ type: 'output_text', text: 'ok' }] },
+    },
+    { type: 'event_msg', payload: { type: 'task_complete', turn_id: 'turn-before' } },
+  ]
+    .map(line => JSON.stringify(line))
+    .join('\n');
+  const eventsOf = async (rollout: string) => {
+    const parsed = new CodexTranscriptParser().parse({ text: rollout, source: 'rollout.jsonl', sessionId: 's1' });
+    expect(parsed.issues).toEqual([]);
+    const tail = await new TranscriptReadService(
+      { tail: async () => ({ kind: 'read', events: parsed.events }) },
+      { read: async () => ({ kind: 'unreadable' }) },
+      codec,
+      noMask as never,
+    ).transcriptEvents('s1', undefined);
+    return tail.events;
+  };
+  /** The command as the screen shows it: the text after `$ ` up to the choices, the two-space gutter taken off every line. */
+  const screenCommand = (screen: string): string => {
+    const lines = screen.split('\n');
+    const start = lines.findIndex(line => line.startsWith('  $ '));
+    const end = lines.findIndex((line, at) => at > start && line.startsWith('›'));
+    return lines
+      .slice(start, end)
+      .map(line => line.slice(2).replace(/^\$ /u, ''))
+      .join('\n')
+      .trim();
+  };
+  const read = (name: string, kind: 'rollout.jsonl' | 'screen.txt') =>
+    readFileSync(new URL(`${name}.${kind}`, dir), 'utf8');
+  const squash = (text: string): string => text.replace(/\s+/gu, ' ').trim();
+
+  for (const [name, exact] of [
+    ['exec-simple', true],
+    ['exec-multiline', true],
+    ['exec-quotes', true],
+    ['exec-unicode', true],
+    // The terminal shows a tab as a space and wraps a long line at the pane width: only the words must agree.
+    ['exec-tab-spaces', false],
+    ['exec-long-wrapped', false],
+  ] as const) {
+    test(`${name}: pendingToolUse is the command on the screen`, async () => {
+      const events = await eventsOf(`${priorTurn}\n${read(name, 'rollout.jsonl')}`);
+      const pending = pendingToolUseIn(events);
+      expect(pending).toMatchObject({ tool: 'exec_command', toolUseId: 'call_stt_1' });
+      const shown = screenCommand(read(name, 'screen.txt'));
+      if (exact) expect(pending?.input.command).toBe(shown);
+      else expect(squash(pending?.input.command ?? '')).toBe(squash(shown));
+    });
+  }
+
+  test('a ferret’s first turn has no earlier turn in the window: none, however the call looks', async () => {
+    expect(pendingToolUseIn(await eventsOf(read('exec-simple', 'rollout.jsonl')))).toBeUndefined();
+  });
+
+  test('the same call after its turn was aborted is none (a cancelled turn)', async () => {
+    const aborted = JSON.stringify({
+      type: 'event_msg',
+      payload: { type: 'turn_aborted', turn_id: '01a2931d-4817-71a1-a0b3-b6e66bf36605' },
+    });
+    expect(
+      pendingToolUseIn(await eventsOf(`${priorTurn}\n${read('exec-simple', 'rollout.jsonl')}${aborted}\n`)),
+    ).toBeUndefined();
+  });
+});

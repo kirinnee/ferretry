@@ -42,6 +42,7 @@ import {
 } from './session/protocol.ts';
 import { markerMediaType, numberRecordImages, type RecordImage } from './transcript/images.ts';
 import { appMarkerOf, callMarkerOf } from './transcript/app-marker.ts';
+import { type CodexTurnTag, codexTurnTags } from './transcript/codex-turns.ts';
 import { quietVoiceText } from '../../../contract/voice-markers.ts';
 import { neutraliseAppMarkers } from '../../../contract/wire-app-marker.ts';
 import { isOwnerMessage } from './transcript/owner.ts';
@@ -640,7 +641,11 @@ export class TranscriptReadService {
       );
     const events = await this.redactor.batch(async scrub => {
       const views: TranscriptEventView[] = [];
-      for (const event of result.events) views.push(...(await eventView(event, scrub)));
+      // Codex writes no turn on its calls: the turn each record belongs to is carried forward from its turn markers here, where
+      // the whole read is in view (the tail view itself carries no marker).
+      const turns = codexTurnTags(result.events);
+      for (const [at, event] of result.events.entries())
+        views.push(...(await eventView(event, scrub, turns[at] ?? {})));
       return views;
     });
     return { v: 1, ferret: sessionId as FerretId, events };
@@ -1182,7 +1187,11 @@ function servedRow(
 }
 
 /** One transcript event as the tail carries it, scrubbed; `[]` for a kind the tail does not carry. */
-async function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Promise<TranscriptEventView[]> {
+async function eventView(
+  event: TranscriptEvent,
+  scrub: TranscriptReadScrub,
+  turn: CodexTurnTag,
+): Promise<TranscriptEventView[]> {
   const stamped = event.timestamp === undefined ? {} : { timestamp: event.timestamp as Instant };
   switch (event.kind) {
     case 'message':
@@ -1194,6 +1203,7 @@ async function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Pr
           ...stamped,
           ...(event.inputSource === undefined ? {} : { inputSource: event.inputSource }),
           ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
+          ...(turn.turnId === undefined ? {} : { turnId: turn.turnId }),
         },
       ];
     case 'tool-call':
@@ -1203,6 +1213,8 @@ async function eventView(event: TranscriptEvent, scrub: TranscriptReadScrub): Pr
           role: event.role,
           ...stamped,
           ...(event.messageId === undefined ? {} : { messageId: event.messageId }),
+          ...(turn.turnId === undefined ? {} : { turnId: turn.turnId }),
+          ...(turn.turnEnded === undefined ? {} : { turnEnded: turn.turnEnded }),
           call: {
             id: event.call.id,
             name: await scrub.text(event.call.name),

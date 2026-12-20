@@ -43,6 +43,8 @@ export const TranscriptEventSchema = z.discriminatedUnion('kind', [
     inputSource: z.enum(['native-queue', 'harness']).optional(),
     /** The harness's own id of the assistant message this text is part of, when it names one (a Claude assistant record). */
     messageId: z.string().min(1).optional(),
+    /** A Codex record's turn, carried forward from the rollout's `task_started` / `turn_context` record (Codex names none on a message). */
+    turnId: z.string().min(1).optional(),
   }),
   z.strictObject({
     kind: z.literal('tool-call'),
@@ -51,6 +53,10 @@ export const TranscriptEventSchema = z.discriminatedUnion('kind', [
     call: z.strictObject({ id: z.string().min(1), name: z.string().min(1), input: JsonValueSchema }),
     /** The harness's own id of the assistant message that made this call: every block of one message shares it. */
     messageId: z.string().min(1).optional(),
+    /** A Codex call's turn, carried forward from the rollout's turn markers (Codex names none on a call). */
+    turnId: z.string().min(1).optional(),
+    /** The call's turn was completed or aborted LATER in the same read: a call with no result by then was cancelled. */
+    turnEnded: z.literal(true).optional(),
   }),
   z.strictObject({
     kind: z.literal('tool-result'),
