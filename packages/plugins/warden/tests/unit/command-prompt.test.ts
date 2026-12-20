@@ -1985,6 +1985,7 @@ describe('owner command permission bound to one live prompt', () => {
     should(await offered(recorded220)).equal(1);
     should(await offered(command => paneOf(command))).equal(1);
     should(await offered(command => paneOf(command).replace('3. Yes, and switch', '3. Yes, and also switch'))).equal(0);
+    should(await offered(command => `${paneOf(command)}\n   5. Yes, and do more`)).equal(0);
   });
 
   it('checks the frame after spending and leaves a changed pane untouched', async () => {

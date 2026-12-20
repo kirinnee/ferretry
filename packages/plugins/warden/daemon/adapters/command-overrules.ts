@@ -16,7 +16,6 @@ const ROW = z.strictObject({
   state: z.enum(['refused', 'masked', 'allowed', 'used', 'pressed', 'expired']),
   allowedAt: z.number().finite().optional(),
   until: z.number().finite().optional(),
-  boot: z.string().min(1).optional(),
   told: z.boolean().optional(),
 });
 

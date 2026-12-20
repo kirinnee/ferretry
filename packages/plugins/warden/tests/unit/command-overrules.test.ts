@@ -244,7 +244,7 @@ test('an open grant of an earlier daemon run is never honoured', async () => {
   const f = fixture();
   const id = (await f.remember())!;
   await f.service.allow(id);
-  const restarted = new CommandOverrules(f.ports, 'another-run');
+  const restarted = new CommandOverrules(f.ports);
   expect(await restarted.matching('ferret-1', 'launch-1', 'git push origin')).toBeUndefined();
   expect(f.rows()[id]!.state).toBe('expired');
 });

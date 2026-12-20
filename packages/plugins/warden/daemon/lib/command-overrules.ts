@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto';
 import { SerialQueue } from './serial-queue.ts';
 
 /**
@@ -15,8 +14,6 @@ export interface CommandRefusal {
   readonly state: OverruleState;
   readonly allowedAt?: number;
   readonly until?: number;
-  /** The daemon run that allowed it: a grant of an earlier run is never honoured (fail closed at a restart). */
-  readonly boot?: string;
   /** The retry note reached the ferret's Mailbox. */
   readonly told?: boolean;
 }
@@ -45,15 +42,9 @@ const REFUSED = 'This refusal is gone, already used, expired, or belongs to anot
 /** Only a digest and masked display text are kept. The durable transition to used always precedes the key. */
 export class CommandOverrules {
   private readonly queue = new SerialQueue();
-  /** This daemon run, and the forward-only deadline of each grant it made. Neither is saved. */
-  private readonly boot: string;
+  /** The forward-only deadline of each grant this daemon run made. Never saved: a grant of an earlier run has none, so it is expired at once (fail closed at a restart). */
   private readonly deadlines = new Map<string, number>();
-  constructor(
-    private readonly ports: CommandOverrulePorts,
-    boot: string = randomUUID(),
-  ) {
-    this.boot = boot;
-  }
+  constructor(private readonly ports: CommandOverrulePorts) {}
 
   private async rows(): Promise<Record<string, CommandRefusal>> {
     const before = await this.ports.store.read();
@@ -65,7 +56,7 @@ export class CommandOverrules {
       if (row.state === 'used' || row.state === 'pressed' || row.state === 'expired') continue;
       const open =
         row.state === 'allowed'
-          ? row.boot === this.boot && mono < (this.deadlines.get(id) ?? Number.NEGATIVE_INFINITY)
+          ? mono < (this.deadlines.get(id) ?? Number.NEGATIVE_INFINITY)
           : now >= row.at && now < row.at + DAY;
       if (!open || (await this.ports.launch(row.ferret)) !== row.launch) rows[id] = { ...row, state: 'expired' };
     }
@@ -127,7 +118,7 @@ export class CommandOverrules {
       let current = row;
       if (row.state === 'refused') {
         const now = this.ports.nowMs();
-        current = { ...row, state: 'allowed', allowedAt: now, until: now + ALLOWED_MS, boot: this.boot, told: false };
+        current = { ...row, state: 'allowed', allowedAt: now, until: now + ALLOWED_MS, told: false };
         this.deadlines.set(id, this.ports.monotonicMs() + ALLOWED_MS);
         await this.ports.store.write({ ...rows, [id]: current });
       }
