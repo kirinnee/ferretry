@@ -242,10 +242,10 @@ describe('the topic filter over a topic and its agendas', () => {
 });
 
 describe('the schema', () => {
-  test('the object triggers are appended as one run, each one CREATE TRIGGER (append-only; later features come after them)', () => {
-    const start = ASKS_SCHEMA.indexOf(ASK_OBJECT_SEARCH_SCHEMA[0] as string);
-    expect(start).toBeGreaterThan(0);
-    expect(ASKS_SCHEMA.slice(start, start + ASK_OBJECT_SEARCH_SCHEMA.length)).toEqual([...ASK_OBJECT_SEARCH_SCHEMA]);
+  test('the object triggers are one run of the tail, each one CREATE TRIGGER, and only CREATE statements follow them (append-only)', () => {
+    const at = ASKS_SCHEMA.indexOf(ASK_OBJECT_SEARCH_SCHEMA[0] as string);
+    expect(ASKS_SCHEMA.slice(at, at + ASK_OBJECT_SEARCH_SCHEMA.length)).toEqual([...ASK_OBJECT_SEARCH_SCHEMA]);
+    for (const later of ASKS_SCHEMA.slice(at)) expect(later).toMatch(/^CREATE /u);
     for (const statement of ASK_OBJECT_SEARCH_SCHEMA) expect(statement).toMatch(/^CREATE TRIGGER /u);
   });
 });

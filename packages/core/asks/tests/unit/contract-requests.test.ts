@@ -9,12 +9,17 @@ import {
   RequestInputSchema,
   type StoredRequest,
   FERRET_EXPIRY_MS,
+  type RequestFields,
+  expiryOf,
   LEAD_CANNOT_ANSWER,
   LEAD_CANNOT_CLOSE,
   daemonMayJoin,
   SHARED_KEY_PROMOTION,
   expiryAnswer,
   ferretExpiry,
+  NEVER_EXPIRES,
+  NO_EXPIRY_KINDS,
+  neverProblem,
   isYes,
   matchProblem,
   ownerOnly,
@@ -40,12 +45,19 @@ const choice: AgendaAction = {
   why: 'Safer.',
 };
 const fields = (over: object = {}) =>
-  RequestInputSchema.parse({ expiresAt: LATER, default: 'deny', problemKey: 'k', yes: ['allow'], ...over });
+  RequestInputSchema.parse({
+    expiresAt: LATER,
+    default: 'deny',
+    problemKey: 'k',
+    yes: ['allow'],
+    ...over,
+  }) as RequestFields;
 
 describe('the request fields', () => {
   test('need an expiry, a default and a problem key; the place is the Inbox unless said, the cause is "other"', () => {
     expect(fields()).toMatchObject({ place: 'inbox', cause: 'other' });
-    expect(RequestInputSchema.safeParse({ default: 'deny', problemKey: 'k' }).success).toBe(false);
+    // An omitted expiry reads (a fixed part may leave it out for a Request that never expires); `expiryOf` decides whether it may.
+    expect(RequestInputSchema.safeParse({ default: 'deny', problemKey: 'k' }).success).toBe(true);
     expect(RequestInputSchema.safeParse({ expiresAt: LATER, problemKey: 'k' }).success).toBe(false);
     expect(RequestInputSchema.safeParse({ expiresAt: LATER, default: 'deny' }).success).toBe(false);
   });
@@ -232,5 +244,67 @@ describe('the read shape', () => {
       promotedBy: 'f-lead',
       expired: { at: LATER, default: 'deny' },
     });
+  });
+});
+
+describe('a Request that never expires', () => {
+  const base = { place: 'request', default: 'wait-for-reset', expiresAt: NEVER_EXPIRES, cause: 'disk-full' } as never;
+  test('the word sorts after every instant, so the stores need no special case', () => {
+    expect(NEVER_EXPIRES > '2999-12-31T23:59:59.999Z').toBe(true);
+    expect(RequestInputSchema.safeParse({ ...(base as object), problemKey: 'k' }).success).toBe(true);
+    expect(RequestInputSchema.safeParse({ ...(base as object), problemKey: 'k', expiresAt: 'sometime' }).success).toBe(
+      false,
+    );
+  });
+  test('is allowed only in the Requests, with the default wait-for-reset, on every write', () => {
+    expect(neverProblem(base)).toBeUndefined();
+    expect(neverProblem({ ...(base as object), place: 'inbox' } as never)).toContain('place: request');
+    expect(neverProblem({ ...(base as object), default: 'deny' } as never)).toContain('wait-for-reset');
+    expect(
+      neverProblem({ place: 'inbox', default: 'deny', expiresAt: '2030-01-01T00:00:00.000Z' } as never),
+    ).toBeUndefined();
+  });
+  test('a fixed part may leave the expiry out (it is stored as never); nobody else, and no other Request, may', () => {
+    const quiet = { place: 'request', default: 'wait-for-reset', cause: 'disk-full' } as const;
+    expect(expiryOf(quiet, 'part')).toEqual({ expiresAt: NEVER_EXPIRES });
+    expect(expiryOf({ ...quiet, expiresAt: NEVER_EXPIRES }, 'part')).toEqual({ expiresAt: NEVER_EXPIRES });
+    expect(expiryOf({ ...quiet, expiresAt: LATER }, 'part')).toEqual({ expiresAt: LATER as Instant });
+    expect(expiryOf({ ...quiet, default: 'deny' }, 'part')).toMatchObject({
+      problem: expect.stringContaining('expiresAt'),
+    });
+    expect(expiryOf({ ...quiet, place: 'inbox' }, 'part')).toMatchObject({
+      problem: expect.stringContaining('place: request'),
+    });
+    expect(expiryOf({ ...quiet, expiresAt: NEVER_EXPIRES, default: 'deny' }, 'part')).toMatchObject({
+      problem: expect.stringContaining('wait-for-reset'),
+    });
+    expect(expiryOf({ default: 'deny' }, 'part')).toMatchObject({ problem: expect.stringContaining('expiresAt') });
+    for (const expiresAt of [undefined, NEVER_EXPIRES])
+      expect(expiryOf({ ...quiet, expiresAt }, 'ferret')).toMatchObject({ problem: expect.stringContaining('ferret') });
+    expect(expiryOf({ ...quiet, expiresAt: LATER }, 'ferret')).toEqual({ expiresAt: LATER as Instant });
+  });
+  test('only the kinds the spec gives no expiry may: three causes and five kinds; a code or any other Request names an instant', () => {
+    const open = { place: 'request', default: 'wait-for-reset' } as const;
+    for (const cause of ['daemon-down', 'disk-full', 'unknown-device'] as const) {
+      expect(expiryOf({ ...open, cause }, 'part')).toEqual({ expiresAt: NEVER_EXPIRES });
+      expect(expiryOf({ ...open, cause, expiresAt: NEVER_EXPIRES }, 'part')).toEqual({ expiresAt: NEVER_EXPIRES });
+    }
+    for (const kind of NO_EXPIRY_KINDS) {
+      expect(expiryOf({ ...open, cause: 'other', kind }, 'part')).toEqual({ expiresAt: NEVER_EXPIRES });
+      expect(expiryOf({ ...open, kind }, 'part')).toEqual({ expiresAt: NEVER_EXPIRES });
+    }
+    for (const cause of ['code', 'other'] as const)
+      for (const expiresAt of [undefined, NEVER_EXPIRES])
+        expect(expiryOf({ ...open, cause, expiresAt }, 'part')).toMatchObject({
+          problem: expect.stringContaining(`a ${cause} Request names when it ends`),
+        });
+    expect(expiryOf({ ...open }, 'part')).toMatchObject({ problem: expect.stringContaining('names when it ends') });
+    // an instant is always fine, whatever the kind
+    expect(expiryOf({ ...open, cause: 'code', expiresAt: LATER }, 'part')).toEqual({ expiresAt: LATER as Instant });
+    expect(RequestInputSchema.safeParse({ ...open, problemKey: 'k', kind: 'warden-retry' }).success).toBe(true);
+    expect(RequestInputSchema.safeParse({ ...open, problemKey: 'k', kind: 'anything' }).success).toBe(false);
+  });
+  test('a ferret raise or lead promotion is kept at a day, never forever', () => {
+    expect(String(ferretExpiry(NEVER_EXPIRES, '2026-12-18T12:00:00.000Z'))).toBe('2026-12-19T12:00:00.000Z');
   });
 });

@@ -5,6 +5,7 @@ import { callOnce, MAY_HAVE_APPLIED_WORDS } from '../contract/index.ts';
 import { AsksController } from './lib/controller.ts';
 import { itemVerbs } from './lib/item-verbs.ts';
 import { composeNoticeRequest } from './lib/notify.ts';
+import { RequestsController } from './lib/requests.ts';
 import { TopicsController } from './lib/topics.ts';
 
 const text = (value: string | boolean | readonly string[] | undefined): string | undefined =>
@@ -21,31 +22,28 @@ export default implementCli(manifest, {
   build(ctx) {
     const { client, io } = ctx;
     const { item } = itemVerbs(ctx, (...deps) => new AsksController(...deps));
-    // The two objects: `fy topic …` and `fy topic agenda …`. A failure is its sentence with exit 1.
-    const topics =
-      (run: (c: TopicsController, invocation: VerbInvocation) => Promise<void>) =>
+    // The two objects (`fy topic …`, `fy topic agenda …`) and the Requests (`fy request …`). A failure is its sentence with exit 1.
+    const terminal = {
+      success: (message: string) => io.out(`${message}\n`),
+      readFile: async (path: string) => {
+        if (ctx.readText === undefined) throw new Error(`${path} cannot be read here`);
+        return await ctx.readText(path);
+      },
+    };
+    const sentence =
+      <Controller>(make: () => Controller) =>
+      (run: (c: Controller, invocation: VerbInvocation) => Promise<void>) =>
       async (invocation: VerbInvocation) => {
         try {
-          await run(
-            new TopicsController(
-              client as never,
-              {
-                success: message => io.out(`${message}\n`),
-                readFile: async path => {
-                  if (ctx.readText === undefined) throw new Error(`${path} cannot be read here`);
-                  return await ctx.readText(path);
-                },
-              },
-              !ctx.env?.FY_SESSION_ID,
-            ),
-            invocation,
-          );
+          await run(make(), invocation);
           return 0;
         } catch (error) {
           io.err(`${error instanceof Error ? error.message : String(error)}\n`);
           return 1;
         }
       };
+    const topics = sentence(() => new TopicsController(client as never, terminal, !ctx.env?.FY_SESSION_ID));
+    const requests = sentence(() => new RequestsController(client as never, terminal));
     const id = (invocation: VerbInvocation): string => invocation.args[0] as string;
     const word = (invocation: VerbInvocation, name: string): string | undefined => text(invocation.options[name]);
     return {
@@ -78,6 +76,8 @@ export default implementCli(manifest, {
                 : { later: word(v, 'later') as string }),
           }),
         ),
+        'request ls': requests(c => c.list()),
+        'request end <id>': requests((c, v) => c.end(id(v), word(v, 'reason'))),
         'agenda add [ask...]': item('add', async (c, args, f) => void (await c.add(args, f))),
         'agenda answer <id> <text...>': item(
           'answer',

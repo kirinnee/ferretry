@@ -37,7 +37,7 @@ const SELF_VALIDATING: ReadonlyMap<string, ReadonlySet<string>> = new Map([
   [
     'asks', // the item verbs (`agenda add|show|ls|done|dismiss`) read the same way …
     new Set([
-      'notify', // … but `notify` reads by name, and so do the verbs of the two objects:
+      'notify', // … but `notify` reads by name, and so do the verbs of the two objects and of the Requests:
       'topic new',
       'topic show <id>',
       'topic put <id>',
@@ -50,6 +50,8 @@ const SELF_VALIDATING: ReadonlyMap<string, ReadonlySet<string>> = new Map([
       'topic autonomy <id> <value>',
       'topic pin <id> <text>',
       'topic unpin <id> <pin-id>',
+      'request ls',
+      'request end <id>',
     ]),
   ],
   ['browsers', new Set<string>()], // `parseVerb` against each verb's flag table
