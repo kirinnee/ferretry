@@ -104,7 +104,10 @@ export class RetainedQuarantine {
           if ((await this.files.type(entry.path)) !== 'missing') return refuse();
           if (!looked) {
             if ((await this.processInUse(quarantinePath(entry))) !== false) return refuse();
-            if (!expected.checkoutRemoved) await this.unchanged(entry);
+            if (entry.trash!.phase !== 'purging') {
+              await this.unchanged(entry);
+              await record(expected);
+            }
             looked = true;
           }
           await veto?.();

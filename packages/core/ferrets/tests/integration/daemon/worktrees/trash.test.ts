@@ -214,7 +214,7 @@ test('readable process inside retained quarantine defers purge and keeps its jou
   f.clock.advance(7 * 24 * 60 * 60_000);
   f.setProcess(true);
   await expect(f.built.trash!.purge()).rejects.toThrow();
-  expect(f.row().trash!.phase).toBe('purging');
+  expect(f.row().trash!.phase).toBe('held');
   expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('directory');
   f.setProcess(false);
   await f.build().trash!.purge();
@@ -320,6 +320,30 @@ test('a crash before Git creates its prune lock is abandoned without moving anyt
   f.io.git.runBytes = run;
   expect(await f.build().trash!.list()).toEqual([]);
   expect(await f.io.fileSystem.type(f.target)).toBe('directory');
+});
+
+test('purge resumes its authorized deletion after a crash removes the checkout Git backlink', async () => {
+  const f = await fixture();
+  await f.trash();
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  const held = quarantinePath(f.row());
+  const remove = f.io.fileSystem.removeTree;
+  f.io.fileSystem.removeTree = async (...args) => {
+    if (args[0] === held) {
+      await args[2]?.();
+      await unlink(path.join(held, '.git'));
+      throw new Error('partial checkout deletion');
+    }
+    return await remove(...args);
+  };
+  await expect(f.built.trash!.purge()).rejects.toThrow('partial checkout deletion');
+  expect(f.row().trash!.phase).toBe('purging');
+  expect(await f.io.fileSystem.type(path.join(held, '.git'))).toBe('missing');
+  expect(await f.io.fileSystem.type(held)).toBe('directory');
+  f.io.fileSystem.removeTree = remove;
+  await f.build().trash!.purge();
+  expect(f.row().removedAt).toBeString();
+  expect((await setupGit(f.repository.root, 'branch', '--list', 'finished')).trim()).toBe('finished');
 });
 
 test('purge resumes after checkout deletion and after metadata deletion without touching a branch', async () => {
