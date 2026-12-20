@@ -192,11 +192,6 @@ export default implementDaemon(manifest, {
             item: { kind: 'unfinished' as const, inUse: async ferret => await attempts.inUse(ferret) },
           },
         ],
-        'ferret.purged': ({ ferret }) => {
-          void attempts
-            .removePurged(ferret)
-            .catch(() => kernel.log.warn('the Mailbox could not remove a purged attempt file'));
-        },
         'ferret.changed': follow,
         // A ferret whose declared wait ended is woken by a queued Ferretry · Monitor message (Ferrets cannot import this package).
         'ferrets.wake:mailbox': wakeDelivery(parts),

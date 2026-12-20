@@ -1,13 +1,6 @@
 import { definePlugin, route } from '@ferretry/kernel/manifest';
 import type { ConfigDef } from '@ferretry/kernel/contract';
-import {
-  ArchiveKeeps,
-  FERRET_WAKE_KEY,
-  FerretChanged,
-  FerretPurged,
-  FerretWake,
-  FerretsPort,
-} from '@ferretry/core-ferrets/contract';
+import { ArchiveKeeps, FERRET_WAKE_KEY, FerretChanged, FerretWake, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { AttemptsFile } from './contract/attempts.state.ts';
 import { MailboxConfigFile } from './contract/config.ts';
 import { DeliveryWays, MailboxHosts, MailboxPort, QueueChanged } from './contract/index.ts';
@@ -64,7 +57,6 @@ export default definePlugin({
     takes: [
       { hook: ArchiveKeeps },
       { hook: FerretChanged },
-      { hook: FerretPurged },
       { hook: DeliveryWays },
       { hook: FerretWake, key: FERRET_WAKE_KEY },
     ],
