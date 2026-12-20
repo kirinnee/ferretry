@@ -9,6 +9,7 @@ const PHASES = ['prepared', 'handed', 'acked', 'refused', 'unknown', 'proven', '
 const SendEntrySchema = z.object({
   sendId: z.string().min(1),
   text: z.string().optional(),
+  matchWords: z.string().optional(),
   words: z.string().optional(),
   discardedRecords: z.array(z.string()).readonly().optional(),
   order: z.array(z.enum(CHANNELS)).readonly(),

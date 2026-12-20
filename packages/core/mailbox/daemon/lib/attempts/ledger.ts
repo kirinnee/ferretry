@@ -71,6 +71,8 @@ export interface AttemptLedgerDeps {
   readonly proofWindowMs: number;
   /** Whether bytes may leave now. Closed (a host link is down), a send stays `prepared` and held (H18). */
   readonly gate?: { open(): boolean };
+  /** Ownership/order is checked in this ledger's own lane, immediately before the durable handed move. */
+  readonly beforeHand?: (sendId: string) => Promise<boolean>;
   /** Told of a result or proof the ledger cannot place. Never an error and never a reason to send again. */
   readonly onAnomaly?: (note: string) => void;
   readonly cohortLimit?: number;
@@ -82,6 +84,8 @@ export interface SendRequest {
   readonly sendId: string;
   readonly text: string;
   readonly order: readonly ChannelKind[];
+  /** Fingerprint of the same masked representation the transcript records, kept apart from outbound words. */
+  readonly matchWords?: string;
 }
 
 export interface SendStatus {
@@ -143,7 +147,10 @@ export class AttemptLedger {
   send(request: SendRequest): Promise<SendStatus> {
     return this.run(async () => {
       if ((await this.deps.store.get(request.sendId)) === undefined)
-        await this.begin(newEntry(request.sendId, request.text, request.order));
+        await this.begin({
+          ...newEntry(request.sendId, request.text, request.order),
+          ...(request.matchWords === undefined ? {} : { matchWords: request.matchWords }),
+        });
       return statusOf((await this.deps.store.get(request.sendId)) as SendEntry);
     });
   }
@@ -238,7 +245,7 @@ export class AttemptLedger {
   private async begin(entry: SendEntry): Promise<SendEntry> {
     const started = startAttempt(entry, this.now());
     if (!started.ok) return entry;
-    const prepared = { ...started.value, words: wordKey(entry.text ?? '') };
+    const prepared = { ...started.value, words: entry.matchWords ?? wordKey(entry.text ?? '') };
     await this.deps.store.put(prepared); // S-2: prepared is on disk before any byte leaves.
     this.dirty = true;
     return this.hand(prepared);
@@ -246,6 +253,7 @@ export class AttemptLedger {
 
   private async hand(entry: SendEntry): Promise<SendEntry> {
     if (this.deps.gate?.open() === false) return entry;
+    if ((await this.deps.beforeHand?.(entry.sendId)) === false) return entry;
     const n = (lastAttempt(entry) as StoredAttempt).n;
     // `handed` is on disk too, so a restart that finds it knows bytes MAY have left, and looks (S-6).
     const order = ++this.sequence;

@@ -24,6 +24,8 @@ export interface StoredAttempt extends AttemptRecord {
 export interface SendEntry {
   readonly sendId: string;
   readonly text?: string;
+  /** The original masked match survives a refused channel; raw outbound text is never used to replace it. */
+  readonly matchWords?: string;
   /** The channels this send may use, in order (S-8). Attempt n uses `order[n - 1]`. */
   readonly order: readonly ChannelKind[];
   readonly attempts: readonly StoredAttempt[];
@@ -142,4 +144,4 @@ export function moveAttempt(
   return ok(isFinished(next) ? withoutText(next) : next);
 }
 
-const withoutText = ({ text: _text, ...rest }: SendEntry): SendEntry => rest;
+const withoutText = ({ text: _text, matchWords: _matchWords, ...rest }: SendEntry): SendEntry => rest;
