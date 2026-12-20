@@ -1,4 +1,5 @@
-import { Database } from 'bun:sqlite';
+import { Database, constants } from 'bun:sqlite';
+import { lstatSync } from 'node:fs';
 import type { RowsHandle, RowsServerDeps } from '../lib/tail-rows/serve.ts';
 
 /** How long a statement waits for a writer's lock: short, because the next look tries again and OpenCode must never wait on us. */
@@ -11,7 +12,8 @@ const BUSY_MS = 100;
  * moment, and an immutable read of a file that changes gives wrong rows without an error.
  */
 function open(file: string): RowsHandle {
-  const db = new Database(file, { readonly: true });
+  // `NOFOLLOW`: a link planted at the end of the path is refused by SQLite itself, not followed.
+  const db = new Database(file, constants.SQLITE_OPEN_READONLY | constants.SQLITE_OPEN_NOFOLLOW);
   try {
     db.exec('PRAGMA query_only = ON');
     db.exec(`PRAGMA busy_timeout = ${BUSY_MS}`);
@@ -30,4 +32,14 @@ function open(file: string): RowsHandle {
   }
 }
 
-export const sqliteRows: RowsServerDeps = { open };
+/** The device and inode of what the name is, a link not followed: the same spelling the Tail host's fence proves. */
+function identityOf(file: string): string | undefined {
+  try {
+    const info = lstatSync(file, { bigint: true });
+    return `${info.dev}:${info.ino}`;
+  } catch {
+    return undefined;
+  }
+}
+
+export const sqliteRows: RowsServerDeps = { open, identityOf };

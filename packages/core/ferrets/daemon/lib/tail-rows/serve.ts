@@ -49,8 +49,10 @@ export type RowsReply =
 export type RowsFailure = 'missing' | 'busy' | 'timeout' | 'replaced' | 'unreadable';
 
 export interface RowsServerDeps {
-  /** Opens the file read-only. Throws when it cannot (the message decides busy or unreadable). */
+  /** Opens the file read-only, never following a link at its end. Throws when it cannot (the message decides busy or unreadable). */
   open(file: string): RowsHandle;
+  /** What the NAME means now (device and inode of the object itself, a link not followed), or `undefined` when it cannot be looked at. */
+  identityOf(file: string): string | undefined;
 }
 
 export interface RowsServer {
@@ -89,8 +91,15 @@ function createConnection(deps: RowsServerDeps) {
       } catch (error) {
         return { ok: false, error: busy(error) ? 'busy' : 'unreadable' };
       }
-      if (replaced) return { ok: false, error: 'replaced' };
     }
+    // The proof was made on the main thread, before this open: the name must still mean that object, both now that it is open
+    // and before every read after it. A mismatch closes the connection and reads nothing (a swap in the instant between this
+    // look and SQLite's own open is the one gap that stays, declared in the PR).
+    if (deps.identityOf(file) !== identity) {
+      release();
+      return { ok: false, error: 'unreadable' };
+    }
+    if (replaced) return { ok: false, error: 'replaced' };
     return { ok: true, handle };
   };
 

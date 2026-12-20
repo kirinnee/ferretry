@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import { chmodSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import {
+  chmodSync,
+  lstatSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createHash } from 'node:crypto';
@@ -65,7 +74,7 @@ function owner() {
 const server = () => createRowsServer(sqliteRows);
 /** What the Tail host's fence says the name means: here, the file's own device and inode (the test gives another to say "replaced"). */
 const identityOf = (file: string): string => {
-  const info = statSync(file);
+  const info = lstatSync(file);
   return `${info.dev}:${info.ino}`;
 };
 const ask = (
@@ -117,19 +126,33 @@ describe('the serving end over a real WAL database', () => {
   test('a file replaced under the same name answers replaced ONCE, then reads the new one', () => {
     const w = owner();
     const s = server();
-    expect(ask(s, w.file, 'version', 1, 'object-a').ok).toBe(true);
+    const before = identityOf(w.file);
+    expect(ask(s, w.file, 'version', 1, before).ok).toBe(true);
     w.db.close();
     rmSync(w.file);
     rmSync(`${w.file}-wal`, { force: true });
     rmSync(`${w.file}-shm`, { force: true });
     const next = w.make();
     next.run("INSERT INTO session_message VALUES ('new', 'ses', 'user', 1, 5, 5, '{}')");
-    expect(ask(s, w.file, 'version', 1, 'object-b')).toEqual({ id: 1, ok: false, error: 'replaced' });
-    const read = ask(s, w.file, 'poll', 1, 'object-b');
+    // The old file is still held open by the server, so the new one is another object.
+    const after = identityOf(w.file);
+    expect(after).not.toBe(before);
+    expect(ask(s, w.file, 'version', 1, after)).toEqual({ id: 1, ok: false, error: 'replaced' });
+    const read = ask(s, w.file, 'poll', 1, after);
     expect(
       read.ok && read.value && typeof read.value === 'object' && read.value.rows.some(row => row.columns.id === 'new'),
     ).toBe(true);
     next.close();
+  });
+
+  test('a symbolic link at the path is never opened, even when the proof is the target’s own identity', () => {
+    const w = owner();
+    const link = join(w.folder, 'link.db');
+    symlinkSync(w.file, link);
+    const s = server();
+    expect(ask(s, link, 'version', 1, identityOf(w.file))).toEqual({ id: 1, ok: false, error: 'unreadable' });
+    expect(ask(s, link, 'poll', 1, identityOf(link))).toEqual({ id: 1, ok: false, error: 'unreadable' });
+    w.db.close();
   });
 
   test('a missing column or a file that is not a database is unreadable, and a later look can still work', () => {

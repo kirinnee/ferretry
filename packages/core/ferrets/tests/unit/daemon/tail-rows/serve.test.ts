@@ -14,8 +14,11 @@ function rig(handle: Partial<RowsHandle> = {}) {
   const opened: string[] = [];
   const closed: string[] = [];
   const identities = new Map<string, string>([['f', '1']]);
+  /** What the path means when SQLite has opened it, where it differs from what the fence proved. */
+  const actual = new Map<string, string>();
   let failOpen: unknown;
   const server = createRowsServer({
+    identityOf: file => actual.get(file) ?? identities.get(file),
     open: file => {
       if (failOpen !== undefined) throw failOpen;
       opened.push(file);
@@ -45,10 +48,65 @@ function rig(handle: Partial<RowsHandle> = {}) {
     descriptor,
     request,
   });
-  return { server, opened, closed, identities, version, poll, failOpen: (value: unknown) => (failOpen = value) };
+  return {
+    server,
+    opened,
+    closed,
+    identities,
+    actual,
+    version,
+    poll,
+    failOpen: (value: unknown) => (failOpen = value),
+  };
 }
 
 describe('the serving end, with a fake database', () => {
+  test('a path that means another object than the proof when SQLite has opened it is refused, closed, and never read', () => {
+    let reads = 0;
+    const r = rig({
+      reader: {
+        all: () => {
+          reads += 1;
+          return [];
+        },
+        exec: () => undefined,
+      },
+    });
+    r.actual.set('f', 'swapped-in');
+    expect(r.server.handle(r.poll())).toEqual({ id: 1, ok: false, error: 'unreadable' });
+    expect(r.closed).toEqual(['f']);
+    expect(reads).toBe(0);
+  });
+
+  test('and again before each read: a swap after the open is refused on the next look, not read', () => {
+    let reads = 0;
+    const r = rig({
+      reader: {
+        all: () => {
+          reads += 1;
+          return [];
+        },
+        exec: () => undefined,
+      },
+    });
+    expect(r.server.handle(r.poll()).ok).toBe(true);
+    const readsBefore = reads;
+    r.actual.set('f', 'swapped-in');
+    expect(r.server.handle(r.poll())).toEqual({ id: 1, ok: false, error: 'unreadable' });
+    expect(r.server.handle(r.version(2))).toEqual({ id: 2, ok: false, error: 'unreadable' });
+    expect(reads).toBe(readsBefore);
+    expect(r.closed).toEqual(['f', 'f']);
+    // The name proves as it did before: the next request opens it afresh and reads.
+    r.actual.delete('f');
+    expect(r.server.handle(r.poll()).ok).toBe(true);
+  });
+
+  test('a path that cannot be looked at (gone between the proof and the open) is unreadable', () => {
+    const r = rig();
+    r.identities.delete('f');
+    expect(r.server.handle({ ...r.version(1), identity: 'proved' })).toEqual({ id: 1, ok: false, error: 'unreadable' });
+  });
+
   test('a busy database on open is busy and an unreadable one is unreadable, and the next request opens again', () => {
     const r = rig();
     r.failOpen(new Error('database is locked'));
