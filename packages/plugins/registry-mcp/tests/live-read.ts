@@ -42,7 +42,7 @@ const pass = async (label: string) => {
   console.log(`${label}: handed to Find ${rows} rows (${names.size} distinct), ${requests} requests, ${bytes} bytes, ${seconds} s`);
 };
 await pass('1 full read');
-console.log(`cache: ${cache?.rows.length} rows, since ${cache?.since}`);
+console.log(`cache: ${cache?.rows.length} rows, ${JSON.stringify(cache).length} bytes as written, since ${cache?.since}`);
 await pass('2 again at once (inside the polite gap)');
 offset = 2 * 60 * 60_000;
 await pass('3 incremental, 2 h later');
