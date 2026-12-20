@@ -1,3 +1,4 @@
+import type { CauseRecord } from '../../../contract/causes.ts';
 import type { FerretLiveRead, FerretSummary } from '../../../contract/index.ts';
 import { renderFerret } from './display.ts';
 import { SessionCommandError } from './errors.ts';
@@ -14,12 +15,18 @@ export class SessionPresenter {
   constructor(private readonly io: ISessionIo) {}
 
   /** Prints one ferret: the detail block, or its JSON. */
-  view(view: FerretSummary, json = false, lastWords?: string, live?: FerretLiveRead): void {
+  view(
+    view: FerretSummary,
+    json = false,
+    lastWords?: string,
+    live?: FerretLiveRead,
+    causes?: readonly CauseRecord[],
+  ): void {
     if (json) {
       this.json(view);
       return;
     }
-    this.lines(renderFerret(view, lastWords, live));
+    this.lines(renderFerret(view, lastWords, live, causes));
   }
 
   /** Prints already-rendered lines to stdout. */

@@ -23,7 +23,7 @@
 import type { LivenessSample as PaneLivenessSample } from '@ferretry/plugin-terminals/contract';
 import { paneShowsActiveWork } from './pane-text.ts';
 import { ledgerAges } from './sus.ts';
-import { isoFromMs } from './time.ts';
+import { instantMs, isoFromMs } from './time.ts';
 import type { WardenLivenessLedger, WardenSessionState } from './types.ts';
 
 /** The counters a harness paints while it works. Undefined fields were not on screen. */
@@ -117,11 +117,31 @@ export function textFingerprint(text: string): string {
 export interface LivenessSample extends PaneLivenessSample {
   /** A digest of the transcript's tail: it changes when the conversation grows. */
   readonly transcriptHash?: string;
+  /**
+   * What the MODEL has written, read from the transcript's structured events by who authored them: when its newest
+   * assistant message or tool call was written. Present only when the tail was read, was not empty and its newest
+   * model event is dated. Absent: this sample proved nothing about the model, and is no evidence of silence either.
+   * The Warden's own words and the harness's echo of an interrupt are user-role events and never move it.
+   */
+  readonly model?: { readonly at?: string };
 }
+
+/**
+ * How long a real command that was just seen keeps its episode when a look shows only the background-terminal footer. Terminals leaves a
+ * child out of a look when its process row could not be read, so one such look is a gap in the reading, not the end of the command.
+ */
+const REAL_CHILD_GAP_MS = 120_000;
+/**
+ * How long after it was last seen the same command key still names the same command. Terminals' key is the process id, and an id can be
+ * handed to another process: past this, a command is measured from when it is seen again.
+ */
+const REAL_CHILD_RESUME_MS = 15 * 60_000;
 
 /** What the liveness layer remembers of one ferret between ticks. */
 export interface LivenessTrack {
   readonly ledger: WardenLivenessLedger;
+  /** The real command last seen: the same one seen again soon (REAL_CHILD_RESUME_MS) is the same episode, whatever looks came between. */
+  readonly realChild?: { readonly key: string; readonly since: string; readonly seenAt: string };
   /** The turn this track measures; a new turn starts every clock again. */
   readonly turn: number;
   /** When this track started watching the turn — no silence is measured from before it. */
@@ -130,11 +150,17 @@ export interface LivenessTrack {
   /** {@link textFingerprint} of {@link meaningfulPaneText}: moves only when the work on screen does. */
   readonly meaningfulPaneKey?: string;
   readonly transcriptHash?: string;
+  /** When the model last wrote anything, as the transcript dated it: the answer an interrupt waits for. */
+  readonly modelAt?: string;
   readonly counters?: PaneWorkCounters;
   /** Since when a browser the agent launched has been running under the pane, this turn. */
   readonly leftoverBrowserSince?: string;
   /** When the reflex nudged it, this episode. Cleared when a strong life-sign returns. */
   readonly nudgedAt?: string;
+  /** When a model last judged the quiet of this episode (S2): it is not asked again until a nudge interval passes. */
+  readonly judgedAt?: string;
+  /** The last answer was `unsure` (or the call failed): the frozen backstop keeps counting inside the re-ask window. */
+  readonly judgedUnsure?: boolean;
   /** When it was judged frozen. Cleared when any strong life-sign returns. */
   readonly frozenAt?: string;
   /** Consecutive ticks whose verdict was frozen: two are needed before it is believed. */
@@ -174,40 +200,76 @@ export function foldLivenessSample(
     before?.tokens !== undefined && counters?.tokens !== undefined && counters.tokens > before.tokens;
   const meaningfulPaneKey = sample.pane === undefined ? undefined : textFingerprint(meaningfulPaneText(sample.pane));
   const { subprocessSince: _episode, subprocessKey: _key, ...closed } = base.ledger;
+  // What Terminals says a live child IS: a concrete command carries its key; the harness's background-terminal footer alone does not.
+  const realChild = sample.subprocessAlive === true && sample.subprocessKey !== undefined;
+  // A footer alone, right after a real command was seen, is a look that missed the command (REAL_CHILD_GAP_MS), not shells at rest.
+  const realSeenMs =
+    base.ledger.subprocessKey === undefined || base.ledger.lastRealChildAt === undefined
+      ? Number.NaN
+      : Date.parse(base.ledger.lastRealChildAt);
+  const missedLook =
+    sample.subprocessAlive === true && sample.subprocessKey === undefined && nowMs - realSeenMs <= REAL_CHILD_GAP_MS;
+  const footerOnly = sample.subprocessAlive === true && sample.subprocessKey === undefined && !missedLook;
   const otherCommand =
+    realChild && base.ledger.subprocessKey !== undefined && sample.subprocessKey !== base.ledger.subprocessKey;
+  // An episode is of ONE kind of evidence: a footer that turns into a real command (or the other way) is a new episode, never the old one's age.
+  const otherKind =
     sample.subprocessAlive === true &&
-    sample.subprocessKey !== undefined &&
-    base.ledger.subprocessKey !== undefined &&
-    sample.subprocessKey !== base.ledger.subprocessKey;
-  const episodeOpen = sample.subprocessAlive !== false && !otherCommand;
+    !missedLook &&
+    base.ledger.subprocessSince !== undefined &&
+    (sample.subprocessKey === undefined) !== (base.ledger.subprocessKey === undefined);
+  // The key is a process id: unseen for longer than REAL_CHILD_RESUME_MS it may name another process, so its open episode is over too.
+  const expired = realChild && base.ledger.subprocessKey !== undefined && !(nowMs - realSeenMs <= REAL_CHILD_RESUME_MS);
+  const episodeOpen = sample.subprocessAlive !== false && !otherCommand && !otherKind && !expired;
   const commandKey = sample.subprocessKey ?? (episodeOpen ? base.ledger.subprocessKey : undefined);
+  const known = base.realChild;
+  const resumed =
+    realChild &&
+    known !== undefined &&
+    known.key === sample.subprocessKey &&
+    nowMs - Date.parse(known.seenAt) <= REAL_CHILD_RESUME_MS
+      ? known.since
+      : undefined;
+  const episodeSince = resumed ?? (episodeOpen ? base.ledger.subprocessSince : undefined) ?? at;
   const ledger: WardenLivenessLedger = {
     ...(episodeOpen ? base.ledger : closed),
     ...(changed(base.transcriptHash, sample.transcriptHash) ? { lastTranscriptAt: at } : {}),
     ...(changed(base.paneHash, sample.paneHash) ? { lastPaneChangeAt: at } : {}),
     ...(changed(base.meaningfulPaneKey, meaningfulPaneKey) ? { lastMeaningfulPaneAt: at } : {}),
+    ...(sample.pane !== undefined && paneShowsActiveWork(sample.pane) ? { lastActiveWorkAt: at } : {}),
+    ...(footerOnly ? { lastFooterOnlyAt: at } : {}),
+    ...(realChild ? { lastRealChildAt: at } : {}),
     ...(elapsedAdvanced || tokensAdvanced ? { lastCounterAdvanceAt: at } : {}),
     ...(tokensAdvanced ? { lastTokenAdvanceAt: at } : {}),
     ...(sample.subprocessAlive === true
       ? {
           lastSubprocessAt: at,
-          subprocessSince: (episodeOpen ? base.ledger.subprocessSince : undefined) ?? at,
+          subprocessSince: episodeSince,
           ...(commandKey === undefined ? {} : { subprocessKey: commandKey }),
         }
       : {}),
   };
+  // Only a look that read every child and found none ends it for good; a different command takes its place.
+  const realChildNow =
+    sample.subprocessAlive === false
+      ? undefined
+      : sample.subprocessAlive === true && sample.subprocessKey !== undefined
+        ? { key: sample.subprocessKey, since: episodeSince, seenAt: at }
+        : base.realChild;
   const { leftoverBrowserSince: _leftover, ...withoutLeftover } = base;
   const observed = sample.subprocessAlive !== undefined;
   // A browser only becomes a leftover once nothing of the agent's own runs beside it: while a command
   // runs it may be that command's browser, so the clock starts again.
   const leftoverNow = sample.leftoverBrowser === true && sample.subprocessAlive === false;
-  const next = observed && !leftoverNow ? withoutLeftover : base;
+  const { realChild: _realChild, ...next } = observed && !leftoverNow ? withoutLeftover : base;
   return {
     ...next,
     ledger,
+    ...(realChildNow === undefined ? {} : { realChild: realChildNow }),
     ...(sample.paneHash === undefined ? {} : { paneHash: sample.paneHash }),
     ...(meaningfulPaneKey === undefined ? {} : { meaningfulPaneKey }),
     ...(sample.transcriptHash === undefined ? {} : { transcriptHash: sample.transcriptHash }),
+    ...(sample.model?.at === undefined ? {} : { modelAt: sample.model.at }),
     ...(counters === undefined ? {} : { counters }),
     ...(leftoverNow ? { leftoverBrowserSince: base.leftoverBrowserSince ?? at } : {}),
   };
@@ -291,7 +353,7 @@ export function reflexStep(
   const verdict = options.suspended ? 'alive' : assessment.verdict;
   if (verdict === 'alive') {
     const revived = assessment.strongQuietSeconds < settings.nudgeAfterSeconds;
-    const { nudgedAt: _nudged, frozenAt: _frozen, ...rest } = track;
+    const { nudgedAt: _nudged, frozenAt: _frozen, judgedAt: _judged, judgedUnsure: _unsure, ...rest } = track;
     return {
       track: revived ? { ...rest, frozenTicks: 0 } : { ...track, frozenTicks: 0 },
       nudge: false,
@@ -299,8 +361,11 @@ export function reflexStep(
       assessment,
     };
   }
-  if (verdict === 'nudge')
-    return { track: { ...track, nudgedAt: isoFromMs(nowMs), frozenTicks: 0 }, nudge: true, frozen: false, assessment };
+  if (verdict === 'nudge') {
+    // A frozen mark made before the nudge (nudging was off) is not the verdict on a ferret that has now been nudged.
+    const { frozenAt: _earlier, ...fresh } = track;
+    return { track: { ...fresh, nudgedAt: isoFromMs(nowMs), frozenTicks: 0 }, nudge: true, frozen: false, assessment };
+  }
   const frozenTicks = track.frozenTicks + 1;
   const confirmed = frozenTicks >= 2 && track.frozenAt === undefined;
   return {
@@ -365,6 +430,9 @@ export function withLivenessLedger(
     lastSubprocessAt: later(state.lastSubprocessAt, ledger.lastSubprocessAt),
     lastPaneAt: later(state.lastPaneAt, ledger.lastPaneChangeAt),
     lastMeaningfulPaneAt: ledger.lastMeaningfulPaneAt,
+    lastActiveWorkAt: later(state.lastActiveWorkAt, ledger.lastActiveWorkAt),
+    lastFooterOnlyAt: later(state.lastFooterOnlyAt, ledger.lastFooterOnlyAt),
+    lastRealChildAt: later(state.lastRealChildAt, ledger.lastRealChildAt),
     frameQuietSince: ledger.lastMeaningfulPaneAt,
     subprocessSince: ledger.subprocessSince,
     subprocessKey: ledger.subprocessKey,
@@ -374,4 +442,53 @@ export function withLivenessLedger(
     ...rest,
     ...Object.fromEntries(Object.entries(merged).filter(([, value]) => value !== undefined)),
   };
+}
+
+/**
+ * Whether the signals are MIXED: some work counter (the harness's clock, its token count, a tool command running under
+ * the pane) moved this turn, although none has for the whole nudge interval. A ferret that never showed any work is
+ * plainly silent and the reflex nudges it as before; one that worked and then went quiet may be mid-thought or wedged,
+ * which the cheap signals cannot tell apart — that is the one question a model is asked (`stuck-judge.ts`).
+ */
+export function workCountersMoved(ledger: WardenLivenessLedger): boolean {
+  return (
+    ledger.lastCounterAdvanceAt !== undefined ||
+    ledger.lastTokenAdvanceAt !== undefined ||
+    ledger.lastSubprocessAt !== undefined
+  );
+}
+
+/** What step 3 of the stuck ladder types after it presses Escape. */
+export const INTERRUPT_MESSAGE = 'You looked stuck. Resume, or retry the last step.';
+
+/** How much valid observation of silence a ferret gets after Escape was pressed before step 4 stops it. */
+const INTERRUPT_ANSWER_MS = 5 * 60_000;
+
+export type InterruptLook = 'waiting' | 'answered' | 'unanswered';
+
+/**
+ * Where a ferret whose Escape was CONFIRMED pressed stands. An answer is any activity of the ferret itself after the
+ * press: the model wrote something (dated by the transcript, so a delayed read still sees it), or a work counter, the
+ * token count or a command moved after it. Nothing the Warden or the harness wrote counts — those are user-role events —
+ * and no time is discounted blind: whatever the ferret did after the press is an answer, however soon.
+ *
+ * Silence is {@link INTERRUPT_ANSWER_MS} of VALID observation (`silentMs`, kept by the monitor on a monotonic clock): a look
+ * that could not read the screen or the transcript adds none, a restart or a starved tick starts it again.
+ */
+export function lookAfterInterrupt(
+  pressedAt: string,
+  track: LivenessTrack,
+  sample: LivenessSample,
+  silentMs: number,
+): InterruptLook {
+  const pressedMs = Date.parse(pressedAt);
+  if (!Number.isFinite(pressedMs)) return 'waiting';
+  const modelMs = instantMs(sample.model?.at ?? track.modelAt);
+  const answered =
+    (modelMs !== undefined && modelMs > pressedMs) ||
+    [track.ledger.lastTokenAdvanceAt, track.ledger.lastCounterAdvanceAt, track.ledger.lastSubprocessAt].some(
+      stamp => (instantMs(stamp) ?? Number.NEGATIVE_INFINITY) >= pressedMs,
+    );
+  if (answered) return 'answered';
+  return silentMs >= INTERRUPT_ANSWER_MS ? 'unanswered' : 'waiting';
 }

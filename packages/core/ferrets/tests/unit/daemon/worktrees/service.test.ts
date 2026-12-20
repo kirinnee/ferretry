@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import type { ManagedWorktreeView, WorktreeRemovalRequest } from '../../../../contract/index.ts';
 import should from 'should';
 import { verifyWorktreeOccupancy } from '../../../../daemon/lib/worktrees/occupancy.ts';
+import { sharingSessionIds } from '../../../../daemon/lib/worktrees/policy.ts';
 import {
   type CheckManagedWorktreeRemovalInput,
   type CreatedManagedWorktree,
@@ -1406,5 +1407,74 @@ describe('how a checkout says who stands in it', () => {
     should(ferretOccupancy(['idle', 'unknown'])).equal('a live ferret is in this checkout');
     should(ferretOccupancy(['idle', undefined])).equal('a live ferret is in this checkout');
     should(ferretOccupancy(['idle', 'idle'])).equal('an idle ferret is still in this checkout');
+  });
+});
+
+describe('a live ferret in a checkout inside a project folder that moved', () => {
+  const inFolder = (): ManagedWorktree =>
+    record({
+      origin: 'adopted',
+      path: '/work/ferretry/.worktrees/x',
+      sourceCwd: '/work/ferretry/.worktrees/x',
+      relativeCwd: '',
+      ownerSessionId: undefined,
+    });
+
+  it('should still be seen standing in it by the path it recorded before the move, so the checkout is refused', async () => {
+    // Arrange — the ferret's recorded folder is the OLD path; the checkout's record is carried to the new one
+    const { subject, operations } = build({
+      entries: [inFolder()],
+      sessions: [session({ id: 'live', cwd: '/work/ferretry/.worktrees/x/src' })],
+    });
+    await subject.relocate('/work/ferretry', '/moved/ferretry');
+
+    // Act
+    await subject.checkRemoval('/moved/ferretry/.worktrees/x');
+
+    // Assert — the evidence the removal decision is made on names the ferret at the NEW path, and the decision's own sharing rule sees it
+    const evidence = operations.examined[0];
+    should(evidence?.otherSessions).eql([{ id: 'live', cwd: '/moved/ferretry/.worktrees/x/src' }]);
+    should(sharingSessionIds('/moved/ferretry/.worktrees/x', evidence?.otherSessions ?? [])).eql(['live']);
+  });
+
+  it('should be listed as sharing the moved checkout, and a ferret outside the moved folder is untouched', async () => {
+    const { subject } = build({
+      entries: [inFolder()],
+      sessions: [
+        session({ id: 'live', cwd: '/work/ferretry/.worktrees/x' }),
+        session({ id: 'elsewhere', cwd: '/work/other/.worktrees/x' }),
+      ],
+    });
+    await subject.relocate('/work/ferretry', '/moved/ferretry');
+    const listed = await subject.list();
+    should(listed.worktrees[0]?.sharedWith).eql(['live']);
+  });
+
+  it('should not move a ferret before any folder moved', async () => {
+    const { subject } = build({
+      entries: [inFolder()],
+      sessions: [session({ id: 'live', cwd: '/work/ferretry/.worktrees/x' })],
+    });
+    const listed = await subject.list();
+    should(listed.worktrees[0]?.sharedWith).eql(['live']);
+  });
+});
+
+describe('a project folder that moved (Projects tells Ferrets)', () => {
+  it('should keep every checkout of the moved repository on record, under its new common directory', async () => {
+    // Arrange
+    const { subject, registry } = build({ entries: [record()] });
+
+    // Act
+    await subject.relocate('/work/ferretry', '/moved/ferretry');
+
+    // Assert — the record still proves its checkout (token, branch) and the listing reads it under the new repository
+    should(registry.state.worktrees[0]).match({
+      path: '/managed/repo/feat-one',
+      commonDir: '/moved/ferretry/.git',
+      repositoryRoot: '/moved/ferretry',
+      ownershipToken: 'ownership-token-0001',
+    });
+    should((await subject.records())[0]?.commonDirectory).equal('/moved/ferretry/.git');
   });
 });

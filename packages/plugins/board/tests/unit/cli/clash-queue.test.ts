@@ -66,9 +66,29 @@ describe('queuedLines', () => {
 });
 
 describe('mergeGateLines', () => {
+  it('should name each earlier repo PR once, after the card waits, as the PR to merge first', () => {
+    const first = 'https://github.com/AtomiCloud/zinc/pull/12';
+    const lines = mergeGateLines({
+      waits: [{ card: { id: 'F20' }, on: { id: 'F18' }, until: 'shipped' }],
+      repoWaits: [
+        { card: { id: 'F20' }, pr: PR, first },
+        { card: { id: 'F21' }, pr: PR, first },
+      ],
+    });
+    should(lines).eql(['&F20 waits on &F18 (until shipped)', 'merge AtomiCloud/zinc#12 first']);
+  });
+
+  it('should say a first PR that is not a GitHub address as it was given', () => {
+    const first = 'https://example.com/odd' as never;
+    should(mergeGateLines({ waits: [], repoWaits: [{ card: { id: 'F20' }, pr: PR, first }] })).eql([
+      'merge https://example.com/odd first',
+    ]);
+  });
+
   it('should say one line per waiting card, with how far each blocker must get', () => {
     // Act
     const lines = mergeGateLines({
+      repoWaits: [],
       waits: [
         { card: { id: 'F20' }, on: { id: 'F18' }, until: 'shipped' },
         { card: { id: 'F20' }, on: { id: 'F19' }, until: 'released' },
@@ -89,6 +109,7 @@ describe('checkMergeGate', () => {
     pr: PR,
     unit: [],
     waits: [],
+    repoWaits: [],
     unreadable: [],
     ...overrides,
   });
@@ -163,7 +184,7 @@ describe('fy task file prints the queue', () => {
       skip: async () => ({ ferret: DENISHA, skip: { reason: 'x', at: AT } }),
       projects: async () => listing(),
       ferrets: async () => directory,
-      mergeGate: async () => ({ pr: PR, unit: [], waits: [], unreadable: [] }),
+      mergeGate: async () => ({ pr: PR, unit: [], waits: [], repoWaits: [], unreadable: [] }),
       related: async () => ({ matches: [] }),
     };
     const io = new Io();

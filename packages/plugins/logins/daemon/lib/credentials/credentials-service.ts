@@ -20,9 +20,9 @@
  *   refresh, never a harness launch.
  * - A Codex credential is refreshed through three doors, all under the one per-credential lock so two never spend its
  *   single-use refresh token: a person's Check now ({@link FleetCredentialsService.check}); a Ferret start that finds it
- *   due (`checkForLaunch`, attended); and the login health job (`logins.health`), which renews an IDLE login only —
- *   `store: ferretry`, no live ferret on it, no launch lease held, `last_refresh` older than 6 days, at most two at a
- *   time machine-wide — and starts it without waiting for it. Nothing else refreshes, and Ferretry never calls a provider's
+ *   due (`checkForLaunch`, attended); and the refresher (`logins.health`, every minute), which renews an IDLE login only
+ *   — `store: ferretry`, no live ferret on it, no launch lease held, due at 80 % of the token's life or 10 minutes before
+ *   expiry (whichever is first), at most two at a time machine-wide — and starts it without waiting for it. Nothing else refreshes, and Ferretry never calls a provider's
  *   token endpoint itself: the harness's own command does.
  * - A sign-in or a sign-out launches the harness, and only on an explicit request.
  *
@@ -55,6 +55,7 @@ import {
   type CredentialSubject,
   type CredentialUsage,
   type CredentialViewOptions,
+  type RenewOutcome,
 } from './credential-status.ts';
 import type { Credential } from '../shared/credential.ts';
 import {
@@ -118,6 +119,7 @@ interface CredentialStatusReader {
   view(subject: CredentialSubject, options?: CredentialViewOptions): Promise<CredentialStatusView>;
   observe(subject: CredentialSubject): Promise<CredentialStatusView>;
   checkNow(subject: CredentialSubject): Promise<CredentialStatusView>;
+  renewCodex(subject: CredentialSubject): Promise<RenewOutcome>;
 }
 
 /** Where a credential's display email is recorded. A file the harness writes, or its Codex store. */
@@ -150,6 +152,11 @@ export interface FleetCredentialCatalogDeps {
   inspect(resolution: StoredCredentialResolution): Promise<CredentialStoreInspection>;
   /** Creates a directory a sign-in writes into (0700). */
   ensureDirectory(path: string): Promise<void>;
+  /**
+   * Runs one harness child whose home is the login folder `folder`, sweeping the harness's caches out of it before and after
+   * (never while another child is still running there). Absent: the child just runs.
+   */
+  aroundChild?<T>(folder: string, run: () => Promise<T>): Promise<T>;
 }
 
 // ── The catalog: which credentials exist and where each one's login lives ───────────────────────
@@ -222,6 +229,13 @@ export class FleetCredentialCatalog {
     );
   }
 
+  /** Runs one harness child in this store's folder with the cache sweeps around it (see `aroundChild`). */
+  async aroundChild<T>(resolution: StoredCredentialResolution, run: () => Promise<T>): Promise<T> {
+    const folder = resolution.ownedDirectory;
+    if (folder === undefined || this.deps.aroundChild === undefined) return await run();
+    return await this.deps.aroundChild(folder, run);
+  }
+
   /** Where the harness recorded this login's email, for display. */
   emailSource(entry: CredentialEntry): CredentialEmailSource | undefined {
     const resolution = stored(entry.resolution);
@@ -287,6 +301,7 @@ export class FleetCredentialCatalog {
       prepare: async () => {
         for (const directory of launch.directories) await ensure(directory);
       },
+      around: run => this.aroundChild(resolution, run),
       check,
     };
   }
@@ -316,6 +331,8 @@ export type CredentialSignInTarget =
       readonly arguments: readonly string[];
       /** Creates the directories the login writes into. */
       prepare(): Promise<void>;
+      /** Runs one harness child with the login folder's cache sweeps around it: the child's whole life goes through this. */
+      around<T>(run: () => Promise<T>): Promise<T>;
       /** Whether the store now holds a usable login, and what was found when it does not. Re-reads every call. */
       check(): Promise<SignInCheck>;
     }
@@ -537,6 +554,12 @@ export interface FleetCredentialsServiceDeps {
   /** A login's spend budget and where it stands (docs/budgets.md), from the last check. Absent: none shown. */
   readonly budget?: { view(id: string): LoginBudget | undefined };
   /**
+   * Whether a login's file is in effect right now (it checks, or a held edit waits beside the version in effect). A file
+   * that does not check keeps its last good version in effect, which must never count as the owner's mark: the mark
+   * ("allowed for automatic moves") is shown only while this says yes. Absent: every file is taken as in effect.
+   */
+  readonly fileInEffect?: (id: string) => boolean;
+  /**
    * How long one list answers every caller that asks for the same view of the same catalogue. Absent, a
    * list is shared only by the callers that ask while it is being made.
    */
@@ -553,7 +576,7 @@ export interface FleetCredentialsServiceDeps {
    * the ended level. A cache read (no store read, no await): absent or throwing, the row carries neither.
    */
   readonly health?: {
-    peek(id: string): Pick<LoginView, 'signInCounter' | 'ended'> | undefined;
+    peek(id: string): Pick<LoginView, 'signInCounter' | 'ended' | 'renewal'> | undefined;
   };
 }
 
@@ -629,6 +652,8 @@ export class FleetCredentialsService {
         entry.credential.store === 'environment' ? (this.deps.providerQuota?.peek(entry.id) ?? null) : null,
       ),
       held === undefined ? null : [...held].sort(),
+      // A mark taken away, or a file that broke, changes what the Warden may do at once: never answered from a kept list.
+      catalog.entries.map(entry => this.#marked(entry.id, entry.credential)),
     ]);
     const kept = this.#lists.get(view);
     const cache = this.deps.listCache;
@@ -805,6 +830,18 @@ export class FleetCredentialsService {
   }
 
   /**
+   * Inside Logins only: the refresher's renewal of one Codex login. The harness's own refresh under the same per-credential
+   * lock as Check now, and nothing else (no usage read). The closed word it came to; a login that cannot be renewed this way
+   * is `unavailable`, and nothing here throws for it.
+   */
+  async renewAhead(id: string): Promise<RenewOutcome> {
+    const { entries } = await this.deps.catalog.entries();
+    const entry = entries.find(candidate => candidate.id === id);
+    if (entry === undefined || !checkAct(entry).available) return 'unavailable';
+    return await this.deps.status.renewCodex(subjectOf(entry)).finally(() => this.#forgetLists());
+  }
+
+  /**
    * Sign one credential out: the harness's own logout against the one store (§9.4), so Claude revokes
    * the refresh token and Codex removes the canonical file. Every runtime on it needs sign-in after.
    *
@@ -836,10 +873,14 @@ export class FleetCredentialsService {
       };
     }
     const launch = credentialLaunch(resolution);
-    const code = await this.deps.run({
-      command: [binary, ...launch.arguments, ...LOGOUT_ARGV[resolution.harness]],
-      environment: { ...this.deps.baseEnvironment(), ...launch.environment },
-    });
+    const code = await this.deps.catalog.aroundChild(
+      resolution,
+      async () =>
+        await this.deps.run({
+          command: [binary, ...launch.arguments, ...LOGOUT_ARGV[resolution.harness]],
+          environment: { ...this.deps.baseEnvironment(), ...launch.environment },
+        }),
+    );
     this.#forgetLists();
     const credential = await answer();
     if (credential.status.word === 'needs_sign_in') return { outcome: 'signed-out', credential };
@@ -897,6 +938,11 @@ export class FleetCredentialsService {
     return await environment.secretNames();
   }
 
+  /** The owner's mark "allowed for automatic moves", only while the file that carries it is in effect. */
+  #marked(id: string, credential: Credential): boolean {
+    return credential.allowAutoMove === true && (this.deps.fileInEffect?.(id) ?? true);
+  }
+
   /** The presets every environment row needs, and the names {@link list} read, once per list. */
   async #environmentFacts(
     entries: readonly CredentialEntry[],
@@ -919,7 +965,7 @@ export class FleetCredentialsService {
   }
 
   /** The sign-in counter and ended level the health job holds for a login (neither when it holds none). */
-  #healthFields(id: string): Pick<LoginView, 'signInCounter' | 'ended'> {
+  #healthFields(id: string): Pick<LoginView, 'signInCounter' | 'ended' | 'renewal'> {
     try {
       const held = this.deps.health?.peek(id);
       return held === undefined
@@ -927,6 +973,7 @@ export class FleetCredentialsService {
         : {
             ...(held.signInCounter === undefined ? {} : { signInCounter: held.signInCounter }),
             ...(held.ended === undefined ? {} : { ended: held.ended }),
+            ...(held.renewal === undefined ? {} : { renewal: held.renewal }),
           };
     } catch {
       return {};
@@ -952,6 +999,7 @@ export class FleetCredentialsService {
       needsLabel: needsLabel(entry, email, emails, entries),
       ...disabledField(entry.credential.disabled, this.deps.listCache?.now() ?? 0),
       ...budgetField(this.deps.budget?.view(entry.id)),
+      ...(this.#marked(entry.id, entry.credential) ? { allowAutoMove: true as const } : {}),
       ...(entry.credential.clonedFrom === undefined ? {} : { clonedFrom: entry.credential.clonedFrom }),
       ...(entry.credential.clonedFromDaemon === undefined
         ? {}

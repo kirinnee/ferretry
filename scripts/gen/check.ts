@@ -25,6 +25,7 @@ import { check as composition } from '../validate/composition.ts';
 import { check as contextImports } from '../validate/context-imports.ts';
 import { check as contractConsumes } from '../validate/contract-consumes.ts';
 import { check as contractGraph } from '../validate/contract-graph.ts';
+import { check as chatSetClosed } from '../validate/chat-set-closed.ts';
 import { check as coreClosed } from '../validate/core-closed.ts';
 import { check as descriptorParity } from '../validate/descriptor-parity.ts';
 import { check as glossary } from '../validate/glossary.ts';
@@ -62,6 +63,7 @@ export const CHECKS: readonly Check[] = [
   appHooks,
   shellProvides,
   coreClosed,
+  chatSetClosed,
   manifestMatch,
   screenPaths,
   portsPending,
@@ -110,7 +112,7 @@ const SCOPED = new Set([
   'vocabulary',
   'private-files',
 ]);
-const GRAPH = new Set(['plugin-graph', 'core-closed', 'contract-graph', 'unwired-seams']);
+const GRAPH = new Set(['plugin-graph', 'core-closed', 'chat-set-closed', 'contract-graph', 'unwired-seams']);
 
 /** Whether a finding is about this package: it is `where`, or a whole word of the message. */
 export function namesPackage(finding: Finding, id: string): boolean {

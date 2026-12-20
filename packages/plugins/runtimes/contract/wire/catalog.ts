@@ -15,6 +15,7 @@
  * edit keeps it with `{ keep: true, at }` against the list's etag.
  * Every object is strict. Shapes owned by other subsystems come from `./shared.ts`.
  */
+import { RUNTIME_CHANNELS } from '@ferretry/core-ferrets/contract';
 import { HIDDEN_VALUE_TEXT } from '@ferretry/std/secret-reference';
 import { z } from 'zod';
 import { ApplyOutcomeSchema, DocumentSummarySchema, ProposalIdSchema, WriteOperationSchema } from './changes.ts';
@@ -503,6 +504,8 @@ export const RuntimeModelChoiceSchema = z.strictObject({
   tier: z.enum(['best', 'balanced', 'fast']).optional(),
   /** The context window, in tokens. */
   context: z.number().int().positive().optional(),
+  /** `context` is the owner's own number (`ownContext`): it beats a harness's report. */
+  contextOwn: z.literal(true).optional(),
   /** Whether it reasons at all; `efforts` lists the levels it takes, empty when it cannot be adjusted. */
   reasoning: z.boolean().optional(),
   efforts: z.array(NonEmptyStringSchema).readonly(),
@@ -553,6 +556,30 @@ export const FixedLayerViewSchema = z.strictObject({
 });
 export type FixedLayerView = z.infer<typeof FixedLayerViewSchema>;
 
+/**
+ * How a runtime's ferrets are talked to and what the Replies control shows (contract/channel.ts). `asked` is the file's word
+ * (`default` when left out), `resolved` the channel a ferret launches on now, `why` the sentence when that is not the one asked
+ * for. `replies` is a `choice` ONLY for a measured streaming protocol with a typed route; every other harness gets one plain
+ * `line` saying why there is nothing to switch.
+ */
+export const ChannelViewSchema = z.strictObject({
+  asked: z.enum(RUNTIME_CHANNELS),
+  resolved: z.enum(['typed', 'protocol']),
+  why: NonEmptyStringSchema.optional(),
+  replies: z.discriminatedUnion('control', [
+    z.strictObject({
+      control: z.literal('choice'),
+      protocol: z.enum(['app-server', 'acp']),
+      /** What `default` means for this runtime now (it follows the Live replies switch). */
+      defaultsTo: z.enum(['typed', 'protocol']),
+      /** The machine's Live replies switch: off, the Live row is shown but cannot be chosen by default. */
+      liveRepliesOn: z.boolean(),
+    }),
+    z.strictObject({ control: z.literal('line'), line: NonEmptyStringSchema }),
+  ]),
+});
+export type ChannelView = z.infer<typeof ChannelViewSchema>;
+
 export const RuntimeViewSchema = z.strictObject({
   /** The runtime's stable id: the same id the manifest's account row and a session's account carry. */
   id: NonEmptyStringSchema,
@@ -581,6 +608,8 @@ export const RuntimeViewSchema = z.strictObject({
   fixedLayer: FixedLayerViewSchema.optional(),
   /** Whether it can launch now; when not, `reason` is the button's words ("Sign in to launch"). */
   launch: CatalogActSchema,
+  /** How its ferrets are talked to, and what the Replies control shows. Absent on a daemon that does not say. */
+  channel: ChannelViewSchema.optional(),
   /** Switched off — by its own switch or its login's. Running ferrets are untouched; new starts refuse. */
   disabled: DisabledSchema.optional(),
   /** Other runtimes on the same login and profile (R4). */
@@ -812,6 +841,8 @@ export const AccountChangeSchema = z.discriminatedUnion('kind', [
     until: InstantSchema.optional(),
   }),
   z.strictObject({ kind: z.literal('runtime.enable'), name: NonEmptyStringSchema }),
+  /** The Replies control: `default` removes the key, `typed` and `protocol` write it. Nothing else in the file moves. */
+  z.strictObject({ kind: z.literal('runtime.channel'), name: NonEmptyStringSchema, channel: z.enum(RUNTIME_CHANNELS) }),
   z.strictObject({
     kind: z.literal('machine.settings'),
     /**

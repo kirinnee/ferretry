@@ -6,12 +6,12 @@
  *
  * | fact               | set by                                           | kept in                              |
  * | ------------------ | ------------------------------------------------ | ------------------------------------ |
- * | `landed`           | created, moved, reopened, refiled                | the card body                        |
+ * | `landed`           | created, moved, reopened, refiled, triaged, staged | the card body                       |
  * | `sentBackAt`       | reopened, a backward move not made by the daemon | the card body                        |
  * | `unfiledOnPurpose` | refiled to Unfiled by a person or a ferret       | the card body                        |
  * | `claims`           | file-claimed (cleared by file-released)          | `card_links` `file` rows, `state_at` |
- * | `released`         | undepended (a wait taken out on purpose)         | `card_links` `undepended` rows       |
- * | `claimWaits`       | depended by the daemon with no override          | `card_links` `depends` rows, `state` |
+ * | `released`         | undepended, or unblocked with `waives`           | `card_links` `undepended` rows       |
+ * | `claimWaits`       | a SHIP wait the daemon wrote, no override        | `card_links` `depends` rows, `state` |
  *
  * Pure: no clock, no database. A leaf beside the schemas, so the store, the actions and the test builders share one fold.
  */
@@ -19,6 +19,7 @@ import { z } from 'zod';
 import { LaneIdSchema } from './lanes.ts';
 import { BoardInstantSchema, CardRefSchema, type TaskRef, UNFILED_PROJECT_ID } from './refs.ts';
 import type { TaskEvent } from './wire.ts';
+import { isShipWait } from './work-blocks.ts';
 
 /** The `card_links.state` of a `depends` row the daemon wrote when a claim queued the card. */
 export const CLAIM_WAIT_STATE = 'claim';
@@ -32,7 +33,7 @@ export const CardFactsSchema = z.strictObject({
   unfiledOnPurpose: z.boolean().default(false),
   /** Each held file path with the moment it was claimed (a path with none was claimed at creation). */
   claims: z.record(z.string().min(1), BoardInstantSchema).default({}),
-  /** The waits a ferret took out on purpose (`fy task undepend`): they never block the merge again. */
+  /** The waits a ferret took out on purpose (`fy task undepend`, or a typed unblock of a ship wait while the claims clashed: `waives`): they never block the merge again. */
   released: z.array(CardRefSchema).default([]),
   /** The dependencies the daemon wrote when a claim landed: the live clash order stands in for them. */
   claimWaits: z.array(CardRefSchema).default([]),
@@ -84,6 +85,9 @@ export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
         unfiledOnPurpose:
           event.toProject === UNFILED_PROJECT_ID ? event.actor.kind !== 'daemon' : facts.unfiledOnPurpose,
       };
+    case 'triaged':
+    case 'staged':
+      return { ...facts, landed: { laneId: event.lane, seq: event.seq } };
     case 'file-claimed':
       return { ...facts, claims: { ...facts.claims, [event.path]: event.at } };
     case 'file-released': {
@@ -91,19 +95,33 @@ export function applyEvent(facts: CardFacts, event: TaskEvent): CardFacts {
       return { ...facts, claims };
     }
     case 'depended':
+      // Only a ship wait is a claim-time wait (`shipped`, as the queue writes it): the daemon also keeps the `stack-after` wait a spec stands for, and that one is a block like any other.
       return {
         ...facts,
         claimWaits:
-          event.actor.kind === 'daemon' && event.override === undefined
+          event.actor.kind === 'daemon' && event.override === undefined && isShipWait(event.until)
             ? withRef(facts.claimWaits, event.task)
             : without(facts.claimWaits, event.task),
       };
     case 'undepended':
+      // The daemon taking out its own claim wait (the claims no longer ask for it) is a retirement; only a person's undepend is a waiver.
       return {
         ...facts,
-        released: withRef(facts.released, event.task),
+        released: event.actor.kind === 'daemon' ? facts.released : withRef(facts.released, event.task),
         claimWaits: without(facts.claimWaits, event.task),
       };
+    case 'unblocked':
+      // A typed unblock waives a clash ONLY when the event says so (`waives`: the freed wait was a ship wait AND the two tasks'
+      // live claims clashed at that moment, decided when it was written): then it is a wait taken out on purpose, exactly as
+      // `undepend` is, and the merge gate (which derives its clash waits from live claims and honours only this fact) must agree.
+      // Any other unblock (another kind, no clash yet, one on the world) leaves the clash order alone. Folded on the flag alone.
+      return event.waives !== true || event.on === undefined
+        ? facts
+        : {
+            ...facts,
+            released: withRef(facts.released, event.on),
+            claimWaits: without(facts.claimWaits, event.on),
+          };
     default:
       return facts;
   }

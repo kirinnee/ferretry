@@ -16,6 +16,7 @@ import type {
   RuntimeStartSource,
   StartDecideInput,
 } from '@ferretry/core-ferrets/contract';
+import { windowOf } from '@ferretry/core-ferrets/contract';
 import { LoginIdSchema, type LoginsApi } from '@ferretry/plugin-logins/contract';
 import { instantFromEpochMs, minutes } from '@ferretry/std';
 import {
@@ -50,7 +51,7 @@ import { FleetProposalStore, type FleetProposalRecord } from './service/proposal
 import { assertRequestLive } from './service/apply-bracket.ts';
 
 type RuntimeApi = ReturnType<typeof createRuntimesApi>;
-type NativeChange = Extract<AccountChange, { kind: 'runtime.put' | 'runtime.remove' }>;
+type NativeChange = Extract<AccountChange, { kind: 'runtime.put' | 'runtime.remove' | 'runtime.channel' }>;
 interface Staged {
   readonly documents: readonly ConfigWriteAllDocument[];
   readonly dependencies: readonly ConfigWriteAllDocument[];
@@ -78,6 +79,15 @@ const ownerCopyNote = (source: HarnessInstallSource | undefined): string | undef
     : source === 'path'
       ? "This is the copy on your PATH, not Ferretry's pinned copy."
       : undefined;
+/**
+ * What a runtime's own model list states for one model, asked of the ONE window function (`windowOf`) so this file keeps
+ * no spelling of the rule: the list's FULL window, or its USABLE part (what a catalog choice carries). Absent states none.
+ */
+const listedWindow = (harness: string, context: number | undefined, part: 'full' | 'usable'): { context?: number } => {
+  const window = context === undefined ? undefined : windowOf({ harness, listed: context });
+  return window === undefined ? {} : { context: window[part] };
+};
+
 const runtimeItems = RUNTIME_ITEMS as unknown as ConfigCollectionDef<RuntimeFile>;
 const profileItems = PROFILE_ITEMS as unknown as ConfigCollectionDef<ProfileFile>;
 const modelSetItems = MODEL_SET_ITEMS as unknown as ConfigCollectionDef<ModelSetFile>;
@@ -350,7 +360,7 @@ export class GenericRuntimes {
         label: choice.label,
         available: true,
         efforts: [...(choice.variants ?? [])],
-        ...(choice.context === undefined ? {} : { context: choice.context }),
+        ...listedWindow(registered.key, choice.context, 'full'),
         ...(choice.reasoning === undefined ? {} : { reasoning: choice.reasoning }),
       })),
       ...(preferred === undefined ? {} : { default: preferred }),
@@ -360,6 +370,7 @@ export class GenericRuntimes {
       harness: registered.key,
       login: file.login,
       profile: file.profile,
+      ...(file.channel === undefined ? {} : { channel: file.channel }),
       launch,
     };
     const view: RuntimeView = {
@@ -427,13 +438,17 @@ export class GenericRuntimes {
       const generic = await this.views();
       return [
         ...(await base.list()).filter(row => !this.nativeFile(row.id)),
-        ...generic.map(row => ({
-          id: row.name as RuntimeId,
-          harness: row.harness,
-          login: row.credential.id,
-          profile: row.profile,
-          launch: row.launch,
-        })),
+        ...generic.map(row => {
+          const channel = this.file(row.name)?.channel;
+          return {
+            id: row.name as RuntimeId,
+            harness: row.harness,
+            login: row.credential.id,
+            profile: row.profile,
+            ...(channel === undefined ? {} : { channel }),
+            launch: row.launch,
+          };
+        }),
       ];
     };
     return {
@@ -523,7 +538,7 @@ export class GenericRuntimes {
           choices: row.models.choices.map(choice => ({
             value: choice.id,
             label: choice.label,
-            ...(choice.context === undefined ? {} : { context: choice.context }),
+            ...listedWindow(row.summary.harness, choice.context, 'usable'),
             reasoningEfforts: (choice.variants ?? []).map(value => ({ value })),
             ...(choice.id === row.models.default ? { isDefault: true as const } : {}),
           })),
@@ -621,9 +636,43 @@ export class GenericRuntimes {
         this.nativeFile(change.name) ||
         (change.harness !== undefined && supportedKindOfKey(change.harness) === undefined)
       );
+    if (change.kind === 'runtime.channel') return this.channelWritable(change.name);
     return (change.kind === 'runtime.remove' || change.kind === 'runtime.rename') && this.nativeFile(change.name);
   }
+  /**
+   * A `runtime.channel` write is taken for a non-Claude/Codex runtime file only when its harness declares a protocol WITH a typed
+   * route (`HarnessFacts.protocol.typedRoute`): that is the harness the Replies control offers a choice for, so the screen and
+   * the write agree. A harness with no protocol (or whose protocol is its only route) is still refused: it has nothing to switch.
+   */
+  private channelWritable(name: string): boolean {
+    const key = this.file(name)?.harness;
+    return (
+      this.nativeFile(name) && key !== undefined && this.deps.ferrets.harnessFacts(key)?.protocol?.typedRoute === true
+    );
+  }
+  /** Only the file's `channel` key changes (`default` is the key left out), so its other keys and comments stay as written. */
+  private async proposeChannel(change: Extract<NativeChange, { kind: 'runtime.channel' }>): Promise<AccountChangeView> {
+    const revision = await this.deps.kernel.config.etag(runtimeItems, change.name);
+    const record = this.#changes.open({
+      revision,
+      mutation: change,
+      payload: {
+        documents: [
+          {
+            def: runtimeItems,
+            name: change.name,
+            edit: { patch: { channel: change.channel === 'default' ? undefined : change.channel } },
+            ifMatch: revision,
+          },
+        ],
+        dependencies: [],
+      },
+      summary: `Set how runtime ${change.name} replies`,
+    });
+    return this.view(record);
+  }
   private async propose(change: AccountChange): Promise<AccountChangeView> {
+    if (change.kind === 'runtime.channel') return this.proposeChannel(change);
     if (change.kind !== 'runtime.put' && change.kind !== 'runtime.remove') return unsupported('This harness');
     const { config } = this.deps.kernel;
     // A runtime's name is its file name: one outside the name grammar is refused in a sentence, as the other harnesses' runtimes are, never read as a file.
@@ -732,6 +781,9 @@ export class GenericRuntimes {
           const change = await this.withLoginHarness(requested);
           if (this.nativeChange(change)) return await this.propose(change);
           if (change.kind === 'runtime.put' && change.createPlainProfile === true) return unsupported('This harness');
+          // Its protocol route is a later change of its own plugin: until then the Replies control is a line, never a write.
+          if (change.kind === 'runtime.channel' && this.nativeFile(change.name))
+            return unsupported(this.require(this.file(change.name)?.harness ?? '').label);
           if (change.kind === 'profile.put' || change.kind === 'profile.remove')
             for (const [name, file] of this.deps.kernel.config.collection(runtimeItems))
               if (this.nativeFile(name) && file.profile === change.name)

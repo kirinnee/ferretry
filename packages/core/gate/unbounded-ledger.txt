@@ -2,3 +2,4 @@
 # Format, rules and classes: scripts/validate/no-unbounded.ts. A line here names only a file of this package.
 
 1 packages/core/gate/daemon/adapters/audit/state-audit-journal.ts::whole-read  # today: whole file read
+1 packages/core/gate/contract/hosts.ts::json-state  # a bounded document: at most HOSTS_MAX (16) hosts, each a few hundred bytes (CORE-1b gives every json document a cap)

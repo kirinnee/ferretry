@@ -194,6 +194,12 @@ export interface ReadsApi {
    */
   managedWorktrees?(): Promise<readonly ManagedWorktreeSummary[]>;
   /**
+   * Projects' alone, after a project's folder moved: every managed worktree record whose repository or checkout sat under
+   * `from` now names the same place under `to`, so the moved project's checkouts stay tracked. Only the registry's paths
+   * change; no Git runs. Optional: absent when this daemon keeps no worktree registry.
+   */
+  relocateWorktrees?(from: string, to: string): Promise<void>;
+  /**
    * Every worktree of one repository, as `git worktree list` names them (`GET /v1/worktrees/repo?commonDir=`): each with
    * its live state, whether Ferretry tracks it (`managed`, `adopted`, `none`) and the ferrets standing in it. At most 500
    * rows; a row Git could not be read for says so (`live.undetermined`), never a guess. `commonDir` must be an absolute

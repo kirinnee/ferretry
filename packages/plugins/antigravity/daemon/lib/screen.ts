@@ -11,14 +11,14 @@ const PROMPT_ROW = /^\s*>(?: (.*))?$/u;
 const CHOICE_ROW = /^\s*>\s*\d+\.\s/u;
 /** Questions agy's permission and diff panels ask; a frame that shows one is not an idle prompt. */
 const QUESTION = /Accept this file edit\?|Allow creation of this file\?|\(y\/n\)|\[y\/n\]/iu;
-/** The empty prompt's placeholder: the default hint, or the active mode's (`Auto mode: edits & … (shift+tab to cycle)`). */
+/** The empty prompt's placeholder (agy 1.5.32 draws a bare `>` instead; the older hint is still accepted): the default hint, or the active mode's (`Auto mode: edits & … (shift+tab to cycle)`). */
 const PLACEHOLDER =
   /^(?:Describe your next engineering task here(?:\.\.\.|…)|[A-Za-z][A-Za-z -]* mode: .*\(shift\+tab to cycle\))$/u;
 /** Where the typed text starts on the first row: after `> `. */
 const TEXT_COLUMN = 2;
 
 /**
- * The sentences agy 1.5.24 itself carries for a sign-in that is gone, EXACT (read from the binary with `rg -a`; how each
+ * The sentences agy itself carries (read from 1.5.24's binary; the first-run one below was seen on 1.5.32's screen) for a sign-in that is gone, EXACT (read from the binary with `rg -a`; how each
  * renders on screen is not captured, G). No case, punctuation or glyph variant is accepted. Not here, on purpose: `Sign-in update
  * needed` (a missing permission; the login is alive) and `Print mode: not logged in …` (a start, not an end).
  */
@@ -27,6 +27,8 @@ const LOGIN_ENDED_SENTENCES: ReadonlySet<string> = new Set([
   'OAuth session expired or revoked',
   'Welcome back! You are currently not signed in.',
   'You are not logged into Antigravity.',
+  // 1.5.32's first-run screen in a home with no sign-in (a ferret whose private home holds none): the menu follows it.
+  'Welcome to the Antigravity CLI. You are currently not signed in.',
 ]);
 
 /** How far up from the bottom of the frame a sentence still counts as what the screen says now. */
@@ -45,6 +47,9 @@ export function antigravityLoginEnded(visible: string): string | undefined {
   }
   return undefined;
 }
+
+/** Whether any of these screen lines is one of agy's question panels (a file edit, a file creation, a y/n): the frame is then not an idle prompt. */
+export const antigravityAsking = (lines: readonly string[]): boolean => lines.some(line => QUESTION.test(line));
 
 /**
  * Best effort from agy's DOCUMENTED prompt box (antigravity.google/docs/cli/prompting, `modes`): a sticky panel drawn between
@@ -70,7 +75,7 @@ function readPromptBox({
   cursorY,
 }: Parameters<HarnessScreenReader['read']>[0]): HarnessScreenReading {
   const lines = visible.replaceAll('\r\n', '\n').split('\n');
-  if (lines.some(line => QUESTION.test(line))) return UNKNOWN;
+  if (antigravityAsking(lines)) return UNKNOWN;
   const closing = lines.findLastIndex(line => RULE.test(line));
   const opening = closing < 1 ? -1 : lines.findLastIndex((line, index) => index < closing && RULE.test(line));
   if (opening < 0 || closing - opening < 2) return UNKNOWN;

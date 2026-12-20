@@ -1,6 +1,8 @@
-import { definePlugin, panel, route, settingsTab, refusedItemOptions, verb } from '@ferretry/kernel/manifest';
+import { definePlugin, panel, renderer, route, settingsTab, refusedItemOptions, verb } from '@ferretry/kernel/manifest';
+import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
+import { UsagePort } from '@ferretry/plugin-usage/contract';
 import { audit, cap } from '@ferretry/core-gate/contract';
-import { ACTIONS_ROW_SLOT, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
+import { ACTIONS_ROW_SLOT, FerretsChanged, FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
 import { SealedDocumentsPort, VaultPort } from '@ferretry/core-vault/contract';
 import { CatalogItems } from '@ferretry/plugin-catalogs/contract';
 import { ClaudeCodePort } from '@ferretry/plugin-claude-code/contract';
@@ -16,13 +18,18 @@ import {
 } from '@ferretry/plugin-runtimes/contract';
 import {
   MCP_AUDIT,
+  MCP_CATALOG_STATE,
   MCP_CONFIG,
+  MCP_EVENING_STATE,
+  MCP_TRUST_CONFIG,
   MCP_INVENTORY_STATE,
   MCP_OAUTH_SECRETS,
   MCP_OAUTH_STATE,
   MCP_PAYLOADS_STATE,
   MCP_READ_MODELS,
+  MCP_WRAPPER_CONFIG,
   MCP_WORDS,
+  McpHarnessTrust,
   McpPort,
   McpServerAdded,
   McpSignInChanged,
@@ -48,8 +55,12 @@ export default definePlugin({
   kinds: ['item', 'command', 'view'],
   words: MCP_WORDS,
 
+  // The wrapper (`mcp-wrapper`): one child process per signed-in remote server, started as `fyd --plugin-child mcp-wrapper`.
+  // `fyd --check` starts it, so a binary without it is seen at once.
+  workers: ['mcp-wrapper'],
+
   // `sealed`: the sign-in's own refresh tokens and client secrets (MCP_OAUTH_SECRETS), never another plugin's.
-  needs: { ferrets: FerretsPort, vault: VaultPort, sealed: SealedDocumentsPort },
+  needs: { ferrets: FerretsPort, vault: VaultPort, sealed: SealedDocumentsPort, asks: AsksPortV2 },
 
   // Optional (lead ruling): Claude Code answers which project servers it approved for a ferret, read from its OWN
   // home (MCP has no root there); Projects answers the registered roots a launch folder belongs to. Off = fail closed
@@ -59,13 +70,15 @@ export default definePlugin({
   // that say which items a runtime carries, a launch's runtime, and a login add's runtime and profile (it also takes
   // the one `mcp/<name>` layer). Off = no accounts and no item on any launch. Logins answers the account (email or plan)
   // that tells two look-alike runtimes apart in "Seen by" (the app half reads `GET /v1/logins`; off = the profile words).
-  // Conversation is read for ONE fact, the file and key of the "Show MCP apps in chat" switch (the app half edits them). None of the five uses MCP, so the graph stays acyclic.
+  // Conversation supplies the "Show MCP apps in chat" switch (the app half edits its file and key); Usage supplies the live owner zone for the evening job.
+  // Kiro answers one fact (whether its chat launch trusts the folder) through MCP's own `mcp.harness-trust` hook, which Kiro takes: Kiro uses MCP (the required repository-files gate), so MCP never uses Kiro. None of these uses MCP, so the graph stays acyclic. With Usage off the evening job does nothing.
   uses: {
     claudeCode: ClaudeCodePort,
     conversation: ConversationPort,
     logins: LoginsPort,
     projects: ProjectsPort,
     runtimes: RuntimesPort,
+    usage: UsagePort,
   },
 
   provides: { mcp: McpPort },
@@ -124,6 +137,72 @@ export default definePlugin({
         },
       }),
 
+      // ── what the person approved, by scope (REG-W1c): read with fleet.use, narrow or take back with fleet.configure ────
+      route('GET /v1/mcp/trust', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('fleet', 'use'),
+        noStore: true,
+        audit: { skip: 'a read; nothing is written' },
+        guard: {
+          none: 'the repositories and organizations approved and the server names; no command, address or value',
+        },
+      }),
+      route('POST /v1/mcp/trust/revoke', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.trustChange),
+        guard: { none: 'the approval id; no command, address or value' },
+        naturallyIdempotent: 'taking an approval back twice leaves it gone; the second answers that it is already gone',
+      }),
+      route('POST /v1/mcp/trust/narrow', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.trustChange),
+        guard: { none: 'the approval id and the scope it is narrowed to; no command, address or value' },
+        naturallyIdempotent: 'narrowing to a scope it already is refuses; it never widens',
+      }),
+
+      // ── a repository's harness files (hooks, env, status line, helpers, rules) behind the same approval (REG-W1d) ──────
+      route('GET /v1/ferrets/:ferretId/mcp/repo-files', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: cap('filesystem', 'use'),
+        noStore: true,
+        audit: { skip: 'a read; nothing is written' },
+        guard: {
+          none: "the repository files are the person's own text, shown in full on purpose (a command must be read to be approved); a stored secret in them is masked",
+        },
+      }),
+      route('POST /v1/ferrets/:ferretId/mcp/repo-files/approve', {
+        minimum: 'operator',
+        caller: 'person',
+        // What it approves is code that runs as the ferret, durably, and the tap starts the ferrets that were refused for it: a
+        // setting of the FLEET, so fleet.configure (with the ordinary passkey step-up of a governed device), never filesystem.configure.
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.approveRepoFiles),
+        guard: { none: 'whether it is approved now and how many ferrets started again; no command' },
+        naturallyIdempotent:
+          'approving a digest that is already approved changes nothing and starts no ferret twice; a changed digest refuses with repo_files_changed',
+      }),
+
+      // ── on/off for one row, per ferret or per project (REG-W1): a setting of the fleet, so fleet.configure ───────────
+      route('POST /v1/ferrets/:ferretId/mcp/servers/switch', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.switchServer),
+        guard: { none: 'the server name, which switch and its value; no command, address or value' },
+        naturallyIdempotent:
+          'sets one switch to a value (or clears it); setting it again to the same value changes nothing',
+      }),
+
       // ── sign-in (docs/mcp-oauth.md): fleet.configure for every act, fleet.use for the read ───────────────────────
       route('GET /v1/mcp/auth', {
         minimum: 'operator',
@@ -148,6 +227,16 @@ export default definePlugin({
         noStore: true,
         audit: audit(MCP_AUDIT.signOut),
         guard: { none: 'whether it was removed and revoked, no token' },
+      }),
+      route('POST /v1/mcp/auth/:component/refresh', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('fleet', 'configure'),
+        noStore: true,
+        audit: audit(MCP_AUDIT.refresh),
+        naturallyIdempotent:
+          'renews one sign-in; a repeat renews again, and a renewal already running is joined, not repeated',
+        guard: { none: 'the connection facts and why a renewal failed, in fixed words; no token' },
       }),
       route('POST /v1/mcp/auth/flows/:flowId', {
         minimum: 'operator',
@@ -329,6 +418,7 @@ export default definePlugin({
   },
 
   ui: {
+    renderers: [renderer('ask', { source: 'overnight-sign-ins' })],
     // Info › Folder › MCP and the Tools row of a ferret (docs/mcp-scopes.md).
     panels: [
       panel('ferret.side', { id: 'mcp-servers', order: 40 }),
@@ -338,6 +428,14 @@ export default definePlugin({
       panel(COMPONENT_MCP_SLOT, { id: 'component-status', order: 10 }),
     ],
     settings: [
+      // Where every remote server stands, with Refresh and Sign in (tool rows join in a later wave).
+      settingsTab('sign-ins', {
+        icon: 'key-round',
+        group: 'tools',
+        label: 'Sign-ins',
+        order: 51,
+        keywords: ['sign in', 'sign-ins', 'signin', 'login', 'oauth', 'refresh', 'renew', 'token', 'expires', 'mcp'],
+      }),
       settingsTab('mcp', {
         icon: 'plug-zap',
         group: 'tools',
@@ -361,13 +459,24 @@ export default definePlugin({
     ],
   },
   data: {
-    state: [MCP_INVENTORY_STATE, MCP_OAUTH_STATE, MCP_OAUTH_SECRETS.state, MCP_PAYLOADS_STATE],
-    config: [MCP_CONFIG],
+    state: [
+      MCP_INVENTORY_STATE,
+      MCP_CATALOG_STATE,
+      MCP_OAUTH_STATE,
+      MCP_OAUTH_SECRETS.state,
+      MCP_PAYLOADS_STATE,
+      MCP_EVENING_STATE,
+    ],
+    config: [MCP_CONFIG, MCP_TRUST_CONFIG, MCP_WRAPPER_CONFIG],
     readModels: MCP_READ_MODELS,
     publishes: [McpSignInChanged, McpServerAdded],
+    // A ferret that ended no longer holds a wrapper credential.
+    subscribes: [FerretsChanged],
   },
 
   hooks: {
+    // Kiro (which uses MCP for the repository-files gate) answers its own trust switch through this, so MCP never uses Kiro.
+    offers: [{ hook: McpHarnessTrust }],
     // Runtimes reads the `mcp` components a profile names through this plugin, which alone owns them (its `takers` list).
     takes: [
       { hook: LaunchParts },
@@ -382,7 +491,12 @@ export default definePlugin({
   permissions: {
     // `work`: a ferret's own folder. `imports`: ONLY the `.mcp.json` of a registered project root or a live managed
     // worktree, read-only (lead ruling (B); `daemon/adapters/project-root-files.ts`).
-    roots: ['work', 'imports', 'project-files'],
+    roots: ['work', 'imports', 'project-files', 'downloads'],
+    // `downloads`: the neutral folders a riding server is started in (`daemon/adapters/neutral-folder.ts`), emptied and narrowed to `0500`.
+    setMode: true,
+    // The daemon's own PATH, which a riding server is given (without an entry in a repository), the absolute `env` and the daemon's
+    // ordinary variables (user, locale and certificates, never proxies) the neutral launch passes (`hostFacts.neutralLaunch()`), and nothing else of it.
+    hostFacts: true,
     // A catalog install adds a server to a project's `.mcp.json` (the root of a project or worktree the daemon knows) and nothing else there.
     projectFiles: ['.mcp.json'],
     // `fy mcp serve` reads whether the launch gave Claude the channel flag (the Claude channel, docs/claude-channel.md).
@@ -391,7 +505,7 @@ export default definePlugin({
     // `mcp-sign-in` resolver (`daemon/lib/reach.ts`). A check reaches the same hosts.
     network: [{ resolver: 'mcp-sign-in' }],
     // A check's stdio command: the one being checked, while it is checked (`mcp-check`).
-    spawn: [{ resolver: 'mcp-check' }],
+    spawn: [{ resolver: 'mcp-check' }, 'git', '$daemon'],
     // A check starts a command for a runtime: the secrets that runtime's profile references may go into that one child
     // (`VaultApi.childEnvironmentForRuntime`), and nothing else beyond this plugin's own server entries.
     profileSecrets: true,

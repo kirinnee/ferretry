@@ -17,6 +17,7 @@ import { z } from 'zod';
 import { CardActorViaSchema, BoardProjectIdSchema, type BoardResult, boardErr, boardOk } from './refs.ts';
 import { PositiveIntegerSchema } from '@ferretry/std';
 import { type Workflow, WorkflowSchema } from './workflow.ts';
+import { BlockKindSchema } from './work-blocks.ts';
 
 export const MAX_BOARD_LANES = 16;
 export const MAX_LANE_NAME_LENGTH = 40;
@@ -1182,16 +1183,22 @@ export const gateOutcomeLane = (
   }
 };
 
-/** What a dependency waits for: its blocker merged (`shipped`, the default) or in a release. */
-export const DependencyUntilSchema = z.enum(['shipped', 'released']);
+/**
+ * What a dependency waits for: a block KIND (`work-blocks.ts`). `shipped` (the default) and `released` are how a dependency was
+ * written before kinds existed and read as `build-after` and `release-after`; any other kind is an open set.
+ */
+export const DependencyUntilSchema = BlockKindSchema;
 export type DependencyUntil = z.infer<typeof DependencyUntilSchema>;
+
+/** The two things a dependency could wait for before block kinds, which the lane rule still answers. */
+export type StoredUntil = 'shipped' | 'released';
 
 /**
  * Whether a blocker no longer blocks. Waiting for `shipped`, a blocker in a `shipped`, `verify` or `closed`
  * lane is done. Waiting for `released`, a `shipped` blocker is done only once it is in a release
  * (`released`); `verify` and `closed` are past that point already.
  */
-export const isBlockerDone = (category: LaneCategory, until: DependencyUntil, released = false): boolean => {
+export const isBlockerDone = (category: LaneCategory, until: StoredUntil, released = false): boolean => {
   if (category === 'verify' || category === 'closed') return true;
   if (category !== 'shipped') return false;
   return until === 'shipped' || released;

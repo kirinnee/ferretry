@@ -12,9 +12,9 @@ describe('the MCP app half', () => {
     expect(mcpApp.skeleton).toBeUndefined();
     const half = mcpApp.build?.({ manifest, client: scriptedClient({}) as never });
     expect(Object.keys(half?.panels ?? {})).toEqual(['mcp-servers', 'add-mcp-row', 'component-status']);
-    expect(Object.keys(half?.settings ?? {})).toEqual(['mcp']);
+    expect(Object.keys(half?.settings ?? {})).toEqual(['mcp', 'sign-ins']);
     expect(manifest.ui?.panels?.map(entry => entry.id)).toEqual(['mcp-servers', 'add-mcp-row', 'component-status']);
-    expect(manifest.ui?.settings?.map(entry => entry.id)).toEqual(['mcp']);
+    expect(manifest.ui?.settings?.map(entry => entry.id)).toEqual(['sign-ins', 'mcp']);
   });
 
   it('loads its views on first use: a surface suspends through React use() and then draws the real view', async () => {

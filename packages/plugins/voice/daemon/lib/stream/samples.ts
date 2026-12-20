@@ -3,6 +3,9 @@ import { STREAM_SAMPLE_RATE, UNIT_SAMPLES } from '../../../contract/index.ts';
 /** One second of audio, in samples. */
 export const SECOND = STREAM_SAMPLE_RATE;
 
+/** The audio a turn keeps ahead of its first speech (samples): where a turn's audio begins relative to its onset. */
+export const LEAD_IN = Math.round(0.3 * SECOND);
+
 /** Where a stretch of the buffer sits on the phone's capture clock: the sample at `at` is unit `unit` (fractional). */
 interface Placed {
   at: number;

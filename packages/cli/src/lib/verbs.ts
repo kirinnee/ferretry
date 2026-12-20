@@ -3,7 +3,6 @@
  * longest run of leading words (`card move` beats `card`). Pure.
  */
 import type { VerbArgDecl, VerbDecl, VerbOptionDecl } from '@ferretry/kernel/manifest';
-import { harnessWords, supportedHarnessKeys } from '@ferretry/plugin-runtimes/contract';
 import type { CommandRegistry, RegistryEntry } from './registry.ts';
 
 /** One verb line the shell owns, with what its `--help` lists. */
@@ -31,8 +30,8 @@ const NO_RESTART = {
  */
 const harnessToolWords = (registry: CommandRegistry): readonly string[] => [
   ...new Set([
-    ...supportedHarnessKeys().map(key => harnessWords(key)?.commandWord ?? key),
-    ...registry.plugins.filter(plugin => plugin.manifest.kinds.includes('harness')).map(plugin => plugin.id),
+    ...registry.harnessCommands,
+    ...registry.plugins.filter(plugin => plugin.facts.kinds.includes('harness')).map(plugin => plugin.id),
   ]),
 ];
 
@@ -159,6 +158,12 @@ const shellVerbLines = (registry: CommandRegistry): readonly ShellVerbLine[] => 
     summary: 'say what this machine is called, or set it (--clear goes back to the host name)',
     args: [{ name: 'name', help: 'the new name; leave out to see the current one', optional: true, variadic: true }],
     options: [{ flag: '--clear', help: 'use the host name again' }],
+  },
+  {
+    verb: 'daemon simple',
+    summary: 'simple mode: turn every plugin off but the core and the chat set (on, off, or leave out to see)',
+    args: [{ name: 'state', help: 'on or off; leave out to see the current state', optional: true }],
+    options: [NO_RESTART],
   },
   {
     verb: 'daemon reset',
@@ -408,7 +413,7 @@ export function buildVerbTable(registry: CommandRegistry): VerbTable {
   return { entries: [...held.values()], conflicts };
 }
 
-const declaredVerbs = (plugin: RegistryEntry): readonly VerbDecl[] => plugin.manifest.actions?.cli ?? [];
+const declaredVerbs = (plugin: RegistryEntry): readonly VerbDecl[] => plugin.facts.cli;
 
 export type Resolution =
   | { readonly kind: 'verb'; readonly entry: VerbEntry; readonly rest: readonly string[] }

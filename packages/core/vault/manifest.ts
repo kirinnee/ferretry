@@ -7,7 +7,6 @@ import { definePlugin, renderer, route, settingsTab, tool, verb } from '@ferretr
 import {
   ChildEnvironmentPort,
   HoldsChanged,
-  HoldsFile,
   InputAnswersCursorFile,
   InputHoldsPort,
   InputPhoneApprovals,
@@ -27,6 +26,7 @@ import {
   MintsFile,
   VaultFile,
   VaultKeyFile,
+  VaultLimitsFile,
   VaultPort,
 } from './contract/index.ts';
 
@@ -71,8 +71,9 @@ export default definePlugin({
    * A run spawns the program the owner or a ferret named in a `${secret:NAME}` command, and an authorized fetch reaches
    * whichever host a secret's own allowlist names, so neither can be listed here. `'*'` is the kernel's to admit and it
    * admits it from a core piece alone: `effectivePermissions` drops it from any other manifest at run time.
+   * `which` is for one thing: proving which file a secret's program limit is compared with (`kernel.paths.bindProgram`).
    */
-  permissions: { spawn: ['*'], network: ['*'] },
+  permissions: { spawn: ['*'], network: ['*'], which: true },
   needs: { gate: GatePort, asks: AsksPortV2 },
   actions: {
     routes: [
@@ -93,21 +94,16 @@ export default definePlugin({
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_READ,
       }),
+      route('POST /v1/ferrets/:ferretId/input-requests/:requestId/approve-form', {
+        naturallyIdempotent:
+          'a repeat finds no form waiting and is refused; the form it recorded stays seen, and nothing is typed twice (the fill is one guarded write)',
+        ...INPUT_PERSON,
+        capability: INPUT_USE_BROWSER,
+        audit: INPUT_BY_SERVICE,
+      }),
       route('POST /v1/ferrets/:ferretId/input-requests/:requestId/deliver', {
         naturallyIdempotent:
           "deliveries are keyed on the body's deliveryId: a repeat returns the first delivery and types nothing again",
-        ...INPUT_PERSON,
-        capability: INPUT_USE_TERMINAL,
-        audit: INPUT_BY_SERVICE,
-      }),
-      route('GET /v1/ferrets/:ferretId/input-quarantines', {
-        ...INPUT_PERSON,
-        capability: INPUT_USE_TERMINAL,
-        audit: INPUT_READ,
-      }),
-      route('POST /v1/ferrets/:ferretId/input-quarantines/:key/end', {
-        naturallyIdempotent:
-          'ending a quarantine that is already ended is refused (not quarantined) and changes nothing',
         ...INPUT_PERSON,
         capability: INPUT_USE_TERMINAL,
         audit: INPUT_BY_SERVICE,
@@ -142,6 +138,15 @@ export default definePlugin({
         noStore: true,
         audit: audit('secrets.changed'),
         guard: { none: 'answers a name and two instants; a value goes in and never comes back' },
+      }),
+      route('PUT /v1/secrets/:name/limits', {
+        naturallyIdempotent: 'it sets the named lists to what is given; the same lists again leave the same limits',
+        minimum: 'operator',
+        caller: 'person',
+        capability: cap('secrets', 'configure'),
+        noStore: true,
+        audit: audit('secrets.changed'),
+        guard: { none: 'answers host and program names and any widening held for the owner; never a value' },
       }),
       route('DELETE /v1/secrets/:name', {
         naturallyIdempotent: 'deleting a secret that is already gone is refused (unknown_secret) and changes nothing',
@@ -217,6 +222,20 @@ export default definePlugin({
         summary: 'delete a secret',
         args: [{ name: 'name', help: 'the secret to delete' }],
       }),
+      verb('secret limits', {
+        summary: 'show or set the hosts a secret may be sent to and the programs that may receive it (empty = any)',
+        args: [{ name: 'name', help: 'the secret whose limits to show or set' }],
+        options: [
+          { flag: '--host <host>', help: 'a host it may be sent to; repeat for several; replaces the list' },
+          {
+            flag: '--program <program>',
+            help: 'a program that may receive it (curl, or /usr/bin/curl); repeat for several; replaces the list',
+          },
+          { flag: '--any-host', help: 'clear the host limit to any (a widening: held for the owner)' },
+          { flag: '--any-program', help: 'clear the program limit to any (a widening: held for the owner)' },
+          { flag: '--json', help: 'print the protocol document instead of the sentence' },
+        ],
+      }),
       verb('secret use', {
         summary: 'run a command with secrets in ITS environment; output comes back masked',
         args: [{ name: 'command', help: 'the command to run, after `--`', variadic: true }],
@@ -257,8 +276,8 @@ export default definePlugin({
   },
   data: {
     // biome-ignore lint/suspicious/noExplicitAny: the leaf cast Gate, Asks and Ferrets use for a typed config def
-    config: [VaultConfigFile as ConfigDef<any>],
-    state: [VaultFile, VaultKeyFile, MintsFile, HoldsFile, InputRequestFiles, InputAnswersCursorFile, ScriptRecordFile],
+    config: [VaultConfigFile as ConfigDef<any>, VaultLimitsFile as ConfigDef<any>],
+    state: [VaultFile, VaultKeyFile, MintsFile, InputRequestFiles, InputAnswersCursorFile, ScriptRecordFile],
     publishes: [SecretsChanged, HoldsChanged],
     subscribes: [AsksChangedV2, AskAnsweredV2, FerretsChanged],
   },

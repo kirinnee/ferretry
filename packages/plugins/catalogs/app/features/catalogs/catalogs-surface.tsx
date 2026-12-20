@@ -12,6 +12,7 @@ import type { OwnedCatalog, OwnedCatalogItem } from '../../../contract/wire/inde
 import { CircleAlert, CircleCheck, FileDown, MoreHorizontal, PackagePlus, Share2, Star, Trash2 } from 'lucide-react';
 import { type FormEvent, useCallback, useEffect, useId, useRef, useState } from 'react';
 import { cn, Loading, readPress } from '@ferretry/app/ui';
+import { catalogItemKindLabel } from '../../../contract/words.ts';
 import type { DaemonConnection } from '../../lib/machine.ts';
 import { useDaemonClient } from '../../lib/client-context.tsx';
 import { ContextMenu, type ContextMenuItem, type MenuAnchor } from '@ferretry/app/ui';
@@ -627,7 +628,7 @@ function ItemRow({
       <div className="flex min-w-0 flex-wrap items-center gap-x-sm gap-y-xs">
         <span className="min-w-0 flex-1 break-all font-mono text-cell text-fg">{item.name}</span>
         <span className="fy-info-chip" data-tone="muted">
-          {item.kind === 'skill' ? 'Skill' : 'MCP server'}
+          {catalogItemKindLabel(item.kind)}
         </span>
         <span className="text-meta text-faint">Version {latestVersion(item)}</span>
       </div>

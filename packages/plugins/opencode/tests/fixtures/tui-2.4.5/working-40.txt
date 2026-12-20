@@ -1,0 +1,16 @@
+   ⬝ New session          +
+
+  + 1 thought, 1 read
+
+  ok
+
+  Build · GLM-4.7-Flash · 1m 28s
+
+  ┃
+  ┃  Reply ok again.
+  ┃
+  ┃
+  ┃
+  ┃  auto GLM-4.7-Flash
+  ╹▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀▀
+   ⬝⬝⬝⬝⬝⬝⬝⬝ esc interrupt  6.2K (3%)

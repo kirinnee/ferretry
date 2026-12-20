@@ -1,3 +1,5 @@
+import { ThrowawayContexts } from './throwaway-contexts.ts';
+import { inputLocatorOf } from './adapters/input-locator.ts';
 /**
  * The machine's agent-browser worker: a PROCESS of its own (lead decision, port-browsers r1 — today's
  * `bin/browser-worker.ts`), because Playwright's CDP WebSocket upgrade never completes under Bun's `node:http`
@@ -35,13 +37,12 @@ import {
 } from '../../contract/wire/target.ts';
 import type { BrowserInputEvent } from '../../contract/wire/browser.ts';
 import { BrowserPageLifecycleRequestSchema } from '../../contract/wire/page-lifecycle.ts';
+import { signOutBlockPatterns, signOutRefusal, signOutSiteOf } from '../pages/sign-out-urls.ts';
 import {
   type Browser,
   type BrowserContext,
   type CDPSession,
   chromium as stockChromium,
-  type ElementHandle,
-  type Locator,
   type Page,
   type WebSocket,
 } from 'playwright-core';
@@ -60,10 +61,7 @@ import {
   type InputablePage,
   type InputCdpSession,
   InputFrameSessions,
-  type InputHandle,
-  type InputLocator,
   type InputSubject,
-  playwrightNodeOf,
 } from '../target/lib/fields.ts';
 import { NavigationLedger, type NavigationSource, NavigationTotalsLedger } from '../target/lib/navigation-evidence.ts';
 import { watchNavigationDocuments } from './navigation-documents.ts';
@@ -154,8 +152,14 @@ const pageStates = new WeakMap<Page, PageState>();
 const openers = new WeakMap<Page, string>();
 const sessions = new WeakMap<Page, Promise<CDPSession>>();
 const targets = new WeakMap<Page, Promise<string>>();
-/** The context of each incognito page, closed with it. */
-const incognito = new WeakMap<Page, BrowserContext>();
+/** Throwaway contexts (an incognito page's own; a secure ferret's one), each discarded with its last page (throwaway-contexts.ts). */
+const throwaway = new ThrowawayContexts<Page, BrowserContext>(
+  async () => {
+    if (!browser) throw new Error('the browser is not connected');
+    return await browser.newContext({ viewport: null });
+  },
+  popup => registerPage(popup),
+);
 /** Worker-private helper pages never become tools, tabs, listings or captures. */
 const privateContexts = new WeakSet<BrowserContext>();
 const queues = new Map<string, Promise<unknown>>();
@@ -417,7 +421,7 @@ async function allowClipboardWrite(page: Page): Promise<void> {
   try {
     const { protocol, origin } = new URL(page.url());
     if (protocol !== 'https:' && protocol !== 'http:') return;
-    await (incognito.get(page) ?? requireContext()).grantPermissions(['clipboard-write'], { origin });
+    await page.context().grantPermissions(['clipboard-write'], { origin });
   } catch {
     // A page that cannot be granted it keeps Chrome's own rule (a click may still write).
   }
@@ -511,6 +515,15 @@ function registerPage(page: Page): void {
     if (pageStates.get(page)?.state !== 'error') setPageState(page, 'ready');
   });
   page.on('crash', () => setPageState(page, 'error', 'the page crashed'));
+  // Every page, popups included, refuses the known sign-out addresses: the profile is shared, so no ferret may sign out.
+  void pageSession(page)
+    .then(async session => {
+      await session.send('Network.enable');
+      await session.send('Network.setBlockedURLs', {
+        urlPatterns: signOutBlockPatterns().map(urlPattern => ({ urlPattern, block: true })),
+      });
+    })
+    .catch(() => undefined);
   // Every page, popups included, finds no passkey: the owner's card supplies a password instead.
   void pageSession(page)
     .then(async session => await disablePasskeys(session as unknown as InputCdpSession))
@@ -538,8 +551,7 @@ function registerPage(page: Page): void {
     const cast = screencasts.get(id);
     screencasts.delete(id);
     if (cast) void cast.detach().catch(() => undefined);
-    const own = incognito.get(page);
-    if (own) void own.close().catch(() => undefined);
+    throwaway.closed(page.context());
   });
 }
 
@@ -664,31 +676,6 @@ async function challengeOf(page: Page): Promise<{ challenge?: { provider: string
   }
 }
 
-function inputHandleOf(handle: ElementHandle): InputHandle {
-  return {
-    ownerFrame: async () => await handle.ownerFrame(),
-    describe: async () => await playwrightNodeOf(handle),
-    boundingBox: async () => await handle.boundingBox(),
-    isVisible: async () => await handle.isVisible(),
-    dispose: async () => await handle.dispose(),
-  };
-}
-
-function inputLocatorOf(locator: Locator): InputLocator {
-  return {
-    first: () => inputLocatorOf(locator.first()),
-    nth: index => inputLocatorOf(locator.nth(index)),
-    count: async () => await locator.count(),
-    // What a read of the page could show: its text and its accessibility tree, read by Playwright in its own world (readInputText).
-    innerText: async options => await locator.innerText(options),
-    ariaSnapshot: async options => await locator.ariaSnapshot(options),
-    elementHandle: async options => {
-      const handle = await locator.elementHandle(options);
-      return handle === null ? null : inputHandleOf(handle);
-    },
-  };
-}
-
 /** The page as the input bridge sees it: Playwright for the element, DevTools for the node. */
 /**
  * Each page's navigation history (`registerPage`): fed by DevTools' frame events and Playwright's mirror of them, kept for
@@ -787,7 +774,8 @@ async function snapshot(focus: Page, extra: Readonly<Record<string, unknown>> = 
     listed.map(async item => {
       const identity = {
         id: pageId(item),
-        ...(incognito.has(item) ? { incognito: true } : {}),
+        // Popups inherit their throwaway context too; they must never acquire the shared profile's login scope.
+        incognito: item.context() !== requireContext(),
         ...(openers.has(item) ? { openerId: openers.get(item) } : {}),
       };
       try {
@@ -836,7 +824,16 @@ async function acted(page: Page, extra: Readonly<Record<string, unknown>> = {}):
   try {
     status = await snapshot(page, safe ? (capture.masks(page).data(extra) as Record<string, unknown>) : {});
   } catch {
-    return withheldPageStatus(pageId(page), livePages().slice(0, MAX_PAGES).map(pageId));
+    return withheldPageStatus(
+      pageId(page),
+      livePages()
+        .slice(0, MAX_PAGES)
+        .map(item => ({
+          id: pageId(item),
+          incognito: item.context() !== requireContext(),
+          ...(openers.has(item) ? { openerId: openers.get(item) } : {}),
+        })),
+    );
   }
   return {
     ...status,
@@ -924,12 +921,9 @@ async function resizeTo(page: Page, viewport: Viewport): Promise<void> {
 }
 
 /** Opens a page in its own background window — in the shared profile, or in a new incognito context. */
-async function openPage(private_: boolean): Promise<Page> {
-  if (private_) {
-    if (!browser) throw new Error('the browser is not connected');
-    const own = await browser.newContext({ viewport: null });
-    const page = await own.newPage();
-    incognito.set(page, own);
+async function openPage(private_: boolean, secureKey?: string): Promise<Page> {
+  if (private_ || secureKey !== undefined) {
+    const page = await throwaway.open(secureKey);
     registerPage(page);
     return page;
   }
@@ -1104,7 +1098,7 @@ async function run(request: Request): Promise<Record<string, unknown>> {
   if (DIALOG_RACED.has(request.method)) return await racing(request);
   if (RENDERER_WRITES.has(request.method))
     return await capture.write(targetPage(request.params.pageId), async () => await act(request));
-  if (request.method === 'newPage' && request.params.incognito !== true)
+  if (request.method === 'newPage' && request.params.incognito !== true && request.params.secureContext === undefined)
     return await capture.writeContext(requireContext(), async () => await act(request));
   return await act(request);
 }
@@ -1129,6 +1123,8 @@ async function act(request: Request): Promise<Record<string, unknown>> {
   switch (request.method) {
     case 'navigate': {
       const page = targetPage(params.pageId);
+      const refused = signOutSiteOf(text(params.url, 'url'));
+      if (refused !== undefined) throw new Error(signOutRefusal(refused));
       setPageState(page, 'loading');
       try {
         await page.goto(text(params.url, 'url'), { waitUntil: 'domcontentloaded', timeout: 45_000 });
@@ -1339,7 +1335,10 @@ async function act(request: Request): Promise<Record<string, unknown>> {
     case 'location':
       return await snapshot(typeof params.pageId === 'string' ? targetPage(params.pageId) : await anyPage());
     case 'newPage': {
-      const page = await openPage(params.incognito === true);
+      const page = await openPage(
+        params.incognito === true,
+        typeof params.secureContext === 'string' && params.secureContext !== '' ? params.secureContext : undefined,
+      );
       await applyViewport(page, DEFAULT_VIEWPORT);
       if (typeof params.url === 'string' && params.url)
         await page.goto(params.url, { waitUntil: 'domcontentloaded', timeout: 45_000 });
@@ -1349,8 +1348,6 @@ async function act(request: Request): Promise<Record<string, unknown>> {
       const page = targetPage(params.pageId);
       await stopScreencast(pageId(page));
       await page.close({ runBeforeUnload: false });
-      const own = incognito.get(page);
-      if (own) await own.close().catch(() => undefined);
       return await acted(page);
     }
     case 'resize': {
@@ -1497,4 +1494,8 @@ export async function startBrowserWorker(): Promise<void> {
   });
 }
 
-if (import.meta.main) await startBrowserWorker();
+// `--host`: a worker machine's browser host (host.ts), which starts Chrome and then runs this program as the worker.
+if (import.meta.main)
+  await (process.argv[2] === '--host'
+    ? (await import('./adapters/host-main.ts')).runBrowserHost()
+    : startBrowserWorker());

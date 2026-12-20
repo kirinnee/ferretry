@@ -1,4 +1,4 @@
-import type { KernelPorts } from '@ferretry/kernel/contract';
+import type { FerretId, KernelPorts } from '@ferretry/kernel/contract';
 import {
   LaunchRefusal,
   whichHarness,
@@ -7,9 +7,11 @@ import {
   type Runner,
   type RunSpec,
 } from '@ferretry/core-ferrets/contract';
+import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import { err, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, KIRO_SESSION_ID, type HarnessConfig } from '../contract/index.ts';
-import { isolatedCommand, isolatedProcessEnvironment, KIRO_HOME_ENV } from './lib/environment.ts';
+import { isolatedCommand, isolatedProcessEnvironment, KIRO_HOME_ENV, KIRO_SETTABLE_NAMES } from './lib/environment.ts';
 import { KIRO_FACTS, kiroHomes } from './lib/home.ts';
 import { installedProgram, installRelease } from './lib/install.ts';
 import { KIRO_EFFORTS, KIRO_MODEL, kiroModels } from './lib/models.ts';
@@ -62,13 +64,20 @@ export function refuseCloud(args: readonly string[]): readonly string[] {
   return args;
 }
 
+export const KIRO_NEEDS_REPO_GATE =
+  'Kiro needs repository-files approval; leave Simple mode, enable the MCP plugin, and try again.';
+
 export function kiroHarness(
   kernel: KernelPorts,
   config: () => HarnessConfig,
+  acp: () => AcpApi | undefined,
+  runtimes: () => RuntimesApi | undefined,
   install: typeof installRelease = installRelease,
+  repoFilesAvailable: () => boolean = () => false,
 ): Harness & { readonly signedInOnHost: () => Promise<boolean> } {
   const homes = kiroHomes(kernel);
   const sessions = sessionStore(kernel);
+  const readers = acpHarnessReaders(kernel, acp);
   const probe = async () => {
     const configured = HarnessConfigSchema.parse(config());
     let binary = configured.binary ?? (await installedProgram(kernel));
@@ -133,12 +142,63 @@ export function kiroHarness(
     }
   };
   /**
-   * Kiro cannot be told a conversation id and its TUI never reports one, so a start records none; Ferrets then starts a NEW
+   * The ACP route (the runtime's channel is `protocol`): Kiro runs as `kiro-cli acp` over stdio on the ACP runner (no pane). The model and effort are its own `model` and
+   * `effortLevel` config options, set once the session exists; permissions are ACP requests (`skip` takes the one-time allow,
+   * `auto` holds each for a person); a relaunch restores the recorded session with `session/load` (the runner drops the replay).
+   * Only ever run against fixtures: no Kiro is installed where this was built.
+   */
+  const launchAcp = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
+    const port = acp();
+    if (port === undefined) throw new LaunchRefusal('The ACP runner is not available for Kiro');
+    if (spec.effort !== undefined && !(KIRO_EFFORTS as readonly string[]).includes(spec.effort))
+      throw new LaunchRefusal('Kiro takes the effort levels low, medium, high, xhigh or max');
+    if (spec.model !== undefined && !KIRO_MODEL.test(spec.model))
+      throw new LaunchRefusal('Choose a Kiro model by its plain id');
+    if (resume !== undefined && !KIRO_SESSION_ID.test(resume))
+      throw new LaunchRefusal('The Kiro session to resume is not a valid session ID');
+    const installed = await probe();
+    if (installed === undefined) return err('unavailable' as const);
+    // A start was already allowed by `start.decide`, but a sign-in can end in between: ask again, never launch to print the screen.
+    if (hostData() !== undefined && !(await signedInOnHost())) throw new LaunchRefusal(KIRO_HOST_SIGNED_OUT);
+    port.trust([installed.binary]);
+    port.trustEnvironment(KIRO_SETTABLE_NAMES);
+    await homes.prepareHome(spec, { acp: true });
+    const run: RunSpec = {
+      ferret: spec.ferret,
+      command: isolatedCommand(spec.home, installed.binary, ['acp'], hostData()),
+      cwd: spec.folder,
+      env,
+      harness: 'kiro',
+      acp: {
+        // Kiro reads its MCP servers from the profile prepareHome writes.
+        mcpServers: [],
+        resume: 'session/load',
+        permissions: config().permissionMode === 'skip' ? 'allow-once' : 'ask',
+        ...(spec.model === undefined && spec.effort === undefined
+          ? {}
+          : {
+              config: {
+                ...(spec.model === undefined ? {} : { model: spec.model }),
+                ...(spec.effort === undefined ? {} : { effortLevel: spec.effort }),
+              },
+            }),
+      },
+    };
+    const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
+    if (!running.ok) return running;
+    const harnessConversation = resume ?? (await port.session(spec.ferret));
+    return ok({ running: running.value, ...(harnessConversation === undefined ? {} : { harnessConversation }) });
+  };
+  /**
+   * Which route a launch takes is the ferret's own, never the live setting: the runner its record names (chosen once, at creation).
+   * Kiro cannot be told a conversation id and its TUI never reports one, so a pane start records none; Ferrets then starts a NEW
    * conversation on a relaunch (README: Known gaps). A resume of an id somebody did record is `--resume-id <id>`.
    */
   const launch = async (spec: LaunchSpec, runner: Runner, env: RunSpec['env'], resume?: string) => {
+    if (!repoFilesAvailable()) throw new LaunchRefusal(KIRO_NEEDS_REPO_GATE);
     if (spec.harness !== 'kiro') throw new LaunchRefusal('This launch is not for Kiro');
     const settings = config();
+    if (runner.key === 'acp') return await launchAcp(spec, runner, env, resume);
     const args = kiroArguments({
       permissionMode: settings.permissionMode,
       trustWorkspace: settings.trustWorkspace,
@@ -148,11 +208,11 @@ export function kiroHarness(
     });
     const installed = await probe();
     if (installed === undefined) return err('unavailable' as const);
-    // A start was already allowed by `start.decide`, but a sign-in can end in between: ask again, never launch to print the screen.
     if (hostData() !== undefined && !(await signedInOnHost())) throw new LaunchRefusal(KIRO_HOST_SIGNED_OUT);
     await homes.prepareHome(spec);
-    // Kiro's TUI never reports its session id: bind the transcript to what THIS launch will be in before it starts.
-    await sessions.bind(spec.ferret, resume);
+    // Kiro's TUI never reports its session id: note what THIS launch will be in before it starts, and make that the ferret's
+    // binding only once the runner says it started (a start that fails leaves the history the ferret already had).
+    const binding = await sessions.prepare(spec.ferret, spec.folder, resume);
     const run: RunSpec = {
       ferret: spec.ferret,
       command: isolatedCommand(spec.home, installed.binary, args, hostData()),
@@ -163,10 +223,26 @@ export function kiroHarness(
       execChain: ['env', 'kiro-cli'],
     };
     const running = resume === undefined ? await runner.start(run) : await runner.resume(run, resume);
-    return running.ok ? ok({ running: running.value }) : running;
+    if (!running.ok) return running;
+    await sessions.commit(spec.ferret, binding);
+    return ok({ running: running.value });
   };
+  const onAcp = async (ferret: FerretId): Promise<boolean> => acp() !== undefined && !(await sessions.bound(ferret));
+  const reader = async (ferret: FerretId) => ((await onAcp(ferret)) ? readers.transcript : sessions.transcript);
   return {
     key: 'kiro',
+    // A pane, unless the runtime's channel resolved to the protocol: then a NEW ferret's record names the ACP runner (asked once, at
+    // creation). Existing ferrets keep the runner their record names, and every member below follows that, never the runtime again.
+    // There is no static `runner`: a pane is the answer whenever this has none.
+    async runnerFor(runtime) {
+      if (runtime === undefined || acp() === undefined) return undefined;
+      // Runtimes' own answer (`resolveChannel` over the runtime's `channel`, this harness's `facts.protocol` and the Live replies
+      // switch), never a second copy of that table here. A runtime the list does not name has no answer, so it is a pane.
+      const view = (await runtimes()?.catalog())?.find(candidate => candidate.name === runtime);
+      // ACP cannot express an untrusted workspace. Only an explicit protocol request may override the pane default.
+      if (config().trustWorkspace !== true && view?.channel?.asked !== 'protocol') return undefined;
+      return view?.channel?.resolved === 'protocol' ? 'acp' : undefined;
+    },
     screenReader: kiroScreen,
     facts: KIRO_FACTS,
     stagesRelaunch: true,
@@ -196,7 +272,8 @@ export function kiroHarness(
     },
     discover,
     homeFor: homes.homeFor,
-    prepareHome: homes.prepareHome,
+    // A launch writes the home again for its own route (`launchAcp` asks for the ACP engine setting), so this one is the pane's.
+    prepareHome: spec => homes.prepareHome(spec),
     start: (spec, runner, env) => launch(spec, runner, env),
     resume: (spec, runner, env, conversation) => launch(spec, runner, env, conversation),
     startFailure: kiroStartFailure,
@@ -210,9 +287,28 @@ export function kiroHarness(
         reason: 'Kiro messages are sent through Conversation, which owns the send path',
       };
     },
-    // Kiro's own saved conversation in the ferret's private KIRO_HOME (`messages.jsonl`): the reply a pane ferret gave.
-    transcript: sessions.transcript,
-    usage: { turns: async () => [] },
+    // Named for EVERY ferret, never from the live setting: Ferrets reads it as a property, with no ferret to ask, so a setting-shaped
+    // answer would give an ACP ferret no Stop once the setting is turned off. For an ACP ferret the runner turns the stop into
+    // `session/cancel` (never a key); for a pane ferret it is Escape, pressed only while the pane shows work (`safeWhenIdle: false`),
+    // where a pane Kiro had no Stop before (README: Known gaps).
+    turnStop: { key: 'Escape', safeWhenIdle: false },
+    // NO `inject`: Ferrets decides how a message is sent by whether the harness HAS one, so any `inject` would change every send to
+    // a default pane ferret. An ACP ferret needs none: the ACP runner's own `deliver` and `queue` are `session/prompt`.
+    // The members below follow the route the ferret's record is on. A pane launch commits a binding to Kiro's own saved conversation
+    // (`launch.json`), so a bound ferret reads `messages.jsonl` (no draft, no usage: the pane reports none). A ferret with no binding
+    // is on the ACP runner (a pane launch always binds once it has started): its transcript is Ferretry's own `acp-v1` record and its
+    // draft the runner's memory. With no ACP runner on this daemon every ferret reads as a pane ferret.
+    replyDraft: async ferret => ((await onAcp(ferret)) ? acp()?.draft(ferret) : undefined),
+    transcript: {
+      read: async (ferret, after, limit) => await (await reader(ferret)).read(ferret, after, limit),
+      find: async (ferret, id) => await (await reader(ferret)).find(ferret, id),
+      async *follow(ferret, signal) {
+        yield* (await reader(ferret)).follow(ferret, signal);
+      },
+    },
+    usage: {
+      turns: async (ferret, since) => ((await onAcp(ferret)) ? await readers.usage.turns(ferret, since) : []),
+    },
     conversations: { list: async () => [] },
   };
 }

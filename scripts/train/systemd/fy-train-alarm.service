@@ -1,0 +1,12 @@
+# Started by OnFailure= of fy-train.service: counts the failed tick and tells the leads on the third in a row,
+# because a crashed tick cannot alarm itself.
+[Unit]
+Description=Merge train cutter: a tick failed
+
+[Service]
+Type=oneshot
+Environment=PATH=%h/.nix-profile/bin:/nix/var/nix/profiles/default/bin:%h/.local/bin:/usr/local/bin:/usr/bin:/bin
+Environment=FY_TRAIN_BUILD=@BUILD_DIR@
+WorkingDirectory=@CUTTER_DIR@
+ExecStart=/usr/bin/env direnv exec . bun scripts/train/train.ts alarm
+TimeoutStartSec=2min

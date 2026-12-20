@@ -3,13 +3,7 @@ import type { BoundTranscriptReader } from '@ferretry/core-ferrets/contract';
 import { milliseconds } from '@ferretry/std';
 import { z } from 'zod';
 import { KIRO_SESSION_ID } from '../../contract/index.ts';
-import {
-  decodeMessages,
-  type KiroSessionInfo,
-  type MessageEntry,
-  messageEntries,
-  sessionInfo,
-} from '../lib/messages.ts';
+import { decodeMessages, type MessageEntry, messageEntries, sessionInfo } from '../lib/messages.ts';
 
 /** A long conversation is a few MB; anything over this is refused rather than read whole. */
 const MAX_MESSAGES_BYTES = 64 * 1024 * 1024;
@@ -22,14 +16,21 @@ const BINDING = 'launch.json';
 const MAX_BINDING_BYTES = 1024 * 1024;
 
 /**
- * What a launch knows about its conversation. Kiro's TUI never reports its session id and takes none for a new chat, so a
- * launch records the sessions already saved (`known`) and, for a resume, the id it was told to resume (`resume`).
+ * What a LAUNCH knows about its conversation. Kiro's TUI never reports its session id and takes none for a new chat, so a launch
+ * records the folder it runs in, the sessions already saved (`known`) and, for a resume, the id it was told to resume. The first
+ * session that proves it is this launch's (see `current`) is PINNED here (`session`: its folder), and from then on that folder
+ * is read directly, so a later chat can never take its place.
  */
 const BindingSchema = z.object({
+  folder: z.string().min(1),
   resume: z.string().regex(PLAIN).optional(),
   known: z.array(z.string().regex(PLAIN)),
+  session: z
+    .string()
+    .regex(/^kiro\/sessions\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}\/[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u)
+    .optional(),
 });
-type Binding = z.output<typeof BindingSchema>;
+export type KiroBinding = z.output<typeof BindingSchema>;
 
 /** The scope's sliced `textAsync` when it has one (the event loop gets a turn between slices), else its `text`. */
 const asyncMask =
@@ -41,17 +42,21 @@ const asyncMask =
  * Reads Kiro's own saved conversation for a ferret: `<KIRO_HOME>/sessions/<workspace hash>/sess_<uuid>/` in the ferret's PRIVATE
  * home (`KIRO_HOME` is a sibling of `HOME` there, whatever sign-in the ferret uses), and nothing outside it.
  *
- * A home can hold several saved conversations, so the NEWEST is not the pane's: a fresh launch would read the previous chat, and
- * resuming an older one would read the newer. Reads are bound to the CURRENT launch's confirmed session instead (`bind`, called
- * as the pane is launched): the id it was told to resume, or — for a new chat — the first session saved that was not already
- * there. While that id is unknown (no launch recorded, nothing saved since it, an id nothing saved) every answer is empty,
- * never a guess.
+ * A home can hold several saved conversations, so the NEWEST is not the pane's: reads are bound to the CURRENT launch instead
+ * (`prepare` before the pane starts, `commit` once the runner says it started). The conversation is the session the launch was
+ * told to resume or — for a new chat — the first one saved since it that is PROVEN to be this launch's: its `session.json` names
+ * the launch's folder and the very id of its own folder, and no earlier unknown session is still half written. Once proven it is
+ * pinned and read directly. While that is not known every answer is empty, never a guess.
  */
 export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'clock' | 'redaction'>) {
   const place = (root: RootHandle, relative: string) => {
     const at = root.resolve(relative);
     if (!at.ok) throw new Error('The Kiro session could not be placed');
     return at.value;
+  };
+  const homeOf = (ferret: FerretId): RootHandle => {
+    if (!PLAIN.test(ferret)) throw new Error('The Kiro session could not be placed');
+    return kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
   };
   const names = async (root: RootHandle, relative: string): Promise<readonly string[]> => {
     const at = place(root, relative);
@@ -74,21 +79,32 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'clock' | 'reda
     }
     return found;
   };
-  /** Every READABLE session in the ferret's home: its folder, its name and what `session.json` says. */
-  const saved = async (
+  const sameFolder = (a: string, b: string) => a.replace(/\/+$/u, '') === b.replace(/\/+$/u, '');
+  /**
+   * What ONE session says about itself: `ours` when its `session.json` names this launch's folder and its own folder's id;
+   * `other` when it is readable and is someone else's (or unreadable for a reason that will not change: refused as too large);
+   * `pending` while its `session.json` is not there or not whole yet.
+   */
+  const judge = async (
     root: RootHandle,
-  ): Promise<readonly { readonly folder: string; readonly name: string; readonly info: KiroSessionInfo }[]> => {
-    const found: { folder: string; name: string; info: KiroSessionInfo }[] = [];
-    for (const { folder, name } of await folders(root)) {
-      const info = await fileAt(root, `${folder}/session.json`);
-      const messages = await fileAt(root, `${folder}/messages.jsonl`);
-      if (info === undefined || messages === undefined) continue;
-      const read = sessionInfo(await root.readText(info, MAX_SESSION_BYTES));
-      if (read !== undefined) found.push({ folder, name, info: read });
+    entry: { readonly folder: string; readonly name: string },
+    launched: string,
+  ): Promise<{ readonly verdict: 'ours' | 'other' | 'pending'; readonly createdAt?: number }> => {
+    const file = await fileAt(root, `${entry.folder}/session.json`);
+    if (file === undefined) return { verdict: 'pending' };
+    let text: string;
+    try {
+      text = await root.readText(file, MAX_SESSION_BYTES);
+    } catch {
+      return { verdict: 'other' };
     }
-    return found;
+    const info = sessionInfo(text);
+    if (info === undefined) return { verdict: 'pending' };
+    return info.id === entry.name && info.workspaces.some(path => sameFolder(path, launched))
+      ? { verdict: 'ours', createdAt: info.createdAt }
+      : { verdict: 'other' };
   };
-  const bindingOf = async (root: RootHandle): Promise<Binding | undefined> => {
+  const bindingOf = async (root: RootHandle): Promise<KiroBinding | undefined> => {
     const at = await fileAt(root, BINDING);
     if (at === undefined) return undefined;
     try {
@@ -97,33 +113,47 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'clock' | 'reda
       return undefined;
     }
   };
-  /** The `messages.jsonl` folder of the session THIS launch is in, or `undefined` while that is not known. */
+  /** The folder of the session THIS launch is in, or `undefined` while that is not proven. Pins it the moment it is. */
   const current = async (ferret: FerretId): Promise<string | undefined> => {
     if (!PLAIN.test(ferret)) return undefined;
-    const root = kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
+    const root = homeOf(ferret);
     const binding = await bindingOf(root);
     if (binding === undefined) return undefined;
-    const sessions = await saved(root);
+    if (binding.session !== undefined) return binding.session;
+    const all = await folders(root);
+    let found: string | undefined;
     if (binding.resume !== undefined) {
+      // A resume names its session: only that folder is looked at, so no other session's files can refuse or change it.
       const id = binding.resume;
-      return sessions.find(session => session.name === id || session.name === `sess_${id}`)?.folder;
+      const entry = all.find(session => session.name === id || session.name === `sess_${id}`);
+      if (entry !== undefined && (await judge(root, entry, binding.folder)).verdict === 'ours') found = entry.folder;
+    } else {
+      const known = new Set(binding.known);
+      let first: { readonly folder: string; readonly createdAt: number } | undefined;
+      let waiting = false;
+      for (const entry of all) {
+        if (known.has(entry.name)) continue;
+        const judged = await judge(root, entry, binding.folder);
+        if (judged.verdict === 'pending') waiting = true;
+        else if (judged.verdict === 'ours' && (first === undefined || (judged.createdAt ?? 0) < first.createdAt))
+          first = { folder: entry.folder, createdAt: judged.createdAt ?? 0 };
+      }
+      // An earlier chat still being written may be the pane's: wait for it rather than serve a later one.
+      if (!waiting) found = first?.folder;
     }
-    const known = new Set(binding.known);
-    // The first one saved since the launch: a later one (a `/new`) never takes the pane's place.
-    return sessions
-      .filter(session => !known.has(session.name))
-      .reduce<(typeof sessions)[number] | undefined>(
-        (first, session) => (first === undefined || session.info.createdAt < first.info.createdAt ? session : first),
-        undefined,
-      )?.folder;
+    if (found === undefined) return undefined;
+    await root.writeText(place(root, BINDING), JSON.stringify({ ...binding, session: found }), { mode: 0o600 });
+    return found;
   };
   const mask = async (entry: MessageEntry): Promise<MessageEntry> =>
     await kernel.redaction.read(async scope => ({ ...entry, text: await asyncMask(scope)(entry.text) }));
   const entriesOf = async (ferret: FerretId): Promise<readonly MessageEntry[]> => {
     const folder = await current(ferret);
     if (folder === undefined) return [];
-    const root = kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
-    const text = await root.readText(place(root, `${folder}/messages.jsonl`), MAX_MESSAGES_BYTES);
+    const root = homeOf(ferret);
+    const file = await fileAt(root, `${folder}/messages.jsonl`);
+    if (file === undefined) return [];
+    const text = await root.readText(file, MAX_MESSAGES_BYTES);
     return await Promise.all(messageEntries(decodeMessages(text)).map(entry => mask(entry)));
   };
   const reader = (ferret: FerretId): BoundTranscriptReader => ({
@@ -156,17 +186,26 @@ export function sessionStore(kernel: Pick<KernelPorts, 'roots' | 'clock' | 'reda
       }
     },
   });
-  /** Records what a launch of this ferret is bound to (see above); a later launch replaces it. */
-  const bind = async (ferret: FerretId, resume?: string): Promise<void> => {
-    if (!PLAIN.test(ferret)) throw new Error('The Kiro session could not be placed');
-    const root = kernel.roots.root('agent-homes', { ferret, subfolder: ferret });
-    // Every folder counts, readable or not: one whose files are still being written is the previous chat's, never the pane's.
-    const known = (await folders(root)).map(session => session.name);
-    const binding: Binding = { ...(resume === undefined ? {} : { resume }), known };
+  /**
+   * What a launch of this ferret in `folder` will be bound to: the sessions saved right now (every folder counts, readable or not:
+   * one whose files are still being written is the previous chat's, never the pane's). Writes NOTHING: the binding the ferret has
+   * stays in force until `commit`, so a start that fails leaves the visible history where it was.
+   */
+  const prepare = async (ferret: FerretId, folder: string, resume?: string): Promise<KiroBinding> => {
+    const known = (await folders(homeOf(ferret))).map(session => session.name);
+    return { folder, ...(resume === undefined ? {} : { resume }), known };
+  };
+  /** Makes a prepared binding the ferret's own, once the runner has started it; a later launch replaces it. */
+  const commit = async (ferret: FerretId, binding: KiroBinding): Promise<void> => {
+    const root = homeOf(ferret);
     await root.writeText(place(root, BINDING), JSON.stringify(binding), { mode: 0o600 });
   };
+  /** Whether a pane launch of this ferret has been committed: the ferret is on the pane route, whatever else is running. */
+  const bound = async (ferret: FerretId): Promise<boolean> => (await bindingOf(homeOf(ferret))) !== undefined;
   return {
-    bind,
+    prepare,
+    commit,
+    bound,
     transcript: {
       read: async (ferret: FerretId, after?: string, limit?: number) => await reader(ferret).read(after, limit),
       find: async (ferret: FerretId, id: string) => await reader(ferret).find(id),

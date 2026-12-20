@@ -1,7 +1,7 @@
 import { SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { AsksChangedV2, AsksPortV2 } from '@ferretry/core-asks/contract/v2';
-import { Credentials, GatePort, StepUp } from '@ferretry/core-gate/contract';
+import { Credentials, GatePort, HostsPort, StepUp } from '@ferretry/core-gate/contract';
 import { ConnectionsPort } from '@ferretry/plugin-connections/contract';
 import {
   ACCESS_WORDS,
@@ -39,12 +39,14 @@ export default definePlugin({
   version: '5.0.0',
   api: 5,
   core: false,
+  chatSet: true,
   kinds: ['session-mode', 'credential-provider', 'view', 'command'],
   words: ACCESS_WORDS,
 
   // Asks: the ask buzz (a card's ask, a buzzed notice) is Access's, so the owner's phone hears it with Agenda off.
   needs: { gate: GatePort, asks: AsksPortV2 },
-  uses: { connections: ConnectionsPort },
+  // Gate's host registry is OPTIONAL here: without it a `--host` code redeems to nothing, the refusal a wrong code gets.
+  uses: { connections: ConnectionsPort, hosts: HostsPort },
   provides: { access: AccessPort, pairingWindow: PairingWindowPort },
 
   actions: {
@@ -94,6 +96,18 @@ export default definePlugin({
         caller: 'person',
         capability: NARROW.pairing,
         noStore: true,
+        audit: { record: AUDIT.grantsChanged },
+        guard: GUARD_NONE,
+      }),
+      // One device's unlock and form (owner ruling 2026-12-17). A narrowing at the boundary: turning the unlock ON is free;
+      // turning it OFF is judged inside and wants a passkey proved for `widen-device`.
+      route('PATCH /v1/pair/devices/:deviceId/unlock', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: NARROW.pairing,
+        noStore: true,
+        naturallyIdempotent:
+          'sets the device’s unlock and form to the values asked for: a repeat writes the same values',
         audit: { record: AUDIT.grantsChanged },
         guard: GUARD_NONE,
       }),
@@ -236,7 +250,7 @@ export default definePlugin({
           { name: 'device', help: 'a device id, or a device name when exactly one device has that name' },
           {
             name: 'capability',
-            help: 'the capability: fleet, terminal, browser, filesystem, warden, pairing, secrets, sharing or voice',
+            help: 'the capability: fleet, terminal, browser, filesystem, warden, pairing, secrets, sharing, voice or device',
           },
         ],
         options: [

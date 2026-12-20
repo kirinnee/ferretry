@@ -1,7 +1,14 @@
 import { describe, expect, test } from 'bun:test';
 import type { Actor, CallStanding, ConfigWriteJudgement } from '@ferretry/kernel/contract';
 import * as contract from '../../../../contract/index.ts';
-import { claimOwnerOnly, FULL_DEVICE_GRANTS, type OwnerOnlyCall, remedyRef } from '../../../../contract/index.ts';
+import {
+  claimEveryCallerProof,
+  claimOwnerOnly,
+  FULL_DEVICE_GRANTS,
+  type OwnerOnlyCall,
+  remedyRef,
+  STEP_UP_ACTS,
+} from '../../../../contract/index.ts';
 import { CLIENT_HEADER, SESSION_ID_HEADER } from '../../../../daemon/lib/api/admission.ts';
 import { judgeLooseningWrite } from '../../../../daemon/lib/policy/config-judge.ts';
 import {
@@ -329,5 +336,38 @@ describe('G22 G25 G131 one proof cannot carry a second act', () => {
 
   test('G131 the marker is Gate-private: no contract export names it', () => {
     expect(Object.keys(contract).filter(name => /claimed|markProof|proofClaimed/iu.test(name))).toEqual([]);
+  });
+});
+
+describe('W0-9 an added or changed account default takes effect only on the route’s own claimed proof', () => {
+  const file = 'accounts.yaml';
+
+  test('the admin token at the machine holds: it claims no passkey, so no default rides in on it', () => {
+    const w = world();
+    expect(judgeLooseningWrite(judgement('owner-tools', standingOf(w, atMachine), file))).toBe('hold');
+  });
+
+  test('a device with a fresh `loosen-config` proof still holds: only a claim made BEFORE the write counts', () => {
+    const w = world();
+    w.enrol('phone');
+    w.stepUps.grant(subjectOf('phone'));
+    expect(judgeLooseningWrite(judgement('owner-viewer', standingOf(w, { device: 'phone' }), file))).toBe('hold');
+  });
+
+  test('after the route claims its own proof (bound to the one default) the write rides on it, once', () => {
+    const w = world();
+    w.enrol('phone');
+    const subject = `ad_${'a'.repeat(24)}` as const;
+    w.stepUps.grantBound(subjectOf('phone'), STEP_UP_ACTS.approveAccountDefault, subject);
+    const standing = standingOf(w, { device: 'phone' });
+    expect(claimEveryCallerProof(standing, STEP_UP_ACTS.approveAccountDefault, subject)).toBe(true);
+    expect(judgeLooseningWrite(judgement('owner-viewer', standing, file))).toBe('apply');
+    expect(judgeLooseningWrite(judgement('owner-viewer', standing, file))).toBe('hold');
+  });
+
+  test('the machine’s admin token cannot claim an every-caller proof at all', () => {
+    const w = world();
+    const standing = standingOf(w, atMachine);
+    expect(claimEveryCallerProof(standing, STEP_UP_ACTS.approveAccountDefault, `ad_${'a'.repeat(24)}`)).toBe(false);
   });
 });

@@ -27,6 +27,7 @@ import {
   type RunnerHeldAt,
   type RunnerLook,
   type RunnerPaneObservation,
+  type RunnerReplyPane,
   type RunnerRequestAnswer,
   type RunnerRequestOutcome,
   type TranscriptReader,
@@ -174,6 +175,15 @@ export async function openHarness(
   const attachmentsFolder = ports.session?.attachmentsFolder?.bind(ports.session);
   const attach = ports.session?.attach?.bind(ports.session);
   const media = ports.session?.media?.bind(ports.session);
+  /**
+   * G162: a harness that offers no bytes (OpenCode, Copilot, Kiro, Antigravity, the ACP harnesses) gets a seam with NO
+   * `transcriptBytes`, so Conversation reads its entries instead. Answering `undefined` here would mean "no transcript
+   * proved yet", and Conversation would refuse every read of such a ferret as unproved. A harness that is off when the
+   * seam opens keeps the method, which then answers the 503.
+   */
+  const opened = registry.get(ferret);
+  const openedHarness = opened === undefined ? undefined : ports.harness(opened.harness);
+  const offersBytes = openedHarness === undefined || openedHarness.transcriptBytes !== undefined;
   return {
     deliver: async (delivery: RunnerDelivery): Promise<Result<DeliveryOutcome, HarnessDeliveryFailure>> => {
       const found = pane();
@@ -243,7 +253,7 @@ export async function openHarness(
       if (queued.ok) ports.delivered?.(ferret);
       return queued;
     },
-    interrupt: async (): Promise<Result<HarnessInterrupted, HarnessRefusal>> => {
+    interrupt: async (options): Promise<Result<HarnessInterrupted, HarnessRefusal>> => {
       const found = pane();
       if (!found.ok) return found;
       const { handle, runner } = found.value;
@@ -256,7 +266,17 @@ export async function openHarness(
       const whenIdle = record?.mode === 'interactive' && stop.safeWhenIdle;
       try {
         // As `deliver`: the runner acts on this pane for its one keystroke, so it is NOT wrapped in a second act here.
-        return ok(await stopTurn(handle, { key: stop.key, whenIdle }, ferret));
+        return ok(
+          await stopTurn(
+            handle,
+            {
+              key: stop.key,
+              whenIdle,
+              ...(options?.refuseOverPrompt === true ? { refuseOverPrompt: true as const } : {}),
+            },
+            ferret,
+          ),
+        );
       } catch (error) {
         const failure = runnerDeliveryFailure(error);
         if (failure?.kind === 'held') return err({ refused: failure.code });
@@ -403,6 +423,15 @@ export async function openHarness(
         return await written(async () => await paste(handle, text, ferret));
       },
     } satisfies HarnessForm,
+    replyPane: async (): Promise<Result<RunnerReplyPane, HarnessRefusal>> => {
+      const found = pane();
+      if (!found.ok) return found;
+      const { handle, runner } = found.value;
+      const capture = runner.replyPane?.bind(runner);
+      if (capture === undefined) return err({ refused: 'plugin_unavailable' });
+      const seen = await capture(handle, ferret).catch(() => undefined);
+      return seen === undefined ? err({ refused: 'no_pane' }) : ok(seen);
+    },
     // Bound to the ferret this seam was opened for: there is no target to name, so it cannot read another ferret's.
     transcript: {
       read: async (after, limit) => await reader().read(ferret, after, limit),
@@ -416,12 +445,16 @@ export async function openHarness(
       find: async entry => await reader().find(ferret, entry),
     },
     // G162: resolved on every call like the reader, so an off harness is a 503 and an entries-only one has no bytes.
-    transcriptBytes: async () => {
-      const record = registry.get(ferret);
-      const harness = record === undefined ? undefined : ports.harness(record.harness);
-      if (harness === undefined)
-        throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
-      return await harness.transcriptBytes?.(ferret);
-    },
+    ...(offersBytes
+      ? {
+          transcriptBytes: async () => {
+            const record = registry.get(ferret);
+            const harness = record === undefined ? undefined : ports.harness(record.harness);
+            if (harness === undefined)
+              throw new ApiError(503, 'the harness that wrote this conversation is off', 'plugin_unavailable');
+            return await harness.transcriptBytes?.(ferret);
+          },
+        }
+      : {}),
   };
 }

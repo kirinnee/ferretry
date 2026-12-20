@@ -66,6 +66,28 @@ export interface BoardWrite<T> {
   readonly result: T;
   /** Written in the same mutation as the task; delivered after it, by the outbox drain. */
   readonly effects?: readonly BoardEffect[];
+  /**
+   * New tasks stored in the SAME mutation as `task`, one for each id the write reserved (`WriteOptions.creates`): they
+   * commit with it or not at all, so a refused write leaves none of them behind.
+   */
+  readonly created?: readonly Task[];
+  /** What a replay of this request answers (small JSON, stored with the request row): the route a triage gave, say. */
+  readonly answer?: unknown;
+}
+
+/**
+ * Whether a write refuses a task on an ARCHIVED board (read-only). `refuse`: a person, a ferret or a daemon reaction to one writes
+ * it, so an archived board is left alone. `maintain`: the daemon keeps the board consistent (the clash settler, a relocation, a
+ * return to the lead), and an archived project's task is still written so that another project's write never answers about it.
+ */
+type ArchivedWrite = 'refuse' | 'maintain';
+
+/** What a task write may also do: reserve ids for tasks the same write creates, and say how an archived board is treated. */
+export interface WriteOptions {
+  /** How a task of an archived board is treated; absent, `refuse`. The store does not read it: the service judges it inside the write. */
+  readonly archived?: ArchivedWrite;
+  /** The kinds of the tasks this write creates, in order: their ids are handed to `decide` and the counters move with the write. */
+  readonly creates?: readonly TaskKind[];
 }
 
 /**
@@ -73,6 +95,18 @@ export interface BoardWrite<T> {
  * dropped or archived; the full window).
  */
 export type BoardScope = 'all' | 'open';
+
+/**
+ * What a write that rests on a picture of the whole board carries (Work wiring E5), tested by the commit itself:
+ * - `revision`: the board's ONE change counter as the decision read it. The commit holds only while the board is still at it
+ *   (any other commit in between makes it a `version-conflict` and nothing is written): one predicate inside the worker's
+ *   transaction, whatever the decision read.
+ * - `committed`: told the counter the commit left the board at, so a caller's NEXT guarded write can stand on it.
+ */
+export interface WriteGuard {
+  readonly revision?: number;
+  readonly committed?: (revision: number) => void;
+}
 
 /**
  * A write's request: who asked, the id they sent and a digest of what they asked. The same caller, id and digest
@@ -167,6 +201,8 @@ export interface BoardStore {
   childrenOf(ids: readonly TaskId[]): Promise<readonly Task[]>;
   /** The id a stamp already answered a create or a write with; `undefined` when it never did (nothing is written). */
   answered(stamp: WriteStamp): Promise<TaskId | undefined>;
+  /** What the write under this stamp stored as its answer (`BoardWrite.answer`); `undefined` when the stamp never answered. */
+  replayed(stamp: WriteStamp): Promise<{ readonly answer: unknown } | undefined>;
   /** The card (with its newest `tail` events, default 5) and the cards its view derives from. */
   neighbourhood(id: TaskId, options?: { readonly tail?: number }): Promise<readonly Task[]>;
   /** A card's history, newest first, `before` a `seq` when given: the child page behind a view's window. */
@@ -191,6 +227,11 @@ export interface BoardStore {
     ferrets: readonly string[],
     page: { readonly limit: number; readonly after?: TaskId; readonly tail?: number },
   ): Promise<TaskPage<TaskId>>;
+  /**
+   * One Work task per named ferret that is ASSIGNED any, closed, dropped or archived ones included (the roster read: a ferret holds
+   * its slot until it stops, whatever became of its task). Assignee-only, one probe per ferret, and never a partial answer.
+   */
+  workHeldBy(ferrets: readonly string[]): Promise<readonly Task[]>;
   /** How many public, unarchived, not dropped cards each lane of the project holds, by lane id. */
   laneCounts(project: BoardProjectId): Promise<Readonly<Record<string, number>>>;
   /** How many of those cards are snoozed (and so read as Parked) as of `nowMs`, by the lane each is stored in. */
@@ -208,8 +249,20 @@ export interface BoardStore {
    * create (the same stamp) answers the first one's id and makes no second card and burns no second id.
    */
   create<T>(kind: TaskKind, make: (id: TaskId) => Promise<BoardWrite<T>>, stamp?: WriteStamp): Promise<BoardCreated<T>>;
-  /** One task's read-decide-write, inside that task's serial section. `current` is undefined for a new id. */
-  write<T>(id: TaskId, decide: (current: Task | undefined) => Promise<BoardWrite<T>>, stamp?: WriteStamp): Promise<T>;
+  /**
+   * One task's read-decide-write, inside that task's serial section. `current` is undefined for a new id. A write that
+   * creates tasks (`options.creates`) is told their ids and stores them in the same mutation.
+   *
+   * `guard` carries what the decision read BESIDES its own task, as evidence the commit tests: see {@link WriteGuard}. A
+   * guard that no longer holds makes the write `version-conflict` and nothing is written.
+   */
+  write<T>(
+    id: TaskId,
+    decide: (current: Task | undefined, reserved: readonly TaskId[]) => Promise<BoardWrite<T>>,
+    stamp?: WriteStamp,
+    options?: WriteOptions,
+    guard?: WriteGuard,
+  ): Promise<T>;
   /** Leases up to `limit` effects that are due. */
   claimEffects(limit: number, leaseMs: number): Promise<readonly LeasedBoardEffect[]>;
   /** The effect was delivered: forget it. */
@@ -229,6 +282,8 @@ export interface BoardStore {
 export interface LaneSetSource {
   /** The board a session works on: its `config.projectId`. `UNFILED_PROJECT_ID` when it has none. */
   projectOf(ferret: string): Promise<BoardProjectId>;
+  /** The order a card's pull requests merge in across the project's repos (`owner/name`, first merges first); empty when Projects is off or the board is Unfiled. */
+  repoOrder(projectId: BoardProjectId): Promise<readonly string[]>;
   /** A project's current lane set, or `null` while it has none (a create or refile there is refused). */
   laneSet(projectId: BoardProjectId): Promise<LaneSet | null>;
 }

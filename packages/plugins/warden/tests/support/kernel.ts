@@ -11,13 +11,20 @@ import type {
   StateFileDef,
   StatePort,
 } from '@ferretry/kernel/contract';
-import { WARDEN_JEV_CHECKS, WARDEN_REMEMBERED, WARDEN_REPORTS, WARDEN_STATE } from '../../contract/index.ts';
+import {
+  WARDEN_EPISODE_KEY,
+  WARDEN_JEV_CHECKS,
+  WARDEN_REMEMBERED,
+  WARDEN_REPORTS,
+  WARDEN_STATE,
+} from '../../contract/index.ts';
 
 const WARDEN_STATE_FILES: readonly StateFileDef[] = [
   WARDEN_STATE,
   WARDEN_REPORTS,
   WARDEN_JEV_CHECKS,
   WARDEN_REMEMBERED,
+  WARDEN_EPISODE_KEY,
 ];
 
 /**

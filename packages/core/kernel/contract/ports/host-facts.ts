@@ -6,7 +6,13 @@
 export type ProcPidFile = 'stat' | 'status' | 'comm' | 'cmdline' | 'cgroup' | 'statm';
 
 /** A machine-wide file under `/proc/` that `hostFacts.procSystemFile` reads. */
-export type ProcSystemFile = 'stat' | 'meminfo' | 'sys/kernel/pid_max' | 'net/tcp' | 'net/tcp6';
+export type ProcSystemFile =
+  | 'stat'
+  | 'meminfo'
+  | 'sys/kernel/pid_max'
+  | 'sys/kernel/random/boot_id'
+  | 'net/tcp'
+  | 'net/tcp6';
 
 /** A cgroup-v2 interface file under `/sys/fs/cgroup/<path>/` that `hostFacts.cgroupFile` reads. */
 export type CgroupFile =
@@ -30,6 +36,17 @@ export interface HostLaunchGuard {
   readonly active: boolean;
   /** The daemon's `PATH`; absent when it has none. */
   readonly searchPath?: string;
+}
+
+/**
+ * What the MCP neutral launch (docs/mcp-scopes.md › The neutral launch) takes from the daemon's own machine, decided by the
+ * kernel so no plugin reads the environment or a file for it: the absolute `env` it started (never looked up on a PATH),
+ * and the daemon's own value of each ordinary variable (user, locale and certificate settings) that is set. Never proxy values.
+ */
+export interface HostNeutralLaunch {
+  /** The absolute path of `env` (`/usr/bin/env`, else `/bin/env`); absent when the machine has neither. */
+  readonly envProgram?: string;
+  readonly ordinary: Readonly<Record<string, string>>;
 }
 
 /**
@@ -87,4 +104,6 @@ export interface HostFactsPort {
   diskFreeBytes(folder: string): Promise<number | undefined>;
   /** The launch-guard fact (see {@link HostLaunchGuard}); like every host fact, refused to a plugin without `permissions.hostFacts`. */
   launchGuard(): HostLaunchGuard;
+  /** The neutral-launch fact (see {@link HostNeutralLaunch}); like every host fact, refused to a plugin without `permissions.hostFacts`. */
+  neutralLaunch(): Promise<HostNeutralLaunch>;
 }

@@ -72,6 +72,12 @@ export class IdentityBrowsers implements BrowserSubsystem {
 
   constructor(private readonly options: IdentityBrowsersOptions) {}
 
+  /** A profile is machine-local and shared across ferrets; only the named ferret's own page resolves. */
+  async profileOf(sessionId: string, key: string): Promise<string | undefined> {
+    const identity = this.holder(sessionId, key);
+    return identity === undefined ? undefined : await this.serviceOf(identity).profileOf(sessionId, key);
+  }
+
   async status(sessionId: string, viewer?: ViewerRef): Promise<BrowserStatus> {
     const home = this.homeOf(sessionId, viewer);
     const main = tagged(home, await this.serviceOf(home).status(sessionId, this.viewerIn(home, viewer)));
@@ -270,8 +276,8 @@ export class IdentityBrowsers implements BrowserSubsystem {
   }
 
   /** Closes ONE identity's Chrome and its pages, leaving every other identity's browser as it was (the login window for that identity). */
-  async closeIdentity(identity: string): Promise<void> {
-    await this.services.get(identity)?.closeAll();
+  async closeIdentity(identity: string, sentence?: string): Promise<void> {
+    await this.services.get(identity)?.closeAll(sentence);
   }
 
   /** Whether any identity's browser runs, since when (the earliest), and the proxy the first of them started with. */

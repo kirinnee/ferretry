@@ -1098,6 +1098,19 @@ describe('a relay session carrying a body larger than one record', () => {
     should(session.live()).be.true();
   });
 
+  it('should say how many bytes of stream records are still waiting to leave', async () => {
+    const { session, socket } = await streaming();
+    should(session.queuedBytes()).equal(0);
+    session.sendStream({ kind: 'bytes', bytes: new Uint8Array(1_000) });
+    session.sendStream({ kind: 'text', text: 'hello' });
+    // Queued, not yet sealed: both records still count, and the number is what a writer holds its output back on.
+    should(session.queuedBytes()).be.above(1_000);
+    const before = socket.sent.length;
+    await drain();
+    should(socket.sent.length).equal(before + 2);
+    should(session.queuedBytes()).equal(0);
+  });
+
   it('should end a stream whose text frame cannot fit in one sealed record, and say why', async () => {
     const { session, socket } = await streaming();
     const closed: { code: number; reason: string }[] = [];

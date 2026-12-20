@@ -1,5 +1,5 @@
 import type { FencedPath, FerretId, KernelPorts, RootHandle } from '@ferretry/kernel/contract';
-import { LaunchRefusal, materializeSkills, type LaunchSpec } from '@ferretry/core-ferrets/contract';
+import { LaunchRefusal, materializeSkills, type HarnessFacts, type LaunchSpec } from '@ferretry/core-ferrets/contract';
 import type { JsonValue } from '@ferretry/std';
 import { isolatedEnvironment, KIRO_CONFIG_FOLDER } from './environment.ts';
 
@@ -7,7 +7,7 @@ import { isolatedEnvironment, KIRO_CONFIG_FOLDER } from './environment.ts';
 const INSTRUCTIONS = `${KIRO_CONFIG_FOLDER}/steering/AGENTS.md`;
 const MCP_FILE = `${KIRO_CONFIG_FOLDER}/settings/mcp.json`;
 const SETTINGS_FILE = `${KIRO_CONFIG_FOLDER}/settings/cli.json`;
-export const KIRO_FACTS = {
+export const KIRO_FACTS: HarnessFacts = {
   displayName: 'Kiro',
   instructionFile: 'AGENTS.md',
   skillsDir: 'skills',
@@ -17,6 +17,15 @@ export const KIRO_FACTS = {
   // ferret's KIRO_HOME), not by a raw-byte parser, so no byte format is named.
   transcriptFormat: 'kiro-none',
   catalogHalf: 'kiro',
+  // MEASURED, not assumed: `kiro-cli acp` delivered a 1047-character reply as 9 chunks over time (kiro-cli 3.11.1, 2026-12-17, the host's
+  // login, one prompt). Kiro keeps its pane, so a person can always choose to use it normally.
+  protocol: {
+    kind: 'acp',
+    streams: true,
+    typedRoute: true,
+    evidence:
+      'kiro-cli 3.11.1, 2026-12-17: 9 message chunks about 0.25 s apart over 1.9 s, the first 1.46 s after the prompt',
+  },
 };
 
 const record = (value: JsonValue): value is Record<string, JsonValue> =>
@@ -40,6 +49,15 @@ function mcpServer(value: JsonValue): JsonValue {
   return { command: value.command, args, ...env } as JsonValue;
 }
 
+/**
+ * Where a ferret's saved conversations were kept before `KIRO_HOME` became the `kiro` folder: Kiro ignored the old
+ * `KIRO_HOME=<ferret>` (it contains HOME) and fell back to `$HOME/.kiro`, i.e. `<ferret>/home/.kiro`; a Kiro that did honour it
+ * wrote `<ferret>/sessions`. Both are read ONLY to carry those sessions across.
+ */
+const EARLIER_SESSION_FOLDERS = ['home/.kiro/sessions', 'sessions'] as const;
+const SESSIONS = `${KIRO_CONFIG_FOLDER}/sessions`;
+const PLAIN_NAME = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u;
+
 export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
   const root = (ferret: FerretId): RootHandle => {
     if (!/^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/u.test(ferret)) throw new LaunchRefusal('Kiro needs a plain ferret ID');
@@ -51,9 +69,33 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
     return at.value;
   };
   const homeFor = async (ferret: FerretId) => resolve(root(ferret), '');
+  const kind = async (home: RootHandle, relative: string) => (await home.lstat(resolve(home, relative)))?.kind;
+  /**
+   * Carries the sessions a ferret saved under the OLD layout into the `kiro` home, so a recorded session still resumes (no fresh
+   * replacement chat) after the layout moved. A COPY, never a move: the old folder stays until a person removes it, and a session
+   * already at its new place is never touched, so it is safe on every launch and after a launch that died half way (the next one
+   * copies only what is still missing).
+   */
+  const carryEarlierSessions = async (home: RootHandle): Promise<void> => {
+    for (const earlier of EARLIER_SESSION_FOLDERS) {
+      if ((await kind(home, earlier)) !== 'directory') continue;
+      for (const workspace of await home.list(resolve(home, earlier))) {
+        if (!PLAIN_NAME.test(workspace) || (await kind(home, `${earlier}/${workspace}`)) !== 'directory') continue;
+        for (const session of await home.list(resolve(home, `${earlier}/${workspace}`))) {
+          const from = `${earlier}/${workspace}/${session}`;
+          const to = `${SESSIONS}/${workspace}/${session}`;
+          if (!PLAIN_NAME.test(session) || (await kind(home, from)) !== 'directory') continue;
+          if ((await kind(home, to)) !== undefined) continue;
+          await home.makeDirectory(resolve(home, `${SESSIONS}/${workspace}`), { mode: 0o700 });
+          await home.copyTree(home, resolve(home, from), resolve(home, to));
+        }
+      }
+    }
+  };
   return {
     homeFor,
-    async prepareHome(spec: LaunchSpec) {
+    /** `acp`: the ferret runs `kiro-cli acp`, which reads its engine from the `acp.agentEngine` setting (the docs' alternative to `--agent-engine`). */
+    async prepareHome(spec: LaunchSpec, options: { readonly acp?: boolean } = {}) {
       if (spec.home !== (await homeFor(spec.ferret)))
         throw new LaunchRefusal('The launch home is not this ferret’s Kiro home');
       if (spec.credential !== undefined)
@@ -65,6 +107,7 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
         await home.makeDirectory(resolve(home, directory.slice(spec.home.length + 1)), { mode: 0o700 });
       for (const folder of ['steering', 'settings'])
         await home.makeDirectory(resolve(home, `${KIRO_CONFIG_FOLDER}/${folder}`), { mode: 0o700 });
+      await carryEarlierSessions(home);
       // Skills go where Kiro reads them: `<KIRO_HOME>/skills`, so the handle is scoped to the `kiro` folder.
       await materializeSkills(
         kernel.roots.root('agent-homes', { ferret: spec.ferret, subfolder: `${spec.ferret}/${KIRO_CONFIG_FOLDER}` }),
@@ -94,6 +137,7 @@ export function kiroHomes(kernel: Pick<KernelPorts, 'roots'>) {
             'chat.greeting.enabled': false,
             'chat.enableNotifications': false,
             'chat.disableTrustAllConfirmation': true,
+            ...(options.acp === true ? { 'acp.agentEngine': 'v3' } : {}),
           },
           null,
           2,

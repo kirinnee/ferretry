@@ -792,13 +792,7 @@ describe('the schemas that must never hold a value', () => {
   });
 
   it('should audit only events the closed audit list knows', () => {
-    const gateName = (event: string): string =>
-      event === 'input.quarantine_ended'
-        ? 'input.hold-ended'
-        : event === 'input.quarantine_revealed'
-          ? 'input.hold-revealed'
-          : event;
-    for (const event of INPUT_AUDIT_EVENTS) should(AUDIT_KIND_NAMES).containEql(gateName(event));
+    for (const event of INPUT_AUDIT_EVENTS) should(AUDIT_KIND_NAMES).containEql(event);
   });
 
   it('should list requests and refuse a list that carries anything else', () => {
@@ -841,7 +835,7 @@ describe('a one-time code (`code`)', () => {
   it('should rank a neutral flag above green and below amber', () => {
     // Arrange
     const green = { level: 'green', reason: 'A password field on a secure page.' } as const;
-    const neutral = { level: 'neutral', reason: 'One-time code: the ferret can see it.' } as const;
+    const neutral = { level: 'neutral', reason: 'One-time code: the ferret never sees it.' } as const;
     const amber = { level: 'amber', reason: 'Not https.' } as const;
 
     // Act / Assert

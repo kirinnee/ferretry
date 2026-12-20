@@ -13,6 +13,7 @@ import type {
 import type { SessionStatus } from '../protocol/session-base.ts';
 import { WorktreeError, WorktreeRemovalRefusal } from './errors.ts';
 import { isWithinDirectory, sharingSessionIds } from './policy.ts';
+import { type FolderMove, sessionsAfterMoves } from './session-moves.ts';
 import type { WorktreeClock } from './ports.ts';
 import {
   findManagedWorktree,
@@ -20,6 +21,7 @@ import {
   isRemovalInterrupted,
   type ManagedWorktreeRegistry,
   type ManagedWorktreeRegistryState,
+  withFolderMoved,
   withManagedWorktree,
   withManagedWorktreeIntent,
   withoutManagedWorktreeIntent,
@@ -252,6 +254,8 @@ export class ManagedWorktreeService {
    * reconcile the middle of that state machine and erase its recovery evidence.
    */
   private lifecycle: Promise<unknown> = Promise.resolve();
+  /** The project folders that moved since this daemon started: a live ferret's recorded folder is carried by them. */
+  private readonly moves: FolderMove[] = [];
 
   constructor(
     private readonly registry: ManagedWorktreeRegistry,
@@ -313,10 +317,27 @@ export class ManagedWorktreeService {
     });
   }
 
+  /**
+   * A project's folder moved: every record and unfinished creation under the old folder follows it, so the checkouts of a
+   * moved project stay tracked (Tidy offers them, a move names them, a removal reads them). Only paths change; the
+   * ownership token and the checkout's identity are what proved the record before and still do. Runs no Git: the checkout's
+   * own back-pointer is the project move's repair.
+   */
+  async relocate(from: string, to: string): Promise<void> {
+    await this.runExclusive(async () => {
+      await this.registry.write(state => withFolderMoved(state, from, to));
+      this.moves.push({ from, to });
+    });
+  }
+
+  async #sessionFacts(): Promise<readonly WorktreeSessionFact[] | undefined> {
+    return sessionsAfterMoves(await this.sessions.sessions(), this.moves);
+  }
+
   async #list(): Promise<WorktreeListResponse> {
     const [state, sessions, terminalRoots] = await Promise.all([
       this.#settled(),
-      this.sessions.sessions(),
+      this.#sessionFacts(),
       this.terminals.roots(),
     ]);
     const views: ManagedWorktreeView[] = [];
@@ -344,7 +365,7 @@ export class ManagedWorktreeService {
     readOnly = false,
   ): Promise<WorktreeRemovalDecision> {
     const { managed, managedRoot } = await this.#live(path, !readOnly);
-    const [sessions, terminalRoots] = await Promise.all([this.sessions.sessions(), this.terminals.roots()]);
+    const [sessions, terminalRoots] = await Promise.all([this.#sessionFacts(), this.terminals.roots()]);
     const examined = await this.operations.examine({
       ...managedWorktreeRemovalContext({
         managed,
@@ -393,7 +414,7 @@ export class ManagedWorktreeService {
     managedRoot: string,
   ): Promise<RemovedWorktree> {
     const refreshEvidence = async (): Promise<CheckManagedWorktreeRemovalInput> => {
-      const [sessions, terminalRoots] = await Promise.all([this.sessions.sessions(), this.terminals.roots()]);
+      const [sessions, terminalRoots] = await Promise.all([this.#sessionFacts(), this.terminals.roots()]);
       return managedWorktreeRemovalContext({
         managed,
         managedRoot,
@@ -462,7 +483,7 @@ export class ManagedWorktreeService {
         );
       if (existing?.origin === 'adopted' && (await this.operations.presence(existing)).kind === 'owned')
         return {
-          worktree: await this.#view(existing, await this.sessions.sessions(), await this.terminals.roots()),
+          worktree: await this.#view(existing, await this.#sessionFacts(), await this.terminals.roots()),
           cwd: path,
         };
       if (
@@ -481,7 +502,7 @@ export class ManagedWorktreeService {
           withManagedWorktreeIntent(current, { ...intent, adoptionIdentity, declaredAt: createdAt }),
         );
       });
-      const sessions = await this.sessions.sessions();
+      const sessions = await this.#sessionFacts();
       const owner = sessions?.find(
         session => isWorktreeSessionActive(session) && isWithinDirectory(adopted.path, session.cwd),
       );
@@ -510,7 +531,7 @@ export class ManagedWorktreeService {
       },
     });
     await this.registry.write(state => withManagedWorktree(state, created.managed));
-    const [sessions, terminalRoots] = await Promise.all([this.sessions.sessions(), this.terminals.roots()]);
+    const [sessions, terminalRoots] = await Promise.all([this.#sessionFacts(), this.terminals.roots()]);
     return {
       worktree: await this.#view(created.managed, sessions, terminalRoots),
       cwd: created.cwd,

@@ -3,6 +3,7 @@ import { spawnSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { err } from '@ferretry/std';
 import { definePort, type FerretId, type KernelPorts, type Redaction } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { testHost, fixedClock } from '@ferretry/kernel/testing';
@@ -20,9 +21,44 @@ import {
   harnessConformance,
 } from '@ferretry/core-ferrets/contract/testing';
 import { MASKED, SECRET, standIn } from '../support/masking-stand-in.ts';
+import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
+import { fakeMcp } from '@ferretry/plugin-mcp/contract/testing';
+import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import daemon from '../../daemon/index.ts';
 import { kiroHarness } from '../../daemon/harness.ts';
-import { KIRO_CONFIG } from '../../contract/index.ts';
+import { HarnessConfigSchema, KIRO_CONFIG } from '../../contract/index.ts';
+
+const SESSION = 'kiro-session-0001';
+const at = (second: number) => `2026-12-17T09:00:${String(second).padStart(2, '0')}.000Z`;
+const RECORDS: readonly AcpRecord[] = [
+  { v: 1, at: at(1), kind: 'user', text: 'say ok' },
+  { v: 1, at: at(2), kind: 'assistant', text: 'ok' },
+  { v: 1, at: at(3), kind: 'usage', inputTokens: 5, outputTokens: 2 },
+];
+
+/** `runs: false` is an ACP runner that does not run the ferret asked about (a pane ferret): it answers as it does for any stranger. */
+function fakeAcp(options: { session?: string | undefined; runs?: boolean } = {}) {
+  const trusted: string[] = [];
+  const environment: string[] = [];
+  const sent: { ferret: string; text: string }[] = [];
+  const api: AcpApi = {
+    trust: names => void trusted.push(...names),
+    trustEnvironment: names => void environment.push(...names),
+    async send(ferret, text) {
+      if (options.runs === false) return 'unavailable';
+      sent.push({ ferret, text });
+      return 'handed';
+    },
+    async session() {
+      return 'session' in options ? options.session : SESSION;
+    },
+    async records(_ferret, limit) {
+      return options.runs === false ? [] : RECORDS.slice(-limit);
+    },
+    draft: () => (options.runs === false ? undefined : { id: 'f1:1', text: 'wri' }),
+  };
+  return { api, trusted, environment, sent };
+}
 
 const FAKE_KIRO = new URL('../sit/bin/kiro-cli', import.meta.url).pathname;
 const CANARY = 'kiro-SYNTHETIC-vault-canary-0001';
@@ -62,6 +98,25 @@ const harnessOwner = implementDaemon(
   },
 );
 
+/** The Runtimes half as Kiro reads it: the published list, each runtime carrying the channel Runtimes resolved for it. */
+function fakeRuntimes(options: {
+  channels?: Record<string, 'typed' | 'protocol'>;
+  catalogFails?: boolean;
+  asked?: 'default' | 'typed' | 'protocol';
+}) {
+  if (options.channels === undefined && options.catalogFails !== true) return undefined;
+  return {
+    catalog: async () => {
+      if (options.catalogFails === true) throw new Error('the catalog is not readable');
+      return Object.entries(options.channels ?? {}).map(([name, resolved]) => ({
+        name,
+        harness: 'kiro',
+        channel: { asked: options.asked ?? 'protocol', resolved, replies: { control: 'line', line: 'x' } },
+      }));
+    },
+  } as unknown as RuntimesApi;
+}
+
 /** `binary: null` searches: the program is on PATH, or ONLY in `~/.local/bin` (`local`, never on the daemon PATH), or `nowhere`. */
 const LOCAL_KIRO = '/home/owner/.local/bin/kiro-cli';
 
@@ -75,15 +130,50 @@ async function fixture(
     signIn?: 'host';
     hostDataHome?: string;
     whoami?: 'signed-in' | 'signed-out' | 'throws';
+    /** A file that still says the old `acp: true` line: it is dropped on read, never obeyed. */
+    staleAcpLine?: boolean;
+    /** What the runtimes catalog says each runtime's channel resolved to; `undefined` is no Runtimes half at all. */
+    channels?: Record<string, 'typed' | 'protocol'>;
+    /** The runtimes catalog read fails. */
+    catalogFails?: boolean;
+    asked?: 'default' | 'typed' | 'protocol';
+    trustWorkspace?: boolean;
+    /** The runner the ferret's record names: `acp` for a ferret created on the ACP route, else a pane (`tmux`). Independent of the runtime's channel. */
+    route?: 'acp' | 'tmux';
+    /** Whether the ACP runner runs this ferret at all (a pane ferret is not one of its). */
+    acpRuns?: boolean;
+    noAcp?: boolean;
+    noMcp?: boolean;
+    session?: string | undefined;
+    permissionMode?: 'auto' | 'skip';
   } = {},
 ) {
+  const acp = fakeAcp({
+    ...('session' in options ? { session: options.session } : {}),
+    ...(options.acpRuns === undefined ? {} : { runs: options.acpRuns }),
+  });
   const clock = fixedClock('2026-12-02T08:00:00Z');
   const calls: { program: string; args: readonly string[]; env: unknown; discardOutput: boolean }[] = [];
+  // The half is captured as it is built, so a test can call what it contributes through a hook (`mcp.harness-trust`).
+  const taken: { half?: { hooks?: Record<string, unknown> } } = {};
+  const capturing = {
+    ...daemon,
+    build: (ctx: never) => {
+      const half = (daemon.build as (ctx: never) => unknown)(ctx);
+      taken.half = half as never;
+      return half;
+    },
+  } as typeof daemon;
   const host = await testHost({
-    plugins: [harnessOwner, daemon],
+    plugins: [harnessOwner, capturing],
     clock,
     ...(options.redaction === undefined ? {} : { redaction: options.redaction }),
-    uses: { logins: { launchRefusal: async () => options.refusal } },
+    uses: {
+      logins: { launchRefusal: async () => options.refusal },
+      acp: options.noAcp === true ? undefined : acp.api,
+      runtimes: fakeRuntimes(options),
+      mcp: options.noMcp ? undefined : fakeMcp(),
+    },
     ...(options.binary === null && options.local !== true && options.nowhere !== true
       ? { executables: [FAKE_KIRO], searchPath: dirname(FAKE_KIRO) }
       : {}),
@@ -93,6 +183,9 @@ async function fixture(
         ...(options.binary === null ? {} : { binary: options.binary ?? FAKE_KIRO }),
         ...(options.signIn === undefined ? {} : { signIn: options.signIn }),
         ...(options.hostDataHome === undefined ? {} : { hostDataHome: options.hostDataHome }),
+        ...(options.staleAcpLine === true ? { acp: true } : {}),
+        ...(options.permissionMode === undefined ? {} : { permissionMode: options.permissionMode }),
+        ...(options.trustWorkspace === undefined ? {} : { trustWorkspace: options.trustWorkspace }),
       },
     },
     spawn(program, args, spawnOptions) {
@@ -118,7 +211,16 @@ async function fixture(
   const harness = probe.harness();
   const { login: _none, ...base } = sampleLaunchSpec('kiro');
   const spec = { ...base, home: await harness.homeFor(sampleLaunchSpec().ferret), model: 'auto' };
-  return { host, probe, harness, spec, calls, clock, runner: new FakeRunner() };
+  const runner = new FakeRunner();
+  // A ferret's launch follows the runner its record names, so a test names it here, apart from the live `acp` setting.
+  if (options.route === 'acp') Object.defineProperty(runner, 'key', { value: 'acp' });
+  /** What Kiro answers MCP's `mcp.harness-trust` hook, read live. */
+  const trustSources = () => {
+    type Source = { id: string; item: { trustsWorkspace(harness: string): boolean } };
+    const answer = taken.half?.hooks?.['mcp.harness-trust'] as (() => Source[]) | undefined;
+    return answer === undefined ? [] : answer();
+  };
+  return { host, probe, harness, spec, calls, clock, acp, runner, trustSources };
 }
 
 harnessConformance('registered Kiro', async () => {
@@ -169,12 +271,16 @@ describe('Kiro on the harness kit', () => {
     const installed = kiroHarness(
       f.probe.kernel(),
       () => ({ permissionMode: 'skip', trustWorkspace: false, signIn: 'api-key' }),
+      () => undefined,
+      () => undefined,
       async () => ({ installed: true, binary: '/b' }),
     );
     expect(await installed.runtime?.installer?.run()).toMatchObject({ installed: true });
     const refused = kiroHarness(
       f.probe.kernel(),
       () => ({ permissionMode: 'skip', trustWorkspace: false, signIn: 'api-key' }),
+      () => undefined,
+      () => undefined,
       async () => ({ installed: false, sentence: 'nope' }),
     );
     expect(await refused.runtime?.installer?.run()).toMatchObject({ installed: false });
@@ -197,6 +303,36 @@ describe('Kiro on the harness kit', () => {
     const file = f.host.rootText('agent-homes', 'f1/kiro/settings/mcp.json') ?? '';
     expect(file).toContain('${FY_MCPENV_0A1B2C3D_TOKEN}');
     expect(file).not.toContain('secret:');
+    await f.host.stop();
+  });
+  test('the home file holds exactly the catalog MCP hands the launch, with the tools server beside it, and a Vault reference refuses the launch', async () => {
+    const f = await fixture();
+    await f.harness.prepareHome({
+      ...f.spec,
+      parts: [
+        { kind: 'mcp', name: 'aws', config: { command: 'aws-mcp' } },
+        { kind: 'mcp', name: 'docs', config: { type: 'http', url: 'https://docs.example.test/mcp' } },
+        // The tools server the harness lane adds: the catalog neither adds nor removes it.
+        { kind: 'mcp', name: 'ferretry', config: { command: 'fy', args: ['mcp', 'serve'] } },
+      ],
+    });
+    expect(JSON.parse(f.host.rootText('agent-homes', 'f1/kiro/settings/mcp.json') ?? 'null')).toMatchObject({
+      mcpServers: {
+        aws: { command: 'aws-mcp', args: [] },
+        docs: { url: 'https://docs.example.test/mcp' },
+        ferretry: { command: 'fy', args: ['mcp', 'serve'] },
+      },
+    });
+    const written = JSON.parse(f.host.rootText('agent-homes', 'f1/kiro/settings/mcp.json') ?? 'null');
+    // Nothing else: no repository server that nobody approved, and no other name.
+    expect(Object.keys(written.mcpServers ?? written.mcp.servers)).toEqual(['aws', 'docs', 'ferretry']);
+    // The catalog never copies a Vault reference into the file: the launch is refused rather than written partly.
+    await expect(
+      f.harness.prepareHome({
+        ...f.spec,
+        parts: [{ kind: 'mcp', name: 'vaulted', config: { command: 'bun', env: { TOKEN: '${secret:WORK_TOKEN}' } } }],
+      }),
+    ).rejects.toThrow('MCP server names a Vault secret');
     await f.host.stop();
   });
   test('a program that is not Kiro (a placeholder that prints another line) is not found', async () => {
@@ -334,6 +470,16 @@ describe('Kiro on the harness kit', () => {
     expect(trusted).not.toContain('--trust-all-tools');
     await f.host.stop();
   });
+  test('it answers MCPâ€™s harness-trust hook with whether a chat launch trusts the workspace, from the live setting', async () => {
+    const f = await fixture();
+    const [source] = f.trustSources();
+    expect(source?.id).toBe('kiro');
+    expect(source?.item.trustsWorkspace('kiro')).toBe(false);
+    f.host.setConfig('harness-kiro.yaml', { binary: FAKE_KIRO, trustWorkspace: true });
+    expect(source?.item.trustsWorkspace('kiro')).toBe(true);
+    expect(source?.item.trustsWorkspace('codex')).toBe(false);
+    await f.host.stop();
+  });
   test('a resume id that could read as a flag is refused before anything runs', async () => {
     const f = await fixture();
     await expect(f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), '--cloud')).rejects.toThrow(
@@ -359,7 +505,7 @@ describe('Kiro on the harness kit', () => {
     await f.host.stop();
   });
   test('without a captured conversation store it answers empty, not a guess, and delivery goes through Conversation', async () => {
-    const f = await fixture();
+    const f = await fixture({ acpRuns: false });
     expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
     expect(await f.harness.usage.turns(f.spec.ferret)).toEqual([]);
     expect(await f.harness.conversations.list()).toEqual([]);
@@ -378,6 +524,140 @@ describe('Kiro on the harness kit', () => {
     expect(KIRO_CONFIG.loosens(config({}), config({ trustWorkspace: true }))).toHaveLength(1);
     expect(KIRO_CONFIG.loosens(config({ trustWorkspace: true }), config({}))).toHaveLength(0);
     expect(KIRO_CONFIG.loosens(config({}), config({ binary: '/other' }))).toHaveLength(1);
+  });
+});
+
+describe('Kiro over ACP (opt-in; fixtures only â€” no Kiro is installed where this was built)', () => {
+  test('by default it is a pane with no ACP block, and its transcript, usage and stop answer as before', async () => {
+    const f = await fixture({ acpRuns: false });
+    const { run } = await launched(f, 'start');
+    expect(run.acp).toBeUndefined();
+    expect(f.harness.runner).toBeUndefined();
+    expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
+    expect(await f.harness.transcript.find(f.spec.ferret, 'x')).toBeUndefined();
+    // A follow of a ferret the ACP runner does not run yields nothing, and ends when its reader stops.
+    const abort = new AbortController();
+    setTimeout(() => abort.abort(), 20);
+    for await (const _ of f.harness.transcript.follow(f.spec.ferret, abort.signal))
+      throw new Error('nothing to follow');
+    expect(await f.harness.usage.turns(f.spec.ferret)).toEqual([]);
+    expect('inject' in f.harness).toBe(false);
+    expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toBeUndefined();
+    expect(f.acp.trusted).toEqual([]);
+    await f.host.stop();
+  });
+  test('on the ACP runner a start runs `kiro-cli acp` on the ACP runner with its own model and effort options', async () => {
+    const f = await fixture({ route: 'acp' });
+    f.spec = { ...f.spec, effort: 'high' } as typeof f.spec;
+    const { answer, run } = await launched(f, 'start');
+    expect(run.command.at(-1)).toBe('acp');
+    expect(run.command).not.toContain('chat');
+    expect(run.command).not.toContain('--trust-all-tools');
+    expect(run.screenReader).toBeUndefined();
+    expect(run.acp).toEqual({
+      mcpServers: [],
+      resume: 'session/load',
+      permissions: 'allow-once',
+      config: { model: 'auto', effortLevel: 'high' },
+    });
+    expect(f.acp.trusted).toEqual([FAKE_KIRO]);
+    expect(f.acp.environment).toContain('KIRO_HOME');
+    expect(f.acp.environment).toContain('KIRO_DISABLE_TELEMETRY');
+    expect(answer.ok && answer.value.harnessConversation).toBe(SESSION);
+    // Kiro reads its engine from its settings, which the private home carries.
+    expect(JSON.parse(f.host.rootText('agent-homes', 'f1/kiro/settings/cli.json') ?? 'null')).toMatchObject({
+      'acp.agentEngine': 'v3',
+    });
+    await f.host.stop();
+  });
+  test('a start with neither model nor effort sets no option; auto asks a person; a resume keeps its session', async () => {
+    const f = await fixture({ route: 'acp', permissionMode: 'auto', session: undefined });
+    const { model: _model, ...rest } = f.spec;
+    f.spec = rest as typeof f.spec;
+    const started = await launched(f, 'start');
+    expect(started.run.acp?.config).toBeUndefined();
+    expect(started.run.acp?.permissions).toBe('ask');
+    expect(started.answer.ok && started.answer.value.harnessConversation).toBeUndefined();
+    const resumed = await launched(f, 'resume', 'kiro-session-0002');
+    expect(resumed.answer.ok && resumed.answer.value.harnessConversation).toBe('kiro-session-0002');
+    await f.host.stop();
+  });
+  test('a model only, and the refusals: no runner, a bad effort, a bad model, a bad session, no program', async () => {
+    const f = await fixture({ route: 'acp' });
+    const modelOnly = await launched(f, 'start');
+    expect(modelOnly.run.acp?.config).toEqual({ model: 'auto' });
+    const start = (patch: object) =>
+      f.harness.start({ ...f.spec, ...patch } as typeof f.spec, f.runner, emptyChildEnvironment());
+    await expect(start({ effort: 'extreme' })).rejects.toThrow('effort levels');
+    await expect(start({ model: '--bad' })).rejects.toThrow('plain id');
+    await expect(f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), '--bad')).rejects.toThrow(
+      'valid session ID',
+    );
+    const none = await fixture({ route: 'acp', noAcp: true });
+    await expect(none.harness.start(none.spec, none.runner, emptyChildEnvironment())).rejects.toThrow(
+      'ACP runner is not available',
+    );
+    const missing = await fixture({ route: 'acp', binary: '/nonexistent/kiro-cli' });
+    expect(await missing.harness.start(missing.spec, missing.runner, emptyChildEnvironment())).toEqual({
+      ok: false,
+      error: 'unavailable',
+    });
+    await f.host.stop();
+    await none.host.stop();
+    await missing.host.stop();
+  });
+  test('the transcript, usage, a message and a stop come from the ACP session', async () => {
+    const f = await fixture({ route: 'acp' });
+    const entries = await f.harness.transcript.read(f.spec.ferret);
+    expect(entries.map(entry => entry.role)).toEqual(['user', 'assistant']);
+    expect(await f.harness.transcript.find(f.spec.ferret, entries[1]?.id ?? '')).toEqual(entries[1]);
+    const abort = new AbortController();
+    const seen: string[] = [];
+    for await (const entry of f.harness.transcript.follow(f.spec.ferret, abort.signal)) {
+      seen.push(entry.id);
+      if (seen.length === 2) abort.abort();
+    }
+    expect(seen).toHaveLength(2);
+    expect(await f.harness.usage.turns(f.spec.ferret)).toMatchObject([{ inputTokens: 5, outputTokens: 2 }]);
+    expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toEqual({
+      id: 'f1:1',
+      text: 'wri',
+    });
+    expect(f.harness.turnStop).toEqual({ key: 'Escape', safeWhenIdle: false });
+    await f.host.stop();
+  });
+  test('each ferret follows the runner its record names, not the live setting', async () => {
+    // Turned ON after a pane ferret started: it relaunches as the pane it is, and the ACP runner has nothing of it.
+    const pane = await fixture({ acpRuns: false });
+    const paneRun = (await launched(pane, 'start')).run;
+    expect(paneRun.acp).toBeUndefined();
+    expect(paneRun.command).toContain('chat');
+    expect(paneRun.screenReader).toBeDefined();
+    expect(await pane.harness.transcript.read(pane.spec.ferret)).toEqual([]);
+    expect(await pane.harness.replyDraft?.(pane.spec.ferret, new AbortController().signal)).toBeUndefined();
+    // Turned OFF after an ACP ferret started: it stays an ACP ferret and its conversation still reads.
+    const ferret = await fixture({ route: 'acp' });
+    const ferretRun = (await launched(ferret, 'resume', 'kiro-session-0002')).run;
+    expect(ferretRun.command.at(-1)).toBe('acp');
+    expect(ferretRun.acp?.resume).toBe('session/load');
+    expect((await ferret.harness.transcript.read(ferret.spec.ferret)).map(entry => entry.role)).toEqual([
+      'user',
+      'assistant',
+    ]);
+    expect(ferret.harness.runner).toBeUndefined();
+    // Ferrets decides how a message is sent by whether the harness HAS an `inject`: none is offered, so a default pane ferret's
+    // sends are base's, and Stop is named for every ferret (never from the setting), so an ACP ferret keeps it with the setting off.
+    for (const f of [pane, ferret]) {
+      expect('inject' in f.harness).toBe(false);
+      expect(f.harness.turnStop).toEqual({ key: 'Escape', safeWhenIdle: false });
+    }
+    await pane.host.stop();
+    await ferret.host.stop();
+  });
+  test('without the ACP runner a ferret has no draft', async () => {
+    const f = await fixture({ route: 'acp', noAcp: true });
+    expect(await f.harness.replyDraft?.(f.spec.ferret, new AbortController().signal)).toBeUndefined();
+    await f.host.stop();
   });
 });
 
@@ -472,8 +752,10 @@ describe('Kiroâ€™s start decision: a Kiro API-key login, or one plain sentence',
 describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€™s private KIRO_HOME', () => {
   const MESSAGES = readFileSync(new URL('../fixtures/session/messages.jsonl', import.meta.url), 'utf8');
   const SESSION_JSON = readFileSync(new URL('../fixtures/session/session.json', import.meta.url), 'utf8');
-  const session = (changed: string, id = 'sess_4ea5c042-addd-4581-a6b1-6e63bc6c953c') =>
+  /** What `session.json` says: the launch's folder (`/work/project`, the sample launch's) unless another one is named. */
+  const session = (changed: string, id = 'sess_4ea5c042-addd-4581-a6b1-6e63bc6c953c', folder = '/work/project') =>
     SESSION_JSON.replace(/"id": ?"[^"]+"/u, `"id": "${id}"`)
+      .replace(/"workspacePaths": ?\[[^\]]*\]/u, `"workspacePaths": [${JSON.stringify(folder)}]`)
       .replace(/"createdAt": ?"[^"]+"/u, `"createdAt": "${changed}"`)
       .replace(/"lastModifiedAt": ?"[^"]+"/u, `"lastModifiedAt": "${changed}"`);
   /** Plants what `kiro-cli` writes: `<KIRO_HOME>/sessions/<workspace hash>/sess_<uuid>/{session.json,messages.jsonl}`. */
@@ -483,9 +765,10 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
     changed: string,
     body = MESSAGES,
     hash = 'd99a65eea9039456',
+    folder = '/work/project',
   ) => {
     const at = `${f.spec.ferret}/kiro/sessions/${hash}/${id}`;
-    f.host.putRoot('agent-homes', `${at}/session.json`, session(changed, id));
+    f.host.putRoot('agent-homes', `${at}/session.json`, session(changed, id, folder));
     f.host.putRoot('agent-homes', `${at}/messages.jsonl`, body);
   };
 
@@ -495,7 +778,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   };
 
   test('before any launch the id of the pane\u2019s conversation is unknown, so nothing is read (never the newest file)', async () => {
-    const f = await fixture();
+    const f = await fixture({ noAcp: true });
     plant(f, 'sess_a', '2026-12-17T08:24:55.312Z');
     expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
     expect(await f.harness.transcript.find(f.spec.ferret, 'x')).toBeUndefined();
@@ -503,7 +786,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   });
 
   test('a FRESH launch never returns the previous chat: what was saved before it is passed over until the pane saves its own', async () => {
-    const f = await fixture();
+    const f = await fixture({ noAcp: true });
     const reply = (text: string) =>
       `${JSON.stringify({ id: `r-${text}`, timestamp: '2026-12-17T09:00:00.000Z', payload: { type: 'assistant', operationType: 'Say', content: text } })}\n`;
     plant(f, 'sess_previous', '2026-12-17T08:00:00.000Z', reply('previous'));
@@ -520,7 +803,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   });
 
   test('RESUMING an older session returns that one, not the newer chat; an id nothing saved reads as empty', async () => {
-    const f = await fixture();
+    const f = await fixture({ noAcp: true });
     const reply = (text: string) =>
       `${JSON.stringify({ id: `r-${text}`, timestamp: '2026-12-17T09:00:00.000Z', payload: { type: 'assistant', operationType: 'Say', content: text } })}\n`;
     plant(f, 'sess_older', '2026-12-17T08:00:00.000Z', reply('older'), 'aaaaaaaaaaaaaaaa');
@@ -536,7 +819,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   });
 
   test('a launch record that is not one this reader wrote is "unknown", never a guess', async () => {
-    const f = await fixture();
+    const f = await fixture({ noAcp: true });
     plant(f, 'sess_a', '2026-12-17T08:24:55.312Z');
     for (const bad of ['not json', '{"known":"x"}', '{"resume":"has space","known":[]}', '[]']) {
       f.host.putRoot('agent-homes', `${f.spec.ferret}/launch.json`, bad);
@@ -546,7 +829,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   });
 
   test('the reply and the prompt that asked for it come back, newest last, and can be paged and found by id', async () => {
-    const f = await fixture();
+    const f = await fixture({ noAcp: true });
     await launch(f);
     plant(f, 'sess_a', '2026-12-17T08:24:55.312Z');
     const entries = await f.harness.transcript.read(f.spec.ferret);
@@ -571,7 +854,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   });
 
   test('with several conversations saved since the launch the first one it saved is the pane\u2019s', async () => {
-    const f = await fixture();
+    const f = await fixture({ noAcp: true });
     await launch(f);
     const reply = (text: string) =>
       `${JSON.stringify({ id: `r-${text}`, timestamp: '2026-12-17T09:00:00.000Z', payload: { type: 'assistant', operationType: 'Say', content: text } })}\n`;
@@ -583,7 +866,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   });
 
   test('a session folder that is half-written at launch is still "already there": its messages arriving later never become the paneâ€™s', async () => {
-    const f = await fixture();
+    const f = await fixture({ noAcp: true });
     const at = `${f.spec.ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_previous`;
     // At launch only session.json exists (the previous chat's messages.jsonl is not on disk yet), and an empty folder too.
     f.host.putRoot('agent-homes', `${at}/session.json`, session('2026-12-17T08:00:00.000Z', 'sess_previous'));
@@ -610,7 +893,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   });
 
   test('a folder with nothing readable in it, a history file and an unreadable session are passed over, never guessed from', async () => {
-    const f = await fixture();
+    const f = await fixture({ noAcp: true });
     await launch(f);
     expect(await f.harness.transcript.read(f.spec.ferret)).toEqual([]);
     const at = `${f.spec.ferret}/kiro/sessions`;
@@ -629,7 +912,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   });
 
   test('another ferretâ€™s conversation is never reached', async () => {
-    const f = await fixture();
+    const f = await fixture({ noAcp: true });
     await launch(f);
     plant(f, 'sess_a', '2026-12-17T08:24:55.312Z');
     expect(await f.harness.transcript.read('someone-else' as FerretId)).toEqual([]);
@@ -639,7 +922,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   test('a planted secret in the conversation is masked, through the sliced scan when the Vault has one', async () => {
     for (const sliced of [false, true]) {
       const gauge = { sliced: 0 };
-      const f = await fixture({ redaction: standIn(gauge, sliced) });
+      const f = await fixture({ noAcp: true, redaction: standIn(gauge, sliced) });
       await launch(f);
       const leaked = `${JSON.stringify({ id: 'u9', timestamp: '2026-12-17T09:00:00.000Z', payload: { type: 'user', content: `key ${SECRET} end` } })}\n`;
       plant(f, 'sess_a', '2026-12-17T08:24:55.312Z', leaked);
@@ -652,7 +935,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   });
 
   test('following yields each entry once as the file grows, and ends when it is told to stop', async () => {
-    const f = await fixture();
+    const f = await fixture({ noAcp: true });
     await launch(f);
     plant(f, 'sess_a', '2026-12-17T08:24:55.312Z');
     const stop = new AbortController();
@@ -682,7 +965,7 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
   });
 
   test('stopping before the first read or between polls ends the follow quietly', async () => {
-    const f = await fixture();
+    const f = await fixture({ noAcp: true });
     const before = new AbortController();
     before.abort();
     for await (const _entry of f.harness.transcript.follow(f.spec.ferret, before.signal))
@@ -696,6 +979,63 @@ describe('the Kiro transcript is Kiroâ€™s own saved conversation in the ferretâ€
     stop.abort();
     await f.clock.advance(2000);
     await run;
+    await f.host.stop();
+  });
+});
+
+describe('Kiro picks its runner from the runtimeâ€™s channel (docs/reply-streaming.md)', () => {
+  test('it declares what was measured: Kiro 3.11.1 streams over ACP and has a pane to fall back to', async () => {
+    const f = await fixture();
+    expect(f.harness.facts.protocol).toEqual({
+      kind: 'acp',
+      streams: true,
+      typedRoute: true,
+      evidence: expect.stringContaining('3.11.1'),
+    });
+    await f.host.stop();
+  });
+  test('a runtime whose channel resolved to protocol gets the ACP runner, one that resolved to typed gets the pane', async () => {
+    const f = await fixture({ channels: { live: 'protocol', normal: 'typed' } });
+    expect(await f.harness.runnerFor?.('live')).toBe('acp');
+    expect(await f.harness.runnerFor?.('normal')).toBeUndefined();
+    await f.host.stop();
+  });
+  test('no answer means the pane: no runtime, an unknown runtime, no Runtimes half, a failed read, no ACP runner', async () => {
+    const f = await fixture({ channels: { live: 'protocol' } });
+    expect(await f.harness.runnerFor?.(undefined)).toBeUndefined();
+    expect(await f.harness.runnerFor?.('other')).toBeUndefined();
+    const alone = await fixture();
+    expect(await alone.harness.runnerFor?.('live')).toBeUndefined();
+    const broken = await fixture({ catalogFails: true });
+    await expect(broken.harness.runnerFor?.('live')).rejects.toThrow('not readable');
+    const noAcp = await fixture({ channels: { live: 'protocol' }, noAcp: true });
+    expect(await noAcp.harness.runnerFor?.('live')).toBeUndefined();
+    for (const x of [f, alone, broken, noAcp]) await x.host.stop();
+  });
+  test('an `acp:` line in harness-kiro.yaml is dropped on read, and turns nothing on', async () => {
+    const f = await fixture({ staleAcpLine: true, channels: { normal: 'typed' } });
+    expect(await f.harness.runnerFor?.('normal')).toBeUndefined();
+    expect((await launched(f, 'start')).run.acp).toBeUndefined();
+    expect(HarnessConfigSchema.parse({ acp: true, permissionMode: 'auto' })).toEqual({
+      permissionMode: 'auto',
+      signIn: 'api-key',
+      trustWorkspace: false,
+    });
+    expect(() => HarnessConfigSchema.parse({ nonsense: true })).toThrow();
+    await f.host.stop();
+  });
+  test('a ferret created on ACP keeps its runner after the runtime says typed', async () => {
+    const channels: Record<string, 'typed' | 'protocol'> = { live: 'protocol' };
+    const f = await fixture({ channels, route: 'acp' });
+    expect(await f.harness.runnerFor?.('live')).toBe('acp');
+    channels.live = 'typed';
+    expect(await f.harness.runnerFor?.('live')).toBeUndefined();
+    // Its launch reads the runner its record names, never the runtime again.
+    const started = await launched(f, 'start');
+    expect(started.run.command.at(-1)).toBe('acp');
+    expect(started.run.acp?.resume).toBe('session/load');
+    const resumed = await launched(f, 'resume', 'kiro-session-0002');
+    expect(resumed.run.command.at(-1)).toBe('acp');
     await f.host.stop();
   });
 });
@@ -843,6 +1183,341 @@ describe('Kiro on this machineâ€™s own sign-in (a Google or other browser login 
     const { run } = await launched(f, 'start');
     expect(run.command.some(part => part.startsWith(`XDG_DATA_HOME=${f.spec.home}/`))).toBe(true);
     expect(whoamiCalls(f)).toEqual([]);
+    await f.host.stop();
+  });
+});
+
+test('a default runtime keeps the untrusted pane; trusted defaults follow the resolved channel', async () => {
+  for (const trustWorkspace of [false, true]) {
+    const f = await fixture({ channels: { live: 'protocol', normal: 'typed' }, asked: 'default', trustWorkspace });
+    expect(await f.harness.runnerFor?.('live')).toBe(trustWorkspace ? 'acp' : undefined);
+    expect(await f.harness.runnerFor?.('normal')).toBeUndefined();
+    await f.host.stop();
+  }
+});
+test('an explicitly requested protocol may use ACP with workspace trust off', async () => {
+  const f = await fixture({ channels: { live: 'protocol' }, asked: 'protocol', trustWorkspace: false });
+  expect(await f.harness.runnerFor?.('live')).toBe('acp');
+  await f.host.stop();
+});
+
+test('MCP disabled refuses Kiro on both routes before the runner starts', async () => {
+  for (const route of ['acp', 'tmux'] as const) {
+    const f = await fixture({ route, noMcp: true });
+    await expect(f.harness.start(f.spec, f.runner, emptyChildEnvironment())).rejects.toThrow('enable the MCP plugin');
+    await expect(f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), 'session')).rejects.toThrow(
+      'enable the MCP plugin',
+    );
+    expect(f.runner.starts).toBe(0);
+    await f.host.stop();
+  }
+});
+
+test('a harness without the gate availability port fails closed', async () => {
+  const f = await fixture();
+  const bare = kiroHarness(
+    f.probe.kernel(),
+    () => ({ permissionMode: 'skip', trustWorkspace: false }),
+    () => undefined,
+    () => undefined,
+  );
+  await expect(bare.start(f.spec, f.runner, emptyChildEnvironment())).rejects.toThrow('enable the MCP plugin');
+  expect(f.runner.starts).toBe(0);
+  await f.host.stop();
+});
+
+test('missing MCP refuses Kiro in the resume preflight before a live runner is released', async () => {
+  const f = await fixture({ noMcp: true });
+  const before = f.runner.starts;
+  const live = f.runner.adoptable(f.spec.ferret);
+  const answer = await f.probe.decide({
+    ferret: f.spec.ferret,
+    name: 'Fern',
+    role: 'lead',
+    harness: 'kiro',
+    folder: '/work',
+    login: 'key',
+    by: 'resume',
+  });
+  expect(await f.runner.alive(live, f.spec.ferret)).toBe(true);
+  expect(answer.allow).toBe(false);
+  expect(answer.reason).toContain('leave Simple mode');
+  expect(f.runner.starts).toBe(before);
+  await f.host.stop();
+});
+
+describe('Kiroâ€™s conversation is bound to the launch that made it, and only a proven session is ever read', () => {
+  const MESSAGES = readFileSync(new URL('../fixtures/session/messages.jsonl', import.meta.url), 'utf8');
+  const FOLDER = '/work/project';
+  type World = Awaited<ReturnType<typeof fixture>>;
+  const said = (text: string) =>
+    `${JSON.stringify({ id: `r-${text}`, timestamp: '2026-12-17T09:00:00.000Z', payload: { type: 'assistant', operationType: 'Say', content: text } })}\n`;
+  const info = (id: string, at: string, folder = FOLDER, named = id) =>
+    JSON.stringify({ id: named, createdAt: at, lastModifiedAt: at, workspacePaths: [folder] });
+  /** Plants one saved session, each file only when it is given: Kiro writes them one after another. */
+  const plant = (f: World, id: string, files: { session?: string; messages?: string }, hash = 'aaaaaaaaaaaaaaaa') => {
+    const at = `${f.spec.ferret}/kiro/sessions/${hash}/${id}`;
+    if (files.session !== undefined) f.host.putRoot('agent-homes', `${at}/session.json`, files.session);
+    if (files.messages !== undefined) f.host.putRoot('agent-homes', `${at}/messages.jsonl`, files.messages);
+  };
+  const texts = async (f: World) => (await f.harness.transcript.read(f.spec.ferret)).map(entry => entry.text);
+  const bindingText = (f: World) => f.host.rootText('agent-homes', `${f.spec.ferret}/launch.json`);
+
+  test('two new sessions saved one file at a time: the first one is waited for, then pinned, and a later chat never takes its place', async () => {
+    const f = await fixture({ noAcp: true });
+    await launched(f, 'start');
+    // The later chat is complete while the earlier one has not written its session.json yet: nothing is served.
+    plant(f, 'sess_later', { session: info('sess_later', '2026-12-17T09:30:00.000Z'), messages: said('later') });
+    plant(f, 'sess_first', { messages: said('first') });
+    expect(await texts(f)).toEqual([]);
+    // The earlier one completes: it is the pane's, whatever order the files arrived in.
+    plant(f, 'sess_first', { session: info('sess_first', '2026-12-17T09:00:00.000Z') });
+    expect(await texts(f)).toEqual(['first']);
+    expect(JSON.parse(bindingText(f) ?? 'null')).toMatchObject({
+      session: 'kiro/sessions/aaaaaaaaaaaaaaaa/sess_first',
+    });
+    // A third chat, even an older-looking one, cannot swap it out once it is pinned.
+    plant(f, 'sess_oldest', { session: info('sess_oldest', '2026-12-17T08:00:00.000Z'), messages: said('oldest') });
+    expect(await texts(f)).toEqual(['first']);
+    await f.host.stop();
+  });
+
+  test('a session saved for another folder, or whose own file names another id, is never the paneâ€™s', async () => {
+    const f = await fixture({ noAcp: true });
+    await launched(f, 'start');
+    plant(f, 'sess_elsewhere', {
+      session: info('sess_elsewhere', '2026-12-17T09:00:00.000Z', '/work/other'),
+      messages: said('elsewhere'),
+    });
+    plant(f, 'sess_folder', {
+      session: info('sess_folder', '2026-12-17T09:01:00.000Z', FOLDER, 'sess_renamed'),
+      messages: said('renamed'),
+    });
+    expect(await texts(f)).toEqual([]);
+    plant(f, 'sess_mine', {
+      session: info('sess_mine', '2026-12-17T09:02:00.000Z', `${FOLDER}/`),
+      messages: said('mine'),
+    });
+    expect(await texts(f)).toEqual(['mine']);
+    await f.host.stop();
+  });
+
+  test('an unrelated session whose file is refused as too large blocks neither a resume nor a new chat', async () => {
+    const f = await fixture({ noAcp: true });
+    plant(f, 'sess_target', { session: info('sess_target', '2026-12-17T08:00:00.000Z'), messages: said('target') });
+    plant(f, 'sess_huge', { session: 'x'.repeat(1024 * 1024 + 1), messages: said('huge') }, 'bbbbbbbbbbbbbbbb');
+    await launched(f, 'resume', 'sess_target');
+    expect(await texts(f)).toEqual(['target']);
+    const g = await fixture({ noAcp: true });
+    plant(g, 'sess_huge', { session: 'x'.repeat(1024 * 1024 + 1), messages: said('huge') }, 'bbbbbbbbbbbbbbbb');
+    await launched(g, 'start');
+    plant(g, 'sess_new', { session: info('sess_new', '2026-12-17T09:00:00.000Z'), messages: said('new') });
+    expect(await texts(g)).toEqual(['new']);
+    await f.host.stop();
+    await g.host.stop();
+  });
+
+  test('a resume names its own session: the unrelated half-written ones around it are never read', async () => {
+    const f = await fixture({ noAcp: true });
+    plant(f, 'sess_target', { session: info('sess_target', '2026-12-17T08:00:00.000Z'), messages: said('target') });
+    plant(f, 'sess_torn', { session: '{"id":' }, 'bbbbbbbbbbbbbbbb');
+    await launched(f, 'resume', 'target');
+    expect(await texts(f)).toEqual(['target']);
+    // A resumed session saved for another folder is not this launch's.
+    const g = await fixture({ noAcp: true });
+    plant(g, 'sess_target', {
+      session: info('sess_target', '2026-12-17T08:00:00.000Z', '/work/other'),
+      messages: said('x'),
+    });
+    await launched(g, 'resume', 'sess_target');
+    expect(await texts(g)).toEqual([]);
+    await f.host.stop();
+    await g.host.stop();
+  });
+
+  test('a start that fails leaves the history the ferret already had; the retry binds afresh', async () => {
+    const f = await fixture({ noAcp: true });
+    plant(f, 'sess_old', { session: info('sess_old', '2026-12-17T08:00:00.000Z'), messages: said('old') });
+    await launched(f, 'resume', 'sess_old');
+    expect(await texts(f)).toEqual(['old']);
+    const committed = bindingText(f);
+    // The relaunch is refused by the runner: nothing about the visible conversation moves.
+    const refusing = new FakeRunner();
+    refusing.start = async () => err('unavailable' as never);
+    expect((await f.harness.start(f.spec, refusing, emptyChildEnvironment())).ok).toBe(false);
+    const thrower = new FakeRunner();
+    thrower.start = async () => {
+      throw new Error('tmux died');
+    };
+    await expect(f.harness.start(f.spec, thrower, emptyChildEnvironment())).rejects.toThrow('tmux died');
+    expect(bindingText(f)).toBe(committed);
+    expect(await texts(f)).toEqual(['old']);
+    // The retry starts a new chat: the old one stays behind, and the new one is the pane's once it is saved.
+    await launched(f, 'start');
+    expect(await texts(f)).toEqual([]);
+    plant(f, 'sess_new', { session: info('sess_new', '2026-12-17T09:00:00.000Z'), messages: said('new') });
+    expect(await texts(f)).toEqual(['new']);
+    await f.host.stop();
+  });
+
+  test('a pinned session whose messages file is gone reads as empty, never as another chat', async () => {
+    const f = await fixture({ noAcp: true });
+    await launched(f, 'start');
+    plant(f, 'sess_a', { session: info('sess_a', '2026-12-17T09:00:00.000Z') });
+    expect(await texts(f)).toEqual([]);
+    plant(f, 'sess_b', { session: info('sess_b', '2026-12-17T09:10:00.000Z'), messages: said('b') });
+    expect(await texts(f)).toEqual([]);
+    plant(f, 'sess_a', { messages: MESSAGES });
+    expect((await texts(f)).length).toBeGreaterThan(0);
+    await f.host.stop();
+  });
+
+  test('which route a ferret reads follows its record: no pane launch is the ACP record, a committed one is Kiroâ€™s own file', async () => {
+    const f = await fixture({ route: 'acp' });
+    // An ACP ferret: the runner's own record, its draft and its usage.
+    expect((await f.harness.transcript.read(f.spec.ferret)).map(entry => entry.text)).toEqual(['say ok', 'ok']);
+    expect(await f.harness.replyDraft?.(f.spec.ferret)).toEqual({ id: 'f1:1', text: 'wri' });
+    expect(await f.harness.usage.turns(f.spec.ferret)).toHaveLength(1);
+    // The same ferret id, now with a pane launch committed: Kiro's own conversation, no draft, no usage.
+    const pane = await fixture({ route: 'tmux' });
+    await launched(pane, 'start');
+    plant(pane, 'sess_a', { session: info('sess_a', '2026-12-17T09:00:00.000Z'), messages: said('from the pane') });
+    expect(await texts(pane)).toEqual(['from the pane']);
+    expect(await pane.harness.transcript.find(pane.spec.ferret, 'r-from the pane')).toMatchObject({
+      role: 'assistant',
+    });
+    expect(await pane.harness.replyDraft?.(pane.spec.ferret)).toBeUndefined();
+    expect(await pane.harness.usage.turns(pane.spec.ferret)).toEqual([]);
+    for await (const entry of pane.harness.transcript.follow(pane.spec.ferret, AbortSignal.abort()))
+      throw new Error(entry.id);
+    await f.host.stop();
+    await pane.host.stop();
+  });
+
+  test('a launch moves sessions saved under the old home layout into the new one, once, and never over a session already there', async () => {
+    const f = await fixture();
+    const ferret = f.spec.ferret;
+    const old = (id: string, text: string, base = 'home/.kiro') => {
+      f.host.putRoot(
+        'agent-homes',
+        `${ferret}/${base === '.' ? '' : `${base}/`}sessions/aaaaaaaaaaaaaaaa/${id}/session.json`,
+        info(id, '2026-12-17T08:00:00.000Z'),
+      );
+      f.host.putRoot(
+        'agent-homes',
+        `${ferret}/${base === '.' ? '' : `${base}/`}sessions/aaaaaaaaaaaaaaaa/${id}/messages.jsonl`,
+        said(text),
+      );
+    };
+    old('sess_recorded', 'from the fallback home');
+    old('sess_honoured', 'from the ferret folder', '.');
+    // The prompt history is a file, not a conversation; a name Kiro would never use is not carried.
+    f.host.putRoot('agent-homes', `${ferret}/home/.kiro/sessions/cli/sess_a.history`, 'x');
+    f.host.putRoot('agent-homes', `${ferret}/home/.kiro/sessions/not a name/sess_x/session.json`, '{}');
+    f.host.putRoot('agent-homes', `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/loose.txt`, 'x');
+    f.host.putRoot('agent-homes', `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/not a name/x.txt`, 'x');
+    // One was already carried (and changed since): it is never overwritten.
+    f.host.putRoot(
+      'agent-homes',
+      `${ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_recorded/messages.jsonl`,
+      said('newer'),
+    );
+    f.host.putRoot(
+      'agent-homes',
+      `${ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/sess_recorded/session.json`,
+      info('sess_recorded', '2026-12-17T08:00:00.000Z'),
+    );
+    await launched(f, 'start');
+    const at = (id: string, file: string) =>
+      f.host.rootText('agent-homes', `${ferret}/kiro/sessions/aaaaaaaaaaaaaaaa/${id}/${file}`);
+    expect(at('sess_recorded', 'messages.jsonl')).toContain('newer');
+    expect(at('sess_honoured', 'messages.jsonl')).toContain('from the ferret folder');
+    expect(f.host.rootText('agent-homes', `${ferret}/kiro/sessions/cli/sess_a.history`)).toBeUndefined();
+    // A second launch changes nothing, and the old folder is left where it was.
+    await launched(f, 'start');
+    expect(at('sess_honoured', 'messages.jsonl')).toContain('from the ferret folder');
+    expect(
+      f.host.rootText('agent-homes', `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/sess_recorded/messages.jsonl`),
+    ).toContain('fallback');
+    await f.host.stop();
+  });
+
+  test('a recorded session resumes after the layout moved: it is found in the new home and no fresh chat replaces it', async () => {
+    const f = await fixture({ noAcp: true });
+    const ferret = f.spec.ferret;
+    f.host.putRoot(
+      'agent-homes',
+      `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/sess_kept/session.json`,
+      info('sess_kept', '2026-12-17T08:00:00.000Z'),
+    );
+    f.host.putRoot(
+      'agent-homes',
+      `${ferret}/home/.kiro/sessions/aaaaaaaaaaaaaaaa/sess_kept/messages.jsonl`,
+      said('kept'),
+    );
+    await launched(f, 'resume', 'sess_kept');
+    expect(await texts(f)).toEqual(['kept']);
+    await f.host.stop();
+  });
+});
+
+describe('the machine sign-in keeps both gates and both routes', () => {
+  const ask = {
+    ferret: sampleLaunchSpec().ferret,
+    name: 'Fern',
+    role: 'lead',
+    harness: 'kiro',
+    folder: '/work',
+    by: 'owner',
+  } as const;
+  const whoami = (f: Awaited<ReturnType<typeof fixture>>) => f.calls.filter(call => call.args[0] === 'whoami');
+
+  test('without the MCP half a host start is refused first, before kiro-cli is asked anything, and nothing runs on either route', async () => {
+    for (const route of ['acp', 'tmux'] as const) {
+      const f = await fixture({ signIn: 'host', route, noMcp: true });
+      const answer = await f.probe.decide(ask);
+      expect(answer.allow).toBe(false);
+      expect(answer.reason).toContain('leave Simple mode');
+      expect(whoami(f)).toEqual([]);
+      await expect(f.harness.start(f.spec, f.runner, emptyChildEnvironment())).rejects.toThrow('enable the MCP plugin');
+      await expect(f.harness.resume(f.spec, f.runner, emptyChildEnvironment(), 'sess_a')).rejects.toThrow(
+        'enable the MCP plugin',
+      );
+      expect(f.runner.starts).toBe(0);
+      expect(whoami(f)).toEqual([]);
+      await f.host.stop();
+    }
+  });
+
+  test('over ACP the machine sign-in runs `kiro-cli acp` with the host data folder, and a sign-in that ended refuses the launch', async () => {
+    const f = await fixture({ signIn: 'host', route: 'acp' });
+    const { run } = await launched(f, 'start');
+    expect(run.command.at(-1)).toBe('acp');
+    expect(run.command).toContain('XDG_DATA_HOME=/home/owner/.local/share');
+    expect(run.command.some(part => part.startsWith('KIRO_HOME=') && part.endsWith('/kiro'))).toBe(true);
+    expect(run.command.join(' ')).not.toContain('KIRO_API_KEY');
+    expect(whoami(f)).toHaveLength(1);
+    const out = await fixture({ signIn: 'host', route: 'acp', whoami: 'signed-out' });
+    await expect(out.harness.start(out.spec, out.runner, emptyChildEnvironment())).rejects.toThrow(
+      'not signed in on this machine',
+    );
+    expect(out.runner.starts).toBe(0);
+    await f.host.stop();
+    await out.host.stop();
+  });
+
+  test('over the pane a host start and resume both bind the transcript once the runner started, and use the host data folder', async () => {
+    const f = await fixture({ signIn: 'host', noAcp: true });
+    const started = await launched(f, 'start');
+    const resumed = await launched(f, 'resume', 'sess_a');
+    for (const { run } of [started, resumed]) {
+      expect(run.command).toContain('XDG_DATA_HOME=/home/owner/.local/share');
+      expect(run.command).toContain('--trust-all-tools');
+    }
+    expect(JSON.parse(f.host.rootText('agent-homes', `${f.spec.ferret}/launch.json`) ?? 'null')).toMatchObject({
+      resume: 'sess_a',
+      folder: '/work/project',
+    });
     await f.host.stop();
   });
 });

@@ -4,7 +4,7 @@
  * half-written), redaction masks what the transcript shows, and every refusal is empty or a plain sentence, never a guess.
  */
 import { afterEach, describe, expect, test } from 'bun:test';
-import { chmod, mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FerretId, KernelPorts } from '@ferretry/kernel/contract';
@@ -21,8 +21,9 @@ const reply = (id: string, text: string): string =>
   `${JSON.stringify({ id, timestamp: '2026-12-17T09:00:00.000Z', payload: { type: 'assistant', operationType: 'Say', content: text } })}\n`;
 const prompt = (id: string, text: string): string =>
   `${JSON.stringify({ id, timestamp: '2026-12-17T08:59:00.000Z', payload: { type: 'user', content: text } })}\n`;
-const sessionJson = (id: string, at: string): string =>
-  JSON.stringify({ id, createdAt: at, lastModifiedAt: at, title: 'T' });
+const FOLDER = '/work/project';
+const sessionJson = (id: string, at: string, folder = FOLDER, named = id): string =>
+  JSON.stringify({ id: named, createdAt: at, lastModifiedAt: at, title: 'T', workspacePaths: [folder] });
 
 const worlds: string[] = [];
 afterEach(async () => {
@@ -75,6 +76,10 @@ async function world(options: WorldOptions = {}) {
   return { store, home, homeOf, sessionDir, plant };
 }
 
+/** A launch of `ferret` in the work folder: what the harness does once its runner has started. */
+const bind = async (w: Awaited<ReturnType<typeof world>>, ferret: FerretId, resume?: string) =>
+  await w.store.commit(ferret, await w.store.prepare(ferret, FOLDER, resume));
+
 const texts = async (w: Awaited<ReturnType<typeof world>>, ferret: FerretId) =>
   (await w.store.transcript.read(ferret)).map(entry => entry.text);
 
@@ -89,7 +94,7 @@ describe('the transcript is the launch’s own session in the ferret’s own hom
   test('a fresh launch passes over what was saved before it and reads the first session saved since', async () => {
     const w = await world();
     await w.plant('f1', 'sess_previous', '2026-12-17T08:00:00.000Z', reply('p', 'previous'));
-    await w.store.bind(f1);
+    await bind(w, f1);
     expect(await texts(w, f1)).toEqual([]);
     await w.plant('f1', 'sess_second', '2026-12-17T09:40:00.000Z', reply('s', 'second'), 'bbbbbbbbbbbbbbbb');
     await w.plant('f1', 'sess_first', '2026-12-17T09:30:00.000Z', reply('f', 'first'), 'cccccccccccccccc');
@@ -105,7 +110,7 @@ describe('the transcript is the launch’s own session in the ferret’s own hom
     await mkdir(previous, { recursive: true });
     await writeFile(join(previous, 'session.json'), sessionJson('sess_previous', '2026-12-17T08:00:00.000Z'));
     await mkdir(w.sessionDir('f1', 'sess_empty'), { recursive: true });
-    await w.store.bind(f1);
+    await bind(w, f1);
     await writeFile(join(previous, 'messages.jsonl'), reply('p', 'previous reply'));
     await writeFile(
       join(w.sessionDir('f1', 'sess_empty'), 'session.json'),
@@ -122,18 +127,25 @@ describe('the transcript is the launch’s own session in the ferret’s own hom
     const w = await world();
     await w.plant('f1', 'sess_older', '2026-12-17T08:00:00.000Z', reply('o', 'older'), 'aaaaaaaaaaaaaaaa');
     await w.plant('f1', 'sess_newer', '2026-12-17T09:30:00.000Z', reply('n', 'newer'), 'bbbbbbbbbbbbbbbb');
-    await w.store.bind(f1, 'sess_older');
+    await bind(w, f1, 'sess_older');
     expect(await texts(w, f1)).toEqual(['older']);
-    await w.store.bind(f1, 'newer');
+    await bind(w, f1, 'newer');
     expect(await texts(w, f1)).toEqual(['newer']);
-    await w.store.bind(f1, 'sess_missing');
+    await bind(w, f1, 'sess_missing');
     expect(await texts(w, f1)).toEqual([]);
   });
 
   test('a launch record this reader did not write is unknown, never a guess', async () => {
     const w = await world();
     await w.plant('f1', 'sess_a', '2026-12-17T08:00:00.000Z', reply('a', 'a'));
-    for (const bad of ['not json', '{"known":"x"}', '{"resume":"has space","known":[]}', '[]']) {
+    for (const bad of [
+      'not json',
+      '{"known":"x"}',
+      '{"resume":"has space","known":[]}',
+      '[]',
+      '{"known":[]}',
+      '{"folder":"/work/project","known":[],"session":"../escape"}',
+    ]) {
       await writeFile(join(w.homeOf('f1'), 'launch.json'), bad);
       expect(await texts(w, f1)).toEqual([]);
     }
@@ -141,7 +153,7 @@ describe('the transcript is the launch’s own session in the ferret’s own hom
 
   test('a history file, an unreadable session, a lone session.json and stray files are passed over', async () => {
     const w = await world();
-    await w.store.bind(f1);
+    await bind(w, f1);
     const sessions = join(w.homeOf('f1'), 'kiro/sessions');
     await mkdir(join(sessions, 'cli'), { recursive: true });
     await writeFile(join(sessions, 'cli', 'sess_a.history'), 'reply with ok\n');
@@ -162,13 +174,70 @@ describe('the transcript is the launch’s own session in the ferret’s own hom
 
   test('another ferret’s conversation is never reached; an unplain ferret id reads nothing and cannot bind', async () => {
     const w = await world();
-    await w.store.bind(f1);
+    await bind(w, f1);
     await w.plant('f2', 'sess_other', '2026-12-17T09:00:00.000Z', reply('o', 'other'));
     expect(await texts(w, f1)).toEqual([]);
-    await w.store.bind(f2);
+    await bind(w, f2);
     expect(await texts(w, f1)).toEqual([]);
     expect(await w.store.transcript.read('../f2' as FerretId)).toEqual([]);
-    await expect(w.store.bind('../f2' as FerretId)).rejects.toThrow('The Kiro session could not be placed');
+    await expect(bind(w, '../f2' as FerretId)).rejects.toThrow('The Kiro session could not be placed');
+  });
+
+  test('only a session proven to be this launch’s is read: its folder and its own id must match, and an earlier unfinished chat is waited for', async () => {
+    const w = await world();
+    await bind(w, f1);
+    await w.plant('f1', 'sess_other_folder', '2026-12-17T09:00:00.000Z', reply('o', 'elsewhere'));
+    await writeFile(
+      join(w.sessionDir('f1', 'sess_other_folder'), 'session.json'),
+      sessionJson('sess_other_folder', '2026-12-17T09:00:00.000Z', '/work/other'),
+    );
+    await w.plant('f1', 'sess_renamed', '2026-12-17T09:01:00.000Z', reply('r', 'renamed'));
+    await writeFile(
+      join(w.sessionDir('f1', 'sess_renamed'), 'session.json'),
+      sessionJson('sess_renamed', '2026-12-17T09:01:00.000Z', FOLDER, 'sess_someone_else'),
+    );
+    expect(await texts(w, f1)).toEqual([]);
+    // Two new chats, written one file at a time: the later one is complete first and is NOT served.
+    await w.plant('f1', 'sess_later', '2026-12-17T09:30:00.000Z', reply('l', 'later'), 'bbbbbbbbbbbbbbbb');
+    await mkdir(w.sessionDir('f1', 'sess_first', 'cccccccccccccccc'), { recursive: true });
+    await writeFile(join(w.sessionDir('f1', 'sess_first', 'cccccccccccccccc'), 'messages.jsonl'), reply('f', 'first'));
+    expect(await texts(w, f1)).toEqual([]);
+    await writeFile(
+      join(w.sessionDir('f1', 'sess_first', 'cccccccccccccccc'), 'session.json'),
+      sessionJson('sess_first', '2026-12-17T09:10:00.000Z'),
+    );
+    expect(await texts(w, f1)).toEqual(['first']);
+    // Pinned: a chat that now looks earlier cannot take its place, and the pin is what the binding file says.
+    await w.plant('f1', 'sess_even_earlier', '2026-12-17T08:00:00.000Z', reply('e', 'earlier'), 'dddddddddddddddd');
+    expect(await texts(w, f1)).toEqual(['first']);
+    expect(await w.store.bound(f1)).toBe(true);
+    expect(await w.store.bound(f2)).toBe(false);
+  });
+
+  test('a session.json over the cap is refused for that session alone: a resume and a new chat still find theirs', async () => {
+    const w = await world();
+    await w.plant('f1', 'sess_target', '2026-12-17T08:00:00.000Z', reply('t', 'target'));
+    await w.plant('f1', 'sess_huge', '2026-12-17T08:30:00.000Z', reply('h', 'huge'), 'bbbbbbbbbbbbbbbb');
+    await writeFile(
+      join(w.sessionDir('f1', 'sess_huge', 'bbbbbbbbbbbbbbbb'), 'session.json'),
+      'x'.repeat(1024 * 1024 + 1),
+    );
+    await bind(w, f1, 'sess_target');
+    expect(await texts(w, f1)).toEqual(['target']);
+    await bind(w, f1);
+    await w.plant('f1', 'sess_new', '2026-12-17T09:30:00.000Z', reply('n', 'new'), 'cccccccccccccccc');
+    expect(await texts(w, f1)).toEqual(['new']);
+  });
+
+  test('preparing a launch writes nothing: the binding the ferret has stays until a started launch commits', async () => {
+    const w = await world();
+    await w.plant('f1', 'sess_old', '2026-12-17T08:00:00.000Z', reply('o', 'old'));
+    await bind(w, f1, 'sess_old');
+    expect(await texts(w, f1)).toEqual(['old']);
+    const before = await readFile(join(w.homeOf('f1'), 'launch.json'), 'utf8');
+    await w.store.prepare(f1, FOLDER);
+    expect(await readFile(join(w.homeOf('f1'), 'launch.json'), 'utf8')).toBe(before);
+    expect(await texts(w, f1)).toEqual(['old']);
   });
 
   test('a launch is refused with a plain sentence when the fence cannot place the record', async () => {
@@ -181,7 +250,7 @@ describe('the transcript is the launch’s own session in the ferret’s own hom
         },
       }),
     });
-    await expect(w.store.bind(f1)).rejects.toThrow('The Kiro session could not be placed');
+    await expect(bind(w, f1)).rejects.toThrow('The Kiro session could not be placed');
   });
 });
 
@@ -189,7 +258,7 @@ describe('what the transcript shows', () => {
   test('entries come back newest last, can be paged and found by id, and a planted secret is masked (sliced scan too)', async () => {
     for (const sliced of [false, true]) {
       const w = await world({ sliced });
-      await w.store.bind(f1);
+      await bind(w, f1);
       await w.plant(
         'f1',
         'sess_a',
@@ -223,7 +292,7 @@ describe('what the transcript shows', () => {
         else controller.abort();
       },
     });
-    await w.store.bind(f1);
+    await bind(w, f1);
     const seen: string[] = [];
     for await (const entry of w.store.transcript.follow(f1, controller.signal)) seen.push(entry.text ?? '');
     expect(seen).toEqual(['one', 'two']);
@@ -235,7 +304,7 @@ describe('what the transcript shows', () => {
         throw new Error('clock broke');
       },
     });
-    await failing.store.bind(f1);
+    await bind(failing, f1);
     await expect(
       (async () => {
         for await (const _ of failing.store.transcript.follow(f1, new AbortController().signal)) void _;
@@ -249,7 +318,7 @@ describe('what the transcript shows', () => {
         throw new Error('woken by the stop');
       },
     });
-    await stopped.store.bind(f1);
+    await bind(stopped, f1);
     for await (const _ of stopped.store.transcript.follow(f1, controller.signal)) void _;
   });
 
@@ -260,7 +329,7 @@ describe('what the transcript shows', () => {
     for await (const _ of before.store.transcript.follow(f1, early.signal)) void _;
 
     const w = await world();
-    await w.store.bind(f1);
+    await bind(w, f1);
     await w.plant('f1', 'sess_a', '2026-12-17T09:00:00.000Z', prompt('u1', 'one') + reply('a1', 'two'));
     const controller = new AbortController();
     const seen: string[] = [];

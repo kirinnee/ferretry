@@ -1,10 +1,12 @@
+import { optionalElement, requiredElement, requiredTarget } from './act-target.ts';
+import type { BrowserIdleTimer, Running, Viewer } from './runtime-state.ts';
 import { openerGroup, sameOriginOrUnplaced } from './opener-group.ts';
 import { PageLifetime } from './lifetime.ts';
 import { loginEvidenceSource, recogniseLogin } from '../challenges/recognise.ts';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
 import { pageOf, PageObservations } from './observations.ts';
 import { mergeTotals, type NavigationEvidence, type NavigationTotals } from '../target/lib/navigation-evidence.ts';
-import { type Instant, instantFromEpochMs } from '@ferretry/std';
+import { instantFromEpochMs } from '@ferretry/std';
 import {
   BROWSER_MAX_MACHINE_PAGES,
   BROWSER_MAX_PAGES,
@@ -28,13 +30,7 @@ import {
   type BrowserPageLifecycleReply,
   type BrowserPageLifecycleRequest,
 } from '../../contract/wire/page-lifecycle.ts';
-import {
-  type BrowserElementTarget,
-  type BrowserTarget,
-  type BrowserTargetFields,
-  browserReadModeOf,
-  browserTargetOf,
-} from '../../contract/wire/target.ts';
+import { type BrowserElementTarget, browserReadModeOf } from '../../contract/wire/target.ts';
 import type { SurfaceOpener } from '../../contract/wire/surface.ts';
 import type { BrowserAutomation, BrowserPageActed } from './automation.ts';
 import type { BrowserCopyPort } from './copy-contracts.ts';
@@ -71,11 +67,6 @@ export interface BrowserPageQuota {
   machine(): number;
 }
 
-/** A timer the composition root owns. */
-interface BrowserIdleTimer {
-  cancel(): void;
-}
-
 /**
  * When the agent browser stops on its own: after this long with nobody watching any page and nobody
  * acting on one. A forgotten browser would otherwise hold the agent profile for ever.
@@ -96,6 +87,8 @@ export interface BrowserGuardPage {
   login?(names: readonly string[]): Promise<BrowserLoginFacts | undefined>;
   /** The host the page is on now, read from the live page inside its queue; `undefined` when it can't be read. */
   host?(): Promise<string | undefined>;
+  /** The top-level origin the page is on now, read from the live page inside its queue; `undefined` when it can't be read. */
+  origin?(): Promise<string | undefined>;
   /** The host of the page AND of every frame in it (`undefined` when any cannot be told), read inside its queue. */
   hosts?(): Promise<readonly (string | undefined)[] | undefined>;
   /** What a read of the page and its frames could show now (visible text, accessibility tree, markup), read inside its queue; `undefined` when it can't be read. */
@@ -184,7 +177,7 @@ export interface BrowserPageClosed {
 
 /** The ferrets the browser serves: whether one exists, and the spoken name a page is grouped under (Ferrets' own). */
 export interface BrowserSessionDirectory {
-  get(sessionId: string): Promise<{ readonly name?: string } | undefined>;
+  get(sessionId: string): Promise<{ readonly name?: string; readonly secureBrowser?: boolean } | undefined>;
 }
 
 /** What can be done to ONE named page: the agent tools' browser verbs. */
@@ -363,49 +356,8 @@ export interface BrowserSubsystem {
   closePage(sessionId: string, key: string, guard?: BrowserActGuard): Promise<void>;
   /** A session ended: every page it owns closes, and every incognito context it held is discarded. */
   releaseSession(sessionId: string, guard?: BrowserPageGuard): Promise<void>;
-  closeAll(): Promise<void>;
-}
-
-/**
- * One live display, and with it the screen's whole selection: the page it shows is `pageId`, moved only together with
- * the screencast (`view`), so the page typed into is always the page being shown. It exists exactly as long as its
- * attachment — nothing of it outlives a detach.
- */
-interface Viewer {
-  readonly sessionId: string;
-  /** Minted by the daemon on attach; the only handle a call has on this screen. */
-  readonly id: string;
-  /** Whose stream it is (the authenticated credential or device): the only caller that may name `id`. */
-  readonly caller: string;
-  pageId: string;
-  readonly frame: (frame: BrowserScreencastFrame) => void;
-  readonly terminal: (signal: ViewerTerminalSignal) => void;
-}
-
-/** The machine's agent browser while it runs. Pages are in memory: they do not outlive it. */
-interface Running {
-  readonly driver: BrowserAutomation;
-  readonly startedAt: Instant;
-  /** The last page list the browser reported, every session's pages together. */
-  snapshot: BrowserPageSnapshot;
-  /** All pages not seen go, with observation generations: an act's answer can carry an older list. */
-  readonly seen: PageObservations;
-  readonly lifetimes: Map<string, PageLifetime>;
-  /** Worker page serials never repeat within a run: a late snapshot must not resurrect a closed page. */
-  readonly closedPages: Set<string>;
-  closed: boolean;
-  readonly viewers: Set<Viewer>;
-  /** Page id → the session it belongs to. A popup belongs to its opener's session. */
-  readonly owners: Map<string, string>;
-  /** Page id → human name. */
-  readonly names: Map<string, string>;
-  /** Page id → who opened it by name. */
-  readonly openers: Map<string, SurfaceOpener>;
-  /** Session id → the page that session's own view shows (a call that names no screen): where its toolbar goes. */
-  readonly viewed: Map<string, string>;
-  /** Page id → viewport. */
-  readonly viewports: Map<string, BrowserViewport>;
-  idle?: BrowserIdleTimer;
+  /** Closes the browser. `sentence` is what the pages watching it are told (a short reason); absent, "browser stopped". */
+  closeAll(sentence?: string): Promise<void>;
 }
 
 /** One identity's Chrome, shared by sessions over a dedicated agent profile. Each session owns its pages;
@@ -422,6 +374,8 @@ export class BrowserSessionService implements BrowserSubsystem {
   private readonly serial = new Map<string, Promise<void>>();
   /** Session id → the agent's spoken name (its first name, else its task title), as last read. */
   private readonly sessionNames = new Map<string, string>();
+  /** Sessions started in secure browser mode, as Ferrets last said: every page they open is a throwaway one. */
+  private readonly secure = new Set<string>();
 
   constructor(
     private readonly sessions: BrowserSessionDirectory,
@@ -444,6 +398,12 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   ownsId(sessionId: string, key: string): boolean {
     return this.run !== undefined && this.owned(this.run, sessionId).some(page => page.id === key);
+  }
+
+  /** The machine-local profile only when this held page is positively known to use its shared context. */
+  async profileOf(sessionId: string, key: string): Promise<string | undefined> {
+    const page = this.run === undefined || this.run.closed ? undefined : this.page(this.run, sessionId, key);
+    return page?.incognito === false ? this.identity : undefined;
   }
 
   /** How many pages this session has open in this identity's browser, as last reported. */
@@ -493,8 +453,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       // A page still being opened has no owner until Chrome answers, so it is counted from the moment its session asked
       // (`opening`), not from when it lands: stopping here would close Chrome under it.
       const left = this.run;
-      if (left !== undefined && this.opening === 0 && left.viewers.size === 0 && this.sessionPages(left) === 0)
-        await this.stop();
+      if (left !== undefined && left.viewers.size === 0) await this.stopIfEmpty(left);
       return { status: await this.status(sessionId) };
     }
     if (action.action === 'start' || action.action === 'open' || action.action === 'new-page') {
@@ -529,6 +488,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         );
       } finally {
         this.opening -= 1;
+        if (this.run !== undefined) await this.stopIfEmpty(this.run);
       }
     }
     const run = this.requireRunning();
@@ -583,6 +543,7 @@ export class BrowserSessionService implements BrowserSubsystem {
       return this.named(run, opened.actedPageId);
     } finally {
       this.opening -= 1;
+      if (this.run !== undefined) await this.stopIfEmpty(this.run);
     }
   }
 
@@ -854,8 +815,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     };
   }
 
-  async closeAll(): Promise<void> {
-    await this.stop();
+  async closeAll(sentence?: string): Promise<void> {
+    await this.stop(sentence);
   }
 
   async clearClipboard(): Promise<boolean> {
@@ -886,6 +847,7 @@ export class BrowserSessionService implements BrowserSubsystem {
         if (run === undefined || run.closed || run.driver !== driver) return;
         const page = run.seen.get(pageId);
         if (page !== undefined) this.release(run, this.ownerOf(run, page), pageId);
+        void this.reconcileClose(run, pageId).catch(() => undefined);
       });
       const initial = pageOf(await driver.location());
       const snapshot = { ...initial, pages: initial.pages.filter(page => !closedPages.has(page.id)) };
@@ -897,8 +859,10 @@ export class BrowserSessionService implements BrowserSubsystem {
         lifetimes: new Map(snapshot.pages.map(page => [page.id, new PageLifetime()])),
         closedPages,
         closed: false,
+        closingPages: 0,
         viewers: new Set(),
         owners: new Map(),
+        closedOwners: new Map(),
         names: new Map(),
         openers: new Map(),
         viewed: new Map(),
@@ -941,7 +905,13 @@ export class BrowserSessionService implements BrowserSubsystem {
         );
       const opened = await run.driver.newPage({
         ...(options.url === undefined ? {} : { url: options.url }),
-        ...(options.incognito === true ? { incognito: true } : {}),
+        // A secure ferret's pages share ONE throwaway context, kept until its last page closes; an explicit incognito page
+        // of an ordinary ferret still gets its own, closed with its last page.
+        ...(this.secure.has(sessionId)
+          ? { incognito: true, secureContext: sessionId }
+          : options.incognito === true
+            ? { incognito: true }
+            : {}),
       });
       run.owners.set(opened.actedPageId, sessionId);
       this.observe(run, pageOf(opened));
@@ -952,13 +922,50 @@ export class BrowserSessionService implements BrowserSubsystem {
   }
 
   private async closeIn(run: Running, sessionId: string, pageId: string): Promise<void> {
-    const before = run.seen.generation;
-    const result = await run.driver.closePage(pageId);
-    // A successful daemon close confirms this id ended even when its answer carries an older page list.
-    run.closedPages.add(pageId);
-    if (run.seen.has(pageId) || run.owners.has(pageId)) this.release(run, sessionId, pageId);
-    this.observe(run, pageOf(result), before);
-    this.touch(run);
+    // Native close events precede the request's reply. Keep the worker until all close replies arrive,
+    // without queueing a person's Close behind an agent act it may need to unstick (e.g. a dialog).
+    run.closingPages += 1;
+    let reconciled = false;
+    try {
+      const result = await run.driver.closePage(pageId);
+      // A successful daemon close confirms this id ended even when its answer carries an older page list.
+      run.closedPages.add(pageId);
+      this.observe(run, pageOf(result));
+      // Keep the opener's ownership until a live list has attributed any newly reported popup.
+      await this.refresh(run);
+      reconciled = true;
+      if (run.seen.has(pageId) || run.owners.has(pageId)) this.release(run, sessionId, pageId);
+      this.touch(run);
+    } finally {
+      run.closingPages -= 1;
+      if (reconciled) await this.stopIfEmpty(run);
+    }
+  }
+
+  /** Native closes can precede the first list containing a popup. Reconcile before forgetting its opener. */
+  private async reconcileClose(run: Running, pageId: string): Promise<void> {
+    run.closingPages += 1;
+    try {
+      await this.refresh(run);
+      const page = run.seen.get(pageId);
+      if (page !== undefined) this.release(run, this.ownerOf(run, page), pageId);
+    } catch {
+      // An unreadable list cannot prove the profile is empty; a later refresh can reconcile its pages.
+      return;
+    } finally {
+      run.closingPages -= 1;
+    }
+    await this.stopIfEmpty(run);
+  }
+
+  /** The disk lease is still owned by Chrome; its existing teardown releases it only after both children die. */
+  private async stopIfEmpty(run: Running): Promise<void> {
+    const empty = (): boolean =>
+      this.run === run && !run.closed && this.opening === 0 && run.closingPages === 0 && this.sessionPages(run) === 0;
+    if (!empty()) return;
+    // Stop can follow a failed close observation. Only a fresh list can prove there are no late popups.
+    await this.refresh(run);
+    if (empty()) await this.stop();
   }
 
   /** Capture ordering BEFORE the asynchronous list, whose enrichment can finish after a different page's act. */
@@ -985,6 +992,7 @@ export class BrowserSessionService implements BrowserSubsystem {
 
   /** A page ended, however it ended: its records, its viewers, and who watches for a close all hear of it. */
   private release(run: Running, sessionId: string | undefined, pageId: string, confirmed = true): void {
+    if (sessionId !== undefined) run.closedOwners.set(pageId, sessionId);
     // A live popup is its opener's only by lineage; with the opener gone nothing resolves its session, so a stop or a
     // crash would skip it and leave its takeover standing. It keeps its session's ownership on itself before the
     // opener's records go.
@@ -1147,21 +1155,21 @@ export class BrowserSessionService implements BrowserSubsystem {
     }
   }
 
-  private async stop(): Promise<void> {
-    this.stopping ??= this.teardown().finally(() => {
+  private async stop(sentence?: string): Promise<void> {
+    this.stopping ??= this.teardown(sentence).finally(() => {
       this.stopping = undefined;
     });
     await this.stopping;
   }
 
-  private async teardown(): Promise<void> {
+  private async teardown(sentence = 'browser stopped'): Promise<void> {
     await this.starting?.catch(() => undefined);
     const run = this.run;
     if (run === undefined) return;
     run.closed = true;
     this.toldAll(run);
     run.idle?.cancel();
-    for (const viewer of run.viewers) viewer.terminal({ code: 1000, reason: 'browser stopped' });
+    for (const viewer of run.viewers) viewer.terminal({ code: 1000, reason: sentence });
     run.viewers.clear();
     await run.driver.close().catch(() => undefined);
     if (this.run === run) this.run = undefined;
@@ -1182,17 +1190,18 @@ export class BrowserSessionService implements BrowserSubsystem {
     const own = run.owners.get(page.id);
     if (own !== undefined || page.openerId === undefined || depth > 8) return own;
     const opener = run.seen.get(page.openerId);
-    return opener === undefined ? undefined : this.ownerOf(run, opener, depth + 1);
+    return opener === undefined ? run.closedOwners.get(page.openerId) : this.ownerOf(run, opener, depth + 1);
   }
 
   /** Pages that belong to some session (popups included) — what the machine cap counts. */
   private sessionPages(run: Running): number {
-    return run.snapshot.pages.filter(page => this.ownerOf(run, page) !== undefined).length;
+    return run.snapshot.pages.filter(page => !run.closedPages.has(page.id) && this.ownerOf(run, page) !== undefined)
+      .length;
   }
 
   /** This session's pages, among the pages the browser reported last. */
   private owned(run: Running, sessionId: string): BrowserPageSummary[] {
-    return run.snapshot.pages.filter(page => this.ownerOf(run, page) === sessionId);
+    return run.snapshot.pages.filter(page => !run.closedPages.has(page.id) && this.ownerOf(run, page) === sessionId);
   }
 
   /** This session's page with this name or id — never another session's. */
@@ -1297,6 +1306,11 @@ export class BrowserSessionService implements BrowserSubsystem {
         await run.driver
           .inputDocument(pageId)
           .then(found => found.host)
+          .catch(() => undefined),
+      origin: async () =>
+        await run.driver
+          .inputDocument(pageId)
+          .then(found => found.origin)
           .catch(() => undefined),
       hosts: async () =>
         await run.driver
@@ -1429,6 +1443,8 @@ export class BrowserSessionService implements BrowserSubsystem {
     if (session === undefined) throw new BrowserSessionError('not_found', 'the session does not exist');
     const name = session.name;
     if (typeof name === 'string' && name !== '') this.sessionNames.set(sessionId, name);
+    if (session.secureBrowser === true) this.secure.add(sessionId);
+    else this.secure.delete(sessionId);
   }
 
   /** Work on one page runs in order; work on different pages runs side by side. `''` is the browser. */
@@ -1463,26 +1479,4 @@ function withoutDialog<T extends BrowserPageActionSnapshot>(result: T): T {
 export function pendingDialogOf(result: unknown): BrowserDialogInfo | undefined {
   const dialog = BrowserDialogInfoSchema.safeParse((result as { dialog?: unknown } | undefined)?.dialog);
   return dialog.success ? dialog.data : undefined;
-}
-
-/**
- * The target an act names. The action schema already holds every act to its target rule, so a missing
- * or wrong-kind target here is a defect in whoever built the action, not a caller's mistake.
- */
-function requiredTarget(fields: BrowserTargetFields): BrowserTarget {
-  const target = browserTargetOf(fields);
-  if (target === undefined) throw new Error('a browser act was built without its target');
-  return target;
-}
-
-function requiredElement(fields: BrowserTargetFields): BrowserElementTarget {
-  const target = optionalElement(fields);
-  if (target === undefined) throw new Error('a browser act was built without its target');
-  return target;
-}
-
-function optionalElement(fields: BrowserTargetFields): BrowserElementTarget | undefined {
-  const target = browserTargetOf(fields);
-  if (target?.kind === 'point') throw new Error('a browser act that takes an element was built with a point');
-  return target;
 }

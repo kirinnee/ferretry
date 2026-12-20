@@ -41,6 +41,13 @@ interface WardenDeclaredWait {
   readonly peerName?: string;
 }
 
+/** A teammate's declared long work (`fy signal working --for`): not parked, expected quiet until `until`. */
+interface WardenDeclaredWork {
+  readonly since?: string;
+  readonly until: string;
+  readonly why?: string;
+}
+
 /** Per-life-sign timestamps the sus classifiers reason over. */
 export interface WardenLivenessLedger {
   /** The conversation transcript grew. */
@@ -55,6 +62,12 @@ export interface WardenLivenessLedger {
   readonly lastPaneChangeAt?: string;
   /** A frame change that is not the harness's own spinner, clock or status line (`meaningfulPaneText`). */
   readonly lastMeaningfulPaneAt?: string;
+  /** The pane showed the harness's working indicator ("esc to interrupt", a spinner clock): it was working when last looked at. */
+  readonly lastActiveWorkAt?: string;
+  /** The only evidence of a live child was the harness's background-terminal footer (no concrete command): shells at rest. */
+  readonly lastFooterOnlyAt?: string;
+  /** A concrete tool command (a pid Terminals named) was running under the pane. */
+  readonly lastRealChildAt?: string;
   /** Start of the current continuous subprocess episode. */
   readonly subprocessSince?: string;
   /** Which tool command the current episode is — a different one is a different episode. */
@@ -122,6 +135,12 @@ export interface WardenSessionState {
   readonly lastPaneAt?: string;
   /** A frame change that is not the harness's own spinner, clock or status line. */
   readonly lastMeaningfulPaneAt?: string;
+  /** The pane showed the harness's working indicator when the monitor last looked. */
+  readonly lastActiveWorkAt?: string;
+  /** The monitor's last look saw only the background-terminal footer as a live child. */
+  readonly lastFooterOnlyAt?: string;
+  /** The monitor's last look saw a concrete tool command. */
+  readonly lastRealChildAt?: string;
   /**
    * Since when the pane's frame has not changed (B187): the monitor's last meaningful screen change. Read with
    * `turnState: 'working'` it says a turn that never ends; absent when no monitor has looked.
@@ -139,6 +158,7 @@ export interface WardenSessionState {
   readonly turnStateAt?: string;
   readonly reason?: string;
   readonly waiting?: WardenDeclaredWait;
+  readonly working?: WardenDeclaredWork;
   readonly quota?: { readonly resetAt?: number };
 }
 
@@ -151,6 +171,9 @@ export function livenessLedgerOf(state: WardenSessionState): WardenLivenessLedge
     lastSubprocessAt: state.lastSubprocessAt,
     lastPaneChangeAt: state.lastPaneAt,
     lastMeaningfulPaneAt: state.lastMeaningfulPaneAt,
+    lastActiveWorkAt: state.lastActiveWorkAt,
+    lastFooterOnlyAt: state.lastFooterOnlyAt,
+    lastRealChildAt: state.lastRealChildAt,
     subprocessSince: state.subprocessSince,
     subprocessKey: state.subprocessKey,
   };

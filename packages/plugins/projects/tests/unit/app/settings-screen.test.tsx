@@ -2,9 +2,10 @@ import { afterEach, describe, expect, it } from 'bun:test';
 import { interact, must, mount, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import { RuntimeCatalogSchema } from '@ferretry/plugin-runtimes/contract';
 import { ProjectSettings } from '../../../app/features/project-setup/settings-screen.tsx';
+import { ProjectSettingsPage } from '../../../app/views/project-settings-page.tsx';
 import { useProjectsSlice } from '../../../app/hooks/use-projects.ts';
 import { projectsStoreFor } from '../../../app/views/context.ts';
-import { type Call, clickEvent, PROJECT, refusal, scripted, typeInto } from './support/client.ts';
+import { ANSWERED, type Call, clickEvent, PROJECT, refusal, scripted, typeInto } from './support/client.ts';
 
 const FILE = 'GET /v1/config/file';
 const PUT = 'PUT /v1/config/file';
@@ -94,14 +95,18 @@ const byLabel = (container: HTMLElement, label: string): HTMLButtonElement =>
   must(container.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`), label);
 const sent = (calls: Call[], route: string): Call[] => calls.filter(call => call.route === route);
 
-// A phone is a narrow window; the window exists once a test has mounted, so the width is set and put back by these.
+// A phone is a narrow window; the window exists once a test has mounted, so the width is set and put back by these. The
+// width moves through the DOM's own viewport, never by assigning `window.innerWidth`: an assignment leaves a plain property
+// on the window that hides every later viewport change, so a later file's "phone" ran as a wide window.
+type Viewport = { setViewport(size: { width: number; height: number }): void };
+const happyDom = (): Viewport => (window as unknown as { happyDOM: Viewport }).happyDOM;
 let restoreWidth: (() => void) | undefined;
 const phone = (): void => {
-  const was = window.innerWidth;
-  window.innerWidth = 390;
-  restoreWidth = () => {
-    window.innerWidth = was;
-  };
+  if (restoreWidth === undefined) {
+    const was = { width: window.innerWidth, height: window.innerHeight };
+    restoreWidth = () => happyDom().setViewport(was);
+  }
+  happyDom().setViewport({ width: 390, height: window.innerHeight });
 };
 afterEach(() => {
   restoreWidth?.();
@@ -109,6 +114,43 @@ afterEach(() => {
 });
 
 describe('ProjectSettings (B5-19 S11)', () => {
+  it('resets drafts, save state and confirmations when the route changes project or daemon', async () => {
+    const { client, calls } = daemon({
+      [LIST]: [PROJECT, ANSWERED],
+      [PATCH]: (call: Call) => ({ ...ANSWERED, name: (call.body as { name: string }).name }),
+    });
+    const page = (projectId: string, machine = 'd1') => (
+      <RouterProvider>
+        <ProjectSettingsPage client={client} daemon={machine} projectId={projectId} />
+      </RouterProvider>
+    );
+    const mounted = await mount(page(PROJECT.id));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-settings-name] input') !== null, 'the first project', interact);
+    await interact(() =>
+      typeInto(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name'), 'wrong-project-draft'),
+    );
+    await press(must(c.querySelector('[data-remove-ask]'), 'the old project’s remove button'));
+    await settleUntil(() => c.querySelector('[data-remove-confirm]') !== null, 'the old confirmation', interact);
+    await mounted.render(page(ANSWERED.id));
+    const field = must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'new name');
+    expect(field.value).toBe(ANSWERED.name);
+    expect(byLabel(c, 'Save name').disabled).toBe(true);
+    expect(c.querySelector('[data-saved="name"]')).toBeNull();
+    expect(c.querySelector('[data-remove-confirm]')).toBeNull();
+    await interact(() => typeInto(field, 'right-project-name'));
+    await press(byLabel(c, 'Save name'));
+    await settleUntil(() => sent(calls, PATCH).length === 1, 'new project saved', interact);
+    expect(sent(calls, PATCH)[0]?.params?.id).toBe(ANSWERED.id);
+    expect(sent(calls, PATCH)[0]?.body).toEqual({ name: 'right-project-name' });
+    await interact(() =>
+      typeInto(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name'), 'other-machine-draft'),
+    );
+    await mounted.render(page(ANSWERED.id, 'd2'));
+    expect(must(c.querySelector<HTMLInputElement>('[data-settings-name] input'), 'name').value).toBe(ANSWERED.name);
+    expect(c.querySelector('[data-saved="name"]')).toBeNull();
+    await mounted.unmount();
+  });
   it('draws every section on a desktop, and each Save writes only its own section', async () => {
     const { client, calls } = daemon();
     const mounted = await mount(screen(client));
@@ -116,7 +158,7 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await settleUntil(() => c.querySelector('[data-project-settings]') !== null, 'the screen', interact);
     expect(
       [...c.querySelectorAll('[data-settings-section]')].map(node => node.getAttribute('data-settings-section')),
-    ).toEqual(['name', 'repos', 'github', 'defaults', 'merging', 'remove']);
+    ).toEqual(['name', 'repos', 'github', 'defaults', 'browser', 'merging', 'copy', 'archive', 'remove']);
     await settleUntil(() => c.querySelector('[data-defaults-runtime] button') !== null, 'the defaults read', interact);
 
     // Nothing to save yet: both Saves wait.
@@ -549,6 +591,293 @@ describe('ProjectSettings (B5-19 S11)', () => {
     await press(byLabel(c, 'Use this account github'));
     await settleUntil(() => c.querySelector('[data-save-error="github"]') !== null, 'the refusal', interact);
     expect(c.querySelector('[data-save-error="github"]')?.textContent).toContain('Linking needs the passkey.');
+    await mounted.unmount();
+  });
+});
+
+describe('ProjectSettings: archive (P3)', () => {
+  const ARCHIVE = 'POST /v1/projects/:id/archive';
+  const UNARCHIVE = 'POST /v1/projects/:id/unarchive';
+  const TIDY_LIST = 'GET /v1/tidy/worktrees/:project';
+  const TIDY_CLEAN = 'POST /v1/tidy/worktrees/:project/clean-merged';
+  const IDENTITY = { recordId: 'rec-1', branchRef: 'refs/heads/merged', checkout: '1:2', head: 'a'.repeat(40) };
+  const STAMP = '2026-12-17T10:00:00.000Z';
+
+  /** A daemon whose archive routes keep the project's `archivedAt`, as the real registry does. */
+  const archiving = (extra: Record<string, unknown> = {}, calls: Call[] = []) => {
+    const holder: { current: typeof PROJECT } = { current: PROJECT };
+    const set = (archivedAt: string | undefined) => {
+      const { archivedAt: _before, ...rest } = holder.current;
+      holder.current = (archivedAt === undefined ? rest : { ...rest, archivedAt }) as typeof PROJECT;
+      return holder.current;
+    };
+    const made = daemon(
+      {
+        [LIST]: () => [holder.current],
+        [ARCHIVE]: () => set(STAMP),
+        [UNARCHIVE]: () => set(undefined),
+        ...extra,
+      },
+      calls,
+    );
+    return { ...made, holder };
+  };
+
+  it('Archive asks first, says nothing is deleted, then archives once and shows the way back', async () => {
+    const calls: Call[] = [];
+    const { client } = archiving({}, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-settings-archive="active"]') !== null, 'the section', interact);
+    expect(c.querySelector('[data-settings-archive]')?.textContent).toContain('Nothing is deleted');
+    expect(sent(calls, ARCHIVE)).toHaveLength(0);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => c.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    expect(c.querySelector('[data-archive-cleanup]')).toBeNull();
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    expect(sent(calls, ARCHIVE)).toHaveLength(1);
+    expect(sent(calls, ARCHIVE)[0]?.params).toEqual({ id: PROJECT.id });
+    expect(sent(calls, TIDY_CLEAN)).toHaveLength(0);
+    await press(must(c.querySelector('[data-unarchive]'), 'unarchive'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="active"]') !== null, 'back', interact);
+    expect(sent(calls, UNARCHIVE)).toHaveLength(1);
+    await mounted.unmount();
+  });
+
+  it('offers to clean worktrees whose pull requests merged, and sends exactly those rows to Tidy first', async () => {
+    const calls: Call[] = [];
+    const { client } = archiving(
+      {
+        [TIDY_LIST]: {
+          rows: [
+            { worktree: { path: '/w/merged' }, verdict: { removable: true, reviewedIdentity: IDENTITY } },
+            { worktree: { path: '/w/open' }, verdict: { removable: false } },
+            { worktree: { path: '/w/odd' }, verdict: { removable: true } },
+          ],
+        },
+        [TIDY_CLEAN]: { removed: [{}], skipped: [] },
+      },
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-cleanup]') !== null, 'the offer', interact);
+    expect(c.querySelector('[data-archive-cleanup]')?.textContent).toContain('1 worktree has a merged pull request');
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    expect(sent(calls, TIDY_CLEAN)[0]?.body).toEqual({ worktrees: [{ path: '/w/merged', identity: IDENTITY }] });
+    expect(calls.findIndex(call => call.route === TIDY_CLEAN)).toBeLessThan(
+      calls.findIndex(call => call.route === ARCHIVE),
+    );
+    await mounted.unmount();
+  });
+
+  it('leaves the worktrees alone when the box is unticked, and "Not now" closes the ask', async () => {
+    const calls: Call[] = [];
+    const { client } = archiving(
+      {
+        [TIDY_LIST]: {
+          rows: [{ worktree: { path: '/w/merged' }, verdict: { removable: true, reviewedIdentity: IDENTITY } }],
+        },
+      },
+      calls,
+    );
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-clean]') !== null, 'the offer', interact);
+    await press(must(c.querySelector('[data-archive-cancel]'), 'not now'));
+    expect(c.querySelector('[data-archive-panel]')).toBeNull();
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-clean]') !== null, 'the offer', interact);
+    await press(must(c.querySelector('[data-archive-clean]'), 'the box'));
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    expect(sent(calls, TIDY_CLEAN)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('says how many ferrets are still running in the project, counting only the active ones in its folder', async () => {
+    const ferret = (id: string, folder: string, state: string) => ({
+      id,
+      name: id,
+      harness: 'claude-code',
+      folder,
+      state,
+      stateAt: '2026-12-17T10:00:00.000Z',
+    });
+    const { client } = archiving({
+      'GET /v1/ferrets': [
+        ferret('a', PROJECT.path, 'working'),
+        ferret('b', PROJECT.path, 'idle'),
+        ferret('c', PROJECT.path, 'stopped'),
+        ferret('d', '/elsewhere', 'working'),
+      ],
+    });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(() => c.querySelector('[data-archive-running]') !== null, 'the warning', interact);
+    expect(c.querySelector('[data-archive-running]')?.textContent).toContain('2 ferrets are still running');
+    await mounted.unmount();
+  });
+
+  it('says nothing about ferrets when none run here, or when the daemon cannot list them', async () => {
+    const none = archiving({ 'GET /v1/ferrets': [] });
+    const first = await mount(screen(none.client));
+    await settleUntil(() => first.container.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(first.container.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => first.container.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    expect(first.container.querySelector('[data-archive-running]')).toBeNull();
+    await first.unmount();
+
+    const refused = archiving({ 'GET /v1/ferrets': refusal(503, 'Ferrets is off.') });
+    const second = await mount(screen(refused.client));
+    await settleUntil(() => second.container.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(second.container.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => second.container.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    expect(second.container.querySelector('[data-archive-running]')).toBeNull();
+    await second.unmount();
+  });
+
+  it('a refused archive stays on the screen with the daemon’s sentence, and so does a refused unarchive', async () => {
+    const { client } = archiving({ [ARCHIVE]: refusal(403, 'Archiving needs the passkey.') });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-archive-ask]') !== null, 'the section', interact);
+    await press(must(c.querySelector('[data-archive-ask]'), 'the ask'));
+    await settleUntil(
+      () => c.querySelector('[data-archive-confirm]:not([disabled])') !== null,
+      'the confirm',
+      interact,
+    );
+    await press(must(c.querySelector('[data-archive-confirm]'), 'the confirm'));
+    await settleUntil(() => c.querySelector('[data-archive-error]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-archive-error]')?.textContent).toContain('Archiving needs the passkey.');
+    await mounted.unmount();
+
+    const archived = { ...PROJECT, archivedAt: STAMP };
+    const second = archiving({ [LIST]: () => [archived], [UNARCHIVE]: refusal(403, 'Unarchiving needs the passkey.') });
+    const again = await mount(screen(second.client));
+    const d = again.container;
+    await settleUntil(() => d.querySelector('[data-settings-archive="archived"]') !== null, 'archived', interact);
+    await press(must(d.querySelector('[data-unarchive]'), 'unarchive'));
+    await settleUntil(() => d.querySelector('[data-archive-error]') !== null, 'the refusal', interact);
+    expect(d.querySelector('[data-archive-error]')?.textContent).toContain('Unarchiving needs the passkey.');
+    await again.unmount();
+  });
+});
+
+const IDENTITIES = 'GET /v1/browser/identities';
+const profiles = { identities: [{ identity: 'agent', builtIn: true }, { identity: 'work' }], maxRunning: 4 };
+
+describe('ProjectSettings: the home profile', () => {
+  it('lists the machine’s browser profiles, saves the pick under browser, and says the one sentence', async () => {
+    const calls: Call[] = [];
+    const { client, state } = daemon({ [IDENTITIES]: profiles }, calls);
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-home-profile] button') !== null, 'the profile picker', interact);
+    expect(c.querySelector('[data-home-profile-sentence]')?.textContent).toBe(
+      'Ferrets in this project sign in from this profile.',
+    );
+    expect(byLabel(c, 'Save browser').disabled).toBe(true);
+    await press(must(c.querySelector('[data-home-profile] button'), 'the profile dropdown'));
+    await press(
+      must(
+        [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').trim() === 'work'),
+        'the work row',
+      ),
+    );
+    await press(byLabel(c, 'Save browser'));
+    await settleUntil(() => c.querySelector('[data-saved="browser"]') !== null, 'the save', interact);
+    expect(state.text).toBe('browser:\n  homeProfile: "work"\n');
+    expect(sent(calls, PATCH)).toHaveLength(0);
+    await mounted.unmount();
+  });
+
+  it('shows the file’s own profile once read', async () => {
+    const { client, state } = daemon({ [IDENTITIES]: profiles });
+    state.exists = true;
+    state.text = 'browser:\n  homeProfile: "work"\n';
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(
+      () => (c.querySelector('[data-home-profile] button')?.textContent ?? '').includes('work'),
+      'the saved profile',
+      interact,
+    );
+    expect(byLabel(c, 'Save browser').disabled).toBe(true);
+    await mounted.unmount();
+  });
+
+  it('when the profiles cannot be listed it says why and takes a typed name, with the default shown', async () => {
+    const { client, state } = daemon({ [IDENTITIES]: refusal(403, 'This device may not use the browser.') });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-home-profile-error]') !== null, 'the sentence', interact);
+    expect(c.querySelector('[data-home-profile-error]')?.textContent).toContain('This device may not use the browser.');
+    const field = must(c.querySelector<HTMLInputElement>('[data-home-profile-typed] input'), 'the name field');
+    expect(field.placeholder).toBe('agent');
+    await interact(() => typeInto(field, 'x'.repeat(129)));
+    expect(c.querySelector('[data-home-profile-problem]')).not.toBeNull();
+    expect(byLabel(c, 'Save browser').disabled).toBe(true);
+    await interact(() => typeInto(field, 'client-a'));
+    expect(c.querySelector('[data-home-profile-problem]')).toBeNull();
+    await press(byLabel(c, 'Save browser'));
+    await settleUntil(() => c.querySelector('[data-saved="browser"]') !== null, 'the save', interact);
+    expect(state.text).toContain('homeProfile: "client-a"');
+    await mounted.unmount();
+  });
+
+  it('a refused save keeps the pick and shows the daemon’s sentence', async () => {
+    const { client } = daemon({ [IDENTITIES]: profiles, [PUT]: refusal(403, 'This device may not change settings.') });
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(() => c.querySelector('[data-home-profile] button') !== null, 'the picker', interact);
+    await press(must(c.querySelector('[data-home-profile] button'), 'the dropdown'));
+    await press(
+      must(
+        [...document.querySelectorAll('[role="option"]')].find(node => (node.textContent ?? '').trim() === 'work'),
+        'the work row',
+      ),
+    );
+    await press(byLabel(c, 'Save browser'));
+    await settleUntil(() => c.querySelector('[data-save-error="browser"]') !== null, 'the refusal', interact);
+    expect(c.querySelector('[data-save-error="browser"]')?.textContent).toContain('may not change settings');
+    expect(byLabel(c, 'Save browser').disabled).toBe(false);
+    await mounted.unmount();
+  });
+
+  it('on a phone the folded line says the profile', async () => {
+    phone();
+    const { client, state } = daemon({ [IDENTITIES]: profiles });
+    state.exists = true;
+    state.text = 'browser:\n  homeProfile: "work"\n';
+    const mounted = await mount(screen(client));
+    const c = mounted.container;
+    await settleUntil(
+      () => c.querySelector('[data-settings-summary="browser"]')?.textContent === 'Profile: work',
+      'the summary',
+      interact,
+    );
     await mounted.unmount();
   });
 });

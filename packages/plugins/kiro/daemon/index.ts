@@ -1,18 +1,32 @@
 import { implementDaemon } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
-import { KIRO_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
-import { kiroHarness } from './harness.ts';
+import { KIRO, KIRO_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
+import { kiroHarness, KIRO_NEEDS_REPO_GATE } from './harness.ts';
 import { KIRO_HOST_SIGNED_OUT, KIRO_HOST_TAKES_NO_LOGIN, KIRO_NO_SIGN_IN } from './lib/sign-in.ts';
 
 export default implementDaemon(manifest, {
   build(ctx) {
     const config = () => HarnessConfigSchema.parse(ctx.kernel.config.file(KIRO_CONFIG) ?? {});
-    const harness = kiroHarness(ctx.kernel, config);
+    const harness = kiroHarness(
+      ctx.kernel,
+      config,
+      () => ctx.uses.acp.current(),
+      () => ctx.uses.runtimes.current(),
+      undefined,
+      () => ctx.uses.mcp.current() !== undefined,
+    );
     return {
       hooks: {
+        // MCP's inventory words a Kiro ferret by this switch; MCP offers the hook so it never has to use Kiro.
+        'mcp.harness-trust': () => [
+          { id: 'kiro', item: { trustsWorkspace: harness => harness === KIRO && config().trustWorkspace } },
+        ],
         'harnesses:kiro': harness,
         'start.decide': async input => {
           if (input.harness !== 'kiro') return { allow: true };
+          // Both sign-ins start a ferret in a repository, so both need the repository-files approval MCP gives: refused first,
+          // before any sign-in is asked about (the host branch below must never skip it).
+          if (ctx.uses.mcp.current() === undefined) return { allow: false, reason: KIRO_NEEDS_REPO_GATE };
           if (input.fast === true)
             return { allow: false, reason: 'Kiro does not offer Ferretry fast mode', code: 'unservable_model' };
           // This machine's own sign-in: no login record, and kiro-cli itself says whether it is there.

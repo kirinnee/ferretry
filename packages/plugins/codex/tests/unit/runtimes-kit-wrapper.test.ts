@@ -40,10 +40,14 @@ describe('Codex kit launch line', () => {
     expect(wrapper().promptSnapshotLines).toBeUndefined();
   });
 
-  it('should trust the physical launch folder with the measured projects table', () => {
+  it('should trust the physical launch folder and mark every folder above it untrusted with the measured projects table', () => {
     const text = (wrapper().trustFolderLines?.() ?? []).join('\n');
     expect(text).toContain('pwd -P');
-    expect(text).toContain('set -- -c "projects={\\"$_fy_cwd\\"={trust_level=\\"trusted\\"}}" "$@"');
+    expect(text).toContain('_fy_level="trusted"');
+    expect(text).toContain('_fy_level="untrusted"');
+    expect(text).toContain('={trust_level=\\"$_fy_level\\"}');
+    expect(text).toContain('_fy_at="${_fy_at%/*}"');
+    expect(text).toContain('set -- -c "projects={$_fy_projects}" "$@"');
     expect(text).toContain('may ask whether to trust it');
   });
 });

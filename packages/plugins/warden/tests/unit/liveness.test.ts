@@ -2,6 +2,7 @@ import { describe, it } from 'bun:test';
 import should from 'should';
 import {
   foldLivenessSample,
+  type LivenessSample,
   type LivenessTrack,
   meaningfulPaneText,
   paneWorkCounters,
@@ -77,9 +78,13 @@ describe('folding a look into the ledger', () => {
     const blank = foldLivenessSample(frozen, { pane: 'nothing working here' }, 1, NOW + 120_000);
 
     // Assert
-    should(clock.ledger).deepEqual({ lastCounterAdvanceAt: at(30) });
-    should(tokens.ledger).deepEqual({ lastCounterAdvanceAt: at(60), lastTokenAdvanceAt: at(60) });
-    should(frozen.ledger).deepEqual(tokens.ledger);
+    should(clock.ledger).deepEqual({ lastCounterAdvanceAt: at(30), lastActiveWorkAt: at(30) });
+    should(tokens.ledger).deepEqual({
+      lastCounterAdvanceAt: at(60),
+      lastTokenAdvanceAt: at(60),
+      lastActiveWorkAt: at(60),
+    });
+    should(frozen.ledger).deepEqual({ ...tokens.ledger, lastActiveWorkAt: at(90) });
     should(blank.counters).deepEqual(frozen.counters);
   });
 
@@ -93,9 +98,9 @@ describe('folding a look into the ledger', () => {
     const gone = foldLivenessSample(unknown, { subprocessAlive: false }, 1, NOW + 90_000);
 
     // Assert
-    should(still.ledger).deepEqual({ lastSubprocessAt: at(30), subprocessSince: at(0) });
+    should(still.ledger).deepEqual({ lastSubprocessAt: at(30), subprocessSince: at(0), lastFooterOnlyAt: at(30) });
     should(unknown.ledger).deepEqual(still.ledger);
-    should(gone.ledger).deepEqual({ lastSubprocessAt: at(30) });
+    should(gone.ledger).deepEqual({ lastSubprocessAt: at(30), lastFooterOnlyAt: at(30) });
   });
 
   it('should start every clock again on a new turn', () => {
@@ -165,6 +170,15 @@ describe('a reflex step', () => {
     ...overrides,
   });
   const options = { nudgeAllowed: true, suspended: false };
+
+  it('should not carry a frozen mark made before the nudge (nudging was off) into the nudged episode', () => {
+    // Act
+    const actual = reflexStep(quiet(300, { frozenAt: at(-400) }), NOW, SETTINGS, options);
+
+    // Assert
+    should(actual.nudge).be.true();
+    should(actual.track.frozenAt).be.undefined();
+  });
 
   it('should nudge once and remember it', () => {
     // Act
@@ -259,6 +273,139 @@ describe('laying the ledger over a ferret’s state', () => {
       lastCounterAdvanceAt: at(-1),
     });
     should(withLivenessLedger(state, undefined)).equal(state);
+  });
+
+  it('should carry the moment the pane last showed the working indicator, the later one winning', () => {
+    // Act / Assert
+    should(withLivenessLedger({ status: 'running' }, { lastActiveWorkAt: at(-1) }).lastActiveWorkAt).equal(at(-1));
+    should(
+      withLivenessLedger({ status: 'running', lastActiveWorkAt: at(-1) }, { lastActiveWorkAt: at(-9) })
+        .lastActiveWorkAt,
+    ).equal(at(-1));
+  });
+});
+
+describe('what Terminals says a live child is', () => {
+  it('should stamp a footer-only child and a concrete command apart, and drop neither when the other is seen', () => {
+    // Act
+    const footer = foldLivenessSample(undefined, { subprocessAlive: true }, 1, NOW);
+    const real = foldLivenessSample(footer, { subprocessAlive: true, subprocessKey: 'pid:7' }, 1, NOW + 30_000);
+
+    // Assert
+    should(footer.ledger.lastFooterOnlyAt).equal(at(0));
+    should(footer.ledger.lastRealChildAt).be.undefined();
+    should(real.ledger.lastRealChildAt).equal(at(30));
+    should(real.ledger.lastFooterOnlyAt).equal(at(0));
+  });
+
+  it('should stamp neither for a look with no live child, even where the screen says zero background terminals', () => {
+    // Act
+    const none = foldLivenessSample(
+      undefined,
+      { subprocessAlive: false, pane: '❯ \n  gpt-5 · 0 background terminals running' },
+      1,
+      NOW,
+    );
+    const unread = foldLivenessSample(none, {}, 1, NOW + 30_000);
+
+    // Assert
+    should(none.ledger.lastFooterOnlyAt).be.undefined();
+    should(none.ledger.lastRealChildAt).be.undefined();
+    should(unread.ledger.lastFooterOnlyAt).be.undefined();
+  });
+
+  it('should keep a real command’s episode through a short run of footer-only looks, and resume it when the same one is seen again', () => {
+    // Arrange
+    const key = 'pid:7';
+    const fold = (from: LivenessTrack | undefined, sample: LivenessSample, seconds: number) =>
+      foldLivenessSample(from, sample, 1, NOW + seconds * 1_000);
+    const real = fold(undefined, { subprocessAlive: true, subprocessKey: key }, 0);
+
+    // Act
+    const missed = fold(real, { subprocessAlive: true }, 120);
+    const atRest = fold(missed, { subprocessAlive: true }, 150);
+    const back = fold(atRest, { subprocessAlive: true, subprocessKey: key }, 600);
+    const late = fold(atRest, { subprocessAlive: true, subprocessKey: key }, 901);
+    const gone = fold(atRest, { subprocessAlive: false }, 180);
+    const afterGone = fold(gone, { subprocessAlive: true, subprocessKey: key }, 210);
+
+    // Assert
+    should(missed.ledger).match({ subprocessSince: at(0), subprocessKey: key, lastRealChildAt: at(0) });
+    should(missed.ledger.lastFooterOnlyAt).be.undefined();
+    should(atRest.ledger).match({ subprocessSince: at(150), lastFooterOnlyAt: at(150) });
+    should(atRest.ledger.subprocessKey).be.undefined();
+    should(back.ledger).match({ subprocessSince: at(0), subprocessKey: key, lastRealChildAt: at(600) });
+    should(late.ledger.subprocessSince).equal(at(901));
+    should(gone.realChild).be.undefined();
+    should(afterGone.ledger.subprocessSince).equal(at(210));
+  });
+
+  it('should not hand an old age to the same process id after a long time in which no look could read it', () => {
+    // Arrange: seen once, then every look fails, so the episode stays open
+    const key = 'pid:7';
+    const fold = (from: LivenessTrack | undefined, sample: LivenessSample, seconds: number) =>
+      foldLivenessSample(from, sample, 1, NOW + seconds * 1_000);
+    const unread = fold(fold(undefined, { subprocessAlive: true, subprocessKey: key }, 0), {}, 600);
+
+    // Act
+    const soon = fold(unread, { subprocessAlive: true, subprocessKey: key }, 900);
+    const late = fold(unread, { subprocessAlive: true, subprocessKey: key }, 901);
+
+    // Assert
+    should(unread.ledger.subprocessSince).equal(at(0));
+    should(soon.ledger.subprocessSince).equal(at(0));
+    should(late.ledger).match({ subprocessSince: at(901), subprocessKey: key, lastRealChildAt: at(901) });
+    should(late.realChild).eql({ key, since: at(901), seenAt: at(901) });
+  });
+
+  it('should end the episode when a real command becomes a footer, and when a footer becomes a real command', () => {
+    // Arrange
+    const real = foldLivenessSample(undefined, { subprocessAlive: true, subprocessKey: 'pid:7' }, 1, NOW);
+    const still = foldLivenessSample(real, { subprocessAlive: true, subprocessKey: 'pid:7' }, 1, NOW + 30_000);
+
+    // Act
+    const toFooter = foldLivenessSample(still, { subprocessAlive: true }, 1, NOW + 180_000);
+    const stillFooter = foldLivenessSample(toFooter, { subprocessAlive: true }, 1, NOW + 210_000);
+    const backToReal = foldLivenessSample(
+      stillFooter,
+      { subprocessAlive: true, subprocessKey: 'pid:9' },
+      1,
+      NOW + 240_000,
+    );
+
+    // Assert
+    should(still.ledger.subprocessSince).equal(at(0));
+    should(toFooter.ledger.subprocessSince).equal(at(180));
+    should(toFooter.ledger.subprocessKey).be.undefined();
+    should(stillFooter.ledger.subprocessSince).equal(at(180));
+    should(backToReal.ledger.subprocessSince).equal(at(240));
+    should(backToReal.ledger.subprocessKey).equal('pid:9');
+  });
+
+  it('should carry the later stamps over the state', () => {
+    // Act / Assert
+    should(withLivenessLedger({ status: 'running' }, { lastFooterOnlyAt: at(-1) }).lastFooterOnlyAt).equal(at(-1));
+    should(
+      withLivenessLedger({ status: 'running', lastFooterOnlyAt: at(-1) }, { lastFooterOnlyAt: at(-9) })
+        .lastFooterOnlyAt,
+    ).equal(at(-1));
+    should(withLivenessLedger({ status: 'running' }, { lastRealChildAt: at(-2) }).lastRealChildAt).equal(at(-2));
+  });
+});
+
+describe('the pane showing the harness at work', () => {
+  it('should stamp every look at a pane that shows "esc to interrupt", and no look at one that does not', () => {
+    // Arrange
+    const first = foldLivenessSample(undefined, { pane: working('5m 1s', '1k') }, 1, NOW);
+
+    // Act
+    const again = foldLivenessSample(first, { pane: 'Done.\n❯ ' }, 1, NOW + 30_000);
+    const busy = foldLivenessSample(again, { pane: working('5m 31s', '1k') }, 1, NOW + 60_000);
+
+    // Assert
+    should(first.ledger.lastActiveWorkAt).equal(at(0));
+    should(again.ledger.lastActiveWorkAt).equal(at(0));
+    should(busy.ledger.lastActiveWorkAt).equal(at(60));
   });
 });
 

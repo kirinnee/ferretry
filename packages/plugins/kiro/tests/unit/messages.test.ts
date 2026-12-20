@@ -86,11 +86,11 @@ test('records with missing or odd fields never become entries or crash the reade
   ]);
 });
 
-test('the session file names the conversation: id, title, work folder and when it last changed', () => {
+test('the session file names the conversation: id, title, work folders and when it last changed', () => {
   expect(sessionInfo(SESSION)).toEqual({
     id: 'sess_4ea5c042-addd-4581-a6b1-6e63bc6c953c',
     title: 'Reply With OK',
-    folder: '/home/demo/work1',
+    workspaces: ['/home/demo/work1'],
     createdAt: Date.parse('2026-12-17T08:20:15.876Z'),
     updatedAt: Date.parse('2026-12-17T08:24:55.312Z'),
   });
@@ -98,6 +98,7 @@ test('the session file names the conversation: id, title, work folder and when i
   for (const created of ['', ',"createdAt":"never"'])
     expect(sessionInfo(`{"id":"sess_1","lastModifiedAt":"2026-12-17T08:21:45.524Z"${created}}`)).toEqual({
       id: 'sess_1',
+      workspaces: [],
       createdAt: Date.parse('2026-12-17T08:21:45.524Z'),
       updatedAt: Date.parse('2026-12-17T08:21:45.524Z'),
     });

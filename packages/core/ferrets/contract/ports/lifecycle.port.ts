@@ -118,6 +118,11 @@ export const StartOptionsSchema = z.strictObject({
   resumeMenuChoice: z.enum(['full', 'summary']).optional(),
   maxSnapshots: PositiveIntegerSchema.optional(),
   harnessFlags: z.array(HarnessFlagSchema).max(MAX_HARNESS_FLAGS).optional(),
+  /**
+   * `fy start --secure-browser`: every browser page this ferret opens is in a fresh, throwaway context with no saved logins,
+   * discarded when the page closes (docs/browser-mode.md, "Secure mode"). Narrows what the ferret can reach, never widens it.
+   */
+  secureBrowser: z.boolean().optional(),
   remoteControl: z.boolean().optional(),
   /** With a name: take a free callsign instead of failing when the name is held. */
   teammateFallback: z.boolean().optional(),
@@ -228,6 +233,12 @@ export interface ResumeOptions {
    * through the ordinary launch, all in this one resume. Any other consumer is refused with a sentence, nothing resumed.
    */
   readonly replaceLiveTerminal?: boolean;
+  /**
+   * The resume delivers a message that was QUEUED (the Mailbox's own, after the ferret was busy), not a person's act of
+   * the moment: it is never the owner's revive, however the message's origin reads, so it cannot lift a stop the owner
+   * made in between. Attribution of nothing else: it changes no admission.
+   */
+  readonly queued?: true;
 }
 
 /** Why a move did not happen (today's `SessionMoveFailure` words and sentence). */
@@ -247,6 +258,8 @@ export interface MoveOptions {
   readonly model?: string;
   readonly allowContextDowngrade?: boolean;
   readonly forceInflight?: boolean;
+  /** Refuse under the move lock if the ferret has left the source the caller validated. */
+  readonly expectedAgent?: string;
   readonly conversation?: 'resume' | 'fresh' | 'previous' | 'convert';
   /** Words that open the turn the relaunched ferret is handed: why it was moved. */
   readonly note?: string;
@@ -266,6 +279,26 @@ export interface StartCall {
   readonly digest?: string;
 }
 
+/** The refusal codes of a conditional stop (HTTP 409 `ApiError.code`): nothing was stopped and nothing was written. */
+export const STOP_LAUNCH_MOVED = 'stop_launch_moved';
+export const STOP_DECLINED = 'stop_declined';
+
+/**
+ * A CONDITIONAL stop ("stop only if"), judged INSIDE the ferret's own queue right before anything is done, so no start,
+ * resume or restart queued ahead can complete between the caller's look and the stop:
+ *
+ * - `launch` is the identity the caller saw (`ferret.stop_intent`'s `launch`). A ferret that is no longer in that launch is
+ *   not stopped: the call is refused `409 stop_launch_moved`. A ferret already stopped is left as it is (nothing to stop).
+ * - `confirm` is asked next, in the queue; anything but `true`, a throw, or no answer within Ferrets' deadline refuses
+ *   `409 stop_declined`. It runs while the ferret's queue is held, so it must never wait on this ferret's own lifecycle.
+ *
+ * A refused conditional stop writes no cause line and says no `ferret.stopping` or `ferret.stop_intent`.
+ */
+export interface StopOnly {
+  readonly launch: string;
+  readonly confirm?: () => Promise<boolean>;
+}
+
 /** Starting, stopping, resuming, adopting and moving a ferret: the lifecycle the Ferrets service owns. */
 export interface LifecycleApi {
   /**
@@ -283,8 +316,11 @@ export interface LifecycleApi {
     requestId: string,
     digest: string,
   ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;
-  /** Stops a ferret; `reason` is recorded in its history (today's default: "stopped by client"). */
-  stop(ferret: FerretId, how: 'polite' | 'now', reason?: string): Promise<void>;
+  /**
+   * Stops a ferret; `reason` is recorded in its history (today's default: "stopped by client"). With `only` the stop is
+   * CONDITIONAL, decided inside the ferret's own queue right before anything is done ({@link StopOnly}).
+   */
+  stop(ferret: FerretId, how: 'polite' | 'now', reason?: string, only?: StopOnly): Promise<void>;
   /**
    * Revives a stopped ferret with its conversation. `message` is recorded in its history; delivering it into the
    * conversation is the Conversation's.

@@ -44,6 +44,7 @@ export function codexLaunchSettingsRecord(
   hooks: readonly (readonly [string, HooksItem])[],
   runtime?: string,
   sqlite?: CodexLaunchSettingsRecord['sqlite'],
+  channel?: CodexLaunchSettingsRecord['channel'],
 ): CodexLaunchSettingsRecord {
   const document = settingsDocument(items);
   const flags = settingsFlags(items);
@@ -51,6 +52,7 @@ export function codexLaunchSettingsRecord(
     format: 1,
     ...(runtime === undefined ? {} : { runtime }),
     ...(sqlite === undefined ? {} : { sqlite }),
+    ...(channel === undefined ? {} : { channel }),
     sections: {
       'permission-mode': fingerprint(permissionMode),
       'fixed-layer': fingerprint(codexFixedArguments(permissionMode, FOLDER_STAND_IN)),

@@ -119,6 +119,8 @@ class HarnessFerrets extends FakeFerrets {
   /** The options each queue call carried, in order (the `sendId` the send row is named by). */
   readonly queueOptions: (HarnessQueueOptions | undefined)[] = [];
   interrupts = 0;
+  /** What each interrupt was asked with (`refuseOverPrompt`), in order. */
+  interruptOptions: unknown[] = [];
   /** Every composer key the send path asked for, in order, and the stops a send-now asked for. */
   readonly composerKeys: string[] = [];
   stopsActive = 0;
@@ -148,8 +150,9 @@ class HarnessFerrets extends FakeFerrets {
         if (this.script.queue === undefined) throw new Error('this test did not expect a send to be queued');
         return await this.script.queue(text, options);
       },
-      interrupt: async () => {
+      interrupt: async options => {
         this.interrupts += 1;
+        this.interruptOptions.push(options);
         return await (this.script.interrupt?.() ?? Promise.resolve(ok({ pressed: true, working: false })));
       },
       observe: async () =>
@@ -1109,16 +1112,17 @@ describe('a send has no target rule: no caller reaches Ferrets, and a ferret is 
     },
   );
 
-  test('D2 #19 a Warden send to a stopped ferret revives it rather than typing at a pane; a relaunch that carries nothing types nothing and its record is taken back', async () => {
+  test('D2 #19 a Warden send to a stopped ferret is refused and never revives it, and never types at a pane (a stop stays stopped)', async () => {
     const ferrets = new HarnessFerrets();
     const { host, api } = await conversation(ferrets, OPEN, { state: 'stopped' });
 
     const sent = await api().send(F1, { kind: 'warden' }, { message: 'are you stuck?', sendId: 's-w' });
 
-    // The fake Ferrets relaunches without typing a pointer, so nothing was carried: refused, nothing typed.
-    expect(sent.ok).toBe(false);
+    // Only the owner's own new send (or `fy resume`) starts a stopped ferret: the Warden's is returned, nothing is typed.
+    expect(sent).toMatchObject({ ok: false, error: { code: 'send_refused' } });
+    expect(JSON.stringify(sent)).toContain('never revives it');
+    expect(ferrets.resumes).toEqual([]);
     expect(deliveredWithHold(ferrets)).toEqual([]);
-    expect(ferrets.resumes).toEqual([{ ferret: F1, message: 'are you stuck?' }]);
     expect(await live(api)).toEqual([]);
     await host.stop();
   });
@@ -1166,7 +1170,9 @@ describe('a send has no target rule: no caller reaches Ferrets, and a ferret is 
       expect(before.unaccountedReason).toBeUndefined();
       expect(sendBadge(before as never).label).toBe('held');
 
-      const revived = await api().send(F1, { kind: 'warden' }, { message: 'new revive message', sendId: 'new-revive' });
+      // The revive comes from the one allowed path: the owner's own new send to the stopped ferret. (A Warden send
+      // never starts a stopped ferret.)
+      const revived = await api().send(F1, { kind: 'owner' }, { message: 'new revive message', sendId: 'new-revive' });
 
       // The revive really happened and carried only the NEW message...
       expect(revived.ok).toBe(true);
@@ -1908,9 +1914,22 @@ describe('interrupt: the session’s own refusals first, then the harness’s st
   test('the port’s interrupt is ok on success and carries the refusal’s code otherwise', async () => {
     const { host, ferrets, api } = await conversation();
 
-    expect(await api().interrupt(F1, {})).toEqual({ ok: true, value: undefined });
+    expect(await api().interrupt(F1, {})).toEqual({ ok: true, value: { pressed: true } });
     ferrets.script.interrupt = async () => err({ refused: 'held' });
     expect(await api().interrupt(F1, {})).toMatchObject({ ok: false, error: { code: 'held' } });
+    await host.stop();
+  });
+
+  test('the port’s interrupt says when the key was NOT pressed, and carries refuseOverPrompt to the harness', async () => {
+    const { host, ferrets, api } = await conversation();
+
+    // The harness withheld the key (a dialog on screen): ok, and honest about it.
+    ferrets.script.interrupt = async () => ok({ pressed: false, working: true });
+    expect(await api().interrupt(F1, { refuseOverPrompt: true })).toEqual({ ok: true, value: { pressed: false } });
+    expect(await api().interrupt(F1, {})).toEqual({ ok: true, value: { pressed: false } });
+
+    // Only the unattended caller asks for the over-prompt refusal; the person's own stop does not.
+    expect(ferrets.interruptOptions).toEqual([{ refuseOverPrompt: true }, undefined]);
     await host.stop();
   });
 
@@ -2952,6 +2971,20 @@ describe('a send to a box that cannot be read is kept and delivered once it read
 });
 
 describe('the mailbox is armed at boot, told when a ferret changes, and stopped with the daemon', () => {
+  test('a stuck peer send remains kept when its frame and sender notice are both unavailable', async () => {
+    const { host, ferrets, api, clock } = await conversation();
+    const harness = ferrets.harness.bind(ferrets);
+    ferrets.harness = async (id, caller) => (id === CALLER ? undefined : await harness(id, caller));
+    ferrets.script.deliver = async () => err({ refused: 'composer_unreadable' });
+    ferrets.script.formCapture = async () => err({ refused: 'plugin_unavailable' });
+    await api().send(F1, { kind: 'ferret', ferret: CALLER }, { message: 'kept message', sendId: 'stuck-unreachable' });
+    for (let n = 0; n < 190; n++) {
+      await clock.advance(1_000);
+      await settled();
+    }
+    expect((await api().sends(F1)).sends.find(row => row.sendId === 'stuck-unreachable')?.stuckAt).toBeDefined();
+    await host.stop();
+  }, 30_000);
   const settled = async (): Promise<void> => {
     for (let index = 0; index < 20; index += 1) await new Promise(resolve => setTimeout(resolve, 0));
   };

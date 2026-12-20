@@ -75,9 +75,18 @@ describe('DOM tests — approving a project server', () => {
     args: ['lint', '--fix'],
     envNames: ['LINT_HOME'],
     headerNames: [],
+    variableNames: [],
     loaderEnv: [],
     root: '/work/app',
     digest: DIGEST,
+    trust: {
+      origin: 'github.com/liftoff/app',
+      branch: 'feature/x',
+      org: 'liftoff',
+      scopes: ['branch', 'repo', 'org'],
+      defaultScope: 'repo',
+      defaultRides: true,
+    },
   };
 
   it('shows what would run on the confirm step, then approves that one server with the preview’s digest and re-reads', async () => {
@@ -100,7 +109,7 @@ describe('DOM tests — approving a project server', () => {
         [APPROVE_PREVIEW]: preview,
         [APPROVE]: () => {
           approved = true;
-          return { name: 'lint', approval: 'pending', awaitingTrust: true, changed: true };
+          return { name: 'lint', approval: 'pending', awaitingTrust: true, changed: true, scope: 'repo' };
         },
       },
       calls,
@@ -117,7 +126,7 @@ describe('DOM tests — approving a project server', () => {
     expect(text(root, '[data-mcp-approve-runs]')).toBe('npx lint --fix');
     expect(text(root, '[data-mcp-approve-names]')).toContain('LINT_HOME');
     expect(text(root, '[data-mcp-approve-gap]')).toBe(
-      'Approval is for the name; later edits to .mcp.json are not asked again.',
+      'Approval is for what you see here: if the repository changes this entry, Ferretry asks again.',
     );
     expect(calls.filter(call => call.route === APPROVE)).toEqual([]);
     expect(calls.find(call => call.route === APPROVE_PREVIEW)).toMatchObject({
@@ -129,13 +138,170 @@ describe('DOM tests — approving a project server', () => {
 
     // One approval, carrying the preview's digest; the row re-reads and says plainly what is left to do.
     expect(calls.filter(call => call.route === APPROVE)).toEqual([
-      expect.objectContaining({ params: { ferretId: 'ferret-a' }, body: { id: 'id-lint-project', digest: DIGEST } }),
+      // The ask starts on this repository, every branch and worktree, with servers added later riding.
+      expect.objectContaining({
+        params: { ferretId: 'ferret-a' },
+        body: { id: 'id-lint-project', digest: DIGEST, scope: 'repo', rides: true },
+      }),
     ]);
     expect(text(root, '[data-mcp-row="lint"] [data-mcp-status]')).toBe('Approved · waiting for trust');
     expect(text(root, '[data-mcp-row="lint"] [data-mcp-detail]')).toBe(
       'Approved. Claude Code still asks you to trust this folder the first time a ferret opens it.',
     );
     expect(root.querySelector('[data-mcp-approve]')).toBeNull();
+  });
+
+  it('names the three scopes in plain words, and sends the one picked with the riding setting', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: preview,
+        [APPROVE]: { name: 'lint', approval: 'approved', awaitingTrust: false, changed: true, scope: 'branch' },
+      },
+      calls,
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+
+    expect(rows(root, 'data-mcp-trust-scope')).toEqual(['branch', 'repo', 'org']);
+    expect(text(root, '[data-mcp-trust]')).toContain('How far do you trust github.com/liftoff/app?');
+    expect(text(root, '[data-mcp-trust]')).toContain('This branch only');
+    expect(text(root, '[data-mcp-trust]')).toContain('Just feature/x of github.com/liftoff/app');
+    expect(text(root, '[data-mcp-trust]')).toContain('Every repository of liftoff on GitHub');
+    expect(text(root, '[data-mcp-trust]')).toContain('Default, not yet confirmed by you');
+    const repo = root.querySelector<HTMLInputElement>('[data-mcp-trust-scope="repo"]');
+    expect(repo?.checked).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[data-mcp-trust-rides]')?.checked).toBe(true);
+
+    // An organization always rides: the checkbox is fixed on while it is picked.
+    await click(root, '[data-mcp-trust-scope="org"]');
+    expect(root.querySelector<HTMLInputElement>('[data-mcp-trust-rides]')?.disabled).toBe(true);
+    expect(text(root, '[data-mcp-trust]')).toContain('An organization always rides.');
+    await click(root, '[data-mcp-trust-scope="branch"]');
+    await click(root, '[data-mcp-trust-rides]');
+    await click(root, '[data-mcp-approve-go]');
+
+    expect(calls.find(call => call.route === APPROVE)).toMatchObject({
+      body: { id: 'id-lint-project', digest: DIGEST, scope: 'branch', rides: false },
+    });
+  });
+
+  it('a repository a repository-wide trust covers shows where it stands and sends no scope', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, covered: 'repo' } },
+        [APPROVE]: { name: 'lint', approval: 'approved', awaitingTrust: false, changed: true, scope: 'repo' },
+      },
+      calls,
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+
+    expect(text(root, '[data-mcp-trust-covered]')).toBe(
+      'You already trust github.com/liftoff/app for every branch and worktree of it. This server joins that trust.',
+    );
+    expect(root.querySelector('[data-mcp-trust]')).toBeNull();
+    await click(root, '[data-mcp-approve-go]');
+
+    expect(calls.find(call => call.route === APPROVE)?.body).toEqual({ id: 'id-lint-project', digest: DIGEST });
+  });
+
+  it('a repository its organization covers also offers "this repository only", and sends the one picked', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, covered: 'org' } },
+        [APPROVE]: { name: 'lint', approval: 'approved', awaitingTrust: false, changed: true, scope: 'repo' },
+      },
+      calls,
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+
+    // The branch scope is narrower than anything asked here; the organization's own trust is the default.
+    expect(rows(root, 'data-mcp-trust-scope')).toEqual(['repo', 'org']);
+    expect(root.querySelector<HTMLInputElement>('[data-mcp-trust-scope="org"]')?.checked).toBe(true);
+    expect(text(root, '[data-mcp-trust]')).toContain('already under your trusted organization');
+    expect(text(root, '[data-mcp-trust]')).toContain('This repository only');
+    expect(text(root, '[data-mcp-trust]')).toContain('Other repositories of liftoff still ask.');
+
+    await click(root, '[data-mcp-trust-scope="repo"]');
+    await click(root, '[data-mcp-approve-go]');
+
+    expect(calls.find(call => call.route === APPROVE)?.body).toEqual({
+      id: 'id-lint-project',
+      digest: DIGEST,
+      scope: 'repo',
+      rides: true,
+    });
+  });
+
+  it('says why a server that runs a repository file is good only here, covered or not', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, covered: 'repo', placeOnly: true } },
+        [APPROVE]: { name: 'lint', approval: 'approved', awaitingTrust: false, changed: true, scope: 'repo' },
+      },
+      calls,
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+    expect(text(root, '[data-mcp-trust-place-only]')).toContain('This server runs a program in this folder');
+
+    const open = await panel({ [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, placeOnly: true } } }, []);
+    await click(open.root, '[data-mcp-approve="lint"]');
+    expect(text(open.root, '[data-mcp-trust-place-only]')).toContain('asks again on another branch');
+    expect(rows(open.root, 'data-mcp-trust-scope')).toEqual(['branch', 'repo', 'org']);
+  });
+
+  it('says a program that rides is started in an empty folder and does not see the checkout, covered or not', async () => {
+    const { root } = await panel(
+      { [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, covered: 'repo', neutral: true } } },
+      [],
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+    expect(text(root, '[data-mcp-trust-neutral]')).toContain('empty folder Ferretry keeps');
+    expect(root.querySelector('[data-mcp-trust-place-only]')).toBeNull();
+
+    const open = await panel({ [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, neutral: true } } }, []);
+    await click(open.root, '[data-mcp-approve="lint"]');
+    expect(text(open.root, '[data-mcp-trust-neutral]')).toContain('does not see your project’s files');
+  });
+
+  it('an organization the owner still has to confirm says nothing runs yet, until it is dismissed', async () => {
+    const { root } = await panel(
+      {
+        [APPROVE_PREVIEW]: preview,
+        [APPROVE]: {
+          name: 'lint',
+          approval: 'pending',
+          awaitingTrust: false,
+          changed: true,
+          scope: 'org',
+          orgHeld: true,
+        },
+      },
+      [],
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+    await click(root, '[data-mcp-trust-scope="org"]');
+    await click(root, '[data-mcp-approve-go]');
+
+    expect(text(root, '[data-mcp-approve-org-held]')).toContain('Waiting for you: adding liftoff');
+    expect(root.querySelector('[data-mcp-approve-confirm]')).toBeNull();
+    await click(root, '[data-mcp-approve-dismiss]');
+    expect(root.querySelector('[data-mcp-approve-org-held]')).toBeNull();
+  });
+
+  it('a folder on no branch offers only the repository, and a preview whose default cannot be picked starts on the first scope', async () => {
+    const { root } = await panel(
+      { [APPROVE_PREVIEW]: { ...preview, trust: { scopes: ['repo'], defaultScope: 'branch', defaultRides: false } } },
+      [],
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+
+    expect(rows(root, 'data-mcp-trust-scope')).toEqual(['repo']);
+    expect(root.querySelector<HTMLInputElement>('[data-mcp-trust-scope="repo"]')?.checked).toBe(true);
+    expect(root.querySelector<HTMLInputElement>('[data-mcp-trust-rides]')?.checked).toBe(false);
+    expect(text(root, '[data-mcp-trust]')).toContain('How far do you trust /work/app?');
   });
 
   it('shows a headers command in full as a command that will run, and loader variables with their values and a warning', async () => {
@@ -150,11 +316,17 @@ describe('DOM tests — approving a project server', () => {
           headersHelper: '/usr/local/bin/make-headers --all',
           envNames: ['LINT_HOME', 'NODE_OPTIONS'],
           loaderEnv: [{ name: 'NODE_OPTIONS', value: '--require /tmp/x.js' }],
+          variableNames: ['TEAM_TOKEN', 'REGION'],
         },
       },
       [],
     );
     await click(root, '[data-mcp-approve="lint"]');
+
+    // The variables the entry reads are named, so a person sees what it could pick up from this machine.
+    expect(text(root, '[data-mcp-approve-variables]')).toBe(
+      'It reads these variables from this machine: TEAM_TOKEN, REGION.',
+    );
 
     expect(text(root, '[data-mcp-approve-helper]')).toContain('will also run');
     expect(text(root, '[data-mcp-approve-helper]')).toContain('/usr/local/bin/make-headers --all');
@@ -194,7 +366,9 @@ describe('DOM tests — the mcp-servers panel', () => {
   it('reads this ferret’s servers by route key and lists every one by scope with where it stands', async () => {
     const calls: Call[] = [];
     const { root } = await panel({}, calls);
-    expect(calls).toEqual([{ route: SERVERS, params: { ferretId: 'ferret-a' }, body: undefined }]);
+    expect(calls.filter(call => call.route === SERVERS)).toEqual([
+      { route: SERVERS, params: { ferretId: 'ferret-a' }, body: undefined },
+    ]);
     expect(root.textContent).toContain('6 servers this ferret sees');
     expect(rows(root, 'data-context-mcp')).toEqual(['ferretry', 'scratch', 'lint', 'notion', 'github', 'linear']);
     expect(rows(root, 'data-mcp-scope')).toEqual(['ferretry', 'local', 'project', 'project', 'user', 'component']);
@@ -209,7 +383,7 @@ describe('DOM tests — the mcp-servers panel', () => {
     expect(text(root, '[data-mcp-row="ferretry"] [data-mcp-status]')).toBe('Built in');
     expect(text(root, '[data-mcp-row="lint"] [data-mcp-status]')).toBe('Not approved in this project');
     expect(text(root, '[data-mcp-row="lint"] [data-mcp-detail]')).toBe(
-      'This project’s .mcp.json lists this server, but Claude Code only starts project servers you approve. Not approved yet.',
+      'A repository of this project lists this server, but Ferretry starts a repository’s servers only once you approve them. Not approved yet.',
     );
     expect(text(root, '[data-mcp-row="linear"] [data-mcp-status]')).toContain('Signed in');
     expect(text(root, '[data-mcp-row="notion"] [data-mcp-status]')).toBe('Not checked yet');
@@ -268,6 +442,34 @@ describe('DOM tests — the mcp-servers panel', () => {
     expect(text(root, '[data-mcp-row="github"] [data-mcp-failure-details]')).toBe(
       'could not reach fyd at 127.0.0.1:7777 (ECONNREFUSED)',
     );
+  });
+
+  it('shows a server whose renewal failed in yellow with the one button that fixes it', async () => {
+    const failed = McpInventorySchema.parse({
+      ...MCP,
+      servers: MCP.servers.map(server =>
+        server.name === 'notion'
+          ? {
+              ...server,
+              connection: {
+                component: NOTION_SUBJECT,
+                state: 'needs-sign-in',
+                renewable: false,
+                lastRenewError: 'refused',
+                origin: { kind: 'repo', name: 'app' },
+                secrets: [],
+              },
+            }
+          : server,
+      ),
+    });
+    const { root } = await panel({ [SERVERS]: failed });
+
+    const status = root.querySelector('[data-mcp-row="notion"] [data-mcp-status]');
+    expect(status?.getAttribute('data-mcp-status')).toBe('warn');
+    expect(status?.textContent).toBe('Renew failed: refused');
+    expect(root.querySelectorAll('[data-mcp-row="notion"] [data-mcp-sign-in]').length).toBe(1);
+    expect(text(root, '[data-mcp-sign-in="notion"]')).toBe('Sign in');
   });
 
   it('signs a project server in under its project subject once a check says it asks, and reads again', async () => {
@@ -526,3 +728,94 @@ for (const fail of [false, true]) {
     if (fail) expect(root.textContent).toContain('Check refused');
   });
 }
+
+const SWITCH = 'POST /v1/ferrets/:ferretId/mcp/servers/switch';
+
+describe('DOM tests — the merged catalog’s rows', () => {
+  const catalogRow = (name: string, extra: Record<string, unknown>) => ({
+    ...MCP.servers[0],
+    id: `id-${name}-cat`,
+    name,
+    scope: 'project',
+    runtimes: [{ runtime: 'claude-work', approval: 'approved' }],
+    ...extra,
+  });
+  const listing = (...servers: Record<string, unknown>[]): McpInventory =>
+    McpInventorySchema.parse({ servers, problems: [] });
+
+  it('shows each row’s origin, why a hidden one is not started, and a switched-off one as off', async () => {
+    const { root } = await panel({
+      [SERVERS]: listing(
+        catalogRow('grafana', { origin: { layer: 'repo', repo: 'infra' }, enabled: true, switches: {} }),
+        catalogRow('aws', {
+          scope: 'component',
+          origin: { layer: 'personal' },
+          enabled: false,
+          switches: { project: false },
+        }),
+        catalogRow('old', {
+          scope: 'component',
+          origin: { layer: 'global' },
+          enabled: false,
+          hidden: 'hidden by repo: infra',
+          switches: {},
+        }),
+      ),
+    });
+
+    expect(rows(root, 'data-mcp-origin')).toEqual(['repo', 'personal', 'global']);
+    expect(text(root, '[data-mcp-row="grafana"] [data-mcp-scope-chip]')).toBe('repo: infra');
+    expect(text(root, '[data-mcp-row="aws"] [data-mcp-status]')).toBe('Switched off');
+    expect(text(root, '[data-mcp-row="old"] [data-mcp-status]')).toBe('hidden by repo: infra');
+  });
+
+  it('offers a switch per ferret and per project, and turns the row off for the one that was pressed, then re-reads', async () => {
+    const calls: Call[] = [];
+    const { root } = await panel(
+      {
+        [SERVERS]: listing(
+          catalogRow('grafana', {
+            origin: { layer: 'repo', repo: 'infra' },
+            enabled: true,
+            switches: { project: false, ferret: true },
+          }),
+        ),
+        [SWITCH]: { name: 'grafana', switches: { project: false }, enabled: false },
+      },
+      calls,
+    );
+
+    // The ferret's own switch outranks its project's.
+    expect(text(root, '[data-mcp-switch="ferret"]')).toBe('This ferret: on');
+    expect(text(root, '[data-mcp-switch="project"]')).toBe('Project: off');
+
+    await click(root, '[data-mcp-switch="project"]');
+    await click(root, '[data-mcp-switch="ferret"]');
+
+    expect(calls.filter(call => call.route === SWITCH)).toEqual([
+      expect.objectContaining({
+        params: { ferretId: 'ferret-a' },
+        body: { id: 'id-grafana-cat', scope: 'project', on: true },
+      }),
+      expect.objectContaining({
+        params: { ferretId: 'ferret-a' },
+        body: { id: 'id-grafana-cat', scope: 'ferret', on: false },
+      }),
+    ]);
+  });
+
+  it('says plainly when a switch could not be made', async () => {
+    const { root } = await panel({
+      [SERVERS]: listing(
+        catalogRow('grafana', { origin: { layer: 'repo', repo: 'infra' }, enabled: true, switches: {} }),
+      ),
+      [SWITCH]: () => {
+        throw new DaemonCallError(409, 'mcp_server_unknown', 'That server is no longer declared here.');
+      },
+    });
+
+    await click(root, '[data-mcp-switch="ferret"]');
+
+    expect(root.querySelector('[data-mcp-failure]')).not.toBeNull();
+  });
+});

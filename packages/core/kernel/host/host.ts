@@ -1,4 +1,5 @@
 import { stat } from 'node:fs/promises';
+import { createMachineLoopMeter as createLoopMeter, type MachineLoopHealth } from './machine-loop.ts';
 import { join, relative } from 'node:path';
 import type {
   BinaryNames,
@@ -8,11 +9,20 @@ import type {
   FileEventsPort,
   SelfCountersPort,
   UpdateHostPort,
+  Clock,
+  ConfigFilesWriter,
+  ConfigPort,
+  FetchPort,
+  KernelPorts,
+  SpawnPort,
+  StateDamage,
+  StatePort,
+  WebSocketPort,
+  WorkersPort,
 } from '../contract/ports.ts';
-import type { Instant } from '@ferretry/std';
+import { type Instant, milliseconds } from '@ferretry/std';
 import { notBuiltSummary } from '../contract/doctor.ts';
 import { decideHome } from '../contract/home.ts';
-import { milliseconds } from '@ferretry/std';
 import type {
   AgentControlReader,
   InputHolds,
@@ -35,8 +45,7 @@ import {
   WorkFoldersPort,
 } from '../contract/bound.ts';
 import type { ConfigDef, PortToken } from '../contract/define.ts';
-import type { ApiRequest, ApiResponse } from '../contract/http.ts';
-import { ApiError, errorResponse } from '../contract/http.ts';
+import { ApiError, type ApiRequest, type ApiResponse, errorResponse } from '../contract/http.ts';
 import { BUILD_TIME } from '../contract/build-time.ts';
 import { bootBuild } from './build-identity.ts';
 import type { ConfigStatus } from './config/service.ts';
@@ -53,20 +62,7 @@ import {
   type DoctorFinding,
   DoctorChecks,
   PluginsChanged,
-  SessionModes,
 } from '../contract/kernel.ts';
-import type {
-  Clock,
-  ConfigFilesWriter,
-  ConfigPort,
-  FetchPort,
-  KernelPorts,
-  SpawnPort,
-  StateDamage,
-  StatePort,
-  WebSocketPort,
-  WorkersPort,
-} from '../contract/ports.ts';
 import { KERNEL_REFUSALS } from '../contract/refusals.ts';
 import { delegateFor } from './delegate.ts';
 import type { PostBuildSnapshot } from '../contract/snapshot.ts';
@@ -80,6 +76,7 @@ import type {
 } from '../manifest/implement.ts';
 import type { Manifest, Needer, ToolDecl } from '../manifest/types.ts';
 import { RetentionConfigFile } from '../contract/retention-config.ts';
+import { savedView } from './saved-view.ts';
 import kernelManifest, {
   HostConfigFile,
   PluginsConfig,
@@ -110,6 +107,7 @@ import { EventBus } from './events.ts';
 import { DEFAULT_RECHECK_MS, type PlaceBudget, type TruncationWatcher } from './fence-index.ts';
 import { dependentsOf, type GraphRefusal, planGraph } from './graph.ts';
 import { type Deadline, HookEngine } from './hooks.ts';
+import { liveMode, modeDown, SESSION_MODE_KEYS } from './session-modes.ts';
 import {
   type InventoryEntry,
   type InventorySurfaces,
@@ -120,6 +118,8 @@ import {
   kernelTools,
 } from './kernel-half.ts';
 import { JobRunner } from './jobs.ts';
+import { claimedSegmentsOf } from './router.ts';
+import { inventoryEntry } from './plugin-inventory.ts';
 import { createPacer, createSliceLog } from './pacer.ts';
 import type { ResponseCompressor } from './compression.ts';
 import { pluginsYamlLine, readAcceptedPlugins, writeAcceptedPlugins } from './accepted-plugins.ts';
@@ -134,25 +134,19 @@ import { type LogSink, scopedLog } from './log.ts';
 import { nameUnnamedMachine } from './machine-name.ts';
 import { noWebSockets } from './adapters/process.ts';
 import { outboundSecretTransport } from './adapters/outbound-secret.ts';
-import { exactNetworkHosts, ownSecretsPort } from './secrets.ts';
+import { declaredSecrets, exactNetworkHosts, ownSecretsPort } from './secrets.ts';
 import { NO_HOST_FACTS } from './no-host-facts.ts';
 import { undeclaredHostFacts } from './adapters/host-facts.ts';
 import { NO_SELF_COUNTERS, undeclaredSelfCounters } from './adapters/self-counters.ts';
 import { NO_FILE_EVENTS, polledOnly, undeclaredFileEvents } from './adapters/file-events.ts';
-import {
-  BUSY_AGE_MS,
-  createLoopMeter,
-  describeLoopStall,
-  type IoPressureSource,
-  type LoopWatchdogPort,
-  startLoopTicks,
-} from './loop-health.ts';
+import { BUSY_AGE_MS, describeLoopStall, startLoopTicks } from './loop-health.ts';
 import { tapFs, tapSpawn, WorkFeed } from './work-feed.ts';
 import { type UpdateHostFiles, undeclaredUpdateHost } from './adapters/update-host.ts';
 import { PRODUCT_BINARIES } from './binaries.ts';
 import { hostProgramLines } from './doctor-programs.ts';
 import { descriptorReachNote } from './descriptor-reach.ts';
-import { doctorReport } from './doctor-report.ts';
+import { overlayFenceNotes } from './fence-overlay.ts';
+import { doctorReport, StoreWatch } from './doctor-report.ts';
 import { createIdentitySigner, signerFor } from './session/signer.ts';
 import { relayDirectoryFrom } from './relay-directory.ts';
 import { type DaemonTimings, DEFAULT_DAEMON_TIMINGS } from './session/timings.ts';
@@ -170,7 +164,7 @@ import {
 } from './permissions.ts';
 import type { HostStatePort, PrivatePin } from './state/state-port.ts';
 import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
-import { type StateCheckTarget, wireStateCheck } from './state-check.ts';
+import { type StateCheckHandle, wireStateCheck } from './state-check.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
@@ -214,7 +208,7 @@ import {
 } from './session/index.ts';
 
 /** What the store opens for one plugin (the store slice's `openPluginState`). */
-export interface PluginStateHandle extends Partial<Pick<StateCheckTarget, 'checkPage' | 'countMembers'>> {
+export interface PluginStateHandle extends StateCheckHandle {
   readonly port: StatePort;
   /** Checks every declared single file's format (§9.3; a collection's members are checked later, CORE-70); answers the damage found. */
   open(): Promise<readonly StateDamage[]>;
@@ -304,7 +298,7 @@ export interface HostAdapters {
    * disk's reading for stalls and `/healthz` (absent on macOS or without PSI); `watchdog`: starts the thread that
    * ends a process whose loop has stopped (absent: none).
    */
-  readonly loopHealth?: { readonly ioPressure?: IoPressureSource; readonly watchdog?: () => LoopWatchdogPort };
+  readonly loopHealth?: MachineLoopHealth;
   /**
    * A monotonic millisecond clock: the Pacer, the loop meter's lateness and the job charges read it, so a laptop's sleep
    * or a clock step is never work or a stall. Absent: `performance.now`. A suite with a driven clock passes that clock's.
@@ -356,6 +350,10 @@ export interface HostOptions {
   readonly enabled?: (id: string) => boolean;
   /** The generated contract hash per package (§9.6): the effective hash, or with `'member'` the member-surface hash. */
   readonly contractHash?: (id: string, surface?: ContractSurface) => string;
+  /** The hash of a plugin's client half as this release compiled it (the generated registry), for the plugins port. */
+  readonly clientHash?: (id: string) => string | undefined;
+  /** The packages a package consumes (the generated registry), for the bridges the plugins port describes. */
+  readonly clientConsumes?: (id: string) => readonly string[] | undefined;
   readonly instructionText?: (plugin: string, path: string) => string | undefined;
   /** The local listener (Unix socket + loopback port); started at step 7. */
   readonly listen?: (host: RunningHost) => Promise<Listening>;
@@ -544,6 +542,7 @@ async function bootLocked(
   };
   const log = scopedLog(adapters.logSink, 'kernel');
   const clock = adapters.clock;
+  const storeWatch = new StoreWatch((sentence, fields) => log.warn(sentence, fields));
 
   // Home and fence, identity (before anything is read from the home).
   const opened = await openHome(adapters.fs, home, `fyd ${options.version}`, clock.now() as Instant);
@@ -620,7 +619,10 @@ async function bootLocked(
       // What the watchdog quotes if it has to end the process: the boot step still running, never a path or value.
       onTick: () => watchdog?.beat(serving ? [] : [`boot: ${phases.current(knownIds)?.step ?? 'start'}`]),
     });
-  const stopTick = (): void => loopTicks?.stop();
+  const stopTick = (): void => {
+    loop.stopMachine();
+    loopTicks?.stop();
+  };
   const stopLoopHealth = (): void => {
     stopTick();
     stopIoPressure?.();
@@ -673,8 +675,10 @@ async function bootLocked(
 
   // 1. Check the enabled graph.
   phases.mark('check');
+  const chatSet = new Set(manifests.filter(manifest => manifest.chatSet === true).map(manifest => manifest.id));
+  const simpleKeeps = (id: string): boolean => pluginsYaml?.simple !== 'on' || chatSet.has(id);
   const yamlEnabled = (id: string): boolean =>
-    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id));
+    isCore(id) || (options.enabled?.(id) ?? pluginsYamlSaysOn(pluginsYaml, id, chatSet.has(id)));
   const planWith = (on: (id: string) => boolean) => {
     const planned = HookEngine.plan(
       manifests.filter(manifest => on(manifest.id)),
@@ -716,6 +720,11 @@ async function bootLocked(
   // Said once here, never per call: a host that cannot hold every folder it reads by descriptor.
   const reachNote = await descriptorReachNote(adapters.fs);
   if (reachNote !== undefined) bootNotes.push(reachNote);
+  // Said once here: a home on an overlay whose folder inodes are not persistent (the fence closes that disk; fence-overlay.ts).
+  for (const note of await overlayFenceNotes(adapters.fs, home).catch(() => [])) {
+    bootNotes.push(note);
+    log.warn(note.detail);
+  }
   /**
    * The private places that are past their budget now (§7.7). Each one makes every other root on that device refuse
    * everything, so it is never silent: one log line per change, and a standing doctor line until it fits again.
@@ -755,7 +764,7 @@ async function bootLocked(
       // `work` not on, Board and Agenda stay off here too. A work plugin's OWN `off` line is recovered like any other.
       const workOn = pluginsYaml?.work === 'on';
       const fallback = (id: string): boolean =>
-        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)));
+        isCore(id) || (accepted.has(id) && (workOn || !WORK_PLUGINS.includes(id)) && simpleKeeps(id));
       const kept = planWith(fallback);
       if (kept.stranded.length === 0) {
         const turnedOff = manifests.filter(
@@ -893,6 +902,7 @@ async function bootLocked(
         throw new ApiError(503, 'Masking is unavailable, so nothing is shown.', 'redaction_unavailable');
       return await bound.redaction.read(fn);
     },
+    saved: savedView(() => bound.redaction),
   };
   let frozen: PostBuildSnapshot | undefined;
   let phase: 'building' | 'bound' | 'started' = 'building';
@@ -1020,6 +1030,7 @@ async function bootLocked(
           : { shareCredentials: manifest.permissions.shareCredentials }),
         // The person's own Codex home for a host sign-in: `CODEX_HOME` (absolute) else `~/.codex`, named here and nowhere else.
         hostCodexHome: () => hostCodexHomeOf(process.env.CODEX_HOME, ownerPaths.home()),
+        hostAntigravityHome: () => join(ownerPaths.home(), '.gemini', 'antigravity-cli'),
         // The history-pool door (`RootHandle.linkHistory`): only a manifest that declares it links, and only to its own pool.
         ...(manifest.permissions?.historyPool === undefined ? {} : { historyPool: manifest.permissions.historyPool }),
         setMode: manifest.permissions?.setMode === true,
@@ -1046,7 +1057,7 @@ async function bootLocked(
         caller => receipts.unsettled(caller),
       ),
       workers: workersFor(
-        adapters.workers,
+        storeWatch.portFor(manifest.id, adapters.workers),
         () => {
           const port = records.get(manifest.id)?.state?.port as HostStatePort | undefined;
           return port === undefined ? undefined : (def, name) => port.sqliteGrant(def, name);
@@ -1136,14 +1147,10 @@ async function bootLocked(
       timings: options.timings ?? DEFAULT_DAEMON_TIMINGS,
       relayDirectory: options.relayDirectory ?? relayDirectoryFrom(process.env),
       // Read-only and for every plugin: the same meter `/healthz` reports, never ticked (so 0) unless the root asked.
-      loop: {
-        blockedMs: () => (adapters.loopHealth === undefined ? 0 : loop.blockedMs()),
-        observe: observer => (adapters.loopHealth === undefined ? (): void => {} : loop.observe(observer)),
-        observeWork: observer => work.observe(observer),
-      },
+      loop: loop.port(adapters.loopHealth, work, log),
       // `send` goes through this plugin's OWN guarded fetch, to the exact hosts its manifest names (`./secrets.ts`).
       secrets: ownSecretsPort(
-        manifest.permissions?.secrets ?? [],
+        declaredSecrets(manifest.permissions),
         () => config.secretReferences?.(manifest.id) ?? new Set<string>(),
         () => bound.secretResolver,
         {
@@ -1165,6 +1172,13 @@ async function bootLocked(
           if (frozen === undefined) throw new TypeError('the post-build snapshot is read after build, not during it');
           return frozen;
         },
+      },
+      plugins: {
+        // The live table AND every route any compiled-in plugin declares, switched off or not: an added plugin must not take
+        // the first segment a built-in plugin owns, because turning that plugin on later would put two owners on one name.
+        claimedSegments: () =>
+          claimedSegmentsOf([...routes, ...manifests.flatMap(entry => entry.actions?.routes ?? [])]),
+        inventory: () => manifests.map(entry => inventoryEntry(entry, records.get(entry.id)?.status, options)),
       },
       lifecycle,
       contract: {
@@ -1417,6 +1431,7 @@ async function bootLocked(
     version: options.version,
     buildTime: options.buildTime ?? BUILD_TIME,
     daemonName: () => identityPort.daemonName,
+    simpleMode: pluginsYaml?.simple === 'on',
     inventory,
     project,
     tools: {
@@ -1446,6 +1461,10 @@ async function bootLocked(
         name !== ConfigChanged.name || configFrameShown(bound.admission, request, payload, CONFIG_FILE_READ),
     },
     snapshot: () => frozen as PostBuildSnapshot,
+    switching: {
+      manifests: () => manifests,
+      running: id => inventory().find(entry => entry.id === id)?.on,
+    },
     config: {
       writer: () => configWriter,
       admission: () => bound.admission,
@@ -1584,7 +1603,7 @@ async function bootLocked(
   // The receipts of `via: 'kernel'` idempotent routes (CORE-6d): a worker-db store on its own thread, opened at boot without
   // waiting for it (a call that needs it waits for the open), closed with the host. The old `receipts.sqlite` is never read.
   let receiptOpening: Promise<SettlingWorkerDb> | undefined;
-  const receiptWorkers = workersFor(adapters.workers, () => () => ({
+  const receiptWorkers = workersFor(storeWatch.portFor('kernel', adapters.workers), () => () => ({
     path: join(home, 'state', 'kernel', ReceiptsFile.path),
     label: RECEIPT_FILE_NAME,
   }));
@@ -1601,6 +1620,7 @@ async function bootLocked(
   const oldReceiptFile = join(home, OLD_RECEIPT_FILE_NAME);
   /** The receipt store's standing doctor lines: a store that cannot be used, a file grown too big, an old file left behind. */
   const receiptLines = async (): Promise<readonly DoctorLine[]> => [
+    ...storeWatch.lines(),
     ...(receipts.trouble === undefined
       ? []
       : [{ plugin: 'kernel', state: 'fail' as const, name: 'receipts', detail: receipts.trouble }]),
@@ -1683,10 +1703,8 @@ async function bootLocked(
   const sessionLayer = createSessionLayer({
     crypto: options.sessionCrypto ?? new WebCryptoSessionCrypto(),
     identity,
-    modes: mode => {
-      const provided = hooks.provider(SessionModes, mode);
-      return provided === 'unavailable' ? undefined : provided;
-    },
+    modes: mode => liveMode(hooks, mode),
+    linkMode: () => liveMode(hooks, 'link'),
     dispatch: request => dispatcher.dispatch(request),
     sockets: {
       upgrade: request => dispatcher.upgrade(request),
@@ -1753,8 +1771,7 @@ async function bootLocked(
     }
     if (!changed) return;
     carriersChanged();
-    for (const mode of ['device', 'pair', 'member'] as const)
-      if (hooks.provider(SessionModes, mode) === 'unavailable') sessionLayer.endMode(mode);
+    for (const mode of SESSION_MODE_KEYS) if (modeDown(hooks, mode)) sessionLayer.endMode(mode);
     // Admission and other bound security providers may affect every standing, including in-flight proofs.
     if (
       [AdmissionPort, OutputGuardPort, InputHoldsPort, RedactionPort].some(token => {

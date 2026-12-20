@@ -11,6 +11,7 @@ import {
   panelsOf,
   panelPlaced,
   phoneTabs,
+  phoneChipId,
   revealPanel,
   sideTabOrFirst,
   sideTabs,
@@ -36,12 +37,21 @@ const OWNER: Readonly<Record<string, string>> = {
   instructions: 'ferrets',
   'ferret-info': 'ferrets',
   'ferret-runtime': 'ferrets',
+  phones: 'devices',
   usage: 'usage',
   insights: 'usage',
 };
 const placed = (ids: readonly string[]) =>
   ids.map((id, order) => ({ plugin: OWNER[id] ?? 'other', id, slot: 'ferret.side', order }));
 const DEFAULT = placed(DEFAULT_LAYOUT.panels['ferret.side'] ?? []);
+
+test('file tab IDs are single ARIA tokens and stay distinct across paths and rows', () => {
+  const key = 'ferrets.files:notes/my file.txt';
+  const id = phoneChipId('row-1', key);
+  expect(id).not.toMatch(/\s/);
+  expect(id).not.toBe(phoneChipId('row-1', 'ferrets.files:notes/my%20file.txt'));
+  expect(id).not.toBe(phoneChipId('row-2', key));
+});
 
 describe('the phone ferret page’s chips', () => {
   test('Chat first, then v4’s own in v4’s order: Console, Processes, Terminals, Browser, Files', () => {
@@ -57,6 +67,7 @@ describe('the phone ferret page’s chips', () => {
       'Agenda',
       'Queue',
       'Tasks',
+      'Phones',
       'Warden',
       'MCP',
       'Helpers',
@@ -91,15 +102,18 @@ describe('the phone ferret page’s chips', () => {
 
 describe('the "+" menu', () => {
   test('is v4’s: New terminal, New browser, Open file — each naming the panel that owns the act', () => {
-    expect(newTabChoices(DEFAULT)).toEqual([
-      { id: 'new-terminal', label: 'New terminal', panel: 'terminals.terminals', action: 'new-terminal' },
-      { id: 'new-browser', label: 'New browser', panel: 'browsers.browser', action: 'new-page' },
-      { id: 'open-file', label: 'Open file', panel: 'ferrets.files' },
+    expect(newTabChoices(DEFAULT).slice(0, 3)).toEqual([
+      { id: 'new-terminal', label: 'Terminal', panel: 'terminals.terminals', action: 'new-terminal' },
+      { id: 'new-browser', label: 'Browser', panel: 'browsers.browser', action: 'new-page' },
+      { id: 'open-file', label: 'Files', panel: 'ferrets.files' },
     ]);
   });
 
   test('omits what the layout did not place (a choice a surface does not offer is not listed)', () => {
-    expect(newTabChoices(placed(['files', 'console'])).map(choice => choice.id)).toEqual(['open-file']);
+    expect(newTabChoices(placed(['files', 'console'])).map(choice => choice.id)).toEqual([
+      'open-file',
+      'terminals.console',
+    ]);
     expect(newTabChoices([])).toEqual([]);
   });
 });
@@ -197,7 +211,7 @@ describe('the side column files its tabs under named groups', () => {
 
   test('the default layout’s tabs are Live, Work, Setup and Stats, each tab under what it is for', () => {
     expect(labelsOf(groupTabs(sideTabs(DEFAULT)))).toEqual([
-      ['Live', ['Console', 'Processes', 'Terminals', 'Browser', 'Files']],
+      ['Live', ['Console', 'Processes', 'Terminals', 'Browser', 'Files', 'Phones']],
       ['Work', ['Agenda', 'Tasks', 'Queue', 'Helpers']],
       ['Setup', ['Info', 'Runtime', 'Warden', 'MCP', 'Skills', 'Instructions']],
       ['Stats', ['Usage', 'Insights']],

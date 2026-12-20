@@ -2,7 +2,8 @@
 import { StepPageFrame, type StepProgressProps } from '@ferretry/app';
 import { TriangleAlert } from 'lucide-react';
 import { useId } from 'react';
-import type { ProjectRef } from '../../../contract/index.ts';
+import type { ProjectRef, RestoreChoice } from '../../../contract/index.ts';
+import { BringBackOffer } from '../archive/bring-back-offer.tsx';
 import type { ProjectRegistrationStatus } from '../../lib/registration-model.ts';
 import { HomeFolderWarning } from '../../views/home-folder-warning.tsx';
 import { CloneProgress } from './clone-progress.tsx';
@@ -21,7 +22,7 @@ export interface NameStepProps {
   readonly status: ProjectRegistrationStatus | null;
   readonly onBack: () => void;
   /** `confirmHome`: the person chose "Use my home folder anyway" for the folder this request names. */
-  readonly onCreate: (confirmHome?: boolean) => void;
+  readonly onCreate: (confirmHome?: boolean, restore?: RestoreChoice) => void;
   /** The folder is inside a project that already exists: open that one instead. */
   readonly onOpenInstead?: (project: ProjectRef) => void;
 }
@@ -97,16 +98,22 @@ export function NameStep({ draft, progress, onDraftChange, status, onBack, onCre
             )}
           </div>
         )}
-        {refusedHome && <HomeFolderWarning busy={busy} onPickInside={onBack} onUseAnyway={() => onCreate(true)} />}
-        {status?.phase === 'refused' && status.inside === undefined && !refusedHome && (
-          <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert">
-            <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
-            <span className="grid gap-0.5">
-              <span>This daemon refused it: {status.message}</span>
-              <span className="text-muted">Your entries are still here — go back or send it again.</span>
-            </span>
-          </p>
+        {status?.phase === 'refused' && status.bringBack !== undefined && (
+          <BringBackOffer deleted={status.bringBack} busy={busy} onChoose={choice => onCreate(false, choice)} />
         )}
+        {refusedHome && <HomeFolderWarning busy={busy} onPickInside={onBack} onUseAnyway={() => onCreate(true)} />}
+        {status?.phase === 'refused' &&
+          status.inside === undefined &&
+          status.bringBack === undefined &&
+          !refusedHome && (
+            <p className="m-0 flex items-start gap-xs text-meta text-err" role="alert">
+              <TriangleAlert className="mt-0.5 shrink-0" size={14} aria-hidden="true" />
+              <span className="grid gap-0.5">
+                <span>This daemon refused it: {status.message}</span>
+                <span className="text-muted">Your entries are still here — go back or send it again.</span>
+              </span>
+            </p>
+          )}
         {verdict.problem !== null && (
           <p className="m-0 text-meta text-err" data-create-problem="">
             {verdict.problem}

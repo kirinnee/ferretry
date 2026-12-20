@@ -3,7 +3,6 @@ import type { InputEvent } from '../../../../daemon/lib/inputs/wire.ts';
 import type { InputRaise, InputShot, InputTargetFacts } from '../../../../contract/index.ts';
 import { EphemeralValues } from '../../../../daemon/lib/inputs/ephemeral-values.ts';
 import type { InputAgendaPort, InputJournal, InputLoginPort } from '../../../../daemon/lib/inputs/ports.ts';
-import { QuarantineRegistry } from '../../../../daemon/lib/inputs/quarantine.ts';
 import { InputRequestService, type InputRequestServiceDependencies } from '../../../../daemon/lib/inputs/service.ts';
 import type { ScriptedOriginsView } from '../../../../daemon/lib/inputs/borrowed-grants.ts';
 import type { SignInGrantSource } from '../../../../daemon/lib/inputs/borrowed-grants.ts';
@@ -78,7 +77,6 @@ export function inputRequestService(
   let card = 1;
   let id = 1;
   const clock = { now: () => Date.parse('2026-10-30T12:00:00.000Z') };
-  const quarantine = new QuarantineRegistry(clock);
   const values = new EphemeralValues(clock);
   const service = new InputRequestService({
     target: options.target ?? {
@@ -116,8 +114,6 @@ export function inputRequestService(
         await options.journalled?.(event);
       },
       history: async () => [],
-      quarantine: async (_session, event) => void options.journalled?.(event),
-      quarantines: async () => [],
     },
     audit: {
       record: async (...entry) => void options.audited?.(entry),
@@ -129,7 +125,6 @@ export function inputRequestService(
     timers: { after: async () => await new Promise<void>(() => undefined) },
     sessions: { ended: async candidate => candidate !== live, all: async () => [live] },
     values,
-    quarantine,
     redact: async text => values.scrubAll(text),
     ...(options.logins === undefined ? {} : { logins: options.logins }),
     ...(options.scripts === undefined ? {} : { scripts: options.scripts }),
@@ -149,10 +144,11 @@ export function inputRequestService(
         : {
             observer: {
               delivered: async () => undefined,
+              shown: async () => undefined,
               tainted: (_session: string, _kind: string, since: number) =>
                 (options.steered as NonNullable<typeof options.steered>)(since),
             },
           }),
   });
-  return { service, writes, events, quarantine, values };
+  return { service, writes, events, values };
 }

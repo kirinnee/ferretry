@@ -1,0 +1,10 @@
+{"ordinal":42,"timestamp":"2026-12-01T10:00:00.000Z","type":"session_meta","payload":{"id":"sess-0.170.0","session_id":"sess-0.170.0","timestamp":"2026-12-01T10:00:00.000Z","cwd":"/demo/project","originator":"codex-tui","cli_version":"0.170.0","source":"cli","model_provider":"demo"}}
+{"ordinal":43,"timestamp":"2026-12-01T10:00:00.100Z","type":"event_msg","payload":{"type":"task_started","turn_id":"0000demo-01700-turn-a","model_context_window":200000,"root_turn_id":"0000demo-01700-turn-a","collaboration_mode_kind":"default"}}
+{"ordinal":44,"timestamp":"2026-12-01T10:00:00.110Z","type":"response_item","payload":{"type":"message","role":"developer","content":[{"type":"input_text","text":"Demo developer note."}]}}
+{"ordinal":45,"timestamp":"2026-12-01T10:00:00.120Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context>demo</environment_context>"}]}}
+{"ordinal":46,"timestamp":"2026-12-01T10:00:00.130Z","type":"turn_context","payload":{"turn_id":"0000demo-01700-turn-a","cwd":"/demo/project","model":"demo-model","effort":"medium"}}
+{"ordinal":47,"timestamp":"2026-12-01T10:00:00.140Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"Count to a very large number."}]}}
+{"ordinal":48,"timestamp":"2026-12-01T10:00:00.141Z","type":"event_msg","payload":{"type":"user_message","message":"Count to a very large number.","images":[],"local_images":[],"text_elements":[]}}
+{"ordinal":49,"timestamp":"2026-12-01T10:00:01.000Z","type":"response_item","payload":{"type":"reasoning","id":"rs_demo_1","summary":[],"encrypted_content":"ZGVtbw=="}}
+{"ordinal":50,"timestamp":"2026-12-01T10:00:02.000Z","type":"response_item","payload":{"type":"function_call","id":"fc_demo_s","call_id":"call_demo_s","name":"shell","arguments":"{\"command\":[\"sleep\",\"600\"]}"}}
+{"ordinal":51,"timestamp":"2026-12-01T10:00:09.000Z","type":"event_msg","payload":{"type":"turn_aborted","turn_id":"0000demo-01700-turn-a","reason":"interrupted","duration_ms":1000}}

@@ -8,6 +8,7 @@ import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
 import type { TaskId } from '../../../contract/index.ts';
 import { BOARD_DB_SCHEMA } from '../../../daemon/adapters/store/board-db-schema.ts';
+import { TASK_SEARCH_SCHEMA } from '../../../daemon/adapters/store/task-search-schema.ts';
 import { cardParams, cardRow } from '../../../daemon/adapters/store/card-rows.ts';
 import { COLUMN_LIST } from '../../../daemon/adapters/store/board-db-sql.ts';
 import { boardTask } from '../../support/board.ts';
@@ -111,14 +112,17 @@ describe('a Work task on board.sqlite', () => {
 });
 
 describe('the appended columns on a file that already holds tasks', () => {
+  // The statements E22 appended last: they are not part of the tail this test applies.
+  const SEARCH = TASK_SEARCH_SCHEMA.length;
   // The statements E1 appended start at the stage column (later ones, the lane-count indexes, follow it).
-  const TAIL = BOARD_DB_SCHEMA.length - BOARD_DB_SCHEMA.findIndex(statement => statement.includes('ADD COLUMN stage'));
+  const TAIL =
+    BOARD_DB_SCHEMA.length - SEARCH - BOARD_DB_SCHEMA.findIndex(statement => statement.includes('ADD COLUMN stage'));
   const OLD_COLUMNS = COLUMN_LIST.split(', ').filter(column => column !== 'stage' && column !== 'topic');
 
   it('should apply to the existing rows without touching them, and index new ones', () => {
     // Arrange: a file built by the schema as it stood before E1, holding one pre-block task
     const db = new Database(':memory:');
-    for (const statement of BOARD_DB_SCHEMA.slice(0, -TAIL)) db.run(statement);
+    for (const statement of BOARD_DB_SCHEMA.slice(0, -TAIL - SEARCH)) db.run(statement);
     const unmarked = cardParams(cardRow(boardTask({ laneId: 'plan' }), 'active', () => true));
     const keep = (row: readonly unknown[]) =>
       row.filter(
@@ -131,7 +135,7 @@ describe('the appended columns on a file that already holds tasks', () => {
     const before = db.query('SELECT * FROM tasks WHERE id = ?').get('F1');
 
     // Act: the kernel runs only the new tail
-    for (const statement of BOARD_DB_SCHEMA.slice(-TAIL)) db.run(statement);
+    for (const statement of BOARD_DB_SCHEMA.slice(-TAIL - SEARCH, -SEARCH)) db.run(statement);
 
     // Assert
     const after = db.query('SELECT * FROM tasks WHERE id = ?').get('F1') as Record<string, unknown>;
@@ -145,5 +149,57 @@ describe('the appended columns on a file that already holds tasks', () => {
     should(index).not.equal(null);
     should(db.query("SELECT name FROM sqlite_master WHERE name = 'work_specs'").get()).not.equal(null);
     db.close();
+  });
+});
+
+describe('blocks on board.sqlite (Work wiring E4)', () => {
+  it('should keep a dependency of any kind with its event, and who waits on whom stays one indexed lookup', async () => {
+    // Arrange
+    const rig = await open();
+    const waiter = boardTask({
+      id: 'F1',
+      dependsOn: [
+        {
+          task: { id: 'F2' },
+          until: 'done-after',
+          freedBy: 'built',
+          since: '2026-12-16T10:00:00.000Z',
+          note: 'needs it',
+        },
+        { task: { id: 'F3' }, until: 'shipped' },
+      ],
+      worldBlocks: [
+        { kind: 'decision', on: null, freedBy: 'owner-decision', since: '2026-12-16T10:00:00.000Z', note: 'pick one' },
+      ],
+    });
+
+    // Act
+    await rig.store.write('F1' as TaskId, async () => ({ task: waiter, result: null }));
+    const back = await rig.store.get('F1' as TaskId);
+    const waiting = await rig.db.read<{ card_id: string }>(
+      "SELECT card_id FROM card_links WHERE kind = 'depends' AND ref = ? ORDER BY card_id",
+      ['F2'],
+    );
+
+    // Assert
+    should(back?.dependsOn).deepEqual(waiter.dependsOn);
+    should(back?.worldBlocks).deepEqual(waiter.worldBlocks);
+    should(waiting.ok && waiting.value.map(row => row.card_id)).deepEqual(['F1']);
+  });
+
+  it('should read a task stored before block kinds with no world blocks and the old until untouched', async () => {
+    // Arrange
+    const rig = await open();
+    await rig.store.write('F1' as TaskId, async () => ({
+      task: boardTask({ id: 'F1', dependsOn: [{ task: { id: 'F2' }, until: 'released' }] }),
+      result: null,
+    }));
+
+    // Act
+    const back = await rig.store.get('F1' as TaskId);
+
+    // Assert
+    should(back?.worldBlocks).be.undefined();
+    should(back?.dependsOn).deepEqual([{ task: { id: 'F2' }, until: 'released' }]);
   });
 });

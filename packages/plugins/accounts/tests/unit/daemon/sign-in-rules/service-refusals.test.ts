@@ -10,6 +10,7 @@ import { FINISHED_STAGES_KEPT, SignInRuleError } from '../../../../daemon/lib/si
 import {
   actions,
   approved,
+  approvedSwitch,
   DEVICE,
   DRAFT,
   deviceOwner,
@@ -74,7 +75,7 @@ describe('the service before it has read its file', () => {
   it('should keep every rule unverified while the accounts cannot be read, and check them on a later sweep', async () => {
     // Arrange — a rule whose domains changed while the daemon was down
     const first = await world();
-    const { view } = await approved(first);
+    const { view } = await approvedSwitch(first);
     const again = await world({ store: first.store, load: false });
     again.state.listingBroken = true;
 
@@ -106,7 +107,7 @@ describe('the service before it has read its file', () => {
 
   it('should keep a rule unverified while the passkeys cannot be read, and verify it on a later sweep', async () => {
     const first = await world();
-    const { view } = await approved(first);
+    const { view } = await approvedSwitch(first);
     first.proofs.broken = true;
     const again = await world({ store: first.store, proofs: first.proofs });
     should(again.service.verified(view.id, 1)).be.false();
@@ -121,7 +122,7 @@ describe('the service before it has read its file', () => {
   it('S120 should answer 503 to the list while load is still checking the rules, never show them as active', async () => {
     // Arrange — a registry that answers only when the test lets it
     const first = await world();
-    await approved(first);
+    await approvedSwitch(first);
     let release: () => void = () => undefined;
     const gate = new Promise<void>(resolve => {
       release = resolve;

@@ -99,6 +99,8 @@ const subject = (
     redaction: {
       read: async (run: (scope: { text: (value: string) => string }) => unknown) => run({ text: mask }),
     } as never,
+    harness: () => undefined,
+    drafts: () => undefined,
     history: () => built.provider,
   });
   return built;

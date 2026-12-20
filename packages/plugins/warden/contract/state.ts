@@ -1,5 +1,6 @@
 import { defineConfig, defineState } from '@ferretry/kernel/contract';
 import {
+  EpisodeKeyFileSchema,
   JevChecksFileSchema,
   RememberedFileSchema,
   WardenFileSchema,
@@ -14,6 +15,25 @@ export const WARDEN_STATE = defineState({
   store: 'json',
   format: 1,
   schema: WardenStateFileSchema,
+});
+/**
+ * The secret the command prompts' episodes are keyed with (see `EpisodeKeyFileSchema`). `0600`. A damaged file does NOT stop the
+ * Warden (the narrower reading below): only the command prompts fail closed, because the key cannot be had (nothing is pressed,
+ * every prompt goes to the notice path), and the file is never regenerated behind the owner's back: `update` answers the damage
+ * (never `undefined`) while it stands, the kernel journals the damage, and the next look finds the file again once it is repaired
+ * or moved aside.
+ */
+export const WARDEN_EPISODE_KEY = defineState({
+  name: 'episode-key',
+  path: 'episode-key.json',
+  store: 'json',
+  format: 1,
+  schema: EpisodeKeyFileSchema,
+  maxBytes: 1024,
+  mode: 0o600,
+  onDamaged: {
+    narrower: 'the sweeps and the notices go on; command prompts are never approved, and each goes to the notice path',
+  },
 });
 /** Investigation reports, one markdown file each (and its provenance sidecar). Read through the guarded `report` route only. */
 export const WARDEN_REPORTS = defineState({ name: 'reports', path: 'reports/*', store: 'opaque', format: 1 });

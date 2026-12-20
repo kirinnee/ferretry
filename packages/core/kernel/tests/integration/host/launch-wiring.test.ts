@@ -7,7 +7,7 @@ import { StubAsksV2 } from '../../../../asks/contract/testing/v2.ts';
 import { FerretConfigFile, LaunchParts, Logins, Runners, type RunSpec } from '../../../../ferrets/contract/index.ts';
 import { FakeLoginKind, FakeRunner } from '../../../../ferrets/contract/testing/index.ts';
 import { FakeGate, ownerStanding, StandInAdmission } from '../../../../gate/contract/testing/index.ts';
-import { type SecretName } from '../../../../vault/contract/index.ts';
+import type { SecretName } from '../../../../vault/contract/index.ts';
 import { FakeVault } from '../../../../vault/contract/testing/index.ts';
 import {
   fakeLoginChanges,
@@ -474,7 +474,16 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))('fast mode and com
     h.putRoot(
       'fleet',
       'manifest.json',
-      JSON.stringify({ ...manifest, accounts: [{ ...manifest.accounts[0], compactAt }] }),
+      JSON.stringify({
+        ...manifest,
+        accounts: [
+          {
+            ...manifest.accounts[0],
+            compactAt,
+            models: [{ id: 'm', displayName: 'M', available: true, context: 1_000_000 }],
+          },
+        ],
+      }),
     );
 
   test('a published account compactAt reaches the private settings file as autoCompactWindow, and no env beside it', async () => {
@@ -562,9 +571,10 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))(
       expect(await run(128_000, 128_000)).toBe(128_000);
     });
 
-    test('a model whose catalog states no window is judged against the 200k default, as v4 planned it', async () => {
+    test('a model whose catalog states no window has an UNKNOWN one: no compact-at override is written, never a guessed 200k', async () => {
       expect(await run(1_000_000, undefined)).toBeUndefined();
-      expect(await run(200_000, undefined)).toBe(200_000);
+      expect(await run(200_000, undefined)).toBeUndefined();
+      expect(await run(100_000, undefined)).toBeUndefined();
     });
 
     test('a [1m] model selector states a 1M window even when the catalog says less', async () => {
@@ -619,16 +629,9 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))(
         expect(await run(100_000, 128_000, { compactAt: 'auto' })).toBeUndefined();
       });
 
-      test('an explicit start value on a model with NO stated window is judged against the 200k default', async () => {
-        expect(await run(100_000, undefined, { compactAt: 200_000 })).toBe(200_000);
-        startExtras = { compactAt: 200_001 };
-        const runner = new RecordingRunner();
-        const h = await boot(runner);
-        publish(h, 100_000, undefined);
-        const refused = await row.drive(h, runner, `unknown-${randomUUID()}`, async () => undefined);
-        expect(refused.status).toBe(409);
-        expect(refused.launches).toBe(0);
-        await h.stop();
+      test('an explicit start value on a model with NO stated window is not refused and writes nothing: its window is unknown', async () => {
+        expect(await run(100_000, undefined, { compactAt: 200_000 })).toBeUndefined();
+        expect(await run(100_000, undefined, { compactAt: 900_000 })).toBeUndefined();
       });
     }
 
@@ -882,21 +885,21 @@ describe.each(LAUNCHING.map(row => [row.name, row] as const))(
 );
 
 // An EXPLICIT start compactAt is judged even when no runtime facts name the model's window (no runtime asked for, or one
-// that is not published): the conservative 200k window v4 used for a model that states none. Mounted start requests.
+// that is not published): such a model's window is UNKNOWN, so only the floor is judged. Mounted start requests.
 describe.each([
   { label: 'no runtime named', runtime: undefined },
   { label: 'a runtime that is not published', runtime: UNPUBLISHED },
 ])('an explicit start compactAt with $label', ({ runtime }) => {
-  test('above the 200k unknown-window ceiling is refused before anything is written or started', async () => {
+  test('below the floor is refused before anything is written or started, and no window ceiling is guessed', async () => {
     const runner = new RecordingRunner();
     const h = await boot(runner);
     try {
-      const answer = await start(h, { folder: await folder('unknown-runtime'), runtime, compactAt: 500_000 });
+      const answer = await start(h, { folder: await folder('unknown-runtime'), runtime, compactAt: 1_000 });
       expect(answer.status).toBeGreaterThanOrEqual(400);
-      expect(answer.body).toContain(
-        "500k is larger than this model's 200k window, so it could never trigger. Pick 200k or less.",
-      );
+      expect(answer.body).toContain('100k tokens or more');
       expect(runner.starts).toBe(0);
+      const large = await start(h, { folder: await folder('unknown-large'), runtime, compactAt: 500_000 });
+      expect(large.status).toBeLessThan(300);
     } finally {
       await h.stop();
     }

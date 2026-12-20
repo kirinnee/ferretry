@@ -13,6 +13,7 @@ import { daemonOfClient, PanelSlot, useSlotHasUsablePanels } from '@ferretry/app
 import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { Fragment, useCallback, useEffect, useState } from 'react';
 import { LOGIN_METER_SLOT, type LoginView } from '../../contract/index.ts';
+import { renewalWords } from '../../contract/renewal-words.ts';
 import { AccountStatus, ProviderQuota } from '../components/account-status.tsx';
 import { LoginScopeChip } from '../components/login-scope-chip.tsx';
 import { harnessName } from '../../contract/harness-words.ts';
@@ -40,6 +41,7 @@ import { AddLoginPanel } from './add-login-panel.tsx';
 import {
   authorityRefusal,
   CardSwitch,
+  AutoMoveControl,
   DisableControl,
   LabelEditor,
   RemoveZone,
@@ -166,6 +168,21 @@ function Quota({
   );
 }
 
+/** The refresher's status under a login's status: when it renews next and what the last attempt did (a due Claude login says it needs you). */
+function RenewalLine({ login, now }: { readonly login: LoginView; readonly now: number }) {
+  const words = renewalWords(login.renewal, now);
+  if (words === undefined) return null;
+  const needsYou = login.renewal?.last?.result === 'needs_you' || login.renewal?.last?.result === 'failed';
+  return (
+    <span
+      className={cn('text-meta', needsYou ? 'text-warn' : 'text-muted')}
+      data-login-renewal={login.renewal?.last?.result ?? 'next'}
+    >
+      {words}
+    </span>
+  );
+}
+
 /** The badges a login carries: its scope, an environment login's preset, its label, a copied slot, the terminal. */
 /** `card`: a list card sits under its tool's heading and its name already says what kind of login it is, so those two chips are left out. */
 function LoginBadges({ login, card = false }: { readonly login: LoginView; readonly card?: boolean }) {
@@ -261,6 +278,7 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
             loginExplanation(login)
           )}
         </p>
+        <RenewalLine login={login} now={now} />
         <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
       </div>
 
@@ -323,6 +341,7 @@ function LoginPage({ login, machineName, client, reload, onBack, now, clock, pol
       <div className="fy-lg-group">
         <LabelEditor login={login} machineName={machineName} changes={changes} reload={reload} />
         <DisableControl login={login} machineName={machineName} changes={changes} reload={reload} now={clock} />
+        <AutoMoveControl login={login} changes={changes} reload={reload} />
       </div>
 
       <div className="fy-lg-group">
@@ -419,6 +438,7 @@ function LoginRow({
             <span className="text-cell text-muted">
               {login.status.label} · {loginUse(login)}
             </span>
+            <RenewalLine login={login} now={now} />
             <Quota login={login} now={now} daemon={daemon} machineName={machineName} />
           </span>
         </button>

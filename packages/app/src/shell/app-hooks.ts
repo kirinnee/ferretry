@@ -1,4 +1,5 @@
 import { useCallback, useSyncExternalStore } from 'react';
+import type { SurfaceEntry } from '../surfaces/registry.ts';
 import { useOptionalShell } from './context.tsx';
 
 export type { AppHookContext, AppHookProvider, AppHookProviders } from '../surfaces/app-hooks.ts';
@@ -36,4 +37,15 @@ export function useAppHook(daemon: string | undefined, name: string, from?: stri
     [runtime, daemon, name, from],
   );
   return useSyncExternalStore(runtime?.subscribe ?? noSubscription, read, read);
+}
+
+const NO_PLUGINS: readonly SurfaceEntry[] = [];
+
+/**
+ * Every plugin compiled into this app, on or off on any machine: its id, title, core flag and manifest. Settings › Plugins
+ * joins it with a machine's own inventory (`GET /v1/plugins`) to say what each plugin is and who needs whom. Empty outside
+ * a shell (a harness, a test); a test hands the list straight to the view instead.
+ */
+export function useCompiledPlugins(): readonly SurfaceEntry[] {
+  return useOptionalShell()?.runtime.surfaces ?? NO_PLUGINS;
 }

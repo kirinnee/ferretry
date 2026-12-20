@@ -17,6 +17,14 @@ import {
 } from '../../contract/index.ts';
 import type { ConfigDoor } from './config-door.ts';
 import { DaemonUpdateRefusal, type DaemonUpdateSubsystem } from './service.ts';
+import type { UpdateLaunchOutcome } from './ports.ts';
+
+/** Restarting the daemon: the client's own `daemon restart`, started detached (the kernel's update host). */
+export interface DaemonRestarter {
+  /** The client's name, for the sentence that tells a person how to restart by hand. */
+  readonly clientName: string;
+  launch(): Promise<UpdateLaunchOutcome>;
+}
 
 /**
  * The largest body these routes have a use for. Read through the kernel's `parseBody` (today's `api/body.ts`), so the
@@ -49,6 +57,7 @@ export function updateRoutes(
   subsystem: DaemonUpdateSubsystem,
   door: ConfigDoor | undefined,
   hostReady: () => Promise<boolean> = async () => true,
+  restarter?: DaemonRestarter,
 ) {
   return {
     'GET /v1/daemon/update': async () =>
@@ -66,6 +75,26 @@ export function updateRoutes(
         return refuse(error);
       }
       return jsonResponse(view, 202);
+    },
+
+    /**
+     * Restarts the daemon (Settings › Plugins "Restart now"; docs/design/plugin-system.md). Admitted as an update is: an
+     * agent cannot, a governed device confirms with a fresh passkey claimed before the act. It restarts ONLY when the
+     * client's own restart can be started, because that is what hands the daemon back to whatever supervises it (or starts
+     * it again): when it cannot, the daemon is left running and the sentence says how to restart by hand.
+     */
+    'POST /v1/daemon/restart': async (call: CallContext) => {
+      const refused = claimOwnerOnly(call, 'restart this machine');
+      if (refused !== undefined) return refused;
+      const client = restarter?.clientName ?? 'fy';
+      const launched = restarter === undefined ? undefined : await restarter.launch();
+      if (launched?.kind !== 'started')
+        return errorResponse(
+          409,
+          `This daemon could not start its own restart (${launched?.reason ?? 'it was not given the means'}), and nothing else would bring it back, so it was left running. Restart it by hand with \`${client} daemon restart\`.`,
+          UPDATE_HOST_CODES.restartUnavailable,
+        );
+      return jsonResponse({ restarting: true }, 202);
     },
 
     'PATCH /v1/daemon/update/settings': async (call: CallContext) => {

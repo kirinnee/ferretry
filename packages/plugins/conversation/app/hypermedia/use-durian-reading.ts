@@ -14,6 +14,15 @@ const sharedReader = (): DurianReader => {
   return shared;
 };
 
+/** Starts the page's Durian worker if it is not running (the app is idle): the first Work text read then waits for no load. */
+export const warmDurianReader = (): void => sharedReader().warm();
+
+/** The same when a Work view is entered, on the reader this view reads through. */
+export function useWarmedDurianReader(): void {
+  const reader = useContext(DurianReaderContext) ?? sharedReader();
+  useEffect(() => reader.warm(), [reader]);
+}
+
 /**
  * WHAT A MESSAGE IS NOW: pending (the plain text is drawn), read (the document is drawn) or plain text with its note. The
  * answer for a message that was read before comes at once, from the cache, so scrolling back to it never blinks; a new one is

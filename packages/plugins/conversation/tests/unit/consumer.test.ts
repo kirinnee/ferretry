@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { FerretId } from '@ferretry/core-ferrets/contract';
-import { AGENDA_PLUGIN, conversationFor, LOOPS_PLUGIN, WARDEN_PLUGIN } from '../../contract/index.ts';
+import { AGENDA_PLUGIN, conversationFor, LOOPS_PLUGIN, TERMINALS_PLUGIN, WARDEN_PLUGIN } from '../../contract/index.ts';
 import { conversationConformance, fakeConversation, fakeConversationFor } from '../../contract/testing/index.ts';
 
 const F1 = 'f1' as FerretId;
@@ -78,6 +78,39 @@ describe('a consumer’s view of Conversation (conversationFor)', () => {
       ok: false,
       error: { code: 'forbidden' },
     });
+  });
+
+  test('KCB-S the terminals claim is the terminals plugin’s alone: every other consumer is refused forbidden before the core is called', async () => {
+    const core = fakeConversation();
+    for (const consumer of [
+      'board',
+      WARDEN_PLUGIN,
+      AGENDA_PLUGIN,
+      LOOPS_PLUGIN,
+      'terminals-impostor',
+      'Terminals',
+      '',
+    ]) {
+      const view = conversationFor(consumer, core);
+      expect(await view.send(F1, { kind: 'terminals' }, { message: 'x', sendId: 's-1' })).toEqual({
+        ok: false,
+        error: { code: 'forbidden', message: 'only the terminals plugin may speak as Terminals' },
+      });
+    }
+    expect((await core.sends(F1)).sends).toEqual([]);
+
+    const sent = await conversationFor(TERMINALS_PLUGIN, core).send(
+      F1,
+      { kind: 'terminals' },
+      { message: 'x', sendId: 's-1' },
+    );
+    expect(sent.ok).toBe(true);
+    expect((await core.sendRecord(F1, 's-1'))?.senderKind).toBe('daemon');
+    // And the terminals plugin may not speak as the Warden, Agenda or the loops runner.
+    for (const caller of [{ kind: 'warden' }, { kind: 'agenda' }, { kind: 'loops' }] as const)
+      expect((await conversationFor(TERMINALS_PLUGIN, core).send(F1, caller, { message: 'y', sendId: 's-2' })).ok).toBe(
+        false,
+      );
   });
 
   test('KCB-S the owner and a ferret may still be named by any consumer', async () => {

@@ -328,3 +328,25 @@ describe('instructions items: an agent add or change is HELD, never applied (own
     expect(instructionsItemHeld(before, { text: 'SECRET-LOOKING words' }).join(' ')).not.toContain('SECRET');
   });
 });
+
+describe('a runtime file’s channel key', () => {
+  const file = (extra: object = {}) => ({ login: 'a', profile: 'p', ...extra });
+
+  test('takes default, typed or protocol, and left out is fine', () => {
+    for (const channel of ['default', 'typed', 'protocol'] as const)
+      expect(RuntimeFileSchema.parse(file({ channel })).channel).toBe(channel);
+    expect(RuntimeFileSchema.parse(file()).channel).toBeUndefined();
+  });
+
+  test('another word is a broken file, never a guess', () => {
+    expect(RuntimeFileSchema.safeParse(file({ channel: 'live' })).success).toBe(false);
+    expect(RuntimeFileSchema.safeParse(file({ channel: true })).success).toBe(false);
+  });
+
+  test('is not a loosening: same login, same spend, same approvals', () => {
+    const parsed = (channel?: string) => RuntimeFileSchema.parse(file(channel === undefined ? {} : { channel }));
+    expect(runtimeFileLoosens(parsed(), parsed('protocol'))).toEqual([]);
+    expect(runtimeFileLoosens(parsed('typed'), parsed('protocol'))).toEqual([]);
+    expect(runtimeFileLoosens(parsed('protocol'), parsed())).toEqual([]);
+  });
+});

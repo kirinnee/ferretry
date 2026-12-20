@@ -6,23 +6,37 @@ export const KIRO = 'kiro';
 /** The one host Kiro's official releases are served from; the only network this plugin may touch. */
 export const KIRO_RELEASE_HOST = 'prod.download.cli.kiro.dev';
 
-export const HarnessConfigSchema = z.strictObject({
-  binary: z.string().min(1).optional(),
-  permissionMode: z.enum(['auto', 'skip']).default('skip'),
-  /** Kiro loads a folder's own hooks and MCP servers once its workspace is trusted: that is the owner's separate decision, never implied by the permission mode. */
-  trustWorkspace: z.boolean().default(false),
-  /**
-   * Whose Kiro sign-in a ferret spends. `api-key` (default): a Kiro API-key login in Logins. `host`: the sign-in the owner made
-   * once on this machine with `kiro-cli login` (Google, GitHub, AWS…) — shared in place, never copied, so Kiro has no login record
-   * and exactly one runtime (the machine sign-in kind Antigravity also uses).
-   */
-  signIn: z.enum(['api-key', 'host']).default('api-key'),
-  /** With `signIn: host`: the folder that holds `kiro-cli/` (the host's XDG data home). Absent: `<home>/.local/share`. */
-  hostDataHome: z
-    .string()
-    .regex(/^\/(?:[A-Za-z0-9_. -]+\/)*[A-Za-z0-9_. -]+$/u)
-    .optional(),
-});
+/**
+ * A file written while Kiro had an `acp: true` switch still says `acp: …`: the key is dropped when the file is read (nothing is
+ * converted, owner: no back-compat) and every other unknown key is still refused. Which route a ferret takes is now its runtime's
+ * `channel` (docs/reply-streaming.md), so a person who had `acp: true` sets `channel: protocol` on the runtime instead.
+ */
+const withoutOldAcpFlag = (input: unknown): unknown => {
+  if (typeof input !== 'object' || input === null || !('acp' in input)) return input;
+  const { acp: _dropped, ...rest } = input as Record<string, unknown>;
+  return rest;
+};
+
+export const HarnessConfigSchema = z.preprocess(
+  withoutOldAcpFlag,
+  z.strictObject({
+    binary: z.string().min(1).optional(),
+    permissionMode: z.enum(['auto', 'skip']).default('skip'),
+    /** Kiro loads a folder's own hooks and MCP servers once its workspace is trusted: that is the owner's separate decision, never implied by the permission mode. */
+    trustWorkspace: z.boolean().default(false),
+    /**
+     * Whose Kiro sign-in a ferret spends. `api-key` (default): a Kiro API-key login in Logins. `host`: the sign-in the owner made
+     * once on this machine with `kiro-cli login` (Google, GitHub, AWS…) — shared in place, never copied, so Kiro has no login record
+     * and exactly one runtime (the machine sign-in kind Antigravity also uses).
+     */
+    signIn: z.enum(['api-key', 'host']).default('api-key'),
+    /** With `signIn: host`: the folder that holds `kiro-cli/` (the host's XDG data home). Absent: `<home>/.local/share`. */
+    hostDataHome: z
+      .string()
+      .regex(/^\/(?:[A-Za-z0-9_. -]+\/)*[A-Za-z0-9_. -]+$/u)
+      .optional(),
+  }),
+);
 export type HarnessConfig = z.output<typeof HarnessConfigSchema>;
 const loosens: Loosens<HarnessConfig> = (before, after) => [
   ...(before?.binary === after?.binary ? [] : ['agents now launch a different Kiro program']),

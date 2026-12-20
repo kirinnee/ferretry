@@ -44,9 +44,11 @@ daemon_name="$(jq -r '.bin | to_entries[0].key' "${daemon_pkg}/package.json")"
 [ -z "${daemon_name}" ] || [ "${daemon_name}" = "null" ] && echo "❌ no .bin entry in ${daemon_pkg}/package.json" >&2 && exit 1
 # The daemon's browser worker is the Browsers package's bin (the kernel never points into a plugin).
 browsers_pkg="packages/plugins/browsers"
-# EVERY executable the daemon ships with — its own, any helper its package declares beside it, and the
-# Browsers package's worker. Each one must reach every release channel, or the daemon ships without it.
-daemon_bins="$(jq -sc 'map(.bin | keys_unsorted) | add' "${daemon_pkg}/package.json" "${browsers_pkg}/package.json")"
+# The worker program ships beside the daemon too, for the machines that dial it (`fyw`: register, run, install).
+remotes_pkg="packages/plugins/remotes"
+# EVERY executable the daemon ships with — its own, any helper its package declares beside it, the
+# Browsers package's worker and the Remotes package's worker program. Each one must reach every release channel, or the daemon ships without it.
+daemon_bins="$(jq -sc 'map(.bin | keys_unsorted) | add' "${daemon_pkg}/package.json" "${browsers_pkg}/package.json" "${remotes_pkg}/package.json")"
 product="$(jq -r '.name' package.json)"
 [ -z "${product}" ] || [ "${product}" = "null" ] && echo "❌ no name in root package.json" >&2 && exit 1
 # Every workspace package, from the root manifest's own `workspaces` globs (a new package is in scope the
@@ -336,7 +338,7 @@ release-helpers)
   # compile.sh builds exactly the CLI's, the daemon's and the Browsers package's executables.
   compiled="$(./scripts/release/compile.sh --list)"
   compiled_names="$(cut -f3 <<<"${compiled}" | jq -Rsc 'split("\n") | map(select(length > 0)) | sort')"
-  expected_names="$(jq -sc 'map(.bin | keys_unsorted) | add | sort' "${cli_pkg}/package.json" "${daemon_pkg}/package.json" "${browsers_pkg}/package.json")"
+  expected_names="$(jq -sc 'map(.bin | keys_unsorted) | add | sort' "${cli_pkg}/package.json" "${daemon_pkg}/package.json" "${browsers_pkg}/package.json" "${remotes_pkg}/package.json")"
   [ "${compiled_names}" != "${expected_names}" ] &&
     echo "❌ compile.sh builds ${compiled_names}, but the shipped packages declare ${expected_names}" >&2 && exit 1
   while IFS=$'\t' read -r package entry _; do
@@ -348,7 +350,16 @@ release-helpers)
   mkdir -p "${helpers_tmp}/prebuilt" "${helpers_tmp}/dist" "${helpers_tmp}/stub"
   # The shim swaps every compiled executable, the worker included, over GoReleaser's stub.
   while IFS= read -r executable_name; do
-    printf '#!/bin/sh\necho %s\n' "${executable_name}" >"${helpers_tmp}/prebuilt/${executable_name}-linux-x64-baseline"
+    # A stand-in answers what the smoke asks of a real binary: --version, --help (the usage line) and `status`
+    # with no id (the usage refusal, exit 2).
+    cat >"${helpers_tmp}/prebuilt/${executable_name}-linux-x64-baseline" <<STUB
+#!/bin/sh
+case "\$1" in
+  --help) echo "Usage: ${executable_name} [options] [command]" ;;
+  status) echo "missing the ferret id: status <id>" >&2; exit 2 ;;
+  *) echo ${executable_name} ;;
+esac
+STUB
     PREBUILT_DIR="${helpers_tmp}/prebuilt" ./scripts/release/goreleaser-shim.sh "${helpers_tmp}/stub/${executable_name}" linux amd64 >/dev/null
     # sha256sum, not cmp: the hook's validator PATH has coreutils and no diffutils.
     [ "$(sha256sum <"${helpers_tmp}/prebuilt/${executable_name}-linux-x64-baseline")" = "$(sha256sum <"${helpers_tmp}/stub/${executable_name}" 2>/dev/null)" ] ||
@@ -369,6 +380,10 @@ release-helpers)
   # The Nix daemon package compiles every Browsers bin entry beside fyd.
   rg -qF "(lib.importJSON \"\${src}/${browsers_pkg}/package.json\").bin" nix/ferretry.nix || {
     echo "❌ nix/ferretry.nix does not compile the ${browsers_pkg} bin entries beside the daemon" >&2
+    exit 1
+  }
+  rg -qF "(lib.importJSON \"\${src}/${remotes_pkg}/package.json\").bin" nix/ferretry.nix || {
+    echo "❌ nix/ferretry.nix does not compile the ${remotes_pkg} bin entries beside the daemon" >&2
     exit 1
   }
   ;;

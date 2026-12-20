@@ -17,6 +17,7 @@ import {
   type WatchStats,
 } from '../../../contract/index.ts';
 import { LoopsStoreError } from '../store.ts';
+import { type EndWrite, insertEnd } from './window-end-store.ts';
 
 export interface WatchRecord {
   readonly task: string;
@@ -174,6 +175,10 @@ export class WatchStore {
           params: [watch.task, watch.task],
         },
         {
+          sql: `DELETE FROM window_ends WHERE task = ? AND NOT EXISTS (SELECT 1 FROM watches WHERE task = ? AND state = 'active')`,
+          params: [watch.task, watch.task],
+        },
+        {
           sql: `INSERT INTO watches (task, state, spec_json, stats_json, broken_reported, lead, creator, approved_digest, approved_by, started_at, generation)
                 VALUES (?, 'active', ?, ?, 0, ?, ?, ?, ?, ?, 1)
                 ON CONFLICT (task) DO UPDATE SET state = 'active', spec_json = excluded.spec_json, stats_json = excluded.stats_json,
@@ -300,6 +305,7 @@ export class WatchStore {
     before: WatchRecord,
     state: 'stopped' | 'ended',
     stats: WatchStats,
+    end?: EndWrite,
   ): Promise<'done' | 'stale'> {
     const answer = await this.stamped(
       SELF_CALLER,
@@ -315,6 +321,8 @@ export class WatchStore {
         },
         // A stopped watch tells nobody anything more; an ended one still delivers what it could not send.
         ...(state === 'stopped' ? [{ sql: 'DELETE FROM unsent_wakes WHERE task = ?', params: [task] }] : []),
+        // How the window ended is kept in the same write (E14), so a crash after it loses nothing.
+        ...(end === undefined ? [] : [insertEnd(task, before.generation, end)]),
       ],
       task,
     );

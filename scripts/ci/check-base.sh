@@ -16,6 +16,16 @@ set -euo pipefail
 # `scripts/gen/check.ts` reads as its `--base`. A base it cannot fetch fails the job.
 # It also writes FY_BUDGET_BASE (see the end of this file) for scripts/validate/unit-budgets.sh.
 
+# Only GitHub Actions starts from a one-commit checkout, so only it needs the base. Everywhere else the
+# fetch is skipped, and says so: a `--depth` fetch rewrites the `shallow` file of the repository it runs in, which on
+# a developer's box is the shared checkout.
+# Without the file, the callers do what they do locally: scripts/gen/lib/check.ts and unit-budgets.sh read
+# FY_CHECK_BASE / FY_BUDGET_BASE when set, else compare against origin/rebuild/5.0-after.
+if [[ ${GITHUB_ACTIONS:-} != true ]]; then
+  echo "check-base: not GitHub Actions; no fetch (a depth fetch would make the local repository shallow)"
+  exit 0
+fi
+
 list="docs/rebuild/after-merge.json"
 zero="0000000000000000000000000000000000000000"
 # The commit that wrote the approved baseline (docs/rebuild/merge-bar.md, !A480). Never moved forward by hand.

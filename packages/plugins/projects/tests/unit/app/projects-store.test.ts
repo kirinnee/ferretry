@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import { NO_PROJECTS, ProjectsStore } from '../../../app/lib/projects-store.ts';
+import { UNSERVED_SENTENCE } from '../../../app/lib/client.ts';
 
 const project = (name: string): ProjectInfo =>
   ({
@@ -30,7 +31,7 @@ describe('ProjectsStore', () => {
     const { reader } = manualReader();
     const store = new ProjectsStore(reader);
 
-    expect(store.getSnapshot()).toEqual({ projects: null, status: 'idle', error: null });
+    expect(store.getSnapshot()).toEqual({ projects: null, status: 'idle', error: null, readAt: null });
     expect(store.projects()).toBe(NO_PROJECTS);
   });
 
@@ -133,5 +134,46 @@ describe('ProjectsStore', () => {
 
     expect(afterFirst).toBeGreaterThan(0);
     expect(heard).toBe(afterFirst);
+  });
+});
+
+describe('ProjectsStore read time', () => {
+  test('stamps each good read with its clock and keeps the stamp through a failed one', async () => {
+    let at = 1000;
+    let fail = false;
+    const store = new ProjectsStore(
+      {
+        projects: async () => {
+          if (fail) throw new Error('down');
+          return [project('a')];
+        },
+      },
+      () => at,
+    );
+
+    await store.hydrate();
+    expect(store.getSnapshot().readAt).toBe(1000);
+
+    at = 2000;
+    fail = true;
+    await store.refresh().catch(() => undefined);
+    expect(store.getSnapshot()).toMatchObject({ status: 'error', readAt: 1000 });
+  });
+
+  test('reads the wall clock when none is given', async () => {
+    const before = Date.now();
+    const store = new ProjectsStore({ projects: async () => [] });
+    await store.hydrate();
+    expect(store.getSnapshot().readAt).toBeGreaterThanOrEqual(before);
+  });
+});
+
+describe('a failed read says what reasonOf says', () => {
+  test('a missing route is never shown as a route', async () => {
+    const store = new ProjectsStore({ projects: () => Promise.reject(new Error('no route GET /v1/projects')) });
+
+    await store.hydrate().catch(() => undefined);
+
+    expect(store.getSnapshot().error).toBe(UNSERVED_SENTENCE);
   });
 });

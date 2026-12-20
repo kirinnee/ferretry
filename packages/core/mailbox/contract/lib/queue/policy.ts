@@ -96,9 +96,8 @@ export type DeliveryPlan =
   | { readonly kind: 'batch'; readonly members: readonly QueuedMessage[] }
   /**
    * Nothing goes yet. `until` is when the earliest hold ends; without one only a state change frees it.
-   * `reason` is set when something other than time is in the way (a stopped session an FYI will not revive).
    */
-  | { readonly kind: 'hold'; readonly until?: string; readonly reason?: 'stopped' };
+  | { readonly kind: 'hold'; readonly until?: string };
 
 /** What `planDelivery` reads of the session. */
 export type PlanView = { readonly target: SendTarget };
@@ -119,9 +118,8 @@ const isStopped = (target: SendTarget): boolean => TERMINAL_SEND_STATUSES.has(ta
  *  4. The daemon's message (Warden, Board, Agenda) goes at once, alone, and is never held — it may pass a
  *     ferret message still being held, but never one that is due.
  *  5. Otherwise the session holds until the earliest hold ends.
- *
- * FYIs alone are not delivered to a stopped session — an FYI never revives a ferret — but they never hold
- * the daemon's message behind them, and any blocker or action in the queue releases them in order.
+ *  6. A stopped session is never started by a ferret's or the daemon's message: each goes alone, is refused at the typing
+ *     send and goes back to its sender. Only a person's message (rule 2) may start it.
  */
 export function planDelivery(
   messages: readonly QueuedMessage[],
@@ -131,33 +129,30 @@ export function planDelivery(
 ): DeliveryPlan | undefined {
   if (messages.some(message => message.state === 'typing')) return undefined;
   const waiting = deliveryOrder(messages, view.target.mode);
-  if (waiting.length === 0) return undefined;
+  const [first] = waiting;
+  if (first === undefined) return undefined;
   const human = waiting.find(message => message.sender === 'human');
   if (human !== undefined) return { kind: 'single', message: human };
+  // A stopped session is never started by a message of a ferret or of the daemon, so none waits on one that would: each
+  // goes alone, is refused at the typing send and goes back to its sender (a stop stays stopped).
+  if (isStopped(view.target)) return { kind: 'single', message: first };
 
   const instant = Date.parse(now);
   const ferrets = waiting
     .filter(message => message.sender === 'agent')
     .map(message => ({ message, label: effectiveLabel(message, view.target, settings) }));
-  let stoppedFyis = false;
   if (ferrets.some(entry => isDue(entry.message, entry.label, view.target, instant))) {
     // The kill switch is today's queue: one turn per message.
-    // An FYI never revives a stopped session — judged on the WHOLE pending queue, not the capped prefix:
-    // twenty FYIs ahead of a blocker must drain (in order) so the blocker's turn comes, not wedge it.
-    if (!(isStopped(view.target) && ferrets.every(entry => entry.label === 'fyi'))) {
-      const members = ferrets.slice(0, settings.coalesce ? Math.max(1, settings.batchMax) : 1);
-      const flushed = members.map(entry => entry.message);
-      const [only, ...rest] = flushed;
-      return only !== undefined && rest.length === 0
-        ? { kind: 'single', message: only }
-        : { kind: 'batch', members: flushed };
-    }
-    stoppedFyis = true;
+    const members = ferrets.slice(0, settings.coalesce ? Math.max(1, settings.batchMax) : 1);
+    const flushed = members.map(entry => entry.message);
+    const [only, ...rest] = flushed;
+    return only !== undefined && rest.length === 0
+      ? { kind: 'single', message: only }
+      : { kind: 'batch', members: flushed };
   }
 
   const daemon = waiting.find(message => message.sender === 'daemon');
   if (daemon !== undefined) return { kind: 'single', message: daemon };
-  if (stoppedFyis) return { kind: 'hold', reason: 'stopped' };
   const until = ferrets
     .flatMap(entry => (entry.message.holdUntil === undefined ? [] : [entry.message.holdUntil]))
     .toSorted((left, right) => Date.parse(left) - Date.parse(right))[0];

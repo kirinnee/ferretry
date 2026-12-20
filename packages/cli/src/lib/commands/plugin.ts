@@ -1,22 +1,28 @@
 /** `fy plugin …` (§3.6): list, show, on and off are complete; on and off check here and write `config/plugins.yaml` through the kernel. */
-import { editConfigText, sameConfigValue } from '@ferretry/std/yaml';
 import { DaemonRefusal, EXIT, errorText, ShellError } from '../errors.ts';
-import { parsePluginsFile } from '../plugins-file.ts';
 import { renderTable } from '../render.ts';
 import type { PluginInventory } from '../world.ts';
-import { skeletonSentence, WORK_PLUGINS } from '@ferretry/kernel/contract';
+import {
+  planSwitch,
+  SIMPLE_MODE_ON_NOTE,
+  simpleModeOf,
+  skeletonSentence,
+  switchedPluginsText,
+  WORK_PLUGINS,
+} from '@ferretry/kernel/contract';
 import { KERNEL, PutSchema, readFile, writtenSentence } from './config.ts';
 import { daemonUrlPinned } from '../address.ts';
 import { optionOn } from '../argv.ts';
 import { inPane, PERSON_ONLY_REFUSAL } from '../credential.ts';
-import type { RegistryEntry } from '../registry.ts';
+import type { Manifest } from '@ferretry/kernel/manifest';
+import { manifestsOf } from '../registry.ts';
 import type { ShellContext, ShellVerb } from '../shell-context.ts';
 
 const count = (list: readonly unknown[] | undefined): number => list?.length ?? 0;
 
-function addsSummary(entry: RegistryEntry): string {
-  const actions = entry.manifest.actions;
-  const ui = entry.manifest.ui;
+function addsSummary(manifest: Manifest | undefined): string {
+  const actions = manifest?.actions;
+  const ui = manifest?.ui;
   const parts = [
     [count(actions?.cli), 'verb'],
     [count(actions?.routes), 'route'],
@@ -43,15 +49,16 @@ export const pluginList: ShellVerb = async ctx => {
   const inventory = await (await ctx.deps()).inventory.current();
   const compiled = ctx.surfaces.compiled;
   const rows: string[][] = [];
+  const manifests = await manifestsOf(ctx.world.registry);
   for (const entry of ctx.world.registry.plugins) {
     const held = inventory.plugins.find(candidate => candidate.id === entry.id);
     rows.push([
       entry.id,
-      entry.manifest.core ? 'core' : 'code',
+      entry.facts.core ? 'core' : 'code',
       held === undefined ? '-' : held.on ? 'on' : 'off',
-      entry.manifest.version,
+      entry.facts.version,
       contractState(inventory, compiled, entry.id),
-      addsSummary(entry),
+      addsSummary(manifests.get(entry.id)),
       ctx.graph.dependentsOf(entry.id).join(', ') || '-',
     ]);
   }
@@ -91,7 +98,7 @@ export const pluginShow: ShellVerb = async ctx => {
     );
     return EXIT.ok;
   }
-  const manifest = entry.manifest;
+  const manifest = await entry.manifest();
   const edges = ctx.graph.edges(id);
   const lines = [
     `${manifest.title} (${id}) ${manifest.version}  ${manifest.core ? 'core' : 'code'} plugin, ${held === undefined ? 'not known to the daemon' : held.on ? 'on' : 'off'}`,
@@ -99,7 +106,7 @@ export const pluginShow: ShellVerb = async ctx => {
     `needs     ${names(edges.needs)}`,
     `uses      ${names(edges.uses)}`,
     `needed by ${names(ctx.graph.dependentsOf(id))}`,
-    `adds      ${addsSummary(entry)}`,
+    `adds      ${addsSummary(manifest)}`,
     `verbs     ${names(manifest.actions?.cli?.map(verb => verb.verb))}`,
     `tools     ${names(manifest.actions?.agentTools?.map(tool => tool.name))}`,
     `screens   ${names(manifest.ui?.screens?.map(screen => screen.id))}`,
@@ -115,7 +122,7 @@ export const pluginShow: ShellVerb = async ctx => {
 
 const PLUGINS_FILE = 'plugins.yaml';
 
-/** `plugins.yaml` after `ids` are turned `to`, editing only the keys that change (comments stay); `undefined` if nothing changes. */
+/** `plugins.yaml` after `ids` are turned `to` (the kernel's one edit: `switchedPluginsText`); `undefined` if nothing changes. */
 function switchedText(
   ctx: ShellContext,
   existing: string,
@@ -123,27 +130,17 @@ function switchedText(
   to: 'on' | 'off',
 ): string | undefined {
   const binary = ctx.world.identity.binary;
-  const before = parsePluginsFile(existing);
-  if (before === undefined)
+  const edit = switchedPluginsText(existing, ids, to);
+  if (edit.kind === 'unreadable')
     throw new ShellError(
       `config/${PLUGINS_FILE} cannot be read as it is; fix it first (\`${binary} config show ${PLUGINS_FILE}\`, then \`${binary} config check\`)`,
     );
-  let work = before.work;
-  const plugins = { ...before.plugins };
-  for (const id of ids) {
-    if (to === 'on') {
-      if (WORK_PLUGINS.includes(id)) work = 'on';
-      if (plugins[id] === 'off') plugins[id] = 'on';
-    } else if (!(WORK_PLUGINS.includes(id) && work !== 'on')) plugins[id] = 'off';
-  }
-  const after = { ...before, ...(work === undefined ? {} : { work }), plugins };
-  if (sameConfigValue(before, after)) return undefined;
-  return editConfigText(existing, after, before, undefined);
+  return edit.kind === 'text' ? edit.text : undefined;
 }
 
 /** The plugins' titles as a sentence: "Board and Agenda". */
 const titleList = (ctx: ShellContext, ids: readonly string[]): string => {
-  const titles = ids.map(id => ctx.world.registry.plugins.find(entry => entry.id === id)?.manifest.title ?? id);
+  const titles = ids.map(id => ctx.world.registry.plugins.find(entry => entry.id === id)?.facts.title ?? id);
   return titles.length < 2
     ? (titles[0] ?? '')
     : `${titles.slice(0, -1).join(', ')} and ${titles[titles.length - 1] ?? ''}`;
@@ -281,14 +278,25 @@ async function alreadyWritten(
  * way `fy config write` does), then restart the daemon so it takes effect. A stale etag is read again and tried once
  * more; a refusal (an agent, a bad file) is the kernel's own sentence and means nothing changed.
  */
-async function writePlugins(ctx: ShellContext, ids: readonly string[], to: 'on' | 'off'): Promise<number> {
+async function writePlugins(
+  ctx: ShellContext,
+  plan: { readonly ids: readonly string[]; readonly shown: readonly string[]; readonly together: boolean },
+  to: 'on' | 'off',
+): Promise<number> {
   const { io, identity } = ctx.world;
-  const together = to === 'on' && ids.some(id => WORK_PLUGINS.includes(id));
   // Turning one work plugin on turns Work on, so Board and Agenda both start; only `ids` are checked afterwards.
-  const shown = together ? [...new Set([...WORK_PLUGINS, ...ids])] : ids;
+  const { ids, shown, together } = plan;
   for (let attempt = 0; ; attempt += 1) {
     const file = await readFile(ctx, PLUGINS_FILE);
     const text = switchedText(ctx, file.text, ids, to);
+    // Simple mode on: the loader ignores every `plugins:` line, so a switch is written (or already is) and changes nothing yet.
+    const simple = simpleModeOf(file.text) === true;
+    if (text === undefined && simple) {
+      io.out(
+        `${titleList(ctx, ids)} ${ids.length === 1 ? 'is' : 'are'} already ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`,
+      );
+      return EXIT.ok;
+    }
     if (text === undefined) return alreadyWritten(ctx, file, ids, to, shown);
     try {
       const written = PutSchema.parse(
@@ -298,8 +306,12 @@ async function writePlugins(ctx: ShellContext, ids: readonly string[], to: 'on' 
       );
       if (written.outcome === 'pending') {
         io.out(
-          `${writtenSentence(written, PLUGINS_FILE, identity.binary)}\n  Once you confirm it, ${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart: \`${identity.binary} daemon restart\`\n`,
+          `${writtenSentence(written, PLUGINS_FILE, identity.binary)}\n  ${simple ? `Once you confirm it, it is written, but ${SIMPLE_MODE_ON_NOTE}.` : `Once you confirm it, ${titleList(ctx, shown)} ${acts(to, shown.length)} on the next daemon restart: \`${identity.binary} daemon restart\``}\n`,
         );
+        return EXIT.ok;
+      }
+      if (simple) {
+        io.out(`Turned ${titleList(ctx, ids)} ${to} in config/${PLUGINS_FILE}, but ${SIMPLE_MODE_ON_NOTE}.\n`);
         return EXIT.ok;
       }
       io.out(
@@ -325,29 +337,30 @@ async function switchPlugin(ctx: ShellContext, to: 'on' | 'off'): Promise<number
   if (id === undefined) throw new ShellError(`usage: ${binary} plugin ${to} <id>`, EXIT.usage);
   const entry = ctx.world.registry.plugins.find(candidate => candidate.id === id);
   if (entry === undefined) throw new ShellError(`no plugin "${id}" in this ${binary} (see \`${binary} plugin list\`)`);
-  if (entry.manifest.core)
-    throw new ShellError(
-      `${entry.manifest.title} is a core piece; core pieces cannot be turned ${to === 'off' ? 'off' : 'on or off'}`,
-    );
   const inventory = await (await ctx.deps()).inventory.current();
-  const ids = [id];
-  const stateOf = (plugin: string): boolean | undefined => inventory.plugins.find(held => held.id === plugin)?.on;
-  if (to === 'off') {
-    const running = ctx.graph.dependentsOf(id).filter(plugin => stateOf(plugin) === true);
-    if (running.length > 0 && !optionOn(ctx.invocation, 'with-dependents'))
+  const plan = planSwitch({
+    subject: { id, title: entry.facts.title, core: entry.facts.core },
+    to,
+    graph: ctx.graph,
+    running: plugin => inventory.plugins.find(held => held.id === plugin)?.on,
+    withDependents: optionOn(ctx.invocation, 'with-dependents'),
+    withNeeds: optionOn(ctx.invocation, 'with-needs'),
+  });
+  if (plan.kind === 'refused') {
+    const refusal = plan.refusal;
+    if (refusal.kind === 'core')
       throw new ShellError(
-        `${entry.manifest.title} is needed by ${running.join(', ')}; turning it off stops them too. Run \`${binary} plugin off ${id} --with-dependents\` to confirm.`,
+        `${entry.facts.title} is a core piece; core pieces cannot be turned ${to === 'off' ? 'off' : 'on or off'}`,
       );
-    ids.push(...running);
-  } else {
-    const off = ctx.graph.edges(id).needs.filter(plugin => stateOf(plugin) === false);
-    if (off.length > 0 && !optionOn(ctx.invocation, 'with-needs'))
+    if (refusal.kind === 'needed-by')
       throw new ShellError(
-        `${entry.manifest.title} needs ${off.join(', ')}, which ${off.length === 1 ? 'is' : 'are'} off. Run \`${binary} plugin on ${id} --with-needs\` to turn them on too.`,
+        `${entry.facts.title} is needed by ${refusal.ids.join(', ')}; turning it off stops them too. Run \`${binary} plugin off ${id} --with-dependents\` to confirm.`,
       );
-    ids.push(...off);
+    throw new ShellError(
+      `${entry.facts.title} needs ${refusal.ids.join(', ')}, which ${refusal.ids.length === 1 ? 'is' : 'are'} off. Run \`${binary} plugin on ${id} --with-needs\` to turn them on too.`,
+    );
   }
-  return writePlugins(ctx, ids, to);
+  return writePlugins(ctx, plan, to);
 }
 
 /** Data plugins (add, install, check) are not built yet. */

@@ -46,6 +46,9 @@ import {
   surfaceOf,
 } from './lib/hashes.ts';
 import { type ImportEdge, importsOf, scannedImportsOf } from './lib/imports.ts';
+import { clientHalfHash } from './lib/client-hashes.ts';
+import { factsOf } from '../../packages/cli/src/lib/facts.ts';
+import { harnessCommandWords } from './lib/harness-words.ts';
 import { readPendingApps } from './lib/pending-apps.ts';
 import { THEME_PACKS_CSS, THEME_PACKS_TS, themePackFiles } from './lib/theme-packs.ts';
 import {
@@ -87,6 +90,8 @@ export interface Model {
   readonly edges: readonly ImportEdge[];
   readonly consumed: ReadonlyMap<string, ReadonlySet<string>>;
   readonly hashes: ReadonlyMap<string, ContractHashes>;
+  /** The command words of Runtimes' own harnesses, for the `fy` registry (`harnessCommandWords`). */
+  readonly harnessCommands: readonly string[];
 }
 
 /**
@@ -137,6 +142,7 @@ export async function buildModel(root: string, precise = true): Promise<Model> {
     edges: precise ? edges : scanned,
     consumed,
     hashes: effectiveHashes(canonical, consumed, member),
+    harnessCommands: await harnessCommandWords(ws),
   };
 }
 
@@ -193,41 +199,68 @@ function halfRegistry(
     '/** Canonical and effective contract hash per package, and the member-surface hash where it has member routes (§9.6). */',
     `export const contractHashes: Readonly<Record<string, { readonly canonical: string; readonly effective: string; readonly member?: string }>> = ${hashesLiteral(model, startOrder(model))};`,
     '',
+    ...(half === 'daemon' ? [clientHalfHashesLiteral(model), '', clientConsumesLiteral(model), ''] : []),
+  ].join('\n');
+}
+
+/** The hash of every plugin's client half as this release compiled it (the daemon lists it in its signed plugin list). */
+function clientHalfHashesLiteral(model: Model): string {
+  const lines = startOrder(model).flatMap(id => {
+    const pkg = model.ws.byId(id);
+    const hash = pkg === undefined ? undefined : clientHalfHash(pkg);
+    return hash === undefined ? [] : [`  ${JSON.stringify(id)}: ${JSON.stringify(hash)},`];
+  });
+  return [
+    "/** SHA-256 of each plugin's client half (`app/**`) as this release compiled it, by plugin id. */",
+    `export const clientHalfHashes: Readonly<Record<string, string>> = {\n${lines.join('\n')}\n};`,
+  ].join('\n');
+}
+
+/** What each package consumes (§9.6), the same set the app is compiled with: the daemon's signed list describes it. */
+function clientConsumesLiteral(model: Model): string {
+  const lines = startOrder(model).map(
+    id => `  ${JSON.stringify(id)}: ${JSON.stringify([...(model.consumed.get(id) ?? [])].sort())},`,
+  );
+  return [
+    '/** The packages each package consumes, by id. */',
+    `export const clientConsumes: Readonly<Record<string, readonly string[]>> = {\n${lines.join('\n')}\n};`,
   ].join('\n');
 }
 
 /**
  * `packages/cli/src/generated/commands.ts` in the `fy` shell's shape (`packages/cli/src/lib/registry.ts`):
- * `registry: CommandRegistry = { plugins: [{ id, manifest, contract, load() }] }`. Manifests are imported statically;
- * each CLI half loads lazily, so a verb loads only the plugin it runs.
+ * `registry: CommandRegistry = { kernel: { facts, contract }, plugins: [{ id, facts, contract, manifest(), load() }] }`.
+ * The facts are what the shell reads from each manifest (`packages/cli/src/lib/facts.ts`), written here as data; the
+ * manifest and the CLI half both load lazily, so a verb imports only the plugin it runs and `fy --version` none.
  */
 function commandsRegistry(model: Model): string {
   const out = join(model.ws.root, GENERATED.commands);
-  const imports: string[] = [];
   const entries: string[] = [];
+  const factsLiteral = (id: string): string => {
+    const manifest = model.loaded.find(subsystem => subsystem.id === id)?.manifest;
+    if (manifest === undefined) throw new Error(`no loaded manifest for "${id}"`);
+    return JSON.stringify(factsOf(manifest));
+  };
   // The Kernel has no CLI half, but its routes and its effective hash belong to every client's guard (§9.6).
   const kernel = model.ws.byId('kernel');
   if (kernel?.manifestPath === undefined) throw new Error('the kernel package declares no manifest');
-  imports.push(`import manifest_kernel from '${importPath(out, kernel.manifestPath)}';`);
-  const kernelEntry = `  kernel: { manifest: manifest_kernel, contract: ${JSON.stringify(model.hashes.get('kernel')?.effective ?? 'unhashed')} },`;
+  const kernelEntry = `  kernel: { contract: ${JSON.stringify(model.hashes.get('kernel')?.effective ?? 'unhashed')}, facts: ${factsLiteral('kernel')}, manifest: async () => (await import('${importPath(out, kernel.manifestPath)}')).default },`;
   for (const id of startOrder(model)) {
     const pkg = model.ws.byId(id);
     const cli = pkg === undefined ? undefined : halfPath(pkg, 'cli');
     if (pkg?.manifestPath === undefined || cli === undefined) continue;
-    const name = ident('manifest', id);
-    imports.push(`import ${name} from '${importPath(out, pkg.manifestPath)}';`);
     entries.push(
-      `    { id: ${JSON.stringify(id)}, manifest: ${name}, contract: ${JSON.stringify(model.hashes.get(id)?.effective ?? 'unhashed')}, load: async () => (await import('${importPath(out, cli)}')).default },`,
+      `    { id: ${JSON.stringify(id)}, contract: ${JSON.stringify(model.hashes.get(id)?.effective ?? 'unhashed')}, facts: ${factsLiteral(id)}, manifest: async () => (await import('${importPath(out, pkg.manifestPath)}')).default, load: async () => (await import('${importPath(out, cli)}')).default },`,
     );
   }
   return [
     HEADER,
     "import type { CommandRegistry } from '../lib/registry.ts';",
-    ...imports,
     '',
     '/** Every subsystem with a CLI half, in start order (§7.5). */',
     'export const registry: CommandRegistry = {',
     kernelEntry,
+    `  harnessCommands: ${JSON.stringify(model.harnessCommands)},`,
     '  plugins: [',
     ...entries,
     '  ],',
@@ -352,7 +385,7 @@ function surfacesRegistry(model: Model): string {
     const appName = ident('app', id);
     if (app !== undefined) imports.push(`import ${appName} from '${importPath(out, app)}';`);
     entries.push(
-      `    { id: ${JSON.stringify(id)}, title: ${manifest}.title, core: ${manifest}.core, contract: ${JSON.stringify(model.hashes.get(id)?.effective ?? 'unhashed')}, consumes: ${JSON.stringify([...(model.consumed.get(id) ?? [])].sort())}, manifest: ${manifest}${app === undefined ? '' : `, app: ${appName}`} },`,
+      `    { id: ${JSON.stringify(id)}, title: ${manifest}.title, core: ${manifest}.core, contract: ${JSON.stringify(model.hashes.get(id)?.effective ?? 'unhashed')}, consumes: ${JSON.stringify([...(model.consumed.get(id) ?? [])].sort())}, manifest: ${manifest}${app === undefined ? '' : `, app: ${appName}, clientHash: ${JSON.stringify(clientHalfHash(pkg))}`} },`,
     );
   }
   const version =

@@ -155,10 +155,16 @@ const shippedBlockers = (
 ): readonly string[] => {
   const words: string[] = [];
   for (const dependency of view.dependsOn) {
-    if (dependency.override !== undefined || !previous.includes(refKey(dependency.task))) continue;
+    if (
+      dependency.override !== undefined ||
+      dependency.freedAt !== undefined ||
+      !previous.includes(refKey(dependency.task))
+    )
+      continue;
     const blocker = localView(view, dependency.task, byId);
     if (blocker === undefined) continue;
-    if (!blockerDone(blocker, dependency.until, board.laneSets, blocker.shippedIn !== null)) continue;
+    if (!blockerDone(blocker, dependency.until, board.laneSets, blocker.shippedIn !== null, dependency.freedBy))
+      continue;
     words.push(`${formatTaskRef(blocker)} ${laneName(board, blocker, blocker.laneId).toLowerCase()}`);
   }
   return words;
@@ -278,6 +284,8 @@ export interface BoardSweepPorts {
   };
   readonly sessions: FerretLivenessSource;
   readonly guard: FerretLivenessGuard;
+  /** Keeps the stacked tasks' waits and retarget notes (`work/stack-keeper.ts`); optional so a test board need not. */
+  readonly stack?: { tick(signal?: AbortSignal): Promise<void> };
   readonly memory: SweepMemoryStore;
   readonly nudges: BoardNudgeSender;
   readonly clock: BoardClock;
@@ -362,6 +370,10 @@ export class BoardSweep {
           (error: unknown) => this.ports.diagnostics.warn(`could not return &${id} to ${lead}: ${messageOf(error)}`),
         );
     }
+    await this.ports.stack?.tick(signal).catch((error: unknown) => {
+      signal?.throwIfAborted();
+      this.ports.diagnostics.warn(`could not keep the stacked tasks: ${messageOf(error)}`);
+    });
     const marks = Object.fromEntries(nudged.map(id => [id, now]));
     await this.ports.memory.write({ ...plan.memory, seen, nudged: { ...plan.memory.nudged, ...marks } });
     return { nudged, unblocked, closed, returned };

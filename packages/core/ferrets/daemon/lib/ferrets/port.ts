@@ -11,9 +11,11 @@ import {
   type StartFailure,
   type StartRequest,
 } from '../../../contract/index.ts';
+import type { CauseActor } from '../../../contract/causes.ts';
 import { WARDEN_LABEL } from '../session/peers/warden-lifecycle.ts';
 import { InstallReadings } from './install-readings.ts';
 import type { FerretsService } from './service.ts';
+import { stopOnly } from './stop-only.ts';
 import type { StartGate } from './start-gate.ts';
 
 /**
@@ -42,6 +44,8 @@ const CONVERSATION_PLUGIN = 'conversation';
 const MAILBOX_PLUGIN = 'mailbox';
 /** The plugin that decides a login ended, and so the only one that may mark ferrets `login_ended`. */
 const LOGINS_PLUGIN = 'logins';
+/** The plugin that owns project folders, and so the only one that tells Ferrets a folder moved. */
+const PROJECTS_PLUGIN = 'projects';
 /** The plugin that owns runtimes, and so the only one that tells Ferrets one was renamed. */
 const RUNTIMES_PLUGIN = 'runtimes';
 
@@ -211,7 +215,28 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     },
     reserve: async (requestId, digest) =>
       gate === undefined ? err(RESERVATIONS_OFF) : await gate.reserve(principal, requestId, digest),
-    stop: (ferret, how, reason) => service.stop(ferret, how, reason),
+    // Who stops is the consumer's own id, never what it claims: only a person's stop is the owner's, so a plugin's never
+    // sticks as one.
+    stop: async (ferret, how, reason, only) => {
+      const by: CauseActor = warden ? { kind: 'warden' } : { kind: 'plugin', id: consumer };
+      // The 4th argument used to be an end cause a plugin could not stamp, and was ignored. It is now `only`: an object that
+      // does not NAME a launch is that old argument and is still ignored; one that names a launch is read strictly (a bad
+      // `confirm` is refused, never turned into an unconditional stop).
+      const asked: unknown = only;
+      const named = typeof asked === 'object' && asked !== null && 'launch' in asked;
+      if (!named) return await service.stop(ferret, how, reason, { kind: 'stopped' }, by);
+      const { launch, confirm } = asked as { launch?: unknown; confirm?: unknown };
+      if (typeof launch !== 'string' || launch === '' || (confirm !== undefined && typeof confirm !== 'function'))
+        throw new ApiError(
+          400,
+          'a conditional stop names a launch and, optionally, a confirm function',
+          'invalid_request',
+        );
+      return await stopOnly(service, ferret, how, reason, by, {
+        launch,
+        ...(confirm === undefined ? {} : { confirm: confirm as () => Promise<boolean> }),
+      });
+    },
     resume: async (ferret, message, options) => {
       // Read once, as the rest of the options are: the check and the forward see the same origin.
       const stated = LaunchOriginSchema.safeParse(options.origin);
@@ -224,10 +249,19 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
       // Stopping a live pane is the Warden's remedy alone; `false` asks for nothing, so it is not forwarded.
       const replaceLive = options.replaceLiveTerminal === true;
       if (replaceLive && !warden) return refused(NOT_THE_WARDEN_REPLACE);
+      // Who the revive's cause names is decided HERE, from the consumer: the origin and the actor a plugin states are what it
+      // says it acts for, so neither can make it the owner. The Warden is the Warden; only the Mailbox carries a person's own
+      // words, and a queued delivery is not that person's act of the moment; every other consumer is itself.
+      const causeActor: CauseActor = warden
+        ? { kind: 'warden' }
+        : consumer === MAILBOX_PLUGIN && origin.kind === 'person' && options.queued !== true
+          ? { kind: 'owner' }
+          : { kind: 'plugin', id: consumer };
       // Only what the port declares: automated recovery, the turn author's attribution, who must be told what the
       // resume decided, and who must be told what it typed for the message.
       const forwarded = {
         origin,
+        causeActor,
         ...(replaceLive ? { replaceLiveTerminal: true } : {}),
         ...(options.automatic === true ? { automatic: true } : {}),
         ...(actor === 'warden' || actor === 'peer' ? { actor } : {}),
@@ -266,6 +300,11 @@ export function ferretsPort(service: FerretsService, consumer: string, gate?: St
     sitrep: ferret => service.sitrep(ferret),
     summary: ferret => service.summary(ferret),
     managedWorktrees: () => service.managedWorktrees(),
+    relocateWorktrees: async (from, to) => {
+      if (consumer !== PROJECTS_PLUGIN)
+        throw new ApiError(403, 'only Projects relocates worktree records', 'forbidden');
+      await service.relocateWorktrees(from, to);
+    },
     systemCallsign: async prefix => {
       if (CALLSIGN_PREFIX_OF[consumer] !== prefix)
         // A fixed sentence: the prefix is the caller's own text and is never quoted back.
