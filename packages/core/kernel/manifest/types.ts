@@ -10,6 +10,8 @@ import type { InstructionWhen, Word } from '../contract/snapshot.ts';
 import type { SettingsGroupId } from './settings-groups.ts';
 import type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
 import type { TailHalfDecl } from './tail.ts';
+import type { PluginJobDecl, PluginOsLimits } from './plugin-limits.ts';
+import type { ContextMenuDecl, LayoutDataDecl, OverlayDecl, PostProcessingDecl } from './ui-hooks.ts';
 export type { ReadOnlySpawnEntry } from './read-only-spawn.ts';
 import type { WritePinPermission } from '../contract/root-write.ts';
 
@@ -67,6 +69,8 @@ export interface ToolDecl<Name extends string = string> extends ToolDescriptor {
   readonly op?: Op;
   readonly summary?: string;
   readonly input?: z.ZodType;
+  /** Added plugins supply JSON Schema as data; the host never evaluates author code while discovering tools. */
+  readonly inputSchema?: Readonly<Record<string, z.infer<ReturnType<typeof z.json>>>>;
 }
 
 /** One option a verb takes, as `fy <verb> --help` lists it: the flag as typed (`--compact-at <tokens|auto>`) and its sentence. */
@@ -543,12 +547,16 @@ export interface Manifest extends ManifestKernelFields {
   readonly describe?: string;
   /** What changed since the last version: read at the owner's yes, above the diff. Required on every version of an added plugin after the first. */
   readonly whatChanged?: string;
-  /** The owner asked for OS limits (a memory cap, only the declared folders) on the plugin's own process. Default false; P1 records it and enforces nothing. */
+  /** Optional Linux cgroup and filesystem namespace on the added plugin's process. Off by default, approved per version. */
   readonly osLimits?: boolean;
+  /** The requested limits; only legal with `osLimits: true`. Runtime libraries and approved build files are read-only. */
+  readonly limits?: PluginOsLimits;
   /** The daemon half may load or run code at run time that was not in the build (`import(name)`, `eval`, a Worker). Default false; true is shown to the owner in red at the yes. */
   readonly loadsCodeAtRunTime?: boolean;
   /** Programs the daemon half may start besides itself (Go, Rust, anything). Declared so the review sheet names them. */
   readonly programs?: readonly string[];
+  /** Jobs in an added daemon half. Timers stop when its approved live version is replaced or stopped. */
+  readonly jobs?: readonly PluginJobDecl[];
 
   // dependencies (by token)
   readonly needs?: Readonly<Record<string, PortToken<any>>>;
@@ -573,6 +581,10 @@ export interface Manifest extends ManifestKernelFields {
     readonly renderers?: readonly RendererDecl[];
     readonly layouts?: readonly LayoutDecl[];
     readonly themes?: readonly LayoutDecl[];
+    readonly contextMenus?: readonly ContextMenuDecl[];
+    readonly postProcessing?: readonly PostProcessingDecl[];
+    readonly overlays?: readonly OverlayDecl[];
+    readonly layout?: LayoutDataDecl;
   };
 
   readonly data?: DataSection;
