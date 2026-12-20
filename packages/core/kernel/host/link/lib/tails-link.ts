@@ -17,7 +17,13 @@
  */
 import { z } from 'zod';
 import { milliseconds } from '@ferretry/std';
-import type { BuildHash, HostedProgramFactory, ProcessEpoch, ProcessIdentity } from '../../../contract/bus/index.ts';
+import type {
+  BuildHash,
+  HostedProgramFactory,
+  ProcessEpoch,
+  ProcessIdentity,
+  LinkConsent,
+} from '../../../contract/bus/index.ts';
 import type { PluginId } from '../../../contract/ids.ts';
 import type { LinkHostOffer, LinkRelayDirectory } from '../../../contract/host-link.ts';
 import type { TailImplementation } from '../../../contract/kernel.ts';
@@ -29,6 +35,7 @@ import { SessionClient, type CarrierEnd, type ClientCarrier } from '../../sessio
 import { SESSION_CLOSE_CODES, type SessionCrypto } from '../../session/wire/index.ts';
 import { HostLink, LINK_ATTEMPT_DEADLINE_MS, type LinkCarrierName, type LinkDial } from './host-link.ts';
 import type { HostKeySigner } from './open-link.ts';
+import { createRevocation } from './revocation.ts';
 import { redeemHostCode, type HostKeyPair, type Redeemed } from './redeem.ts';
 import { relayAddress, relayDial, type RelayDialOptions } from './relay-dial.ts';
 
@@ -73,6 +80,11 @@ export interface TailsLinkPorts {
   readonly halves: readonly TailImplementation[];
   /** The build this host runs: the daemon refuses any other (`host-build-mismatch`). */
   readonly build: BuildHash;
+  /** This machine's consent, for the daemon a link is with; absent: nothing can start here. */
+  readonly consent?: {
+    readonly folder: (daemonId: string, name: string) => ReturnType<LinkConsent['folder']>;
+    readonly stops: (daemonId: string) => Promise<readonly string[]>;
+  };
   /** What this machine offers a daemon (`fyd tails allow`, and its logins), read fresh at each ask. */
   readonly offer?: (daemonId: string) => Promise<LinkHostOffer>;
   /** Resolves when the operator asks the host to stop; asked for once, when the host is about to run. */
@@ -193,6 +205,27 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
   const signer = key.signer();
   // Resolves when an offer finds this machine paired with another daemon since this link began.
   const overtaken = Promise.withResolvers<void>();
+  const revocation = createRevocation({
+    read: async () => await ports.files.read(`${folder}/revoked.json`),
+    write: async text => await ports.files.write(`${folder}/revoked.json`, text),
+    daemonId,
+    nowMs: () => ports.clock.nowMs(),
+    say: ports.say,
+  });
+  const places = ports.consent;
+  const consent: LinkConsent | undefined =
+    places === undefined
+      ? undefined
+      : {
+          folder: async name =>
+            (await revocation.state()) === 'none'
+              ? await places.folder(daemonId, name)
+              : { refused: 'the daemon revoked this machine' },
+          stops: async () => ({
+            revoked: (await revocation.state()) === 'believed',
+            folders: await places.stops(daemonId),
+          }),
+        };
   const offer = ports.offer;
   const offered =
     offer === undefined
@@ -212,6 +245,7 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
     halves: ports.halves,
     environment: { STATE: stateFolder, ROOTS: JSON.stringify(ports.transcriptRoots) },
     ...(offered === undefined ? {} : { offer: offered }),
+    ...(consent === undefined ? {} : { consent }),
     clock: ports.clock,
     say: line => ports.say(`tails link: ${line}`),
     stopped: Promise.race([ports.stopped(), overtaken.promise]),
@@ -225,8 +259,10 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
         daemonId,
         signer,
         dials: dialsFor(ports, daemonId, url, relay),
+        onRevoked: () => void revocation.seen().catch(() => ports.say('tails link: the revoke could not be noted')),
         onConnected: (transport, carrier) => {
           carried = carrier;
+          void revocation.linked().catch(() => undefined);
           onConnected(transport);
         },
         onState: state => {
