@@ -4,6 +4,7 @@ import {
   SEND_NOW_CHORDS,
   type Harness,
   type QueueOutcome,
+  type Runner,
   type RunnerQueueOptions,
   type SendNowChord,
 } from '../../../../contract/index.ts';
@@ -21,10 +22,12 @@ async function running(sendNow: SendNowChord | undefined) {
   await f.service.resume(f.id, undefined, { origin: PERSON_ORIGIN });
   const seam = (await f.service.harness(f.id))!;
   const asked: { text: string; options: RunnerQueueOptions | undefined }[] = [];
-  f.runner.queue = async (_handle, text, _ferret, options): Promise<QueueOutcome> => {
+  // The fake runner records no options, so the queue is replaced by one that does.
+  const record: NonNullable<Runner['queue']> = async (_handle, text, _ferret, options): Promise<QueueOutcome> => {
     asked.push({ text, options });
     return 'left';
   };
+  (f.runner as { queue?: Runner['queue'] }).queue = record;
   return { ...f, seam, asked };
 }
 
