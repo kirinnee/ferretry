@@ -50,6 +50,39 @@ test('a tick that stopped a ferret plans and dispatches again in the same tick, 
   expect(out.dispatch?.freed).toBe(true);
 });
 
+test('a task the SECOND sweep fails is stopped by the dispatch of that pass, and is not left for a tick that never reports it (r7 4)', async () => {
+  const asked: (readonly string[])[] = [];
+  let passed = false;
+  const tasks = [named('F1'), named('F2', { deadline: NOW }), named('F3')];
+  // eslint-disable-next-line prefer-const
+  let wired: ReturnType<typeof rig>;
+  const dispatcher = {
+    run: async (_planned: { plan: unknown }, failed: readonly string[]) => {
+      asked.push(failed);
+      // the first pass stops F2's ferret, and while it did the clock passed F3's deadline
+      if (asked.length === 1 && !passed)
+        wired.tasks.set('F3', {
+          ...(tasks[2] as never as { work: object }),
+          work: { ...(tasks[2] as never as { work: object }).work, deadline: NOW },
+        } as never);
+      passed = true;
+      return report({ freed: asked.length === 1, stopped: failed.map(task => ({ task, ferret: `h-${task}` })) });
+    },
+  };
+  wired = rig(tasks, {}, {}, dispatcher);
+  const out = await wired.planner.tick();
+  expect(asked).toEqual([['F2'], ['F3']]);
+  expect(out.dispatch?.stopped).toEqual([
+    { task: 'F2', ferret: 'h-F2' },
+    { task: 'F3', ferret: 'h-F3' },
+  ]);
+  expect(out.failed.sort()).toEqual(['F2', 'F3']);
+  // nothing new is failed next tick, so nothing is asked of a task already stopped
+  asked.length = 0;
+  await wired.planner.tick();
+  expect(asked.flat()).toEqual([]);
+});
+
 test('what the first pass said of why nothing started stands when the second says nothing', async () => {
   const { wired } = job([report({ freed: true, held: 'first' }), report()]);
   expect((await wired.tick()).dispatch?.held).toBe('first');

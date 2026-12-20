@@ -65,6 +65,13 @@ export interface PlannerPorts {
    * when a source cannot answer: capacity is then UNKNOWN for the tick, like the round roles. Absent: nobody weighs, every start is one.
    */
   readonly startFerrets?: (tasks: readonly TaskId[]) => Promise<ReadonlyMap<TaskId, number>>;
+  /**
+   * Whether a dispatcher ACTS on the plan this planner makes. Then the plan is made for what the dispatcher can do: it pauses nothing
+   * (emergency preemption is the follow-up E6p) and a make or watch task nobody holds waits (its rounds are the lead's own until the
+   * wave starter), so no start counts on a place that never frees and no task holds a place nothing will use. Absent: the plan is a
+   * plain reading.
+   */
+  readonly dispatching?: boolean;
   /** The open ask of each task that has one. */
   readonly asks: () => Promise<ReadonlyMap<string, string>>;
   readonly spent: (scopes: SpendScopes) => Promise<SpentToday>;
@@ -374,6 +381,7 @@ export class WorkPlanner {
       laneSets: lanes.sets,
       holdings,
       startFerrets: weights,
+      ...(this.ports.dispatching === true ? { dispatching: true } : {}),
       keep: mustStayStalled(workTasks, held, work, spent.unread),
       asks,
       work,
@@ -407,9 +415,8 @@ export class WorkPlanner {
 
   /**
    * What each make task at work (or stalled and waiting for a slot) runs in all: its helper, its builder or fixer and its reviewers, for
-   * the tasks whose rounds a taker KNOWS (an active run). The plan reserves every one of them for a task it assigns AND for a task whose
-   * helper already holds it, until the run ends: the roles Loops has not launched yet (between two Board ticks, or between two rounds)
-   * are never handed to another task. A source that cannot answer leaves the tick with no figure to plan on: nothing is assigned on a
+   * the tasks whose rounds a taker KNOWS (an active run). The plan keeps every one of them that is not live yet reserved, by RUN, until
+   * the run ends: the roles Loops has not launched yet (between two Board ticks, or between two rounds) are never handed to another task. A source that cannot answer leaves the tick with no figure to plan on: nothing is assigned on a
    * guess of one ferret.
    */
   private async readStartFerrets(

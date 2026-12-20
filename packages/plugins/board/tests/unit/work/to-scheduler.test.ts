@@ -341,20 +341,44 @@ describe('live round ferrets', () => {
   });
 });
 
-describe('what a start runs in all (D6)', () => {
-  test('a leaf card carries the weight of its start; one with none, a weight of one and a lead card are one ferret', () => {
+describe('what an active run holds (one rule, keyed by the run)', () => {
+  test('a run is reserved by its task, whoever holds it: its weight less the ferrets of it that are live; no figure, no run', () => {
     const tasks = [make('F1'), make('F2'), make('F3'), make('F4')];
-    const parent = { ...make('F5'), parent: null };
-    const child = { ...make('F6'), parent: { id: 'F5', machine: MACHINE } as never };
     const startFerrets = new Map([
       ['F1', 4],
       ['F2', 1],
-      ['F5', 6],
+      ['F3', 3],
     ]);
-    const result = input([...tasks, parent, child], { startFerrets });
-    const of = (name: string) => result.cards.find(card => card.id === name);
-    expect(of('F1')?.ferrets).toBe(4);
-    for (const name of ['F2', 'F3', 'F5']) expect(of(name) && 'ferrets' in (of(name) as object)).toBe(false);
+    const result = input(tasks, { startFerrets, live: new Set(['h-1', 'h-3']), roles: new Map([['F3', 1]]) });
+    // F1 and F2 have no live holder here (the assignee is not in the roster), F3 has one round role live
+    expect(result.rounds).toEqual([
+      { card: 'F1', pending: 4 },
+      { card: 'F2', pending: 1 },
+      { card: 'F3', pending: 2 },
+    ]);
+    expect(result.cards.every(card => !('ferrets' in card))).toBe(true);
+    expect(input(tasks).rounds).toEqual([]);
+  });
+
+  test('a make or watch task nobody holds waits when a dispatcher acts on the plan; a plain reading keeps it assignable', () => {
+    const tasks = [make('F1', { kind: 'make' }), make('F2', { kind: 'watch' }), make('F3', { kind: 'find-out' })];
+    const acting = input(tasks, { dispatching: true });
+    const waits = (name: string) => acting.cards.find(card => card.id === name)?.waits;
+    expect(waits('F1')).toContain('lead’s own');
+    expect(waits('F2')).toContain('lead’s own');
+    expect(waits('F3')).toBeUndefined();
+    expect(acting.preemption).toBe(false);
+    const reading = input(tasks);
+    expect(reading.cards.some(card => card.waits !== undefined)).toBe(false);
+    expect(reading.preemption).toBeUndefined();
+  });
+
+  test('a held make task does not wait, whoever holds it', () => {
+    const held = input([make('F1', { kind: 'make' }, { assignee: 'h-1' })], {
+      dispatching: true,
+      live: new Set(['h-1']),
+    });
+    expect(held.cards[0]?.waits).toBeUndefined();
   });
 });
 

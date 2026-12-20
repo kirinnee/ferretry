@@ -76,6 +76,17 @@ export class ScheduledFerrets {
     return record.cause?.kind === 'stopped' ? 'stopped' : 'crashed';
   }
 
+  /**
+   * Whether Ferrets' lineage PROVES this ferret is a helper: it was started by another ferret (it has a parent). A ferret whose record
+   * cannot be read, or that has no parent (an owner's own session, a lead), is NOT proved a helper, so nothing stops it for a task.
+   */
+  async isHelper(ferret: string): Promise<boolean> {
+    const id = FerretIdSchema.safeParse(ferret);
+    if (!id.success) return false;
+    const record = await this.ferrets.get(id.data).catch(() => undefined);
+    return record?.parent !== undefined;
+  }
+
   /** Stops a ferret, recording why. Throws when the stop itself fails (the caller says so). */
   async stop(ferret: string, how: 'polite' | 'now', reason: string): Promise<void> {
     await this.ferrets.stop(FerretIdSchema.parse(ferret), how, reason);

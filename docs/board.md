@@ -1882,15 +1882,21 @@ scheduler starts ferrets, so every start is bounded:
 - **What becomes of a task's holder is ONE pure decision** (`holderAction`, `daemon/lib/work/holder-action.ts`); the dispatcher only executes it
   and keeps no rule about a holder in `startHelper`. Its inputs are the holder (none, live — a lead or not —, ended) and `work.starts`, and
   **nothing about the task's rounds**; it answers exactly one of `keep`, `replace`, `hand-to-lead`. The table test lists every cell.
-  - **A make task's rounds are never started or paused by the scheduler** (round 6). A make or watch task nobody holds is not started here: its
-    rounds or timer are the lead's own (`fy round start`), and the plan only COUNTS them. The only order the scheduler gives Loops is `stop`, for a
-    task that FAILED.
-  - **The plan reserves a make task's WHOLE start weight, tick after tick** (round 6, D6). A make task with an ACTIVE run holds its helper, its
-    builder or fixer and its reviewers: `startFerrets` (the taker's answer; `2 + reviewers` for an active run, nothing for no run or one that
-    ended) is that weight. The plan reserves it for a task it assigns AND for a task whose helper already holds it (the roles that already run
-    are part of it, never added to it), until the run ends. So a role Loops has not launched yet (between two Board ticks, or between two rounds)
-    is never handed to another task, and a project or machine cap is never exceeded. A taker that cannot answer makes capacity unknown for the
-    tick ("start weights unknown, so nothing was planned").
+  - **A make task's rounds are never started or paused by the scheduler** (round 6). The only order the scheduler gives Loops is `stop`, for a
+    task that FAILED. A make or watch task nobody holds is not started here either: its rounds or timer are the lead's own (`fy round start`) until
+    the wave starter, so the plan says so and **gives it no place**. It stays in the plan, stalled with its reason ("its rounds or timer are the
+    lead's own: nothing starts it here yet"; code `lead`), its deadline and any run reservation unchanged, and the tasks behind it start (round 7:
+    under a cap of 1 an unheld urgent make task no longer starves a normal one behind it). This is set only when a dispatcher acts on the plan;
+    a planner with none is a plain reading.
+  - **ONE capacity rule, keyed by the RUN** (round 7, replacing the per-holder weights of round 6). `used` in a project, and on the machine, is
+    (the deduplicated LIVE ferrets the cap counts, by session id) + (for every ACTIVE make run, its start weight less its ferrets that are live: the
+    holder and the roles already running) + this tick's starts. `startFerrets` (the taker's answer, `2 + reviewers` for an active run, nothing
+    for no run or one that ended) is the weight; the pending part is `ScheduleInput.rounds`, one row per run, keyed by the run's task and
+    independent of who holds the task and of whether it has children. So a role Loops has not launched yet (between two Board ticks, or between two
+    rounds) is never handed to another task, three ready children under an active run never start past the cap, and two runs that share one holder
+    each keep their own places. A lead that holds a run's task is working (it runs the rounds): it lends no slot. Nothing else adds or frees a
+    place: no hypothetical pause, no unheld assignment, no assignee slot, no parent/child shape. A taker that cannot answer makes capacity unknown for
+    the tick ("start weights unknown, so nothing was planned").
   - **An end somebody CHOSE is never undone.** A helper's own `fy signal done` and the owner's stop (Ferrets' `endedOnPurpose`: cause
     `completed` or `stopped`) go to the lead ONCE: the task is PARKED through Part A's `moveTo`, returning to the stage it left (`work`; a parked task
     is nobody's phase for capacity, so no plan reads it as waiting for a slot and nothing starts on it), **nobody holds it** (the assignee clears, so
@@ -1918,13 +1924,17 @@ scheduler starts ferrets, so every start is bounded:
   `{action: stop, task, project, as, kind, key, why}` and the taker must be idempotent by `key`. Loops takes it for a make task: it ends the
   active rounds at once (every role stopped) with the board's words as the reason. A stop with no taker, or no active rounds, is not taken; a live
   non-lead helper that holds the task is stopped like any other.
-- **EMERGENCY PREEMPTION is NOT built here (follow-up E6p).** The plan can name a running task to pause for an emergency (`plan.preempt`) and the
-  owner's model line is "may pause (never kill) one lower running task", but the dispatch does not act on it: nothing is paused, stopped or resumed
-  for an emergency, and an emergency that fits only by pausing a running task waits for a free slot like any task of its rank (the report says
-  so). Pausing a make task is two halves that are never one write (the board's helper, Loops' rounds); it ships as its own change with ONE durable
-  pause record per task. The code of the earlier rounds is kept on the branch `work/c65-e6p-preempt`.
-- **A task the sweep failed has its work stopped** (a helper politely, a lead only told, a make or watch task through the hook), and the plan is
-  made again IN THE SAME TICK (at most twice), so an emergency does not wait a beat behind a failed task (B12).
+- **EMERGENCY PREEMPTION is NOT built here (follow-up E6p).** The owner's model line is "may pause (never kill) one lower running task", but the
+  plan the board APPLIES pauses nothing (`ScheduleInput.preemption: false`, set when a dispatcher acts on it): no task is paused, stopped or resumed
+  for an emergency, an emergency waits for a free slot like any task of its rank, and no start counts on a place a pause that never happens would free
+  (round 7: both caps, a victim heavier than the emergency). `fy board plan` with no dispatcher still names who WOULD be paused. Pausing a make task is
+  two halves that are never one write (the board's helper, Loops' rounds); it ships as its own change with ONE durable pause record per task. The code
+  of the earlier rounds is kept on the branch `work/c65-e6p-preempt`.
+- **A task the sweep failed has its work stopped** (a make or watch task through the hook; a HELPER politely), and the plan is made again IN THE
+  SAME TICK (once more), so an emergency does not wait a beat behind a failed task (B12). **A session is stopped ONLY when Ferrets' lineage proves it
+  is a helper** (it has a parent) and it is not the topic's own lead; a lead, a session Ferrets cannot read and a holder nothing can classify get a
+  mailbox note and are never stopped, whether or not the task has a topic ("a lead session is never stopped for one task"). Every task a sweep fails
+  in the tick, the second sweep's included, is stopped by the pass that sees it: the bound on replanning never drops a stop.
 - **A pass starts at most 8**; the rest wait for the next plan.
 - **Kicks are debounced.** A board write, a ferret start and a ferret change each ask for a run; a burst is ONE run, two seconds after the
   first (`kick-gate.ts`), so the job never reads the open board twice back to back. The 30-second beat still runs when nobody asks.

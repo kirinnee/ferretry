@@ -44,9 +44,13 @@ export class WorkPlanJob {
     let report = await this.run(this.deadlines.live, this.planner.live);
     if (this.dispatcher === undefined) return report;
     let dispatch = await this.dispatcher.run(report, report.failed);
+    // Every task a sweep fails is stopped by the pass that sees it: the bound below is on REPLANNING, never on stopping a failure.
+    const stopped = new Set(report.failed);
     for (let pass = 1; dispatch.freed && pass < MAX_PASSES; pass += 1) {
       const again = await this.run(this.deadlines.live, this.planner.live);
-      dispatch = merged(dispatch, await this.dispatcher.run(again, []));
+      const fresh = again.failed.filter(id => !stopped.has(id));
+      for (const id of fresh) stopped.add(id);
+      dispatch = merged(dispatch, await this.dispatcher.run(again, fresh));
       report = followed(report, again);
     }
     return { ...report, dispatch };

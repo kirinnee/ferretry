@@ -50,6 +50,8 @@ export interface DispatchRig {
     resume: Result<string, string>;
     /** Why a ferret that is not live ended (a crash unless a test says it was chosen). */
     end: (ferret: string) => HolderEnd;
+    /** Whether Ferrets' lineage proves a ferret is a helper (it has a parent); a test says a lead or an unreadable one is not. */
+    helper: (ferret: string) => boolean;
     stop: () => void;
     told: () => void;
     focus: () => void;
@@ -85,6 +87,7 @@ export const dispatchRig = (tasks: readonly Task[], over: Partial<DispatchPorts>
       },
       resume: ok('resumed'),
       end: () => 'crashed',
+      helper: () => true,
       stop: () => undefined,
       told: () => undefined,
       focus: () => undefined,
@@ -115,6 +118,7 @@ export const dispatchRig = (tasks: readonly Task[], over: Partial<DispatchPorts>
         return rig.set.resume;
       },
       endOf: async ferret => rig.set.end(ferret),
+      isHelper: async ferret => rig.set.helper(ferret),
       stop: async (ferret, how, reason) => {
         calls.push(`stop:${ferret}`);
         rig.stops.push({ ferret, how, reason });

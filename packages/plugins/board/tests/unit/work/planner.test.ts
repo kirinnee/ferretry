@@ -35,31 +35,100 @@ describe('the plan, as a reading', () => {
   });
 });
 
-describe('D6: the plan counts EVERY ferret a start launches (a make task that kept a run: the helper, the builder or fixer and its reviewers)', () => {
+describe('one capacity rule keyed by the active runs (the helper, the builder or fixer and the reviewers of a make task that kept a run)', () => {
   const weighed = (weights: Record<string, number>, seen: string[][] = []) => ({
+    dispatching: true,
     startFerrets: async (tasks: readonly string[]) => {
       seen.push([...tasks]);
       return new Map<string, number>(Object.entries(weights).filter(([id]) => tasks.includes(id)));
     },
   });
 
-  test('a start that does not fit the project’s capacity is stalled, never assigned and over the cap', async () => {
-    const seen: string[][] = [];
+  test('a make or watch task nobody holds waits with its reason and takes NO place: the task behind it starts (cap 1, urgent make F12 + find-out F14)', async () => {
     const r = rig(
-      [named('F1', { kind: 'make' })],
-      { capacity: { defaultProject: { maxRunning: 3 } } },
-      weighed({ F1: 4 }, seen),
+      [named('F12', { kind: 'make', priority: 'urgent' }), named('F14', { kind: 'find-out' })],
+      { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 1 } } },
+      weighed({}),
     );
+    for (let tick = 0; tick < 3; tick += 1) {
+      const report = await r.planner.preview();
+      expect(report.plan?.assign).toEqual([{ card: 'F14', to: 'helper' }]);
+      expect(report.plan?.stalled).toEqual([{ card: 'F12', code: 'lead', why: expect.stringContaining('lead’s own') }]);
+    }
+    const watch = rig(
+      [named('F12', { kind: 'watch' }), named('F14', { kind: 'find-out' })],
+      { capacity: { defaultProject: { maxRunning: 1 } } },
+      weighed({}),
+    );
+    expect((await watch.planner.preview()).plan?.assign).toEqual([{ card: 'F14', to: 'helper' }]);
+  });
+
+  test('the plan the job applies pauses nothing: no start spends a place a pause would free, with both caps and a heavier victim', async () => {
+    for (const caps of [
+      { defaultProject: { maxRunning: 3 }, machine: { maxRunning: 12 } },
+      { defaultProject: { maxRunning: 12 }, machine: { maxRunning: 3 } },
+    ]) {
+      const r = rig(
+        [
+          named('F12', { kind: 'make', priority: 'low' }, { assignee: 'h-1' }),
+          named('F13', { kind: 'find-out', emergency: true }),
+          named('F14', { kind: 'find-out' }),
+          named('F15', { kind: 'find-out' }),
+        ],
+        { capacity: caps },
+        weighed({ F12: 3 }),
+      );
+      r.set.live.add('h-1');
+      const report = await r.planner.preview();
+      expect(report.plan?.preempt).toEqual([]);
+      expect(report.plan?.assign).toEqual([]);
+      expect(report.plan?.stalled.map(each => each.card)).toEqual(['F13', 'F14', 'F15']);
+    }
+    // a plain reading (no dispatcher) still says who WOULD be paused
+    const reading = rig(
+      [
+        named('F12', { kind: 'find-out', priority: 'low' }, { assignee: 'h-1' }),
+        named('F13', { kind: 'find-out', emergency: true }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+    );
+    reading.set.live.add('h-1');
+    expect((await reading.planner.preview()).plan?.preempt).toEqual([{ pause: 'F12', for: 'F13' }]);
+  });
+
+  test('three ready children under an active run held by a lead never start past the cap, however many ticks pass (project and machine 3)', async () => {
+    for (const caps of [
+      { defaultProject: { maxRunning: 3 }, machine: { maxRunning: 12 } },
+      { defaultProject: { maxRunning: 12 }, machine: { maxRunning: 3 } },
+    ]) {
+      const kids = ['F13', 'F14', 'F15'].map(id => named(id, { kind: 'find-out' }, { parent: { id: 'F12' } as never }));
+      const r = rig(
+        [named('F12', { kind: 'make' }, { assignee: 'lead' }), ...kids],
+        { capacity: caps },
+        weighed({ F12: 3 }),
+      );
+      r.set.live.add('lead');
+      for (let tick = 0; tick < 2; tick += 1) {
+        const report = await r.planner.preview();
+        expect(report.plan?.assign).toEqual([]);
+      }
+    }
+  });
+
+  test('two active runs sharing one holder keep their own places (caps 4: the holder and four pending roles)', async () => {
+    const r = rig(
+      [
+        named('F12', { kind: 'make' }, { assignee: 'h-1' }),
+        named('F13', { kind: 'make' }, { assignee: 'h-1' }),
+        named('F14', { kind: 'find-out' }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 4 }, machine: { maxRunning: 4 } } },
+      weighed({ F12: 3, F13: 3 }),
+    );
+    r.set.live.add('h-1');
     const report = await r.planner.preview();
     expect(report.plan?.assign).toEqual([]);
-    expect(report.plan?.stalled.map(each => each.card)).toEqual(['F1']);
-    expect(seen).toEqual([['F1']]);
-    const fits = rig(
-      [named('F1', { kind: 'make' })],
-      { capacity: { defaultProject: { maxRunning: 4 } } },
-      weighed({ F1: 4 }),
-    );
-    expect((await fits.planner.preview()).plan?.assign).toEqual([{ card: 'F1', to: 'helper' }]);
+    expect(report.plan?.stalled.map(each => each.card)).toEqual(['F14']);
   });
 
   test('only a make task at work (held or not), or stalled and going back to work, is weighed: a watch, a built or a parked one is not asked about', async () => {
@@ -85,7 +154,11 @@ describe('D6: the plan counts EVERY ferret a start launches (a make task that ke
   test('a make task a live helper holds keeps its WHOLE start weight reserved, tick after tick, until its run ends (cap 3 is never 4)', async () => {
     const weights: Record<string, number> = { F1: 3 };
     const r = rig(
-      [named('F1', { kind: 'make' }, { assignee: 'h-1' }), named('F2'), named('F3')],
+      [
+        named('F1', { kind: 'make' }, { assignee: 'h-1' }),
+        named('F2', { kind: 'find-out' }),
+        named('F3', { kind: 'find-out' }),
+      ],
       { capacity: { defaultProject: { maxRunning: 3 } } },
       weighed(weights),
     );
@@ -104,7 +177,7 @@ describe('D6: the plan counts EVERY ferret a start launches (a make task that ke
 
   test('the roles that already run are part of the reservation, never added to it (helper + builder + reviewer is 3)', async () => {
     const r = rig(
-      [named('F1', { kind: 'make' }, { assignee: 'h-1' }), named('F2')],
+      [named('F1', { kind: 'make' }, { assignee: 'h-1' }), named('F2', { kind: 'find-out' })],
       { capacity: { defaultProject: { maxRunning: 3 } } },
       weighed({ F1: 3 }),
     );

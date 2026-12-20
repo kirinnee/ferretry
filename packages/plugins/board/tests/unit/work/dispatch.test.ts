@@ -307,20 +307,7 @@ const running = (id: string, ferret: string, work = {}, over = {}) => named(id, 
 
 // ── an emergency is not acted on here (follow-up E6p) ─────────────────────────────────────────────────────────────────
 
-test('an emergency the plan fits only by pausing a running task waits: nothing is paused, stopped or started for it', async () => {
-  const r = dispatchRig([running('F1', 'h-9', { kind: 'find-out' }), named('F9')]);
-  r.live.add('h-9');
-  const plan = planOf({ preempt: [{ pause: 'F1', for: 'F9' }], assign: [{ card: 'F9', to: 'helper' }] });
-  const out = await r.dispatcher.run(readable({ plan }), []);
-  expect(r.stops).toEqual([]);
-  expect(r.starts).toEqual([]);
-  expect(r.orders).toEqual([]);
-  expect(out.started).toEqual([]);
-  expect(out.refused).toEqual([{ task: 'F9', why: expect.stringContaining('emergency preemption is not built yet') }]);
-  expect(r.tasks.get('F1')?.assignee).toBe('h-9');
-});
-
-test('an emergency that fits a free slot is started like any task, and is not refused', async () => {
+test('an emergency the plan assigned is started like any task, and is not refused', async () => {
   const r = dispatchRig([named('F9')]);
   const out = await r.dispatcher.run(readable({ plan: assign('F9') }), []);
   expect(out.started).toHaveLength(1);
@@ -441,6 +428,33 @@ test('a failed task’s helper is stopped politely, and the plan is made again i
   expect(r.stops).toEqual([{ ferret: 'helper-1', how: 'polite', reason: expect.stringContaining('&F1 failed') }]);
   expect(out.stopped).toEqual([{ task: 'F1', ferret: 'helper-1' }]);
   expect(out.freed).toBe(true);
+});
+
+test('a session is stopped ONLY when lineage proves it a helper that holds the card: a lead with no topic, an unclassified holder and a topic lead are told, never stopped', async () => {
+  // r7 5: an overdue top-level task with no topic, held by its owner's live lead
+  const none = dispatchRig([running('F1', 'owner-lead', { stage: 'failed' })]);
+  none.set.lead = undefined;
+  none.set.helper = ferret => ferret !== 'owner-lead';
+  none.live.add('owner-lead');
+  const told = await none.dispatcher.run(readable({ plan: null }), ['F1']);
+  expect(none.stops).toEqual([]);
+  expect(told.stopped).toEqual([]);
+  expect(told.freed).toBe(false);
+  expect(none.told).toEqual([
+    { ferret: 'owner-lead', message: expect.stringContaining('deadline passed'), key: 'work-failed:F1' },
+  ]);
+  // a holder Ferrets cannot classify (its record is unreadable) is kept too
+  const unknown = dispatchRig([running('F2', 'mystery', { stage: 'failed' })]);
+  unknown.set.helper = () => false;
+  unknown.live.add('mystery');
+  await unknown.dispatcher.run(readable({ plan: null }), ['F2']);
+  expect(unknown.stops).toEqual([]);
+  expect(unknown.told).toHaveLength(1);
+  // the helper of a topic is stopped, and so is one under a topic whose lead is somebody else
+  const helper = dispatchRig([running('F3', 'helper-3', { stage: 'failed' })]);
+  helper.live.add('helper-3');
+  await helper.dispatcher.run(readable({ plan: null }), ['F3']);
+  expect(helper.stops).toEqual([{ ferret: 'helper-3', how: 'polite', reason: expect.stringContaining('&F3 failed') }]);
 });
 
 test('a failed task a LEAD holds only tells the lead, a stopped holder is left, and a task that is gone is skipped', async () => {

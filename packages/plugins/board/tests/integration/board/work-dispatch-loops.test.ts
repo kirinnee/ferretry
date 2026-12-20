@@ -29,7 +29,7 @@ const capacity = (project: number, machine = 12) => ({
  * and F13 and F14 are two plain tasks that want a slot. Board's roster and Loops' fakes are kept as ONE roster (a role Loops started is a
  * ferret the board sees live).
  */
-const setup = async (config: ReturnType<typeof capacity>, over: { deadline?: string } = {}) => {
+const setup = async (config: ReturnType<typeof capacity>, over: { deadline?: string; kids?: boolean } = {}) => {
   const loops = await roundsRig();
   loops.fakes.task = facts({ holder: 'fy-lead' });
   const ferrets = roster(['lead', 'fy-lead']);
@@ -43,6 +43,8 @@ const setup = async (config: ReturnType<typeof capacity>, over: { deadline?: str
       ),
       child('F13'),
       child('F14'),
+      // the same run may be a PARENT: its children are ready beside it, and the run's reservation does not care
+      ...(over.kids === true ? ['F15', 'F16', 'F17'].map(id => child(id, {}, { parent: { id: 'F12' } as never })) : []),
     ],
     config,
     ferrets,
@@ -98,6 +100,26 @@ describe('the capacity a make task’s rounds hold, on board.sqlite with the rea
     should((await stored(s.made.rig, 'F13'))?.assignee).equal(null);
     should((await stored(s.made.rig, 'F14'))?.assignee).equal(null);
   });
+
+  it.each([
+    ['project', capacity(3)],
+    ['machine', capacity(12, 3)],
+  ])(
+    'r7 2: should hold the run’s reservation when its task is a PARENT with three ready children: the real runner never makes a fourth worker (%s cap 3)',
+    async (_scope, config) => {
+      // Arrange: F12 holds an active run and has three ready children; F13 and F14 are its siblings
+      const s = await setup(config, { kids: true });
+      const before = [await s.made.planner.tick(), await s.made.planner.tick()];
+
+      // Act: Loops launches the run's roles, Board ticks again
+      await s.loopsTick(2);
+      const after = await s.made.planner.tick();
+
+      // Assert: no child and no sibling was started, and at most 3 workers ever lived
+      for (const out of [...before, after]) should(out.dispatch?.started).deepEqual([]);
+      should(s.working().length).belowOrEqual(3);
+    },
+  );
 
   it('should hold the same reservation ACROSS ROUNDS and under the MACHINE ceiling: the gap between two rounds is not a free slot (machine cap 3)', async () => {
     // Arrange: round 1 runs with its reviewer live

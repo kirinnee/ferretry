@@ -36,6 +36,7 @@ import {
 } from '../../../contract/index.ts';
 import { dependencyStatus, type BoardIndex, type LaneSets } from '../board/graph.ts';
 import { isFinished } from './finished.ts';
+import { isOrderedKind } from './holder-action.ts';
 import type { Holding } from './occupancy.ts';
 import { freedEventOf } from './open.ts';
 import { effectiveTopicOf } from './view-facts.ts';
@@ -71,10 +72,16 @@ export interface PlanFacts {
    */
   readonly keep?: ReadonlySet<string>;
   /**
-   * How many ferrets STARTING a task runs in all, for the tasks whose start is more than one helper (a make task that kept a run: its
-   * helper, its builder or fixer and its reviewers). The plan reserves every one of them when it assigns the task. Absent: one each.
+   * How many ferrets a task's ACTIVE run holds or will launch in all (its helper, its builder or fixer and its reviewers), for the
+   * tasks a taker knows a run of. The plan keeps every one of them that is not live yet reserved until the run ends, by RUN: whoever holds
+   * the task and whether it has children. Absent: no run.
    */
   readonly startFerrets?: ReadonlyMap<string, number>;
+  /**
+   * Whether a dispatcher acts on this plan (see the planner's `dispatching`): the plan then pauses nothing and a make or watch task
+   * nobody holds waits, taking no place. Absent: a plain reading.
+   */
+  readonly dispatching?: boolean;
   /** The open ask of a task, by task id: what a decision block waits on. */
   readonly asks: ReadonlyMap<string, string>;
   readonly work: WorkConfig;
@@ -210,9 +217,9 @@ const liveMicros = (rows: readonly Holding[], work: WorkConfig): number =>
 const hasLimit = (work: WorkConfig, project: string): boolean =>
   projectUsdPerDay(work, project) !== undefined || work.capacity.machine.usdPerDay !== undefined;
 
-/** What starting this task runs in all: its start weight (a leaf only: a lead is one ferret), at least 1. */
-const startWeight = (facts: PlanFacts, id: TaskId, leaf: boolean): number =>
-  leaf ? Math.max(1, facts.startFerrets?.get(id) ?? 1) : 1;
+/** The words a make or watch task nobody holds waits with: nothing here can start its rounds or timer yet. */
+const WAITS_ON_LEAD =
+  'its rounds or timer are the lead’s own: nothing starts it here yet, so it takes no place and the tasks behind it go on';
 
 /**
  * The scheduler's input for these tasks, parsed once here. A refusal names what is wrong (a duplicate id, a running id
@@ -226,7 +233,9 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
   const parents = new Set(
     workTasks.flatMap(task => (task.parent !== null && index.isLocal(task.parent) ? [task.parent.id] : [])),
   );
-  const running: { card: TaskId; as: 'helper' | 'lead'; ferret: string; ferrets?: number }[] = [];
+  const running: { card: TaskId; as: 'helper' | 'lead'; ferret: string }[] = [];
+  // The ACTIVE make runs, by RUN: the ferrets a run has not launched yet are its weight less its ferrets that are live.
+  const rounds: { card: TaskId; pending: number }[] = [];
   // A holding is placed in the project it works in (the round runner's, else its task's). Its task is a card when the board shows
   // that task in that project; otherwise (closed, archived, unmarked) the ferret still holds its slot there, as a stand-in card.
   const projectOf = new Map(workTasks.map(task => [task.id, task.projectId]));
@@ -244,17 +253,11 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
     // build), one entry per ferret. The scheduler counts the DISTINCT ferrets of each project and of the machine, so a ferret on
     // two cards is one slot, and the slot belongs to the ferret until it stops, never to the stage of its task. A round ferret is a
     // worker (a helper, weight one) on a leaf or a parent alike; only an assignee of a parent is a lead that may lend its slot.
-    // A make task's helper also holds the ferrets its rounds will launch: the reservation is the start weight less the round roles that
-    // already run, never less than the helper itself, so a role Loops has not launched yet is never handed to another task.
-    const weight = startWeight(facts, task.id, leaf);
-    const roles = holders.filter(holder => holder.round).length;
     for (const holder of holders)
-      running.push({
-        card: task.id,
-        as: leaf || holder.round ? 'helper' : 'lead',
-        ferret: holder.ferret,
-        ...(!holder.round && leaf && weight > roles + 1 ? { ferrets: weight - roles } : {}),
-      });
+      running.push({ card: task.id, as: leaf || holder.round ? 'helper' : 'lead', ferret: holder.ferret });
+    // A run's reservation is keyed by the RUN: what it has not launched yet, whoever holds its task and whatever its shape.
+    const weight = facts.startFerrets?.get(task.id);
+    if (weight !== undefined) rounds.push({ card: task.id, pending: Math.max(0, weight - holders.length) });
     const topic = effectiveTopicOf(task, index);
     return {
       id: task.id,
@@ -270,7 +273,10 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       deadline: deadlineOf(task),
       blocks: blocksOf(task, facts, closed),
       createdAt: task.createdAt,
-      ...(weight === 1 ? {} : { ferrets: weight }),
+      // A make or watch task nobody holds that is to be started by a helper: nothing here can act on that until the wave starter.
+      ...(facts.dispatching === true && leaf && holders.length === 0 && isOrderedKind(task.work.kind)
+        ? { waits: WAITS_ON_LEAD }
+        : {}),
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
         ? { costMicros: toMicros(work.minCostUsd) }
         : {}),
@@ -328,6 +334,9 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
           }),
     },
     running,
+    rounds,
+    // Emergency preemption is the follow-up E6p: the plan the board applies pauses nothing, so no start counts on a place a pause would free.
+    ...(facts.dispatching === true ? { preemption: false } : {}),
     notPreemptible: [...cards, ...standIns].filter(card => closed.has(card.project)).map(card => card.id),
   });
 };

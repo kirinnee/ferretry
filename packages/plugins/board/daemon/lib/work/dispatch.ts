@@ -19,9 +19,9 @@
  * - A make or watch task nobody holds is not started here: its rounds or timer are the lead's own, and the plan only counts them.
  * - At most {@link MAX_STARTS_PER_PASS} starts a pass: the rest wait for the next plan, which a start itself kicks.
  *
- * DECLARED GAP, EMERGENCY PREEMPTION (follow-up E6p): the plan can name a running task to pause for an emergency (`plan.preempt`), and the
- * owner's model line is "may pause (never kill) one lower running card". This dispatch does NOT act on it: nothing is paused, stopped or
- * resumed for an emergency, and an emergency that fits only by pausing waits for a free slot like any task of its rank. Pausing a
+ * DECLARED GAP, EMERGENCY PREEMPTION (follow-up E6p): the owner's model line is "may pause (never kill) one lower running task". The plan the
+ * board applies does NOT pause (`preemption: false`): nothing is paused, stopped or resumed for an emergency, and an emergency waits for a
+ * free slot like any task of its rank. Pausing a
  * make task is two halves (the board's helper, Loops' rounds) that are never one write, so it ships as its own change with ONE durable
  * pause record per task.
  *
@@ -99,6 +99,8 @@ export interface DispatchPorts {
      * Why a ferret that is no longer live ended: its own `signal done` or a stop (CHOSEN), or a crash (nobody's choice).
      */
     readonly endOf: (ferret: string) => Promise<HolderEnd>;
+    /** Whether Ferrets' lineage proves a ferret is a HELPER (it has a parent). Anything else is never stopped for one task. */
+    readonly isHelper: (ferret: string) => Promise<boolean>;
     readonly stop: (ferret: string, how: 'polite' | 'now', reason: string) => Promise<void>;
   };
   /** Says something to a ferret (best effort: never the truth, never a start). */
@@ -197,21 +199,11 @@ export class WorkDispatcher {
         return tally.report();
       }
       const made = startable.plan;
-      // EMERGENCY PREEMPTION is the follow-up E6p: an emergency the plan fits only by pausing a running task waits for a free slot, and no
-      // task is paused for it.
-      const preempting = new Set(made.preempt.map(each => each.for));
       for (const each of made.assign) {
         if (tally.acted >= MAX_STARTS_PER_PASS) {
           tally.refused.push({
             task: each.card,
             why: `a pass starts at most ${MAX_STARTS_PER_PASS}: it waits for the next plan`,
-          });
-          continue;
-        }
-        if (preempting.has(each.card)) {
-          tally.refused.push({
-            task: each.card,
-            why: 'it fits only by pausing a running task, and emergency preemption is not built yet: it waits for a free slot',
           });
           continue;
         }
@@ -235,9 +227,10 @@ export class WorkDispatcher {
       }
       const holder = task.assignee;
       if (holder === null || !live.has(holder)) return;
+      // A session is stopped ONLY when Ferrets' lineage proves it is a helper (it has a parent) and it is not the topic's own lead. A lead,
+      // or a holder nothing can classify, is never stopped for one task: it is told, and the work is its own to set down.
       const lead = await this.ports.leadOf(task);
-      // A lead's session is never stopped for one task of its topic: it is told, and the work is the lead's to set down.
-      if (holder === lead) {
+      if (holder === lead || !(await this.ports.ferrets.isHelper(holder))) {
         await this.say(holder, leadFailedNote(task), `work-failed:${id}`);
         return;
       }

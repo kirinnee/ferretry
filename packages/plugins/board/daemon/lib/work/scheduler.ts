@@ -19,6 +19,11 @@
  *   its own helpers: under cap 1 the lead would hold the only slot and its leaf could never run). Starting a new
  *   lead (its tree has none running) always needs one free slot; a helper needs one only if it raises its tree's
  *   usage. Totals are the sum over trees. A project with no capacity entry has none: its cards stall, never run.
+ * - RUNS RESERVE (one rule, keyed by RUN): the places an ACTIVE make run has not launched yet (`ScheduleInput.rounds`: its start weight
+ *   less its ferrets that are live) are taken in the project and on the machine until the run ends, whoever holds the task and
+ *   whether it has children. A lead that holds a run's task is working: it lends no slot. Nothing else adds or frees a place.
+ * - A card with `waits` (nothing can start it yet) is stalled with that reason and takes NO place; the cards behind it are judged on
+ *   their own.
  * - SPEND is optional. A scope (a project, the machine) with no `usdPerDay` has no limit and never stalls a card for
  *   money. Over a set limit the card STALLS with "spend limit: $X of $Y today"; when both scopes are over, the TIGHTER
  *   limit (the lower `usdPerDay`) is the one named.
@@ -44,7 +49,7 @@ export interface Assignment {
   readonly to: 'helper' | 'lead';
 }
 /** Why a card waits, as a code a caller can switch on (the sentence in `why` is for people, never matched). */
-type StalledCode = 'capacity' | 'spend' | 'no-capacity';
+type StalledCode = 'capacity' | 'spend' | 'no-capacity' | 'lead';
 export interface Stalled {
   readonly card: CardId;
   readonly code: StalledCode;
@@ -75,7 +80,7 @@ interface Held {
   /** The live ferret that holds it; absent for a card this plan assigns and for an input that names none (each its own ferret). */
   readonly ferret?: string;
   readonly as: 'helper' | 'lead';
-  /** The ferrets this card holds: a helper's `RunningEntry.ferrets`, or the start weight (`SchedulerCard.ferrets`) of a card this plan assigns; 1 for a lead. */
+  /** The ferrets this card holds: a helper's `RunningEntry.ferrets`; 1 for a lead and for a card this plan assigns. */
   readonly ferrets: number;
 }
 
@@ -122,6 +127,8 @@ interface UsageContext {
   readonly failed: ReadonlySet<CardId>;
   /** The input's `notPreemptible`: cards of a project the caller left alone. A lead among them holds its slot and lends none of it. */
   readonly keep: ReadonlySet<CardId>;
+  /** The input's `rounds`: the pending ferrets of each ACTIVE make run, by the run's task. */
+  readonly rounds: ReadonlyMap<CardId, number>;
 }
 
 /**
@@ -131,7 +138,7 @@ interface UsageContext {
  * slot a lead of an unreadable project holds.
  */
 function isWaitingLead(entry: Held, helpers: ReadonlySet<CardId>, at: UsageContext): boolean {
-  return !at.keep.has(entry.card.id) && hasInFlightBelow(entry.card, helpers, at);
+  return !at.keep.has(entry.card.id) && !at.rounds.has(entry.card.id) && hasInFlightBelow(entry.card, helpers, at);
 }
 
 /**
@@ -148,7 +155,8 @@ function hasInFlightBelow(card: SchedulerCard, helpers: ReadonlySet<CardId>, at:
     const below = at.tree.index.get(id);
     if (below === undefined) continue;
     if (helpers.has(id)) return true;
-    if (isWaitingForSlot(below) && openBlocks(below).length === 0 && !at.failed.has(id)) return true;
+    if (isWaitingForSlot(below) && below.waits === undefined && openBlocks(below).length === 0 && !at.failed.has(id))
+      return true;
     todo.push(...(at.tree.children.get(id) ?? []));
   }
   return false;
@@ -220,6 +228,11 @@ function usageIn(scope: string | null, held: readonly Held[], paused: ReadonlySe
     if (leads.length > 0) leadTrees.add(key);
     total += Math.max(leads.length, found.helpers + leads.filter(lead => lead.working).length);
   }
+  // The places the ACTIVE runs of this scope have not launched yet: keyed by run, never by holder or tree shape.
+  for (const [id, pending] of at.rounds) {
+    const run = at.tree.index.get(id);
+    if (run !== undefined && (scope === null || run.project === scope)) total += pending;
+  }
   return { total, leadTrees };
 }
 
@@ -256,7 +269,7 @@ function whyNotFit(card: SchedulerCard, as: Held['as'], at: Situation): Unfit | 
     : undefined;
   if (project === undefined) return { code: 'no-capacity', why: `no capacity is set for project ${card.project}` };
   const key = treeKeyOf(card, at.tree);
-  const held = [...at.held, { card, as, ferrets: as === 'helper' ? (card.ferrets ?? 1) : 1 }];
+  const held = [...at.held, { card, as, ferrets: 1 }];
   // A card needs a slot only if it RAISES its tree's usage; a new lead (its tree has no lead running) always needs
   // one free slot. A scope that may run nothing (max 0) stalls everything.
   for (const [scope, max, label] of [
@@ -395,6 +408,7 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   });
   const reserved = new Map<string | null, number>();
   const keep = new Set(input.notPreemptible ?? []);
+  const rounds = new Map((input.rounds ?? []).map(run => [run.card, run.pending] as const));
 
   const assign: Assignment[] = [];
   const stalled: Stalled[] = [];
@@ -402,9 +416,13 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
   const paused = new Set<CardId>();
   for (const card of candidates) {
     const as: Held['as'] = card.leaf ? 'helper' : 'lead';
-    const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds, keep });
+    const at = (): Situation => ({ input, tree, held, paused, reserved, failed: failedIds, keep, rounds });
+    if (card.waits !== undefined) {
+      stalled.push({ card: card.id, code: 'lead', why: card.waits });
+      continue;
+    }
     let unfit = whyNotFit(card, as, at());
-    if (unfit !== null && isSlotShortage(unfit) && priorityOf(card) === 'emergency') {
+    if (unfit !== null && input.preemption !== false && isSlotShortage(unfit) && priorityOf(card) === 'emergency') {
       const victim = victimFor(card, as, at());
       if (victim !== null) {
         // `victimFor` chose it by trial: with it paused, `whyNotFit` already returned null on this very state, so
@@ -415,7 +433,7 @@ export function plan(input: ScheduleInput, now: Instant): Plan {
       }
     }
     if (unfit === null) {
-      held.push({ card, as, ferrets: as === 'helper' ? (card.ferrets ?? 1) : 1 });
+      held.push({ card, as, ferrets: 1 });
       for (const scope of [card.project, null])
         reserved.set(scope, (reserved.get(scope) ?? 0) + (card.costMicros ?? 0));
       assign.push({ card: card.id, to: as });

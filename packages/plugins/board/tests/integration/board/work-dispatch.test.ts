@@ -9,7 +9,7 @@ import should from 'should';
 import type { TaskId } from '../../../contract/index.ts';
 import { NOW } from '../../support/board.ts';
 import { workPlanner } from '../../../daemon/work-wiring.ts';
-import { child, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
+import { child, clock, disposeRigs, roster, stored, top, world } from '../../support/work-dispatch-world.ts';
 
 afterEach(disposeRigs);
 
@@ -190,5 +190,183 @@ describe('the planning tick that acts, on board.sqlite', () => {
     should(ticks.flatMap(tick => tick.dispatch?.handedBack ?? [])).deepEqual([{ task: 'F2', why: 'failed' }]);
     should((await stored(rig, 'F2'))?.work?.stage).equal('parked');
     should(ferrets.calls.starts).containEql('work:F3:0');
+  });
+
+  /** A taker that knows an ACTIVE run of the tasks it names, by their start weight (the real Loops taker answers the same). */
+  const runsOf = (weights: Record<string, number>) => ({
+    dispatch: async () => ({ taken: false as const, why: 'no active rounds' }),
+    startFerrets: async (task: string) => weights[task],
+  });
+  const caps = (project: number, machine = 12) => ({
+    capacity: { defaultProject: { maxRunning: project }, machine: { maxRunning: machine } },
+  });
+
+  it.each([
+    ['project', caps(3, 12)],
+    ['machine', caps(12, 3)],
+  ])(
+    'r7 1: should start NOTHING on a place a pause would free: a heavier victim, an emergency and two ordinary tasks (cap on the %s 3)',
+    async (_scope, config) => {
+      // Arrange: F12 (a low make leaf, weight 3) holds the cap; F13 is an emergency; F14 and F15 are ordinary ready leaves
+      const ferrets = roster(['lead', 'h-9']);
+      const w = await world(
+        [
+          top(),
+          child('F12', { kind: 'make', priority: 'low' }, { assignee: 'h-9' }),
+          child('F13', { emergency: true }),
+          child('F14'),
+          child('F15'),
+        ],
+        config,
+        ferrets,
+      );
+      w.takers.push(runsOf({ F12: 3 }));
+
+      // Act
+      const ticks = [await w.planner.tick(), await w.planner.tick()];
+
+      // Assert: nothing is paused, stopped or started, so the cap holds
+      for (const out of ticks) {
+        should(out.plan?.preempt).deepEqual([]);
+        should(out.dispatch?.started).deepEqual([]);
+      }
+      should(ferrets.calls.starts).deepEqual([]);
+      should(ferrets.calls.stops).deepEqual([]);
+      should([...ferrets.live].sort()).deepEqual(['h-9', 'lead']);
+    },
+  );
+
+  it.each([
+    ['project', caps(3, 12)],
+    ['machine', caps(12, 3)],
+  ])(
+    'r7 2: should keep an active run reserved when its task has children: three ready children never start past the cap (%s 3)',
+    async (_scope, config) => {
+      // Arrange: F12 is a make PARENT with an active run (weight 3) held by its live holder, three leaves are ready under it
+      const ferrets = roster(['lead', 'fy-lead']);
+      const w = await world(
+        [
+          top(),
+          child('F12', { kind: 'make' }, { assignee: 'fy-lead' }),
+          child('F13', {}, { parent: { id: 'F12' } as never }),
+          child('F14', {}, { parent: { id: 'F12' } as never }),
+          child('F15', {}, { parent: { id: 'F12' } as never }),
+        ],
+        config,
+        ferrets,
+      );
+      w.takers.push(runsOf({ F12: 3 }));
+
+      // Act
+      const ticks = [await w.planner.tick(), await w.planner.tick()];
+
+      // Assert
+      for (const out of ticks) should(out.dispatch?.started).deepEqual([]);
+      should(ferrets.calls.starts).deepEqual([]);
+    },
+  );
+
+  it('r7 2: should keep BOTH runs of one shared holder reserved (caps 4: the holder and two pending roles each)', async () => {
+    // Arrange
+    const ferrets = roster(['lead', 'fy-lead']);
+    const w = await world(
+      [
+        top(),
+        child('F12', { kind: 'make' }, { assignee: 'fy-lead' }),
+        child('F13', { kind: 'make' }, { assignee: 'fy-lead' }),
+        child('F14'),
+      ],
+      caps(4, 4),
+      ferrets,
+    );
+    w.takers.push(runsOf({ F12: 3, F13: 3 }));
+
+    // Act
+    const out = await w.planner.tick();
+
+    // Assert: 1 + 2 + 2 = 5 places are spoken for
+    should(out.dispatch?.started).deepEqual([]);
+    should(ferrets.calls.starts).deepEqual([]);
+  });
+
+  it.each(['make', 'watch'] as const)(
+    'r7 3: should start the lower task beside an unheld %s task under cap 1, and keep the unheld one visible with its reason',
+    async kind => {
+      // Arrange: an urgent unheld F12 and a normal find-out F14, one place
+      const ferrets = roster(['lead']);
+      const w = await world(
+        [top(), child('F12', { kind, priority: 'urgent' }), child('F14', { kind: 'find-out' })],
+        ONE_SLOT,
+        ferrets,
+      );
+
+      // Act
+      const ticks = [await w.planner.tick(), await w.planner.tick(), await w.planner.tick()];
+
+      // Assert: F14 starts on the first tick and every tick says why F12 waits
+      should(ticks[0]?.dispatch?.started).deepEqual([{ task: 'F14', ferret: 'h-1' }]);
+      for (const out of ticks)
+        should(out.plan?.stalled.find(each => each.card === 'F12')).containDeep({ code: 'lead' });
+      should(ferrets.calls.starts).deepEqual(['work:F14:0']);
+    },
+  );
+
+  it('r7 4: should stop a task the SECOND sweep fails: F22 turns overdue while F21’s helper is being stopped (caps 2)', async () => {
+    // Arrange: h-A holds the overdue F21, h-B holds F22 whose deadline passes while h-A's polite stop runs
+    const ferrets = roster(['lead', 'h-A', 'h-B'], ferret => {
+      if (ferret === 'h-A') clock.now = '2026-10-30T10:03:00.000Z';
+    });
+    const w = await world(
+      [
+        top(),
+        child('F21', { deadline: NOW }, { assignee: 'h-A' }),
+        child('F22', { deadline: '2026-10-30T10:02:00.000Z' }, { assignee: 'h-B' }),
+        child('F23'),
+        child('F24'),
+      ],
+      caps(2, 12),
+      ferrets,
+    );
+
+    // Act
+    const out = await w.planner.tick();
+    const next = await w.planner.tick();
+
+    // Assert: both failures are stopped in the one tick, and the next tick has nothing newly failed to stop
+    should(out.failed.sort()).deepEqual(['F21', 'F22']);
+    should(ferrets.calls.stops).deepEqual(['h-A', 'h-B']);
+    should(out.dispatch?.stopped).deepEqual([
+      { task: 'F21', ferret: 'h-A' },
+      { task: 'F22', ferret: 'h-B' },
+    ]);
+    should(next.failed).deepEqual([]);
+    should(ferrets.calls.stops).deepEqual(['h-A', 'h-B']);
+  });
+
+  it('r7 5: should never stop a lead for a failed task with no topic: the lead is told, and a helper under a topic is still stopped', async () => {
+    // Arrange: a top-level overdue task with no topic, held by its owner's live lead (no parent in Ferrets)
+    const ferrets = roster(['lead', 'owner-lead', 'h-9']);
+    ferrets.parents.set('owner-lead', undefined);
+    const w = await world(
+      [
+        top(),
+        child('F12', { kind: 'make', deadline: NOW }, { parent: null as never, assignee: 'owner-lead' }),
+        child('F13', { deadline: NOW }, { assignee: 'h-9' }),
+      ],
+      caps(12, 12),
+      ferrets,
+    );
+
+    // Act
+    const out = await w.planner.tick();
+
+    // Assert
+    should(out.failed.sort()).deepEqual(['F12', 'F13']);
+    should(ferrets.calls.stops).deepEqual(['h-9']);
+    should(w.told.filter(each => each.ferret === 'owner-lead')).have.length(1);
+    should((w.told.find(each => each.ferret === 'owner-lead') as { message: string }).message).containEql(
+      'deadline passed',
+    );
+    should(ferrets.live.has('owner-lead')).equal(true);
   });
 });

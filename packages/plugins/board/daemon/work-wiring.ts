@@ -120,6 +120,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
     ...(dispatch === undefined
       ? {}
       : {
+          dispatching: true,
           startFerrets: async (tasks: readonly TaskId[]) => {
             const weights = new Map<TaskId, number>();
             for (const taker of dispatch.takers())
@@ -181,6 +182,7 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
       startHelper: async job => await ferrets.startHelper(job),
       resume: async (ferret, message) => await ferrets.resume(ferret, message),
       endOf: async ferret => await ferrets.endOf(ferret),
+      isHelper: async ferret => await ferrets.isHelper(ferret),
       stop: async (ferret, how, reason) => await ferrets.stop(ferret, how, reason),
     },
     told: dispatch.tell,
