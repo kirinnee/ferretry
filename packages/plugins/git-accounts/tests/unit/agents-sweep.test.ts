@@ -225,13 +225,16 @@ describe('the borrower ends leftovers BEFORE its first agent starts (boot)', () 
         run: async (_program, args) => result(args[0] === '-' ? 0 : 1),
         start: (): ChildHandle => {
           events.push('start');
+          let end: (code: number) => void = () => undefined;
           return {
             pid: 9,
             stdout: empty(),
             stderr: empty(),
             write: () => undefined,
-            kill: () => undefined,
-            exited: new Promise(() => undefined),
+            kill: () => end(0),
+            exited: new Promise<number>(resolve => {
+              end = resolve;
+            }),
             pipes: [],
             closePipes: () => undefined,
           };

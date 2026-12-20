@@ -8,8 +8,10 @@ the `gh` seam is [docs/secrets.md](../../../docs/secrets.md) (sections "A Git ac
 Each project key lives in an `ssh-agent` of its own, and **Accounts supervises it** (W3-3b): one supervisor implementation for the
 machine, lent through `SshAgentsPort` (`packages/plugins/accounts/contract/ssh-agents.ts`). This plugin passes its own
 `downloads` folder (so every socket path is what it always was), its pinned GitHub `known_hosts` text and its own refusal, and
-keeps the keys, the push check and the launch kit (`daemon/lib/key-agents.ts`). With Accounts off a project key's agent cannot
-start and a push says so.
+keeps the keys, the push check and the launch kit (`daemon/lib/key-agents.ts`). The loan is scoped to this plugin (it cannot
+see or stop another plugin's agents), and the agent names and the **boot sweep** of agents an unclean exit left behind are this
+plugin's own (`daemon/features/ssh-keys/`), so they run with Accounts off too. With Accounts off only a NEW agent cannot start,
+and a push says so.
 
 ## Two ways to connect one account
 

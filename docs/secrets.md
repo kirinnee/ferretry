@@ -2604,8 +2604,12 @@ may **use** it and can never **read** it. There is no key per account any more, 
   `ssh-agent`s is Accounts' (`packages/plugins/accounts/daemon/lib/ssh-agents/`), lent to this plugin through `SshAgentsPort`
   (a port, because the borrower is the plugin that uses it); Git accounts passes its own folder, its pinned GitHub
   `known_hosts` text and its own `agent_unavailable` refusal, and runs the supervisor over its own spawn, clock and log, so its
-  agents are its children and every path below is byte-for-byte what it was. With Accounts off nothing is started, nothing is
-  left to release, and a push says its key is unavailable. The daemon starts `ssh-agent -D -a <socket>` on the first ask for a
+  agents are its children and every path below is byte-for-byte what it was. The loan is built for ONE borrower (`perNeeder`,
+  the kernel's id of the plugin): a supervisor is a frozen object of its own methods that signals only children it started, a
+  folder belongs to the first borrower that supervises it, and no process table, listing or sweep is reachable through it, so a
+  borrower cannot see or stop another's agents. The agents' NAMES and the BOOT SWEEP stay Git accounts' own, so they work with
+  Accounts off: an unclean exit's leftover agent is ended at the next boot and an unlink removes its files whether or not
+  Accounts can start new agents; with Accounts off only a new start refuses, and a push says its key is unavailable. The daemon starts `ssh-agent -D -a <socket>` on the first ask for a
   key's socket (a launch asks, as does `GitAccountsApi.agentSocket(account, project)`), then feeds the key with `ssh-add -`
   **on stdin**. The key is never an argument, an environment variable or a file; the children run `sealed` (only the
   nine inherited names plus `SSH_AUTH_SOCK`). The sockets, the pinned `known_hosts` and the public key files live in one
@@ -2642,8 +2646,8 @@ state folder can reach the sealed key, as for every secret here ([threat model](
 **An unclean daemon death, and the boot sweep.** The agent is a child of the daemon. After a `SIGKILL` nothing stops it: it
 keeps the key in its memory, behind a `0600` socket in a `0700` folder of this user. The next boot ends it, before any new
 agent starts: it lists the machine's processes once and sends `SIGTERM`, by pid, to each process that is **all of**
-`ssh-agent -D -a <the borrower's own folder>/pk-<digest>.sock` (the exact command line the daemon starts, in the
-borrower's own folder: a second owner's supervisor sweeps only its own folder, so two never end each other's agents, so another install's agents, the person's login agent and any other `ssh-agent` have other paths), owned by the
+`ssh-agent -D -a <this plugin's own folder>/pk-<digest>.sock` (the exact command line the daemon starts, in its own
+folder, so another install's agents, the person's login agent and any other `ssh-agent` have other paths), owned by the
 daemon's own uid, and not the daemon itself; it waits for each to exit, then removes its socket. A list that cannot be
 read ends the sweep with a warning (nothing is guessed). **The process table is never read through a program found on
 `PATH`.** A `ps` planted earlier on the daemon's `PATH` (a shim folder, another install's shims) could name any same-user pid

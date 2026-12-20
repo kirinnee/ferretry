@@ -108,19 +108,36 @@ describe('the loan of the supervisor (SshAgentsPort), built for one borrower', (
       const shared = claims();
       const a = recording();
       const b = recording();
-      const asA = sshAgentsFor('plugin-a', shared).supervise({ spawn: a.tools, clock, log: quiet, folder: mine, programs: bareNames, policy });
-      const asB = sshAgentsFor('plugin-b', shared).supervise({ spawn: b.tools, clock, log: quiet, folder: theirs, programs: bareNames, policy });
+      const asA = sshAgentsFor('plugin-a', shared).supervise({
+        spawn: a.tools,
+        clock,
+        log: quiet,
+        folder: mine,
+        programs: bareNames,
+        policy,
+      });
+      const asB = sshAgentsFor('plugin-b', shared).supervise({
+        spawn: b.tools,
+        clock,
+        log: quiet,
+        folder: theirs,
+        programs: bareNames,
+        policy,
+      });
       const ID = 'pk-0000000000000077';
-      expect(await asA.socketFor(ID, async () => 'KEY-A')).toBe(`${mine.path}/${ID}.sock`);
-      expect(await asB.socketFor(ID, async () => 'KEY-B')).toBe(`${theirs.path}/${ID}.sock`);
-      // A stops and releases ITS agent of that name: B's child is never signalled, and B's own socket answer is unchanged.
+      const OTHER = 'pk-0000000000000088';
+      for (const id of [ID, OTHER]) {
+        expect(await asA.socketFor(id, async () => 'KEY-A')).toBe(`${mine.path}/${id}.sock`);
+        expect(await asB.socketFor(id, async () => 'KEY-B')).toBe(`${theirs.path}/${id}.sock`);
+      }
+      // A stops one of ITS agents and releases another, under names B uses too: B's children are never signalled.
       asA.stop(ID);
-      await asA.release(ID);
-      expect(a.killed).toEqual([`${mine.path}/${ID}.sock:SIGTERM`]);
+      await asA.release(OTHER);
+      expect(a.killed.sort()).toEqual([`${mine.path}/${ID}.sock:SIGTERM`, `${mine.path}/${OTHER}.sock:SIGTERM`]);
       expect(b.killed).toEqual([]);
       expect(await asB.socketFor(ID, async () => 'KEY-B')).toBe(`${theirs.path}/${ID}.sock`);
       await asB.stopAll();
-      expect(b.killed).toEqual([`${theirs.path}/${ID}.sock:SIGTERM`]);
+      expect(b.killed.sort()).toEqual([`${theirs.path}/${ID}.sock:SIGTERM`, `${theirs.path}/${OTHER}.sock:SIGTERM`]);
     } finally {
       mine.destroy();
       theirs.destroy();

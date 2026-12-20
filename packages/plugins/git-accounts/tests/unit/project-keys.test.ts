@@ -3,6 +3,7 @@
  * removed with the project, kept in a waiting list when GitHub will not delete it, and handed to a launch by the PROJECT
  * (including a work tree outside the project folder). The private half is never in an environment, an argument or a file.
  */
+import { agentKey } from '../../daemon/features/ssh-keys/agent-key.ts';
 import { afterAll, describe, expect, test } from 'bun:test';
 import { readdirSync, readFileSync } from 'node:fs';
 import { FakeGate, ownerStanding, StandInAdmission } from '@ferretry/core-gate/contract/testing';
@@ -138,7 +139,6 @@ interface Project {
 }
 
 const lent = lentAgents;
-const agentKey = lent.agentKey;
 
 async function boot(github: KeyGithub, initial: Project[]) {
   const rec = recorder();
