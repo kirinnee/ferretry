@@ -43,8 +43,13 @@ export const PROJECT_REMOTES_TTL_MS = 10 * 60_000;
 /** Branches no task's work is on: a session sitting on one of them names no PR. */
 export const SHARED_BRANCHES: ReadonlySet<string> = new Set(['main', 'master', 'trunk', 'develop', 'HEAD']);
 
-/** A GitHub issue's address: what `ask.source` is on a card the person made from an issue. */
-const ISSUE_URL = /^https:\/\/github\.com\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9][0-9]*$/u;
+/**
+ * A GitHub issue's address on ANY GitHub host (github.com or an Enterprise Server's own), what `ask.source` is on a card the
+ * person made from an issue. The board never sees which host an account is for, and a host name followed by
+ * `/<owner>/<name>/issues/<n>` is GitHub's shape on all of them.
+ */
+const ISSUE_URL =
+  /^https:\/\/[A-Za-z0-9](?:[A-Za-z0-9.-]{0,251}[A-Za-z0-9])?(?::[0-9]{1,5})?\/[A-Za-z0-9_.-]+\/[A-Za-z0-9_.-]+\/issues\/[1-9][0-9]*$/u;
 
 /**
  * Whether the person made this card from a GitHub issue. Such a card is only HELD by whichever ferret the board gave it

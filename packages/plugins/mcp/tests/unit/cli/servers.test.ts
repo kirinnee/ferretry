@@ -261,3 +261,13 @@ describe('the mcp cli half', () => {
     should(err.join('')).containEql('name the server to check');
   });
 });
+
+describe('fy mcp ls on a harness with no family', () => {
+  it('should name the harness after the server, as it does Codex', () => {
+    const inventory = {
+      servers: [server({ id: 'id-aws', name: 'aws', scope: 'user', harness: 'opencode', runtimes: [] })],
+      problems: [],
+    };
+    should(renderMcpInventory(inventory as never)).containEql('aws (opencode)');
+  });
+});

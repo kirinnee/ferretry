@@ -20,7 +20,11 @@ export function fakeProxy(name: string, url: string, password?: string): Resolve
   };
 }
 
-export function fakeProxies(proxies: readonly ResolvedProxy[], machine: Partial<MachineSwitch> = {}): ProxiesApi {
+export function fakeProxies(
+  proxies: readonly ResolvedProxy[],
+  machine: Partial<MachineSwitch> = {},
+  environment: Readonly<Record<string, string>> = {},
+): ProxiesApi {
   const all: ProxyResolution[] = [...proxies]
     .sort((a, b) => a.name.localeCompare(b.name))
     .map(proxy => ({ ok: true, proxy }));
@@ -29,5 +33,6 @@ export function fakeProxies(proxies: readonly ResolvedProxy[], machine: Partial<
     machine: () => fixed,
     resolve: async name => all.find(found => found.ok && found.proxy.name === name),
     pool: async () => all,
+    ferretEnvironment: async () => environment,
   };
 }

@@ -635,6 +635,29 @@ describe('pairing routes', () => {
     should(subject.grantSets).deepEqual(['full', 'full']);
   });
 
+  it('should mint a host code at the machine and for a device that holds everything, and refuse any other', async () => {
+    // Arrange
+    const subject = new FakePairing();
+    const routes = mount(subject);
+    const body = JSON.stringify({ grants: 'host' });
+    const pairsOnly: CapabilityGrants = { ...LIMITED_DEVICE_GRANTS, pairing: { use: true, configure: true } };
+
+    // Act
+    const host = await respond(routes, 'POST /v1/pair/code', { ...atHost, body });
+    const byHolder = await respond(routes, 'POST /v1/pair/code', {
+      ...fromDevice(FULL_DEVICE_GRANTS, PASSKEY_CONFIRMED),
+      body,
+    });
+    const byLimited = await respond(routes, 'POST /v1/pair/code', {
+      ...fromDevice(pairsOnly, PASSKEY_CONFIRMED),
+      body,
+    });
+
+    // Assert
+    should([host.status, byHolder.status, byLimited.status]).deepEqual([201, 201, 403]);
+    should(subject.grantSets).deepEqual(['host', 'host']);
+  });
+
   it('G137 refuses a remote full mint by a device that does not hold every capability: 403 grant_forbidden', async () => {
     // A device may pass on only what it holds, by the rule a device widen reads (`mayWiden`).
     // Arrange

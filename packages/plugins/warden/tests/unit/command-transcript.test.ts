@@ -438,8 +438,8 @@ describe('a safe command on a frame that fails only the Yes checks is declined, 
   });
 });
 
-describe('an interactive ferret is never typed into', () => {
-  it('hands the prompt back untouched: no Yes, no Esc, no hint, not even a transcript read', async () => {
+describe('an interactive ferret is never typed into without a screen it can prove idle', () => {
+  it('hands the prompt back untouched: no Yes, no Esc, no hint', async () => {
     const run = stand();
     for (const over of [{ mode: 'interactive' }, { mode: undefined }, { harness: 'codex' }] as const) {
       const out = await run.prompts.handle([{ ...run.watched, ...over } as WatchedDialog]);
@@ -448,6 +448,11 @@ describe('an interactive ferret is never typed into', () => {
     should(run.pressed).eql([]);
     should(run.nudges).eql([]);
     should(run.acts).eql([]);
+  });
+
+  it('does not even read a transcript for another harness', async () => {
+    const run = stand();
+    await run.prompts.handle([{ ...run.watched, harness: 'codex' } as WatchedDialog]);
     should(run.world.readsOfPending).equal(0);
   });
 });
