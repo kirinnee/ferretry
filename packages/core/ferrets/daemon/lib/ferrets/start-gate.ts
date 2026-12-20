@@ -46,9 +46,9 @@ interface HeldStart {
 }
 
 export interface StartGate {
-  /** `LifecycleApi.reservationOf`: what this principal's request id holds; `undefined` when nothing. Rejects when the store cannot be read. */
+  /** `ReservationsApi.reservationOf`: what this principal's request id holds; `undefined` when nothing. Rejects when the store cannot be read. */
   reservationOf(principal: string, requestId: string): Promise<HeldStart | undefined>;
-  /** `LifecycleApi.reservationsWith`: every request id of this principal that starts with `prefix`. Rejects when the store cannot be read. */
+  /** `ReservationsApi.reservationsWith`: every request id of this principal that starts with `prefix`. Rejects when the store cannot be read. */
   reservationsWith(principal: string, prefix: string): Promise<readonly HeldStart[]>;
   /** `LifecycleApi.reserve`: the id this principal's request id WILL start, kept before anything is spawned. */
   reserve(principal: string, requestId: string, digest: string): Promise<Result<FerretId, ReserveFailure>>;

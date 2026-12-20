@@ -290,17 +290,6 @@ export interface StartCall {
   readonly digest?: string;
 }
 
-/**
- * What one start request id holds, as a READ (never a reservation): the ferret it names, and where that ferret stands. `reserved`: the id
- * is kept but no record exists and none was ever made (the start never ran); `launched`: a record exists and is not stopped;
- * `gone`: the ferret was stopped or its record removed.
- */
-export interface StartReservation {
-  readonly requestId: string;
-  readonly ferret: FerretId;
-  readonly state: 'reserved' | 'launched' | 'gone';
-}
-
 /** The refusal codes of a conditional stop (HTTP 409 `ApiError.code`): nothing was stopped and nothing was written. */
 export const STOP_LAUNCH_MOVED = 'stop_launch_moved';
 export const STOP_DECLINED = 'stop_declined';
@@ -338,17 +327,6 @@ export interface LifecycleApi {
     requestId: string,
     digest: string,
   ): Promise<Result<FerretId, { readonly code: 'digest-mismatch' } | StartFailure>>;
-  /**
-   * READ-ONLY: what this caller's `requestId` holds (a request id is a namespace per plugin, so only this consumer's own starts are
-   * seen). `undefined`: none was ever made, or it is older than the 7 days a reservation is kept. It never reserves, spawns or
-   * changes anything, and it REJECTS when the reservations cannot be read ("nothing" is never guessed).
-   */
-  reservationOf(requestId: string): Promise<StartReservation | undefined>;
-  /**
-   * READ-ONLY: every reservation of this caller whose request id starts with `prefix` (a literal start, not a pattern). Same
-   * namespace, retention and rejection as {@link LifecycleApi.reservationOf}.
-   */
-  reservationsWith(prefix: string): Promise<readonly StartReservation[]>;
   /**
    * Stops a ferret; `reason` is recorded in its history (today's default: "stopped by client"). With `only` the stop is
    * CONDITIONAL, decided inside the ferret's own queue right before anything is done ({@link StopOnly}).
