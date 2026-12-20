@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { Database } from 'bun:sqlite';
-import type { RowsDescriptor } from '../../../tail/lib/rows-descriptor.ts';
-import { readRows, statementsOf, type PollRequest, type SqlReader } from '../../../tail/lib/rows-read.ts';
+import type { RowsDescriptor } from '../../../../contract/index.ts';
+import { readRows, statementsOf, type PollRequest, type SqlReader } from '../../../../daemon/lib/tail-rows/read.ts';
 
 /** A descriptor of the shape a database-backed harness gives: three tables, named columns, one session. */
 const DESCRIPTOR: RowsDescriptor = {

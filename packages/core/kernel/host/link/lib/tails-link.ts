@@ -17,7 +17,13 @@
  */
 import { z } from 'zod';
 import { milliseconds } from '@ferretry/std';
-import type { BuildHash, HostedProgramFactory, ProcessEpoch, ProcessIdentity } from '../../../contract/bus/index.ts';
+import type {
+  BuildHash,
+  HostedProgramContext,
+  HostedProgramFactory,
+  ProcessEpoch,
+  ProcessIdentity,
+} from '../../../contract/bus/index.ts';
 import type { PluginId } from '../../../contract/ids.ts';
 import type { LinkHostOffer, LinkRelayDirectory } from '../../../contract/host-link.ts';
 import type { TailImplementation } from '../../../contract/kernel.ts';
@@ -71,6 +77,8 @@ export interface TailsLinkPorts {
   readonly say: (line: string) => void;
   readonly programs: readonly HostedProgramFactory[];
   readonly halves: readonly TailImplementation[];
+  /** The worker threads this host may start (its program keeps a blocking read off its own loop). */
+  readonly workers?: NonNullable<HostedProgramContext['workers']>;
   /** The build this host runs: the daemon refuses any other (`host-build-mismatch`). */
   readonly build: BuildHash;
   /** What this machine offers a daemon (`fyd tails allow`, and its logins), read fresh at each ask. */
@@ -210,6 +218,7 @@ export async function runTailsLink(ports: TailsLinkPorts): Promise<number> {
     identity,
     build: ports.build,
     halves: ports.halves,
+    ...(ports.workers === undefined ? {} : { workers: ports.workers }),
     environment: { STATE: stateFolder, ROOTS: JSON.stringify(ports.transcriptRoots) },
     ...(offered === undefined ? {} : { offer: offered }),
     clock: ports.clock,

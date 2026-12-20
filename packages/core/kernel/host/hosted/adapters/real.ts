@@ -18,7 +18,7 @@ export const harnessTranscriptRoots = (userHome: string, stateHome: string): rea
   join(userHome, '.claude'),
   join(userHome, '.codex'),
   join(stateHome, 'fleet', 'homes'),
-  ...(['copilot'] as const).flatMap(plugin => {
+  ...(['copilot', 'opencode'] as const).flatMap(plugin => {
     const below = internalRootRelative(plugin, 'agent-homes');
     return below === undefined ? [] : [join(stateHome, below)];
   }),

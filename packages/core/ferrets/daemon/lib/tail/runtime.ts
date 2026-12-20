@@ -152,6 +152,8 @@ export interface TailRuntime<E> extends SendPort {
   position(file: string, identity?: string): number;
   /** The selected transcript in the saved checkpoint, recovered before following a different desired path. */
   currentFile(): string | undefined;
+  /** The translator cursor the checkpoint holds for a non-file source (`protocol`): where a rows tap reads from. */
+  cursor(source: 'protocol'): string | undefined;
   /** Durably selects a source even before its first bytes exist. Selecting the current source is a no-op. */
   select(file: string): Promise<Result<void, IngestFailure>>;
   /** The saved offset is inside a line over the cap: continue bounded discard until its newline. */
@@ -418,7 +420,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     if (cursor !== undefined && !safeCursor(deps.masker, cursor))
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     let out: TranslatorOutput;
-    const lost = source.source === 'transcript' ? source.lost : undefined;
+    const lost = source.source === 'pane' ? undefined : source.lost;
     if (
       source.source === 'transcript' &&
       lost?.why === 'line-too-large' &&
@@ -438,7 +440,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
                   : [],
               // Missing bytes or an unreadable source invalidate the harness's turn context. The explicit gap replaces it;
               // a fresh translator cursor avoids reporting the same omission again on the next complete line.
-              cursor: '',
+              cursor: source.source === 'protocol' ? (cursor ?? '') : '',
               consumed: lost.why === 'source-unreadable' ? 0 : lost.bytes,
             }
           : deps.translator.translate({ ...input, cursor });
@@ -594,6 +596,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       const ran = await runTranslate(signal => select(file, signal));
       return ran.ok ? ran.value : err(ran.error);
     },
+    cursor: source => checkpoint.sources[source]?.cursor,
     currentFile: () =>
       Object.entries(checkpoint.sources)
         .filter(([key]) => isTranscriptKey(key))

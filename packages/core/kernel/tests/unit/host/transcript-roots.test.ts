@@ -8,6 +8,7 @@ describe('the homes the Tail host may read a transcript from', () => {
       '/home/demo/.codex',
       '/state/fy/fleet/homes',
       '/state/fy/state/copilot/agent-homes',
+      '/state/fy/state/opencode/agent-homes',
     ]);
   });
 
@@ -18,6 +19,7 @@ describe('the homes the Tail host may read a transcript from', () => {
       '/state/fy/state/devices',
       '/state/fy/state/vault',
       '/state/fy/state/copilot',
+      '/state/fy/state/opencode',
     ])
       expect(roots).not.toContain(beside);
     expect(roots.every(root => root !== '/state/fy')).toBe(true);

@@ -11,7 +11,8 @@
  *   - The OPEN messages named by the translator's cursor are read by key (the message and all its parts), whatever their time.
  *   - Named columns only, from a descriptor whose identifiers are plain words; the only tables are the descriptor's three.
  */
-import { badIdentifier, type RawRow, type RowsDescriptor, type RowsTimed } from './rows-descriptor.ts';
+import type { RawRow, RowsDescriptor, RowsTimed } from '../../../contract/index.ts';
+import { badIdentifier } from './descriptor.ts';
 
 export interface SqlReader {
   all(sql: string, params: readonly (string | number)[]): readonly Record<string, unknown>[];

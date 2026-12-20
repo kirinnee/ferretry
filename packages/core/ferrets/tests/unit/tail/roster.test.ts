@@ -37,6 +37,7 @@ function rig() {
     files: new Map<string, string | undefined>(),
     failing: new Set<string>(),
     formats: new Map<string, string>(),
+    sessions: new Map<string, string>(),
   };
   const source: RosterSource = {
     nowMs: () => 0,
@@ -46,7 +47,10 @@ function rig() {
       if (state.failing.has(ferret)) throw new Error('stat failed');
       const file = state.files.get(ferret);
       const format = state.formats.get(ferret);
-      return file === undefined ? undefined : { file, ...(format === undefined ? {} : { format }) };
+      const session = state.sessions.get(ferret);
+      return file === undefined
+        ? undefined
+        : { file, ...(format === undefined ? {} : { format }), ...(session === undefined ? {} : { session }) };
     },
   };
   const roster = createTailRoster(source);
@@ -412,4 +416,22 @@ test('a stop prunes backoff without creating a waiting generation', async () => 
   live = [];
   await roster.refreshFerret('oak');
   await restarted;
+});
+
+describe('the roster and a database', () => {
+  test('a file that is a database keeps its session; another session of it is a change', async () => {
+    const { state, roster, changes } = rig();
+    state.live = [{ ferretId: 'oak', harness: 'opencode' }];
+    state.files.set('oak', '/h/opencode.db');
+    state.formats.set('oak', 'opencode-db');
+    state.sessions.set('oak', 'ses_1');
+    await roster.refresh();
+    expect(roster.list()).toEqual([
+      { ferretId: 'oak', harness: 'opencode', file: '/h/opencode.db', format: 'opencode-db', session: 'ses_1' },
+    ]);
+    state.sessions.set('oak', 'ses_2');
+    await roster.refresh();
+    expect(roster.list()[0]?.session).toBe('ses_2');
+    expect(changes()).toBe(2);
+  });
 });

@@ -38,22 +38,13 @@ export type RawRow = {
   readonly columns: Readonly<Record<string, unknown>>;
 };
 
-const IDENTIFIER = /^[a-z][a-z0-9_]{0,63}$/u;
-
-/** The first identifier of the descriptor that is not a plain word, or `undefined`. A descriptor is checked before any SQL is built. */
-export function badIdentifier(descriptor: RowsDescriptor): string | undefined {
-  const names = [
-    descriptor.session.table,
-    descriptor.session.key,
-    ...descriptor.session.columns,
-    ...[descriptor.messages, descriptor.parts].flatMap(timed => [
-      timed.table,
-      timed.session,
-      timed.time,
-      timed.parent,
-      ...timed.key,
-      ...timed.columns,
-    ]),
-  ];
-  return names.find(name => !IDENTIFIER.test(name));
+/**
+ * Set on a `tail` half whose harness keeps the conversation in a database: the descriptor (data), where to read from (`plan`, from
+ * the translator's own cursor) and the events its translator takes from raw rows (`events`). The host runs the reads read-only
+ * and names no harness. A ferret whose tail file also names a `session` is read by a rows tap instead of a file tap.
+ */
+export interface RowsHalf {
+  readonly descriptor: RowsDescriptor;
+  plan(cursor: string | undefined): { readonly mark: number; readonly openMessages: readonly string[] };
+  events(rows: readonly RawRow[]): readonly unknown[];
 }

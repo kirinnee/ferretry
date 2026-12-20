@@ -41,6 +41,11 @@ export type SourceInput<E> =
       readonly source: 'protocol';
       /** Already zod-parsed by the plugin; unknown fields tolerated. */
       readonly events: readonly E[];
+      /**
+       * The source cannot be read (a database that is not one, or lacks the tables the plugin names): the runtime writes ONE gap row
+       * and keeps the cursor, so the next input that reads goes on from there. Said once per incident, never for a busy file.
+       */
+      readonly lost?: { readonly why: 'source-unreadable' };
     };
 
 export interface TranslatorInput<E> {

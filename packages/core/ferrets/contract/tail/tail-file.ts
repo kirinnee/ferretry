@@ -8,6 +8,11 @@ export interface TailFile {
    * (`FerretTailImplementation.format`), which then chooses the translator. Absent: the harness's own transcript.
    */
   readonly format?: string;
+  /**
+   * Set when `file` is a DATABASE and not a transcript: the session of it this ferret is in. The half that reads it declares
+   * `rows`, and the Tail host reads it read-only with a rows tap.
+   */
+  readonly session?: string;
 }
 
 /**
