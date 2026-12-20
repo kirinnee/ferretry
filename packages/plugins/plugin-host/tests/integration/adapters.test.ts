@@ -7,7 +7,7 @@ import { afterEach, describe, expect, test } from 'bun:test';
 import { chmod, mkdir, mkdtemp, readFile, stat, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import type { ChildHandle, FencedPath, SpawnPort, SpawnResult, StatePort } from '@ferretry/kernel/contract';
+import type { ChildHandle, FencedPath, RootHandle, SpawnPort, SpawnResult, StatePort } from '@ferretry/kernel/contract';
 import { diskRoot } from '@ferretry/kernel/testing';
 import { PLUGIN_APPROVED } from '../../contract/index.ts';
 import { StateApprovalRecord } from '../../daemon/adapters/approval-record.ts';
@@ -275,6 +275,86 @@ describe('the approval record', () => {
 });
 
 describe('the host programs', () => {
+  test('an unremovable leftover is retried once and logged without blocking other cleanup or fresh launches', async () => {
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
+    const blocked = fenced(root, 'runtime/launches/blocked');
+    const other = fenced(root, 'runtime/launches/other');
+    await root.makeDirectory(blocked);
+    await root.makeDirectory(other);
+    let attempts = 0;
+    const warnings: unknown[] = [];
+    const programs = new RuntimePrograms(
+      {
+        ...root,
+        remove: async (...args: Parameters<RootHandle['remove']>) => {
+          if (args[0] === blocked) {
+            attempts += 1;
+            throw new Error('still unavailable');
+          }
+          return await root.remove(...args);
+        },
+      },
+      {
+        warn: (...args: unknown[]) => {
+          warnings.push(args);
+        },
+      },
+    );
+    await programs.prepare();
+    expect(attempts).toBe(2);
+    expect(warnings).toHaveLength(1);
+    expect(await stat(other).catch(() => undefined)).toBeUndefined();
+    expect(await root.entries((await programs.paths()).cwd)).toEqual([]);
+    expect(await root.entries((await programs.paths()).cwd)).toEqual([]);
+  });
+
+  test('a failed sweep listing is logged and never leaves preparation rejected', async () => {
+    const { root } = await diskRoot(await temp(), undefined, { setMode: true });
+    const warnings: unknown[] = [];
+    const programs = new RuntimePrograms(
+      {
+        ...root,
+        entries: async () => {
+          throw 'unavailable listing';
+        },
+      },
+      {
+        warn: (...args: unknown[]) => {
+          warnings.push(args);
+        },
+      },
+    );
+    await programs.prepare();
+    const first = await programs.paths();
+    expect((await programs.paths()).cwd).not.toBe(first.cwd);
+    expect(warnings).toHaveLength(1);
+  });
+
+  test('the cleanup retry unlinks a lease that is a symlink without changing its target mode', async () => {
+    const { root, folder } = await diskRoot(await temp(), undefined, { setMode: true });
+    const target = join(folder, 'untouched');
+    await mkdir(target);
+    await writeFile(join(target, 'kept'), 'kept');
+    await chmod(target, 0o500);
+    await root.makeDirectory(fenced(root, 'runtime/launches'));
+    const link = fenced(root, 'runtime/launches/link');
+    await symlink(target, link);
+    let attempts = 0;
+    const programs = new RuntimePrograms({
+      ...root,
+      remove: async (...args: Parameters<RootHandle['remove']>) => {
+        attempts += 1;
+        if (attempts === 1) throw new Error('first remove failed');
+        return await root.remove(...args);
+      },
+    });
+    await programs.release(link);
+    expect(attempts).toBe(2);
+    expect(await root.lstat(link)).toBeUndefined();
+    expect((await stat(target)).mode & 0o777).toBe(0o500);
+    expect(await readFile(join(target, 'kept'), 'utf8')).toBe('kept');
+  });
+
   test('keep embedded source in memory and prepare an empty daemon-owned working folder', async () => {
     const { root } = await diskRoot(await temp(), undefined, { setMode: true });
     const programs = new RuntimePrograms(root);

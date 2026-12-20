@@ -1,6 +1,6 @@
 import { afterEach, expect, test } from 'bun:test';
 import { chmodSync, writeFileSync } from 'node:fs';
-import { mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ChildHandle, SpawnPort } from '@ferretry/kernel/contract';
@@ -123,10 +123,21 @@ export default { routes: { 'GET /v1/standup/hello': () => ({ text: ${JSON.string
   };
 }
 
-test('a writing child gets a fresh cwd on crash recovery and daemon restart, and old folders are reclaimed', async () => {
+test('a child leaving read-only folders gets fresh crash/reboot launches and cannot stop another plugin booting', async () => {
   const f = await fixture();
   const cwdLog = join(f.folder, 'cwds');
-  const bytes = new TextEncoder().encode(`import { appendFileSync, writeFileSync } from 'node:fs';
+  const target = join(f.folder, 'untouched');
+  await mkdir(target);
+  await writeFile(join(target, 'kept'), 'kept');
+  await chmod(target, 0o500);
+  const dirty = `import { mkdirSync, chmodSync, symlinkSync, writeFileSync } from 'node:fs';
+mkdirSync('locked/deep', { recursive: true });
+writeFileSync('locked/deep/output', 'written');
+symlinkSync(${JSON.stringify(target)}, 'locked/link');
+chmodSync('locked/deep', 0o500);
+chmodSync('locked', 0o500);`;
+  const bytes = new TextEncoder().encode(`${dirty}
+import { appendFileSync } from 'node:fs';
 writeFileSync('ordinary-plugin-output', 'written');
 appendFileSync(${JSON.stringify(cwdLog)}, process.cwd() + '\\n');
 export default {};`);
@@ -144,7 +155,9 @@ export default {};`);
 
   // Simulate a daemon crash leaving a dirty lease on disk, then construct the next daemon's runtime.
   const abandoned = await new RuntimePrograms(f.root).paths();
-  await writeFile(join(abandoned.cwd, 'left-behind'), 'written');
+  const orphan = f.spawn.start('bun', ['--eval', dirty], { cwd: abandoned.cwd, ownGroup: true, sealed: true });
+  expect(await orphan.exited).toBe(0);
+  expect((await stat(join(abandoned.cwd, 'locked'))).mode & 0o777).toBe(0o500);
   const programs = new RuntimePrograms(f.root);
   await programs.prepare();
   expect(await stat(abandoned.cwd).catch(() => undefined)).toBeUndefined();
@@ -167,8 +180,21 @@ export default {};`);
   expect(restarted.status('standup').running?.hash).toBe(hash);
   const third = (await readFile(cwdLog, 'utf8')).trim().split('\n')[2]!;
   expect(new Set([first, second, third]).size).toBe(3);
+  await restarted.activate({
+    id: 'another',
+    version: '1.0.0',
+    hash: 'another',
+    cwd: abandoned.cwd,
+    entry: '/unused-snapshot-only',
+    load: async () => bytes,
+  });
+  expect(restarted.status('another').running?.hash).toBe('another');
+  const fourth = (await readFile(cwdLog, 'utf8')).trim().split('\n')[3]!;
   await restarted.stopAll();
   await until(async () => (await stat(third).catch(() => undefined)) === undefined);
+  await until(async () => (await stat(fourth).catch(() => undefined)) === undefined);
+  expect((await stat(target)).mode & 0o777).toBe(0o500);
+  expect(await readFile(join(target, 'kept'), 'utf8')).toBe('kept');
 });
 
 test.each(['boot', 'swap', 'retry'] as const)(

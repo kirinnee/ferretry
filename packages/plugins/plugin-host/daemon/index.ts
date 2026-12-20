@@ -39,7 +39,7 @@ export function pluginHostDaemon(options: PluginHostOptions = {}) {
   return implementDaemon(manifest, {
     build: ({ kernel, needs }) => {
       const downloads = kernel.roots.root('downloads');
-      const programs = new RuntimePrograms(downloads);
+      const programs = new RuntimePrograms(downloads, kernel.log);
       const liveHooks = new LiveDaemonHooks(kernel.clock, kernel.log);
       let generation = 0;
       const changed = (): void => {

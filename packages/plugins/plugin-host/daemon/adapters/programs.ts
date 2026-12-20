@@ -1,4 +1,4 @@
-import type { FencedPath, RootHandle } from '@ferretry/kernel/contract';
+import type { FencedPath, Log, RootHandle } from '@ferretry/kernel/contract';
 import { randomUUID } from 'node:crypto';
 import { CHILD_PROGRAM } from '../programs/child-main.ts';
 import { fenced } from './roots.ts';
@@ -15,10 +15,14 @@ export interface ProgramPaths {
  */
 export class RuntimePrograms {
   #prepared: Promise<void> | undefined;
-  constructor(private readonly root: RootHandle) {}
+  constructor(
+    private readonly root: RootHandle,
+    private readonly log: Pick<Log, 'warn'> = { warn: () => {} },
+  ) {}
 
   prepare(): Promise<void> {
-    this.#prepared ??= this.#sweep();
+    // Cleanup is best effort. Cache a fulfilled preparation even when listing the stale leases fails.
+    this.#prepared ??= this.#sweep().catch(error => this.#warn(error));
     return this.#prepared;
   }
 
@@ -26,7 +30,7 @@ export class RuntimePrograms {
     const base = fenced(this.root, 'runtime/launches');
     await this.root.makeDirectory(base);
     for (const entry of await this.root.entries(base, { strict: true }))
-      await this.root.remove(fenced(this.root, `runtime/launches/${entry.name}`));
+      await this.release(fenced(this.root, `runtime/launches/${entry.name}`));
   }
 
   async paths(): Promise<ProgramPaths> {
@@ -37,6 +41,29 @@ export class RuntimePrograms {
   }
 
   async release(cwd: FencedPath): Promise<void> {
-    await this.root.remove(cwd);
+    try {
+      await this.root.remove(cwd);
+    } catch {
+      try {
+        await this.#open(cwd);
+        await this.root.remove(cwd);
+      } catch (error) {
+        this.#warn(error);
+      }
+    }
+  }
+
+  async #open(path: FencedPath): Promise<void> {
+    if ((await this.root.lstat(path))?.kind !== 'directory') return;
+    // setMode opens the leaf without following a link; entries also reports links as links.
+    await this.root.setMode(path, 0o700);
+    for (const entry of await this.root.entries(path, { strict: true }))
+      if (entry.kind === 'directory') await this.#open(fenced(this.root, `${path}/${entry.name}`));
+  }
+
+  #warn(error: unknown): void {
+    this.log.warn('plugin host working folder cleanup failed; continuing with fresh launch folders', {
+      error: error instanceof Error ? error.message : String(error),
+    });
   }
 }
