@@ -93,8 +93,11 @@ export interface EngineOptions {
   readonly side: 'host' | 'process';
   readonly transport: SizedTransport<HostToProcessFrame> | SizedTransport<ProcessToHostFrame>;
   readonly clock: Clock;
-  /** Host: judges a hello. */
-  readonly admit?: (hello: HelloFrame) => Admission;
+  /**
+   * Host: judges a hello. It may answer later (a link asks Gate who the host is): frames that arrive meanwhile are held, up to
+   * {@link ADMIT_HELD_FRAMES}, and read in order once it answers; one that never answers ends at the hello deadline.
+   */
+  readonly admit?: (hello: HelloFrame) => Admission | Promise<Admission>;
   /** Process: sent at `start`. */
   readonly hello?: HelloFrame;
   readonly methods?: Readonly<Record<string, EngineMethod>>;
@@ -107,6 +110,9 @@ export interface EngineOptions {
   readonly limits?: BusLimits;
   readonly hooks?: EngineHooks;
 }
+
+/** How many frames one bus holds while a hello is still being judged; past it the peer is not waiting for the answer. */
+export const ADMIT_HELD_FRAMES = 64;
 
 type Phase = 'hello' | 'ready' | 'draining' | 'closed';
 type Answer = BusResult<BusPayload>;
@@ -181,6 +187,8 @@ export class BusEngine {
   private readonly options: EngineOptions;
   private parts: Parts;
   private phase: Phase = 'hello';
+  /** Frames that arrived while the hello was being judged (`undefined`: nothing is being judged). */
+  private admitting: unknown[] | undefined;
   private peerIdentity: ProcessIdentity | undefined;
   private readonly outbox: BusFrame[] = [];
   private outboxBytes = 0;
@@ -478,6 +486,11 @@ export class BusEngine {
 
   private onFrame(raw: unknown): void {
     if (this.phase === 'closed') return;
+    if (this.admitting !== undefined) {
+      if (this.admitting.length >= ADMIT_HELD_FRAMES) this.shut('overflow');
+      else this.admitting.push(raw);
+      return;
+    }
     const frame: BusFrame | undefined = this.side === 'host' ? parseProcessFrame(raw) : parseHostFrame(raw);
     if (frame === undefined) {
       this.shut('malformed');
@@ -551,16 +564,16 @@ export class BusEngine {
         this.shut('malformed');
         return;
       }
-      const admission = this.options.admit?.(frame) ?? { ok: false as const, code: 'unknown-process' as const };
-      if (!admission.ok) {
-        this.emit({ t: 'refused', code: admission.code, sentence: HELLO_REFUSALS[admission.code] }, 'hold');
-        this.shut('refused');
+      const judged = this.options.admit?.(frame) ?? { ok: false as const, code: 'unknown-process' as const };
+      if (!(judged instanceof Promise)) {
+        this.admitted(frame, judged);
         return;
       }
-      this.peerIdentity = frame.identity;
-      this.adopt(admission.welcome);
-      this.emit(admission.welcome, 'hold');
-      this.watch = new BeatWatch(this.clock, admission.welcome.limits, () => this.shut('missed-beats'));
+      this.admitting = [];
+      void judged.then(
+        admission => this.settleAdmission(frame, admission),
+        () => this.settleAdmission(frame, { ok: false, code: 'unknown-process' }),
+      );
       return;
     }
     if (frame.t === 'refused') {
@@ -574,6 +587,26 @@ export class BusEngine {
     this.adopt(frame);
     this.stops.push(startBeating(this.clock, frame.limits, n => void this.emit({ t: 'beat', n }, 'drop')));
     this.welcomed?.(frame);
+  }
+
+  private settleAdmission(frame: HelloFrame, admission: Admission): void {
+    const held = this.admitting ?? [];
+    this.admitting = undefined;
+    if (this.phase === 'closed') return;
+    this.admitted(frame, admission);
+    for (const raw of held) this.onFrame(raw);
+  }
+
+  private admitted(frame: HelloFrame, admission: Admission): void {
+    if (!admission.ok) {
+      this.emit({ t: 'refused', code: admission.code, sentence: HELLO_REFUSALS[admission.code] }, 'hold');
+      this.shut('refused');
+      return;
+    }
+    this.peerIdentity = frame.identity;
+    this.adopt(admission.welcome);
+    this.emit(admission.welcome, 'hold');
+    this.watch = new BeatWatch(this.clock, admission.welcome.limits, () => this.shut('missed-beats'));
   }
 
   private adopt(welcome: WelcomeFrame): void {

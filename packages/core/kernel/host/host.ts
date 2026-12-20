@@ -13,6 +13,7 @@ import type {
   ConfigPort,
   FetchPort,
   KernelPorts,
+  NO_HOSTED_PORT,
   SpawnPort,
   StateDamage,
   StatePort,
@@ -1046,6 +1047,8 @@ async function bootLocked(
     return {
       clock,
       log: scopedLog(adapters.logSink, manifest.id),
+      // No hosted process runs yet at this commit; the boot that starts the Tail host replaces this with the owner-only port.
+      hosted: NO_HOSTED_PORT,
       state: records.get(manifest.id)?.state?.port as StatePort,
       config: config.port(manifest.id),
       roots: rootsPort,

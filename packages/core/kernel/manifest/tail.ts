@@ -8,6 +8,11 @@ import type { HostMethodName } from '../contract/bus/index.ts';
 export interface TailHalfDecl {
   /** The module the Tail host loads, relative to the plugin folder. */
   readonly entry: string;
+  /**
+   * The hosted program this plugin OWNS (its `fyd <word>`: `tails`): the kernel starts it at boot, supervises it, and hands
+   * this plugin alone the read-only `kernel.hosted` port to it. At most one plugin owns a word.
+   */
+  readonly hosts?: string;
   readonly translators?: readonly string[];
   readonly channels?: readonly string[];
   /** The host methods the half may call. Absent: none. */
