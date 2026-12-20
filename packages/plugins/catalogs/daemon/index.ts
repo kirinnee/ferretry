@@ -4,7 +4,7 @@ import { auditKind } from '@ferretry/core-gate/contract';
 import { milliseconds } from '@ferretry/std';
 import { createHash } from './adapters/share-code-hasher.ts';
 import manifest from '../manifest.ts';
-import { CatalogsChanged, CatalogInstallSummarySchema } from '../contract/index.ts';
+import { CatalogsChanged, CatalogInstallSummarySchema, CatalogParts } from '../contract/index.ts';
 import { CatalogLinkKeys, CatalogInstallPrefs } from '../contract/storage.ts';
 import { CatalogsConfigFile, MEMBER_UNLOCK_DAYS } from '../contract/config.ts';
 import {
@@ -47,6 +47,7 @@ import {
 } from './lib/catalog-members/document.ts';
 import { ChallengeLedger } from './lib/member-passkeys/challenges.ts';
 import { CatalogInstallService } from './lib/catalog-installs/service.ts';
+import { CatalogPartInstalls } from './lib/catalog-installs/parts.ts';
 import { CatalogInstallStateSchema, EMPTY_CATALOG_INSTALL_STATE } from './lib/catalog-installs/store.ts';
 import { CatalogInstallPrefsStateSchema, EMPTY_CATALOG_INSTALL_PREFS } from './lib/catalog-installs/prefs.ts';
 import { sharedCatalogRoutes } from './lib/routes/shared-catalogs.ts';
@@ -255,6 +256,19 @@ export default implementDaemon(manifest, {
       skillFiles: providers.skillFiles,
       runtimeSkills: providers.assets,
       fleet: providers.runtime,
+      packageTargets: async () => ({
+        projectRoots: ((await ctx.uses.projects.current()?.list()) ?? []).map(project => project.path),
+        runtimes: ((await ctx.uses.runtimes.current()?.list()) ?? []).map(({ id, profile, harness }) => ({
+          id,
+          name: id,
+          profile,
+          harness,
+        })),
+      }),
+      parts: new CatalogPartInstalls(kind => {
+        const provider = ctx.hooks.provider(CatalogParts, kind);
+        return provider === 'unavailable' ? undefined : provider;
+      }),
       secretNames: async () => new Set((await ctx.needs.vault.names()).map(secret => secret.name)),
       now,
       mint: prefix => `${prefix}_${toBase64Url(crypto.randomBytes(16))}`,
@@ -371,6 +385,7 @@ export default implementDaemon(manifest, {
       provides: {
         shareWindow: members.window,
         catalogs: {
+          approvedParts: (kind: string) => installs.approvedParts(kind),
           installs: async () =>
             (await installs.list()).installs.map(install =>
               CatalogInstallSummarySchema.parse({

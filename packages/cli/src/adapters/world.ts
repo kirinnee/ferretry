@@ -24,11 +24,9 @@ import { createPluginHost } from './plugin-host.ts';
 import { createStatuslinePorts } from './statusline/index.ts';
 import { terminalHiddenPrompt } from './terminal/hidden-prompt.ts';
 import { terminalPrompt } from './terminal/prompt.ts';
-import { buildDaemonController } from './daemon/control.ts';
 import { BunDaemonProcess } from './daemon/process.ts';
 import { createRunningUnitReader } from './daemon/running-unit.ts';
-import { buildUpdateMachine, executable } from './update/machine.ts';
-import { DaemonUpdater } from '../lib/update/updater.ts';
+import { executable } from './daemon/executable.ts';
 
 export interface WorldInputs {
   readonly io: TerminalIo;
@@ -110,8 +108,11 @@ export function createWorld(inputs: WorldInputs): CliWorld {
       }
     },
     host: createPluginHost({ home }),
-    daemon: reads =>
-      buildDaemonController(
+    // The daemon control and the update machine are imported by the verbs that use them: they reach the update
+    // contract and the service managers, which a `fy send` must not evaluate.
+    async daemon(reads) {
+      const { buildDaemonController } = await import('./daemon/control.ts');
+      return buildDaemonController(
         {
           environment,
           io,
@@ -125,8 +126,13 @@ export function createWorld(inputs: WorldInputs): CliWorld {
           launch,
         },
         reads,
-      ),
+      );
+    },
     async update(options, updateView) {
+      const [{ buildUpdateMachine }, { DaemonUpdater }] = await Promise.all([
+        import('./update/machine.ts'),
+        import('../lib/update/updater.ts'),
+      ]);
       const machine = buildUpdateMachine(
         {
           environment,

@@ -89,6 +89,8 @@ describe('an item line', () => {
     expect(kindLabel('skill')).toBe('Skill');
     expect(kindLabel('mcp')).toBe('MCP server');
     expect(kindLabel('artifact')).toBe('File');
+    expect(kindLabel('tool')).toBe('Tool');
+    expect(kindLabel('plugin')).toBe('Code plugin');
   });
 
   it('shows the name, kind and version, with the summary apart, and writes hidden characters out', () => {
