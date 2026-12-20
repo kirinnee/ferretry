@@ -109,7 +109,7 @@ const NO_PROJECTS: readonly Project[] = [];
  * The projects registered on the machine being installed onto: read through that machine's own client when the host
  * can (`readProjects`), else the list the host names. A machine whose list cannot be read offers none.
  */
-function useTargetProjects(host: InstallHost | undefined, connection: DaemonConnection): readonly Project[] {
+export function useTargetProjects(host: InstallHost | undefined, connection: DaemonConnection): readonly Project[] {
   const read = host?.readProjects;
   const [fetched, setFetched] = useState<{ readonly daemonId: string; readonly projects: readonly Project[] } | null>(
     null,
@@ -142,7 +142,7 @@ function useTargetProjects(host: InstallHost | undefined, connection: DaemonConn
  * wins when it names one. A machine that cannot answer offers none, so a project install stays possible. An answer read for
  * another machine is never offered for this one.
  */
-function useTargetRuntimes(
+export function useTargetRuntimes(
   host: InstallHost | undefined,
   connection: DaemonConnection,
   createClient: RegistryClientFactory,
@@ -573,7 +573,7 @@ function Field({
   );
 }
 
-function TargetPicker({
+export function TargetPicker({
   draft,
   onDraft,
   options,

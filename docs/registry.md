@@ -1950,3 +1950,6 @@ Code plugins and trusted-source-only parts cannot enter through a public address
 use a registry you joined. A public MCP item is one exact ordinary server setup. It is stored switched off, with
 no runtime or profile chosen; a later update preserves where the person already turned it on. Suggestions are
 review text, never silently filled values, and secret placeholders still require the person's explicit mapping.
+
+Declared gap: a container's exact image tag can still be replaced by its owner after review. The review says,
+“The owner of this container can change what this version holds later.” The tag is not an immutable image digest.

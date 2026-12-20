@@ -82,6 +82,12 @@ describe('public MCP exact-version interpretation', () => {
     const result = read({ packages: [entry] });
     expect(result.kind).toBe('setup');
     if (result.kind === 'setup') expect(result.setup).toEqual({ transport: 'command', command, args, env: {} });
+    if (result.kind === 'setup' && command === 'docker')
+      expect(result.review).toContainEqual({
+        label: 'Container version',
+        text: 'The owner of this container can change what this version holds later.',
+        document: false,
+      });
   });
   test('arguments stay explicit; defaults are text, secrets require a binding', () => {
     const result = read({

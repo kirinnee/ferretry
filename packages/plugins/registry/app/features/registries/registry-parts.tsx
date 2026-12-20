@@ -22,6 +22,7 @@ export function RegistrySheet({
   closeLabel,
   onClose,
   children,
+  touchControls = false,
 }: {
   readonly name: string;
   readonly title: string;
@@ -29,6 +30,7 @@ export function RegistrySheet({
   readonly closeLabel: string;
   readonly onClose: () => void;
   readonly children: ReactNode;
+  readonly touchControls?: boolean;
 }) {
   const titleId = useId();
   return (
@@ -39,7 +41,7 @@ export function RegistrySheet({
       labelledBy={titleId}
       closeLabel={closeLabel}
       maxHeight="min(92dvh, calc(var(--app-h, 100dvh) - var(--gap-sm)))"
-      panelClassName="mx-auto max-w-[720px]"
+      panelClassName={`mx-auto max-w-[720px]${touchControls ? ' [&_button]:min-h-11 [&_button]:min-w-11 [&_summary]:min-h-11' : ''}`}
     >
       <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-sm overflow-y-auto p-panel" data-registry-sheet={name}>
         <div className="flex min-w-0 flex-col gap-0.5">

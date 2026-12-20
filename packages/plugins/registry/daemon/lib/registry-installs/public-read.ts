@@ -5,14 +5,23 @@ import type {
   RegistryReviewEntry,
   RegistryInstallPreviewRequest,
   RegistryPublicLocator,
+  RegistryPublicOpened,
+  SharedRegistryFile,
 } from '../boundary.ts';
 
 export type RegistryPublicRead =
+  | {
+      readonly kind: 'selection';
+      readonly file: SharedRegistryFile;
+      readonly fetchedFrom: string;
+      readonly queryOmitted?: true;
+    }
   | {
       readonly kind: 'public';
       readonly item: RegistryReviewItem;
       readonly provenance: Extract<RegistryProvenance, { source: 'public' }>;
       readonly review?: readonly RegistryReviewEntry[];
+      readonly queryOmitted?: true;
     }
   | {
       readonly kind: 'registry';
@@ -22,6 +31,7 @@ export type RegistryPublicRead =
     };
 export interface RegistryPublicReader {
   read(locator: RegistryPublicLocator): Promise<RegistryPublicRead>;
+  open?(locator: RegistryPublicLocator): Promise<RegistryPublicOpened>;
 }
 
 /** Source metadata may be displayed and persisted; download queries may contain credentials. */

@@ -96,6 +96,54 @@ function world(
   return { intake, calls, githubReads };
 }
 
+test('opening a public address returns selection facts only and never echoes a query', async () => {
+  const url = 'https://example.org/example/SKILL.md';
+  const result = await world().intake.open({ type: 'https', url: `${url}?download=private-marker` });
+  expect(result).toMatchObject({
+    source: 'public',
+    fetchedFrom: url,
+    queryOmitted: true,
+    locator: { type: 'https', url },
+  });
+  expect(result.items).toEqual([{ kind: 'skill', name: 'example', summary: 'Skill from example.org' }]);
+  expect(JSON.stringify(result)).not.toContain('private-marker');
+  expect(result).not.toHaveProperty('provenance');
+  expect(result).not.toHaveProperty('files');
+});
+
+test('opening a GitHub name returns its full resolved commit for the later review', async () => {
+  const result = await world().intake.open({
+    type: 'github',
+    owner: 'example',
+    repo: 'project',
+    ref: 'main',
+    path: 'example',
+  });
+  expect(result.locator).toMatchObject({ ref: full });
+});
+
+test('a signed multi-item export must verify every item before returning selection facts', async () => {
+  const identity = await newIdentity();
+  const first = skillItem(identity.daemonId);
+  const second = { ...first, itemId: `itm_${'b'.repeat(22)}`, name: 'second' };
+  const signed = await publish(identity, [first, second]);
+  const file = { format: 'ferretry-catalog-file', version: 1, exportedAt: '2026-12-01T00:00:00Z', ...signed };
+  const url = 'https://example.org/export.json';
+  const w = world({ body: JSON.stringify(file), mime: 'application/json' });
+  const result = await w.intake.open({ type: 'https', url: `${url}?download=private-marker` });
+  expect(result.source).toBe('registry');
+  expect(result.items.map(item => item.name)).toEqual([first.name, second.name]);
+  expect(result.fetchedFrom).toBe(url);
+  expect(JSON.stringify(result)).not.toContain('private-marker');
+  const chosen = await w.intake.read({ type: 'https', url, itemId: second.itemId });
+  if (chosen.kind !== 'registry') throw new Error('expected verified selection');
+  expect(chosen.signed.item).toEqual(second);
+  const broken = { ...file, items: [first, { ...second, summary: 'Changed' }] };
+  await expect(
+    world({ body: JSON.stringify(broken), mime: 'application/json' }).intake.open({ type: 'https', url }),
+  ).rejects.toThrow();
+});
+
 test.each(['list', 'github', 'https'] as const)(
   'the %s door returns no source query, and explains its omission',
   async type => {

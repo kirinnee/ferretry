@@ -97,6 +97,11 @@ function packageSetup(pkg: z.infer<typeof Package>, review: RegistryReviewEntry[
     if (pkg.registryBaseUrl !== undefined && pkg.registryBaseUrl !== 'https://docker.io')
       return no('This container uses another registry that this setup cannot express exactly.');
     command = 'docker';
+    review.push({
+      label: 'Container version',
+      text: 'The owner of this container can change what this version holds later.',
+      document: false,
+    });
     args = ['run', '--rm', '-i'];
     for (const env of pkg.environmentVariables) args.push('-e', env.name);
     args.push(`${id}:${version}`);

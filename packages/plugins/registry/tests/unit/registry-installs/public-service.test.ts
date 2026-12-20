@@ -30,6 +30,47 @@ const item: RegistryReviewItem = {
 const publicLocator = { type: 'list' as const, list: 'example', key: 'weather', version: '1.2.3' };
 const machine = { scope: 'machine' as const };
 
+test.each(['public', 'registry'] as const)('a destination conflict identifies its %s holder in words', async source => {
+  const name = source === 'registry' ? 'acme-mcp' : item.name;
+  let other = false;
+  const nextItem = { ...item, name };
+  const r = rig({
+    publicReader: {
+      read: async () => ({
+        kind: 'public',
+        item: nextItem,
+        provenance: {
+          ...origin(),
+          name,
+          ...(other ? { sourceKey: 'another-source', url: 'https://other.example/setup' } : {}),
+        },
+      }),
+    },
+  });
+  let expected: string[];
+  if (source === 'registry') {
+    const identity = await newIdentity();
+    const first = await r.service.preview('machine', await request(identity, mcpItem(identity.daemonId), machine));
+    await r.service.apply('machine', { previewId: first.previewId, secretBindings: { ACME_TOKEN: null } }, GOVERNANCE);
+    expected = [first.provenance.publisherName, first.provenance.registryName];
+  } else {
+    const first = await r.service.previewPublic('machine', { public: publicLocator, target: machine });
+    await r.service.apply('machine', { previewId: first.previewId, secretBindings: { WEATHER_KEY: null } }, GOVERNANCE);
+    expected = ['registry.example'];
+  }
+  const state = structuredClone(r.store.state);
+  other = true;
+  try {
+    await r.service.previewPublic('machine', { public: publicLocator, target: machine });
+    throw new Error('expected conflict');
+  } catch (error) {
+    const sentence = error instanceof Error ? error.message : '';
+    for (const words of expected) expect(sentence).toContain(words);
+    expect(sentence).not.toContain('https://registry.example/weather');
+  }
+  expect(r.store.state).toEqual(state);
+});
+
 test('public source queries never reach a preview, installed metadata, or a list response', async () => {
   const raw = { ...origin(), url: `${origin().url}?download=private-marker` };
   const r = rig({ publicReader: { read: async () => ({ kind: 'public', item, provenance: raw }) } });

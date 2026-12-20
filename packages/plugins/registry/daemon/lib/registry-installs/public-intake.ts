@@ -13,6 +13,8 @@ import {
   type RegistryPublicLocator,
   type RegistryReviewItem,
   type RegistryPublicProvenance,
+  type RegistryPublicOpened,
+  RegistryPublicOpenedSchema,
 } from '../boundary.ts';
 import { verifySharedRegistryFile, type RelayCrypto } from '../relay-wire/index.ts';
 import type { GitHubIntake } from '../share/github.ts';
@@ -83,6 +85,30 @@ export class RegistryPublicIntake implements RegistryPublicReader {
     return await this.#https(locator);
   }
 
+  /** Select an item and its target without granting authority to install the returned metadata. */
+  async open(locator: RegistryPublicLocator): Promise<RegistryPublicOpened> {
+    const read = await this.read(locator);
+    const items =
+      read.kind === 'selection' ? read.file.items : read.kind === 'registry' ? [read.signed.item] : [read.item];
+    const resolved =
+      locator.type === 'github' && read.kind === 'public' ? { ...locator, ref: read.provenance.revision } : locator;
+    const fetched = sourceAddress(read.kind === 'public' ? read.provenance.url : read.fetchedFrom);
+    const original = locator.type === 'https' ? sourceAddress(locator.url) : undefined;
+    const queryOmitted = read.queryOmitted === true || fetched.queryOmitted || original?.queryOmitted === true;
+    return RegistryPublicOpenedSchema.parse({
+      locator: resolved.type === 'https' ? { ...resolved, url: sourceAddress(resolved.url).url } : resolved,
+      source: read.kind === 'public' ? 'public' : 'registry',
+      fetchedFrom: fetched.url,
+      ...(queryOmitted ? { queryOmitted: true } : {}),
+      items: items.map(item => ({
+        ...('itemId' in item ? { itemId: item.itemId } : {}),
+        kind: item.kind,
+        name: item.name,
+        summary: item.summary,
+      })),
+    });
+  }
+
   async #list(locator: Extract<RegistryPublicLocator, { type: 'list' }>): Promise<RegistryPublicRead> {
     const owner = this.deps.list(locator.list);
     if (owner === undefined)
@@ -136,15 +162,13 @@ export class RegistryPublicIntake implements RegistryPublicReader {
       ['list', locator.list, locator.key],
       { list: locator.list, name: source.name, key: locator.key },
     );
+    const queryOmitted = requestedQuery || sourceAddress(answer.url).queryOmitted;
     return {
       kind: 'public',
       item,
       provenance,
-      review: [
-        ...registryItemReview(item),
-        ...read.review,
-        ...(requestedQuery || sourceAddress(answer.url).queryOmitted ? [sourceQueryNotice()] : []),
-      ],
+      ...(queryOmitted ? { queryOmitted: true } : {}),
+      review: [...registryItemReview(item), ...read.review, ...(queryOmitted ? [sourceQueryNotice()] : [])],
     };
   }
 
@@ -172,11 +196,13 @@ export class RegistryPublicIntake implements RegistryPublicReader {
       skill: RegistrySkillSchema.parse({ files: folder.files }),
     };
     const provenance = await this.#provenance(item, folder.source, ['github', repository.toLowerCase(), locator.path]);
+    const queryOmitted = sourceAddress(folder.source.url).queryOmitted;
     return {
       kind: 'public',
       item,
       provenance,
-      review: [...folder.review, ...(sourceAddress(folder.source.url).queryOmitted ? [sourceQueryNotice()] : [])],
+      ...(queryOmitted ? { queryOmitted: true } : {}),
+      review: [...folder.review, ...(queryOmitted ? [sourceQueryNotice()] : [])],
     };
   }
 
@@ -216,6 +242,13 @@ export class RegistryPublicIntake implements RegistryPublicReader {
         return refuse('This is not a complete supported signed export file; it cannot be treated as unsigned content.');
       const verified = await verifySharedRegistryFile(this.deps.crypto, file.data);
       if (!verified.ok) throw new RegistryInstallRefusalError('registry_signature_invalid', verified.reason);
+      if (locator.itemId === undefined && file.data.items.length > 1)
+        return {
+          kind: 'selection',
+          file: file.data,
+          fetchedFrom: fetched.url,
+          ...(queryOmitted ? { queryOmitted: true } : {}),
+        };
       const item =
         locator.itemId === undefined
           ? file.data.items.length === 1
@@ -252,7 +285,7 @@ export class RegistryPublicIntake implements RegistryPublicReader {
         { url: answer.url, namespace: url.host, revision: await this.#digest(answer.body) },
         ['https', new URL(locator.url).href],
       ),
-      ...(queryOmitted ? { review: [...registryItemReview(item), sourceQueryNotice()] } : {}),
+      ...(queryOmitted ? { queryOmitted: true, review: [...registryItemReview(item), sourceQueryNotice()] } : {}),
     };
   }
 }

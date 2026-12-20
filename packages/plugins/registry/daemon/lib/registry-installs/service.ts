@@ -24,7 +24,12 @@ import { judgeProvenance, rememberOrigin } from './provenance.ts';
 import { removalNotes } from './removal-notes.ts';
 import { priorComponentOrigins } from './component-origin.ts';
 import { sourceAddress, sourceQueryNotice, type RegistryPublicReader } from './public-read.ts';
-import type { RegistryPublicInstallPreviewRequest, RegistryReviewEntry } from '../boundary.ts';
+import type {
+  RegistryPublicInstallPreviewRequest,
+  RegistryReviewEntry,
+  RegistryPublicLocator,
+  RegistryPublicOpened,
+} from '../boundary.ts';
 import {
   RegistryApprovedPartSchema,
   type RegistryApprovedPart,
@@ -364,6 +369,8 @@ export class RegistryInstallService {
     if (this.deps.publicReader === undefined)
       return refuse('registry_not_installable', 'Public downloads are unavailable on this machine.');
     const read = await this.deps.publicReader.read(request.public);
+    if (read.kind === 'selection')
+      return refuse('registry_not_installable', 'Choose one item from this signed export before reviewing an install.');
     if (read.kind === 'registry')
       return await this.preview(
         scope,
@@ -376,6 +383,12 @@ export class RegistryInstallService {
         { fetchedFrom: read.fetchedFrom, ...(read.queryOmitted === true ? { queryOmitted: true } : {}) },
       );
     return await this.#preparePreview(scope, request, caller, read.item, read.provenance, 0, { review: read.review });
+  }
+
+  async openPublic(locator: RegistryPublicLocator): Promise<RegistryPublicOpened> {
+    if (this.deps.publicReader?.open === undefined)
+      return refuse('registry_not_installable', 'Public downloads are unavailable on this machine.');
+    return await this.deps.publicReader.open(locator);
   }
 
   async #preparePreview(
@@ -950,7 +963,7 @@ export class RegistryInstallService {
     if (holder !== undefined && holder !== replaces)
       refuse(
         'registry_install_conflict',
-        `${resolved.destination.words} already holds ${holder.provenance.name}. Remove that first (install ${holder.installId}).`,
+        `${resolved.destination.words} already holds ${holder.provenance.name} from ${holder.provenance.source === 'registry' ? `${holder.provenance.publisherName}'s ${holder.provenance.registryName}` : new URL(holder.provenance.url).hostname}. Remove that first (install ${holder.installId}).`,
       );
     if (item.kind === 'tool' || item.kind === 'plugin') return { replaces, reading: undefined, edited: NO_EDITS };
     const root = resolved.root as string;
