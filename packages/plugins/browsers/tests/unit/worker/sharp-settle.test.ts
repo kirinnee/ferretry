@@ -13,13 +13,15 @@ function deferred() {
 
 function rig(guarded = false, scale = 2) {
   let alive = true;
+  const clock = { now: 1000 };
   const shots: ReturnType<typeof deferred>[] = [];
   const natives: ReturnType<typeof deferred>[] = [];
   const sends: Array<{ pixels: string; sharp: boolean; event?: string }> = [];
   const withheld: number[] = [];
   const timers = new Map<number, { work: () => void; wait: number }>();
   let serial = 0;
-  const subject = new SharpSettle<string>({
+  const machine = new SharpSettle<string>({
+    now: () => clock.now,
     alive: () => alive,
     guarded: () => guarded,
     scale: () => scale,
@@ -50,6 +52,13 @@ function rig(guarded = false, scale = 2) {
       },
     },
   });
+  const subject = {
+    arrived: (event: string, hash: string, stamp: unknown = clock.now / 1000) => machine.arrived(event, hash, stamp),
+    touched: () => machine.touched(),
+    changed: () => machine.changed(),
+    documentChanged: () => machine.documentChanged(),
+    stop: () => machine.stop(),
+  };
   const flush = async () => {
     for (let n = 0; n < 5; n += 1) await Promise.resolve();
   };
@@ -60,10 +69,12 @@ function rig(guarded = false, scale = 2) {
         `no ${String(wait)} ms timer; have ${JSON.stringify([...timers.values()].map(each => each.wait))}`,
       );
     timers.delete(timer[0]);
+    clock.now += wait;
     timer[1].work();
   };
-  const native = async (pixels = 'A') => {
-    subject.arrived(pixels, pixels);
+  const native = async (pixels = 'A', stamp?: number) => {
+    clock.now += 20;
+    subject.arrived(pixels, pixels, stamp ?? clock.now / 1000);
     natives.at(-1)?.resolve(pixels);
     await flush();
   };
@@ -73,6 +84,8 @@ function rig(guarded = false, scale = 2) {
   };
   return {
     subject,
+    clock,
+    machine,
     shots,
     natives,
     sends,
@@ -232,7 +245,7 @@ describe('one cast frame state machine', () => {
   });
 
   for (const guarded of [false, true]) {
-    it(`an input invalidates a running ${guarded ? 'guarded' : 'ordinary'} shot and always counts as change`, async () => {
+    it(`an input follows an ordered ${guarded ? 'guarded' : 'ordinary'} shot and always counts as change`, async () => {
       // Arrange
       const r = rig(guarded);
       r.subject.arrived('A', 'A');
@@ -256,7 +269,7 @@ describe('one cast frame state machine', () => {
       await r.shot('new');
       // Assert
       expect(r.shots).toHaveLength(2);
-      expect(r.sends.some(each => each.pixels === 'old')).toBe(false);
+      expect(r.sends.some(each => each.pixels === 'old')).toBe(guarded);
       expect(r.sends.at(-1)?.pixels).toBe('new');
     });
   }
@@ -462,10 +475,12 @@ describe('one cast frame state machine', () => {
     await r.native('A');
     r.fire(SHARP_SETTLE_MS);
     await r.shot('sharp A');
+    const renderedAt = r.clock.now / 1000;
     r.fire(SHARP_ECHO_MS);
-    // Act: 60 ms late, Chrome temporarily changes its JPEG, then returns to A
-    await r.native('redraw');
-    await r.native('A');
+    // Act: delivery is 60 ms late, but both native images were rendered by the preceding shot
+    r.clock.now += 60;
+    await r.native('redraw', renderedAt);
+    await r.native('A', renderedAt + 0.001);
     r.fire(SHARP_SETTLE_MS);
     await r.shot('sharp A');
     r.fire(SHARP_ECHO_MS);
@@ -552,5 +567,83 @@ describe('one cast frame state machine', () => {
     expect(r.sends.map(each => each.pixels)).toEqual(['A', 'A', 'new document']);
     expect(r.natives).toHaveLength(2);
     expect(r.sends.some(each => each.pixels === 'old document')).toBe(false);
+  });
+  it('does not learn an ordinary real A -> B -> A transition as a permanent echo of A', async () => {
+    // Arrange
+    const r = rig();
+    await r.native('A');
+    r.fire(SHARP_SETTLE_MS);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    r.fire(SHARP_CONFIRM_MS);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    // Act: real motion returns to A, then later moves to B again
+    await r.native('B');
+    await r.native('A');
+    r.fire(SHARP_SETTLE_MS);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    r.fire(SHARP_CONFIRM_MS);
+    await r.shot('sharp A');
+    r.fire(SHARP_ECHO_MS);
+    const before = r.natives.length;
+    r.subject.arrived('B', 'B');
+    // Assert: a later real B must still be delivered
+    expect(r.natives.length).toBe(before + 1);
+  });
+
+  for (const stamp of [undefined, NaN, Infinity, -1, 100000000000]) {
+    it(`treats missing or odd render timestamps (${String(stamp)}) as real changes`, async () => {
+      // Arrange
+      const r = rig(true);
+      r.subject.arrived('A', 'A');
+      await r.shot('masked A');
+      r.fire(SHARP_ECHO_MS);
+      r.fire(SHARP_CONFIRM_MS);
+      await r.shot('masked A');
+      r.fire(SHARP_ECHO_MS);
+      // Act: this bypasses the rig's default timestamp deliberately
+      r.machine.arrived('A', 'A', stamp);
+      // Assert
+      expect(r.shots).toHaveLength(3);
+    });
+  }
+
+  it('ignores a delayed old redraw but never a fresh event with the same learned hash', async () => {
+    // Arrange
+    const r = rig(true);
+    r.subject.arrived('A', 'A');
+    const oldStamp = r.clock.now / 1000;
+    r.subject.arrived('redraw', 'X');
+    r.subject.arrived('A', 'A');
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    r.fire(SHARP_CONFIRM_MS);
+    await r.shot('masked A');
+    r.fire(SHARP_ECHO_MS);
+    // Act: same old render, delivered late, then the same hash rendered as a fresh real change
+    r.clock.now += 5000;
+    r.subject.arrived('delayed', 'X', oldStamp);
+    expect(r.shots).toHaveLength(2);
+    r.subject.arrived('fresh', 'X');
+    // Assert
+    expect(r.shots).toHaveLength(3);
+  });
+
+  it('keeps guarded pictures advancing under sustained input, while leaving the next input held', async () => {
+    // Arrange
+    const r = rig(true);
+    r.subject.arrived('A', 'A');
+    // Act: a queued input cannot invalidate the already-guarded earlier picture on every iteration
+    for (let n = 0; n < 8; n++) {
+      r.subject.touched();
+      r.subject.changed();
+      await r.shot('masked ' + n);
+      r.fire(SHARP_ECHO_MS);
+    }
+    // Assert: one shot at a time, one visible picture per turn, not starvation until typing stops
+    expect(r.sends).toHaveLength(8);
+    expect(r.shots).toHaveLength(9);
   });
 });

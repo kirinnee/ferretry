@@ -44,6 +44,17 @@ const SECRET_PAGE = `<!doctype html><title>Secret</title><body style="margin:0;b
 <input id="secret" type="password" style="position:absolute;left:30px;top:40px;width:240px;height:40px;margin:0;border:0;padding:0;background:#fff;color:#000;font:20px monospace">
 <script>document.querySelector("#secret").value = "synthetic-scale-secret-0001"</script></body>`;
 
+/** Red markers locate the fields IN EACH CAPTURE, even if the live DOM has moved on since that picture was taken. */
+const MOVING_SECRET_PAGE = `<!doctype html><title>Moving secret</title><body style="margin:0;background:#fff">
+<style>input{position:absolute;left:30px;width:240px;height:40px;margin:0;border:0;padding:0;background:#fff;color:#000;font:30px monospace;caret-color:transparent}.mark{position:absolute;left:10px;width:10px;height:40px;background:#f00}</style>
+<input id=secret type=password style="top:40px" value="synthetic-moving-secret"><div id=mark class=mark style="top:40px"></div>
+<script>let n=0;const field=document.querySelector('#secret');field.addEventListener('input',()=>{
+ n++;const y=n%2?180:40;field.style.top=y+'px';document.querySelector('#mark').style.top=y+'px';
+ document.querySelector('#extra')?.remove();document.querySelector('#extra-mark')?.remove();
+ if(n%3===0){const extra=document.createElement('input');extra.id='extra';extra.type='password';extra.value='synthetic-revealed-secret';extra.style.top='320px';document.body.append(extra);
+ const mark=document.createElement('div');mark.id='extra-mark';mark.className='mark';mark.style.top='320px';document.body.append(mark);}
+});</script></body>`;
+
 const PAGE = `<!doctype html><title>Scale</title><body style="margin:0;background:#fff">
 <div style="position:absolute;left:${String(HAIRLINE.left)}px;top:${String(HAIRLINE.top)}px;width:${String(HAIRLINE.width)}px;height:1px;background:#000"></div>
 <button id="a" style="position:absolute;left:20px;top:200px;width:120px;height:60px;margin:0" onclick="window.hit='a'">A</button>
@@ -153,6 +164,7 @@ describe('a screen that watches the page sharply', () => {
         new Response(
           {
             '/secret': SECRET_PAGE,
+            '/moving-secret': MOVING_SECRET_PAGE,
             '/empty-secret': SECRET_PAGE.replace(/<script>[\s\S]*?<\/script>/u, ''),
             '/moving': MOVING_PAGE,
             '/guarded-moving': MOVING_PAGE.replace(
@@ -626,6 +638,38 @@ describe('a screen that watches the page sharply', () => {
     }
   }, 30_000);
 
+  it('does not learn a real A -> B -> A transition as an alias that hides a later real B', async () => {
+    await open('/moving');
+    const seen = timed();
+    const place = async (x: number) =>
+      await raw.evaluate(at => (window as unknown as { place(x: number): void }).place(at), x);
+    await client.startScreencast(pageId, { ...PHONE, scale: 2 }, seen.listener);
+    try {
+      await seen.base.next(each => scaleOf(each) === 2, 'initial sharp picture', 0);
+      await Bun.sleep(1_600);
+      let mark = seen.base.mark();
+      await place(60);
+      await seen.base.next(each => scaleOf(each) === 2, 'sharp A', mark);
+      await Bun.sleep(1_200);
+      mark = seen.base.mark();
+      await place(220);
+      await seen.base.next(each => scaleOf(each) === 1, 'real B before returning to A', mark);
+      await Bun.sleep(60);
+      await place(60);
+      await Bun.sleep(2_000);
+      mark = seen.base.mark();
+      await place(220);
+      await seen.base.next(each => scaleOf(each) === 1, 'later real B must not be an echo alias', mark);
+      const last = await seen.base.next(each => scaleOf(each) === 2, 'sharp later B', mark);
+      const picture = await inspect(last.dataBase64, 'image/jpeg', { x: 480, from: 610, to: 670 });
+      expect(picture.ink / 60).toBeGreaterThan(0.8);
+    } finally {
+      await client.stopScreencast(pageId, seen.listener);
+      await client.closePage(pageId);
+      pageId = '';
+    }
+  }, 30_000);
+
   // LAST: a filled password field marks its whole browser context sensitive for good, and every page in it is then drawn from the guard's own
   // screenshots (the slow, safe path), so the tests above must not run after it.
   it('paints a filled password field over in a sharp frame, as in any other', async () => {
@@ -822,5 +866,62 @@ describe('a screen that watches the page sharply', () => {
         pageId = '';
       }
     }, 30_000);
+  }
+  for (const scale of [1, 2]) {
+    it(`typing that moves or reveals a password field at ${String(scale)}x advances and masks EVERY frame`, async () => {
+      await open('/moving-secret');
+      const frames: BrowserScreencastFrame[] = [];
+      const listener = (frame: BrowserScreencastFrame) => {
+        frames.push(frame);
+      };
+      await client.startScreencast(pageId, { ...PHONE, scale }, listener);
+      try {
+        await raw.locator('#secret').focus();
+        await Bun.sleep(1_500);
+        const before = frames.length;
+        for (let n = 0; n < 30; n++) {
+          await client.dispatchInput(pageId, { kind: 'insertText', text: 'x' });
+          await Bun.sleep(20);
+        }
+        // Must advance DURING typing, not only when the final input releases the pipeline.
+        expect(frames.length - before).toBeGreaterThan(2);
+        await Bun.sleep(1_500);
+        for (const frame of frames) {
+          const density = scaleOf(frame);
+          const positions = await decoder.evaluate(
+            async ({ data, density }) => {
+              const image = new Image();
+              image.src = 'data:image/jpeg;base64,' + data;
+              await image.decode();
+              const canvas = document.createElement('canvas');
+              canvas.width = image.width;
+              canvas.height = image.height;
+              const ctx = canvas.getContext('2d');
+              if (!ctx) throw new Error('no decoder');
+              ctx.drawImage(image, 0, 0);
+              return [40, 180, 320].filter(y => {
+                const [r = 0, g = 255, b = 255] = ctx.getImageData(15 * density, (y + 15) * density, 1, 1).data;
+                return r > 200 && g < 50 && b < 50;
+              });
+            },
+            { data: frame.dataBase64, density },
+          );
+          expect(positions.length).toBeGreaterThan(0);
+          for (const top of positions) {
+            const picture = await inspect(frame.dataBase64, 'image/jpeg', {
+              x: 150 * density,
+              from: (top + 10) * density,
+              to: (top + 30) * density,
+            });
+            expect([picture.width, picture.height]).toEqual([PHONE.width * density, PHONE.height * density]);
+            expect(picture.ink / (20 * density)).toBeGreaterThan(0.9);
+          }
+        }
+      } finally {
+        await client.stopScreencast(pageId, listener);
+        await client.closePage(pageId);
+        pageId = '';
+      }
+    }, 60_000);
   }
 });

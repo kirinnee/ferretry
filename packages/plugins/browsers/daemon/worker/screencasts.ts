@@ -15,6 +15,7 @@ interface Cast {
   readonly frames: SharpSettle<CaptureFrameEvent>;
 }
 interface ScreencastPorts {
+  readonly now: () => number;
   readonly timers: SharpSettlePorts<CaptureFrameEvent>['timers'];
   readonly capture: BrowserCapture;
   readonly id: (page: Page) => string;
@@ -63,6 +64,7 @@ export class Screencasts {
     const session = await this.ports.session(page);
     const alive = () => this.epochs.get(id) === epoch && this.casts.get(id)?.session === session;
     const frames = new SharpSettle<CaptureFrameEvent>({
+      now: this.ports.now,
       alive,
       guarded: () => capture.paintsOwnPixels(page),
       scale: () => this.ports.viewport(id).scale ?? 1,
@@ -96,7 +98,11 @@ export class Screencasts {
       if (typeof event.data !== 'string') return;
       const hash = createHash('sha256').update(event.data).digest('hex');
       // The guarded path retains only a hash and metadata. Its native pixels can never be sent or retained by the scheduler.
-      frames.arrived(capture.paintsOwnPixels(page) ? { metadata: event.metadata } : event, hash);
+      frames.arrived(
+        capture.paintsOwnPixels(page) ? { metadata: event.metadata } : event,
+        hash,
+        event.metadata?.timestamp,
+      );
     };
     // Install the listener ONLY after the new metrics and first-frame scan. Previously a frame could start a guarded shot at the old
     // scale during resize, then be labelled with the new scale when it finished (the intermittent decoded-width failure).

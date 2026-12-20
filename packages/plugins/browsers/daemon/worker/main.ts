@@ -208,6 +208,7 @@ const capture = new BrowserCapture(
 );
 
 const casts = new Screencasts({
+  now: Date.now,
   timers: { set: setTimeout, clear: clearTimeout },
   capture,
   id: pageId,

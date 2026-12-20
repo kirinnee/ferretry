@@ -5,6 +5,7 @@ export const SHARP_ECHO_MS = 15;
 export const SHARP_CONFIRM_MS = 1_000;
 
 export interface SharpSettlePorts<T> {
+  readonly now: () => number;
   readonly alive: () => boolean;
   readonly guarded: () => boolean;
   readonly scale: () => number;
@@ -20,6 +21,10 @@ export interface SharpSettlePorts<T> {
 }
 
 type Phase = 'idle' | 'native' | 'shot' | 'echo' | 'stopped';
+interface Exposure {
+  readonly start: number;
+  end?: number;
+}
 
 /**
  * ONE cast's frame state machine. Native hashes identify actual changes, including changes held during a shot; guarded native bytes
@@ -44,24 +49,36 @@ export class SharpSettle<T> {
   private redraws: string[] = [];
   private contentRedraws: string[] = [];
   private readonly echoes = new Set<string>();
+  private readonly exposures: Exposure[] = [];
+  private since: number;
 
-  constructor(private readonly ports: SharpSettlePorts<T>) {}
+  constructor(private readonly ports: SharpSettlePorts<T>) {
+    this.since = ports.now();
+  }
 
-  arrived(event: T, hash: string): void {
+  arrived(event: T, hash: string, renderedAt?: unknown): void {
     if (!this.live()) return;
-    const echo = this.echoes.has(hash);
-    if (this.phase === 'shot' || this.phase === 'echo') {
-      this.remember(this.redraws, hash);
-    } else if (!this.force && this.pending?.forced !== true && echo) return;
-    this.pending = { event, hash, forced: this.force || this.pending?.forced === true, echo };
+    const now = this.ports.now();
+    const at = typeof renderedAt === 'number' ? renderedAt * 1000 : Number.NaN;
+    const valid = Number.isFinite(at) && at >= this.since && at <= now + 1;
+    const own = valid && this.exposures.some(shot => at >= shot.start && at <= (shot.end ?? now) + SHARP_ECHO_MS);
+    const echo = own && this.echoes.has(hash);
+    if (own) {
+      if (this.phase === 'shot' || this.phase === 'echo') this.remember(this.redraws, hash);
+      else this.remember(this.contentRedraws, hash);
+    }
+    if (this.phase === 'idle' && !this.force && this.pending?.forced !== true && echo) return;
+    this.pending = { event, hash, forced: !valid || this.force || this.pending?.forced === true, echo };
     this.force = false;
     this.drain();
   }
 
-  /** Before an input: invalidate old work even when the next native pixels are identical (e.g. masked typing). */
+  /** An input revokes old echo authority and queues a real change, even when its native pixels will be identical. */
   touched(): void {
     if (!this.live()) return;
-    this.generation += 1;
+    // A guarded picture owns the pixel turn before the waiting input. Publishing that safe picture keeps typing advancing;
+    // the input is held for the next shot. Nothing newer can have been sent while this shot owns the cast.
+    if (this.phase !== 'shot' || !this.ports.guarded()) this.generation += 1;
     this.forgetEchoes();
     this.force = true;
     this.pending = undefined;
@@ -79,7 +96,9 @@ export class SharpSettle<T> {
 
   /** A new document may render the same JPEG, but its clean scan and native history belong to the preceding document. */
   documentChanged(): void {
+    this.generation += 1;
     this.touched();
+    this.since = this.ports.now();
     this.previousNative = undefined;
   }
 
@@ -123,7 +142,6 @@ export class SharpSettle<T> {
     if (!changed) return;
     // Suspend learned aliases on a real native change. Only an equal guarded picture can validate them again for this content.
     this.echoes.clear();
-    if (next.hash !== undefined && this.lastShotPixels !== undefined) this.remember(this.contentRedraws, next.hash);
     this.cancel();
     this.generation += 1;
     if (this.ports.guarded()) void this.shoot();
@@ -152,6 +170,9 @@ export class SharpSettle<T> {
 
   private async shoot(): Promise<void> {
     this.phase = 'shot';
+    const exposure: Exposure = { start: this.ports.now() };
+    this.exposures.push(exposure);
+    if (this.exposures.length > 4) this.exposures.shift();
     this.redraws = this.previousNative === undefined ? [] : [this.previousNative];
     const generation = this.generation;
     try {
@@ -174,6 +195,7 @@ export class SharpSettle<T> {
     } catch {
       if (this.live() && this.ports.guarded()) this.ports.withheld();
     } finally {
+      exposure.end = this.ports.now();
       if (this.live()) {
         this.phase = 'echo';
         this.window = this.ports.timers.set(() => {
@@ -199,6 +221,7 @@ export class SharpSettle<T> {
 
   private forgetEchoes(): void {
     this.echoes.clear();
+    this.exposures.length = 0;
     this.redraws = [];
     this.contentRedraws = [];
     this.lastShotPixels = undefined;
