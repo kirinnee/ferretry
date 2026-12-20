@@ -160,10 +160,13 @@ export class WorktreeTrash {
     return this.needs.exclusive(async () => {
       const now = Date.parse(this.needs.clock.nowIso());
       for (let entry of (await this.needs.registry.read()).worktrees.filter(row => row.trash)) {
-        const elapsed = now - Date.parse(entry.trash!.trashedAt);
-        if (!Number.isFinite(elapsed) || elapsed < WORKTREE_TRASH_KEEP_MS) continue;
-        if (entry.trash!.phase !== 'held' && entry.trash!.phase !== 'purging') continue;
         await (async () => {
+          await this.settle(entry);
+          entry = await this.row(entry.path);
+          if (!entry.trash) return;
+          const elapsed = now - Date.parse(entry.trash.trashedAt);
+          if (!Number.isFinite(elapsed) || elapsed < WORKTREE_TRASH_KEEP_MS) return;
+          if (entry.trash.phase !== 'held' && entry.trash.phase !== 'purging') return;
           await this.needs.disk.purge(
             entry,
             async () => await this.check(entry),

@@ -564,3 +564,19 @@ test('automatic trash refuses malformed Git metadata before recording any move',
   await expect(f.built.trash!.trash(request)).rejects.toThrow();
   expect(f.row().trash).toBeUndefined();
 });
+
+test('the next hourly purge settles a real rename interrupted before its held record', async () => {
+  const f = await fixture();
+  const move = f.io.fileSystem.quarantineRename;
+  f.io.fileSystem.quarantineRename = async (...args) => {
+    await move(...args);
+    throw new Error('daemon stopped after rename');
+  };
+  await expect(f.trash()).rejects.toThrow('daemon stopped');
+  expect(f.row().trash!.phase).toBe('moving');
+  f.io.fileSystem.quarantineRename = move;
+  f.clock.advance(7 * 24 * 60 * 60_000);
+  await f.build().trash!.purge();
+  expect(f.row().removedAt).toBeString();
+  expect(await f.io.fileSystem.type(quarantinePath(f.row()))).toBe('missing');
+});
