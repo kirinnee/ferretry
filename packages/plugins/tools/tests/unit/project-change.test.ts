@@ -62,6 +62,30 @@ describe('one change at a time per project', () => {
   });
 });
 
+describe('an add whose secret names are exact', () => {
+  const two = manifest({
+    name: 'aws',
+    secrets: [
+      { name: 'AWS_PROFILE', describe: 'the profile', required: true },
+      { name: 'AWS_REGION', describe: 'the region', required: false },
+    ],
+    setup: { kind: 'none' },
+  });
+
+  test('keeps only the names given, leaves an unnamed optional slot out, and refuses an unnamed required one', async () => {
+    const w = world();
+    await w.service.change('ferretry', async tx => {
+      await expect(tx.add({ as: 'work', package: given(two), secrets: {} }, { exactSecrets: true })).rejects.toThrow(
+        'needs a secret for AWS_PROFILE',
+      );
+      await tx.add({ as: 'work', package: given(two), secrets: { AWS_PROFILE: 'MINE' } }, { exactSecrets: true });
+    });
+    expect(w.installs.files.get(ID_A)?.tools['aws']?.installs['work']?.secrets).toEqual({
+      AWS_PROFILE: '${secret:MINE}',
+    });
+  });
+});
+
 describe('putting a project back', () => {
   test('after adds and a removal, the file and the packages are exactly as they were', async () => {
     const w = await withJq();

@@ -33,9 +33,17 @@ export interface ToolsSnapshot {
   >;
 }
 
+export interface AddOptions {
+  /**
+   * The names given are the only ones: a slot with none is left out of the install (never a made-up default name), and a
+   * required one with none refuses the add. For a caller whose approval listed each name.
+   */
+  readonly exactSecrets?: true;
+}
+
 /** What a change may do. Each call writes on its own, one at a time; none may be used after the change has ended. */
 export interface ToolsChange {
-  add(request: Omit<ToolAddRequest, 'project'>): Promise<ToolAddAnswer | ToolHeldAnswer>;
+  add(request: Omit<ToolAddRequest, 'project'>, options?: AddOptions): Promise<ToolAddAnswer | ToolHeldAnswer>;
   update(step: PreparedUpdate): Promise<ToolMovedAnswer | ToolHeldAnswer>;
   undo(tool: string): Promise<ToolMovedAnswer | ToolHeldAnswer>;
   remove(tool: string, install: string): Promise<ToolRemoveAnswer | ToolHeldAnswer>;

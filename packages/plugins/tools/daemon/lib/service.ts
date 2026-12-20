@@ -29,7 +29,7 @@ import {
   ToolsRefused,
 } from './ports.ts';
 import { KeyedLock } from './keyed-lock.ts';
-import type { ToolMoves, ToolsChange, ToolsSnapshot } from './project-change.ts';
+import type { AddOptions, ToolMoves, ToolsChange, ToolsSnapshot } from './project-change.ts';
 import { knownProjects, projectOfFolder, resolveProject } from './projects.ts';
 import { type ToolWrapper, wrappersFor } from './shims.ts';
 
@@ -153,12 +153,12 @@ export class ToolsService {
       };
       try {
         return await work({
-          add: async request =>
+          add: async (request, options) =>
             await within(async () => {
               const name = request.package?.manifest.name ?? (request.tool as string);
               await this.#sweep();
               const whole = { ...request, project: project.id };
-              return await this.#locks.run(name, async () => await this.#add(project, name, whole));
+              return await this.#locks.run(name, async () => await this.#add(project, name, whole, options));
             }),
           update: async step => await within(async () => await moves().apply(project, step)),
           undo: async tool => await within(async () => await moves().back(project, tool)),
@@ -179,7 +179,12 @@ export class ToolsService {
     return await this.change(request.project, async tx => await tx.add(request));
   }
 
-  async #add(project: KnownProject, name: string, request: ToolAddRequest): Promise<ToolAddAnswer | ToolHeldAnswer> {
+  async #add(
+    project: KnownProject,
+    name: string,
+    request: ToolAddRequest,
+    options: AddOptions = {},
+  ): Promise<ToolAddAnswer | ToolHeldAnswer> {
     const given = request.package;
     const existing = await this.deps.packages.read(name);
     if (given === undefined && existing === undefined)
@@ -209,7 +214,7 @@ export class ToolsService {
         409,
         `tool ${pkg.name} is already added with a different package; remove its installs first`,
       );
-    const install = this.#install(pkg, request);
+    const install = this.#install(pkg, request, options);
     // The package lands first (its manifest last), the install file second. A REFUSED add takes a package this add brought
     // back out, so a failed add leaves nothing of itself behind; a HELD one keeps it, because the kernel keeps the held edit and
     // on confirm the install must find its tool.
@@ -440,13 +445,19 @@ export class ToolsService {
   }
 
   /** The install an add makes: every slot of the package pointed at a secret name (the given one, or the install's own). */
-  #install(pkg: ToolPackage, request: ToolAddRequest): ToolInstall {
+  #install(pkg: ToolPackage, request: ToolAddRequest, options: AddOptions): ToolInstall {
     const slots = new Set(pkg.secrets.map(secret => secret.name));
     for (const slot of Object.keys(request.secrets ?? {}))
       if (!slots.has(slot)) throw new ToolsRefused(400, `${pkg.name} declares no secret ${slot}`);
     const secrets: Record<string, string> = {};
     for (const secret of pkg.secrets) {
-      const name = request.secrets?.[secret.name] ?? defaultSecretName(pkg.name, request.as, secret.name);
+      const given = request.secrets?.[secret.name];
+      if (given === undefined && options.exactSecrets === true) {
+        if (secret.required)
+          throw new ToolsRefused(400, `${pkg.name} needs a secret for ${secret.name}, and none was named`);
+        continue;
+      }
+      const name = given ?? defaultSecretName(pkg.name, request.as, secret.name);
       if (name === undefined)
         throw new ToolsRefused(
           400,
