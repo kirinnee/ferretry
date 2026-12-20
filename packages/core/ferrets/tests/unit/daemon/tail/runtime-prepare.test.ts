@@ -5,6 +5,7 @@ import { err, ok } from '@ferretry/std';
 import type { FerretId, Translator, TranslatorInput, TranslatorOutput } from '../../../../contract/index.ts';
 import type { Masker } from '../../../../daemon/lib/tail/conversation.ts';
 import { createTailRuntime, cursorStrings } from '../../../../daemon/lib/tail/runtime.ts';
+import { createMaskSupply, MASK_CUT_BYTES, type MaskTransport } from '../../../../tail/lib/remote-masker.ts';
 import type { TailAppended, TailCheckpoint, TailEntry } from '../../../../daemon/lib/tail-log/writer.ts';
 
 const ferret = 'oak' as FerretId;
@@ -140,5 +141,58 @@ describe('every string a cursor check masks', () => {
     expect(cursorStrings('x'.repeat(20), 10)).toBeUndefined();
     expect(cursorStrings(`[${Array.from({ length: 1100 }, () => '"a"').join(',')}]`, 64 * 1024)).toBeUndefined();
     expect(cursorStrings('"\\u12"')).toBeUndefined();
+  });
+});
+
+describe('a record too large to mask whole (review of part 2)', () => {
+  const SECRET = 'sk-live-0123456789abcdef';
+  const daemon = (down = false): MaskTransport => ({
+    ask: async (_ferret, texts) =>
+      down
+        ? { ok: false, error: { code: 'closed', sentence: 'closed' } }
+        : {
+            ok: true,
+            value: {
+              masked: texts.map(text => text.replaceAll(SECRET, '[MASKED]')),
+              partial: texts.map(text => text.replaceAll(SECRET, '[MASKED]').slice(0, Math.max(0, text.length - 11))),
+            },
+          },
+  });
+  const big = `${'x'.repeat(MASK_CUT_BYTES - 4 - 10)}${SECRET}${'y'.repeat(600 * 1024)}`;
+
+  test('is stored cut and marked, the next record is stored after it, and a secret across the cut shows nowhere', async () => {
+    const supply = createMaskSupply({ transport: daemon(), clock: fixedClock() });
+    const { runtime, entries } = rig(
+      supply.forFerret('oak'),
+      output({ records: [{ recordId: 'r1', kind: 'assistant-text', text: big }], cursor: '{"at":1}' }),
+      output({ records: [{ recordId: 'r2', kind: 'assistant-text', text: 'hello' }], cursor: '{"at":2}' }),
+    );
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    expect((await runtime.ingest(input)).ok).toBe(true);
+    expect(entries.map(entry => entry.recordId)).toEqual(['r1', 'r2']);
+    const first = JSON.parse(entries[0]?.body ?? '{}') as { text: string; source?: { length: number } };
+    expect(first.source?.length).toBe(big.length);
+    expect(first.text.length).toBeLessThan(MASK_CUT_BYTES);
+    expect(first.text).not.toContain('sk-live');
+    expect(entries[0]?.body).not.toContain(SECRET);
+    const second = JSON.parse(entries[1]?.body ?? '{}') as { text: string; source?: unknown };
+    expect(second.text).toBe('hello');
+    expect(second.source).toBeUndefined();
+  });
+
+  test('what an ingest asked about is let go when it is over, and a daemon that is down still keeps the place and logs nothing', async () => {
+    const supply = createMaskSupply({ transport: daemon(), clock: fixedClock() });
+    const oak = supply.forFerret('oak');
+    const { runtime } = rig(oak, output({ records: [{ recordId: 'r1', kind: 'assistant-text', text: 'quiet' }] }));
+    await runtime.ingest(input);
+    expect(oak.mask('quiet')).toBe('\u0000masks-missing\u0000');
+    const down = createMaskSupply({ transport: daemon(true), clock: fixedClock() });
+    const stopped = rig(
+      down.forFerret('oak'),
+      output({ records: [{ recordId: 'r1', kind: 'assistant-text', text: big }] }),
+    );
+    expect(await stopped.runtime.ingest(input)).toEqual(err({ kind: 'masks-unavailable' }));
+    expect(stopped.entries).toEqual([]);
+    expect(stopped.checkpoints).toEqual([]);
   });
 });
