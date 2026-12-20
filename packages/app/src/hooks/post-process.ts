@@ -3,7 +3,7 @@ import type { LoadedPlugin } from '../loading/daemon-loader.ts';
 import { HOOK_LIMIT_MS, type HookBus } from './bus.ts';
 
 /** All the plugins on one text together get this long; past it the original is drawn. One batched trip is about 2 ms. */
-export const POST_PROCESS_BUDGET_MS = 400;
+const POST_PROCESS_BUDGET_MS = 400;
 /** The most processors one text goes through, and the longest text a plugin is asked about. */
 export const MAX_PROCESSORS = 4;
 export const MAX_TEXT_FOR_PLUGIN = 20_000;

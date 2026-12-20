@@ -13,12 +13,12 @@ const LocalId = z
   .max(64);
 const Order = z.number().finite().min(-1_000_000).max(1_000_000).optional();
 
-export const MAX_DECLS_PER_HOOK = 16;
-export const MAX_LABEL = 60;
-export const MAX_SPANS = 200;
-export const MAX_SPAN_TEXT = 4_000;
-export const MAX_RESULT_TEXT = 20_000;
-export const OVERLAY_LIMITS = { minWidth: 48, maxWidth: 480, minHeight: 32, maxHeight: 360 } as const;
+const MAX_DECLS_PER_HOOK = 16;
+const MAX_LABEL = 60;
+const MAX_SPANS = 200;
+const MAX_SPAN_TEXT = 4_000;
+const MAX_RESULT_TEXT = 20_000;
+const OVERLAY_LIMITS = { minWidth: 48, maxWidth: 480, minHeight: 32, maxHeight: 360 } as const;
 
 const MENU_TARGETS = ['task', 'ferret', 'ask', 'page', 'terminal', 'project', 'daemon'] as const;
 const POST_TARGETS = ['ferret-message', 'terminal-output', 'agenda-text'] as const;
@@ -57,8 +57,8 @@ const OverlayDeclSchema: z.ZodType<OverlayDecl> = z.strictObject({
   order: Order,
 }) as z.ZodType<OverlayDecl>;
 
-export const MAX_LAYOUT_DEPTH = 4;
-export const MAX_SPLIT_CHILDREN = 6;
+const MAX_LAYOUT_DEPTH = 4;
+const MAX_SPLIT_CHILDREN = 6;
 export const MAX_LAYOUT_LEAVES = 8;
 
 const LayoutViewSchema = z.strictObject({
@@ -149,9 +149,7 @@ export function clampOverlay(decl: OverlayDecl): { readonly width: number; reado
 
 export type {
   ContextMenuDecl,
-  ContextMenuTarget,
   DisplaySpan,
   OverlayDecl,
   PostProcessingDecl,
-  PostProcessingTarget,
 } from '@ferretry/kernel/manifest';
