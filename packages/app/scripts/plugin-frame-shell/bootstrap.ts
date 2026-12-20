@@ -27,7 +27,13 @@ import { Component, createElement, type ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { admittedFyRenderHtmlTokens } from '../../src/fy-render/html-kit.ts';
 import type { Described } from '../../src/loading/wall-wire.ts';
-import { buildClientHalf, createPortClient } from '../../src/plugin-kit/index.ts';
+import {
+  buildClientHalf,
+  createPortClient,
+  FrameViewSchema,
+  frameViewElement,
+  type FrameView,
+} from '../../src/plugin-kit/index.ts';
 
 type Paint = { readonly scheme: 'dark' | 'light'; readonly tokens: Readonly<Record<string, string>> };
 type Load = {
@@ -36,13 +42,13 @@ type Load = {
   readonly source: string;
   readonly paint: Paint;
   readonly mode: 'describe' | 'mount';
-  readonly panel?: string;
-  readonly subject?: string;
+  readonly view?: FrameView;
+  readonly compiled: boolean;
 };
 type Incoming =
   | Load
   | { readonly kind: 'paint'; readonly paint: Paint }
-  | { readonly kind: 'subject'; readonly subject: string | undefined }
+  | { readonly kind: 'view'; readonly view: FrameView }
   | { readonly kind: 'response'; readonly id: number; readonly status: number; readonly body: unknown }
   | { readonly kind: 'event'; readonly event: string; readonly payload: unknown };
 
@@ -72,7 +78,7 @@ type Half = AppImplementation<Manifest>;
 
   let port: MessagePort | null = null;
   let consumed = false;
-  let subjectListener: ((subject: string | undefined) => void) | undefined;
+  let viewListener: ((view: FrameView) => void) | undefined;
   let announcer: ReturnType<typeof setInterval> | null = null;
 
   const send = (message: unknown): void => port?.postMessage(message);
@@ -109,7 +115,7 @@ type Half = AppImplementation<Manifest>;
 
   const run = async (load: Load): Promise<void> => {
     portClient.close();
-    portClient = createPortClient(send);
+    portClient = createPortClient(send, { compiled: load.compiled });
     const client = portClient.client;
     apply(load.paint);
     // The host's own React, for halves that draw with hooks. Set BEFORE the half is imported.
@@ -147,20 +153,21 @@ type Half = AppImplementation<Manifest>;
       send({ kind: 'described', described });
       return;
     }
-    const View = built.panels[load.panel ?? ''];
-    if (View === undefined) {
-      fail('This plugin has no such panel.');
+    const parsedView = FrameViewSchema.safeParse(load.view);
+    if (!parsedView.success || frameViewElement(built, parsedView.data) === undefined) {
+      fail('This plugin has no such view.');
       return;
     }
     const mount = document.createElement('div');
     mount.id = 'fy-plugin-root';
     body.append(mount);
     const reactRoot = createRoot(mount);
-    let subject = load.subject;
-    const paintView = (): void =>
-      reactRoot.render(createElement(Boundary, null, createElement(View, subject === undefined ? {} : { subject })));
-    subjectListener = next => {
-      subject = next;
+    let view = parsedView.data;
+    const paintView = (): void => reactRoot.render(createElement(Boundary, null, frameViewElement(built, view)));
+    viewListener = next => {
+      const parsed = FrameViewSchema.safeParse(next);
+      if (!parsed.success || parsed.data.section !== view.section || parsed.data.id !== view.id) return;
+      view = parsed.data;
       paintView();
     };
     paintView();
@@ -192,8 +199,8 @@ type Half = AppImplementation<Manifest>;
       case 'paint':
         apply(message.paint);
         return;
-      case 'subject':
-        subjectListener?.(message.subject);
+      case 'view':
+        viewListener?.(message.view);
         return;
       case 'response':
         portClient.receive(message);

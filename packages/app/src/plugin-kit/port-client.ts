@@ -1,4 +1,9 @@
-import { allowedCallHeaders, type PluginCallHeaders, type PluginClient } from '@ferretry/kernel/manifest';
+import {
+  allowedCallHeaders,
+  type PluginCallHeaders,
+  type PluginClient,
+  type PluginConditionalInit,
+} from '@ferretry/kernel/manifest';
 import { z } from 'zod';
 import { DaemonCallError } from '../client/transport.ts';
 
@@ -9,6 +14,9 @@ export type ClientMessage =
       readonly id: number;
       readonly method: string;
       readonly path: string;
+      readonly route?: string;
+      readonly params?: Readonly<Record<string, string>>;
+      readonly conditional?: { readonly ifNoneMatch?: string };
       readonly query?: Readonly<Record<string, string>>;
       readonly body?: unknown;
       readonly headers?: PluginCallHeaders;
@@ -23,6 +31,7 @@ const AnswerSchema = z.discriminatedUnion('kind', [
     id: z.number().int().nonnegative(),
     status: z.number().int().min(0).max(599),
     body: z.unknown(),
+    etag: z.string().max(2048).optional(),
   }),
   z.strictObject({ kind: z.literal('event'), event: z.string().max(128), payload: z.unknown() }),
 ]);
@@ -40,7 +49,7 @@ function routePath(route: string, params: Readonly<Record<string, string>> = {})
   return { method: parsed[1] as string, path };
 }
 
-type Answer = { readonly status: number; readonly body: unknown };
+type Answer = { readonly status: number; readonly body: unknown; readonly etag?: string };
 type Pending = {
   readonly resolve: (answer: Answer) => void;
   readonly reject: (reason: unknown) => void;
@@ -52,7 +61,10 @@ type Pending = {
  * No daemon address, session or device key enters this object. Optional capabilities are absent until the host
  * supplies their protocol; callers can use the same feature detection as they do with a CLI client.
  */
-export function createPortClient(send: (message: ClientMessage) => void): {
+export function createPortClient(
+  send: (message: ClientMessage) => void,
+  options: { readonly compiled?: boolean } = {},
+): {
   readonly client: PluginClient;
   readonly receive: (raw: unknown) => void;
   readonly close: () => void;
@@ -63,7 +75,11 @@ export function createPortClient(send: (message: ClientMessage) => void): {
   const listeners = new Map<string, Set<(payload: unknown) => void>>();
   const gone = (): DaemonCallError => new DaemonCallError(0, 'plugin_frame_closed', 'This plugin view has closed.');
 
-  const request = (route: string, init: Parameters<PluginClient['call']>[1] = {}): Promise<Answer> => {
+  const request = (
+    route: string,
+    init: Parameters<PluginClient['call']>[1] = {},
+    conditional?: PluginConditionalInit,
+  ): Promise<Answer> => {
     if (closed) return Promise.reject(gone());
     if (init.signal?.aborted === true) return Promise.reject(init.signal.reason);
     return new Promise((resolve, reject) => {
@@ -90,6 +106,18 @@ export function createPortClient(send: (message: ClientMessage) => void): {
           id,
           method,
           path,
+          ...(options.compiled === true
+            ? {
+                route,
+                params: init.params ?? {},
+                ...(conditional === undefined
+                  ? {}
+                  : {
+                      conditional:
+                        conditional.ifNoneMatch === undefined ? {} : { ifNoneMatch: conditional.ifNoneMatch },
+                    }),
+              }
+            : {}),
           ...(init.query === undefined ? {} : { query: init.query }),
           ...(init.body === undefined ? {} : { body: init.body }),
           ...(headers === undefined ? {} : { headers }),
@@ -154,6 +182,22 @@ export function createPortClient(send: (message: ClientMessage) => void): {
       };
     },
   };
+
+  if (options.compiled === true)
+    client.conditional = async (route, params, init = {}) => {
+      const answer = await request(route, { params, query: init.query, headers: init.headers }, init);
+      if (answer.status === 304) return { status: 304, ...(answer.etag === undefined ? {} : { etag: answer.etag }) };
+      if (answer.status !== 200) {
+        const detail = answer.body as { readonly code?: unknown; readonly error?: unknown } | null;
+        throw new DaemonCallError(
+          answer.status,
+          typeof detail?.code === 'string' ? detail.code : `http_${answer.status}`,
+          typeof detail?.error === 'string' ? detail.error : 'The request did not complete.',
+          answer.body,
+        );
+      }
+      return { status: 200, body: answer.body, ...(answer.etag === undefined ? {} : { etag: answer.etag }) };
+    };
 
   return {
     client,

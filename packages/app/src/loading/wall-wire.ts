@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { FETCHED_METHODS } from './path-guard.ts';
+import type { FrameView } from '../plugin-kit/frame-view.ts';
 
 /**
  * THE WIRE BETWEEN THE APP AND ONE WALLED FRAME (docs/security.md § Plugins from a daemon). Two directions, each a
@@ -39,8 +39,11 @@ export const FromFrameSchema = z.discriminatedUnion('kind', [
   z.strictObject({
     kind: z.literal('request'),
     id: z.number().int().nonnegative(),
-    method: z.enum(FETCHED_METHODS),
+    method: z.string().min(1).max(16),
     path: z.string().max(512),
+    route: z.string().max(512).optional(),
+    params: z.record(z.string().max(128), z.string().max(2048)).optional(),
+    conditional: z.strictObject({ ifNoneMatch: z.string().max(2048).optional() }).optional(),
     query: z.unknown().optional(),
     body: z.unknown().optional(),
     headers: z.record(z.string().max(128), z.string().max(2048)).optional(),
@@ -70,10 +73,16 @@ export type ToFrame =
       readonly paint: FramePaint;
       /** `describe`: build the half, report its panels, draw nothing. `mount`: draw this panel. */
       readonly mode: 'describe' | 'mount';
-      readonly panel?: string;
-      readonly subject?: string;
+      readonly view?: FrameView;
+      readonly compiled: boolean;
     }
   | { readonly kind: 'paint'; readonly paint: FramePaint }
-  | { readonly kind: 'subject'; readonly subject: string | undefined }
-  | { readonly kind: 'response'; readonly id: number; readonly status: number; readonly body: unknown }
+  | { readonly kind: 'view'; readonly view: FrameView }
+  | {
+      readonly kind: 'response';
+      readonly id: number;
+      readonly status: number;
+      readonly body: unknown;
+      readonly etag?: string;
+    }
   | { readonly kind: 'event'; readonly event: string; readonly payload: unknown };

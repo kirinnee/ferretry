@@ -1,6 +1,9 @@
 import { allowedCallHeaders, type PluginCallHeaders } from '@ferretry/kernel/manifest';
 import { isFetchedMethod, isOwnEvent, MAX_FETCHED_BODY_CHARS, ownPath, ownQuery } from './path-guard.ts';
 import { type Described, FromFrameSchema, type ToFrame } from './wall-wire.ts';
+import type { CompiledAccess } from './compiled-access.ts';
+import { CompiledClient } from './compiled-client.ts';
+import { DaemonCallError } from '../client/transport.ts';
 
 /**
  * THE WALL OF ONE DAEMON: the app's side of every sealed frame that runs a client half fetched from that daemon.
@@ -50,11 +53,16 @@ export class DaemonWall {
   constructor(
     readonly daemon: string,
     private readonly port: FetchedPluginPort,
+    private readonly lookupCompiled: (plugin: string) => CompiledAccess | undefined = () => undefined,
   ) {}
 
   /** The gate for ONE frame of ONE plugin of this daemon. `send` posts to the frame's port. */
   open(pluginId: string, send: (message: ToFrame) => void, handlers: FrameHandlers): FrameGate {
-    return new FrameGate(pluginId, this.port, send, handlers);
+    return new FrameGate(pluginId, this.port, send, handlers, () => this.lookupCompiled(pluginId));
+  }
+
+  compiled(pluginId: string): boolean {
+    return this.lookupCompiled(pluginId) !== undefined;
   }
 }
 
@@ -64,13 +72,17 @@ export class FrameGate {
   readonly #requests = new Map<number, AbortController>();
   #closed = false;
   #stopFeed: (() => void) | undefined;
+  readonly #compiled: CompiledClient;
 
   constructor(
     private readonly pluginId: string,
     private readonly port: FetchedPluginPort,
     private readonly send: (message: ToFrame) => void,
     private readonly handlers: FrameHandlers,
-  ) {}
+    private readonly lookupCompiled: () => CompiledAccess | undefined = () => undefined,
+  ) {
+    this.#compiled = new CompiledClient(lookupCompiled);
+  }
 
   /** One message from the frame's port. Anything that is not a message of the schema is dropped. */
   receive(raw: unknown): void {
@@ -116,15 +128,16 @@ export class FrameGate {
   }
 
   async #request(message: Extract<ReturnType<typeof FromFrameSchema.parse>, { kind: 'request' }>): Promise<void> {
-    const reply = (status: number, body: unknown): void => {
-      if (!this.#closed) this.send({ kind: 'response', id: message.id, status, body });
+    const reply = (status: number, body: unknown, etag?: string): void => {
+      if (!this.#closed)
+        this.send({ kind: 'response', id: message.id, status, body, ...(etag === undefined ? {} : { etag }) });
     };
     const path = ownPath(this.pluginId, message.path);
     const query = message.query === undefined ? {} : ownQuery(message.query);
     if (
-      path === undefined ||
+      (message.route === undefined && path === undefined) ||
       query === undefined ||
-      !isFetchedMethod(message.method) ||
+      (message.route === undefined && !isFetchedMethod(message.method)) ||
       this.#requests.has(message.id) ||
       this.#inFlight >= MAX_IN_FLIGHT
     )
@@ -143,9 +156,30 @@ export class FrameGate {
     this.#requests.set(message.id, controller);
     try {
       const headers = allowedCallHeaders(message.headers);
+      if (message.route !== undefined) {
+        const params = message.params ?? {};
+        const init = {
+          ...(Object.keys(query).length === 0 ? {} : { query }),
+          ...(headers === undefined ? {} : { headers }),
+        };
+        if (message.conditional !== undefined) {
+          const answer = await this.#compiled.conditional(message.route, params, { ...init, ...message.conditional });
+          reply(answer.status, 'body' in answer ? answer.body : undefined, answer.etag);
+        } else {
+          const answer = await this.#compiled.call(message.route, {
+            ...init,
+            params,
+            ...(message.body === undefined ? {} : { body: message.body }),
+            ...(message.quiet === undefined ? {} : { quiet: message.quiet }),
+            signal: controller.signal,
+          });
+          reply(answer.status, answer.body);
+        }
+        return;
+      }
       const answer = await this.port.request(this.pluginId, {
         method: message.method,
-        path,
+        path: path as string,
         ...(Object.keys(query).length === 0 ? {} : { query }),
         ...(message.body === undefined ? {} : { body: message.body }),
         ...(headers === undefined ? {} : { headers }),
@@ -154,6 +188,10 @@ export class FrameGate {
       });
       reply(answer.status, answer.body);
     } catch (error) {
+      if (message.route !== undefined && error instanceof DaemonCallError && error.body !== undefined) {
+        reply(error.status, error.body);
+        return;
+      }
       const status = (error as { readonly status?: unknown } | null)?.status;
       const code = (error as { readonly code?: unknown } | null)?.code;
       reply(typeof status === 'number' ? status : 0, {
@@ -168,7 +206,19 @@ export class FrameGate {
 
   #listen(event: string): void {
     if (this.#listens.has(event) || this.#listens.size >= MAX_LISTENS) return;
-
+    if (this.lookupCompiled() !== undefined) {
+      try {
+        this.#listens.set(
+          event,
+          this.#compiled.subscribe(event, payload => {
+            if (!this.#closed && this.#listens.has(event)) this.send({ kind: 'event', event, payload });
+          }),
+        );
+      } catch {
+        /* A missing or no longer admitted compiled event is not subscribed. */
+      }
+      return;
+    }
     if (!isOwnEvent(this.pluginId, event)) return;
     this.#listens.set(event, () => undefined);
     // One feed subscription for the plugin; the gate hands the frame only the events it asked for.
@@ -180,6 +230,7 @@ export class FrameGate {
   /** The frame is gone: nothing more is heard, sent or listened to. */
   close(): void {
     this.#closed = true;
+    this.#compiled.close();
     for (const controller of this.#requests.values()) controller.abort();
     this.#requests.clear();
     this.#stopFeed?.();

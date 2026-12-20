@@ -3,6 +3,7 @@ import { DaemonLoader, type LoadedPlugin } from './daemon-loader.ts';
 import { DaemonWall, type FetchedPluginPort } from './wall.ts';
 import type { ListVerdict, PluginListEntry, VerifiedPluginList } from './plugin-list.ts';
 import { resolveList, type ResolverPorts } from './resolver.ts';
+import type { CompiledAccess } from './compiled-access.ts';
 
 /**
  * THE LOADING HUB: one {@link DaemonLoader} and one {@link DaemonWall} per paired daemon, and the one change signal the
@@ -19,6 +20,8 @@ export interface DaemonLoadingPorts {
   readonly readHalf: (url: string) => Promise<Uint8Array | undefined>;
   readonly running: (ids: readonly string[]) => void;
   readonly port: FetchedPluginPort;
+  /** Optional compiled-version door; the loader, not the frame, selects the signed entry it is bound to. */
+  readonly compiled?: (entry: PluginListEntry) => CompiledAccess | undefined;
   /** Calls the listener when the daemon says its list changed; returns the way to stop. */
   readonly onListChanged: (listener: () => void) => () => void;
 }
@@ -67,7 +70,10 @@ export class LoadingHub {
     const stopEvent = ports.onListChanged(() => void loader.refresh());
     this.#attached.set(daemon, {
       loader,
-      wall: new DaemonWall(daemon, ports.port),
+      wall: new DaemonWall(daemon, ports.port, id => {
+        const plugin = loader.snapshot.plugins.find(candidate => candidate.entry.id === id);
+        return plugin?.resolution.kind === 'fetched' ? ports.compiled?.(plugin.entry) : undefined;
+      }),
       stop: () => {
         stopLoader();
         stopEvent();
