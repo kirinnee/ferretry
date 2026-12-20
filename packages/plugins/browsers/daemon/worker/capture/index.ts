@@ -366,9 +366,14 @@ export class BrowserCapture {
     await this.cleanFrame(page);
   }
 
-  private async cleanFrame(page: Page, event?: { renderedAt: unknown }): Promise<void> {
+  /** `shoot`, when given, runs INSIDE the turn after the epoch is read and before the scan: the picture and its guard share one turn, so no input write interleaves. */
+  private async cleanFrame<T = undefined>(
+    page: Page,
+    event?: { renderedAt: unknown },
+    shoot?: () => Promise<T>,
+  ): Promise<T | undefined> {
     const context = page.context();
-    await this.pixelTurn(context, async () => {
+    return await this.pixelTurn(context, async () => {
       if (this.failedContexts.has(context)) throw new Error('browser capture state unavailable');
       this.watchContext(context);
       const epoch = this.contextEpochs.get(context);
@@ -388,8 +393,10 @@ export class BrowserCapture {
         if (epoch !== this.contextEpochs.get(context) || this.protectedContexts.has(context))
           throw new Error('browser context changed during capture');
       };
+      const taken = await shoot?.();
       if (event === undefined) await window.prime(scan);
       else await window.check(event.renderedAt, scan);
+      return taken;
     });
   }
 
@@ -404,9 +411,12 @@ export class BrowserCapture {
     const context = page.context();
     if (this.sensitiveContexts.has(context) || this.protectedContexts.has(context)) return await this.frame(page, '');
     const session = await this.session(page);
-    const askedAt = this.now() / 1000;
-    const shot = await session.send('Page.captureScreenshot', { format: 'jpeg', quality: 50, fromSurface: true });
-    await this.cleanFrame(page, { renderedAt: askedAt });
+    const asked = { renderedAt: 0 as unknown };
+    const shot = await this.cleanFrame(page, asked, async () => {
+      asked.renderedAt = this.now() / 1000;
+      return await session.send('Page.captureScreenshot', { format: 'jpeg', quality: 50, fromSurface: true });
+    });
+    if (shot === undefined) throw new Error('the sharp frame was not taken');
     return shot.data;
   }
 

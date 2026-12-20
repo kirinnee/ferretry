@@ -222,7 +222,8 @@ describe('a screen that watches the page sharply', () => {
             (window as unknown as { hit?: string }).hit = undefined;
           });
           await click(at);
-          expect(await raw.evaluate(() => (window as unknown as { hit?: string }).hit)).toBe(name);
+          const landed = await raw.evaluate(() => (window as unknown as { hit?: string }).hit);
+          expect(`${String(scale)}x on ${name}: ${String(landed)}`).toBe(`${String(scale)}x on ${name}: ${name}`);
         }
       }
     } finally {
