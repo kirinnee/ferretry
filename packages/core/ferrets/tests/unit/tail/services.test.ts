@@ -2,7 +2,8 @@ import { describe, expect, test } from 'bun:test';
 import type { TailImplementation } from '@ferretry/kernel/contract';
 import type { BusPayload, ProcessIdentity, TailService, TailServiceContext } from '@ferretry/kernel/contract/bus';
 import { fixedClock } from '@ferretry/kernel/testing';
-import { mergeTailServices } from '../../../tail/lib/services.ts';
+import { milliseconds } from '@ferretry/std';
+import { mergeTailServices, TAIL_SERVICE_STOP_MS } from '../../../tail/lib/services.ts';
 
 const answer = async () => ({ ok: true as const, value: null });
 
@@ -25,18 +26,34 @@ const half = (plugin: string, build: (context: TailServiceContext) => TailServic
 function setup(halves: readonly TailImplementation[], taken: string[] = []) {
   const said: string[] = [];
   const announced: { topic: string; body: BusPayload }[] = [];
+  const clock = fixedClock();
   const context: TailServiceContext = {
-    clock: fixedClock(),
+    clock,
     say: line => said.push(line),
     identity: {} as ProcessIdentity,
     environment: {},
     host: (async () => ({ ok: true, value: null })) as never,
     announce: (topic, body) => announced.push({ topic, body }),
   };
-  return { said, announced, services: mergeTailServices({ halves, context, taken: new Set(taken) }) };
+  return { clock, said, announced, services: mergeTailServices({ halves, context, taken: new Set(taken) }) };
 }
 
 describe('the services other plugins run in the Tail host', () => {
+  test('a service whose stop never settles is left behind after a bound, said once, and never holds the others up', async () => {
+    const log: string[] = [];
+    const { services, said, clock } = setup([
+      half('slow', () => service('slow', log, { stop: () => new Promise<void>(() => undefined) })),
+      half('ok', () => service('ok', log)),
+    ]);
+    const stopping = services.stop();
+    await new Promise(resolve => setImmediate(resolve));
+    await clock.advance(milliseconds(TAIL_SERVICE_STOP_MS));
+    await stopping;
+    expect(log).toEqual(['ok stop']);
+    expect(said).toEqual(['the slow service did not stop in time in the Tail host; going on without it']);
+    expect(clock.pending()).toBe(0);
+  });
+
   test('merges the methods and handlers of every service and starts and stops them', async () => {
     const log: string[] = [];
     const { services, said } = setup([

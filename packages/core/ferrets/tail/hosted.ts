@@ -78,20 +78,22 @@ const program: HostedProgramFactory = {
       methods: { ...services.methods, ...host.methods },
       handlers: { ...services.handlers, ...(host.handlers as unknown as Record<string, HostedHandler>) },
       sources: host.sources as never,
+      // A tails start failure ends the process (the supervisor starts it again); a service fails alone, said once.
       start: () => {
-        try {
-          host.start();
-          void masks.probe();
-        } catch (error) {
-          context.say(`the tails could not start (${error instanceof Error ? error.message : String(error)})`);
-        }
+        host.start();
+        void masks.probe();
         services.start();
       },
+      // Both at once: a service whose stop is slow never holds up the tails' flush (its own wait is bounded).
       stop: async () => {
-        await services.stop();
-        masks.stop();
-        await host.stop();
-        db.close();
+        await Promise.all([
+          services.stop(),
+          (async () => {
+            masks.stop();
+            await host.stop();
+            db.close();
+          })(),
+        ]);
       },
     };
   },

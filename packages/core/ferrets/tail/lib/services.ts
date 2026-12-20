@@ -7,7 +7,8 @@
  *   - every method name starts with `<plugin id>.`; every event topic the service announces does too (a topic with another
  *     prefix is dropped, said once);
  *   - a name that clashes with the host's own methods or an earlier service's leaves THAT service out entirely;
- *   - a service that throws while it is built, started or stopped never stops the tails, and no tail failure stops a service.
+ *   - a service that throws while it is built, started or stopped never stops the tails, and no tail failure stops a service;
+ *   - a service whose stop does not settle in {@link TAIL_SERVICE_STOP_MS} is left behind, said once: it never holds up the tails' flush.
  */
 import type { TailImplementation } from '@ferretry/kernel/contract';
 import type {
@@ -17,6 +18,10 @@ import type {
   TailService,
   TailServiceContext,
 } from '@ferretry/kernel/contract/bus';
+import { milliseconds } from '@ferretry/std';
+
+/** How long a service gets to stop before the host goes on without it (the tails flush on their own meanwhile). */
+export const TAIL_SERVICE_STOP_MS = 3_000;
 
 export interface ServicesDeps {
   readonly halves: readonly TailImplementation[];
@@ -98,10 +103,19 @@ export function mergeTailServices(deps: ServicesDeps): Services {
     stop: async () => {
       await Promise.all(
         live.map(async ({ plugin, service }) => {
+          let cancel = (): void => undefined;
+          const late = new Promise<void>(resolve => {
+            cancel = deps.context.clock.after(milliseconds(TAIL_SERVICE_STOP_MS), () => {
+              sayOnce(`the ${plugin} service did not stop in time in the Tail host; going on without it`);
+              resolve();
+            });
+          });
           try {
-            await service.stop();
+            await Promise.race([service.stop(), late]);
           } catch (error) {
             sayOnce(`the ${plugin} service failed to stop in the Tail host (${reasonOf(error)})`);
+          } finally {
+            cancel();
           }
         }),
       );

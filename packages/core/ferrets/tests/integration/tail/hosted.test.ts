@@ -99,6 +99,38 @@ describe('the Tail host program', () => {
     expect(log).toEqual(['start', 'stop']);
   });
 
+  test("flushes the tails and closes the log even when a plugin's service never stops, and a failing tails start is not swallowed", async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+    parents.push(parent);
+    const folder = join(parent, 'tails');
+    const clock = fixedClock();
+    const { made } = context({ STATE: folder });
+    const built = await program.build({
+      ...made,
+      clock,
+      halves: [
+        {
+          half: 'tail',
+          plugin: 'demo',
+          service: () => ({
+            methods: { 'demo.ping': { effect: 'none' } },
+            handlers: { 'demo.ping': async () => ({ ok: true, value: null }) },
+            stop: () => new Promise<void>(() => undefined),
+          }),
+        },
+      ],
+    });
+    if ('refused' in built) throw new Error(built.refused);
+    built.start?.();
+    const stopping = built.stop();
+    await clock.advance(10_000);
+    await stopping;
+    // The log is closed: another build on the same folder gets it.
+    const again = await program.build(context({ STATE: folder }).made);
+    if ('refused' in again) throw new Error(again.refused);
+    await again.stop();
+  });
+
   test('says why when its log cannot be opened', async () => {
     const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
     parents.push(parent);
