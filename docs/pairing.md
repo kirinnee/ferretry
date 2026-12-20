@@ -676,7 +676,9 @@ what `full` needs: the machine, or a device that holds every capability (with it
    the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server.
 2. **Redeem.** On the other machine that command (`fyd tails link <code> --url … --fingerprint …`) makes the host generate an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
    daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
-   same refusal a wrong code gets.
+   same refusal a wrong code gets. A host name longer than 64 characters (a pairing name may be 100) is refused **before** the code is
+   spent, so a corrected name still redeems it. A host never names this machine: a `machineName` sent beside a host code is ignored.
+   Every other enrolled device is told, as for a new device: "A new host was linked", with where to revoke it.
 3. **Link.** The host opens a `link` session (relay-protocol §18) as that id. A hello from a host on another build is refused with a
    sentence that tells the owner to update that machine; there is one build, never a negotiation.
 4. **Revoke.** Settings › Devices › Linked hosts, or `DELETE /v1/hosts/:id`. The host is removed and **every open link of it ends at once**

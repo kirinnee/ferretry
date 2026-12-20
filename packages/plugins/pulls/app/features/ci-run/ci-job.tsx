@@ -147,9 +147,12 @@ export function CiJobView({ job, nowMs, runLive, open, onToggle, slowestStep, lo
         {job.url !== undefined && job.status !== 'queued' && (
           <ExternalLink
             href={job.url}
-            className="min-h-control shrink-0 basis-full px-control-x pb-1 text-meta text-accent underline-offset-2 hover:underline sm:basis-auto sm:pb-0"
+            className="inline-flex min-h-control shrink-0 basis-full items-center px-control-x pb-1 text-meta text-accent underline-offset-2 hover:underline sm:basis-auto sm:pb-0"
           >
-            Logs<span className="sr-only"> for {job.name}</span> on GitHub
+            {/* One child: a flex container drops the space at the edge of each loose text run ("Logson GitHub"). */}
+            <span>
+              Logs<span className="sr-only"> for {job.name}</span> on GitHub
+            </span>
           </ExternalLink>
         )}
         {(job.url === undefined || job.status === 'queued') && <span className="pr-control-x" />}

@@ -125,10 +125,10 @@ describe("a linked host under Gate's registry and the kernel's per-link bus", ()
     // Act
     const outcome = await w.registry.revoke(w.hostId, { kind: 'host' });
     await until(() => heard.includes('stopped'), 'the host being heard as stopped');
-    const late = await w.peers
-      .portFor('ferrets' as never)
-      .peer<never>(link.linkedKind(w.hostId))
-      ?.call('late' as BusRequestId, 'tails.ping' as never, {} as never);
+    const peer = w.peers.portFor('ferrets' as never).peer<never>(link.linkedKind(w.hostId)) as never as {
+      call(id: BusRequestId, method: string, body: unknown): Promise<unknown>;
+    };
+    const late = await peer.call('late' as BusRequestId, 'tails.ping', {});
 
     // Assert
     expect(outcome).toBe('revoked');

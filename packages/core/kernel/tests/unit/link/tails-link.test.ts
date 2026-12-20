@@ -310,13 +310,13 @@ describe('`fyd tails link`', () => {
   test('an unreadable or damaged link.json is the same as none', async () => {
     const { ports, said, machine, rig } = await world();
     machine.state.readError = true;
-    expect(await runTailsLink(ports(['GOOD', '--url', URL, '--fingerprint', rig.daemonId, 'x']))).toBe(64);
+    expect(await runTailsLink(ports([]))).toBe(64);
     machine.state.readError = false;
     for (const text of ['{', '{"url":1}']) {
       machine.saved.set(`${tailsLinkFolder(HOME)}/link.json`, text);
       expect(await runTailsLink(ports([]))).toBe(64);
     }
-    expect(said.filter(line => line.includes('not paired with a daemon yet'))).toHaveLength(2);
+    expect(said.filter(line => line.includes('not paired with a daemon yet'))).toHaveLength(3);
   });
 
   test('the program asks the daemon to mask once linked, announces only while linked, and a stop that fails changes nothing', async () => {

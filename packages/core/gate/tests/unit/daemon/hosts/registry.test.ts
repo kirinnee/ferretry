@@ -201,6 +201,51 @@ describe('the host on this machine', () => {
     expect(await subject.registry.holderFor('host-1')).toBeUndefined();
     expect(subject.audit.map(row => row.event)).toEqual(['host.paired', 'host.revoked', 'host.paired']);
   });
+  test('two local enrolments at once leave ONE local host: the second replaces the first, never races it', async () => {
+    // Arrange
+    const subject = world();
+
+    // Act
+    const [first, second] = await Promise.all([
+      subject.registry.enrollLocal({ name: 'this machine', key: keyN(1) }, by),
+      subject.registry.enrollLocal({ name: 'this machine', key: keyN(2) }, by),
+    ]);
+
+    // Assert
+    expect(first.ok && second.ok).toBe(true);
+    expect(subject.saved().filter(host => host.local)).toHaveLength(1);
+    expect(subject.saved().map(host => host.key)).toEqual([keyN(2)]);
+    expect(subject.audit.map(row => row.event)).toEqual(['host.paired', 'host.revoked', 'host.paired']);
+  });
+
+  test('two local enrolments of the SAME key at once pair it once', async () => {
+    // Arrange
+    const subject = world();
+
+    // Act
+    const [first, second] = await Promise.all([
+      subject.registry.enrollLocal({ name: 'this machine', key: keyN(1) }, by),
+      subject.registry.enrollLocal({ name: 'this machine', key: keyN(1) }, by),
+    ]);
+
+    // Assert
+    expect(first.ok && second.ok && first.host.id === second.host.id).toBe(true);
+    expect(subject.saved()).toHaveLength(1);
+    expect(subject.audit).toHaveLength(1);
+  });
+
+  test('a reserved name is refused BEFORE the old local host is revoked', async () => {
+    // Arrange
+    const subject = world();
+    await subject.registry.enrollLocal({ name: 'this machine', key: keyN(1) }, by);
+
+    // Act
+    const actual = await subject.registry.enrollLocal({ name: 'This Computer', key: keyN(2) }, by);
+
+    // Assert
+    expect(actual).toEqual({ ok: false, refusal: 'reserved-name' });
+    expect(await subject.registry.holderFor('host-1')).toBeDefined();
+  });
 });
 
 describe('revoking a host', () => {

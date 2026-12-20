@@ -440,10 +440,14 @@ describe('the per-link host bus', () => {
 });
 
 describe('the host links at boot', () => {
-  test('there are none without hosted adapters; with them a dispatch that reads Gate live and is stopped with the daemon', () => {
+  test('there are none without hosted adapters; with them a dispatch that reads Gate live and is stopped with the daemon', async () => {
     // Arrange
     const redaction = masking({ count: 0 });
     const registry = new HostedRegistry();
+    registry.register('tails' as ProcessKind, OWNER, {
+      peer: (() => undefined) as never,
+      status: () => ({ state: 'up' }),
+    });
     const adapters = { build: BUILD } as never;
     const owned: (() => void)[] = [];
     const asked: string[] = [];
@@ -456,12 +460,17 @@ describe('the host links at boot', () => {
     // Act
     const without = hostLinksAtBoot(undefined, registry, fixedClock(), redaction, bound, own);
     const withThem = hostLinksAtBoot(adapters, registry, fixedClock(), redaction, bound, own);
+    const asLoaded = asked.length;
+    const accepted = await withThem.links?.accept({ holder: 'host-a' } as never, {} as never);
     for (const release of owned) release();
 
     // Assert
     expect(without).toEqual({});
     expect(withThem.links).toBeDefined();
     expect(owned).toHaveLength(1);
-    expect(asked).toEqual([]);
+    // Nothing is read at boot; a link asks for Gate then, and with none it is refused.
+    expect(asLoaded).toBe(0);
+    expect(asked).toEqual(['host-link']);
+    expect(accepted).toBeUndefined();
   });
 });

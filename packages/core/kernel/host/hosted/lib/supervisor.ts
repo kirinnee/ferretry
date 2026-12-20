@@ -275,10 +275,6 @@ export class HostedSupervisor {
           budget: this.budget.state,
           parked: this.budget.parked,
         });
-        if (admission.ok) {
-          run.phase = 'up';
-          this.move('up');
-        }
         return admission;
       },
       ...confineHostMethods(declaration, options.methods ?? {}, options.handlers ?? {}),
@@ -286,6 +282,11 @@ export class HostedSupervisor {
       hooks: {
         onUnwell: () => {
           unwell.said = true;
+        },
+        // Up is told once the welcome has been sent: a listener that calls the process at once reaches one that knows it is welcome.
+        onAdmitted: () => {
+          run.phase = 'up';
+          this.move('up');
         },
       },
     });

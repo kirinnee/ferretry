@@ -14,14 +14,7 @@ import { archivedAccess, revivingService } from './lib/registry/archived-access.
 import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retry.ts';
 import { BootAnnouncements } from './lib/registry/boot-announcements.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
-import type { BusPeer, BusRequestId } from '@ferretry/kernel/contract/bus';
-import type { TailsApi } from '../tail/lib/api.ts';
-import { createTailMirror } from '../tail/lib/mirror.ts';
-import { createTailRoster } from '../tail/lib/roster.ts';
-import { createTailSupervisor } from '../tail/lib/supervisor.ts';
-
-/** How often every live ferret is asked again which transcript file it writes (a harness proves its file a moment after it starts). */
-const TAIL_ROSTER_SWEEP_MS = 5_000;
+import { wireTails } from './modules/tails.ts';
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
@@ -184,43 +177,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     const found = hooks.provider(Harnesses, key);
     return found === 'unavailable' ? undefined : found;
   };
-  // Tails run in the Tail host (FT-7b): the mirror follows every ferret's tail over the kernel's read-only `hosted` port, and
-  // the roster says which ferrets have one. Nothing here starts the host; the kernel does, and tells this when it is up.
-  const tailRoster = createTailRoster({
-    live: () =>
-      registry
-        .list()
-        .filter(ferret => ferret.state !== 'stopped')
-        .map(ferret => ({ ferretId: ferret.id, harness: ferret.harness })),
-    transcript: async ferret => {
-      const record = registry.get(ferret as FerretId);
-      const stamp =
-        record === undefined ? undefined : await harnessOf(record.harness)?.transcriptStamp?.(ferret as FerretId);
-      return stamp?.file;
-    },
-  });
-  let tailRequests = 0;
-  const tailBoot = kernel.clock.nowMs();
-  const nextTailRequest = (): BusRequestId => {
-    tailRequests += 1;
-    return `tails-${tailBoot}-${tailRequests}` as BusRequestId;
-  };
-  const tailMirror = createTailMirror({
-    newId: nextTailRequest,
-    clock: kernel.clock,
-  });
-  const tailSupervisor = createTailSupervisor({
-    mirror: tailMirror,
-    roster: tailRoster,
-    peer: () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>,
-  });
-  const stopTailState = kernel.hosted.onState('tails', state => tailSupervisor.onState(state));
-  const sweepTails = kernel.clock.every(milliseconds(TAIL_ROSTER_SWEEP_MS), () => void tailRoster.refresh());
-  kernel.lifecycle.onStop(async () => {
-    sweepTails();
-    stopTailState();
-    tailSupervisor.stop();
-  });
+  const tails = wireTails({ kernel, registry, harnessOf });
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
   let hydrated = false;
@@ -845,7 +802,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     stateHomeHolding: async path => await kernel.paths.stateHomeHolding(path),
     delivered: ferret => late.wakeTurnWatch?.(ferret),
     changed: payload => {
-      void tailRoster.refresh();
+      tails.refresh();
       followStatus(payload.ferret, payload.state, 'lifecycle');
       if (payload.state === 'stopped') {
         transcripts.forget(payload.ferret);
@@ -859,7 +816,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     lastSnapshot: async (ferret, runner, handle, deadPane) =>
       await lastSnapshots.capture(ferret, runner, handle, deadPane),
     started: payload => {
-      void tailRoster.refresh();
+      tails.refresh();
       hooks.observe(FerretStarted, payload);
     },
     saveDetails: async (ferret, details) => await kernel.state.write(FerretDetailsFile, details, ferret),
@@ -1201,9 +1158,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     provides: {
       ferrets: perNeeder(needer => ({
         ...ferretsPort(service, needer.id, startGate),
-        // The conversation as the mirror holds it: asynchronously (the feed) and at once (the view, for a Device Sync source).
-        tailFeed: tailMirror.feed,
-        tailView: ferret => tailMirror.view(ferret),
+        ...tails.port,
         // What the features add to the port (a read each owns, `lastAutoResume` among them).
         ...forkPortFor(needer.id, worktreePortFor(needer.id, relocationPortFor(needer.id, served.port))),
         displayModel: displayModelOf,
