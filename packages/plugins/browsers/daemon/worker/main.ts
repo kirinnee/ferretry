@@ -1300,7 +1300,7 @@ async function act(request: Request): Promise<Record<string, unknown>> {
     }
     case 'closePage': {
       const page = targetPage(params.pageId);
-      await stopScreencast(pageId(page));
+      await casts.stop(pageId(page));
       await page.close({ runBeforeUnload: false });
       return await acted(page);
     }
