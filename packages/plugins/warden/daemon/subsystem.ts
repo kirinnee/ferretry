@@ -33,6 +33,7 @@ import {
 } from './adapters/index.ts';
 import { WardenFleetFacts } from './adapters/fleet-facts.ts';
 import { harnessOfFerret, reviveMoveLogin } from './revive-move.ts';
+import { spendHeldReason } from './lib/revive-spend.ts';
 import {
   exchangeSends,
   limitedFerrets,
@@ -346,6 +347,19 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     resume: automaticResume,
     // Ferrets owns the runner and refuses a resume it cannot start; there is no separate tmux server to wait for.
     tmuxReady: async () => true,
+    // The machine's restart, told from a crash by the boot id each of the ferret's own cause lines carries (Ferrets' read).
+    boot: {
+      bootId: async () => await ferrets.bootId?.(),
+      causes: async id => (await ferrets.causes?.(id as FerretId)) ?? [],
+    },
+    // The shell call that was open when it died, from Claude's own transcript (a call with no result yet).
+    cutCommand: async id => {
+      const pending = await conversation.pendingToolUse?.(id as FerretId).catch(() => undefined);
+      const command = pending?.tool === 'Bash' ? pending.input.command : undefined;
+      return typeof command === 'string' && command.trim() !== '' ? { command } : undefined;
+    },
+    // Spend cap first: a login past its budget starts nothing new, said before anything is started.
+    spendHeld: async login => spendHeldReason(await facts.facts(), login),
     // A ferret's third death in a row on one login: the mover PROPOSES another login (its lock, hold read and cap apply).
     moveLogin: reviveMoveLogin({
       harnessOf: harnessOfFerret(id => ferrets.get(id), recordedFamilyOfKey),

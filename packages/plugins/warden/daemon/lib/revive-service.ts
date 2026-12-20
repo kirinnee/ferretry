@@ -18,6 +18,11 @@
  * - Right before a ferret is started, its end is read again: a stop, a completion or another death that landed after the plan
  *   leaves it alone. (A stop between that read and Ferrets' own launch is the one race left: it is closed only by Ferrets
  *   refusing a resume whose death identity has changed, a read core/ferrets does not offer yet.)
+ * - A death the machine's restart caused (the ferret's own cause record shows an earlier boot, `reboot.ts`) is a `reboot` cause and
+ *   goes through the same plan: waves, leads first, the cap, the breaker. The owner's stop is never a reboot.
+ * - The login's spend cap is asked FIRST (`spendHeld`): a login past its budget starts nothing, and the lead is told why.
+ * - A ferret that was running a shell command when it died is told which one was cut off, and to check its effect before it
+ *   runs it again (`cutCommand`, from its own transcript; Claude only).
  * - After a fleet-wide death it waits for the tmux server to answer before the first wave. If it never does
  *   the revive is DEFERRED — nothing is recorded, no backoff is spent — and the next sweep tries again while
  *   the window lasts.
@@ -31,6 +36,8 @@
 
 import type { LaunchOrigin } from '@ferretry/core-ferrets/contract';
 import type { WardenAction, WardenConfig } from './protocol.ts';
+import type { CutCommand } from './cut-command.ts';
+import { killedByReboot, mayBeReboot, type RebootCauseLine } from './reboot.ts';
 import { WARDEN_SWEEP_ORIGIN } from './remedy.ts';
 import { withRevive } from './revive-backoff.ts';
 import {
@@ -47,6 +54,7 @@ import {
   REVIVE_CAP_WINDOW_MS,
   REVIVE_HOURLY_CAP,
   revivesInCapWindow,
+  type ReviveCause,
   type ReviveEvent,
   type ReviveRefusal,
   type ReviveState,
@@ -103,6 +111,26 @@ export interface WardenRevivePorts {
    */
   autoResume(): Promise<boolean | undefined>;
   sleep(ms: number): Promise<void>;
+  /**
+   * What the machine's restart did to the fleet (`reboot.ts`): the boot id now, and each ferret's own cause record (the latest
+   * lines, oldest first). A read that fails reads as "no reboot": the death then goes through the ordinary rules. Absent: no
+   * death is told apart as a reboot.
+   */
+  readonly boot?: {
+    bootId(): Promise<string | undefined>;
+    causes(sessionId: string): Promise<readonly RebootCauseLine[]>;
+  };
+  /**
+   * The shell call that was open when the ferret died (`cut-command.ts`): the one the revived ferret is told was cut off and
+   * must check before running again. Total: none, or a record that cannot be read, is `undefined`. Absent: nothing is said.
+   */
+  cutCommand?(sessionId: string): Promise<CutCommand | undefined>;
+  /**
+   * Why a ferret may not start on its login now: a budget over its trigger (`revive-spend.ts`), in words; `undefined` when it
+   * may. Asked before anything is started or proposed. A throw reads as "may": the resume's own guard still refuses it.
+   * Absent: nothing is asked here.
+   */
+  spendHeld?(login: string): Promise<string | undefined>;
   /**
    * A ferret's third death in a row on `from`: move it to another login, through the mover's own guard (its lock, the
    * owner-hold read, the hourly cap, the allowed logins). The move is PROPOSED to the owner and made on their Yes, so
@@ -258,6 +286,7 @@ export class WardenReviveService {
 
     const actions: WardenAction[] = [];
     const revived = new Set<string>();
+    const spend = new Map<string, Promise<string | undefined>>();
     if (plan.waves.length > 0 && plan.cascade && !(await this.untilTmuxReady())) {
       this.ports.journal.record('fleet.warden_revive_deferred', {
         why: 'tmux_unavailable',
@@ -272,7 +301,7 @@ export class WardenReviveService {
       const done: string[] = [];
       const waveActions: WardenAction[] = [];
       for (const planned of wave) {
-        const outcome = await this.reviveOne(planned, state, input);
+        const outcome = await this.reviveOne(planned, state, input, spend);
         state = outcome.state;
         waveActions.push(outcome.action);
         actions.push(outcome.action);
@@ -368,6 +397,8 @@ export class WardenReviveService {
     readonly ended: readonly EndedDeath[];
   }> {
     const horizon = input.config.revive.windowMinutes * 60_000 * CANDIDATE_WINDOWS;
+    // Read once per run, and only if a death needs it.
+    const bootNow = (async () => await this.ports.boot?.bootId().catch((): undefined => undefined))();
     const at = isoFromMs(input.nowMs);
     const subjects: ReviveSubject[] = [];
     const ended: EndedDeath[] = [];
@@ -405,11 +436,40 @@ export class WardenReviveService {
         mode: view.config.mode,
         ...(view.config.agent === undefined ? {} : { login: view.config.agent }),
         ...(view.config.parent === undefined ? {} : { parent: view.config.parent }),
-        cause: verdict.cause,
+        cause: (await this.rebootOf(view.config.id, verdict.cause, bootNow)) ? { kind: 'reboot' } : verdict.cause,
         diedAt: verdict.diedAt,
       });
     }
     return { subjects, state: next, ended };
+  }
+
+  /** Whether the ferret's own cause record says the machine's restart killed it. A read that fails is "no": an ordinary death. */
+  private async rebootOf(
+    sessionId: string,
+    cause: ReviveCause,
+    bootNow: Promise<string | undefined>,
+  ): Promise<boolean> {
+    if (this.ports.boot === undefined || !mayBeReboot(cause.kind)) return false;
+    try {
+      return killedByReboot(await this.ports.boot.causes(sessionId), await bootNow);
+    } catch {
+      return false;
+    }
+  }
+
+  /** Whether the ferret's login holds spend: asked once per run per login, and a failure to ask is "no" (the resume still guards). */
+  private spendReason(login: string, asked: Map<string, Promise<string | undefined>>): Promise<string | undefined> {
+    const known = asked.get(login);
+    if (known !== undefined) return known;
+    const reason = (async (): Promise<string | undefined> => {
+      try {
+        return await this.ports.spendHeld?.(login);
+      } catch {
+        return undefined;
+      }
+    })();
+    asked.set(login, reason);
+    return reason;
   }
 
   private async untilTmuxReady(): Promise<boolean> {
@@ -522,6 +582,7 @@ export class WardenReviveService {
     planned: PlannedRevive,
     state: ReviveState,
     input: WardenReviveInput,
+    spend: Map<string, Promise<string | undefined>>,
   ): Promise<{ readonly state: ReviveState; readonly action: WardenAction; readonly revived: boolean }> {
     const { nowMs } = input;
     const at = isoFromMs(nowMs);
@@ -538,6 +599,22 @@ export class WardenReviveService {
       wave: planned.wave,
       crash: planned.crash,
     });
+    // The spend cap comes first: a login past its budget starts nothing new, so nothing here would take (nor is a move asked of it).
+    const spendHeld = planned.login === undefined ? undefined : await this.spendReason(planned.login, spend);
+    if (spendHeld !== undefined) {
+      const why: ReviveRefusal = `refused:${spendHeld}`;
+      await this.refuse(planned.id, why);
+      await this.tellDied(planned, { status: 'left', why: { code: 'refused', reason: spendHeld } });
+      return {
+        state: { ...state, refused: { ...state.refused, [deathKey(planned)]: at } },
+        action: {
+          ...base,
+          outcome: 'held',
+          detail: `Not started again after ${causeText(planned.cause)}: ${spendHeld}.`,
+        },
+        revived: false,
+      };
+    }
     if (planned.move && planned.login !== undefined) {
       const moved = await this.proposeMove(planned, planned.login, input);
       if (moved !== undefined)
@@ -563,9 +640,10 @@ export class WardenReviveService {
         revived: false,
       };
     }
+    const cut = await this.ports.cutCommand?.(planned.id).catch((): undefined => undefined);
     const outcome = await this.ports.resume(
       planned.id,
-      reviveMessage(planned.cause, planned.diedAt, planned.mode, task),
+      reviveMessage(planned.cause, planned.diedAt, planned.mode, task, cut),
       // Nobody asked for this revive: the Warden did, unattended, so it is an agent's launch.
       WARDEN_SWEEP_ORIGIN,
     );

@@ -85,6 +85,12 @@ const harness = (
     moveLogin?: (id: string, from: string) => WardenMoveAttempt | Error;
     /** What the journal says from the SECOND read of a ferret's end on (the read right before the resume): a change after the plan. */
     afterPlan?: (id: string) => readonly ReviveEvent[];
+    /** The machine's boot id now and each ferret's cause lines; a function that throws is a read that failed. */
+    boot?: { now: () => string | undefined; causes: (id: string) => readonly { act: string; bootId: string }[] };
+    /** Why a login holds spend, or `undefined`; a throw is a failed ask. */
+    spendHeld?: (login: string) => string | undefined;
+    /** The shell call that was open when it died; a throw is a failed read. */
+    cutCommand?: (id: string) => { command: string } | undefined;
   } = {},
 ): Harness => {
   const resumed: { id: string; message: string }[] = [];
@@ -121,6 +127,16 @@ const harness = (
     },
     journal: { record: (type, data) => journal.push({ type, data }) },
     ...(options.focusCard === undefined ? {} : { focusCard: options.focusCard }),
+    ...(options.boot === undefined
+      ? {}
+      : {
+          boot: {
+            bootId: async () => options.boot?.now(),
+            causes: async (id: string) => options.boot?.causes(id) ?? [],
+          },
+        }),
+    ...(options.cutCommand === undefined ? {} : { cutCommand: async (id: string) => options.cutCommand?.(id) }),
+    ...(options.spendHeld === undefined ? {} : { spendHeld: async (login: string) => options.spendHeld?.(login) }),
     ...(options.moveLogin === undefined
       ? {}
       : {
@@ -643,6 +659,234 @@ describe('auto-revive of a session that died', () => {
     // Assert
     should(Object.keys(result.revive.sessions)).deepEqual(['kept']);
     should(Object.keys(result.revive.refused)).deepEqual(['z@w']);
+  });
+});
+
+describe('the machine restarted', () => {
+  const started = (bootId: string) => [{ act: 'start', bootId }];
+
+  it('should revive a ferret whose latest cause is from an earlier boot, and say the machine restarted', async () => {
+    // Arrange
+    const h = harness(
+      { a: [gone()] },
+      { boot: { now: () => 'boot-2', causes: () => started('boot-1') }, tmux: () => true },
+    );
+
+    // Act
+    const result = await run(h, [view('a')]);
+
+    // Assert
+    should(result.revived.has('a')).equal(true);
+    should(h.resumed[0]?.message).containEql('it ended because the machine restarted');
+    should(h.emitted[0]?.data).containEql({ cause: 'reboot' });
+    should(h.tmuxProbes()).equal(1);
+  });
+
+  it('should leave a ferret that died under this boot as an ordinary death', async () => {
+    // Arrange
+    const h = harness({ a: [gone()] }, { boot: { now: () => 'boot-2', causes: () => started('boot-2') } });
+
+    // Act
+    await run(h, [view('a')]);
+
+    // Assert
+    should(h.resumed[0]?.message).containEql('its terminal disappeared');
+  });
+
+  it('should never call a crash of the agent a restart', async () => {
+    // Arrange
+    const crashed: ReviveEvent = { type: 'session.exited', time: ago(60), data: { status: 'failed', exitCode: 2 } };
+    const h = harness({ a: [crashed] }, { boot: { now: () => 'boot-2', causes: () => started('boot-1') } });
+
+    // Act
+    await run(h, [view('a')]);
+
+    // Assert
+    should(h.resumed[0]?.message).containEql('the agent crashed (exit 2)');
+  });
+
+  it('should read a cause record that cannot be read as an ordinary death', async () => {
+    // Arrange
+    const h = harness(
+      { a: [gone()] },
+      {
+        boot: {
+          now: () => 'boot-2',
+          causes: () => {
+            throw new Error('unreadable');
+          },
+        },
+      },
+    );
+
+    // Act
+    await run(h, [view('a')]);
+
+    // Assert
+    should(h.resumed[0]?.message).containEql('its terminal disappeared');
+  });
+
+  it('should never revive a ferret someone stopped: a stop with a cause stays stopped', async () => {
+    // Arrange: its journal ends in a stop, whatever the boot says.
+    const stopped: ReviveEvent = { type: 'session.stopped', time: ago(60), data: {} };
+    const h = harness(
+      { a: [stopped] },
+      { boot: { now: () => 'boot-2', causes: () => [{ act: 'stop', bootId: 'boot-1' }] } },
+    );
+
+    // Act
+    const result = await run(h, [view('a')]);
+
+    // Assert
+    should(h.resumed).deepEqual([]);
+    should(result.revived.size).equal(0);
+  });
+
+  it('should bring five back in small batches, leads first, and leave the one you stopped', async () => {
+    // Arrange
+    const ids = ['lead', 'b1', 'b2', 'b3', 'b4'];
+    const events = Object.fromEntries(ids.map(id => [id, [gone()]]));
+    events.mine = [{ type: 'session.stopped', time: ago(60), data: {} }];
+    const h = harness(events, { boot: { now: () => 'boot-2', causes: () => started('boot-1') } });
+    const fleet = [...ids.map(id => view(id, id === 'lead' ? {} : { parent: 'lead' })), view('mine')];
+
+    // Act
+    await run(h, fleet);
+
+    // Assert
+    should(h.resumed.map(entry => entry.id)).deepEqual(['lead', 'b1', 'b2', 'b3', 'b4']);
+    should(h.sleeps).deepEqual([
+      DEFAULT_WARDEN_CONFIG.revive.waveGapSeconds * 1000,
+      DEFAULT_WARDEN_CONFIG.revive.waveGapSeconds * 1000,
+    ]);
+  });
+});
+
+describe('the command that was running when the ferret died', () => {
+  it('should tell the revived ferret what was cut off and to check it before running it again', async () => {
+    // Arrange
+    const h = harness({ a: [gone()] }, { cutCommand: () => ({ command: 'bun run build' }) });
+
+    // Act
+    await run(h, [view('a')]);
+
+    // Assert
+    should(h.resumed[0]?.message).containEql('it was cut off: bun run build');
+    should(h.resumed[0]?.message).containEql('check what it already changed');
+  });
+
+  it('should say nothing about a command when none was open, or the read fails', async () => {
+    // Arrange
+    const none = harness({ a: [gone()] }, { cutCommand: () => undefined });
+    const failing = harness(
+      { a: [gone()] },
+      {
+        cutCommand: () => {
+          throw new Error('transcript unreadable');
+        },
+      },
+    );
+
+    // Act
+    await run(none, [view('a')]);
+    await run(failing, [view('a')]);
+
+    // Assert
+    should(none.resumed[0]?.message).not.containEql('cut off');
+    should(failing.resumed).have.length(1);
+    should(failing.resumed[0]?.message).not.containEql('cut off');
+  });
+
+  it('should not write the command anywhere but the revived ferret’s own message', async () => {
+    // Arrange
+    const h = harness({ a: [gone()] }, { cutCommand: () => ({ command: 'deploy --token hunter2' }) });
+
+    // Act
+    const result = await run(h, [view('a')]);
+
+    // Assert
+    should(JSON.stringify([h.journal, h.emitted, h.notices, result.actions])).not.containEql('hunter2');
+  });
+});
+
+describe('the spend cap comes first', () => {
+  it('should refuse a revive onto a login over its budget, with the budget’s own reason, and say so once', async () => {
+    // Arrange
+    const h = harness({ a: [gone()] }, { spendHeld: () => 'its login work is over its daily budget' });
+
+    // Act
+    const first = await run(h, [view('a', { agent: 'work' })]);
+    const second = await run(h, [view('a', { agent: 'work' })], first.revive);
+
+    // Assert
+    should(h.resumed).deepEqual([]);
+    should(first.actions.map(action => [action.outcome, action.detail])).deepEqual([
+      ['held', 'Not started again after its terminal disappeared: its login work is over its daily budget.'],
+    ]);
+    should(second.actions).deepEqual([]);
+    should(h.emitted.filter(entry => entry.type === 'warden.revive_refused')).deepEqual([
+      { id: 'a', type: 'warden.revive_refused', data: { why: 'refused:its login work is over its daily budget' } },
+    ]);
+  });
+
+  it('should ask once per login however many ferrets are on it', async () => {
+    // Arrange
+    const asked: string[] = [];
+    const h = harness(
+      { a: [gone()], b: [gone()] },
+      {
+        spendHeld: login => {
+          asked.push(login);
+          return undefined;
+        },
+      },
+    );
+
+    // Act
+    await run(h, [view('a', { agent: 'work' }), view('b', { agent: 'work' })]);
+
+    // Assert
+    should(asked).deepEqual(['work']);
+    should(h.resumed).have.length(2);
+  });
+
+  it('should revive when the ask itself fails: the resume’s own guard still refuses', async () => {
+    // Arrange
+    const h = harness(
+      { a: [gone()] },
+      {
+        spendHeld: () => {
+          throw new Error('facts unreadable');
+        },
+      },
+    );
+
+    // Act
+    const result = await run(h, [view('a', { agent: 'work' })]);
+
+    // Assert
+    should(result.revived.has('a')).equal(true);
+  });
+
+  it('should not ask for a ferret that records no login', async () => {
+    // Arrange
+    const asked: string[] = [];
+    const h = harness(
+      { a: [gone()] },
+      {
+        spendHeld: login => {
+          asked.push(login);
+          return 'held';
+        },
+      },
+    );
+
+    // Act
+    await run(h, [view('a')]);
+
+    // Assert
+    should(asked).deepEqual([]);
+    should(h.resumed).have.length(1);
   });
 });
 
