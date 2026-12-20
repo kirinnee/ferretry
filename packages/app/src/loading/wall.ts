@@ -1,3 +1,4 @@
+import { allowedCallHeaders, type PluginCallHeaders } from '@ferretry/kernel/manifest';
 import { isFetchedMethod, isOwnEvent, MAX_FETCHED_BODY_CHARS, ownPath, ownQuery } from './path-guard.ts';
 import { type Described, FromFrameSchema, type ToFrame } from './wall-wire.ts';
 
@@ -20,6 +21,9 @@ export interface FetchedPluginPort {
       readonly path: string;
       readonly query?: Readonly<Record<string, string>>;
       readonly body?: unknown;
+      readonly headers?: PluginCallHeaders;
+      readonly signal?: AbortSignal;
+      readonly quiet?: boolean;
     },
   ): Promise<{ readonly status: number; readonly body: unknown }>;
   /** The raw events of `<pluginId>.*` on this daemon's feed. Returns the way to stop listening. */
@@ -57,6 +61,7 @@ export class DaemonWall {
 export class FrameGate {
   readonly #listens = new Map<string, () => void>();
   #inFlight = 0;
+  readonly #requests = new Map<number, AbortController>();
   #closed = false;
   #stopFeed: (() => void) | undefined;
 
@@ -95,6 +100,9 @@ export class FrameGate {
       case 'request':
         void this.#request(message);
         return;
+      case 'cancel':
+        this.#requests.get(message.id)?.abort();
+        return;
       case 'listen':
         this.#listen(message.event);
         return;
@@ -117,6 +125,7 @@ export class FrameGate {
       path === undefined ||
       query === undefined ||
       !isFetchedMethod(message.method) ||
+      this.#requests.has(message.id) ||
       this.#inFlight >= MAX_IN_FLIGHT
     )
       return reply(REFUSED.status, REFUSED.body);
@@ -130,12 +139,18 @@ export class FrameGate {
       if (text === undefined || text.length > MAX_FETCHED_BODY_CHARS) return reply(REFUSED.status, REFUSED.body);
     }
     this.#inFlight += 1;
+    const controller = new AbortController();
+    this.#requests.set(message.id, controller);
     try {
+      const headers = allowedCallHeaders(message.headers);
       const answer = await this.port.request(this.pluginId, {
         method: message.method,
         path,
         ...(Object.keys(query).length === 0 ? {} : { query }),
         ...(message.body === undefined ? {} : { body: message.body }),
+        ...(headers === undefined ? {} : { headers }),
+        ...(message.quiet === undefined ? {} : { quiet: message.quiet }),
+        signal: controller.signal,
       });
       reply(answer.status, answer.body);
     } catch (error) {
@@ -146,12 +161,15 @@ export class FrameGate {
         error: 'The request did not complete.',
       });
     } finally {
+      this.#requests.delete(message.id);
       this.#inFlight -= 1;
     }
   }
 
   #listen(event: string): void {
-    if (!isOwnEvent(this.pluginId, event) || this.#listens.has(event) || this.#listens.size >= MAX_LISTENS) return;
+    if (this.#listens.has(event) || this.#listens.size >= MAX_LISTENS) return;
+
+    if (!isOwnEvent(this.pluginId, event)) return;
     this.#listens.set(event, () => undefined);
     // One feed subscription for the plugin; the gate hands the frame only the events it asked for.
     this.#stopFeed ??= this.port.listen(this.pluginId, (name, payload) => {
@@ -162,6 +180,8 @@ export class FrameGate {
   /** The frame is gone: nothing more is heard, sent or listened to. */
   close(): void {
     this.#closed = true;
+    for (const controller of this.#requests.values()) controller.abort();
+    this.#requests.clear();
     this.#stopFeed?.();
     this.#stopFeed = undefined;
     this.#listens.clear();

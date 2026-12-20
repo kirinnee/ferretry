@@ -76,11 +76,13 @@ export const sitEnvironment = (extra: Record<string, string>): Record<string, st
 /** Every package's contract hash as this CLI was generated with it, read from the generated registry's text. */
 const inventory = (): readonly { readonly id: string; readonly on: true; readonly contract: string }[] => {
   const generated = readFileSync(join(cliPackage, 'src', 'generated', 'commands.ts'), 'utf8');
-  const kernel = /^\s*kernel: \{ manifest: \w+, contract: "([0-9a-f]+)" \}/mu.exec(generated)?.[1];
+  const kernel = /^\s*kernel: \{ contract: "([0-9a-f]+)"/mu.exec(generated)?.[1];
   if (kernel === undefined) throw new Error('the generated registry has no kernel line: regenerate it');
-  const plugins = [...generated.matchAll(/\{ id: "([^"]+)", manifest: \w+, contract: "([0-9a-f]+)"/gu)].map(
-    ([, id, contract]) => ({ id: id as string, on: true as const, contract: contract as string }),
-  );
+  const plugins = [...generated.matchAll(/\{ id: "([^"]+)", contract: "([0-9a-f]+)"/gu)].map(([, id, contract]) => ({
+    id: id as string,
+    on: true as const,
+    contract: contract as string,
+  }));
   return [{ id: 'kernel', on: true, contract: kernel }, ...plugins];
 };
 

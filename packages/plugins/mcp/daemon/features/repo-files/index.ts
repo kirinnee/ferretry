@@ -1,5 +1,5 @@
 import type { ApiOf, FerretId, KernelPorts } from '@ferretry/kernel/contract';
-import { type FerretsPort, recordedFamilyOfKey } from '@ferretry/core-ferrets/contract';
+import type { FerretsPort } from '@ferretry/core-ferrets/contract';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
 import { maskedText } from '../../masked-text.ts';
 import { gitRepoFacts } from '../../adapters/git-repo-facts.ts';
@@ -8,6 +8,7 @@ import { RootRepoFilesReader } from '../../adapters/repo-files-reader.ts';
 import { McpInventoryRefusal } from '../../lib/inventory/service.ts';
 import { RepoFilesGate } from '../../lib/repo-files/gate.ts';
 import { RepoFiles, type RepoFilesDeps } from '../../lib/repo-files/service.ts';
+import { repoFilesFamilyOfKey } from '../../lib/repo-files/surface.ts';
 import type { RepoFilesSubsystem } from '../../routes.ts';
 
 export interface RepoFilesFeatureDeps {
@@ -47,7 +48,8 @@ export function repoFilesFeature(deps: RepoFilesFeatureDeps): {
     state: deps.state,
     facts: gitRepoFacts(kernel.spawn, deps.realFolder),
     orgs: deps.orgs,
-    family: harness => recordedFamilyOfKey(harness),
+    // The gate's own family table: Claude Code, Codex and Kiro; every other key passes through (docs/repo-trust.md).
+    family: repoFilesFamilyOfKey,
     ferrets: subjects,
     asks: new AsksRepoFiles(() => deps.asks),
     redact: maskedText(kernel.redaction),

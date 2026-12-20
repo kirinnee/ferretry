@@ -1,5 +1,4 @@
 /** Production composition copied from today's bin/program.ts: package managers, verified releases and lifecycle. */
-import { statSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import type { TerminalIo } from '@ferretry/kernel/manifest';
@@ -16,6 +15,7 @@ import type { IDaemonUpdateViewPort } from '../../lib/update/ports.ts';
 import { NixProfileSwitch } from '../../lib/update/profile-switch.ts';
 import { PlainProgress } from '../../lib/update/progress.ts';
 import type { DaemonUpdaterDeps } from '../../lib/update/updater.ts';
+import { executable } from '../daemon/executable.ts';
 import { ServingSchema } from '../daemon/health.ts';
 import { readDaemonRunDocument, readHomePort } from '../daemon/run-file.ts';
 import { FileDaemonLifecycleLock } from '../daemon/lifecycle-lock.ts';
@@ -44,14 +44,7 @@ export interface UpdateMachineInputs {
   readonly platform?: string | undefined;
 }
 
-export function executable(path: string): boolean {
-  try {
-    const state = statSync(path);
-    return state.isFile() && (state.mode & 0o111) !== 0;
-  } catch {
-    return false;
-  }
-}
+export { executable };
 
 /** Bounded exactly as today's composition: a hung wrapper cannot hang an invocation forever. */
 export function versionOf(path: string): string | undefined {

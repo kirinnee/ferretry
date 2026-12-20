@@ -4,6 +4,7 @@ import {
   BUILT_IN_PROVIDER_METADATA_ENVIRONMENT,
   isolatedAcpCommand,
   isolatedCommand,
+  isProtectedName,
   isProviderShaped,
   providerOwnership,
   unsetNames as unsetList,
@@ -139,4 +140,34 @@ test('what the catalog names beyond the shape is owned once read, and an unreada
     if (!unsetList([], []).includes(name)) expect(providerOwnership(['NEWCO_TENANT_CODE']).owns(name)).toBe(true);
   for (const name of providerOwnership().strip())
     if (name.endsWith('_KEY') || name.endsWith('_URL')) expect(providerOwnership().owns(name)).toBe(true);
+});
+
+test('a tool or Ferretry name a list names is never owned or stripped, from ANY source (built-in, catalog, shape)', () => {
+  // The catalog lists GitHub account auth for a provider (GITHUB_TOKEN, GH_TOKEN): git and gh must keep it.
+  const known = [
+    'GITHUB_TOKEN',
+    'GH_TOKEN',
+    'GITHUB_API_KEY',
+    'NPM_TOKEN',
+    'NODE_AUTH_TOKEN',
+    'DOCKER_API_KEY',
+    'REAL_API_KEY',
+  ];
+  const owner = providerOwnership(known);
+  for (const name of known.filter(name => name !== 'REAL_API_KEY')) {
+    expect(owner.owns(name)).toBe(false);
+    expect(owner.strip()).not.toContain(name);
+    expect(isProviderShaped(name)).toBe(false);
+  }
+  expect(owner.owns('REAL_API_KEY')).toBe(true);
+  expect(owner.strip()).toContain('REAL_API_KEY');
+  // Both routes: the strip carries none of them, so git and gh keep their variables.
+  const pane = unsetNames(isolatedCommand(home, '/bin/opencode', [], [], known));
+  const acp = unsetNames(isolatedAcpCommand(home, '/bin/opencode', [], known));
+  for (const name of ['GITHUB_TOKEN', 'GH_TOKEN', 'GITHUB_API_KEY', 'NPM_TOKEN', 'DOCKER_API_KEY']) {
+    expect(pane).not.toContain(name);
+    expect(acp).not.toContain(name);
+  }
+  expect(isProtectedName('GH_TOKEN')).toBe(true);
+  expect(isProtectedName('OPENAI_API_KEY')).toBe(false);
 });

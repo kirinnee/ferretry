@@ -67,8 +67,12 @@ export function opencodeHarness(
   providers: ProviderCatalog = providerCatalog(async () => []),
 ): Harness {
   const acp = () => acpOf?.();
-  /** The catalog's provider variables, read again for this launch; an unreadable catalog never fails a launch and never forgets a name. */
-  const knownProviders = (): Promise<readonly string[]> => providers.refresh();
+  /**
+   * The catalog's provider variables for this launch: the snapshot the start decision left, the one the reservation read too. Only a
+   * launch no decision preceded (nothing read yet) reads for itself; an unreadable catalog never fails a launch and never forgets a name.
+   */
+  const knownProviders = async (): Promise<readonly string[]> =>
+    providers.settled() ? providers.names() : await providers.refresh();
   const homes = opencodeHomes(kernel);
   const acpReaders = acpHarnessReaders(kernel, acp);
   /** The ferrets this process started on the ACP runner (a ferret the runner holds records for is one too, so a restart forgets nothing). */
