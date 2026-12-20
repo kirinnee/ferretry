@@ -119,7 +119,7 @@ const harness = (
   const reads = new Map<string, number>();
   const owed =
     options.owedIds ?? new Set(options.boot !== undefined && options.owed !== false ? Object.keys(events) : []);
-  const rows =
+  const rows: Map<string, BootRecoveryRow> =
     options.rows ??
     new Map(
       [...owed].map(ferret => [

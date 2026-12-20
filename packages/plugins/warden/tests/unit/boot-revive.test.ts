@@ -85,7 +85,7 @@ async function world(ids = ['a']) {
       memory = next;
     });
   const remount = (port: StatePort = state) => {
-    (ports as { recovery: StateBootRecovery }).recovery = new StateBootRecovery(port, fake.clock);
+    Object.assign(ports, { recovery: new StateBootRecovery(port, fake.clock) });
     return mount();
   };
   return {

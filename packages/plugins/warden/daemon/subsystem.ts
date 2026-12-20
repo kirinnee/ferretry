@@ -392,7 +392,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
       const ferret = await ferrets.get(id as FerretId);
       return ferret === undefined ? undefined : wardenFleetSession(ferret, 0, undefined, '');
     },
-    recoveryFault: async () =>
+    recoveryFault: async () => {
       await machineNotices.raiseOrUpdate(
         'warden-boot-recovery-unreadable',
         {
@@ -401,7 +401,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & {
           howToResolve: 'Check boot-recovery.json in Warden state and repair the unreadable file.',
         },
         ['boot-recovery'],
-      ),
+      );
+    },
     startsHeld: () => kernel.loop?.machineHold?.().holdStarts === true,
     // Spend cap first: a login past its budget starts nothing new, said before anything is started.
     spendHeld: async login => spendHeldReason(await facts.facts(), login),

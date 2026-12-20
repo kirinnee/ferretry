@@ -78,7 +78,7 @@ export class BootRevive {
       cause: {
         kind: 'died',
         dying: 'was running when the machine restarted',
-        diedAt: row.askedAt,
+        // The token identifies this incident. Handoff time is not the death time the teller reconciles.
         outcome: { status: 'left', why: { code: 'refused', reason: row.word.reason } },
       },
     });
