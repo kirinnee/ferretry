@@ -2,7 +2,7 @@ import { afterEach, beforeAll, expect, test } from 'bun:test';
 import { useEffect } from 'react';
 import { HomeMachine } from '../../../src/hooks/home-machine.ts';
 import { type DrawView, PluginLayoutHost } from '../../../src/hooks/layout-host.tsx';
-import { MAX_OVERLAYS, OverlayLayer, overlaysOf } from '../../../src/hooks/overlay-layer.tsx';
+import { fitOverlays, MAX_OVERLAYS, OverlayLayer, overlaysOf } from '../../../src/hooks/overlay-layer.tsx';
 import type { LoadedPlugin } from '../../../src/loading/daemon-loader.ts';
 import type { Route } from '../../../src/router/routes.ts';
 import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
@@ -312,4 +312,34 @@ test('overlays are not drawn where the app says so, and wait for their region to
   // Confined to the region's rectangle, not the window.
   expect(layer.style.left).toBe('0px');
   expect(layer.style.inset).toBe('');
+});
+
+test('overlay sizes are fitted so no two boxes can touch, one per corner, whatever is asked', () => {
+  const placed = overlaysOf(
+    [
+      plugin('p', {
+        overlays: [
+          overlay('a', 'top-left', 9_000, 9_000, 1),
+          overlay('b', 'top-left', 100, 50, 2),
+          overlay('c', 'bottom-left', 9_000, 9_000, 3),
+        ],
+      }),
+    ],
+    () => false,
+  );
+  for (const area of [
+    { width: 390, height: 700 },
+    { width: 1_000, height: 800 },
+    { width: 120, height: 320 },
+  ]) {
+    const fitted = fitOverlays(placed, area, 56);
+    expect(fitted.map(item => item.decl.id)).toEqual(['a', 'c']);
+    const [top, bottom] = fitted;
+    if (top === undefined || bottom === undefined) throw new Error('two boxes');
+    expect(top.width).toBeLessThanOrEqual(Math.max(48, Math.floor((area.width - 24) / 2)));
+    // Stacked in one column, the top box ends above where the bottom box begins (44 px app line + 2 px border each).
+    const topEnd = 56 + 44 + 2 + top.height;
+    const bottomStart = area.height - 8 - (44 + 2 + bottom.height);
+    expect(topEnd).toBeLessThanOrEqual(bottomStart);
+  }
 });

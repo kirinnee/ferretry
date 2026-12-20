@@ -72,6 +72,7 @@ const runtime = {
     { id: 'notes', manifest: { ui: { screens: [], panels: [{ id: 'side' }] } } },
   ],
   uiHidden: () => false,
+  blockedLine: () => undefined,
   daemons: { groups: () => [{ machine: 'all', daemons }], snapshot: () => ({ daemons, selected: null }) },
   subscribe: () => () => undefined,
   version: () => 0,

@@ -36,6 +36,37 @@ export function overlaysOf(
     .slice(0, MAX_OVERLAYS);
 }
 
+/** The app's line above every overlay (the taller, phone height): part of every box's size. */
+const HEADER_PX = 44;
+/** The gap the app keeps between boxes and from the edges of the area. */
+const GAP_PX = 8;
+
+/**
+ * Sizes that keep the boxes of one area from ever touching each other, whatever was asked: one box per corner (the first in
+ * order), each no wider than half the area less the gaps and no taller than half of what is left under the top strip. So a
+ * box can never lie over another box's app line or Hide button, and none can reach past the area.
+ */
+export function fitOverlays(
+  overlays: readonly PlacedOverlay[],
+  area: { readonly width: number; readonly height: number },
+  topStripPx: number,
+): readonly PlacedOverlay[] {
+  const seen = new Set<string>();
+  const maxWidth = Math.max(48, Math.floor((area.width - 3 * GAP_PX) / 2));
+  const maxHeight = Math.max(32, Math.floor((area.height - topStripPx - 3 * GAP_PX) / 2) - HEADER_PX - 2);
+  return overlays
+    .filter(overlay => {
+      if (seen.has(overlay.decl.corner)) return false;
+      seen.add(overlay.decl.corner);
+      return true;
+    })
+    .map(overlay => ({
+      ...overlay,
+      width: Math.min(overlay.width, maxWidth),
+      height: Math.min(overlay.height, maxHeight),
+    }));
+}
+
 /** How an overlay's box is filled: by default the plugin's own sealed frame; a render check stands in plain content. */
 type DrawOverlay = (overlay: PlacedOverlay, home: string) => ReactNode;
 const drawFrame: DrawOverlay = (overlay, home) => (
@@ -48,7 +79,8 @@ const drawFrame: DrawOverlay = (overlay, home) => (
 );
 
 /** The strip at the top of the main area that is never covered: a notice and "Use normal layout" are drawn there. */
-const TOP_STRIP = '3.5rem';
+const TOP_STRIP_PX = 56;
+const TOP_STRIP = `${TOP_STRIP_PX}px`;
 
 const place = (corner: OverlayDecl['corner']): Record<string, string> => ({
   ...(corner.startsWith('top') ? { top: TOP_STRIP } : { bottom: 'calc(env(safe-area-inset-bottom, 0px) + 0.5rem)' }),
@@ -127,9 +159,12 @@ export function OverlayLayer({
   if (hidden || home === undefined) return null;
   // Asked for a region but not measured yet: nothing is drawn rather than drawn somewhere it should not be.
   if (element !== undefined && element !== null && region === undefined) return null;
-  const overlays = overlaysOf(runtime.loading.plugins(home), plugin => runtime.uiHidden(home, plugin)).filter(
-    overlay => !hiding.has(`${overlay.plugin}.${overlay.decl.id}`),
-  );
+  const area = region ?? { width: window.innerWidth, height: window.innerHeight };
+  const overlays = fitOverlays(
+    overlaysOf(runtime.loading.plugins(home), plugin => runtime.uiHidden(home, plugin)),
+    area,
+    TOP_STRIP_PX,
+  ).filter(overlay => !hiding.has(`${overlay.plugin}.${overlay.decl.id}`));
   if (overlays.length === 0) return null;
   return (
     <div
