@@ -186,6 +186,18 @@ describe('anonymous bounded GitHub transport through the checked port', () => {
     });
     await expect(f.subject.text(RAW, 10, f.deadline())).rejects.toMatchObject({ code: 'github_timeout' });
   });
+  test('a port failure after the overall deadline reports the exact timeout without an address', async () => {
+    const f = fixture(async () => {
+      await f.clock.advance(60_000);
+      throw new Error('opaque network refusal');
+    });
+    await expect(f.subject.text(RAW, 10, f.deadline())).rejects.toMatchObject({
+      code: 'github_timeout',
+      status: 504,
+      message: 'Stopped after 60 s; nothing was written. Try again.',
+    });
+    expect(f.seen).toHaveLength(1);
+  });
 });
 
 test('empty files still have a 256-entry cache bound', async () => {

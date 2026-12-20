@@ -36,6 +36,21 @@ describe('reading a Codex version', () => {
     should(parseCodexVersion('no version here')).be.undefined();
   });
 
+  it('requires a complete Codex version line, ignoring unrelated version-looking diagnostics', () => {
+    should(parseCodexVersion('warning: node 99.0.0\ncodex-cli 0.170.0\r\n')).equal('0.170.0');
+    should(parseCodexVersion('codex-cli 0.170.0+build.1')).equal('0.170.0+build.1');
+    for (const output of [
+      'node 99.0.0',
+      '99.0.0',
+      'warning codex-cli 0.170.0',
+      'codex-cli 0.170.0 extra',
+      'codex-cli 00.170.0',
+      'codex-cli 0.170.0-',
+      'codex-cli 0.170.0.1',
+    ])
+      should(parseCodexVersion(output)).be.undefined();
+  });
+
   it('orders versions as semver does, and refuses to order what is not a version', () => {
     should(compareVersions('0.140.0', '0.145.0')).equal(-1);
     should(compareVersions('0.145.0', '0.145.0')).equal(0);

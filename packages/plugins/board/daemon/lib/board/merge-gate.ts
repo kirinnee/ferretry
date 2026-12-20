@@ -50,7 +50,7 @@ import type { BoardStore } from './ports.ts';
 import { openWorking } from './working-index.ts';
 
 /** Each project's repo order (`mergeGateOf`'s `repoOrders`), read only for the projects with a card that links more than one PR. */
-const repoOrdersOf = async (
+export const repoOrdersOf = async (
   cards: readonly Task[],
   repoOrder: (project: Task['projectId']) => Promise<readonly string[]>,
 ): Promise<ReadonlyMap<string, readonly string[]>> =>

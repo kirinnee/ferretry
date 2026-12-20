@@ -145,6 +145,7 @@ import type {
   RootName,
   SpawnOptions,
   SpawnResult,
+  SpawnRunOptions,
   IdentityPort,
   WebSocketClient,
   BoundAddress,
@@ -263,7 +264,7 @@ export interface TestHostOptions {
   readonly spawn?: (
     program: string,
     args: readonly string[],
-    options?: SpawnOptions,
+    options?: SpawnRunOptions,
   ) => SpawnResult | Promise<SpawnResult>;
   /**
    * Answers a plain (not detached) `kernel.spawn.start` for declared programs, the way the real host starts a child; the
@@ -2669,11 +2670,13 @@ async function start(world: World): Promise<TestHost> {
           )
             throw new Error(`${manifest.id}: spawn ${program} is not declared`);
           if (options.spawn === undefined) throw new Error(`${manifest.id}: spawn ${program} with no spawn fake`);
-          return options.spawn(
+          const result = await options.spawn(
             program,
             args,
             pinnedSpawnOptions(manifest.id, program, args, spawnOptions, pins, manifest.permissions?.readOnlySpawn),
           );
+          // The real host ignores the streams at spawn, so whatever a fake prints is never seen here either.
+          return spawnOptions?.discardOutput === true ? { ...result, stdout: '', stderr: '' } : result;
         },
         async runBytes(program, args, spawnOptions) {
           if (detachedAsked(spawnOptions))

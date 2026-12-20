@@ -157,6 +157,29 @@ describe('turning a stored server on and off', () => {
     expect(state.writes).toEqual([]);
   });
 
+  test.each([
+    [
+      'with one issue',
+      [{ path: 'everywhere', message: 'Must be a boolean.' }],
+      'The server was not changed. everywhere: Must be a boolean.',
+    ],
+    ['with no issues', [], 'The server was not changed.'],
+  ] as const)(
+    'a refused config write %s leaves the server off and every profile unchanged',
+    async (_case, issues, sentence) => {
+      const { service, state, etag } = world();
+      state.outcome = { kind: 'refused', reason: 'schema', issues };
+      const refusal = await refusalOf(service.use('acme', { etag: etag(), everywhere: true }, OWNER));
+      expect(refusal.status).toBe(409);
+      expect(refusal.code).toBe('mcp_item_refused');
+      expect(refusal.message).toBe(sentence);
+      expect((await service.list()).servers[0]).toMatchObject({ everywhere: false, profiles: [] });
+      expect(state.items.get('acme')).toEqual(ACME);
+      expect(state.layered).toEqual([]);
+      expect(state.unlayered).toEqual([]);
+    },
+  );
+
   test('off takes it out of every profile and clears `everywhere`', async () => {
     const { service, state, etag } = world({
       items: { acme: { ...ACME, everywhere: true } },
