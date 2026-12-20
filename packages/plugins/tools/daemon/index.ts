@@ -26,6 +26,8 @@ import { ToolRunService } from './lib/run-service.ts';
 import { ToolsService } from './lib/service.ts';
 import { ToolUpdates } from './lib/update/updates.ts';
 import { toolRoutes } from './routes.ts';
+import { createToolBundleProvider } from './features/bundle/index.ts';
+import { toolAuthoringSource } from './features/bundle/authoring.ts';
 
 /**
  * Tools (daemon half): the package store, the per-project installs and the `/v1/tools` routes (4a); the skill and the wrappers of
@@ -182,7 +184,15 @@ export default implementDaemon(manifest, {
       resolvers: { 'tool-programs': (): readonly string[] => reach.programs() },
       provides: { tools: api },
       hooks: {
+        'registry.parts:tool': createToolBundleProvider({
+          change: async (project, work) => await service.change(project, work),
+          projects,
+          packages,
+          installs,
+          programs,
+        }),
         'launch.parts': () => [
+          { id: 'tool-authoring', item: toolAuthoringSource(kernel) },
           {
             id: 'tools',
             item: toolLaunchSource({

@@ -179,6 +179,7 @@ export class ToolsService {
             await within(
               async () => await this.#move(project, draft, tool, (moves, entry) => moves.back(project, tool, entry)),
             ),
+          use: async (tool, install) => await within(async () => this.#use(project, draft, tool, install)),
           remove: async (tool, install) => await within(async () => await this.#remove(project, draft, tool, install)),
         });
       } finally {
@@ -346,16 +347,18 @@ export class ToolsService {
 
   async use(request: ToolUseRequest): Promise<ToolUseAnswer | ToolHeldAnswer> {
     const project = await this.#holder(request.tool, request.install, request.project);
-    return await this.#draft(project, async draft => {
-      const entry = draft.tools[request.tool];
-      if (entry?.installs[request.install] === undefined)
-        throw new ToolsRefused(
-          404,
-          `${installLabel(request.tool, request.install)} is not installed in ${project.name}`,
-        );
-      draft.tools[request.tool] = { ...entry, default: request.install };
+    return await this.change(project.id, async tx => {
+      await tx.use(request.tool, request.install);
       return { project: { id: project.id, name: project.name }, tool: request.tool, install: request.install };
     });
+  }
+
+  #use(project: KnownProject, draft: Draft, tool: string, install: string | undefined): void {
+    const entry = draft.tools[tool];
+    if (entry === undefined || (install !== undefined && entry.installs[install] === undefined))
+      throw new ToolsRefused(404, `${tool} · ${install ?? 'default'} is not installed in ${project.name}`);
+    const { default: _default, ...rest } = entry;
+    draft.tools[tool] = { ...rest, ...(install === undefined ? {} : { default: install }) };
   }
 
   // ─── private ───────────────────────────────────────────────────────────────────────────────────────────────────────
@@ -486,10 +489,22 @@ export class ToolsService {
     const { keep } = options;
     if (keep !== undefined) {
       const { signIn, addedAt, signedInAt } = keep;
-      return { secrets, signIn, addedAt, ...(signedInAt === undefined ? {} : { signedInAt }) };
+      return {
+        secrets,
+        signIn,
+        addedAt,
+        ...(signedInAt === undefined ? {} : { signedInAt }),
+        ...((options.registry ?? keep.registry) === undefined ? {} : { registry: options.registry ?? keep.registry }),
+      };
     }
     const signIn = pkg.setup.kind === 'none' ? 'ok' : request.skipSignIn === true ? 'skipped' : 'needed';
-    return { secrets, signIn, addedAt: this.deps.now(), ...(signIn === 'ok' ? { signedInAt: this.deps.now() } : {}) };
+    return {
+      secrets,
+      signIn,
+      ...(options.registry === undefined ? {} : { registry: options.registry }),
+      addedAt: this.deps.now(),
+      ...(signIn === 'ok' ? { signedInAt: this.deps.now() } : {}),
+    };
   }
 
   async #packages(): Promise<ReadonlyMap<string, { readonly package: ToolPackage; readonly skillFiles: number }>> {
