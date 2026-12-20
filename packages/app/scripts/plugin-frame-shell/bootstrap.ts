@@ -164,6 +164,7 @@ type Half = AppImplementation<Manifest>;
         ...(half.manifest.ui?.contextMenus === undefined ? {} : { contextMenus: half.manifest.ui.contextMenus }),
         ...(half.manifest.ui?.postProcessing === undefined ? {} : { postProcessing: half.manifest.ui.postProcessing }),
         ...(half.manifest.ui?.overlays === undefined ? {} : { overlays: half.manifest.ui.overlays }),
+        ...(half.manifest.ui?.layout === undefined ? {} : { layout: half.manifest.ui.layout }),
       });
       const described: Described = {
         title: String(half.manifest.title ?? load.pluginId).slice(0, 80),

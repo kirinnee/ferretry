@@ -57,11 +57,54 @@ const OverlayDeclSchema: z.ZodType<OverlayDecl> = z.strictObject({
   order: Order,
 }) as z.ZodType<OverlayDecl>;
 
+export const MAX_LAYOUT_DEPTH = 4;
+export const MAX_SPLIT_CHILDREN = 6;
+export const MAX_LAYOUT_LEAVES = 8;
+
+const LayoutViewSchema = z.strictObject({
+  kind: z.literal('view'),
+  plugin: LocalId,
+  view: LocalId,
+  surface: z.enum(['screen', 'panel']),
+});
+type LayoutNodeWire =
+  | z.infer<typeof LayoutViewSchema>
+  | { kind: 'split'; axis: 'row' | 'column'; children: { weight?: number | undefined; node: LayoutNodeWire }[] };
+
+/** A layout tree with a fixed depth, built level by level so a hostile tree cannot make the parser recurse without end. */
+const layoutNode = (depth: number): z.ZodType<LayoutNodeWire> =>
+  depth <= 0
+    ? LayoutViewSchema
+    : z.union([
+        LayoutViewSchema,
+        z.strictObject({
+          kind: z.literal('split'),
+          axis: z.enum(['row', 'column']),
+          children: z
+            .array(
+              z.strictObject({
+                weight: z.number().finite().positive().max(1_000).optional(),
+                node: layoutNode(depth - 1),
+              }),
+            )
+            .min(1)
+            .max(MAX_SPLIT_CHILDREN),
+        }),
+      ]);
+
+/** What a half's manifest offers as one layout: data, parsed here; the home machine check happens where it is drawn. */
+const LayoutDataDeclSchema = z.strictObject({
+  id: LocalId,
+  tree: layoutNode(MAX_LAYOUT_DEPTH),
+  theme: z.record(z.string().max(64), z.string().max(64)).optional(),
+});
+
 /** What a half's manifest offers as hooks, as a described frame reports it. A bad entry fails the whole report. */
 export const HookDeclsSchema = z.strictObject({
   contextMenus: z.array(ContextMenuDeclSchema).max(MAX_DECLS_PER_HOOK).optional(),
   postProcessing: z.array(PostProcessingDeclSchema).max(MAX_DECLS_PER_HOOK).optional(),
   overlays: z.array(OverlayDeclSchema).max(MAX_DECLS_PER_HOOK).optional(),
+  layout: LayoutDataDeclSchema.optional(),
 });
 export type HookDecls = z.infer<typeof HookDeclsSchema>;
 

@@ -108,10 +108,13 @@ export function FetchedView({
   daemon,
   plugin,
   view,
+  fixedHeight,
 }: {
   readonly daemon: string;
   readonly plugin: string;
   readonly view: FrameView;
+  /** A box the app placed (an overlay): the frame fills exactly this height and ignores what the half reports. */
+  readonly fixedHeight?: number;
 }) {
   const shell = useOptionalShell();
   const hub = shell?.runtime.loading;
@@ -141,7 +144,7 @@ export function FetchedView({
   return (
     <PluginFrame
       key={`${plugin}:${resolution.hash}:${view.section}:${view.id}`}
-      height={Math.min(HEIGHT.max, Math.max(HEIGHT.min, height))}
+      height={fixedHeight ?? Math.min(HEIGHT.max, Math.max(HEIGHT.min, height))}
       mode="mount"
       onFailed={setFailure}
       onResize={setHeight}

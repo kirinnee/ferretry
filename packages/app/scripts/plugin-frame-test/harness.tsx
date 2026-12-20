@@ -5,6 +5,7 @@
  */
 import { useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { HookBus } from '../../src/hooks/bus.ts';
 import { useFramePaint } from '../../src/loading/panels.tsx';
 import { PluginFrame, type PluginFrameFailure } from '../../src/loading/plugin-frame.tsx';
 import { DaemonWall, type FetchedPluginPort } from '../../src/loading/wall.ts';
@@ -25,11 +26,16 @@ interface MountOptions {
   readonly source: string;
   readonly mode: 'describe' | 'mount';
   readonly panel?: string;
+  /** The view section to mount: a panel by default; `overlays` draws an overlay the half supplies. */
+  readonly section?: 'panels' | 'overlays';
   readonly subject?: string;
   readonly deadlines?: { readonly readyMs: number; readonly stallMs: number; readonly describeMs?: number };
 }
 
 const ledger: Record<Name, Seen[]> = { A: [], B: [] };
+/** Where a described frame's hooks are asked, one bus for the page: the same bus the app uses. */
+const bus = new HookBus();
+const detachers = new Map<string, () => void>();
 const listeners: Record<Name, Map<string, (event: string, payload: unknown) => void>> = {
   A: new Map(),
   B: new Map(),
@@ -82,15 +88,31 @@ function Harness() {
             height={outcomes[mount.id]?.height ?? 120}
             mode={mount.mode}
             onDescribed={described => note(mount.id, { described })}
+            onHookResult={(id, result) => bus.answer(id, result)}
+            onPost={post => {
+              detachers.get(mount.id)?.();
+              detachers.delete(mount.id);
+              if (post !== undefined)
+                detachers.set(
+                  mount.id,
+                  bus.attach(mount.daemon === 'A' ? 'daemon-a' : 'daemon-b', mount.pluginId, {
+                    post: request => post({ kind: 'hook', ...request } as never),
+                  }),
+                );
+            }}
             onFailed={failure => note(mount.id, { failure })}
             onRendered={() => note(mount.id, { rendered: true })}
             onResize={height => note(mount.id, { height: Math.min(600, Math.max(40, height)) })}
             paint={paint}
-            view={{
-              section: 'panels',
-              id: mount.panel ?? '',
-              props: mount.subject === undefined ? {} : { subject: mount.subject },
-            }}
+            view={
+              mount.section === 'overlays'
+                ? { section: 'overlays', id: mount.panel ?? '', props: {} }
+                : {
+                    section: 'panels',
+                    id: mount.panel ?? '',
+                    props: mount.subject === undefined ? {} : { subject: mount.subject },
+                  }
+            }
             pluginId={mount.pluginId}
             source={mount.source}
             title={`${mount.pluginId} ${mount.id}`}
@@ -112,6 +134,12 @@ Reflect.set(window, '__harness', {
   setAnswer: (name: Name, answer: (path: string) => { status: number; body: unknown }) => {
     answers[name] = answer;
   },
+  /** Asks plugin `pluginId` of daemon `name` to post-process `text`; a missing, slow or wrong answer reads as `null`. */
+  postProcess: async (name: Name, pluginId: string, decl: string, text: string, limitMs?: number) =>
+    (await bus.postProcess(name === 'A' ? 'daemon-a' : 'daemon-b', pluginId, decl, text, limitMs)) ?? null,
+  select: (name: Name, pluginId: string, decl: string, subject?: string) =>
+    bus.select(name === 'A' ? 'daemon-a' : 'daemon-b', pluginId, decl, subject),
+  hookAvailable: (name: Name, pluginId: string) => bus.available(name === 'A' ? 'daemon-a' : 'daemon-b', pluginId),
   mount: (options: MountOptions) => {
     current = [...current, options];
     setMounts?.(current);

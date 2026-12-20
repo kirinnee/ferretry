@@ -1,0 +1,215 @@
+import { afterEach, beforeAll, expect, test } from 'bun:test';
+import { HomeMachine } from '../../../src/hooks/home-machine.ts';
+import { PluginLayoutHost } from '../../../src/hooks/layout-host.tsx';
+import { MAX_OVERLAYS, OverlayLayer, overlaysOf } from '../../../src/hooks/overlay-layer.tsx';
+import type { LoadedPlugin } from '../../../src/loading/daemon-loader.ts';
+import type { Route } from '../../../src/router/routes.ts';
+import { ShellContext, type ShellModel } from '../../../src/shell/context.tsx';
+import { interact, mount, type Mounted, registerDom } from '../../support/dom.ts';
+import { entry, HASH_A, withClient } from '../loading/support.ts';
+
+beforeAll(registerDom);
+let view: Mounted | null = null;
+afterEach(async () => {
+  await view?.unmount();
+  view = null;
+});
+
+const overlay = (id: string, corner: string, width = 120, height = 80, order?: number) => ({
+  id,
+  corner,
+  width,
+  height,
+  ...(order === undefined ? {} : { order }),
+});
+const plugin = (id: string, hooks: object, over: Partial<LoadedPlugin> = {}): LoadedPlugin => ({
+  entry: entry(id, withClient(id, HASH_A)),
+  resolution: { kind: 'fetched', hash: HASH_A, code: 'x', from: 'daemon' },
+  described: { title: `${id} title`, panels: [], hooks } as never,
+  ...over,
+});
+
+const LAYOUT = {
+  id: 'wide',
+  tree: {
+    kind: 'split',
+    axis: 'row',
+    children: [
+      { node: { kind: 'view', plugin: 'board', view: 'main', surface: 'screen' } },
+      { node: { kind: 'view', plugin: 'notes', view: 'side', surface: 'panel' } },
+    ],
+  },
+  theme: { accent: '#336699' },
+};
+
+interface Rig {
+  readonly model: ShellModel;
+  readonly home: HomeMachine;
+  readonly set: (daemon: string, plugins: readonly LoadedPlugin[]) => void;
+}
+
+function rig(paired: readonly string[], byDaemon: Record<string, readonly LoadedPlugin[]> = {}): Rig {
+  const home = new HomeMachine(null, () => paired);
+  const plugins = { ...byDaemon };
+  let changes = 0;
+  const loading = {
+    subscribe: () => () => undefined,
+    version: () => changes,
+    plugins: (daemon: string) => plugins[daemon] ?? [],
+    wallOf: () => undefined,
+  };
+  const surfaces = [
+    { id: 'board', manifest: { ui: { screens: [{ id: 'main' }], panels: [] } } },
+    { id: 'notes', manifest: { ui: { screens: [], panels: [{ id: 'side' }] } } },
+  ];
+  const runtime = {
+    home,
+    loading,
+    surfaces,
+    uiHidden: () => false,
+    subscribe: () => () => undefined,
+    version: () => 0,
+  };
+  return {
+    home,
+    set: (daemon, list) => {
+      plugins[daemon] = list;
+      changes += 1;
+    },
+    model: { runtime } as never,
+  };
+}
+
+const text = (container: HTMLElement): string => container.textContent ?? '';
+
+test('overlays: sized inside the app bounds, in declared order, at most three, none from a hidden or failed plugin', () => {
+  const plugins = [
+    plugin('b', { overlays: [overlay('big', 'top-left', 9_000, 9_000, 2)] }),
+    plugin('a', { overlays: [overlay('one', 'bottom-right', 100, 60, 1), overlay('two', 'top-right')] }),
+    plugin('c', { overlays: [overlay('three', 'bottom-left'), overlay('four', 'bottom-left')] }),
+    plugin('hidden', { overlays: [overlay('h', 'top-left')] }),
+    plugin('broken', {}, { described: { failed: 'x' } }),
+    plugin('own', { overlays: [overlay('o', 'top-left')] }, { resolution: { kind: 'bundled', hash: HASH_A } }),
+  ];
+  const got = overlaysOf(plugins, id => id === 'hidden');
+  expect(got.map(item => `${item.plugin}.${item.decl.id}`)).toEqual(['a.two', 'c.four', 'c.three']);
+  expect(got).toHaveLength(MAX_OVERLAYS);
+  expect(overlaysOf([plugins[0] as LoadedPlugin], () => false)[0]).toMatchObject({ width: 480, height: 360 });
+});
+
+test('a machine that is not home cannot show an overlay; the home machine does, and switching machines changes nothing', async () => {
+  const s = rig(['a', 'b'], {
+    a: [plugin('notes', { overlays: [overlay('cat', 'bottom-right')] })],
+    b: [plugin('board', { overlays: [overlay('dog', 'top-left')] })],
+  });
+  view = await mount(
+    <ShellContext.Provider value={s.model}>
+      <OverlayLayer />
+    </ShellContext.Provider>,
+  );
+  // Two machines and none picked: nothing is drawn from either.
+  expect(view.container.querySelector('[data-plugin-overlays]')).toBeNull();
+  await interact(() => s.home.choose('a'));
+  expect(view.container.querySelector('[data-plugin-overlay="notes.cat"]')).not.toBeNull();
+  expect(view.container.querySelector('[data-plugin-overlay="board.dog"]')).toBeNull();
+  const box = view.container.querySelector('[data-plugin-overlay="notes.cat"]') as HTMLElement;
+  expect(box.getAttribute('data-corner')).toBe('bottom-right');
+  expect(box.style.bottom).toContain('safe-area-inset-bottom');
+  expect(box.style.right).toContain('safe-area-inset-right');
+  // The home machine stays home however the person moves between machines; a different pick moves it.
+  await interact(() => s.home.choose('b'));
+  expect(view.container.querySelector('[data-plugin-overlay="notes.cat"]')).toBeNull();
+  expect(view.container.querySelector('[data-plugin-overlay="board.dog"]')).not.toBeNull();
+  await interact(() => s.home.choose(undefined));
+  expect(view.container.querySelector('[data-plugin-overlays]')).toBeNull();
+});
+
+const screen = (daemon: string): Route => ({ kind: 'screen', daemon, screen: 'main', params: {} }) as never;
+const settings: Route = { kind: 'device-settings' } as never;
+const draw = (node: { plugin: string; view: string }, daemon: string) => (
+  <span data-leaf="">{`${node.plugin}.${node.view}@${daemon}`}</span>
+);
+
+function host(s: Rig, route: Route, daemon: string | undefined) {
+  return (
+    <ShellContext.Provider value={s.model}>
+      <PluginLayoutHost daemon={daemon} draw={draw} route={route}>
+        <p data-normal="">normal page</p>
+      </PluginLayoutHost>
+    </ShellContext.Provider>
+  );
+}
+
+test('the plugin layout is off by default, and Settings and other pages are never replaced', async () => {
+  const s = rig(['a'], { a: [plugin('notes', { layout: LAYOUT })] });
+  view = await mount(host(s, screen('a'), 'a'));
+  expect(text(view.container)).toBe('normal page');
+  await interact(() => s.home.setLayoutOn(true));
+  expect(view.container.querySelector('[data-plugin-layout]')).not.toBeNull();
+  await view.render(host(s, settings, 'a'));
+  expect(text(view.container)).toBe('normal page');
+  await view.render(host(s, screen('a'), undefined));
+  expect(text(view.container)).toBe('normal page');
+});
+
+test('on, the layout draws the views of the machine on screen, the plugin can be on another home, and colours stay in its area', async () => {
+  const s = rig(['a', 'b'], { a: [plugin('notes', { layout: LAYOUT })], b: [] });
+  s.home.choose('a');
+  s.home.setLayoutOn(true);
+  view = await mount(host(s, screen('b'), 'b'));
+  const leaves = [...view.container.querySelectorAll('[data-leaf]')].map(node => node.textContent);
+  expect(leaves).toEqual(['board.main@b', 'notes.side@b']);
+  const area = view.container.querySelector('[data-plugin-layout]') as HTMLElement;
+  expect(area.style.getPropertyValue('--accent')).toBe('#336699');
+  expect(text(view.container)).toContain('Layout from notes title');
+  expect(view.container.querySelector('[data-normal]')).toBeNull();
+  // Moving to the other machine on screen changes nothing about who may offer the layout.
+  await view.render(host(s, screen('a'), 'a'));
+  expect([...view.container.querySelectorAll('[data-leaf]')].map(node => node.textContent)).toEqual([
+    'board.main@a',
+    'notes.side@a',
+  ]);
+});
+
+test('a machine that is not home cannot offer a layout', async () => {
+  const s = rig(['a', 'b'], { a: [], b: [plugin('notes', { layout: LAYOUT })] });
+  s.home.choose('a');
+  s.home.setLayoutOn(true);
+  view = await mount(host(s, screen('b'), 'b'));
+  expect(view.container.querySelector('[data-plugin-layout]')).toBeNull();
+  expect(text(view.container)).toContain('offers no layout right now');
+  expect(view.container.querySelector('[data-normal]')).not.toBeNull();
+});
+
+test('no home machine, a layout naming a missing view, or a broken plugin falls back to the normal page with the reason', async () => {
+  const s = rig(['a', 'b'], { a: [plugin('notes', { layout: LAYOUT })] });
+  s.home.setLayoutOn(true);
+  view = await mount(host(s, screen('a'), 'a'));
+  expect(text(view.container)).toContain('Choose a home machine');
+  expect(view.container.querySelector('[data-normal]')).not.toBeNull();
+  await interact(() => s.home.choose('a'));
+  expect(view.container.querySelector('[data-plugin-layout]')).not.toBeNull();
+  const bad = { ...LAYOUT, tree: { kind: 'view', plugin: 'ghost', view: 'x', surface: 'screen' } };
+  s.set('a', [plugin('notes', { layout: bad })]);
+  await view.render(host(s, screen('a'), 'a'));
+  expect(text(view.container)).toContain('names a view this app lacks');
+  s.set('a', [plugin('notes', {}, { described: { failed: 'did not build' } })]);
+  await view.render(host(s, screen('a'), 'a'));
+  expect(text(view.container)).toContain('offers no layout right now');
+  expect(view.container.querySelector('[data-normal]')).not.toBeNull();
+});
+
+test('"Use normal layout" turns the switch off at once, from the bar and from every fallback line', async () => {
+  const s = rig(['a'], { a: [plugin('notes', { layout: LAYOUT })] });
+  s.home.setLayoutOn(true);
+  view = await mount(host(s, screen('a'), 'a'));
+  const mounted = view;
+  await interact(() => (mounted.container.querySelector('[data-use-normal-layout]') as HTMLButtonElement).click());
+  expect(s.home.layoutOn()).toBe(false);
+  expect(text(view.container)).toBe('normal page');
+  s.set('a', []);
+  s.home.setLayoutOn(true);
+  await view.render(host(s, screen('a'), 'a'));
+  await interact(() => (mounted.container.querySelector('[data-use-normal-layout]') as HTMLButtonElement).click());
+  expect(s.home.layoutOn()).toBe(false);
+});

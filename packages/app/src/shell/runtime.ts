@@ -65,12 +65,14 @@ import { bundledHashes, isSecurityPath, PluginListChanged, takenNames } from '..
 import { IndexedDbHalfStore } from '../loading/half-store.ts';
 import { LoadingHub } from '../loading/hub.ts';
 import { HookBus } from '../hooks/bus.ts';
+import { HomeMachine } from '../hooks/home-machine.ts';
 import { compiledAccess } from '../loading/compiled-access.ts';
 import { verifyPluginList } from '../loading/plugin-list.ts';
 import type { HalfBytesCache } from '../loading/resolver.ts';
 import { WebCryptoRelayCrypto } from '../session/webcrypto.ts';
 import { toHex } from '../loading/hex.ts';
 import type { RelayCrypto } from '../session/wire/crypto.ts';
+import type { KeyValueStore } from '../storage/records.ts';
 
 /**
  * THE SHELL'S RUNTIME: one generated client per paired daemon, started on first use; the halves built against it;
@@ -100,6 +102,8 @@ export interface ShellRuntimeOptions {
   readonly appBuild?: number;
   readonly surfaces: readonly SurfaceEntry[];
   readonly daemons: DaemonList;
+  /** Where this device keeps its home-machine choice; absent, it is kept in memory only. */
+  readonly homeStorage?: KeyValueStore | null;
   readonly connect: TransportFactory;
   /**
    * Access's passkey provision, read per connection (`passkey/passkey.ts`): its handler is what every daemon call
@@ -228,6 +232,8 @@ export class ShellRuntime {
   readonly loading: LoadingHub;
   /** The one place a plugin's P3 hooks (menus, post-processing, overlays) are asked, each with a time limit. */
   readonly hooks = new HookBus();
+  /** The one machine this device lets change the whole app (an overlay, a layout), and its plugin-layout switch. */
+  readonly home: HomeMachine;
 
   constructor(options: ShellRuntimeOptions) {
     this.#shape = options.shape ?? new ShapeMemory(options.daemons.store);
@@ -250,6 +256,9 @@ export class ShellRuntime {
     this.surfaces = options.surfaces;
     this.byId = indexSurfaces(options.surfaces);
     this.daemons = options.daemons;
+    this.home = new HomeMachine(options.homeStorage ?? null, () =>
+      options.daemons.snapshot().daemons.map(paired => paired.daemon),
+    );
     this.#connect = options.connect;
     this.#activation = options.personActing ?? browserActivation;
     this.#now = options.now ?? Date.now;

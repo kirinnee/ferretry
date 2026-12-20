@@ -16,6 +16,8 @@ import type { ReactNode } from 'react';
 export interface HalfHooks {
   readonly contextMenus?: Readonly<Record<string, (subject: string | undefined) => unknown>>;
   readonly postProcessing?: Readonly<Record<string, (text: string) => unknown>>;
+  /** The views a half draws as overlays, by the local id its manifest declared. */
+  readonly overlays?: Readonly<Record<string, View<Record<string, never>>>>;
 }
 
 /** The single framework narrowing, used for app-held halves and frame-held halves alike. */
@@ -50,6 +52,7 @@ function narrowHooks(value: object): HalfHooks {
   return {
     contextMenus: record(given.contextMenus) as NonNullable<HalfHooks['contextMenus']>,
     postProcessing: record(given.postProcessing) as NonNullable<HalfHooks['postProcessing']>,
+    overlays: record(given.overlays) as NonNullable<HalfHooks['overlays']>,
   };
 }
 

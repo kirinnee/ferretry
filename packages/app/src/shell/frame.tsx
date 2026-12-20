@@ -1,3 +1,4 @@
+import { PluginLayoutHost } from '../hooks/layout-host.tsx';
 import { BackgroundViews } from './background.tsx';
 import { DeviceViews } from './device-views.tsx';
 import { PhoneTitleBar } from './phone-title-bar.tsx';
@@ -201,7 +202,9 @@ export function Frame() {
                 {chat ? <ChatMenu /> : null}
                 <PageScrollRegion entryKey={entryKey} memory={scroll}>
                   {stop === undefined ? (
-                    <Main route={route} navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
+                    <PluginLayoutHost route={route} daemon={daemon}>
+                      <Main route={route} navDaemon={daemon ?? runtime.daemons.snapshot().selected ?? undefined} />
+                    </PluginLayoutHost>
                   ) : (
                     <MachineStopPage daemon={daemon} facts={stop} />
                   )}

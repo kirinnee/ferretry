@@ -116,9 +116,10 @@ describe('the P3 hook suppliers of a half', () => {
       postProcessing: { tidy, bad: 'not a function' },
       contextMenus: { open },
       overlays: { cat: open },
+      layouts: { x: open },
     });
     if (built.kind !== 'built') throw new Error('half did not build');
-    expect(built.hooks).toEqual({ postProcessing: { tidy }, contextMenus: { open } });
+    expect(built.hooks).toEqual({ postProcessing: { tidy }, contextMenus: { open }, overlays: { cat: open } });
   });
 
   test('a half with no hooks has none, and sections that are not objects supply none', () => {
@@ -129,6 +130,6 @@ describe('the P3 hook suppliers of a half', () => {
     }
     const odd = build({ postProcessing: 'x', contextMenus: null });
     if (odd.kind !== 'built') throw new Error('half did not build');
-    expect(odd.hooks).toEqual({ postProcessing: {}, contextMenus: {} });
+    expect(odd.hooks).toEqual({ postProcessing: {}, contextMenus: {}, overlays: {} });
   });
 });

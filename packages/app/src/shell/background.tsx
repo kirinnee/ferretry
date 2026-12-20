@@ -1,5 +1,6 @@
 import { Suspense, useMemo } from 'react';
 import type { RegisteredBackgroundView } from '../connect/provides.ts';
+import { OverlayLayer } from '../hooks/overlay-layer.tsx';
 import { DescribeHosts } from '../loading/panels.tsx';
 import { useRuntimeVersion, useShell } from './context.tsx';
 import { PasskeyBar } from './passkey-bar.tsx';
@@ -48,6 +49,8 @@ export function BackgroundViews() {
       ))}
       {/* The hidden frames that read what a plugin FETCHED from a daemon offers (`loading/panels.tsx`). */}
       <DescribeHosts bus={runtime.hooks} daemons={daemons.map(paired => paired.daemon)} hub={runtime.loading} />
+      {/* What the person's HOME machine added to the whole app: its overlays, in corner boxes the app places. */}
+      <OverlayLayer />
       {/* A background read the machine on screen refused for a passkey nobody asked for: one press for it (A555 r7). */}
       <PasskeyBar />
     </>
