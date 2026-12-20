@@ -878,8 +878,9 @@ describe('a lead that never reads its notice', () => {
     // Arrange
     const { h } = await told('unread');
     const record = Object.values(h.stored())[0] as NonNullable<ReturnType<typeof h.stored>[string]>;
+    const [key] = Object.keys(h.stored());
     await h.ports.memory.write({
-      [Object.keys(h.stored())[0] ?? '']: { ...record, payload: { ...(record.payload as object), why: 'cut short' } },
+      [key ?? '']: { ...record, payload: { ...(record.payload as object), why: 'cut short' } } as never,
     });
 
     // Act

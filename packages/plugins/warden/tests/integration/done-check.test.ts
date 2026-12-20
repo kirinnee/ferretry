@@ -53,7 +53,7 @@ function world(options: Options = {}) {
   ferrets.add(summary(IDLE_SINCE));
   // The runner handle Ferrets' conditional stop is judged on (attach makes the ferret working: it is idle again at once).
   const attach = async (): Promise<void> => {
-    await ferrets.attach(ferretId('f1'), ferrets.launchOf(ferretId('f1')) as never, 'agent' as never);
+    await ferrets.attach(ferretId('f1'), ferrets.launchOf(ferretId('f1')) as never);
     ferrets.setState(ferretId('f1'), 'idle');
   };
   ferrets.setPrompt(ferretId('f1'), { turnState: 'your-turn' });
