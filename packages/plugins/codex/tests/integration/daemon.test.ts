@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { ferret, owner, testHost } from '@ferretry/kernel/testing';
+import type { Instant } from '@ferretry/std';
 import { ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { CODEX_LAUNCH_SETTINGS, CodexPort } from '../../contract/index.ts';
 import daemon from '../../daemon/index.ts';
@@ -33,7 +34,7 @@ describe('codex daemon half', () => {
       expect(read).toBeDefined();
       const id = ferretId('f1');
       expect(await read?.(id)).toBeUndefined();
-      const launchedAt = '2026-12-20T10:30:00.000Z';
+      const launchedAt = '2026-12-20T10:30:00.000Z' as Instant;
       for (const [channel, at] of [
         ['typed', launchedAt],
         ['protocol', launchedAt],
