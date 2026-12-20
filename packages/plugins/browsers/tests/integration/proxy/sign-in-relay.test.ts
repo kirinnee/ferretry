@@ -391,6 +391,31 @@ describe('ProxySignInRelay', () => {
     should(reply).containEql('could not be reached');
   });
 
+  it('preserves an origin 407 through SOCKS instead of retrying directly', async () => {
+    // Arrange: SOCKS has already authenticated; the HTTP response belongs to the target.
+    let requests = 0;
+    const destination = await listen(
+      createServer(socket =>
+        socket.once('data', () => {
+          requests++;
+          socket.end('HTTP/1.1 407 Origin Response\r\nContent-Length: 0\r\n\r\n');
+        }),
+      ),
+    );
+    const started = await ProxySignInRelay.start(
+      { scheme: 'socks5', host: '127.0.0.1', port: await socksProxy(destination) },
+      { username: 'user', password: 'pass' },
+      undefined,
+      { holder: noHolder, onDown: 'direct' },
+    );
+    relays.push(started);
+    // Act
+    const response = await exchange(started.port, `GET http://127.0.0.1:${destination}/ HTTP/1.1\r\n\r\n`, undefined);
+    // Assert
+    should(response).containEql('407 Origin Response');
+    should(requests).equal(1);
+  });
+
   it('should forward a plain request through a SOCKS5 proxy', async () => {
     const destination = await listen(
       createServer(socket =>

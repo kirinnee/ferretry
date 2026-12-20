@@ -238,7 +238,7 @@ export class ProxySignInRelay {
           continue;
         }
         socket.setTimeout(0);
-        if (result.code !== 407 && result.code !== 0 && result.code !== 101) {
+        if (result.code !== 0 && result.code !== 101 && (result.code !== 407 || this.upstream.scheme === 'socks5')) {
           replay = undefined;
           client.write(response.release());
           socket.pipe(client);

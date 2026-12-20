@@ -21,6 +21,10 @@ export function secretMemoryRefusal(
         : {}),
     });
     try {
+      // Pin this ABI explicitly: Bun loses the argument tuple for a conditionally loaded symbol.
+      const prctl = library.symbols.prctl as
+        | ((option: number, a: bigint, b: bigint, c: bigint, d: bigint) => number)
+        | undefined;
       const limits = new BigUint64Array(2);
       if (
         library.symbols.setrlimit(host.resource, ptr(limits)) !== 0 ||
@@ -29,10 +33,7 @@ export function secretMemoryRefusal(
         limits[1] !== 0n
       )
         throw new Error('core limits');
-      if (
-        host.platform === 'linux' &&
-        (library.symbols.prctl?.(4, 0n, 0n, 0n, 0n) !== 0 || library.symbols.prctl?.(3, 0n, 0n, 0n, 0n) !== 0)
-      )
+      if (host.platform === 'linux' && (prctl?.(4, 0n, 0n, 0n, 0n) !== 0 || prctl?.(3, 0n, 0n, 0n, 0n) !== 0))
         throw new Error('dumpability');
       return undefined;
     } finally {
