@@ -1,7 +1,8 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import type { AsksApiV2 } from '@ferretry/core-asks/contract/v2';
-import { ferretLastWords, ferretRequestCoachPorts } from '../../daemon/request-coach.ts';
+import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
+import { ferretLastWords, ferretRequestCoachPorts, sayNowOrTakeBack } from '../../daemon/request-coach.ts';
 
 /** The coach's reads over Conversation and Asks: its last words are the newest thing said or done, and only a ferret's own message counts. */
 
@@ -60,6 +61,59 @@ describe('ferretLastWords', () => {
   });
 });
 
+describe('sayNowOrTakeBack', () => {
+  const cancels: string[] = [];
+  const stand = (cancelled: () => Promise<unknown>) =>
+    ({
+      cancelQueued: async (ferret: string, message: string) => {
+        cancels.push(`${ferret}:${message}`);
+        return await cancelled();
+      },
+    }) as unknown as Pick<ConversationApi, 'cancelQueued'>;
+  const yes = stand(async () => ({ ok: true }));
+
+  it('should say sent, and cancel nothing, for a word that was typed or that has no record', async () => {
+    should(await sayNowOrTakeBack(async () => ({ delivered: true, sendId: 's1' }), yes, 'ryu', 'hi')).equal('sent');
+    should(await sayNowOrTakeBack(async () => ({ delivered: false }), yes, 'ryu', 'hi')).equal('sent');
+    should(cancels).eql([]);
+  });
+
+  it('should take back a word that waits in the queue', async () => {
+    should(await sayNowOrTakeBack(async () => ({ delivered: false, sendId: 's2' }), yes, 'ryu', 'hi')).equal(
+      'withdrawn',
+    );
+    should(cancels).eql(['ryu:s2']);
+  });
+
+  it('should say nothing when what became of a word could not be told', async () => {
+    let failure: unknown;
+    await sayNowOrTakeBack(undefined, yes, 'ryu', 'hi').catch((error: unknown) => {
+      failure = error;
+    });
+    should(failure).be.an.Error();
+  });
+
+  it('should count a word that can no longer be taken back as sent', async () => {
+    const say = async () => ({ delivered: false, sendId: 's3' });
+    should(
+      await sayNowOrTakeBack(
+        say,
+        stand(async () => ({ ok: false })),
+        'ryu',
+        'hi',
+      ),
+    ).equal('sent');
+    should(
+      await sayNowOrTakeBack(
+        say,
+        stand(async () => Promise.reject(new Error('down'))),
+        'ryu',
+        'hi',
+      ),
+    ).equal('sent');
+  });
+});
+
 describe('ferretRequestCoachPorts', () => {
   it('should read a ferret’s open Requests from Asks, and pass the rest through', async () => {
     const asks = {
@@ -78,6 +132,7 @@ describe('ferretRequestCoachPorts', () => {
         ownerHold: async () => 'held',
         nudge: async (id, message) => {
           sent.push(`${id}:${message}`);
+          return 'sent';
         },
       },
       { memory: { read: async () => ({}), write: async () => undefined }, record: () => undefined, nowMs: () => 1 },

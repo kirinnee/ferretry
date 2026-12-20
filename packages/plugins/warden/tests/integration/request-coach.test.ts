@@ -139,6 +139,16 @@ describe('request coaching, through the real Warden', () => {
     w.stop();
   });
 
+  it('should leave nothing waiting in the queue when the word cannot be typed at once, and not try every look', async () => {
+    const w = world();
+    // Mailbox sees a turn running, so it queues what it is handed
+    w.conversation.setTurn(ferretId('f1'), 'turn-1');
+    await w.look(5);
+    const { messages } = await w.conversation.queue(ferretId('f1'));
+    should(messages.map(message => message.state)).eql(['cancelled']);
+    w.stop();
+  });
+
   it('should leave a ferret that ended on a statement alone', async () => {
     const w = world({ text: 'All done. The PR is merged.' });
     await w.look(3);

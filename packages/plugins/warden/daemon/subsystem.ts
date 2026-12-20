@@ -54,7 +54,7 @@ import { maskedSummary } from './lib/masked-summary.ts';
 import { onceFiled } from './lib/filed-reports.ts';
 import { maskedRedactor } from './lib/masked-redactor.ts';
 import { createWardenRemedies } from './remedies.ts';
-import { ferretRequestCoachPorts } from './request-coach.ts';
+import { ferretRequestCoachPorts, sayNowOrTakeBack } from './request-coach.ts';
 import { ferretsWardenSpawner } from './spawner.ts';
 import { conversationStuckInbox, conversationStuckInput } from './stuck-ports.ts';
 import { agendaDialogNotices } from './dialogs.ts';
@@ -851,7 +851,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
           return current.enabled && current.mayActAlone.nudge;
         },
         ownerHold: ladderHeld,
-        nudge: async (sessionId, message) => await remedies.nudge(sessionId, message),
+        nudge: async (sessionId, message) =>
+          await sayNowOrTakeBack(remedies.nudgeReceipt, conversation, sessionId, message),
       },
       {
         memory: new StateMachineMembers(kernel.state, REQUEST_COACH_REF),

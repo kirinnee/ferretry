@@ -11,7 +11,8 @@
  *   5. the turn is CLAIMED in the memory (a write that fails sends nothing);
  *   6. everything that may have moved while the claim was written is read again, the hold LAST: the ferret is at the same ended turn, the
  *      Warden may still speak (its setting, a machine that is not overloaded), nobody sat down at the ferret. Only then is the word typed. A
- *      ferret that may not be spoken to just now gives its claim back, so the same turn is looked at again later.
+ *      ferret that may not be spoken to just now gives its claim back, so the same turn is looked at again later;
+ *   7. a word that could not be typed at once is TAKEN BACK from the queue: one that waited would arrive at another turn, or at a person.
  *
  * A turn judged "not a question" is remembered too, so a quiet ferret costs one transcript read per turn and not one per look.
  * A send that threw is remembered as `failed` (one try per turn), never retried in a loop.
@@ -44,8 +45,11 @@ export interface RequestCoachPorts {
   lastWords(sessionId: string): Promise<CoachLastWords | undefined>;
   /** Why the ferret must not be spoken to right now (someone holds it), or `undefined`. Total: a check that cannot be made is a reason. */
   ownerHold(sessionId: string): Promise<string | undefined>;
-  /** Type the word into the ferret. Throws when it did not go. */
-  nudge(sessionId: string, message: string): Promise<void>;
+  /**
+   * Type the word into the ferret now. `withdrawn`: it had to wait in the queue, and was taken back before it was typed. Throws when it
+   * did not go.
+   */
+  nudge(sessionId: string, message: string): Promise<'sent' | 'withdrawn'>;
   memory: MachineMembersStore;
   record(type: string, data: Readonly<Record<string, unknown>>): void;
   nowMs(): number;
@@ -58,9 +62,15 @@ export interface CoachLook {
   readonly failed: readonly string[];
 }
 
+/** How long a ferret whose word had to be taken back is left alone, so a pane that cannot be typed at is not tried every look. */
+export const COACH_WITHDRAWN_PAUSE_MS = 5 * 60_000;
+
 const EMPTY: CoachLook = { coached: [], checked: [], failed: [] };
 
 export class WardenRequestCoach {
+  /** Ferret → when a word to it was last taken back. Memory only: after a restart it is simply tried again. */
+  private readonly withdrawnAt = new Map<string, number>();
+
   constructor(private readonly ports: RequestCoachPorts) {}
 
   async look(): Promise<CoachLook> {
@@ -72,6 +82,7 @@ export class WardenRequestCoach {
     const memory: Record<string, readonly string[]> = {};
     // A ferret that is gone from the fleet is forgotten; one still there keeps its judged turn.
     for (const [id, value] of Object.entries(held)) if (byId.has(id)) memory[id] = value;
+    for (const id of this.withdrawnAt.keys()) if (!byId.has(id)) this.withdrawnAt.delete(id);
     let changed = Object.keys(memory).length !== Object.keys(held).length;
     const coached: string[] = [];
     const checked: string[] = [];
@@ -95,6 +106,7 @@ export class WardenRequestCoach {
       const id = session.config.id;
       const verdict = coachCandidate(session, byId, memory as CoachMemory, ports.nowMs());
       if (verdict.kind === 'skip') continue;
+      if (ports.nowMs() - (this.withdrawnAt.get(id) ?? Number.NEGATIVE_INFINITY) < COACH_WITHDRAWN_PAUSE_MS) continue;
       // A look can take a while: an owner who switched it off, or a machine that filled up, ends it here.
       if (!(await ports.allowed())) break;
       const turnKey = verdict.turnKey;
@@ -131,6 +143,14 @@ export class WardenRequestCoach {
         delete memory[id];
         continue;
       }
+      /** Nothing was typed, so the claim is given back. If that cannot be written it stands, and the ferret is left quiet. */
+      const giveBack = async (reason: string): Promise<void> => {
+        ports.record('fleet.warden_request_coach_held', { sessionId: id, reason });
+        if (earlier === undefined) delete memory[id];
+        else memory[id] = earlier;
+        changed = true;
+        await persist();
+      };
       const now = await this.mayStill(id, turnKey);
       if (now === 'turn_over') {
         // It stopped, or began another turn: this question is past, and a stop stays stopped.
@@ -140,16 +160,15 @@ export class WardenRequestCoach {
         continue;
       }
       if (now === 'not_now') {
-        // Nothing was sent, so the claim is given back. If that cannot be written it stands, and the ferret is left quiet.
-        ports.record('fleet.warden_request_coach_held', { sessionId: id, reason: 'it may not be spoken to just now' });
-        if (earlier === undefined) delete memory[id];
-        else memory[id] = earlier;
-        changed = true;
-        await persist();
+        await giveBack('it may not be spoken to just now');
         continue;
       }
       try {
-        await ports.nudge(id, coachMessage());
+        if ((await ports.nudge(id, coachMessage())) === 'withdrawn') {
+          this.withdrawnAt.set(id, ports.nowMs());
+          await giveBack('it could not be typed at once');
+          continue;
+        }
         remember(id, turnKey, 'coached');
         coached.push(id);
       } catch (error) {

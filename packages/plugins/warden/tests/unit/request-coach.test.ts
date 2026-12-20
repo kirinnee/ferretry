@@ -1,6 +1,7 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
 import {
+  COACH_WITHDRAWN_PAUSE_MS,
   type CoachLastWords,
   type RequestCoachPorts,
   REQUEST_COACH_REF,
@@ -27,6 +28,9 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     hold: undefined as string | undefined,
     unreadable: undefined as 'open' | 'words' | 'hold' | 'fleet' | undefined,
     refuseSend: false,
+    /** The word had to wait in the queue and was taken back. */
+    withdraw: false,
+    now: NOW,
     /** Called right after a memory write lands: the world moves on while a claim is written. */
     afterWrite: undefined as (() => void) | undefined,
     refuseWrite: false,
@@ -56,7 +60,12 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     },
     nudge: async (id, message) => {
       if (world.refuseSend) throw new Error('refused');
+      if (world.withdraw) {
+        world.events.push('withdrawn');
+        return 'withdrawn';
+      }
       world.sent.push({ id, message });
+      return 'sent';
     },
     memory: {
       read: async () => world.memory,
@@ -73,7 +82,7 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     record: type => {
       world.events.push(type);
     },
-    nowMs: () => NOW,
+    nowMs: () => world.now,
   };
   return { world, coach: new WardenRequestCoach(ports) };
 }
@@ -295,6 +304,32 @@ describe('the request coach', () => {
       await coach.look();
       should(world.sent).have.length(1);
     });
+
+  it('should give the claim back for a word that was taken back, wait five minutes, and then tell the ferret once', async () => {
+    const { world, coach } = stand();
+    world.withdraw = true;
+    should(await coach.look()).eql({ coached: [], checked: [], failed: [] });
+    should(world.memory).eql({});
+    world.withdraw = false;
+    world.now = NOW + COACH_WITHDRAWN_PAUSE_MS - 1;
+    await coach.look();
+    should(world.sent).have.length(0);
+    world.now = NOW + COACH_WITHDRAWN_PAUSE_MS;
+    should((await coach.look()).coached).eql(['ryu']);
+    await coach.look();
+    should(world.sent).have.length(1);
+  });
+
+  it('should forget the wait of a ferret that is gone', async () => {
+    const { world, coach } = stand();
+    world.withdraw = true;
+    await coach.look();
+    world.withdraw = false;
+    world.fleet = [];
+    await coach.look();
+    world.fleet = [idle()];
+    should((await coach.look()).coached).eql(['ryu']);
+  });
 
   it('should stay quiet about the turn when the claim cannot be given back', async () => {
     const { world, coach } = stand();
