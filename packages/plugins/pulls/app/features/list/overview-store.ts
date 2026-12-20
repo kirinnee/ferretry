@@ -106,10 +106,14 @@ export class OverviewStore {
         (cause: unknown) => {
           if (mine.signal.aborted) return;
           const previous = this.#reading;
+          // A refusal is not a failed refresh: the daemon no longer lets this device read it, so the rows it last drew are
+          // dropped (never kept as "stale"), after a good read as much as on the first.
           this.#set(
-            previous.status === 'ready'
-              ? { ...previous, stale: reasonOf(cause) }
-              : { status: 'failed', message: reasonOf(cause), ...(isRefused(cause) ? { refused: true as const } : {}) },
+            isRefused(cause)
+              ? { status: 'failed', message: reasonOf(cause), refused: true as const }
+              : previous.status === 'ready'
+                ? { ...previous, stale: reasonOf(cause) }
+                : { status: 'failed', message: reasonOf(cause) },
           );
           timer = setTimeout(read, REFRESH_MS);
         },

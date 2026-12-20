@@ -84,14 +84,14 @@ describe('Go to file', () => {
     expect(calls).toEqual([]);
   });
 
-  it('rests as one “Go to file” entry on a project’s page, which opens that project', () => {
+  it('rests as one “Go to file” entry on a project’s page, which opens its Files tab', () => {
     const { source, navigated } = harness(HERE);
     const [entry, ...rest] = entriesOf(source.list('', {}));
     expect(rest).toEqual([]);
     expect(entry?.label).toBe('Go to file');
     expect(entry?.resting).toBe(true);
     entry?.run();
-    expect(navigated).toEqual([HERE]);
+    expect(navigated).toEqual([`${HERE}?tab=files`]);
   });
 
   it('while typing says it is searching, then lists the daemon’s matches under Files', async () => {

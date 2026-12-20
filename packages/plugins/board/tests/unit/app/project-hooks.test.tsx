@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import { ScreenHrefProvider } from '@ferretry/app';
-import { interact, type Mounted, mount } from '@ferretry/app/testing';
+import { interact, type Mounted, mount, WithAppHooks } from '@ferretry/app/testing';
+import { useCallback, useState } from 'react';
+import { AsksChangedV2 } from '@ferretry/core-asks/contract/v2';
+import { BoardChanged, type ProjectNeeds } from '../../../contract/index.ts';
 import { DaemonBoardStore } from '../../../app/lib/board-store.ts';
-import { projectHooks } from '../../../app/views/project-hooks.tsx';
+import { NEEDS_DEBOUNCE_MS, projectHooks } from '../../../app/views/project-hooks.tsx';
 import type { BoardRuntime } from '../../../app/views/runtime.ts';
 import {
-  agendaOf,
   boardAnswer,
   boardTask,
   fakeEnvironment,
@@ -22,50 +24,69 @@ afterEach(async () => {
   view = null;
 });
 
-interface Served {
-  /** Each ferret's agenda (by ferret id), or an error to throw. */
-  readonly agendas?: Readonly<Record<string, unknown>>;
-  readonly roster?: unknown;
+/** A scripted daemon: the answers to the one needs read (in order, the last repeating), and the events it can send. */
+interface Daemon {
+  readonly calls: { route: string; params?: unknown }[];
+  readonly emit: (event: unknown) => void;
 }
 
-const runtimeWith = (tasks: ReturnType<typeof boardTask>[], served: Served = {}): BoardRuntime => {
+const needs = (over: Partial<ProjectNeeds> = {}): ProjectNeeds => ({
+  projectId: PROJECT as never,
+  tasks: 0,
+  asks: 0,
+  asksLeftOut: false,
+  goesTo: { kind: 'tasks' },
+  ...over,
+});
+
+const runtimeWith = (answers: readonly unknown[]): { runtime: BoardRuntime; daemon: Daemon } => {
   const port = fakePort({
-    ...servedBoard(async () => boardAnswer(tasks, { projectId: PROJECT, laneSet: laneSetFor() })),
+    ...servedBoard(async () => boardAnswer([boardTask('F1')], { projectId: PROJECT, laneSet: laneSetFor() })),
     projects: async () => [{ id: PROJECT, name: 'ferretry', path: null, laneSet: laneSetFor() }],
   });
-  const answer = (value: unknown): unknown => {
-    if (value instanceof Error) throw value;
-    return value;
-  };
-  return {
+  const calls: Daemon['calls'] = [];
+  const listeners = new Map<unknown, Set<(event: unknown) => void>>();
+  let at = 0;
+  const runtime: BoardRuntime = {
     client: {
-      call: (async (route: string, init?: { params?: { ferretId?: string } }) => {
-        if (route === 'GET /v1/ferrets/:ferretId/agenda')
-          return answer(served.agendas?.[init?.params?.ferretId ?? ''] ?? agendaOf());
-        if (route === 'GET /v1/ferrets') return answer(served.roster ?? []);
-        return null;
+      call: (async (route: string, init?: { params?: unknown }) => {
+        calls.push({ route, params: init?.params });
+        if (route !== 'GET /v1/board/projects/:projectId/needs') throw new Error(`unexpected ${route}`);
+        const answer = answers[Math.min(at, answers.length - 1)];
+        at += 1;
+        if (answer instanceof Error) throw answer;
+        return answer;
+      }) as never,
+      subscribe: ((event: unknown, handler: (event: unknown) => void) => {
+        const set = listeners.get(event) ?? new Set();
+        set.add(handler);
+        listeners.set(event, set);
+        return () => set.delete(handler);
       }) as never,
     },
     store: new DaemonBoardStore(port, fakeEnvironment()),
     ferrets: async () => [{ id: 'ferret-1', name: 'hayden' }],
   };
+  const emit = (event: unknown): void => {
+    for (const handler of listeners.get(event) ?? []) handler({});
+  };
+  return { runtime, daemon: { calls, emit } };
 };
-
-const waiting = (id: string, extra: Record<string, unknown> = {}) => boardTask(id, { laneId: 'tested', ...extra });
 
 const href = (_daemon: string, plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) =>
   `/d/box/${plugin}/${screen}${params.ask === undefined ? '' : `/${params.ferret}/${params.ask}`}`;
 
-const asking = (...ids: string[]) => ({ 'ferret-1': agendaOf(...ids.map(id => ({ id }))) });
-const OWN_ROSTER = [
-  { id: 'ferret-1', projectId: PROJECT },
-  { id: 'ferret-2', projectId: 'elsewhere' },
-];
+const pause = async (ms: number): Promise<void> => {
+  await interact(async () => {
+    await new Promise(done => setTimeout(done, ms));
+  });
+};
 
 describe('what Board gives a project’s page: what waits on the owner', () => {
-  const reportsOf = async (tasks: ReturnType<typeof boardTask>[], served: Served = {}): Promise<unknown[]> => {
+  const run = async (answers: readonly unknown[]) => {
     const seen: unknown[] = [];
-    const { source: Source } = projectHooks(runtimeWith(tasks, served)).needsAsks;
+    const { runtime, daemon } = runtimeWith(answers);
+    const { source: Source } = projectHooks(runtime).needsAsks;
     view = await mount(
       <ScreenHrefProvider href={href}>
         <Source daemon="box" project={PROJECT} report={need => seen.push(need)} />
@@ -73,57 +94,117 @@ describe('what Board gives a project’s page: what waits on the owner', () => {
     );
     await interact(() => flush());
     await interact(() => flush());
-    return seen;
+    return { seen, daemon };
   };
 
-  test('starts as loading, then says ready and zero when no task waits and no ask does', async () => {
-    const seen = await reportsOf([boardTask('F1')]);
+  test('asks the daemon once for the whole count, and reads no roster and no agenda', async () => {
+    const { seen, daemon } = await run([needs()]);
+    expect(daemon.calls.map(call => call.route)).toEqual(['GET /v1/board/projects/:projectId/needs']);
+    expect(daemon.calls[0]?.params).toEqual({ projectId: PROJECT });
     expect(seen[0]).toEqual({ state: 'loading' });
-    expect(seen.at(-1)).toMatchObject({ state: 'ready', need: { count: 0 } });
+    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 0, to: `/d/box/board/${PROJECT}` } });
   });
 
-  test('counts a task waiting to be tested, and a tap opens that task when it is the only one', async () => {
-    const seen = await reportsOf([waiting('F1'), boardTask('F2')]);
-    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/task/F1' } });
-  });
-
-  test('sends a tap to the project’s board, at that lane, when several wait', async () => {
-    const seen = await reportsOf([waiting('F1'), waiting('F2')]);
-    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 2, to: `/d/box/board/${PROJECT}?lane=tested` } });
-  });
-
-  test('counts an open owner ask of this project’s ferrets, and a tap opens that ask', async () => {
-    const seen = await reportsOf([boardTask('F1')], { agendas: asking('A1'), roster: OWN_ROSTER });
-    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/agenda/agenda-ask/ferret-1/A1' } });
-  });
-
-  test('leaves out an ask of another project’s ferret, and counts an ask a waiting task stands for once', async () => {
-    const standing = waiting('F1', { openAsks: [{ ferret: 'ferret-1', id: 'A1' }] });
-    const seen = await reportsOf([standing], {
-      agendas: { ...asking('A1'), 'ferret-2': agendaOf({ id: 'A2' }) },
-      roster: OWN_ROSTER,
-    });
-    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/task/F1' } });
-  });
-
-  test('opens the Agenda when several things wait and one is an ask', async () => {
-    const seen = await reportsOf([waiting('F1')], { agendas: asking('A1'), roster: OWN_ROSTER });
-    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 2, to: '/d/box/agenda/agenda' } });
-  });
-
-  test('says failed, never zero, when the asks could not be read; keeps counting the tasks as off when refused', async () => {
-    const broken = await reportsOf([waiting('F1')], { roster: new Error('unreachable') });
-    expect(broken.at(-1)).toEqual({ state: 'failed' });
+  test('shows the daemon’s count of tasks and asks together, and a tap opens the single task', async () => {
+    const task = await run([needs({ tasks: 1, goesTo: { kind: 'task', id: 'F1' as never } })]);
+    expect(task.seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/task/F1' } });
     await view?.unmount();
-    const refused = await reportsOf([waiting('F1')], { roster: Object.assign(new Error('no'), { status: 403 }) });
-    expect(refused.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/task/F1' } });
+    const both = await run([needs({ tasks: 120, asks: 3, goesTo: { kind: 'asks' } })]);
+    expect(both.seen.at(-1)).toEqual({ state: 'ready', need: { count: 123, to: '/d/box/agenda/agenda' } });
+  });
+
+  test('opens the single ask, or the project’s board at the lane that holds the waiting tasks', async () => {
+    const ask = await run([needs({ asks: 1, goesTo: { kind: 'ask', ferret: 'ferret-1', id: 'A1' as never } })]);
+    expect(ask.seen.at(-1)).toEqual({ state: 'ready', need: { count: 1, to: '/d/box/agenda/agenda-ask/ferret-1/A1' } });
+    await view?.unmount();
+    const lane = await run([needs({ tasks: 2, goesTo: { kind: 'tasks', lane: 'tested' as never } })]);
+    expect(lane.seen.at(-1)).toEqual({ state: 'ready', need: { count: 2, to: `/d/box/board/${PROJECT}?lane=tested` } });
+  });
+
+  test('says nothing new when the daemon is asked again and answers the same (plain values, no loop)', async () => {
+    const { seen, daemon } = await run([needs({ tasks: 2, goesTo: { kind: 'tasks' } })]);
+    const before = seen.length;
+    daemon.emit(BoardChanged);
+    await pause(NEEDS_DEBOUNCE_MS + 150);
+    expect(daemon.calls).toHaveLength(2);
+    // The same value again: what was reported is by value the same reading.
+    expect(seen.slice(before).every(each => JSON.stringify(each) === JSON.stringify(seen.at(-1)))).toBe(true);
+  });
+
+  test('reads again once for a burst of board and ask changes, then shows the new count', async () => {
+    const { seen, daemon } = await run([needs({ tasks: 1 }), needs({ tasks: 4 })]);
+    daemon.emit(BoardChanged);
+    daemon.emit(AsksChangedV2);
+    daemon.emit(BoardChanged);
+    await pause(NEEDS_DEBOUNCE_MS + 150);
+    expect(daemon.calls).toHaveLength(2);
+    expect(seen.at(-1)).toMatchObject({ state: 'ready', need: { count: 4 } });
+  });
+
+  test('says failed beside the last count when a read fails, and never zero', async () => {
+    const first = await run([new Error('unreachable')]);
+    expect(first.seen.at(-1)).toEqual({ state: 'failed' });
+    await view?.unmount();
+    const after = await run([needs({ tasks: 3 }), new Error('unreachable')]);
+    after.daemon.emit(BoardChanged);
+    await pause(NEEDS_DEBOUNCE_MS + 150);
+    expect(after.seen.at(-1)).toEqual({ state: 'failed', last: { count: 3, to: `/d/box/board/${PROJECT}` } });
+  });
+
+  test('a refusal hides the source and forgets what it knew, first read or after good ones', async () => {
+    const refusal = Object.assign(new Error('no'), { status: 403 });
+    const first = await run([refusal]);
+    expect(first.seen.at(-1)).toEqual({ state: 'hidden' });
+    await view?.unmount();
+    const after = await run([needs({ tasks: 3 }), refusal]);
+    expect(after.seen.at(-1)).toMatchObject({ state: 'ready' });
+    after.daemon.emit(AsksChangedV2);
+    await pause(NEEDS_DEBOUNCE_MS + 150);
+    expect(after.seen.at(-1)).toEqual({ state: 'hidden' });
+    // A refresh that fails later does not bring the old count back.
+    expect(JSON.stringify(after.seen.slice(-1))).not.toContain('last');
+  });
+
+  test('settles under a real shell, whose address function is new on every draw, with a parent that keeps every report as state', async () => {
+    // `WithAppHooks` is a shell: `useScreenHref` answers a NEW function on every draw there, as in the app. The strip keeps each
+    // report as state, so a source that reported on every draw would draw its parent, which would draw the source, forever.
+    const { runtime } = runtimeWith([needs({ tasks: 2, goesTo: { kind: 'tasks' } })]);
+    const { source: Source } = projectHooks(runtime).needsAsks;
+    let reports = 0;
+    let draws = 0;
+    function Parent() {
+      const [, keep] = useState<unknown>(null);
+      // Stable, as the strip's own report is (a `useCallback`): the loop under test is the source's, not the parent's.
+      const report = useCallback((need: unknown) => {
+        reports += 1;
+        keep({ need });
+      }, []);
+      draws += 1;
+      return <Source daemon="box" project={PROJECT} report={report} />;
+    }
+    view = await mount(
+      <WithAppHooks provided={{}}>
+        <Parent />
+      </WithAppHooks>,
+    );
+    await interact(() => flush());
+    await interact(() => flush());
+    await pause(150);
+    // loading, then ready: two reports, and a handful of draws, not one per draw.
+    expect(reports).toBeLessThanOrEqual(3);
+    expect(draws).toBeLessThan(8);
+  });
+
+  test('says failed, not ready, when the answer is not the shape the daemon promised', async () => {
+    const { seen } = await run([{ tasks: 'many' }]);
+    expect(seen.at(-1)).toEqual({ state: 'failed' });
   });
 });
 
 describe('what Board gives a project’s page: the Board tab', () => {
   test('draws the board narrowed to the project and leaves the address bar to the project page', async () => {
     window.history.replaceState(null, '', `/d/box/projects/${PROJECT}?tab=board`);
-    const { panel: Panel } = projectHooks(runtimeWith([boardTask('F1')])).board;
+    const { panel: Panel } = projectHooks(runtimeWith([needs()]).runtime).board;
     view = await mount(<Panel daemon="box" project={PROJECT} />);
     await interact(() => flush());
     await interact(() => flush());

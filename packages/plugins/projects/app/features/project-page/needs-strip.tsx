@@ -7,7 +7,7 @@ import {
   PROJECTS_NEEDS_ASKS_HOOK,
   PROJECTS_NEEDS_CHECKS_HOOK,
 } from '../../../contract/index.ts';
-import { type NeedKind, needItems, NO_NEEDS, type NeedsReading } from './needs-model.ts';
+import { type NeedKind, needItems, NO_NEEDS, type NeedsReading, sameReading } from './needs-model.ts';
 
 /**
  * THE "NEEDS YOU" STRIP (Projects design, "Project page"): this project's asks and red checks, one tap each to where they
@@ -27,8 +27,15 @@ export function NeedsStrip({
   const asks = useAppHook(daemon, PROJECTS_NEEDS_ASKS_HOOK);
   const checks = useAppHook(daemon, PROJECTS_NEEDS_CHECKS_HOOK);
   const [reading, setReading] = useState<NeedsReading>(NO_NEEDS);
-  const reportAsks = useCallback((next: ProjectNeedReading) => setReading(r => ({ ...r, asks: next })), []);
-  const reportChecks = useCallback((next: ProjectNeedReading) => setReading(r => ({ ...r, checks: next })), []);
+  // A report equal by value to the one held changes nothing (the same object back, so React draws nothing).
+  const reportAsks = useCallback(
+    (next: ProjectNeedReading) => setReading(r => (sameReading(r.asks, next) ? r : { ...r, asks: next })),
+    [],
+  );
+  const reportChecks = useCallback(
+    (next: ProjectNeedReading) => setReading(r => (sameReading(r.checks, next) ? r : { ...r, checks: next })),
+    [],
+  );
   const offered: readonly NeedKind[] = [
     ...(isProjectsNeedsSource(asks) ? (['asks'] as const) : []),
     ...(isProjectsNeedsSource(checks) ? (['checks'] as const) : []),

@@ -199,13 +199,18 @@ export default implementDaemon(manifest, {
     if (world.watchEnabled()) kernel.jobs.add(github.watch);
     kernel.jobs.add(github.refile);
 
-    const lanes = boardProjectRoutes(world.lanes, world.switches, {
-      nameOf: async ferret => (await ctx.needs.ferrets.get(ferret as FerretId))?.name ?? ferret,
-      helperRefusal: async ferret => {
-        const lead = await world.helpers.leadOf(ferret);
-        return lead === undefined ? null : "You are a helper, so you can't edit the board lanes. Ask your lead.";
+    const lanes = boardProjectRoutes(
+      world.lanes,
+      world.switches,
+      {
+        nameOf: async ferret => (await ctx.needs.ferrets.get(ferret as FerretId))?.name ?? ferret,
+        helperRefusal: async ferret => {
+          const lead = await world.helpers.leadOf(ferret);
+          return lead === undefined ? null : "You are a helper, so you can't edit the board lanes. Ask your lead.";
+        },
       },
-    });
+      world.needs,
+    );
 
     const writeProgress: ToolHandler = async (call, input) => {
       const asked = TaskProgressToolInputSchema.safeParse(input);

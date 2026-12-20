@@ -138,3 +138,57 @@ describe('the needs-you strip', () => {
     await bare.unmount();
   });
 });
+
+describe('a source that says the same thing again', () => {
+  /** A source that reports on EVERY draw, a new object each time, as one that holds a changing function would. */
+  const chatty = (counter: { draws: number }, reading: ProjectNeedReading) => ({
+    source: function Chatty({ report }: ProjectsNeedsSourceProps) {
+      counter.draws += 1;
+      useEffect(() => {
+        report(JSON.parse(JSON.stringify(reading)) as ProjectNeedReading);
+      });
+      return null;
+    },
+  });
+
+  it('settles: an equal report is no news, so the page does not draw itself in a circle (under a shell)', async () => {
+    const asks = { draws: 0 };
+    const checks = { draws: 0 };
+    const mounted = await mount(
+      page({
+        [PROJECTS_NEEDS_ASKS_HOOK]: chatty(asks, ready(2, '/d/workstation/agenda')),
+        [PROJECTS_NEEDS_CHECKS_HOOK]: chatty(checks, ready(1, '/d/workstation/pulls')),
+      }),
+    );
+    await settleUntil(() => mounted.container.querySelector('[data-project-needs]') !== null, 'the strip', interact);
+    await interact(async () => {
+      await new Promise(done => setTimeout(done, 250));
+    });
+    // Each source draws once to report and once more when its own kind lands; not once per report, forever.
+    expect(asks.draws).toBeLessThan(8);
+    expect(checks.draws).toBeLessThan(8);
+    expect([...mounted.container.querySelectorAll('[data-project-need]')].map(each => each.textContent)).toEqual([
+      '2 asks',
+      '1 red check',
+    ]);
+    await mounted.unmount();
+  });
+
+  it('still takes a report that differs: a new count replaces the old one', async () => {
+    let say: ((reading: ProjectNeedReading) => void) | undefined;
+    const live = {
+      source: function Live({ report }: ProjectsNeedsSourceProps) {
+        say = report;
+        return null;
+      },
+    };
+    const mounted = await mount(page({ [PROJECTS_NEEDS_ASKS_HOOK]: live }));
+    await shown(mounted);
+    await interact(() => say?.(ready(2, '/a')));
+    expect(mounted.container.querySelector('[data-project-need="asks"]')?.textContent).toBe('2 asks');
+    await interact(() => say?.(ready(2, '/a')));
+    await interact(() => say?.(ready(5, '/a')));
+    expect(mounted.container.querySelector('[data-project-need="asks"]')?.textContent).toBe('5 asks');
+    await mounted.unmount();
+  });
+});

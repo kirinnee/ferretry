@@ -220,8 +220,8 @@ describe('the project page, what it opens and what it reads', () => {
     await shown(mounted);
     const link = (id: string): string | null | undefined =>
       mounted.container.querySelector(`[data-project-more-link="${id}"]`)?.getAttribute('href');
-    expect(link('releases')).toBe(`/d/workstation/projects/${PROJECT.id}?tab=prs`);
-    expect(link('issues')).toBe(`/d/workstation/projects/${PROJECT.id}?tab=prs`);
+    expect(link('releases')).toBe(`/d/workstation/projects/${PROJECT.id}?tab=prs&section=releases`);
+    expect(link('issues')).toBe(`/d/workstation/projects/${PROJECT.id}?tab=prs&section=issues`);
     expect(link('limits')).toBe('/d/workstation/settings/terminals/limits');
     await press(must(mounted.container.querySelector('[data-project-more-link="limits"]'), 'the limits link'));
     expect(window.location.pathname).toBe('/d/workstation/settings/terminals/limits');

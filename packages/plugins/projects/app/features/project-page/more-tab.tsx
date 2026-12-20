@@ -44,13 +44,13 @@ export function MoreTab({
             id: 'releases',
             label: 'Releases',
             note: 'The latest release and what is waiting since',
-            to: tabHref(projectPath(daemon, project.id), 'prs'),
+            to: `${tabHref(projectPath(daemon, project.id), 'prs')}&section=releases`,
           },
           {
             id: 'issues',
             label: 'Issues',
             note: 'Open issues of this project’s repositories',
-            to: tabHref(projectPath(daemon, project.id), 'prs'),
+            to: `${tabHref(projectPath(daemon, project.id), 'prs')}&section=issues`,
           },
         ]
       : []),

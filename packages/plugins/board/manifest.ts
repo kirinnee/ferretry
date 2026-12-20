@@ -303,6 +303,13 @@ export default definePlugin({
         // A propose takes a NEW lane-set version and raises a new ask on every call, so a repeat is not harmless (CORE-8b).
         idempotent: { via: 'kernel', reconcile: 'GET /v1/board/projects/:projectId/lanes' },
       }),
+      route('GET /v1/board/projects/:projectId/needs', {
+        minimum: 'operator',
+        caller: 'any',
+        noStore: true,
+        audit: read,
+        guard: { none: 'two counts and the id of one task or ask' },
+      }),
       route('GET /v1/board/projects/:projectId/switch', {
         minimum: 'operator',
         caller: 'any',

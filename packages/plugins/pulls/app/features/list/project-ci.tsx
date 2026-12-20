@@ -114,8 +114,9 @@ export function ProjectChecksSource({
     reading.status === 'ready' ? reading.overview.projects.find(each => each.project === project) : undefined;
   const red = view === undefined ? [] : redChecks(view);
   const only = red.length === 1 ? red[0] : undefined;
-  // One red PR opens its CI; several open this page's PRs tab, which lists this project's PRs.
-  const scoped = `${projectPagePath(daemon, project)}?tab=prs`;
+  // One red PR opens its CI; several open this page's PRs tab on its Failing filter (the same rule as the count), so the list
+  // they open holds exactly the red PRs however many newer healthy ones sit above them.
+  const scoped = `${projectPagePath(daemon, project)}?tab=prs&filter=failing`;
   const to =
     only === undefined
       ? scoped

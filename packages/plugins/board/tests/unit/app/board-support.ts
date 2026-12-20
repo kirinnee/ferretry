@@ -485,25 +485,3 @@ export const fakeDaemon = (
   };
   return { port, on, calls, laneSet };
 };
-
-/** A ferret's agenda as the daemon answers it (`GET /v1/ferrets/:ferretId/agenda`), with these open items. */
-export const agendaOf = (...items: Record<string, unknown>[]) => ({
-  v: 1,
-  sessionId: 'f1',
-  items: items.map(item => ({
-    source: 'agent-raised',
-    sourceRef: null,
-    subject: 'a question',
-    why: 'nothing else can proceed',
-    howToResolve: 'answer it',
-    waitingSince: '2026-12-20T09:05:00.000Z',
-    raisedBy: 'agent',
-    raisedBySession: 'f1',
-    raisedByName: null,
-    ...item,
-  })),
-  resolved: [],
-  count: items.length,
-  parseErrors: 0,
-  updatedAt: '2026-12-20T10:00:00.000Z',
-});

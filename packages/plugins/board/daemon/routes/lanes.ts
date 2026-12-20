@@ -11,6 +11,7 @@ import {
   type LaneSetActionRequest,
   LaneSetActionRequestSchema,
   type LaneSetChangeResponse,
+  type ProjectNeeds,
 } from '../../contract/index.ts';
 import { describeLaneSetFailure, type LaneActor, type LaneSetFailure } from '../lib/lanes/index.ts';
 import { answer, parseBody, pathParameter } from './http.ts';
@@ -34,6 +35,11 @@ export interface BoardProjectsSubsystem {
 export interface BoardSwitchSubsystem {
   read(projectId: BoardProjectId): Promise<BoardSwitch>;
   set(projectId: BoardProjectId, on: boolean): Promise<BoardSwitch>;
+}
+
+/** What waits on the owner in one project, counted over every task and ask (`GET …/needs`). */
+export interface ProjectNeedsSubsystem {
+  read(projectId: BoardProjectId, mayReadAsks: boolean): Promise<ProjectNeeds>;
 }
 
 /** The ferrets, as the lane routes need them: a name for the record and who started whom. */
@@ -92,10 +98,12 @@ export function boardProjectRoutes(
   boards: BoardProjectsSubsystem,
   switches: BoardSwitchSubsystem,
   ferrets: LaneRouteFerrets,
+  needs: ProjectNeedsSubsystem,
 ): {
   readonly 'GET /v1/board/projects': RouteHandler;
   readonly 'GET /v1/board/projects/:projectId/lanes': RouteHandler;
   readonly 'POST /v1/board/projects/:projectId/lanes': RouteHandler;
+  readonly 'GET /v1/board/projects/:projectId/needs': RouteHandler;
   readonly 'GET /v1/board/projects/:projectId/switch': RouteHandler;
   readonly 'PUT /v1/board/projects/:projectId/switch': RouteHandler;
 } {
@@ -131,6 +139,13 @@ export function boardProjectRoutes(
         throw new ApiError(FAILURE_STATUS[result.error.code], describeLaneSetFailure(result.error), result.error.code);
       });
     },
+    'GET /v1/board/projects/:projectId/needs': async call =>
+      await answer(async () => {
+        // No `known` check: a project that does not use the board still has asks waiting on the owner.
+        const id = projectId(call);
+        // A ferret reads no owner's asks: the tasks alone, said out loud.
+        return await needs.read(id, ferretOf(call) === undefined);
+      }),
     'GET /v1/board/projects/:projectId/switch': async call =>
       await answer(async () => {
         const id = projectId(call);

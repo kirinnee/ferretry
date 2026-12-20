@@ -54,3 +54,19 @@ export const needsSentence = (reading: NeedsReading): string | null => {
   });
   return parts.length === 0 ? null : parts.join(', ');
 };
+
+const sameNeed = (a: ProjectNeed | undefined, b: ProjectNeed | undefined): boolean =>
+  a === b || (a !== undefined && b !== undefined && a.count === b.count && a.to === b.to);
+
+/**
+ * Whether two reports say the same thing, by VALUE. A source that draws again reports again, and a strip that took every
+ * report as news would draw again too, so equal reports are no news: the strip keeps the one it has (a loop of draws and
+ * reports ends at the first repeat).
+ */
+export const sameReading = (a: ProjectNeedReading | undefined, b: ProjectNeedReading | undefined): boolean => {
+  if (a === b) return true;
+  if (a === undefined || b === undefined || a.state !== b.state) return false;
+  if (a.state === 'ready' && b.state === 'ready') return sameNeed(a.need, b.need);
+  if (a.state === 'failed' && b.state === 'failed') return sameNeed(a.last, b.last);
+  return true;
+};

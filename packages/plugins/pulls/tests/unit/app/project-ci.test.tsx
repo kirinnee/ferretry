@@ -166,7 +166,10 @@ describe('the red-checks source', () => {
       ),
     );
     await settleUntil(() => lastState(seen) === 'ready', 'a report', interact);
-    expect(seen.at(-1)).toEqual({ state: 'ready', need: { count: 2, to: `/d/box/projects/${PROJECT}?tab=prs` } });
+    expect(seen.at(-1)).toEqual({
+      state: 'ready',
+      need: { count: 2, to: `/d/box/projects/${PROJECT}?tab=prs&filter=failing` },
+    });
     await mounted.unmount();
   });
 

@@ -1277,6 +1277,28 @@ export type BoardSwitch = z.infer<typeof BoardSwitchSchema>;
 export const BoardSwitchRequestSchema = z.strictObject({ on: z.boolean() });
 export type BoardSwitchRequest = z.infer<typeof BoardSwitchRequestSchema>;
 
+/**
+ * WHAT WAITS ON THE OWNER IN ONE PROJECT (`GET /v1/board/projects/:projectId/needs`), counted by the daemon over every task
+ * and every ask, never a page: the tasks in the project's to-test lanes, plus the owner's open asks of this project's ferrets
+ * that no counted task already stands for (an ask counts once). `goesTo` is where one tap leads: the single task, the single
+ * ask, or the kind of list that holds them. When the caller may not read the owner's asks, the count is the tasks alone and
+ * `asksLeftOut` says so (it is not zero asks).
+ */
+export const ProjectNeedsSchema = z.strictObject({
+  projectId: BoardProjectIdSchema,
+  tasks: NonNegativeIntegerSchema,
+  asks: NonNegativeIntegerSchema,
+  asksLeftOut: z.boolean(),
+  goesTo: z.discriminatedUnion('kind', [
+    z.strictObject({ kind: z.literal('task'), id: CardIdSchema }),
+    z.strictObject({ kind: z.literal('ask'), ferret: FerretRefSchema, id: AskIdTextSchema }),
+    /** `lane`: the to-test lane that holds the first waiting task, so the list opens on it. */
+    z.strictObject({ kind: z.literal('tasks'), lane: LaneIdSchema.optional() }),
+    z.strictObject({ kind: z.literal('asks') }),
+  ]),
+});
+export type ProjectNeeds = z.infer<typeof ProjectNeedsSchema>;
+
 /** The words a ferret is refused with: the owner decides whether a project uses the board. */
 export const BOARD_SWITCH_OWNER_ONLY =
   'Only the owner switches a board on or off. Ask them first, as one ask yes/no: "Track this on the board?"';

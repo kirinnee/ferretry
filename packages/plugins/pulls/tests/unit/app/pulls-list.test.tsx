@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'bun:test';
-import { ScreenHrefProvider } from '@ferretry/app';
+import { ScreenHrefProvider, useRouter } from '@ferretry/app';
+import { type ReactNode, useState } from 'react';
 import { interact, type Mounted, mount, must, RouterProvider, settleUntil } from '@ferretry/app/testing';
 import type { ListClient } from '../../../app/features/list/api.ts';
 import { EVENT_ORDER } from '../../../app/features/list/model.ts';
@@ -34,12 +35,26 @@ const fake = (
 const href = (_daemon: string, plugin: string, screen: string, params: Readonly<Record<string, string>> = {}) =>
   `/d/${plugin}/${screen}/${params.repo ?? ''}/${params.number ?? ''}`;
 
-const screen = (client: ListClient) => (
-  <RouterProvider>
-    <ScreenHrefProvider href={href}>
-      <PullsList client={client} daemon="workstation" nowMs={NOW} onNavigate={() => undefined} />
-    </ScreenHrefProvider>
-  </RouterProvider>
+/** The address the screen is opened at: the list reads its project and filter from it, as the shell's own page does. */
+function At({ url, children }: { readonly url: string; readonly children: ReactNode }) {
+  useState(() => window.history.replaceState(null, '', url));
+  return children;
+}
+
+/** The PRs screen as the shell draws it: its navigation writes the address, and the address is what the list shows. */
+function Live({ client }: { readonly client: ListClient }) {
+  const { navigate } = useRouter();
+  return <PullsList client={client} daemon="workstation" nowMs={NOW} onNavigate={navigate} />;
+}
+
+const screen = (client: ListClient, url = '/pulls') => (
+  <At url={url}>
+    <RouterProvider>
+      <ScreenHrefProvider href={href}>
+        <Live client={client} />
+      </ScreenHrefProvider>
+    </RouterProvider>
+  </At>
 );
 
 const shown = async (mounted: Mounted, selector: string): Promise<void> =>
@@ -317,17 +332,19 @@ describe('the PRs screen', () => {
 describe('the PRs section on a project page', () => {
   it('draws this project’s PRs with the same block, and says so when the daemon does not list it', async () => {
     const section = (project: string, client: ListClient) => (
-      <RouterProvider>
-        <ScreenHrefProvider href={href}>
-          <ProjectPulls
-            client={client}
-            daemon="workstation"
-            nowMs={NOW}
-            onNavigate={() => undefined}
-            project={project}
-          />
-        </ScreenHrefProvider>
-      </RouterProvider>
+      <At url={`/d/workstation/projects/${project}?tab=prs`}>
+        <RouterProvider>
+          <ScreenHrefProvider href={href}>
+            <ProjectPulls
+              client={client}
+              daemon="workstation"
+              nowMs={NOW}
+              onNavigate={() => undefined}
+              project={project}
+            />
+          </ScreenHrefProvider>
+        </RouterProvider>
+      </At>
     );
     let mounted = await mount(section(PROJECT, fake(mixed)));
     await shown(mounted, '[data-pull-row]');
@@ -366,13 +383,7 @@ describe('the PRs screen scoped to one project (the project page’s red-checks 
         ],
       }),
     );
-  const scoped = (project: string) => (
-    <RouterProvider>
-      <ScreenHrefProvider href={href}>
-        <PullsList client={fake(two)} daemon="workstation" nowMs={NOW} onNavigate={() => undefined} project={project} />
-      </ScreenHrefProvider>
-    </RouterProvider>
-  );
+  const scoped = (project: string) => screen(fake(two), `/pulls?project=${project}`);
   const sections = (mounted: Mounted): string[] =>
     [...mounted.container.querySelectorAll('[data-pulls-section]')].map(
       el => el.getAttribute('data-pulls-section') ?? '',
@@ -414,17 +425,19 @@ describe('the PRs tab keeps the last good rows', () => {
       }) as never,
     };
     const section = () => (
-      <RouterProvider>
-        <ScreenHrefProvider href={href}>
-          <ProjectPulls
-            client={client}
-            daemon="workstation"
-            nowMs={NOW}
-            onNavigate={() => undefined}
-            project={PROJECT}
-          />
-        </ScreenHrefProvider>
-      </RouterProvider>
+      <At url={`/d/workstation/projects/${PROJECT}?tab=prs`}>
+        <RouterProvider>
+          <ScreenHrefProvider href={href}>
+            <ProjectPulls
+              client={client}
+              daemon="workstation"
+              nowMs={NOW}
+              onNavigate={() => undefined}
+              project={PROJECT}
+            />
+          </ScreenHrefProvider>
+        </RouterProvider>
+      </At>
     );
     const first = await mount(section());
     await shown(first, '[data-pull-row]');

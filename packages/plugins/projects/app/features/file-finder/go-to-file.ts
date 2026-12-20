@@ -23,7 +23,7 @@ import { reasonOf } from '../../lib/client.ts';
 import { projectFerrets, readFerrets } from '../../lib/ferrets.ts';
 import { ferretFilePath, isProjectId, projectPath } from '../../lib/paths.ts';
 import { findFiles, isRefusal, statusOf } from './finder-api.ts';
-import { filesHref } from '../project-page/tabs-model.ts';
+import { filesHref, tabHref } from '../project-page/tabs-model.ts';
 import { searchText, splitPath } from './finder-model.ts';
 
 /** How many matches the bar asks for: it shows at most eight a group and re-ranks what it is given. */
@@ -191,7 +191,8 @@ export const goToFileSource =
               keywords: ['file', 'find', 'open', 'search', 'project'],
               resting: true,
               order: 36,
-              run: () => context.navigate(projectPath(context.daemon, projectId)),
+              // The Files tab itself (the bare address opens Board or Ferrets, and from Files it would leave the finder).
+              run: () => context.navigate(tabHref(projectPath(context.daemon, projectId), 'files')),
             },
           ];
         }

@@ -3,6 +3,7 @@
  * and which of the owner's own have a red check. Pure over the watch's snapshot, the same one the PRs screen draws.
  */
 import type { RepoRef, WatchedPull, WatchProjectView } from '../../../contract/index.ts';
+import { isRed } from './model.ts';
 import type { Reading } from './overview-store.ts';
 
 export interface CiPull {
@@ -22,7 +23,7 @@ export const pullsWithCi = (view: WatchProjectView): readonly CiPull[] =>
 
 /** The owner's own PRs whose CI is failing: the "red checks" the strip counts. */
 export const redChecks = (view: WatchProjectView): readonly CiPull[] =>
-  pullsWithCi(view).filter(each => each.pull.mine && each.pull.ci === 'failing');
+  pullsWithCi(view).filter(each => isRed(each.pull));
 /** What the strip is told per kind, as Projects' hook names it (by shape, not by import: the name and shape are the agreement). */
 export interface CheckNeed {
   readonly count: number;

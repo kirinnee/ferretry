@@ -40,3 +40,4 @@ export * from './turn-check.ts';
 export * from './versions.ts';
 export * from './visibility.ts';
 export * from './find-views.ts';
+export * from './project-needs.ts';
