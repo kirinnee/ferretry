@@ -8,6 +8,7 @@ import { parseSlashCommandText, withCommandOutput } from '../composer/slash-comm
 import { messageEntries } from './message-entries.ts';
 import { isHandoffRead, projectDeliveries } from './peer-delivery.ts';
 import { classifySystemText } from './system-blocks.ts';
+import { harnessNote } from './harness-note.ts';
 import type { ToolCall, TranscriptEntry } from './transcript-entries.ts';
 import { isTurnFileNarration } from './turn-file-narration.ts';
 import { IMAGE_READ_TOOL } from './tool-extract.ts';
@@ -144,6 +145,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
         origins.set(call, [row]);
       } else {
         const call = callKey === undefined ? undefined : calls.get(callKey);
+        const metadataOnly = row.app !== undefined && row.text === undefined;
         const result = {
           text,
           ...(row.failed === true ? { isError: true } : {}),
@@ -151,7 +153,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
           ...(row.omitted === undefined ? {} : { omitted: row.omitted, recordId: row.id }),
         };
         if (call !== undefined) {
-          call.result = result;
+          if (!metadataOnly) call.result = result;
           if (row.app !== undefined) call.app = row.app;
           origins.get(call)?.push(row);
           if (run?.calls.includes(call)) run.rows.push(row);
@@ -160,7 +162,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
           const orphan: MutableCall = {
             key: row.id,
             use: { name: 'result' },
-            result,
+            ...(metadataOnly ? {} : { result }),
             orphanResult: true,
             ...(row.app === undefined ? {} : { app: row.app }),
           };
@@ -226,7 +228,7 @@ export function conversationEntries(rows: readonly ChatLogRow[]): readonly Trans
       if (!announcing || !isTurnFileNarration(text))
         entries.push({ ...base, kind: 'assistant', label: 'Assistant', ...(images.length === 0 ? {} : { images }) });
     } else if (row.kind === 'note') {
-      const event = classifySystemText(text);
+      const event = row.by === 'harness' ? harnessNote(text) : classifySystemText(text);
       entries.push({
         ...base,
         kind: 'system',

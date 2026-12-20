@@ -33,6 +33,11 @@ export interface Tap {
   follow(file: string): Promise<boolean>;
   /** Reads the current EOF through the same bounded drain; true only when no bytes remain unread. */
   drain(): Promise<boolean>;
+  /**
+   * This tail's translator is being changed: the file is drained and, when it cannot be read to its end, the same gap a switch
+   * of file writes is written. `false`: the log did not take it, so the tail is kept and asked again.
+   */
+  retire(): Promise<boolean>;
   state(): TapState;
   settled(): Promise<void>;
   stop(): void;
@@ -282,6 +287,28 @@ export function createTap(deps: TapDeps): Tap {
     });
     return draining;
   };
+  /** The unread suffix of the file is given up, out loud. */
+  const giveUp = async (): Promise<boolean> => {
+    const result = await deps.runtime.ingest({
+      input: {
+        source: 'transcript',
+        file,
+        from: deps.runtime.position(file),
+        bytes: new Uint8Array(),
+        lost: { why: 'source-unreadable' },
+        ...(seen === undefined ? {} : { identity: seen }),
+      },
+    });
+    deps.onIngest();
+    return result.ok;
+  };
+  const retire = async (): Promise<boolean> => {
+    const drained = await drain();
+    if (drained.state === 'refused' || stopped) return false;
+    // A file that was named and never had a byte loses nothing.
+    if (drained.state === 'complete' || (drained.missing === true && deps.runtime.position(file) === 0)) return true;
+    return await giveUp();
+  };
   const follow = async (next: string): Promise<boolean> => {
     // No switch queue: the host serializes attaches. A concurrent retry joins only the same requested switch.
     if (changing !== undefined) return next === nextFile ? changing : false;
@@ -292,20 +319,7 @@ export function createTap(deps: TapDeps): Tap {
       const drained = await drain();
       if (drained.state === 'refused' || stopped) return false;
       // Only a switch abandons an unread suffix. Detach preserves the cursor to resume that same file later.
-      if (drained.state === 'incomplete' && drained.missing !== true) {
-        const result = await deps.runtime.ingest({
-          input: {
-            source: 'transcript',
-            file,
-            from: deps.runtime.position(file),
-            bytes: new Uint8Array(),
-            lost: { why: 'source-unreadable' },
-            ...(seen === undefined ? {} : { identity: seen }),
-          },
-        });
-        deps.onIngest();
-        if (!result.ok) return false;
-      }
+      if (drained.state === 'incomplete' && drained.missing !== true && !(await giveUp())) return false;
       if (!(await deps.runtime.select(next)).ok) return false;
       unwatch();
       file = next;
@@ -330,6 +344,7 @@ export function createTap(deps: TapDeps): Tap {
     poke,
     follow,
     drain: async () => (await drain()).state === 'complete',
+    retire,
     state: () => state,
     settled: async () => {
       await changing;

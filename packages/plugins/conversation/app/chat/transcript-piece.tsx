@@ -46,7 +46,7 @@ export const TranscriptPiece = memo(
           onSubmit={props.onSubmit}
         />
         <RowSlot entry={item.entry} slot={CONVERSATION_ROW_SLOT} />
-        {item.entry.rest === undefined ? null : <RecordRest id={item.entry.rest} />}
+        {item.entry.rest === undefined || item.entry.event !== undefined ? null : <RecordRest id={item.entry.rest} />}
         {item.entry.kind === 'notice' ? <ConversationGap id={item.entry.id} /> : null}
       </>
     );

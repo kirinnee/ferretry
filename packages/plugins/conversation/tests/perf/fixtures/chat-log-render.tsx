@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState } from 'react';
 import { createRoot } from 'react-dom/client';
+import { flushSync } from 'react-dom';
 import { ConversationHistory } from '../../../app/chat/conversation-history.ts';
 import { ConversationProjection } from '../../../app/chat/conversation-projection.ts';
 import { Transcript } from '../../../app/chat/transcript.tsx';
@@ -33,10 +34,12 @@ const accept = (rows: typeof first, head: number) =>
   });
 accept(first, seq - 1);
 let openingMs = 0;
+let openingBottom = false;
 let committed: (() => void) | undefined;
 let target = first.length;
 const arrivals: number[] = [];
 const latency: number[] = [];
+const work: number[] = [];
 let update: (() => void) | undefined;
 
 const bottom = () => {
@@ -60,6 +63,7 @@ async function stream(count = 150, rate = 50) {
     await new Promise<void>(resolve => {
       committed = resolve;
       worker.onmessage = (event: MessageEvent<{ at: number }>) => {
+        const workBegan = performance.now();
         arrivals.push(event.data.at);
         windowRows = [
           ...windowRows.slice(-499),
@@ -71,7 +75,10 @@ async function stream(count = 150, rate = 50) {
           },
         ];
         accept(windowRows, seq++);
-        update?.();
+        // Device Sync consumers use useSyncExternalStore: their notifications commit synchronously.
+        // Keep this DOM counter on that path rather than measuring useState's background scheduling.
+        flushSync(() => update?.());
+        work.push(performance.now() - workBegan);
       };
     });
     await painted();
@@ -83,10 +90,16 @@ async function stream(count = 150, rate = 50) {
       targetRate: rate,
       updateP95Ms: latency.sort((a, b) => a - b)[Math.floor(latency.length * 0.95)],
       updateMaxMs: Math.max(0, ...latency),
+      workP95Ms: work.sort((a, b) => a - b)[Math.floor(work.length * 0.95)],
       longTasks: tasks.length,
       totalLongTaskMs: tasks.reduce((a, b) => a + b, 0),
       maxLongTaskMs: Math.max(0, ...tasks),
       bottom: bottom(),
+      openingBottom,
+      scroll: (() => {
+        const element = document.querySelector<HTMLElement>('.fy-transcript');
+        return { top: element?.scrollTop, height: element?.scrollHeight, client: element?.clientHeight };
+      })(),
       drawnRows: document.querySelectorAll('[data-transcript-kind]').length,
     };
   } finally {
@@ -107,6 +120,7 @@ function Scene() {
     if (openingMs === 0)
       void painted().then(() => {
         openingMs = performance.now() - began;
+        openingBottom = bottom();
         Object.assign(window, { chatStress: { ready: true, stream, opening: () => openingMs } });
       });
     if (entries.length >= target) committed?.();

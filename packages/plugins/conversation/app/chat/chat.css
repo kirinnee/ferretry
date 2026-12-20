@@ -48,7 +48,7 @@
 }
 /* Settled pieces keep their DOM and interactive state. The browser skips their offscreen layout and
    remembers each piece's measured block size (`auto`), using one message as the unseen first estimate. */
-.fy-transcript-content > .fy-transcript-piece:not(:last-child) {
+.fy-transcript-content > .fy-transcript-piece[data-transcript-held] {
   content-visibility: auto;
   contain-intrinsic-block-size: auto 80px;
 }

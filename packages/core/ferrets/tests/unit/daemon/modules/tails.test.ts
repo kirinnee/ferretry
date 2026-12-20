@@ -7,6 +7,8 @@ type HostState = Parameters<Parameters<TailsDeps['kernel']['hosted']['onState']>
 /** The daemon's wiring over a driven clock, a hosted port that records, and two ferrets (one stopped). */
 function world(asking: 'stamp' | 'tail-file' | 'both' = 'stamp') {
   const clock = fixedClock();
+  /** Whether the host answers, and what the harness says its tail file is. */
+  const answers: { ok: boolean; format?: string } = { ok: false };
   const calls: string[] = [];
   const asked: string[] = [];
   const state: { listener?: (state: HostState) => void } = {};
@@ -16,7 +18,7 @@ function world(asking: 'stamp' | 'tail-file' | 'both' = 'stamp') {
   const peer = {
     call: async (_id: string, method: string) => {
       calls.push(method);
-      return closed;
+      return answers.ok ? { ok: true, value: null } : closed;
     },
     cancel: () => undefined,
     onEvent: (name: string, listener: (body: unknown) => void) => {
@@ -50,7 +52,10 @@ function world(asking: 'stamp' | 'tail-file' | 'both' = 'stamp') {
         ? {
             tailFile: async (ferret: string) => {
               asked.push(`tail-file:${ferret}`);
-              return { file: `/h/${ferret}.jsonl` };
+              return {
+                file: `/h/${ferret}.jsonl`,
+                ...(answers.format === undefined ? {} : { format: answers.format }),
+              };
             },
           }
         : {}),
@@ -64,7 +69,7 @@ function world(asking: 'stamp' | 'tail-file' | 'both' = 'stamp') {
         : {}),
     }),
   });
-  return { clock, tails, state, stops, asked, calls, events, ferrets };
+  return { answers, clock, tails, state, stops, asked, calls, events, ferrets };
 }
 
 const settled = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
@@ -193,6 +198,27 @@ describe('the tails wiring', () => {
 
     // Assert
     expect(calls.filter(call => call === 'tails.look')).toHaveLength(1);
+  });
+
+  test('a screen already sent is sent again once the file is something else, though its path is the same', async () => {
+    const { tails, state, calls, answers } = world('tail-file');
+    answers.ok = true;
+    const look = { frame: 'f1', status: 'masked screen', working: false, atPrompt: true, permission: false };
+    const looks = () => calls.filter(call => call === 'tails.look').length;
+    tails.refresh('live');
+    state.listener?.('up');
+    await settled();
+    tails.look('live', look);
+    await settled();
+    tails.look('live', look);
+    await settled();
+    expect(looks()).toBe(1);
+    answers.format = 'acp-v1';
+    tails.refresh('live');
+    await settled();
+    tails.look('live', look);
+    await settled();
+    expect(looks()).toBe(2);
   });
 
   test('forgets what it sent of a ferret that left the roster', async () => {

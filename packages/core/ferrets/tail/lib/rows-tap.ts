@@ -81,14 +81,15 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
   let cancel: Cancel | undefined;
 
   /** A database that cannot be read for good is said in the log, once per incident (a busy one is not an incident). */
-  const reportLost = async (): Promise<void> => {
-    if (told) return;
+  const reportLost = async (): Promise<boolean> => {
+    if (told) return true;
     const said = await deps.runtime.ingest({
       input: { source: 'protocol', events: [], lost: { why: 'source-unreadable' } },
     });
-    if (!said.ok) return;
+    if (!said.ok) return false;
     told = true;
     deps.onIngest();
+    return true;
   };
 
   /** Every failure is a state; a replaced database starts the translator afresh; an unreadable one is also said in the log. */
@@ -212,6 +213,11 @@ export function createRowsTap(deps: RowsTapDeps): Tap {
       return drained;
     },
     drain,
+    retire: async () => {
+      if (stopped) return false;
+      const complete = await drain();
+      return !stopped && (complete || (await reportLost()));
+    },
     state: () => state,
     settled: async () => {
       while (running !== undefined) await running;

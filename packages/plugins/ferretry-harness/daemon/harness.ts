@@ -8,9 +8,10 @@ import {
   type LaunchSpec,
   type Runner,
   type RunSpec,
+  type TailFileHarness,
   type TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
-import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
+import { acpTailFile, FERRETRY_ACP_RECORDS, type AcpApi, type AcpRecord } from '@ferretry/plugin-acp/contract';
 import { milliseconds, ok, type JsonValue } from '@ferretry/std';
 import {
   FERRETRY_HARNESS_NOT_OFFERED,
@@ -81,7 +82,7 @@ const asyncMask =
 /** What a mode asks of a person when nothing says otherwise: strict asks, free (which has no permission layer upstream) allows once. */
 const defaultPermissions = (mode: AgentMode): 'ask' | 'allow-once' => (mode === 'strict' ? 'ask' : 'allow-once');
 
-export function ferretryHarness(deps: HarnessDeps): Harness {
+export function ferretryHarness(deps: HarnessDeps): Harness & TailFileHarness {
   const { kernel, mode, acp } = deps;
   const key = HARNESS_KEYS[mode];
   const homes = ferretryHomes(kernel, key);
@@ -203,6 +204,8 @@ export function ferretryHarness(deps: HarnessDeps): Harness {
       if (port === undefined) return undefined;
       return stampOf(ferret, await port.session(ferret), await records(ferret));
     },
+    // The runner's record file, in Ferretry's own dialect: its MCP Apps and compactions are rows too.
+    tailFile: ferret => acpTailFile(acp(), ferret, FERRETRY_ACP_RECORDS),
     async transcriptTail(ferret, limit) {
       const port = acp();
       if (port === undefined) return { kind: 'unresolved' };

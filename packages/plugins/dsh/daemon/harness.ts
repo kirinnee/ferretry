@@ -5,9 +5,10 @@ import {
   type LaunchSpec,
   type Runner,
   type RunSpec,
+  type TailFileHarness,
   type TranscriptEntry,
 } from '@ferretry/core-ferrets/contract';
-import type { AcpApi } from '@ferretry/plugin-acp/contract';
+import { acpTailFile, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { milliseconds, ok, type JsonValue } from '@ferretry/std';
 import { DSH_NODE_VERSION, DSH_VERSION, HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
 import { acpArgv } from './lib/argv.ts';
@@ -48,7 +49,11 @@ const asyncMask =
 /** The records one read of the transcript holds: the runner keeps them in a bounded tail, so this is its whole window. */
 const WINDOW = 5000;
 
-export function dshHarness(kernel: KernelPorts, config: () => HarnessConfig, acp: () => AcpApi | undefined): Harness {
+export function dshHarness(
+  kernel: KernelPorts,
+  config: () => HarnessConfig,
+  acp: () => AcpApi | undefined,
+): Harness & TailFileHarness {
   const homes = dshHomes(kernel);
   const probe = async () => {
     const configured = HarnessConfigSchema.parse(config());
@@ -159,6 +164,7 @@ export function dshHarness(kernel: KernelPorts, config: () => HarnessConfig, acp
     async replyDraft(ferret) {
       return acp()?.draft(ferret);
     },
+    tailFile: ferret => acpTailFile(acp(), ferret),
     transcript: {
       async read(ferret, after, limit) {
         const entries = await entriesOf(ferret);

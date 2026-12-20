@@ -1,4 +1,14 @@
-import { Fragment, memo, useCallback, useEffect, useLayoutEffect, useRef, useState, type ComponentProps } from 'react';
+import {
+  Fragment,
+  memo,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ComponentProps,
+} from 'react';
 import { TranscriptPiece } from './transcript-piece.tsx';
 import { TranscriptPieces, type TranscriptSettledPiece } from './transcript-pieces.ts';
 import type { AgentRunMark, TranscriptItem } from './transcript-entries.ts';
@@ -7,6 +17,7 @@ import { STAGED_MARKER_CLASS } from './transcript-staging.ts';
 
 type SharedProps = Omit<ComponentProps<typeof TranscriptPiece>, 'item' | 'run' | 'isLast' | 'lastAssistant'>;
 interface WindowProps extends SharedProps {
+  readonly onLayout: () => void;
   readonly items: readonly TranscriptItem[];
   readonly runs: readonly (AgentRunMark | undefined)[];
   readonly lastAssistantIndex: number;
@@ -77,17 +88,20 @@ export function TranscriptWindow({
   stagedBefore,
   stripAt,
   compaction,
+  onLayout,
   ...shared
 }: WindowProps) {
   const [model] = useState(() => new TranscriptPieces());
-  const pieces = model.project(items, runs);
+  const pieces = useMemo(() => model.project(items, runs), [model, items, runs]);
   const heights = useRef(new Map<string, number>());
   const held = useRef(new Set<string>());
   const anchor = useRef<HTMLSpanElement>(null);
   const latest = useRef(pieces);
   latest.current = pieces;
   const [range, setRange] = useState({ first: -1, last: -1 });
-  const [, resize] = useState(0);
+  const [layoutVersion, resize] = useState(0);
+  // biome-ignore lint/correctness/useExhaustiveDependencies: each measured or mounted layout is a trigger, including changes with the same rows
+  useLayoutEffect(onLayout, [onLayout, pieces, range, layoutVersion]);
   const sizes = pieces.map(piece => heights.current.get(piece.id) ?? estimate(piece));
   const currentSizes = useRef(sizes);
   currentSizes.current = sizes;
@@ -179,7 +193,7 @@ export function TranscriptWindow({
     }
   };
   for (const [index, piece] of pieces.entries()) {
-    const staged = piece.items.some(item => item.entry.id === stagedBefore);
+    const staged = stagedBefore !== null && piece.items.some(item => item.entry.id === stagedBefore);
     if (staged) {
       flush();
       output.push(<div aria-hidden="true" className={STAGED_MARKER_CLASS} key="staged" />);
