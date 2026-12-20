@@ -68,6 +68,8 @@ export interface AutoMoveSubject {
   /** The login it is on: the runtime's wrapper, as the session records it. */
   readonly agent: string;
   readonly harness: HarnessKind;
+  /** The ferret's recorded model; another login must offer this exact model. */
+  readonly model?: string;
   readonly mode: 'auto' | 'interactive';
   readonly trigger: WardenAutoMoveTrigger;
   /** When the limit it sits on resets (epoch ms), as the ferret's state records it. Absent: no reset time was shown. */
@@ -104,6 +106,7 @@ export function subjectOf(view: WardenSessionView, trigger: WardenAutoMoveTrigge
     id: view.config.id,
     agent,
     harness,
+    ...(view.config.model === undefined ? {} : { model: view.config.model }),
     mode: view.config.mode,
     trigger,
     ...(resetAt === undefined ? {} : { resetAt }),
@@ -172,7 +175,7 @@ export type MoveTargetChoice =
   | { readonly kind: 'none'; readonly tried: readonly MoveTargetTried[] };
 
 export interface MoveTargetInput {
-  readonly source: { readonly agent: string; readonly harness: HarnessKind };
+  readonly source: { readonly agent: string; readonly harness: HarnessKind; readonly model?: string };
   readonly facts: PackFleetFacts;
   /** The owner's list, in order. Empty: any ready login of the same harness and provider. */
   readonly targets: readonly string[];
@@ -233,6 +236,7 @@ export function rankMoveTargets(input: MoveTargetInput): MoveTargets {
     const why = moveRefusal(candidate, {
       own,
       harness: source.harness,
+      ...(source.model === undefined ? {} : { model: source.model }),
       explicit,
       facts,
       minHeadroomPercent,
@@ -272,6 +276,7 @@ export function chooseFailoverTarget(input: MoveTargetInput & { readonly named: 
         : moveRefusal(runtime, {
             own,
             harness: rest.source.harness,
+            ...(rest.source.model === undefined ? {} : { model: rest.source.model }),
             explicit: listed,
             facts: rest.facts,
             minHeadroomPercent: rest.minHeadroomPercent,
@@ -316,6 +321,7 @@ function moveRefusal(
   context: {
     readonly own: FleetRuntimeView;
     readonly harness: HarnessKind;
+    readonly model?: string;
     readonly explicit: boolean;
     readonly facts: PackFleetFacts;
     readonly minHeadroomPercent: number;
@@ -333,7 +339,7 @@ function moveRefusal(
     const soon = nearEndRefusal(runtime, facts);
     if (soon !== undefined) return soon;
   }
-  return runtimeRefusal(runtime, undefined, facts)?.message ?? headroomRefusal(runtime, facts, minHeadroomPercent);
+  return runtimeRefusal(runtime, context.model, facts)?.message ?? headroomRefusal(runtime, facts, minHeadroomPercent);
 }
 
 /** The login row a runtime runs on, when Logins listed it. */

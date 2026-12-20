@@ -6,6 +6,7 @@ import { findAll } from '../../daemon/ask-reads.ts';
 import type { FerretId, FerretSummary, MoveOptions } from '@ferretry/core-ferrets/contract';
 import { FakeFerrets, ferretId } from '@ferretry/core-ferrets/contract/testing';
 import { fakeConversation } from '@ferretry/plugin-conversation/contract/testing';
+import { fakeTerminals } from '@ferretry/plugin-terminals/contract/testing';
 import { err, ok, type Result } from '@ferretry/std';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import type { LoginFactsApi } from '../../contract/others.ts';
@@ -52,6 +53,7 @@ function world(
     readonly logins?: () => LoginFactsApi | undefined;
     /** The ferret has a live autonomous lead (`boss`), who is told why it was not moved. */
     readonly lead?: boolean;
+    readonly surfaces?: 'viewed' | 'page' | 'terminals-fail' | 'browsers-fail' | 'terminals-off';
   } = {},
 ) {
   const fake = fakeKernel({
@@ -84,6 +86,14 @@ function world(
   } as unknown as RuntimesApi;
   const asked: string[] = [];
   const { store, asks } = wardenAsks();
+  let surfaces = options.surfaces;
+  const terminals = fakeTerminals();
+  const of = terminals.of.bind(terminals);
+  terminals.of = async id => {
+    if (surfaces === 'terminals-fail') throw new Error('terminals unreadable');
+    if (surfaces === 'viewed') return [{ viewers: 1 }] as never;
+    return await of(id);
+  };
   const mount = () =>
     createWardenSubsystem({
       kernel: fake.kernel,
@@ -96,6 +106,18 @@ function world(
       logins:
         options.logins ??
         (() => ({ list: async () => ({ logins: [credential('claude-a-login'), credential('claude-b-login')] }) })),
+      ...(options.surfaces === 'terminals-off' ? {} : { terminals: () => terminals }),
+      ...(options.surfaces === 'page' || options.surfaces === 'browsers-fail'
+        ? {
+            browsers: () =>
+              ({
+                pagesOf: async () => {
+                  if (options.surfaces === 'browsers-fail') throw new Error('browsers unreadable');
+                  return [{ id: 'held-page' }];
+                },
+              }) as never,
+          }
+        : {}),
       ...(options.accounts === false
         ? {}
         : {
@@ -114,6 +136,9 @@ function world(
     conversation,
     asks,
     asked,
+    setSurfaces: (next: typeof surfaces) => {
+      surfaces = next;
+    },
     /** The approvals the Warden is waiting on: Move-this-ferret asks, open on the owner's board. */
     proposals: async () =>
       await Promise.all(
@@ -514,5 +539,35 @@ describe('the warden waiting for a limit to reset, with nowhere to move to', () 
 
     // Assert
     should(w.ferrets.resumes).eql([]);
+  });
+});
+
+describe('owner-held surfaces protecting moves', () => {
+  for (const surfaces of ['viewed', 'page', 'terminals-fail', 'browsers-fail', 'terminals-off'] as const) {
+    it(`should leave the ferret and its requests untouched with ${surfaces}`, async () => {
+      const w = world({ held: false, surfaces });
+      await w.sweep();
+      await w.sweep();
+      should(w.ferrets.moves).be.empty();
+      should(await w.proposals()).be.empty();
+    });
+  }
+
+  it('should re-check a terminal taken by the owner before applying an earlier move approval', async () => {
+    const w = world({ held: false });
+    await w.sweep();
+    const [proposal] = await w.proposals();
+    should.exist(proposal);
+    w.setSurfaces('viewed');
+    const answer = await w.approve(proposal!.ref).then(
+      () => undefined,
+      error => error,
+    );
+    should(answer).be.instanceOf(Error);
+    should(w.ferrets.moves).be.empty();
+    should(await w.proposals()).have.length(1);
+    w.setSurfaces(undefined);
+    await w.approve(proposal!.ref, 'approve-after-release');
+    should(w.ferrets.moves).have.length(1);
   });
 });

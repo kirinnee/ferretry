@@ -122,6 +122,8 @@ export interface WardenAutoMovePorts {
    * move it, and the second must see that the first already did. `undefined` when it cannot be read or is gone.
    */
   agentOf(sessionId: string): Promise<string | undefined>;
+  /** The live recorded model, including before an approval; a failed read must throw. */
+  modelOf?(sessionId: string): Promise<string | undefined>;
   /**
    * Who has been moved, when, and what each was asked or held for (`auto-move.ts`). The mover owns it: every
    * read and write happens inside its one lock, so two paths can never both pass the hourly cap.
@@ -327,6 +329,7 @@ export class WardenAutoMoveService {
           await this.ports.ledger.write(result.memory, result.action === undefined ? [] : [result.action]);
         memory = result.memory;
         if (result.action !== undefined) actions.push(result.action);
+        if (result.moved) moved.add(subject.id);
         if (subject.trigger === 'login_ended') {
           // Whatever kept it on the dead login (cap, owner hold, jobs, a refused move), it is PARKED, so `restoreParked`
           // resumes it once the login is signed in again. It never waits for a usage-limit reset: it cannot run until then.
@@ -602,7 +605,7 @@ export class WardenAutoMoveService {
    * carried out onto a login nobody checked.
    */
   async failoverTarget(
-    source: { readonly agent: string; readonly harness: AutoMoveSubject['harness'] },
+    source: { readonly agent: string; readonly harness: AutoMoveSubject['harness']; readonly model?: string },
     named: string,
     config: WardenConfig,
   ): Promise<{ readonly agent: string; readonly note?: string; readonly reading?: string }> {
@@ -674,7 +677,8 @@ export class WardenAutoMoveService {
       }
       let target: Awaited<ReturnType<WardenAutoMoveService['failoverTarget']>>;
       try {
-        target = await this.failoverTarget(source, named, config);
+        const model = await this.ports.modelOf?.(sessionId);
+        target = await this.failoverTarget({ ...source, ...(model === undefined ? {} : { model }) }, named, config);
       } catch (error) {
         const none = NO_LOGIN.exec(failureMessage(error));
         if (none?.[1] !== undefined)
@@ -767,7 +771,11 @@ export class WardenAutoMoveService {
         facts === undefined
           ? []
           : rankMoveTargets({
-              source: { agent: session.agent, harness: session.harness },
+              source: {
+                agent: session.agent,
+                harness: session.harness,
+                ...(session.model === undefined ? {} : { model: session.model }),
+              },
               facts,
               targets: config.autoMove.targets,
               minHeadroomPercent: config.autoMove.minHeadroomPercent,
@@ -998,7 +1006,7 @@ export class WardenAutoMoveService {
     } else {
       facts = await this.ports.facts();
       const choice = chooseMoveTarget({
-        source: { agent: subject.agent, harness: subject.harness },
+        source: subject,
         facts,
         targets: settings.targets,
         minHeadroomPercent: settings.minHeadroomPercent,
@@ -1226,9 +1234,10 @@ export class WardenAutoMoveService {
         const own = facts.runtimes.find(runtime => runtimeNamed(runtime, proposal.from));
         if (own === undefined) return { refused: `${proposal.from} is not a login on this machine any more` };
         const trigger = proposal.trigger === 'verdict' ? undefined : proposal.trigger;
+        const model = await this.ports.modelOf?.(proposal.sessionId);
         // The owner named this login by approving it: the same readiness rules hold, the owner's target list does not.
         const ranked = rankMoveTargets({
-          source: { agent: proposal.from, harness: own.harness },
+          source: { agent: proposal.from, harness: own.harness, ...(model === undefined ? {} : { model }) },
           facts,
           targets: [proposal.to],
           minHeadroomPercent: config.autoMove.minHeadroomPercent,
@@ -1240,6 +1249,7 @@ export class WardenAutoMoveService {
           id: proposal.sessionId,
           agent: proposal.from,
           harness: own.harness,
+          ...(model === undefined ? {} : { model }),
           mode: 'auto',
           trigger: trigger ?? 'rate_limited',
         };
@@ -1372,8 +1382,9 @@ export class WardenAutoMoveService {
       )
         return { kind: 'hold', why: 'a later owner No prevents this move; the approval remains open.' };
     }
+    const model = this.ports.modelOf === undefined ? subject.model : await this.ports.modelOf(subject.id);
     const ranked = rankMoveTargets({
-      source: subject,
+      source: { ...subject, ...(model === undefined ? {} : { model }) },
       facts,
       targets: [to],
       minHeadroomPercent: config.autoMove.minHeadroomPercent,
@@ -1572,7 +1583,7 @@ export class WardenAutoMoveService {
   ): Promise<Considered | { readonly target: FleetRuntimeView }> {
     const settings = config.autoMove;
     const choice = rankMoveTargets({
-      source: { agent: subject.agent, harness: subject.harness },
+      source: subject,
       facts: wave.facts,
       targets: settings.targets,
       minHeadroomPercent: settings.minHeadroomPercent,

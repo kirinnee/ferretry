@@ -130,6 +130,7 @@ function subject(
     /** What the Asks port answers a proposal with (default: it is raised). */
     readonly propose?: () => 'raised' | { readonly refused: string };
     readonly facts?: () => Promise<typeof fleetFacts>;
+    readonly modelOf?: () => Promise<string | undefined>;
     readonly ledger?: unknown;
     /** What the mover is told when the facts cannot be read, for a provider outage a test can end. */
     readonly failed?: (sessionId: string, detail: string) => void;
@@ -170,6 +171,7 @@ function subject(
       return 'pending';
     },
     facts: options.facts ?? (async () => fleetFacts),
+    ...(options.modelOf === undefined ? {} : { modelOf: options.modelOf }),
     ownerHold: async () => options.holdNow?.() ?? options.hold,
     blockingJobs: async () => options.jobs?.() ?? [],
     stopJobs: async sessionId => {
@@ -2184,5 +2186,121 @@ describe('WardenAutoMoveService: respect the No — an owner who was asked is ne
 
     // Assert
     should(it_.ledger().sessions.s1).be.undefined();
+  });
+});
+
+describe('preserving the model when moving logins', () => {
+  const modelFacts = (bModels = ['exact-model'], cModels = ['exact-model']) =>
+    facts({
+      ...fleetFacts,
+      runtimes: [
+        runtime('claude-a'),
+        ...[bModels, cModels].map((models, index) =>
+          runtime(index === 0 ? 'claude-b' : 'claude-c', {
+            modelSet: { source: 'model-set', models: models.map(id => ({ id, available: true })) },
+          }),
+        ),
+      ],
+      credentials: fleetFacts.credentials.map(row => ({ ...row, allowAutoMove: true })),
+    });
+  const modeled = () => {
+    const view = limited();
+    return { ...view, config: { ...view.config, model: 'exact-model' } };
+  };
+
+  it('should offer and move only to logins that offer the recorded model', async () => {
+    const it_ = subject({ facts: async () => modelFacts(['other-model']) });
+    const candidates = await it_.service.moveCandidates([modeled()], config());
+    should(candidates[0]?.candidates).deepEqual(['claude-c-wrapper']);
+    const result = await it_.service.run({ fleet: [modeled()], config: config(), nowMs: NOW });
+    should(it_.recorded.moves[0]?.agent).equal('claude-c-wrapper');
+    should([...result.moved]).deepEqual(['s1']);
+  });
+
+  it('should retain the model for dead-login spreading and budget moves', async () => {
+    const known = modelFacts(['other-model']);
+    const ended = subject({
+      facts: async () => ({
+        ...known,
+        credentials: known.credentials.map(row =>
+          row.id === 'claude-a-login'
+            ? { ...row, ended: { signIn: 1, reason: 'rejected', since: new Date(NOW).toISOString() } }
+            : row,
+        ),
+      }),
+    });
+    await ended.service.run({
+      fleet: [modeled()],
+      config: config({ when: ['login_ended'] }),
+      nowMs: NOW,
+    });
+    should(ended.recorded.moves[0]?.agent).equal('claude-c-wrapper');
+    const budget = subject({ facts: async () => known });
+    await budget.service.relocate({ ...overBudget, model: 'exact-model' }, config(), NOW);
+    should(budget.recorded.moves[0]?.agent).equal('claude-c-wrapper');
+  });
+
+  it('should re-read the model before the final gate and refuse a target that no longer offers it', async () => {
+    const it_ = subject({
+      facts: async () => modelFacts(),
+      modelOf: async () => 'changed-model',
+    });
+    await it_.service.run({ fleet: [modeled()], config: config(), nowMs: NOW });
+    should(it_.recorded.moves).be.empty();
+    should(it_.recorded.proposed).be.empty();
+  });
+
+  it('should use the live model when an old proposal is approved, and fail closed on an unreadable model', async () => {
+    for (const unreadable of [false, true]) {
+      const it_ = subject({
+        facts: async () => modelFacts(),
+        modelOf: async () => {
+          if (unreadable) throw new Error('model unavailable');
+          return 'changed-model';
+        },
+      });
+      const answer = await it_.service.approve(
+        { sessionId: 's1', from: 'claude-a-wrapper', to: 'claude-b-wrapper', trigger: 'rate_limited', episode: 'h1' },
+        config(),
+        NOW,
+        'A1',
+      );
+      should(answer).have.property('refused');
+      should(it_.recorded.moves).be.empty();
+    }
+  });
+
+  it('should check the live model before proposing an investigation move', async () => {
+    const it_ = subject({ facts: async () => modelFacts(['other-model']), modelOf: async () => 'exact-model' });
+    await it_.service.failover(
+      { sessionId: 's1', source: { agent: 'claude-a-wrapper', harness: 'claude' }, named: 'claude-b' },
+      config(),
+      NOW,
+    );
+    should(it_.recorded.proposed[0]?.to).equal('claude-c-wrapper');
+    should(it_.recorded.moves).be.empty();
+  });
+});
+
+describe('live model checks for an approved move', () => {
+  it('should accept a proposal only while the target still serves the live model', async () => {
+    const it_ = subject({
+      facts: async () => ({
+        ...fleetFacts,
+        runtimes: fleetFacts.runtimes.map(row => ({
+          ...row,
+          modelSet: { source: 'model-set', models: [{ id: 'exact-model', available: true }] },
+        })),
+      }),
+      modelOf: async () => 'exact-model',
+    });
+    const view = limited();
+    await it_.service.run({
+      fleet: [{ ...view, config: { ...view.config, model: 'exact-model' } }],
+      config: config(),
+      nowMs: NOW,
+    });
+    should(await it_.approve()).equal('moved');
+    should(it_.recorded.moves).have.length(1);
   });
 });

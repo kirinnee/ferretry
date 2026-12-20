@@ -106,6 +106,46 @@ describe('rateLimitedSubjects', () => {
     // Assert
     should(subjects).deepEqual([]);
   });
+
+  it('should preserve the recorded model in every move subject', () => {
+    const view = session('limited', { model: 'exact-model' });
+    should(subjectOf(view, 'rate_limited')?.model).equal('exact-model');
+  });
+});
+
+describe('same-model move targets', () => {
+  const source = { agent: 'claude-a-wrapper', harness: 'claude' as const, model: 'exact-model' };
+  const input = {
+    source,
+    facts: facts({
+      runtimes: [
+        runtime('claude-a'),
+        runtime('claude-b', {
+          modelSet: { source: 'model-set', models: [{ id: 'other-model', available: true }] },
+        }),
+        runtime('claude-c', {
+          modelSet: { source: 'model-set', models: [{ id: 'exact-model', available: true }] },
+        }),
+      ],
+      credentials: ['a', 'b', 'c'].map(id => credential(`claude-${id}-login`)),
+      tools: [tool('claude', true)],
+    }),
+    targets: [],
+    minHeadroomPercent: 0,
+  };
+
+  it('should skip another model even when its login was explicitly named', () => {
+    const choice = chooseMoveTarget({ ...input, targets: ['claude-b'] });
+    should(choice.kind).equal('none');
+    should(choice.tried[0]?.why).containEql('does not offer exact-model');
+  });
+
+  it('should choose a same-model login and refuse a verdict naming another model', () => {
+    for (const choice of [chooseMoveTarget(input), chooseFailoverTarget({ ...input, named: 'claude-b' })]) {
+      should(choice.kind).equal('chosen');
+      should(choice.kind === 'chosen' ? choice.runtime.name : undefined).equal('claude-c');
+    }
+  });
 });
 
 describe('providerOf', () => {

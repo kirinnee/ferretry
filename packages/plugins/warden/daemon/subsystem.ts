@@ -498,7 +498,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     lead: async request => await leadTeller.tell(request),
     approvals: async (sessionId, from, sinceMs, askId) => await agenda.moveApprovals(sessionId, from, sinceMs, askId),
     facts: async () => await facts.facts(),
-    ownerHold: ownerHeld,
+    ownerHold: async sessionId => await ladderHeld(sessionId),
     // Ferrets reads no background job and its move refuses one in flight (never forced), so the mover sees none: a
     // ferret with jobs is refused by the move's own check and the owner is told, as a failed move. The ask-to-stop and
     // force-stop paths need a Ferrets read of the jobs that 5.0 does not publish yet (GAP).
@@ -523,6 +523,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       const ferret = await ferrets.get(sessionId as FerretId).catch(() => undefined);
       return ferret === undefined ? undefined : (ferret.runtime ?? ferret.harness);
     },
+    modelOf: async sessionId => (await ferrets.get(sessionId as FerretId))?.model,
     ledger: moveLedger,
     propose: async (proposal, because, reading) => {
       try {
