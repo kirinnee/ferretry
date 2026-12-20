@@ -88,7 +88,15 @@ const shell = {
   plan: { panels: () => [] },
   views: { screens: new Map() },
 } as never;
-const place = { daemon: 'daemon-h4', machine: 'm', online: true } as never;
+const open = { kind: 'open' } as const;
+const place = {
+  daemon: 'daemon-h4',
+  machine: 'm',
+  online: true,
+  authority: () => open,
+  authorityOf: () => open,
+  press: <T,>(act: () => Promise<T>) => act(),
+} as never;
 const surface = chatReferenceSurface({ daemonId: 'daemon-h4', ferretId: 'mvh4scene-5e7d0b1e' });
 
 const root = document.getElementById('root');
