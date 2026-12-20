@@ -63,3 +63,65 @@ describe('the vouch is per turn', () => {
     expect(sends[1]?.options).toBeUndefined();
   });
 });
+
+describe('a turn that carries its owed stop owns it while it sends (review 3919 round 2)', () => {
+  const slow = () => {
+    const timers: (() => void)[] = [];
+    const sends: { id: string; options: SendOptions | undefined }[] = [];
+    const gate = Promise.withResolvers<boolean>();
+    const host: DeliverHost = {
+      parts: {
+        send: async (_ferret, _message, id, options) => {
+          sends.push({ id, options });
+          return sends.length === 1 && !(await gate.promise) ? { ok: false, code: 'send_refused' } : { ok: true };
+        },
+        mayChat: () => true,
+        recordSent: () => undefined,
+        clock: {
+          nowMs: () => 0,
+          after: (_ms, fn) => {
+            timers.push(fn);
+            return () => undefined;
+          },
+        },
+        streamId: 's',
+        log: { info: () => undefined },
+      },
+      announcer: new Announcer(undefined),
+      out: { said: createSaid(), onCut: () => () => undefined },
+      ended: () => false,
+      ferretId: () => 'ferret',
+      idle: () => true,
+      refuse: () => undefined,
+      settle: () => undefined,
+    };
+    const d = new Deliverer(host);
+    d.sendNow.vouch(7, true);
+    d.alone.now(7); // his vouched stop seen late in turn 7: owed for the bound
+    return { d, sends, timers, gate };
+  };
+
+  test('the bound firing while the turn’s send is pending sends nothing more: one send-now', async () => {
+    const { d, sends, timers, gate } = slow();
+    const delivered = d.deliver('use main Stop.', 7);
+    expect(sends).toEqual([{ id: 's:7', options: { now: true } }]);
+    for (const fire of timers) fire(); // the 1.2 s timer, while the send is still pending
+    expect(sends).toHaveLength(1);
+    gate.resolve(true);
+    await delivered;
+    for (const fire of timers) fire();
+    expect(sends).toHaveLength(1);
+  });
+
+  test('the send fails: the stop is owed again and goes at the bound as the same claim’s send-now', async () => {
+    const { d, sends, timers, gate } = slow();
+    const delivered = d.deliver('use main Stop.', 7);
+    gate.resolve(false);
+    await delivered;
+    expect(timers.length).toBeGreaterThan(1); // armed again
+    for (const fire of timers) fire();
+    await Promise.resolve();
+    expect(sends.map(each => each.id)).toEqual(['s:7', 's:stop:7']);
+    expect(sends[1]?.options).toEqual({ now: true });
+  });
+});

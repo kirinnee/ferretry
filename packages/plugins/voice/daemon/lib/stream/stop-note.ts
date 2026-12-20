@@ -49,7 +49,9 @@ export class StopNote {
    * the one-turn claim), because a plain send would queue behind the work and clear the owed stop (`sent`). One message, one interrupt.
    */
   owedNow(turn: number): SendOptions | undefined {
-    return this.turn === turn && this.claimNow(turn) ? { now: true } : undefined;
+    if (this.turn !== turn || !this.claimNow(turn)) return undefined;
+    this.take(turn); // synchronously, before the send is awaited: the 1.2 s timer must find the stop taken, never send a second one
+    return { now: true };
   }
 
   /** The options of the waiting note's send: a send-now when it waits (a stop and wait) and its stop goes as one ({@link claimNow}). */

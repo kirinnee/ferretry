@@ -39,3 +39,30 @@ describe('StopNote.owedNow', () => {
     expect(stop.owedNow(3)).toBeUndefined();
   });
 });
+
+describe('StopNote.owedNow takes the stop at once (review 3919 round 2)', () => {
+  test('after the send-now is picked the stop is no longer owed: the timer finds nothing to send', () => {
+    const { stop } = note();
+    stop.stopped(3, true, false, false, true);
+    expect(stop.owes(3)).toBe(true);
+    expect(stop.owedNow(3)).toEqual({ now: true });
+    expect(stop.owes(3)).toBe(false);
+  });
+
+  test('a send that fails gives it back: owed again, through the same claim', () => {
+    const { stop, interrupts } = note();
+    stop.stopped(3, true, false, false, true);
+    stop.owedNow(3);
+    stop.giveBack();
+    expect(stop.owes(3)).toBe(true);
+    expect(stop.owedNow(3)).toEqual({ now: true });
+    expect(interrupts.claimNow(3)).toBe(true);
+  });
+
+  test('a plain send takes nothing', () => {
+    const { stop } = note();
+    stop.stopped(3, true, false, false, false);
+    stop.owedNow(3);
+    expect(stop.owes(3)).toBe(true);
+  });
+});

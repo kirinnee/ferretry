@@ -124,14 +124,21 @@ export class Deliverer {
       ? formatCutOnlyTurn(sending.note?.text ?? noteText([]))
       : formatSpokenTurn(text, sending.note?.text, announce);
     let result: SendResult;
+    const sendNow = this.sendNow.forTurn(text, turn);
+    const owed = sendNow === undefined ? this.stop.owedNow(turn) : undefined; // its own owed stop, taken NOW: the timer must not send a second
+    const options = sendNow ?? owed;
     const sendStartMs = parts.clock.nowMs();
     try {
-      result = await parts.send(ferretId, message, sendId, this.sendNow.forTurn(text, turn) ?? this.stop.owedNow(turn));
+      result = await parts.send(ferretId, message, sendId, options);
     } catch {
       result = { ok: false, code: 'send_refused' };
     }
     const sendMs = lap(sendStartMs, parts.clock.nowMs());
     if (!result.ok) {
+      if (owed !== undefined) {
+        this.stop.giveBack(); // the stop it carried is owed again: the bound sends it through the same one-turn claim
+        this.alone.arm(turn);
+      }
       host.out.said.failed(sending);
       if (announce) host.announcer.release();
       settle({ turn, outcome: 'failed', code: result.code });
