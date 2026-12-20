@@ -18,6 +18,7 @@ function listRoute(ready: () => Promise<void>) {
     ready,
     storeLoaded: Promise.resolve(),
     outdated: { marks: { list: async (live: unknown) => live } },
+    late: {},
   } as unknown as FerretsContext;
   const route = fleetReads.register(context)?.routes?.['GET /v1/ferrets'];
   if (route === undefined) throw new Error('GET /v1/ferrets is not registered');
