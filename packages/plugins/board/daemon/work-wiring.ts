@@ -18,6 +18,7 @@ import {
   type TaskId,
 } from '../contract/index.ts';
 import type { ConversationMessages } from './adapters/messages.ts';
+import { UNIT_READ_STAGES } from './lib/work/units.ts';
 import { ScheduledFerrets } from './adapters/scheduled-ferrets.ts';
 import { UsageSpend } from './adapters/usage-spend.ts';
 import { type BoardService, type BoardStore, readAtOneRevision, type TaskObligations } from './lib/board/index.ts';
@@ -136,6 +137,12 @@ export const workPlanner = (needs: WorkPlannerNeeds, dispatch?: WorkDispatchNeed
       ? {}
       : {
           dispatching: true,
+          // The units of the plan are W2's own: its eligible set, read on the same store (dropped and archived tasks left out).
+          eligible: async () => await needs.store.workAt(UNIT_READ_STAGES),
+          taskById: async id => await needs.store.get(id),
+          // The unit's idle agent may take the next step only as a live helper, never the topic's lead (Ferrets' lineage proves a helper).
+          mayContinue: async (step, ferret) =>
+            ferret !== (await leadOfTask(step)) && (await new ScheduledFerrets(dispatch.ferrets).isHelper(ferret)),
           // A task the dispatcher cannot start (no topic lead, no project folder here) waits and takes no place: startable work behind it is considered.
           startability: async tasks => {
             const why = new Map<TaskId, string>();

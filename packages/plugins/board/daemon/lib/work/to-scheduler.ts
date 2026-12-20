@@ -82,8 +82,12 @@ export interface PlanFacts {
    * nobody holds waits, taking no place. Absent: a plain reading.
    */
   readonly dispatching?: boolean;
-  /** One agent per unit (W1): the ready steps that wait for another step of their unit. Absent: none. */
-  readonly unitWaits?: ReadonlyMap<string, string>;
+  /** One agent per unit (W1): the unit of each step, the units a live ferret works, and the idle agent that takes a ready step. Absent: none. */
+  readonly units?: {
+    readonly of: ReadonlyMap<string, string>;
+    readonly active: ReadonlySet<string>;
+    readonly carriers: ReadonlyMap<string, string>;
+  };
   /** Tasks the dispatcher cannot start (no topic lead, no folder, a start it was refused this tick), each with why: they wait and take no place (E6h). */
   readonly cannotStart?: ReadonlyMap<string, string>;
   /** The open ask of a task, by task id: what a decision block waits on. */
@@ -291,14 +295,11 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
       task.assignee === null &&
       isOrderedKind(task.work.kind)
         ? { waits: WAITS_ON_LEAD }
-        : facts.unitWaits?.has(task.id) === true
-          ? {
-              waits: `its unit's step &${String(facts.unitWaits.get(task.id))} is built first, by the unit's one agent`,
-              waitsCode: 'unit' as const,
-            }
-          : facts.cannotStart?.has(task.id) === true
-            ? { waits: `it cannot be started: ${String(facts.cannotStart.get(task.id))}`, waitsCode: 'start' as const }
-            : {}),
+        : facts.cannotStart?.has(task.id) === true
+          ? { waits: `it cannot be started: ${String(facts.cannotStart.get(task.id))}`, waitsCode: 'start' as const }
+          : {}),
+      ...(facts.units?.of.has(task.id) === true ? { unit: facts.units.of.get(task.id) as string } : {}),
+      ...(facts.units?.carriers.has(task.id) === true ? { carrier: facts.units.carriers.get(task.id) as string } : {}),
       ...(hasLimit(work, task.projectId) && !closed.has(task.projectId)
         ? { costMicros: toMicros(work.minCostUsd) }
         : {}),
@@ -359,6 +360,7 @@ export const toScheduleInput = (tasks: readonly Task[], facts: PlanFacts): Resul
     rounds,
     // Emergency preemption is the follow-up E6p: the plan the board applies pauses nothing, so no start counts on a place a pause would free.
     ...(facts.dispatching === true ? { preemption: false } : {}),
+    ...(facts.units === undefined ? {} : { activeUnits: [...facts.units.active] }),
     notPreemptible: [...cards, ...standIns].filter(card => closed.has(card.project)).map(card => card.id),
   });
 };

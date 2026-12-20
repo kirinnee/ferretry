@@ -1,14 +1,15 @@
 /**
- * ONE AGENT PER UNIT (Work wiring W1). A unit (W2) is the set of tasks one agent builds on one branch, in order. So the scheduler does not
- * start a second agent on a unit that has one: of the READY steps of a unit only the FIRST can run, and when the unit's agent is idle (it
- * finished its last step and is still alive) that same agent takes the step, with no new ferret and no new place. Pure: the caller hands
- * over the tasks and the live roster.
+ * ONE AGENT PER UNIT (Work wiring W1, E6h). A unit (W2) is the set of tasks one agent builds on one branch, in order. The SCHEDULER enforces it,
+ * so every gate it has (open blocks, deadline, capacity, spend) applies to a step the same way: of a unit's ready steps only the first the
+ * scheduler admits runs, and none runs while a live ferret works a step of the unit at `work`. This file only READS the facts the scheduler
+ * needs, from the tasks and the live roster. Pure: the caller hands over the tasks.
  *
- * - A step is READY when it is a leaf Work task at `work` (or stalled on its way back to it) that no live ferret holds, and is not a make
- *   or watch task (their rounds or timer are the lead's own).
- * - A step is ACTIVE when a live ferret holds it at `work`: the unit is busy, and every ready step of it waits for it.
- * - With nothing active, the first ready step in the unit's build order runs; the others wait for it. If some other step of the unit is held
- *   by a live ferret that holds no step at `work` anywhere (an idle agent: its steps are built or proving), that ferret takes it.
+ * - A step is READY when it is a leaf Work task at `work` (or stalled on its way back to it) that no live ferret holds, and is not a make or
+ *   watch task (their rounds or timer are the lead's own).
+ * - A unit is ACTIVE while a live ferret holds a step of it at `work`.
+ * - The CANDIDATE agents of a ready step are the live ferrets that hold another step of its unit (built or proving: they are idle) or that held
+ *   a task it waits for (a finished predecessor, which is in no unit, so the unit alone would lose its agent), and are busy on no step at
+ *   `work` anywhere. The caller keeps the ones it can hand the step to (a live helper, never the lead).
  */
 import type { Task, TaskId } from '../../../contract/index.ts';
 import { isOrderedKind } from './holder-action.ts';
@@ -16,46 +17,72 @@ import { isWorkTask, type WorkTask } from './to-scheduler.ts';
 import { deriveUnits, unitTasksOf } from './units.ts';
 
 export interface UnitSteps {
-  /** A ready step and the step of its unit it waits for. */
-  readonly waits: ReadonlyMap<TaskId, TaskId>;
-  /** A ready step and the idle agent of its unit that takes it. */
-  readonly agents: ReadonlyMap<TaskId, string>;
+  /** The unit every eligible step belongs to (`unit-F1`; a task alone is a unit of one). */
+  readonly units: ReadonlyMap<TaskId, string>;
+  /** The units a live ferret works a step of at `work`: no other step of them starts. */
+  readonly active: ReadonlySet<string>;
+  /** A ready step and the idle live ferrets that could take it, in a stable order. */
+  readonly candidates: ReadonlyMap<TaskId, readonly string[]>;
+}
+
+/** What the rule reads besides the eligible tasks. */
+export interface UnitContext {
+  /** Every Work task (the parents the leaf test needs, whatever their stage). Default: the eligible tasks. */
+  readonly all?: readonly Task[];
+  /** The assignees of the tasks a ready step waits for (a finished predecessor holds no unit), by the step. */
+  readonly predecessors?: ReadonlyMap<TaskId, readonly string[]>;
 }
 
 /** The stage a task stands at for the scheduler: a stalled task stands where it resumes to. */
 const stageOf = (task: WorkTask): string =>
   task.work.stage === 'stalled' ? (task.work.resumeTo ?? 'stalled') : task.work.stage;
 
-export function unitStepsOf(tasks: readonly Task[], live: ReadonlySet<string>): UnitSteps {
-  const work = tasks.filter(isWorkTask);
+/** The parents among the tasks: a task some other task names as its parent is no step, whatever stage it stands at. */
+export const parentsOf = (tasks: readonly Task[]): ReadonlySet<TaskId> =>
+  new Set(tasks.filter(isWorkTask).flatMap(task => (task.parent === null ? [] : [task.parent.id])));
+
+/** Whether a task is held by a live ferret. */
+const heldBy = (task: WorkTask, live: ReadonlySet<string>): boolean =>
+  task.assignee !== null && live.has(task.assignee);
+
+/** A step that a live ferret works at `work`. */
+const working = (task: WorkTask, live: ReadonlySet<string>, parents: ReadonlySet<TaskId>): boolean =>
+  stageOf(task) === 'work' && !parents.has(task.id) && heldBy(task, live);
+
+/** THE readiness rule of a step (the planner reads it too): a leaf at `work`, nobody live holds it, and it is no make or watch task. */
+export const isReadyStep = (task: WorkTask, live: ReadonlySet<string>, parents: ReadonlySet<TaskId>): boolean =>
+  stageOf(task) === 'work' && !parents.has(task.id) && !heldBy(task, live) && !isOrderedKind(task.work.kind);
+
+export function unitStepsOf(
+  eligible: readonly Task[],
+  live: ReadonlySet<string>,
+  context: UnitContext = {},
+): UnitSteps {
+  const work = eligible.filter(isWorkTask);
   const byId = new Map(work.map(task => [task.id, task]));
-  const parents = new Set(work.flatMap(task => (task.parent === null ? [] : [task.parent.id])));
-  const held = (task: WorkTask): boolean => task.assignee !== null && live.has(task.assignee);
-  const atWork = (task: WorkTask): boolean => stageOf(task) === 'work' && !parents.has(task.id);
-  const ready = (task: WorkTask): boolean => atWork(task) && !held(task) && !isOrderedKind(task.work.kind);
-  // A ferret that holds a step at `work` anywhere is busy: it can take no other.
+  const parents = parentsOf(context.all ?? eligible);
+  // A ferret that works a step at `work` anywhere is busy: it can take no other.
   const busy = new Set(
-    work.filter(task => atWork(task) && held(task)).flatMap(task => (task.assignee === null ? [] : [task.assignee])),
+    work.filter(task => working(task, live, parents)).flatMap(task => (task.assignee === null ? [] : [task.assignee])),
   );
-  const waits = new Map<TaskId, TaskId>();
-  const agents = new Map<TaskId, string>();
+  const units = new Map<TaskId, string>();
+  const active = new Set<string>();
+  const candidates = new Map<TaskId, readonly string[]>();
   for (const unit of deriveUnits(unitTasksOf(work))) {
     const members = unit.tasks.flatMap(id => byId.get(id) ?? []);
-    const active = members.find(task => atWork(task) && held(task));
-    const steps = members.filter(ready);
-    const front = active ?? steps[0];
-    if (front === undefined) continue;
-    for (const step of steps) if (step.id !== front.id) waits.set(step.id, front.id);
-    if (active !== undefined) continue;
-    const agent = members.find(
-      task =>
-        task.id !== front.id &&
-        !parents.has(task.id) &&
-        task.assignee !== null &&
-        live.has(task.assignee) &&
-        !busy.has(task.assignee),
-    )?.assignee;
-    if (agent !== null && agent !== undefined) agents.set(front.id, agent);
+    for (const member of members) units.set(member.id, unit.id);
+    if (members.some(task => working(task, live, parents))) active.add(unit.id);
+    const idle = members.flatMap(task =>
+      parents.has(task.id) || task.assignee === null || !live.has(task.assignee) || busy.has(task.assignee)
+        ? []
+        : [task.assignee],
+    );
+    for (const step of members.filter(task => isReadyStep(task, live, parents))) {
+      const found = [...new Set([...idle, ...(context.predecessors?.get(step.id) ?? [])])]
+        .filter(ferret => live.has(ferret) && !busy.has(ferret))
+        .sort();
+      if (found.length > 0) candidates.set(step.id, found);
+    }
   }
-  return { waits, agents };
+  return { units, active, candidates };
 }

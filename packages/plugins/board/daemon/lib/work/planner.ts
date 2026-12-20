@@ -24,7 +24,7 @@ import { occupancyOf } from './occupancy.ts';
 import { type PlanWrite, resumeWrite, stallWrite } from './plan-writes.ts';
 import { plan, type Plan } from './scheduler.ts';
 import { isOrderedKind } from './holder-action.ts';
-import { unitStepsOf } from './unit-steps.ts';
+import { isReadyStep, parentsOf, unitStepsOf } from './unit-steps.ts';
 import {
   closedProjects,
   isWorkTask,
@@ -79,6 +79,15 @@ export interface PlannerPorts {
    * place, so startable work behind them is considered. Absent: none is read as unstartable.
    */
   readonly startability?: (tasks: readonly WorkTask[]) => Promise<ReadonlyMap<TaskId, string>>;
+  /**
+   * W2's authoritative eligible set (plans, work, built, proven, stalled: dropped and archived left out), read on the board's own store: the units the
+   * plan uses are the units `fy board units` shows. Absent: the open board.
+   */
+  readonly eligible?: () => Promise<readonly Task[]>;
+  /** One task, by id, wherever it is (a finished predecessor is on no open board): who held the task a step waits for. */
+  readonly taskById?: (id: TaskId) => Promise<Task | undefined>;
+  /** Whether `ferret` may take `step` as its unit's next step: a live helper that is not the topic's lead. Absent: no agent takes a step. */
+  readonly mayContinue?: (step: Task, ferret: string) => Promise<boolean>;
   /** The open ask of each task that has one. */
   readonly asks: () => Promise<ReadonlyMap<string, string>>;
   readonly spent: (scopes: SpendScopes) => Promise<SpentToday>;
@@ -417,16 +426,9 @@ export class WorkPlanner {
     ]);
     const spent = await this.spentIn(scopes, say);
     // The ONE occupancy list: who works what, from the roster and the rounds. The plan, the resume rule and a task's state all read it.
-    // One agent per unit (W1): a ready step goes to its unit's idle agent, who then holds it in this plan (a ferret is one place however many steps).
-    const units = dispatching ? unitStepsOf(tasks, live) : undefined;
-    const continues = [...(units?.agents ?? [])].map(([task, ferret]) => ({ task, ferret }));
-    const holdings = [
-      ...occupancyOf(tasks, roles, live),
-      ...continues.flatMap(({ task, ferret }) => {
-        const step = tasks.find(each => each.id === task);
-        return step === undefined ? [] : [{ ferret, task, project: step.projectId, round: false }];
-      }),
-    ];
+    const units = dispatching ? await this.readUnits(tasks, workTasks, live, effects, say) : undefined;
+    // The ONE occupancy list: who works what, from the roster and the rounds. The plan, the resume rule and a task's state all read it.
+    const holdings = occupancyOf(tasks, roles, live);
     const held = new Set(holdings.map(row => row.task));
     const facts: PlanFacts = {
       index,
@@ -434,7 +436,7 @@ export class WorkPlanner {
       holdings,
       startFerrets: weights,
       ...(dispatching ? { dispatching: true } : {}),
-      ...(units === undefined ? {} : { unitWaits: units.waits }),
+      ...(units === undefined ? {} : { units }),
       ...(dispatching ? { cannotStart: await this.cannotStart(workTasks, refused, say) } : {}),
       keep: mustStayStalled(workTasks, held, work, spent.unread),
       asks,
@@ -453,7 +455,12 @@ export class WorkPlanner {
       if (!lanes.unreadable.has(project)) say.warn(`the planner left project ${project} alone: ${why}`);
     const byId = new Map(workTasks.map(task => [task.id, task]));
     const open = (id: TaskId): boolean => !closed.has(byId.get(id)?.projectId ?? '');
-    const made = plan(input.value, now);
+    const planned = plan(input.value, now);
+    // A step the unit's own agent takes is handed over, never started: it is the plan's admission (blocks, deadline, capacity and spend judged like any card's).
+    const continues = planned.assign.flatMap(each =>
+      each.carrier === undefined ? [] : [{ task: each.card, ferret: each.carrier }],
+    );
+    const made = { ...planned, assign: planned.assign.filter(each => each.carrier === undefined) };
     return {
       mode,
       // A failed task a live ferret still holds is stopped again by the next dispatch: a stop that failed once is never dropped (E6h, r8 5).
@@ -469,6 +476,53 @@ export class WorkPlanner {
       unread: spent.unread,
       closed,
     };
+  }
+
+  /**
+   * The units of this tick (W1): W2's eligible set (the units `fy board units` shows), the units a live ferret works, and the idle agent that
+   * would take each ready step. An agent is kept only when it may take the step (a live helper, never the lead). A source that cannot answer
+   * gives no agent: the step starts a new helper.
+   */
+  private async readUnits(
+    tasks: readonly Task[],
+    workTasks: readonly WorkTask[],
+    live: ReadonlySet<string>,
+    effects: Effects,
+    say: BoardDiagnostics,
+  ): Promise<{ of: ReadonlyMap<TaskId, string>; active: ReadonlySet<string>; carriers: ReadonlyMap<TaskId, string> }> {
+    let eligible: readonly Task[] = tasks;
+    try {
+      if (this.ports.eligible !== undefined) eligible = effects.seen(await this.ports.eligible());
+    } catch (error) {
+      say.warn(`the planner could not read the eligible set of the units: ${wordsOf(error)}`);
+    }
+    const parents = parentsOf(tasks);
+    const ready = workTasks.filter(task => isReadyStep(task, live, parents));
+    const predecessors = new Map<TaskId, readonly string[]>();
+    if (this.ports.taskById !== undefined) {
+      for (const step of ready) {
+        const holders: string[] = [];
+        for (const dependency of step.dependsOn.filter(
+          each => each.task.machineId === undefined || each.task.machineId === step.machineId,
+        )) {
+          const before = await this.ports.taskById(dependency.task.id).catch(() => undefined);
+          if (before?.assignee != null) holders.push(before.assignee);
+        }
+        if (holders.length > 0) predecessors.set(step.id, holders);
+      }
+    }
+    const steps = unitStepsOf(eligible, live, { all: tasks, predecessors });
+    const carriers = new Map<TaskId, string>();
+    const ask = this.ports.mayContinue;
+    for (const step of ready) {
+      for (const ferret of steps.candidates.get(step.id) ?? []) {
+        if (ask !== undefined && (await ask(step, ferret).catch(() => false))) {
+          carriers.set(step.id, ferret);
+          break;
+        }
+      }
+    }
+    return { of: steps.units, active: steps.active, carriers };
   }
 
   /**

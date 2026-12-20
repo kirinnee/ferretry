@@ -465,3 +465,47 @@ describe('one agent per unit, on board.sqlite (W1)', () => {
     should((await stored(rig, 'F3'))?.assignee).equal('h-1');
   });
 });
+
+describe('the units of the plan are W2’s own, on board.sqlite (E6h, W1 r1 4)', () => {
+  it('should treat a proven file-only bridge (stored in the closed lane) as joining its two neighbours: ONE agent, not two', async () => {
+    // Arrange: F2 is proven and claims a and b; F3 claims a, F4 claims b; the open board does not show F2
+    const { planner, ferrets } = await world(
+      [
+        top(),
+        child('F2', { stage: 'proven' }, { files: ['a', 'b'] }),
+        child('F3', {}, { files: ['a'] }),
+        child('F4', {}, { files: ['b'] }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 8 }, machine: { maxRunning: 12 } } },
+    );
+
+    // Act
+    const out = await planner.tick();
+
+    // Assert: one agent for the one unit
+    should(out.dispatch?.started.map(each => each.task)).deepEqual(['F3']);
+    should(ferrets.calls.starts).deepEqual(['work:F3:0']);
+  });
+
+  it('should hand the next step to the agent of a finished predecessor (work -> done leaves its unit)', async () => {
+    // Arrange: h-9 finished F2 (done) and is alive; F3 waits for F2 (freed) and is ready
+    const ferrets = roster(['lead', 'h-9']);
+    const { rig, planner } = await world(
+      [
+        top(),
+        child('F2', { stage: 'done' }, { assignee: 'h-9', files: ['a'] }),
+        child('F3', {}, { files: ['a'], dependsOn: [{ task: { id: 'F2' }, until: 'shipped' }] as never }),
+      ],
+      { capacity: { defaultProject: { maxRunning: 1 }, machine: { maxRunning: 12 } } },
+      ferrets,
+    );
+
+    // Act
+    const out = await planner.tick();
+
+    // Assert
+    should(out.dispatch?.continued).deepEqual([{ task: 'F3', ferret: 'h-9' }]);
+    should(ferrets.calls.starts).deepEqual([]);
+    should((await stored(rig, 'F3'))?.assignee).equal('h-9');
+  });
+});
