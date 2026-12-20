@@ -15,6 +15,9 @@ test('pack, owner review, signed export, import and install use the public comma
     const built = join(folder, 'built');
     await mkdir(bin, { recursive: true });
     await mkdir(join(built, 'bin'), { recursive: true });
+    // A build counts only when it holds the tool's own program.
+    for (const name of ['cloud-one', 'cloud-two'])
+      await writeFile(join(built, 'bin', name), '#!/bin/sh\nexit 0\n', { mode: 0o755 });
     const quote = (text: string) => `'${text.replaceAll("'", "'\\''")}'`;
     await writeFile(
       join(bin, 'nix'),
@@ -22,7 +25,7 @@ test('pack, owner review, signed export, import and install use the public comma
 case "$1" in
   build)
     while [ "$#" -gt 0 ]; do
-      if [ "$1" = --out-link ]; then shift; ln -s ${quote(built)} "$1"; fi
+      if [ "$1" = --out-link ]; then shift; ln -sfn ${quote(built)} "$1"; fi
       shift
     done
     printf '%s\\n' ${quote(built)}
