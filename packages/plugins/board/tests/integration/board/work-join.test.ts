@@ -50,9 +50,12 @@ describe('join preview over real board.sqlite', () => {
     const report = JSON.parse(String((response as { body: string }).body));
     expect(report.invalidations[0]).toMatchObject({ task: 'F1', by: 'F3', source: 'lead', running: true });
     expect(report.approval).toBe('owner');
-    await expect(reader.read('F3', ['F1'], 'new goal', { kind: 'ferret', ferret: 'stranger' })).rejects.toMatchObject({
-      code: 'forbidden',
-    });
+    // Let the real worker answer before entering Bun's rejection matcher, which otherwise stalls its reply.
+    const refusal: unknown = await reader.read('F3', ['F1'], 'new goal', { kind: 'ferret', ferret: 'stranger' }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(refusal).toMatchObject({ code: 'forbidden' });
     expect(await rig.store.version()).toBe(version);
     expect((await rig.store.get('F1'))?.work?.stage).toBe('work');
     expect((await reader.read('F99')).refused).toEqual([{ task: 'F99', reason: 'missing' }]);
