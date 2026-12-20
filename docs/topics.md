@@ -190,7 +190,9 @@ state a device keeps.
   NEWEST row, whatever the version numbers say. A rewrite that changes nothing is a no-op (no version, no row) and keeps the older previous
   version. An object written once, and an old item read as a topic or agenda, has none (404).
 - Which parts differ is one pure rule, `topicChanges` / `agendaChanges` in `contract/v2/changes.ts` (a part is a title, premise, context, one
-  tab, where we are, one round or the links; blocks are cut at blank lines, fences kept whole). The CLI prints it as text
+  tab, where we are, one round or the links; blocks are cut at blank lines, fences kept whole). Fields and ordered lists are
+  compared before they are drawn: a link's title and ref, and a tab's type, read before and after, and a tab that changed place
+  says "moved from N to M". The CLI prints it as text
   (`fy topic show <id> --changes`, `fy topic agenda show <id> --changes`); the app draws the same parts as rendered prose, old beside new.
 - Bounded by what is already bounded: a version row is the object's own body (at most 768 KiB once stored) and the store keeps the last 20.
 

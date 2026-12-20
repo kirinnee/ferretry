@@ -3,6 +3,7 @@ import {
   type AgendaRound,
   AgendaBodySchema,
   type TopicBody,
+  TopicBodySchema,
   actionText,
   agendaChanges,
   blocksOf,
@@ -82,7 +83,9 @@ describe('what changed in a topic', () => {
     ]);
     expect(
       topicChanges(topic({ tabs: [tab('a', 'x', 'A', 'status')] }), topic({ tabs: [tab('a', 'x', 'A', 'plan')] })),
-    ).toEqual([{ part: 'tab', key: 'tab:a', label: 'Tab: A', before: 'x', after: 'x' }]);
+    ).toEqual([
+      { part: 'tab', key: 'tab:a', label: 'Tab: A', before: 'Type: "status"\n\nx', after: 'Type: "plan"\n\nx' },
+    ]);
   });
 });
 
@@ -149,7 +152,9 @@ describe('what changed in an agenda', () => {
     expect(changes[5]).toMatchObject({ label: 'Round 2' });
     expect(changes[5]?.before).toBeUndefined();
     expect(changes[6]?.before).toBeUndefined();
-    expect(changes[6]?.after).toBe('Tasks: F1\n\nspec: Spec (docs/spec.md)');
+    expect(changes[6]?.after).toBe(
+      'Tasks: F1\n\nLink 1 kind: spec\n\nLink 1 title: "Spec"\n\nLink 1 ref: "docs/spec.md"',
+    );
   });
 
   test('a round that no longer exists is listed as removed', () => {
@@ -241,6 +246,58 @@ describe('what changed in an agenda', () => {
       ],
     });
     expect(agendaChanges(before, after as typeof before)).toEqual([]);
+  });
+});
+
+describe('structured fields and order are compared before they are drawn', () => {
+  /** Both sides through the write-body schema, then the text the CLI prints. */
+  const agendaText = (before: unknown, after: unknown): string =>
+    changesText(
+      agendaChanges(
+        AgendaBodySchema.parse(agenda({ links: { tasks: [], artifacts: [before] } })),
+        AgendaBodySchema.parse(agenda({ links: { tasks: [], artifacts: [after] } })),
+      ),
+    );
+  const topicText = (before: ReturnType<typeof tab>[], after: ReturnType<typeof tab>[]): string =>
+    changesText(
+      topicChanges(TopicBodySchema.parse(topic({ tabs: before })), TopicBodySchema.parse(topic({ tabs: after }))),
+    );
+  const status = tab('status', 'On track', 'Status');
+  const decisions = tab('decisions', 'None yet', 'Decisions');
+
+  test('a link whose title and ref split differently reports both, each before and after', () => {
+    expect(
+      agendaText(
+        { kind: 'plan', title: 'Plan (revision 2', ref: 'docs/new.md' },
+        { kind: 'plan', title: 'Plan', ref: 'revision 2 (docs/new.md' },
+      ),
+    ).toBe(
+      [
+        '## Links',
+        '- Link 1 title: "Plan (revision 2"',
+        '- Link 1 ref: "docs/new.md"',
+        '+ Link 1 title: "Plan"',
+        '+ Link 1 ref: "revision 2 (docs/new.md"',
+        '  (1 unchanged block)',
+      ].join('\n\n'),
+    );
+  });
+
+  test('a tab whose type changed reports the type before and after', () => {
+    expect(topicText([status], [{ ...status, type: 'history' }])).toBe(
+      '## Tab: Status\n\n- Type: "status"\n\n+ Type: "history"\n\n  (1 unchanged block)',
+    );
+  });
+
+  test('tabs that swapped places each say where they moved from and to', () => {
+    expect(topicText([status, decisions], [decisions, status])).toBe(
+      [
+        '## Tab: Decisions (moved from 2 to 1)',
+        '  (1 unchanged block)',
+        '## Tab: Status (moved from 1 to 2)',
+        '  (1 unchanged block)',
+      ].join('\n\n'),
+    );
   });
 });
 

@@ -115,6 +115,63 @@ describe('reading what changed', () => {
   });
 });
 
+describe('what the app draws for a change of structure', () => {
+  /** The pair as the daemon answers it, through the app's own read and grouping: each part's label and groups. */
+  const drawn = async (kind: 'topic' | 'agenda', before: unknown, after: unknown) => {
+    const route = kind === 'topic' ? 'GET /v1/topics/:id' : 'GET /v1/agendas/:id';
+    const client = clientOf({
+      [route]: [{ etag: 'A1.v2', previous: STAMP, [kind]: after }],
+      [`${route}/previous`]: [{ ...STAMP, of: 'A1.v2', [kind]: before }],
+    });
+    const read = await readChanges(client, kind, 'A1');
+    return read?.changes.map(change => ({ label: change.label, groups: segmentsOf(change.before, change.after) }));
+  };
+  const status = { ...TAB, body: 'On track' };
+  const decisions = { id: 'decisions', title: 'Decisions', type: 'summary', body: 'None yet' };
+  const tabs = (...list: unknown[]) => ({ ...topic('P'), tabs: list });
+  const linked = (title: string, ref: string) => ({
+    ...agenda('W'),
+    links: { tasks: [], artifacts: [{ kind: 'plan', title, ref }] },
+  });
+
+  it('shows a link’s title and ref, each before and after', async () => {
+    expect(
+      await drawn('agenda', linked('Plan (revision 2', 'docs/new.md'), linked('Plan', 'revision 2 (docs/new.md')),
+    ).toEqual([
+      {
+        label: 'Links',
+        groups: [
+          { kind: 'same', blocks: 1 },
+          {
+            kind: 'moved',
+            removed: ['Link 1 title: "Plan (revision 2"', 'Link 1 ref: "docs/new.md"'],
+            added: ['Link 1 title: "Plan"', 'Link 1 ref: "revision 2 (docs/new.md"'],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it('shows a tab’s type before and after', async () => {
+    expect(await drawn('topic', tabs(status), tabs({ ...status, type: 'history' }))).toEqual([
+      {
+        label: 'Tab: Status',
+        groups: [
+          { kind: 'moved', removed: ['Type: "status"'], added: ['Type: "history"'] },
+          { kind: 'same', blocks: 1 },
+        ],
+      },
+    ]);
+  });
+
+  it('says where each tab moved from and to', async () => {
+    expect(await drawn('topic', tabs(status, decisions), tabs(decisions, status))).toEqual([
+      { label: 'Tab: Decisions (moved from 2 to 1)', groups: [{ kind: 'same', blocks: 1 }] },
+      { label: 'Tab: Status (moved from 1 to 2)', groups: [{ kind: 'same', blocks: 1 }] },
+    ]);
+  });
+});
+
 describe('the groups of a diff', () => {
   it('collapses the blocks both share and pairs the old blocks with the new ones that replace them', () => {
     expect(segmentsOf('a\n\nb\n\nc\n\nd', 'a\n\nB\n\nc\n\nd')).toEqual([

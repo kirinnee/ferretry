@@ -8,6 +8,7 @@
  *
  * PURE: no clock, no I/O. A part is a labelled piece of text (a premise, one tab, one round); a part that did not change is not
  * listed. A part that exists only on one side is listed with the other side `undefined` (an added or a removed tab).
+ * Fields and ordered lists (a link's words, a tab's type and place) are compared as structure before they are drawn.
  */
 import { canonicalJson } from '@ferretry/std';
 import type { AgendaAction, AgendaBody, AgendaRound, TopicBody } from './topics.ts';
@@ -114,11 +115,11 @@ const opt = <K extends string>(key: K, value: string | undefined): { readonly [P
 
 /** What changed in a topic: its title, premise, context and each tab (by its id, in the current order, then the removed ones). */
 export const topicChanges = (before: TopicBody, after: TopicBody): readonly Change[] => {
-  const was = new Map(before.tabs.map(tab => [tab.id, tab] as const));
-  const now = new Map(after.tabs.map(tab => [tab.id, tab] as const));
+  const was = placedTabs(before);
+  const now = placedTabs(after);
   const tabs = [
-    ...after.tabs.map(tab => tabChange(was.get(tab.id), tab)),
-    ...before.tabs.filter(tab => !now.has(tab.id)).map(tab => tabChange(tab, undefined)),
+    ...after.tabs.map(tab => tabChange(was.get(tab.id), now.get(tab.id))),
+    ...before.tabs.filter(tab => !now.has(tab.id)).map(tab => tabChange(was.get(tab.id), undefined)),
   ].flat();
   return [
     ...textChange('title', 'title', 'Title', before.title, after.title),
@@ -130,21 +131,47 @@ export const topicChanges = (before: TopicBody, after: TopicBody): readonly Chan
 
 type Tab = TopicBody['tabs'][number];
 
-/** One tab: its body, and a title or type that moved is said in the label (the body may be the same). */
-const tabChange = (before: Tab | undefined, after: Tab | undefined): Change[] => {
-  const shown = after ?? (before as Tab);
-  const moved =
-    before !== undefined && after !== undefined && (before.title !== after.title || before.type !== after.type);
-  const label =
-    before === undefined || after === undefined
-      ? `Tab: ${shown.title}`
-      : before.title === after.title
-        ? `Tab: ${shown.title}`
-        : `Tab: ${before.title} → ${after.title}`;
-  const body = before?.body === after?.body && !moved ? [] : [before?.body, after?.body];
-  if (body.length === 0) return [];
-  // A tab whose only change is its title or type has the same body on both sides: the label carries it.
-  return [{ part: 'tab', key: `tab:${shown.id}`, label, ...opt('before', before?.body), ...opt('after', after?.body) }];
+/** A tab and its place among the tabs, counted from 1: the order is part of what a topic says. */
+interface PlacedTab {
+  readonly tab: Tab;
+  readonly place: number;
+}
+
+const placedTabs = (topic: TopicBody): ReadonlyMap<string, PlacedTab> =>
+  new Map(topic.tabs.map((tab, index) => [tab.id, { tab, place: index + 1 }] as const));
+
+/**
+ * One tab, its fields compared before anything is drawn. A new title and a new place are said in the label (the body may be the
+ * same); a new type is a block of its own on each side, so both values are read. At least one side is given.
+ */
+const tabChange = (before: PlacedTab | undefined, after: PlacedTab | undefined): Change[] => {
+  const shown = (after ?? (before as PlacedTab)).tab;
+  const key = `tab:${shown.id}`;
+  if (before === undefined || after === undefined)
+    return [
+      {
+        part: 'tab',
+        key,
+        label: `Tab: ${shown.title}`,
+        ...opt('before', before?.tab.body),
+        ...opt('after', after?.tab.body),
+      },
+    ];
+  const retitled = before.tab.title !== after.tab.title;
+  const retyped = before.tab.type !== after.tab.type;
+  const moved = before.place !== after.place;
+  if (!retitled && !retyped && !moved && before.tab.body === after.tab.body) return [];
+  const name = retitled ? `Tab: ${before.tab.title} → ${after.tab.title}` : `Tab: ${shown.title}`;
+  const words = (tab: Tab): string => (retyped ? `Type: ${JSON.stringify(tab.type)}\n\n${tab.body}` : tab.body);
+  return [
+    {
+      part: 'tab',
+      key,
+      label: moved ? `${name} (moved from ${before.place} to ${after.place})` : name,
+      before: words(before.tab),
+      after: words(after.tab),
+    },
+  ];
 };
 
 // ─── agenda ───────────────────────────────────────────────────────────────────────────────────────────────────
@@ -211,11 +238,35 @@ const roundChange = (index: number, before: AgendaRound | undefined, after: Agen
   ];
 };
 
-const linksText = (links: AgendaDoc['links']): string =>
+/**
+ * The links as text: each field of each link is a block of its own under the link's place, its words quoted, so a title can never
+ * read as part of a ref. `undefined`: there are no links.
+ */
+const linksText = (links: AgendaDoc['links']): string | undefined =>
   [
     ...(links.tasks.length === 0 ? [] : [`Tasks: ${links.tasks.join(', ')}`]),
-    ...links.artifacts.map(artifact => `${artifact.kind}: ${artifact.title} (${artifact.ref})`),
-  ].join('\n\n');
+    ...links.artifacts.flatMap((artifact, index) => [
+      `Link ${index + 1} kind: ${artifact.kind}`,
+      `Link ${index + 1} title: ${JSON.stringify(artifact.title)}`,
+      `Link ${index + 1} ref: ${JSON.stringify(artifact.ref)}`,
+    ]),
+  ].join('\n\n') || undefined;
+
+/** The written structure is compared first; the text is only how a difference is shown. */
+const linksChange = (before: AgendaDoc['links'], after: AgendaDoc['links']): Change[] => {
+  const old = canonicalJson(before);
+  const next = canonicalJson(after);
+  if (old.ok && next.ok && old.text === next.text) return [];
+  return [
+    {
+      part: 'links',
+      key: 'links',
+      label: 'Links',
+      ...opt('before', linksText(before)),
+      ...opt('after', linksText(after)),
+    },
+  ];
+};
 
 /** What changed in an agenda: title, premise, context, where we are, each round (by its place in the thread) and its links. */
 export const agendaChanges = (before: AgendaDoc, after: AgendaDoc): readonly Change[] => {
@@ -228,7 +279,7 @@ export const agendaChanges = (before: AgendaDoc, after: AgendaDoc): readonly Cha
     ...Array.from({ length: rounds }, (_, index) =>
       roundChange(index, before.rounds[index], after.rounds[index]),
     ).flat(),
-    ...textChange('links', 'links', 'Links', linksText(before.links) || undefined, linksText(after.links) || undefined),
+    ...linksChange(before.links, after.links),
   ];
 };
 
