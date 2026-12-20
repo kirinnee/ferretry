@@ -1,0 +1,116 @@
+/**
+ * THE PHONES PANEL beside a ferret (`ferret.side`): the phones the linked workers list, and one tab per phone that is open.
+ *
+ * It composes what the half owns: the list (`usePhones`), the shell's instance tabs (`useWorkspaceInstanceList`: an open phone
+ * is a tab, its ✕ closes the phone on the daemon), and one `PhoneScreen` for the phone on show. Without the `device` grant
+ * or the unlock the daemon refuses the list, and the panel says that in a sentence rather than showing nothing.
+ */
+import { useWorkspaceInstanceList } from '@ferretry/app';
+import { Badge, Button } from '@ferretry/app/ui';
+import type { PluginClient } from '@ferretry/kernel/manifest';
+import { useState } from 'react';
+import type { PhoneView } from '../../contract/index.ts';
+import { usePhones } from '../hooks/use-phones.ts';
+import { KIND_WORDS } from '../lib/phone-model.ts';
+import { PhoneScreen } from './phone-screen.tsx';
+
+const keyOf = (phone: PhoneView): string => `${phone.worker}/${phone.id}`;
+
+export function PhonesPanel({ client, pollMs }: { readonly client: PluginClient; readonly pollMs?: number }) {
+  const phones = usePhones(client, pollMs);
+  const [shown, setShown] = useState<string>();
+  const [listing, setListing] = useState(false);
+  const all = phones.phones ?? [];
+  const open = all.filter(phone => phone.open);
+  const current = open.find(phone => keyOf(phone) === shown) ?? (listing ? undefined : open[0]);
+
+  useWorkspaceInstanceList(
+    'devices.phones',
+    open.map(phone => ({ id: keyOf(phone), label: phone.name })),
+    {
+      select: id => {
+        setShown(id);
+        setListing(false);
+      },
+      // The tab's ✕ closes the phone on the daemon; a refused close returns false, so the tab stays.
+      close: async id => {
+        const phone = open.find(candidate => keyOf(candidate) === id);
+        return phone === undefined ? undefined : await phones.close(phone);
+      },
+    },
+    phones.phones !== undefined,
+  );
+
+  const show = async (phone: PhoneView): Promise<void> => {
+    if (phone.open || (await phones.open(phone))) {
+      setShown(keyOf(phone));
+      setListing(false);
+    }
+  };
+
+  if (phones.phones === undefined) {
+    return (
+      <p role="status" className="m-0 p-panel text-cell text-muted" data-phones-state="loading">
+        {phones.problem ?? 'Looking for phones…'}
+      </p>
+    );
+  }
+  return (
+    <div className="flex min-h-0 flex-1 flex-col" data-phones-panel="">
+      {phones.problem === null ? null : (
+        <p role="alert" className="m-0 px-panel py-2 text-cell text-err" data-phones-problem="">
+          {phones.problem}
+        </p>
+      )}
+      {current === undefined ? (
+        <PhoneList phones={all} onShow={phone => void show(phone)} />
+      ) : (
+        <PhoneScreen
+          key={keyOf(current)}
+          client={client}
+          phone={current}
+          onTakeOver={() => void phones.setHolder(current, 'take-over')}
+          onHandBack={() => void phones.setHolder(current, 'hand-back')}
+          onList={() => setListing(true)}
+        />
+      )}
+    </div>
+  );
+}
+
+function PhoneList({
+  phones,
+  onShow,
+}: {
+  readonly phones: readonly PhoneView[];
+  readonly onShow: (phone: PhoneView) => void;
+}) {
+  if (phones.length === 0) {
+    return (
+      <div className="flex flex-col gap-1 p-panel" data-phones-state="empty">
+        <p className="m-0 text-body font-medium">No phones yet</p>
+        <p className="m-0 text-cell text-muted">
+          A worker on an Android machine or a Mac lists its phones here once it is connected.
+        </p>
+      </div>
+    );
+  }
+  return (
+    <ul className="m-0 flex list-none flex-col gap-2 p-panel" aria-label="Phones" data-phones-list="">
+      {phones.map(phone => (
+        <li key={keyOf(phone)} className="flex items-center gap-2 rounded-panel border border-line p-panel">
+          <div className="min-w-0 flex-1">
+            <p className="m-0 truncate text-body font-medium">{phone.name}</p>
+            <p className="m-0 truncate text-meta text-muted">
+              {phone.workerName} · {KIND_WORDS[phone.kind]} · {phone.width}×{phone.height}
+            </p>
+          </div>
+          {phone.open ? <Badge tone="ok">Open</Badge> : null}
+          <Button type="button" variant={phone.open ? 'secondary' : 'primary'} onClick={() => onShow(phone)}>
+            {phone.open ? 'Show' : 'Open'}
+          </Button>
+        </li>
+      ))}
+    </ul>
+  );
+}
