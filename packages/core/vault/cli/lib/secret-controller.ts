@@ -1,7 +1,11 @@
 import {
+  keyOfRow,
   MAX_SECRET_VALUE_LENGTH,
+  scopedKey,
   MIN_SECRET_VALUE_LENGTH,
   SECRET_USE_DEFAULT_TIMEOUT_MS,
+  type PutSecretLimitsBody,
+  type SecretLimitsResult,
   type SecretList,
   SecretNameSchema,
   type SecretSummary,
@@ -10,7 +14,7 @@ import {
   type SecretUseRequest,
   type SecretUseResult,
 } from '../../contract/index.ts';
-import { renderSecretList } from './secret-render.ts';
+import { renderLimitsResult, renderSecretLimits, renderSecretList } from './secret-render.ts';
 
 /** Where a secret VALUE comes from when one is being stored: typed hidden at a terminal, or piped. Never argv. */
 export interface SecretValueSource {
@@ -27,6 +31,7 @@ export interface SecretGateway {
   put(name: string, value: string, target?: SecretTarget): Promise<SecretSummary>;
   remove(name: string, target?: SecretTarget): Promise<void>;
   keep(name: string, ferret: string): Promise<void>;
+  setLimits(name: string, body: PutSecretLimitsBody, target?: SecretTarget): Promise<SecretLimitsResult>;
   use(request: SecretUseRequest): Promise<SecretUseResult>;
 }
 
@@ -49,6 +54,17 @@ export interface SecretUseOptions {
   readonly cwd?: string;
   readonly timeout?: string;
   readonly json?: boolean;
+}
+
+/** What `fy secret limits` was asked: lists replace, `any…` clears one list to any (a widening, held for the owner). */
+export interface SecretLimitsOptions {
+  readonly host?: readonly string[];
+  readonly program?: readonly string[];
+  readonly anyHost?: boolean;
+  readonly anyProgram?: boolean;
+  readonly json?: boolean;
+  /** Whose limits: a project's or a ferret's own secret; absent means the machine's. */
+  readonly scope?: SecretTarget;
 }
 
 export interface SecretListOptions {
@@ -137,6 +153,33 @@ export class SecretController {
       throw new Error(`a secret must be at most ${MAX_SECRET_VALUE_LENGTH} characters`);
     const summary = await this.gateway.put(parsed, value, target);
     this.out.success(`${summary.name}${describeScope(target)} stored (${summary.updatedAt})`);
+  }
+
+  /**
+   * Shows a secret's limits, or sets them. A list left out is left alone; empty lists mean any. Narrowing applies at once;
+   * a widening is written but HELD for the owner, and the answer says so and how to confirm it.
+   */
+  async limits(name: string, options: SecretLimitsOptions): Promise<void> {
+    const parsed = secretName(name);
+    const target = options.scope === undefined ? undefined : scopeTarget(options.scope);
+    const key = target === undefined ? parsed : scopedKey(target, parsed);
+    const hosts = options.anyHost === true ? [] : options.host;
+    const programs = options.anyProgram === true ? [] : options.program;
+    if (hosts === undefined && programs === undefined) {
+      const shown = (await this.gateway.list()).limits?.find(entry => keyOfRow(entry) === key);
+      if (shown === undefined) throw new Error(`no secret named ${parsed}${describeScope(target)}`);
+      this.out.success(options.json === true ? JSON.stringify(shown, null, 2) : renderSecretLimits(shown));
+      return;
+    }
+    const result = await this.gateway.setLimits(
+      parsed,
+      {
+        ...(hosts === undefined ? {} : { hosts: [...hosts] }),
+        ...(programs === undefined ? {} : { programs: [...programs] }),
+      },
+      target,
+    );
+    this.out.success(options.json === true ? JSON.stringify(result, null, 2) : renderLimitsResult(result));
   }
 
   async remove(name: string, scope?: SecretTarget): Promise<void> {

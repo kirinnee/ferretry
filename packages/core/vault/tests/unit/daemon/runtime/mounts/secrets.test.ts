@@ -21,7 +21,8 @@ import { SecretDirectory, SecretVault } from '../../../../../daemon/lib/secrets/
 import { SecretExportService, SecretImportService } from '../../../../../daemon/lib/secrets/clone.ts';
 import { SecretStoreError } from '../../../../../daemon/lib/secrets/types.ts';
 import { SecretUseService } from '../../../../../daemon/lib/secrets/use.ts';
-import { EchoSecretChildRunner, FakeSecretCipher, MemorySecretDocuments } from '../../support.ts';
+import { ConfigSecretLimits } from '../../../../../daemon/adapters/secrets/config-secret-limits.ts';
+import { EchoSecretChildRunner, FakeSecretCipher, fakeLimitsConfig, MemorySecretDocuments } from '../../support.ts';
 
 /**
  * The secret routes (today's `tests/unit/runtime/mounts/secrets.test.ts` and `secrets-agent-caller.test.ts`), at
@@ -70,12 +71,14 @@ function subsystem(
       return await seal(...args);
     },
   });
+  const limits = new ConfigSecretLimits(fakeLimitsConfig().config);
   const handlers = secretRouteHandlers({
     directory,
     references: NO_REFERENCES,
     uses: new SecretUseService(vault, runner, ENVS),
     imports: new SecretImportService({ crypto, identity, directory, clock: CLOCK }),
     exports,
+    limits,
     changed: () => {
       changes += 1;
     },
@@ -771,5 +774,157 @@ describe('scoped secrets through the routes', () => {
   it('the keep route is declared secrets.configure for the person and records its own audit', () => {
     should(descriptor('POST /v1/secrets/:name/keep')?.capability?.axis).equal('configure');
     should(descriptor('POST /v1/secrets/:name/keep')?.caller).equal('person');
+  });
+});
+
+describe('the secret routes: per-secret limits', () => {
+  const LIMITS = 'PUT /v1/secrets/:name/limits';
+
+  it('W2-3 sets a limit by name, lists it, and answers names only', async () => {
+    // Arrange
+    const { directory, handlers } = subsystem();
+    await directory.put('GROQ_API_KEY', TOKEN);
+
+    // Act
+    const set = await handlers[LIMITS](
+      call(ownerStanding(), { hosts: ['api.groq.com'], programs: ['curl'] }, { name: 'GROQ_API_KEY' }),
+    );
+    const listing = JSON.parse((await handlers['GET /v1/secrets']()).body);
+
+    // Assert
+    should(JSON.parse(set.body)).deepEqual({
+      name: 'GROQ_API_KEY',
+      hosts: ['api.groq.com'],
+      programs: ['curl'],
+      held: [],
+    });
+    should(listing.limits).deepEqual([
+      { name: 'GROQ_API_KEY', hosts: ['api.groq.com'], programs: ['curl'], suggestedHosts: [] },
+    ]);
+    should(set.body + JSON.stringify(listing)).not.containEql(TOKEN);
+  });
+
+  it('W2-3 answers a widening as held, with the tighter limits still in effect', async () => {
+    // Arrange
+    const { directory, handlers } = subsystem();
+    await directory.put('GROQ_API_KEY', TOKEN);
+    await handlers[LIMITS](call(ownerStanding(), { hosts: ['api.groq.com'] }, { name: 'GROQ_API_KEY' }));
+
+    // Act
+    const widened = JSON.parse(
+      (await handlers[LIMITS](call(ownerStanding(), { hosts: [] }, { name: 'GROQ_API_KEY' }))).body,
+    );
+
+    // Assert
+    should(widened.hosts).deepEqual(['api.groq.com']);
+    should(widened.held).have.length(1);
+  });
+
+  it('W2-3 refuses a ferret, an unknown secret and a body that is not host and program names', async () => {
+    const { directory, handlers } = subsystem();
+    await directory.put('GROQ_API_KEY', TOKEN);
+
+    should((await refusal(handlers[LIMITS](call(FERRET, { hosts: [] }, { name: 'GROQ_API_KEY' })))).status).equal(403);
+    should((await refusal(handlers[LIMITS](call(ownerStanding(), { hosts: [] }, { name: 'NOPE_KEY' })))).status).equal(
+      404,
+    );
+    should(
+      (await refusal(handlers[LIMITS](call(ownerStanding(), { hosts: ['https://x/y'] }, { name: 'GROQ_API_KEY' }))))
+        .status,
+    ).equal(400);
+  });
+
+  it('W2-3 answers a program a secret is not limited to as 403 secret_limited, nothing spawned', async () => {
+    // Arrange
+    const documents = new MemorySecretDocuments();
+    const cipher = new FakeSecretCipher();
+    const directory = new SecretDirectory(documents, cipher, CLOCK);
+    await directory.put('TOKEN', TOKEN);
+    const runner = new EchoSecretChildRunner(ENVS);
+    const limits = new ConfigSecretLimits(fakeLimitsConfig().config);
+    await limits.set('TOKEN', { programs: ['curl'] });
+    const handlers = secretRouteHandlers({
+      directory,
+      references: NO_REFERENCES,
+      uses: new SecretUseService(new SecretVault(documents, cipher), runner, ENVS, undefined, undefined, {
+        limits,
+        proof: { prove: async () => ({ path: '/usr/bin/wget', verify: async () => true }) },
+        refusals: { refused: () => undefined },
+      }),
+      imports: undefined as never,
+      exports: undefined as never,
+      limits,
+      changed: () => undefined,
+      callerFor: async () => ({}),
+      projectOf: async () => undefined,
+      scopeNoted: () => () => undefined,
+    });
+
+    // Act
+    const failure = await refusal(
+      handlers['POST /v1/secrets/use'](
+        call(ownerStanding(), { command: ['wget'], cwd: '/srv/app', secrets: ['TOKEN'] }),
+      ),
+    );
+
+    // Assert
+    should(failure.status).equal(403);
+    should(failure.code).equal('secret_limited');
+    should(failure.message).containEql('TOKEN').and.containEql('/usr/bin/wget');
+    should(failure.message).not.containEql(TOKEN);
+    should(runner.spec).be.undefined();
+  });
+
+  it('W2-3 declares the limits route as the owner’s secrets.configure act', () => {
+    should(descriptor(LIMITS)).containDeep({
+      minimum: 'operator',
+      caller: 'person',
+      capability: { capability: 'secrets', axis: 'configure' },
+    });
+  });
+});
+
+describe('the secret routes: limits of a scoped secret', () => {
+  const LIMITS = 'PUT /v1/secrets/:name/limits';
+  const SCOPED = 'project:shop-1:GROQ_API_KEY';
+
+  it('W2-1+3 sets the limits of the project secret by its stored key; the machine’s same-named secret keeps none', async () => {
+    const { directory, handlers } = subsystem();
+    await directory.put('GROQ_API_KEY', TOKEN);
+    await directory.put(SCOPED, 'project-value-0002');
+
+    const set = await handlers[LIMITS](call(ownerStanding(), { hosts: ['api.groq.com'] }, { name: SCOPED }));
+    const listing = JSON.parse((await handlers['GET /v1/secrets']()).body);
+
+    should(JSON.parse(set.body)).deepEqual({
+      name: 'GROQ_API_KEY',
+      scope: 'project',
+      scopeId: 'shop-1',
+      hosts: ['api.groq.com'],
+      programs: [],
+      held: [],
+    });
+    should(listing.limits).deepEqual([
+      { name: 'GROQ_API_KEY', hosts: [], programs: [], suggestedHosts: ['api.groq.com'] },
+      {
+        name: 'GROQ_API_KEY',
+        scope: 'project',
+        scopeId: 'shop-1',
+        hosts: ['api.groq.com'],
+        programs: [],
+        suggestedHosts: [],
+      },
+    ]);
+    should(set.body + JSON.stringify(listing)).not.containEql('project-value-0002');
+  });
+
+  it('W2-1+3 refuses limits for a scoped secret that does not exist, and a key that is not a stored key', async () => {
+    const { directory, handlers } = subsystem();
+    await directory.put('GROQ_API_KEY', TOKEN);
+
+    should((await refusal(handlers[LIMITS](call(ownerStanding(), { hosts: [] }, { name: SCOPED })))).status).equal(404);
+    should(
+      (await refusal(handlers[LIMITS](call(ownerStanding(), { hosts: [] }, { name: 'other:x:GROQ_API_KEY' })))).status,
+    ).equal(400);
   });
 });

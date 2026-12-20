@@ -1,4 +1,12 @@
-import type { SecretList, SecretSummary } from '../../contract/index.ts';
+import {
+  keyOfRow,
+  limitsFileName,
+  secretLabel,
+  type SecretLimitsResult,
+  type SecretLimitsView,
+  type SecretList,
+  type SecretSummary,
+} from '../../contract/index.ts';
 
 /** The sentence that has to be true, printed where a person will read it before trusting the store. */
 const SECRET_HONESTY =
@@ -52,5 +60,39 @@ export function renderSecretList(list: SecretList): string {
   }
 
   lines.push('', SECRET_HONESTY);
+  return lines.join('\n');
+}
+
+const list = (entries: readonly string[]): string => (entries.length === 0 ? 'any' : entries.join(', '));
+
+/** One secret's limits as a sentence a person reads: what it may go to, and what is waiting for them. */
+export function renderSecretLimits(limits: SecretLimitsView): string {
+  const key = keyOfRow(limits);
+  const label = secretLabel(key);
+  const lines = [
+    `${label} may be sent to: ${list(limits.hosts)}`,
+    `${label} may be given to programs: ${list(limits.programs)}`,
+  ];
+  if (limits.unreadable === true)
+    lines.push(
+      `The limits file for ${label} cannot be read, so ${label} is refused until it is fixed (config/vault-limits/${limitsFileName(key)}.yaml).`,
+    );
+  if (limits.suggestedHosts.length > 0)
+    lines.push(
+      `Suggested host: ${limits.suggestedHosts.join(', ')} (set it with --host; nothing is applied unless you do).`,
+    );
+  if ((limits.held ?? []).length > 0) lines.push(heldSentence(key, limits.held ?? []));
+  return lines.join('\n');
+}
+
+function heldSentence(key: string, held: readonly string[]): string {
+  return `Waiting for the owner (the tighter limits above stay in effect): ${held.join('; ')}. Confirm with \`fy config confirm vault-limits/${limitsFileName(key)}.yaml\` or in Settings › Secrets.`;
+}
+
+/** What setting limits did: the limits now in effect, and a widening that is held. */
+export function renderLimitsResult(result: SecretLimitsResult): string {
+  const key = keyOfRow(result);
+  const lines = [`${secretLabel(key)} may now be sent to: ${list(result.hosts)}; programs: ${list(result.programs)}`];
+  if (result.held.length > 0) lines.push(heldSentence(key, result.held));
   return lines.join('\n');
 }

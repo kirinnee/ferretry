@@ -9,12 +9,14 @@
  */
 
 import {
+  keyOfRow,
   SECRET_SCHEMA_VERSION,
   type SecretList,
   type SecretReferenceView,
   type SecretScope,
   type SecretSummary,
 } from '../../../contract/index.ts';
+import { NO_LIMITS, type SecretLimitsSource } from './limits.ts';
 import { SecretStoreError, type SecretReferenceSource } from './types.ts';
 import type { SecretDirectory } from './vault.ts';
 
@@ -96,6 +98,7 @@ export async function secretListView(
   directory: SecretDirectory,
   references: SecretReferenceSource,
   projectOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
+  limits: SecretLimitsSource = NO_LIMITS,
 ): Promise<SecretList> {
   const configured = await references.references();
   try {
@@ -106,6 +109,7 @@ export async function secretListView(
       v: SECRET_SCHEMA_VERSION,
       health: 'ready',
       secrets,
+      limits: limits.view(secrets.map(keyOfRow)),
       references: configured.map(
         (reference): SecretReferenceView => ({ ...reference, resolved: held.has(reference.name) }),
       ),

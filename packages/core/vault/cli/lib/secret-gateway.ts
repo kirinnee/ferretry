@@ -1,6 +1,9 @@
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import {
   PutSecretBodySchema,
+  type PutSecretLimitsBody,
+  type SecretLimitsResult,
+  SecretLimitsResultSchema,
   RemovedSecretSchema,
   scopedKey,
   type SecretTarget,
@@ -47,6 +50,14 @@ export class RouteSecretGateway implements SecretGateway {
     await this.client.call('POST /v1/secrets/:name/keep', {
       params: { name: scopedKey({ scope: 'ferret', id: ferret }, name) },
     });
+  }
+
+  async setLimits(name: string, body: PutSecretLimitsBody, target?: SecretTarget): Promise<SecretLimitsResult> {
+    // The path names the STORED key, as DELETE does: the machine's plain name, or `project:<id>:NAME` / `ferret:<id>:NAME`.
+    const key = target === undefined ? name : scopedKey(target, name);
+    return SecretLimitsResultSchema.parse(
+      await this.client.call('PUT /v1/secrets/:name/limits', { params: { name: key }, body }),
+    );
   }
 
   async use(request: SecretUseRequest): Promise<SecretUseResult> {

@@ -36,14 +36,21 @@ describe('one resolver: the narrower scope wins', () => {
     should(resolveSecret('API_KEY', { ferret: 'f1', project: SHOP }, held)).deepEqual({
       kind: 'resolved',
       scope: 'ferret',
+      key: key('ferret', 'f1'),
       value: FERRET_VALUE,
     });
     should(resolveSecret('API_KEY', { ferret: 'f2', project: SHOP }, held)).deepEqual({
       kind: 'resolved',
       scope: 'project',
+      key: key('project', SHOP),
       value: SHOP_VALUE,
     });
-    should(resolveSecret('API_KEY', {}, held)).deepEqual({ kind: 'resolved', scope: 'machine', value: MACHINE });
+    should(resolveSecret('API_KEY', {}, held)).deepEqual({
+      kind: 'resolved',
+      scope: 'machine',
+      key: 'API_KEY',
+      value: MACHINE,
+    });
   });
 
   it('a ferret in project A cannot resolve project B’s secret, nor another ferret’s', () => {
@@ -217,11 +224,14 @@ describe('every lookup by name goes through the one resolver', () => {
       'daemon/lib/secrets/clone.ts',
       'daemon/lib/secrets/use.ts',
     ]);
-    for (const path of readers) should(await stripped(path)).match(/\blookupFor\(/u);
+    // Through `lookupFor`, or through `resolveSecret` itself where the resolved secret's own limits are asked too.
+    for (const path of readers) should(await stripped(path)).match(/\b(?:lookupFor|resolveSecret)\(/u);
     const composition = await stripped('daemon/index.ts');
     // The use child, the launch environment, the kernel's own resolver: each reads through lookupFor.
     should([...composition.matchAll(/lookupFor\(await vault\.values\(\)/gu)]).have.length(2);
-    should(await stripped('daemon/lib/secrets/authorizer.ts')).match(/lookupFor\(await this\.vault\.values\(\)/u);
+    should(await stripped('daemon/lib/secrets/authorizer.ts')).match(
+      /resolveSecret\(secretName, caller, await this\.vault\.values\(\)/u,
+    );
     should(await stripped('daemon/lib/secrets/clone.ts')).match(/lookupFor\(await this\.deps\.vault\.values\(\)/u);
     should(await stripped('daemon/lib/secrets/use.ts')).match(/lookupFor\(values, caller/u);
     // The only direct entry read is the minted-secret send, authorized by the mint ledger by flat name.
