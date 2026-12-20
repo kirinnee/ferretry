@@ -97,7 +97,7 @@ export async function checkedPluginPackage(value: unknown, deps: PackageChecks) 
 }
 
 /** Text is shown in full; an opaque image or font has its exact byte count and content digest. */
-export const RUNTIME_PLUGIN_REVIEW =
+const RUNTIME_PLUGIN_REVIEW =
   'This plugin loads code while it runs. Ferretry cannot check whether everything it needs is inside.';
 
 export async function pluginPackageReview(

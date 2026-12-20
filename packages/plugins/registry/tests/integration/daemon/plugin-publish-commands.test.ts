@@ -214,7 +214,8 @@ test('added → approved → published → exported → installed on a second ma
   expect(await recipient.client.call('GET /v1/standup/hello')).toEqual({ hello: 'world' });
   await recipient.approve();
   expect(await recipient.client.call('GET /v1/standup/hello')).toEqual({ hello: 'updated' });
-  expect(nextInstall.install.installId).toBe(installed.install.installId);
-  await recipient.run('registry uninstall', [installed.install.installId], { yes: true, json: true });
+  expect(nextInstall.install.provenance.itemId).toBe(installed.install.provenance.itemId);
+  expect(nextInstall.install.provenance.version).toBe(2);
+  await recipient.run('registry uninstall', [nextInstall.install.installId], { yes: true, json: true });
   expect(JSON.parse(await recipient.run('plugin ls', [], { json: true })).plugins).toEqual([]);
 }, 120_000);
