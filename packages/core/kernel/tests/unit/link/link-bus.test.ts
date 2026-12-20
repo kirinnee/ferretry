@@ -14,6 +14,7 @@ import {
 import type { Redaction } from '../../../contract/bound.ts';
 import type { HostLinkAdmitter, HostLinkHello } from '../../../contract/host-link.ts';
 import type { PluginId } from '../../../contract/ids.ts';
+import type { PortToken } from '../../../contract/define.ts';
 import { BusEngine, FramedTransport, type RawHandler } from '../../../bus/index.ts';
 import { HostedRegistry } from '../../../host/hosted/lib/registry.ts';
 import { hostLinksAtBoot } from '../../../host/link/lib/boot.ts';
@@ -351,11 +352,28 @@ describe('the per-link host bus', () => {
 });
 
 describe('the host links at boot', () => {
-  test('there are none without hosted adapters, and a dispatch with them', () => {
+  test('there are none without hosted adapters; with them a dispatch that reads Gate live and is stopped with the daemon', () => {
+    // Arrange
     const redaction = masking({ count: 0 });
     const registry = new HostedRegistry();
     const adapters = { build: BUILD } as never;
-    expect(hostLinksAtBoot(undefined, registry, fixedClock(), redaction, () => undefined)).toBeUndefined();
-    expect(hostLinksAtBoot(adapters, registry, fixedClock(), redaction, () => undefined)?.dispatch).toBeDefined();
+    const owned: (() => void)[] = [];
+    const asked: string[] = [];
+    const bound = <T>(token: PortToken<T>): T | undefined => {
+      asked.push(token.name);
+      return undefined;
+    };
+    const own = (release: () => void): void => void owned.push(release);
+
+    // Act
+    const without = hostLinksAtBoot(undefined, registry, fixedClock(), redaction, bound, own);
+    const withThem = hostLinksAtBoot(adapters, registry, fixedClock(), redaction, bound, own);
+    for (const release of owned) release();
+
+    // Assert
+    expect(without).toEqual({});
+    expect(withThem.links).toBeDefined();
+    expect(owned).toHaveLength(1);
+    expect(asked).toEqual([]);
   });
 });
