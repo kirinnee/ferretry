@@ -5,6 +5,7 @@ import type { ToolsApi } from '../contract/index.ts';
 import manifest from '../manifest.ts';
 import { AsksNeeds, AsksOpenNeeds } from './adapters/asks-needs.ts';
 import { ConfigInstallFiles } from './adapters/config-install-files.ts';
+import { NixFacts } from './adapters/nix-facts.ts';
 import { NixPrograms } from './adapters/nix-programs.ts';
 import { RootShimFolders } from './adapters/root-shims.ts';
 import { StatePackageFiles } from './adapters/state-package-files.ts';
@@ -16,10 +17,12 @@ import { openNeeds } from './lib/need-list.ts';
 import { buildAhead } from './lib/build-ahead.ts';
 import { toolLaunchSource } from './lib/launch-parts.ts';
 import { PackageSearch } from './lib/package-search.ts';
+import { ToolsRefused } from './lib/ports.ts';
 import { ProgramReach } from './lib/program-reach.ts';
 import { runToolCommand } from './lib/run-command.ts';
 import { ToolRunService } from './lib/run-service.ts';
 import { ToolsService } from './lib/service.ts';
+import { ToolUpdates } from './lib/update/updates.ts';
 import { toolRoutes } from './routes.ts';
 
 /**
@@ -87,6 +90,14 @@ export default implementDaemon(manifest, {
       // read-scoped: none — public Nix package names and descriptions; no secret value is ever read or shown
       search: async query => await search.search(query),
     };
+    const updates = new ToolUpdates({
+      packages,
+      installs,
+      projects,
+      list: async attribute => await search.entry(attribute),
+      facts: new NixFacts(kernel.spawn),
+      programs,
+    });
     const shims = new RootShimFolders(kernel.roots);
     const workFolder = async (ferret: string) => (await needs.ferrets.workFolder(ferret as FerretId))?.folder;
     const runs = new ToolRunService({
@@ -107,13 +118,30 @@ export default implementDaemon(manifest, {
       installs,
       workFolder,
       asks: new AsksNeeds(needs.asks),
+      offer: async (project, tool) => await updates.offer(project, tool),
     });
     const waiting = new AsksOpenNeeds(needs.asks, manifest.id);
     // The owner's answer to a tool request reaches this plugin BEFORE Asks marks it answered; a refusal leaves the ask open.
-    const applying = new NeedApply({ packages, installs, add: async request => await service.add(request) });
+    const applying = new NeedApply({
+      packages,
+      installs,
+      add: async request => await service.add(request),
+      update: async (id, tool, rev) => {
+        const project = (await projects())?.find(candidate => candidate.id === id);
+        if (project === undefined) throw new ToolsRefused(404, 'that project is no longer registered');
+        return await updates.move(project, tool, rev);
+      },
+    });
     needs.asks.registerSource({ apply: async answer => await applying.apply(answer) });
     return {
-      routes: toolRoutes(service, runs, needService, search, async () => await openNeeds({ projects, asks: waiting })),
+      routes: toolRoutes(
+        service,
+        runs,
+        needService,
+        search,
+        async () => await openNeeds({ projects, asks: waiting }),
+        updates,
+      ),
       resolvers: { 'tool-programs': (): readonly string[] => reach.programs() },
       provides: { tools: api },
       hooks: {

@@ -1,6 +1,7 @@
 import { type ToolNeedAnswer, type ToolNeedRequest, type ToolPackage, expiryWords } from '../../contract/index.ts';
-import type { InstallFiles, NeedAsks, PackageFiles, ProjectDirectory } from './ports.ts';
+import type { InstallFiles, NeedAsks, NeedRequest, PackageFiles, ProjectDirectory } from './ports.ts';
 import { projectOfFolder } from './projects.ts';
+import type { UpdateOffer } from './update/updates.ts';
 
 export interface ToolNeedServiceDeps {
   readonly projects: ProjectDirectory;
@@ -9,6 +10,8 @@ export interface ToolNeedServiceDeps {
   /** A ferret's own work folder; `undefined` when it cannot be placed. */
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
   readonly asks: NeedAsks;
+  /** The newer version this project could move to, or why there is none. */
+  readonly offer: (project: string, tool: string) => Promise<UpdateOffer | { readonly refused: string }>;
 }
 
 const aboutLines = (pkg: ToolPackage): readonly string[] => [
@@ -21,6 +24,13 @@ const aboutLines = (pkg: ToolPackage): readonly string[] => [
   pkg.setup.kind === 'none'
     ? 'needs no sign-in, so it works as soon as it is installed'
     : `signs in with ${pkg.setup.kind}: it waits on the sign-in list until you sign in`,
+];
+
+const updateLines = (tool: string, offer: UpdateOffer): readonly string[] => [
+  `${tool}: ${offer.from ?? 'the version it runs now'} → ${offer.version}`,
+  `from NixOS/nixpkgs at ${offer.rev.slice(0, 12)}, the revision the Nix list stands for`,
+  'the new program is handed the same secrets; its skill, secrets and sign-in stay as they are',
+  'the version before keeps running until the new one has built, and undo goes back to it',
 ];
 
 /**
@@ -44,15 +54,21 @@ export class ToolNeedService {
       return {
         refused: `no tool ${request.tool} is known on this machine, so nothing can be installed: the owner adds it first (\`fy tool add <package folder> --project <project> --as <name>\`). \`fy tool ls\` lists the tools added`,
       };
-    if (Object.keys(this.deps.installs.all().get(project.id)?.tools[request.tool]?.installs ?? {}).length > 0)
-      return { installed: true, tool: request.tool, project: { id: project.id, name: project.name } };
-    const raised = await this.deps.asks.raise({
-      project,
-      tool: request.tool,
-      ferret,
-      why: request.why,
-      about: aboutLines(found.package),
-    });
+    const installed =
+      Object.keys(this.deps.installs.all().get(project.id)?.tools[request.tool]?.installs ?? {}).length > 0;
+    const asked = { project, tool: request.tool, ferret, why: request.why };
+    let need: NeedRequest;
+    if (request.update === true) {
+      if (!installed)
+        return { refused: `${request.tool} is not installed in this project: ask for it first, without --update` };
+      const offer = await this.deps.offer(project.id, request.tool);
+      if ('refused' in offer) return offer;
+      need = { ...asked, about: updateLines(request.tool, offer), update: offer };
+    } else {
+      if (installed) return { installed: true, tool: request.tool, project: { id: project.id, name: project.name } };
+      need = { ...asked, about: aboutLines(found.package) };
+    }
+    const raised = await this.deps.asks.raise(need);
     return 'refused' in raised ? raised : { ask: raised.ask, repeat: raised.repeat };
   }
 }

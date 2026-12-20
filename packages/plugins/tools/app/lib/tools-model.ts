@@ -6,6 +6,7 @@ import {
   type ToolListAnswer,
   ToolNameSchema,
   type ToolPackageSummary,
+  type ToolUpdateRow,
 } from '../../contract/index.ts';
 import type { ToolsFerret, ToolsProject } from './tools-api.ts';
 
@@ -100,4 +101,86 @@ export function toolFacts(tool: ToolPackageSummary): readonly string[] {
       ? ['No sign-in']
       : [tool.expiry === 'never' ? 'Sign in once' : `Sign in again ${expiryWords(tool.expiry)}`]),
   ];
+}
+
+/** What the person just pressed on an update row, and where it got to. */
+export interface UpdateAct {
+  readonly state: 'going' | 'held' | 'failed';
+  readonly kind: 'update' | 'undo';
+  /** The daemon's sentence, when it held the change or refused it. */
+  readonly words?: string;
+}
+
+export interface UpdateView {
+  readonly badge: { readonly tone: 'ok' | 'warn' | 'err' | 'pend'; readonly words: string };
+  readonly lines: readonly string[];
+  readonly update: boolean;
+  readonly retry: boolean;
+  readonly undo: boolean;
+}
+
+/** One update row in words: where the tool stands and what can be pressed. A press shows at once. */
+export function updateView(row: ToolUpdateRow, act?: UpdateAct): UpdateView {
+  const now = row.version ?? 'the current version';
+  const was = row.undo?.version ?? 'the version before';
+  const none = { update: false, retry: false, undo: false };
+  if (act?.state === 'going')
+    return {
+      ...none,
+      badge: { tone: 'pend', words: act.kind === 'update' ? 'Updating…' : 'Undoing…' },
+      lines: [
+        act.kind === 'undo' ? `Going back to ${was}.` : `Fetching ${row.next?.version ?? now}. This can take a minute.`,
+      ],
+    };
+  const view = standing(row, now, was);
+  if (act?.state === 'held')
+    return { ...none, badge: { tone: 'warn', words: 'Waiting for you' }, lines: [act.words ?? 'Confirm this change.'] };
+  return act?.state === 'failed'
+    ? { ...view, lines: [...view.lines, `That did not work: ${act.words ?? 'no reason was given'}`] }
+    : view;
+}
+
+function standing(row: ToolUpdateRow, now: string, was: string): UpdateView {
+  const update = row.next !== undefined;
+  const undo = row.undo !== undefined;
+  const newer = row.next === undefined ? [] : [`${row.next.version} is in the Nix list.`];
+  if (row.build?.state === 'failed')
+    return {
+      badge: { tone: 'err', words: 'Did not build' },
+      lines: [
+        undo ? `${now} did not build. ${was} still runs.` : `${now} did not build.`,
+        `${row.build.sentence.charAt(0).toUpperCase()}${row.build.sentence.slice(1)}`,
+        ...newer,
+      ],
+      update,
+      retry: row.pinned !== undefined,
+      undo,
+    };
+  if (row.build?.state === 'building')
+    return {
+      badge: { tone: 'pend', words: 'Building' },
+      lines: [undo ? `${now} is building. ${was} runs until it is ready.` : `${now} is building.`, ...newer],
+      update,
+      retry: false,
+      undo,
+    };
+  if (row.next !== undefined)
+    return {
+      badge: { tone: 'pend', words: 'Update available' },
+      lines: [
+        `${now} → ${row.next.version}`,
+        'Only the program changes. Secrets and sign-in stay.',
+        ...(undo ? [`Undo goes back to ${was}.`] : []),
+      ],
+      update: true,
+      retry: false,
+      undo,
+    };
+  return {
+    badge: { tone: 'ok', words: 'Updated' },
+    lines: [`Now ${now}, was ${was}.`],
+    update: false,
+    retry: false,
+    undo,
+  };
 }

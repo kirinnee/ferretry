@@ -26,6 +26,9 @@ import {
   ToolRunRequestSchema,
   ToolSearchAnswerSchema,
   ToolSearchQuerySchema,
+  ToolUndoRequestSchema,
+  ToolUpdateRequestSchema,
+  ToolUpdatesAnswerSchema,
   ToolUseRequestSchema,
 } from '../contract/index.ts';
 import { ToolsRefused } from './lib/ports.ts';
@@ -33,6 +36,7 @@ import type { PackageSearch } from './lib/package-search.ts';
 import type { ToolNeedService } from './lib/need-service.ts';
 import type { ToolRunService } from './lib/run-service.ts';
 import type { ToolsService } from './lib/service.ts';
+import type { ToolUpdates } from './lib/update/updates.ts';
 
 async function body<T>(call: Pick<CallContext, 'request'>, schema: ZodType<T>): Promise<T> {
   let raw: unknown;
@@ -85,8 +89,18 @@ export function toolRoutes(
   needs: Pick<ToolNeedService, 'need'>,
   search: Pick<PackageSearch, 'search'>,
   waiting: () => Promise<readonly ToolNeedRow[]>,
+  updates: Pick<ToolUpdates, 'rows' | 'update' | 'undo'>,
 ) {
   return {
+    'GET /v1/tools/updates': async (call: CallContext) =>
+      await answer(async () => {
+        const only = queryValue(call.request, 'tool');
+        return ToolUpdatesAnswerSchema.parse(await updates.rows(projectQuery(call), only === '' ? undefined : only));
+      }),
+    'POST /v1/tools/update': async (call: CallContext) =>
+      await answer(async () => await updates.update(await body(call, ToolUpdateRequestSchema))),
+    'POST /v1/tools/undo': async (call: CallContext) =>
+      await answer(async () => await updates.undo(await body(call, ToolUndoRequestSchema))),
     'GET /v1/tools': async (call: CallContext) => await answer(async () => await service.list(projectQuery(call))),
     /** `?q=words&limit=n&system=…`: the Nix channel's package list, searched here. A query that does not check is a 400. */
     'GET /v1/tools/search': async (call: CallContext) => {

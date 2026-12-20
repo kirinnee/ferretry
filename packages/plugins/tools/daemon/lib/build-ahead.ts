@@ -1,3 +1,4 @@
+import { projectFlakes } from '../../contract/index.ts';
 import type { InstallFiles, PackageFiles, ToolPrograms } from './ports.ts';
 
 export interface BuildAheadDeps {
@@ -14,13 +15,23 @@ export interface BuildAheadDeps {
  * waits for one: `prepare` only starts it, and starts at most one per locked flake however many installs or projects name it.
  */
 export async function buildAhead(deps: BuildAheadDeps): Promise<void> {
-  const tools = new Set<string>();
-  for (const file of deps.installs.all().values())
-    for (const [tool, entry] of Object.entries(file.tools)) if (Object.keys(entry.installs).length > 0) tools.add(tool);
-  for (const tool of tools) {
+  const installed = [...deps.installs.all().values()].flatMap(file =>
+    Object.entries(file.tools).filter(([, entry]) => Object.keys(entry.installs).length > 0),
+  );
+  for (const tool of new Set(installed.map(([tool]) => tool))) {
     try {
       const found = await deps.packages.read(tool);
-      if (found !== undefined) deps.programs.prepare(found.package.flake);
+      if (found === undefined) continue;
+      // Each project's own flake, and the one an undo would go back to. `prepare` builds one flake once.
+      const flakes = installed
+        .filter(([name]) => name === tool)
+        .flatMap(([, entry]) => {
+          const { current, before } = projectFlakes(found.package, entry);
+          return before === undefined ? [current] : [current, before];
+        });
+      // Projects that run the same flake start it once.
+      for (const flake of new Map(flakes.map(one => [`${one.ref}\0${one.lock}`, one])).values())
+        deps.programs.prepare(flake);
     } catch {
       deps.warn(`Tools: could not read ${tool} to build it ahead`);
     }

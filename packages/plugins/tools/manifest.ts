@@ -70,6 +70,34 @@ export default definePlugin({
           none: 'package names, versions, descriptions and licences from the public Nix channel; never a secret',
         },
       }),
+      // What can be updated or undone, per project. It reads versions with Nix and the pinned list; nothing changes.
+      route('GET /v1/tools/updates', {
+        minimum: 'operator',
+        caller: 'any',
+        capability: use,
+        noStore: true,
+        audit: READ,
+        guard: { none: 'tool names, project names and versions; never a secret value' },
+      }),
+      // A person's acts, per project: which program that project runs. A ferret asks instead (`fy tool need --update`).
+      route('POST /v1/tools/update', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: configure,
+        noStore: true,
+        audit: audit('fleet.configured:tool-update'),
+        guard: TEXT,
+        naturallyIdempotent: 'the revision is named in the request, so a repeat leaves the same file',
+      }),
+      route('POST /v1/tools/undo', {
+        minimum: 'operator',
+        caller: 'person',
+        capability: configure,
+        noStore: true,
+        audit: audit('fleet.configured:tool-undo'),
+        guard: TEXT,
+        naturallyIdempotent: 'one update is remembered, so a repeat finds nothing to undo and changes nothing',
+      }),
       // The requests the owner has not answered, for the Tools page. Answering one stays on the ask itself.
       route('GET /v1/tools/needs', {
         minimum: 'operator',
@@ -193,6 +221,24 @@ export default definePlugin({
         args: [{ name: 'tool', help: 'the name of a tool already added on this machine' }],
         options: [
           { flag: '--why <reason>', help: 'one line: why this ferret needs it', required: true },
+          { flag: '--update', help: 'ask for the newer version of a tool this project already has' },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
+      verb('tool update', {
+        summary: 'see what a newer version of a project’s tool would change, and update to it (a person)',
+        args: [{ name: 'tool', help: 'the tool’s name' }],
+        options: [
+          { flag: '--project <project>', help: 'the project, when more than one has this tool' },
+          { flag: '--to <revision>', help: 'update to the revision shown; without it, nothing changes' },
+          { flag: '--json', help: 'print the answer as JSON' },
+        ],
+      }),
+      verb('tool undo', {
+        summary: 'go back to the version a project’s tool ran before its last update',
+        args: [{ name: 'tool', help: 'the tool’s name' }],
+        options: [
+          { flag: '--project <project>', help: 'the project, when more than one has this tool' },
           { flag: '--json', help: 'print the answer as JSON' },
         ],
       }),

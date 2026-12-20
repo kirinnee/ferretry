@@ -4,9 +4,10 @@
  * installed per project and as often as wanted. Running a tool and watching its expiry are 4b and 4c.
  */
 import type { Word } from '@ferretry/kernel/contract';
-import { defineConfig, definePort, defineState, neverLoosens } from '@ferretry/kernel/contract';
+import { defineConfig, definePort, defineState } from '@ferretry/kernel/contract';
 import type { ConfigDef } from '@ferretry/kernel/contract';
-import { PROJECT_FILE_NAME, ProjectToolsFileSchema } from './install.ts';
+import { PROJECT_FILE_NAME, type ProjectToolsFile, ProjectToolsFileSchema } from './install.ts';
+import { pinLoosens } from './update.ts';
 import type { ToolCommand, ToolCommandResult } from './run.ts';
 import type { ToolSearchAnswer, ToolSearchQuery } from './search.ts';
 import type { ToolListAnswer, ToolSignInRow } from './wire.ts';
@@ -15,6 +16,7 @@ export * from './install.ts';
 export * from './package.ts';
 export * from './run.ts';
 export * from './search.ts';
+export * from './update.ts';
 export * from './wire.ts';
 
 export const TOOLS_WORDS: readonly Word[] = [
@@ -52,12 +54,13 @@ export const TOOLS_SEARCH_STATE = defineState({ name: 'search', path: 'search/*'
  * `config/tool-installs/<project-id>.yaml`. An install maps secret slots to pointers, so the file is a credential record
  * (the vault's spend rule and the raw-secret refusal read it so). An install widens nothing by itself: a ferret still uses a
  * secret only through the daemon's wrapper (4b), and a pointer a non-owner adds is held for the owner by the kernel writer.
+ * A PIN does widen (TL-5): it changes which program is handed the secrets, so {@link pinLoosens} holds one a non-owner writes.
  */
 export const TOOL_INSTALLS_CONFIG: ConfigDef = defineConfig({
   collection: 'tool-installs',
   name: PROJECT_FILE_NAME,
   schema: ProjectToolsFileSchema,
   axis: 'configure',
-  loosens: neverLoosens,
+  loosens: (before: ProjectToolsFile | undefined, after: ProjectToolsFile | undefined) => pinLoosens(before, after),
   credentialRecords: true,
 }) as ConfigDef;

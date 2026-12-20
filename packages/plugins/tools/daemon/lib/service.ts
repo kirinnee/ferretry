@@ -179,7 +179,7 @@ export class ToolsService {
       const etag = await this.deps.installs.etag(project.id);
       this.#refuseIfHeld(project);
       const file = this.deps.installs.all().get(project.id) ?? { tools: {} };
-      const entry = file.tools[pkg.name] ?? { installs: {} };
+      const entry: NonNullable<ProjectToolsFile['tools'][string]> = file.tools[pkg.name] ?? { installs: {} };
       if (entry.installs[request.as] !== undefined)
         throw new ToolsRefused(
           409,
@@ -191,6 +191,7 @@ export class ToolsService {
           tools: {
             ...file.tools,
             [pkg.name]: {
+              ...entry,
               default: entry.default ?? request.as,
               installs: { ...entry.installs, [request.as]: install },
             },
@@ -219,10 +220,14 @@ export class ToolsService {
       const defaultNow =
         entry.default === install ? (remaining.length === 1 ? remaining[0] : undefined) : entry.default;
       const { [tool]: _tool, ...otherTools } = file.tools;
+      const { default: _default, ...kept } = entry;
       const tools =
         remaining.length === 0
           ? otherTools
-          : { ...otherTools, [tool]: { ...(defaultNow === undefined ? {} : { default: defaultNow }), installs: left } };
+          : {
+              ...otherTools,
+              [tool]: { ...kept, ...(defaultNow === undefined ? {} : { default: defaultNow }), installs: left },
+            };
       const written = await this.deps.installs.write(
         project.id,
         Object.keys(tools).length === 0 ? undefined : { tools },

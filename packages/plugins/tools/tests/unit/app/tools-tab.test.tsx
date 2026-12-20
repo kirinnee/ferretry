@@ -216,7 +216,7 @@ describe('Settings › Project tools', () => {
     locked = false;
     await click(page.button('Confirm it’s you to see this'), 'confirm');
     expect(page.row('jq')).not.toBeNull();
-    expect(page.calls.at(-1)?.quiet).toBe(false);
+    expect(page.calls.findLast(call => call.route === 'GET /v1/tools')?.quiet).toBe(false);
     await page.view.unmount();
   });
 
