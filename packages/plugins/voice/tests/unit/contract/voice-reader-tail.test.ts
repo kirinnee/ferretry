@@ -173,7 +173,7 @@ describe('a record that is too long', () => {
     seen.push(reader.record({ recordId: 'e1', kind: 'error', text: '<voice>BOOM.</voice>' }));
     seen.push(reader.record(said('<voice>Back.</voice>')));
     seen.push(reader.record(turn('end')));
-    expect(seen[1]).toEqual({ ...seen[1], lines: [] });
+    expect(seen[1]?.lines).toEqual([]);
     expect(JSON.stringify(seen)).not.toContain('BOOM');
     expect(seen[2]?.lines.map(line => line.text)).toEqual(['Back.']);
   });
