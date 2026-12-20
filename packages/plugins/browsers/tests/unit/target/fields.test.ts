@@ -423,6 +423,7 @@ describe('describeInputDocument', () => {
     should(await describeInputDocument(world.subject)).eql({
       navigationId: 'loader-5',
       host: new URL(PAGE_URL).host,
+      origin: new URL(PAGE_URL).origin,
       pairingSeen: 0,
     });
     // The loader, then the pairing-screen look: DevTools' DOM domain only, so no page script runs and no field is looked at.

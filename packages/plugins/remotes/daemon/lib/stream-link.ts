@@ -1,4 +1,5 @@
 import type { Cancel, Clock, SocketDownstream } from '@ferretry/kernel/contract';
+import type { ByteLink } from '../../contract/index.ts';
 import { milliseconds } from '@ferretry/std';
 
 /** One stream `data` frame carries at most this many bus bytes (the session's own frame cap is 64 KiB). */
@@ -9,20 +10,6 @@ const CHUNK_BYTES = 32 * 1024;
  */
 const HIGH_WATER_BYTES = 256 * 1024;
 const RETRY_MS = 25;
-
-/**
- * The byte link a bus engine rides: the same five calls the kernel's own stdio, socket and message-port links implement
- * (`ByteLink` in the kernel bus), spelled here because a plugin does not import the kernel's engine. `write` never waits: it
- * takes what the session can take NOW, answers how many bytes that was, and calls `onWritable` when it can take more.
- */
-export interface ByteLink {
-  write(bytes: Uint8Array): number;
-  onData(listener: (chunk: Uint8Array) => void): Cancel;
-  onWritable(listener: () => void): Cancel;
-  /** The link ended, from either side. Called once. */
-  onClose(listener: () => void): Cancel;
-  close(): void;
-}
 
 /**
  * The process bus's byte link over a stream session's `data` frames: the whole "transport" of the remote host link

@@ -3,6 +3,8 @@ import should from 'should';
 import { agentControlRefusal, ApiError } from '@ferretry/kernel/contract';
 import {
   boardProjectOf,
+  DEFAULT_SIGN_IN_PROFILE,
+  homeProfileOfFerret,
   ownerFerretOf,
   pageAddressOf,
   registeredProjects,
@@ -83,5 +85,31 @@ describe('the reads Accounts takes from Browsers, Ferrets, the Board and Project
     const refusal = new ApiError(403, agentControlRefusal('browser'), 'forbidden');
     const off = { pageAddressOf: async () => Promise.reject(refusal) };
     await should(pageAddressOf(handle(off) as never, 'F1', 'app')).be.rejectedWith(refusal);
+  });
+
+  it('should sign in from the board project’s home profile, and from the default whenever that cannot be said', async () => {
+    const board = (project: string | undefined) => handle({ projectOf: async () => project });
+    const projects = (home: (id: string) => Promise<string | undefined>) => handle({ homeProfileOf: home });
+    const asked: string[] = [];
+    const named = projects(async id => {
+      asked.push(id);
+      return 'work';
+    });
+
+    should(await homeProfileOfFerret(board('p1') as never, named as never, 'F1')).equal('work');
+    should(asked).eql(['p1']);
+    // Unfiled, no project, Projects off, a Projects with no `homeProfileOf`, a read that fails, no name, a name that is no key.
+    should(await homeProfileOfFerret(board('unfiled') as never, named as never, 'F1')).equal(DEFAULT_SIGN_IN_PROFILE);
+    should(await homeProfileOfFerret(board(undefined) as never, named as never, 'F1')).equal(DEFAULT_SIGN_IN_PROFILE);
+    should(await homeProfileOfFerret(board('p1') as never, handle(undefined) as never, 'F1')).equal(
+      DEFAULT_SIGN_IN_PROFILE,
+    );
+    should(await homeProfileOfFerret(board('p1') as never, handle({}) as never, 'F1')).equal(DEFAULT_SIGN_IN_PROFILE);
+    const failing = projects(async () => Promise.reject(new Error('down')));
+    should(await homeProfileOfFerret(board('p1') as never, failing as never, 'F1')).equal(DEFAULT_SIGN_IN_PROFILE);
+    const unnamed = projects(async () => undefined);
+    should(await homeProfileOfFerret(board('p1') as never, unnamed as never, 'F1')).equal(DEFAULT_SIGN_IN_PROFILE);
+    const odd = projects(async () => '../Not A Key');
+    should(await homeProfileOfFerret(board('p1') as never, odd as never, 'F1')).equal(DEFAULT_SIGN_IN_PROFILE);
   });
 });
