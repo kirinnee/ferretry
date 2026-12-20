@@ -25,6 +25,9 @@ on:
       - 'packages/cli/package.json'
       - 'packages/core/kernel/package.json'
   pull_request:
+    # Tree trains (owner, 2026-12-20): a pull request INTO a train or tree branch is one node of a merge tree; its
+    # owner proves it on the test servers, and only the root (a train branch into the base) runs CI here.
+    branches-ignore: ['train/**', 'tree/**']
     # `edited` fires for a title, body AND base change; only a changed base (`changes.base`) is acted on, because the
     # scope below is decided from the base ref and a retarget (to main: FULL) must supersede the old base's run. Every
     # other edit skips every job (the unrelated-label shape: its own run-id group, nothing cancelled).
