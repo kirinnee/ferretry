@@ -150,15 +150,15 @@ export default implementDaemon(manifest, {
       const provider = ctx.hooks.provider(SecretScopes, 'ferrets');
       return provider === 'unavailable' ? undefined : await provider.projectOf(ferret);
     };
-    const inputs = buildInputs(ctx, { values, redact, secretStore, ferretEnded, projectOf });
+    // Each secret's own limits (docs/secrets.md › Per-secret limits): `config/vault-limits/<NAME>.yaml`, never the sealed vault.
+    const limits = new ConfigSecretLimits(kernel.config);
+    const inputs = buildInputs(ctx, { values, redact, secretStore, ferretEnded, projectOf, limits });
     // The operator's `secretEnvironment` recipes are `config/vault.yaml` (`VaultConfigFile`), read on every use so an
     // edit lands without a restart; the one adapter is both the recipe source and the listing's references, so the two
     // never disagree. GAP (for the lead): the fleet accounts' references (Accounts' and Logins' code) are not offered
     // by those ports yet, so the listing shows the recipes' only.
     const recipes = new ConfigSecretRecipes(() => kernel.config.file(VaultConfigFile)?.secretEnvironment ?? {});
-    // Each secret's own limits (docs/secrets.md › Per-secret limits): `config/vault-limits/<NAME>.yaml`, never the sealed vault.
-    // A refusal is recorded in the security log by NAME: the secret, what was refused and which limit; never a value.
-    const limits = new ConfigSecretLimits(kernel.config);
+    // A refusal of a limit is recorded in the security log by NAME: the secret, what was refused and which limit; never a value.
     const limitRefusals: LimitRefusals = {
       refused: event => {
         void ctx.needs.gate

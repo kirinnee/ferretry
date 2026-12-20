@@ -13,6 +13,7 @@ import {
   InputSensitivitySchema,
   InputSubmitModeSchema,
 } from './inputs.ts';
+import { SecretScopeSchema } from './secret-scopes.ts';
 import { MIN_SECRET_VALUE_LENGTH, SecretNameSchema } from './secrets.ts';
 import {
   INPUT_MAX_FIELDS,
@@ -733,6 +734,17 @@ export const InputDeliverBodySchema = z
     factor: TwoFactorIdSchema.optional(),
     /** Allow a paste: the daemon types the secure copy the request names (`request.source`), never one the body names. */
     sealed: z.literal(true).optional(),
+    /**
+     * A paste into the secret store, saved under another NAME and/or at another SCOPE than the card showed (the suggested
+     * name is a suggestion, docs/secure-copy.md › The name is a suggestion). Only with `sealed`, only for a store target.
+     * Which project or ferret is never a field: the Vault resolves `project` and `ferret` itself. An edited place only
+     * ever ADDS: a name that already holds a value there refuses the save, so the owner never replaces what the card did
+     * not show them.
+     */
+    place: z
+      .strictObject({ name: SecretNameSchema.optional(), scope: SecretScopeSchema.optional() })
+      .refine(place => place.name !== undefined || place.scope !== undefined, 'name a new name, a scope, or both')
+      .optional(),
     /** Press Enter / submit after typing. */
     submit: z.boolean(),
     /**
@@ -775,6 +787,13 @@ export const InputDeliverBodySchema = z
         code: 'custom',
         message: 'a 2FA key is one of a saved account: send it with entry',
         path: ['factor'],
+      });
+    }
+    if (body.place !== undefined && body.sealed !== true) {
+      context.addIssue({
+        code: 'custom',
+        message: 'a place is where a secure copy is saved: send it with sealed',
+        path: ['place'],
       });
     }
     if (body.sealed === true && (body.padded !== undefined || body.entry !== undefined || body.fields !== undefined)) {

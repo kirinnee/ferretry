@@ -86,8 +86,8 @@ fy secret rm STRIPE_KEY --project <project-id>
 - **A secure copy can be saved at a scope.** `secure.paste` with `to: { kind: "secret", scope }` asks the owner to save
   the copy into the ferret's own project or the ferret itself (`docs/secure-copy.md` › Into the secret store); the ferret never
   sees the value and never names the project. Only the owner's Allow writes it, and it is filed under the scoped key.
-  **A key saved from a page starts with its source host as its only host** (`Per-secret limits`, below) is the next slice
-  (W2-4a2): the limits exist, but this save does not write one yet.
+  **A key saved from a page starts with its source host as its only host** (`Per-secret limits`, below; `docs/secure-copy.md`
+  › The source host): written in the store's own turn before the value, and the save is refused when it cannot be.
 - **Audit.** A value that applied from a narrower scope than the machine is written to the security log by name and scope
   (`secrets.used` with `detail.scope`; `secrets.changed` for a scoped put and Keep, `detail.action` `put` / `keep`); a scoped
   delete's subject is the scoped key. Never a value.
@@ -1675,7 +1675,8 @@ programs: [curl]
   later secret with the same scope and name is then limited the same way: fail-safe, and visible as a file).
 - **GAP:** `kernel.secrets.resolve`, a plugin's minted exchange and `authorizeFetch` serve plugins and are machine-scope
   only, so they ask the machine secret's limits.
-- Out of scope here: a secure copy's key starting with its source host as its only host.
+- A secure copy saved from a page starts with its source host as its only host (`docs/secure-copy.md`); a copy from a command
+  starts with none.
 
 ## Copying secrets to another machine
 

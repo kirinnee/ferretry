@@ -5,6 +5,7 @@ import {
   type SecretTarget,
   scopedKey,
 } from '../../../contract/index.ts';
+import type { SecretLimitsAdmin, SecretLimitsSource } from '../secrets/limits.ts';
 import { placeSecret } from './secret-place.ts';
 import type { InputFieldValue, InputTargetPort, ObserveResult, TypeOptions, TypeResult } from './ports.ts';
 
@@ -43,6 +44,8 @@ export class SecretStoreTarget implements InputTargetPort {
     private readonly directory: SecretStoreDirectory,
     /** The project a ferret was started in; absent or throwing is none (`callerOf`'s rule). */
     private readonly projectOf: (ferret: string) => Promise<string | undefined> = async () => undefined,
+    /** Where a secret's host limit is read and written (`config/vault-limits`); absent: no limit is written. */
+    private readonly limits?: SecretLimitsSource & SecretLimitsAdmin,
   ) {}
 
   async observe(sessionId: string, target: InputTarget): Promise<ObserveResult> {
@@ -71,12 +74,14 @@ export class SecretStoreTarget implements InputTargetPort {
     if (!placed.ok || !sameScope(scopeFacts(placed.target), expected)) return 'target_changed';
     let outcome: Awaited<ReturnType<SecretStoreDirectory['putIf']>>;
     try {
-      outcome = await this.directory.putIf(
-        scopedKey(placed.target, target.key),
-        only.text,
-        expected.exists,
-        options?.refuse,
-      );
+      const key = scopedKey(placed.target, target.key);
+      outcome = await this.directory.putIf(key, only.text, expected.exists, async () => {
+        const taken = await options?.refuse?.();
+        if (taken !== undefined) return taken;
+        const sentence = await this.limit(key, expected.exists, options?.limitToHost);
+        if (sentence !== undefined) options?.notSaved?.(sentence);
+        return sentence;
+      });
     } catch {
       // It failed while writing: the value may or may not be there.
       return 'uncertain';
@@ -84,6 +89,22 @@ export class SecretStoreTarget implements InputTargetPort {
     // A full or unreadable store refused before writing anything: nothing is there, so nothing is uncertain.
     if (outcome === 'refused') return 'guard_refused';
     return outcome === 'stored' ? 'typed' : outcome === 'changed' ? 'target_changed' : 'target_gone';
+  }
+
+  /**
+   * The new secret's only host is the one its copy came from, written in the store's own turn right before the value, so
+   * the secret never exists without its limit. A sentence refuses the save. A replaced value keeps the limits it has, and
+   * so does a name whose limits file already lists hosts: this only ever NARROWS "any" to one host, never widens.
+   */
+  private async limit(key: string, exists: boolean, host: string | undefined): Promise<string | undefined> {
+    if (this.limits === undefined || host === undefined || exists) return undefined;
+    const known = this.limits.of(key);
+    if (known.kind === 'unreadable') return LIMIT_UNREADABLE;
+    if (known.limits.hosts.length > 0) return undefined;
+    const set = await this.limits.set(key, { hosts: [host] });
+    return set.kind === 'set' && set.result.held.length === 0 && set.result.hosts.join() === host
+      ? undefined
+      : LIMIT_NOT_SET;
   }
 
   private async place(sessionId: string, target: Extract<InputTarget, { readonly kind: 'secret' }>) {
@@ -105,6 +126,10 @@ export class SecretStoreTarget implements InputTargetPort {
     }
   }
 }
+
+const LIMIT_UNREADABLE =
+  "this name's host limit cannot be read, so nothing was saved (fix config/vault-limits for it, then ask again)";
+const LIMIT_NOT_SET = "the new secret's host limit could not be set, so nothing was saved";
 
 /** The scope a card's facts carry: nothing for the machine, so a machine secret's facts are exactly what they were. */
 const scopeFacts = (place: SecretTarget): { readonly scope?: 'project' | 'ferret'; readonly scopeId?: string } =>

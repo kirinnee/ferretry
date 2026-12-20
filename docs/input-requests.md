@@ -142,6 +142,10 @@ The dialog is one call site (`requests-host.tsx`); the full-screen variant is a 
   **Save secret**, or **Replace secret** when the value is replaced), the host the copy came from and its length, and is amber "replaces the value the
   secret holds now" only when the SCOPED key already holds one. The observed facts carry `scope` and `scopeId`, and a
   change of either since the owner was asked refuses the write as `target_changed`.
+  The approval's **name** box and **Machine / Project / This ferret** choice edit where it is saved: the deliver body adds
+  `place: { name?, scope? }` beside `sealed` (only those, never an id); a changed place only ADDS (a name that holds a value
+  there refuses the save, nothing written) and its action reads **Save secret**. A **Limit** row says what the new secret may be
+  sent to: the page the copy came from, "No host limit" for a command copy, or "its host limits stay" when a value is replaced.
 - **`InputAgentViewSchema`**: what the agent learns: state, whether Enter was pressed, `source`
   (`typed` or `saved`) and a redacted screen. **Never** the value, its length or a saved login's
   name.
