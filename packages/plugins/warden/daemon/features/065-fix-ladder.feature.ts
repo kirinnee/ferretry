@@ -2,7 +2,6 @@ import type { FerretId } from '@ferretry/core-ferrets/contract';
 import { livenessTargets } from '../fleet.ts';
 import { WardenStuckLadder, type StuckLadderPorts } from '../lib/stuck-ladder.ts';
 import { liveGate } from '../lib/stuck-gate.ts';
-import { parseWardenRuntimeState } from '../lib/state.ts';
 import { scalars } from './shared.ts';
 import type { WardenFeature } from './types.ts';
 
@@ -10,8 +9,7 @@ import type { WardenFeature } from './types.ts';
 export default {
   id: 'fix-ladder-budgets',
   register: ({ kernel, ferrets, nowMs, remedies, fleetNow, ladderHeld, boundedHold, stopIf, currentConfig, late }) => {
-    const launchKey = async (id: string): Promise<string> =>
-      `L${parseWardenRuntimeState(await late.stuckPorts.state.read()).launches?.[id] ?? 0}`;
+    const launchKey = async (id: string): Promise<string | undefined> => await ferrets.handle(id as FerretId);
     const gate: StuckLadderPorts['gate'] = async (id, act, episode) => {
       const config = await currentConfig();
       if (!config.enabled) return 'Warden was switched off';
@@ -57,8 +55,9 @@ export default {
       remedies,
       gate,
       launch: launchKey,
+      present: async id => (await ferrets.get(id as FerretId)) !== undefined,
       stop: async (id, reason, episode) => {
-        const launch = await ferrets.handle(id as FerretId);
+        const launch = episode.launch;
         if (launch === undefined) throw new Error('its current launch could not be read');
         const stopped = await stopIf(id, launch, reason, async () => {
           const refusal = await boundedHold(

@@ -40,11 +40,13 @@ function world() {
         w.acts.push('stop');
         w.ended = 'ended';
       },
-      restart: async () => {
+      restartIf: async (_id, _message, _origin, _launch, confirm) => {
+        if (!(await confirm())) return { kind: 'refused', reason: 'held' };
         w.acts.push('restart');
         if (w.fail === 'error') throw new Error('no start');
         if (w.fail === 'string') throw 'no start';
         w.launch = `L${Number(w.launch!.slice(1)) + 1}`;
+        return { kind: 'restarted', launch: w.launch, carried: true };
       },
     },
     gate: async (_id, act) => {
@@ -126,10 +128,10 @@ test.each(['early', 'late'] as const)('a %s live-gate refusal cannot restart a f
   expect(w.acts).toEqual([]);
   expect(pass.acts[0]?.outcome).toBe('held');
   expect(w.state.interrupted?.f?.phase).toBe('pressed');
-  expect(w.state.ladderRestarts?.f?.length ?? 0).toBe(kind === 'early' ? 0 : 1);
+  expect(w.state.ladderRestarts?.f?.length ?? 0).toBe(0);
 });
 test.each(['error', 'string'] as const)(
-  'a restart %s is counted before its call and retries after a durable wait',
+  'a restart %s is counted before its call, remains unknown, and never retries',
   async kind => {
     const { w, run } = world();
     w.fail = kind;
@@ -139,8 +141,9 @@ test.each(['error', 'string'] as const)(
     expect(w.state.ladderRestarts?.f).toHaveLength(1);
     w.now += 10000;
     await run();
-    expect(w.acts).toHaveLength(2);
-    expect(w.state.ladderRestarts?.f).toHaveLength(2);
+    expect(w.acts).toHaveLength(1);
+    expect(w.state.ladderRestarts?.f).toHaveLength(1);
+    expect(w.told).toHaveLength(1);
   },
 );
 test('an ambiguous restart is never repeated and the lead is told once even after daemon replacement', async () => {
@@ -155,26 +158,18 @@ test('an ambiguous restart is never repeated and the lead is told once even afte
   expect(w.told).toHaveLength(1);
   expect(w.state.interrupted?.f?.told).toBe(true);
 });
-test('a pending restart with an unreadable launch does nothing; a confirmed new launch gets a fresh observation window', async () => {
+test('an unreadable or externally changed launch cannot claim an old restart as its own', async () => {
   const { w, run } = world();
-  w.state = {
-    interrupted: { f: { ...pressed, phase: 'restart-requested', restartAt: AT } },
-    ladderRestarts: { f: [AT] },
-  };
+  w.state = { interrupted: { f: { ...pressed, phase: 'restart-requested' } }, ladderRestarts: { f: [AT] } };
   w.launch = undefined;
   await run([]);
-  expect(w.told).toEqual([]);
+  expect(w.told).toHaveLength(1);
+  expect(w.state.interrupted?.f?.messaged).toBe('delivered');
   w.launch = 'L2';
   await run([]);
-  expect(w.state.interrupted?.f).toMatchObject({
-    launch: 'L2',
-    at: new Date(NOW).toISOString(),
-    pressedAt: new Date(NOW).toISOString(),
-    phase: 'pressed',
-    episode: AT,
-    messaged: 'delivered',
-  });
+  expect(w.state.interrupted?.f).toBeUndefined();
   expect(w.acts).toEqual([]);
+  expect(w.told).toHaveLength(1);
 });
 test('turning Warden off while a restart is pending sends no word and performs no act', async () => {
   const { w, run } = world();
@@ -231,7 +226,7 @@ test('the last stop uses the supplied conditional stop and the same episode', as
   await run();
   expect(w.acts).toEqual(['conditional-stop']);
   expect(w.told).toHaveLength(1);
-  expect(w.told[0]).toBe(`unanswered:${AT}`);
+  expect(w.told[0]).toStartWith(`unanswered:${AT}:`);
 });
 test('disabling restarts and stops leaves one word to the lead', async () => {
   const { w, run } = world();
@@ -243,7 +238,7 @@ test('disabling restarts and stops leaves one word to the lead', async () => {
   await run(undefined, config);
   expect(w.acts).toEqual([]);
   expect(w.told).toHaveLength(1);
-  expect(w.told[0]).toBe(`unanswered:${AT}`);
+  expect(w.told[0]).toStartWith(`unanswered:${AT}:`);
 });
 
 test.each(['restart-launch', 'episode-launch', 'first-launch', 'stop-ended', 'gate', 'lead'] as const)(

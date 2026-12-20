@@ -153,6 +153,7 @@ export function createWardenShared(host: WardenHost) {
     ferrets,
     conversation,
     asks,
+    nowMs,
     acted,
     browsers,
     noticeUndelivered: (ferret, reason) => kernel.log.info('warden.notice_undelivered', { ferret, reason }),

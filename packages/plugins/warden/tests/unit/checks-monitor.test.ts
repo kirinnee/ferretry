@@ -8,6 +8,7 @@ function subject() {
     now: NOW,
     mono: 1000,
     hash: 'baseline',
+    model: undefined as string | undefined,
     held: false,
     present: true,
     target: { ...target },
@@ -16,7 +17,11 @@ function subject() {
   w.monitor = new WardenLivenessMonitor(
     {
       targets: async () => (w.present ? [w.target] : []),
-      sample: async () => ({ paneHash: 'same', transcriptHash: w.hash }),
+      sample: async () => ({
+        paneHash: 'same',
+        transcriptHash: w.hash,
+        ...(w.model === undefined ? {} : { model: { at: w.model } }),
+      }),
       ownerHold: async () => (w.held ? 'owner holds it' : undefined),
       nowMs: () => w.now,
       monotonicMs: () => w.mono,
@@ -65,7 +70,7 @@ test('repeated start/done compaction signals cannot hold grace open beyond ten c
   expect(w.monitor.isCompacting('f')).toBe(false);
   expect(w.monitor.inGrace('f')).toBe(false);
 });
-test('a genuinely separate compaction opens a fresh bounded episode after a quiet gap', async () => {
+test('a genuinely separate compaction needs strong work after the exhausted grace', async () => {
   const { w, step } = subject();
   for (let tick = 0; tick <= 21; tick++) {
     w.monitor.compacted('f');
@@ -73,6 +78,10 @@ test('a genuinely separate compaction opens a fresh bounded episode after a quie
   }
   expect(w.monitor.isCompacting('f')).toBe(false);
   for (let tick = 0; tick < 5; tick++) await step();
+  w.monitor.compacted('f');
+  expect(w.monitor.isCompacting('f')).toBe(false);
+  w.model = new Date(w.now).toISOString();
+  await step(true);
   w.monitor.compacted('f');
   expect(w.monitor.isCompacting('f')).toBe(true);
   expect(w.monitor.inGrace('f')).toBe(true);

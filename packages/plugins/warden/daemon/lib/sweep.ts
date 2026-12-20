@@ -1727,6 +1727,7 @@ export class WardenSweepService {
       const target = byId.get(targetId);
       if (anomaly === undefined || target === undefined) continue;
       const reportPath = this.ports.artifacts.reportPath(input.at, targetId);
+      const targetLaunch = await this.ports.remedies.handle?.(targetId).catch(() => undefined);
       const capability = this.ports.capabilities();
       // Per spawn, so round-robin rotates across targets and fallback re-checks
       // the preferred account every time; a login that fails to start hands the
@@ -1770,6 +1771,7 @@ export class WardenSweepService {
           capability,
           kinds: [anomaly.kind],
           reportPath,
+          ...(targetLaunch === undefined ? {} : { targetLaunch }),
           ...(anomaly.subject === undefined ? {} : { subject: anomaly.subject }),
         },
       };
@@ -1999,6 +2001,7 @@ export class WardenSweepService {
     readonly node?: string;
   }> {
     const nowMs = this.ports.nowMs();
+    const targetLaunch = await this.ports.remedies.handle?.(anomaly.sessionId).catch(() => undefined);
     const at = new Date(nowMs).toISOString();
     const today = triageDayFor(state.triageDay, nowMs);
     if (!jevWithinBudget(today, config.caps, nowMs)) return { state };
@@ -2134,6 +2137,7 @@ export class WardenSweepService {
           stopReason: `${sure}: ${act.reason}`,
           // Jev judges ONE flag from that ferret's own facts, so its words are about the ferret it is told to.
           resumeReason: act.reason,
+          targetLaunch,
         },
       );
       next = await this.noteJevCheck(done.state, check(done.done));
@@ -2593,6 +2597,7 @@ export class WardenSweepService {
       nudge: wardenFixedNudge(record.kinds[0]),
       stopReason: wardenFixedStopReason(record.kinds[0]),
       resumeReason: wardenFixedResumeReason(record.kinds[0]),
+      targetLaunch: record.targetLaunch,
     });
     return done.state;
   }
@@ -2612,6 +2617,7 @@ export class WardenSweepService {
       readonly nudge: string;
       readonly stopReason: string;
       readonly resumeReason: string;
+      readonly targetLaunch?: string;
     },
   ): Promise<{ readonly state: WardenRuntimeState; readonly done: boolean }> {
     // Read the fleet afresh: the sweep's snapshot is older than the verdict, and nothing else stands in
@@ -2629,7 +2635,18 @@ export class WardenSweepService {
         const message = task === undefined ? undefined : wardenResumeMessage(act.action, words.resumeReason, task);
         // No person is behind a sweep's act: it runs as the Warden's own, an agent's origin.
         if (act.action === 'resume') await this.ports.remedies.resume(targetId, message, WARDEN_SWEEP_ORIGIN);
-        else await this.ports.remedies.restart(targetId, message, WARDEN_SWEEP_ORIGIN);
+        else {
+          const pass = await this.ports.ladder?.restartReviewed(
+            targetId,
+            words.targetLaunch,
+            message,
+            state,
+            async next => await this.ports.state.write(next),
+          );
+          if (pass === undefined) return { state, done: false };
+          state = pass.state;
+          if (pass.act?.outcome !== 'done') return { state, done: false };
+        }
       } else await this.ports.remedies.stop(targetId, words.stopReason);
     } catch (error) {
       const message = failureMessage(error);

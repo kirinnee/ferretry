@@ -105,6 +105,10 @@ export type LeadCause =
       readonly unconfirmed?: true;
       /** Escape was pressed but the words telling it to resume never reached it, so the Warden did NOT stop it. */
       readonly wordsUndelivered?: true;
+      readonly nudgeUnproven?: true;
+      /** The guarded restart stopped without a new launch, or its effect could not be established. */
+      readonly restart?: 'stopped' | 'unknown';
+      readonly loop?: true;
     }
   | {
       /** The done check: the ferret finished (its task says so) and idled, did not answer "are you done?"; the Warden stopped it. */
@@ -399,6 +403,25 @@ function cannotMoveReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 
 }
 
 function unansweredReport(ferret: LeadFerret, cause: Extract<LeadCause, { kind: 'unanswered' }>): LeadReport {
+  if (cause.nudgeUnproven === true)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened: `${ferret.name}'s recovery note could not be proved delivered. The Warden did not interrupt or stop it.`,
+      why: 'Without the note in its transcript, no further loop recovery is allowed for this episode.',
+      options: [{ label: 'Look at its transcript before choosing a recovery', commands: [] }],
+    };
+  if (cause.restart !== undefined)
+    return {
+      kind: 'unanswered',
+      ferret,
+      happened:
+        cause.restart === 'stopped'
+          ? `${ferret.name} stopped during a guarded restart, but no replacement launch was recorded.`
+          : `The result of ${ferret.name}'s guarded restart is unknown. The Warden will not repeat it.`,
+      why: 'Recovery was recorded before the attempt. Its own result did not prove a new launch, so the episode rests for a person to inspect it.',
+      options: [{ label: 'Look at it before choosing another recovery', commands: [] }],
+    };
   const silence =
     'It showed no output, token or command progress after a nudge, and none for five minutes after an interrupt (Escape) that told it to resume or retry its last step.';
   if (cause.unconfirmed === true)

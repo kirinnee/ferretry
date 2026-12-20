@@ -21,10 +21,12 @@ export interface PaceTrack {
   /** An abnormal look broke the observation: wait for a NEW strong sign before learning another gap. */
   readonly skipThrough?: string;
 }
+/** All grace stamps use the host monotonic clock. */
 export interface GraceMarks {
   readonly launchedAtMs?: number;
   readonly compactedAtMs?: number;
   readonly compactionBeganAtMs?: number;
+  readonly compactionRunning?: boolean;
 }
 
 export function strongStamp(ledger: WardenLivenessLedger): string | undefined {
@@ -77,12 +79,14 @@ export function hungAfterSeconds(pace: Pace | undefined): number | undefined {
 export function graceUntilMs(input: GraceMarks): number | undefined {
   const launch = input.launchedAtMs === undefined ? undefined : input.launchedAtMs + GRACE_AFTER_LAUNCH_SECONDS * 1000;
   const compact =
-    input.compactedAtMs === undefined
-      ? undefined
-      : Math.min(
-          input.compactedAtMs + GRACE_AFTER_COMPACTION_SECONDS * 1000,
-          (input.compactionBeganAtMs ?? input.compactedAtMs) + MAX_COMPACTION_GRACE_SECONDS * 1000,
-        );
+    input.compactionRunning === true && input.compactionBeganAtMs !== undefined
+      ? input.compactionBeganAtMs + MAX_COMPACTION_GRACE_SECONDS * 1000
+      : input.compactedAtMs === undefined
+        ? undefined
+        : Math.min(
+            input.compactedAtMs + GRACE_AFTER_COMPACTION_SECONDS * 1000,
+            (input.compactionBeganAtMs ?? input.compactedAtMs) + MAX_COMPACTION_GRACE_SECONDS * 1000,
+          );
   if (launch === undefined) return compact;
   return compact === undefined ? launch : Math.max(launch, compact);
 }
@@ -90,6 +94,7 @@ export function compactionOpen(input: GraceMarks & { readonly nowMs: number }): 
   const end = graceUntilMs({
     ...(input.compactedAtMs === undefined ? {} : { compactedAtMs: input.compactedAtMs }),
     ...(input.compactionBeganAtMs === undefined ? {} : { compactionBeganAtMs: input.compactionBeganAtMs }),
+    ...(input.compactionRunning === undefined ? {} : { compactionRunning: input.compactionRunning }),
   });
   return end !== undefined && input.nowMs < end;
 }

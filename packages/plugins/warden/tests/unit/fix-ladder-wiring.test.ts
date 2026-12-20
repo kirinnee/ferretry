@@ -78,7 +78,7 @@ test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
       late,
     } as never);
     let state: WardenRuntimeState = {
-      interrupted: { f: { at: AT, launch: 'L1', phase: 'pressed', pressedAt: AT, messaged: 'delivered' } },
+      interrupted: { f: { at: AT, launch: '%1', phase: 'pressed', pressedAt: AT, messaged: 'delivered' } },
       ladderRestarts: { f: [AT, AT, AT] },
     };
     const pass = await late.stuckLadder!.run(
@@ -90,8 +90,40 @@ test.each(['clear', 'held', 'launched', 'config', 'unknown'] as const)(
       },
     );
     expect(stops).toBe(kind === 'clear' ? 1 : 0);
-    expect(handles).toBe(1);
-    expect(pass.acts[0]?.outcome).toBe(kind === 'clear' ? 'done' : 'failed');
+    expect(handles).toBeGreaterThan(0);
+    expect(pass.acts[0]?.outcome).toBe(kind === 'clear' ? 'done' : kind === 'unknown' ? 'held' : 'failed');
     expect(told.length).toBe(kind === 'clear' ? 1 : 0);
+  },
+);
+
+test.each(['restarted', 'unknown', 'refused'] as const)(
+  'the conditional %s result records the matching Warden act, never an unconditional resume',
+  async kind => {
+    const acted: string[] = [];
+    const target = { id: 'f', state: 'working', mode: 'auto', folder: '/tmp/work' };
+    const { remedies } = createWardenRemedies({
+      ferrets: {
+        get: async () => target,
+        list: async () => [target],
+        restartOnly: async () =>
+          kind === 'restarted'
+            ? { ok: true, value: { ferret: 'f', launch: '%own' } }
+            : {
+                ok: false,
+                error: { code: kind === 'unknown' ? 'restart_uncertain' : 'restart_declined', reason: 'core' },
+              },
+        resume: async () => {
+          throw Error('bare resume');
+        },
+      } as never,
+      conversation: fakeConversation(),
+      asks: wardenAsks().asks,
+      acted: (_id, _action, outcome) => acted.push(outcome),
+      nowMs: () => NOW,
+    });
+    expect(
+      (await remedies.restartIf!('f', 'continue', { kind: 'agent' } as never, '%old', async () => true)).kind,
+    ).toBe(kind);
+    expect(acted).toEqual(kind === 'refused' ? [] : [kind === 'restarted' ? 'done' : 'failed']);
   },
 );

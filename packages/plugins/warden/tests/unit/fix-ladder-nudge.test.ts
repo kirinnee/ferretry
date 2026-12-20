@@ -1,9 +1,10 @@
 import { expect, test } from 'bun:test';
-import { runLadderNudge, settleNudges } from '../../daemon/lib/fix-ladder-nudge.ts';
+import type { SendRecord } from '@ferretry/core-mailbox/contract';
+import { nudgeStatusOf, runLadderNudge, settleNudges } from '../../daemon/lib/fix-ladder-nudge.ts';
 import { parseWardenRuntimeState, type WardenRuntimeState } from '../../daemon/lib/state.ts';
 import type { StuckLadderPorts } from '../../daemon/lib/stuck-ladder.ts';
+import type { NudgeDelivery } from '../../contract/ladder-state.ts';
 import { WardenStateFileSchema } from '../../contract/wire.ts';
-
 const NOW = Date.parse('2026-12-20T01:00:00Z');
 function world() {
   const w = {
@@ -15,10 +16,13 @@ function world() {
     refuseAt: 0,
     throwGate: false,
     send: 'delivered' as 'delivered' | 'queued' | 'throw' | 'string' | 'missing',
+    status: 'unknown' as NudgeDelivery,
+    proof: undefined as string | undefined,
+    readThrows: false,
     lead: 'lead' as 'lead' | 'unsent' | 'throw',
     told: [] as string[],
-    writeFail: 0,
     writes: 0,
+    writeFail: 0,
   };
   const ports: StuckLadderPorts = {
     remedies: {
@@ -26,144 +30,173 @@ function world() {
       stop: async () => {},
       nudgeReceipt: async (_id, _message, key) => {
         w.calls.push(key ?? 'no key');
-        if (w.send === 'throw') throw new Error('lost');
+        if (w.send === 'throw') throw Error('lost');
         if (w.send === 'string') throw 'lost';
-        return { delivered: w.send === 'delivered', sendId: key };
+        return {
+          delivered: w.send === 'delivered',
+          sendId: key,
+          state: w.send === 'delivered' ? 'delivered' : 'pending',
+        };
+      },
+      nudgeStatus: async () => {
+        if (w.readThrows) throw Error('read');
+        return { state: w.status, ...(w.proof === undefined ? {} : { provenAt: w.proof }) };
       },
     },
     gate: async () => {
       w.gates++;
-      if (w.throwGate) throw new Error('unreadable');
+      if (w.throwGate) throw Error('read');
       return w.gates === w.refuseAt ? 'held' : undefined;
     },
     launch: async () => w.launch,
     ended: async () => 'live',
-    lead: async request => {
-      w.told.push(request.causeKey);
-      if (w.lead === 'throw') throw new Error('no lead');
+    lead: async r => {
+      w.told.push(r.causeKey);
+      if (w.lead === 'throw') throw Error('lead');
       return w.lead;
     },
     journal: { record: () => {} },
     nowMs: () => w.now,
   };
-  const write = async (s: WardenRuntimeState) => {
+  const write = async (state: WardenRuntimeState) => {
     w.writes++;
-    if (w.writes === w.writeFail) throw new Error('disk');
-    w.state = s;
+    if (w.writes === w.writeFail) throw Error('disk');
+    w.state = state;
   };
-  return {
-    w,
-    ports,
-    write,
-    run: async (id = 'f') => {
-      if (w.send === 'missing') delete (ports.remedies as { nudgeReceipt?: unknown }).nudgeReceipt;
-      const pass = await runLadderNudge(ports, id, w.state, write);
-      w.state = pass.state;
-      return pass;
-    },
+  const run = async (id = 'f', cause?: 'loop') => {
+    if (w.send === 'missing') delete ports.remedies.nudgeReceipt;
+    const pass = await runLadderNudge(ports, id, w.state, write, undefined, cause);
+    w.state = pass.state;
+    return pass;
   };
+  const settle = async () => {
+    w.state = await settleNudges(ports, w.state, write);
+  };
+  return { w, ports, write, run, settle };
 }
-
-test('a durable nudge reuses its id after a daemon restart and never sends a delivered line twice', async () => {
-  const { w, run } = world();
-  await run();
-  const saved = parseWardenRuntimeState(JSON.parse(JSON.stringify(w.state)));
-  w.state = saved;
-  const again = await run();
-  expect(again.receipt?.delivered).toBe(true);
-  expect(w.calls).toHaveLength(1);
-  expect(w.state.ladderNudges?.f?.tries).toBe(1);
-});
-test('a queued nudge is returned as queued without resending it', async () => {
-  const { w, run } = world();
-  w.send = 'queued';
-  await run();
-  expect((await run()).receipt?.delivered).toBe(false);
-  expect(w.calls).toHaveLength(1);
-});
-test.each(['throw', 'string', 'missing'] as const)(
-  'two %s attempts spend the per-episode budget and end in one durable word',
+test.each(['delivered', 'queued', 'throw', 'string', 'missing'] as const)(
+  'a %s attempt has one stable id and never retypes without proof of non-delivery',
   async kind => {
-    const { w, ports, write, run } = world();
+    const { w, run, settle } = world();
     w.send = kind;
     await run();
-    w.now += 10000;
+    const first = w.state.ladderNudges!.f!;
+    w.state = parseWardenRuntimeState(JSON.parse(JSON.stringify(w.state)));
+    w.now += 300000;
+    await settle();
     await run();
-    w.state = await settleNudges(ports, w.state, write);
-    w.state = await settleNudges(ports, w.state, write);
-    await run();
-    expect(w.state.ladderNudges?.f?.tries).toBe(2);
-    expect(w.state.ladderNudges?.f?.told).toBe(true);
-    expect(w.told).toHaveLength(1);
-    if (kind !== 'missing') {
-      expect(w.calls).toHaveLength(2);
-      expect(w.calls[0]).toBe(w.calls[1]);
-    }
+    expect(w.state.ladderNudges!.f!.tries).toBe(1);
+    expect(w.state.ladderNudges!.f!.sendId).toBe(first.sendId);
+    expect(w.calls).toHaveLength(kind === 'missing' ? 0 : 1);
+    expect(w.told).toEqual([]);
   },
 );
-test('a failed call is left alone for its retry wait, and an ambiguous intent keeps the same id', async () => {
-  const { w, run } = world();
-  w.send = 'throw';
+test('only proven non-delivery earns a different second id, after the full wait; a quiet episode then proceeds', async () => {
+  const { w, run, settle } = world();
+  w.send = 'queued';
   await run();
-  const key = w.state.ladderNudges?.f?.sendId;
-  expect((await run()).receipt?.delivered).toBe(false);
+  w.status = 'not-delivered';
+  await settle();
   expect(w.calls).toHaveLength(1);
   w.now += 10000;
-  w.send = 'delivered';
+  await settle();
+  expect(w.calls).toHaveLength(2);
+  expect(w.calls[0]).not.toBe(w.calls[1]);
+  w.now += 20000;
+  await settle();
   await run();
-  expect(w.calls).toEqual([key!, key!]);
+  expect(w.calls).toHaveLength(2);
+  expect(w.told).toEqual([]);
 });
-test('a crash after the send leaves a replayable intent instead of a second line', async () => {
-  const { w, run } = world();
-  w.writeFail = 2;
+test('later delivery is read from the same send, and its transcript proof is retained through an unreadable status', async () => {
+  const { w, run, settle } = world();
+  w.send = 'queued';
   await run();
-  const key = w.calls[0];
+  w.status = 'delivered';
+  w.proof = new Date(NOW).toISOString();
+  await settle();
+  expect(w.state.ladderNudges!.f).toMatchObject({ delivery: 'delivered', provenAt: w.proof });
+  w.readThrows = true;
   w.now += 10000;
-  await run();
-  expect(w.calls).toEqual([key!, key!]);
-  expect(w.state.ladderNudges?.f?.phase).toBe('sent');
+  await settle();
+  expect(w.state.ladderNudges!.f!.delivery).toBe('delivered');
+  expect(w.calls).toHaveLength(1);
 });
-test('a failed intent write types nothing', async () => {
-  const { w, run } = world();
-  w.writeFail = 1;
-  await expect(run()).rejects.toThrow('disk');
-  expect(w.calls).toEqual([]);
+test.each(['unsent', 'throw'] as const)(
+  'an unproven loop note leaves its lead word owing through %s until accepted',
+  async kind => {
+    const { w, run, settle } = world();
+    w.send = 'throw';
+    await run('f', 'loop');
+    w.now += 10000;
+    w.lead = kind;
+    await settle();
+    expect(w.state.ladderNudges!.f).toMatchObject({ leadOwed: true });
+    expect(w.state.ladderNudges!.f!.told).toBeUndefined();
+    w.state = { ...w.state, ladderNudges: { f: { ...w.state.ladderNudges!.f!, closed: true } } };
+    w.lead = 'lead';
+    await settle();
+    await settle();
+    expect(w.state.ladderNudges!.f!.told).toBe(true);
+    expect(w.told).toHaveLength(2);
+    expect(w.told[0]).toBe(w.told[1]);
+    expect(w.calls).toHaveLength(1);
+  },
+);
+test('a proven loop note never creates the missing-proof report', async () => {
+  const { w, run, settle } = world();
+  await run('f', 'loop');
+  w.status = 'delivered';
+  w.proof = new Date(NOW).toISOString();
+  w.now += 10000;
+  await settle();
+  expect(w.told).toEqual([]);
+  expect(w.state.ladderNudges!.f!.provenAt).toBe(w.proof);
 });
 test.each(['unknown', 'episode', 'early', 'early-throw', 'late', 'late-throw'] as const)(
-  '%s refuses before any nudge is typed',
+  '%s refuses before typing; a proven no-call can be retried under the same planned id',
   async kind => {
-    const { w, run } = world();
+    const { w, ports, run } = world();
+    await run('probe');
+    expect(w.calls).toHaveLength(1);
+    w.calls = [];
+    w.gates = 0;
     if (kind === 'unknown') w.launch = undefined;
     if (kind === 'episode')
       w.state = { interrupted: { f: { at: new Date(NOW).toISOString(), launch: 'L1', phase: 'pressed' } } };
     if (kind === 'early') w.refuseAt = 1;
     if (kind === 'early-throw') w.throwGate = true;
     if (kind === 'late') w.refuseAt = 2;
-    if (kind === 'late-throw') {
-      w.refuseAt = 0;
-      Object.defineProperty(w, 'throwGate', { get: () => w.gates > 1 });
-    }
+    if (kind === 'late-throw')
+      ports.gate = async () => {
+        if (++w.gates === 2) throw Error('read');
+        return undefined;
+      };
     await run();
     expect(w.calls).toEqual([]);
+    if (kind.startsWith('early') || kind.startsWith('late')) {
+      const id = w.state.ladderNudges!.f!.sendId;
+      w.now += 10000;
+      ports.gate = async () => undefined;
+      await run();
+      expect(w.calls).toEqual([id]);
+      expect(w.state.ladderNudges!.f!.tries).toBe(1);
+    }
   },
 );
-test('a lead refusal or throw leaves its word owing for the next daemon', async () => {
-  for (const kind of ['unsent', 'throw'] as const) {
-    const { w, ports, write, run } = world();
-    w.send = 'throw';
-    await run();
-    w.now += 10000;
-    await run();
-    w.lead = kind;
-    w.state = await settleNudges(ports, w.state, write);
-    expect(w.state.ladderNudges?.f?.told).toBeUndefined();
-    w.lead = 'lead';
-    w.state = await settleNudges(ports, w.state, write);
-    expect(w.state.ladderNudges?.f?.told).toBe(true);
-    expect(w.told[0]).toBe(w.told[1]);
-  }
+test('a failed intent write types nothing, and a crash after send never replays that send', async () => {
+  const { w, run } = world();
+  w.writeFail = 1;
+  await expect(run()).rejects.toThrow('disk');
+  expect(w.calls).toEqual([]);
+  w.writeFail = 3;
+  await run();
+  const id = w.calls[0];
+  w.now += 10000;
+  await run();
+  expect(w.calls).toEqual([id!]);
 });
-test('budgets are per ferret and a new external launch begins a new nudge episode', async () => {
+test('ferrets and external launches have separate nudge episodes', async () => {
   const { w, run } = world();
   await run();
   await run('other');
@@ -171,35 +204,66 @@ test('budgets are per ferret and a new external launch begins a new nudge episod
   w.now += 10000;
   await run();
   expect(w.calls).toHaveLength(3);
-  expect(w.state.ladderNudges?.f?.launch).toBe('L2');
-  expect(w.state.ladderNudges?.other?.launch).toBe('L1');
+  expect(w.state.ladderNudges!.f!.launch).toBe('L2');
+  expect(w.state.ladderNudges!.other!.launch).toBe('L1');
 });
-test('a spent untold budget is reconciled even when its next nudge event arrives after a restart', async () => {
-  const { w, ports, write, run } = world();
-  w.send = 'throw';
+test('a throwing launch lookup cannot send or spend a nudge', async () => {
+  const { w, ports, run } = world();
+  await run('probe');
+  expect(w.calls).toHaveLength(1);
+  ports.launch = async () => {
+    throw Error('read');
+  };
   await run();
-  w.now += 10000;
-  await run();
-  await run();
-  expect(w.told).toHaveLength(1);
-  w.state = await settleNudges(ports, w.state, write);
-  expect(w.told).toHaveLength(1);
+  expect(w.calls).toHaveLength(1);
+  expect(w.state.ladderNudges!.f).toBeUndefined();
 });
-test('the durable state refuses malformed budgets instead of forgetting past attempts', () => {
-  expect(WardenStateFileSchema.safeParse({ format: 1, ladderRestarts: { f: 17 } }).success).toBe(false);
-  expect(WardenStateFileSchema.safeParse({ format: 1, ladderNudges: { f: { tries: -1 } } }).success).toBe(false);
-  expect(WardenStateFileSchema.safeParse({ format: 1, ladderRetries: { f: { count: 0, lastAtMs: 0 } } }).success).toBe(
-    false,
-  );
+test('closed, told, or owed nudge episodes cannot type another line', async () => {
+  for (const flag of ['closed', 'told', 'leadOwed'] as const) {
+    const { w, run } = world();
+    await run();
+    w.state = { ladderNudges: { f: { ...w.state.ladderNudges!.f!, [flag]: true } } };
+    w.now += 10000;
+    await run();
+    expect(w.calls).toHaveLength(1);
+  }
 });
-
-test('a launch lookup that throws cannot spend or send a nudge', async () => {
-  const { w, run } = world();
-  Object.defineProperty(w, 'launch', {
-    get: () => {
-      throw new Error('launch unreadable');
-    },
-  });
-  expect((await run()).receipt?.delivered).toBe(false);
-  expect(w.calls).toEqual([]);
+test('malformed critical recovery state fails closed in both readers', () => {
+  for (const section of [
+    { interrupted: { f: { at: 'bad', phase: 'pressed' } } },
+    { ladderRestarts: { f: 17 } },
+    { ladderNudges: { f: { tries: -1 } } },
+    { ladderRetries: { f: { count: 0, lastAtMs: 0 } } },
+  ]) {
+    expect(WardenStateFileSchema.safeParse({ format: 1, ...section }).success).toBe(false);
+    expect(() => parseWardenRuntimeState(section)).toThrow('recovery section');
+  }
 });
+test.each([
+  [undefined, 'unknown'],
+  [{ fate: 'accepted' }, 'pending'],
+  [{ fate: 'queued' }, 'pending'],
+  [{ fate: 'unaccounted' }, 'unknown'],
+  [{ fate: 'timed_out', unaccountedReason: 'not_delivered', retryable: true }, 'not-delivered'],
+  [{ fate: 'timed_out', unaccountedReason: 'not_delivered', retryable: false }, 'unknown'],
+  [{ fate: 'cancelled', cancelEffect: 'cleared' }, 'not-delivered'],
+  [{ fate: 'cancelled', cancelEffect: 'left_in_composer' }, 'unknown'],
+  [{ fate: 'cancelled', cancelEffect: 'left_in_queue' }, 'unknown'],
+  [{ fate: 'delivered' }, 'delivered'],
+] as const)('Mailbox status %j maps conservatively to %s', (record, expected) => {
+  expect(nudgeStatusOf(record as SendRecord | undefined, NOW).state).toBe(expected);
+});
+test.each(['valid', 'missing', 'future', 'before-accept', 'invalid'] as const)(
+  'a %s transcript observation is checked against acceptance and now',
+  kind => {
+    const observed = kind === 'valid' ? NOW : kind === 'future' ? NOW + 1 : kind === 'before-accept' ? NOW - 2000 : NaN;
+    const row = {
+      fate: 'delivered',
+      acceptedAt: new Date(NOW - 1000).toISOString(),
+      ...(kind === 'missing'
+        ? {}
+        : { evidence: { observedAt: Number.isFinite(observed) ? new Date(observed).toISOString() : 'bad' } }),
+    } as SendRecord;
+    expect(nudgeStatusOf(row, NOW).provenAt).toBe(kind === 'valid' ? new Date(NOW).toISOString() : undefined);
+  },
+);

@@ -6,12 +6,15 @@ import type { ConversationApi } from '@ferretry/plugin-conversation/contract';
 import { hasOpenQuestion } from './fleet.ts';
 import { leftAloneUnproved, type NudgeReceipt, type WardenRemedyPort, type WardenResumeOutcome } from './lib/index.ts';
 import { authorizeWardenResume, WardenResumeRefused } from './resume-guard.ts';
+import { ladderRecovery } from './adapters/ladder-recovery.ts';
 
 /** What the remedies act through: Ferrets and Conversation, never around them; Asks to know a pending question. */
 export interface WardenRemedyHost {
   readonly ferrets: FerretsApi;
   readonly conversation: ConversationApi;
   readonly asks: AsksApiV2;
+  /** The kernel clock validates transcript delivery proof. Older test hosts cannot prove a timestamp. */
+  readonly nowMs?: () => number;
   /**
    * Told after every remedy, whether it was done or failed (the `WardenActed` event), with the browsers a leftover
    * close left alone (each pid and why), so the owner is told what was not closed.
@@ -164,7 +167,18 @@ export function createWardenRemedies(host: WardenRemedyHost): WardenRemedies {
     }
   };
 
+  const recovery = ladderRecovery(ferrets, conversation, authorize, () => host.nowMs?.() ?? Number.NEGATIVE_INFINITY);
   const remedies: WardenRemedyPort = {
+    ...recovery,
+    ...(recovery.restartIf === undefined
+      ? {}
+      : {
+          restartIf: async (...args: Parameters<NonNullable<WardenRemedyPort['restartIf']>>) => {
+            const result = await recovery.restartIf!(...args);
+            if (result.kind !== 'refused') acted(args[0], 'restart', result.kind === 'restarted' ? 'done' : 'failed');
+            return result;
+          },
+        }),
     nudge: async (ferret, message, delivery) =>
       await act(ferret, 'nudge', async () => {
         await say(ferret, message, delivery);

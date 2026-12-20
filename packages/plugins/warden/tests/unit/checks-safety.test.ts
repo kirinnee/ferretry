@@ -8,9 +8,12 @@ const target: LivenessTarget = { id: 'f', status: 'running', mode: 'auto', turn:
 
 test('grace hooks reach the monitor through the new feature port', () => {
   const seen: string[] = [];
-  const served = feature.register({ late: { liveness: { compacted: (id: string) => seen.push(id) } } } as never);
-  served.port.compacted('f');
-  expect(seen).toEqual(['f']);
+  const served = feature.register({
+    late: { liveness: { compacted: (id: string, phase: string) => seen.push(`${id}:${phase}`) } },
+  } as never);
+  served.port.compacted('f', 'start');
+  served.port.compacted('f', 'done');
+  expect(seen).toEqual(['f:start', 'f:done']);
 });
 
 test('compaction refuses every ladder act, even a stop planned before it began', async () => {

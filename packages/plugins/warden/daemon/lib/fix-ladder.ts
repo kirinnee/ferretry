@@ -55,7 +55,7 @@ export function recordTry(previous: Tries | undefined, nowMs: number): Tries {
 // read-scoped: none — arithmetic over retry counts and clock instants; returns milliseconds and reads no text
 export function waitLeftMs(tries: Tries | undefined, nowMs: number): number {
   if (tries === undefined || nowMs - tries.lastAtMs >= QUIET_RESET_MS) return 0;
-  return Math.max(0, tries.lastAtMs + waitAfterTries(tries.count) - nowMs);
+  return Math.max(0, Math.min(tries.lastAtMs, nowMs) + waitAfterTries(tries.count) - nowMs);
 }
 
 /** The restarts that still count: those within the last {@link RESTART_WINDOW_MS}. A stamp that cannot be read is kept as counted. */
@@ -75,3 +75,14 @@ export const withRestart = (stamps: readonly string[] | undefined, nowMs: number
   ...restartsInWindow(stamps, nowMs),
   new Date(nowMs).toISOString(),
 ];
+
+/** Freeze a future stamp at the first observed "now"; callers persist this before waiting or acting. */
+export const clampRetry = (tries: Tries, nowMs: number): Tries => ({
+  ...tries,
+  lastAtMs: Math.min(tries.lastAtMs, nowMs),
+});
+export const clampRestarts = (stamps: readonly string[], nowMs: number): readonly string[] =>
+  stamps.map(stamp => {
+    const at = Date.parse(stamp);
+    return Number.isFinite(at) && at > nowMs ? new Date(nowMs).toISOString() : stamp;
+  });

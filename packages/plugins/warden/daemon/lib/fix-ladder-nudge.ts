@@ -1,12 +1,12 @@
-/** Durable nudge attempts. Replaying an ambiguous send uses the SAME Conversation id. */
+/** The one durable nudge record: each attempt has one mailbox id; an unknown send is never retyped. */
+import type { SendRecord } from '@ferretry/core-mailbox/contract';
 import type { LadderNudge } from '../../contract/state.ts';
+import type { NudgeStatus, NudgeReceipt } from './remedy.ts';
 import { REFLEX_NUDGE_MESSAGE } from './liveness.ts';
 import { NUDGE_BUDGET, recordTry, waitLeftMs } from './fix-ladder.ts';
-import type { NudgeReceipt } from './remedy.ts';
 import type { StuckLadderPorts } from './stuck-ladder.ts';
 import type { WardenRuntimeState } from './state.ts';
 import type { WardenAction } from './protocol.ts';
-
 type Write = (state: WardenRuntimeState) => Promise<void>;
 interface NudgePass {
   readonly state: WardenRuntimeState;
@@ -14,97 +14,183 @@ interface NudgePass {
   readonly act?: WardenAction;
 }
 
+/** Mailbox alone owns delivery facts. Cancelled native-queue/composer text is still unknown. */
+export function nudgeStatusOf(record: SendRecord | undefined, now: number): NudgeStatus {
+  if (record === undefined) return { state: 'unknown' };
+  if (record.fate === 'delivered') {
+    const observed = Date.parse(record.evidence?.observedAt ?? ''),
+      accepted = Date.parse(record.acceptedAt);
+    return {
+      state: 'delivered',
+      ...(Number.isFinite(observed) && Number.isFinite(accepted) && observed >= accepted && observed <= now
+        ? { provenAt: record.evidence!.observedAt }
+        : {}),
+    };
+  }
+  if (record.fate === 'accepted' || record.fate === 'queued') return { state: 'pending' };
+  if (record.fate === 'timed_out' && record.unaccountedReason === 'not_delivered' && record.retryable === true)
+    return { state: 'not-delivered' };
+  if (record.fate === 'cancelled' && record.cancelEffect === 'cleared') return { state: 'not-delivered' };
+  return { state: 'unknown' };
+}
 async function put(state: WardenRuntimeState, id: string, row: LadderNudge, write: Write): Promise<WardenRuntimeState> {
   const next = { ...state, ladderNudges: { ...state.ladderNudges, [id]: row } };
   await write(next);
   return next;
 }
-
-export async function settleNudges(
+async function finish(
   ports: StuckLadderPorts,
   state: WardenRuntimeState,
+  id: string,
+  row: LadderNudge,
   write: Write,
 ): Promise<WardenRuntimeState> {
   let next = state;
-  for (const [id, row] of Object.entries(state.ladderNudges ?? {})) {
-    if (row.told || row.phase === 'sent' || row.tries < NUDGE_BUDGET) continue;
-    const told = await ports
-      .lead({
-        sessionId: id,
-        causeKey: `nudge:${row.launch}:${row.at}`,
-        cause: { kind: 'unanswered', stopped: false, wordsUndelivered: true },
-      })
-      .catch(() => 'unsent' as const);
-    if (told !== 'unsent') next = await put(next, id, { ...row, told: true }, write);
+  if (!row.leadOwed) {
+    row = { ...row, leadOwed: true };
+    next = await put(next, id, row, write);
   }
-  return next;
+  const outcome = await ports
+    .lead({
+      sessionId: id,
+      causeKey: `nudge:${row.at}:${row.launch}`,
+      cause: {
+        kind: 'unanswered',
+        stopped: false,
+        nudgeUnproven: true,
+        ...(row.cause === 'loop' ? { loop: true as const } : {}),
+      },
+    })
+    .catch(() => 'unsent' as const);
+  return outcome === 'unsent' ? next : await put(next, id, { ...row, told: true }, write);
 }
-
+export async function settleNudges(
+  ports: StuckLadderPorts,
+  start: WardenRuntimeState,
+  write: Write,
+  closing: ReadonlySet<string> = new Set(),
+): Promise<WardenRuntimeState> {
+  let state = start;
+  for (const [id, initial] of Object.entries(start.ladderNudges ?? {})) {
+    let row = initial;
+    if (row.told) continue;
+    if (row.leadOwed) {
+      state = await finish(ports, state, id, row, write);
+      continue;
+    }
+    if (row.closed || closing.has(id)) continue;
+    const status =
+      row.tries === 0
+        ? undefined
+        : await ports.remedies.nudgeStatus?.(id, row.sendId).catch(() => ({ state: 'unknown' as const }));
+    if (status !== undefined) {
+      const delivery =
+        status.state === 'unknown' && (row.delivery === 'not-delivered' || row.delivered === true)
+          ? (row.delivery ?? 'delivered')
+          : status.state;
+      row = {
+        ...row,
+        delivery,
+        delivered: delivery === 'delivered',
+        phase: delivery === 'not-delivered' ? 'failed' : 'sent',
+        ...(status.provenAt === undefined ? {} : { provenAt: status.provenAt }),
+      };
+      state = await put(state, id, row, write);
+    }
+    const delivery = row.delivery ?? (row.delivered ? 'delivered' : 'unknown');
+    if (waitLeftMs(state.ladderRetries?.[id], ports.nowMs()) > 0) continue;
+    if (delivery === 'not-delivered' && row.tries < NUDGE_BUDGET)
+      state = (await runLadderNudge(ports, id, state, write, row.message, row.cause)).state;
+    else if (row.cause === 'loop' && row.provenAt === undefined && row.tries > 0)
+      state = await finish(ports, state, id, row, write);
+  }
+  return state;
+}
 export async function runLadderNudge(
   ports: StuckLadderPorts,
   id: string,
   start: WardenRuntimeState,
   write: Write,
   message = REFLEX_NUDGE_MESSAGE,
+  cause?: 'loop',
 ): Promise<NudgePass> {
   const now = ports.nowMs(),
     at = new Date(now).toISOString();
   const launch = await ports.launch(id).catch(() => undefined);
-  if (launch === undefined) return { state: start, receipt: { delivered: false } };
-  if (start.interrupted?.[id] !== undefined) return { state: start };
+  if (launch === undefined || start.interrupted?.[id] !== undefined) return { state: start };
   const before = start.ladderNudges?.[id];
+  if (before !== undefined && (before.closed || before.leadOwed || before.told)) return { state: start };
   const same = before?.launch === launch ? before : undefined;
-  if (same?.phase === 'sent')
-    return { state: start, receipt: { delivered: same.delivered === true, sendId: same.sendId } };
-  if (same?.told || (same?.tries ?? 0) >= NUDGE_BUDGET) return { state: await settleNudges(ports, start, write) };
-  if (waitLeftMs(start.ladderRetries?.[id], now) > 0) return { state: start, receipt: { delivered: false } };
-  const early = await ports.gate(id, 'nudge').catch(() => 'the final check could not be made');
-  if (early !== undefined) {
-    const state = {
-      ...start,
-      ladderRetries: { ...start.ladderRetries, [id]: recordTry(start.ladderRetries?.[id], now) },
+  if (same !== undefined && same.delivery !== 'not-delivered')
+    return {
+      state: start,
+      receipt: { delivered: same.delivered === true, sendId: same.sendId, state: same.delivery ?? 'unknown' },
     };
-    await write(state);
-    return { state, receipt: { delivered: false } };
-  }
-  const row: LadderNudge = {
-    at: same?.at ?? at,
+  if (waitLeftMs(start.ladderRetries?.[id], now) > 0) return { state: start };
+  if ((same?.tries ?? 0) >= NUDGE_BUDGET) return { state: start };
+  const proof = { at: same?.at ?? at, launch, phase: 'intended' as const, ...(cause === undefined ? {} : { cause }) };
+  const planned: LadderNudge = same ?? {
+    at,
+    lastAt: at,
     launch,
-    tries: (same?.tries ?? 0) + 1,
-    phase: 'intended',
-    sendId: same?.sendId ?? `warden-nudge:${id}:${launch}:${at}`,
+    tries: 0,
+    phase: 'failed',
+    delivery: 'not-delivered',
+    sendId: `warden-nudge:${id}:${launch}:${at}:try-1`,
+    message,
+    ...(cause === undefined ? {} : { cause }),
   };
-  const intended = {
+  const early = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');
+  const retry = {
     ...start,
     ladderRetries: { ...start.ladderRetries, [id]: recordTry(start.ladderRetries?.[id], now) },
   };
-  let state = await put(intended, id, row, write);
-  const late = await ports
-    .gate(id, 'nudge', { at: row.at, launch, phase: 'intended' })
-    .catch(() => 'the final check could not be made');
-  if (late !== undefined) return { state, receipt: { delivered: false } };
+  if (early !== undefined) return { state: await put(retry, id, planned, write) };
+  const tries = (same?.tries ?? 0) + 1;
+  const row: LadderNudge = {
+    at: same?.at ?? at,
+    lastAt: at,
+    launch,
+    tries,
+    message,
+    phase: 'intended',
+    delivery: 'unknown',
+    sendId: `warden-nudge:${id}:${launch}:${same?.at ?? at}:try-${tries}`,
+    ...(cause === undefined ? {} : { cause }),
+  };
+  let state = await put(retry, id, row, write);
+  const late = await ports.gate(id, 'nudge', proof).catch(() => 'the final check could not be made');
+  if (late !== undefined) {
+    // No call was made: restore the preceding proof, leaving only the durable retry delay.
+    const { [id]: _intent, ...rest } = state.ladderNudges ?? {};
+    state = { ...state, ladderNudges: { ...rest, [id]: planned } };
+    await write(state);
+    return { state };
+  }
   const base = { at, sessionId: id, action: 'nudge' as const, by: 'warden' as const, actor: 'auto' as const };
   try {
     const send = ports.remedies.nudgeReceipt;
-    if (send === undefined) throw new Error('delivery cannot be confirmed');
+    if (send === undefined) throw Error('delivery cannot be read');
     const receipt = await send.call(ports.remedies, id, message, row.sendId);
-    state = await put(state, id, { ...row, phase: 'sent', delivered: receipt.delivered }, write);
+    const delivery = receipt.state ?? (receipt.delivered ? 'delivered' : 'unknown');
+    state = await put(
+      state,
+      id,
+      { ...row, phase: delivery === 'not-delivered' ? 'failed' : 'sent', delivery, delivered: receipt.delivered },
+      write,
+    );
     return {
       state,
-      receipt: { ...receipt, sendId: row.sendId },
-      act: { ...base, outcome: 'done', detail: 'Nudged within the episode budget.' },
+      receipt: { ...receipt, sendId: row.sendId, state: delivery },
+      act: { ...base, outcome: 'done', detail: 'Nudged once under the episode budget.' },
     };
-  } catch (error) {
-    // The call may have typed before it failed. Its next attempt keeps the id; Conversation owns deduplication.
-    state = await put(state, id, { ...row, phase: 'failed' }, write);
+  } catch {
+    // Intent is unknown, not proof of non-delivery. Never spend another send id for this attempt.
+    state = await put(state, id, { ...row, phase: 'sent', delivery: 'unknown', delivered: false }, write);
     return {
       state,
-      receipt: { delivered: false },
-      act: {
-        ...base,
-        outcome: 'failed',
-        detail: `The nudge did not take: ${error instanceof Error ? error.message : String(error)}.`,
-      },
+      receipt: { delivered: false, sendId: row.sendId, state: 'unknown' },
+      act: { ...base, outcome: 'failed', detail: 'Nudge delivery is unknown; this attempt will not be sent again.' },
     };
   }
 }

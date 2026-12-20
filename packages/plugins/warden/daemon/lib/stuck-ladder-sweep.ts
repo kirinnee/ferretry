@@ -104,18 +104,39 @@ export async function runReflex(
 /** The ladder's episodes (id → where each stands): the monitor's next tick watches the ones that wait for an answer. */
 export const ladderWatches = (state: WardenRuntimeState): ReadonlyMap<string, InterruptWatch> =>
   new Map<string, InterruptWatch>([
-    ...Object.keys(state.ladderNudges ?? {}).map(id => [id, { phase: 'intended' as const }] as const),
-    ...Object.entries(state.interrupted ?? {}).map(
-      ([id, entry]) =>
-        [
-          id,
-          {
-            phase: entry.phase ?? 'intended',
-            ...(entry.pressedAt === undefined ? {} : { pressedAt: entry.pressedAt }),
-            ...(entry.messaged === undefined ? {} : { messaged: entry.messaged }),
-          },
-        ] as const,
-    ),
+    ...Object.entries(state.ladderNudges ?? {})
+      .filter(([, row]) => !row.closed)
+      .map(
+        ([id, row]) =>
+          [
+            id,
+            {
+              phase: 'intended' as const,
+              at: row.at,
+              lastActAt: row.lastAt ?? row.at,
+              nudge: {
+                at: row.lastAt ?? row.at,
+                delivery: row.delivery ?? (row.delivered ? 'delivered' : 'unknown'),
+                tries: row.tries,
+              },
+            },
+          ] as const,
+      ),
+    ...Object.entries(state.interrupted ?? {})
+      .filter(([, row]) => !row.closed)
+      .map(
+        ([id, entry]) =>
+          [
+            id,
+            {
+              phase: entry.phase ?? 'intended',
+              at: entry.at,
+              lastActAt: entry.lastActAt ?? entry.pressedAt ?? entry.at,
+              ...(entry.pressedAt === undefined ? {} : { pressedAt: entry.pressedAt }),
+              ...(entry.messaged === undefined ? {} : { messaged: entry.messaged }),
+            },
+          ] as const,
+      ),
   ]);
 
 /** One more launch of a ferret, as this Warden heard it: an episode that began before it is for a ferret that is gone. */

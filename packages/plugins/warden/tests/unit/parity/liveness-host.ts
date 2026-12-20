@@ -88,6 +88,7 @@ export function livenessHost(options: LivenessHostOptions = {}) {
     browsers: () => browsers,
     // The tests' thresholds are the quiet host's: this machine's own load must not stretch them.
     hostLoad: () => ({ load1: 0, cores: 1 }),
+    monotonicMs: () => fake.kernel.clock.nowMs(),
   });
   return {
     subsystem,
