@@ -1,6 +1,7 @@
 import { expect, test } from 'bun:test';
 import { type HeldObject, MemorySyncCache } from '../../../src/sync/cache.ts';
-import { FLUSH_AFTER_MS, MAX_FOLLOWED, SyncStore } from '../../../src/sync/store.ts';
+import { FLUSH_AFTER_MS, MAX_FOLLOWED } from '../../../src/sync/limits.ts';
+import { SyncStore } from '../../../src/sync/store.ts';
 import { FakeTransport, ManualTimers, ManualWake } from './support.ts';
 
 async function rig(held: readonly HeldObject[] = [], cache = new MemorySyncCache()) {
@@ -26,7 +27,9 @@ const v = (seq: number, epoch = 1) => ({ epoch, seq });
 const sent = (link: { sent: string[] }) => link.sent.map(text => JSON.parse(text));
 
 test('a cached copy is on screen before the daemon says a word, and is stale until the link says otherwise', async () => {
-  const { store, transport } = await rig([{ id: 'ferret:a', version: v(4), value: { n: 4 }, asOf: 500 }]);
+  const { store, transport } = await rig([
+    { id: 'ferret:a', version: v(4), value: { n: 4 }, asOf: 500, more: false, gaps: [], usedAt: 500 },
+  ]);
   await store.start();
   expect(store.get('ferret:a')).toMatchObject({ status: 'stale', value: { n: 4 }, asOf: 500, version: v(4) });
   expect(store.connection()).toBe('connecting');
@@ -101,7 +104,9 @@ test('a change the copy cannot take, another epoch, or one with nothing held ask
 });
 
 test('gone ends the object, drops its row, and following it again asks again', async () => {
-  const { store, transport, timers, cache } = await rig([{ id: 'ferret:a', version: v(1), value: 1, asOf: 1 }]);
+  const { store, transport, timers, cache } = await rig([
+    { id: 'ferret:a', version: v(1), value: 1, asOf: 1, more: false, gaps: [], usedAt: 1 },
+  ]);
   await store.start();
   store.follow('ferret:a');
   transport.last.open();
@@ -115,7 +120,7 @@ test('gone ends the object, drops its row, and following it again asks again', a
   expect(sent(transport.last).at(-1)).toEqual({ t: 'sync-subscribe', objects: [{ id: 'ferret:a', from: 'none' }] });
 });
 
-test('a gone object that still holds a version comes back stale, not loading', async () => {
+test('a gone object that is followed again starts as loading and asks for itself as new', async () => {
   const { store, transport } = await rig();
   await store.start();
   const release = store.follow('a:b');
@@ -123,7 +128,6 @@ test('a gone object that still holds a version comes back stale, not loading', a
   transport.last.frame({ t: 'sync-reset', object: 'a:b', version: v(1), snapshot: 1, more: false });
   transport.last.frame({ t: 'sync-gone', object: 'a:b' });
   release();
-  (store as unknown as { entries: Map<string, { view: { version: unknown } }> }).entries;
   store.follow('a:b');
   expect(store.get('a:b')?.status).toBe('loading');
 });
@@ -211,7 +215,7 @@ test('a device follows no more than the daemon will serve', async () => {
 });
 
 test('re-following a copy that is held but no longer followed counts against the limit', async () => {
-  const { store } = await rig([{ id: 'a:kept', version: v(1), value: 1, asOf: 1 }]);
+  const { store } = await rig([{ id: 'a:kept', version: v(1), value: 1, asOf: 1, more: false, gaps: [], usedAt: 1 }]);
   await store.start();
   for (let n = 0; n < MAX_FOLLOWED; n += 1) store.follow(`a:${n}`);
   expect(() => store.follow('a:kept')).toThrow(RangeError);

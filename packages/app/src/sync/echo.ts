@@ -8,6 +8,8 @@
  * act by a person, with the same request id so a daemon that already has it answers the first one (§14).
  */
 
+import { MAX_ECHO_BODY_CHARS, MAX_ECHOES } from './limits.ts';
+
 export type EchoKind = 'send' | 'approval' | 'stop';
 type EchoState = 'pending' | 'accepted' | 'failed' | 'unknown';
 
@@ -30,7 +32,11 @@ export class EchoLedger {
 
   constructor(private readonly now: () => number) {}
 
-  /** Draw an action now. A request id already in the ledger is kept as it was (the same act twice is one entry). */
+  /**
+   * Draw an action now. A request id already in the ledger is kept as it was (the same act twice is one entry). The ledger
+   * is bounded ({@link MAX_ECHOES}): past it the settled entries go first, then the oldest, and a body longer than
+   * {@link MAX_ECHO_BODY_CHARS} is not kept (the caller draws its own text).
+   */
   begin(requestId: string, kind: EchoKind, target: string, body?: string): EchoEntry {
     const held = this.#entries.get(requestId);
     if (held !== undefined) return held;
@@ -38,13 +44,24 @@ export class EchoLedger {
       requestId,
       kind,
       target,
-      ...(body === undefined ? {} : { body }),
+      ...(body === undefined || body.length > MAX_ECHO_BODY_CHARS ? {} : { body }),
       state: 'pending',
       madeAt: this.now(),
     };
     this.#entries.set(requestId, entry);
+    this.#bound();
     this.#changed();
     return entry;
+  }
+
+  /** Over the bound: settled entries go first (oldest first), then the oldest of what is left. */
+  #bound(): void {
+    for (const settled of [true, false]) {
+      for (const [id, entry] of this.#entries) {
+        if (this.#entries.size <= MAX_ECHOES) return;
+        if (settled === (entry.state === 'accepted' || entry.state === 'failed')) this.#entries.delete(id);
+      }
+    }
   }
 
   /** The daemon answered the request: accepted, or failed with its sentence. An unknown id changes nothing. */
@@ -61,6 +78,20 @@ export class EchoLedger {
   /** The daemon's own change shows the act (the message is in the conversation): the echo has done its job. */
   confirm(requestId: string): void {
     if (this.#entries.delete(requestId)) this.#changed();
+  }
+
+  /** The daemon's own rows show these acts: their echoes have done their job, and the listeners hear it ONCE. */
+  confirmMany(requestIds: readonly string[]): void {
+    let any = false;
+    for (const id of requestIds) any = this.#entries.delete(id) || any;
+    if (any) this.#changed();
+  }
+
+  /** Forget every action and its text (the machine was wiped). */
+  clear(): void {
+    if (this.#entries.size === 0) return;
+    this.#entries.clear();
+    this.#changed();
   }
 
   /** The link dropped: every action still waiting for an answer is now `unknown`. Nothing is sent. */

@@ -51,7 +51,7 @@ export interface FakeLink {
   listeners: SocketListeners;
   open(): void;
   frame(value: unknown): void;
-  drop(reason?: string, code?: number): void;
+  drop(reason?: string, code?: number, refusal?: { status: number; body: unknown }): void;
 }
 
 /** A transport whose streams a test drives: every `socket` call is one link in `links`. */
@@ -69,7 +69,7 @@ export class FakeTransport implements SyncTransport {
       listeners,
       open: () => listeners.onOpen?.(),
       frame: value => listeners.onFrame(typeof value === 'string' ? value : JSON.stringify(value)),
-      drop: (reason = 'dropped', code) => listeners.onClose(reason, code),
+      drop: (reason = 'dropped', code, refusal) => listeners.onClose(reason, code, refusal),
     });
     return {
       send: frame => sent.push(typeof frame === 'string' ? frame : new TextDecoder().decode(frame)),
@@ -83,59 +83,4 @@ export class FakeTransport implements SyncTransport {
     if (link === undefined) throw new Error('no link was dialled');
     return link;
   }
-}
-
-/** The part of IndexedDB the sync cache uses: one object store, `getAll`, `getAllKeys`, `put`, `delete`, transactions. */
-export function fakeIndexedDb(): {
-  factory: IDBFactory;
-  rows: Map<string, unknown>;
-  failNextCommit: () => void;
-  opens: () => number;
-} {
-  const rows = new Map<string, unknown>();
-  let failing = false;
-  let opens = 0;
-  const request = <T>(result: T): IDBRequest<T> => {
-    const req = { result } as unknown as IDBRequest<T>;
-    queueMicrotask(() => (req as unknown as { onsuccess?: () => void }).onsuccess?.());
-    return req;
-  };
-  const store = (mutations: (() => void)[]) =>
-    ({
-      getAll: () => request([...rows.values()]),
-      getAllKeys: () => request([...rows.keys()]),
-      put: (value: { key: string }) => mutations.push(() => rows.set(value.key, value)),
-      delete: (key: string) => mutations.push(() => rows.delete(key)),
-    }) as unknown as IDBObjectStore;
-  const database = {
-    createObjectStore: () => undefined,
-    transaction: () => {
-      const mutations: (() => void)[] = [];
-      const transaction: Record<string, unknown> = { objectStore: () => store(mutations) };
-      // A real transaction commits when its requests are done: later than every microtask a test chains onto it.
-      setTimeout(() => {
-        if (failing) {
-          failing = false;
-          transaction.error = new Error('quota');
-          (transaction as { onerror?: () => void }).onerror?.();
-          return;
-        }
-        for (const mutate of mutations) mutate();
-        (transaction as { oncomplete?: () => void }).oncomplete?.();
-      }, 0);
-      return transaction as unknown as IDBTransaction;
-    },
-  } as unknown as IDBDatabase;
-  const factory = {
-    open: () => {
-      opens += 1;
-      const opening = { result: database } as unknown as IDBOpenDBRequest;
-      queueMicrotask(() => {
-        (opening as unknown as { onupgradeneeded?: () => void }).onupgradeneeded?.();
-        (opening as unknown as { onsuccess?: () => void }).onsuccess?.();
-      });
-      return opening;
-    },
-  } as unknown as IDBFactory;
-  return { factory, rows, failNextCommit: () => (failing = true), opens: () => opens };
 }

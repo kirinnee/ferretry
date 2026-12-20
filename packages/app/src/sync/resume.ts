@@ -25,7 +25,8 @@ export const WAKE_PROBE_MS = 5000;
 /** Close codes that mean "this daemon will not have you": never retried by the clock, only by a person or a wake. */
 const REFUSALS: ReadonlySet<number> = new Set([1008, 4401, 4403]);
 
-export type LinkState = 'stopped' | 'connecting' | 'open' | 'waiting' | 'refused';
+/** `locked`: the machine wants its unlock (a structured `401 unlock_required` on the stream): no clock redials it. */
+export type LinkState = 'stopped' | 'connecting' | 'open' | 'waiting' | 'refused' | 'locked';
 
 export interface LinkKeeperDeps {
   readonly transport: SyncTransport;
@@ -37,6 +38,12 @@ export interface LinkKeeperDeps {
   readonly onOpen: () => void;
   /** Anything arrived; the keeper has already counted it as proof the link is alive. */
   readonly onFrame: (frame: string | Uint8Array) => void;
+  /**
+   * Whether a stream's structured refusal means "this machine wants its unlock first" (the shell's passkey handler reads
+   * it: this module parses no code). Such a link is not retried by the clock, since every retry would be refused the same
+   * way until a person unlocks: only a wake or a person's retry dials again.
+   */
+  readonly isUnlockRefusal?: (refusal: { readonly status: number; readonly body: unknown }) => boolean;
   /** The link is down, and why (a sentence for a person). */
   readonly onDown: (reason: string, refused: boolean) => void;
   /**
@@ -62,7 +69,9 @@ export function retryDelay(attempt: number, random: () => number): number {
  *    retry is waiting it is dialled now and the delay starts over; if the link is open the store asks it something
  *    ({@link LinkKeeperDeps.probe}) and a link that does not answer within {@link WAKE_PROBE_MS} is dropped and dialled.
  * 3. The resume point and the cache are the store's: the keeper only says "open" and the store subscribes from what it holds.
- * 4. NOTHING IS REPLAYED. The keeper sends only what it is handed while open; a frame handed to a link that is down is
+ * 4. A MACHINE THAT WANTS ITS UNLOCK IS WAITED ON, NOT REDIALLED: a structured `unlock_required` refusal puts the link in
+ *    `locked`, with no timer; a wake or a person's retry dials again.
+ * 5. NOTHING IS REPLAYED. The keeper sends only what it is handed while open; a frame handed to a link that is down is
  *    dropped, never queued for the next one.
  */
 export class LinkKeeper {
@@ -96,9 +105,9 @@ export class LinkKeeper {
     this.#state = 'stopped';
   }
 
-  /** A person asked to try again (after a refusal). Same single owner: a no-op while dialling or waiting. */
+  /** A person asked to try again (after a refusal or an unlock). Same single owner: a no-op while dialling or waiting. */
   connect(): void {
-    if (this.#state === 'refused') this.#dial();
+    if (this.#state === 'refused' || this.#state === 'locked') this.#dial();
   }
 
   /** Hand one frame to an open link. `false` means the link is not open and the frame was dropped. */
@@ -109,7 +118,7 @@ export class LinkKeeper {
   }
 
   #woke(): void {
-    if (this.#state === 'waiting' || this.#state === 'refused') {
+    if (this.#state === 'waiting' || this.#state === 'refused' || this.#state === 'locked') {
       this.#attempt = 0;
       this.#cancelRetry?.();
       this.#cancelRetry = undefined;
@@ -143,8 +152,14 @@ export class LinkKeeper {
         this.#cancelProbe = undefined;
         this.deps.onFrame(frame);
       },
-      onClose: (reason, code) => {
+      onClose: (reason, code, refusal) => {
         if (!current()) return;
+        if (refusal !== undefined && this.deps.isUnlockRefusal?.(refusal) === true) {
+          this.#teardown();
+          this.#state = 'locked';
+          this.deps.onDown(reason, true);
+          return;
+        }
         this.#lost(reason, code !== undefined && REFUSALS.has(code));
       },
     });

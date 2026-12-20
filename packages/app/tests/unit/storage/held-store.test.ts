@@ -417,3 +417,56 @@ describe('through heldRead and peekHeld', () => {
     expect((await peekHeld(client as never, KEPT, { params: { ferretId: 'f1' } }))?.savedAt).toBe(200);
   });
 });
+
+describe('DeviceHeldStore as the vault of another store (the sync cache)', () => {
+  test('it seals and opens a row bound to the daemon and the name, and says which daemon it is', async () => {
+    const { store } = world();
+    expect(store.daemonId).toBe(DAEMON);
+    const row = await store.seal('name-1', 'the words');
+    expect(row).toBeDefined();
+    expect(await store.open('name-1', row)).toBe('the words');
+    expect(await store.open('name-2', row)).toBeUndefined();
+    expect(await store.open('name-1', { ...row, daemonId: 'other' })).toBeUndefined();
+  });
+
+  test('a wipe that wins while the key is being made leaves nothing sealed', async () => {
+    const { store, backing } = world();
+    const sealing = store.seal('name-1', 'the words');
+    await store.wipe();
+    expect(await sealing).toBeUndefined();
+    expect(backing.size()).toBe(0);
+  });
+
+  test('a key a page replaced seals nothing and wipes the daemon, and opens nothing', async () => {
+    const { store, backing } = world();
+    const own = await crypto.subtle.generateKey({ name: 'AES-GCM', length: 256 }, true, ['encrypt', 'decrypt']);
+    backing.forgeKey(DAEMON, own);
+    expect(await store.seal('name-1', 'the words')).toBeUndefined();
+    expect(store.generation).toBeGreaterThan(0);
+    const fresh = world();
+    const row = await fresh.store.seal('name-1', 'the words');
+    fresh.backing.forgeKey(DAEMON, own);
+    expect(await fresh.store.open('name-1', row)).toBeUndefined();
+    expect(fresh.store.generation).toBeGreaterThan(0);
+  });
+
+  test('a daemon with no key opens nothing', async () => {
+    const { store } = world();
+    expect(await store.open('name-1', { format: 1 })).toBeUndefined();
+  });
+
+  test('a wipe tells every listener at once and waits for them; a listener that fails costs nobody else', async () => {
+    const { store } = world();
+    const told: string[] = [];
+    store.onWipe(() => void told.push('sync'));
+    store.onWipe(async () => {
+      told.push('async');
+      throw new Error('boom');
+    });
+    const cancel = store.onWipe(() => void told.push('cancelled'));
+    cancel();
+    const wiping = store.wipe();
+    expect(told).toEqual(['sync', 'async']);
+    await wiping;
+  });
+});
