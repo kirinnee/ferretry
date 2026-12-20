@@ -172,6 +172,7 @@ const SIGN_IN_RULE_SUSPENSIONS = [
   'program-changed',
   'passkey-removed',
   'store-write-failed',
+  'unused',
 ] as const;
 
 const SignInRuleSuspensionSchema = z.enum(SIGN_IN_RULE_SUSPENSIONS);
@@ -631,6 +632,16 @@ const LoginObservedSchema = z.strictObject({
    * only this fact counts toward a standing rule's history (sign-in-rules.ts).
    */
   tapped: LoginObservedFlagSchema.optional(),
+  /**
+   * The field identities the owner said yes to on the daemon's picture of the form (the first automatic fill of a form),
+   * newest last. A form listed here counts as seen once for a Use-automatically fill; it is NOT a tap and never counts as
+   * the owner's tapped history. It outlives the replacement of this place's identity, so a two-step sign-in is asked once
+   * per form, not on every turn. Never read by a ferret.
+   */
+  shown: z
+    .array(z.string().regex(/^[0-9a-f]{16}$/u))
+    .max(8)
+    .optional(),
 });
 
 export type LoginObserved = z.infer<typeof LoginObservedSchema>;
@@ -648,6 +659,8 @@ export interface LoginObservation {
   readonly tapped?: boolean;
   /** Who typed the password: `you`, or the ferret session. Set once per typing; Accounts keeps it as a use (names and times). */
   readonly by?: string;
+  /** The owner said yes to this form's picture: its identity is kept as seen (never a tap). */
+  readonly shown?: boolean;
 }
 
 /** A proposal's handle. */

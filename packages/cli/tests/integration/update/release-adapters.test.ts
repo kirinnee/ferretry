@@ -6,7 +6,7 @@ import should from 'should';
 import { boundedRun, HostInstallFacts } from '../../../src/adapters/update/install-facts.ts';
 import { GitHubLatestRelease, type ReleaseFetch } from '../../../src/adapters/update/latest-release.ts';
 import { CommandPackageManagers } from '../../../src/adapters/update/package-managers.ts';
-import { StandaloneRelease } from '../../../src/adapters/update/standalone-release.ts';
+import { StandaloneRelease, type StandaloneReleaseOptions } from '../../../src/adapters/update/standalone-release.ts';
 import type { UpdateActivity } from '../../../src/lib/update/activity.ts';
 import { signedReleaseMessage } from '../../../src/lib/update/release-files.ts';
 
@@ -379,7 +379,17 @@ describe('verifying and swapping in a standalone release', () => {
     };
   }
 
-  async function fixture(options: { platform?: string; arch?: string; unpack?: string[] } = {}) {
+  async function fixture(
+    options: {
+      platform?: string;
+      arch?: string;
+      unpack?: string[];
+      alongside?: string[];
+      binaries?: string[];
+      nonRegular?: string;
+      syncFile?: StandaloneReleaseOptions['syncFile'];
+    } = {},
+  ) {
     const dir = await temp();
     await writeFile(join(dir, 'fyd'), 'old daemon');
     await writeFile(join(dir, 'fy'), 'old shell');
@@ -400,8 +410,10 @@ describe('verifying and swapping in a standalone release', () => {
         clientName: 'fy',
         platform: options.platform ?? 'linux',
         arch: options.arch ?? 'x64',
-        binaries: ['fy', 'fyd'],
+        binaries: options.binaries ?? ['fy', 'fyd'],
+        alongside: options.alongside,
         keys,
+        syncFile: options.syncFile,
         fetcher: async url => {
           urls.push(url);
           if (behaviour.fail) throw new Error('offline');
@@ -413,11 +425,48 @@ describe('verifying and swapping in a standalone release', () => {
         run: async argv => {
           ran.push([...argv]);
           const scratch = argv.at(-1) as string;
-          for (const name of options.unpack ?? ['fy', 'fyd']) await writeFile(join(scratch, name), `new ${name}`);
+          for (const name of options.unpack ?? ['fy', 'fyd']) {
+            if (name === options.nonRegular) await mkdir(join(scratch, name));
+            else await writeFile(join(scratch, name), `new ${name}`, { mode: 0o600 });
+          }
           return { code: behaviour.tar, stdout: '', stderr: behaviour.stderr };
         },
       });
     return { dir, files, ran, urls, behaviour, subject, signer, checksums };
+  }
+
+  for (const failure of [0, 1, 2, 3, 4, 5, 6, 7, 8]) {
+    it(`should sync every staged binary's contents then mode before any live replacement (failure ${failure})`, async () => {
+      const names = ['fy', 'fyd', 'fyw', 'fyd-browser-worker'];
+      const modes: number[] = [];
+      let directory = '';
+      const f = await fixture({
+        unpack: names,
+        alongside: names.slice(2),
+        syncFile: async file => {
+          modes.push((await file.stat()).mode & 0o777);
+          // This callback observes and performs real descriptor syncs, including an injected failure.
+          for (const name of names) should(await readFile(join(directory, name), 'utf8')).equal(`old ${name}`);
+          await file.sync();
+          if (modes.length === failure) throw new Error('staged executable sync failed');
+        },
+      });
+      directory = f.dir;
+      for (const name of names) await writeFile(join(directory, name), `old ${name}`);
+      const adapter = f.subject();
+      const staged = await adapter.stage('5.0.1', directory);
+      should(modes).eql(Array.from({ length: failure || 8 }, (_, index) => (index % 2 === 0 ? 0o600 : 0o755)));
+      if (failure !== 0) {
+        should(staged).match({
+          refused: /could not stage the release durably: staged executable sync failed; nothing changed/u,
+        });
+        should((await readdir(directory)).sort()).eql(['.update.lock', ...names].sort());
+      } else {
+        if ('refused' in staged) throw new Error(staged.refused);
+        await adapter.swap(staged);
+        for (const name of names) should(await readFile(join(directory, name), 'utf8')).equal(`new ${name}`);
+      }
+    });
   }
 
   it('should verify, stage, swap and roll back inside a temporary install', async () => {
@@ -437,6 +486,7 @@ describe('verifying and swapping in a standalone release', () => {
     should(await readFile(join(f.dir, 'fyd'), 'utf8')).equal('new fyd');
     should(await readFile(join(f.dir, 'fyd.previous'), 'utf8')).equal('old daemon');
     await adapter.rollback(f.dir);
+    await adapter.completeRecovery(f.dir);
     should(await readFile(join(f.dir, 'fyd'), 'utf8')).equal('old daemon');
     should((await readdir(f.dir)).some(name => name.startsWith('.update-'))).be.false();
   });
@@ -451,6 +501,7 @@ describe('verifying and swapping in a standalone release', () => {
     should(await readFile(join(f.dir, 'fyd'), 'utf8')).equal('new fyd');
     await rm(join(f.dir, 'fy.previous'));
     await adapter.rollback(f.dir);
+    await adapter.completeRecovery(f.dir);
     should(await readFile(join(f.dir, 'fy'), 'utf8')).equal('new fy');
   });
 
@@ -494,7 +545,7 @@ describe('verifying and swapping in a standalone release', () => {
     });
     const odd = await fixture({ arch: 'riscv64' });
     should(await odd.subject().stage('5.0.1', odd.dir)).match({ refused: /no release archive is published/u });
-    should((await readdir(f.dir)).sort()).eql(['fy', 'fyd']);
+    should((await readdir(f.dir)).sort()).eql(['.update.lock', 'fy', 'fyd']);
   });
 
   it('should refuse and change nothing when a file cannot be downloaded', async () => {
@@ -504,7 +555,7 @@ describe('verifying and swapping in a standalone release', () => {
     f.behaviour.status = undefined;
     f.behaviour.fail = true;
     should(await f.subject().stage('5.0.1', f.dir)).match({ refused: /could not download .*; nothing changed/u });
-    should((await readdir(f.dir)).sort()).eql(['fy', 'fyd']);
+    should((await readdir(f.dir)).sort()).eql(['.update.lock', 'fy', 'fyd']);
   });
 
   it('should refuse when the archive cannot be unpacked or carries none of the binaries', async () => {
@@ -514,15 +565,37 @@ describe('verifying and swapping in a standalone release', () => {
     should(await f.subject().stage('5.0.1', f.dir)).match({ refused: 'could not unpack the release: tar: broken' });
     const empty = await fixture({ unpack: [] });
     should(await empty.subject().stage('5.0.1', empty.dir)).match({
-      refused: 'the release archive carries none of the expected binaries',
+      refused: 'the release archive is missing fy; nothing changed',
     });
-    should((await readdir(f.dir)).sort()).eql(['fy', 'fyd']);
+    should((await readdir(f.dir)).sort()).eql(['.update.lock', 'fy', 'fyd']);
   });
 
-  it('should stage only the binaries the archive carries', async () => {
+  it('should refuse an incomplete generation before staging any binary', async () => {
     const f = await fixture({ unpack: ['fy'] });
     const staged = await f.subject().stage('5.0.1', f.dir);
-    should(staged).eql({ directory: f.dir, names: ['fy'] });
+    should(staged).eql({ refused: 'the release archive is missing fyd; nothing changed' });
+    should((await readdir(f.dir)).sort()).eql(['.update.lock', 'fy', 'fyd']);
+  });
+
+  it('refuses directory entries and an empty target definition before staging any binary', async () => {
+    const bad = await fixture({ nonRegular: 'fyd' });
+    should(await bad.subject().stage('5.0.1', bad.dir)).eql({
+      refused: 'the release archive has no regular fyd binary; nothing changed',
+    });
+    should((await readdir(bad.dir)).sort()).eql(['.update.lock', 'fy', 'fyd']);
+    const empty = await fixture({ binaries: [] });
+    should(await empty.subject().stage('5.0.1', empty.dir)).eql({
+      refused: 'the release archive carries none of the expected binaries',
+    });
+    should((await readdir(empty.dir)).sort()).eql(['.update.lock', 'fy', 'fyd']);
+  });
+
+  it('refuses a release missing an installed worker component before touching any live path', async () => {
+    const f = await fixture({ alongside: ['fyw', 'fyd-browser-worker'] });
+    await writeFile(join(f.dir, 'fyw'), 'old worker');
+    const result = await f.subject().stage('5.0.1', f.dir);
+    should(result).eql({ refused: 'the release archive is missing fyw; nothing changed' });
+    should((await readdir(f.dir)).sort()).eql(['.update.lock', 'fy', 'fyd', 'fyw']);
   });
 
   it('should read a body without reporting bytes when nobody watches, or when the server named no length', async () => {

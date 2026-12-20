@@ -5,19 +5,21 @@ import {
   type ToolCommandResult,
   type ToolRunAnswer,
   type ToolRunRequest,
+  type ToolPackage,
 } from '../../contract/index.ts';
-import type { PackageFiles, ProjectDirectory } from './ports.ts';
+import type { InstallFiles, PackageFiles, ProjectDirectory } from './ports.ts';
 import { projectOfFolder } from './projects.ts';
 
 export interface ToolRunServiceDeps {
   readonly projects: ProjectDirectory;
   readonly packages: Pick<PackageFiles, 'read'>;
+  readonly installs?: Pick<InstallFiles, 'all'>;
   /** A ferret's own work folder; `undefined` when it cannot be placed. */
   readonly workFolder: (ferret: string) => Promise<string | undefined>;
   /** `cwd` as a folder the kernel will start a child in, held inside the ferret's own work folder; `undefined` when it is not one. */
   readonly fence: (ferret: string, workFolder: string, cwd: string) => SpawnOptions['cwd'] | undefined;
   /** The shared piece: {@link import('./run-command.ts').runToolCommand}. */
-  readonly run: (command: ToolCommand) => Promise<ToolCommandResult>;
+  readonly run: (command: ToolCommand, expectedPackage?: ToolPackage) => Promise<ToolCommandResult>;
 }
 
 /** Who is calling: a ferret (on its own credential) or a person. */
@@ -71,17 +73,21 @@ export class ToolRunService {
     const project = await projectOfFolder(this.deps.projects, folder);
     if (project === undefined)
       return { refused: 'this folder is in no registered project, and tools are installed per project' };
-    const found = await this.deps.packages.read(request.tool);
+    const entry = this.deps.installs?.all().get(project.id)?.tools[request.tool];
+    const found = await this.deps.packages.read(request.tool, entry?.packageRevision);
     if (found === undefined)
       return { refused: `no tool ${request.tool} has been added; \`fy tool ls\` lists the tools added` };
-    const answer = await this.deps.run({
-      project: project.id,
-      tool: request.tool,
-      ...(request.install === undefined ? {} : { install: request.install }),
-      argv: [binOf(found.package), ...request.argv],
-      ...(fenced === undefined ? {} : { cwd: fenced }),
-      ...(caller.ferret === undefined ? {} : { ferret: caller.ferret }),
-    });
+    const answer = await this.deps.run(
+      {
+        project: project.id,
+        tool: request.tool,
+        ...(request.install === undefined ? {} : { install: request.install }),
+        argv: [binOf(found.package), ...request.argv],
+        ...(fenced === undefined ? {} : { cwd: fenced }),
+        ...(caller.ferret === undefined ? {} : { ferret: caller.ferret }),
+      },
+      found.package,
+    );
     if (!answer.ran) return { refused: answer.refused.slice(0, 1000) };
     return {
       exitCode: answer.exitCode,

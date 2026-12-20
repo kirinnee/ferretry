@@ -1,6 +1,6 @@
-import { SettingFieldset, SettingSaveBar } from '@ferretry/app';
+import { SettingField, SettingFieldset, SettingSaveBar } from '@ferretry/app';
 import { Button, SecretInput, SetupNote, SetupSection, useSecretField } from '@ferretry/app/ui';
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { PROXY_NAME, proxyUrlProblem } from '../../contract/index.ts';
 import {
   browserProxyAddress,
@@ -9,7 +9,6 @@ import {
   type ProxiesDocument,
   putSecret,
   reasonOf,
-  removeSecret,
   secretNamesFor,
 } from '../lib/proxies-config.ts';
 import { type Outcome, OutcomeNotes } from './outcome.tsx';
@@ -36,7 +35,6 @@ export function ProxyPoolSection({
   readonly mayChange: boolean;
   readonly save: (change: ProxiesChange) => Promise<Outcome>;
 }) {
-  const ids = useId();
   const user = useSecretField();
   const pass = useSecretField();
   const [name, setName] = useState('');
@@ -55,30 +53,36 @@ export function ProxyPoolSection({
   const add = async (): Promise<void> => {
     setBusy(true);
     const names = secretNamesFor(name);
-    const filed: string[] = [];
+    const signsIn = user.filled && pass.filled;
     try {
-      // The sign-in goes straight to the secret store and the boxes are emptied; the file only gets the two references.
-      if (user.filled && pass.filled) {
-        await putSecret(client, names.user, user.read());
-        filed.push(names.user);
-        await putSecret(client, names.pass, pass.read());
-        filed.push(names.pass);
-        user.clear();
-        pass.clear();
-      }
-      const result = await save({ add: { name, url: url.trim(), ...(filed.length === 2 ? { signIn: names } : {}) } });
-      if (result.kind === 'refused') for (const each of filed) await removeSecret(client, each).catch(() => undefined);
-      else {
+      // The file goes first and names the sign-in only by reference, so a refused add files nothing: there is nothing to
+      // take back, and a secret of the same name that was already there is never touched.
+      const result = await save({ add: { name, url: url.trim(), ...(signsIn ? { signIn: names } : {}) } });
+      if (result.kind !== 'refused') {
+        // The sign-in goes straight to the secret store and the boxes are emptied; the file only has the two references.
+        if (signsIn) {
+          await putSecret(client, names.user, user.read());
+          await putSecret(client, names.pass, pass.read());
+          user.clear();
+          pass.clear();
+        }
         setName('');
         setUrl('');
       }
       setOutcome(result);
     } catch (caught) {
-      for (const each of filed) await removeSecret(client, each).catch(() => undefined);
-      setOutcome({ kind: 'refused', sentence: reasonOf(caught) });
+      setOutcome({
+        kind: 'refused',
+        sentence: `The proxy was added, but its sign-in did not save: ${reasonOf(caught)} Remove it and add it again.`,
+      });
     } finally {
       setBusy(false);
     }
+  };
+
+  const removeProxy = async (proxy: string): Promise<void> => {
+    const result = await save({ remove: proxy });
+    setRemoved(result.kind === 'refused' ? result.sentence : null);
   };
 
   const copyFromBrowser = (): void => {
@@ -132,9 +136,7 @@ export function ProxyPoolSection({
                 data-proxy-remove={one.name}
                 onClick={() => {
                   setRemoved(null);
-                  void save({ remove: one.name }).then(result =>
-                    setRemoved(result.kind === 'refused' ? result.sentence : null),
-                  );
+                  void removeProxy(one.name);
                 }}
               >
                 Remove
@@ -149,76 +151,62 @@ export function ProxyPoolSection({
         </SetupNote>
       )}
       <SettingFieldset saving={busy} className="flex max-w-[28rem] flex-col gap-3">
-        <div className="flex min-w-0 flex-col gap-1">
-          <label htmlFor={`${ids}-name`} className="text-ui font-semibold text-fg">
-            New proxy name
-          </label>
-          <input
-            id={`${ids}-name`}
-            className="kt-input min-w-0 font-mono"
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            placeholder="us1"
-            value={name}
-            data-proxy-name=""
-            onChange={event => {
-              setName(event.target.value);
-              edited();
-            }}
-          />
-        </div>
-        <div className="flex min-w-0 flex-col gap-1">
-          <label htmlFor={`${ids}-url`} className="text-ui font-semibold text-fg">
-            Address
-          </label>
-          <input
-            id={`${ids}-url`}
-            className="kt-input min-w-0 font-mono"
-            autoComplete="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            placeholder="http://host:8080 or socks5://host:1080"
-            value={url}
-            data-proxy-url=""
-            onChange={event => {
-              setUrl(event.target.value);
-              edited();
-            }}
-          />
-          <Button type="button" size="sm" className="mt-1 w-fit" data-proxy-copy="" onClick={copyFromBrowser}>
-            Copy the address from the Browser tab
-          </Button>
-          {copyNote === null ? null : (
-            <p role="status" className="m-0 text-meta text-warn">
-              {copyNote}
-            </p>
+        <SettingField label="New proxy name">
+          {({ id }) => (
+            <input
+              id={id}
+              className="kt-input min-w-0 font-mono"
+              autoComplete="off"
+              autoCapitalize="off"
+              spellCheck={false}
+              placeholder="us1"
+              value={name}
+              data-proxy-name=""
+              onChange={event => {
+                setName(event.target.value);
+                edited();
+              }}
+            />
           )}
-        </div>
-        <div className="flex min-w-0 flex-col gap-1">
-          <label htmlFor={`${ids}-user`} className="text-ui font-semibold text-fg">
-            Username (optional)
-          </label>
-          <SecretInput
-            id={`${ids}-user`}
-            field={user}
-            className="kt-input min-w-0"
-            data-proxy-user=""
-            onTyped={edited}
-          />
-        </div>
-        <div className="flex min-w-0 flex-col gap-1">
-          <label htmlFor={`${ids}-pass`} className="text-ui font-semibold text-fg">
-            Password (optional)
-          </label>
-          <SecretInput
-            id={`${ids}-pass`}
-            field={pass}
-            className="kt-input min-w-0"
-            data-proxy-pass=""
-            onTyped={edited}
-          />
-        </div>
+        </SettingField>
+        <SettingField label="Address">
+          {({ id }) => (
+            <>
+              <input
+                id={id}
+                className="kt-input min-w-0 font-mono"
+                autoComplete="off"
+                autoCapitalize="off"
+                spellCheck={false}
+                placeholder="http://host:8080 or socks5://host:1080"
+                value={url}
+                data-proxy-url=""
+                onChange={event => {
+                  setUrl(event.target.value);
+                  edited();
+                }}
+              />
+              <Button type="button" size="sm" className="mt-1 w-fit" data-proxy-copy="" onClick={copyFromBrowser}>
+                Copy the address from the Browser tab
+              </Button>
+              {copyNote === null ? null : (
+                <p role="status" className="m-0 text-meta text-warn">
+                  {copyNote}
+                </p>
+              )}
+            </>
+          )}
+        </SettingField>
+        <SettingField label="Username (optional)">
+          {({ id }) => (
+            <SecretInput id={id} field={user} className="kt-input min-w-0" data-proxy-user="" onTyped={edited} />
+          )}
+        </SettingField>
+        <SettingField label="Password (optional)">
+          {({ id }) => (
+            <SecretInput id={id} field={pass} className="kt-input min-w-0" data-proxy-pass="" onTyped={edited} />
+          )}
+        </SettingField>
         {problem === undefined ? null : (
           <p role="alert" className="m-0 text-meta leading-base text-err" data-proxy-add-problem="">
             {problem}

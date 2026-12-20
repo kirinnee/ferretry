@@ -31,7 +31,15 @@ const WORKING = 'Working… you can keep talking.';
 const frame = (patch: Partial<StreamSnapshot> = {}): Uint8Array =>
   replyUnit({ nonce: NONCE, reply: 'ready', ...patch });
 
-function rig(answer: InterruptTurnResult) {
+/** How the interrupt hook behaves: it answers, never answers until `release()`, throws, or is not offered at all. */
+type Hook =
+  | { readonly kind: 'answers' }
+  | { readonly kind: 'held' }
+  | { readonly kind: 'fails' }
+  | { readonly kind: 'absent' };
+
+function rig(answer: InterruptTurnResult, hook: Hook = { kind: 'answers' }) {
+  let release: () => void = () => undefined;
   let listeners!: PluginSocketListeners;
   let onUnit: ((unit: MicUnit) => void) | undefined;
   const asked: [string, string | undefined][] = [];
@@ -74,10 +82,12 @@ function rig(answer: InterruptTurnResult) {
   const controller = createReadAloud({ speaker: device, language: () => 'en-US' });
   const interruptTurn = async (ferretId: string, cause?: 'speech-wins'): Promise<InterruptTurnResult> => {
     asked.push([ferretId, cause]);
+    if (hook.kind === 'fails') throw new Error('the request failed');
+    if (hook.kind === 'held') await new Promise<void>(resolve => (release = resolve));
     return answer;
   };
   const tree = (): ReactElement => (
-    <WithAppHooks provided={{ [CONVERSATION_INTERRUPT_TURN_HOOK]: { interruptTurn } }}>
+    <WithAppHooks provided={hook.kind === 'absent' ? {} : { [CONVERSATION_INTERRUPT_TURN_HOOK]: { interruptTurn } }}>
       <WithViewPlace place={{ daemon: 'desk', machine: 'Desk' } as never}>
         <ReadAloudProvider controller={controller}>
           <VoiceModeSlot
@@ -98,6 +108,10 @@ function rig(answer: InterruptTurnResult) {
     asked,
     /** The person's hushes the page sent the machine (a hush frame with a cut). */
     personHushes: () => texts.filter(text => text.includes('"t":"hush"') && text.includes('"cut"')).length,
+    /** The turns the page told the machine it interrupted the work for (an `interrupted` frame). */
+    interruptedTurns: () =>
+      texts.flatMap(text => (text.includes('"t":"interrupted"') ? [JSON.parse(text).turn as number] : [])),
+    release: () => release(),
     store,
     tree,
     listeners: () => listeners,
@@ -149,10 +163,51 @@ describe('voice mode says the turn stopped only when the machine stopped it', ()
     expect(r.personHushes()).toBe(1);
   });
 
+  test('the page tells the machine which turn it interrupted (one frame naming it), so its stop goes plain', async () => {
+    const r = rig({ interrupted: true });
+    await talkOverWork(r);
+    expect(r.asked).toEqual([['ferret-1', 'speech-wins']]);
+    expect(r.interruptedTurns()).toEqual([1]);
+  });
+
   test('a stop the machine carried out: the panel says it stopped', async () => {
     const r = rig({ interrupted: true });
     const sentence = await talkOverWork(r);
     expect(r.asked).toEqual([['ferret-1', 'speech-wins']]);
     expect(sentence).toBe(STOPPED);
+  });
+});
+
+describe('review round 5: the interrupted frame goes only after the interrupt request was answered as done', () => {
+  // The daemon, told "the page interrupted turn N", sends N's vouched Stop plain. A frame for a request that did nothing loses the owner's stop.
+  test('the frame follows the answer, never the request', async () => {
+    const r = rig({ interrupted: true }, { kind: 'held' });
+    await talkOverWork(r);
+    expect(r.asked).toEqual([['ferret-1', 'speech-wins']]);
+    expect(r.interruptedTurns()).toEqual([]); // asked, not yet answered
+    r.release();
+    await settle();
+    expect(r.interruptedTurns()).toEqual([1]);
+  });
+
+  test('a refused request sends no frame', async () => {
+    const r = rig({ refused: 'A structured question is open' });
+    await talkOverWork(r);
+    expect(r.asked).toHaveLength(1);
+    expect(r.interruptedTurns()).toEqual([]);
+  });
+
+  test('a request that fails sends no frame', async () => {
+    const r = rig({ interrupted: true }, { kind: 'fails' });
+    await talkOverWork(r).catch(() => undefined);
+    expect(r.asked).toHaveLength(1);
+    expect(r.interruptedTurns()).toEqual([]);
+  });
+
+  test('no interrupt hook offered: no frame', async () => {
+    const r = rig({ interrupted: true }, { kind: 'absent' });
+    await talkOverWork(r);
+    expect(r.asked).toEqual([]);
+    expect(r.interruptedTurns()).toEqual([]);
   });
 });

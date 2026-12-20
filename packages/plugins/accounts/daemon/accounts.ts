@@ -34,7 +34,7 @@ import {
 } from './adapters/pending-reads.ts';
 import { MemoryCipher, vaultSealedStore } from './adapters/vault-sealed.ts';
 import { LOGIN_SECRETS } from '../contract/routes/sealed.ts';
-import { AccountDefaults } from './lib/account-defaults.ts';
+import { AccountDefaults, type SwitchRulePort } from './lib/account-defaults.ts';
 import { AccountVault, narrowAccountVault } from './lib/account-vault.ts';
 import { LoginStoreLock } from './lib/accounts.ts';
 import { IdentityLinks } from './lib/identity-links.ts';
@@ -47,6 +47,7 @@ import { PROVIDER_LOGIN_HOSTS } from './lib/provider-hosts.ts';
 import { ProfileLoginLock } from './lib/profile-login-lock.ts';
 import { IdentityRecovery } from './lib/recovery.ts';
 import { ChainAuthority } from './lib/sign-in-grants/chain.ts';
+import type { SignInStops } from './lib/sign-in-stop/service.ts';
 import { AUDIT } from '../contract/policy.ts';
 import { LoginDirectory } from './lib/logins.ts';
 import type { AccountSealedStore } from './lib/seal.ts';
@@ -80,8 +81,18 @@ export interface AccountsCore {
   readonly signInApproval: () => SignInApprovalStrength;
   /** What the owner set for an account (W1-10), read on each use: Never refuses a fill, Use automatically asks nothing. */
   readonly switchOf: (account: AccountId) => AccountSwitch;
+  /** The rule service, bound once it exists: the switch reads Use automatically from an account's rule and ends it (W1-12). */
+  readonly bindSwitchRules: (rules: SwitchRulePort) => void;
+  /** Before a rule is staged for Use automatically: refuses Never. Writes nothing. */
+  readonly prepareAuto: (account: AccountId) => Promise<void>;
+  /** Inside the rule's commit, after its proof: drops an Ask first entry that would shadow the rule. */
+  readonly settleAuto: (account: AccountId) => Promise<void>;
+  /** Ends the page rule of every account the file in effect turns down (Ask first, Never): at boot and on every config change. */
+  readonly retireTurnedDown: () => Promise<void>;
   /** What already approved authority covers a provider press in recovery; the grants attach once they are built. */
   readonly chain: ChainAuthority;
+  /** The stopped-sign-in requests (W1-17): the guide raises through it once half b has built it. */
+  readonly stops: { current: SignInStops | undefined };
 }
 
 /** The input an `account_hint` call takes (today's `account.hint` arm): a page by name, or a site. */
@@ -216,6 +227,16 @@ export function buildAccounts(
     },
   });
 
+  // The file is one door to the switch and `setSwitch` another: whenever the config in effect moves, a rule an entry turned
+  // down ends too, so no edit that removes the entry can bring it back (W1-12). Unbound until the rule service exists.
+  kernel.config.watch(configDef, () => {
+    void defaults.retireTurnedDown().catch((error: unknown) => {
+      kernel.log.warn('accounts: a turned-down account switch could not end its rule; it reads closed meanwhile', {
+        why: error instanceof Error ? error.message : String(error),
+      });
+    });
+  });
+
   const routes = accountRoutes({
     accounts,
     get recipes() {
@@ -289,10 +310,12 @@ export function buildAccounts(
   });
   // Told to Browsers once everything is up (W-124 U7): which identity a site lives in, and the next step of a login page.
   const chain = new ChainAuthority();
+  const stops: { current: SignInStops | undefined } = { current: undefined };
   const recovery = new IdentityRecovery({
     links,
     accounts,
     chainCovered: async ask => await chain.covers(ask),
+    stopped: async ask => await stops.current?.raise(ask),
     signedIn: async ask => identities.signedIn(ask),
     proposeSteps: async ask => {
       await recipes()?.propose?.(ask.ferret, { signIn: ask.signIn }, ask.recipe, STEPS_WHY, undefined, ask.steps);
@@ -338,7 +361,12 @@ export function buildAccounts(
     identities,
     signInApproval: () => signInApprovalStrength(inEffect()),
     switchOf: account => defaults.switchOf(account),
+    bindSwitchRules: rules => defaults.bindRules(rules),
+    prepareAuto: async account => await defaults.prepareAuto(account),
+    settleAuto: async account => await defaults.settleAuto(account),
+    retireTurnedDown: async () => await defaults.retireTurnedDown(),
     chain,
+    stops,
     ...(vault === undefined ? {} : { vault }),
   };
   return {

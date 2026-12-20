@@ -117,6 +117,30 @@ describe('the Sign-ins tab', () => {
     await view.unmount();
   });
 
+  it('shows the daemon’s own words for a dead host login, on its card and on its page', async () => {
+    const dead = login({
+      id: 'claude-host',
+      store: 'host',
+      status: {
+        word: 'needs_sign_in',
+        label: 'Signed out — sign in again',
+        reason: 'refresh_expired',
+        explanation: 'Sign in again.',
+        lastCheckInconclusive: false,
+      },
+    });
+    const view = await mount(<SignInsTab client={scripted({ [LIST]: loginList(dead), [GRANTS]: OPEN })} />);
+    await until(() => view.container.querySelector('[data-login-row]') !== null, 'the row');
+    const card = view.container.querySelector('[data-login-row="claude-host"]');
+    expect(card?.textContent).toContain('Signed out — sign in again');
+    expect(card?.textContent).not.toContain('Needs sign-in');
+    await click(card, 'the row');
+    const page = view.container.querySelector('[data-login-status="needs_sign_in"]');
+    expect(page?.textContent).toContain('Signed out — sign in again');
+    expect(page?.textContent).not.toContain('Needs sign-in');
+    await view.unmount();
+  });
+
   it('offers the sign-in on a login that needs one, shows the page address once, and takes the code back', async () => {
     const calls: Call[] = [];
     const client = scripted(
@@ -156,6 +180,43 @@ describe('the Sign-ins tab', () => {
     expect(calls.find(call => call.route === SUBMIT)?.body).toEqual({ code: 'the-pasted-code' });
     // The code is never left in what the tree renders.
     expect(view.container.innerHTML).not.toContain('the-pasted-code');
+    await view.unmount();
+  });
+});
+
+describe('the refresher’s renewal on the card and on the login’s page', () => {
+  const NOW = Date.parse('2026-12-19T20:00:00.000Z');
+
+  it('shows the next renewal, and a due Claude login says it needs you to sign in', async () => {
+    const client = scripted({
+      [LIST]: loginList(
+        login({
+          renewal: { nextAt: '2026-12-19T20:30:00.000Z', last: { at: '2026-12-19T19:00:00.000Z', result: 'renewed' } },
+        }),
+        login({
+          id: 'claude-due',
+          email: 'due@example.com',
+          renewal: {
+            nextAt: '2026-12-19T19:50:00.000Z',
+            last: { at: '2026-12-19T19:50:00.000Z', result: 'needs_you' },
+          },
+        }),
+        login({ id: 'claude-plain', email: 'plain@example.com' }),
+      ),
+    });
+    const view = await mount(<SignInsTab client={client} now={() => NOW} />);
+    await until(() => view.container.querySelector('[data-logins-tab]') !== null, 'the tab');
+    const card = (id: string) => view.container.querySelector(`[data-login-card-wrap="${id}"]`)?.textContent ?? '';
+    expect(card('claude-you')).toContain('Renewed 1 h ago. Next renewal in 30 min.');
+    expect(card('claude-due')).toContain('Needs you to sign in again');
+    expect(
+      view.container.querySelector('[data-login-card-wrap="claude-due"] [data-login-renewal="needs_you"]'),
+    ).not.toBeNull();
+    expect(card('claude-plain')).not.toContain('renewal');
+    await click(view.container.querySelector('[data-login-row="claude-due"]'), 'the row');
+    expect(view.container.querySelector('[data-login-page="claude-due"] [data-login-renewal]')?.textContent).toContain(
+      'Needs you to sign in again',
+    );
     await view.unmount();
   });
 });

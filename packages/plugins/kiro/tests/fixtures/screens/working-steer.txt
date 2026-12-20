@@ -1,0 +1,40 @@
+       ⢸⣿⣿⣿⣿⣿⣿⣄⣼⣿⣄⣼⣿⣿⣿        Learn more: https://kiro.dev/docs/cli/v3/
+       ⣾⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿
+      ⢰⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿        kiro-cli --v2   Launch the previous experience instead
+      ⢿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⠃
+        ⠸⣿⣿⣿⣿⣿⣿⣿⣿⣿⣿⡿⠁
+         ⠙⠛⠛⠛⠋⠁⠙⠛⠛⠉
+
+
+▸ What's new
+  Approve for me, cloud sessions, memory updates, local sandbox and specs.
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  › reply with ok
+
+• Ok
+
+  turn 0.01 credits · session 0.01 credits · 1s
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  › line one
+    run the shell command: touch /home/demo/work1/kcap/touched
+
+▸ Thought                                                                                                             1s
+• Rejected touch /home/demo/work1/kcap/touched
+
+▸ Thought                                                                                                             1s
+
+• The command was rejected, so the file /home/demo/work1/kcap/touched was not created. Let me know if you'd like me to
+  try a different approach, such as creating the kcap directory first.
+
+  turn 0.03 credits · session 0.05 credits · 21s
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  › write a 400 word essay about ferrets, no tools
+
+ᗤ Thinking... (esc to cancel)
+  └ Tip: Use /editor to compose long prompts in your $EDITOR.
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+Default · auto · ◔ 1%                                                                                   /home/demo/work1
+
+› steer text
+

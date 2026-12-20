@@ -1,6 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import type { ProjectInfo } from '../../../contract/index.ts';
 import { NO_PROJECTS, ProjectsStore } from '../../../app/lib/projects-store.ts';
+import { UNSERVED_SENTENCE } from '../../../app/lib/client.ts';
 
 const project = (name: string): ProjectInfo =>
   ({
@@ -164,5 +165,15 @@ describe('ProjectsStore read time', () => {
     const store = new ProjectsStore({ projects: async () => [] });
     await store.hydrate();
     expect(store.getSnapshot().readAt).toBeGreaterThanOrEqual(before);
+  });
+});
+
+describe('a failed read says what reasonOf says', () => {
+  test('a missing route is never shown as a route', async () => {
+    const store = new ProjectsStore({ projects: () => Promise.reject(new Error('no route GET /v1/projects')) });
+
+    await store.hydrate().catch(() => undefined);
+
+    expect(store.getSnapshot().error).toBe(UNSERVED_SENTENCE);
   });
 });

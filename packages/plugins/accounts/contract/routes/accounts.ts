@@ -1170,7 +1170,11 @@ export type PutAccountDefaultResult = z.infer<typeof PutAccountDefaultResultSche
 export const PutAccountSwitchRequestSchema = z.strictObject({ switch: AccountSwitchSchema });
 
 /** What both switch routes answer: every account's switch in effect (the upgrade reading included), by handle. */
-export const AccountSwitchesViewSchema = z.strictObject({ switches: AccountSwitchesSchema });
+export const AccountSwitchesViewSchema = z.strictObject({
+  switches: AccountSwitchesSchema,
+  /** An account whose Use automatically is paused reads Ask first and says why, in the daemon's words (W1-12). */
+  paused: z.record(AccountIdSchema, z.string().max(200)).optional(),
+});
 export type AccountSwitchesView = z.infer<typeof AccountSwitchesViewSchema>;
 
 // ── `account.propose` ───────────────────────────────────────────────────────────────────────────
@@ -1183,21 +1187,16 @@ export const AccountProposeCallSchema = z
   .strictObject({
     tool: z.literal('account.propose'),
     signIn: SignInIdSchema,
-    /** The recipe to suggest. Optional only when the call suggests a standing rule instead (`preapprove`). */
+    /** The recipe to suggest. Optional only when the call names a browser identity instead. */
     recipe: LoginRecipeSchema.optional(),
     /** The exact origins the recipe would be bound to. Held for the owner like the recipe: a host not bound now is never auto-applied. */
     hosts: RecipeHostsSchema.optional(),
-    /**
-     * Also suggest a STANDING RULE for this sign-in (sign-in-rules.ts): the daemon raises a card whose only action
-     * opens the owner's create sheet with nothing ticked. It creates, stages and widens nothing by itself.
-     */
-    preapprove: z.boolean().optional(),
     /** Also say the sign-in is live in this browser identity ("S lives in I"). Held for the owner: not an edge until approved. */
     identity: IdentityKeySchema.optional(),
     why: LoginRecipeProposeRequestSchema.shape.why,
   })
-  .refine(call => call.recipe !== undefined || call.preapprove === true || call.identity !== undefined, {
-    message: 'suggest a recipe, a standing rule (preapprove: true), the browser identity it lives in, or any of them',
+  .refine(call => call.recipe !== undefined || call.identity !== undefined, {
+    message: 'suggest a recipe, the browser identity it lives in, or both',
     path: ['recipe'],
   });
 

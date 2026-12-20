@@ -1,6 +1,6 @@
 import { describe, it } from 'bun:test';
 import should from 'should';
-import { PairingCodeMintResponseSchema } from '../../../../contract/index.ts';
+import { type PairingCodeMintResponse, PairingCodeMintResponseSchema } from '../../../../contract/index.ts';
 import {
   PAIR_POLL_INTERVAL_MS,
   PairController,
@@ -427,25 +427,79 @@ describe('fy pair --host', () => {
     should(gateway.mintedWith).eql(['host']);
     const screen = h.screen.writes.join('\n');
     should(screen).containEql('Pair a Tail host');
-    should(screen).containEql(`fyd tails link '${HOST_MINT.pairUrl}'`);
+    should(screen).containEql(
+      `fyd tails link ${HOST_MINT.code} --url '${HOST_MINT.daemonUrl}' --fingerprint '${HOST_MINT.daemonId}'`,
+    );
+    should(screen).not.containEql('--relay');
     should(screen).containEql('no fleet, terminals, browsers, files or secrets');
     should(screen).not.containEql('QR');
     should(h.browser.opened).eql([]);
     should(h.progress.events.join('\n')).containEql('build box is paired');
   });
 
-  it('should print the code alone when the machine publishes no address, and stop at once under --no-wait', async () => {
+  it.each([
+    ['an address only this machine can dial', LOCAL_ONLY_MINT],
+    ['no address at all', NO_LINK_MINT],
+  ])('should refuse with one sentence and show no code for %s', async (_name, mint) => {
     // Arrange
-    const refusal = PairingCodeMintResponseSchema.parse({ ...NO_LINK_MINT, grants: 'host' });
-    const gateway = new ScriptedPairGateway([redeemed()], refusal);
+    const unreachable = PairingCodeMintResponseSchema.parse({ ...mint, grants: 'host' });
+    const gateway = new ScriptedPairGateway([redeemed()], unreachable);
     const h = harness({}, gateway);
 
     // Act
-    await h.subject.pair({ host: true, wait: false });
+    await h.subject.pair({ host: true });
 
     // Assert
-    should(h.screen.writes.join('\n')).containEql('publishes no address a host could dial');
+    const screen = h.screen.writes.join('\n');
+    should(screen).containEql('Another machine cannot link to this one');
+    should(screen).not.containEql(unreachable.code);
+    should(screen).not.containEql('fyd tails link');
+    should(h.exit.code).equal(1);
     should(gateway.polled).eql([]);
+  });
+});
+
+describe('fy pair --host, over a relay', () => {
+  const hostMint = (mint: PairingCodeMintResponse) => PairingCodeMintResponseSchema.parse({ ...mint, grants: 'host' });
+
+  async function screenFor(mint: PairingCodeMintResponse, relay?: string) {
+    const gateway = new ScriptedPairGateway([redeemed('build box')], hostMint(mint));
+    gateway.relay = relay;
+    const h = harness({}, gateway);
+    await h.subject.pair({ host: true, wait: false });
+    return { screen: h.screen.writes.join('\n'), gateway, code: h.exit.code };
+  }
+
+  it('should print a command with no address and no relay when the hosted relay carries a loopback daemon', async () => {
+    const mint = hostMint(RELAY_LOCAL_ONLY_MINT);
+
+    const { screen, gateway, code } = await screenFor(RELAY_LOCAL_ONLY_MINT);
+
+    // A loopback address would dial the host itself, and the host reads the directory on its own.
+    should(screen).containEql(`fyd tails link ${mint.code} --fingerprint '${mint.daemonId}'`);
+    should(screen).not.containEql('--url');
+    should(screen).not.containEql('--relay');
+    should(gateway.relayReads).equal(0);
+    should(code).not.equal(1);
+  });
+
+  it("should name the owner's own relay, which no directory would tell the host", async () => {
+    const mint = hostMint(LOCAL_ONLY_MINT);
+
+    const { screen } = await screenFor(LOCAL_ONLY_MINT, 'wss://own.example');
+
+    should(screen).containEql(
+      `fyd tails link ${mint.code} --relay 'wss://own.example' --fingerprint '${mint.daemonId}'`,
+    );
+    should(screen).not.containEql('--url');
+  });
+
+  it('should show no code when the daemon published no address at all, relay or not', async () => {
+    const { screen, code } = await screenFor(NO_LINK_MINT, 'wss://own.example');
+
+    should(screen).containEql('Another machine cannot link to this one');
+    should(screen).not.containEql('fyd tails link');
+    should(code).equal(1);
   });
 });
 

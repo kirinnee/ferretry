@@ -17,8 +17,17 @@ export interface AdvertisePorts {
     readonly counts: Readonly<Partial<Record<Apple, number>>>;
     readonly note?: string;
   }>;
+  /** Why this machine cannot run a browser for the daemon, or `undefined` when it can. */
+  readonly browserRefusal?: () => string | undefined;
   readonly say: (line: string) => void;
 }
+
+/** A count held to `MAX_COUNT`, the most a hello may say: the worker says so rather than offering a number that will be clipped. */
+const capped = (count: number, name: RemoteCapability, say: (line: string) => void): number => {
+  if (count <= MAX_COUNT) return count;
+  say(`Offering ${MAX_COUNT} of ${name}: Ferretry lists at most ${MAX_COUNT} (this machine has ${count}).`);
+  return MAX_COUNT;
+};
 
 const isApple = (name: RemoteCapability): name is Apple => name === 'ios' || name === 'ipados' || name === 'watchos';
 
@@ -32,13 +41,19 @@ export async function advertise(ports: AdvertisePorts): Promise<Advertisement> {
   const offers: RemoteCapability[] = [];
   let apple: Awaited<ReturnType<NonNullable<AdvertisePorts['appleCounts']>>> | undefined;
   for (const name of ports.requested) {
+    if (name === 'browser') {
+      const refusal = ports.browserRefusal?.();
+      if (refusal !== undefined) ports.say(`Not offering browser: ${refusal}`);
+      else offers.push(name);
+      continue;
+    }
     if (name === 'android') {
       const seen = await ports.androidCount();
       if (seen.count === 0) {
         ports.say(`Not offering android: ${seen.note ?? 'adb sees no phone here.'}`);
         continue;
       }
-      counts.android = Math.min(seen.count, MAX_COUNT);
+      counts.android = capped(seen.count, 'android', ports.say);
     } else if (isApple(name)) {
       apple ??= (await ports.appleCounts?.()) ?? { counts: {}, note: 'this worker cannot show Apple simulators.' };
       const seen = apple.counts[name] ?? 0;
@@ -46,7 +61,7 @@ export async function advertise(ports: AdvertisePorts): Promise<Advertisement> {
         ports.say(`Not offering ${name}: ${apple.note ?? `no ${name} simulator is defined here.`}`);
         continue;
       }
-      counts[name] = Math.min(seen, MAX_COUNT);
+      counts[name] = capped(seen, name, ports.say);
     }
     offers.push(name);
   }

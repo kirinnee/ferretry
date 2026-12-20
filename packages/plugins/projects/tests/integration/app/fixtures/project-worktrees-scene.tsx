@@ -12,6 +12,11 @@ import { PROJECT, scripted } from '../../../unit/app/support/client.ts';
 import { ADOPT, ANSWERS, LIST, listAnswer, row } from '../../../unit/app/support/worktree-fixtures.ts';
 
 const params = new URLSearchParams(window.location.search);
+// The page draws the tab its address names (`?tab=`); this scene is about the ferrets tab, so it opens there.
+if (!params.has('tab')) {
+  params.set('tab', 'ferrets');
+  window.history.replaceState(null, '', `${window.location.pathname}?${params}`);
+}
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 const count = Number(params.get('repos') ?? '2');
 const mode = params.get('worktrees') ?? 'ok';

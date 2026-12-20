@@ -23,6 +23,11 @@ const plain = (folder: string): string => folder.replace(/\/+$/u, '') || '/';
  * rule and takes the project's first account (it names none of its own). Ambiguous ownership is refused. A missing account keeps
  * its link for no-identity SSH.
  *
+ * A project that HOLDS the repository (it is the project's own Git repository, or one given to it from elsewhere) outranks a
+ * project that merely lists it in a scan: the listing is dropped, so a repository a home-folder project's scan reaches belongs
+ * to whoever really holds it. A holder with no account answers no account, never the enclosing project's. Two holders, or scan
+ * rows of two projects with no holder, stay ambiguous.
+ *
  * ONE disk read, however many checkouts the projects hold: Git is asked for the FOLDER's common directory, and every project
  * answers from the directories its rows recorded (the same set the one project resolver reads), never by asking Git about each
  * of its checkouts. A checkout that moved since the project's last scan is learned by the next scan.
@@ -37,6 +42,18 @@ export async function accountForFolder(
   if (found === undefined) return undefined;
   const common = plain(found);
   const matches: FolderAccount[] = [];
+  /** The projects that hold this repository for real, and those of them that matched an account. */
+  const holders = new Set<string>();
+  const matched = new Set<string>();
+  for (const project of projects) {
+    if (project.git !== undefined && plain(project.git.commonDirectory) === common) holders.add(project.id);
+    if (
+      (project.extraRepos ?? []).some(
+        extra => plain(extra.commonDirectory) === common || plain(join(extra.path, '.git')) === common,
+      )
+    )
+      holders.add(project.id);
+  }
   for (const project of projects) {
     const repos = project.repos ?? [];
     const candidates = repos.some(repo => repo.path === '.') ? repos : [{ path: '.' }, ...repos];
@@ -48,6 +65,7 @@ export async function accountForFolder(
       // The project folder's own repository is the "." row's, whether or not a scan listed it.
       if (repo.path === '.' && project.git !== undefined) owned.add(plain(project.git.commonDirectory));
       if (!owned.has(common)) continue;
+      matched.add(project.id);
       matches.push({
         account: id as GitAccountId,
         project: project.id,
@@ -59,11 +77,15 @@ export async function accountForFolder(
     if (first === undefined) continue;
     for (const extra of project.extraRepos ?? []) {
       if (plain(extra.commonDirectory) !== common && plain(join(extra.path, '.git')) !== common) continue;
+      matched.add(project.id);
       matches.push({ account: first as GitAccountId, project: project.id, available: exists(first) });
     }
   }
-  const first = matches[0];
-  if (first === undefined || matches.some(match => match.project !== first.project || match.account !== first.account))
+  // A real holder beats a scan listing, and a holder that names no account leaves the folder with none.
+  if ([...holders].some(holder => !matched.has(holder))) return undefined;
+  const standing = holders.size === 0 ? matches : matches.filter(match => holders.has(match.project));
+  const first = standing[0];
+  if (first === undefined || standing.some(match => match.project !== first.project || match.account !== first.account))
     return undefined;
   return first;
 }

@@ -1,7 +1,7 @@
 import { definePlugin, panel, renderer, route, settingsTab, verb } from '@ferretry/kernel/manifest';
 import { cap } from '@ferretry/core-gate/contract';
 import { FerretsPort, LaunchParts } from '@ferretry/core-ferrets/contract';
-import { CatalogItems } from '@ferretry/plugin-catalogs/contract';
+import { RegistryItems } from '@ferretry/plugin-registry/contract';
 import { ConversationPort, ReferenceCatalog } from '@ferretry/plugin-conversation/contract';
 import { ProjectsPort } from '@ferretry/plugin-projects/contract';
 import { PROFILE_COMPONENTS_KEY, ProfileSkillsSource, RuntimesPort } from '@ferretry/plugin-runtimes/contract';
@@ -142,8 +142,8 @@ export default definePlugin({
       { hook: ReferenceCatalog, key: '/' },
       { hook: ReferenceCatalog, key: '$' },
       { hook: ProfileSkillsSource, key: PROFILE_COMPONENTS_KEY },
-      // Catalogs shares this plugin's skills and installs a catalog's skills through it (the kind it owns).
-      { hook: CatalogItems, key: 'skill' },
+      // Registry shares this plugin's skills and installs a catalog's skills through it (the kind it owns).
+      { hook: RegistryItems, key: 'skill' },
     ],
   },
 

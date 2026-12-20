@@ -5,6 +5,7 @@ import type { ApiRequest, ApiResponse, RouteParameters } from './http.ts';
 import type { FerretId } from './ids.ts';
 import type { Cancel } from './ports.ts';
 import type { CallStanding, MemberRouteDescriptor, MemberStanding, ScopedRoute } from './route.ts';
+import type { HostLinkAdmitter } from './host-link.ts';
 import type { RootWriteJudgement } from './root-write.ts';
 export type { RootWriteJudgement, WritePinPermission } from './root-write.ts';
 
@@ -424,6 +425,21 @@ export interface SecretResolver {
 
 export const SecretResolverPort = defineBoundPort<SecretResolver>('secret-resolver', 'vault');
 
+/** Who may link a Tail host from another machine, and what its hello is answered with (FT-7b): the kernel builds the link's bus from it. */
+export const HostLinkPort = defineBoundPort<HostLinkAdmitter>('host-link', 'gate');
+export type {
+  HostLinkAdmission,
+  HostLinkAdmitter,
+  HostLinkHello,
+  HostLinkOptions,
+  LinkRelayAdvertised,
+  LinkRelayDirectory,
+  LinkRelayDirectoryFactory,
+  LinkOfferedFolder,
+  LinkHostLogin,
+  LinkHostOffer,
+} from './host-link.ts';
+
 /**
  * Kernel-bound ports no half may hold, not even through `needs` or `uses`: the kernel binds them into its own
  * adapters only (the ChildEnvironment opener into the spawn adapter, lead decision 8). A manifest that asks for one
@@ -433,6 +449,7 @@ export const KERNEL_ONLY_PORTS: readonly string[] = Object.freeze([ChildEnvironm
 
 export const KERNEL_BOUND_PORTS = [
   AdmissionPort,
+  HostLinkPort,
   OutputGuardPort,
   InputHoldsPort,
   RedactionPort,

@@ -39,6 +39,7 @@ const ObservationSchema = z.strictObject({
     .max(64)
     .regex(/^[^\p{Cc}\p{Cf}]*$/u)
     .optional(),
+  shown: z.boolean().optional(),
 });
 
 const FieldsSchema = z.strictObject({ username: z.string().optional(), password: z.string().optional() });
@@ -150,6 +151,7 @@ export class AccountsSavedLogins implements SavedLoginsProvider {
       ...(observation.secondFactor === undefined ? {} : { secondFactor: observation.secondFactor }),
       ...(observation.tapped === undefined ? {} : { tapped: observation.tapped }),
       ...(observation.by === undefined ? {} : { by: observation.by }),
+      ...(observation.shown === undefined ? {} : { shown: observation.shown }),
     });
   }
 

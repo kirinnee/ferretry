@@ -10,7 +10,15 @@ export {
   type LinkDispatchOptions,
   type LinkEnd,
 } from './lib/daemon-end.ts';
-export { Forwarder, FORWARD_HELD_FRAMES, prefixed, rewrite, splitId, type ForwardTransport } from './lib/forward.ts';
+export {
+  Forwarder,
+  FORWARD_HELD_FRAMES,
+  prefixed,
+  rewrite,
+  splitId,
+  type ForwardScope,
+  type ForwardTransport,
+} from './lib/forward.ts';
 export {
   DEFAULT_LINK_BACKOFF,
   HostLink,
@@ -31,3 +39,14 @@ export {
 } from '../session/client/lib/client.ts';
 export { HostKeyFile, HostKeyUnusable } from './adapters/host-key-file.ts';
 export { redeemHostCode, type HostKeyPair, type RedeemClient, type Redeemed } from './lib/redeem.ts';
+export { hostLinksAtBoot } from './lib/boot.ts';
+export { realTailsLinkPorts } from './adapters/tails-link-real.ts';
+export { runTailsLink, type TailsLinkPorts } from './lib/tails-link.ts';
+export {
+  createHostLinks,
+  linkedKind,
+  linkWelcome,
+  LINK_HOST_METHODS,
+  type HostLinks,
+  type HostLinksOptions,
+} from './lib/link-bus.ts';

@@ -12,7 +12,7 @@
  *
  * Compared fields are today's descriptor, field for field: `minimum`, `caller`, `ferretDoor` (presence),
  * `privilegedOnly`, `unlockExempt`, `capability` (name, axis, narrowing), `consultsGrants`, `wardenRemedy`,
- * `noStore`, `compress`, `precedence`, `available` (presence), and for member routes `member` and `catalog`. An agent
+ * `noStore`, `compress`, `precedence`, `available` (presence), and for member routes `member` and `registry`. An agent
  * tool is compared by presence only: today it is an MCP wrapper in `fy` with no descriptor of its own. The new
  * `audit` and `guard` fields have no counterpart today and are not compared. A field today's extractor could not
  * resolve (`unresolved:…`) is not compared and is counted in the output.
@@ -67,8 +67,8 @@ const MINIMUM_RANK: Readonly<Record<string, number>> = { none: 0, authenticated:
 
 /**
  * A difference that can only REFUSE more callers than today: minimum rank up, caller any → person, a capability
- * added, `noStore` or `privilegedOnly` added, a `catalog` resolver added (it names where the handler already read the
- * catalog from). `consultsGrants` added is NOT one: it hands the handler a grant standing it can act on, and a handler that
+ * added, `noStore` or `privilegedOnly` added, a `registry` resolver added (it names where the handler already read the
+ * registry from). `consultsGrants` added is NOT one: it hands the handler a grant standing it can act on, and a handler that
  * fails closed without one can succeed with it, so it is judged only through `RESTORED_ACTS`. Anything else is not
  * a tightening, so a record can never bless a loosening.
  */
@@ -84,7 +84,7 @@ export function isTightening(diff: FieldDiff, was: DescriptorRow, now: Descripto
     case 'capability':
     case 'noStore':
     case 'privilegedOnly':
-    case 'catalog':
+    case 'registry':
       return diff.before === '∅' && diff.after !== '∅';
     default:
       return false;

@@ -67,6 +67,15 @@ const APPROVE_PREVIEW = 'POST /v1/ferrets/:ferretId/mcp/servers/approve/preview'
 const APPROVE = 'POST /v1/ferrets/:ferretId/mcp/servers/approve';
 const DIGEST = 'a'.repeat(64);
 
+it('a chat Review link focuses and opens only the server it names', async () => {
+  const client = scriptedClient({ [SERVERS]: MCP, 'GET /v1/runtimes': RUNTIMES });
+  mounted = await mountSettled(
+    <McpServersPanel client={client} ferretId="ferret-a" focusServer="notion" now={() => NOW} />,
+  );
+  expect(rows(mounted.container, 'data-context-mcp')).toEqual(['notion']);
+  expect(mounted.container.querySelector('[data-mcp-screens]')).not.toBeNull();
+});
+
 describe('DOM tests — approving a project server', () => {
   const preview = {
     name: 'lint',
@@ -250,6 +259,20 @@ describe('DOM tests — approving a project server', () => {
     await click(open.root, '[data-mcp-approve="lint"]');
     expect(text(open.root, '[data-mcp-trust-place-only]')).toContain('asks again on another branch');
     expect(rows(open.root, 'data-mcp-trust-scope')).toEqual(['branch', 'repo', 'org']);
+  });
+
+  it('says a program that rides is started in an empty folder and does not see the checkout, covered or not', async () => {
+    const { root } = await panel(
+      { [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, covered: 'repo', neutral: true } } },
+      [],
+    );
+    await click(root, '[data-mcp-approve="lint"]');
+    expect(text(root, '[data-mcp-trust-neutral]')).toContain('empty folder Ferretry keeps');
+    expect(root.querySelector('[data-mcp-trust-place-only]')).toBeNull();
+
+    const open = await panel({ [APPROVE_PREVIEW]: { ...preview, trust: { ...preview.trust, neutral: true } } }, []);
+    await click(open.root, '[data-mcp-approve="lint"]');
+    expect(text(open.root, '[data-mcp-trust-neutral]')).toContain('does not see your project’s files');
   });
 
   it('an organization the owner still has to confirm says nothing runs yet, until it is dismissed', async () => {
@@ -597,7 +620,7 @@ describe('DOM tests — the panel after a sign-in lands', () => {
 
 describe('DOM tests — the slots the panel offers', () => {
   const placed = (id: string) => ({
-    plugin: 'catalogs',
+    plugin: 'registry',
     id,
     view: (props: Record<string, unknown>) => <i data-test-slot={id} data-test-props={JSON.stringify(props)} />,
   });

@@ -12,11 +12,12 @@ import { CODEX_FACTS } from '../../daemon/lib/facts.ts';
 import { codexHarness } from '../../daemon/adapters/codex-harness.ts';
 import { realClock } from '../support/ports.ts';
 import { codexCompactPrompt, tomlString, tomlTables } from '../../daemon/lib/index.ts';
-import { CODEX_LAUNCH_SETTINGS, CODEX_SETTINGS } from '../../contract/index.ts';
+import { CODEX_LAUNCH_SETTINGS, CODEX_SETTINGS, CodexLaunchSettingsRecordSchema } from '../../contract/index.ts';
 import { CODEX_QUESTIONS_FEATURE, CODEX_QUESTIONS_OFF, codexFixedArguments } from '../../daemon/lib/fixed-layer.ts';
 import { selectEverything } from '../support/selected.ts';
 import { fastLaunchVerified } from '../../daemon/lib/fast-mode.ts';
 import type { RuntimeModelChoice } from '../../daemon/lib/models.ts';
+import { CODEX_SIGNAL_HOOKS } from '../../daemon/lib/signal-hook.ts';
 
 const choice = (value: string, extra: Partial<RuntimeModelChoice> = {}): RuntimeModelChoice => ({
   value,
@@ -97,6 +98,11 @@ const harnessOver = (
   fyCommand?: string,
   /** The channel the runtime resolves to now (absent: the harness is not told one, as before the protocol existed). */
   channel?: (runtime: string | undefined) => Promise<'typed' | 'protocol'>,
+  /** Native signal hooks require a known compatible binary; discovery failures do not prevent a launch. */
+  version: NonNullable<Parameters<typeof codexHarness>[0]['probe']>['version'] = async () => ({
+    state: 'ok',
+    version: '0.145.0',
+  }),
 ) => {
   const { written, privateDirectories, roots } = fakeRoots();
   /** The launch-settings records the launches wrote, in order. */
@@ -130,7 +136,11 @@ const harnessOver = (
     fastVerified: async model => fastLaunchVerified(model, held ?? undefined),
     locate: async () => location,
     probe: {
-      version: async () => ({ state: 'ok', version: '0.145.0' }),
+      version,
+      launchVersion: async path => {
+        const answer = await version(path);
+        return answer.state === 'ok' ? answer.version : undefined;
+      },
       startup: async () => ({ ok: true }),
     },
     update: {
@@ -563,8 +573,15 @@ describe('the Codex harness', () => {
       it(`a ${call} records the same launch settings whatever the mode, so no ferret reads as outdated for it`, async () => {
         const interactive = await launch('interactive');
         const auto = await launch('auto');
-        should(interactive.records).eql(auto.records);
         should(interactive.records.length).equal(1);
+        should(auto.records.length).equal(1);
+        const { launchId: interactiveId, ...interactiveSettings } = CodexLaunchSettingsRecordSchema.parse(
+          interactive.records[0],
+        );
+        const { launchId: autoId, ...autoSettings } = CodexLaunchSettingsRecordSchema.parse(auto.records[0]);
+        should(interactiveSettings).eql(autoSettings);
+        should(typeof interactiveId).equal('string');
+        should(interactiveId).not.equal(autoId);
       });
     }
 
@@ -713,6 +730,117 @@ describe('the Codex harness: the channel a launch runs on', () => {
   ] as const;
 
   for (const [name, launch] of launches) {
+    it(`a typed ${name} carries native signal hooks only in its launch overlay`, async () => {
+      const world = harnessOver(LOCATED, 'auto', undefined, undefined, undefined, undefined, undefined, async () => ({
+        state: 'ok',
+        version: '0.170.0',
+      }));
+      const run = fakeRunner();
+      await world.harness.prepareHome(specOf());
+      await launch(world.harness, run.runner);
+      const command = run.seen[0]?.spec.command ?? [];
+      const overlays = command.filter(word => word.startsWith('hooks='));
+      should(overlays).have.length(1);
+      should(Bun.TOML.parse(overlays[0] ?? '')).eql({ hooks: CODEX_SIGNAL_HOOKS });
+      should([...world.written.values()].some(text => text.includes('hook-event'))).be.false();
+    });
+
+    for (const channel of ['typed', 'protocol'] as const) {
+      it(`a ${channel} ${name} keeps file-only hook commands out of argv and combines only session hooks`, async () => {
+        const own = { hooks: [{ type: 'command', command: 'printf owner' }] };
+        const canary = 'printf file-only-command-never-in-argv';
+        const fileOnly = { hooks: [{ type: 'command', command: canary }] };
+        const items = new Map([
+          [
+            'owner',
+            {
+              // On an event the session flag does not name too: there nothing of the flag's could mask a copy of the file's
+              settings: { hooks: { Stop: [fileOnly], SessionStart: [fileOnly] } },
+              flags: ['-c', 'hooks.Stop=[{hooks=[{type="command",command="printf owner"}]}]'],
+            },
+          ],
+        ]);
+        const world = harnessOver(
+          LOCATED,
+          'auto',
+          undefined,
+          items,
+          undefined,
+          undefined,
+          async () => channel,
+          async () => ({
+            state: 'ok',
+            version: '0.170.0',
+          }),
+        );
+        const run = fakeRunner();
+        await world.harness.prepareHome(specOf());
+        await launch(world.harness, run.runner);
+        const command = run.seen[0]?.spec.command ?? [];
+        should(command.join(' ')).not.containEql(canary);
+        should([...world.written.values()].some(text => text.includes(canary))).be.true();
+        if (channel === 'typed') {
+          const overlay = command.find(word => word.startsWith('hooks=')) ?? '';
+          should(Bun.TOML.parse(overlay)).eql({
+            hooks: {
+              ...CODEX_SIGNAL_HOOKS,
+              Stop: [own, ...CODEX_SIGNAL_HOOKS.Stop],
+            },
+          });
+        } else should(scriptOf(command)).containEql('hooks=');
+      });
+    }
+
+    it(`a protocol ${name} passes the same native readings to its app-server`, async () => {
+      const world = harnessOver(
+        LOCATED,
+        'auto',
+        undefined,
+        undefined,
+        undefined,
+        undefined,
+        async () => 'protocol',
+        async () => ({ state: 'ok', version: '0.170.0' }),
+      );
+      const run = fakeRunner();
+      await launch(world.harness, run.runner);
+      const script = scriptOf(run.seen[0]?.spec.command ?? []);
+      const server = script.split('\n').find(line => line.includes(' app-server --listen ')) ?? '';
+      should(server).containEql('hooks=');
+      for (const event of Object.keys(CODEX_SIGNAL_HOOKS)) should(server).containEql(event);
+      should(server).not.containEql('trusted_hash');
+    });
+
+    for (const channel of ['typed', 'protocol'] as const) {
+      for (const [reason, version] of [
+        ['older', async () => ({ state: 'ok' as const, version: '0.145.0' })],
+        ['unreadable', async () => ({ state: 'unreadable' as const, reason: 'cannot read version' })],
+        [
+          'failed',
+          async (): Promise<never> => {
+            throw new Error('unreadable');
+          },
+        ],
+      ] as const) {
+        it(`a ${channel} ${name} skips ${reason} hooks and still launches`, async () => {
+          const world = harnessOver(
+            LOCATED,
+            'auto',
+            undefined,
+            undefined,
+            undefined,
+            undefined,
+            async () => channel,
+            version,
+          );
+          const run = fakeRunner();
+          should((await launch(world.harness, run.runner)).ok).be.true();
+          should(run.seen).have.length(1);
+          should(run.seen[0]?.spec.command.join(' ')).not.containEql('hooks=');
+        });
+      }
+    }
+
     it(`a protocol runtime's ${name} merges settings-document roots with add-dir paths`, async () => {
       const items = new Map([
         [

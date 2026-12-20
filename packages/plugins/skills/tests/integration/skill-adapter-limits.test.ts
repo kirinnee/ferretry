@@ -9,11 +9,11 @@ import { mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promis
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { FencedPath, RootHandle } from '@ferretry/kernel/contract';
-import { SkillFolderChanged, SkillFolderRefused } from '@ferretry/plugin-catalogs/contract';
+import { SkillFolderChanged, SkillFolderRefused } from '@ferretry/plugin-registry/contract';
 import { err, ok } from '@ferretry/std';
 import { nodeFs } from '../../../../core/kernel/host/adapters/node-fs.ts';
 import { rootsPortFor } from '../../../../core/kernel/host/roots.ts';
-import { CatalogSkillTree } from '../../daemon/adapters/catalog-skill-tree.ts';
+import { RegistrySkillTree } from '../../daemon/adapters/registry-skill-tree.ts';
 import { InstalledSkillAssets } from '../../daemon/adapters/installed-assets.ts';
 import { ProjectSkillFolders } from '../../daemon/adapters/project-skill-folders.ts';
 import { SKILL_FILE_MAX_BYTES } from '../../daemon/adapters/skill-bounds.ts';
@@ -176,7 +176,7 @@ function handleOver(options: {
 
 const MANIFEST = '/repo/.claude/skills/pdf/SKILL.md';
 const treeOver = (handle: () => RootHandle) =>
-  new CatalogSkillTree({
+  new RegistrySkillTree({
     homes: async () => [],
     home: () => undefined,
     roots: async () => ['/repo'],

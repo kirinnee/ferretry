@@ -25,6 +25,9 @@ on:
       - 'packages/cli/package.json'
       - 'packages/core/kernel/package.json'
   pull_request:
+    # Tree trains (owner, 2026-12-20): a pull request INTO a train or tree branch is one node of a merge tree; its
+    # owner proves it on the test servers, and only the root (a train branch into the base) runs CI here.
+    branches-ignore: ['train/**', 'tree/**']
     # `edited` fires for a title, body AND base change; only a changed base (`changes.base`) is acted on, because the
     # scope below is decided from the base ref and a retarget (to main: FULL) must supersede the old base's run. Every
     # other edit skips every job (the unrelated-label shape: its own run-id group, nothing cancelled).
@@ -167,11 +170,11 @@ jobs:
         run: ./scripts/ci/scope-fetch.sh
       - name: Run the quick set
         env:
-          # SIX parts on the 8x16 (six unit groups + scripts, longest first; scripts and anything past six start as the
-          # first groups end). Measured: six and four at a time ran the kernel-heavy groups equally fast (252-283 s), so
+          # FOUR parts on the 8x16 (was six: on 2026-12-20 the everything-else group was OOM-killed, exit 137, with six at
+          # once; measured, six and four at a time ran the kernel-heavy groups equally fast (252-283 s), so four costs no time;
           # the CPU is not oversubscribed; the board watcher-stall budget miss seen in both was heap state, not cores
           # (see config/test-groups.json's board placement in docs/standards/ci-cd).
-          FY_CI_QUICK_PARALLEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.quick_shape == '4x8') && '3' || '6' }}
+          FY_CI_QUICK_PARALLEL: ${{ (github.event_name == 'workflow_dispatch' && inputs.quick_shape == '4x8') && '3' || '4' }}
           # The tsc cache is the Static Checks job's (typecheck runs there); quick.sh still empties a local one on main.
           FY_CI_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           FY_CI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}
@@ -249,7 +252,8 @@ jobs:
       - name: Run the static parts
         env:
           FY_CI_QUICK_PARALLEL: '3'
-          FY_CI_GATE_PARALLEL: '4'
+          # Two gates at once: with four, typecheck's tsc was OOM-killed on this 8x16 three times on train 12 (Dec 20).
+          FY_CI_GATE_PARALLEL: '2'
           # quick.sh derives FY_TSC_CACHE_DIR from $HOME, the directory mounted above, and on main empties it first.
           FY_CI_MAIN: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && '1' || '' }}
           FY_CI_CACHE_HIT: ${{ steps.cache.outputs.cache-hit }}

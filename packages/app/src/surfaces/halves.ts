@@ -1,61 +1,18 @@
-import type {
-  AppHalf,
-  Manifest,
-  PanelProps,
-  RendererProps,
-  ScreenProps,
-  SettingsProps,
-} from '@ferretry/kernel/manifest';
-import type { ReactNode } from 'react';
 import type { ClientOrigin, ShellPluginClient } from '../client/daemon-client.ts';
 import type { Standing } from '../client/inventory.ts';
+import { buildClientHalf, type BuiltHalf } from '../plugin-kit/index.ts';
 import type { SurfaceEntry } from './registry.ts';
+
+export type { BuiltHalf, View } from '../plugin-kit/index.ts';
 
 /**
  * BUILDING THE APP HALVES (§3.3, §5.1). A half's `build` receives the client it talks through, and a client is
  * per daemon (§9.6), so a half is built once per (daemon, package), lazily, the first time one of its views is
  * drawn for that daemon — after the bootstrap read, so no plugin code starts before it (§9.6).
  *
- * The leaf keeps `AppComponent` framework-neutral (lead decision, spine.md §11); the shell narrows it to React here,
- * at the one place halves enter the app.
+ * The leaf keeps `AppComponent` framework-neutral (lead decision, spine.md §11); the shared client kit narrows it to
+ * React for both hosts. This cache owns only the per-daemon lifetime.
  */
-
-/** A plugin view, narrowed to React. */
-export type View<Props> = (props: Props) => ReactNode;
-
-export type BuiltHalf =
-  | { readonly kind: 'skeleton' }
-  /** `build` threw: the plugin's views show one line; every other plugin keeps working. */
-  | { readonly kind: 'failed'; readonly reason: string }
-  | {
-      readonly kind: 'built';
-      readonly screens: Readonly<Record<string, View<ScreenProps>>>;
-      readonly panels: Readonly<Record<string, View<PanelProps>>>;
-      readonly settings: Readonly<Record<string, View<SettingsProps>>>;
-      readonly renderers: Readonly<Record<string, View<RendererProps>>>;
-    };
-
-const NONE: BuiltHalf = Object.freeze({ kind: 'skeleton' });
-
-function buildHalf(entry: SurfaceEntry, client: ShellPluginClient): BuiltHalf {
-  const half = entry.app;
-  if (half === undefined || half.skeleton === true || half.build === undefined) return NONE;
-  let built: AppHalf<Manifest>;
-  try {
-    built = half.build({ manifest: entry.manifest, client }) as AppHalf<Manifest>;
-  } catch (error) {
-    return { kind: 'failed', reason: error instanceof Error ? error.message : String(error) };
-  }
-  const narrow = <P>(section: unknown): Readonly<Record<string, View<P>>> =>
-    (section ?? {}) as Readonly<Record<string, View<P>>>;
-  return {
-    kind: 'built',
-    screens: narrow<ScreenProps>(built.screens),
-    panels: narrow<PanelProps>(built.panels),
-    settings: narrow<SettingsProps>(built.settings),
-    renderers: narrow<RendererProps>(built.renderers),
-  };
-}
 
 /**
  * THE ONE CLIENT CACHE (shell contract S2), and the halves built over it. Clients are keyed by (daemon, package,
@@ -113,7 +70,7 @@ export class HalfCache {
     if (cached !== undefined) return cached;
     const client = this.client(daemon, packageId);
     if (client === undefined) return undefined;
-    const built = buildHalf(entry, client);
+    const built = buildClientHalf(entry.app, entry.manifest, client);
     halves.set(packageId, built);
     return built;
   }

@@ -102,6 +102,7 @@ async function world(yaml: string | undefined) {
 
   const warnings: string[] = [];
   const kernel = {
+    lifecycle: { signal: new AbortController().signal, onStop: () => undefined },
     roots: spied,
     jobs: { add: () => undefined, kick: () => undefined },
     log: { warn: (message: string) => void warnings.push(message), info: () => undefined, error: () => undefined },

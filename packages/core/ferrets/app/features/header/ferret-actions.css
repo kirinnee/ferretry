@@ -371,11 +371,11 @@
   color: var(--syn-deletion, var(--err));
 }
 
-/* The toast an Actions form leaves behind: centred above the composer, clear of a phone's home bar. */
+/* The toast an Actions form leaves behind: centred above the composer, clear of a phone's home bar. It is drawn in `document.body` (a `Floating` portal), outside the shell's frame, so what lifts it is read from the DOCUMENT: with the phone's Bottom bar the bar publishes its own height as `--bottom-nav-h` on the root (it already pays the home inset), and the toast rises by it, clearing the bar and a bar of keys above it (the terminal's), never covering a key. With no Bottom bar nothing is published and the home inset is what lifts it. */
 .fy-action-toast {
   position: fixed;
   z-index: 40;
-  bottom: calc(96px + var(--safe-bottom));
+  bottom: calc(96px + var(--bottom-nav-h, var(--safe-bottom)));
   left: 50%;
   display: flex;
   align-items: center;
@@ -528,18 +528,13 @@
   text-transform: var(--display-transform, none);
   white-space: nowrap;
 }
-/* A phone's toolbar gives the name only what the status and Actions leave (the shell lets the name panel shrink), about 100px
-   at 390px: one line cut a 4-5 word title to "Give Me …". The title wraps to two lines in a smaller type that fits the bar's
-   height, and ellipsizes only after the second. */
+/* A phone's toolbar gives the name only what the status and Options leave (the shell lets the name panel shrink): the title stays
+   on ONE line in the small type and ends in an ellipsis (owner, 19 Dec: the chat's top bar is one slim row, the full title is
+   in the tooltip and the header's Info). */
 @media (max-width: 767.98px) {
   .fy-ferret-name__title {
-    display: -webkit-box;
-    -webkit-box-orient: vertical;
-    -webkit-line-clamp: 2;
     font-size: var(--text-sm);
     line-height: 1.15;
-    overflow-wrap: anywhere;
-    white-space: normal;
   }
 }
 .fy-ferret-status {

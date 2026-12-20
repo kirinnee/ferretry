@@ -284,8 +284,8 @@ and reads it, so the daemon and the browser cannot hold different opinions about
 readers require `url`/`code`/`fp`, ignore an unrecognised field name — a stray `relay=` included, which
 is therefore never honoured — and refuse a duplicated one.
 
-Two names are refused rather than ignored: `share`, which only a catalog share link carries, and `k`, which only a
-catalog download link (`/get#v1;b=…;k=…;fp=…`, [catalogs.md](catalogs.md) § Links) carries. A fragment holding a pairing
+Two names are refused rather than ignored: `share`, which only a registry share link carries, and `k`, which only a
+catalog download link (`/get#v1;b=…;k=…;fp=…`, [registry.md](registry.md) § Links) carries. A fragment holding a pairing
 code and either is read by no reader, and a download link is routed by its `/get` path, so it is never handed to this one.
 
 **A relayed first pairing needs nothing in the link when both ends resolve the same directory
@@ -298,7 +298,7 @@ redemption** and is never stored — what a device navigates by afterwards is th
 `carriers`, and the browser refuses a relayed pairing whose published set does not name the rendezvous
 the exchange crossed.
 
-**A catalog share link follows the same rule** ([catalogs.md](catalogs.md) "A link works on the carriers
+**A registry share link follows the same rule** ([registry.md](registry.md) "A link works on the carriers
 pairing uses"). The daemon's share gate is fed the same `discoverableRelayUrl`, so a loopback-bound machine
 on the hosted relay mints a share link exactly when it would draw a pairing QR, the link carries the same
 loopback `url` and `fp` and names no rendezvous, and the join is the sealed `join` record on whichever
@@ -497,11 +497,11 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
 - **Never show it to an agent.** What decides is the daemon's own record, in its own memory, **outside any page**:
   a pairing code is **live** from the instant `mint` runs — before its answer can leave — until it is redeemed, revoked,
   replaced, past its two minutes (with no one asking) or out of direct guesses (a spent relay budget alone does not end
-  it), and Catalogs keeps the same record for a **share invite** (its link and QR let a browser join without an existing
+  it), and Registry keeps the same record for a **share invite** (its link and QR let a browser join without an existing
   member passkey, so it is a credential too: live from the mint until it is ended, used up or expired, and read back from
   disk at start; an ending closes the interval only once its write has **committed**, because a write that is pending or fails
   puts the share back to joinable, so the interval stays open through it and until the share's own deadline). Each is a `LiveWindowLedger` (`@ferretry/std/live-window`) that remembers every interval, offered through
-  a Browsers-facing contract port (`PairingWindowPort` from Access, `ShareWindowPort` from Catalogs) that answers only
+  a Browsers-facing contract port (`PairingWindowPort` from Access, `ShareWindowPort` from Registry) that answers only
   **yes or no** to "was a credential live at any instant since T" — never a code, an id or a boundary. A ledger that
   overflows its history, or a catalogs list not yet read, answers yes for what it can no longer prove; a provider that is
   missing, throws or cannot say counts as live.
@@ -569,15 +569,15 @@ Whatever draws a QR of a pairing link is handling a credential for somebody's ma
   released **after** the code's nodes are gone (the hook defers its removal past the commit; React runs a deleted component's
   cleanup before removing its host nodes).
   A mint's response is never shown either: `POST /v1/pair/code` is a person's route, Access has no agent tool, and
-  `browser_network` prints `(body not shown: a pairing code)` for that address, and for `/v1/catalog-shares` and what is under
+  `browser_network` prints `(body not shown: a pairing code)` for that address, and for `/v1/registry-shares` and what is under
   it (a share mint's answer carries the invite's code, link and QR text), on any page, live or not.
   Declared GAPs: the window cannot know a code that was minted by ANOTHER machine and pasted or scanned here (the pair screen
   holding a pasted link): for that the arriving fragment's taint and the app's own marker are all there is, and a page script
   can forge the marker only to lose its own reads, but it can also delete it; a window opened before the worker began watching
-  it has only what its frame tree said then; Catalogs' join screen holding a pasted invite link is covered the same way
+  it has only what its frame tree said then; Registry' join screen holding a pasted invite link is covered the same way
   (the fragment taint and `/join`'s own screen) and has no marker of its own; the share sheet itself sets no marker, so for it
   the ledger is the whole protection; the history of an overflowed target (more than 64 distinct origins) counts as having
-  touched the app; a switched-off Catalogs plugin makes every app-origin read refuse while it is off (an absent provider is
+  touched the app; a switched-off Registry plugin makes every app-origin read refuse while it is off (an absent provider is
   unknown, and unknown is live); the text of a JavaScript dialog an app page has open (`browser_dialog`: the page is frozen
   while it is open, so nothing can be asked of it first); and a marker inside a shadow root or a cross-site frame is not searched for.
 
@@ -672,15 +672,55 @@ A **Tail host** on another machine is paired with the same two-minute, single-us
 a code that, when redeemed, registers the redeemer's key as a **linked host** with Gate instead of adding a device. Minting needs
 what `full` needs: the machine, or a device that holds every capability (with its passkey step-up).
 
-1. **Mint.** `fy pair --host` prints a link and a code. The link carries this daemon's address, the code and its fingerprint (as the QR does), so
-   the host can find and PIN the daemon; there is no QR, because nobody can point a camera at a server.
-2. **Redeem.** On the other machine the host generates an Ed25519 key, then sends the ordinary `pair` record (§14) with its PUBLIC half. The
+1. **Mint.** `fy pair --host` prints a command and a code to paste on the other machine. The command carries the code and the
+   daemon's fingerprint, so the host can PIN the daemon; there is no QR, because nobody can point a camera at a server. How the
+   host finds the daemon:
+   - `--url` is printed only when the daemon publishes an address another machine may dial (a loopback one would dial the host
+     itself).
+   - On the hosted relay nothing more is printed: the host reads the same directory the daemon read.
+   - On a relay the owner wrote into this daemon's carriers, `--relay <address>` is printed, only when no hosted relay
+     address came with the code. A relay on the daemon's own loopback is of use to a host on that same machine only.
+   - With none of the three, the command says so in one sentence, shows no code and exits with a failure.
+     A tunnel or a port forward to this daemon is not a supported way: neither has been tried.
+2. **Redeem.** On the other machine that command (`fyd tails link <code> --fingerprint …`) makes the host generate an Ed25519 key, then
+   tries the daemon's address and then the relay (relay-protocol §18), proves the daemon holds the fingerprint, and sends the
+   ordinary `pair` record (§14) with its PUBLIC half. A new code is a new pairing: only the flags typed with it count, and they
+   replace what an earlier pairing kept. The
    daemon keeps only that half and answers a host id. A reserved name, a key already paired, too many hosts (16) or a failed save are the
-   same refusal a wrong code gets.
+   same refusal a wrong code gets. A host name longer than 64 characters (a pairing name may be 100) is refused **before** the code is
+   spent, so a corrected name still redeems it. A host never names this machine: a `machineName` sent beside a host code is ignored.
+   Every other enrolled device is told, as for a new device: "A new host was linked", with where to revoke it.
 3. **Link.** The host opens a `link` session (relay-protocol §18) as that id. A hello from a host on another build is refused with a
    sentence that tells the owner to update that machine; there is one build, never a negotiation.
 4. **Revoke.** Settings › Devices › Linked hosts, or `DELETE /v1/hosts/:id`. The host is removed and **every open link of it ends at once**
-   (`4403`); it cannot renew a lease it no longer holds.
+   (`4406`, relay-protocol §18); it cannot renew a lease it no longer holds. A linked machine that hears `4406` twice, ten
+   minutes apart, stops the ferrets it runs for this daemon; a daemon where linking is only switched off says `4403`, and
+   stops nothing.
+
+### What the linked machine allows
+
+Nothing is allowed on a linked machine until its owner types it **there**:
+
+- `fyd tails allow <folder> --harness claude-code [--auto] [--name <name>]`: a ferret may be started in that folder. `--auto`
+  also allows unattended ferrets. The folder's real path is kept; it is refused inside the Ferretry home or a harness home,
+  **and as a parent of one** (so not `~` and not `/`). Allowing the same folder again replaces what was allowed for it.
+- `fyd tails deny <folder or name> [--stop]` takes it back; `--stop` also has this machine stop the ferrets running in
+  that folder (within a second, or when its link process next starts). `fyd tails allowed` shows the list and the logins.
+
+A folder is remembered by its path **and** which folder that was (device, inode, birth time). One that was moved, deleted
+and made again, or replaced is refused until it is allowed again. A filesystem with no birth time may give a new folder the
+old one's inode; that case is not caught.
+
+The list is `allow.json`, `0600` beside the host key, and it is given to **one daemon**: `allow` needs a pairing first, and
+after pairing with another daemon the old list allows nothing, and a link still running to the earlier daemon ends itself
+the next time it is asked what is offered. Two commands at once take turns. No bus method writes it, and a file anybody else could have written
+allows nothing. The daemon can ask what is offered (`tails.offer`): folder **names** and login **names** (with whether they
+look signed in), never a path or a credential.
+
+**What this does not protect.** An allowed folder is where an agent starts, not a sandbox: a ferret there can do what the
+host's user can, including editing `allow.json`. A separate OS user for the host is the boundary. Starting ferrets on a
+linked machine is not built yet: the linked machine answers `tails.start` and `tails.stop`, but it has nothing to run a
+ferret with (`not-available`), and nothing on the daemon asks it, or `tails.offer`.
 
 The Tail host on **this** machine is paired by the admin token over the local listener (`POST /v1/hosts/local`, decided only by
 `arrivedOnHost`: how the call arrived, never a peer address or a header). The same key answers the host already paired.

@@ -72,6 +72,7 @@ import {
 import { lazyBoardDb } from './adapters/store/lazy-db.ts';
 import { SqliteTaskStore } from './adapters/store/sqlite-task-store.ts';
 import { TaskSearch } from './adapters/store/task-search.ts';
+import { WaitingTasks } from './adapters/store/waiting-tasks.ts';
 import { CountsReader, FindReader } from './find/index.ts';
 import { KernelSweepMemory } from './adapters/store/sweep-memory.ts';
 import {
@@ -126,6 +127,7 @@ import {
   InferredLaneProposer,
   KeyedSerial,
   LaneSetService,
+  SCRATCH_ROOTS,
   ProjectAdoption,
   expandProjectRoots,
   LANE_PROPOSAL_SOURCE,
@@ -176,6 +178,14 @@ export interface BoardWorld {
   /** Stops the search index job's retry timer and waits for the job in flight, on shutdown. */
   readonly closeSearchIndex: () => Promise<void>;
   readonly lanes: LaneSetService;
+  /** Asks' link from an ask to its task, and what a ferret's project is resolved from: what the project-needs read shares. */
+  readonly askLinks: TaskAskLinks;
+  readonly waiting: WaitingTasks;
+  readonly laneFacts: {
+    readonly ferrets: FerretsProjectFacts;
+    readonly registry: UsedProjects;
+    readonly probe: GitRepositoryProbe;
+  };
   readonly switches: BoardSwitchService;
   readonly gates: GateItems;
   readonly obligations: TaskObligations;
@@ -263,7 +273,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
   const probe = new GitRepositoryProbe(kernel.spawn);
   const gitFacts = new GitProjectFacts(kernel.spawn, probe);
   const registry = new UsedProjects(needs.projects);
-  const ferretProjects = new FerretProjects(facts, registry, probe, ['/tmp', '/var/tmp', '/private/tmp']);
+  const ferretProjects = new FerretProjects(facts, registry, probe, SCRATCH_ROOTS);
   // An archived project's board is read-only (Projects, "Archived"): the project record says so. The board, Work, the switch and the refiler all ask it.
   const archived: ArchivedBoards = async projectId => {
     const found = await needs.projects()?.find(projectId as unknown as ProjectId);
@@ -314,7 +324,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       return {
         projectRoots: expandProjectRoots(roots, '/'),
         home: '/',
-        scratchRoots: ['/tmp', '/var/tmp', '/private/tmp'],
+        scratchRoots: SCRATCH_ROOTS,
       };
     },
     serial,
@@ -395,6 +405,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
     moved: needs.moved,
     archived,
     stack: { reconcile: async (id, index) => await stackKeeper?.reconcile(id, index) },
+    schedulerOwns: () => kernel.config.file(defs.config)?.work.dispatch === 'on',
   });
   board = service;
   // Work (E2): triage and stage moves, over the same ports and the board service's own task write.
@@ -588,7 +599,8 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       archived,
       board: {
         snapshot: async scope => await service.snapshot(scope),
-        recordPullRequests: async (id, update, seen) => await service.recordPullRequests(id, update, seen),
+        recordPullRequests: async (...parameters) => await service.recordPullRequests(...parameters),
+        batch: async work => await service.githubBatch(work),
         act: async (id, request, caller) => await service.act(id, request, caller),
       },
       gh: new GhSpawnRunner(kernel.spawn, kernel.clock),
@@ -610,7 +622,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       transcripts: messages,
       version: needs.version,
     },
-    clock: { now: clock.now, random },
+    clock: { now: clock.now, random, yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)) },
     diagnostics,
   });
 
@@ -874,6 +886,9 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       laneSets: async projects => await service.laneSetsFor(projects as readonly BoardProjectId[]),
     }),
     lanes,
+    askLinks,
+    waiting: new WaitingTasks(cardsDb, () => kernel.clock.nowMs()),
+    laneFacts: { ferrets: facts, registry, probe },
     switches,
     gates,
     obligations,

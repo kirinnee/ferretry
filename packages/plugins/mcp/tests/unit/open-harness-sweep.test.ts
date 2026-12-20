@@ -36,10 +36,10 @@ describe('the sessions MCP lists, over the mounted route', () => {
         usage: { current: () => undefined },
         claudeCode: { current: () => undefined },
         conversation: { current: () => undefined },
-        kiro: { current: () => undefined },
         logins: { current: () => undefined },
         projects: { current: () => undefined },
         runtimes: { current: () => undefined },
+        hostMcp: { current: () => undefined },
       },
       hooks: {} as never,
       kernel: {

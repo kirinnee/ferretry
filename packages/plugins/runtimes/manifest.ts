@@ -38,6 +38,7 @@ import {
   RuntimesChanged,
   RuntimesDefaultChanged,
   RuntimesLaunchFailed,
+  RuntimesHostMcpPort,
   RuntimesPort,
 } from './contract/index.ts';
 
@@ -71,7 +72,8 @@ export default definePlugin({
   },
   // Optional (§2.4): the account picker shows each runtime's quota from Usage's feed. Usage off = the picker without quota.
   uses: { usage: UsagePort },
-  provides: { runtimes: RuntimesPort },
+  // `runtimesHostMcp`: the server tables of the host's own two setup files, held by MCP alone (the port names its takers).
+  provides: { runtimes: RuntimesPort, runtimesHostMcp: RuntimesHostMcpPort },
 
   actions: {
     routes: [
