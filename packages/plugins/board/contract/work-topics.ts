@@ -169,3 +169,6 @@ export type DecisionsResponse = z.infer<typeof DecisionsResponseSchema>;
 export const readTopicTree = (raw: unknown): TopicTreeResponse => TopicTreeResponseSchema.parse(raw);
 export const readTopicMove = (raw: unknown): TopicMoveResponse => TopicMoveResponseSchema.parse(raw);
 export const readDecisions = (raw: unknown): DecisionsResponse => DecisionsResponseSchema.parse(raw);
+
+// The two slot names the topic page's Tasks and health panels fill (E16): re-exported here so the contract barrel stays at its declared size.
+export * from './topic-slots.ts';

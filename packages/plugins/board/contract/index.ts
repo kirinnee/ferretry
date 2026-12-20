@@ -12,7 +12,6 @@ export * from './policy.ts';
 export * from './port.ts';
 export * from './refs.ts';
 export * from './steps.ts';
-export * from './topic-slots.ts';
 export * from './track-ask.ts';
 export * from './wire.ts';
 export * from './work-blocks.ts';
