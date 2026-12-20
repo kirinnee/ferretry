@@ -312,6 +312,11 @@ describe('a compaction inside a turn keeps that turn (Codex 0.170/0.174 thread-s
   const rollout = (...between: string[]) =>
     [
       line('event_msg', { type: 'task_started', turn_id: 'turn-before' }),
+      line('response_item', {
+        type: 'message',
+        role: 'assistant',
+        content: [{ type: 'output_text', text: 'ok' }],
+      }),
       line('event_msg', { type: 'task_complete', turn_id: 'turn-before' }),
       line('event_msg', { type: 'task_started', turn_id: 'T' }),
       line('turn_context', { turn_id: 'T', model: 'fake-model' }),

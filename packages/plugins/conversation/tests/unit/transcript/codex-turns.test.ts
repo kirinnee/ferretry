@@ -7,6 +7,7 @@ const started = (turnId?: string) => ({ ...codex, role: 'system', kind: 'turn', 
 const done = (turnId?: string) => ({ ...codex, role: 'system', kind: 'turn', state: 'completed', turnId });
 const aborted = (turnId?: string) => ({ ...codex, role: 'system', kind: 'turn', state: 'aborted', turnId });
 const context = (turnId?: string) => ({ ...codex, role: 'system', kind: 'settings', turnId, settings: { model: 'm' } });
+const checkpoint = () => ({ ...codex, role: 'system', kind: 'settings', checkpoint: true, settings: { model: 'm' } });
 const said = (text = 'x') => ({ ...codex, role: 'assistant', kind: 'message', text });
 const call = (id: string) => ({
   ...codex,
@@ -83,6 +84,25 @@ describe('the turn a Codex record belongs to (codexTurnTags)', () => {
       { turnId: 't1', turnEnded: true },
       { turnId: 't1' },
       { turnId: 't1' },
+    ]);
+  });
+
+  test('a thread-settings checkpoint is no boundary: it keeps the turn in progress and ends nothing', () => {
+    expect(tags([started('t1'), context('t1'), checkpoint(), call('c1')])).toEqual([
+      { turnId: 't1', turnEnded: true },
+      { turnId: 't1' },
+      { turnId: 't1' },
+      { turnId: 't1' },
+    ]);
+  });
+
+  test('a checkpoint before any turn marker names no turn, and a later unproved context still ends the turn', () => {
+    expect(tags([checkpoint(), started('t1'), checkpoint(), context(), call('c1')])).toEqual([
+      {},
+      { turnId: 't1', turnEnded: true },
+      { turnId: 't1', turnEnded: true },
+      {},
+      {},
     ]);
   });
 

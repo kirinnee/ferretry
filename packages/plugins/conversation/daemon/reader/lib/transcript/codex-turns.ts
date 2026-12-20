@@ -6,7 +6,8 @@ import type { TranscriptEvent } from './types.ts';
  * Codex writes no turn id on its calls and messages: it writes a `task_started` and a `turn_context` record that NAME a turn,
  * and everything after them up to the turn's end belongs to it. `turnId` is that carried-forward id; `turnEnded` retains a
  * LATER end or start/context boundary in the same read. A call before that boundary cannot still be proved pending, even
- * when an interrupted turn has no end record or the newer boundary names no turn. The tail view drops the markers themselves.
+ * when an interrupted turn has no end record or the newer boundary names no turn. A thread-settings checkpoint is no boundary at
+ * all: it keeps the turn in progress. The tail view drops the markers themselves.
  */
 export interface CodexTurnTag {
   readonly turnId?: string;
@@ -34,6 +35,11 @@ export function codexTurnTags(events: readonly TranscriptEvent[]): readonly Code
       turns.push(turn);
       ends.push(turn);
       current = undefined;
+    } else if (event.kind === 'settings' && event.checkpoint === true) {
+      // A thread-settings checkpoint (Codex writes one right after the turn's own context while compacting, then keeps sampling
+      // in the same turn) states settings and names no turn: it neither ends nor replaces the turn in progress.
+      turns.push(current);
+      ends.push(undefined);
     } else if (event.kind === 'settings') {
       const previous = current;
       current = event.turnId;
