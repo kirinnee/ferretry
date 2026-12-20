@@ -83,12 +83,13 @@ export class Deliverer {
   /** The turns whose stop word a speaker reading vouches for while the lock is locked (`SpeakerGate.vouchesStop`), each its own: only such a turn's send may be a send-now. */
   readonly vouched = new VouchedTurns();
   private readonly stop: StopNote;
-  private readonly alone: StopAlone;
+  /** The machine's own stop: owed after a bound ({@link StopAlone.arm}), or at once when the caller's vouched stop was seen mid-turn (`now`). */
+  readonly alone: StopAlone;
   readonly interrupts = new WorkInterrupts();
 
   constructor(private readonly host: DeliverHost) {
     this.stop = new StopNote(host.out, host.idle, this.interrupts);
-    this.alone = new StopAlone(host, this.stop);
+    this.alone = new StopAlone(host, this.stop, () => this.noteSoon(0, 0, true));
   }
 
   /** Whether a speaker reading vouches for turn `turn`'s stop while the lock is locked (asked once, when the turn ends, before the lock judges it). */
@@ -200,6 +201,7 @@ export class Deliverer {
 
   /** Turn `turn` was a bare stop over the reply (or `idle`: nothing playing): any stop may cut the AUDIO, only one the lock vouches for (`callers`) stops the WORK ({@link StopNote.stopped}). */
   bareStopped(turn: number, callers: boolean, idle = false, vouched = false): void {
+    if (this.alone.acted(turn)) return; // its stop went when it was seen (`StopAlone.now`)
     this.stop.stopped(turn, callers, this.host.out.said.note() !== undefined, idle, vouched || this.vouched.has(turn));
     if (callers) this.alone.arm(turn); // the page cuts for it, or the machine sends the stop itself
   }
@@ -207,7 +209,7 @@ export class Deliverer {
   /** The person cut the reply and a note waits: `voiced` is the spoken turn whose words cut it (none for a tap or a mute). */
   cut(ms: number, voiced: number | undefined): void {
     this.stop.cut(voiced);
-    this.noteSoon(ms);
+    this.noteSoon(ms, 0, voiced !== undefined && this.alone.acted(voiced)); // a cut naming a stop already seen carries it at once
   }
 
   /** A turn ended unsent: a dropped one says why (a code, never a word, so a lost "Stop." is diagnosable); a waiting note may go. */
@@ -225,14 +227,14 @@ export class Deliverer {
    * Once nobody is speaking (at once after a turn with no words: the pause has passed), a waiting note goes to the ferret on its own, under one send id for this cut-in. A refusal is tried
    * again under the SAME id, later each time, while the stream is open.
    */
-  noteSoon(ms: number, attempt = 0): void {
+  noteSoon(ms: number, attempt = 0, early = false): void {
     const { host } = this;
     if (host.out.said.note() === undefined) return;
     host.parts.clock.after(milliseconds(ms), () => {
       const { parts } = host;
       const ferretId = host.ferretId();
-      if (host.ended() || !host.idle() || ferretId === undefined || parts.send === undefined || !parts.mayChat())
-        return;
+      const open = early || host.idle(); // `early`: the caller's stop was seen mid-turn, so the note (the stop-and-wait) need not wait for the turn's end
+      if (host.ended() || !open || ferretId === undefined || parts.send === undefined || !parts.mayChat()) return;
       const sending = host.out.said.alone();
       if (sending === undefined) return;
       const { text, n } = sending.note;
@@ -253,7 +255,7 @@ export class Deliverer {
             parts.recordSent(ferretId);
           } else {
             host.out.said.failed(sending);
-            this.noteSoon(Math.min(NOTE_RETRY_MS * 2 ** attempt, NOTE_RETRY_MAX_MS), attempt + 1);
+            this.noteSoon(Math.min(NOTE_RETRY_MS * 2 ** attempt, NOTE_RETRY_MAX_MS), attempt + 1, early);
           }
         });
     });

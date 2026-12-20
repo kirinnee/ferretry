@@ -20,12 +20,13 @@ import { HeldShort, SHORT_HOLD } from '../speaker/held-short.ts';
 import { SpeakerLock } from '../speaker/lock.ts';
 import { callerEndMs, readTurn, type ScoredWindow, type TurnReading } from '../speaker/reading.ts';
 import { type StopSpan, stopCount, stopSpansOf, tiedToCaller } from '../speaker/stop-spans.ts';
-import { lastRanges, meRanges, rangesSeconds, TurnAudio } from '../speaker/stretch.ts';
+import { callerStretch, TurnAudio } from '../speaker/stretch.ts';
 import { EMBED_REST_BUDGET_MS, SPEAKER_THRESHOLDS } from '../speaker/thresholds.ts';
 import { ClaimLog } from '../speaker/claim-log.ts';
 import { EmbedLane } from '../speaker/embed-lane.ts';
 import { WindowEmbedder, type EmbeddedWindow } from '../speaker/window-embedder.ts';
 import { LEAD_IN, SECOND } from './samples.ts';
+import { StopSeen } from './stop-seen.ts';
 import { bareStopFields, stopInOtherTurn, stopIsCallers } from './stop-verdict.ts';
 
 /**
@@ -101,6 +102,8 @@ export class SpeakerGate {
   private timedStops: readonly StopSpan[] = [];
   /** A stop only the spotter heard, placed in the open turn's audio: a window of the caller must cover it to vouch. */
   private spot: StopSpan | undefined;
+  /** The caller's vouched stop word inside another voice's open turn, seen (`tie`): the work stops then, not at the turn's end. */
+  private readonly seen = new StopSeen();
   /** What `mine` made of the turn that is ending, for `judge`. Absent when the embedder failed on it. */
   private reading: TurnReading | undefined;
   /** The open turn's audio (stage 2 cuts the caller's stretch from it), and that stretch once `embedRest` has made it. */
@@ -113,6 +116,7 @@ export class SpeakerGate {
     private readonly parts: SpeakerGateParts,
     /** Says a line in the machine's reply voice; only called when the stream asked for it. */
     private readonly say: (text: string) => void,
+    private readonly stopped: (turn: number) => void,
   ) {}
 
   /** Locked on the caller (another voice is judged before it may cut or send), or learning AGAIN after "It's me": the spotter has no audio to score then. */
@@ -186,6 +190,7 @@ export class SpeakerGate {
     this.stopsHeard = 0;
     this.timedStops = [];
     this.spot = undefined;
+    this.seen.words = '';
     this.heardAtMs = 0;
     this.audio.clear();
     this.stretch = undefined;
@@ -211,6 +216,7 @@ export class SpeakerGate {
    */
   heard(text: string | undefined, decoded: TurnDecode | undefined): void {
     if (text === undefined || this.mode !== 'active' || this.current === undefined) return;
+    this.seen.words = text;
     const found = stopCount(text);
     if (decoded?.words !== undefined) this.stops = [...stopSpansOf(decoded.words)];
     else if (found > this.stopsHeard)
@@ -230,6 +236,10 @@ export class SpeakerGate {
     const stops = this.spot === undefined ? this.stops : [...this.stops, this.spot];
     if (this.verdict?.turn === this.turn && this.verdict.verdict === 'other' && tiedToCaller(this.windows, stops))
       this.verdict = { turn: this.turn, verdict: 'me' };
+    // Her stop word, whole in a window of hers, inside another voice's turn: the work stops now (once), whether or not the turn is kept.
+    const locked = this.reports && this.lock?.state === 'locked';
+    if (locked && this.seen.check(this.turn, this.windows, this.stops, this.overReply, this.nearReply))
+      this.stopped(this.turn);
   }
 
   /**
@@ -297,7 +307,7 @@ export class SpeakerGate {
     // decode: both start at the end of speech, so the verdict waits for one embed, not two.
     const stretch =
       this.lock?.wantsStretch === true
-        ? this.stretchOf((current.seconds + rest.length / STREAM_SAMPLE_RATE) * 1000)
+        ? callerStretch(this.windows, this.audio, (current.seconds + rest.length / STREAM_SAMPLE_RATE) * 1000)
         : undefined;
     // A stretch that fails to embed is not the turn failing: the windows' verdict stands and stage 2 is skipped (logged below).
     let stretchFailed = false;
@@ -580,17 +590,6 @@ export class SpeakerGate {
     const start = this.near(window.startMs - this.leadMs);
     if (start === undefined) return this.overReply || this.nearReply;
     return start || this.near(window.endMs - this.leadMs) === true;
-  }
-
-  /**
-   * Stage 2's audio from the windows in so far: the caller's windows as one stretch, the last `stageTwoMaxSeconds` of it. No
-   * samples when it is too short to compare (the short-turn rules judge it), and nothing when there is no caller window at all.
-   */
-  private stretchOf(totalMs: number): { readonly seconds: number; readonly samples?: Float32Array } | undefined {
-    const ranges = lastRanges(meRanges(this.windows, totalMs), SPEAKER_THRESHOLDS.stageTwoMaxSeconds);
-    if (ranges.length === 0) return undefined;
-    const seconds = rangesSeconds(ranges);
-    return seconds < SPEAKER_THRESHOLDS.stageTwoMidSeconds ? { seconds } : { seconds, samples: this.audio.cut(ranges) };
   }
 
   /** The lock cannot run here: every turn is heard as before, and the reason is logged once. */
