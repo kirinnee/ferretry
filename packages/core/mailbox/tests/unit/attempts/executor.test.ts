@@ -83,6 +83,22 @@ test('a durable claim that cannot be read or written gives no permission to exec
   expect(w.calls()).toBe(0);
 });
 
+test('an unreadable execution preflight never enters the physical executor', async () => {
+  const w = world();
+  const failedOpen = ledgerDelivery({
+    ...w.deps,
+    open: async () => {
+      throw new Error('invented open failure');
+    },
+  });
+  expect(await failedOpen.deliver(request)).toMatchObject({ result: 'unknown' });
+  w.store.canExecute = async () => {
+    throw new Error('invented read failure');
+  };
+  expect(await ledgerDelivery(w.deps).deliver(request)).toMatchObject({ result: 'unknown' });
+  expect(w.calls()).toBe(0);
+});
+
 test('an executor that throws keeps an unknown answer in memory and never runs again', async () => {
   const w = world();
   const delivery = ledgerDelivery({

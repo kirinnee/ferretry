@@ -48,8 +48,8 @@ test('a real refusal after a drain can hand a fresh attempt without inheriting t
   f.port.settle(f.port.requests[0]!, { result: 'refused', reason: 'nothing was written' });
   await flush();
   expect(f.port.requests).toHaveLength(2);
-  expect(f.port.requests[1]!.attempt.sourceDrained).toBeUndefined();
-  expect(f.port.requests[1]!.attempt.processId).toBe(process.id);
+  expect((await f.store.get('invented-send'))?.attempts[1]?.sourceDrained).toBeUndefined();
+  expect((await f.store.get('invented-send'))?.attempts[1]?.processId).toBe(process.id);
   f.ledger.dispose();
 });
 

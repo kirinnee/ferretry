@@ -206,6 +206,11 @@ test('three old lost equal texts do not poison the fourth in a ready new process
   await w.record('own-d');
   expect((await w.f.ledger.status('d'))?.state).toBe('proven');
   for (const id of ['a', 'b', 'c']) expect((await w.f.ledger.status(id))?.state).toBe('unconfirmed');
+  const looks = w.state.looks;
+  await w.hand('e');
+  expect(w.state.looks).toBe(looks);
+  await w.record('own-e');
+  expect((await w.f.ledger.status('e'))?.state).toBe('proven');
   const writes = w.f.store.writes.length;
   await w.f.ledger.idle(w.state.identity, [{ sendId: 'missing', at: instantFromEpochMs(w.f.clock.nowMs()) }]);
   expect(w.f.store.writes).toHaveLength(writes);
