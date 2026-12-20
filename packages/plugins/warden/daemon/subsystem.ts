@@ -61,6 +61,7 @@ import { conversationStuckInbox, conversationStuckInput } from './stuck-ports.ts
 import { agendaDialogNotices } from './dialogs.ts';
 import { ownerFacingDialog, watchableDialogs } from './login-ended-dialog.ts';
 import { ferretCommandPrompt } from './command-prompt.ts';
+import { type DoneFactsDeps, doneFacts, doneFresh, doneLast } from './done-check.ts';
 import { dialogRuleSource, ferretClearPane } from './dialog-clear.ts';
 import { ferretScreenState } from './screen-state.ts';
 import { dialogLearnService, dialogRulesView } from './dialog-learn.ts';
@@ -73,6 +74,7 @@ import {
   DIALOG_CLEAR_REF,
   DIALOG_PROPOSALS_REF,
   DIALOG_WATCH_REF,
+  DONE_CHECK_REF,
   keptJobsSection,
   REQUEST_COACH_REF,
   WardenRequestCoach,
@@ -96,6 +98,7 @@ import {
   WardenCommandPrompts,
   WardenDialogClear,
   WardenDialogWatch,
+  WardenDoneCheck,
   type WardenAgentInventory,
   WardenLivenessMonitor,
   WardenReviveService,
@@ -214,6 +217,9 @@ const STOP_CHECK_HOLD_BOUND_MS = 5_000;
 const WARDEN_DIALOG_TICK_SECONDS = 10;
 /** How often the request coach looks (a ferret that ended on a question is told within about this long). */
 const WARDEN_COACH_TICK_SECONDS = 30;
+
+/** How often the done check looks for a ferret that finished and idles (it acts only after minutes of idleness). */
+const WARDEN_DONE_TICK_SECONDS = 60;
 
 /** The binary's name, for sentences that name a command a ferret types; the other halves quote it the same way. */
 const BINARY = 'fy';
@@ -691,6 +697,20 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
     journal: { record: (type, data) => kernel.log.info(type, scalars(data)) },
     nowMs,
   });
+  /** The board as the Warden reads it (the sweep and the done check): off, no port. */
+  const wardenBoard = () => {
+    const board = host.board();
+    return board === undefined
+      ? undefined
+      : boardReader(board, {
+          // A helper is a ferret another ferret started: it may not move tasks, so its brief does not say to.
+          isHelper: async ferret => (await ferrets.get(ferret as FerretId))?.parent !== undefined,
+          jobsSection: async ferret => {
+            const kept = await host.jobKeeper?.()?.jobs(ferret);
+            return kept === undefined ? undefined : keptJobsSection(kept, nowMs());
+          },
+        });
+  };
   const service = new WardenSweepService(
     {
       investigationsHeld,
@@ -753,19 +773,7 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
       revive,
       autoMove,
       // Board off (or not loaded): no port, so no card is reported orphaned and none is cleared.
-      board: () => {
-        const board = host.board();
-        return board === undefined
-          ? undefined
-          : boardReader(board, {
-              // A helper is a ferret another ferret started: it may not move cards, so its brief does not say to.
-              isHelper: async ferret => (await ferrets.get(ferret as FerretId))?.parent !== undefined,
-              jobsSection: async ferret => {
-                const kept = await host.jobKeeper?.()?.jobs(ferret);
-                return kept === undefined ? undefined : keptJobsSection(kept, nowMs());
-              },
-            });
-      },
+      board: wardenBoard,
       // The send ledgers: a sub-ferret overdue on a report its parent asked for is flagged `report_overdue`, nudged
       // once, and its parent told (a ferret that declared a wait or said `signal done` is skipped).
       exchanges: { sends: async ferret => await exchangeSends(conversation, ferret as FerretId) },
@@ -860,6 +868,37 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         cause: { kind: 'prompt_stuck', why: { code: 'standing' } },
       })) !== 'unsent',
     record: (type, data) => kernel.log.info(type, data),
+  });
+
+  // ── the done check: a ferret that finished and idles is asked once, then stopped by Ferrets' CONDITIONAL stop ──
+  // Not a sweep step (`done-check.ts`): a rule over the task, the idle prompt and the owner's holds, with its own durable episodes.
+  const doneReads: DoneFactsDeps = {
+    ferrets, // its runner handle, independent of the sweep's queued launch counter
+    conversation,
+    focusTask: async ferret => await wardenBoard()?.focusCard(ferret),
+    // Asked again inside Ferrets' queue for the ferret, so it is bounded: an unreadable surface or a slow one is held.
+    held: async ferret => await boundedHold(ladderHeld(ferret)),
+  };
+  const doneCheck = new WardenDoneCheck({
+    config: async () => {
+      const config = await service.currentConfig();
+      return { enabled: config.enabled, mayNudge: config.mayActAlone.nudge, mayKill: config.mayActAlone.kill };
+    },
+    fresh: doneFresh({ rosterComplete: async () => (await ferrets.rosterComplete?.()) === true, fleet: fleetNow }),
+    facts: doneFacts(doneReads),
+    ...doneLast(doneReads),
+    ask: async (ferret, message) => {
+      // Only a question Mailbox says was DELIVERED starts the ten minutes: without a receipt nothing is typed.
+      if (remedies.nudgeReceipt === undefined) throw new Error('delivery of the question cannot be confirmed');
+      return await remedies.nudgeReceipt(ferret, message);
+    },
+    stopIf: async (ferret, handle, reason, confirm) => await stopIf(ferret, handle, reason, confirm),
+    lead: async request => await leadTeller.tell(request),
+    memory: new StateMachineMembers(kernel.state, DONE_CHECK_REF),
+    // The audit line is a read-modify-write of the sweep's own state file: it runs in the sweep's chain, never beside it.
+    record: async action => await loop.exclusive(async () => await service.noteAct(action)),
+    journal: { record: (type, data) => kernel.log.info(type, data) },
+    nowMs,
   });
 
   // ── request coaching: a ferret that ended its turn on a question to the owner, with no Request open, is told once to raise one ──
@@ -1097,6 +1136,19 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         milliseconds(WARDEN_DIALOG_TICK_SECONDS * 1000),
         () => void lookForDialogs(),
       );
+      // The done check: its own tick, one at a time, off with the Warden.
+      let doneLooking = false;
+      const lookForDone = async (): Promise<void> => {
+        if (doneLooking || stopped) return;
+        doneLooking = true;
+        try {
+          await doneCheck.look();
+        } finally {
+          doneLooking = false;
+        }
+      };
+      const stopDone = kernel.clock.every(milliseconds(WARDEN_DONE_TICK_SECONDS * 1000), () => void lookForDone());
+
       // The coach look: its own tick, one at a time, off with the Warden.
       let coaching = false;
       const lookToCoach = async (): Promise<void> => {
@@ -1123,6 +1175,8 @@ export function createWardenSubsystem(host: WardenHost): WardenSubsystem & { rea
         stopLooking();
         stopChecking();
         stopDialogs();
+        stopDone();
+
         stopCoach();
         if (livenessArmed) liveness.disarm();
         livenessArmed = false;
