@@ -36,11 +36,17 @@ export const readAgendaRound = async (client: AgendaCall, id: string): Promise<A
   return isRound(body) ? body : undefined;
 };
 
-/** The owner's pick in the current round (`choice`), or its `got-it`; sent once under one request id per press. */
+/** What the owner says to the current round: a pick, `got-it`, or `later` (the daemon sets the return time). */
+export type AgendaRoundReply =
+  | { readonly type: 'got-it' }
+  | { readonly type: 'later' }
+  | { readonly type: 'choice'; readonly choice: string };
+
+/** The owner's reply to the current round; sent once under one request id per press. */
 export const answerAgendaRound = async (
   client: AgendaCall,
   round: Pick<AgendaRound, 'id' | 'etag'>,
-  reply: { readonly type: 'got-it' } | { readonly type: 'choice'; readonly choice: string },
+  reply: AgendaRoundReply,
 ): Promise<void> => {
   await agendaCall(client, AGENDA_ANSWER, {
     params: { id: round.id },

@@ -13,6 +13,7 @@
  *   on, and a problem is warned about ONCE per (task, problem) until it changes, not on every tick it stands.
  */
 import {
+  currentPrs,
   type Task,
   type TaskActionRequest,
   type TaskId,
@@ -178,10 +179,12 @@ export class StackKeeper {
     for (const task of board.cards.filter(isLive)) {
       for (const dependency of ownedStackRows(task)) {
         const lower = board.get(dependency.task);
-        const merged = lower?.links.prs.find(pr => pr.state === 'merged');
+        const merged = lower === undefined ? undefined : currentPrs(lower).find(pr => pr.state === 'merged');
         if (lower === undefined || merged === undefined) continue;
         const base = retargetBase(lower, merged.repo, await this.baseOfLower(lower, merged.repo));
-        const open = task.links.prs.filter(pr => pr.state !== 'merged' && pr.state !== 'closed').map(pr => pr.url);
+        const open = currentPrs(task)
+          .filter(pr => pr.state !== 'merged' && pr.state !== 'closed')
+          .map(pr => pr.url);
         const text = `Retarget ${open.length === 0 ? 'its PR' : open.join(', ')} onto ${base}: ${formatTaskRef(lower)} merged.`;
         const told = await this.ports
           .act(
