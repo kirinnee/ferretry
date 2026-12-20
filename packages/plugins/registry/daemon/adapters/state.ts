@@ -164,3 +164,10 @@ export function linkKeyVault(sealed: SealedDocumentHandle): LinkKeyVault {
     },
   };
 }
+
+/** `sites.json`: the addresses of the marketplace sites read for Find. A damaged file reads as no sites. */
+export const sitesDamage: DocumentDamage = {
+  unreadable: file => new Error(`${file} cannot be read: it is not JSON.`),
+  invalid: (file, problem) => new Error(`${file} cannot be read: ${malformed(problem)}.`),
+  unwritable: (file, problem) => new Error(`${file} was not written: ${malformed(problem)}.`),
+};

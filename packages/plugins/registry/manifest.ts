@@ -2,9 +2,10 @@ import { ACTIONS_ROW_SLOT, FerretsPort } from '@ferretry/core-ferrets/contract';
 import { GITHUB_HOSTS } from './contract/github.ts';
 import { githubRoutesDeclaration } from './manifest/github.ts';
 import { publicInstallRoutesDeclaration } from './manifest/public-install.ts';
+import { siteRoutesDeclaration } from './manifest/sites.ts';
 import { Credentials, GatePort } from '@ferretry/core-gate/contract';
 import { VaultPort, SealedDocumentsPort } from '@ferretry/core-vault/contract';
-import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState } from './contract/storage.ts';
+import { RegistryLinkKeys, RegistryInstallPrefs, RegistryFindIndexState, RegistrySites } from './contract/storage.ts';
 import { RegistryConfigFile } from './contract/config.ts';
 import { defineState, SessionModes } from '@ferretry/kernel/contract';
 import { definePlugin, memberRoute, panel, route, screen, verb } from '@ferretry/kernel/manifest';
@@ -93,6 +94,7 @@ export default definePlugin({
     routes: [
       ...githubRoutesDeclaration,
       ...publicInstallRoutesDeclaration,
+      ...siteRoutesDeclaration,
       route('POST /v1/registry-installs/machine/preview', {
         naturallyIdempotent: 'only holds a bounded, expiring review for its caller; it never applies any part',
         minimum: 'operator',
@@ -762,6 +764,26 @@ export default definePlugin({
           { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
         ],
       }),
+      verb('registry site', {
+        summary:
+          "write this registry's MCP servers as a static site in the standard MCP registry format, plus the signed file",
+        args: [{ name: 'registry', help: 'the registry id or name' }],
+        options: [
+          {
+            flag: '--namespace <ns>',
+            help: 'your reverse-DNS name, such as io.github.<your name>; every server is named <ns>/<name>',
+          },
+          {
+            flag: '--out <folder>',
+            help: 'the folder to write into: empty, or one this wrote before and nobody changed',
+          },
+          {
+            flag: '-y, --yes',
+            help: 'write without asking; every file is still printed. Required when not on a terminal',
+          },
+          { flag: '--json', help: 'print the protocol payload instead of the human rendering' },
+        ],
+      }),
       verb('registry export', {
         summary: 'write the registry as a signed file',
         args: [{ name: 'registry', help: 'the registry id or name' }],
@@ -898,6 +920,7 @@ export default definePlugin({
       }),
       defineState({ name: 'links', path: 'links.json', store: 'json', format: 1 }),
       RegistryLinkKeys.state,
+      RegistrySites,
       defineState({ name: 'members', path: 'members.json', store: 'json', format: 1 }),
       /** Shares keep a hash of their code, never the code. */
       defineState({ name: 'shares', path: 'shares.json', store: 'json', format: 1 }),
