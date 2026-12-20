@@ -28,6 +28,7 @@ export const HOST_METHODS = [
   'jobs.cancel',
   'state.read',
   'state.mutate',
+  'redaction.mask',
 ] as const;
 
 export type HostMethodName = (typeof HOST_METHODS)[number];
@@ -54,6 +55,9 @@ export type SecretUseResult = {
   readonly exitCode: number;
   readonly output: string;
 };
+
+/** The most texts one `redaction.mask` request carries, and the most bytes (UTF-8) of them together; a caller splits a batch to fit. */
+export const REDACTION_MASK_LIMITS = { texts: 256, bytes: 512 * 1024 } as const;
 
 /**
  * What the host offers a process. The method named `state.mutate` is the ONLY way a process makes a ledgered write:
@@ -117,6 +121,17 @@ export interface HostApi extends BusApi {
       readonly request: { readonly ops: StateOp[] };
       readonly response: StateMutateResult;
       readonly effect: 'ledgered';
+    };
+    /**
+     * The daemon masks text for a process that must never hold a secret in the clear (the Tail host, before it writes the tail
+     * log): `texts` with every known secret replaced by its marker, and `partials` (the same texts with the last characters that
+     * could still be the start of a longer secret held back). Same length and order as the request; the daemon keeps no copy.
+     * `ferret` names whose redaction scope applies. It changes nothing in the daemon, so a repeat is simply asked again.
+     */
+    readonly 'redaction.mask': {
+      readonly request: { readonly ferret: string; readonly texts: string[] };
+      readonly response: { readonly masked: string[]; readonly partial: string[] };
+      readonly effect: 'none';
     };
   };
   readonly events: Record<never, never>;

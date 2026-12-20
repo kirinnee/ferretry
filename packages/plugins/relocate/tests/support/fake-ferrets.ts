@@ -89,6 +89,7 @@ export function summaryOf(state: FerretSummary['state']): FerretSummary {
 
 /** The Ferrets port as the move uses it, recording `stop` and `resume` so a test can say "nothing was stopped". */
 export function fakeFerrets(options: {
+  readonly secureBrowser?: boolean;
   readonly runtime?: string;
   readonly state?: FerretSummary['state'];
   readonly source?: RelocationSource | undefined;
@@ -101,7 +102,11 @@ export function fakeFerrets(options: {
     port: {
       get: async id =>
         id === FERRET
-          ? { ...summaryOf(self.state), ...(options.runtime === undefined ? {} : { runtime: options.runtime }) }
+          ? {
+              ...summaryOf(self.state),
+              ...(options.runtime === undefined ? {} : { runtime: options.runtime }),
+              ...(options.secureBrowser === true ? { secureBrowser: true } : {}),
+            }
           : undefined,
       workFolder: async () => (options.folder === undefined ? undefined : { folder: options.folder }),
       relocationSource: async () => options.source,

@@ -46,7 +46,7 @@ So an approval covers exactly one hash.
 
 | `t`             | Direction         | Carries                                                                                  |
 | --------------- | ----------------- | ---------------------------------------------------------------------------------------- |
-| `hello`         | process → host    | protocol, build hash, identity                                                           |
+| `hello`         | process → host    | protocol, build hash, identity (a linked host's instance must be the id its key proved)  |
 | `welcome`       | host → process    | grants, host methods it may call, limits (beat per kind), crash budget                   |
 | `refused`       | host → process    | code + sentence, then close                                                              |
 | `req`           | both              | **id + caller (required)**, method, body, deadline, `fence` on a fenced method           |
@@ -197,7 +197,7 @@ So a process writes through ONE host method: `state.mutate`.
 
 The host API a process may call is a fixed list of **host methods** (`HOST_METHODS`):
 `fetch`, `spawn`, `secret.use`, `config.read`, `events.emit`, `events.subscribe`, `jobs.schedule`, `jobs.cancel`,
-`state.read` and `state.mutate`.
+`state.read`, `state.mutate` and `redaction.mask`.
 
 - `welcome` lists the ones **this** process may call (`hostMethods`), from its owner's manifest. There is no default of "all".
 - Each call is checked against the manifest: `fetch` only to declared hosts, `spawn` only declared programs,
@@ -208,6 +208,13 @@ The host API a process may call is a fixed list of **host methods** (`HOST_METHO
 - Every method that changes something outside the process is `ledgered`: `fetch`, `spawn`, `secret.use`,
   `events.emit`, `jobs.*` and `state.mutate`. `config.read`, `events.subscribe` and `state.read` are `none`.
   CORE-30 may narrow which ones it ledgers. The contract starts strict.
+- `redaction.mask` (`none`) is how a process that must never hold a secret in the clear (the Tail host, before it writes the
+  tail log) gets text masked: `{ ferret, texts }` (at most 256 texts and 512 KiB, `REDACTION_MASK_LIMITS`) answers `{ masked, partial }`, the
+  texts with every known secret replaced, and the same texts with the last characters that could still begin a longer secret
+  held back. The daemon keeps no copy of the texts. It masks with the daemon's whole redaction set, not the named ferret's own
+  (**declared GAP**: the vault scope seam, #3793, is not on this base, so the ferret is carried and checked but does not
+  narrow; a wider set masks more, never less). Any refusal or failure is an answer that says no, never a reply with an unmasked
+  text, and the caller then logs nothing (the Tail host's masks-unavailable state).
 
 ### 3. Principal
 
@@ -285,8 +292,14 @@ A transport carries length-prefixed frames as bytes and nothing else; it holds n
 
 ## What hosting does
 
-`fyd tails` and `fyd work` are the daemon's own program run as a hosted process. Nothing runs inside them yet: a hosted process
-says hello, beats, and drains when asked. The code is `host/hosted/`; the supervisor is not started at boot yet.
+`fyd tails` and `fyd work` are the daemon's own program run as a hosted process. A hosted process says hello, beats, drains when
+asked, and runs the **program** its word names: a package that owns a word writes `<package>/tail/hosted.ts` (a
+`HostedProgramFactory`), the generator lists it in `kernel/src/generated/hosted.ts` and the kernel names no package. The
+program gets `HostedProgramContext` (the clock, `host` to call the daemon, `announce` to emit an event, every plugin's tail
+half and the environment the daemon wrote for it) and supplies the bus engine's methods, handlers, streams and lanes. The code is
+`host/hosted/`. At boot the kernel starts the one program a manifest owns (`tail.hosts`; two owners start nothing) and hands
+that plugin alone the read-only `kernel.hosted` port (`peer(kind)`, `onState(kind, listener)`); `FYD_HOSTED_STATE` names its
+state folder (`0700`).
 
 - **Launch.** On Linux the process starts as `systemd-run --user --scope` in `<product>_<kind>.slice` with `MemoryHigh`, `MemoryMax`,
   `TasksMax` and `CPUWeight`. The exact scope is run around `true` first; if the user's manager refuses it, the process runs

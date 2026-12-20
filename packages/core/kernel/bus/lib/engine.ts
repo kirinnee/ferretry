@@ -93,8 +93,11 @@ export interface EngineOptions {
   readonly side: 'host' | 'process';
   readonly transport: SizedTransport<HostToProcessFrame> | SizedTransport<ProcessToHostFrame>;
   readonly clock: Clock;
-  /** Host: judges a hello. */
-  readonly admit?: (hello: HelloFrame) => Admission;
+  /**
+   * Host: judges a hello. It may answer later (a link asks Gate who the host is): frames that arrive meanwhile are held, up to
+   * {@link ADMIT_HELD_FRAMES}, and read in order once it answers; one that never answers ends at the hello deadline.
+   */
+  readonly admit?: (hello: HelloFrame) => Admission | Promise<Admission>;
   /** Process: sent at `start`. */
   readonly hello?: HelloFrame;
   readonly methods?: Readonly<Record<string, EngineMethod>>;
@@ -107,6 +110,9 @@ export interface EngineOptions {
   readonly limits?: BusLimits;
   readonly hooks?: EngineHooks;
 }
+
+/** How many frames one bus holds while a hello is still being judged; past it the peer is not waiting for the answer. */
+export const ADMIT_HELD_FRAMES = 64;
 
 type Phase = 'hello' | 'ready' | 'draining' | 'closed';
 type Answer = BusResult<BusPayload>;
@@ -149,9 +155,23 @@ const OUTBOX_MAX_BYTES = 8 * 1024 * 1024;
 const MAX_KEPT_ANSWER_BYTES = 64 * 1024;
 const MAX_KEPT_BYTES_PER_CALLER = 1024 * 1024;
 
-/** Who the host acts for, as text: the kind, the device and the ferret. A process's own request has none (empty). */
+/** The one id a principal names, whichever kind it is: the owner names none. */
+const principalId = (principal: HostPrincipal): string => {
+  switch (principal.kind) {
+    case 'owner':
+      return '';
+    case 'device':
+      return principal.deviceId;
+    case 'agent':
+      return principal.ferretId;
+    case 'host':
+      return principal.hostId;
+  }
+};
+
+/** Who the host acts for, as text: the kind and the id it names. A process's own request has none (empty). */
 const principalKey = (principal: HostPrincipal | undefined): string =>
-  principal === undefined ? '' : `${principal.kind}\u0001${principal.deviceId ?? ''}\u0001${principal.ferretId ?? ''}`;
+  principal === undefined ? '' : `${principal.kind}\u0001${principalId(principal)}`;
 
 /** The answer memory's scope: one id space per caller AND principal. */
 const scopeOf = (caller: string, principal: HostPrincipal | undefined): string =>
@@ -167,6 +187,8 @@ export class BusEngine {
   private readonly options: EngineOptions;
   private parts: Parts;
   private phase: Phase = 'hello';
+  /** Frames that arrived while the hello was being judged (`undefined`: nothing is being judged). */
+  private admitting: unknown[] | undefined;
   private peerIdentity: ProcessIdentity | undefined;
   private readonly outbox: BusFrame[] = [];
   private outboxBytes = 0;
@@ -464,6 +486,11 @@ export class BusEngine {
 
   private onFrame(raw: unknown): void {
     if (this.phase === 'closed') return;
+    if (this.admitting !== undefined) {
+      if (this.admitting.length >= ADMIT_HELD_FRAMES) this.shut('overflow');
+      else this.admitting.push(raw);
+      return;
+    }
     const frame: BusFrame | undefined = this.side === 'host' ? parseProcessFrame(raw) : parseHostFrame(raw);
     if (frame === undefined) {
       this.shut('malformed');
@@ -537,16 +564,16 @@ export class BusEngine {
         this.shut('malformed');
         return;
       }
-      const admission = this.options.admit?.(frame) ?? { ok: false as const, code: 'unknown-process' as const };
-      if (!admission.ok) {
-        this.emit({ t: 'refused', code: admission.code, sentence: HELLO_REFUSALS[admission.code] }, 'hold');
-        this.shut('refused');
+      const judged = this.options.admit?.(frame) ?? { ok: false as const, code: 'unknown-process' as const };
+      if (!(judged instanceof Promise)) {
+        this.admitted(frame, judged);
         return;
       }
-      this.peerIdentity = frame.identity;
-      this.adopt(admission.welcome);
-      this.emit(admission.welcome, 'hold');
-      this.watch = new BeatWatch(this.clock, admission.welcome.limits, () => this.shut('missed-beats'));
+      this.admitting = [];
+      void judged.then(
+        admission => this.settleAdmission(frame, admission),
+        () => this.settleAdmission(frame, { ok: false, code: 'unknown-process' }),
+      );
       return;
     }
     if (frame.t === 'refused') {
@@ -560,6 +587,26 @@ export class BusEngine {
     this.adopt(frame);
     this.stops.push(startBeating(this.clock, frame.limits, n => void this.emit({ t: 'beat', n }, 'drop')));
     this.welcomed?.(frame);
+  }
+
+  private settleAdmission(frame: HelloFrame, admission: Admission): void {
+    const held = this.admitting ?? [];
+    this.admitting = undefined;
+    if (this.phase === 'closed') return;
+    this.admitted(frame, admission);
+    for (const raw of held) this.onFrame(raw);
+  }
+
+  private admitted(frame: HelloFrame, admission: Admission): void {
+    if (!admission.ok) {
+      this.emit({ t: 'refused', code: admission.code, sentence: HELLO_REFUSALS[admission.code] }, 'hold');
+      this.shut('refused');
+      return;
+    }
+    this.peerIdentity = frame.identity;
+    this.adopt(admission.welcome);
+    this.emit(admission.welcome, 'hold');
+    this.watch = new BeatWatch(this.clock, admission.welcome.limits, () => this.shut('missed-beats'));
   }
 
   private adopt(welcome: WelcomeFrame): void {

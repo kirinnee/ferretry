@@ -84,7 +84,12 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
   const follow = async (via: BusPeer<TailsApi>, ferret: string, entry: Followed): Promise<void> => {
     quiet(entry);
     const warmed = await via.call(deps.newId(), 'tails.warm', { ferretId: ferret });
-    if (!warmed.ok || peer !== via) return;
+    if (peer !== via) return;
+    if (!warmed.ok) {
+      // The host holds its records back while it cannot mask them (`masks-unavailable`) and answers again once it can.
+      entry.retry = deps.clock.after(milliseconds(REFOLLOW_MS), () => void follow(via, ferret, entry));
+      return;
+    }
     const head = entry.window.head();
     entry.stream = via.open(
       tailTopic(ferret),
@@ -111,10 +116,21 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     via: BusPeer<TailsApi>,
     ferret: string,
     entry: Followed,
-  ): Promise<HeadWire | null | undefined> => {
+  ): Promise<HeadWire | null | undefined | 'held'> => {
     if (entry.attach === undefined) return undefined;
     const attached = await via.call(deps.newId(), 'tails.attach', { ferretId: ferret, ...entry.attach });
-    return attached.ok ? attached.value : undefined;
+    if (attached.ok) return attached.value;
+    // The host would not start this tail because it cannot mask yet: that passes, so it is asked again. Any other refusal stands.
+    return attached.error.code === 'refused' && attached.error.reason === 'masks-unavailable' ? 'held' : undefined;
+  };
+
+  const reattach = async (via: BusPeer<TailsApi>, ferret: string, entry: Followed): Promise<void> => {
+    if (peer !== via || ferrets.get(ferret) !== entry) return;
+    const head = await attachOn(via, ferret, entry);
+    if (peer !== via) return;
+    if (head === 'held')
+      entry.retry = deps.clock.after(milliseconds(REFOLLOW_MS), () => void reattach(via, ferret, entry));
+    else if (head !== undefined) await follow(via, ferret, entry);
   };
 
   return {
@@ -134,11 +150,21 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (!resumed.ok || peer !== via) return false;
       const held = new Map(resumed.value.ferrets.map(item => [item.ferretId, item]));
       // A ferret the host no longer holds (it restarted and lost its roster) is attached again from what is remembered.
+      const waiting = new Set<string>();
       await Promise.all(
-        [...ferrets].filter(([ferret]) => !held.has(ferret)).map(([ferret, entry]) => attachOn(via, ferret, entry)),
+        [...ferrets]
+          .filter(([ferret]) => !held.has(ferret))
+          .map(async ([ferret, entry]) => {
+            if ((await attachOn(via, ferret, entry)) === 'held') {
+              waiting.add(ferret);
+              entry.retry = deps.clock.after(milliseconds(REFOLLOW_MS), () => void reattach(via, ferret, entry));
+            }
+          }),
       );
       for (const item of held.values()) learn(item.ferretId, entryOf(item.ferretId), item.registers);
-      await Promise.all([...ferrets].map(([ferret, entry]) => follow(via, ferret, entry)));
+      await Promise.all(
+        [...ferrets].filter(([ferret]) => !waiting.has(ferret)).map(([ferret, entry]) => follow(via, ferret, entry)),
+      );
       return true;
     },
     unlink: () => {
@@ -153,7 +179,13 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       const via = peer;
       if (via === undefined) return undefined;
       const head = await attachOn(via, ferret, entry);
+      // A host that would not start this tail (it could not mask yet) is asked again until it does.
+      if (head === 'held' && peer === via) {
+        entry.retry?.();
+        entry.retry = deps.clock.after(milliseconds(REFOLLOW_MS), () => void reattach(via, ferret, entry));
+      }
       // A link's return already follows what the host held; only a ferret not yet streamed is followed here.
+      if (head === 'held') return undefined;
       if (head !== undefined && peer === via && entry.stream === undefined) await follow(via, ferret, entry);
       return head;
     },

@@ -92,6 +92,8 @@ export interface TailRuntimeDeps<E> {
 export type IngestFailure =
   | LaneFailure
   | { readonly kind: 'translator'; readonly message: string }
+  /** The masker could not mask this input (the daemon did not answer): nothing was logged and the place is kept. */
+  | { readonly kind: 'masks-unavailable' }
   | { readonly kind: 'log'; readonly failure: DbFailure };
 export interface Ingested {
   readonly stored: number;
@@ -115,26 +117,34 @@ export interface TailRuntime<E> extends SendPort {
   run<T>(lane: EffectLane, task: (signal: AbortSignal) => Promise<T>): Promise<Result<T, LaneFailure>>;
 }
 
-/** Check decoded JSON strings too: escaping a secret in a cursor is not redaction. Never save a lossy masked cursor. */
-function safeCursor(masker: Masker, cursor: string, maxLength = 16 * 1024): boolean {
-  if (!z.string().max(maxLength).safeParse(cursor).success) return false;
+/**
+ * Every string a cursor check masks: the cursor, each quoted token in it and, in turn, each of those decoded (escaping a
+ * secret in a cursor is not redaction). `undefined`: too long, too many, or not decodable, so it is unsafe whatever the masks say.
+ */
+export function cursorStrings(cursor: string, maxLength = 16 * 1024): string[] | undefined {
+  if (!z.string().max(maxLength).safeParse(cursor).success) return undefined;
+  const found: string[] = [];
   const pending = [cursor];
-  let checked = 0;
   while (pending.length > 0) {
-    if (++checked > 1024) return false;
+    if (found.length >= 1024) return undefined;
     const text = pending.pop() as string;
-    if (masker.mask(text) !== text) return false;
+    found.push(text);
     // Scan every quoted token, including overwritten keys and nested serialized cursors. Parsing an object whole
     // would lose a secret in an earlier duplicate key. Each decoded token is checked and scanned in turn.
     for (const token of text.matchAll(/"(?:[^"\\]|\\.)*"/g)) {
       try {
         pending.push(JSON.parse(token[0]) as string);
       } catch {
-        return false;
+        return undefined;
       }
     }
   }
-  return true;
+  return found;
+}
+
+/** Check decoded JSON strings too: escaping a secret in a cursor is not redaction. Never save a lossy masked cursor. */
+function safeCursor(masker: Masker, cursor: string, maxLength = 16 * 1024): boolean {
+  return cursorStrings(cursor, maxLength)?.every(text => masker.mask(text) === text) ?? false;
 }
 
 const notify = <T>(listeners: ReadonlySet<(value: T) => void>, value: T): void => {
@@ -148,6 +158,29 @@ const notify = <T>(listeners: ReadonlySet<(value: T) => void>, value: T): void =
 const logFailure = (): Result<never, IngestFailure> =>
   err({ kind: 'log', failure: { kind: 'failed', message: 'the tail log could not store this input' } });
 const timedOut = (): Result<never, IngestFailure> => err({ kind: 'timeout', lane: 'translate' });
+
+/** What a masker that asks elsewhere is told before it masks (see {@link Masker.prepare}); a failed or absent ask is `false`. */
+async function prepared(masker: Masker, texts: readonly string[]): Promise<boolean> {
+  if (masker.prepare === undefined) return true;
+  try {
+    return await masker.prepare(texts);
+  } catch {
+    return false;
+  }
+}
+
+/** Every text one translator output sends through the masker: record and gap texts, approval summaries, partials, cursors. */
+function textsToMask(out: TranslatorOutput, next: string): string[] {
+  const texts: string[] = [];
+  for (const record of out.records) if (record.text !== undefined) texts.push(record.text);
+  for (const [index, gap] of out.gaps.entries()) texts.push(gapRecord(gap, '', index).text ?? '');
+  for (const op of out.registers) {
+    if (op.register === 'approvals' && op.upsert !== undefined) texts.push(op.upsert.summary);
+    if (op.register === 'partial' && op.value !== null) texts.push(op.value.text);
+  }
+  texts.push(...(cursorStrings(out.cursor) ?? []), ...(cursorStrings(next, 64 * 1024) ?? []));
+  return texts;
+}
 
 export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
   const limits = deps.limits ?? LANE_LIMITS;
@@ -231,6 +264,8 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       .filter(([name]) => isTranscriptKey(name))
       .at(-1)?.[1].cursor;
     const cursor = input.cursor ?? held?.cursor ?? (source.source === 'transcript' ? previous : undefined);
+    if (cursor !== undefined && !(await prepared(deps.masker, cursorStrings(cursor) ?? [])))
+      return err({ kind: 'masks-unavailable' });
     if (cursor !== undefined && !safeCursor(deps.masker, cursor))
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     let out: TranslatorOutput;
@@ -239,12 +274,20 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     } catch {
       return err({ kind: 'translator', message: 'the translator could not read this input' });
     }
-    if (!safeCursor(deps.masker, out.cursor))
-      return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     const start = source.source === 'transcript' ? source.from : (held?.offset ?? 0);
     const end = start + out.consumed;
     if (!offsetSchema.safeParse(end).success || !offsetSchema.safeParse(out.consumed).success)
       return err({ kind: 'translator', message: 'the translator source progress is invalid' });
+    const nextOf = (): Checkpoint => ({
+      version: 1,
+      transcriptOffset: via === 'transcript' ? end : checkpoint.transcriptOffset,
+      sources: withSource(checkpoint.sources, key, { offset: end, cursor: out.cursor }),
+    });
+    if (!(await prepared(deps.masker, textsToMask(out, JSON.stringify(nextOf())))))
+      return err({ kind: 'masks-unavailable' });
+    if (signal.aborted) return timedOut();
+    if (!safeCursor(deps.masker, out.cursor))
+      return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     const finished = (): Result<Ingested, IngestFailure> => {
       for (const proof of out.proofs) notify(proofListeners, proof);
       return ok({
@@ -279,11 +322,7 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       if (result.ok && result.value.outcome === 'appended') stored += 1;
       else duplicates += 1;
     }
-    const next: Checkpoint = {
-      version: 1,
-      transcriptOffset: via === 'transcript' ? end : checkpoint.transcriptOffset,
-      sources: withSource(checkpoint.sources, key, { offset: end, cursor: out.cursor }),
-    };
+    const next: Checkpoint = nextOf();
     const serialized = JSON.stringify(next);
     if (!safeCursor(deps.masker, serialized, 64 * 1024))
       return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });

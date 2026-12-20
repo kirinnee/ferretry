@@ -14,6 +14,14 @@ import { archivedAccess, revivingService } from './lib/registry/archived-access.
 import { afterLineageReconcile, retryLineage } from './lib/registry/lineage-retry.ts';
 import { BootAnnouncements } from './lib/registry/boot-announcements.ts';
 import { loadRoster } from './lib/registry/roster-load.ts';
+import type { BusPeer, BusRequestId } from '@ferretry/kernel/contract/bus';
+import type { TailsApi } from '../tail/lib/api.ts';
+import { createTailMirror } from '../tail/lib/mirror.ts';
+import { createTailRoster } from '../tail/lib/roster.ts';
+import { createTailSupervisor } from '../tail/lib/supervisor.ts';
+
+/** How often every live ferret is asked again which transcript file it writes (a harness proves its file a moment after it starts). */
+const TAIL_ROSTER_SWEEP_MS = 5_000;
 import { archivedSummaryReader, ferretReviver } from './lib/registry/ferret-disk.ts';
 import { lineageArchive } from './lib/registry/archive-membership.ts';
 import { durableLineage, gatedLineageReads, lazyLineageStore, revivalAnnouncer } from './lib/registry/lineage-store.ts';
@@ -176,6 +184,43 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     const found = hooks.provider(Harnesses, key);
     return found === 'unavailable' ? undefined : found;
   };
+  // Tails run in the Tail host (FT-7b): the mirror follows every ferret's tail over the kernel's read-only `hosted` port, and
+  // the roster says which ferrets have one. Nothing here starts the host; the kernel does, and tells this when it is up.
+  const tailRoster = createTailRoster({
+    live: () =>
+      registry
+        .list()
+        .filter(ferret => ferret.state !== 'stopped')
+        .map(ferret => ({ ferretId: ferret.id, harness: ferret.harness })),
+    transcript: async ferret => {
+      const record = registry.get(ferret as FerretId);
+      const stamp =
+        record === undefined ? undefined : await harnessOf(record.harness)?.transcriptStamp?.(ferret as FerretId);
+      return stamp?.file;
+    },
+  });
+  let tailRequests = 0;
+  const tailBoot = kernel.clock.nowMs();
+  const nextTailRequest = (): BusRequestId => {
+    tailRequests += 1;
+    return `tails-${tailBoot}-${tailRequests}` as BusRequestId;
+  };
+  const tailMirror = createTailMirror({
+    newId: nextTailRequest,
+    clock: kernel.clock,
+  });
+  const tailSupervisor = createTailSupervisor({
+    mirror: tailMirror,
+    roster: tailRoster,
+    peer: () => kernel.hosted.peer<TailsApi>('tails') as BusPeer<TailsApi>,
+  });
+  const stopTailState = kernel.hosted.onState('tails', state => tailSupervisor.onState(state));
+  const sweepTails = kernel.clock.every(milliseconds(TAIL_ROSTER_SWEEP_MS), () => void tailRoster.refresh());
+  kernel.lifecycle.onStop(async () => {
+    sweepTails();
+    stopTailState();
+    tailSupervisor.stop();
+  });
   // Sync answers fail closed until records load. A roster missing any record or details file is not whole.
   // `hydrated` answers immediately: never clear a ferret's state on the strength of an incomplete roster.
   let hydrated = false;
@@ -622,6 +667,8 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
       forget: async ferret => await kernel.state.remove(FerretLaunchSectionsFiles, ferret),
     },
     ready,
+    // Every start asks it (secure-browser.ts), so no caller of `FerretsApi.start` can skip a project's secure default.
+    projectSecureBrowser: async folder => await projectSecureBrowser(folder),
     wholeRoster: () => hydrated && !missingRecord,
     archived: archivedSummaryReader(kernel.state, registry),
     archivedAddress: reference => {
@@ -798,6 +845,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     stateHomeHolding: async path => await kernel.paths.stateHomeHolding(path),
     delivered: ferret => late.wakeTurnWatch?.(ferret),
     changed: payload => {
+      void tailRoster.refresh();
       followStatus(payload.ferret, payload.state, 'lifecycle');
       if (payload.state === 'stopped') {
         transcripts.forget(payload.ferret);
@@ -811,6 +859,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     lastSnapshot: async (ferret, runner, handle, deadPane) =>
       await lastSnapshots.capture(ferret, runner, handle, deadPane),
     started: payload => {
+      void tailRoster.refresh();
       hooks.observe(FerretStarted, payload);
     },
     saveDetails: async (ferret, details) => await kernel.state.write(FerretDetailsFile, details, ferret),
@@ -993,6 +1042,18 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
     const projects = found === 'unavailable' ? [] : await found.roots();
     const managedRoot = lateOf(late.worktrees, 'worktrees').managedRoot;
     return managedRoot === undefined ? projects : [...projects, managedRoot];
+  };
+
+  /**
+   * Whether the project holding `folder` wants secure browsing by default. The folder is asked as spelled AND as it really
+   * is (a symlink or `..` must not step out of a project's default); with Projects off, or a folder that cannot be bound, nothing is asked.
+   */
+  const projectSecureBrowser = async (folder: string): Promise<boolean> => {
+    const found = hooks.provider(LaunchRoots, LAUNCH_ROOTS_KEY);
+    if (found === 'unavailable' || found.secureBrowser === undefined) return false;
+    const bound = await kernel.paths.bindDirectory(folder).catch(() => undefined);
+    const real = bound?.ok === true ? [bound.value.realPath] : [];
+    return await found.secureBrowser([folder, ...real]);
   };
 
   /** S47: an agent reaches only its own ferret and its helpers'; a person is unaffected. */

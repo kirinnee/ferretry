@@ -51,6 +51,11 @@ const resumed =
     okay({ boot: 'b', ferrets });
 const item = (body: unknown) => ({ kind: 'item', version: { epoch: 1, seq: 1 }, body }) as never;
 
+const bump = (counter: { n: number }): number => {
+  counter.n += 1;
+  return counter.n;
+};
+
 const make = () => {
   const time = fixedClock();
   const registers: string[] = [];
@@ -241,6 +246,91 @@ describe('the tail mirror', () => {
     release(okay(null));
     await linking;
     expect(late.opened).toEqual([]);
+  });
+
+  test('a host that cannot mask yet is asked again: an attach, a warm, and a ferret it lost across a return', async () => {
+    const held = (): BusResult<unknown> =>
+      ({
+        ok: false,
+        error: { code: 'refused', reason: 'masks-unavailable', sentence: 'The Tail host refused this request.' },
+      }) as never;
+    // attach refused 'masks-unavailable' → asked again every REFOLLOW_MS until it answers, then followed
+    const { mirror, time } = make();
+    const attaching = { n: 0 };
+    const host = fakePeer({
+      'tails.resume': resumed([]),
+      'tails.attach': () => (bump(attaching) < 3 ? held() : okay({ epoch: 1, seq: 1 })),
+    });
+    await mirror.link(host.peer);
+    expect(await mirror.attach('oak', 'h', '/f')).toBeUndefined();
+    await time.advance(REFOLLOW_MS);
+    await settle();
+    expect(host.opened).toEqual([]);
+    await time.advance(REFOLLOW_MS);
+    await settle();
+    expect(attaching.n).toBe(3);
+    expect(host.opened).toHaveLength(1);
+
+    // a warm that fails on a live link is asked again; one that comes after the link went is not
+    const warming = make();
+    const warms = { n: 0 };
+    const warmHost = fakePeer({
+      'tails.resume': resumed([{ ferretId: 'oak', epoch: 1, seq: 1, registers: '{}' }]),
+      'tails.warm': () => (bump(warms) < 2 ? held() : okay({ epoch: 1, seq: 1 })),
+    });
+    await warming.mirror.link(warmHost.peer);
+    expect(warmHost.opened).toEqual([]);
+    await warming.time.advance(REFOLLOW_MS);
+    await settle();
+    expect(warmHost.opened).toHaveLength(1);
+
+    // a ferret the host lost is attached again on a return, and asked again while the host holds back
+    const returning = make();
+    await returning.mirror.attach('elm', 'h', '/f');
+    const lost = { n: 0 };
+    const lostHost = fakePeer({
+      'tails.resume': resumed([]),
+      'tails.attach': () => (bump(lost) < 2 ? held() : okay({ epoch: 1, seq: 1 })),
+    });
+    await returning.mirror.link(lostHost.peer);
+    await returning.time.advance(REFOLLOW_MS);
+    await settle();
+    expect(lost.n).toBe(2);
+    expect(lostHost.opened).toHaveLength(1);
+  });
+
+  test('a refusal for any other reason stands, and a retry that waits is cancelled by the link going', async () => {
+    const { mirror, time } = make();
+    const host = fakePeer({ 'tails.resume': resumed([]), 'tails.attach': bad });
+    await mirror.link(host.peer);
+    await mirror.attach('oak', 'h', '/f');
+    await time.advance(REFOLLOW_MS * 3);
+    expect(host.calls.filter(call => call.method === 'tails.attach')).toHaveLength(1);
+
+    const held = (): BusResult<unknown> =>
+      ({ ok: false, error: { code: 'refused', reason: 'masks-unavailable', sentence: 's' } }) as never;
+    const waiting = make();
+    const asked = { n: 0 };
+    const slow = fakePeer({
+      'tails.resume': resumed([]),
+      'tails.attach': () => {
+        bump(asked);
+        return held();
+      },
+    });
+    await waiting.mirror.link(slow.peer);
+    await waiting.mirror.attach('oak', 'h', '/f');
+    waiting.mirror.unlink();
+    await waiting.time.advance(REFOLLOW_MS * 3);
+    expect(asked.n).toBe(1);
+    // a retry that fires after the ferret was detached or the link replaced asks nothing
+    const replaced = make();
+    const first = fakePeer({ 'tails.resume': resumed([]), 'tails.attach': held });
+    await replaced.mirror.link(first.peer);
+    await replaced.mirror.attach('oak', 'h', '/f');
+    await replaced.mirror.detach('oak');
+    await replaced.time.advance(REFOLLOW_MS * 3);
+    expect(first.calls.filter(call => call.method === 'tails.attach')).toHaveLength(1);
   });
 
   test('detach tells a live host, forgets the ferret, and is quiet for one never attached or while unlinked', async () => {

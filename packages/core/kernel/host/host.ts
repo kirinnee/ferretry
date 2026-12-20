@@ -1,4 +1,3 @@
-import { stat } from 'node:fs/promises';
 import { join, relative } from 'node:path';
 import type {
   BinaryNames,
@@ -61,7 +60,6 @@ import {
   type DoctorFinding,
   DoctorChecks,
   PluginsChanged,
-  SessionModes,
 } from '../contract/kernel.ts';
 import { KERNEL_REFUSALS } from '../contract/refusals.ts';
 import { delegateFor } from './delegate.ts';
@@ -107,6 +105,7 @@ import { EventBus } from './events.ts';
 import { DEFAULT_RECHECK_MS, type PlaceBudget, type TruncationWatcher } from './fence-index.ts';
 import { dependentsOf, type GraphRefusal, planGraph } from './graph.ts';
 import { type Deadline, HookEngine } from './hooks.ts';
+import { liveMode, modeDown, SESSION_MODE_KEYS } from './session-modes.ts';
 import {
   type InventoryEntry,
   type InventorySurfaces,
@@ -172,14 +171,10 @@ import { pacedUpgrade, type StateUpgradeRuntime } from './state/upgrade.ts';
 import { type StateCheckHandle, wireStateCheck } from './state-check.ts';
 import { type PinReport, pinCreated, settlePrivateSaves, touchesPrivate } from './fence-guard.ts';
 import { openHome, probeHome } from './home.ts';
+import { type HostedAdapters, hostedAtBoot } from './hosted/index.ts';
+import { receiptDoctorLines } from './receipts/doctor-lines.ts';
 import { ExactlyOnce } from './receipts/exactly-once.ts';
-import {
-  OLD_RECEIPT_FILE_NAME,
-  oldReceiptsSentence,
-  RECEIPT_FILE_NAME,
-  RECEIPTS_WORKER_URL,
-  ReceiptsFile,
-} from './receipts/receipts-db.ts';
+import { OLD_RECEIPT_FILE_NAME, RECEIPT_FILE_NAME, RECEIPTS_WORKER_URL, ReceiptsFile } from './receipts/receipts-db.ts';
 import { openWorkerDb, type SettlingWorkerDb } from '../worker-db/index.ts';
 import { composePrivateFiles, privacyRefusals } from '../manifest/privacy.ts';
 import { ensureInternalRootBases, ensureWorktreesBase, ownFolderSpellings, rootsPortFor } from './roots.ts';
@@ -276,6 +271,8 @@ export interface HostAdapters {
     /** The key of every config etag, derived from the daemon's identity (`config/etag.ts`); absent, a per-service one. */
     etagKey?: Uint8Array,
   ) => HostConfig;
+  /** Starts the hosted processes (the Tail host) at boot; absent, none starts. */
+  readonly hosted?: HostedAdapters;
   /** Unrestricted; the host narrows each to the manifest's `permissions`. */
   readonly spawn: SpawnPort;
   readonly fetch: FetchPort;
@@ -1005,6 +1002,7 @@ async function bootLocked(
       (
         records.get(id)?.half?.resolvers as Readonly<Record<string, (() => readonly string[]) | undefined>> | undefined
       )?.[name];
+  const hosted = hostedAtBoot(adapters.hosted, manifests, home, clock, log, redaction);
   const portsFor = (manifest: Manifest, lifecycle: PluginLifecycle): KernelPorts => {
     const rootsPort = rootsPortFor(
       adapters.fs,
@@ -1046,6 +1044,7 @@ async function bootLocked(
     return {
       clock,
       log: scopedLog(adapters.logSink, manifest.id),
+      hosted: hosted.registry.portFor(manifest.id as PluginId),
       state: records.get(manifest.id)?.state?.port as StatePort,
       config: config.port(manifest.id),
       roots: rootsPort,
@@ -1632,30 +1631,9 @@ async function bootLocked(
     troubled: cause => log.warn(cause),
   });
   void receipts.warm();
-  const oldReceiptFile = join(home, OLD_RECEIPT_FILE_NAME);
   /** The receipt store's standing doctor lines: a store that cannot be used, a file grown too big, an old file left behind. */
-  const receiptLines = async (): Promise<readonly DoctorLine[]> => [
-    ...storeWatch.lines(),
-    ...(receipts.trouble === undefined
-      ? []
-      : [{ plugin: 'kernel', state: 'fail' as const, name: 'receipts', detail: receipts.trouble }]),
-    ...(receipts.warning === undefined
-      ? []
-      : [{ plugin: 'kernel', state: 'warn' as const, name: 'receipts', detail: receipts.warning }]),
-    ...((await stat(oldReceiptFile).then(
-      () => true,
-      () => false,
-    ))
-      ? [
-          {
-            plugin: 'kernel',
-            state: 'warn' as const,
-            name: 'old-receipts',
-            detail: oldReceiptsSentence(OLD_RECEIPT_FILE_NAME),
-          },
-        ]
-      : []),
-  ];
+  const receiptLines = (): Promise<readonly DoctorLine[]> =>
+    receiptDoctorLines(storeWatch.lines(), receipts, join(home, OLD_RECEIPT_FILE_NAME));
   const dispatcher = new Dispatcher({ ...bindings, receipts }, { routes, sockets, memberRoutes });
 
   const callTool = async (plugin: string, name: string, input: unknown, request: ApiRequest): Promise<ToolResult> => {
@@ -1718,10 +1696,8 @@ async function bootLocked(
   const sessionLayer = createSessionLayer({
     crypto: options.sessionCrypto ?? new WebCryptoSessionCrypto(),
     identity,
-    modes: mode => {
-      const provided = hooks.provider(SessionModes, mode);
-      return provided === 'unavailable' ? undefined : provided;
-    },
+    modes: mode => liveMode(hooks, mode),
+    linkMode: () => liveMode(hooks, 'link'),
     dispatch: request => dispatcher.dispatch(request),
     sockets: {
       upgrade: request => dispatcher.upgrade(request),
@@ -1788,8 +1764,7 @@ async function bootLocked(
     }
     if (!changed) return;
     carriersChanged();
-    for (const mode of ['device', 'pair', 'member'] as const)
-      if (hooks.provider(SessionModes, mode) === 'unavailable') sessionLayer.endMode(mode);
+    for (const mode of SESSION_MODE_KEYS) if (modeDown(hooks, mode)) sessionLayer.endMode(mode);
     // Admission and other bound security providers may affect every standing, including in-flight proofs.
     if (
       [AdmissionPort, OutputGuardPort, InputHoldsPort, RedactionPort].some(token => {
@@ -1872,6 +1847,7 @@ async function bootLocked(
   // The members of every collection, which boot did not look at (CORE-70): a page at a time under the Pacer, after listen.
   stateCheck.start(order.map(m => [m.id, records.get(m.id)?.state] as const));
   jobs.start();
+  hosted.start();
   phase = 'started';
   serving = true;
   events.publish(PluginsChanged, { generation: 1 });
@@ -1890,6 +1866,7 @@ async function bootLocked(
         stopWatching?.();
         watched?.cancel();
         watched = undefined;
+        await hosted.stop();
         trace.push('stop:jobs');
         await jobs.stop();
         receipts.close();

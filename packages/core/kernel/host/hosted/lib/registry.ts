@@ -1,0 +1,58 @@
+import type { BusPeer, ProcessKind, ProcessState, SendableApi } from '../../../contract/bus/index.ts';
+import type { PluginId } from '../../../contract/ids.ts';
+import type { Cancel } from '../../../contract/ports/clock.ts';
+import type { HostedPort } from '../../../contract/ports/hosted.ts';
+import type { HostedSupervisor } from './supervisor.ts';
+
+/** What the registry asks of a supervisor: a peer, and the state it is in. */
+export type RegisteredSupervisor = Pick<HostedSupervisor, 'peer' | 'status'>;
+
+interface Entry {
+  readonly owner: PluginId;
+  readonly supervisor: RegisteredSupervisor;
+  readonly listeners: Set<(state: ProcessState) => void>;
+}
+
+/**
+ * WHO OWNS WHICH HOSTED PROCESS, and the one door a plugin reaches its own through. The kernel registers a process with its
+ * owner; {@link HostedRegistry.portFor} then hands a plugin a read-only port that answers only for what that plugin owns.
+ * A supervisor's state hook calls {@link HostedRegistry.notify}.
+ */
+export class HostedRegistry {
+  private readonly entries = new Map<ProcessKind, Entry>();
+
+  register(kind: ProcessKind, owner: PluginId, supervisor: RegisteredSupervisor): void {
+    this.entries.set(kind, { owner, supervisor, listeners: new Set() });
+  }
+
+  /** The state of `kind` moved: tells whoever listens. A listener that throws never stops the others. */
+  notify(kind: ProcessKind, state: ProcessState): void {
+    for (const listener of [...(this.entries.get(kind)?.listeners ?? [])]) {
+      try {
+        listener(state);
+      } catch {
+        // one listener's failure is its own
+      }
+    }
+  }
+
+  portFor(plugin: PluginId): HostedPort {
+    const own = (kind: string): Entry | undefined => {
+      const entry = this.entries.get(kind as ProcessKind);
+      return entry?.owner === plugin ? entry : undefined;
+    };
+    return {
+      peer: <Remote extends SendableApi<Remote>>(kind: string): BusPeer<Remote> | undefined => {
+        const entry = own(kind);
+        return entry?.supervisor.peer<Remote>({ caller: plugin, principal: { kind: 'owner' } });
+      },
+      onState: (kind, listener): Cancel => {
+        const entry = own(kind);
+        if (entry === undefined) return () => undefined;
+        entry.listeners.add(listener);
+        listener(entry.supervisor.status().state);
+        return () => entry.listeners.delete(listener);
+      },
+    };
+  }
+}

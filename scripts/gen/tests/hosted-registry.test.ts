@@ -1,0 +1,55 @@
+/**
+ * A package's `tail/hosted.ts` (a hosted program) and `tail/index.ts` (a plugin's tail half) are listed into the kernel's
+ * `src/generated/hosted.ts`, so the kernel imports no package by hand. These tests pin the rule: only those two files are listed,
+ * in start order, and a workspace with neither lists nothing.
+ */
+import { afterAll, describe, expect, test } from 'bun:test';
+import { type Fixture, fixture, skeletonHalf } from './fixture.ts';
+import { buildModel, hostedRegistry } from '../registries.ts';
+
+const made: Fixture[] = [];
+afterAll(() => {
+  for (const f of made) f.dispose();
+});
+
+const ws = (alpha: Record<string, string>, beta: Record<string, string> = {}): Fixture => {
+  const f = fixture(
+    [
+      { id: 'alpha', daemon: skeletonHalf('Daemon'), app: skeletonHalf('App'), cli: skeletonHalf('Cli'), files: alpha },
+      { id: 'beta', daemon: skeletonHalf('Daemon'), app: skeletonHalf('App'), cli: skeletonHalf('Cli'), files: beta },
+    ],
+    {},
+  );
+  made.push(f);
+  return f;
+};
+const program = 'export default { word: "tails", build: async () => ({ refused: "x" }) };\n';
+const half = 'export const x = { half: "tail", plugin: "alpha", translator: {} };\n';
+
+describe('hosted registry', () => {
+  test('lists a hosted program and a tail half by the file that holds them, and nothing else in the folder', async () => {
+    const f = ws({ 'tail/hosted.ts': program, 'tail/index.ts': half, 'tail/lib/other.ts': 'export {};\n' }, {});
+    const text = hostedRegistry(await buildModel(f.root, false));
+    const imports = [...text.matchAll(/^import (?:\* as )?(\w+) from '([^']+)'/gm)].map(match => [match[1], match[2]]);
+    expect(imports.map(([, from]) => from?.replace(/^(\.\.\/)+/, ''))).toEqual([
+      'plugins/alpha/tail/hosted.ts',
+      'plugins/alpha/tail/index.ts',
+    ]);
+    expect(text).toContain('export const hostedPrograms');
+    expect(text).toContain('export const tailHalves');
+  });
+
+  test('a workspace with no tail folder lists nothing but still says so', async () => {
+    const f = ws({}, {});
+    const text = hostedRegistry(await buildModel(f.root, false));
+    expect(text).not.toMatch(/^import (?:\* as )?\w+ from/m);
+    expect(text).toContain('hostedPrograms');
+  });
+
+  test('a package that owns only a program, and another with only a half, are each listed once', async () => {
+    const f = ws({ 'tail/hosted.ts': program }, { 'tail/index.ts': half });
+    const text = hostedRegistry(await buildModel(f.root, false));
+    expect(text.match(/hosted\.ts'/g)).toHaveLength(1);
+    expect(text.match(/index\.ts'/g)).toHaveLength(1);
+  });
+});

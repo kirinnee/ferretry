@@ -29,6 +29,11 @@ export const RESET_PAGE_BYTES = 240 * 1024;
 export interface TailSyncDeps {
   readonly reader: Pick<TailLogReader, 'page' | 'head'>;
   readonly limits?: WindowLimits;
+  /**
+   * Whether stored text may be served right now (the masks are available). While it says no, a stream starts where the reader
+   * is, reads nothing and says nothing new: records are held in the log and the window, never dropped, and never shown.
+   */
+  readonly ready?: () => boolean;
 }
 
 export interface TailSync {
@@ -46,6 +51,8 @@ export interface TailSync {
   window(ferret: string): TailWindow | undefined;
   /** Whether the ferret is attached. */
   has(ferret: string): boolean;
+  /** Tells every stream reader to look again (the masks came back). */
+  wake(): void;
 }
 
 const BodyShape = z.object({
@@ -142,7 +149,11 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
     return head.ok ? head.value?.version : undefined;
   };
 
+  const serving = (): boolean => deps.ready?.() !== false;
+
   const start = (entry: Entry, from: Parameters<StreamSource['start']>[0]): StreamStart => {
+    // Held: the reader stays where it is, and what is held is read when the masks are back.
+    if (!serving()) return { kind: 'resume', after: from === 'none' ? null : from };
     const win = entry.window;
     const head = win.head();
     if (head === undefined) return { kind: 'resume', after: null };
@@ -156,6 +167,7 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
   const sourceOf = (entry: Entry): StreamSource => ({
     start: from => start(entry, from),
     read: (after, max): readonly StreamItem[] => {
+      if (!serving()) return [];
       const records = after === null ? entry.window.all().slice(0, max) : entry.window.after(after, max);
       return records === 'below' ? [] : records.map(record => ({ version: record.version, body: toWire(record) }));
     },
@@ -206,5 +218,8 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
     },
     window: ferret => entries.get(ferret)?.window,
     has: ferret => entries.has(ferret),
+    wake: () => {
+      for (const entry of entries.values()) for (const wake of [...entry.wakers]) wake();
+    },
   };
 }

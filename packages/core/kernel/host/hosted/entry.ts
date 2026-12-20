@@ -1,9 +1,11 @@
 import { systemClock } from '../adapters/clock.ts';
 import { PLUGIN_CHILD_FLAG, runPluginChild } from '../plugin-child.ts';
 import { stdioLink } from '../../bus/index.ts';
+import type { GeneratedHosted } from '../generated-registry.ts';
 import { runHostedChild } from './lib/child.ts';
 import { hostedKindForWord } from './lib/kinds.ts';
 import { HOSTED_ENVIRONMENT } from './lib/launch.ts';
+import { programEnvironment, programFor } from './lib/program.ts';
 
 /**
  * `fyd tails` and `fyd work`: THE DAEMON'S OWN EXECUTABLE, RUN AS A HOSTED PROCESS. The daemon starts it (in a slice, on
@@ -12,7 +14,13 @@ import { HOSTED_ENVIRONMENT } from './lib/launch.ts';
  * program the daemon runs, not a second daemon. Only called for a word `isChildWord` said yes to.
  */
 async function runHostedWord(word: string | undefined): Promise<number> {
+  // A LITERAL path, like the one `fyd` boots from: the compiled binary bundles only an import it can read. Only a hosted word gets here.
+  const registry = (await import('../../src/generated/hosted.ts')) as unknown as GeneratedHosted;
+  const program = programFor(registry.hostedPrograms, word);
   const code = await runHostedChild({
+    ...(program === undefined ? {} : { program }),
+    halves: registry.tailHalves,
+    environment: programEnvironment(process.env),
     identity: process.env[HOSTED_ENVIRONMENT],
     link: stdioLink(process.stdin, process.stdout),
     clock: systemClock(),

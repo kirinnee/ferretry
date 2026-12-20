@@ -14,7 +14,7 @@ import type { z } from 'zod';
 import type { FerretId, HarnessChannel, Translator } from '../../contract/index.ts';
 import type { Masker } from '../../daemon/lib/tail/conversation.ts';
 import { parseSavedRegisters, savedRegisters } from '../../daemon/lib/tail/registers.ts';
-import { type TailRuntime, createTailRuntime } from '../../daemon/lib/tail/runtime.ts';
+import { type TailRuntime, createTailRuntime, cursorStrings } from '../../daemon/lib/tail/runtime.ts';
 import type { TailLogReader } from '../../daemon/lib/tail-log/reader.ts';
 import type { TailLogRetention } from '../../daemon/lib/tail-log/retention.ts';
 import type { TailLogWriter } from '../../daemon/lib/tail-log/writer.ts';
@@ -85,10 +85,12 @@ const NO_CHANNEL: Pick<HarnessChannel, 'deliver'> = {
 export function createTailHost(deps: TailHostDeps): TailHost {
   const sync: TailSync = createTailSync({
     reader: deps.reader,
+    ready: () => deps.masker.ready?.() !== false,
     ...(deps.window === undefined ? {} : { limits: deps.window }),
   });
   const tails = new Map<string, Tail>();
   let stops: Cancel[] = [];
+  const masksReady = (): boolean => deps.masker.ready?.() !== false;
 
   const announce = (ferret: string, tail: Tail): void => {
     const registers = savedRegisters(tail.runtime.registers());
@@ -111,11 +113,20 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     if (!resume.ok || !head.ok) return refused('log-unreadable');
     // Another attach for the same ferret may have won while the log was read.
     if (tails.has(ferret)) return { ok: true, value: head.value?.version ?? null };
+    // The saved cursors are checked against the masks like any other text: with none to check them against, nothing starts.
+    const masker = deps.masker.forFerret?.(ferret) ?? deps.masker;
+    if (
+      head.value !== undefined &&
+      masker.prepare !== undefined &&
+      !(await masker.prepare(cursorStrings(head.value.cursors, 64 * 1024) ?? []).catch(() => false))
+    )
+      return refused('masks-unavailable');
+    if (tails.has(ferret)) return { ok: true, value: head.value?.version ?? null };
     const runtime = createTailRuntime<never>({
       ferret: id,
       boot: deps.boot,
       translator,
-      masker: deps.masker,
+      masker,
       log: deps.writer,
       channel: NO_CHANNEL,
       clock: deps.clock,
@@ -184,11 +195,11 @@ export function createTailHost(deps: TailHostDeps): TailHost {
       }
       return { ok: true, value: { boot: deps.boot, ferrets } };
     },
-    'tails.warm': handle(FerretOnlySchema, async body => ({
-      ok: true,
-      value: (await sync.warm(body.ferretId)) ?? null,
-    })),
+    'tails.warm': handle(FerretOnlySchema, async body =>
+      masksReady() ? { ok: true, value: (await sync.warm(body.ferretId)) ?? null } : refused('masks-unavailable'),
+    ),
     'tails.read': handle(ReadSchema, async body => {
+      if (!masksReady()) return refused('masks-unavailable');
       const read = await sync.read(body.ferretId, body.epoch, body.after);
       return read === undefined ? refused('log-unreadable') : { ok: true, value: read };
     }),
@@ -203,6 +214,7 @@ export function createTailHost(deps: TailHostDeps): TailHost {
     sources: sync.sources,
     start: () => {
       stops = [
+        ...(deps.masker.onReady === undefined ? [] : [deps.masker.onReady(() => sync.wake())]),
         deps.clock.every(milliseconds(SWEEP_MS), () => {
           for (const tail of tails.values()) tail.tap.poke();
         }),
