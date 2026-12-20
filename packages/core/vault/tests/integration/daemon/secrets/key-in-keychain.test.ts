@@ -15,8 +15,8 @@ import { SecretDirectory } from '../../../../daemon/lib/secrets/vault.ts';
  * The key's birth place, end to end over the kernel's REAL state port (on the in-memory host fs) and real WebCrypto:
  * the store and a second plugin's sealed document (Accounts' `login-secrets.json` has this shape) follow a key born in a
  * keychain across restarts; a keychain that stops answering, or is gone, is "can't open", never an empty store and never
- * a new key. Only the keychain itself is a fake: the real programs (`security`, `secret-tool`) are proved by the macOS
- * and Linux CI jobs (see the PR).
+ * a new key. Only the keychain is fake here. A separate test runs the actual gjs/Gio adapter against a private
+ * D-Bus protocol fixture; real GNOME/KWallet and macOS login-keychain behavior remains a declared gap.
  */
 
 const HOME = '/home/fy';
