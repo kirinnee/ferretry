@@ -7,7 +7,7 @@ import {
   WorkTrainSchema,
   WorkTrainsReportSchema,
   workTrainIdOf,
-} from '../../../contract/index.ts';
+} from '../../../contract/work-trains.ts';
 
 const train: WorkTrain = {
   id: 'train-1',

@@ -580,6 +580,9 @@ restart ferrets, and a device narrowed off fleet use could still send to one. Th
   relayed request is **remote** whatever address it appears to carry: the carrier decides, never the address.
 - **What it does not change.** `POST /v1/ferrets` still asks `terminal.use` itself for a start with flags or outside every
   project (`consultsGrants`); the new `fleet.configure` is asked first, and both must hold.
+- **A board read that writes, accepted.** `GET /v1/board/merge-gate?pr=` reconciles the stacked tasks' `stack-after` rows of the PR's merge
+  unit before it answers (docs/board.md, stacked work): the same idempotent writes the sweep makes within a minute, made by the daemon for the
+  caller. A device that may read the board can therefore cause them; it can write nothing else and no row the sweep would not write.
 - **Two known consequences, accepted.** (1) **An agenda answer puts words into a ferret by who acts, not by capability.**
   The agenda writes are gated by the human-or-ferret rule (a person's answer is delivered to the ferret as an owner
   message), so a device holding no `fleet.use` at all that the agenda lets answer can still cause a message to reach a
@@ -1038,8 +1041,9 @@ needs `secrets.use`, as `GET /v1/accounts` does, because a plan names the owner'
 **The lasting acts always ask a passkey** (owner ruling 2026-12-17, "Always a passkey",
 [ferretry-secrets.pages.dev/grant](https://ferretry-secrets.pages.dev/grant/)): the unlock and the strength setting
 never stand in for it, because each one outlives the moment it is done in. They are: **choosing "Use automatically"
-for an account** (`approve-account-default`, bound to that one line — or, for the account switch, to that one account:
-`PUT /v1/accounts/:id/switch` to `auto` claims the SAME act, never a second gate, and turning an account down asks nothing; see
+for an account** (`approve-account-default`, bound to that one line; **the account switch's Use automatically is no such write since W1-12**:
+it is the account's rule and its ONE `approve-sign-in-rule` passkey bound to the staged bytes, `PUT /v1/accounts/:id/switch` to `auto` is
+refused, and turning an account down asks nothing; see
 [input-requests.md](input-requests.md#the-account-switch); `PUT /v1/accounts/defaults` claims it before it
 writes, so an ADDED or CHANGED default asks a fresh passkey of EVERY caller, the admin token at the machine included —
 which holds none, so `fy` is refused in words that say to do it from the app. `PUT /v1/config/file` writes a bare

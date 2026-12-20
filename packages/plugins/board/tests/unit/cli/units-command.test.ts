@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { boardUnits, unitLines } from '../../../cli/lib/units-command.ts';
-import type { WorkUnit, WorkUnitsReport } from '../../../contract/index.ts';
+import type { WorkUnit, WorkUnitsReport } from '../../../contract/work-units.ts';
 
 const unit = (over: Partial<WorkUnit> = {}): WorkUnit => ({
   id: 'unit-F1',

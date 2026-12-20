@@ -19,6 +19,14 @@
  * overwrites a local edit ("keep my edits" is a later phase).
  */
 import { posix } from 'node:path';
+import { CatalogPartInstalls } from './parts.ts';
+import {
+  CatalogApprovedPartSchema,
+  type CatalogApprovedPart,
+  type CatalogPartReceipt,
+} from '../../../contract/items/parts.ts';
+import { CatalogPartKindSchema } from '../../../contract/items/package.ts';
+import type { CatalogRuntimeTarget } from '../../../contract/items/index.ts';
 import {
   CATALOG_INSTALL_PREVIEW_TTL_SECONDS,
   type CatalogInstall,
@@ -105,6 +113,12 @@ export interface CatalogInstallServiceDeps {
   readonly store: CatalogInstallStore;
   /** Stay and skip: what the person chose about future versions. Apart from the store, which stays at version 1. */
   readonly prefs: CatalogInstallPrefsStore;
+  readonly parts?: CatalogPartInstalls;
+  /** Registered targets, independent of Skills and MCP being enabled. */
+  packageTargets?(): Promise<{
+    readonly projectRoots: readonly string[];
+    readonly runtimes: readonly CatalogRuntimeTarget[];
+  }>;
   /** Every folder a project write may land in: registered projects and live managed worktrees. */
   projectRoots(): Promise<readonly string[]>;
   readonly mcpFiles: McpProjectFiles;
@@ -152,9 +166,11 @@ const refuse = (code: CatalogInstallRefusalError['code'], message: string): neve
 };
 
 const sameTarget = (left: CatalogInstallTarget, right: CatalogInstallTarget): boolean =>
-  left.scope === 'project'
-    ? right.scope === 'project' && left.projectRoot === right.projectRoot && left.harness === right.harness
-    : right.scope === 'runtime' && left.runtime === right.runtime && left.profile === right.profile;
+  left.scope === 'machine'
+    ? right.scope === 'machine'
+    : left.scope === 'project'
+      ? right.scope === 'project' && left.projectRoot === right.projectRoot && left.harness === right.harness
+      : right.scope === 'runtime' && left.runtime === right.runtime && left.profile === right.profile;
 
 const withoutTrailingSlash = (path: string): string => posix.normalize(path).replace(/(?<=.)\/+$/u, '');
 
@@ -218,6 +234,24 @@ export class CatalogInstallService {
     this.#previews = previews;
   }
 
+  /** The live committed source; reading it never exposes a provider's staged writes. */
+  async approvedParts(kind: string): Promise<readonly CatalogApprovedPart[]> {
+    const key = CatalogPartKindSchema.parse(kind);
+    const state = await this.deps.store.read();
+    return state.installs.flatMap(record =>
+      (record.parts ?? [])
+        .filter(receipt => receipt.part.kind === key)
+        .map(receipt =>
+          CatalogApprovedPartSchema.parse({
+            installId: record.installId,
+            part: receipt.part,
+            target: record.target,
+            provenance: record.provenance,
+          }),
+        ),
+    );
+  }
+
   /** `GET /v1/catalog-installs`. */
   async list(): Promise<CatalogInstallList> {
     const state = await this.deps.store.read();
@@ -230,7 +264,14 @@ export class CatalogInstallService {
 
   /** `GET /v1/catalog-installs/targets`: the runtimes an item can be installed into on this machine, ids and names only. */
   async targets(): Promise<CatalogInstallTargets> {
-    const { runtimes } = await this.deps.fleet.runtimes();
+    const packages = await this.deps.packageTargets?.();
+    const { runtimes } =
+      packages !== undefined && packages.runtimes.length > 0
+        ? packages
+        : await this.deps.fleet.runtimes().catch(error => {
+            if (packages === undefined) throw error;
+            return { runtimes: [] };
+          });
     return {
       runtimes: runtimes.map(({ id, name, profile, harness }) => ({ id, name, profile, harness })),
     };
@@ -316,7 +357,7 @@ export class CatalogInstallService {
       version: item.itemVersion,
       digest,
     };
-    const target = await this.#canonicalTarget(request.target);
+    const target = await this.#canonicalTarget(request.target, item);
     const state = await this.deps.store.read();
     const allowOlder = request.allowOlder === true;
     // 3–5. The publisher pin, the revision, the version.
@@ -334,7 +375,23 @@ export class CatalogInstallService {
         `Edited on this machine since it was installed: ${editedWords(editedNow)}. Nothing was replaced. Look at what changes, then replace your edits or keep them.`,
       );
     const changes = replaces === undefined ? undefined : await this.#changes(replaces, item, resolved, reading);
-    const placeholders = catalogSecretPlaceholders(item);
+    const parts =
+      item.kind === 'tool' || item.kind === 'plugin'
+        ? await this.#parts().preview(item.package.parts, target, replaces?.parts)
+        : undefined;
+    if (
+      (item.kind === 'tool' || item.kind === 'plugin') &&
+      item.package.source.type === 'public' &&
+      parts?.parts.some(part => part.view.trustedSourceOnly === true)
+    )
+      refuse(
+        'catalog_not_installable',
+        'A part of this package requires a trusted source and cannot be installed from a public list.',
+      );
+    const placeholders = [
+      ...new Set([...catalogSecretPlaceholders(item), ...(parts?.parts.flatMap(part => part.view.placeholders) ?? [])]),
+    ];
+    if (placeholders.length > 64) refuse('catalog_item_invalid', 'A package may ask for at most 64 distinct secrets.');
     const held = caller.mayListSecrets ? await this.deps.secretNames() : undefined;
     const now = this.deps.now();
     const previewId = this.deps.mint('cip') as HeldPreview['previewId'];
@@ -351,6 +408,7 @@ export class CatalogInstallService {
         target,
         allowOlder,
         placeholders,
+        ...(parts === undefined ? {} : { parts: { ...parts, predecessorInstallId: replaces?.installId ?? null } }),
         ...(editedNow === undefined ? {} : { edited }),
       },
       now,
@@ -362,7 +420,13 @@ export class CatalogInstallService {
       publisher: { daemonId: provenance.publisher, name: provenance.publisherName, firstSeen: judged.firstSeen },
       target,
       destination: resolved.destination.words,
-      review: [...catalogItemReview(item)],
+      review: [
+        ...catalogItemReview(item),
+        ...(parts?.parts.flatMap(part => [
+          { label: `Part ${part.part.id} destination`, text: part.view.destination, document: false },
+          ...part.view.review.map(entry => ({ ...entry, label: `Part ${part.part.id}: ${entry.label}` })),
+        ]) ?? []),
+      ],
       secrets: placeholders.map(placeholder =>
         held === undefined ? { placeholder } : { placeholder, held: held.has(placeholder) },
       ),
@@ -377,6 +441,7 @@ export class CatalogInstallService {
               },
             ]),
         ...catalogItemWarnings(item),
+        ...(parts?.parts.flatMap(part => part.view.warnings) ?? []),
       ],
       ...(replaces === undefined
         ? {}
@@ -384,6 +449,22 @@ export class CatalogInstallService {
       ...(changes === undefined ? {} : { changes }),
       ...(editedNow === undefined ? {} : { edited: editedNow }),
     };
+  }
+
+  /** A code plugin always needs the person's proof, including a request from the machine's own shell. */
+  requiresPasskey(previewId: string, caller: CatalogCaller): boolean {
+    const held = this.#previews.get(previewId, caller.id, this.deps.now());
+    return (
+      held.kind === 'found' &&
+      (held.preview.item.kind === 'plugin' ||
+        held.preview.parts?.parts.some(part => part.view.requiresPasskey === true) === true)
+    );
+  }
+
+  #parts(): CatalogPartInstalls {
+    if (this.deps.parts === undefined)
+      return refuse('catalog_not_installable', 'No package part providers are available. Nothing was written.');
+    return this.deps.parts;
   }
 
   /**
@@ -421,6 +502,11 @@ export class CatalogInstallService {
       // The machine may have moved on since the review: judge again against what is true now.
       const state = await this.deps.store.read();
       const judged = this.#judge(state, held.provenance, held.revision, held.target, held.allowOlder);
+      if (held.parts !== undefined && held.parts.predecessorInstallId !== (judged.replaces?.installId ?? null))
+        refuse(
+          'catalog_install_conflict',
+          'The installed package changed after this review. Preview the item again. Nothing was written.',
+        );
       const resolved = await this.#resolveTarget(held.item, held.target);
       const { replaces, reading, edited, entrySeen } = await this.#destinationState(
         held.item,
@@ -434,43 +520,56 @@ export class CatalogInstallService {
           'catalog_install_edited',
           `Edited on this machine after the changes were reviewed: ${editedWords(editedView(edited, this.#editedPrefix(held.item, resolved), held.item.name))}. Nothing was replaced. Preview it again to see what is there now.`,
         );
-      const written =
-        held.target.scope === 'project'
-          ? await this.#writeProject(held, resolved, request.secretBindings, replaces, reading, entrySeen)
-          : await this.#writeRuntime(held, held.target, request.secretBindings, replaces, reading, governance);
-      const installedAt = new Date(this.deps.now()).toISOString();
-      const record: CatalogInstallRecord = {
-        installId: this.deps.mint('cin') as CatalogInstallRecord['installId'],
-        installedAt,
-        provenance: held.provenance,
-        target: held.target,
-        destination: resolved.destination.words,
-        key: resolved.destination.key,
-        files: written.files,
-        secretBindings: request.secretBindings,
-        ...(resolved.root === undefined ? {} : { root: resolved.root }),
-        ...(resolved.destination.folder === undefined ? {} : { folder: resolved.destination.folder }),
-        ...(written.componentSha256 === undefined ? {} : { componentSha256: written.componentSha256 }),
+      const persist = async (written: Written, parts?: readonly CatalogPartReceipt[]): Promise<CatalogInstalled> => {
+        const installedAt = new Date(this.deps.now()).toISOString();
+        const record: CatalogInstallRecord = {
+          installId: this.deps.mint('cin') as CatalogInstallRecord['installId'],
+          installedAt,
+          provenance: held.provenance,
+          target: held.target,
+          destination: resolved.destination.words,
+          key: resolved.destination.key,
+          files: written.files,
+          secretBindings: request.secretBindings,
+          ...(parts === undefined ? {} : { parts: [...parts] }),
+          ...(held.item.kind === 'tool' || held.item.kind === 'plugin' ? { package: held.item.package } : {}),
+          ...(resolved.root === undefined ? {} : { root: resolved.root }),
+          ...(resolved.destination.folder === undefined ? {} : { folder: resolved.destination.folder }),
+          ...(written.componentSha256 === undefined ? {} : { componentSha256: written.componentSha256 }),
+        };
+        await this.deps.store.write({
+          schemaVersion: state.schemaVersion,
+          installs: [...state.installs.filter(install => install.installId !== replaces?.installId), record],
+          publishers: {
+            ...state.publishers,
+            [held.provenance.publisher]: state.publishers[held.provenance.publisher] ?? installedAt,
+          },
+          pins: {
+            ...state.pins,
+            [held.provenance.catalogId]: state.pins[held.provenance.catalogId] ?? held.provenance.publisher,
+          },
+          revisions: {
+            ...state.revisions,
+            [held.provenance.catalogId]: Math.max(state.revisions[held.provenance.catalogId] ?? 0, held.revision),
+          },
+        });
+        return { install: this.#view(record, undefined), notes: written.notes };
       };
-      await this.deps.store.write({
-        schemaVersion: state.schemaVersion,
-        installs: [...state.installs.filter(install => install.installId !== replaces?.installId), record],
-        publishers: {
-          ...state.publishers,
-          [held.provenance.publisher]: state.publishers[held.provenance.publisher] ?? installedAt,
-        },
-        pins: {
-          ...state.pins,
-          [held.provenance.catalogId]: state.pins[held.provenance.catalogId] ?? held.provenance.publisher,
-        },
-        revisions: {
-          ...state.revisions,
-          [held.provenance.catalogId]: Math.max(state.revisions[held.provenance.catalogId] ?? 0, held.revision),
-        },
-      });
+      const result =
+        held.parts === undefined
+          ? await persist(
+              held.target.scope === 'project'
+                ? await this.#writeProject(held, resolved, request.secretBindings, replaces, reading, entrySeen)
+                : held.target.scope === 'runtime'
+                  ? await this.#writeRuntime(held, held.target, request.secretBindings, replaces, reading, governance)
+                  : refuse('catalog_not_installable', 'A machine install needs package parts.'),
+            )
+          : await this.#parts().install(held.parts, request.secretBindings, held.provenance, governance, receipts =>
+              persist({ files: [], notes: [] }, receipts),
+            );
       this.#previews.consume(held.previewId);
       await this.#dropPrefs(replaces?.installId);
-      return { install: this.#view(record, undefined), notes: written.notes };
+      return result;
     });
   }
 
@@ -486,9 +585,14 @@ export class CatalogInstallService {
       const record = state.installs.find(install => install.installId === installId && install.target.scope === scope);
       if (record === undefined)
         return refuse('catalog_install_unknown', `There is no ${scope} install ${installId} on this machine.`);
-      if (record.target.scope === 'project') await this.#removeProject(record);
-      else await this.#removeRuntime(record, governance, freshStepUp);
-      await this.deps.store.write({ ...state, installs: state.installs.filter(install => install !== record) });
+      const persist = async () =>
+        await this.deps.store.write({ ...state, installs: state.installs.filter(install => install !== record) });
+      if (record.parts !== undefined) await this.#parts().remove(record.parts, persist);
+      else {
+        if (record.target.scope === 'project') await this.#removeProject(record);
+        else await this.#removeRuntime(record, governance, freshStepUp);
+        await persist();
+      }
       await this.#dropPrefs(record.installId);
       return { installId: record.installId, provenance: record.provenance, destination: record.destination };
     });
@@ -564,6 +668,13 @@ export class CatalogInstallService {
   ): Promise<InstalledItem | undefined> {
     const version = replaces.provenance.version;
     const scope = replaces.target.scope;
+    if (item.kind === 'tool' || item.kind === 'plugin')
+      return replaces.package === undefined
+        ? undefined
+        : {
+            item: { ...item, itemVersion: version, package: replaces.package },
+            unreadable: [],
+          };
     if (item.kind === 'skill') {
       const prefix = this.#editedPrefix(item, resolved);
       const paths = [...this.#recorded(replaces, prefix).keys()].filter(path => reading?.files.has(path) === true);
@@ -631,6 +742,8 @@ export class CatalogInstallService {
         install.provenance.itemId === provenance.itemId &&
         sameTarget(install.target, target),
     );
+    if (replaces !== undefined && replaces.provenance.kind !== provenance.kind)
+      refuse('catalog_install_conflict', 'An installed item cannot change its kind. Remove the earlier install first.');
     const warnings: CatalogInstallWarning[] = [];
     if (replaces !== undefined && provenance.version < replaces.provenance.version) {
       if (!allowOlder)
@@ -654,6 +767,16 @@ export class CatalogInstallService {
 
   /** Step 6: an artifact is opened, not installed; a server needs somewhere it can run; a harness-specific item needs its harness. */
   async #bundleRules(item: SharedCatalogItem, target: CatalogInstallTarget): Promise<void> {
+    if (item.kind === 'plugin' && target.scope !== 'machine')
+      refuse('catalog_not_installable', 'A code plugin must be installed for the whole machine.');
+    if (item.kind === 'tool' || item.kind === 'plugin') this.#parts();
+    else if (target.scope === 'machine')
+      refuse('catalog_not_installable', 'Only a package can be installed for the whole machine.');
+    if (item.kind === 'plugin' && item.package.source.type === 'public')
+      refuse(
+        'catalog_not_installable',
+        'Code plugins can only come from your machines, a registry you joined, or a local folder. Public lists cannot install code plugins.',
+      );
     if (item.kind === 'artifact')
       refuse(
         'catalog_not_installable',
@@ -697,14 +820,33 @@ export class CatalogInstallService {
 
   /** Step 7: a project is one this machine registered or made; a runtime and profile already exist. */
   async #resolveTarget(item: SharedCatalogItem, target: CatalogInstallTarget): Promise<ResolvedTarget> {
+    if (target.scope === 'machine')
+      return {
+        destination: {
+          key: `machine:${item.kind}/${item.name}`,
+          words: `${item.name} and all its parts on this machine`,
+        },
+      };
     if (target.scope === 'project') {
       const wanted = withoutTrailingSlash(target.projectRoot);
-      const roots = (await this.deps.projectRoots()).map(withoutTrailingSlash);
+      const roots = (
+        item.kind === 'tool' || item.kind === 'plugin'
+          ? ((await this.deps.packageTargets?.())?.projectRoots ?? [])
+          : await this.deps.projectRoots()
+      ).map(withoutTrailingSlash);
       if (projectRootFor(wanted, roots) !== wanted || !roots.includes(wanted))
         return refuse(
           'catalog_target_unknown',
           `${target.projectRoot} is not a project this machine knows. Register the project, or name the folder of one it has.`,
         );
+      if (item.kind === 'tool' || item.kind === 'plugin')
+        return {
+          root: wanted,
+          destination: {
+            key: `project:${wanted}/parts/${item.kind}/${item.name}`,
+            words: `${item.name} and all its parts in project ${wanted}`,
+          },
+        };
       if (item.kind === 'mcp')
         return {
           root: wanted,
@@ -724,12 +866,18 @@ export class CatalogInstallService {
         },
       };
     }
-    const runtime = (await this.deps.fleet.runtimes()).runtimes.find(
-      candidate => candidate.name === target.runtime || candidate.id === target.runtime,
-    );
+    const runtimes =
+      item.kind === 'tool' || item.kind === 'plugin'
+        ? ((await this.deps.packageTargets?.())?.runtimes ?? [])
+        : (await this.deps.fleet.runtimes()).runtimes;
+    const runtime = runtimes.find(candidate => candidate.name === target.runtime || candidate.id === target.runtime);
     if (runtime === undefined)
       return refuse('catalog_target_unknown', `${target.runtime} is not a runtime on this machine.`);
-    const profile = (await this.deps.fleet.profiles()).profiles.find(candidate => candidate.name === target.profile);
+    const profiles =
+      item.kind === 'tool' || item.kind === 'plugin'
+        ? runtimes.map(runtime => ({ name: runtime.profile }))
+        : (await this.deps.fleet.profiles()).profiles;
+    const profile = profiles.find(candidate => candidate.name === target.profile);
     if (profile === undefined)
       return refuse('catalog_target_unknown', `${target.profile} is not a profile on this machine.`);
     if (runtime.profile !== profile.name)
@@ -737,6 +885,23 @@ export class CatalogInstallService {
         'catalog_target_unknown',
         `${runtime.name} launches with the profile ${runtime.profile}, not ${profile.name}, so installing there would not reach it.`,
       );
+    if (item.kind === 'tool' || item.kind === 'plugin') {
+      if (
+        item.harness !== undefined &&
+        item.harness !== 'generic' &&
+        item.harness !== installHarnessOfKey(runtime.harness)
+      )
+        return refuse(
+          'catalog_not_installable',
+          `${item.name} is written for ${item.harness}, not the harness ${runtime.name} runs.`,
+        );
+      return {
+        destination: {
+          key: `fleet:parts/${item.kind}/${item.name}/${profile.name}`,
+          words: `${item.name} and all its parts in runtime ${runtime.name}, profile ${profile.name}`,
+        },
+      };
+    }
     // A runtime is judged by its harness PLUGIN KEY, exactly: a key Catalogs has no layout for (a third plugin registered under
     // the word `claude` included) is refused by name, whatever the item says, never read as Claude or Codex.
     const harness = installHarnessOfKey(runtime.harness);
@@ -776,6 +941,7 @@ export class CatalogInstallService {
         'catalog_install_conflict',
         `${resolved.destination.words} already holds ${holder.provenance.name} from ${holder.provenance.publisherName}'s ${holder.provenance.catalogName}. Remove that first (install ${holder.installId}).`,
       );
+    if (item.kind === 'tool' || item.kind === 'plugin') return { replaces, reading: undefined, edited: NO_EDITS };
     const root = resolved.root as string;
     if (target.scope === 'project') {
       if (item.kind === 'mcp') {
@@ -1099,7 +1265,8 @@ export class CatalogInstallService {
     let component: FleetComponentInput;
     let files: { path: string; content: string }[] = [];
     const notes: string[] = [];
-    if (item.kind === 'artifact') return refuse('catalog_not_installable', `${item.name} cannot be installed.`);
+    if (item.kind !== 'mcp' && item.kind !== 'skill')
+      return refuse('catalog_not_installable', `${item.name} cannot be installed through a runtime component.`);
     if (item.kind === 'mcp') {
       const server = this.#server(item, value => {
         const placeholder = SECRET_PLACEHOLDER.exec(value)?.[1];
@@ -1240,11 +1407,14 @@ export class CatalogInstallService {
   }
 
   /** The target as this machine spells it, so two spellings of one place are one place (`sameTarget`, the key). */
-  async #canonicalTarget(target: CatalogInstallTarget): Promise<CatalogInstallTarget> {
+  async #canonicalTarget(target: CatalogInstallTarget, item: SharedCatalogItem): Promise<CatalogInstallTarget> {
+    if (target.scope === 'machine') return target;
     if (target.scope === 'project') return { ...target, projectRoot: withoutTrailingSlash(target.projectRoot) };
-    const runtime = (await this.deps.fleet.runtimes()).runtimes.find(
-      candidate => candidate.name === target.runtime || candidate.id === target.runtime,
-    );
+    const runtimes =
+      item.kind === 'tool' || item.kind === 'plugin'
+        ? ((await this.deps.packageTargets?.())?.runtimes ?? [])
+        : (await this.deps.fleet.runtimes()).runtimes;
+    const runtime = runtimes.find(candidate => candidate.name === target.runtime || candidate.id === target.runtime);
     return runtime === undefined ? target : { ...target, runtime: runtime.name };
   }
 

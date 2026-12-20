@@ -3,12 +3,18 @@ import { implementDaemon } from '@ferretry/kernel/manifest';
 import { instantFromEpochMs } from '@ferretry/std';
 import type { ToolsApi } from '../contract/index.ts';
 import manifest from '../manifest.ts';
+import { AsksNeeds } from './adapters/asks-needs.ts';
 import { ConfigInstallFiles } from './adapters/config-install-files.ts';
 import { NixPrograms } from './adapters/nix-programs.ts';
 import { RootShimFolders } from './adapters/root-shims.ts';
 import { StatePackageFiles } from './adapters/state-package-files.ts';
+import { ChannelPackageList } from './adapters/channel-package-list.ts';
+import { StatePackageList } from './adapters/state-package-list.ts';
+import { NeedApply } from './lib/need-apply.ts';
+import { ToolNeedService } from './lib/need-service.ts';
 import { buildAhead } from './lib/build-ahead.ts';
 import { toolLaunchSource } from './lib/launch-parts.ts';
+import { PackageSearch } from './lib/package-search.ts';
 import { ProgramReach } from './lib/program-reach.ts';
 import { runToolCommand } from './lib/run-command.ts';
 import { ToolRunService } from './lib/run-service.ts';
@@ -20,6 +26,9 @@ import { toolRoutes } from './routes.ts';
  * every tool a project has installed handed to that project's ferrets at launch, and `runCommand`, which starts a tool with
  * one install's secrets in that child alone (4b). Nothing here watches an expiry (4c).
  */
+/** The channel's revision moves a few times a day; asking more often than hourly would only spend the network. */
+const PIN_TTL_MS = 60 * 60 * 1000;
+
 export default implementDaemon(manifest, {
   build({ kernel, uses, needs }) {
     const packages = new StatePackageFiles(kernel.state, kernel.roots);
@@ -64,16 +73,25 @@ export default implementDaemon(manifest, {
         },
         command,
       );
+    const search = new PackageSearch({
+      source: new ChannelPackageList(kernel.fetch, kernel.clock),
+      store: new StatePackageList(kernel.state),
+      clock: kernel.clock,
+      pinTtlMs: PIN_TTL_MS,
+    });
     const api: ToolsApi = {
       list: async project => await service.list(project),
       signInRows: async () => await service.signInRows(),
       runCommand,
+      // read-scoped: none — public Nix package names and descriptions; no secret value is ever read or shown
+      search: async query => await search.search(query),
     };
     const shims = new RootShimFolders(kernel.roots);
+    const workFolder = async (ferret: string) => (await needs.ferrets.workFolder(ferret as FerretId))?.folder;
     const runs = new ToolRunService({
       projects,
       packages,
-      workFolder: async ferret => (await needs.ferrets.workFolder(ferret as FerretId))?.folder,
+      workFolder,
       fence: (ferret, folder, cwd) => {
         const at = kernel.roots
           .root('work', { ferret: ferret as FerretId })
@@ -82,8 +100,18 @@ export default implementDaemon(manifest, {
       },
       run: runCommand,
     });
+    const needService = new ToolNeedService({
+      projects,
+      packages,
+      installs,
+      workFolder,
+      asks: new AsksNeeds(needs.asks),
+    });
+    // The owner's answer to a tool request reaches this plugin BEFORE Asks marks it answered; a refusal leaves the ask open.
+    const applying = new NeedApply({ packages, installs, add: async request => await service.add(request) });
+    needs.asks.registerSource({ apply: async answer => await applying.apply(answer) });
     return {
-      routes: toolRoutes(service, runs),
+      routes: toolRoutes(service, runs, needService, search),
       resolvers: { 'tool-programs': (): readonly string[] => reach.programs() },
       provides: { tools: api },
       hooks: {

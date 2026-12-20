@@ -179,6 +179,8 @@ provider whose scope has no `textAsync` answers `text` unbounded (the Vault alwa
 
 ### Browser captures
 
+A one-time code the owner types into an input request (`code`) is masked here and in terminal reads exactly like a `secret`: typed for the ferret, never shown to it ([input requests](input-requests.md#one-time-codes-code)).
+
 The browser worker keeps a private exact-value mask for values delivered through an input request or a vault fill,
 and for values of at least six characters observed in password inputs or fields with `current-password`, `new-password` or `one-time-code`
 autocomplete. It applies these masks to text reads, snapshots, accessibility trees, DOM/eval results, console logs,
@@ -1184,6 +1186,16 @@ Each is a kept `secrets.changed` record by account and key id (`factor-added`, `
 
 ## Standing sign-in rules
 
+> **Since W1-12 a page rule is made only by the account switch** ([input requests › The account switch](input-requests.md#the-account-switch)):
+> "Use automatically" is one rule per account, built by the daemon, approved with one passkey, with no fixed end and a pause after 60 days
+> unused. Everything below about pins, suspension, history, the script taint and the rate still holds, unchanged.
+> **Since W1-12b nobody can make, list, narrow or revoke any OTHER page rule**: no route takes a page draft (`POST /v1/sign-in-rules/stages`
+> answers `409 use_the_switch` for a website sign-in), `narrow` and `rm` find a page rule "not there", the sheet, the rule tab, the post-tap
+> offer, the ferrets' rule suggestions and `account_propose`'s `preapprove` are gone, and a hand-made page rule a file still holds is
+> **retired at boot** (never loaded, removed from the file, audited `sign-in-rule-revoked` with `handMade`, and named once in the daemon log: "a standing rule for
+> <account> was removed; turn on Use automatically to keep signing in"). **Terminal rules (sudo, su, doas, 7 days at most) are not the
+> switch's and are exactly as they were.** The 30/90-day page numbers below describe the engine's old cap, not anything a person can choose.
+
 A standing rule is **one owner-signed permission for Ferretry to fill one sign-in, for any ferret** (unless the
 owner narrowed its scope to one board project or one session): **a page sign-in for up to 90 days, or sudo, su or doas
 in a terminal for up to 7** ([below](#terminal-rules-sudo-su-or-doas)). Rules are owner state on disk,
@@ -1194,10 +1206,10 @@ in a terminal for up to 7** ([below](#terminal-rules-sudo-su-or-doas)). Rules ar
 
 **The app draws rules, and the daemon reports `sign-in-rules.1`.** The service, the file, the routes, suspension,
 history and the fills through the shared matcher ([input requests › Standing rule fills](input-requests.md#standing-rule-fills-a-sign-in-the-owner-approved-for-any-ferret))
-are matched by the screens in the app: the sheet (Accounts › a sign-in › Standing rule, and "Don’t ask again for this
-sign-in…" on an input the owner just filled by hand), the rule item (narrow, revoke, resume, approve again), a
-ferret's suggestion, and Settings › Secure copy › Standing sign-in rules, where a rule staged on the machine with
-`fy rules add` waits for this device's passkey. Every warning (root, one factor, the automatic recipe) is drawn from the
+are matched by the screens in the app, **for sudo, su and doas only**: the sheet (Accounts › a sudo sign-in › Standing rule, and "Don’t ask again…"
+on an input the owner just filled by hand with sudo), the rule item (narrow, revoke, resume, approve again), and Settings › Secure copy › Standing
+sign-in rules, where a rule staged on the machine with `fy rules add` waits for this device's passkey. A website account's rule is its switch and
+is never drawn there. Every warning (root, one factor, the automatic recipe) is drawn from the
 rule's structured flags, never from its words. Each is one protocol constant, said the same in the app and `fy rules`:
 
 - One factor (`SIGN_IN_RULE_TOTP_WARNING`, the same `AUTOMATED_CODE_WARNING` a plan line's code tick says): "Ferretry
@@ -1264,16 +1276,17 @@ Creating, resuming, renewing or widening a rule is a **stage** and a **commit**.
 
 ### What can have a rule
 
-A rule can only be made for a **password sign-in the owner signed in to by hand from a paired device, at least twice
-in a row**: on a page, with the page moving on; in a terminal, into sudo, su or doas the kernel proved. Otherwise the
-stage answers `409` with the reason:
+A **page** rule can be made for any password sign-in on the web (W1-12c: it needs no hand sign-ins; the first automatic fill of
+each form asks once, on a picture: [input-requests.md](input-requests.md#the-account-switch)). A
+**terminal** rule needs a **password sign-in the owner signed in to by hand from a paired device, at least twice in a row**,
+into sudo, su or doas the kernel proved. Otherwise the stage answers `409` with the reason:
 
 | Reason             | When                                                                                           |
 | ------------------ | ---------------------------------------------------------------------------------------------- |
 | `tool_not_covered` | A terminal sign-in for any program but sudo, su or doas (ssh, npm, …): no rule ever covers it. |
 | `via_provider`     | The sign-in goes through another account ("via Google").                                       |
 | `not_password`     | The sign-in does not use a password.                                                           |
-| `no_history`       | "Sign in yourself twice from the app first".                                                   |
+| `no_history`       | A terminal sign-in only: "Sign in yourself twice from the app first".                          |
 | `passkey_required` | No passkey has been added on a paired device yet.                                              |
 | `no_code_key`      | The code was ticked, but no 2FA key on the account has a seed Ferretry holds.                  |
 | `terminal_off`     | sudo, su or doas, on a machine that does not offer terminal rules.                             |
@@ -1449,25 +1462,23 @@ Two more limits are declared:
 
 Every route is `caller: 'person'` ([grants.md](grants.md)).
 
-| Route                                                 | Does                                                              | Grant                               |
-| ----------------------------------------------------- | ----------------------------------------------------------------- | ----------------------------------- |
-| `GET /v1/sign-in-rules[?signIn=]`                     | every rule (or one sign-in's), machine stages waiting, the health | `secrets.use`                       |
-| `GET /v1/sign-in-rules/eligibility?signIn=`           | whether a rule can be made, and why not                           | `secrets.use`                       |
-| `POST /v1/sign-in-rules/stages`                       | stage a rule                                                      | `secrets.configure` + `browser.use` |
-| `GET` / `DELETE /v1/sign-in-rules/stages/:stage`      | where a stage stands; drop it                                     | `secrets.use`                       |
-| `POST /v1/sign-in-rules/stages/:stage/confirm-in-app` | show a machine stage in the app                                   | `secrets.configure` + `browser.use` |
-| `POST /v1/sign-in-rules/stages/:stage/bind`           | a paired device with a passkey takes a machine stage              | `secrets.configure` + `browser.use` |
-| `POST /v1/sign-in-rules/stages/:stage/commit`         | commit, **with the kept `approve-sign-in-rule` proof**            | `secrets.configure` + `browser.use` |
-| `POST /v1/sign-in-rules/:id/narrow`                   | drop the code, end earlier, lower the cap                         | `secrets.use`                       |
-| `DELETE /v1/sign-in-rules/:id`                        | revoke one rule                                                   | `secrets.use`                       |
-| `POST /v1/accounts/:id/sign-in-rules/revoke`          | revoke every rule of an account                                   | `secrets.use`                       |
-| `GET /v1/sign-in-rules/suggestions`                   | the rules ferrets suggested, still waiting (memory only)          | `secrets.use`                       |
-| `DELETE /v1/sign-in-rules/suggestions/:sid`           | turn a suggestion down, on the owner's side only: its item stays  | `secrets.use`                       |
+| Route                                                 | Does                                                                    | Grant                               |
+| ----------------------------------------------------- | ----------------------------------------------------------------------- | ----------------------------------- |
+| `GET /v1/sign-in-rules[?signIn=]`                     | every rule (or one sign-in's), machine stages waiting, the health       | `secrets.use`                       |
+| `GET /v1/sign-in-rules/eligibility?signIn=`           | whether a rule can be made, and why not (a website: `use-switch`)       | `secrets.use`                       |
+| `POST /v1/accounts/:id/switch/stage`                  | stage the account switch's rule (built by the daemon)                   | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/stages`                       | stage a sudo, su or doas rule (a website sign-in: `409 use_the_switch`) | `secrets.configure` + `browser.use` |
+| `GET` / `DELETE /v1/sign-in-rules/stages/:stage`      | where a stage stands; drop it                                           | `secrets.use`                       |
+| `POST /v1/sign-in-rules/stages/:stage/confirm-in-app` | show a machine stage in the app                                         | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/stages/:stage/bind`           | a paired device with a passkey takes a machine stage                    | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/stages/:stage/commit`         | commit, **with the kept `approve-sign-in-rule` proof**                  | `secrets.configure` + `browser.use` |
+| `POST /v1/sign-in-rules/:id/narrow`                   | drop the code, end earlier, lower the cap (a page rule: `404`)          | `secrets.use`                       |
+| `DELETE /v1/sign-in-rules/:id`                        | revoke one rule (a page rule: `404`; the switch ends it)                | `secrets.use`                       |
+| `POST /v1/accounts/:id/sign-in-rules/revoke`          | revoke every sudo, su or doas rule of an account                        | `secrets.use`                       |
 
 Each change is a kept `security.changed` record ([audit.md](audit.md)). None holds a username or a value.
 
-A ferret's suggestion of a rule (`account_propose` with `preapprove`) raises an item and a line in memory and nothing
-else: [agent tools › Suggesting a standing rule](agent-tools.md#suggesting-a-standing-rule).
+A ferret can no longer suggest a rule: the suggestion routes, the memory line and `account_propose`'s `preapprove` were removed in W1-12b.
 
 ### The owner's command: `fy rules`
 
@@ -1783,6 +1794,33 @@ It does NOT protect against:
   run `fy secret use --with KEY -- sh -c 'echo $KEY'`, so this opens no new door; the receiving daemon id is in
   the bundle and the import id in both security logs.
 - **The receiving machine.** Once copied, a secret is that machine's, under that machine's threat model.
+
+### A proxy's sign-in on a worker machine: a declared gap
+
+A browser identity placed on a worker machine (`machine:` in `browsers.yaml`, [browser-mode.md](browser-mode.md#an-identity-on-a-worker-machine))
+that goes through a proxy with a user name and password needs that sign-in ON the worker, because the relay that answers the proxy's challenge
+runs there and Chrome never holds it. So this is a **copy of a secret to another machine**, and it is allowed only with all of:
+
+1. **Only after the owner placed the identity on that worker.** Putting an identity on a machine is a loosening held for the owner's passkey;
+   until it is confirmed the identity stays where it was. The sign-in is sent on no other trigger than a launch of that identity there.
+2. **Only to that worker's device id.** A worker's name is text it chose, so a launch that carries the sign-in reaches only the worker whose
+   device id is `machine:`; a name is refused with a sentence that says so. It rides the end-to-end session to that worker's device key and nothing else.
+3. **On the worker, memory only, inside the proxy relay.** It arrives on the browser program's stdin, never an argument, an environment
+   variable, a file or a log line; the program's whole state dies with it when the link drops or the browser ends. **It also leaves when
+   the identity does:** when `browsers.yaml` (the version in effect, so a held edit counts for nothing) moves an identity off its worker, changes its
+   machine or its proxy, or removes it, the daemon closes that identity's browser over the link and its pages end with a sentence.
+4. **Recorded before it is sent, by names and ids.** `browser.proxy-credential.sent` carries the identity name and the worker's device id and
+   has no field for a value; if it cannot be written, nothing is sent.
+5. **The residual, stated plainly:** on the worker the value lives in the memory of a process of the same user the worker's ferrets run as,
+   so a same-user process there could read it, as with "In every terminal". The worker machine is inside this trust.
+
+A proxy that answers with a challenge (Digest, NTLM) could be answered daemon-side and not sent at all; Basic cannot. That is not built.
+
+**What the owner types into a remote page crosses too.** A page of an identity on a worker runs on the worker, so a value the owner
+types into it (`browser_request_input`, `secure_paste`) must reach that machine to be typed. It travels the same way (only to the
+worker whose device id `machine:` names, inside the end-to-end session, never written to the worker's disk by Ferretry) and carries the same
+residual: on the worker it passes through the memory of a process of the same user the worker's ferrets run as, and a same-user process
+there could read it. Putting an identity on a worker is putting the pages the owner types into on that machine.
 
 ## Speed-up keys: the fifth holder
 
@@ -3088,6 +3126,11 @@ a ferret goes through the daemon, and **the ferret's own shell never holds a val
 - **A run lasts at most 240 s** (`MAX_RUN_MS`; 120 s unless the caller asks for more). A run is answered inside one HTTP request,
   and the daemon's loopback listener resets a request idle for 255 s (its Unix socket, 10 s: `fy` does not use it) with the output
   lost, so the cap stays under that limit.
+- **A ferret asks, the owner allows.** `fy tool need <tool> --why "<reason>"` raises ONE permission ask on the owner's agenda (about
+  that ferret; a repeat while it is open is the same ask) and installs nothing. Allowing it reaches the Tools plugin before Asks marks
+  it answered (`registerSource`): only the owner's answer counts (not a lead ferret's), and it installs the tool into the ferret's
+  project under the tool's own name through the same add as `fy tool add`. A tool that is not a package on this machine is refused at
+  `need` time, so the owner is never asked to allow what would do nothing. The ferret needs no new grant: the install is the owner's.
 - **Known print commands are refused**, best effort, in a sentence before anything starts, whether or not the install has secrets:
   `aws configure export-credentials`, `aws sts get-session-token`, `aws ecr get-login-password`, `gcloud auth print-access-token`,
   `gcloud auth print-identity-token`, `gh auth token`, `az account get-access-token` and `kubectl config view --raw` (a short list of
