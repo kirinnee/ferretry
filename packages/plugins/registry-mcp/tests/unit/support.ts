@@ -20,7 +20,7 @@ export const answer = (servers: readonly unknown[], nextCursor?: string): Respon
   Response.json({ servers, metadata: { count: servers.length, ...(nextCursor === undefined ? {} : { nextCursor }) } });
 
 /** The kept rows as a test plans or reads them: a meta and every row. */
-export interface Kept extends CacheMeta {
+interface Kept extends CacheMeta {
   readonly rows: readonly McpRegistryCachedRow[];
 }
 
