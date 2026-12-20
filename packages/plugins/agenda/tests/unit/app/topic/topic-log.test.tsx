@@ -132,6 +132,26 @@ describe('the Log tab', () => {
     ).toBeDefined();
   });
 
+  it('keeps the continuation and the ordering when a later history page fails, says so, and Earlier tries it again', async () => {
+    const world = topicWorld();
+    world.topic = topicRead({ agendas: [summary(3, { state: 'answered', at: '2026-12-19T09:00:00.000Z' })] });
+    world.history[''] = { entries: [moved('F1', '2026-12-19T12:00:00.000Z')], next: 'cursor-1' };
+    world.history['cursor-1'] = { status: 503 };
+    const root = await draw(world);
+    await click(root, { text: 'Earlier' });
+    expect(root.querySelector('[data-history-failed]')?.textContent).toBe(
+      'The earlier task history could not be read.',
+    );
+    // The agenda is older than the history page's last row, which still has more behind it: it stays held back, and Earlier is still there.
+    expect(rows(root)).toEqual(['task:F1']);
+    expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(true);
+    world.history['cursor-1'] = { entries: [moved('F2', '2026-12-16T09:00:00.000Z')], next: null };
+    await click(root, { text: 'Earlier' });
+    expect(root.querySelector('[data-history-failed]')).toBeNull();
+    expect(rows(root)).toEqual(['task:F1', 'A3', 'task:F2']);
+    expect([...root.querySelectorAll('button')].some(each => each.textContent === 'Earlier')).toBe(false);
+  });
+
   it('opens the task of a history line on the board screen when a board is installed', async () => {
     const world = topicWorld();
     world.history[''] = { entries: [moved('F1', '2026-12-19T12:00:00.000Z')], next: null };

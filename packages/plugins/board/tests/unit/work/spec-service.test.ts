@@ -829,6 +829,31 @@ describe('SpecService.approvalState: where the yes stands NOW, for a label and a
     should(now.reasons.length).be.above(0);
   });
 
+  it('names the agenda that is the yes to the version the task holds now, and none once it is approved or no yes is awaited', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record, {}, { stage: 'spec' })]);
+    should((await world.spec.approvalState(F1, OWNER)).agenda).be.undefined();
+    await world.spec.write(F1, { markdown: spec(record) }, OWNER);
+    const first = (await world.spec.approvalState(F1, OWNER)).agenda;
+    should(first).be.a.String();
+    // A new version is a new question: the agenda of version 1 is not the yes to version 2.
+    await world.spec.write(F1, { markdown: spec(record) }, OWNER);
+    const second = (await world.spec.approvalState(F1, OWNER)).agenda;
+    should(second).be.a.String();
+    should(second).not.equal(first);
+    await world.spec.approve(F1, { version: 2 }, OWNER);
+    should((await world.spec.approvalState(F1, OWNER)).agenda).be.undefined();
+  });
+
+  it('says no agenda, and still the state, when Asks cannot say which one is open', async () => {
+    const record = triage();
+    const world = workWorld([atSpec(record, {}, { stage: 'spec' })], { openFails: 'asks is down' });
+    await world.spec.write(F1, { markdown: spec(record) }, OWNER);
+    const now = await world.spec.approvalState(F1, OWNER);
+    should(now).containEql({ state: 'waiting-owner', canApprove: true });
+    should(now.agenda).be.undefined();
+  });
+
   it('offers no yes for a spec parked at version 1: the approve route would refuse it', async () => {
     const record = triage();
     const world = workWorld([atSpec(record, {}, { stage: 'parked', spec: stored1(spec(record)) })]);

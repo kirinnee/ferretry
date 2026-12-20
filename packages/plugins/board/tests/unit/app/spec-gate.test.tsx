@@ -31,6 +31,8 @@ const stateOf = (over: Record<string, unknown> = {}) => ({
   approver: 'owner',
   canApprove: true,
   reasons: [],
+  // The agenda the daemon raised for this version's yes: the row the panel is mounted on in most of these tests.
+  agenda: 'A5',
   ...over,
 });
 
@@ -52,6 +54,7 @@ interface Scene {
 const draw = async (
   answers: Record<string, unknown | ((call: { init?: { body?: unknown } }) => unknown)>,
   tasks: readonly string[] = ['F1'],
+  agenda = 'A5',
 ): Promise<Scene> => {
   const calls: Scene['calls'] = [];
   const claims: (readonly string[])[] = [];
@@ -71,8 +74,8 @@ const draw = async (
       Suspense,
       { fallback: null },
       createElement(panel, {
-        subject: 'A5',
-        agenda: 'A5',
+        subject: agenda,
+        agenda,
         topic: 'A1',
         tasks,
         stamp: 's1',
@@ -181,6 +184,139 @@ describe('the spec gate', () => {
     const none = await draw({ [SPEC]: stateOf() }, []);
     expect(none.root.querySelector('[data-spec-gate]')).toBeNull();
     expect(none.calls).toEqual([]);
+  });
+});
+
+describe('only the agenda that IS the spec’s yes gets the control', () => {
+  it('draws nothing, and claims nothing, on another agenda about the same task (a plain Yes/No, one with an option called approve)', async () => {
+    const scene = await draw({ [SPEC]: stateOf() }, ['F1'], 'A9');
+    expect(scene.root.querySelector('[data-spec-gate]')).toBeNull();
+    expect(approveButton(scene.root)).toBeNull();
+    expect(scene.claims.flat()).toEqual([]);
+  });
+
+  it('draws nothing when the daemon names no agenda for the yes (an agenda of a replaced version, or Asks could not say)', async () => {
+    for (const answers of [{ [SPEC]: stateOf({ agenda: 'A6' }) }, { [SPEC]: stateOf({ agenda: undefined }) }]) {
+      const scene = await draw(answers);
+      expect(scene.root.querySelector('[data-spec-gate]')).toBeNull();
+      expect(scene.claims.flat()).toEqual([]);
+      await view?.unmount();
+      view = null;
+    }
+  });
+
+  it('with several linked tasks takes the one whose yes this agenda is, and presses on that task', async () => {
+    const scene = await draw(
+      {
+        [SPEC]: ({ init }: { init?: { params?: Record<string, string> } }) =>
+          init?.params?.taskId === 'F3'
+            ? stateOf({ task: { id: 'F3' }, version: 7, agenda: 'A5' })
+            : stateOf({ task: { id: init?.params?.taskId }, version: 2, agenda: 'A8' }),
+        [APPROVE]: said,
+      },
+      ['F1', 'F2', 'F3'],
+    );
+    expect(scene.root.querySelector('[data-spec-gate="F3"]')?.textContent).toContain('Spec version 7 of &F3');
+    await interact(() => approveButton(scene.root)?.click());
+    await settleUntil(
+      () => scene.done.length === 1,
+      () => 'not done',
+      interact,
+    );
+    expect(scene.calls.find(call => call.route === APPROVE)?.init).toMatchObject({
+      params: { taskId: 'F3' },
+      body: { version: 7 },
+    });
+  });
+});
+
+describe('a refusal is still read when the gate has gone', () => {
+  const refuse = (status: number, message: string, code: string) => () => {
+    throw Object.assign(new Error(message), { status, code });
+  };
+
+  it('keeps “already approved” on the row after the refreshed state says approved', async () => {
+    let approved = false;
+    const scene = await draw({
+      [SPEC]: () => (approved ? stateOf({ state: 'approved', canApprove: false, agenda: undefined }) : stateOf()),
+      [APPROVE]: () => {
+        approved = true;
+        throw Object.assign(
+          new Error('&F1 has no spec waiting for a yes (it is approved already): write one with `fy task spec`'),
+          {
+            status: 400,
+            code: 'invalid',
+          },
+        );
+      },
+    });
+    await interact(() => approveButton(scene.root)?.click());
+    await settleUntil(
+      () => scene.root.querySelector('[data-spec-gate-refusal]') !== null,
+      () => scene.root.textContent ?? '',
+      interact,
+    );
+    await settleUntil(
+      () => scene.root.querySelector('[data-spec-gate]') === null,
+      () => scene.root.textContent ?? '',
+      interact,
+    );
+    expect(scene.root.querySelector('[role="alert"]')?.textContent).toContain('it is approved already');
+    expect(approveButton(scene.root)).toBeNull();
+    expect(scene.claims.at(-1)).toEqual([]);
+    expect(scene.done).toEqual([]);
+  });
+
+  it('keeps “no authority” in the owner’s words after the refreshed state says it is not this caller’s to say', async () => {
+    let denied = false;
+    const scene = await draw({
+      [SPEC]: () => stateOf({ canApprove: !denied }),
+      [APPROVE]: () => {
+        denied = true;
+        return refuse(403, 'only the owner approves', 'forbidden')();
+      },
+    });
+    await interact(() => approveButton(scene.root)?.click());
+    await settleUntil(
+      () =>
+        scene.root.querySelector('[data-spec-gate]') === null && scene.root.querySelector('[role="alert"]') !== null,
+      () => scene.root.textContent ?? '',
+      interact,
+    );
+    expect(scene.root.querySelector('[role="alert"]')?.textContent).toBe(
+      'Only the owner can say yes here: only the owner approves',
+    );
+  });
+
+  it('keeps “superseded” while the refreshed state shows the new version, and a new press clears it', async () => {
+    let version = 2;
+    const scene = await draw({
+      [SPEC]: () => stateOf({ version }),
+      [APPROVE]: () => {
+        if (version === 2) {
+          version = 3;
+          throw Object.assign(new Error('&F1 holds spec version 3, not 2: read it again'), {
+            status: 409,
+            code: 'version-conflict',
+          });
+        }
+        return said;
+      },
+    });
+    await interact(() => approveButton(scene.root)?.click());
+    await settleUntil(
+      () => scene.root.querySelector('[data-spec-gate]')?.textContent?.includes('Spec version 3') === true,
+      () => scene.root.textContent ?? '',
+      interact,
+    );
+    expect(scene.root.querySelector('[role="alert"]')?.textContent).toContain('holds spec version 3, not 2');
+    await interact(() => approveButton(scene.root)?.click());
+    await settleUntil(
+      () => scene.done.length === 1,
+      () => 'not done',
+      interact,
+    );
+    expect(scene.root.querySelector('[role="alert"]')).toBeNull();
   });
 });
 

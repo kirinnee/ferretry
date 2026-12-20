@@ -136,6 +136,11 @@ export function TopicLog({
           The earlier agendas could not be read.
         </p>
       ) : null}
+      {history.failed ? (
+        <p className="fy-topic__error" data-history-failed="" role="alert">
+          The earlier task history could not be read.
+        </p>
+      ) : null}
       {checks}
     </div>
   );

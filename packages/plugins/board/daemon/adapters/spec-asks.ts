@@ -112,6 +112,11 @@ export class AsksSpecAsks implements SpecAsks {
       await this.asks.close(ask.id, { reason }, { requestId: requestIdOf('spec-close', ask.id, reason) });
   }
 
+  async open(entry: string): Promise<string | undefined> {
+    const open = await this.asks.find({ key: boardKeyOf(entry), state: ['open'] });
+    return open.rows[0]?.id;
+  }
+
   private async raise(entry: string, input: AgendaCreate): Promise<void> {
     const key = boardKeyOf(entry);
     // A build with no topics has nothing to raise on: the spec still stands, and `fy task approve` says the yes.

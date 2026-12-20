@@ -429,6 +429,8 @@ describe('Approve in place, over the real board and the real Asks', () => {
     expect(waiting).toMatchObject({ state: 'waiting-owner', canApprove: true, version: 1 });
     expect(await openRows(made.id)).toHaveLength(1);
     expect((await openRows(made.id))[0]?.tasks).toEqual(['F21']);
+    // The daemon names THE agenda that is this version's yes: the one row the control may be drawn on.
+    expect(waiting.agenda).toBe((await openRows(made.id))[0]?.id);
 
     const done = await wiring.service.approve(id(21), { version: waiting.version as number }, OWNER);
     expect(done.approval).toMatchObject({ state: 'approved' });
@@ -457,8 +459,10 @@ describe('Approve in place, over the real board and the real Asks', () => {
       state: 'waiting-owner',
       version: first + 1,
     });
-    // Only the new version's question stands.
-    expect(await openRows(made.id)).toHaveLength(1);
+    // Only the new version's question stands, and it is the agenda the state names now (not the first version's).
+    const rows = await openRows(made.id);
+    expect(rows).toHaveLength(1);
+    expect((await wiring.service.approvalState(id(22), OWNER)).agenda).toBe(rows[0]?.id);
   });
 
   test('a second press of an approved spec is refused in words and writes no second approval', async () => {
