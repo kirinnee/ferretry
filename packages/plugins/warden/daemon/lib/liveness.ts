@@ -130,7 +130,7 @@ export interface LivenessSample extends PaneLivenessSample {
  * How long a real command that was just seen keeps its episode when a look shows only the background-terminal footer. Terminals leaves a
  * child out of a look when its process row could not be read, so one such look is a gap in the reading, not the end of the command.
  */
-export const REAL_CHILD_GAP_MS = 120_000;
+const REAL_CHILD_GAP_MS = 120_000;
 
 /** What the liveness layer remembers of one ferret between ticks. */
 export interface LivenessTrack {
