@@ -186,3 +186,66 @@ test('Vault-backed consent refuses hand-written, edited and corrupt records on r
     await host.stop();
   }
 });
+
+test('a failed approval write while another approved launch awaits its final send check delivers no credential', async () => {
+  // Arrange: two workers; the first is approved and has a launch resolved, now waiting for its audit or transport handoff.
+  const other = `fy_device_id_${'b'.repeat(22)}`;
+  const paired = (id: string) =>
+    PairedDeviceSchema.parse({
+      id,
+      name: 'W'.repeat(64),
+      platform: 'worker',
+      createdAt: '2026-12-20T00:00:00Z',
+      lastSeenAt: '2026-12-20T00:00:00Z',
+      idleExpiresAt: '2027-01-20T00:00:00Z',
+      grants: NO_DEVICE_GRANTS,
+    });
+  const sealed = new FakeSealedDocuments();
+  let failing = false;
+  const subject = await testHost({
+    plugins: [daemon],
+    config: { 'proxies.yaml': { pool: { home: entry }, machine: { via: 'home' } } },
+    vault: { PROXY_U: 'fixture-user', PROXY_P: 'fixture-password' },
+    fakes: {
+      vault: new FakeVault(),
+      sealed: {
+        open: (own, document) => {
+          const held = sealed.open(own, document);
+          return {
+            ...held,
+            put: async (name, value) => {
+              if (failing) throw new Error('disk full');
+              await held.put(name, value);
+            },
+          };
+        },
+      },
+    },
+    uses: { access: fakeAccess({ devices: [paired(worker), paired(other)] }) },
+  });
+  const approve = async (who: string) => {
+    const demand = (
+      await subject.request('POST', '/v1/proxies/workers/approve', {
+        body: { worker: who, proxy: 'home' },
+        as: owner(),
+      })
+    ).json<{ demand: { subject: string } }>().demand;
+    return await subject.request('POST', '/v1/proxies/workers/approve', {
+      body: { worker: who, proxy: 'home' },
+      as: ownerWithPasskey((_act, bound) => bound === demand.subject),
+    });
+  };
+  try {
+    expect((await approve(worker)).status).toBe(200);
+    const launch = await subject.provided(ProxiesPort).workerProxy?.(worker);
+    expect(launch?.valid?.()).toBe(true);
+    // Act: another worker's approval write fails, and the daemon clears every approval.
+    failing = true;
+    expect((await approve(other)).status).toBeGreaterThanOrEqual(400);
+    // Assert: the launch that was waiting at its final check is no longer authorised, so nothing is delivered, and a new one is refused.
+    expect(launch?.valid?.()).toBe(false);
+    await expect(subject.provided(ProxiesPort).workerProxy?.(worker)).rejects.toThrow('not approved');
+  } finally {
+    await subject.stop();
+  }
+});

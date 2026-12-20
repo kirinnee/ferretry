@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from 'bun:test';
 import { spawnSync } from 'node:child_process';
 import { createServer } from 'node:net';
-import { closeSync, existsSync, openSync } from 'node:fs';
+import { closeSync, existsSync, openSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -404,6 +404,59 @@ describe('browser host — each real port', () => {
       delete process.env.FYW_GROUPS_FD;
       expect(await ports.startChrome(program, [], { PATH: process.env.PATH ?? '' }).exited).toBe(0);
     } finally {
+      if (before === undefined) delete process.env.FYW_GROUPS_FD;
+      else process.env.FYW_GROUPS_FD = before;
+    }
+  }, 30_000);
+
+  test('does not say its group is gone, or exit, while a process of that group outlives the leader', async () => {
+    // Arrange: the leader exits and every pipe it held closes; a descendant of the same group, with no pipes, goes on running.
+    const { root } = await world();
+    const ports = hostPorts();
+    const program = join(root, 'leaves-one-behind.sh');
+    const descendantFile = join(root, 'descendant.pid');
+    await writeFile(
+      program,
+      `#!/bin/sh\n( trap '' TERM; exec sleep 300 ) >/dev/null 2>&1 </dev/null &\necho $! > ${descendantFile}\nexit 0\n`,
+    );
+    await chmod(program, 0o755);
+    const report = join(root, 'groups-held.txt');
+    const fd = openSync(report, 'w');
+    const before = process.env.FYW_GROUPS_FD;
+    process.env.FYW_GROUPS_FD = String(fd);
+    let descendant = 0;
+    try {
+      // Act
+      const chrome = ports.startChrome(program, [], { PATH: process.env.PATH ?? '' });
+      let exited = false;
+      void chrome.exited.then(() => {
+        exited = true;
+      });
+      await until(
+        () => existsSync(descendantFile) && Number(readFileSync(descendantFile, 'utf8')) > 0,
+        'the descendant',
+      );
+      descendant = Number(readFileSync(descendantFile, 'utf8'));
+      await new Promise(resolve => setTimeout(resolve, 400));
+      // Assert: the leader is gone, but the group is not, so nothing was retracted and nothing has ended.
+      expect(exited).toBe(false);
+      const held = (await readFile(report, 'utf8')).trim().split('\n');
+      expect(held).toHaveLength(1);
+      expect(held[0]?.startsWith('+')).toBe(true);
+      // A signal to the group still reaches the descendant after the leader is gone.
+      chrome.kill('SIGKILL');
+      await chrome.exited;
+      expect(exited).toBe(true);
+      const done = (await readFile(report, 'utf8')).trim().split('\n');
+      expect(done).toEqual([held[0] ?? '', `-${(held[0] ?? '').slice(1)}`]);
+    } finally {
+      if (descendant > 0)
+        try {
+          process.kill(descendant, 'SIGKILL');
+        } catch {
+          // Already gone.
+        }
+      closeSync(fd);
       if (before === undefined) delete process.env.FYW_GROUPS_FD;
       else process.env.FYW_GROUPS_FD = before;
     }

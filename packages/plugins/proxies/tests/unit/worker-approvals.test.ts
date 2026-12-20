@@ -374,3 +374,27 @@ test('a shutdown after a failed withdrawal write makes one more attempt, so a re
   // Assert
   expect((await restart().pair(worker, 'home')).approved).toBe(false);
 });
+
+test('a failed save invalidates every launch already resolved from an approval, and tells its subscribers', async () => {
+  // Arrange: a launch has resolved an approved pair and now waits for its audit or transport handoff.
+  const { subject, fail, stored } = flaky();
+  await subject.approve(worker, 'home', approveClaim);
+  const resolved = await subject.pair(worker, 'home');
+  const stamp = subject.stamp();
+  let told = 0;
+  const cancel = subject.onChange(() => {
+    told++;
+  });
+  expect(resolved.approved).toBe(true);
+  expect(resolved.valid()).toBe(true);
+  // Act: another approval write fails, which clears every approval in memory.
+  fail(true);
+  await expect(subject.approve(worker, 'home', approveClaim)).rejects.toThrow('could not be saved');
+  // Assert: the resolved launch is no longer authorised, its subscribers heard of it, and nothing is approved afterwards.
+  expect(resolved.valid()).toBe(false);
+  expect(stamp()).toBe(false);
+  expect(told).toBe(1);
+  expect((await subject.pair(worker, 'home')).approved).toBe(false);
+  expect(JSON.parse(stored() ?? '[]')).toHaveLength(1);
+  cancel();
+});

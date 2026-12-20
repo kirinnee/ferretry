@@ -15,7 +15,15 @@ import { pipePair } from '../support/pipe-pair.ts';
 const STUCK = fileURLToPath(new URL('../support/stuck-browser-host.ts', import.meta.url));
 const roots: string[] = [];
 const pids: number[] = [];
+const loose: number[] = [];
 afterEach(async () => {
+  for (const pid of loose.splice(0)) {
+    try {
+      process.kill(pid, 'SIGKILL');
+    } catch {
+      // Already gone.
+    }
+  }
   for (const pid of pids.splice(0)) {
     try {
       process.kill(-pid, 'SIGKILL');
@@ -151,3 +159,71 @@ test('the real host stuck on a Chrome that never answers ends on a polite stop, 
   expect(alive(running)).toBe(false);
   expect(await Bun.file(join(root, 'browsers', 'work', '.fyw-lock')).exists()).toBe(false);
 }, 30_000);
+
+test('the real host whose Chrome leader and pipes are gone while a descendant of its group lives neither ends nor admits a replacement until that descendant exits', async () => {
+  if (process.platform !== 'linux') return;
+  // Arrange: a Chrome stand-in whose leader exits at once, leaving a descendant in the same group with no pipes that ignores a polite stop.
+  const root = await scratch();
+  const chrome = join(root, 'google-chrome');
+  const descendants = join(root, 'descendants.pid');
+  await Bun.write(
+    chrome,
+    `#!/bin/sh\nif [ "$1" = "--version" ]; then echo 'Google Chrome 131.0.6778.85'; exit 0; fi\n( trap '' TERM; exec sleep 300 ) >/dev/null 2>&1 </dev/null &\necho $! >> ${descendants}\nexit 1\n`,
+  );
+  await Bun.$`chmod 755 ${chrome}`;
+  const host = fileURLToPath(new URL('../../../browsers/daemon/worker/main.ts', import.meta.url));
+  const [daemonEnd, workerEnd] = pipePair();
+  const stop = serveBrowserChannels(
+    {
+      command: () => [process.execPath, host, '--host'],
+      spawn: command =>
+        startBrowserProgram(command, { PATH: process.env.PATH, FY_CHROME_BIN: chrome, FYW_STATE: root }),
+      after: (_delay, run) => {
+        const timer = setTimeout(run, 20_000);
+        return () => clearTimeout(timer);
+      },
+      say: () => undefined,
+    },
+    workerEnd,
+  );
+  const daemon = new FrameLink<WorkerFrame, HostFrame>(daemonEnd, WorkerFrameSchema);
+  const heard: WorkerFrame[] = [];
+  daemon.onFrame(frame => heard.push(frame));
+  const launch = JSON.stringify({
+    v: 2,
+    proxy: null,
+    identity: 'work',
+    viewport: { width: 800, height: 600 },
+    mode: 'headless',
+    engine: 'chromium',
+  });
+  const descendant = async (): Promise<number> => {
+    const pid = await until(async () => {
+      const lines = (await readFile(descendants, 'utf8').catch(() => '')).trim().split('\n');
+      const value = Number(lines.at(-1));
+      return value > 0 ? value : undefined;
+    }, 'the stand-in did not leave a descendant');
+    loose.push(pid);
+    return pid;
+  };
+  try {
+    daemon.send({ t: 'open', ch: 1, kind: 'browser', launch });
+    const left = await descendant();
+    // Act: the leader and its pipes are long gone; try to replace the browser meanwhile.
+    await Bun.sleep(1500);
+    daemon.send({ t: 'open', ch: 2, kind: 'browser', launch });
+    await Bun.sleep(500);
+    // Assert: still not ended, and the replacement is refused while the descendant lives.
+    expect(alive(left)).toBe(true);
+    expect(heard.some(frame => frame.t === 'ended' && frame.ch === 1)).toBe(false);
+    expect(heard.some(frame => frame.t === 'refused' && frame.ch === 2)).toBe(true);
+    // The descendant exits: only then does the browser end, and a replacement is admitted.
+    process.kill(left, 'SIGKILL');
+    await until(async () => heard.find(frame => frame.t === 'ended' && frame.ch === 1), 'ended');
+    daemon.send({ t: 'open', ch: 3, kind: 'browser', launch });
+    await until(async () => (heard.some(frame => frame.t === 'opened' && frame.ch === 3) ? true : undefined), 'opened');
+    await descendant();
+  } finally {
+    stop();
+  }
+}, 60_000);
