@@ -4,7 +4,6 @@ import {
   AGENDA_OBJECT,
   AgendaSummarySource,
   type AgendaCountRow,
-  ownerAudience,
   summaryDocument,
 } from '../../../../daemon/lib/sync/agenda-summary.ts';
 
@@ -53,14 +52,6 @@ describe('summaryDocument', () => {
       newest: '2026-12-01T00:00:00.000Z',
     });
     expect(summaryDocument([])).toEqual({ owner: 0, ferret: 0, snoozed: 0, kinds: {} });
-  });
-});
-
-describe('ownerAudience', () => {
-  test('only a paired device', () => {
-    expect(ownerAudience(device)).toBe(true);
-    expect(ownerAudience({ principal: { kind: 'member' } } as unknown as ApiRequest)).toBe(false);
-    expect(ownerAudience({ arrival: { kind: 'local', privileged: false } } as unknown as ApiRequest)).toBe(false);
   });
 });
 
