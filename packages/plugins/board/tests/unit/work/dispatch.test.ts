@@ -476,6 +476,24 @@ test('a failed make task is asked of its taker; no taker is no noise; a stop tha
   expect((await r.dispatcher.run(readable({ plan: null }), ['F2'])).refused[0]?.why).toContain('stuck');
 });
 
+test('a taker that throws, or answers badly, does not stop the pass: it is warned of and the next taker is asked', async () => {
+  const r = dispatchRig([named('F1', { kind: 'make', stage: 'failed' })]);
+  r.set.takers = [
+    {
+      dispatch: async () => {
+        throw new Error('the rounds store is down');
+      },
+    },
+    { dispatch: async () => ({ taken: 'maybe' }) as never },
+    { dispatch: async order => (r.orders.push(order), { taken: true as const }) },
+  ];
+  const out = await r.dispatcher.run(readable({ plan: null }), ['F1']);
+  expect(out.ordered).toEqual([{ task: 'F1', action: 'stop' }]);
+  expect(r.orders).toHaveLength(1);
+  expect(r.warnings.join('\n')).toContain('the rounds store is down');
+  expect(r.warnings.filter(line => line.includes('could not stop the work of &F1'))).toHaveLength(2);
+});
+
 test('stage reads as the plan left it when nothing was planned', async () => {
   const r = dispatchRig([named('F1')]);
   await r.dispatcher.run(readable({ plan: assign('F1'), spendUnread: true }), []);
