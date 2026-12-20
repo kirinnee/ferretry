@@ -82,7 +82,16 @@ export function linkDialer(config: DialConfig): () => Promise<RunningLink> {
       after: config.timer,
       ...(wire === undefined ? {} : { onBinary: wire.feed }),
       onWelcome: notes => {
-        if (lanes !== undefined) stop = config.serve?.(lanes.lane('processes')) ?? stop;
+        if (lanes !== undefined) {
+          const processes = lanes.lane('processes');
+          // A lane that ends while the link is up ended on a fault (a frame nobody can read, an outbox the daemon will not
+          // drain): the daemon would still list this worker and wait for answers that can never come, so the whole session ends
+          // and the loop dials a fresh one.
+          processes.onClose(() => {
+            if (!over) link.leave();
+          });
+          stop = config.serve?.(processes) ?? stop;
+        }
         config.onLinked?.(identity.daemonName, notes);
       },
     });
