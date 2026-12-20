@@ -54,6 +54,7 @@ export function createTap(deps: TapDeps): Tap {
   let bound: { ready: Promise<void>; end?: number } | undefined;
   let expiresAt: number | undefined;
   let progress = 0;
+  let inspectedThrough = 0;
   let dataRead: Reading | undefined;
   let snapshotRead: Reading | undefined;
   const pending = new Set<{ file: string; cancel(failure: 'missing' | 'unreadable'): void }>();
@@ -158,7 +159,11 @@ export function createTap(deps: TapDeps): Tap {
         state = failed(result.error);
         return;
       }
-      if (bound !== undefined && result.value.offset > from) {
+      // Growing reads can assemble a valid line before its first whole-line checkpoint. Only a new extent
+      // renews that idle budget: retrying the same prefix cannot keep a stalled drain alive.
+      const inspectedEnd = from + bytes.length;
+      if (bound !== undefined && (result.value.offset > from || inspectedEnd > inspectedThrough)) {
+        inspectedThrough = Math.max(inspectedThrough, inspectedEnd);
         progress += 1;
         expiresAt = deps.clock.nowMs() + 30_000;
       }
@@ -209,6 +214,7 @@ export function createTap(deps: TapDeps): Tap {
     if (changing !== undefined) return next === nextFile ? changing : false;
     if (next === file) return true;
     nextFile = next;
+    inspectedThrough = 0;
     expiresAt = deps.clock.nowMs() + 30_000;
     changing = (async () => {
       const target = file;

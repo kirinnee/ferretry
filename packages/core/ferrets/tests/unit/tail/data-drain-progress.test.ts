@@ -101,3 +101,43 @@ test('only consecutive failures without progress count toward the outgoing drain
   expect(reads).toBe(19);
   await rig.host.stop();
 });
+
+test('a healthy old source can assemble a complete valid line across more than thirty seconds of reads', async () => {
+  const files = memoryFiles();
+  const old = '/demo/slow-long-old.jsonl';
+  const next = '/demo/slow-long-new.jsonl';
+  let delayed = false;
+  const rig = tailRig({
+    files: {
+      ...files,
+      read: async (file, from, max) => {
+        if (delayed && file === old && max > 0) await rig.time.sleep(milliseconds(9_000));
+        return files.read(file, from, max);
+      },
+    },
+  });
+  files.append(old, line('initial'));
+  files.append(next, line('new'));
+  const { peer } = await rig.connect();
+  await peer.call(nextId(), 'tails.attach', { ferretId: 'oak', harness: 'fake', file: old });
+  await settle();
+  files.watched.get(old)?.clear();
+  files.append(old, line('long', 'x'.repeat(2 * 1024 * 1024)));
+  delayed = true;
+  const switching = peer.call(
+    nextId(),
+    'tails.attach',
+    { ferretId: 'oak', harness: 'fake', file: next },
+    { deadlineMs: 120_000 },
+  );
+  for (let second = 0; second < 80; second += 1) {
+    await settle();
+    await rig.time.advance(1_000);
+  }
+  await switching;
+  await settle();
+  expect(rig.db.raw.query('SELECT record_id FROM tail_log ORDER BY g').all()).toEqual(
+    ['initial', 'long', 'new'].map(record_id => ({ record_id })),
+  );
+  await rig.host.stop();
+});
