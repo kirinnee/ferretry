@@ -379,7 +379,7 @@ describe('verifying and swapping in a standalone release', () => {
     };
   }
 
-  async function fixture(options: { platform?: string; arch?: string; unpack?: string[] } = {}) {
+  async function fixture(options: { platform?: string; arch?: string; unpack?: string[]; alongside?: string[] } = {}) {
     const dir = await temp();
     await writeFile(join(dir, 'fyd'), 'old daemon');
     await writeFile(join(dir, 'fy'), 'old shell');
@@ -401,6 +401,7 @@ describe('verifying and swapping in a standalone release', () => {
         platform: options.platform ?? 'linux',
         arch: options.arch ?? 'x64',
         binaries: ['fy', 'fyd'],
+        alongside: options.alongside,
         keys,
         fetcher: async url => {
           urls.push(url);
@@ -514,15 +515,24 @@ describe('verifying and swapping in a standalone release', () => {
     should(await f.subject().stage('5.0.1', f.dir)).match({ refused: 'could not unpack the release: tar: broken' });
     const empty = await fixture({ unpack: [] });
     should(await empty.subject().stage('5.0.1', empty.dir)).match({
-      refused: 'the release archive carries none of the expected binaries',
+      refused: 'the release archive is missing fy; nothing changed',
     });
     should((await readdir(f.dir)).sort()).eql(['fy', 'fyd']);
   });
 
-  it('should stage only the binaries the archive carries', async () => {
+  it('should refuse an incomplete generation before staging any binary', async () => {
     const f = await fixture({ unpack: ['fy'] });
     const staged = await f.subject().stage('5.0.1', f.dir);
-    should(staged).eql({ directory: f.dir, names: ['fy'] });
+    should(staged).eql({ refused: 'the release archive is missing fyd; nothing changed' });
+    should((await readdir(f.dir)).sort()).eql(['fy', 'fyd']);
+  });
+
+  it('refuses a release missing an installed worker component before touching any live path', async () => {
+    const f = await fixture({ alongside: ['fyw', 'fyd-browser-worker'] });
+    await writeFile(join(f.dir, 'fyw'), 'old worker');
+    const result = await f.subject().stage('5.0.1', f.dir);
+    should(result).eql({ refused: 'the release archive is missing fyw; nothing changed' });
+    should((await readdir(f.dir)).sort()).eql(['fy', 'fyd', 'fyw']);
   });
 
   it('should read a body without reporting bytes when nobody watches, or when the server named no length', async () => {

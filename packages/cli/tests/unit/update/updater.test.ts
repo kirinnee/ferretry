@@ -686,6 +686,18 @@ describe('DaemonUpdater — nix profile', () => {
 });
 
 describe('DaemonUpdater — standalone', () => {
+  it('restores a partial swap even when the adapter throws before returning the undo callback', async () => {
+    const h = harness('standalone');
+    const swap = h.standalone.swap.bind(h.standalone);
+    h.standalone.swap = async staged => {
+      await swap(staged);
+      throw new Error('rename failed during activation');
+    };
+    await h.run();
+    should(h.host.trail).deepEqual(['stage:1.3.0:/opt/fy', 'swap:fy,fyd', 'rollback:/opt/fy']);
+    should(h.host.versions.get('/opt/fy/fyd')).equal('1.2.3');
+    should(h.report()).match({ outcome: 'failed', message: /rename failed during activation/u });
+  });
   it('stages, swaps and restarts', async () => {
     const h = harness('standalone');
     await h.run();

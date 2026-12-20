@@ -83,6 +83,8 @@ export interface StandaloneRefusal {
  * `<name>.previous`, which is what `rollback` puts back.
  */
 export interface IStandaloneReleasePort {
+  /** Repair an interrupted activation before inspecting installed versions or deciding no update is needed. */
+  recover?(directory: string): Promise<void>;
   stage(version: string, directory: string, observer?: UpdateObserver): Promise<StagedRelease | StandaloneRefusal>;
   swap(staged: StagedRelease): Promise<void>;
   rollback(directory: string): Promise<void>;

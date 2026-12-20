@@ -1,0 +1,117 @@
+import { open, readFile, rename, rm, stat } from 'node:fs/promises';
+import { join } from 'node:path';
+import { z } from 'zod';
+import type { StagedRelease } from '../../lib/update/ports.ts';
+
+const JOURNAL = '.update-transaction.json';
+const Journal = z.strictObject({
+  phase: z.enum(['swapping', 'activated']),
+  targets: z
+    .array(z.strictObject({ name: z.string().regex(/^[a-zA-Z0-9][a-zA-Z0-9._-]*$/u), existed: z.boolean() }))
+    .min(1),
+});
+type Journal = z.infer<typeof Journal>;
+export type ReleaseRename = (from: string, to: string) => Promise<void>;
+
+/** Durable undo journal. An incomplete activation is rolled back before another update stages anything. */
+export class StandaloneTransaction {
+  constructor(private readonly move: ReleaseRename = rename) {}
+
+  async recover(directory: string): Promise<void> {
+    const journal = await this.#read(directory);
+    if (journal?.phase === 'swapping') await this.rollback(directory);
+  }
+
+  async swap(staged: StagedRelease): Promise<void> {
+    const { directory, names } = staged;
+    await this.recover(directory);
+    // Check the WHOLE generation before moving a live executable, including a corrupted or incomplete stage.
+    for (const name of names) {
+      if (!(await stat(join(directory, `${name}.new`))).isFile())
+        throw new Error(`The staged ${name} is not a file; nothing changed.`);
+    }
+    const targets = await Promise.all(
+      names.map(async name => ({ name, existed: await present(join(directory, name)) })),
+    );
+    const journal = Journal.parse({ phase: 'swapping', targets });
+    // An earlier successful generation is no longer an undo plan for this attempt. Retire its journal BEFORE
+    // cleaning backups: even a failed cleanup must never roll back only part of that earlier generation.
+    await rm(join(directory, JOURNAL), { force: true });
+    await syncDirectory(directory);
+    for (const { name } of targets) await rm(join(directory, `${name}.previous`), { force: true });
+    await this.#write(directory, journal);
+    try {
+      for (const { name, existed } of targets) {
+        const live = join(directory, name);
+        if (existed) await this.move(live, `${live}.previous`);
+        await this.move(`${live}.new`, live);
+        await syncDirectory(directory);
+      }
+      await this.#write(directory, { ...journal, phase: 'activated' });
+    } catch (error) {
+      // The caller has no undo callback until swap returns, so the current attempt must undo itself.
+      await this.rollback(directory);
+      throw error;
+    }
+  }
+
+  async rollback(directory: string): Promise<void> {
+    const journal = await this.#read(directory);
+    if (journal === undefined) return;
+    // Undo is itself recoverable: a crash during restoration must not leave an "activated" journal over a mixed set.
+    if (journal.phase === 'activated') await this.#write(directory, { ...journal, phase: 'swapping' });
+    for (const { name, existed } of journal.targets) {
+      const live = join(directory, name);
+      if (existed && (await present(`${live}.previous`))) await this.move(`${live}.previous`, live);
+      else if (!existed) await rm(live, { force: true });
+      await rm(`${live}.new`, { force: true });
+      await syncDirectory(directory);
+    }
+    await rm(join(directory, JOURNAL), { force: true });
+    await rm(join(directory, `${JOURNAL}.tmp`), { force: true });
+    await syncDirectory(directory);
+  }
+
+  async #read(directory: string): Promise<Journal | undefined> {
+    let text: string;
+    try {
+      text = await readFile(join(directory, JOURNAL), 'utf8');
+    } catch (error) {
+      if ((error as NodeJS.ErrnoException).code === 'ENOENT') return undefined;
+      throw error;
+    }
+    return Journal.parse(JSON.parse(text));
+  }
+
+  async #write(directory: string, value: Journal): Promise<void> {
+    const temporary = join(directory, `${JOURNAL}.tmp`);
+    const file = await open(temporary, 'w', 0o600);
+    try {
+      await file.writeFile(JSON.stringify(value));
+      await file.sync();
+    } finally {
+      await file.close();
+    }
+    await this.move(temporary, join(directory, JOURNAL));
+    await syncDirectory(directory);
+  }
+}
+
+async function present(path: string): Promise<boolean> {
+  try {
+    await stat(path);
+    return true;
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+    throw error;
+  }
+}
+
+async function syncDirectory(directory: string): Promise<void> {
+  const file = await open(directory, 'r');
+  try {
+    await file.sync();
+  } finally {
+    await file.close();
+  }
+}

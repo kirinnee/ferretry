@@ -139,9 +139,13 @@ export class DaemonUpdater {
     let from = '0.0.0';
     let target = options.to !== undefined && VersionSchema.safeParse(options.to).success ? options.to : '0.0.0';
     try {
-      const daemon = this.deps.lifecycle.installed();
+      let daemon = this.deps.lifecycle.installed();
       this.progress.start('Checking for an update');
       const method = classifyInstallMethod(await this.deps.facts.facts(daemon));
+      if (method.kind === 'standalone') {
+        await this.deps.standalone.recover?.(method.directory);
+        daemon = this.deps.lifecycle.installed();
+      }
       let plan = planUpdate(method, this.deps);
       const health = await this.deps.lifecycle.probe();
       const current = health?.version ?? daemon.version;
@@ -492,7 +496,13 @@ export class DaemonUpdater {
         );
         if ('refused' in staged) return { kind: 'failed', message: staged.refused };
         this.progress.start('Swapping in the new binaries');
-        await this.deps.standalone.swap(staged);
+        try {
+          await this.deps.standalone.swap(staged);
+        } catch (error) {
+          // Also cover ports that fail before they can return an undo callback. Recovery is idempotent.
+          await this.deps.standalone.rollback(method.directory);
+          throw error;
+        }
         return {
           kind: 'applied',
           daemonPath: daemon.path,
