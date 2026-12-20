@@ -40,7 +40,7 @@ import type {
 import type { FileIdentity, HostFs, OpenedDirectory, OpenedFile } from './adapters/node-fs.ts';
 import { pinnedHome } from './harness-pin.ts';
 import { rootQuarantine, rootRemoval } from './root-removal.ts';
-import { rootTrash, workTrash } from './root-trash.ts';
+import { finishFolderProof, rootTrash, workTrash } from './root-trash.ts';
 import {
   readBytesOf,
   readCapped,
@@ -547,12 +547,7 @@ async function openCheckedFolder(
     return refuse('changed');
   });
   if (folder === undefined) return undefined;
-  const problem = await folderProblem(scope, real, folder.identity);
-  if (problem !== undefined) {
-    await folder.close();
-    refuse(problem);
-  }
-  return folder;
+  return await finishFolderProof(folder, () => folderProblem(scope, real, folder.identity), refuse);
 }
 
 /**
@@ -1168,7 +1163,7 @@ const removeChecked = rootRemoval<Scope>({
   removed: async (scope, identity) => await scope.base.guard?.removed(identity),
 });
 const quarantineChecked = rootQuarantine<Scope>({ openCheckedFolder, heldMember, refuse });
-const trashChecked = rootTrash<Scope>({ openCheckedFolder, heldMember, refuse });
+const trashChecked = rootTrash<Scope>({ openCheckedFolder, heldMember, heldPlace, refuse });
 /** The names in a checked folder, each with its own (never followed) identity reached through that folder. */
 async function entriesChecked(
   scope: Scope,
@@ -2968,7 +2963,7 @@ function rootHandle(setup: HandleSetup): RootHandle {
       if (source.full !== from || target.full !== to) return refuse('link_escape');
       await quarantineChecked(source.scope, source.full, target.full, expected, beforeRename);
     },
-    trashRename: workTrash(name, writable, gate, () => real(base() as FencedPath), trashChecked),
+    trashRename: workTrash(name, writable, gate, realParent, trashChecked),
     linkTo: async (at: FencedPath, target: RootLinkTarget) => {
       writable();
       if (setup.poolView === true || POOL_VIEWS.has(target?.root ?? {})) refuse('link_escape');

@@ -2,12 +2,13 @@ import { afterEach, expect, test } from 'bun:test';
 import { mkdir, mkdtemp, readFile, readlink, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { ok } from '@ferretry/std';
-import type { FencedPath, FerretId, RootHandle, RootIdentity } from '../../../contract/index.ts';
+import type { FencedPath, FerretId, RootHandle, RootIdentity, RootName } from '../../../contract/index.ts';
 import { type HostFs, nodeFs, type OpenedDirectory } from '../../../host/adapters/node-fs.ts';
 import { loadDescriptorCalls } from '../../../host/adapters/pinned/descriptor-calls.ts';
 import { loadProcessBracket } from '../../../host/adapters/pinned/descriptor-bracket.ts';
 import { rootsPortFor } from '../../../host/roots.ts';
 import { rootTrash } from '../../../host/root-trash.ts';
+import { RootError } from '../../../host/root-reads.ts';
 
 const cleanup: string[] = [];
 afterEach(async () => {
@@ -61,12 +62,13 @@ for (const descriptorPath of [true, false]) {
     await f.root.trashRename!(f.at('sub/file'), f.target, f.identity);
     expect(await readFile(f.target, 'utf8')).toBe('keep');
     expect(await f.root.lstat(f.at('sub/file'))).toBeUndefined();
-    await writeFile(`${f.work}/outside`, 'outside');
-    await symlink(`${f.work}/outside`, `${f.work}/alias`);
+    const outside = `${f.work}-outside`;
+    await writeFile(outside, 'outside');
+    await symlink(outside, `${f.work}/alias`);
     const link = (await f.root.fileIdentity(f.at('alias'))) as RootIdentity;
     await f.root.trashRename!(f.at('alias'), f.at(`${batch}/alias`), link);
-    expect(await readlink(`${f.work}/${batch}/alias`)).toBe(`${f.work}/outside`);
-    expect(await readFile(`${f.work}/outside`, 'utf8')).toBe('outside');
+    expect(await readlink(`${f.work}/${batch}/alias`)).toBe(outside);
+    expect(await readFile(outside, 'utf8')).toBe('outside');
     const directory = (await f.root.fileIdentity(f.at('sub'))) as RootIdentity;
     // The earlier file destination's parent is occupied: a directory must not replace it.
     await refused(f.root.trashRename!(f.at('sub'), f.at(`${batch}/sub`), directory), 'changed');
@@ -89,6 +91,183 @@ test('only a work root can trash; internal roots remain unchanged', async () => 
     () => undefined,
   ).root('fleet');
   await refused(fleet.trashRename!(f.at('sub/file'), f.target, f.identity), 'read_only');
+  expect(await readFile(`${f.work}/sub/file`, 'utf8')).toBe('keep');
+});
+
+for (const name of [
+  'harness-history',
+  'worktrees',
+  'imports',
+  'downloads',
+  'credentials',
+  'sessions',
+  'plugin-sources',
+  'harness-home',
+  'project-files',
+] as const)
+  test(`${name} also exposes no usable trash authority`, async () => {
+    const f = await fresh();
+    const plugin =
+      name === 'credentials'
+        ? 'logins'
+        : name === 'plugin-sources'
+          ? 'plugin-host'
+          : name === 'harness-home'
+            ? 'runtimes'
+            : 'ferrets';
+    const root = rootsPortFor(
+      nodeFs(() => crypto.randomUUID()),
+      { home: f.home, worktrees: `${f.work}-worktrees`, plugin },
+      [name as RootName],
+      () => undefined,
+      { projectFiles: ['**'] },
+    ).root(name, { subfolder: f.work });
+    await refused(root.trashRename!(f.at('sub/file'), f.target, f.identity), 'read_only');
+    expect(await readFile(`${f.work}/sub/file`, 'utf8')).toBe('keep');
+  });
+
+test('a forged receiver cannot make a work method reach another folder', async () => {
+  const first = await fresh();
+  const other = await fresh();
+  await refused(
+    first.root.trashRename!.call({ ...other.root, root: 'work' }, other.at('sub/file'), other.target, other.identity),
+    'outside',
+  );
+  expect(await readFile(`${other.work}/sub/file`, 'utf8')).toBe('keep');
+});
+
+for (const [from, to] of [
+  ['sub/../sub/file', `${batch}/sub/file`],
+  ['sub/./file', `${batch}/sub/file`],
+  ['sub//file', `${batch}/sub/file`],
+  ['sub/file', `${batch}/sub/../sub/file`],
+  ['sub/file', `${batch}/sub//file`],
+] as const)
+  test(`raw spelling is refused rather than normalized: ${from} -> ${to}`, async () => {
+    const f = await fresh();
+    await refused(
+      f.root.trashRename!(f.at(from), f.at(to), f.identity),
+      from.includes('..') || to.includes('..') ? 'outside' : 'link_escape',
+    );
+    expect(await readFile(`${f.work}/sub/file`, 'utf8')).toBe('keep');
+  });
+
+for (const location of ['home', 'linked config'] as const)
+  test(`a folder carrying the configured ${location} is fenced without walking the selected tree`, async () => {
+    const f = await fresh();
+    await mkdir(`${f.work}/carry`);
+    const home = location === 'home' ? `${f.work}/carry/home` : f.home;
+    if (location === 'home') await mkdir(home);
+    else {
+      await mkdir(`${f.work}/carry/config`);
+      await symlink(`${f.work}/carry/config`, `${f.home}/config`);
+    }
+    const root = rootsPortFor(
+      nodeFs(() => crypto.randomUUID()),
+      { home, worktrees: `${f.work}-worktrees`, plugin: 'ferrets' },
+      ['work'],
+      () => ({ folderOf: () => f.work as FencedPath, check: (_id, path) => ok(path as FencedPath) }),
+    ).root('work', { ferret: 'f1' as FerretId });
+    const identity = (await root.fileIdentity(f.at('carry')))!;
+    await refused(root.trashRename!(f.at('carry'), f.at(`${batch}/carry`), identity), 'fenced');
+    expect(await root.lstat(f.at('carry'))).toBeDefined();
+  });
+
+test('both parents must offer exclusive rename before a veto or move is attempted', async () => {
+  let targetInode = -1n;
+  const f = await fresh(
+    wrapFs(folder => ({ ...folder, ...(folder.identity.inode === targetInode ? { renameNoReplace: undefined } : {}) })),
+  );
+  targetInode = (await f.root.fileIdentity(f.at(`${batch}/sub`)))!.inode;
+  let attempts = 0;
+  await refused(
+    f.root.trashRename!(f.at('sub/file'), f.target, f.identity, async () => {
+      attempts++;
+    }),
+    'no_descriptor_reach',
+  );
+  expect(attempts).toBe(0);
+  expect(await readFile(`${f.work}/sub/file`, 'utf8')).toBe('keep');
+});
+
+for (const code of ['ENOSYS', 'ENOTSUP', 'root refusal'])
+  test(`an unsupported parent opener reports no_descriptor_reach (${code})`, async () => {
+    let armed = false;
+    const f = await fresh(
+      wrapFs(folder => ({
+        ...folder,
+        openChild: async (...args) => {
+          if (armed)
+            throw code === 'root refusal'
+              ? new RootError('no_descriptor_reach')
+              : Object.assign(new Error('unsupported'), { code });
+          return await folder.openChild(...args);
+        },
+      })),
+    );
+    armed = true;
+    await refused(f.root.trashRename!(f.at('sub/file'), f.target, f.identity), 'no_descriptor_reach');
+    expect(await readFile(`${f.work}/sub/file`, 'utf8')).toBe('keep');
+  });
+
+test('one failed close still closes every held parent after a move', async () => {
+  let armed = false;
+  const opened: bigint[] = [];
+  const closed: bigint[] = [];
+  let thrown = false;
+  const f = await fresh(
+    wrapFs(folder => {
+      if (armed) opened.push(folder.identity.inode);
+      return {
+        ...folder,
+        close: async () => {
+          await folder.close();
+          if (armed) {
+            closed.push(folder.identity.inode);
+            if (!thrown) {
+              thrown = true;
+              throw new Error('close failed');
+            }
+          }
+        },
+      };
+    }),
+  );
+  armed = true;
+  await expect(f.root.trashRename!(f.at('sub/file'), f.target, f.identity)).rejects.toThrow('close failed');
+  expect(closed.toSorted()).toEqual(opened.toSorted());
+  expect(await readFile(f.target, 'utf8')).toBe('keep');
+});
+
+test('a root opener is closed when its subsequent identity proof throws', async () => {
+  const fs = nodeFs(() => crypto.randomUUID());
+  let armed = false;
+  let opened = false;
+  let root = '';
+  let closes = 0;
+  const f = await fresh({
+    ...fs,
+    openDirectory: async path => {
+      const folder = await fs.openDirectory(path);
+      if (armed && path === root) opened = true;
+      return {
+        ...folder,
+        close: async () => {
+          closes++;
+          await folder.close();
+        },
+      };
+    },
+    identity: async path => {
+      if (armed && opened && path === root) throw new Error('root proof failed');
+      return await fs.identity(path);
+    },
+  });
+  root = f.work;
+  closes = 0;
+  armed = true;
+  await expect(f.root.trashRename!(f.at('sub/file'), f.target, f.identity)).rejects.toThrow('root proof failed');
+  expect(closes).toBe(1);
   expect(await readFile(`${f.work}/sub/file`, 'utf8')).toBe('keep');
 });
 
@@ -248,6 +427,7 @@ for (const kind of ['parent_mount', 'leaf_mount', 'parent_fenced', 'leaf_fenced'
       openCheckedFolder: async () => await directory(f.work),
       heldMember: async (_scope, found) =>
         kind === 'parent_fenced' || (kind === 'leaf_fenced' && found.kind === 'file'),
+      heldPlace: async () => false,
       refuse: reason => {
         throw { refusal: reason };
       },

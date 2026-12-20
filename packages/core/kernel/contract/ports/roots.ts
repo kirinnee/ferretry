@@ -505,7 +505,8 @@ export interface RootHandle {
    * Every parent is reached from the held work root without following links; both sides must be on its device.
    * Checks the expected device/inode before and after an atomic exclusive rename. Never overwrites or copies.
    * An unavailable exclusive rename refuses `no_descriptor_reach`; a substituted source is preserved and refused.
-   * The caller creates the destination parents and checks the whole entry's policy before requesting the move.
+   * The caller creates the destination parents and checks the whole entry's policy, including nested repositories
+   * and submodules, before requesting the move.
    */
   trashRename?(
     from: FencedPath,
