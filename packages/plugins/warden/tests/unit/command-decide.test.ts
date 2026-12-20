@@ -86,6 +86,23 @@ describe('what leaves the machine: only words of a fixed local vocabulary', () =
     expect(commandForm('status cargo')).toBe('<value> <value>');
   });
 
+  test('a name the project chose is never a subcommand, however ordinary it reads', () => {
+    for (const command of [
+      'make build',
+      'task test',
+      'just lint',
+      'gradle build',
+      'mvn test',
+      'cmake build',
+      'yarn test',
+      'git build',
+    ])
+      expect(commandRequest({ command }).text).toBe(`Command: ${command.split(' ')[0]} <value>`);
+    expect(commandForm('npm run build')).toBe('npm run <value>');
+    expect(commandForm('echo --release build')).toBe('echo <flag> <value>');
+    expect(commandForm('make --dry-run build')).toBe('make --dry-run <value>');
+  });
+
   test('a word that merely contains a vocabulary word is not one', () => {
     expect(commandForm('cargo testing build2 Cargo')).toBe('cargo <value> <value> <value>');
   });

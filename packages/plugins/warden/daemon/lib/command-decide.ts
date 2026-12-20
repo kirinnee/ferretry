@@ -38,7 +38,7 @@ const WORD_CAP = 24;
  * THE FIXED LOCAL VOCABULARY: the only words that ever leave the machine, each in ONE position only.
  *
  * - the PROGRAM (word 0) is sent when it is a known program name;
- * - a SUBCOMMAND is sent only as the word right after a program that has subcommands: a flag between could be one that takes a value there (`npm --workspace test`);
+ * - a SUBCOMMAND is sent only as the word right after the program it is BUILT IN to (`make build` names a target): a flag between could be one that takes a value there (`npm --workspace test`);
  * - a known BOOLEAN FLAG (one that takes no value) is sent while nothing but these three came before it, the program first.
  *
  * THE FIRST WORD WHOSE ROLE IS NOT PROVEN ENDS IT: an operand, an unknown flag (its value may be next), `--`, or any word with a character
@@ -54,15 +54,28 @@ const PROGRAMS = new Set(
     ' ',
   ),
 );
-/** The programs that take a subcommand: only after one of these is a subcommand word ever sent. */
-const WITH_SUBCOMMANDS = new Set(
-  'task just make cmake git cargo go npm pnpm yarn bun deno docker kubectl terraform gradle mvn dotnet'.split(' '),
+/**
+ * Each program's OWN built-in subcommands. A program whose first word may be a name somebody chose (a make, task, just, gradle or mvn target,
+ * a cmake folder, a yarn script) lists none, or only its built-in ones.
+ */
+const SUBCOMMANDS: ReadonlyMap<string, ReadonlySet<string>> = new Map(
+  Object.entries({
+    git: 'status diff log show add init fetch pull push clone checkout branch commit merge rebase tag stash version help config',
+    cargo: 'build test run check fmt clippy install add remove init fetch version help',
+    go: 'build test run fmt list get install version help',
+    npm: 'install run test start stop ls init version help config',
+    pnpm: 'install run test add remove list init fetch',
+    yarn: 'install run add remove init version help config',
+    bun: 'install run test build add remove init',
+    deno: 'run test check lint fmt install add remove init',
+    docker: 'build run start stop tag push pull commit version',
+    kubectl: 'get describe apply config version',
+    terraform: 'plan apply init show fmt get version',
+    dotnet: 'build test run add remove list help',
+  }).map(([program, words]) => [program, new Set(words.split(' '))]),
 );
-const SUBCOMMANDS = new Set(
-  'build test run check lint fmt format clippy status diff log show install add remove start stop list ls get describe apply plan init fetch pull push clone checkout branch commit merge rebase tag stash version help config'.split(
-    ' ',
-  ),
-);
+/** Programs whose words are all text to print, flag-shaped ones included. */
+const PRINTS = new Set(['echo', 'printf']);
 /** Flags that take NO value. A flag not in this list may take one, so the word after it is never sent as a name. */
 const BOOLEAN_FLAGS = new Set(
   '-h --help -v --version -q --quiet --verbose -a --all -l -r -R --force --dry-run --release --debug --watch --frozen-lockfile --no-color --json --short --stat --oneline --cached --staged --check --fix --write --noEmit --offline --workspace'.split(
@@ -92,6 +105,7 @@ export function commandForm(command: string): string {
     .slice(0, WORD_CAP);
   // 'program': the next word may be a program; 'sub': a subcommand may come; 'flags': only boolean flags; 'closed': nothing is sent any more.
   let at: 'program' | 'sub' | 'flags' | 'closed' = 'program';
+  let program = '';
   return words
     .map((token): string => {
       const eq = token.indexOf('=');
@@ -111,10 +125,11 @@ export function commandForm(command: string): string {
       }
       if (at === 'program') {
         if (PROGRAMS.has(token)) {
-          at = WITH_SUBCOMMANDS.has(token) ? 'sub' : 'flags';
+          program = token;
+          at = PRINTS.has(token) ? 'closed' : 'sub';
           return token;
         }
-      } else if (at === 'sub' && SUBCOMMANDS.has(token)) {
+      } else if (at === 'sub' && SUBCOMMANDS.get(program)?.has(token) === true) {
         at = 'flags';
         return token;
       }

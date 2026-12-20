@@ -280,7 +280,7 @@ makes, so it is a separate, narrowly typed path and not a dialog rule: the three
   itself be command text) is never approved, and neither is one with no record of the cursor on row 1 as a plain allow. A decision
   API plugs in through `CommandPromptPorts.later`, asked only where the rules refuse as "other", and it can only REFUSE: its "safe" is
   no opinion, so **no model ever presses Yes**. What it is shown is a bounded form built locally (`command-decide.ts`): only words of a
-  fixed local vocabulary, each word in ONE position only (a known program as word 0, a subcommand right after a program that has them, a known
+  fixed local vocabulary, each word in ONE position only (a known program as word 0, a built-in subcommand right after its own program, a known
   boolean flag before the first word whose role is not proven), every other word a placeholder of its kind (`<flag>`, `<number>`, `<path>`, `<value>`, `<assign>`) even when it spells a
   vocabulary word (the value of `--password`, an operand); the ferret's own task text is never sent.
 - **Provenance: Yes only on a transcript command.** The command carries where it came from (`pane` or `transcript`). A Yes is pressed
