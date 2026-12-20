@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { secretReference } from '@ferretry/core-vault/contract';
-import { LoginFileSchema, opencodeNativeEnv, type LoginFile } from '../../contract/index.ts';
+import { LoginFileSchema, opencodeKeyMissing, opencodeNativeEnv, type LoginFile } from '../../contract/index.ts';
 import { sampleLogin } from '../../contract/testing/index.ts';
 import { deriveLoginChange, LoginChangeRefusal, type LoginChangeFacts } from '../../daemon/lib/changes/derive.ts';
 import { loginKinds } from '../../daemon/lib/kinds.ts';
@@ -294,6 +294,34 @@ describe('a login made before the opencode half existed', () => {
     expect(await loginKinds(depsOf(new Map([['old', file]]))).endpoint.env('old', 'opencode')).toMatchObject({
       ZHIPU_API_KEY: ZAI_KEY,
     });
+  });
+
+  test('an existing NATIVE provider reference wins over a sibling’s, so a usable legacy shared-key login is never refused', async () => {
+    // The native variable is already a whole reference the login holds: it is spent as is, in any half that carries it.
+    for (const where of [
+      { claude: { env: { ZHIPU_API_KEY: OTHER_KEY } } },
+      { claude: undefined, env: { ZHIPU_API_KEY: OTHER_KEY } },
+      { claude: undefined, codex: { env: { ZHIPU_API_KEY: OTHER_KEY } } },
+    ]) {
+      const file = legacy(where);
+      expect(opencodeNativeEnv(file)).toEqual({ ZHIPU_API_KEY: OTHER_KEY });
+      expect(opencodeKeyMissing(file)).toBe(false);
+      expect(await loginKinds(depsOf(new Map([['old', file]]))).endpoint.env('old', 'opencode')).toMatchObject({
+        ZHIPU_API_KEY: OTHER_KEY,
+      });
+    }
+    // Both held: the explicit native reference first, then the sibling mapping.
+    const both = legacy({
+      claude: { env: { ANTHROPIC_AUTH_TOKEN: ZAI_KEY, ZHIPU_API_KEY: OTHER_KEY } },
+    });
+    expect(opencodeNativeEnv(both)).toEqual({ ZHIPU_API_KEY: OTHER_KEY });
+    // A native variable that is not a whole reference is passed over for the sibling that is.
+    expect(
+      opencodeNativeEnv({
+        preset: 'zai-glm',
+        claude: { env: { ZHIPU_API_KEY: 'Bearer x', ANTHROPIC_AUTH_TOKEN: ZAI_KEY } },
+      }),
+    ).toEqual({ ZHIPU_API_KEY: ZAI_KEY });
   });
 
   test('nothing is mapped from a raw value, a partial reference, another preset or a login with its own half', () => {

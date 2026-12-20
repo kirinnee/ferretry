@@ -9,15 +9,27 @@ import { definePort, type KernelPorts } from '@ferretry/kernel/contract';
 import { definePlugin, implementDaemon } from '@ferretry/kernel/manifest';
 import { fixedClock, testHost } from '@ferretry/kernel/testing';
 import { ModelCatalogSourcesSchema } from '@ferretry/plugin-logins/contract';
-import { Harnesses, type Harness, type LaunchSpec, type RunSpec, type Runner } from '@ferretry/core-ferrets/contract';
+import {
+  Harnesses,
+  StartDecide,
+  type Harness,
+  type LaunchSpec,
+  type RunSpec,
+  type Runner,
+  type StartDecideInput,
+} from '@ferretry/core-ferrets/contract';
 import { FakeRunner, emptyChildEnvironment, sampleLaunchSpec } from '@ferretry/core-ferrets/contract/testing';
 import type { AcpApi, AcpRecord } from '@ferretry/plugin-acp/contract';
 import type { RuntimesApi } from '@ferretry/plugin-runtimes/contract';
 import daemon from '../../daemon/index.ts';
 import { opencodeHarness } from '../../daemon/harness.ts';
-import { BUILT_IN_PROVIDER_ENVIRONMENT } from '../../daemon/lib/environment.ts';
+import { BUILT_IN_PROVIDER_ENVIRONMENT, BUILT_IN_PROVIDER_METADATA_ENVIRONMENT } from '../../daemon/lib/environment.ts';
 
-const Probe = definePort<{ harness(): Harness; kernel(): KernelPorts }>('harness-probe');
+const Probe = definePort<{
+  harness(): Harness;
+  kernel(): KernelPorts;
+  decide(input: StartDecideInput): Promise<{ allow: boolean; reason?: string }>;
+}>('harness-probe');
 const owner = implementDaemon(
   definePlugin({
     id: 'ferrets',
@@ -27,7 +39,7 @@ const owner = implementDaemon(
     core: true,
     kinds: [],
     provides: { probe: Probe },
-    hooks: { offers: [{ hook: Harnesses }] },
+    hooks: { offers: [{ hook: Harnesses }, { hook: StartDecide }] },
   }),
   {
     build(ctx) {
@@ -39,6 +51,7 @@ const owner = implementDaemon(
               if (found === undefined) throw new Error('OpenCode is not registered');
               return found;
             },
+            decide: input => ctx.hooks.decide(StartDecide, input),
             kernel: () => ctx.kernel,
           },
         },
@@ -106,6 +119,8 @@ async function fixture(
     catalogFails?: boolean;
     /** The login's model sources cannot be read (what a provider-variable read depends on). */
     sourcesFail?: boolean;
+    /** The catalog's own provider variable names (models.dev `env`), for a provider that exists only in this fixture. */
+    catalogEnv?: readonly string[];
     noAcp?: boolean;
     acpRuns?: boolean;
     session?: string | undefined;
@@ -132,7 +147,16 @@ async function fixture(
         environmentTemplates: async () => [],
         modelSources: async () => {
           if (options.sourcesFail === true) throw new Error('the catalog is unreadable');
-          return ModelCatalogSourcesSchema.parse({ catalogs: {}, presets: [], discovery: { providers: {} } });
+          return ModelCatalogSourcesSchema.parse({
+            catalogs: {},
+            presets: [],
+            discovery: {
+              providers:
+                options.catalogEnv === undefined
+                  ? {}
+                  : { fakeco: { name: 'FakeCo', env: [...options.catalogEnv], models: {} } },
+            },
+          });
         },
         launchRefusal: async () => undefined,
       },
@@ -209,7 +233,10 @@ const UNSET = [
   'CODEX_SQLITE_HOME',
 ].flatMap(name => ['-u', name]);
 /** With no login key, every provider variable on the built-in list is unset too (the fixture's catalog names none of its own). */
-const PROVIDERS = BUILT_IN_PROVIDER_ENVIRONMENT.flatMap(name => ['-u', name]);
+const PROVIDERS = [...BUILT_IN_PROVIDER_ENVIRONMENT, ...BUILT_IN_PROVIDER_METADATA_ENVIRONMENT].flatMap(name => [
+  '-u',
+  name,
+]);
 /** What both routes put before the program: written out by hand from the pre-change launch, so a drift in either fails here. */
 const prefix = (home: string) => [
   'env',
@@ -609,6 +636,66 @@ describe('the owner’s own provider key on the ACP route', () => {
       expect(unset).not.toContain('ZHIPU_API_KEY');
       expect(unset).toContain('OPENAI_API_KEY');
     }
+    await f.host.stop();
+  });
+});
+
+describe('one ownership policy: the pane, the ACP route and the reservation agree', () => {
+  const unsetOf = (command: readonly string[]): string[] =>
+    command.flatMap((word, index) => (command[index - 1] === '-u' ? [word] : []));
+  const none = emptyChildEnvironment();
+  /** Starts on both routes and returns each route's unset names. */
+  async function unsetOnBoth(f: Awaited<ReturnType<typeof fixture>>, env: ReturnType<typeof emptyChildEnvironment>) {
+    const out: Record<string, string[]> = {};
+    for (const route of ['acp', 'tmux'] as const) {
+      const runner = route === 'acp' ? acpRunner() : new FakeRunner();
+      const seen: RunSpec[] = [];
+      const original = runner.start.bind(runner);
+      runner.start = async spec => (seen.push(spec), original(spec));
+      expect((await f.harness.start(f.spec, runner, env)).ok).toBe(true);
+      out[route] = unsetOf((seen[0] as RunSpec).command);
+    }
+    return out;
+  }
+
+  test('with discovery: every catalog variable of a provider (key AND metadata) is stripped on both routes and reserved once read', async () => {
+    const f = await fixture({ catalogEnv: ['FAKECO_API_KEY', 'FAKECO_TENANT_CODE', 'FAKECO_BASE_URL'] });
+    const mine = Object.freeze({ names: ['FAKECO_API_KEY'] }) as unknown as typeof none;
+    // Before any read the catalog's non-shaped name is not known, but every shaped one is already reserved.
+    expect(f.harness.loginOwnedEnv?.('FAKECO_TENANT_CODE')).toBe(false);
+    for (const name of ['FAKECO_API_KEY', 'FAKECO_BASE_URL', 'OPENCODE_DB'])
+      expect(f.harness.loginOwnedEnv?.(name)).toBe(true);
+    const out = await unsetOnBoth(f, mine);
+    expect(out['acp']).toEqual(out['tmux']);
+    expect(out['acp']).not.toContain('FAKECO_API_KEY'); // the login's own
+    for (const name of ['FAKECO_TENANT_CODE', 'FAKECO_BASE_URL']) expect(out['acp']).toContain(name);
+    expect(f.harness.loginOwnedEnv?.('FAKECO_TENANT_CODE')).toBe(true);
+    // Ferretry's own names and unrelated variables are never provider variables.
+    for (const name of ['FY_RELAY_ENDPOINT', 'FERRET_MODEL', 'GIT_SSH_COMMAND', 'PATH', 'AWS_REGION'])
+      expect(f.harness.loginOwnedEnv?.(name)).toBe(false);
+    await f.host.stop();
+  });
+
+  test('without discovery: the built-in key and metadata lists are stripped on both routes and every provider-shaped name stays reserved', async () => {
+    const f = await fixture({ sourcesFail: true });
+    const out = await unsetOnBoth(f, none);
+    expect(out['acp']).toEqual(out['tmux']);
+    for (const name of [...BUILT_IN_PROVIDER_ENVIRONMENT, ...BUILT_IN_PROVIDER_METADATA_ENVIRONMENT])
+      expect(out['acp']).toContain(name);
+    // An unknown provider's variables are reserved by shape although no list names them (they cannot be unset by name).
+    for (const name of ['NEWCO_API_KEY', 'NEWCO_AUTH_TOKEN', 'NEWCO_BASE_URL', 'NEWCO_MODEL', 'NEWCO_RESOURCE_NAME'])
+      expect(f.harness.loginOwnedEnv?.(name)).toBe(true);
+    expect(f.harness.loginOwnedEnv?.('NEWCO_TENANT_CODE')).toBe(false); // the declared residual: neither named nor shaped
+    await f.host.stop();
+  });
+
+  test('the start decision warms the catalog, so the reservation is complete before the launch environment is built', async () => {
+    const f = await fixture({ catalogEnv: ['FAKECO_TENANT_CODE'] });
+    expect(f.harness.loginOwnedEnv?.('FAKECO_TENANT_CODE')).toBe(false);
+    await f.probe.decide({ harness: 'opencode', login: 'key' } as never);
+    expect(f.harness.loginOwnedEnv?.('FAKECO_TENANT_CODE')).toBe(true);
+    // A start for another harness reads nothing of OpenCode's.
+    expect((await f.probe.decide({ harness: 'claude-code', login: 'key' } as never)).allow).toBe(true);
     await f.host.stop();
   });
 });

@@ -81,14 +81,15 @@ export function opencodeKeyMissing(login: OpencodeLoginShape): boolean {
 
 /**
  * The provider variables OpenCode is given by a login: its own `opencode:` half, else — for a login made before that half — the one
- * key variable its preset maps from a whole `${secret:NAME}` reference the login already holds (never a raw value, never a partial
+ * key variable its preset maps (the provider's own native variable if the login already holds it as a whole reference, else a sibling's) from a whole `${secret:NAME}` reference the login already holds (never a raw value, never a partial
  * reference). `undefined` when the login gives OpenCode no native provider key, so a model list and a launch agree on the same fact.
  */
 export function opencodeNativeEnv(login: OpencodeLoginShape): Readonly<Record<string, string>> | undefined {
   if (login.opencode !== undefined) return login.opencode.env ?? {};
   const mapped = login.preset === undefined ? undefined : PRESET_NATIVE_KEY[login.preset];
   if (mapped === undefined) return undefined;
-  for (const name of mapped.from) {
+  // The explicit native reference comes FIRST (a login that already holds `ZHIPU_API_KEY` spends that one), then each sibling in order.
+  for (const name of new Set([mapped.variable, ...mapped.from])) {
     const value = login.claude?.env?.[name] ?? login.env?.[name] ?? login.codex?.env?.[name];
     if (value !== undefined && keyReferenceIssue(mapped.variable, value, OPENCODE_HALF_KEY) === undefined)
       return { [mapped.variable]: value };

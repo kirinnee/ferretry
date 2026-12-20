@@ -1,8 +1,11 @@
 import { expect, test } from 'bun:test';
 import {
   BUILT_IN_PROVIDER_ENVIRONMENT,
-  isLoginOwned,
+  BUILT_IN_PROVIDER_METADATA_ENVIRONMENT,
+  isolatedAcpCommand,
   isolatedCommand,
+  isProviderShaped,
+  providerOwnership,
   unsetNames as unsetList,
 } from '../../daemon/lib/environment.ts';
 
@@ -11,6 +14,9 @@ const unsetNames = (command: readonly string[]): string[] =>
   command.flatMap((word, index) => (command[index - 1] === '-u' ? [word] : []));
 
 const home = '/h/f1';
+
+/** What Ferrets reserves before any catalog is read. */
+const isLoginOwned = (name: string): boolean => providerOwnership().owns(name);
 
 test('every well-known provider key variable is stripped when the login gives none of its own', () => {
   const unset = unsetNames(isolatedCommand(home, '/bin/opencode', []));
@@ -70,4 +76,67 @@ test('with no catalog read the built-in list and the selectors still hold, and a
   expect(given).toContain('OTHER_API_KEY');
   expect(given).toContain('OPENCODE_SERVER');
   expect(new Set(given).size).toBe(given.length);
+});
+
+test('both commands strip the SAME set, built from the one ownership policy', () => {
+  const known = ['NEWCO_API_KEY', 'NEWCO_TENANT_CODE'];
+  const pane = unsetNames(isolatedCommand(home, '/bin/opencode', [], ['NEWCO_API_KEY'], known));
+  const acp = unsetNames(isolatedAcpCommand(home, '/bin/opencode', ['NEWCO_API_KEY'], known));
+  expect(acp).toEqual(pane);
+  expect(pane).toEqual([...providerOwnership(known).strip(['NEWCO_API_KEY'])]);
+  expect(pane).toContain('NEWCO_TENANT_CODE');
+  expect(pane).not.toContain('NEWCO_API_KEY');
+});
+
+test('the provider metadata beside a key (address and model selectors) is owned and stripped like the key', () => {
+  const floor = unsetList([], []);
+  for (const name of BUILT_IN_PROVIDER_METADATA_ENVIRONMENT) {
+    expect(floor).toContain(name);
+    expect(isLoginOwned(name)).toBe(true);
+  }
+  // The login may give its own address: it is then neither stripped nor lost (Ferrets keeps the login's own value).
+  expect(unsetList(['OPENAI_BASE_URL'], [])).not.toContain('OPENAI_BASE_URL');
+});
+
+test('with no catalog every provider-shaped name is reserved, and nothing Ferretry or the shell owns is', () => {
+  for (const name of [
+    'NEWCO_API_KEY',
+    'NEWCO_AUTH_TOKEN',
+    'NEWCO_BEARER_TOKEN',
+    'NEWCO_BASE_URL',
+    'NEWCO_API_BASE',
+    'NEWCO_ENDPOINT',
+    'NEWCO_MODEL',
+    'NEWCO_SMALL_FAST_MODEL',
+    'NEWCO_ORG_ID',
+    'NEWCO_RESOURCE_NAME',
+    'NEWCO_ACCOUNT_ID',
+    'OPENCODE_SERVER',
+  ]) {
+    expect(isLoginOwned(name)).toBe(true);
+  }
+  for (const name of [
+    'FY_RELAY_ENDPOINT',
+    'FERRET_MODEL',
+    'GIT_SSH_COMMAND',
+    'GITHUB_API_URL',
+    'SSH_AUTH_SOCK',
+    'TMUX_PANE',
+    'PATH',
+    'HOME',
+    'NEWCO_REGION',
+    'AWS_REGION',
+  ])
+    expect(isLoginOwned(name)).toBe(false);
+  expect(isProviderShaped('OPENCODE_BASE_URL')).toBe(false);
+  expect(isProviderShaped('NEWCO_API_KEY')).toBe(true);
+});
+
+test('what the catalog names beyond the shape is owned once read, and an unreadable catalog never loosens it', () => {
+  expect(providerOwnership([]).owns('NEWCO_TENANT_CODE')).toBe(false);
+  expect(providerOwnership(['NEWCO_TENANT_CODE']).owns('NEWCO_TENANT_CODE')).toBe(true);
+  for (const name of providerOwnership(['NEWCO_TENANT_CODE']).strip())
+    if (!unsetList([], []).includes(name)) expect(providerOwnership(['NEWCO_TENANT_CODE']).owns(name)).toBe(true);
+  for (const name of providerOwnership().strip())
+    if (name.endsWith('_KEY') || name.endsWith('_URL')) expect(providerOwnership().owns(name)).toBe(true);
 });

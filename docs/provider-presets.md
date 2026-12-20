@@ -175,6 +175,76 @@ opencode: # what OpenCode is given
 - **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
   alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
   both (`ChildEnvironment` names only), never in the argv.
+- **What is reserved and what is stripped: one policy.** The login owns every provider variable of its provider — the key AND the
+  metadata beside it (an address, a model selector, a resource or account name) — and the pane and the ACP route use the SAME policy
+  (`providerOwnership`) for both halves of it. _Stripped from the inherited environment_ (`env -u`): OpenCode's selectors, a built-in
+  list of the common providers' key and metadata variables, and every `env` name models.dev lists (read for each launch, and again by
+  the start decision so the reservation below knows it first), except the names the login gives itself. _Reserved for the login_
+  (`Harness.loginOwnedEnv`, applied to launch parts, plugin pane variables and shells): the selectors, every name stripped by those
+  lists, the last catalog read, and **every name shaped like a provider variable** (`…_API_KEY`, `…_AUTH_TOKEN`, `…_BEARER_TOKEN`,
+  `…_BASE_URL`, `…_API_BASE`, `…_ENDPOINT`, `…_MODEL`, `…_ORG_ID`, `…_RESOURCE_NAME`, `…_API_VERSION`, `…_ACCOUNT_ID`; never a
+  `FY_`, `FERRET…`, `GIT_`, `SSH_`, `GITHUB_` or `TMUX` name). With no catalog read the built-in lists, the selectors and the shape still
+  hold, so an unreadable catalog only makes the policy more conservative. One declared residual: a name no list names and that has
+  neither shape (a bare account id the catalog has not told us about) cannot be unset by name or recognised, and a shaped name on no
+  list is reserved but cannot be unset by name. Reserving it means the child gets the login's value or none, whoever wrote it.
+- **Models.** The runtime lists the `copilot:` half of its preset's model catalog (z.ai's GLM models); a provider no preset knows
+  offers the one model its login names in `COPILOT_MODEL`, and that model is the default when the list holds it.
+- **A preset's `copilot:` half** has the same shape as its other halves (`env` with plain `value`s and `secretName`s, optional
+  `docs`) with no `codexProvider`. Its key must be a secret **another half of the same preset spends** — a provider has one key — so
+  the form asks for it once and the login carries it in both halves. A login made from the preset gets the half unless it is asked
+  for fewer halves (the Claude Code or Codex panel) or for Copilot alone (`halves: ["copilot"]` in the change).
+- **Who a login is named for.** A login for one tool is named for that tool: "Add a GitHub Copilot login …", never the CLI word its file
+  is written under; a login with several is "Claude Code + GitHub Copilot".
+
+The first preset is **GLM / Z.ai** (`zai-glm`): type `anthropic`, Z.ai's Anthropic-compatible address Claude Code already uses, the
+same `ZAI_API_KEY`. It is listed under `unverified` until a live ferret has run on it.
+
+## OpenCode on your own provider
+
+OpenCode reads a provider's key from the environment variable [models.dev](https://models.dev) lists for that provider, and turns the
+provider on by itself when it is set (OpenCode's [Providers](https://opencode.ai/docs/providers/)). For Z.ai that is `ZHIPU_API_KEY`
+on the provider `zai-coding-plan` — the Coding Plan key the z.ai preset already holds, and a different provider from `zai` (pay as you
+go). A login keeps what OpenCode is given in an `opencode:` half, beside the halves of the other tools the same provider serves:
+
+```yaml
+harness: claude
+store: environment
+preset: zai-glm
+claude:
+  env:
+    ANTHROPIC_BASE_URL: https://api.z.ai/api/anthropic
+    ANTHROPIC_AUTH_TOKEN: ${secret:ZAI_API_KEY}
+opencode: # what OpenCode is given
+  env:
+    ZHIPU_API_KEY: ${secret:ZAI_API_KEY} # the SAME secret, by NAME
+```
+
+- **The key is a reference, never a value.** `ZHIPU_API_KEY` is `${secret:NAME}`: the value goes into that one child's environment at
+  launch and nowhere else — not the descriptor, not the argv, not OpenCode's `opencode.json` (which holds the model, the
+  instructions, the skills and the MCP servers, and **never a key** — the provider needs no entry there because the variable enables
+  it), not a log ([secrets.md](secrets.md): use, never read).
+- **Provider key variables only, judged by the same rule as the Copilot half.** `contract/opencode-provider.ts` reuses
+  `copilot-provider.ts`'s key rule, so a login file, a preset file and a person's typed value get one verdict: the half sets provider
+  KEY variables (a name shaped `…_API_KEY`, `…_AUTH_TOKEN` or `…_BEARER_TOKEN[_…]`; models.dev's list is too long and too changeable
+  to be a list here) and each key is exactly one whole `${secret:NAME}`, never a literal or text around it. Any other name (`PATH`,
+  `NODE_OPTIONS`, a region) and an `OPENCODE_…` name (those select OpenCode's configuration, server, database and home, and Ferretry
+  sets or clears them for every launch) is refused, a half that sets nothing is refused, and so is a `codexProvider` in it. Otherwise
+  the file is refused, naming it, and its last good version stays in effect.
+- **The login's alone.** OpenCode reserves for the login the very names the half may set, and its own selectors
+  (`Harness.loginOwnedEnv`): Ferrets drops a value a launch part, a plugin's pane variable or a shell wrote for one, so none can add,
+  redirect or outrank the login's key — the child gets the login's value or none.
+- **Logins carries it.** The projection Runtimes and OpenCode read (`LoginsApi.environmentTemplates`) carries the `opencode:` half as
+  written (a reference, never a value); a raw secret in it withholds the whole login, naming only its variables.
+- **OpenCode is handed that half alone.** Nothing of the `claude:`, `codex:` or `copilot:` half reaches it, and none of them ever sees
+  the `opencode:` variables. A login **without** the half keeps handing OpenCode the shared variables it always did, plus — for a
+  preset that says its Claude (or Codex) key and OpenCode's provider key are the same one (`zai-glm`, `qwen-coding-plan`) — that one
+  key as the same whole `${secret:NAME}` reference the login already holds (`opencodeNativeEnv`). Nothing is mapped from a raw value,
+  a partial reference or another preset; a login that holds no such reference gives OpenCode no key, and the model list then offers
+  none of that provider's models, so a model listed is a model the launch can authenticate. The same function answers both, so the two
+  never disagree. To give a login its own key, add the `opencode:` half to it.
+- **Both routes, one policy.** The pane and the `opencode acp` route are launched with the same login-owned environment (the half
+  alone, never another half's), the same catalog-derived strip and the same `${secret:NAME}` references; the provider key is opaque on
+  both (`ChildEnvironment` names only), never in the argv.
 - **What is reserved and what is stripped.** _Reserved for the login_ (`Harness.loginOwnedEnv`, applied to launch parts, plugin pane
   variables and shells): OpenCode's `OPENCODE_…` selectors and every key-shaped provider name. _Stripped from the inherited
   environment_ (`env -u`): the selectors, a built-in list of the common provider keys (all key-shaped, so all reserved) and every `env`

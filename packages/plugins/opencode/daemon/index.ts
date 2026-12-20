@@ -4,6 +4,7 @@ import { OPENCODE_CONFIG, HarnessConfigSchema } from '../contract/index.ts';
 import { RuntimeIdSchema } from '@ferretry/plugin-runtimes/contract';
 import { opencodeHarness, type OpencodeChannelSource } from './harness.ts';
 import { opencodeModels, opencodeProviderEnvironment } from './lib/models.ts';
+import { providerCatalog } from './lib/provider-catalog.ts';
 
 export default implementDaemon(manifest, {
   build(ctx) {
@@ -18,6 +19,8 @@ export default implementDaemon(manifest, {
       },
       liveOn: () => true,
     };
+    // ONE read of the catalog's provider variables, shared by the launch strip and the reservation (and warmed before a start builds its environment).
+    const providers = providerCatalog(() => opencodeProviderEnvironment(ctx.uses.logins.current()));
     return {
       hooks: {
         'harnesses:opencode': opencodeHarness(
@@ -27,10 +30,11 @@ export default implementDaemon(manifest, {
           undefined,
           () => ctx.uses.acp.current(),
           channel,
-          () => opencodeProviderEnvironment(ctx.uses.logins.current()),
+          providers,
         ),
         'start.decide': async input => {
           if (input.harness !== 'opencode') return { allow: true };
+          await providers.refresh(); // Ferrets reserves the login's variables next, by what the catalog lists now
           const logins = ctx.uses.logins.current();
           if (input.login === undefined || logins === undefined)
             return { allow: false, reason: 'Choose an API-key or endpoint login for OpenCode' };

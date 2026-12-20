@@ -16,13 +16,14 @@ import { acpHarnessReaders, type AcpApi } from '@ferretry/plugin-acp/contract';
 import { err, milliseconds, ok, seconds } from '@ferretry/std';
 import { HarnessConfigSchema, type HarnessConfig } from '../contract/index.ts';
 import {
-  isLoginOwned,
   isolatedAcpCommand,
   isolatedCommand,
   isolatedEnvironment,
   OPENCODE_HOME_ENV,
   OPENCODE_SETTABLE_NAMES,
+  providerOwnership,
 } from './lib/environment.ts';
+import { providerCatalog, type ProviderCatalog } from './lib/provider-catalog.ts';
 import { opencodeRunnerFor } from './lib/channel.ts';
 import { OPENCODE_FACTS, OPENCODE_PROTOCOL, opencodeHomes } from './lib/home.ts';
 import { sessionStore } from './adapters/session-store.ts';
@@ -63,17 +64,11 @@ export function opencodeHarness(
   /** Where a runtime's `channel` is read. Without it every ferret is a pane. */
   channel?: OpencodeChannelSource,
   /** The provider key variables the model catalog knows (models.dev's `env` lists), so a launch can strip the ones its login does not give. */
-  providerEnvironment: () => Promise<readonly string[]> = async () => [],
+  providers: ProviderCatalog = providerCatalog(async () => []),
 ): Harness {
   const acp = () => acpOf?.();
-  /** The catalog's provider variables; an unreadable catalog never fails a launch (the built-in list still strips) and never widens what it keeps. */
-  const knownProviders = async (): Promise<readonly string[]> => {
-    try {
-      return await providerEnvironment();
-    } catch {
-      return [];
-    }
-  };
+  /** The catalog's provider variables, read again for this launch; an unreadable catalog never fails a launch and never forgets a name. */
+  const knownProviders = (): Promise<readonly string[]> => providers.refresh();
   const homes = opencodeHomes(kernel);
   const acpReaders = acpHarnessReaders(kernel, acp);
   /** The ferrets this process started on the ACP runner (a ferret the runner holds records for is one too, so a restart forgets nothing). */
@@ -234,7 +229,8 @@ export function opencodeHarness(
     stagesRelaunch: true,
     subscriptionRefusal: OPENCODE_SUBSCRIPTION_REFUSAL,
     // OpenCode's provider keys and its own selectors are the LOGIN's alone: no launch part, plugin or shell may add, redirect or outrank one.
-    loginOwnedEnv: isLoginOwned,
+    // The same policy the launch strips by (`providerOwnership`): reserved by the last catalog read, and by shape whatever it said.
+    loginOwnedEnv: name => providerOwnership(providers.names()).owns(name),
     accepts: ['api-key', 'proxy', 'endpoint'],
     runtime: {
       get binary() {
