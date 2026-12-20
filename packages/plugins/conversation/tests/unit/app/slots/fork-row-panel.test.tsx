@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, spyOn, test } from 'bun:test';
 import type { PanelProps } from '@ferretry/kernel/manifest';
 import { FloatingHost } from '@ferretry/app/ui';
-import { ensureDom, interact, type Mounted, mount } from '@ferretry/app/testing';
+import { ensureDom, interact, type Mounted, mount, must } from '@ferretry/app/testing';
 import type { ActionsRowOffer } from '@ferretry/core-ferrets/contract';
 import { LazyForkDialog } from '../../../../app/fork/fork-control.ts';
 import { FORK_CHUNK_FAILED, ForkRowPanel, FORK_ROW_ID } from '../../../../app/slots/fork-row-panel.tsx';
@@ -120,6 +120,23 @@ describe('Fork into a new ferret… in the Actions menu', () => {
     expect(sent[0]?.headers['x-fy-request-id']).toBeString();
     expect(view.container.querySelector('[data-fork-done]')?.textContent).toContain('fork/olive-1');
     expect(view.container.querySelector('[data-fork-done]')?.textContent).toContain('1 attachment came with it');
+  });
+
+  test('closing the form takes the dialog away, and the row opens it again', async () => {
+    const client = fakeClient({ [MESSAGES]: () => page });
+    const held = offers();
+    const view = await mountRow(client, held);
+
+    await interact(async () => await held.current()?.run());
+    await settleUntil(() => view.container.querySelector('[data-fork-dialog]') !== null);
+    const close = view.container.querySelector<HTMLButtonElement>('[data-fork-dialog] button[aria-label="Close"]');
+    await interact(() => must(close, 'Close').click());
+    await settle();
+    expect(view.container.querySelector('[data-fork-dialog]')).toBeNull();
+
+    await interact(async () => await held.current()?.run());
+    await settleUntil(() => view.container.querySelector('[data-fork-dialog]') !== null);
+    expect(view.container.querySelector('[data-fork-dialog]')).not.toBeNull();
   });
 
   test('shows the harness’s refusal in the form as plain words, and the form stays open', async () => {
