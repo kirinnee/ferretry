@@ -169,13 +169,15 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
       ...(first.sender === 'agent' && first.from !== undefined ? { senderReference: first.from } : {}),
       ...(first.sender === 'daemon' ? { origin: 'daemon' as const } : {}),
     };
+  // The owner's own message is a part too (`senderReference` empty: no sender, no banner), so a burst that includes it is
+  // ONE turn in the order the messages arrived. A daemon notice never rides in one (the queue's plan leaves it out).
   const parts = members.flatMap(member =>
-    member.from === undefined
+    member.from === undefined && member.sender !== 'human'
       ? []
       : [
           {
             queueId: member.id,
-            senderReference: member.from,
+            senderReference: member.sender === 'human' ? '' : (member.from as string),
             text: member.text,
             replyExpected: member.replyExpected === true,
             ...(member.label === undefined ? {} : { label: member.label }),
@@ -199,13 +201,16 @@ export function requestOf(delivery: QueueDelivery): Omit<SendMessageRequest, 'id
 export class SendPathDeliveryView {
   constructor(
     private readonly repository: Pick<SendRepository, 'read'>,
-    private readonly terminal: Pick<SendTerminal, 'observe'>,
+    private readonly terminal: Pick<SendTerminal, 'observe' | 'sendsNow'>,
     private readonly gate: Pick<SendLaunchGate, 'launching'>,
   ) {}
 
   async view(id: SessionId): Promise<DeliveryView> {
     const target = await this.repository.read(id);
     if (target === undefined) throw new Error(`session ${id} has no record to deliver to`);
-    return { target, pane: await this.terminal.observe(id), launching: this.gate.launching(id) };
+    const pane = await this.terminal.observe(id);
+    // Asked only of a pane that is at work (an idle prompt is a plain submit whatever the harness); a seam that cannot say is no.
+    const sendsNow = pane.activeWork ? await this.terminal.sendsNow?.(id).catch(() => false) : false;
+    return { target, pane, launching: this.gate.launching(id), ...(sendsNow === true ? { sendsNow: true } : {}) };
   }
 }

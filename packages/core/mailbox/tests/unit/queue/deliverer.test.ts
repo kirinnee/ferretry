@@ -1233,6 +1233,7 @@ describe('a flurry to a Claude pane that sends now', () => {
     w.answers.push({ kind: 'unproven' });
     await w.deliverer.look(ID);
     should(w.handed).eql(['a']);
+    w.fates.set('a', 'accepted');
 
     const late = blocker('late', 1_600);
     w.log.push({ v: 1, kind: 'enqueued', at: late.enqueuedAt, message: late });
@@ -1250,6 +1251,42 @@ describe('a flurry to a Claude pane that sends now', () => {
     await w.deliverer.look(ID);
     should(w.handed).eql(['a', 'late']);
     should(w.deliveries[1]?.delivery.members.map(entry => entry.id)).eql(['late']);
+  });
+
+  it('hands three owner messages 0.3 s apart over as ONE turn, and every bubble gets its delivered tick', async () => {
+    const owner = (id: string, ms: number): QueuedMessage => {
+      const at = new Date(T0 + ms).toISOString() as Instant;
+      return { ...message(id, 'human', 0), enqueuedAt: at, stateAt: at };
+    };
+    const w = world(owner('o1', 0), owner('o2', 300), owner('o3', 600));
+    w.nowMs = T0 + 700;
+    await w.deliverer.look(ID);
+    should(w.handed).be.empty();
+
+    w.nowMs = T0 + 1_500;
+    await w.deliverer.look(ID);
+
+    should(w.handed).eql(['o1']);
+    should(w.deliveries[0]?.delivery.members.map(entry => entry.id)).eql(['o1', 'o2', 'o3']);
+    should(w.queue.map(entry => [entry.id, entry.state, entry.deliveredAs])).eql([
+      ['o1', 'delivered', 'o1'],
+      ['o2', 'delivered', 'o1'],
+      ['o3', 'delivered', 'o1'],
+    ]);
+  });
+
+  it('hands a mixed burst over as one turn, order kept', async () => {
+    const at = (ms: number): Instant => new Date(T0 + ms).toISOString() as Instant;
+    const w = world(
+      { ...message('a', 'agent', 0), enqueuedAt: at(0), stateAt: at(0), label: 'blocker' },
+      { ...message('o1', 'human', 0), enqueuedAt: at(200), stateAt: at(200) },
+      { ...message('b', 'agent', 0), enqueuedAt: at(400), stateAt: at(400), label: 'blocker' },
+    );
+    w.nowMs = T0 + 1_500;
+
+    await w.deliverer.look(ID);
+
+    should(w.deliveries[0]?.delivery.members.map(entry => entry.id)).eql(['a', 'o1', 'b']);
   });
 
   it('delivers at once, with no window, to an idle prompt: the plain submit is unchanged', async () => {

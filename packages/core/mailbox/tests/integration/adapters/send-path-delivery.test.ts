@@ -352,3 +352,39 @@ describe('SendPathDeliveryView', () => {
     should(refused).match(/has no record/u);
   });
 });
+
+describe('a burst that includes the owner’s own messages', () => {
+  const owner = (id: string, text: string): QueuedMessage => message({ id, text, sender: 'human' });
+  const ferret = (id: string, text: string): QueuedMessage =>
+    message({ id, text, sender: 'agent', from: 'session-3', label: 'blocker' });
+
+  it('should hand three owner messages over as ONE typing send, each part named as the owner’s', async () => {
+    const { subject, requests } = transport(sent());
+
+    await subject.handOver(ID, {
+      sendId: 'o1',
+      members: [owner('o1', 'first'), owner('o2', 'second'), owner('o3', 'third')],
+    });
+
+    should(requests).have.length(1);
+    should(requests[0]?.parts?.map(part => [part.queueId, part.senderReference, part.text])).eql([
+      ['o1', '', 'first'],
+      ['o2', '', 'second'],
+      ['o3', '', 'third'],
+    ]);
+    should(requests[0]?.message).equal('first\n\nsecond\n\nthird');
+    // The owner is nobody's session: the send is the owner's own, and no ferret is named as its sender.
+    should(requests[0]).not.have.property('senderSessionId');
+    should(requests[0]?.origin).eql({ kind: 'person' });
+  });
+
+  it('should keep the order of a mixed burst, and name a ferret part by its session', () => {
+    const request = typedRequestOf({
+      sendId: 'f1',
+      members: [ferret('f1', 'status?'), owner('o1', 'and also this'), ferret('f2', 'done')],
+    });
+
+    should(request.parts?.map(part => part.senderReference)).eql(['session-3', '', 'session-3']);
+    should(request.senderSessionId).equal('session-3');
+  });
+});

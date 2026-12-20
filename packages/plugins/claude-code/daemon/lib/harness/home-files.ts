@@ -79,5 +79,7 @@ export async function writeHomeFiles(home: RootHandle, input: HomeFilesInput): P
   const claudeJson = await claudeJsonText(home, text.claudeJson, input.version);
   if (claudeJson !== undefined) await write(HOME_FILES.claudeJson, claudeJson);
   await write(HOME_FILES.mcp, text.mcp);
+  // WHOLE, never merged: the send-now chord is pinned, and a person's own bindings in this home cannot change it.
+  await write(HOME_FILES.keybindings, text.keybindings);
   return files;
 }

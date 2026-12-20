@@ -411,14 +411,55 @@ describe('a flurry to a pane that sends now (Claude Code: C-x C-s interrupts the
     should(ids(planDelivery(queue, { target: TARGET }, atMs(1_100), defaultQueueCoalesceSettings))).eql(['a']);
   });
 
-  it('never holds the owner’s own message, which goes alone and at once', () => {
-    const queue = [blocker('a', 1_000), { ...message('owner', 'human', 0), enqueuedAt: atMs(1_050) }];
-
-    should(plan(queue, 1_100)).eql({ kind: 'single', message: queue[1] });
+  const owner = (id: string, ms: number): QueuedMessage => ({
+    ...message(id, 'human', 0),
+    enqueuedAt: atMs(ms),
+    stateAt: atMs(ms),
   });
 
-  it('never holds a daemon notice, nor a message to a stopped session', () => {
-    should(ids(plan([message('warden', 'daemon', 0)], 100))).eql(['warden']);
+  it('sends the owner’s messages to an idle prompt alone and at once, as before', () => {
+    const queue = [owner('o1', 1_000), blocker('a', 1_050)];
+
+    should(plan(queue, 1_100, { pane: IDLE })).eql({ kind: 'single', message: queue[0] });
+  });
+
+  it('holds the owner’s own message for the window too, and names when it ends', () => {
+    should(plan([owner('o1', 1_000)], 1_100)).eql({ kind: 'hold', until: atMs(1_000 + WINDOW) });
+    should(plan([owner('o1', 1_000)], 1_000 + WINDOW)).eql({ kind: 'single', message: owner('o1', 1_000) });
+  });
+
+  it('sends three owner messages 0.3 s apart as ONE turn, oldest first', () => {
+    const queue = [owner('o1', 1_000), owner('o2', 1_300), owner('o3', 1_600)];
+
+    should(plan(queue, 2_000)).have.property('kind', 'hold');
+    const sent = plan(queue, 1_000 + WINDOW);
+    should(sent).have.property('kind', 'batch');
+    should(ids(sent)).eql(['o1', 'o2', 'o3']);
+  });
+
+  it('sends a mixed burst of the owner and ferrets as ONE turn, in the order the messages arrived', () => {
+    const queue = [blocker('a', 1_000), owner('o1', 1_200), blocker('b', 1_400), owner('o2', 1_500)];
+
+    should(ids(plan(queue, 1_000 + WINDOW))).eql(['a', 'o1', 'b', 'o2']);
+  });
+
+  it('leaves a daemon notice out of a burst: it goes alone, never inside the owner’s turn', () => {
+    const queue = [owner('o1', 1_000), { ...message('warden', 'daemon', 0), enqueuedAt: atMs(1_100) }];
+
+    should(ids(plan(queue, 1_000 + WINDOW))).eql(['o1']);
+  });
+
+  it('caps a burst at batchMax', () => {
+    const queue = [owner('o1', 1_000), owner('o2', 1_100), owner('o3', 1_200)];
+
+    should(ids(plan(queue, 1_000 + WINDOW, {}, { batchMax: 2 }))).eql(['o1', 'o2']);
+  });
+
+  it('hands a daemon notice over at once when no owner or ferret message is waiting', () => {
+    should(ids(plan([{ ...message('warden', 'daemon', 0), enqueuedAt: atMs(1_100) }], 1_100))).eql(['warden']);
+  });
+
+  it('never holds a message to a stopped session', () => {
     should(ids(plan([blocker('a', 1_000)], 1_100, { target: { status: 'stopped' } }))).eql(['a']);
   });
 

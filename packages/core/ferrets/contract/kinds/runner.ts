@@ -190,6 +190,19 @@ export function runnerDeliveryFailure(error: unknown): RunnerDeliveryFailure | u
 export const HARNESS_STOP_KEYS = ['Escape'] as const;
 export type HarnessStopKey = (typeof HARNESS_STOP_KEYS)[number];
 
+/**
+ * The chords a runner may press to SEND a message to a BUSY pane NOW (cut the running turn and submit), CLOSED: Claude
+ * Code's `chat:sendNow`, `C-x C-s`. Each is a PAIR, pressed as one guarded key press: a lone `C-s` is Claude's
+ * `chat:stash` (it stashes the draft), so no harness can ask for one key, and nothing but a member of this list is pressed.
+ */
+export const SEND_NOW_CHORDS = [['C-x', 'C-s']] as const;
+export type SendNowChord = (typeof SEND_NOW_CHORDS)[number];
+
+/** What a queue may carry beyond its text: the chord that sends it now instead of Enter (the harness's own, closed). */
+export interface RunnerQueueOptions {
+  readonly sendNow?: SendNowChord;
+}
+
 /** How a harness's turn is stopped: its key, and whether that key is harmless at an idle prompt. */
 export interface HarnessStop {
   readonly key: HarnessStopKey;
@@ -289,9 +302,11 @@ export interface Runner {
    * it when its turn ends. Like `deliver`, the runner guards EVERY write it makes with `kernel.act` on that pane itself,
    * so a caller must not wrap it in a second act (the two would wait on each other). A handle with nothing behind it
    * rejects; it never starts anything. Absent: the runner cannot queue, and the harness seam answers `plugin_unavailable`.
+   * `options.sendNow` (a harness that names a send-now chord): the text is typed and sent with that chord, pressed once as one
+   * guarded key press, in place of Enter; the outcome is then `left` (or `typed` when the chord did not take it).
    * Its rejections carry a {@link RunnerDeliveryFailure} exactly as `deliver`'s do.
    */
-  queue?(handle: RunnerHandle, text: string, ferret?: FerretId): Promise<QueueOutcome>;
+  queue?(handle: RunnerHandle, text: string, ferret?: FerretId, options?: RunnerQueueOptions): Promise<QueueOutcome>;
   /**
    * Additive (harness-refusals, today's `TmuxSendTerminal.pressStopKey` under `shouldPressStopKey`): reads the ferret's
    * pane ONCE and presses `stop.key` — exactly one keystroke, never `C-c`, never retried — only when

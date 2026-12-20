@@ -17,7 +17,8 @@ import {
 import { milliseconds } from '@ferretry/std';
 import {
   PEER_MESSAGE_LABELS,
-  combinedDelivery,
+  deliveryText,
+  ledgerBatchOf,
   peerSender,
   type PeerMessageLabel,
   type QueuedMessage,
@@ -590,8 +591,10 @@ export function buildSendHalf(deps: SendHalfDeps) {
         return id === undefined ? undefined : await ferrets.get(id).catch(() => undefined);
       }),
     );
-    const text = combinedDelivery(
+    // An owner's part (no sender reference) carries no banner; a burst with one is joined plain, as ONE turn (`deliveryText`).
+    const text = deliveryText(
       parts.map((part, at) => {
+        if (part.senderReference === '') return { body: payloadOf(part.text) };
         // A sender that can no longer be found is still named by the reference it sent under.
         const from = { id: (senders[at]?.id ?? part.senderReference) as SessionId, teammate: senders[at]?.name };
         const kind = peerMessageKind(recipient, from.id, part.replyExpected);
@@ -599,7 +602,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
       }),
       defaultSessionSendSettings.clientName,
     );
-    const first = senders[0]?.name;
+    const first = senders.find(sender => sender !== undefined)?.name;
     return { text, ...(first === undefined ? {} : { fromName: first }) };
   };
   const typedText = async (
@@ -841,9 +844,7 @@ export function buildSendHalf(deps: SendHalfDeps) {
         // The Warden's words are Ferretry's own, shown as such (the sender chip reads `by`), as today's remedies were.
         // What the queue knew of its sender wins over the flag: a Board notice is the Board's, not "Delivery".
         ...(by === undefined ? {} : { by }),
-        ...(request.parts === undefined || request.parts.length < 2
-          ? {}
-          : { batch: request.parts.map(part => ({ queueId: part.queueId, from: part.senderReference })) }),
+        ...ledgerBatchOf(request.parts),
         ...(request.senderSessionId === undefined ? {} : { from: request.senderSessionId }),
         ...(fromName === undefined ? {} : { fromName }),
       })
