@@ -11,6 +11,7 @@ import {
   StreamStartSchema,
   TICK_MS,
   TURN_MAX_MS,
+  UNIT_SAMPLES,
   type TurnOutcome,
   UnitAssembler,
   CLASS_UNIT_SIZES,
@@ -335,6 +336,7 @@ export class VoiceStream implements SocketHandler {
       turn: () => this.turn,
       began: () => (this.overReply ? this.turnBegan : undefined),
       speakerLocked: () => this.speaker.locked,
+      vouches: (onsetUnit, endUnit) => this.speaker.spotted(this.spotSpan(onsetUnit, endUnit)),
       speechEnd: () => this.samples.unitAt(Math.max(0, this.lastSpeechEnd + LEAD_IN - 1)),
       keyword: (words, onsetUnit) => this.keyword(words, onsetUnit),
     });
@@ -498,7 +500,9 @@ export class VoiceStream implements SocketHandler {
       this.fixer.fix(heard.text.trim()).slice(0, WORDS_MAX_CHARS),
     );
     if (drop === 'stop_word') this.setWords(text, true); // the page judges the person's "Stop." on these FINAL words (`bareStopped`)
-    const callers = drop === 'stop_word' && this.speaker.callersStop(); // only the caller's stop (the lock vouches) drops held short words
+    const spot = this.keywords?.usedFor(turn); // a stop only the spotter heard must be vouched by the window that covers it
+    const callers =
+      drop === 'stop_word' && this.speaker.callersStop(spot && this.spotSpan(spot.onsetUnit, spot.endUnit)); // only the caller's stop (the lock vouches) drops held short words
     if (drop === 'stop_word') this.deliverer.bareStopped(turn, callers && !this.replyOut.sameStop);
     if (callers && this.held.short) this.expireShort(false);
     if (drop !== undefined) return this.settle({ turn, outcome: 'dropped', code: drop });
@@ -636,6 +640,12 @@ export class VoiceStream implements SocketHandler {
   }
 
   // ─── downlink ──────────────────────────────────────────────────────────────────────────────────────────────────
+
+  /** Where a stop the spotter heard lies in the open turn's audio (ms from its onset); `null` when the turn's onset is not known. */
+  private spotSpan(onsetUnit: number, endUnit: number): { readonly startMs: number; readonly endMs: number } | null {
+    const [began, unitMs] = [this.turnBegan, (UNIT_SAMPLES / SECOND) * 1000];
+    return began === undefined ? null : { startMs: (onsetUnit - began) * unitMs, endMs: (endUnit - began) * unitMs };
+  }
 
   /** The spotter heard a stop word: inside a turn it is that turn's words now; with none open it is a bare stop of its own. */
   private keyword(words: string, onsetUnit: number): void {
