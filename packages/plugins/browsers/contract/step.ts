@@ -31,8 +31,12 @@ export interface BrowserStepEvidence {
   readonly chooser: boolean;
   /** The page asks for a person's passkey or "verify it's you". */
   readonly verify: boolean;
-  /** A consent screen's asked-for lines; absent when the page is not a consent screen. */
+  /** A consent screen's asked-for lines (list items AND the paragraphs beside them); absent when the page is not a consent screen. */
   readonly consent?: readonly string[];
+  /** The page could not give every line (more than 20, or a line over 2000 characters): the reader then stops, never compares part of the list. */
+  readonly consentCut?: boolean;
+  /** The consent screen's one allow button, when exactly one is; absent: none could be told. */
+  readonly allow?: string;
 }
 
 /** A box the machine would fill, by the role the reader proved for it. */
@@ -55,5 +59,6 @@ export type BrowserStepReading =
   | { readonly kind: 'username' | 'password' | 'login' | 'code'; readonly fields: readonly BrowserStepField[] }
   /** An account chooser: `choose` is the entry for the cleared account when exactly one entry is it, else absent. */
   | { readonly kind: 'picker'; readonly choose?: string }
-  | { readonly kind: 'consent'; readonly asks: readonly string[] }
+  /** A consent screen: its asks, and the one allow button (absent when none could be told: then the machine stops). */
+  | { readonly kind: 'consent'; readonly asks: readonly string[]; readonly allow?: string }
   | { readonly kind: 'unknown'; readonly why: BrowserStepUnknown };

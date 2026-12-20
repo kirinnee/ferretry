@@ -1,7 +1,14 @@
 /** W1-16: what the machine may do at the step a page is at, and the order a recipe records (names and kinds only). */
 import { describe, expect, it } from 'bun:test';
 import type { BrowserStepReading } from '@ferretry/plugin-browsers/contract';
-import { consentExceeds, RECIPE_STEPS_MAX, RecipeStepsSchema, recordStep } from '../../../contract/routes/index.ts';
+import {
+  consentExceeds,
+  proposedOrder,
+  RECIPE_STEPS_MAX,
+  RecipeStepsSchema,
+  recordStep,
+  stepsRecipe,
+} from '../../../contract/routes/index.ts';
 import { decideStep, type StepHolds } from '../../../daemon/lib/recipe-step.ts';
 
 const ALL: StepHolds = { username: true, password: true, code: true };
@@ -93,5 +100,49 @@ describe('the order a recipe records', () => {
   it('should refuse a step with a value-shaped extra field or a non-exact origin', () => {
     expect(RecipeStepsSchema.safeParse([{ origin, kind: 'login', value: 'x' }]).success).toBe(false);
     expect(RecipeStepsSchema.safeParse([{ origin: 'https://*.example.com', kind: 'login' }]).success).toBe(false);
+  });
+});
+
+describe('the order a proposal would write (W1-16 part 2)', () => {
+  const origin = 'https://idp.example';
+
+  it('should propose nothing when the run saw only steps the recipe already has', () => {
+    expect(proposedOrder([{ origin, kind: 'login' }], [{ origin, kind: 'login' }])).toBeUndefined();
+    expect(proposedOrder(undefined, [])).toBeUndefined();
+  });
+
+  it('should add each new step after the last, once, and never touch what the owner approved', () => {
+    const order = proposedOrder(
+      [{ origin, kind: 'username' }],
+      [
+        { origin, kind: 'username' },
+        { origin, kind: 'password' },
+        { origin, kind: 'password' },
+      ],
+    );
+    expect(order).toEqual([
+      { origin, kind: 'username' },
+      { origin, kind: 'password' },
+    ]);
+    expect(RecipeStepsSchema.safeParse(order).success).toBe(true);
+  });
+
+  it('should carry a consent screen’s lines for the owner to approve, widened only into the proposal', () => {
+    const recorded = [{ origin, kind: 'consent' as const, asks: ['read your email'] }];
+    expect(proposedOrder(recorded, [{ origin, kind: 'consent', asks: ['read your email'] }])).toBeUndefined();
+    expect(proposedOrder(recorded, [{ origin, kind: 'consent', asks: ['see your name'] }])).toEqual([
+      { origin, kind: 'consent', asks: ['read your email', 'see your name'] },
+    ]);
+    // The recorded order itself is never changed by it.
+    expect(recorded[0]?.asks).toEqual(['read your email']);
+  });
+
+  it('should word an order for a sign-in with no recipe in plain kinds only', () => {
+    expect(
+      stepsRecipe([
+        { origin, kind: 'username' },
+        { origin, kind: 'password' },
+      ]),
+    ).toBe('Signs in step by step: username, then password.');
   });
 });

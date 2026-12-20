@@ -289,11 +289,18 @@ describe('the next step of a login page', () => {
 
     should(await guide.next(ask('work', 'plain.example', form({ kind: 'unknown', why: 'unclear-box' })))).eql({
       do: 'hand-over',
+      stop: { step: 'unknown', why: 'a box on the page is not one this sign-in can tell the purpose of' },
     });
     should(await guide.next(ask('work', 'plain.example', form({ kind: 'unknown', why: 'signup' })))).eql({
       do: 'hand-over',
+      stop: { step: 'unknown', why: 'the page asks to create a password, not to sign in' },
     });
-    should(await guide.next(ask('work', 'plain.example', form(read)))).eql({ do: 'raise', signIn: SI(3) });
+    // A confident step: the card asks for exactly the boxes the reader proved.
+    should(await guide.next(ask('work', 'plain.example', form(read)))).eql({
+      do: 'raise',
+      signIn: SI(3),
+      fields: read.fields,
+    });
     // A page that gave no reading is what it was: the login facts decide.
     should(await guide.next(ask('work', 'plain.example', form(undefined)))).eql({ do: 'raise', signIn: SI(3) });
   });

@@ -8,6 +8,10 @@ import type { BrowserStepEvidence, BrowserStepInput } from '../../../contract/st
 import { loginEvidenceSource, recogniseLogin } from '../../../daemon/challenges/recognise.ts';
 import { normalisedAsk, readStep } from '../../../daemon/challenges/step-reader.ts';
 
+/** What Accounts' `consentExceeds` does: the lines a screen shows that were not recorded. */
+const consentExceeds = (recorded: readonly string[], asks: readonly string[]): string[] =>
+  asks.filter(line => !recorded.includes(line));
+
 const box = (selector: string, rest: Partial<BrowserStepInput> = {}): BrowserStepInput => ({
   selector,
   type: 'text',
@@ -178,6 +182,74 @@ describe('readStep: pickers and consent', () => {
   });
 });
 
+describe('readStep: a consent list that was cut short is never compared (W1-16 round 1)', () => {
+  const lines = (count: number): string[] => Array.from({ length: count }, (_, at) => `read scope number ${at}`);
+  const read = (more: Record<string, unknown>) =>
+    recogniseLogin({
+      host: 'idp.example',
+      url: 'https://idp.example/oauth/authorize',
+      fields: [],
+      buttons: [],
+      text: '',
+      ...more,
+    })?.step;
+
+  it('should stop at a screen of 21 lines, whose last one is new', () => {
+    should(readStep(page({ consent: lines(21) }))).deepEqual({ kind: 'unknown', why: 'consent-unread' });
+    should(read({ consent: lines(21) })).deepEqual({ kind: 'unknown', why: 'consent-unread' });
+  });
+
+  it('should stop when the page itself says it cut the list', () => {
+    should(readStep(page({ consent: lines(3), consentCut: true }))).deepEqual({
+      kind: 'unknown',
+      why: 'consent-unread',
+    });
+    should(read({ consent: lines(3), consentCut: true })).deepEqual({ kind: 'unknown', why: 'consent-unread' });
+  });
+
+  it('should still read 20 lines, and stop at a line over 2000 characters', () => {
+    should(readStep(page({ consent: lines(20) }))).have.property('kind', 'consent');
+    should(read({ consent: ['read your email', 'x'.repeat(2001)] })).deepEqual({
+      kind: 'unknown',
+      why: 'consent-unread',
+    });
+  });
+
+  it('should tell two paragraphs apart that differ only after character 120', () => {
+    const head = 'the app will be able to: read your profile, read your email, read your contacts and ';
+    const before = ''.concat(
+      head,
+      'read your calendar',
+      ' '.repeat(2),
+      'to keep your day in sync with everything you plan.',
+    );
+    const after = ''.concat(
+      head,
+      'delete your repositories',
+      ' '.repeat(2),
+      'to keep your day in sync with everything you plan.',
+    );
+    should(head.length).be.above(80);
+    const [one, two] = [normalisedAsk(before), normalisedAsk(after)];
+    should(one.length).be.belowOrEqual(120);
+    should(two.length).be.belowOrEqual(120);
+    should(one).not.equal(two);
+    should(consentExceeds([one], [two])).deepEqual([two]);
+  });
+
+  it('should keep a long line the same on a re-show of the recorded screen', () => {
+    const long = 'an application is asking to '.concat('read your files '.repeat(20));
+    const recorded = readStep(page({ consent: [long, 'read your email'], allow: '#allow' }));
+    const again = readStep(page({ consent: ['  ' + long.toUpperCase(), 'Read your  email'], allow: '#allow' }));
+    should(recorded).have.property('kind', 'consent');
+    should(again).deepEqual(recorded);
+    const linesOf = (reading: ReturnType<typeof readStep>): string[] =>
+      reading.kind === 'consent' ? [...reading.asks] : [];
+    should(linesOf(recorded)).have.length(2);
+    should(consentExceeds(linesOf(recorded), linesOf(again))).deepEqual([]);
+  });
+});
+
 describe('readStep: unknown stops, never a guess', () => {
   it('should stop at a page that asks for a person', () => {
     should(readStep(page({ inputs: [EMAIL], verify: true }))).deepEqual({ kind: 'unknown', why: 'verify' });
@@ -202,6 +274,17 @@ describe('readStep: unknown stops, never a guess', () => {
       why: 'unclear-box',
     });
     should(readStep(page({ inputs: [box('#q', { label: 'Email code' })] }))).deepEqual({
+      kind: 'unknown',
+      why: 'unclear-box',
+    });
+  });
+
+  it('should not take a phone box for the username (W1-16 review)', () => {
+    should(readStep(page({ inputs: [box('#t', { type: 'tel', label: 'Phone number' })] }))).deepEqual({
+      kind: 'unknown',
+      why: 'unclear-box',
+    });
+    should(readStep(page({ inputs: [box('#t', { autocomplete: 'tel', label: 'Phone' })] }))).deepEqual({
       kind: 'unknown',
       why: 'unclear-box',
     });
@@ -266,6 +349,21 @@ describe('what the page answered (recogniseLogin)', () => {
       kind: 'consent',
       asks: ['read your email'],
     });
+  });
+
+  it('should carry the one allow button the page named, and none when it named none', () => {
+    should(read({ consent: ['Read your email'], allow: '#allow' })?.step).deepEqual({
+      kind: 'consent',
+      asks: ['read your email'],
+      allow: '#allow',
+    });
+    should(readStep(page({ consent: ['Read your email'] }))).deepEqual({ kind: 'consent', asks: ['read your email'] });
+  });
+
+  it('should have the page read the scopes stated in paragraphs beside the list, and one allow button', () => {
+    const source = loginEvidenceSource([]);
+    should(source).containEql('main p, form p, [role=dialog] p');
+    should(source).containEql('allowing.length === 1');
   });
 
   it('should have the page read the boxes and consent lines it is asked for, never a value', () => {

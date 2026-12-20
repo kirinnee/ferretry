@@ -1,7 +1,7 @@
 import type { PageFacts } from '@ferretry/core-vault/contract';
 import type { BrowserLoginFacts } from '../../contract/port.ts';
-import type { BrowserStepInput } from '../../contract/step.ts';
-import { readStep } from './step-reader.ts';
+import type { BrowserStepEvidence, BrowserStepInput } from '../../contract/step.ts';
+import { CONSENT_LINE_MAX, CONSENT_LINES_MAX, readStep } from './step-reader.ts';
 import { getDomain } from 'tldts';
 
 /** A challenge a page shows, as the card and the view name it (`PageFacts.challenge`). */
@@ -247,15 +247,22 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
   // the allow button AND says what it asks; a cookie banner's "Accept all" on a sign-in page is neither.
   const asks = /\\b(?:wants? to|would like to|is requesting|requests?|permissions?|authori[sz]e)\\b/i;
   const oauthUrl = /\\/(?:oauth2?|authori[sz]e|consent|grant)\\b|[?&](?:client_id|response_type|scope)=/i.test(location.pathname + location.search);
-  const asking = asks.test(pageText.slice(0, 4000))
-    && [...document.querySelectorAll('button, [role=button], input[type=submit]')].some(each => {
+  const allowing = asks.test(pageText.slice(0, 4000))
+    ? [...document.querySelectorAll('button, [role=button], input[type=submit]')].filter(shown).filter(each => {
       const label = each.innerText || each.value || '';
       if (oauthUrl) return /\\b(?:allow|authori[sz]e|accept|grant)\\b/i.test(label);
       const owner = each.closest('form, [role=dialog]');
       return /\\b(?:allow|authori[sz]e|grant)\\b/i.test(label) && owner !== null && asks.test(owner.innerText || '');
-    });
-  const consent = asking ? [...document.querySelectorAll('main li, form li, [role=dialog] li, [role=listitem]')].filter(shown)
-    .slice(0, 20).map(each => (each.innerText || '').trim().slice(0, 120)) : undefined;
+    }) : [];
+  const asking = allowing.length > 0;
+  // What a screen asks is its list items AND the paragraphs beside them (a scope stated in a <p> is still asked for).
+  // Fail closed: the page says when it cut the list (more than 20 lines, or a line over 2000 characters), so a screen whose
+  // scopes were not all read is never taken for one that matches what the owner approved.
+  const lines = asking ? [...document.querySelectorAll('main li, form li, [role=dialog] li, [role=listitem], main p, form p, [role=dialog] p')].filter(shown)
+    .map(each => (each.innerText || '').trim()).filter(line => line !== '') : undefined;
+  const consent = lines === undefined ? undefined : lines.slice(0, 21).map(line => line.slice(0, 2001));
+  const consentCut = lines === undefined ? undefined : lines.length > 20 || lines.some(line => line.length > 2000);
+  const allow = allowing.length === 1 ? path(allowing[0]) : undefined;
   const buttons = [...document.querySelectorAll('a[href], button, [role=button], input[type=submit], input[type=button]')]
     .filter(shown).slice(0, 40).map(element => {
       const label = (element.innerText || element.value || element.getAttribute('aria-label') || '').replace(/\\s+/g, ' ').trim();
@@ -265,7 +272,7 @@ export const loginEvidenceSource = (names: readonly string[]): string => `() => 
       const mentions = names.flatMap((name, index) => (exact === name ? [index] : []));
       return { selector: path(element), label: label.slice(0, 120), host: target ? hostOf(target) : '', url: target, mentions };
     });
-  return { host: location.host, url: location.href, fields, inputs, consent, buttons, text: pageText };
+  return { host: location.host, url: location.href, fields, inputs, consent, consentCut, allow, buttons, text: pageText };
 }`;
 
 /** A passkey, a security key or "confirm it's you": the page wants a person, so nothing is pressed for them. */
@@ -325,9 +332,8 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
       buttons,
       chooser,
       verify,
-      ...(Array.isArray(read.consent)
-        ? { consent: read.consent.filter((line): line is string => typeof line === 'string').slice(0, 20) }
-        : {}),
+      ...(Array.isArray(read.consent) ? consentOf(read.consent, read.consentCut === true) : {}),
+      ...(nonEmpty(read.allow, 512) ? { allow: read.allow } : {}),
     }),
     passwordForm: fields.some(field => field.role === 'password'),
     fields,
@@ -337,6 +343,17 @@ export function recogniseLogin(read: unknown): BrowserLoginFacts | undefined {
       fields.some(field => field.role === 'password') || buttons.some(button => SIGN_IN_WORDING.test(button.label)),
     chooser,
   };
+}
+
+/**
+ * The consent lines the page read, with whether the list was cut short. A page that says it cut, or that sent more than
+ * {@link CONSENT_LINES_MAX} lines or a line over {@link CONSENT_LINE_MAX} characters, is cut: the reader then stops
+ * (`consent-unread`), never compares a partial list.
+ */
+function consentOf(read: readonly unknown[], said: boolean): Pick<BrowserStepEvidence, 'consent' | 'consentCut'> {
+  const lines = read.filter((line): line is string => typeof line === 'string');
+  const cut = said || read.length > CONSENT_LINES_MAX || lines.some(line => line.length > CONSENT_LINE_MAX);
+  return { consent: lines.slice(0, CONSENT_LINES_MAX), ...(cut ? { consentCut: true } : {}) };
 }
 
 const STEP_INPUTS_MAX = 12;
