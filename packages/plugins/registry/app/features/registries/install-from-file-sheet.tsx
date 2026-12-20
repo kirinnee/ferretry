@@ -769,6 +769,11 @@ export function Confirm({
         <Fact label={preview.provenance.source === 'public' ? 'Source' : 'From'}>
           {preview.provenance.source === 'public' ? (
             publicOriginWords(preview.provenance)
+          ) : preview.provenance.source === 'link' ? (
+            <>
+              From a link, signed by {revealHidden(preview.provenance.publisherName)} (
+              {fingerprintStart(preview.provenance.publisher)})
+            </>
           ) : (
             <>
               {revealHidden(preview.provenance.registryName)} · {revealHidden(preview.provenance.publisherName)} ·{' '}

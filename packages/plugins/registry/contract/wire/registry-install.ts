@@ -38,6 +38,7 @@ export {
   type RegistryProvenance,
   type RegistrySignedProvenance,
   type RegistryPublicProvenance,
+  type RegistryLinkProvenance,
 } from './registry-provenance.ts';
 export { RegistryInstallPreviewIdSchema, RegistryInstallIdSchema, type RegistryInstallId } from '../wire.ts';
 

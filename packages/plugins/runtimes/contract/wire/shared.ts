@@ -159,6 +159,12 @@ const publicOrigin = z.strictObject({
     .optional(),
 });
 
+const linkOrigin = registryOrigin.omit({ registryId: true, registryName: true }).extend({
+  source: z.literal('link'),
+  linkId: NonEmptyStringSchema,
+  kind: z.enum(['skill', 'mcp']),
+});
+
 /** Missing tags in stored setups identify the original registry case. No Registry import crosses this boundary. */
 export const RegistryProvenanceSchema = z.preprocess(
   value => {
@@ -166,7 +172,7 @@ export const RegistryProvenanceSchema = z.preprocess(
       return { ...value, source: 'registry' };
     return value;
   },
-  z.discriminatedUnion('source', [registryOrigin, publicOrigin]),
+  z.discriminatedUnion('source', [registryOrigin, publicOrigin, linkOrigin]),
 );
 export type RegistryProvenance = z.infer<typeof RegistryProvenanceSchema>;
 

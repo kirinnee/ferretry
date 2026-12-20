@@ -25,6 +25,29 @@ export function judgeProvenance(
   readonly warnings: readonly RegistryInstallWarning[];
   readonly firstSeen: boolean;
 } {
+  if (provenance.source === 'link') {
+    const replaces = state.installs.find(
+      install =>
+        install.provenance.source === 'link' &&
+        install.provenance.publisher === provenance.publisher &&
+        install.provenance.itemId === provenance.itemId &&
+        sameTarget(install.target, target),
+    );
+    if (
+      replaces !== undefined &&
+      (replaces.provenance.kind !== provenance.kind || replaces.provenance.name !== provenance.name)
+    )
+      refuse(
+        'registry_install_conflict',
+        'An installed copy cannot change its kind or installed name; remove the earlier install first.',
+      );
+    if (replaces?.provenance.source === 'link' && provenance.version < replaces.provenance.version && !allowOlder)
+      refuse(
+        'registry_downgrade',
+        'An older version is already available here; installing an older copy must be chosen.',
+      );
+    return { replaces, warnings: [], firstSeen: state.publishers[provenance.publisher] === undefined };
+  }
   if (provenance.source === 'public') {
     const replaces = state.installs.find(
       install =>
@@ -95,7 +118,7 @@ export function rememberOrigin(
   revision: number,
   installedAt: string,
 ) {
-  return provenance.source === 'public'
+  return provenance.source !== 'registry'
     ? { publishers: state.publishers, pins: state.pins, revisions: state.revisions }
     : {
         publishers: {
