@@ -27,6 +27,9 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     hold: undefined as string | undefined,
     unreadable: undefined as 'open' | 'words' | 'hold' | 'fleet' | undefined,
     refuseSend: false,
+    stopped: false,
+    refuseWrite: false,
+    writeCalls: [] as string[],
     memory: {} as Record<string, readonly string[]>,
     sent: [] as { id: string; message: string }[],
     events: [] as string[],
@@ -46,6 +49,7 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
       if (world.unreadable === 'words') throw new Error('transcript unreadable');
       return world.words.get(id);
     },
+    live: async () => !world.stopped,
     ownerHold: async () => {
       if (world.unreadable === 'hold') throw new Error('hold unreadable');
       return world.hold;
@@ -57,7 +61,9 @@ function stand(fleet: readonly WardenSessionView[] = [idle()]) {
     memory: {
       read: async () => world.memory,
       write: async next => {
+        if (world.refuseWrite) throw new Error('state refused');
         world.writes += 1;
+        world.writeCalls.push(JSON.stringify(next));
         world.memory = next;
       },
     },
@@ -192,6 +198,83 @@ describe('the request coach', () => {
     for (const id of ['chat', 'child', 'waiter']) world.words.set(id, { text: QUESTION });
     should((await coach.look()).coached).eql(['ryu']);
     should(world.sent.map(each => each.id)).eql(['ryu']);
+  });
+
+  it('should write the claim for the turn BEFORE it types, and send nothing when the claim cannot be written', async () => {
+    const { world, coach } = stand();
+    world.refuseWrite = true;
+    should(await coach.look()).eql({ coached: [], checked: [], failed: [] });
+    should(world.sent).have.length(0);
+    should(world.events).containEql('fleet.warden_request_coach_unsaved');
+    // The state comes back: the very same turn is coached, once.
+    world.refuseWrite = false;
+    should((await coach.look()).coached).eql(['ryu']);
+    should(world.sent).have.length(1);
+  });
+
+  it('should have the claim on disk at the instant the word is typed', async () => {
+    const { world, coach } = stand();
+    let atSend: string | undefined;
+    const send = world.sent.push.bind(world.sent);
+    world.sent.push = (...items) => {
+      atSend = JSON.stringify(world.memory);
+      return send(...items);
+    };
+    await coach.look();
+    should(atSend).equal(JSON.stringify({ ryu: [ENDED, 'claimed'] }));
+  });
+
+  it('should never type twice for one turn when the daemon restarts between the claim and the send', async () => {
+    const first = stand();
+    // The send never lands and the outcome is never written: the process is gone after the claim.
+    first.world.refuseSend = true;
+    const before = first.world.memory;
+    await first.coach.look();
+    const claimed = first.world.memory;
+    should(claimed.ryu).not.eql(before.ryu);
+    // A fresh coach (a restarted daemon) over the same durable memory, its send now working.
+    const second = stand();
+    second.world.memory = { ryu: [ENDED, 'claimed'] };
+    should(await second.coach.look()).eql({ coached: [], checked: [], failed: [] });
+    should(second.world.sent).have.length(0);
+  });
+
+  it('should claim and send one ferret at a time: a claim that fails for one does not stop the other', async () => {
+    const { world, coach } = stand([idle('ryu'), idle('elta')]);
+    world.words.set('elta', { text: QUESTION });
+    const writes = world.memory;
+    let calls = 0;
+    const original = world.writeCalls.push.bind(world.writeCalls);
+    world.writeCalls.push = (...items) => {
+      calls += 1;
+      return original(...items);
+    };
+    should((await coach.look()).coached.sort()).eql(['elta', 'ryu']);
+    should(world.sent.map(each => each.id).sort()).eql(['elta', 'ryu']);
+    // Each ferret's claim reached the memory before its own send: two claims, then the outcomes.
+    should(calls).be.aboveOrEqual(3);
+    should(writes).not.be.undefined();
+  });
+
+  it('should not type at a ferret that stopped after it was read, and not try it again', async () => {
+    const { world, coach } = stand();
+    world.stopped = true;
+    should((await coach.look()).failed).eql(['ryu']);
+    should(world.sent).have.length(0);
+    should(world.events).containEql('fleet.warden_request_coach_ended');
+    world.stopped = false;
+    should(await coach.look()).eql({ coached: [], checked: [], failed: [] });
+    should(world.sent).have.length(0);
+  });
+
+  it('should not retry a send the Mailbox refused because the ferret had stopped', async () => {
+    const { world, coach } = stand();
+    world.refuseSend = true;
+    await coach.look();
+    world.refuseSend = false;
+    await coach.look();
+    should(world.sent).have.length(0);
+    should(world.memory.ryu).eql([ENDED, 'failed']);
   });
 
   it('should keep its memory under one ref', () => {

@@ -30,12 +30,12 @@ export const REQUEST_COACH_REF = 'warden:request-coach';
 export const COACH_SETTLE_MS = 20_000;
 
 /** What the Warden judged of one ferret's ended turn: told, or looked at and left alone. */
-export type CoachOutcome = 'coached' | 'checked' | 'failed';
+export type CoachOutcome = 'claimed' | 'coached' | 'checked' | 'failed';
 
 /** The memory: ferret id → [the turn's end instant, what was judged]. */
 export type CoachMemory = Readonly<Record<string, readonly string[]>>;
 
-const OUTCOMES: readonly string[] = ['coached', 'checked', 'failed'];
+const OUTCOMES: readonly string[] = ['claimed', 'coached', 'checked', 'failed'];
 
 /** The turn that was judged for one ferret, or `undefined` when none was. */
 export function judgedTurn(

@@ -8,7 +8,7 @@
  *   3. the ferret's open Requests, then its transcript tail (an unreadable one leaves the ferret alone, UNREMEMBERED, so the next look
  *      tries again);
  *   4. the owner's hold, read last and as close to the send as it can be (a person at the ferret, an open input card, a page handed to them);
- *   5. the word is typed through the Warden's nudge, and the turn is remembered whatever came of it.
+ *   5. the turn is CLAIMED in the memory (a write that fails sends nothing), the ferret's life is read once more, and only then is the word typed.
  *
  * A turn judged "not a question" is remembered too, so a quiet ferret costs one transcript read per turn and not one per look.
  * A send that threw is remembered as `failed` (one try per turn), never retried in a loop.
@@ -41,6 +41,8 @@ export interface RequestCoachPorts {
   lastWords(sessionId: string): Promise<CoachLastWords | undefined>;
   /** Why the ferret must not be spoken to right now (someone holds it), or `undefined`. Total: a check that cannot be made is a reason. */
   ownerHold(sessionId: string): Promise<string | undefined>;
+  /** Whether the ferret is still running, read again just before the send. Total: a ferret that cannot be read is not live. */
+  live(sessionId: string): Promise<boolean>;
   /** Type the word into the ferret. Throws when it did not go. */
   nudge(sessionId: string, message: string): Promise<void>;
   memory: MachineMembersStore;
@@ -77,6 +79,17 @@ export class WardenRequestCoach {
       memory[id] = [turnKey, outcome];
       changed = true;
     };
+    /** Writes the memory now. `false` when it could not be written: the caller then does nothing that must not repeat. */
+    const persist = async (): Promise<boolean> => {
+      try {
+        await ports.memory.write(memory);
+        changed = false;
+        return true;
+      } catch (error) {
+        ports.record('fleet.warden_request_coach_unsaved', { reason: String(error).slice(0, 200) });
+        return false;
+      }
+    };
     for (const session of fleet) {
       const id = session.config.id;
       const verdict = coachCandidate(session, byId, memory as CoachMemory, ports.nowMs());
@@ -106,18 +119,34 @@ export class WardenRequestCoach {
         ports.record('fleet.warden_request_coach_held', { sessionId: id, reason: hold.slice(0, 200) });
         continue;
       }
-      // A send that threw is not repeated this turn.
+      // THE CLAIM COMES FIRST, one ferret at a time: this turn is written down as taken BEFORE a word is typed, so a
+      // restart, a refused write or a send nobody saw land can never make a second note for the same turn. A claim that
+      // cannot be written means nothing is sent, and the ferret stays quiet until the next look.
+      remember(id, turnKey, 'claimed');
+      if (!(await persist())) {
+        delete memory[id];
+        continue;
+      }
       try {
+        // The last look, after the claim: a ferret that stopped meanwhile is not spoken to (a stop stays stopped).
+        if (!(await ports.live(id))) {
+          ports.record('fleet.warden_request_coach_ended', { sessionId: id });
+          remember(id, turnKey, 'failed');
+          failed.push(id);
+          continue;
+        }
         await ports.nudge(id, coachMessage());
         remember(id, turnKey, 'coached');
         coached.push(id);
       } catch (error) {
+        // A send that threw (the Mailbox refuses a stopped ferret) is not repeated this turn.
         ports.record('fleet.warden_request_coach_failed', { sessionId: id, reason: String(error).slice(0, 200) });
         remember(id, turnKey, 'failed');
         failed.push(id);
       }
     }
-    if (changed) await ports.memory.write(memory);
+    // The outcomes are only for the log's sake: the claim already holds the turn, so a refused write here costs nothing.
+    if (changed) await persist();
     return { coached, checked, failed };
   }
 }

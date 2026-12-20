@@ -76,6 +76,7 @@ describe('ferretRequestCoachPorts', () => {
         fleet: async () => [],
         allowed: async () => true,
         ownerHold: async () => 'held',
+        live: async () => true,
         nudge: async (id, message) => {
           sent.push(`${id}:${message}`);
         },
