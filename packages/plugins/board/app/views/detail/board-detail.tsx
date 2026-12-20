@@ -23,7 +23,7 @@ import {
   parseTaskRef,
   writtenProgressParts,
 } from '../../../contract/index.ts';
-import { PanelSlot } from '@ferretry/app';
+import { PanelSlot, useViewPlace } from '@ferretry/app';
 import { Loading } from '@ferretry/app/ui';
 import { ArrowLeft, Link, MessageSquare, X } from 'lucide-react';
 import { Component, type ErrorInfo, type ReactNode, useMemo, useState } from 'react';
@@ -236,6 +236,8 @@ function DetailBody({
   const asks = useTaskAsks(store, machine.connection, task);
   const firstPr = task.links.prs[0] ?? null;
   const specState = useSpecState(store, machine.connection, task);
+  // The SHELL's id for this machine (the view's place), not the board's own local "this" sentinel: a panel is fetched through it.
+  const shellDaemon = useViewPlace()?.daemon;
   const work = useMemo(
     () => ({ triage: triageView(task.work), spec: specView(task, specState, now) }),
     [task, specState, now],
@@ -359,11 +361,11 @@ function DetailBody({
           task={task}
           triage={work.triage}
         />
-        {task.work === undefined ? null : (
+        {task.work === undefined || shellDaemon === undefined ? null : (
           // Other plugins' sections of a Work task (Loops: its review rounds and its watch) fill this slot and are handed the
           // task id only; the board's own `card-progress` panel is already the Situation above, so it is not drawn twice.
           <PanelSlot
-            daemon={String(machine.connection.daemonId)}
+            daemon={shellDaemon}
             include={panel => !(panel.plugin === 'board' && panel.id === 'card-progress')}
             slot="card.detail"
             subject={task.id}
