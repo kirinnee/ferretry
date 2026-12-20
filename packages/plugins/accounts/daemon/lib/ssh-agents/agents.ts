@@ -1,9 +1,10 @@
 /**
- * One `ssh-agent` per project key (a project and an account), so a ferret that may push as that account in that project can USE its key through a socket and can never
- * read it. The supervisor owns three facts:
+ * One `ssh-agent` per key (Git accounts' project keys today, an SSH key account's next), so a ferret that may use that key can USE it through a socket and can never
+ * read it. Accounts owns this one supervisor; a plugin with keys of its own takes it through `SshAgentsPort` and names its folder,
+ * its pinned `known_hosts` text and its refusal (`SshAgentPolicy`). The supervisor owns three facts:
  *
- * - The sockets, the pinned `known_hosts` and the public key files live in ONE private folder at a STABLE path: this
- *   plugin's own kernel-made `downloads` folder, the same on every run. A ferret that was started before a daemon
+ * - The sockets, the pinned `known_hosts` and the public key files live in ONE private folder at a STABLE path: the
+ *   owning plugin's own kernel-made `downloads` folder, the same on every run. A ferret that was started before a daemon
  *   restart or update still has `SSH_AUTH_SOCK` and `UserKnownHostsFile` in its environment, and those paths must
  *   still mean the same thing afterwards (a fresh temp folder per run left them pointing at nothing, and a push failed
  *   with "Host key verification failed"). The path is bounded to fit a unix socket; the agent makes each socket 0600.
@@ -12,7 +13,7 @@
  *   found outside the state home, and with none found nothing starts.
  * - Agents start lazily, on the first ask for an account's socket (and at boot for the accounts that have a key, so a
  *   ferret that outlived a restart finds its socket again), and stop when the account is removed or the daemon stops.
- * - A socket name is the project key's (`agent-key.ts`), never reused for another. A stale file left by an agent that died unclean is
+ * - A socket name is the key's (`agent-key.ts`), never reused for another. A stale file left by an agent that died unclean is
  *   removed before the new one binds; an agent that is still stopping is waited for first, because it removes its own
  *   socket path when it exits and would otherwise remove the new agent's.
  *
@@ -23,10 +24,15 @@
 import type { ChildHandle, Clock, Log, SpawnPort } from '@ferretry/kernel/contract';
 import { ApiError } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import { GIT_ACCOUNT_CODES, GIT_PROVIDERS } from '../../../contract/index.ts';
-import type { AgentKey } from './agent-key.ts';
-import { forgeFor } from '../../forges/index.ts';
-import { type LeftoverAgents, sweepLeftoverAgents } from './sweep.ts';
+import type {
+  AgentKey,
+  LeftoverAgents,
+  RunFolder,
+  SshAgentPolicy,
+  SshAgentPrograms,
+  SshAgentSupervisor,
+} from '../../../contract/ssh-agents.ts';
+import { sweepLeftoverAgents } from './sweep.ts';
 
 /** The whole wait for an agent to listen: it holds the account's queue, so it is bounded in wall-clock time. */
 const READY_DEADLINE_MS = 5_000;
@@ -38,26 +44,19 @@ const MAX_SOCKET_PATH = 100;
 /** The longest an agent that is stopping is waited for before its replacement starts. */
 const STOP_WAIT_MS = 3_000;
 
-/** The private folder the agents live in: stable across runs, made by the kernel, never listed to a ferret. */
-export interface RunFolder {
-  /** The absolute path; the same on every run. */
-  readonly path: string;
-  /** Whether every folder down to it is a plain folder only this user can change. */
-  isPrivate(): Promise<boolean>;
-  /** Removes one name (a stale socket); nothing when it is not there. */
-  remove(name: string): Promise<void>;
-  /** Writes one file with exactly `mode`, replacing what was there atomically. */
-  publish(name: string, text: string, mode: number): Promise<void>;
-  /** Makes the folder `name` (when it is not there), removes everything in it, and leaves it with exactly `mode`. */
-  emptyDirectory(name: string, mode: number): Promise<void>;
-}
+/** What an owner that says nothing else gets: no pinned hosts and a plain refusal. */
+const DEFAULT_POLICY: SshAgentPolicy = {
+  label: 'accounts',
+  knownHosts: () => '',
+  unavailable: () => new ApiError(503, 'the ssh-agent for this account could not be started', 'agent_unavailable'),
+};
 
 interface Running {
   readonly socket: string;
   readonly child: ChildHandle;
 }
 
-export class AgentSupervisor {
+export class AgentSupervisor implements SshAgentSupervisor {
   readonly #running = new Map<AgentKey, Running>();
   /** An agent that was told to stop: its exit, so a replacement waits for it to have removed its socket. */
   readonly #stopping = new Map<AgentKey, Promise<unknown>>();
@@ -76,9 +75,11 @@ export class AgentSupervisor {
      * bare name): `ssh-add -` gets the account's PRIVATE KEY on stdin. It throws when there is no trusted one, and then
      * nothing starts and no key is read.
      */
-    private readonly programs: (name: 'ssh-agent' | 'ssh-add') => Promise<string>,
+    private readonly programs: SshAgentPrograms,
     /** The host's process table, to end agents an earlier unclean death left behind. Absent: nothing is swept. */
     private readonly leftovers?: LeftoverAgents,
+    /** What differs per owner: its log label, its pinned `known_hosts` text and its refusal. */
+    private readonly policy: SshAgentPolicy = DEFAULT_POLICY,
   ) {}
 
   /**
@@ -95,6 +96,7 @@ export class AgentSupervisor {
             remove: name => this.folder.remove(name),
             clock: this.clock,
             log: this.log,
+            label: this.policy.label,
           });
     return this.#swept;
   }
@@ -143,7 +145,7 @@ export class AgentSupervisor {
       if (!stopped) {
         live.child.kill('SIGKILL');
         if (!(await Promise.race([gone, this.clock.sleep(milliseconds(STOP_WAIT_MS)).then(() => false)])))
-          throw unavailable();
+          throw this.#unavailable();
       }
     } else {
       const leaving = this.#stopping.get(id);
@@ -154,7 +156,7 @@ export class AgentSupervisor {
           this.clock.sleep(milliseconds(STOP_WAIT_MS)).then(() => false),
         ]))
       )
-        throw unavailable();
+        throw this.#unavailable();
     }
     await this.folder.remove(`${id}.pub`);
   }
@@ -186,11 +188,7 @@ export class AgentSupervisor {
   knownHostsFile(): Promise<string> {
     this.#knownHosts ??= (async () => {
       await this.#ready();
-      await this.folder.publish(
-        KNOWN_HOSTS_NAME,
-        GIT_PROVIDERS.map(provider => forgeFor(provider).knownHosts()).join(''),
-        0o600,
-      );
+      await this.folder.publish(KNOWN_HOSTS_NAME, this.policy.knownHosts(), 0o600);
       return `${this.folder.path}/${KNOWN_HOSTS_NAME}`;
     })();
     const known = this.#knownHosts;
@@ -205,8 +203,8 @@ export class AgentSupervisor {
     await this.#ready();
     // The ACTUAL path this account's agent will bind, in bytes (a socket path is bytes, not characters).
     if (Buffer.byteLength(this.socketPath(id)) > MAX_SOCKET_PATH) {
-      this.log.warn('git-accounts: the agent folder path is too long for this socket', { account: id });
-      throw unavailable();
+      this.log.warn(`${this.policy.label}: the agent folder path is too long for this socket`, { account: id });
+      throw this.#unavailable();
     }
     // Which programs run is settled BEFORE anything starts: an `ssh-add` that cannot be trusted never sees the key.
     let agentProgram: string;
@@ -215,11 +213,11 @@ export class AgentSupervisor {
       agentProgram = await this.programs('ssh-agent');
       addProgram = await this.programs('ssh-add');
     } catch (error) {
-      this.log.warn('git-accounts: no trusted ssh-agent / ssh-add was found, so no account agent was started', {
+      this.log.warn(`${this.policy.label}: no trusted ssh-agent / ssh-add was found, so no account agent was started`, {
         account: id,
         reason: error instanceof Error ? error.message : 'unknown',
       });
-      throw unavailable();
+      throw this.#unavailable();
     }
     // An agent an earlier run left behind is ended first (it would run on, unreachable, once its socket is replaced).
     await this.sweepLeftovers();
@@ -230,7 +228,7 @@ export class AgentSupervisor {
     const socket = this.socketPath(id);
     // A file left by an agent that died unclean: `-a` refuses an existing path.
     await this.folder.remove(`${id}.sock`);
-    if (this.#stopped) throw unavailable();
+    if (this.#stopped) throw this.#unavailable();
     // `-D`: stay in the foreground, so the daemon owns the process; `-a`: this socket and no other.
     const child = this.spawn.start(agentProgram, ['-D', '-a', socket], { sealed: true, ownGroup: true });
     // Nothing the agent says is worth keeping, but it must be READ: a closed read end kills the agent with SIGPIPE when it
@@ -243,7 +241,7 @@ export class AgentSupervisor {
     try {
       await this.#untilReady(socket, addProgram);
       // A daemon that stopped while this agent was coming up must not hand it the key.
-      if (this.#stopped) throw unavailable();
+      if (this.#stopped) throw this.#unavailable();
       // The key goes in on stdin. `SSH_AUTH_SOCK` is a path, not a secret; nothing else rides along (`sealed`).
       const added = await this.spawn.run(addProgram, ['-'], {
         sealed: true,
@@ -251,11 +249,11 @@ export class AgentSupervisor {
         stdin: privateKey,
         timeout: milliseconds(10_000),
       });
-      if (added.exitCode !== 0 || this.#stopped) throw unavailable();
+      if (added.exitCode !== 0 || this.#stopped) throw this.#unavailable();
     } catch (error) {
       child.kill('SIGTERM');
-      this.log.warn('git-accounts: an account agent could not be started', { account: id });
-      throw error instanceof ApiError ? error : unavailable();
+      this.log.warn(`${this.policy.label}: an account agent could not be started`, { account: id });
+      throw error instanceof ApiError ? error : this.#unavailable();
     }
     this.#running.set(id, { socket, child });
     return socket;
@@ -284,26 +282,22 @@ export class AgentSupervisor {
         if (probe !== undefined && (probe.exitCode === 0 || probe.exitCode === 1)) return;
         await this.clock.sleep(milliseconds(READY_WAIT_MS), over.signal).catch(() => undefined);
       }
-      throw unavailable();
+      throw this.#unavailable();
     } finally {
       cancel();
     }
   }
 
+  #unavailable(): ApiError {
+    return this.policy.unavailable();
+  }
+
   /** The folder is private; otherwise nothing is written to it. (A socket's own length is checked where its path is known.) */
   async #ready(): Promise<void> {
-    if (this.#stopped) throw unavailable();
+    if (this.#stopped) throw this.#unavailable();
     if (!(await this.folder.isPrivate())) {
-      this.log.warn('git-accounts: the agent folder is not private');
-      throw unavailable();
+      this.log.warn(`${this.policy.label}: the agent folder is not private`);
+      throw this.#unavailable();
     }
   }
-}
-
-function unavailable(): ApiError {
-  return new ApiError(
-    503,
-    'the ssh-agent for this Git account could not be started',
-    GIT_ACCOUNT_CODES.agentUnavailable,
-  );
 }

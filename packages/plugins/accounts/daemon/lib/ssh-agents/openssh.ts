@@ -1,9 +1,10 @@
 /**
  * OpenSSH key bytes, in process: an ed25519 key pair made with `node:crypto`, its private half written as an
  * unencrypted `openssh-key-v1` file (what `ssh-add -` reads), and the public half as the one-line form GitHub takes.
- * Pure: no file, no process. The private text is returned to its one caller (the sealed document) and goes nowhere else.
+ * Pure: it touches no disk and starts nothing. The private text is returned to its one caller (the sealed document) and goes nowhere else.
  */
 import { createHash, generateKeyPairSync, randomBytes } from 'node:crypto';
+import type { GeneratedKey } from '../../../contract/ssh-agents.ts';
 
 const KEY_TYPE = 'ssh-ed25519';
 
@@ -29,14 +30,6 @@ function concat(parts: readonly Uint8Array[]): Uint8Array {
 /** `SHA256:` + the unpadded base64 of the SHA-256 of the key blob, as `ssh-keygen -l` prints it. */
 function fingerprintOfBlob(blob: Uint8Array): string {
   return `SHA256:${createHash('sha256').update(blob).digest('base64').replace(/=+$/u, '')}`;
-}
-
-export interface GeneratedKey {
-  /** The `openssh-key-v1` PEM text. SECRET: it is sealed and fed to `ssh-add -` on stdin, nothing else. */
-  readonly privateKey: string;
-  /** `ssh-ed25519 AAAA… <comment>`. */
-  readonly publicKey: string;
-  readonly fingerprint: string;
 }
 
 /** A fresh ed25519 key. `comment` names it in `ssh-add -l` (a plain label, never a secret). */

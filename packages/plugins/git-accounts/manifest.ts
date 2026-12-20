@@ -3,6 +3,7 @@ import { GatePort } from '@ferretry/core-gate/contract';
 import { AsksPortV2 } from '@ferretry/core-asks/contract/v2';
 import { SealedDocumentsPort } from '@ferretry/core-vault/contract';
 import { definePlugin, settingsTab, verb } from '@ferretry/kernel/manifest';
+import { SshAgentsPort } from '@ferretry/plugin-accounts/contract';
 import { PullsPort } from '@ferretry/plugin-pulls/contract';
 import {
   ProjectChanged,
@@ -59,7 +60,8 @@ export default definePlugin({
   needs: { sealed: SealedDocumentsPort, gate: GatePort },
   // Optional: which folder is a project, and which accounts it links (B5). Off = no ferret is given an account.
   // Asks: the owner's yes to one ferret merge. Without it only a session grant lets a lead merge.
-  uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort, asks: AsksPortV2 },
+  // SshAgentsPort: Accounts' one ssh-agent supervisor, lent to this plugin's project keys (W3-3b); without it a key's agent cannot start.
+  uses: { projects: ProjectsPort, ferrets: FerretsPort, pulls: PullsPort, asks: AsksPortV2, sshAgents: SshAgentsPort },
   provides: { gitAccounts: GitAccountsPort },
 
   actions: {

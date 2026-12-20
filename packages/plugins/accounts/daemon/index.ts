@@ -13,6 +13,8 @@ import { errorResponse, KERNEL_REFUSALS, skeletonSentence } from '@ferretry/kern
 import { type DaemonHalf, implementDaemon, type ToolHandler } from '@ferretry/kernel/manifest';
 import manifest from '../manifest.ts';
 import { buildAccounts } from './accounts.ts';
+import { psAgentProcesses } from './adapters/agent-processes.ts';
+import { sshAgentsApi } from './lib/ssh-agents/api.ts';
 import type { TwoFactorStageId } from '../contract/routes/index.ts';
 import { AccountsSavedLogins } from './lib/saved-logins-hook.ts';
 import { buildRules } from './rules.ts';
@@ -53,7 +55,11 @@ export default implementDaemon(manifest, {
       tools: Object.fromEntries(
         manifest.actions.agentTools.map(tool => [tool.name, tools[tool.name] as ToolHandler]),
       ) as Tools,
-      provides: { accounts: { ...a.provides.accounts, ownerHold: b.ownerHold } },
+      provides: {
+        accounts: { ...a.provides.accounts, ownerHold: b.ownerHold },
+        // The machine's one ssh-agent supervisor, lent to the plugins that keep SSH keys (W3-3b).
+        sshAgents: sshAgentsApi({ processTable: psAgentProcesses, uid: process.getuid?.() ?? -1, self: process.pid }),
+      },
       subscribers: b.subscribers,
       hooks: {
         'input.phone-approval:phone': b.hooks['input.phone-approval:phone'],

@@ -1,5 +1,5 @@
 /**
- * The host's process table for the boot sweep (`../features/ssh-keys/sweep.ts`): a listing, a fresh read of one pid, and
+ * The host's process table for the boot sweep (`../lib/ssh-agents/sweep.ts`): a listing, a fresh read of one pid, and
  * SIGTERM by pid.
  *
  * A bare `ps` on the daemon's `PATH` is NEVER run: that `PATH` can name a shim folder or another install's shims, and a
@@ -13,7 +13,7 @@ import { constants } from 'node:fs';
 import { access, readFile, readdir, stat } from 'node:fs/promises';
 import type { SpawnPort } from '@ferretry/kernel/contract';
 import { milliseconds } from '@ferretry/std';
-import type { AgentProcess, AgentProcessTable } from '../features/ssh-keys/sweep.ts';
+import type { AgentProcess, AgentProcessTable } from '../../contract/ssh-agents.ts';
 
 const PS_TIMEOUT_MS = 10_000;
 /** `<pid> <uid> <command line>`: the three columns asked for, no header. */
