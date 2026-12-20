@@ -119,3 +119,57 @@ test('selecting a not-yet-created Codex source and learning its later identity i
   expect(rig.db.raw.query("SELECT count(*) AS n FROM tail_log WHERE kind = 'user'").get()).toEqual({ n: 2 });
   await rig.host.stop();
 });
+
+for (const partial of [false, true])
+  test(`a Codex switch reports exactly the bytes left behind: partial=${partial}`, async () => {
+    const rig = tailRig({ translators: () => createCodexTranslator() });
+    const old = '/demo/outgoing.jsonl';
+    const next = '/demo/incoming.jsonl';
+    const message = (text: string) =>
+      `${JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: text } })}\n`;
+    rig.files.append(old, message('before') + (partial ? message('unfinished').trimEnd().slice(0, -1) : ''));
+    rig.files.append(next, message('after'));
+    await rig.host.handlers['tails.attach']?.({ ferretId: 'oak', harness: 'codex', file: old });
+    await settle();
+    expect((await rig.host.handlers['tails.attach']?.({ ferretId: 'oak', harness: 'codex', file: next }))?.ok).toBe(
+      true,
+    );
+    await settle();
+    expect((await rig.host.handlers['tails.attach']?.({ ferretId: 'oak', harness: 'codex', file: next }))?.ok).toBe(
+      true,
+    );
+    const kinds = rig.db.raw
+      .query('SELECT kind FROM tail_log ORDER BY g')
+      .all()
+      .map(row => (row as { kind: string }).kind);
+    await rig.host.stop();
+    expect(kinds).toEqual(partial ? ['user', 'turn', 'user'] : ['user', 'user']);
+  });
+
+test('detach and resume of a partial Codex line keeps its turn context and writes no rotation gap', async () => {
+  const rig = tailRig({ translators: () => createCodexTranslator() });
+  const file = '/demo/resuming.jsonl';
+  const event = (type: string, payload: object) => `${JSON.stringify({ type, payload })}\n`;
+  const whole = event('event_msg', { type: 'user_message', message: 'invented resumed message' });
+  const half = Math.floor(whole.length / 2);
+  rig.files.append(file, event('event_msg', { type: 'task_started', turn_id: 'invented-turn' }) + whole.slice(0, half));
+  const follow = () => rig.host.handlers['tails.attach']?.({ ferretId: 'oak', harness: 'codex', file });
+  const savedTurn = () => {
+    const view = rig.db.raw.query('SELECT cursors FROM tail_view').get() as { cursors: string };
+    const source = Object.values(JSON.parse(view.cursors).sources as Record<string, { cursor: string }>).at(-1);
+    return source?.cursor ? (JSON.parse(source.cursor) as { t?: string }).t : undefined;
+  };
+  await follow();
+  await settle();
+  expect(savedTurn()).toBe('invented-turn');
+  const detached = await rig.host.handlers['tails.detach']?.({ ferretId: 'oak' });
+  expect(detached).toMatchObject({ ok: true, value: { unread: true } });
+  expect(savedTurn()).toBe('invented-turn');
+  await follow();
+  rig.files.append(file, whole.slice(half));
+  await settle();
+  expect(rig.db.raw.query("SELECT count(*) AS n FROM tail_log WHERE kind = 'user'").get()).toEqual({ n: 1 });
+  expect(rig.db.raw.query("SELECT count(*) AS n FROM tail_log WHERE record_id LIKE 'gap:%'").get()).toEqual({ n: 0 });
+  expect(savedTurn()).toBe('invented-turn');
+  await rig.host.stop();
+});

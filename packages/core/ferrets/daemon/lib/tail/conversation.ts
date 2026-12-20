@@ -40,6 +40,7 @@ export interface Masker {
   onReady?(listener: () => void): () => void;
   /** The masker for one ferret's text (its own secrets apply). Absent: this masker serves every ferret. */
   forFerret?(ferret: string): Masker;
+  releaseFerret?(ferret: string): void;
 }
 
 export const maskRecord = (masker: Masker, record: UnifiedRecord): UnifiedRecord => ({
