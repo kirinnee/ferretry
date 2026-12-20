@@ -15,7 +15,10 @@ const open = (sendId: string, text = 'words'): SendEntry => {
 const proven = (sendId: string): SendEntry => {
   let entry = open(sendId);
   for (const to of ['handed', 'acked', 'proven'] as const) {
-    const moved = moveAttempt(entry, 1, to, at, { key: `k-${sendId}` });
+    const moved = moveAttempt(entry, 1, to, at, {
+      key: `k-${sendId}`,
+      ...(to === 'proven' ? { recordId: `r-${sendId}` } : {}),
+    });
     if (!moved.ok) throw new Error(moved.error);
     entry = moved.value;
   }
@@ -39,6 +42,9 @@ describe('AttemptStateStore', () => {
 
     should((await reopened.get('s1'))?.attempts[0]?.phase).equal('prepared');
     should((await reopened.get('s2'))?.attempts[0]).containEql({ phase: 'proven', key: 'k-s2' });
+    should((await reopened.snapshot()).entries.find(entry => entry.sendId === 's2')?.attempts[0]?.recordId).equal(
+      'r-s2',
+    );
     should(await reopened.get('nope')).equal(undefined);
   });
 
@@ -50,6 +56,80 @@ describe('AttemptStateStore', () => {
     await store.put(proven('s2'));
 
     should((await store.pending()).map(entry => entry.sendId)).eql(['s1']);
+  });
+
+  it('should retain record identities through compaction and reopen, while accepting older entries without one', async () => {
+    const { state } = world();
+    const store = await AttemptStateStore.open(state, { keepFinished: 2, slackLines: 0 });
+    const legacy = proven('legacy');
+    await store.put({ ...legacy, attempts: legacy.attempts.map(({ recordId: _recordId, ...attempt }) => attempt) });
+    await store.put(proven('recent'));
+    await store.put(proven('recent'));
+    const reopened = await AttemptStateStore.open(state);
+    should(
+      (await reopened.snapshot()).entries.flatMap(entry =>
+        entry.attempts.flatMap(attempt => (attempt.recordId === undefined ? [] : [attempt.recordId])),
+      ),
+    ).eql(['r-recent']);
+  });
+
+  it('should restore pending sends in the order of their latest durable move', async () => {
+    const { state } = world();
+    const store = await AttemptStateStore.open(state);
+    await store.put(open('handed-first'));
+    await store.put(open('acked-first'));
+    for (const sendId of ['acked-first', 'handed-first']) {
+      let entry = open(sendId);
+      for (const phase of ['handed', 'acked'] as const) {
+        const moved = moveAttempt(entry, 1, phase, at);
+        if (!moved.ok) throw new Error(moved.error);
+        entry = moved.value;
+      }
+      await store.put(entry);
+    }
+    const reopened = await AttemptStateStore.open(state);
+    should((await reopened.pending()).map(entry => entry.sendId)).eql(['acked-first', 'handed-first']);
+  });
+
+  it('should append a whole proven cohort as one line and ignore a torn group entirely', async () => {
+    const { folder, state } = world();
+    const store = await AttemptStateStore.open(state);
+    await store.put(open('a'));
+    await store.put(open('b'));
+    const before = folder.raw(AttemptsFile) ?? '';
+    await store.putGroup([proven('a'), proven('b')]);
+    should(lineCount(folder)).equal(3);
+    const group = (folder.raw(AttemptsFile) ?? '').slice(before.length).trim();
+    should(JSON.parse(group).entries.length).equal(2);
+    folder.plant(AttemptsFile, before + group.slice(0, group.length - 4));
+    const torn = await AttemptStateStore.open(state);
+    should((await torn.pending()).map(entry => entry.sendId)).eql(['a', 'b']);
+    await torn.putGroup([proven('a'), proven('b')]);
+    const reopened = await AttemptStateStore.open(state);
+    should((await reopened.snapshot()).entries.map(entry => entry.attempts[0]?.phase)).eql(['proven', 'proven']);
+  });
+
+  it('should preserve unresolved candidates, proof buffers and the trust barrier through compaction and reopen', async () => {
+    const { state } = world();
+    const store = await AttemptStateStore.open(state, { keepFinished: 0, slackLines: 1 });
+    const unresolved = {
+      ...proven('pending'),
+      words: 'a-fingerprint',
+      attempts: proven('pending').attempts.map(attempt => ({ ...attempt, phase: 'unconfirmed' as const })),
+    };
+    await store.put(unresolved);
+    await store.putGroup([], 19);
+    const proofs = [{ key: 'key-1', recordId: 'record-1', via: 'transcript' as const }];
+    await store.putProofs(proofs);
+    await store.put(proven('finished'));
+    await store.put(proven('finished'));
+    let reopened = await AttemptStateStore.open(state);
+    should((await reopened.pending()).map(entry => entry.sendId)).eql(['pending']);
+    should((await reopened.snapshot()).wordsUntrusted).equal(19);
+    should((await reopened.snapshot()).proofs).eql(proofs);
+    await reopened.putGroup([], null);
+    reopened = await AttemptStateStore.open(state);
+    should((await reopened.snapshot()).wordsUntrusted).equal(null);
   });
 
   it('should let the last line of a send win', async () => {

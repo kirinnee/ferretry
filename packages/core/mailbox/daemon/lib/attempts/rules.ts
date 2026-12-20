@@ -10,6 +10,12 @@ import { type Instant, type Result, err, ok } from '@ferretry/std';
 /** One attempt as the ledger keeps it: the contract's row plus the sentence that explains a doubtful end. */
 export interface StoredAttempt extends AttemptRecord {
   readonly reason?: string;
+  /** The one transcript record consumed by this attempt, retained after its words are dropped. */
+  readonly recordId?: string;
+  readonly handedOrder?: number;
+  readonly ackedOrder?: number;
+  readonly processId?: string;
+  readonly orderedTyped?: boolean;
 }
 
 /** One send and every try of it. `text` is kept only while a try may still need it, and dropped at the end. */
@@ -19,6 +25,10 @@ export interface SendEntry {
   /** The channels this send may use, in order (S-8). Attempt n uses `order[n - 1]`. */
   readonly order: readonly ChannelKind[];
   readonly attempts: readonly StoredAttempt[];
+  /** Fingerprint of unresolved keyless typed words; expiry drops the text, never this ambiguity fence. */
+  readonly words?: string;
+  /** Records fenced off when an unresolved cohort is closed by later evidence. */
+  readonly discardedRecords?: readonly string[];
 }
 
 /** What a caller is told about a send. `awaiting-proof` is acked and never sent again (S-5). */
@@ -31,7 +41,7 @@ const NEXT: Readonly<Record<AttemptPhase, readonly AttemptPhase[]>> = {
   unknown: ['acked', 'refused', 'unconfirmed'],
   refused: [],
   proven: [],
-  unconfirmed: [],
+  unconfirmed: ['proven'],
 };
 
 /** Whether the state diagram has an arrow from `from` to `to`. */
@@ -90,6 +100,12 @@ export function startAttempt(entry: SendEntry, at: Instant): Result<SendEntry, s
 export interface Move {
   readonly key?: string;
   readonly reason?: string;
+  readonly recordId?: string;
+  readonly handedOrder?: number;
+  readonly ackedOrder?: number;
+  readonly processId?: string;
+  readonly orderedTyped?: boolean;
+  readonly words?: string | null;
 }
 
 /** Moves attempt `n` along one arrow of the diagram. Only the newest attempt may move (S-1). */
@@ -109,8 +125,18 @@ export function moveAttempt(
     at,
     ...(move.key === undefined ? {} : { key: move.key }),
     ...(move.reason === undefined ? {} : { reason: move.reason }),
+    ...(move.recordId === undefined ? {} : { recordId: move.recordId }),
+    ...(move.handedOrder === undefined ? {} : { handedOrder: move.handedOrder }),
+    ...(move.ackedOrder === undefined ? {} : { ackedOrder: move.ackedOrder }),
+    ...(move.processId === undefined ? {} : { processId: move.processId }),
+    ...(move.orderedTyped === undefined ? {} : { orderedTyped: move.orderedTyped }),
   };
   const next = { ...entry, attempts: [...entry.attempts.slice(0, -1), moved] };
+  if (move.words !== undefined) {
+    if (move.words === null) delete next.words;
+    else next.words = move.words;
+  }
+  if (to === 'proven' || to === 'refused' || moved.key !== undefined) delete next.words;
   return ok(isFinished(next) ? withoutText(next) : next);
 }
 

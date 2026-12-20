@@ -22,8 +22,11 @@ import {
 export class MemoryStore implements AttemptStore {
   readonly entries = new Map<string, SendEntry>();
   readonly writes: SendEntry[] = [];
+  wordsUntrusted: number | null = null;
+  proofs: readonly SendProof[] = [];
   put(entry: SendEntry): Promise<void> {
     this.writes.push(entry);
+    this.entries.delete(entry.sendId);
     this.entries.set(entry.sendId, entry);
     return Promise.resolve();
   }
@@ -31,7 +34,26 @@ export class MemoryStore implements AttemptStore {
     return Promise.resolve(this.entries.get(sendId));
   }
   pending(): Promise<readonly SendEntry[]> {
-    return Promise.resolve([...this.entries.values()].filter(entry => !isFinished(entry)));
+    return Promise.resolve([...this.entries.values()].filter(entry => !isFinished(entry) || entry.words !== undefined));
+  }
+  snapshot(): Promise<{
+    readonly entries: readonly SendEntry[];
+    readonly wordsUntrusted: number | null;
+    readonly proofs: readonly SendProof[];
+  }> {
+    return Promise.resolve({
+      entries: [...this.entries.values()],
+      wordsUntrusted: this.wordsUntrusted,
+      proofs: this.proofs,
+    });
+  }
+  putProofs(proofs: readonly SendProof[]): Promise<void> {
+    this.proofs = [...proofs];
+    return Promise.resolve();
+  }
+  async putGroup(entries: readonly SendEntry[], wordsUntrusted?: number | null): Promise<void> {
+    for (const entry of entries) await this.put(entry);
+    if (wordsUntrusted !== undefined) this.wordsUntrusted = wordsUntrusted;
   }
 }
 
@@ -79,6 +101,7 @@ export interface Rig {
   readonly clock: ReturnType<typeof fixedClock>;
   readonly ledger: AttemptLedger;
   readonly texts: Map<string, string>;
+  readonly sources: Map<string, { readonly processId: string; readonly position: number }>;
   readonly anomalies: string[];
   evidence: Evidence | ((query: Parameters<AttemptEvidence['look']>[0]) => Promise<Evidence>);
   open: boolean;
@@ -91,13 +114,14 @@ export function rig(over: Partial<AttemptLedgerDeps> = {}, store: MemoryStore = 
   const port = new FakePort();
   const clock = fixedClock();
   const texts = new Map<string, string>();
+  const sources = new Map<string, { readonly processId: string; readonly position: number }>();
   const anomalies: string[] = [];
   const state = { evidence: { kind: 'unknown' } as Rig['evidence'], open: true };
   const ledger = new AttemptLedger({
     port,
     store,
     clock,
-    texts: { textOf: id => texts.get(id) },
+    texts: { textOf: id => texts.get(id), sourceOf: id => sources.get(id) },
     serial: new KeyedSerialExecutor(),
     proofWindowMs: WINDOW_MS,
     gate: { open: () => state.open },
@@ -113,6 +137,7 @@ export function rig(over: Partial<AttemptLedgerDeps> = {}, store: MemoryStore = 
     clock,
     ledger,
     texts,
+    sources,
     anomalies,
     get evidence() {
       return state.evidence;

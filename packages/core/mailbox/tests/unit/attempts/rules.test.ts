@@ -43,6 +43,7 @@ describe('the state diagram', () => {
       'unknown>acked',
       'unknown>refused',
       'unknown>unconfirmed',
+      'unconfirmed>proven',
     ];
     // Act
     const found = phases.flatMap(from => phases.filter(to => canMove(from, to)).map(to => `${from}>${to}`));

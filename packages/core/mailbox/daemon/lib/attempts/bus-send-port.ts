@@ -35,7 +35,7 @@ export interface SendWireRequest {
 const ResultSchema: z.ZodType<AttemptResult> = z.discriminatedUnion('result', [
   z.object({ result: z.literal('acked'), key: z.string().min(1).max(512).optional() }),
   z.object({ result: z.literal('refused'), reason: z.string().max(512) }),
-  z.object({ result: z.literal('unknown'), reason: z.string().max(512) }),
+  z.object({ result: z.literal('unknown'), reason: z.string().max(512), key: z.string().min(1).max(512).optional() }),
 ]);
 const SettledSchema = z.object({
   ferretId: z.string().min(1),

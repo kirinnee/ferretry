@@ -14,6 +14,12 @@ import {
   startAttempt,
   stateOf,
 } from './rules.ts';
+import { ambiguousReason, cohortsOf, wordKey } from './words.ts';
+
+/** Arrival order is local evidence: a record cached before hand-over cannot prove a later typed send. */
+export interface BufferedProof extends SendProof {
+  readonly seenOrder?: number;
+}
 
 /** The durable side of the ledger: whole entries, replaced in one write. A `put` resolves only once it is on disk. */
 export interface AttemptStore {
@@ -21,6 +27,15 @@ export interface AttemptStore {
   get(sendId: string): Promise<SendEntry | undefined>;
   /** Every send that is not finished, for the restart. */
   pending(): Promise<readonly SendEntry[]>;
+  /** Consumed records retained on disk, including finished sends, for replay after a restart. */
+  snapshot(): Promise<{
+    readonly entries: readonly SendEntry[];
+    readonly wordsUntrusted: number | null;
+    readonly proofs: readonly BufferedProof[];
+  }>;
+  /** One durable line for the whole cohort and optional word-trust barrier. */
+  putGroup(entries: readonly SendEntry[], wordsUntrusted?: number | null): Promise<void>;
+  putProofs(proofs: readonly BufferedProof[]): Promise<void>;
 }
 
 /** What looking for the send in the harness's own record found (S-6): never a guess. */
@@ -37,6 +52,8 @@ export interface AttemptEvidence {
 /** The words of a record the tail has seen, so a typed send can be linked to the harness's own id for it. */
 interface RecordTexts {
   textOf(recordId: string): string | undefined;
+  /** Stable transcript/process identity and ordered position, when the adapter can prove them. */
+  sourceOf?(recordId: string): { readonly processId: string; readonly position: number } | undefined;
 }
 
 export interface AttemptLedgerDeps {
@@ -52,6 +69,9 @@ export interface AttemptLedgerDeps {
   readonly gate?: { open(): boolean };
   /** Told of a result or proof the ledger cannot place. Never an error and never a reason to send again. */
   readonly onAnomaly?: (note: string) => void;
+  readonly cohortLimit?: number;
+  /** FIFO may be enabled only for a harness whose typed transcript ordering was verified. */
+  readonly process?: { readonly id: string; readonly orderedTyped: boolean };
 }
 
 export interface SendRequest {
@@ -66,35 +86,37 @@ export interface SendStatus {
   readonly attempts: readonly StoredAttempt[];
 }
 
-/** What an acked send is waiting to be shown as. A typed attempt has no id yet: the words of the record link it. */
-interface Awaited {
-  readonly key?: string;
-  readonly typedText?: string;
-}
-
 const SEEN_LIMIT = 256;
 const KEYS_LIMIT = 1024;
 const SHARED_TURN = 'the harness put this send in a turn that already carries another, and it shows one proof per turn';
 const NO_PROOF = 'the harness did not show the message in time';
 const COULD_NOT_TELL = 'could not tell whether the message left';
 const PROVEN_ABSENT = 'proven absent';
+const WORDS_UNTRUSTED = 'too many unanswered messages to tell which one this is';
+const COHORT_LIMIT = 256;
 
 /**
  * The attempt ledger for ONE ferret (FT-13): hands each send to the ferret's tail one attempt at a time over the Send
  * port and keeps S-1…S-8. A send reaches a second channel only when the first provably did not take it (S-4, S-6);
- * every other doubt ends as `unconfirmed` and the person decides (S-5). All work on one send runs under its serial key.
+ * every other doubt ends as `unconfirmed` and the person decides (S-5). This ferret's ledger owns its serial executor:
+ * proof assignment and disk writes are exclusive, so concurrent answers cannot consume one record twice.
  *
- * The proof key is the id the harness carries: a channel send's wrapper `send_id`, a Codex turn id, and for a TYPED send
+ * The proof key is the id the harness carries: a channel send's wrapper `send_id`, a Codex client message id (the turn id
+ * only for a message without one), and for a TYPED send
  * the Claude user-message uuid, which the ledger links by the words of the record the proof names.
  */
 export class AttemptLedger {
   private readonly timers = new Map<string, Cancel>();
   /** Proofs that came before the ack that makes them matchable, oldest first. */
-  private readonly seen: SendProof[] = [];
+  private readonly seen: BufferedProof[] = [];
   /** Acked sends waiting for the harness to show them, oldest first. */
-  private readonly awaited = new Map<string, Awaited>();
+  private readonly awaited = new Set<string>();
   /** Every proof key an attempt has carried lately, so a second send in one Codex turn is known (S-5). */
   private readonly keys = new Map<string, string>();
+  private readonly records = new Set<string>();
+  private restored = false;
+  private sequence = 0;
+  private wordsUntrusted: number | null = null;
   private readonly unsubscribe: readonly (() => void)[];
 
   constructor(private readonly deps: AttemptLedgerDeps) {
@@ -113,7 +135,7 @@ export class AttemptLedger {
 
   /** Makes a send, or says where an earlier one with the same id stands: the same id is never a second message. */
   send(request: SendRequest): Promise<SendStatus> {
-    return this.deps.serial.run(request.sendId, async () => {
+    return this.run(async () => {
       if ((await this.deps.store.get(request.sendId)) === undefined)
         await this.begin(newEntry(request.sendId, request.text, request.order));
       return statusOf((await this.deps.store.get(request.sendId)) as SendEntry);
@@ -127,22 +149,56 @@ export class AttemptLedger {
 
   /** Hands over every send held while the gate was closed. Call it when the gate opens. */
   async release(): Promise<void> {
-    await this.eachPending(async entry => {
-      if (lastAttempt(entry)?.phase === 'prepared') await this.hand(entry);
-    });
+    await this.run(() =>
+      this.eachPending(async entry => {
+        if (lastAttempt(entry)?.phase === 'prepared') await this.hand(entry);
+      }),
+    );
   }
 
   /** After a restart: carries every unfinished send on from what is on disk, never from a guess (S-2, S-6). */
   async recover(): Promise<void> {
-    await this.eachPending(entry => this.resume(entry));
+    await this.run(async () => {
+      // Register every keyed owner before any recovered typed send can take a cached words proof.
+      for (const entry of await this.deps.store.pending()) {
+        const last = lastAttempt(entry);
+        if (last?.phase === 'acked') this.remember(entry, last);
+      }
+      await this.eachPending(entry => this.resume(entry));
+    });
+  }
+
+  /** The caller proved this process gone, detach acknowledged and its final transcript read empty. */
+  drained(processId: string): Promise<void> {
+    return this.run(async () => {
+      const snapshot = await this.deps.store.snapshot();
+      const closed = snapshot.entries.filter(
+        entry => entry.words !== undefined && lastAttempt(entry)?.processId === processId,
+      );
+      const barrier = this.wordsUntrusted;
+      const laterOtherProcess = snapshot.entries.some(entry => {
+        const last = lastAttempt(entry);
+        return (
+          last?.channel === 'typed' &&
+          last.processId !== processId &&
+          Math.max(last.handedOrder ?? 0, last.ackedOrder ?? 0) >= (barrier ?? Infinity)
+        );
+      });
+      await this.closeCandidates(
+        closed,
+        processId,
+        Infinity,
+        'the harness stopped and its transcript was read to the end',
+        barrier !== null && !laterOtherProcess,
+      );
+    });
   }
 
   private async eachPending(work: (entry: SendEntry) => Promise<unknown>): Promise<void> {
-    for (const listed of await this.deps.store.pending())
-      await this.deps.serial.run(listed.sendId, async () => {
-        const entry = await this.deps.store.get(listed.sendId);
-        if (entry !== undefined) await work(entry);
-      });
+    for (const listed of await this.deps.store.pending()) {
+      const entry = await this.deps.store.get(listed.sendId);
+      if (entry !== undefined) await work(entry);
+    }
   }
 
   private async resume(entry: SendEntry): Promise<void> {
@@ -158,7 +214,11 @@ export class AttemptLedger {
   private async reawait(entry: SendEntry, last: StoredAttempt): Promise<void> {
     this.remember(entry, last);
     const found = await this.look(entry, last);
-    if (found.kind === 'found' && found.proof !== undefined) return this.prove(entry, found.proof.key);
+    if (found.kind === 'found' && found.proof !== undefined) {
+      this.cache(found.proof);
+      await this.drainProofs();
+      if (!this.awaited.has(entry.sendId)) return;
+    }
     const left = epochMs(last.at) + this.deps.proofWindowMs - this.deps.clock.nowMs();
     if (left <= 0) await this.move(entry, last.n, 'unconfirmed', { reason: NO_PROOF });
     else this.arm(entry.sendId, last.n, left);
@@ -177,7 +237,25 @@ export class AttemptLedger {
     if (this.deps.gate?.open() === false) return entry;
     const n = (lastAttempt(entry) as StoredAttempt).n;
     // `handed` is on disk too, so a restart that finds it knows bytes MAY have left, and looks (S-6).
-    const handed = await this.move(entry, n, 'handed');
+    const last = lastAttempt(entry) as StoredAttempt;
+    const order = ++this.sequence;
+    const processId = this.deps.process?.id ?? 'unscoped';
+    const words = last.channel === 'typed' ? wordKey(entry.text ?? '') : undefined;
+    const pending = await this.deps.store.pending();
+    const groups = new Set(pending.flatMap(item => (item.words === undefined ? [] : [item.words])));
+    if (
+      words !== undefined &&
+      (this.wordsUntrusted !== null || (!groups.has(words) && groups.size >= (this.deps.cohortLimit ?? COHORT_LIMIT)))
+    ) {
+      this.wordsUntrusted = order;
+      await this.deps.store.putGroup([], order); // Persist loss of word attribution BEFORE bytes may leave.
+    }
+    const handed = await this.move(entry, n, 'handed', {
+      handedOrder: order,
+      processId,
+      orderedTyped: this.deps.process?.orderedTyped ?? false,
+      ...(words === undefined || this.wordsUntrusted !== null ? {} : { words }),
+    });
     try {
       await this.deps.port.deliver({
         sendId: entry.sendId,
@@ -193,7 +271,7 @@ export class AttemptLedger {
   // ---- what the tail says ----------------------------------------------------------------------------------------
 
   private settled(settled: AttemptSettled): Promise<void> {
-    return this.deps.serial.run(settled.sendId, async () => {
+    return this.run(async () => {
       const entry = await this.deps.store.get(settled.sendId);
       const last = entry === undefined ? undefined : lastAttempt(entry);
       if (entry === undefined || last === undefined || last.n !== settled.n || last.phase !== 'handed') {
@@ -204,7 +282,13 @@ export class AttemptLedger {
       if (result.result === 'acked') await this.acked(entry, result.key);
       else if (result.result === 'refused')
         await this.refused(await this.move(entry, last.n, 'refused', { reason: result.reason }));
-      else await this.unknown(await this.move(entry, last.n, 'unknown', { reason: result.reason }));
+      else
+        await this.unknown(
+          await this.move(entry, last.n, 'unknown', {
+            reason: result.reason,
+            ...('key' in result && typeof result.key === 'string' ? { key: result.key } : {}),
+          }),
+        );
     });
   }
 
@@ -216,11 +300,12 @@ export class AttemptLedger {
   /** S-6: look for evidence, never guess. Found: it was taken. Proven absent: the next channel. Else: unconfirmed. */
   private async unknown(entry: SendEntry): Promise<void> {
     const last = lastAttempt(entry) as StoredAttempt;
+    if (last.key !== undefined) this.note(last.key, entry.sendId);
     const found = await this.look(entry, last);
     if (found.kind === 'absent')
       await this.refused(await this.move(entry, last.n, 'refused', { reason: PROVEN_ABSENT }));
     else if (found.kind === 'unknown') await this.move(entry, last.n, 'unconfirmed', { reason: COULD_NOT_TELL });
-    else await this.acked(entry, found.key ?? found.proof?.key, found.proof);
+    else await this.acked(entry, last.key ?? found.key ?? found.proof?.key, found.proof);
   }
 
   private async look(entry: SendEntry, attempt: StoredAttempt): Promise<Evidence> {
@@ -235,7 +320,8 @@ export class AttemptLedger {
   private async acked(entry: SendEntry, key: string | undefined, proof?: SendProof): Promise<void> {
     const n = (lastAttempt(entry) as StoredAttempt).n;
     const sharer = key === undefined ? undefined : this.keys.get(key);
-    const moved = await this.move(entry, n, 'acked', key === undefined ? {} : { key });
+    const ackedOrder = ++this.sequence;
+    const moved = await this.move(entry, n, 'acked', { ackedOrder, ...(key === undefined ? {} : { key }) });
     if (sharer !== undefined && sharer !== entry.sendId) {
       // One proof per turn: this send can never be proven, so the person decides now, not after the window.
       this.deps.onAnomaly?.(`${entry.sendId} shares a turn key with ${sharer}`);
@@ -243,65 +329,245 @@ export class AttemptLedger {
       return;
     }
     this.remember(moved, lastAttempt(moved) as StoredAttempt);
-    const shown = proof ?? this.seen.find(candidate => this.owns(entry.sendId, candidate));
-    if (shown !== undefined) await this.prove(moved, shown.key);
-    else this.arm(entry.sendId, n, this.deps.proofWindowMs);
+    if (proof !== undefined) this.cache(proof);
+    if (key === undefined && lastAttempt(moved)?.channel === 'typed' && this.wordsUntrusted !== null) {
+      this.wordsUntrusted = ackedOrder;
+      await this.deps.store.putGroup([], ackedOrder);
+      await this.move(moved, n, 'unconfirmed', { reason: WORDS_UNTRUSTED });
+      return;
+    }
+    this.arm(entry.sendId, n, this.deps.proofWindowMs);
   }
 
   // ---- what the harness shows ------------------------------------------------------------------------------------
 
   private proof(proof: SendProof): Promise<void> {
-    const owner = [...this.awaited.keys()].find(sendId => this.owns(sendId, proof));
-    if (owner === undefined) {
-      this.seen.push(proof);
-      if (this.seen.length > SEEN_LIMIT) this.seen.shift();
-      return Promise.resolve();
-    }
-    return this.deps.serial.run(owner, async () => {
+    return this.run(async () => this.cache(proof));
+  }
+
+  private cache(proof: BufferedProof, restored = false): void {
+    if (this.records.has(proof.recordId)) return;
+    if (this.seen.some(candidate => candidate.recordId === proof.recordId && candidate.key === proof.key)) return;
+    const prior = this.seen.find(candidate => candidate.recordId === proof.recordId);
+    const seenOrder = prior?.seenOrder ?? (restored ? (proof.seenOrder ?? 0) : ++this.sequence);
+    this.sequence = Math.max(this.sequence, seenOrder);
+    this.seen.push({ ...proof, seenOrder });
+    if (this.seen.length > SEEN_LIMIT) this.seen.shift();
+  }
+
+  private async drainProofs(): Promise<void> {
+    // Reserve every keyed owner first, even when the words match an older typed send.
+    for (const proof of [...this.seen]) {
+      if (this.records.has(proof.recordId)) continue;
+      const owner = this.keys.get(proof.key);
+      if (owner === undefined) continue;
       const entry = await this.deps.store.get(owner);
-      if (entry !== undefined && lastAttempt(entry)?.phase === 'acked') await this.prove(entry, proof.key);
+      const last = entry === undefined ? undefined : lastAttempt(entry);
+      if (entry !== undefined && last?.key === proof.key && (last.phase === 'acked' || last.phase === 'unconfirmed'))
+        await this.proveGroup([entry], [proof]);
+    }
+    if (this.wordsUntrusted !== null) return;
+    for (const listed of cohortsOf(await this.deps.store.pending())) {
+      const members: SendEntry[] = [];
+      for (const entry of listed) {
+        const current = await this.deps.store.get(entry.sendId);
+        if (current?.words !== undefined) members.push(current);
+      }
+      if (members.length === 0) continue;
+      // A same-word hand-over may yet reveal a key. It owns neither a words record nor a refusal yet.
+      const handed = (await this.deps.store.pending()).some(
+        entry => lastAttempt(entry)?.phase === 'handed' && wordKey(entry.text ?? '') === members[0]?.words,
+      );
+      if (handed) continue;
+      const ordered = [...members].sort(
+        (a, b) => (lastAttempt(a)?.handedOrder ?? 0) - (lastAttempt(b)?.handedOrder ?? 0),
+      );
+      const shown = this.wordProofs(ordered[0] as SendEntry);
+      const remaining = [...shown].sort((a, b) => (a.seenOrder ?? 0) - (b.seenOrder ?? 0));
+      const matched: BufferedProof[] = [];
+      for (const member of ordered) {
+        const at = remaining.findIndex(proof => (proof.seenOrder ?? 0) > (lastAttempt(member)?.handedOrder ?? 0));
+        if (at < 0) break;
+        matched.push(...remaining.splice(at, 1));
+      }
+      if (matched.length === members.length) await this.proveGroup(ordered, matched);
+      else if (members.length > 1) {
+        const reason = ambiguousReason(members.length, shown.length);
+        const revised = members
+          .filter(entry => lastAttempt(entry)?.phase === 'unconfirmed' && lastAttempt(entry)?.reason !== reason)
+          .map(entry => this.withReason(entry, reason));
+        if (revised.length > 0) await this.deps.store.putGroup(revised);
+      }
+    }
+  }
+
+  private wordProofs(entry: SendEntry): BufferedProof[] {
+    const distinct = new Map<string, BufferedProof>();
+    for (const proof of this.seen) {
+      if (this.records.has(proof.recordId) || this.keys.has(proof.key)) continue;
+      if ((proof.seenOrder ?? 0) <= (lastAttempt(entry)?.handedOrder ?? 0)) continue;
+      const text = this.deps.texts.textOf(proof.recordId);
+      if (text === undefined || wordKey(text) !== entry.words) continue;
+      const source = this.deps.texts.sourceOf?.(proof.recordId);
+      if (source !== undefined && source.processId !== lastAttempt(entry)?.processId) continue;
+      distinct.set(proof.recordId, proof);
+    }
+    return [...distinct.values()];
+  }
+
+  private async proveGroup(entries: readonly SendEntry[], proofs: readonly SendProof[]): Promise<void> {
+    const moved = entries.map((entry, at) => {
+      const proof = proofs[at] as SendProof;
+      const result = moveAttempt(entry, (lastAttempt(entry) as StoredAttempt).n, 'proven', this.now(), {
+        key: proof.key,
+        recordId: proof.recordId,
+      });
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
     });
+    await this.deps.store.putGroup(moved);
+    for (let at = 0; at < entries.length; at += 1) {
+      const entry = entries[at] as SendEntry;
+      const proof = proofs[at] as SendProof;
+      this.noteRecord(proof.recordId);
+      this.cancel(entry.sendId);
+      this.awaited.delete(entry.sendId);
+      this.note(proof.key, entry.sendId);
+    }
+    for (let at = this.seen.length - 1; at >= 0; at -= 1)
+      if (this.records.has((this.seen[at] as SendProof).recordId)) this.seen.splice(at, 1);
+    // A counted ambiguous cohort is not a uniquely identified later message.
+    if (entries.length === 1) await this.closeOvertaken(entries[0] as SendEntry, proofs[0] as SendProof);
   }
 
-  /** Whether this proof is the harness showing that acked send: by the id it carries, or for typed by its words. */
-  private owns(sendId: string, proof: SendProof): boolean {
-    const waiting = this.awaited.get(sendId);
-    if (waiting === undefined) return false;
-    if (waiting.key !== undefined) return waiting.key === proof.key;
-    const text = this.deps.texts.textOf(proof.recordId);
-    return waiting.typedText !== undefined && text !== undefined && text.trim() === waiting.typedText;
+  private async closeOvertaken(entry: SendEntry, proof: SendProof): Promise<void> {
+    const last = lastAttempt(entry) as StoredAttempt;
+    const source = this.deps.texts.sourceOf?.(proof.recordId);
+    if (
+      last.channel !== 'typed' ||
+      last.orderedTyped !== true ||
+      source === undefined ||
+      source.processId !== last.processId
+    )
+      return;
+    const closed = (await this.deps.store.pending()).filter(older => {
+      const attempt = lastAttempt(older);
+      return (
+        older.words !== undefined &&
+        attempt?.processId === source.processId &&
+        attempt.ackedOrder !== undefined &&
+        attempt.ackedOrder < (last.handedOrder ?? 0)
+      );
+    });
+    await this.closeCandidates(
+      closed,
+      source.processId,
+      source.position,
+      'a later typed message was seen in the same transcript',
+      this.wordsUntrusted !== null && (last.handedOrder ?? 0) > this.wordsUntrusted,
+    );
   }
 
-  private async prove(entry: SendEntry, key: string): Promise<void> {
-    const n = (lastAttempt(entry) as StoredAttempt).n;
-    this.cancel(entry.sendId);
-    this.awaited.delete(entry.sendId);
-    this.note(key, entry.sendId);
-    const at = this.seen.findIndex(candidate => candidate.key === key);
-    if (at >= 0) this.seen.splice(at, 1);
-    await this.move(entry, n, 'proven', { key });
+  private withReason(entry: SendEntry, reason: string): SendEntry {
+    return {
+      ...entry,
+      attempts: entry.attempts.map((attempt, at) =>
+        at === entry.attempts.length - 1 ? { ...attempt, reason } : attempt,
+      ),
+    };
+  }
+
+  private async closeCandidates(
+    entries: readonly SendEntry[],
+    processId: string,
+    position: number,
+    reason: string,
+    clearTrust: boolean,
+  ): Promise<void> {
+    const words = new Set(entries.map(entry => entry.words));
+    const discarded = this.seen
+      .filter(proof => {
+        const source = this.deps.texts.sourceOf?.(proof.recordId);
+        const text = this.deps.texts.textOf(proof.recordId);
+        return (
+          !this.keys.has(proof.key) &&
+          text !== undefined &&
+          words.has(wordKey(text)) &&
+          source?.processId === processId &&
+          source.position <= position
+        );
+      })
+      .map(proof => proof.recordId);
+    const closed = entries.map(entry => {
+      const { words: _words, ...rest } = entry;
+      const last = lastAttempt(entry) as StoredAttempt;
+      if (last.phase === 'unconfirmed') return this.withReason(rest, reason);
+      const result = moveAttempt(rest, last.n, 'unconfirmed', this.now(), { reason });
+      if (!result.ok) throw new Error(result.error);
+      return result.value;
+    });
+    if (closed[0] !== undefined)
+      closed[0] = {
+        ...closed[0],
+        discardedRecords: [...new Set([...(closed[0].discardedRecords ?? []), ...discarded])],
+      };
+    if (closed.length > 0 || clearTrust) await this.deps.store.putGroup(closed, clearTrust ? null : undefined);
+    for (const entry of closed) {
+      this.awaited.delete(entry.sendId);
+      this.cancel(entry.sendId);
+    }
+    // Only discard records when the durable closure also fenced them across a restart.
+    if (closed.length > 0) {
+      for (const recordId of discarded) this.noteRecord(recordId);
+      for (let at = this.seen.length - 1; at >= 0; at -= 1)
+        if (this.records.has((this.seen[at] as SendProof).recordId)) this.seen.splice(at, 1);
+    }
+    if (clearTrust) this.wordsUntrusted = null;
   }
 
   private async expire(sendId: string, n: number): Promise<void> {
-    await this.deps.serial.run(sendId, async () => {
+    await this.run(async () => {
       const entry = await this.deps.store.get(sendId);
       const last = entry === undefined ? undefined : lastAttempt(entry);
       if (entry === undefined || last?.n !== n || last.phase !== 'acked') return;
-      this.awaited.delete(sendId);
       await this.move(entry, n, 'unconfirmed', { reason: NO_PROOF });
     });
   }
 
   // ---- bookkeeping -----------------------------------------------------------------------------------------------
 
+  private run<T>(work: () => Promise<T>): Promise<T> {
+    return this.deps.serial.runExclusive(async () => {
+      if (!this.restored) {
+        const snapshot = await this.deps.store.snapshot();
+        this.wordsUntrusted = snapshot.wordsUntrusted;
+        for (const entry of snapshot.entries) {
+          for (const recordId of entry.discardedRecords ?? []) this.noteRecord(recordId);
+          for (const attempt of entry.attempts) {
+            this.sequence = Math.max(this.sequence, attempt.handedOrder ?? 0, attempt.ackedOrder ?? 0);
+            if (attempt.key !== undefined) this.note(attempt.key, entry.sendId);
+            if (attempt.phase === 'proven' && attempt.recordId !== undefined) this.noteRecord(attempt.recordId);
+          }
+        }
+        for (const proof of snapshot.proofs) this.cache(proof, true);
+        this.restored = true;
+      }
+      const before = JSON.stringify(this.seen);
+      const result = await work();
+      await this.drainProofs();
+      if (JSON.stringify(this.seen) !== before) await this.deps.store.putProofs(this.seen);
+      return result;
+    });
+  }
+
+  private noteRecord(recordId: string): void {
+    this.records.add(recordId);
+    if (this.records.size > KEYS_LIMIT) this.records.delete(this.records.values().next().value as string);
+  }
+
   private remember(entry: SendEntry, attempt: StoredAttempt): void {
     if (attempt.key !== undefined) this.note(attempt.key, entry.sendId);
-    this.awaited.set(entry.sendId, {
-      ...(attempt.key === undefined ? {} : { key: attempt.key }),
-      ...(attempt.key === undefined && attempt.channel === 'typed' && entry.text !== undefined
-        ? { typedText: entry.text.trim() }
-        : {}),
-    });
+    this.awaited.add(entry.sendId);
   }
 
   private note(key: string, sendId: string): void {
@@ -331,6 +597,10 @@ export class AttemptLedger {
     const moved = moveAttempt(entry, n, to, this.now(), move);
     if (!moved.ok) throw new Error(moved.error);
     await this.deps.store.put(moved.value);
+    if (to === 'unconfirmed') {
+      this.awaited.delete(entry.sendId);
+      this.cancel(entry.sendId);
+    }
     return moved.value;
   }
 }
