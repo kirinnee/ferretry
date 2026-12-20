@@ -5,7 +5,9 @@
  * never scrolls sideways.
  *
  *   ask-first  the default: three rows, Ask first ticked
- *   auto       Use automatically chosen: it is ticked after the write
+ *   auto       Use automatically as the daemon reads it once the account's rule is in force (W1-12): ticked. Turning it on
+ *              is stage -> one passkey -> commit, which needs the shell's prompt and is proved in the unit panel test
+ *   paused     the account's rule is paused (W1-12): the row reads Ask first and one line says why
  *   refused    a refused write (a cancelled passkey): the old row stays ticked and one fixed sentence says so
  *
  * Set `FY_ACCOUNT_SWITCH_SHOTS_DIR` to keep `<look>-<viewport>-<scheme>-<state>.png` (they are not committed).
@@ -85,7 +87,7 @@ for (const look of LOOKS)
   for (const viewport of VIEWPORTS)
     for (const scheme of ['light', 'dark'] as const)
       describe(`the account switch: ${look.name} ${viewport.name} ${scheme}`, () => {
-        for (const state of ['ask-first', 'auto', 'refused'] as const)
+        for (const state of ['ask-first', 'auto', 'paused', 'refused'] as const)
           it(state, async () => {
             const context = await browser.newContext({
               viewport: { width: viewport.width, height: viewport.height },
@@ -101,7 +103,8 @@ for (const look of LOOKS)
                 new URL(route.request().url()).origin === origin ? await route.continue() : await route.abort(),
               );
               const page = await context.newPage();
-              await page.goto(`${origin}/?theme=${look.palette}-${scheme}${state === 'refused' ? '&refuse=1' : ''}`);
+              const query = { refused: '&refuse=1', auto: '&start=auto', paused: '&paused=1' }[state as string] ?? '';
+              await page.goto(`${origin}/?theme=${look.palette}-${scheme}${query}`);
               await page.evaluate(
                 ({ style, highest, tokens }) => {
                   document.documentElement.setAttribute('data-style', style);
@@ -115,12 +118,17 @@ for (const look of LOOKS)
               await page.evaluate(async () => await document.fonts.ready);
               expect(await page.locator('[data-choice]').count()).toBe(3);
               const rowOf = (id: 'auto' | 'ask-first' | 'never') => page.locator(`[data-choice="${id}"]`);
-              expect(await rowOf('ask-first').locator('input').isChecked()).toBe(true);
-              if (state !== 'ask-first') {
-                await rowOf(state === 'auto' ? 'auto' : 'never').click();
+              expect(
+                await rowOf(state === 'auto' ? 'auto' : 'ask-first')
+                  .locator('input')
+                  .isChecked(),
+              ).toBe(true);
+              if (state === 'refused') {
+                await rowOf('never').click();
                 await page.waitForTimeout(150);
               }
-              if (state === 'auto') expect(await rowOf('auto').locator('input').isChecked()).toBe(true);
+              if (state === 'paused')
+                expect(await page.locator('[data-accounts-switch-paused]').textContent()).toContain('Paused');
               if (state === 'refused') {
                 expect(await page.locator('[data-accounts-switch-failure]').textContent()).toBe(
                   'Could not change that. Nothing changed.',

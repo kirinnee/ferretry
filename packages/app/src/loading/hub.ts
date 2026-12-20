@@ -66,22 +66,27 @@ export class LoadingHub {
       resolve: (list: VerifiedPluginList) => resolveList(list, { ...this.options.resolver, fetchHalf: ports.readHalf }),
       running: ports.running,
     });
-    const stopLoader = loader.subscribe(() => this.#changed());
+    const wall = new DaemonWall(
+      daemon,
+      ports.port,
+      id => {
+        const plugin = loader.snapshot.plugins.find(candidate => candidate.entry.id === id);
+        return plugin?.resolution.kind === 'fetched' ? ports.compiled?.(plugin.entry) : undefined;
+      },
+      id => {
+        const resolution = loader.snapshot.plugins.find(candidate => candidate.entry.id === id)?.resolution;
+        return resolution?.kind === 'update-app' ? resolution.why : undefined;
+      },
+    );
+    // A list that moved on ends what its old frames were admitted for, at once, not when React gets to unmount them.
+    const stopLoader = loader.subscribe(() => {
+      wall.revalidate();
+      this.#changed();
+    });
     const stopEvent = ports.onListChanged(() => void loader.refresh());
     this.#attached.set(daemon, {
       loader,
-      wall: new DaemonWall(
-        daemon,
-        ports.port,
-        id => {
-          const plugin = loader.snapshot.plugins.find(candidate => candidate.entry.id === id);
-          return plugin?.resolution.kind === 'fetched' ? ports.compiled?.(plugin.entry) : undefined;
-        },
-        id => {
-          const resolution = loader.snapshot.plugins.find(candidate => candidate.entry.id === id)?.resolution;
-          return resolution?.kind === 'update-app' ? resolution.why : undefined;
-        },
-      ),
+      wall,
       stop: () => {
         stopLoader();
         stopEvent();

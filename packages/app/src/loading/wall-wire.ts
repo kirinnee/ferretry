@@ -34,6 +34,11 @@ export type Described = z.infer<typeof DescribedSchema>;
 
 /** The largest frame a plugin's socket carries either way. */
 const MAX_SOCKET_FRAME = 1024 * 1024;
+/** The most keys one request or socket map may carry; `wall.ts` also bounds their total bytes. */
+const MAX_MAP_KEYS = 32;
+const StringMap = z
+  .record(z.string().max(128), z.string().max(2048))
+  .refine(map => Object.keys(map).length <= MAX_MAP_KEYS, 'Too many entries.');
 const SocketFrameSchema = z.union([
   z.string().max(MAX_SOCKET_FRAME),
   z.instanceof(Uint8Array).refine(bytes => bytes.byteLength <= MAX_SOCKET_FRAME),
@@ -52,11 +57,12 @@ export const FromFrameSchema = z.discriminatedUnion('kind', [
     method: z.string().min(1).max(16),
     path: z.string().max(512),
     route: z.string().max(512).optional(),
-    params: z.record(z.string().max(128), z.string().max(2048)).optional(),
+    params: StringMap.optional(),
     conditional: z.strictObject({ ifNoneMatch: z.string().max(2048).optional() }).optional(),
     query: z.unknown().optional(),
     body: z.unknown().optional(),
-    headers: z.record(z.string().max(128), z.string().max(2048)).optional(),
+    headers: StringMap.optional(),
+    // Accepted and ignored: a frame cannot say a read is a person's press. The signed shell decides that.
     quiet: z.boolean().optional(),
   }),
   z.strictObject({ kind: z.literal('listen'), event: z.string().max(128) }),
@@ -68,8 +74,8 @@ export const FromFrameSchema = z.discriminatedUnion('kind', [
     kind: z.literal('socket-open'),
     id: z.number().int().nonnegative(),
     key: z.string().max(512),
-    params: z.record(z.string().max(128), z.string().max(2048)),
-    query: z.record(z.string().max(128), z.string().max(2048)).optional(),
+    params: StringMap,
+    query: StringMap.optional(),
   }),
   z.strictObject({ kind: z.literal('socket-send'), id: z.number().int().nonnegative(), frame: SocketFrameSchema }),
   z.strictObject({

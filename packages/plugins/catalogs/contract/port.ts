@@ -6,9 +6,12 @@ import { defineEvent, definePort } from '@ferretry/kernel/contract';
 import type { LiveWindowView } from '@ferretry/std/live-window';
 import { z } from 'zod';
 import { type CatalogInstallSummary, CatalogMemberIdSchema, SharedCatalogIdSchema } from './wire.ts';
+import type { CatalogApprovedPart } from './items/parts.ts';
 
 export interface CatalogsApi {
   installs(): Promise<readonly CatalogInstallSummary[]>;
+  /** Read at each use: only fully committed installs, with removal/replacement reflected immediately. */
+  approvedParts(kind: string): Promise<readonly CatalogApprovedPart[]>;
 }
 
 export const CatalogsPort = definePort<CatalogsApi>('catalogs');

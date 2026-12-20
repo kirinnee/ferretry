@@ -23,9 +23,7 @@ const GlossarySchema = z.union([z.array(WordSchema), z.object({ words: z.array(W
 
 /** The words compiled into this fy: every code plugin's manifest. A data plugin's words come only from the daemon. */
 export function compiledWords(registry: CommandRegistry): readonly OwnedWord[] {
-  return registry.plugins.flatMap(plugin =>
-    (plugin.manifest.words ?? []).map(word => ({ ...word, plugin: plugin.id })),
-  );
+  return registry.plugins.flatMap(plugin => (plugin.facts.words ?? []).map(word => ({ ...word, plugin: plugin.id })));
 }
 
 /** Entries whose word, or a word it replaced, is `query`; every entry when there is no query. */

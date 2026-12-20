@@ -23,13 +23,41 @@ export class CompiledClient {
   readonly #stops = new Set<() => void>();
 
   /** `why`: the app's own sentence for a refusal that has a named cause (an app that must be updated), else the generic one. */
+  /** The revision this client was admitted under, or `undefined` when it was admitted for nothing (it then refuses everything). */
+  readonly #admitted: string | undefined;
+
   constructor(
     private readonly lookup: () => CompiledAccess | undefined,
     private readonly why: () => string | undefined = () => undefined,
-  ) {}
+  ) {
+    const first = lookup();
+    this.#admitted = first === undefined ? undefined : (first.revision ?? '');
+  }
+
+  /** The authority in force NOW, only while it is still the revision this client was admitted under. */
+  #current(): CompiledAccess | undefined {
+    if (this.#closed || this.#admitted === undefined) return undefined;
+    const known = this.lookup();
+    return known !== undefined && (known.revision ?? '') === this.#admitted ? known : undefined;
+  }
+
+  /** Whether this client may still act: not closed, and the signed list still names the revision it was admitted under. */
+  admitted(): boolean {
+    return this.#current() !== undefined;
+  }
+
+  /** Whether this client was admitted for any revision at all (a frame loaded without compiled authority never gets it later). */
+  wasAdmitted(): boolean {
+    return this.#admitted !== undefined;
+  }
+
+  /** The app's own sentence for why it may not (an app that must be updated), when it has one. */
+  reason(): string | undefined {
+    return this.why();
+  }
 
   #access(): CompiledAccess {
-    const known = this.#closed ? undefined : this.lookup();
+    const known = this.#current();
     if (known === undefined) throw refused(this.why());
     return known;
   }
@@ -57,7 +85,7 @@ export class CompiledClient {
     const event = access.events.get(name);
     if (event === undefined) throw refused();
     const stop = access.client.subscribe(event, payload => {
-      if (!this.#closed && this.lookup()?.events.has(name) === true) listener(payload);
+      if (this.#current()?.events.has(name) === true) listener(payload);
     });
     const cancel = (): void => {
       if (this.#stops.delete(cancel)) stop();
@@ -91,7 +119,7 @@ export class CompiledClient {
         },
         onFrame: frame => {
           if (ended || this.#closed) return;
-          if (this.lookup()?.sockets.has(key) !== true) {
+          if (this.#current()?.sockets.has(key) !== true) {
             cancel();
             return;
           }
@@ -112,7 +140,7 @@ export class CompiledClient {
     return {
       send: frame => {
         if (ended || this.#closed) return;
-        if (this.lookup()?.sockets.has(key) !== true) {
+        if (this.#current()?.sockets.has(key) !== true) {
           cancel();
           return;
         }
@@ -140,7 +168,7 @@ export class CompiledClient {
     }
     listener(feed.isLive());
     const stop = feed.subscribeLive(live => {
-      if (!this.#closed && this.lookup() !== undefined) listener(live);
+      if (this.#current() !== undefined) listener(live);
     });
     const cancel = (): void => {
       if (this.#stops.delete(cancel)) stop();
