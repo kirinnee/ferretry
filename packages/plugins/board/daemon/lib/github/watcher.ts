@@ -34,8 +34,10 @@ import {
   BoardIndex,
   effectiveAssignee,
   type LaneSets,
+  type PrBatch,
   type PrObservation,
   type PrUpdate,
+  type PrUpdateOutcome,
 } from '../board/index.ts';
 import { mayBeBuiltByMerge } from '../work/github-moves.ts';
 import type { FerretTranscriptTail } from '../board/transcript-events.ts';
@@ -130,6 +132,15 @@ export const ghSignedOutWarning = (detail: string): string =>
 
 const NO_CANDIDATES: TaskCandidates = { branches: [], createdUrls: [] };
 
+/** One task's update this tick decided to write. */
+interface Change {
+  readonly task: Task;
+  readonly update: PrUpdate;
+}
+
+/** A task and what its write answered, for the nudges sent once the batch has ended. */
+type Sent = readonly [Task, PrUpdateOutcome];
+
 /** What a task's ferret's folder and transcript showed: the branch checked out, the `gh pr create` URLs. */
 interface FerretWork {
   readonly branch: { readonly repo: string; readonly branch: string } | null;
@@ -222,30 +233,27 @@ export class GitHubWatcher {
     const budget = { compares: MAX_COMPARES_PER_TICK };
     const written: string[] = [];
     const index = new BoardIndex(tasks, '');
-    // ORDER keeps the speed from costing a rule. With a board that settles, every changed task is written CACHE-ONLY (what GitHub
-    // said; no stage move, no build check: that check reads the STORED clash waits), the queue is settled ONCE (each settle reads
-    // the whole open board), and only after a settle that SUCCEEDED are the tasks that may build asked, on the LIVE rows re-read
-    // now (a write between the snapshot and here is seen). A settle that failed runs no build check this tick and is owed.
-    const batch = this.ports.board.settle !== undefined;
-    const updates = new Map<Task['id'], PrUpdate>();
-    const wrote = new Set<string>();
-    let deferred = false;
+    // WHAT to write is decided first, with every GitHub read behind it; the writes then run as ONE critical section (`board.batch`).
+    const changes: Change[] = [];
     for (const task of watched) {
       if (this.stopped) break;
       const update = await this.updateFor(task, candidates.get(task.id) ?? NO_CANDIDATES, answers, claimed, budget);
-      if (!this.wouldChange(task, update, index, laneSets)) continue;
-      deferred ||= batch;
-      updates.set(task.id, update);
-      if (await this.record(task, update, batch)) wrote.add(task.id);
+      if (this.wouldChange(task, update, index, laneSets)) changes.push({ task, update });
     }
-    if (batch && !this.stopped && (deferred || this.owed) && (await this.settle()) && updates.size > 0) {
-      for (const live of (await this.ports.board.snapshot('open')).cards) {
-        const update = updates.get(live.id);
+    const wrote = new Set<string>();
+    const board = this.ports.board;
+    if (board.batch === undefined) {
+      // A board that cannot batch settles every write itself (a build check there reads the queue that write just settled).
+      for (const { task, update } of changes) {
         if (this.stopped) break;
-        if (update === undefined || !mayBeBuiltByMerge(live) || this.declined.get(live.id) === taskRevision(live))
-          continue;
-        if (await this.record(live, update, false, true)) wrote.add(live.id);
+        const outcome = await this.write(task, seen => board.recordPullRequests(task.id, update, seen));
+        if (outcome === undefined) continue;
+        await this.nudge(task, outcome);
+        if (outcome.task !== null) wrote.add(task.id);
       }
+    } else if (!this.stopped && (changes.length > 0 || this.owed)) {
+      for (const [task, outcome] of await board.batch(batch => this.batched(batch, changes, wrote)))
+        await this.nudge(task, outcome);
     }
     written.push(...wrote);
     const refiled = this.stopped ? [] : await this.ports.unfiled.run(projects);
@@ -596,10 +604,48 @@ export class GitHubWatcher {
     return dry.task !== null || (mayBeBuiltByMerge(task) && this.declined.get(task.id) !== taskRevision(task));
   }
 
+  /**
+   * One tick's writes, inside the board's dependency section (nothing else queue-dependent runs between them, and nothing here waits on
+   * anything outside the board: the nudges are sent after). ORDER keeps the speed from costing a rule. Every changed task is written
+   * CACHE-ONLY (what GitHub said; no stage move, no build check: that check reads the STORED clash waits). The queue is settled once,
+   * and only when a write changed what it judges (or a settle is owed): a tick that moved nothing there reads the board no more. Only
+   * after a settle that SUCCEEDED are the tasks that may build asked, on the live row each cache write answered, and a build that moves
+   * the queue settles it before the next one is asked. A settle that failed runs no build check this tick and is owed.
+   */
+  private async batched(batch: PrBatch, changes: readonly Change[], wrote: Set<string>): Promise<readonly Sent[]> {
+    const sent: Sent[] = [];
+    const builds: { readonly live: Task; readonly update: PrUpdate }[] = [];
+    let queueChanged = this.owed;
+    for (const { task, update } of changes) {
+      if (this.stopped) break;
+      const outcome = await this.write(task, seen => batch.recordPullRequests(task.id, update, seen, true));
+      if (outcome === undefined) continue;
+      sent.push([task, outcome]);
+      if (outcome.task !== null) wrote.add(task.id);
+      queueChanged ||= outcome.queueMoved === true;
+      builds.push({ live: outcome.task ?? task, update });
+    }
+    this.owed = queueChanged;
+    if (queueChanged && (this.stopped || !(await this.settle(batch)))) return sent;
+    for (const { live, update } of builds) {
+      if (this.stopped) break;
+      if (!mayBeBuiltByMerge(live) || this.declined.get(live.id) === taskRevision(live)) continue;
+      // `unnamed`: a cache write changes no history, so it keeps the revision, and the same edge name would be answered from the cache
+      // write's stored answer; the build is state-based (stage work, merged, green, no wait) and idempotent.
+      const outcome = await this.write(live, () => batch.recordPullRequests(live.id, update, undefined, false));
+      if (outcome === undefined) continue;
+      sent.push([live, outcome]);
+      if (outcome.task !== null) wrote.add(live.id);
+      this.owed = outcome.queueMoved === true;
+      if (this.owed && !(await this.settle(batch))) break;
+    }
+    return sent;
+  }
+
   /** The one settle of the clash queue a tick's writes left to it; a failure is reported once and is owed: the next tick settles again, writes or none. */
-  private async settle(): Promise<boolean> {
+  private async settle(batch: PrBatch): Promise<boolean> {
     try {
-      await this.ports.board.settle?.();
+      await batch.settle();
       this.owed = false;
       this.warned.delete('settle');
       return true;
@@ -610,28 +656,32 @@ export class GitHubWatcher {
     }
   }
 
-  /** Writes one task's update and queues its nudges. `true` when the task was written. */
-  private async record(task: Task, update: PrUpdate, deferSettle: boolean, unnamed = false): Promise<boolean> {
+  /** Writes one task's update through `send` (given the revision that names it, or none); `undefined` when it failed (said once). */
+  private async write(
+    task: Task,
+    send: (seen: number | undefined) => Promise<PrUpdateOutcome>,
+  ): Promise<PrUpdateOutcome | undefined> {
     try {
-      // `unnamed`: the build write after the settle. A cache write changes no history, so it keeps the revision, and the same edge name
-      // would be answered from the cache write's stored answer; the build is state-based (stage work, merged, green, no wait) and idempotent.
-      const seen = unnamed ? undefined : taskRevision(task);
-      const outcome = await this.ports.board.recordPullRequests(task.id, update, seen, deferSettle);
+      const outcome = await send(taskRevision(task));
       this.warned.delete(`card:${task.id}`);
       if (outcome.declinedBuild === true && outcome.task === null) this.declined.set(task.id, taskRevision(task));
-      for (const nudge of outcome.nudges) {
-        await this.ports.nudges
-          .send(task, nudge.message, nudge.reason)
-          .catch((error: unknown) =>
-            this.ports.diagnostics.warn(
-              `GitHub watcher: could not nudge anyone about ${formatTaskRef(task)}: ${detail(error)}`,
-            ),
-          );
-      }
-      return outcome.task !== null;
+      return outcome;
     } catch (error) {
       this.warnOnce(`card:${task.id}`, `GitHub watcher: could not update ${formatTaskRef(task)}: ${detail(error)}`);
-      return false;
+      return undefined;
+    }
+  }
+
+  /** Queues the nudges a write asked for. */
+  private async nudge(task: Task, outcome: PrUpdateOutcome): Promise<void> {
+    for (const nudge of outcome.nudges) {
+      await this.ports.nudges
+        .send(task, nudge.message, nudge.reason)
+        .catch((error: unknown) =>
+          this.ports.diagnostics.warn(
+            `GitHub watcher: could not nudge anyone about ${formatTaskRef(task)}: ${detail(error)}`,
+          ),
+        );
     }
   }
 

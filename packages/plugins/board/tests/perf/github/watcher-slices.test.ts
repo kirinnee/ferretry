@@ -61,12 +61,22 @@ describe('GitHubWatcher: one tick on a very large board', () => {
     const service = new BoardService(world({ store: store as never, lanes: boardLanes }));
     const board: GitHubWatcherPorts['board'] = {
       snapshot: async () => await service.snapshot(),
-      settle: async () => await service.settleAfterWrite(),
       act: async (...parameters) => await service.act(...parameters),
       recordPullRequests: async (...parameters) => {
         await afterIo();
         return await service.recordPullRequests(...parameters);
       },
+      batch: async work =>
+        await service.githubBatch(
+          async batch =>
+            await work({
+              recordPullRequests: async (...parameters) => {
+                await afterIo();
+                return await batch.recordPullRequests(...parameters);
+              },
+              settle: batch.settle,
+            }),
+        ),
     };
     // One repository answers for the PRs the query names, each now open (so every task moves), as one `gh` call would: a query
     // names at most MAX_PRS_PER_QUERY of them (GitHub caps a query), the rest wait for the repository's next poll.

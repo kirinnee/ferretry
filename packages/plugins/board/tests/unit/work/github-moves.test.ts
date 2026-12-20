@@ -537,7 +537,9 @@ describe('the watcher write', () => {
     const world = workWorld([open()]);
 
     // Act
-    const deferred = await world.board.recordPullRequests('F1' as TaskId, update('passing'), undefined, true);
+    const deferred = await world.board.githubBatch(
+      async batch => await batch.recordPullRequests('F1' as TaskId, update('passing'), undefined, true),
+    );
     const cached = world.store.cards.get('F1' as TaskId);
     const built = await world.board.recordPullRequests('F1' as TaskId, update('passing'));
 

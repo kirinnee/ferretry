@@ -1,6 +1,6 @@
 import { afterEach, describe, it } from 'bun:test';
 import should from 'should';
-import { BoardService } from '../../../daemon/lib/board/index.ts';
+import { BoardService, type PrBatch } from '../../../daemon/lib/board/index.ts';
 import {
   GitHubWatcher,
   MAX_PRS_PER_QUERY,
@@ -112,7 +112,17 @@ describe('the watcher tick on a 3,600-card board', () => {
         await yieldToLoop();
         return await service.recordPullRequests(...args);
       },
-      settle: async () => await service.settleAfterWrite(),
+      batch: async <T>(work: (batch: PrBatch) => Promise<T>): Promise<T> =>
+        await service.githubBatch(
+          async batch =>
+            await work({
+              recordPullRequests: async (...args) => {
+                await yieldToLoop();
+                return await batch.recordPullRequests(...args);
+              },
+              settle: batch.settle,
+            }),
+        ),
       act: async (...args: Parameters<BoardService['act']>) => await service.act(...args),
     };
     const gh = {
