@@ -391,9 +391,9 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
                 lost.why === 'source-unreadable' || held?.identity !== identity || held?.discarding !== true
                   ? [{ reason: lost.why === 'source-unreadable' ? 'source-rotated' : 'too-large' }]
                   : [],
-              // Discarded bytes may have changed the harness's turn context. The explicit gap replaces it;
+              // Missing bytes or an unreadable source invalidate the harness's turn context. The explicit gap replaces it;
               // a fresh translator cursor avoids reporting the same omission again on the next complete line.
-              cursor: lost.why === 'line-too-large' ? '' : (held?.cursor ?? ''),
+              cursor: '',
               consumed: lost.why === 'source-unreadable' ? 0 : lost.bytes,
             }
           : deps.translator.translate({ ...input, cursor });
