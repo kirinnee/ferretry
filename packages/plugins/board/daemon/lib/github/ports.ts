@@ -66,4 +66,6 @@ export interface WatcherClock {
   now(): string;
   /** A number in [0, 1), for jitter. */
   random(): number;
+  /** Gives the event loop a turn (the host's zero-length wait). Absent: the watcher's long synchronous stretches are not cut. */
+  yieldToLoop?(): Promise<void>;
 }

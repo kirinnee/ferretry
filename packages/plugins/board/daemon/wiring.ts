@@ -611,7 +611,7 @@ export const assemble = (needs: BoardWiringNeeds): BoardWorld => {
       transcripts: messages,
       version: needs.version,
     },
-    clock: { now: clock.now, random },
+    clock: { now: clock.now, random, yieldToLoop: async () => await kernel.clock.sleep(milliseconds(0)) },
     diagnostics,
   });
 

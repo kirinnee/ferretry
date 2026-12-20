@@ -99,7 +99,7 @@ describe('GitHubWatcher: one tick on a very large board', () => {
       projects,
       transcripts: { tail: async () => ({ kind: 'unresolved' }) },
       nudges: { send: async () => undefined },
-      clock: { now, random: () => 0.5 },
+      clock: { now, random: () => 0.5, yieldToLoop: afterIo },
       diagnostics,
       unfiled: new UnfiledRefiler({
         board,

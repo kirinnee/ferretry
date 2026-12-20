@@ -145,7 +145,7 @@ describe('the watcher tick on a 3,600-card board', () => {
       projects,
       transcripts: { tail: async () => ({ kind: 'unresolved' }) },
       nudges: { send: async () => undefined },
-      clock: { now, random: () => 0.5 },
+      clock: { now, random: () => 0.5, yieldToLoop },
       diagnostics,
       unfiled: new UnfiledRefiler({
         board: board as never,

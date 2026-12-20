@@ -118,6 +118,8 @@ interface RigOptions {
   readonly failingNudges?: boolean;
   readonly board?: (service: BoardService) => GitHubWatcherPorts['board'];
   readonly lanes?: FakeLanes;
+  /** The host's turn for the event loop, when it lends one. */
+  readonly yieldToLoop?: () => Promise<void>;
   /** The board each session's folder names, for the Unfiled refile; absent is none. */
   readonly sessionBoards?: Readonly<Record<string, string>>;
   /** The archived boards (a name for an archived project's board, else `undefined`): the watcher leaves their tasks out of the watch. */
@@ -186,7 +188,11 @@ const rig = (options: RigOptions): Rig => {
         nudges.push({ ferret: task.assignee ?? task.owner, reason, message });
       },
     },
-    clock: { now, random: () => 0.5 },
+    clock: {
+      now,
+      random: () => 0.5,
+      ...(options.yieldToLoop === undefined ? {} : { yieldToLoop: options.yieldToLoop }),
+    },
     diagnostics,
     unfiled: new UnfiledRefiler({
       board,
@@ -1368,6 +1374,24 @@ describe('GitHubWatcher: the clash queue is settled once a tick, not once a task
     should(report.written).have.length(numbers.length);
     should(calls.deferred).deepEqual(numbers.map(() => true));
     should(calls.settles).equal(1);
+  });
+
+  it('should hand the event loop a turn every few changed tasks while it decides, and run without a host that lends one', async () => {
+    const many = Array.from({ length: MAX_PRS_PER_QUERY }, (_, at) => 1000 + at);
+    const everything = repoAnswer({ prs: Object.fromEntries(many.map(number => [number, prNode(number)])) });
+    const tasks = (): Task[] => many.map(number => withLinks([link(number)], { id: `F${number}` }));
+    let turns = 0;
+    const lent = rig({
+      cards: tasks(),
+      gh: new FakeGh(everything),
+      yieldToLoop: async () => {
+        turns += 1;
+      },
+    });
+    should((await lent.watcher.tick()).written).have.length(many.length);
+    should(turns).equal(1);
+    const bare = rig({ cards: tasks(), gh: new FakeGh(everything) });
+    should((await bare.watcher.tick()).written).have.length(many.length);
   });
 
   it('should not settle a tick that wrote nothing', async () => {

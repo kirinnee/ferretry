@@ -132,6 +132,9 @@ export const ghSignedOutWarning = (detail: string): string =>
 
 const NO_CANDIDATES: TaskCandidates = { branches: [], createdUrls: [] };
 
+/** How many changed tasks the watcher decides before it hands the event loop a turn (each is a fraction of a millisecond of work). */
+const CHANGES_PER_SLICE = 32;
+
 /** One task's update this tick decided to write. */
 interface Change {
   readonly task: Task;
@@ -238,7 +241,10 @@ export class GitHubWatcher {
     for (const task of watched) {
       if (this.stopped) break;
       const update = await this.updateFor(task, candidates.get(task.id) ?? NO_CANDIDATES, answers, claimed, budget);
-      if (this.wouldChange(task, update, index, laneSets)) changes.push({ task, update });
+      if (!this.wouldChange(task, update, index, laneSets)) continue;
+      changes.push({ task, update });
+      // The deciding no longer waits on a write between tasks, so the event loop is handed a turn every few: a slice stays short.
+      if (changes.length % CHANGES_PER_SLICE === 0) await this.ports.clock.yieldToLoop?.();
     }
     const wrote = new Set<string>();
     const board = this.ports.board;
