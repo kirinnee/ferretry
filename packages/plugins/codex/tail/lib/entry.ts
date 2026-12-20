@@ -90,10 +90,36 @@ function textOf(content: unknown, types: readonly string[]): string | undefined 
 const outputText = (output: unknown): string | undefined =>
   typeof output === 'string' ? asString(output) : textOf(output, ['input_text', 'output_text', 'text']);
 
+/** The words of a Codex error: its `message` or `text`, or the nested `error`'s; `undefined` when there are none. */
+function errorWords(payload: Json): string | undefined {
+  const nested = asObject(payload.error);
+  const words = [payload.message, payload.text, nested?.message, nested?.error].find(
+    (value): value is string => typeof value === 'string' && value !== '',
+  );
+  return words;
+}
+
+/** A harness error as a record of its own (a retry, a refused request): it says nothing of the turn. */
+function errorLine(payload: Json, frame: Frame): Interpreted | undefined {
+  const text = errorWords(payload);
+  if (text === undefined) return undefined;
+  return {
+    records: [{ recordId: positional(frame), kind: 'error', text, ...stamp(frame.at) }],
+    proofs: [],
+    ...stamp(frame.at),
+    context: frame.context,
+  };
+}
+
 /** The turn lifecycle: a boundary is a `turn` record and the one thing that says a turn began or ended. */
 function boundary(label: 'start' | 'end' | 'aborted', frame: Frame): Interpreted {
   const named = usableTurnId(frame.payload.turn_id);
   const turnId = label === 'start' ? named : (named ?? frame.context.turn);
+  // A turn that ENDED ON A FAILURE says so on its boundary: an abort that gives its reason, or a completion that carries an `error` (the provider refused the turn: the login is out of quota).
+  const failure =
+    label === 'aborted' || (label === 'end' && asObject(frame.payload.error) !== undefined)
+      ? errorWords(frame.payload)
+      : undefined;
   const record: UnifiedRecord = {
     recordId: turnId === undefined ? positional(frame) : `${turnId}:${label}`,
     kind: 'turn',
@@ -101,8 +127,20 @@ function boundary(label: 'start' | 'end' | 'aborted', frame: Frame): Interpreted
     ...(turnId === undefined ? {} : { turnId }),
     ...stamp(frame.at),
   };
+  const failed: UnifiedRecord[] =
+    failure === undefined
+      ? []
+      : [
+          {
+            recordId: turnId === undefined ? `${positional(frame)}:error` : `${turnId}:error`,
+            kind: 'error',
+            text: failure,
+            ...(turnId === undefined ? {} : { turnId }),
+            ...stamp(frame.at),
+          },
+        ];
   return {
-    records: [record],
+    records: [record, ...failed],
     proofs: [],
     turn: {
       state: label === 'start' ? 'working' : 'idle',
@@ -292,6 +330,7 @@ function eventMessage(kind: string | undefined, frame: Frame): Interpreted | und
   // Older Codex writes its thinking as an event as well as an item: work, never a record.
   if (kind === 'agent_reasoning') return working(frame, []);
   if (kind === 'token_count') return tokenCount(frame);
+  if (kind === 'error' || kind === 'stream_error') return errorLine(frame.payload, frame);
   return undefined;
 }
 
@@ -311,6 +350,7 @@ export function interpretLine(
   const frame: Frame = { payload, at: asInstant(record.timestamp), offset, context, source };
 
   if (type === 'event_msg') return eventMessage(kind, frame);
+  if (type === 'error') return errorLine(record, frame);
   if (type === 'response_item') return responseItem(kind, frame);
 
   if (type === 'turn_context') {

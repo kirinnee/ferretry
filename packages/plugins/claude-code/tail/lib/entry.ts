@@ -180,6 +180,13 @@ function assistantRecords(record: Json, base: string, at: Instant | undefined): 
   return parts.map((part, index) => ({ recordId: idOf(index), ...part, ...(at === undefined ? {} : { at }) }));
 }
 
+/** The words of an error line: a plain string, or an object's `message` (or `error`); `undefined` when there are none. */
+function errorWords(value: unknown): string | undefined {
+  const words =
+    typeof value === 'string' ? value : (asString(asObject(value)?.message) ?? asString(asObject(value)?.error));
+  return words === undefined || words === '' ? undefined : words;
+}
+
 function usageOf(record: Json, at: Instant | undefined): UsageValue | undefined {
   const usage = asObject(asObject(record.message)?.usage);
   const input = asCount(usage?.input_tokens);
@@ -256,6 +263,16 @@ export function interpretLine(record: Json, offset: number): Interpreted | undef
       records: [{ recordId: base, kind: 'turn', text: 'compaction', ...(at === undefined ? {} : { at }) }],
       proofs: [],
       ...(manual ? { turn: { state: 'idle' as const, ...(at === undefined ? {} : { at }) } } : {}),
+      ...(at === undefined ? {} : { at }),
+    };
+  }
+  if (type === 'system' && (record.subtype === 'error' || record.subtype === 'api_error')) {
+    // The harness's own failure (a rate limit, an API error): its words, keyed by the line, and nothing about the turn.
+    const text = errorWords(record.error ?? record.message ?? record.content);
+    if (text === undefined) return undefined;
+    return {
+      records: [{ recordId: base, kind: 'error', text, ...(at === undefined ? {} : { at }) }],
+      proofs: [],
       ...(at === undefined ? {} : { at }),
     };
   }

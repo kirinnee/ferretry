@@ -135,9 +135,10 @@ describe('Codex rollout: what a turn becomes', () => {
       expect<unknown>(out.registers[0]).toMatchObject({ value: { state: 'idle', turnId: turnB(version) } });
     });
 
-    it(`a failed turn (Codex ${version}) ends the turn and adds no error record`, () => {
+    it(`a failed turn (Codex ${version}) ends the turn and says why, as an error record`, () => {
       const out = read(fixtureBytes(version, 'failed-turn'));
-      expect<unknown>(kinds(out)).toEqual(['turn', 'user', 'turn']);
+      expect<unknown>(kinds(out)).toEqual(['turn', 'user', 'turn', 'error']);
+      expect<unknown>(out.records.at(-1)?.text).toBe('Demo provider refused the turn.');
       expect<unknown>(turnOf(out)).toBe('idle');
     });
   }
