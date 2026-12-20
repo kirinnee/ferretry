@@ -126,7 +126,9 @@ export interface PullsApi {
    * tagged {@link CiRunsRead}: status, start, end, queued and running time (a running check's time ends at the answer).
    * Read live through the one GitHub client (ETag reads, one rate budget): no new poller, no stored history, so a
    * "usual time" is NOT in it. A head that cannot be named, a project, repository or account it cannot resolve, a paused
-   * budget and a read that did not answer are `unknown`, never an empty `read`. Never throws.
+   * budget, a read that did not answer and one that answered LESS than the whole (a list without its total, an entry that does
+   * not parse, a page or a limit that cut it) are `unknown`, never a shorter `read`; a complete, empty list is an empty
+   * `read`. `read`/`checks`/`runMs` and `unknown`/`why` are the names Warden builds on. Never throws.
    */
   ciRuns(
     project: string,

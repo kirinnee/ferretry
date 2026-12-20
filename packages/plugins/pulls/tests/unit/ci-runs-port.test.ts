@@ -305,7 +305,7 @@ describe('newestPerCheck', () => {
     ]);
   });
 
-  test('a job keeps its page; the answer is cut at the bound, last names first', () => {
+  test('a job keeps its page; the fold keeps every name (the port, not the fold, says what a count past the bound means)', () => {
     const one = newestPerCheck(
       [
         run(1, {
@@ -322,7 +322,7 @@ describe('newestPerCheck', () => {
       ),
       NOW_MS,
     );
-    expect(many.length).toBe(MAX_CI_CHECKS);
+    expect(many.length).toBe(MAX_CI_CHECKS + 8);
     expect(many[0]?.name).toBe('check-0000');
   });
 });

@@ -1,6 +1,7 @@
 import type { ProjectsApi } from '@ferretry/plugin-projects/contract';
 import {
   isUsableBranch,
+  MAX_CI_CHECKS,
   newestPerCheck,
   PULLS_CODES,
   type CiRunsRead,
@@ -9,7 +10,7 @@ import {
 } from '../../../contract/index.ts';
 import type { GithubClient, ReadFailure } from '../../adapters/github/client.ts';
 import { resolveRepo } from '../detail/resolve.ts';
-import { CiReader } from './reader.ts';
+import { CiReader, isIncomplete } from './reader.ts';
 
 export interface CiRunsPortDeps {
   readonly github: Pick<GithubClient, 'get'>;
@@ -23,11 +24,13 @@ const unknown = (why: string): CiRunsRead => ({ kind: 'unknown', why });
 /** A failed read as one sentence: a pause says so (the budget is shared), anything else says GitHub did not answer. */
 const failed = (what: string, failure: ReadFailure): CiRunsRead =>
   unknown(
-    failure.code === PULLS_CODES.paused
-      ? 'polling is paused to stay inside GitHub’s limit'
-      : failure.code === PULLS_CODES.notFound
-        ? `GitHub has no ${what}`
-        : `GitHub did not answer the ${what} read`,
+    isIncomplete(failure)
+      ? `the ${what} was not read whole: ${failure.message}`
+      : failure.code === PULLS_CODES.paused
+        ? 'polling is paused to stay inside GitHub’s limit'
+        : failure.code === PULLS_CODES.notFound
+          ? `GitHub has no ${what}`
+          : `GitHub did not answer the ${what} read`,
   );
 
 /** What the target names, or a sentence when it names nothing usable. */
@@ -41,13 +44,14 @@ function aim(target: CiRunsTarget): { pr: number } | { branch: string } | { sha:
 }
 
 /**
- * Warden's CI-wait read for another plugin: the newest run of every check on a head, with its times. It reads through the
- * same {@link CiReader} as the runs route (the head, the commit's runs and their jobs), so it asks GitHub nothing new and
- * starts no poller. Never throws: a target, project, repository or account that cannot be resolved, and a read that did
- * not answer, are `unknown`.
+ * Warden's CI-wait read for another plugin: the newest run of every check on a head, with its times (the contract's names are
+ * `read`/`checks`/`runMs` and `unknown`/`why`). It reads through the same {@link CiReader} as the runs route (the head, the
+ * commit's runs and their jobs), in its COMPLETE mode, so it asks GitHub no new kind of call and starts no poller. Never
+ * throws: a target, project, repository or account that cannot be resolved, a read that did not answer, and one that
+ * answered less than the whole (a list without its total, an entry it cannot read, a page or limit that cut it) are `unknown`.
  */
 export const ciRunsPort = (deps: CiRunsPortDeps): Pick<PullsApi, 'ciRuns'> => {
-  const reader = new CiReader(deps.github, deps.nowMs);
+  const reader = new CiReader(deps.github, deps.nowMs, { complete: true });
   return {
     ciRuns: async (projectId, repo, target) => {
       try {
@@ -65,7 +69,10 @@ export const ciRunsPort = (deps: CiRunsPortDeps): Pick<PullsApi, 'ciRuns'> => {
         }
         const runs = await reader.runs(scope, sha);
         if (!runs.ok) return failed('run list', runs.error);
-        return { kind: 'read', sha, checks: newestPerCheck(runs.value, deps.nowMs()) };
+        const checks = newestPerCheck(runs.value, deps.nowMs());
+        if (checks.length > MAX_CI_CHECKS)
+          return unknown(`the head has more than ${MAX_CI_CHECKS} checks, more than this reads`);
+        return { kind: 'read', sha, checks };
       } catch {
         return unknown('the CI read failed');
       }

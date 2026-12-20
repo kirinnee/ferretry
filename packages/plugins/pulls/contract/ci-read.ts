@@ -6,6 +6,9 @@
  * of that name that actually ran. A `skipped` or `cancelled` copy never replaces a run that ran; a name with only such
  * copies keeps its newest, so the evidence is still there. PURE: no clock (`nowMs` is an argument), no network.
  *
+ * THE NAMES ARE THE CONTRACT: `CiRunsRead` is `read` with `checks`, or `unknown` with `why`; a check's time in the run is
+ * `runMs`. They are what Warden's CI-wait watch is built on, so they do not change without that consumer.
+ *
  * What it does NOT carry: any history. Pulls keeps no past run durations, so a "usual time" cannot be read here.
  */
 import { z } from 'zod';
@@ -14,7 +17,7 @@ import { durationMs } from './ci-timing.ts';
 
 const Instant = z.iso.datetime();
 
-/** The most checks one answer carries (GitHub lists at most 30 runs of a commit, each up to 256 jobs). */
+/** The most checks one answer carries. A head with more is `unknown`, never a cut list (the port enforces it). */
 export const MAX_CI_CHECKS = 512;
 
 /** One check's newest run, with the times a wait watch needs. */
@@ -44,9 +47,11 @@ export type CiCheckTiming = z.infer<typeof CiCheckTimingSchema>;
 
 /**
  * What a head's checks are, said as what was known. `read`: GitHub's run list and check list were both read and well
- * formed; `checks` is the newest run per name (a name not in it did not report), sorted by name; an empty list means
- * nothing has reported. `unknown`: the read did not answer (paused to stay inside the rate limit, refused, an odd body)
- * or the head could not be named; Warden does not judge on it. A miss is `unknown`, NEVER an empty `read`.
+ * formed AND complete (nothing cut by a page or a limit, no entry unread); `checks` is the newest run per name (a name
+ * not in it did not report), sorted by name; an empty list means a complete, empty answer: nothing has reported.
+ * `unknown`: the read did not answer (paused to stay inside the rate limit, refused, an odd or incomplete body, more runs,
+ * checks or jobs than a limit keeps) or the head could not be named; Warden does not judge on it. A miss is `unknown`,
+ * NEVER an empty `read`.
  */
 export type CiRunsRead =
   | { readonly kind: 'read'; readonly sha: string; readonly checks: readonly CiCheckTiming[] }
@@ -63,6 +68,30 @@ interface Candidate {
   readonly when: number;
 }
 
+/** What an item's times are in this answer: a queued item has none and runs 0; a running one ends at the answer's own clock. */
+function timed(
+  item: { readonly start?: string; readonly end?: string; readonly live?: boolean },
+  status: CiStatus,
+  nowMs: number,
+): { readonly start?: string; readonly end?: string; readonly runMs: number } {
+  if (status === 'queued' || item.start === undefined) return { runMs: 0 };
+  const begun = Date.parse(item.start);
+  if (item.live === true && status === 'running' && Number.isFinite(begun)) {
+    const end = new Date(Math.max(nowMs, begun)).toISOString();
+    return { start: item.start, end, runMs: durationMs({ start: item.start, end }, nowMs) };
+  }
+  return {
+    start: item.start,
+    ...(item.end === undefined ? {} : { end: item.end }),
+    runMs: durationMs(item, nowMs),
+  };
+}
+
+const times = (made: ReturnType<typeof timed>) => ({
+  ...(made.start === undefined ? {} : { start: made.start }),
+  ...(made.end === undefined ? {} : { end: made.end }),
+});
+
 const stamp = (text: string | undefined, fallback: number): number => {
   const parsed = text === undefined ? Number.NaN : Date.parse(text);
   return Number.isFinite(parsed) ? parsed : fallback;
@@ -73,43 +102,42 @@ function fromRun(run: CiRun, nowMs: number): readonly Candidate[] {
   const tail = { attempt: run.attempt, createdAt: run.createdAt, ...(run.url === undefined ? {} : { url: run.url }) };
   // A run with no jobs is one bar: a non-Actions check run, or a workflow run whose jobs are not created yet.
   if (run.jobs.length === 0) {
-    const item = {
-      ...(run.start === undefined ? {} : { start: run.start }),
-      ...(run.end === undefined ? {} : { end: run.end }),
-    };
+    const made = timed(run, run.status, nowMs);
     return [
       {
-        when: stamp(run.start, created),
+        when: stamp(made.start, created),
         timing: {
           name: run.name,
           runId: run.id,
           status: run.status,
           ...tail,
-          ...item,
+          ...times(made),
           ...(run.live === true ? { live: true } : {}),
           queuedMs: run.queuedMs,
-          runMs: durationMs(item, nowMs),
+          runMs: made.runMs,
         },
       },
     ];
   }
-  return run.jobs.map(job => ({
-    when: stamp(job.start, created),
-    timing: {
-      name: job.name,
-      workflow: run.name,
-      runId: run.id,
-      jobId: job.id,
-      status: job.status,
-      ...tail,
-      ...(job.url === undefined ? {} : { url: job.url }),
-      ...(job.start === undefined ? {} : { start: job.start }),
-      ...(job.end === undefined ? {} : { end: job.end }),
-      ...(job.live === true ? { live: true } : {}),
-      queuedMs: job.queuedMs,
-      runMs: durationMs(job, nowMs),
-    },
-  }));
+  return run.jobs.map(job => {
+    const made = timed(job, job.status, nowMs);
+    return {
+      when: stamp(made.start, created),
+      timing: {
+        name: job.name,
+        workflow: run.name,
+        runId: run.id,
+        jobId: job.id,
+        status: job.status,
+        ...tail,
+        ...(job.url === undefined ? {} : { url: job.url }),
+        ...times(made),
+        ...(job.live === true ? { live: true } : {}),
+        queuedMs: job.queuedMs,
+        runMs: made.runMs,
+      },
+    };
+  });
 }
 
 /** `true` when `a` should replace `b` as a name's result: a run that ran beats one that did not, then the later start, then the higher id. */
@@ -124,7 +152,9 @@ function beats(a: Candidate, b: Candidate): boolean {
 /**
  * The newest run of every check name on one commit, from the runs `CiReader.runs` read. A check run of another CI whose
  * id is a job's id IS that job (GitHub lists an Actions job as a check run too) and is dropped, so a job is not counted
- * twice. Sorted by name; at most {@link MAX_CI_CHECKS} (the rest are dropped, last names first).
+ * twice. Sorted by name, ALL of them: the caller says what a count above {@link MAX_CI_CHECKS} means (the port: `unknown`).
+ * A queued check has no start and runs 0 ms; a running one ends, and counts its `runMs`, at `nowMs` (this answer's own
+ * clock), not at the instant the runs were read.
  */
 export function newestPerCheck(runs: readonly CiRun[], nowMs: number): readonly CiCheckTiming[] {
   const jobIds = new Set(runs.flatMap(run => run.jobs.map(job => job.id)));
@@ -138,6 +168,5 @@ export function newestPerCheck(runs: readonly CiRun[], nowMs: number): readonly 
   }
   return [...newest.values()]
     .map(candidate => candidate.timing)
-    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0))
-    .slice(0, MAX_CI_CHECKS);
+    .sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 }
