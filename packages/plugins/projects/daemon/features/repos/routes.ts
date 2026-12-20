@@ -19,6 +19,7 @@ import { belowHome } from '../folders/fence.ts';
 import { folderPolicy } from '../folders/policy.ts';
 import { outsideHomeGate } from '../folders/outside-gate.ts';
 import { folderClash } from './common-clash.ts';
+import { unshrunk } from './keep-rows.ts';
 import { isScannableRepoName, type ScanDeps, scanRepos } from './scan.ts';
 
 export const projectId = (raw: string | undefined) => {
@@ -158,7 +159,11 @@ export const keepScan = async (
     );
   // A scan that changed the list means the folder changed under what the file index holds (plan §3.5): it is out of date.
   // The registry says so from inside its serial update: a scan that overlapped another is judged against what that one wrote.
-  const kept = await registry.recordRepos(id, result.repos, !result.truncated, () => listChanged(id));
+  // A scan that did not see everything must not shrink a saved row (a dropped clone would start with the host's identity).
+  const found = result.truncated
+    ? unshrunk((await registry.find(id))?.repos ?? project.repos ?? [], result.repos)
+    : result.repos;
+  const kept = await registry.recordRepos(id, found, !result.truncated, () => listChanged(id));
   if (!kept.ok) throw new ApiError(404, kept.error.message, 'not-found');
   return {
     repos: [...(kept.value.repos ?? []), ...extraEntries(kept.value)],
