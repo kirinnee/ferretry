@@ -67,6 +67,7 @@ function world() {
     ledgerDelivery({
       owns: async () => true,
       open: async () => ({
+        canExecute: async value => !started.has(value.sendId),
         claimExecution: async value => {
           expect(held).toBe(true);
           if (failClaim) throw new Error('invented disk failure');

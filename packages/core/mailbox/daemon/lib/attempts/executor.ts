@@ -1,6 +1,8 @@
 import type { AttemptResult, TailDelivery, TailDeliveryRequest } from '@ferretry/core-ferrets/contract';
 
 export interface ExecutionStore {
+  /** Read only: an old started attempt must stay unknown even when the new process would refuse it. */
+  canExecute(request: TailDeliveryRequest): Promise<boolean>;
   claimExecution(request: TailDeliveryRequest): Promise<boolean>;
 }
 
@@ -26,6 +28,8 @@ export function ledgerDelivery(deps: {
         const key = JSON.stringify([request.ferretId, request.sendId, request.n, request.channel]);
         const kept = answers.get(key);
         if (kept !== undefined) return kept;
+        if (!(await (await deps.open(request.ferretId)).canExecute(request)))
+          return { result: 'unknown', reason: UNKNOWN };
         let result: AttemptResult;
         try {
           result = await physical.deliver(request);

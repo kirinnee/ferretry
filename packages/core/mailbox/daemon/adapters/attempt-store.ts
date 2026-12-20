@@ -98,13 +98,29 @@ export class AttemptStateStore implements AttemptStore {
     return this.serial(() => this.save(this.withExecution(entry)));
   }
 
+  private executable(request: TailDeliveryRequest): SendEntry | undefined {
+    const entry = this.entries.get(request.sendId);
+    const attempt = entry?.attempts.at(-1);
+    return entry !== undefined &&
+      entry.text === request.text &&
+      attempt?.n === request.n &&
+      attempt.channel === request.channel &&
+      attempt.phase === 'handed' &&
+      attempt.execution === undefined
+      ? entry
+      : undefined;
+  }
+
+  canExecute(request: TailDeliveryRequest): Promise<boolean> {
+    return Promise.resolve(this.executable(request) !== undefined);
+  }
+
   /** The executor's permission is consumed in the same write chain as every proof and settlement. */
   claimExecution(request: TailDeliveryRequest): Promise<boolean> {
     return this.serial(async () => {
-      const entry = this.entries.get(request.sendId);
-      const attempt = entry?.attempts.find(item => item.n === request.n && item.channel === request.channel);
-      if (entry === undefined || attempt === undefined || attempt.execution !== undefined) return false;
-      if (entry.attempts.at(-1) !== attempt || attempt.phase !== 'handed' || entry.text !== request.text) return false;
+      const entry = this.executable(request);
+      if (entry === undefined) return false;
+      const attempt = entry.attempts.at(-1);
       await this.save({
         ...entry,
         attempts: entry.attempts.map(item => (item === attempt ? { ...item, execution: { started: true } } : item)),

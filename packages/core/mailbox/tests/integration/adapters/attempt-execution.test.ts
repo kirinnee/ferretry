@@ -31,6 +31,10 @@ const world = async () => {
 test('concurrent requests consume one durable physical permission; only the running executor keeps its answer', async () => {
   const w = await world();
   await w.store.put(row());
+  const before = w.folder.raw(AttemptsFile, request.ferretId);
+  expect(await w.store.canExecute(request)).toBe(true);
+  expect(await w.store.canExecute(request)).toBe(true);
+  expect(w.folder.raw(AttemptsFile, request.ferretId)).toEqual(before);
   let sent = 0;
   let release!: () => void;
   let entered!: () => void;
@@ -65,6 +69,7 @@ test('concurrent requests consume one durable physical permission; only the runn
   const reopened = await AttemptStateStore.open(w.state, request.ferretId);
   expect(await make(reopened).deliver(request)).toMatchObject({ result: 'unknown' });
   expect(sent).toBe(1);
+  expect(await reopened.canExecute(request)).toBe(false);
 });
 
 test('a restart after the started write, before any answer, never runs the physical executor', async () => {
@@ -96,6 +101,7 @@ test('stale single and cohort writes preserve the started fence and a proof thro
 
 test('missing and evicted sends, mismatched attempts, altered text and every non-handed phase give no physical permission', async () => {
   const w = await world();
+  expect(await w.store.canExecute(request)).toBe(false);
   expect(await w.store.claimExecution(request)).toBe(false);
   for (const phase of ['prepared', 'acked', 'unknown', 'unconfirmed', 'refused', 'proven'] as const) {
     await w.store.put(row(phase));

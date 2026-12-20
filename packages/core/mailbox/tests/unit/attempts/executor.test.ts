@@ -17,6 +17,8 @@ function world() {
   const started = new Set<string>();
   const events: string[] = [];
   const store: ExecutionStore = {
+    canExecute: async request =>
+      !started.has(JSON.stringify([request.ferretId, request.sendId, request.n, request.channel])),
     claimExecution: async request => {
       const key = JSON.stringify([request.ferretId, request.sendId, request.n, request.channel]);
       if (started.has(key)) return false;
