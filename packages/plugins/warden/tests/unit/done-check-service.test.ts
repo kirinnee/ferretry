@@ -460,6 +460,20 @@ describe('the done check: proof before every act', () => {
     }
   });
 
+  it('should refuse when the owner turns it off while the last hold check is being made', async () => {
+    for (const act of ['ask', 'stop']) {
+      const w = act === 'ask' ? world() : await asked();
+      if (act === 'stop') w.advance(DONE_REPLY_MS);
+      w.state.duringLastHold = () => {
+        w.state.config = { enabled: true, mayNudge: false, mayKill: false };
+      };
+      await w.look();
+      should(w.stopped).eql([]);
+      should(w.told).eql([]);
+      should(w.asked).have.length(act === 'ask' ? 0 : 1);
+    }
+  });
+
   it('should refuse a person who took the screen after the facts were read', async () => {
     const w = await asked();
     w.advance(DONE_REPLY_MS);

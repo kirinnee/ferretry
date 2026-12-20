@@ -238,9 +238,11 @@ export class WardenDoneCheck {
       if (instantMs(live.idleSince ?? '') !== episode.idleAt) return false;
       const verdict = doneVerdict(live, this.ports.nowMs());
       if (!('suspect' in verdict) || verdict.suspect.key !== episode.key) return false;
-      // All of that took time. What can change under it is read once more: the owner's settings and hands, and the PROMPT LAST,
-      // alone, because the ferret's own next turn writes it at any moment, outside Ferrets' queue.
-      const [config, held] = await Promise.all([this.ports.config(), this.ports.held(id)]);
+      // All of that took time. What can change under it is read once more, ONE AFTER THE OTHER, the slowest first: whether a person
+      // holds it, then the owner's settings, and the PROMPT LAST, alone, because the ferret's own next turn writes it at any
+      // moment, outside Ferrets' queue.
+      const held = await this.ports.held(id);
+      const config = await this.ports.config();
       if (held !== undefined || !config.enabled || !config.mayKill || (act === 'ask' && !config.mayNudge)) return false;
       return instantMs((await this.ports.idleSince(id)) ?? '') === episode.idleAt;
     } catch {
