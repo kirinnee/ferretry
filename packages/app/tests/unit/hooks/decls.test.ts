@@ -6,8 +6,8 @@ test('a manifest hook report keeps only closed, plain-text declarations', () => 
     contextMenus: [{ id: 'open-it', on: 'terminal', label: 'Open in Notes', order: 2 }],
     postProcessing: [{ id: 'tidy', on: 'ferret-message' }],
     overlays: [{ id: 'cat', corner: 'bottom-right', width: 80, height: 60 }],
-  };
-  expect(HookDeclsSchema.parse(good)).toEqual(good);
+  } as const;
+  expect(HookDeclsSchema.parse(good)).toEqual(good as never);
   for (const bad of [
     { contextMenus: [{ id: 'x', on: 'nowhere', label: 'A' }] },
     { contextMenus: [{ id: 'x', on: 'task', label: '<b>bold</b>' }] },

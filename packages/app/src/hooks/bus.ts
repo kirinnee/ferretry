@@ -33,7 +33,21 @@ export class HookBus {
   readonly #hosts = new Map<string, HookHost>();
   readonly #pending = new Map<number, Pending>();
   readonly #fails = new Map<string, { count: number; until: number }>();
+  readonly #listeners = new Set<() => void>();
+  #version = 0;
   #next = 0;
+
+  /** What screens read to redraw when a plugin's frame comes or goes (a menu lists only what can answer). */
+  readonly subscribe = (listener: () => void): (() => void) => {
+    this.#listeners.add(listener);
+    return () => this.#listeners.delete(listener);
+  };
+  readonly version = (): number => this.#version;
+
+  #changed(): void {
+    this.#version += 1;
+    for (const listener of [...this.#listeners]) listener();
+  }
 
   constructor(private readonly now: () => number = Date.now) {}
 
@@ -41,9 +55,11 @@ export class HookBus {
   attach(daemon: string, plugin: string, host: HookHost): () => void {
     const key = keyOf(daemon, plugin);
     this.#hosts.set(key, host);
+    this.#changed();
     return () => {
       if (this.#hosts.get(key) !== host) return;
       this.#hosts.delete(key);
+      this.#changed();
       for (const [id, pending] of [...this.#pending])
         if (pending.key === key) {
           this.#pending.delete(id);
