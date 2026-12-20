@@ -64,9 +64,11 @@ const within = (path: string, root: string): boolean =>
  * managed worktree is the main checkout. An unread list is `unknown`, never "main checkout".
  */
 export const worktreeFact = (ferret: FerretSummary, worktrees: readonly ManagedWorktree[] | null): WorktreeFact => {
-  if (worktrees === null) return { kind: 'unknown' };
+  const { folder } = ferret;
+  // A ferret on a linked machine stands in no checkout this machine knows.
+  if (worktrees === null || folder === undefined) return { kind: 'unknown' };
   const match = worktrees
-    .filter(tree => tree.removedAt === undefined && within(ferret.folder, tree.path))
+    .filter(tree => tree.removedAt === undefined && within(folder, tree.path))
     .sort((left, right) => right.path.length - left.path.length)[0];
   if (match === undefined) return { kind: 'main' };
   const status = match.live?.status;

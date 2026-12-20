@@ -4499,5 +4499,8 @@ more legible than a request session's; nothing about a frame's content, kind or 
   `linked-host` in the audit, and a revoke ends its open links at once (docs/pairing.md "Pairing a host"). Its key is a `0600` file in a `0700`
   folder (a declared gap against a phone's non-extractable key).
 - **Built — consent on the linked machine** (docs/pairing.md "What the linked machine allows"): the folders and logins a
-  daemon may ask for with `tails.offer`. Starting a ferret there is not built.
+  daemon may ask for with `tails.offer`.
+- **Built — start, stop and state** (docs/pairing.md "What the daemon does with it"): `tails.start` sends named choices,
+  `tails.stop` ends one, and `tails.resume` also answers the launch ledger's id and what it holds. Not built: the
+  conversation view, send, restart, resume, the machine picker.
 - **Built — the dispatch is mounted.** The kernel serves each accepted link with its own host-side bus (`host/link/lib/link-bus.ts`, docs/process-bus.md "A Tail host on another machine"), admitted by Gate through the kernel-bound `HostLinkPort`, and `fyd tails link <code>` runs the Tail host on the far machine. A link of a host Gate does not hold is refused like an unknown holder.

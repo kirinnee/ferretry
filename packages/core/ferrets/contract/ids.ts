@@ -280,6 +280,11 @@ export const FerretWorkingSchema = z.strictObject({
 });
 export type FerretWorking = z.infer<typeof FerretWorkingSchema>;
 
+/** A ferret on THIS machine has a folder; one on a linked machine has none, and nothing here may read or guess one. */
+export const hasLocalFolder = <T extends { readonly folder?: string | undefined }>(
+  ferret: T,
+): ferret is T & { readonly folder: string } => ferret.folder !== undefined;
+
 /**
  * What other subsystems and the app read about a ferret: its record without the format stamp and runner handle, and
  * today's view fields Ferrets keeps beside it — the model and task it was started with and its task title (from its

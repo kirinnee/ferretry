@@ -303,7 +303,7 @@ describe('a send to a remote ferret', () => {
   });
 });
 
-describe('stop and restart of a remote ferret', () => {
+describe('stop of a remote ferret', () => {
   test("a stop asks the ferret's own machine, with how", async () => {
     const { remote, calls, arrive } = rig();
     await arrive('h1');
@@ -312,12 +312,11 @@ describe('stop and restart of a remote ferret', () => {
     expect(calls).toEqual(['tails.stop h1 {"ferretId":"f-mine","how":"now"}']);
   });
 
-  test('a restart asks it too, without how', async () => {
-    const { remote, calls, arrive } = rig();
+  test('a stop that was sent and not answered in time is late', async () => {
+    const { remote, behaviour, arrive } = rig();
     await arrive('h1');
-    calls.length = 0;
-    expect(await remote.restart(mine)).toEqual({ outcome: 'done' });
-    expect(calls).toEqual(['tails.restart h1 {"ferretId":"f-mine"}']);
+    behaviour.control = { outcome: 'late' };
+    expect(await remote.stop(mine, 'now')).toEqual({ outcome: 'late' });
   });
 
   test('a machine that is down is not asked and not waited for: unreachable since when', async () => {
@@ -335,7 +334,7 @@ describe('stop and restart of a remote ferret', () => {
 
   test('a machine that never linked is unreachable since the daemon started', async () => {
     const { remote } = rig();
-    expect(await remote.restart(mine)).toEqual({
+    expect(await remote.stop(mine, 'now')).toEqual({
       outcome: 'unreachable',
       since: '2026-11-06T09:00:00.000Z' as Instant,
     });
@@ -362,7 +361,7 @@ describe('stop and restart of a remote ferret', () => {
     const { remote, behaviour, arrive } = rig();
     await arrive('h1');
     behaviour.control = { outcome: 'refused', reason: 'the harness is busy' };
-    expect(await remote.restart(mine)).toEqual({ outcome: 'refused', reason: 'the harness is busy' });
+    expect(await remote.stop(mine, 'now')).toEqual({ outcome: 'refused', reason: 'the harness is busy' });
   });
 
   test("a ferret on this machine is not this library's to stop", async () => {
@@ -381,7 +380,6 @@ describe('a revoked host', () => {
     expect(said.some(line => line.includes('refused: that machine was removed'))).toBe(true);
     expect(remote.chip(mine)).toEqual({ show: 'none' });
     expect(await remote.stop(mine, 'now')).toEqual({ outcome: 'removed' });
-    expect(await remote.restart(mine)).toEqual({ outcome: 'removed' });
     expect(await remote.send(mine, request)).toEqual({ outcome: 'refused', reason: 'that machine was removed' });
     calls.length = 0;
     await go('h1', 'stopped');

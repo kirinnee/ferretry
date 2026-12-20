@@ -14,6 +14,8 @@ export const LAUNCH_SCHEMA: readonly string[] = [
      ferret TEXT PRIMARY KEY, seq INTEGER NOT NULL, launch INTEGER NOT NULL, digest TEXT NOT NULL, state TEXT NOT NULL,
      folder TEXT NOT NULL, sentence TEXT) WITHOUT ROWID`,
   'ALTER TABLE launches ADD COLUMN prompt TEXT',
+  // One row: which ledger this is. A state folder that was replaced has another one, and cannot speak for the old.
+  'CREATE TABLE ledger (one INTEGER PRIMARY KEY CHECK (one = 1), id TEXT NOT NULL)',
 ];
 /** The most ended launches kept. Those that run are always kept. */
 export const ENDED_KEPT = 4_096;
@@ -61,7 +63,28 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
       });
     return all;
   };
+  const write = async (statements: readonly { sql: string; params: readonly unknown[] }[]): Promise<void> => {
+    const written = await db.mutate({
+      // Its own id each time: the same words twice are two writes, never a replay of the first.
+      request: { caller, requestId: `launch-${randomUUID()}`, digest: '-', result: '{}' },
+      statements,
+    });
+    if (!written.ok) throw new Error('the launch ledger could not be written');
+  };
   return {
+    id: async () => {
+      const read = async (): Promise<string | undefined> => {
+        const found = await db.page('SELECT id FROM ledger WHERE one = ?', [1]);
+        if (!found.ok) throw new Error('the launch ledger could not be read');
+        return (found.value as readonly { readonly id: string }[])[0]?.id;
+      };
+      const held = await read();
+      if (held !== undefined) return held;
+      await write([{ sql: 'INSERT OR IGNORE INTO ledger (one, id) VALUES (1, ?)', params: [randomUUID()] }]);
+      const made = await read();
+      if (made === undefined) throw new Error('the launch ledger could not be named');
+      return made;
+    },
     // Far fewer than a page run at once (the start path admits eight).
     live: async () => into(new Map(), await rowsOf("state IN ('starting', 'running')", [])),
     all: async () => {
@@ -75,33 +98,28 @@ export function launchLedger(db: LedgerDb, caller: string): LaunchLedger {
       }
     },
     put: async (ferret, entry) => {
-      const written = await db.mutate({
-        // Its own id each time: the same words twice are two writes, never a replay of the first.
-        request: { caller, requestId: `launch-${randomUUID()}`, digest: '-', result: '{}' },
-        statements: [
-          {
-            sql:
-              'INSERT OR REPLACE INTO launches (ferret, seq, launch, digest, state, folder, sentence, prompt) ' +
-              'VALUES (?, (SELECT coalesce(max(seq), 0) + 1 FROM launches), ?, ?, ?, ?, ?, ?)',
-            params: [
-              ferret,
-              entry.launch,
-              entry.digest,
-              entry.state,
-              entry.folder,
-              entry.sentence ?? null,
-              entry.prompt ?? null,
-            ],
-          },
-          {
-            sql:
-              "DELETE FROM launches WHERE ferret IN (SELECT ferret FROM launches WHERE state IN ('stopped', 'failed') " +
-              'ORDER BY seq DESC LIMIT -1 OFFSET ?)',
-            params: [ENDED_KEPT],
-          },
-        ],
-      });
-      if (!written.ok) throw new Error('the launch ledger could not be written');
+      await write([
+        {
+          sql:
+            'INSERT OR REPLACE INTO launches (ferret, seq, launch, digest, state, folder, sentence, prompt) ' +
+            'VALUES (?, (SELECT coalesce(max(seq), 0) + 1 FROM launches), ?, ?, ?, ?, ?, ?)',
+          params: [
+            ferret,
+            entry.launch,
+            entry.digest,
+            entry.state,
+            entry.folder,
+            entry.sentence ?? null,
+            entry.prompt ?? null,
+          ],
+        },
+        {
+          sql:
+            "DELETE FROM launches WHERE ferret IN (SELECT ferret FROM launches WHERE state IN ('stopped', 'failed') " +
+            'ORDER BY seq DESC LIMIT -1 OFFSET ?)',
+          params: [ENDED_KEPT],
+        },
+      ]);
     },
   };
 }

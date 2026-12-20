@@ -718,8 +718,28 @@ allows nothing. The daemon can ask what is offered (`tails.offer`): folder **nam
 look signed in), never a path or a credential.
 
 **What this does not protect.** An allowed folder is where an agent starts, not a sandbox: a ferret there can do what the
-host's user can, including editing `allow.json`. A separate OS user for the host is the boundary. **The daemon asks for no
-ferret yet**: the linked machine can run one, but nothing sends it `tails.start` or asks `tails.offer`.
+host's user can, including editing `allow.json`. A separate OS user for the host is the boundary.
+
+### What the daemon does with it
+
+The daemon can start, stop and follow the state of a ferret on a linked machine. **Nothing in the app or in `fy` asks for one
+yet** (no machine picker), and a linked ferret has **no conversation view, no send, no restart and no resume** from the daemon.
+
+- **A person's start only.** A ferret, a plugin or the daemon itself can never start one: it would run code on another
+  computer.
+- **Never twice.** A start the machine did not answer stays `starting`. It is not sent again: the daemon reads what the
+  machine holds, at link-up and every ten seconds, until it says.
+- **"Not listed" ends it only from the same ledger.** Each linked machine names its launch ledger. When that name changed
+  (the host's state folder was replaced), the daemon cannot tell whether an old ferret still runs and changes nothing:
+  revoke the machine to clear it.
+- **A stop** is never held for a link that is down, and says so. One sent and not answered in time says it may still happen.
+- **A revoked machine's ferrets** are marked ended here, saying they may run there until that machine next reaches the
+  daemon.
+- **The record** has the machine and the folder's **name**, never a folder path, so nothing on the daemon's machine reads
+  one: these ferrets are not in projects, Git views, worktrees or terminals. The first message's fate is written on the
+  ferret when it is not known to have arrived; nothing sends it again by itself.
+- **Audit:** `ferret.linked-start` and `ferret.linked-stop`, ids and names only, written as the daemon's own act (the
+  request's own row names the device).
 
 ### What runs a ferret there
 

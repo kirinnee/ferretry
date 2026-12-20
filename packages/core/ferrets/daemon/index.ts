@@ -23,6 +23,7 @@ import { worktreePortFor } from './features/worktrees.feature.ts';
 import { RelocationFence, relocationPortFor } from './features/relocation-source.feature.ts';
 import { err, milliseconds, ok, type Result } from '@ferretry/std';
 import {
+  hasLocalFolder,
   type FerretId,
   type Runner,
   type RunnerHandle,
@@ -170,7 +171,7 @@ function build(ctx: DaemonContext<typeof manifest>): DaemonHalf<typeof manifest>
   const fleetSync = ferretSyncSources({ registry, isArchived: ferret => isArchived(ferret), clock: kernel.clock });
 
   const tokens = new FerretTokenDirectory();
-  const relocations = new RelocationFence(kernel.state, () => registry.list());
+  const relocations = new RelocationFence(kernel.state, () => registry.list().filter(hasLocalFolder));
   const workFolders = new RegistryWorkFolders(registry);
   // The ONE answer to "which runner is this ferret on": the `runner` its record names, never a single global.
   const runnerOf = (ferret: FerretId): Runner | undefined => {

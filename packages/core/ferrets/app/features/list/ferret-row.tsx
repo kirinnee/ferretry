@@ -99,7 +99,7 @@ export function FerretRow({
         data-sbar-stopped={isStopped(ferret) ? '' : undefined}
         {...gesture}
         ref={link}
-        title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder}`}
+        title={`${title}${callsign === null ? '' : ` — ${callsign}`}\n${ferret.folder ?? ferretDirectory(ferret)}`}
         to={ferretChatHref(daemon, ferret.id)}
         {...(onNavigate === undefined ? {} : { onNavigate })}
       >

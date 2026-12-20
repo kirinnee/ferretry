@@ -69,6 +69,30 @@ describe('the launch ledger', () => {
     expect([...all.keys()].at(-1)).toBe(`ended-${String(ENDED_KEPT)}`);
   });
 
+  test('has one id, made once and kept across an open; another ledger has another', async () => {
+    const first = database();
+    const id = await launchLedger(first, SELF_CALLER).id();
+    expect(id).toMatch(/^[0-9a-f-]{36}$/u);
+    expect(await launchLedger(first, SELF_CALLER).id()).toBe(id);
+    first.close();
+    expect(await launchLedger(database(), SELF_CALLER).id()).toBe(id);
+  });
+
+  test('has no id to give when the database cannot be read or will not write one', async () => {
+    const unread = launchLedger({ page: async () => ({ ok: false }), mutate: async () => ({ ok: true }) }, SELF_CALLER);
+    await expect(unread.id()).rejects.toThrow('could not be read');
+    const readonly = launchLedger(
+      { page: async () => ({ ok: true, value: [] }), mutate: async () => ({ ok: false }) },
+      SELF_CALLER,
+    );
+    await expect(readonly.id()).rejects.toThrow('could not be written');
+    const lost = launchLedger(
+      { page: async () => ({ ok: true, value: [] }), mutate: async () => ({ ok: true }) },
+      SELF_CALLER,
+    );
+    await expect(lost.id()).rejects.toThrow('could not be named');
+  });
+
   test('fails, never answering empty, when the database gives no rows', async () => {
     const down = launchLedger({ page: async () => ({ ok: false }), mutate: async () => ({ ok: false }) }, SELF_CALLER);
     await expect(down.all()).rejects.toThrow('could not be read');

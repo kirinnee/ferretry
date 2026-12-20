@@ -132,3 +132,9 @@ describe('the words that ask', () => {
     expect(message).not.toContain('PLANTED');
   });
 });
+
+describe('a ferret on a linked machine, which has no folder here', () => {
+  test('is in no project', () => {
+    expect(ferretsOfProject([{ ...ferret('far', '/x'), folder: undefined }], PROJECT, [PROJECT])).toEqual([]);
+  });
+});

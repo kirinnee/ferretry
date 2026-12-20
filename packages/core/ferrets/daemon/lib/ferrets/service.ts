@@ -32,6 +32,7 @@ import { type CauseLedger, DAEMON_ACTOR, reviveActorOf, reviveReason, startActor
 import type { CauseActor } from '../../../contract/causes.ts';
 import { createLoginEnded, type LoginEnded } from './login-ended.ts';
 import { KeyedSerialExecutor } from './serial.ts';
+import { START_ASKER_REFUSAL, START_ASKERS } from './start-askers.ts';
 import { MAX_GIT_TEXT, workBranchOf } from './work-branch.ts';
 import { typePointer } from './pointer-retry.ts';
 import type { SerialExecutor } from '../ports.ts';
@@ -40,7 +41,7 @@ import type { FerretLaunchLeases } from './launch-leases.ts';
 import { beforePane, type LaunchGuard, type LaunchSteps, paneOpened, paneVariables, released } from './launch-steps.ts';
 import { paneEnvironment } from './pane-env.ts';
 import type { SessionCutOffMark } from '../tokens/cut-off-mark.ts';
-import { REMOTE_START_REFUSAL, restartOnMachine, stopOnMachine, type RemoteFerrets } from '../remote/index.ts';
+import { type BoundRemote, type MachineSeat, resumeOnMachine, startOnMachine, stopOnMachine } from '../remote/index.ts';
 import { ambiguousAgentAddressMessage, resolveAgentAddress } from '../../../contract/agent-address.ts';
 import { withEffectiveSecureBrowser } from './secure-browser.ts';
 import { relocatedRefusal, unpackRelocated, conversationForLaunch } from './start-conversation.ts';
@@ -48,6 +49,7 @@ import {
   type FerretBirth,
   DAEMON_ORIGIN,
   FerretTitleSchema,
+  hasLocalFolder,
   LaunchRefusal,
   type LaunchOrigin,
   birthOf,
@@ -584,21 +586,6 @@ function tellDecided(options: ServiceResumeOptions | undefined, disposition: 'ru
   }
 }
 
-/**
- * Who may ask for a START (`StartRequest.by`), as a closed table checked at run time. A resume is not here: it goes
- * through `resume()`, which asks `start.decide` itself with `by: 'resume'`.
- */
-const START_ASKERS = {
-  owner: true,
-  ferret: true,
-  pack: true,
-  board: true,
-  warden: true,
-  loop: true,
-} as const satisfies Record<StartRequest['by'], true>;
-const START_ASKER_REFUSAL =
-  'a start is asked for by the owner, a ferret, a pack, the board, a loop or the Warden; a resume is asked for through resume';
-
 const failed = (code: StartFailure['code'], reason: string): Result<never, StartFailure> =>
   err({ code, reason } as StartFailure);
 
@@ -695,7 +682,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
   /** The guards the service owns (the conversation lease): never registered by a feature, so they run innermost. */
   private readonly builtInGuards: readonly LaunchGuard[];
   /** Where a ferret that lives on another machine is stopped and restarted (FT-24); bound by its feature, never by a port. */
-  private remote: RemoteFerrets | undefined;
+  private remote: BoundRemote | undefined;
 
   constructor(
     private readonly registry: FerretRegistry,
@@ -756,8 +743,17 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     return this.ports.wholeRoster?.() ?? true;
   }
 
-  bindRemote(remote: RemoteFerrets): void {
-    this.remote = remote;
+  bindRemote(bind: (seat: MachineSeat) => BoundRemote): void {
+    const { serial, ports } = this;
+    const [write, settle] = [this.write.bind(this), this.settle.bind(this)];
+    this.remote = bind({
+      serial,
+      ports,
+      write,
+      settle,
+      claim: this.takeName.bind(this),
+      keep: this.saveDetails.bind(this),
+    });
   }
 
   async list(filter?: FerretFilter): Promise<readonly FerretSummary[]> {
@@ -774,7 +770,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
   async workFolder(ferret: FerretId): Promise<{ readonly folder: string } | undefined> {
     await this.ports.ready?.();
     const record = this.registry.get(ferret);
-    if (record === undefined || this.ports.realPath === undefined) return undefined;
+    if (record?.folder === undefined || this.ports.realPath === undefined) return undefined;
     const folder = await this.ports.realPath(ferret, record.folder).catch(() => undefined);
     return folder === undefined || folder !== record.folder ? undefined : { folder };
   }
@@ -914,7 +910,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     // `by` is closed by the port's type only, and a plugin's cast is not checked by it. A start that reached
     // `start.decide` as `by: 'resume'` would be answered without Packs' limits, so any other `by` is refused here.
     if (!Object.hasOwn(START_ASKERS, request.by)) return failed('refused', START_ASKER_REFUSAL);
-    if (request.machine !== undefined) return failed('refused', REMOTE_START_REFUSAL);
+    if (request.machine !== undefined) return await startOnMachine(this.remote, request, origin);
     if (!FerretRecordSchema.shape.harnessConversation.safeParse(request.harnessConversation).success)
       return failed('refused', 'the harness conversation id must contain between 1 and 256 characters');
     if (request.parent !== undefined && this.registry.get(request.parent) === undefined)
@@ -1297,7 +1293,7 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     if (record.state === 'stopped') return await this.restateStop(record, reason, cause);
     if (record.machine !== undefined) {
       // Asked first: the neighbours hear `ferret.stopping` only once the machine agreed, so a refused stop leaves nothing undone.
-      await stopOnMachine(this.remote, record.id, how);
+      await stopOnMachine(this.remote, record, how);
       this.ports.stopping?.(ferret);
       await this.settle(record, 'stopped', 'stopped', cause);
       return await this.ports.history?.(ferret, 'session.stopped', { reason: said });
@@ -1568,12 +1564,8 @@ export class FerretsService implements Omit<FerretsApi, 'start' | 'reserve' | 's
     const found = this.registry.get(ferret);
     if (found === undefined) return failed('refused', `no ferret ${ferret}`);
     if (options.expect !== undefined && !options.expect(found)) return failed('refused', NO_LONGER_OWED);
-    if (found.machine !== undefined) {
-      const asked = await restartOnMachine(this.remote, found.id);
-      if (!asked.ok) return asked;
-      await this.write({ ...found, state: 'starting', stateAt: this.ports.now() }, found.state, 'started');
-      return ok(ferret);
-    }
+    // No folder here is the same fact as a machine there (the record's schema), and is what the launch below needs.
+    if (!hasLocalFolder(found)) return resumeOnMachine();
     const unconfirmed = await this.stopUnconfirmedRefusal(ferret);
     if (unconfirmed !== undefined) return failed('refused', unconfirmed);
     // A plain resume of a running ferret is the send shortcut: nothing to relaunch. Only a move gives it up, and then

@@ -54,7 +54,7 @@ export type HostStartRequest = z.infer<typeof HostStartRequestSchema>;
  * do. `stopped`: it ran and was stopped. `unknown`: the host
  * cannot say yet; nothing may be started again on the strength of this. `not-available`: this host cannot start ferrets.
  */
-const HostStartAnswerSchema = z.discriminatedUnion('answer', [
+export const HostStartAnswerSchema = z.discriminatedUnion('answer', [
   z.strictObject({ answer: z.literal('running'), prompt: z.enum(['not-typed', 'unknown']).optional() }),
   z.strictObject({ answer: z.literal('stopped') }),
   z.strictObject({ answer: z.literal('unknown') }),
@@ -62,3 +62,24 @@ const HostStartAnswerSchema = z.discriminatedUnion('answer', [
   z.strictObject({ answer: z.literal('refused'), reason: z.string().max(512) }),
 ]);
 export type HostStartAnswerWire = z.infer<typeof HostStartAnswerSchema>;
+
+/**
+ * What a linked host adds to `tails.resume`: the id of the launch ledger it answers from, and what that ledger and the
+ * starts still on their way to it hold. `null`: it cannot read them, which says nothing about what runs. A launch that is
+ * not listed ended only when the ledger id is the one the start was sent to.
+ */
+export const HostHeldSchema = z.object({
+  ledger: z.string().min(1).max(64).nullable(),
+  launches: z
+    .array(
+      z.object({
+        ferretId: z.string().regex(FERRET),
+        launch: z.number().int().min(1),
+        state: z.enum(['starting', 'running', 'stopped', 'failed']),
+        prompt: z.enum(['not-typed', 'unknown']).optional(),
+      }),
+    )
+    .max(1_024)
+    .nullable(),
+});
+export type HostHeld = z.infer<typeof HostHeldSchema>;
