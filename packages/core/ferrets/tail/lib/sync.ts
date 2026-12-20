@@ -15,6 +15,7 @@
  */
 import type { TailRecord, TailRecordKind, TailVersion } from '../../contract/index.ts';
 import type { TailLogReader, TailLogRow } from '../../daemon/lib/tail-log/reader.ts';
+import { type Result, err, ok } from '@ferretry/std';
 import { z } from 'zod';
 import {
   type HeadWire,
@@ -56,8 +57,11 @@ export interface TailSync {
   refresh(ferret: string): Promise<void>;
   /** The ferrets whose last refresh could not read the log (the host's sweep tries them again). */
   stale(): readonly string[];
-  /** The log's newest committed version for a ferret. */
-  head(ferret: string): Promise<HeadWire | undefined>;
+  /**
+   * The log's newest committed version for a ferret: `ok` with `undefined` is a log with no rows and no checkpoint, an error is a
+   * log that did not answer. The two are never the same answer: a read that failed is tried again, an empty log is complete.
+   */
+  head(ferret: string): Promise<Result<HeadWire | undefined, 'log-unreadable'>>;
   read(ferret: string, epoch: number, after: number): Promise<ReadWire | undefined>;
   has(ferret: string): boolean;
   /** Tells every live reader to look again (the masks came back). */
@@ -123,9 +127,13 @@ export function createTailSync(deps: TailSyncDeps): TailSync {
     for (const wake of [...wakers]) wake();
   };
 
-  const headOf = async (ferret: string): Promise<HeadWire | undefined> => {
-    const head = await deps.reader.head(ferret as never);
-    return head.ok ? head.value?.version : undefined;
+  const headOf = async (ferret: string): Promise<Result<HeadWire | undefined, 'log-unreadable'>> => {
+    try {
+      const head = await deps.reader.head(ferret as never);
+      return head.ok ? ok(head.value?.version) : err('log-unreadable');
+    } catch {
+      return err('log-unreadable');
+    }
   };
 
   /** One pass: every committed row after what was published, up to the head found at the start, page by page. */

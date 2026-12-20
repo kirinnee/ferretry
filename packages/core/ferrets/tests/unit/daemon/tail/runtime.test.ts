@@ -469,6 +469,34 @@ describe('FT-7b carry-overs', () => {
     expect(kept.length).toBeLessThan(5);
   });
 
+  test('fat CJK cursors are weighed in UTF-8 bytes: the saved checkpoint never passes 64 KiB, the oldest files go first', async () => {
+    // 14 Ki UTF-16 units of CJK are 42 KiB of UTF-8: four of them passed a count of units and saved 172 KB.
+    const fat = (i: number) => out({ records: [rec(`f${i}`)], cursor: `${i}`.padEnd(14 * 1024, '字'), consumed: 1 });
+    const { runtime, log } = rig(scripted(...Array.from({ length: 6 }, (_, i) => fat(i))));
+    const results: boolean[] = [];
+    for (let i = 0; i < 6; i += 1) results.push((await runtime.ingest(onFile(`/t/${i}.jsonl`))).ok);
+    expect(results).toEqual(Array.from({ length: 6 }, () => true));
+    for (const saved of log.checkpoints.map(item => item.cursors).concat(log.entries.map(row => row.view!.cursors!)))
+      expect(new TextEncoder().encode(saved).length).toBeLessThanOrEqual(64 * 1024);
+    const kept = Object.values(
+      JSON.parse(log.entries.at(-1)!.view!.cursors!).sources as Record<string, { cursor: string }>,
+    );
+    expect(kept.at(-1)?.cursor.slice(0, 1)).toBe('5');
+    expect(kept.length).toBe(1);
+  });
+
+  test('entries that cannot be dropped and pass 64 KiB of UTF-8 are refused before any record is written', async () => {
+    // Two 16 Ki-unit CJK cursors are 32 Ki units but 96 KiB of bytes; neither is a transcript file, so none can be dropped.
+    const fat = (cursor: string) => out({ cursor: cursor.padEnd(16 * 1024, '字'), consumed: 1 });
+    const { runtime, log } = rig(scripted(fat('p'), fat('q'), out({ records: [rec('a')] })), { checkpointEveryMs: 0 });
+    expect(await runtime.ingest(protocol('e'))).toMatchObject({ ok: true });
+    expect(await runtime.ingest({ input: { source: 'pane', look: 'hi', at: instantFromEpochMs(1) } })).toMatchObject({
+      ok: false,
+      error: { kind: 'translator' },
+    });
+    expect(log.entries).toEqual([]);
+  });
+
   test('the protocol and pane entries are never the ones dropped to make room, however old', async () => {
     const fat = (cursor: string) => out({ cursor: cursor.padEnd(15 * 1024, 'x'), consumed: 1 });
     const { runtime, log } = rig(scripted(fat('p'), fat('q'), fat('a'), fat('b'), fat('c')), { checkpointEveryMs: 0 });

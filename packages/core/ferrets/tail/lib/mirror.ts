@@ -18,13 +18,20 @@
  * could not be caught up makes `link` say `false` (it never reports a whole link while a tail is not), and is tried again in
  * the background until it is.
  *
+ * NOTHING IS GIVEN UP ON WHILE THE LINK LIVES. A resume the host did not answer, a ferret whose log it could not read, an attach it
+ * did not take and a catch-up that failed each leave ONE pending try, after a pause that doubles from {@link CATCH_UP_RETRY_MS}
+ * to a cap, so nothing busy-loops and nothing waits for ever; an unlink, a detach or a new link cancels it. A failed read is never
+ * an empty log: only a head with no rows is complete without reading. Every await re-checks that its link is still the link and
+ * its entry still the ferret's entry, a snapshot of the host never takes a register back to an older version and never brings back
+ * a ferret the daemon detached.
+ *
  * The mirror is memory only on purpose: a daemon that restarts has nothing to lose, and its first resume rebuilds every window
  * from the host's log.
  */
 import type { Cancel, Clock } from '@ferretry/kernel/contract';
 import type { BusError, BusPeer, BusRequestId, BusResult } from '@ferretry/kernel/contract/bus';
 import { milliseconds } from '@ferretry/std';
-import type { FerretTailView, RegisterSnapshot, TailFeed, TailRecord } from '../../contract/index.ts';
+import type { FerretTailView, RegisterSnapshot, TailFeed, TailRecord, Versioned } from '../../contract/index.ts';
 import { parseSavedRegisters } from '../../daemon/lib/tail/registers.ts';
 import { type HeadWire, LIVE_TOPIC, LiveSchema, type TailsApi, WireRecordSchema, fromWire } from './api.ts';
 import { createTailFeed } from './feed.ts';
@@ -38,8 +45,10 @@ export const RPC_PARALLEL = 8;
 /** How many times a request that may succeed later is sent, and the first pause between them (it doubles, up to 4 s). */
 export const RPC_TRIES = 5;
 export const RPC_PAUSE_MS = 100;
-/** How long a ferret that could not be caught up waits before the next try. */
+/** How long a ferret that could not be caught up waits before its first retry; the pause doubles up to the cap below. */
 export const CATCH_UP_RETRY_MS = 1_000;
+/** The longest pause between tries of one kind of recovery: they never stop while the link lives, and never come faster. */
+const RETRY_CAP_MS = 30_000;
 /** A resume names every tail, and the host reads each one's head: far more than the bus's 2 s default. */
 const RESUME_DEADLINE_MS = 15_000;
 
@@ -71,15 +80,31 @@ export interface TailMirror {
   linked(): boolean;
 }
 
+/** One link, by identity: a link that is replaced is another object even when the same peer is given again. */
+interface Link {
+  readonly peer: BusPeer<TailsApi>;
+}
+
+/** A ferret the daemon let go: see `gone`. */
+interface Gone {
+  sealed?: number;
+  told: boolean;
+}
+
 interface Followed {
   readonly window: TailWindow;
   attach?: { readonly harness: string; readonly file: string };
+  /** The link on which the host said it tails this ferret (an attach it answered, or its resume named it). */
+  confirmed?: Link;
   registers?: RegisterSnapshot;
   /** The newest head the host named for this ferret. The window is caught up when it holds it. */
   want?: HeadWire;
   /** The catch-up in progress, if any: callers that arrive while it runs ask for more and share its answer. */
   running?: Promise<boolean>;
+  /** The one try that is waiting its turn: attach again, or read again. Never more than one, and always with a pause. */
   retry?: Cancel;
+  /** How many tries in a row have failed: the pause before the next one grows with it, up to {@link RETRY_CAP_MS}. */
+  failures: number;
 }
 
 const EventShape = z.object({ ferretId: z.string(), registers: z.string() });
@@ -90,6 +115,10 @@ const newer = (a: HeadWire, b: HeadWire | undefined): boolean =>
 /** Whether the window already holds what `want` names (or something newer). */
 const holds = (held: HeadWire | undefined, want: HeadWire): boolean => held !== undefined && !newer(want, held);
 
+/** The pause before try number `failures`: it doubles from {@link CATCH_UP_RETRY_MS} and stops growing at {@link RETRY_CAP_MS}. */
+const backoff = (failures: number): number =>
+  Math.min(RETRY_CAP_MS, CATCH_UP_RETRY_MS * 2 ** Math.min(failures - 1, 10));
+
 /** An answer that may come out differently later (a full queue, a slow disk), as against one that never will. */
 const mayPass = (error: BusError): boolean =>
   error.code === 'busy' || error.code === 'timeout' || error.code === 'failed' || error.code === 'refused';
@@ -99,29 +128,80 @@ const closedAnswer: BusResult<never> = {
   error: { code: 'closed', sentence: 'The process ended before it answered; send the same request again.' },
 };
 
+const REGISTER_NAMES = ['turn', 'partial', 'approvals', 'usage'] as const;
+
+/**
+ * What a ferret's registers are after `incoming` is heard. A register is never taken back to an older version of the start it
+ * is from. A snapshot (`authoritative`) is the host's whole answer: another start's value is taken whole, and a register of
+ * a start that is over that the snapshot does not have is dropped. An update (an event) of a start other than the host's
+ * current one is an old word and is ignored.
+ */
+function mergeRegisters(
+  held: RegisterSnapshot | undefined,
+  incoming: RegisterSnapshot,
+  boot: string | undefined,
+  authoritative: boolean,
+): RegisterSnapshot {
+  const merged: Record<string, unknown> = {};
+  for (const name of REGISTER_NAMES) {
+    const had = held?.[name] as Versioned<unknown> | undefined;
+    const heard = incoming[name] as Versioned<unknown> | undefined;
+    let kept = had;
+    if (heard === undefined) {
+      if (authoritative && had !== undefined && had.version.boot !== boot) kept = undefined;
+    } else if (had === undefined) kept = heard;
+    else if (heard.version.boot === had.version.boot) kept = heard.version.n > had.version.n ? heard : had;
+    else if (authoritative || boot === undefined || heard.version.boot === boot) kept = heard;
+    if (kept !== undefined) merged[name] = kept;
+  }
+  return merged as RegisterSnapshot;
+}
+
 export function createTailMirror(deps: TailMirrorDeps): TailMirror {
   const limits = deps.window ?? WINDOW_LIMITS;
   const ferrets = new Map<string, Followed>();
-  let peer: BusPeer<TailsApi> | undefined;
+  /**
+   * Ferrets the daemon detached: a snapshot of the host that was asked for before the detach still names them, and must not
+   * bring them back. `sealed` is when the last detach request was over and `told` whether the host answered it. A host that did
+   * not is told again at every resume; one that did is believed once a resume asked for after that no longer names the ferret
+   * (and told again if it still does).
+   */
+  const gone = new Map<string, Gone>();
+  /** Requests about one ferret's attachment, one at a time in the order they were made (an attach and a detach never cross). */
+  const lanes = new Map<string, Promise<unknown>>();
+  let current: Link | undefined;
   let stops: Cancel[] = [];
   let live: Cancel | undefined;
   let reopen: Cancel | undefined;
-  let resyncing: Promise<void> | undefined;
+  let resyncing: Promise<boolean> | undefined;
   let resyncAgain = false;
+  let resumeRetry: Cancel | undefined;
+  let resumeFailures = 0;
+  /** The boot the host named in its newest answer. */
+  let hostBoot: string | undefined;
+  let tick = 0;
   let free = RPC_PARALLEL;
   const waiting: (() => void)[] = [];
 
   const entryOf = (ferret: string): Followed => {
     const held = ferrets.get(ferret);
     if (held !== undefined) return held;
-    const entry: Followed = { window: createTailWindow(deps.window) };
+    const entry: Followed = { window: createTailWindow(deps.window), failures: 0 };
     ferrets.set(ferret, entry);
     return entry;
   };
 
-  const learn = (ferret: string, entry: Followed, saved: string): void => {
-    entry.registers = parseSavedRegisters(saved);
-    deps.onRegisters?.(ferret, entry.registers);
+  /** Whether `link` is still the link, and (when named) `entry` still the one held for `ferret`: the check after every await. */
+  const alive = (link: Link, ferret?: string, entry?: Followed): boolean =>
+    current === link && (ferret === undefined || ferrets.get(ferret) === entry);
+
+  const learn = (ferret: string, entry: Followed, saved: string, authoritative: boolean): void => {
+    if (ferrets.get(ferret) !== entry) return;
+    const held = entry.registers;
+    const next = mergeRegisters(held, parseSavedRegisters(saved), hostBoot, authoritative);
+    if (held !== undefined && JSON.stringify(held) === JSON.stringify(next)) return;
+    entry.registers = next;
+    deps.onRegisters?.(ferret, next);
   };
 
   const quiet = (entry: Followed): void => {
@@ -146,17 +226,23 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
 
   /** One request, at most {@link RPC_PARALLEL} at a time, again after a pause while the answer may still change. */
   const rpc = async <K extends keyof TailsApi['methods'] & string>(
-    via: BusPeer<TailsApi>,
+    link: Link,
     method: K,
     body: TailsApi['methods'][K]['request'],
     deadlineMs?: number,
+    wanted: () => boolean = () => true,
   ): Promise<BusResult<TailsApi['methods'][K]['response']>> => {
     let answer: BusResult<TailsApi['methods'][K]['response']> = closedAnswer;
     for (let attempt = 0; attempt < RPC_TRIES; attempt += 1) {
-      if (peer !== via) return closedAnswer;
+      if (current !== link || !wanted()) return closedAnswer;
       await slot();
+      // The wait for a free place can be long: the link may be another one by now, or the request no longer wanted.
+      if (current !== link || !wanted()) {
+        release();
+        return closedAnswer;
+      }
       try {
-        answer = await via.call(
+        answer = await link.peer.call(
           deps.newId(),
           method,
           body,
@@ -171,17 +257,51 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     return answer;
   };
 
+  /** Runs `work` after every earlier request about `ferret` has finished. */
+  const serial = <T>(ferret: string, work: () => Promise<T>): Promise<T> => {
+    const mine = (lanes.get(ferret) ?? Promise.resolve()).then(work);
+    const end = mine.then(
+      () => undefined,
+      () => undefined,
+    );
+    lanes.set(ferret, end);
+    void end.then(() => {
+      if (lanes.get(ferret) === end) lanes.delete(ferret);
+    });
+    return mine;
+  };
+
+  /**
+   * Whether the window holds what `want` names. A head with no rows (a checkpoint and nothing else) is held by any window: there
+   * is nothing to read, and a window of an OLDER epoch is over, so it starts again empty and its readers are told.
+   */
+  const reached = (entry: Followed, want: HeadWire): boolean => {
+    const held = entry.window.head();
+    if (want.seq > 0) return holds(held, want);
+    if (held !== undefined && want.epoch > held.epoch) entry.window.reset([]);
+    return true;
+  };
+
+  /** Tells the host to stop tailing a ferret the daemon let go, after any earlier request about it. */
+  const sendDetach = (link: Link, ferret: string, token: Gone): Promise<void> =>
+    serial(ferret, async () => {
+      const answer = await rpc(link, 'tails.detach', { ferretId: ferret });
+      if (gone.get(ferret) !== token) return;
+      token.told = answer.ok;
+      token.sealed = ++tick;
+    });
+
   /** Brings one ferret's window up to `want` from the log; `false` when a read failed or the host had nothing more to give. */
-  const pull = async (via: BusPeer<TailsApi>, ferret: string, entry: Followed, want: HeadWire): Promise<boolean> => {
+  const pull = async (link: Link, ferret: string, entry: Followed, want: HeadWire): Promise<boolean> => {
     for (;;) {
-      if (peer !== via) return false;
+      if (!alive(link, ferret, entry)) return false;
+      if (reached(entry, want)) return true;
       const held = entry.window.head();
-      if (holds(held, want)) return true;
       // Nothing held of this epoch: start from the newest rows the window keeps, not from the beginning of the log.
       const fresh = held === undefined || held.epoch !== want.epoch;
       const after = fresh ? Math.max(0, want.seq - limits.records) : (held as HeadWire).seq;
-      const read = await rpc(via, 'tails.read', { ferretId: ferret, epoch: want.epoch, after });
-      if (!read.ok || peer !== via) return false;
+      const read = await rpc(link, 'tails.read', { ferretId: ferret, epoch: want.epoch, after });
+      if (!read.ok || !alive(link, ferret, entry)) return false;
       const parsed = ReadShape.safeParse(read.value);
       // The host answered nothing past what is held although its head is further: never "caught up" from that.
       if (!parsed.success || parsed.data.records.length === 0) return false;
@@ -191,13 +311,19 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     }
   };
 
+  /** The next try for a ferret, after a pause that grows with every failure in a row. At most one is waiting. */
+  const retryLater = (link: Link, ferret: string, entry: Followed): void => {
+    if (!alive(link, ferret, entry)) return;
+    quiet(entry);
+    entry.failures += 1;
+    entry.retry = deps.clock.after(milliseconds(backoff(entry.failures)), () => {
+      entry.retry = undefined;
+      void converge(link, ferret, entry, undefined);
+    });
+  };
+
   /** Asks for the ferret to be caught up to `target` (and anything newer asked meanwhile); coalesced: one catch-up per ferret. */
-  const catchUp = (
-    via: BusPeer<TailsApi>,
-    ferret: string,
-    entry: Followed,
-    target: HeadWire | undefined,
-  ): Promise<boolean> => {
+  const catchUp = (link: Link, ferret: string, entry: Followed, target: HeadWire | undefined): Promise<boolean> => {
     if (target !== undefined && newer(target, entry.want)) entry.want = target;
     if (entry.running !== undefined) return entry.running;
     let mine!: Promise<boolean>;
@@ -206,8 +332,8 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       await Promise.resolve();
       let done = true;
       try {
-        while (entry.want !== undefined && !holds(entry.window.head(), entry.want)) {
-          if (!(await pull(via, ferret, entry, entry.want))) {
+        while (entry.want !== undefined && !reached(entry, entry.want)) {
+          if (!(await pull(link, ferret, entry, entry.want))) {
             done = false;
             break;
           }
@@ -216,18 +342,49 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         // A link that was replaced meanwhile cleared this already: a newer run is not this one's to clear.
         if (entry.running === mine) entry.running = undefined;
       }
-      // Not caught up: tried again later, for as long as this link lives.
-      if (!done && peer === via && ferrets.get(ferret) === entry) {
-        entry.retry?.();
-        entry.retry = deps.clock.after(
-          milliseconds(CATCH_UP_RETRY_MS),
-          () => void catchUp(via, ferret, entry, undefined),
-        );
-      }
+      if (!alive(link, ferret, entry)) return false;
+      if (done) {
+        quiet(entry);
+        entry.failures = 0;
+      } else retryLater(link, ferret, entry);
       return done;
     })();
     entry.running = mine;
     return mine;
+  };
+
+  /** Tells the host to tail the ferret (as remembered) and answers the head it names; `undefined` when that did not happen. */
+  const attachOn = (link: Link, ferret: string, entry: Followed): Promise<HeadWire | null | undefined> =>
+    serial(ferret, async () => {
+      // Detached, or attached again, while this waited its turn: the request is not this entry's any more.
+      if (!alive(link, ferret, entry) || entry.attach === undefined) return undefined;
+      const attached = await rpc(link, 'tails.attach', { ferretId: ferret, ...entry.attach }, undefined, () =>
+        alive(link, ferret, entry),
+      );
+      if (!attached.ok || !alive(link, ferret, entry)) return undefined;
+      entry.confirmed = link;
+      return attached.value;
+    });
+
+  /** Whatever one ferret still needs on this link: its attachment told to the host, then its window brought up to the head. */
+  const converge = async (
+    link: Link,
+    ferret: string,
+    entry: Followed,
+    target: HeadWire | undefined,
+  ): Promise<boolean> => {
+    if (!alive(link, ferret, entry)) return false;
+    let head = target;
+    if (entry.attach !== undefined && entry.confirmed !== link) {
+      const attached = await attachOn(link, ferret, entry);
+      if (!alive(link, ferret, entry)) return false;
+      if (attached === undefined) {
+        retryLater(link, ferret, entry);
+        return false;
+      }
+      head = attached ?? undefined;
+    }
+    return await catchUp(link, ferret, entry, head);
   };
 
   /** Runs `work` for every item, at most {@link RPC_PARALLEL} at a time. */
@@ -243,72 +400,70 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     return all;
   };
 
-  /**
-   * Asks the host to start this ferret's tail. `'held'`: the host could not mask yet (`masks-unavailable`), which passes, so it is
-   * asked again until it can; any other refusal stands and answers `undefined`.
-   */
-  const attachOn = async (
-    via: BusPeer<TailsApi>,
-    ferret: string,
-    entry: Followed,
-  ): Promise<HeadWire | null | undefined | 'held'> => {
-    if (entry.attach === undefined) return undefined;
-    const attached = await rpc(via, 'tails.attach', { ferretId: ferret, ...entry.attach });
-    if (attached.ok) return attached.value;
-    return attached.error.code === 'refused' && attached.error.reason === 'masks-unavailable' ? 'held' : undefined;
-  };
-
-  /** Asks again, after a pause, for a tail the host held back until its masks were available. */
-  const reattach = (via: BusPeer<TailsApi>, ferret: string, entry: Followed): void => {
-    entry.retry?.();
-    entry.retry = deps.clock.after(milliseconds(REFOLLOW_MS), () => {
-      entry.retry = undefined;
-      if (peer !== via || ferrets.get(ferret) !== entry) return;
-      void (async () => {
-        const head = await attachOn(via, ferret, entry);
-        if (peer !== via) return;
-        if (head === 'held') reattach(via, ferret, entry);
-        else if (head !== undefined) await catchUp(via, ferret, entry, head ?? undefined);
-      })();
+  /** The resume is asked again later, after a pause that grows to a cap; one waits at a time, and a link that ends cancels it. */
+  const retryResume = (link: Link): void => {
+    if (current !== link) return;
+    resumeRetry?.();
+    resumeFailures += 1;
+    resumeRetry = deps.clock.after(milliseconds(backoff(resumeFailures)), () => {
+      resumeRetry = undefined;
+      void resync(link);
     });
   };
 
   /** Asks the host what it holds and catches every ferret up to it. */
-  const resyncAll = async (via: BusPeer<TailsApi>): Promise<boolean> => {
-    const resumed = await rpc(via, 'tails.resume', null, RESUME_DEADLINE_MS);
-    if (!resumed.ok || peer !== via) return false;
-    const heads = new Map<string, HeadWire | undefined>(
-      resumed.value.ferrets.map(item => [item.ferretId, { epoch: item.epoch, seq: item.seq }]),
+  const resyncAll = async (link: Link): Promise<boolean> => {
+    const asked = ++tick;
+    const resumed = await rpc(link, 'tails.resume', null, RESUME_DEADLINE_MS);
+    if (current !== link) return false;
+    if (!resumed.ok) {
+      retryResume(link);
+      return false;
+    }
+    // Nothing below waits until the whole answer is applied: what it says is as of when it was asked, and the checks that follow an
+    // await are made again by whatever awaits.
+    hostBoot = resumed.value.boot;
+    const heads = new Map<string, HeadWire>();
+    for (const item of resumed.value.ferrets) {
+      // The host still tails what the daemon let go (a detach that never reached it): it is told again below, never kept.
+      if (gone.has(item.ferretId)) continue;
+      const entry = entryOf(item.ferretId);
+      entry.confirmed = link;
+      learn(item.ferretId, entry, item.registers, true);
+      heads.set(item.ferretId, { epoch: item.epoch, seq: item.seq });
+    }
+    const unreadable = resumed.value.unreadable ?? [];
+    const named = new Set([...resumed.value.ferrets.map(item => item.ferretId), ...unreadable]);
+    const skipped = new Set(unreadable);
+    for (const [ferret, detached] of gone) {
+      // Over for good once the host answered it and a resume asked for after that no longer names the ferret.
+      if (detached.told && detached.sealed !== undefined && detached.sealed < asked && !named.has(ferret))
+        gone.delete(ferret);
+      else if (!detached.told || named.has(ferret)) void sendDetach(link, ferret, detached);
+    }
+    // A ferret whose log did not answer is neither empty nor lost: the link is not whole, and the resume is asked again.
+    if (unreadable.length === 0) resumeFailures = 0;
+    else retryResume(link);
+    const whole = await forEach(
+      [...ferrets].filter(([ferret]) => !skipped.has(ferret)),
+      ([ferret, entry]) => converge(link, ferret, entry, heads.get(ferret)),
     );
-    // A ferret the host no longer holds (it restarted and lost its roster) is attached again from what is remembered.
-    const lost = [...ferrets].filter(([ferret]) => !heads.has(ferret));
-    let whole = await forEach(lost, async ([ferret, entry]) => {
-      const head = await attachOn(via, ferret, entry);
-      if (head === 'held') {
-        reattach(via, ferret, entry);
-        return false;
-      }
-      if (head === undefined && entry.attach !== undefined) return false;
-      heads.set(ferret, head ?? undefined);
-      return true;
-    });
-    for (const item of resumed.value.ferrets) learn(item.ferretId, entryOf(item.ferretId), item.registers);
-    if (peer !== via) return false;
-    whole = (await forEach([...ferrets], ([ferret, entry]) => catchUp(via, ferret, entry, heads.get(ferret)))) && whole;
-    return whole && peer === via;
+    return whole && unreadable.length === 0 && current === link;
   };
 
   /** One catch-up of everything at a time; a request that arrives while one runs is one more run after it. */
-  const resync = (via: BusPeer<TailsApi>): Promise<void> => {
+  const resync = (link: Link): Promise<boolean> => {
     if (resyncing !== undefined) {
       resyncAgain = true;
       return resyncing;
     }
-    const mine: Promise<void> = (async () => {
+    const mine: Promise<boolean> = (async () => {
+      let whole: boolean;
       do {
         resyncAgain = false;
-        await resyncAll(via);
-      } while (resyncAgain && peer === via);
+        whole = await resyncAll(link);
+      } while (resyncAgain && current === link);
+      return whole;
     })().finally(() => {
       if (resyncing === mine) resyncing = undefined;
     });
@@ -316,11 +471,11 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     return mine;
   };
 
-  const hear = (via: BusPeer<TailsApi>, body: unknown): void => {
+  const hear = (link: Link, body: unknown): void => {
     const parsed = LiveSchema.safeParse(body);
     if (!parsed.success) return;
     if ('lost' in parsed.data) {
-      void resync(via);
+      void resync(link);
       return;
     }
     const entry = ferrets.get(parsed.data.ferretId);
@@ -335,14 +490,14 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     }
     if (held !== undefined && held.epoch === record.epoch && record.seq <= held.seq) return; // already held
     // Not next in line (a gap, a ferret not caught up yet, or a catch-up in progress): the log is asked, not guessed at.
-    void catchUp(via, parsed.data.ferretId, entry, { epoch: record.epoch, seq: record.seq });
+    void catchUp(link, parsed.data.ferretId, entry, { epoch: record.epoch, seq: record.seq });
   };
 
-  const follow = (via: BusPeer<TailsApi>): void => {
-    live = via.open(LIVE_TOPIC, 'none', event => {
-      if (peer !== via) return;
-      if (event.kind === 'item') hear(via, event.body);
-      else if (event.kind === 'reset') void resync(via);
+  const follow = (link: Link): void => {
+    live = link.peer.open(LIVE_TOPIC, 'none', event => {
+      if (current !== link) return;
+      if (event.kind === 'item') hear(link, event.body);
+      else if (event.kind === 'reset') void resync(link);
       else {
         live = undefined;
         // The host ended the stream on a link that is still up (busy): follow again, then catch up on what it missed. A host
@@ -350,9 +505,9 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
         if (event.error?.code !== 'unknown-method')
           reopen = deps.clock.after(milliseconds(REFOLLOW_MS), () => {
             reopen = undefined;
-            if (peer !== via) return;
-            follow(via);
-            void resync(via);
+            if (current !== link) return;
+            follow(link);
+            void resync(link);
           });
       }
     });
@@ -363,6 +518,9 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     live = undefined;
     reopen?.();
     reopen = undefined;
+    resumeRetry?.();
+    resumeRetry = undefined;
+    resumeFailures = 0;
     for (const stop of stops) stop();
     stops = [];
     // What a link that is over was doing is not what the next one does: its calls answer nothing, and a catch-up still waiting on
@@ -371,6 +529,7 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     resyncAgain = false;
     for (const entry of ferrets.values()) {
       quiet(entry);
+      entry.failures = 0;
       entry.running = undefined;
     }
   };
@@ -380,33 +539,38 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
     view: ferret => ferrets.get(ferret)?.window,
     link: async via => {
       quietAll();
-      peer = via;
+      const link: Link = { peer: via };
+      current = link;
       stops = [
         via.onEvent('tails.registers', body => {
           const parsed = EventShape.safeParse(body);
           const entry = parsed.success ? ferrets.get(parsed.data.ferretId) : undefined;
-          if (parsed.success && entry !== undefined) learn(parsed.data.ferretId, entry, parsed.data.registers);
+          if (current === link && parsed.success && entry !== undefined)
+            learn(parsed.data.ferretId, entry, parsed.data.registers, false);
         }),
       ];
       // The stream is opened BEFORE the host is asked what it holds: a record committed after that answer is then on the stream.
-      follow(via);
-      return await resyncAll(via);
+      follow(link);
+      return await resync(link);
     },
     unlink: () => {
-      peer = undefined;
+      current = undefined;
       quietAll();
     },
     attach: async (ferret, harness, file) => {
+      gone.delete(ferret);
       const entry = entryOf(ferret);
       entry.attach = { harness, file };
-      const via = peer;
-      if (via === undefined) return undefined;
-      const head = await attachOn(via, ferret, entry);
-      if (head === 'held') {
-        if (peer === via) reattach(via, ferret, entry);
+      entry.confirmed = undefined;
+      const link = current;
+      if (link === undefined) return undefined;
+      const head = await attachOn(link, ferret, entry);
+      if (head === undefined) {
+        // Not told to the host (it was busy, refused, or its log would not answer): remembered, and tried again later.
+        retryLater(link, ferret, entry);
         return undefined;
       }
-      if (head !== undefined && peer === via) await catchUp(via, ferret, entry, head ?? undefined);
+      if (alive(link, ferret, entry)) await catchUp(link, ferret, entry, head ?? undefined);
       return head;
     },
     detach: async ferret => {
@@ -414,9 +578,13 @@ export function createTailMirror(deps: TailMirrorDeps): TailMirror {
       if (entry === undefined) return;
       quiet(entry);
       ferrets.delete(ferret);
-      if (peer !== undefined) await rpc(peer, 'tails.detach', { ferretId: ferret });
+      const token: Gone = { told: false };
+      gone.set(ferret, token);
+      // Without a link nobody is told: the next link says so.
+      if (current === undefined) token.sealed = ++tick;
+      else await sendDetach(current, ferret, token);
     },
     registers: ferret => ferrets.get(ferret)?.registers,
-    linked: () => peer !== undefined,
+    linked: () => current !== undefined,
   };
 }
