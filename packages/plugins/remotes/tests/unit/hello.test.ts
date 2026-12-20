@@ -98,11 +98,23 @@ describe('a worker hello with counts', () => {
     });
   });
 
+  test('caps a count past the bound and says so, and a count at the bound says nothing', () => {
+    expect(parseHello(hello({ capabilities: ['android'], counts: { android: 65 } }))).toEqual({
+      ok: true,
+      hello: { name: 'build box', capabilities: ['android'], counts: { android: 64 } },
+      notes: ['This worker said 65 for android; Ferretry lists at most 64, so it shows 64.'],
+    });
+    expect(parseHello(hello({ capabilities: ['android'], counts: { android: 64 } }))).toEqual({
+      ok: true,
+      hello: { name: 'build box', capabilities: ['android'], counts: { android: 64 } },
+    });
+  });
+
   test.each([
     ['a count for something it did not offer', { counts: { ios: 1 } }],
     ['a count of nothing', { counts: { android: 0 } }],
     ['a fractional count', { counts: { android: 1.5 } }],
-    ['a count past the bound', { counts: { android: 65 } }],
+    ['a count no machine has', { counts: { android: 1_000_001 } }],
     ['a count that is not a number', { counts: { android: '3' } }],
   ])('refuses %s with one sentence', (_name, over) => {
     const parsed = parseHello(hello(over));

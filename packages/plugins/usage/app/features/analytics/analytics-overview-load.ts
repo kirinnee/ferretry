@@ -16,6 +16,7 @@
  */
 
 import type { AnalyticsRawSession, AnalyticsResponse } from '../../../contract/index.ts';
+import { normalizeAnalyticsResponse } from '../../../contract/analytics-token-schema.ts';
 
 import {
   type AnalyticsPartialDay,
@@ -40,7 +41,7 @@ type RawResponse = Extract<AnalyticsResponse, { readonly kind: 'raw' }>;
 const readRaw = async (read: AnalyticsQueryRead, query: string): Promise<RawResponse> => {
   const response = await read(query);
   if (response.kind !== 'raw') throw new Error(`expected session rows for ${query}`);
-  return response;
+  return normalizeAnalyticsResponse(response);
 };
 
 const readDay = async (read: AnalyticsQueryRead, day: string): Promise<AnalyticsWindowRead> => {

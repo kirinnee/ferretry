@@ -706,14 +706,21 @@ export class DaemonClient {
         const path = ownPath(pluginId, request.path);
         if (path === undefined || !isFetchedMethod(request.method) || !this.#fetched.has(pluginId))
           throw new DaemonCallError(0, KERNEL_REFUSALS.pluginPaused.code, `${pluginId} is not running on this daemon.`);
-        while ((this.#inventory === undefined || this.#provisional) && !this.#stopped) await this.#ready;
+        request.signal?.throwIfAborted();
+        while ((this.#inventory === undefined || this.#provisional) && !this.#stopped) {
+          await untilAborted(this.#ready, request.signal, undefined);
+          request.signal?.throwIfAborted();
+        }
         if (this.#stopped) throw stopped();
         if (this.#refused) throw deviceRefused();
+        const headers = allowedCallHeaders(request.headers);
         const sent = {
           method: request.method,
           path,
           ...(request.query === undefined ? {} : { query: request.query }),
           ...(request.body === undefined ? {} : { body: request.body }),
+          ...(headers === undefined ? {} : { headers }),
+          ...(request.signal === undefined ? {} : { signal: request.signal }),
         };
         // A frame is sealed code the person did not write, and a hidden describe frame can send a write nobody caused.
         // A write counts as the person's own act ('explicit') only while a person is acting on the page; otherwise it
@@ -721,12 +728,12 @@ export class DaemonClient {
         const acting = this.#personActing();
         const origin: PromptOrigin =
           requestOrigin(request.method) === 'background' || !acting ? 'background' : 'explicit';
-        const unasked = !acting;
+        const unasked = !acting || (request.quiet === true && requestOrigin(request.method) === 'background');
         const answer = await this.#confirmed(
           origin,
           await this.#sent(sent),
           async () => await this.#sent(sent),
-          undefined,
+          request.signal,
           unasked,
           unasked,
         );

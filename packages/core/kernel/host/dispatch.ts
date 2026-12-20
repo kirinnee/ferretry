@@ -614,12 +614,22 @@ export class Dispatcher {
           if (closed) throw new Error('this stream is no longer admitted');
           try {
             handler = await attach({
-              send: (frame, permit) => {
+              send: (frame, permit, onDenied) => {
                 if (!allowed()) {
                   end();
                   return undefined;
                 }
-                return downstream.send(frame, () => allowed() && (permit === undefined || permit() === true));
+                return downstream.send(
+                  frame,
+                  () => allowed() && (permit === undefined || permit() === true),
+                  // A frame's own denial drops that frame; a caller that lost standing still ends the whole stream.
+                  onDenied === undefined
+                    ? undefined
+                    : () => {
+                        if (allowed()) onDenied();
+                        else end();
+                      },
+                );
               },
               close: (code, reason) => {
                 closed = true;
@@ -627,6 +637,7 @@ export class Dispatcher {
                 downstream.close(code, reason);
               },
               bufferedBytes: () => downstream.bufferedBytes(),
+              ...(downstream.drained === undefined ? {} : { drained: downstream.drained.bind(downstream) }),
             });
             if (closed) {
               handler.close(SOCKET_CLOSES.unauthorized);
