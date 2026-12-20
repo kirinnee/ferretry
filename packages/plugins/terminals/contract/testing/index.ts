@@ -6,6 +6,7 @@ import {
   type PaneBrowser,
   type PaneBrowsers,
   type PaneBrowserStill,
+  type PaneWatchers,
   TERMINAL_MAX_GLOBAL,
   TerminalHoldersViewSchema,
   type TerminalsApi,
@@ -22,6 +23,8 @@ export interface FakePanes {
   readonly samples?: Readonly<Record<string, LivenessSample>>;
   readonly browsers?: Readonly<Record<string, PaneBrowsers>>;
   readonly still?: (ferret: FerretId, browser: PaneBrowser) => PaneBrowserStill | Promise<PaneBrowserStill>;
+  /** Who has each ferret's own pane open, by ferret (a ferret with no entry reads as nobody). */
+  readonly watchers?: Readonly<Record<string, PaneWatchers>>;
 }
 
 /** An in-memory `TerminalsApi` over a fixed set of terminals, and the panes `panes` describes (none: blind, empty). */
@@ -47,6 +50,7 @@ export function fakeTerminals(terminals: readonly TerminalView[] = [], panes: Fa
     liveness: async (ferret: FerretId) => ({ ...(panes.samples?.[ferret] ?? {}) }),
     paneBrowsers: async (ferret: FerretId) =>
       panes.browsers?.[ferret] ?? { kind: 'observed', toolCommandRunning: false, browsers: [] },
+    paneWatchers: async (ferret: FerretId) => panes.watchers?.[ferret] ?? { kind: 'read', watchers: 0 },
     paneBrowserStill: async (ferret: FerretId, browser: PaneBrowser) => {
       if (panes.still !== undefined) return await panes.still(ferret, browser);
       const read = panes.browsers?.[ferret];
@@ -88,6 +92,11 @@ export function terminalsConformance(name: string, make: () => TerminalsApi, fer
         expect(Number.isSafeInteger(browser.pid) && browser.pid > 1).toBe(true);
         expect(Number.isSafeInteger(browser.start)).toBe(true);
       }
+    });
+    test('who has the own pane open is a count, or unreadable with a reason, never a guess', async () => {
+      const read = await make().paneWatchers(ferret);
+      if (read.kind === 'unreadable') expect(read.reason.length).toBeGreaterThan(0);
+      else expect(Number.isSafeInteger(read.watchers) && read.watchers >= 0).toBe(true);
     });
     test('a browser re-proved with another start, or a pid of 1 or below, is never still', async () => {
       const api = make();
