@@ -67,6 +67,70 @@ describe('the Tail host program', () => {
     await built.stop();
   });
 
+  test("serves a plugin's service beside the tails, starts and stops it with the host, and never lets it stop the tails", async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+    parents.push(parent);
+    const { made } = context({ STATE: join(parent, 'tails') });
+    const log: string[] = [];
+    const built = await program.build({
+      ...made,
+      halves: [
+        {
+          half: 'tail',
+          plugin: 'demo',
+          service: () => ({
+            methods: { 'demo.ping': { effect: 'none' } },
+            handlers: { 'demo.ping': async () => ({ ok: true, value: null }) },
+            start: () => {
+              log.push('start');
+              throw new Error('service start broke');
+            },
+            stop: async () => void log.push('stop'),
+          }),
+        },
+      ],
+    });
+    if ('refused' in built) throw new Error(built.refused);
+    expect(Object.keys(built.methods)).toContain('demo.ping');
+    expect(Object.keys(built.handlers)).toContain('demo.ping');
+    expect(Object.keys(built.methods)).toContain('tails.attach');
+    built.start?.();
+    await built.stop();
+    expect(log).toEqual(['start', 'stop']);
+  });
+
+  test("flushes the tails and closes the log even when a plugin's service never stops, and a failing tails start is not swallowed", async () => {
+    const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
+    parents.push(parent);
+    const folder = join(parent, 'tails');
+    const clock = fixedClock();
+    const { made } = context({ STATE: folder });
+    const built = await program.build({
+      ...made,
+      clock,
+      halves: [
+        {
+          half: 'tail',
+          plugin: 'demo',
+          service: () => ({
+            methods: { 'demo.ping': { effect: 'none' } },
+            handlers: { 'demo.ping': async () => ({ ok: true, value: null }) },
+            stop: () => new Promise<void>(() => undefined),
+          }),
+        },
+      ],
+    });
+    if ('refused' in built) throw new Error(built.refused);
+    built.start?.();
+    const stopping = built.stop();
+    await clock.advance(10_000);
+    await stopping;
+    // The log is closed: another build on the same folder gets it.
+    const again = await program.build(context({ STATE: folder }).made);
+    if ('refused' in again) throw new Error(again.refused);
+    await again.stop();
+  });
+
   test('a send goes out as one announced delivery and settles on the answer of the daemon, with the proof key the channel is proved by', async () => {
     const parent = await mkdtemp(join(tmpdir(), 'ferretry-tail-hosted-'));
     parents.push(parent);

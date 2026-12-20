@@ -196,7 +196,7 @@ describe('supervision: crash, restart, park', () => {
     await settle();
     await clock.advance(WRAPPER_READY_TIMEOUT_MS);
     expect(await pending).toBeUndefined();
-    expect(launcher.processes[0]!.killed).toBe(true);
+    expect(launcher.processes[0]!.killed).toBeGreaterThan(0);
   });
 
   test('a program that cannot be started parks it at once, saying why', async () => {
@@ -222,7 +222,7 @@ describe('supervision: crash, restart, park', () => {
     lane.stop();
     await settle();
     await clock.advance(WRAPPER_RESTART_DELAY_MS * 3);
-    expect(launcher.processes[0]!.killed).toBe(true);
+    expect(launcher.processes[0]!.killed).toBeGreaterThan(0);
     expect(launcher.processes).toHaveLength(1);
     expect(lane.status()).toEqual({ state: 'running' });
     expect(await lane.endpoint('f1')).toBeUndefined();

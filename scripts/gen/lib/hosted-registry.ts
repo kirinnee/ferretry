@@ -45,6 +45,22 @@ export function hostedRegistry(ws: Workspace, order: readonly string[], out: str
       relays.push({ name, line: `import { linkRelayDirectory as ${name} } from '${importPath(out, relay)}';` });
     }
   }
+  // `tail.joins` names ANOTHER package's hosted word: a word nobody declares, or one the package would own itself, is a typo
+  // or a mistake caught here, never at run time.
+  for (const id of order) {
+    const manifestPath = ws.byId(id)?.manifestPath;
+    if (manifestPath === undefined || !existsSync(manifestPath)) continue;
+    const joins = /\bjoins:\s*(['"`])([^'"`]+)\1/u.exec(readFileSync(manifestPath, 'utf8'))?.[2];
+    if (joins === undefined) continue;
+    if (words.get(joins) === id)
+      throw new Error(
+        `${id} joins the hosted word "${joins}" but owns it; a plugin joins a process another plugin owns`,
+      );
+    if (!words.has(joins))
+      throw new Error(
+        `${id} joins the hosted word "${joins}", which no package declares (a typo?); known words: ${[...words.keys()].join(', ') || 'none'}`,
+      );
+  }
   const sdk = ws.byId('kernel');
   const contract = sdk === undefined ? undefined : join(sdk.dir, 'contract');
   return [

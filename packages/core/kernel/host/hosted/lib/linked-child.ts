@@ -95,6 +95,7 @@ export async function runLinkedChild(ports: LinkedChildPorts): Promise<number> {
     identity: ports.identity,
     halves: ports.halves,
     environment: ports.environment,
+    linked: true,
     ...(ports.offer === undefined ? {} : { offer: ports.offer }),
     ...(ports.consent === undefined ? {} : { consent: ports.consent }),
   });

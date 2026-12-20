@@ -79,6 +79,53 @@ describe('hosted registry', () => {
   });
 });
 
+describe('a plugin that joins a hosted word', () => {
+  const joiner = (manifest: string, own: Record<string, string> = {}): Fixture => {
+    const f = fixture(
+      [
+        {
+          id: 'alpha',
+          daemon: skeletonHalf('Daemon'),
+          app: skeletonHalf('App'),
+          cli: skeletonHalf('Cli'),
+          files: { 'tail/hosted.ts': program },
+        },
+        {
+          id: 'beta',
+          daemon: skeletonHalf('Daemon'),
+          app: skeletonHalf('App'),
+          cli: skeletonHalf('Cli'),
+          manifest,
+          files: own,
+        },
+      ],
+      {},
+    );
+    made.push(f);
+    return f;
+  };
+
+  test('joining a word another package declares generates', async () => {
+    const f = joiner("tail: { entry: 'tail/index.ts', joins: 'tails' },", { 'tail/index.ts': half });
+    const model = await buildModel(f.root, false);
+    expect(() => render(model)).not.toThrow();
+  });
+
+  test('a word nobody declares fails the generation and names the words that exist', async () => {
+    const f = joiner("tail: { entry: 'tail/index.ts', joins: 'tials' },", { 'tail/index.ts': half });
+    const model = await buildModel(f.root, false);
+    expect(() => render(model)).toThrow(/beta joins the hosted word "tials".*tails/su);
+  });
+
+  test('a word the package owns itself is refused', async () => {
+    const f = joiner("tail: { entry: 'tail/hosted.ts', joins: 'work' },", {
+      'tail/hosted.ts': program.replace('tails', 'work'),
+    });
+    const model = await buildModel(f.root, false);
+    expect(() => render(model)).toThrow(/beta joins the hosted word "work" but owns it/su);
+  });
+});
+
 function render(model: Awaited<ReturnType<typeof buildModel>>): string {
   return hostedRegistry(
     model.ws,
