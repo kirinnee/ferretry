@@ -872,6 +872,7 @@ describe('what a page shows of its login (recogniseLogin)', () => {
       login: true,
       chooser: true,
       passwordForm: true,
+      step: { kind: 'unknown', why: 'no-step' },
       fields: [
         { selector: 'input:nth-of-type(1)', role: 'username' },
         { selector: 'input:nth-of-type(2)', role: 'password' },

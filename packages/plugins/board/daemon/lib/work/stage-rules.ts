@@ -36,6 +36,7 @@ import {
 } from '../../../contract/index.ts';
 import type { Waiting } from './dependencies.ts';
 import { type Holds, NO_HOLDS } from './holds.ts';
+import { hasProvenCheck } from './spec-facts.ts';
 
 /** A refusal: the board's own code and the sentence the caller reads, saying what to do instead. */
 export interface WorkRefusal {
@@ -120,10 +121,13 @@ export const triagedWork = (
   return boardOk({ work, route: routeAfterTriage(mitigation ? { ...record, emergency: false } : record) });
 };
 
-/** Which of the facts a spec holds a move reads. E3 fills this from the parsed spec; until a spec can be written, neither holds. */
-const specFactsOf = (_work: WorkBlock): { readonly splits: boolean; readonly hasProvenCheck: boolean } => ({
+/**
+ * Which of the facts a spec holds a move reads. `hasProvenCheck` is read from the spec text (E14: the proof of a quiet watch
+ * window needs it); E3 fills `splits` from the parsed spec, and until it does a spec never splits.
+ */
+const specFactsOf = (work: WorkBlock): { readonly splits: boolean; readonly hasProvenCheck: boolean } => ({
   splits: false,
-  hasProvenCheck: false,
+  hasProvenCheck: hasProvenCheck(work.spec?.markdown),
 });
 
 /** The stages a caller may never name: each has its own verb or owner. */
