@@ -614,14 +614,6 @@ export interface Harness {
    */
   transcriptStamp?(ferret: FerretId): Promise<HarnessTranscriptStamp | undefined>;
   /**
-   * Additive (FT-25): the file the Ferret-tail's roster reads for this ferret, for a harness that must name it to the Tail
-   * WITHOUT taking part in the live readout. Asking {@link transcriptStamp} makes a harness answer the turn watch, the live
-   * activity and the transcript-change signal from that file (the readout asks it every half second); a harness whose own
-   * reader is not ready for that names its file here instead and keeps being decided from its pane. The roster asks this first and
-   * {@link transcriptStamp} second. `undefined` while none is proved. Never throws a person-facing sentence.
-   */
-  tailFile?(ferret: FerretId): Promise<{ readonly file: string } | undefined>;
-  /**
    * Additive (U5): the newest `limit` records of that transcript as {@link HarnessTailRecord}s: kinds, roles and
    * instants, never message text. Ferrets asks only when the stamp moved. Absent: see {@link transcriptStamp}.
    */
