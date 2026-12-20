@@ -18,9 +18,10 @@ import type { RosterItem } from './supervisor.ts';
 export const HOT_MS = 15_000;
 /** The ticks (5 s each) in which every ferret is seen at least once, whatever changed: a minute. */
 export const ROTATION_TICKS = 12;
-/** A stamp gets one second; an unresolved lookup is shared with later passes, never multiplied. */
+/** A stamp gets one second; expired generations are ignored and fresh attempts back off to a minute. */
 const STAMP_TIMEOUT_MS = 1_000;
 const STAMP_PARALLEL = 8;
+const STAMP_RETRY_CAP_MS = 60_000;
 
 export interface RosterSource {
   /** Every ferret that is not stopped, with the harness it runs. */
@@ -57,14 +58,16 @@ export function createTailRoster(source: RosterSource): TailRoster {
   let tickQueued: Promise<void> | undefined;
   let changesQueued: Promise<void> | undefined;
   const queued = new Set<string>();
-  const pending = new Map<string, Set<(file: string | undefined) => void>>();
+  const pending = new Map<string, { readonly done: Promise<void>; readonly retire: Cancel }>();
+  const retries = new Map<string, { readonly failures: number; readonly at: number }>();
 
   const publish = (): void => {
     const live = source.live();
     const liveIds = new Set(live.map(ferret => ferret.ferretId));
     for (const id of [...proved.keys()]) if (!liveIds.has(id)) proved.delete(id);
     for (const id of [...hotUntil.keys()]) if (!liveIds.has(id)) hotUntil.delete(id);
-    for (const id of [...pending.keys()]) if (!liveIds.has(id)) pending.delete(id);
+    for (const [id, lookup] of pending) if (!liveIds.has(id)) lookup.retire();
+    for (const id of [...retries.keys()]) if (!liveIds.has(id)) retries.delete(id);
     const next: RosterItem[] = [];
     for (const { ferretId, harness } of live) {
       const file = proved.get(ferretId);
@@ -81,34 +84,46 @@ export function createTailRoster(source: RosterSource): TailRoster {
         // The other listeners still hear the change.
       }
   };
-  const stamp = (id: string): Promise<void> =>
-    new Promise(resolve => {
-      let listeners = pending.get(id);
-      if (listeners === undefined) {
-        const mine = new Set<(file: string | undefined) => void>();
-        pending.set(id, mine);
-        listeners = mine;
-        void source
-          .transcript(id)
-          .catch(() => undefined)
-          .then(file => {
-            if (pending.get(id) === mine) pending.delete(id);
-            for (const listener of mine) listener(file);
-          });
-      }
-      const waiting = listeners;
-      const answer = (file: string | undefined): void => {
-        cancel();
-        waiting.delete(answer);
-        proved.set(id, file);
-        resolve();
-      };
-      const cancel = source.after(milliseconds(STAMP_TIMEOUT_MS), () => {
-        waiting.delete(answer);
-        resolve();
-      });
-      waiting.add(answer);
+  const stamp = (id: string): Promise<void> => {
+    const held = pending.get(id);
+    if (held !== undefined) return held.done;
+    let resolve!: () => void;
+    const done = new Promise<void>(finished => {
+      resolve = finished;
     });
+    let cancel: Cancel = () => {};
+    const mine = {
+      done,
+      retire: () => {
+        cancel();
+        if (pending.get(id) === mine) pending.delete(id);
+        resolve();
+      },
+    };
+    pending.set(id, mine);
+    const start = (): void => {
+      cancel = source.after(milliseconds(STAMP_TIMEOUT_MS), () => {
+        const failures = Math.min((retries.get(id)?.failures ?? 0) + 1, 7);
+        const pause = Math.min(STAMP_RETRY_CAP_MS, STAMP_TIMEOUT_MS * 2 ** (failures - 1));
+        retries.set(id, { failures, at: source.nowMs() + pause });
+        mine.retire();
+      });
+      void source
+        .transcript(id)
+        .catch(() => undefined)
+        .then(file => {
+          // Only this generation may publish. An answer from a retired timeout cannot overwrite its replacement.
+          if (pending.get(id) !== mine) return;
+          proved.set(id, file);
+          retries.delete(id);
+          mine.retire();
+        });
+    };
+    const pause = Math.max(0, (retries.get(id)?.at ?? 0) - source.nowMs());
+    if (pause > 0) cancel = source.after(milliseconds(pause), start);
+    else start();
+    return done;
+  };
   /** Bounded concurrent lookups: a stuck stamp cannot hold the roster or grow a backlog. */
   const look = async (ids: readonly string[]): Promise<void> => {
     const harnessOf = new Map(source.live().map(ferret => [ferret.ferretId, ferret.harness]));
