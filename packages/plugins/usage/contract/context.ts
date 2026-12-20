@@ -1,0 +1,276 @@
+/**
+ * `GET /v1/ferrets/:ferretId/context?scope=pack|self` — where a ferret's (or a whole pack's) tokens went, turn by turn
+ * (the Context view; plan "View B", phase C1).
+ *
+ * EVERY NUMBER IS MEASURED OR ESTIMATED, AND THE SHAPE SAYS WHICH.
+ * - MEASURED: read from the transcript's usage records, timestamps and compaction events, priced from the rate catalog.
+ * - ESTIMATED: a size attributed to a part of the context (a tool result, a file read, a message) by counting bytes at
+ *   {@link ESTIMATE_BYTES_PER_TOKEN} per token. Each is an {@link EstimatedTokens}, whose `estimated: true` cannot be
+ *   dropped by a client that reads the type, and the app draws every one with a `~`. {@link CONTEXT_ESTIMATED_FIELDS}
+ *   lists them all, so the claim is checkable in one place.
+ *
+ * NOTHING MISSING IS A ZERO. A number the transcript could not state is `null` with a sentence beside it (`why`, `note`),
+ * and a limit that cut the work short is `partial` with its sentence, never a silent short answer.
+ */
+import { FerretIdSchema } from '@ferretry/core-ferrets/contract';
+import { defineState } from '@ferretry/kernel/contract';
+import { z } from 'zod';
+import { InstantSchema } from './common.ts';
+
+/** How many bytes of text or JSON stand for one token in an estimate: the usual rule of thumb for code and prose. */
+export const ESTIMATE_BYTES_PER_TOKEN = 4;
+
+export const ContextScopeSchema = z.enum(['pack', 'self']);
+export type ContextScope = z.infer<typeof ContextScopeSchema>;
+
+const Count = z.number().int().nonnegative();
+
+/** A token figure attributed to a part of the context by counting bytes. Always estimated; the flag is the type's. */
+export const EstimatedTokensSchema = z.strictObject({ tokens: Count, estimated: z.literal(true) });
+export type EstimatedTokens = z.infer<typeof EstimatedTokensSchema>;
+
+/** What the calls cost at the rate catalog's list prices, and how many calls could not be priced. */
+export const ContextCostSchema = z.strictObject({
+  /** Whole USD micros of the priced calls. */
+  usdMicros: Count,
+  /** Calls with no price (no rate for their model, or no model named): their cost is NOT in `usdMicros`. */
+  unpricedCalls: Count,
+  /** Why the first unpriced call could not be priced, in a sentence; absent when every call was priced. */
+  why: z.string().optional(),
+});
+export type ContextCost = z.infer<typeof ContextCostSchema>;
+
+export const CACHE_MISS_REASONS = [
+  'first-call',
+  'model-switch',
+  'compaction',
+  'ttl-gap',
+  'settings-change',
+  'unknown',
+] as const;
+export const CacheMissReasonSchema = z.enum(CACHE_MISS_REASONS);
+export type CacheMissReason = z.infer<typeof CacheMissReasonSchema>;
+
+/** A turn's cache miss: the reason (by the rules in `cache-miss.ts`), the sentence that names its evidence and how many calls missed. */
+export const CacheMissSchema = z.strictObject({
+  reason: CacheMissReasonSchema,
+  detail: z.string(),
+  calls: Count,
+});
+
+export const ADDED_KINDS = ['file-read', 'tool-result', 'message'] as const;
+export const AddedItemSchema = z.strictObject({
+  kind: z.enum(ADDED_KINDS),
+  /** The tool and the short masked name of what it acted on ("Read /work/a.ts"), or "Messages". At most 96 characters. */
+  label: z.string(),
+  tokens: EstimatedTokensSchema,
+});
+export type AddedItem = z.infer<typeof AddedItemSchema>;
+
+export const ContextTurnSchema = z.strictObject({
+  ferret: FerretIdSchema,
+  /** The turn's number in its ferret, from 1. */
+  n: Count,
+  at: InstantSchema,
+  /** First event to last event of the turn, in ms. */
+  durationMs: Count.nullable(),
+  /** The model of the turn's last call, and how many different models its calls ran on. */
+  model: z.string().nullable(),
+  models: Count,
+  /** Model requests in the turn (a reply split over several records is one). */
+  calls: Count,
+  /** Billed input read from the cache, and billed input that was not (uncached plus cache writes). */
+  inCache: Count,
+  inNew: Count,
+  out: Count,
+  /** Share of the turn's billed input read from the cache, 0–100; `null` when it billed no input. */
+  hitPercent: z.number().min(0).max(100).nullable(),
+  costUsdMicros: Count.nullable(),
+  /** Why `costUsdMicros` is null (or covers only some calls). */
+  costWhy: z.string().optional(),
+  /** The context the last call of the turn stated, and the window it is set against. */
+  contextAfter: Count.nullable(),
+  contextWindow: Count.nullable(),
+  /** How much the context grew over the turn, measured (it is negative across a compaction); `null` with no figure. */
+  added: z.number().int().nullable(),
+  /** The largest things the turn added, by estimated size. */
+  items: z.array(AddedItemSchema).readonly(),
+  miss: CacheMissSchema.nullable(),
+  compacted: z.boolean(),
+  toolCalls: Count,
+});
+export type ContextTurn = z.infer<typeof ContextTurnSchema>;
+
+export const ContextCompactionSchema = z.strictObject({
+  ferret: FerretIdSchema,
+  at: InstantSchema,
+  /** The turn it fell in. */
+  turn: Count,
+  trigger: z.enum(['auto', 'manual']).nullable(),
+  /** The sizes the harness recorded, or `null` where it recorded none. */
+  before: Count.nullable(),
+  after: Count.nullable(),
+});
+export type ContextCompaction = z.infer<typeof ContextCompactionSchema>;
+
+export const ContextToolSchema = z.strictObject({
+  tool: z.string(),
+  /** The MCP server of an `mcp__server__tool` name; `null` for a built-in. */
+  server: z.string().nullable(),
+  calls: Count,
+  errors: Count,
+  /** What its results added to the context. */
+  returned: EstimatedTokensSchema,
+  /** Share of all tool results' estimated size, 0–100. */
+  sharePercent: z.number().min(0).max(100),
+});
+export type ContextTool = z.infer<typeof ContextToolSchema>;
+
+export const INPUT_SOURCES = ['fixed', 'file-reads', 'tool-results', 'messages'] as const;
+export const InputSourceSchema = z.strictObject({
+  source: z.enum(INPUT_SOURCES),
+  tokens: EstimatedTokensSchema,
+  sharePercent: z.number().min(0).max(100),
+});
+export type InputSourceRow = z.infer<typeof InputSourceSchema>;
+
+export const ContextMemberSchema = z.strictObject({
+  id: FerretIdSchema,
+  name: z.string(),
+  harness: z.string(),
+  /** `read`: every byte was read. `partial` and `unreadable` say why in `note`. */
+  status: z.enum(['read', 'partial', 'unreadable']),
+  note: z.string().optional(),
+  turns: Count,
+  calls: Count,
+});
+export type ContextMember = z.infer<typeof ContextMemberSchema>;
+
+/** The growth chart: each ferret's context size after each of its requests, set against the window. */
+export const ContextGrowthSchema = z.strictObject({
+  /** The largest window any ferret in the scope states; `null` when none did. */
+  window: Count.nullable(),
+  series: z
+    .array(
+      z.strictObject({
+        ferret: FerretIdSchema,
+        /** `[epoch ms, context tokens]`, oldest first, thinned to at most 600 points that keep every peak. */
+        points: z.array(z.tuple([z.number().int().nonnegative(), Count])).readonly(),
+      }),
+    )
+    .readonly(),
+  /**
+   * Ferrets with a curve that are NOT in `series`: a pack of 300 draws only the few with the largest context, one colour each,
+   * and says how many it left out.
+   */
+  omittedSeries: Count,
+  /** Requests whose cache was missed: where the chart marks a cache miss. */
+  misses: z
+    .array(z.strictObject({ ferret: FerretIdSchema, t: z.number().int().nonnegative(), tokens: Count }))
+    .readonly(),
+});
+
+export const ContextKpisSchema = z.strictObject({
+  ferrets: Count,
+  turns: Count,
+  calls: Count,
+  cost: ContextCostSchema,
+  /** Billed input (cache reads + cache writes + uncached) and the part of it that was not read from the cache. */
+  tokensIn: Count,
+  tokensInNew: Count,
+  tokensOut: Count,
+  /** Share of billed input read from the cache, 0–100; `null` when none was billed. */
+  cacheHitPercent: z.number().min(0).max(100).nullable(),
+  /** Mean billed input a turn sent; `null` with no turns. */
+  inPerTurn: Count.nullable(),
+  peak: z
+    .strictObject({
+      tokens: Count,
+      window: Count.nullable(),
+      ferret: FerretIdSchema,
+      turn: Count,
+    })
+    .nullable(),
+  /** First to last event across the scope, in ms. */
+  wallMs: Count.nullable(),
+});
+
+/** A limit cut the work short: what was read, what was owed, and the sentence that says why. */
+export const ContextPartialSchema = z.strictObject({
+  why: z.string(),
+  readFerrets: Count,
+  ofFerrets: Count,
+});
+
+export const ContextAnalysisSchema = z.strictObject({
+  v: z.literal(1),
+  ferret: FerretIdSchema,
+  scope: ContextScopeSchema,
+  computedAt: InstantSchema,
+  partial: ContextPartialSchema.nullable(),
+  members: z.array(ContextMemberSchema).readonly(),
+  kpis: ContextKpisSchema,
+  growth: ContextGrowthSchema,
+  /** The newest compactions (at most 6); `compactionsTotal` counts them all. */
+  compactions: z.array(ContextCompactionSchema).readonly(),
+  compactionsTotal: Count,
+  /** The newest turns, newest last; `turnsTotal` counts them all. */
+  turns: z.array(ContextTurnSchema).readonly(),
+  turnsTotal: Count,
+  tools: z.array(ContextToolSchema).readonly(),
+  /** Where the billed input went, by source; the shares add to 100. */
+  inputSources: z.array(InputSourceSchema).readonly(),
+  /** The paths in this document that are estimated. Everything else is measured. */
+  estimatedFields: z.array(z.string()).readonly(),
+});
+export type ContextAnalysis = z.infer<typeof ContextAnalysisSchema>;
+
+/** Every field of {@link ContextAnalysis} that is estimated (an {@link EstimatedTokens} or a list of them). */
+/**
+ * WHAT ONE SESSION HAS SPENT, for readers that list many (Packs): the Context view's own figures for a ferret, read from the
+ * same cached fold, so both show the same number. `read` is a fold at the end of the transcript; `partial` is read so far
+ * (still being read, or cut by a limit: `note` says which); `pending` is not read yet (queued, no numbers); `unreadable`
+ * will not be read (`note` says why). Counts and cost are present only for `read` and `partial`, and are never a made-up 0.
+ * `inputTokens` is the gross billed input (cache reads + cache writes + uncached), the same meaning for Claude and Codex.
+ */
+export type SessionSpend =
+  | {
+      readonly status: 'read' | 'partial';
+      readonly note?: string;
+      readonly turns: number;
+      readonly calls: number;
+      readonly inputTokens: number;
+      readonly cachedInputTokens: number;
+      readonly outputTokens: number;
+      readonly cost: ContextCost;
+    }
+  | { readonly status: 'pending' | 'unreadable'; readonly note: string };
+
+export const CONTEXT_ESTIMATED_FIELDS: readonly string[] = [
+  'turns[].items[].tokens',
+  'tools[].returned',
+  'inputSources[].tokens',
+];
+
+/** The file one ferret's folded analysis is kept in: a cache, dropped and re-read from the transcript on any mismatch. */
+export const CONTEXT_FOLD_VERSION = 1;
+
+/**
+ * One ferret's folded context numbers, kept so the next read starts at the byte it stopped at (`daemon/lib/context`).
+ * A cache: the fold inside is opaque to the contract, checked when it is read back, and dropped when it does not hold.
+ * Bounded by `maxBytes`: the fold itself is bounded by construction and the writer cuts its oldest turns before it passes.
+ */
+export const ContextFoldFileSchema = z.strictObject({
+  v: z.literal(CONTEXT_FOLD_VERSION),
+  fold: z.record(z.string(), z.unknown()),
+});
+export const CONTEXT_FOLD_MAX_BYTES = 1024 * 1024;
+export const CONTEXT_FOLD_STATE = defineState({
+  name: 'context-folds',
+  path: 'context/*.json',
+  store: 'json',
+  format: 1,
+  schema: ContextFoldFileSchema,
+  maxBytes: CONTEXT_FOLD_MAX_BYTES,
+  onDamaged: { narrower: 'reads as no cached fold, so the transcript is read again' },
+});

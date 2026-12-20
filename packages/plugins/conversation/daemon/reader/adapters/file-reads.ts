@@ -1,4 +1,5 @@
 import type { FerretId, HarnessTranscriptBytes, TranscriptFormatId } from '@ferretry/core-ferrets/contract';
+import type { ContextEventStream, ContextStreamResult } from '../lib/context-events.ts';
 import type {
   MessageRowReadResult,
   MessageRowSource,
@@ -20,6 +21,7 @@ import {
   tailEnd,
   tailPage,
 } from '../lib/session/log-page.ts';
+import { readTranscriptEventsFrom } from '../lib/session/events-stream.ts';
 import { searchTranscriptRecords } from '../lib/session/log-search.ts';
 import { readTranscriptTail, tailTranscriptEvents } from '../lib/session/reader.ts';
 import { TranscriptTailCache } from '../lib/session/tail-cache.ts';
@@ -92,7 +94,8 @@ export class FileTranscriptReads
     SessionTranscriptPages,
     SessionTranscriptSearch,
     MessageRowSource,
-    TranscriptImageLocator
+    TranscriptImageLocator,
+    ContextEventStream
 {
   readonly runtime = new HarnessBytesRuntime();
   /**
@@ -338,6 +341,27 @@ export class FileTranscriptReads
     const end = await ended().catch(() => undefined);
     if (end === undefined) return { kind: 'unreadable' };
     return { kind: 'read', ...page, end, file: where.token };
+  }
+
+  /**
+   * Every event of the whole records from byte `from`, at most `maxBytes` further, for the context analysis. Raw: the
+   * context reads (`context-events.ts`) turn them into numbers and masked short names before they leave.
+   */
+  // read-scoped: none — returns raw events to `ContextEventReads`, which keeps only sizes and masks every name
+  async events(
+    ferret: string,
+    query: { readonly from: number; readonly file?: string; readonly maxBytes: number },
+  ): Promise<ContextStreamResult> {
+    const where = await this.#located(ferret);
+    if (where.kind !== 'found') return where;
+    if (query.file !== undefined && query.file !== where.token) return { kind: 'stale' };
+    if (query.from > where.size) return { kind: 'stale' };
+    const read = await readTranscriptEventsFrom(where.source, where.token, ferret, query.from, query.maxBytes).catch(
+      () => 'unreadable' as const,
+    );
+    if (read === 'unreadable') return { kind: 'unreadable' };
+    if (read === undefined) return { kind: 'stale' };
+    return { kind: 'read', ...read, from: query.from, size: where.size, file: where.token };
   }
 
   // read-scoped: none — returns raw events to the reads service, which masks every snippet through the read-scoped redactor

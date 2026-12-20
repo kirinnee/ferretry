@@ -1,0 +1,336 @@
+import { describe, expect, test } from 'bun:test';
+import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
+import type { ContextEvent } from '@ferretry/plugin-conversation/contract';
+import { err, ok } from '@ferretry/std';
+import type { SessionSpend } from '../../../contract/index.ts';
+import { ContextAnalyzer } from '../../../daemon/lib/context/analyzer.ts';
+import { FoldReads, type FoldStore } from '../../../daemon/lib/context/fold-reads.ts';
+import type { FerretFold } from '../../../daemon/lib/context/fold-state.ts';
+import { SessionSpendReader, SPEND_LIMITS } from '../../../daemon/lib/context/session-spend.ts';
+import { CATALOG, message, T0, usage } from '../../support/context-fixtures.ts';
+
+const MiB = 1024 * 1024;
+const id = (name: string): FerretId => name as FerretId;
+const summary = (name: string, state: FerretSummary['state'] = 'working'): FerretSummary =>
+  ({
+    id: id(name),
+    name,
+    harness: 'claude-code',
+    state,
+    createdAt: new Date(T0).toISOString(),
+  }) as unknown as FerretSummary;
+
+/** A transcript of `size` bytes: each 4 MiB page holds one turn (a message and a model request), whatever its width. */
+const pageEvents = (page: number): ContextEvent[] => [
+  message(page * 10, 'user', 10),
+  usage(page * 10 + 1, { messageId: `m-${String(page)}` }),
+];
+
+class World {
+  now = T0;
+  /** Bytes of each transcript; a missing one is "not found". */
+  sizes = new Map<string, number>();
+  refused = new Map<string, string>();
+  states = new Map<string, FerretSummary['state']>();
+  /** What happened, in order: `read:<ferret>:<from>` and `yield`. */
+  log: string[] = [];
+  stored = new Map<string, FerretFold>();
+  listFails = false;
+  ratesFail = false;
+
+  readonly store: FoldStore = {
+    read: async ferret => this.stored.get(ferret),
+    write: async (ferret, fold) => void this.stored.set(ferret, JSON.parse(JSON.stringify(fold)) as FerretFold),
+  };
+
+  readonly reads = new FoldReads({
+    events: async (ferret, options) => {
+      this.log.push(`read:${ferret}:${String(options.from)}`);
+      const refusal = this.refused.get(ferret);
+      if (refusal !== undefined) return err({ code: refusal, message: refusal });
+      const size = this.sizes.get(ferret);
+      if (size === undefined) return err({ code: 'not_found', message: 'none' });
+      const from = options.from ?? 0;
+      const end = Math.min(size, from + (options.maxBytes ?? 0));
+      const page = Math.floor(from / (4 * MiB));
+      return ok({ v: 1, file: `f-${ferret}`, from, end, size, events: end > from ? pageEvents(page) : [] });
+    },
+    store: this.store,
+    nowMs: () => this.now,
+    yieldToLoop: async () => {
+      this.log.push('yield');
+      await new Promise(resolve => setTimeout(resolve, 0));
+    },
+    pageBytes: 4 * MiB,
+  });
+
+  readonly reader = new SessionSpendReader({
+    reads: this.reads,
+    list: async () => {
+      if (this.listFails) throw new Error('no list');
+      return [...this.sizes.keys()].map(name => summary(name, this.states.get(name) ?? 'working'));
+    },
+    rates: async () => {
+      if (this.ratesFail) throw new Error('no rates');
+      return CATALOG;
+    },
+    nowMs: () => this.now,
+    yieldToLoop: async () => {
+      this.log.push('yield');
+      await new Promise(resolve => setTimeout(resolve, 0));
+    },
+  });
+
+  async settle(): Promise<void> {
+    for (let rounds = 0; rounds < 4_000 && this.reader.busy; rounds += 1)
+      await new Promise(resolve => setTimeout(resolve, 0));
+  }
+  spendOf(session: string): SessionSpend {
+    return this.reader.spend([session]).get(session) as SessionSpend;
+  }
+}
+
+describe('session spend, answered from memory', () => {
+  test('60 sessions at once come back in one answer, one entry each, with no transcript read inside the call', () => {
+    const w = new World();
+    const sessions = Array.from({ length: 60 }, (_, n) => `s${String(n)}`);
+    for (const session of sessions) w.sizes.set(session, 200 * MiB);
+    const answer = w.reader.spend(sessions);
+
+    expect(answer.size).toBe(60);
+    expect([...answer.values()].every(entry => entry.status === 'pending' && entry.note.length > 0)).toBe(true);
+    // Answered by the call itself, not by a promise it waits on.
+    expect(answer).toBeInstanceOf(Map);
+    // Nothing was read by the call itself; the reader gives way first.
+    expect(w.log.filter(line => line.startsWith('read:'))).toEqual([]);
+    expect(w.reader.busy).toBe(true);
+  });
+
+  test('asking for the same session twice in one call answers it once', () => {
+    const w = new World();
+    expect(w.reader.spend(['a', 'a', 'a']).size).toBe(1);
+  });
+
+  test('fills in the figures behind the call, so the next call has them: counts, gross input, cache, output, cost', async () => {
+    const w = new World();
+    w.sizes.set('a', 4 * MiB);
+    expect(w.spendOf('a').status).toBe('pending');
+    await w.settle();
+    const spend = w.spendOf('a');
+    expect(spend).toMatchObject({
+      status: 'read',
+      turns: 1,
+      calls: 1,
+      // usage(): 100 uncached + 9 000 cache read, no write: gross 9 100, cached 9 000, out 200
+      inputTokens: 9_100,
+      cachedInputTokens: 9_000,
+      outputTokens: 200,
+    });
+    expect((spend as { cost: unknown }).cost).toMatchObject({ unpricedCalls: expect.any(Number) });
+  });
+
+  test('is the very number the Context view shows for the ferret', async () => {
+    const w = new World();
+    w.sizes.set('a', 12 * MiB);
+    w.reader.spend(['a']);
+    await w.settle();
+    const analyzer = new ContextAnalyzer(
+      {
+        events: async () => err({ code: 'not_found', message: 'unused' }),
+        store: w.store,
+        nowMs: () => w.now,
+        yieldToLoop: async () => undefined,
+        get: async ferret => summary(ferret),
+        list: async () => [],
+        rates: async () => CATALOG,
+      },
+      w.reads,
+    );
+    const view = await analyzer.analyze(id('a'), 'self', { fresh: false, mayRead: () => true });
+    const spend = w.spendOf('a') as Extract<SessionSpend, { turns: number }>;
+    expect(spend.cost).toEqual(view.kpis.cost);
+    expect([spend.turns, spend.calls, spend.inputTokens, spend.outputTokens]).toEqual([
+      view.kpis.turns,
+      view.kpis.calls,
+      view.kpis.tokensIn,
+      view.kpis.tokensOut,
+    ]);
+  });
+
+  test('reads a 200 MB transcript a bite at a time, giving way between pages, and says how far it has got', async () => {
+    const w = new World();
+    w.sizes.set('big', 200 * MiB);
+    w.reader.spend(['big']);
+    await w.settle();
+
+    // Every page read was followed by a yield before the next one: the loop is never held by a run of reads.
+    const reads = w.log.filter(line => line.startsWith('read:'));
+    expect(reads.length).toBe(50);
+    for (let at = 0; at < w.log.length - 1; at += 1)
+      expect(w.log[at]?.startsWith('read:') && w.log[at + 1]?.startsWith('read:')).toBe(false);
+    const done = w.spendOf('big');
+    expect(done).toMatchObject({ status: 'read', turns: 50, calls: 50 });
+  });
+
+  test('shows a half-read transcript as partial with its progress while the rest is still being read', async () => {
+    const w = new World();
+    w.sizes.set('big', 200 * MiB);
+    w.reader.spend(['big']);
+    // The first bite is 32 MiB (8 pages): let the reader get that far and look in between.
+    let seen: SessionSpend | undefined;
+    for (let rounds = 0; rounds < 4_000 && seen === undefined; rounds += 1) {
+      await new Promise(resolve => setTimeout(resolve, 0));
+      const now = w.reader.spend(['big']).get('big') as SessionSpend;
+      if (now.status === 'partial') seen = now;
+    }
+    expect(seen).toMatchObject({ status: 'partial' });
+    expect((seen as { note: string }).note).toMatch(/^Read \d+% of its transcript so far/);
+    expect((seen as { calls: number }).calls).toBeGreaterThan(0);
+    await w.settle();
+  });
+
+  test('picks up a transcript that grew, once the recheck time has passed, and shows the old figure meanwhile', async () => {
+    const w = new World();
+    w.sizes.set('a', 4 * MiB);
+    w.reader.spend(['a']);
+    await w.settle();
+    expect(w.spendOf('a')).toMatchObject({ calls: 1 });
+
+    w.sizes.set('a', 8 * MiB);
+    w.log.length = 0;
+    // Too soon: nothing is queued, the old figure stands.
+    expect(w.spendOf('a')).toMatchObject({ calls: 1 });
+    expect(w.reader.busy).toBe(false);
+
+    w.now += SPEND_LIMITS.recheckRunningMs;
+    expect(w.spendOf('a')).toMatchObject({ calls: 1 });
+    expect(w.reader.busy).toBe(true);
+    await w.settle();
+    expect(w.spendOf('a')).toMatchObject({ status: 'read', calls: 2 });
+    expect(w.log.filter(line => line.startsWith('read:'))[0]).toBe('read:a:4194304');
+  });
+
+  test('looks at a stopped ferret less often than a running one', async () => {
+    const w = new World();
+    w.states.set('done', 'stopped');
+    w.sizes.set('done', MiB);
+    w.reader.spend(['done']);
+    await w.settle();
+    w.now += SPEND_LIMITS.recheckRunningMs;
+    w.reader.spend(['done']);
+    expect(w.reader.busy).toBe(false);
+    w.now += SPEND_LIMITS.recheckStoppedMs;
+    w.reader.spend(['done']);
+    expect(w.reader.busy).toBe(true);
+    await w.settle();
+  });
+
+  test('reads the ferrets that are still running before the ones that stopped', async () => {
+    const w = new World();
+    for (const name of ['old1', 'live1', 'old2', 'live2']) w.sizes.set(name, MiB);
+    w.states.set('old1', 'stopped');
+    w.states.set('old2', 'stopped');
+    w.reader.spend(['old1', 'live1', 'old2', 'live2']);
+    await w.settle();
+    expect(w.log.filter(line => line.startsWith('read:')).map(line => line.split(':')[1])).toEqual([
+      'live1',
+      'live2',
+      'old1',
+      'old2',
+    ]);
+  });
+
+  test('says a transcript that cannot be read, and tries again only after a while', async () => {
+    const w = new World();
+    w.sizes.set('none', 0);
+    w.sizes.delete('none');
+    w.refused.set('odd', 'unsupported');
+    w.sizes.set('odd', MiB);
+    w.reader.spend(['none', 'odd']);
+    await w.settle();
+    const answer = w.reader.spend(['none', 'odd']);
+    expect(answer.get('none')).toMatchObject({ status: 'unreadable', note: expect.stringContaining('no transcript') });
+    expect(answer.get('odd')).toMatchObject({
+      status: 'unreadable',
+      note: expect.stringContaining('no per-turn numbers'),
+    });
+    expect(w.reader.busy).toBe(false);
+    w.now += SPEND_LIMITS.retryMs;
+    w.reader.spend(['odd']);
+    expect(w.reader.busy).toBe(true);
+    await w.settle();
+  });
+
+  test('a price list or ferret list that cannot be read never makes a wrong number', async () => {
+    const w = new World();
+    w.sizes.set('a', MiB);
+    w.ratesFail = true;
+    w.listFails = true;
+    w.reader.spend(['a']);
+    await w.settle();
+    expect(w.spendOf('a')).toMatchObject({ status: 'pending', note: expect.stringContaining('price list') });
+    w.ratesFail = false;
+    w.now += 1;
+    // Pending sessions are asked for again on every call, so the next one succeeds.
+    w.reader.spend(['a']);
+    await w.settle();
+    expect(w.spendOf('a')).toMatchObject({ status: 'read' });
+  });
+
+  test('keeps a bounded number of sessions in memory and forgets the one asked for longest ago', async () => {
+    const w = new World();
+    const sessions = Array.from({ length: SPEND_LIMITS.kept + 1 }, (_, n) => `s${String(n)}`);
+    for (const session of sessions) w.sizes.set(session, 1);
+    w.reader.spend(sessions.slice(0, 1_000));
+    w.reader.spend(sessions.slice(1_000));
+    await w.settle();
+    expect(w.reader.spend(['s0']).get('s0')).toMatchObject({ status: 'pending' });
+    expect(w.reader.spend([sessions.at(-1) as string]).get(sessions.at(-1) as string)).toMatchObject({
+      status: 'read',
+    });
+  });
+
+  test('tells a caller when the queue of the background reader is full, and asks again on the next call', () => {
+    const w = new World();
+    const sessions = Array.from({ length: SPEND_LIMITS.queued + 5 }, (_, n) => `q${String(n)}`);
+    const answer = w.reader.spend(sessions);
+    const full = [...answer.values()].filter(entry => entry.status === 'pending' && entry.note.includes('is full'));
+    expect(full.length).toBe(5);
+  });
+
+  test('an unexpected failure of the reader leaves sessions as they were and never reaches the caller', async () => {
+    const w = new World();
+    w.sizes.set('a', MiB);
+    const broken = new SessionSpendReader({
+      reads: { read: async () => Promise.reject(new Error('boom')) } as never,
+      list: async () => [],
+      rates: async () => CATALOG,
+      nowMs: () => w.now,
+      yieldToLoop: async () => undefined,
+    });
+    expect(broken.spend(['a']).get('a')).toMatchObject({ status: 'pending' });
+    for (let rounds = 0; rounds < 50 && broken.busy; rounds += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(broken.spend(['a']).get('a')).toMatchObject({ status: 'pending' });
+  });
+
+  test('a loop that cannot give way ends the reader quietly: sessions stay pending and the next call starts it again', async () => {
+    const w = new World();
+    let failing = true;
+    const reader = new SessionSpendReader({
+      reads: w.reads,
+      list: async () => [],
+      rates: async () => CATALOG,
+      nowMs: () => w.now,
+      yieldToLoop: async () => {
+        if (failing) throw new Error('no loop');
+      },
+    });
+    w.sizes.set('a', MiB);
+    expect(reader.spend(['a']).get('a')).toMatchObject({ status: 'pending' });
+    for (let rounds = 0; rounds < 50 && reader.busy; rounds += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    failing = false;
+    reader.spend(['a']);
+    for (let rounds = 0; rounds < 200 && reader.busy; rounds += 1) await new Promise(resolve => setTimeout(resolve, 0));
+    expect(reader.spend(['a']).get('a')).toMatchObject({ status: 'read' });
+  });
+});

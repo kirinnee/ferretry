@@ -1,0 +1,146 @@
+import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
+import { ApiError } from '@ferretry/kernel/contract';
+import type { AnalyticsPricingRate, ContextAnalysis, ContextScope } from '../../../contract/index.ts';
+import { assembleContext, type Folded } from './assemble.ts';
+import { type Budget, FoldReads, type FoldReadsDeps, type Read } from './fold-reads.ts';
+
+/**
+ * THE LIMITS. A transcript reaches hundreds of MB and a pack 300+ ferrets, so one answer reads a bounded amount, says so
+ * when a limit cut it, and picks up at the byte it stopped at the next time (the fold is cached). They are set here and
+ * nowhere else; a caller cannot widen one.
+ */
+export const CONTEXT_LIMITS = {
+  /** Analyses that may run at once on this daemon; one more is told to wait. */
+  analyses: 2,
+  /** Ferrets of one pack read at once. */
+  ferrets: 3,
+  /** Bytes of transcript one answer reads, across the whole pack. */
+  readBytes: 256 * 1024 * 1024,
+  /** How long one answer reads before it answers with what it has, in ms. */
+  elapsedMs: 20_000,
+  /** The bytes one page of the Conversation read covers. */
+  pageBytes: 4 * 1024 * 1024,
+} as const;
+
+export interface ContextAnalyzerDeps extends Omit<FoldReadsDeps, 'pageBytes'> {
+  readonly get: (ferret: FerretId) => Promise<FerretSummary | undefined>;
+  readonly list: () => Promise<readonly FerretSummary[]>;
+  readonly rates: () => Promise<readonly AnalyticsPricingRate[]>;
+}
+
+/** The ferrets of a pack: the root, then everything under it, the newest first. A ferret of no list is the root alone. */
+export function packOf(root: FerretSummary, all: readonly FerretSummary[]): readonly FerretSummary[] {
+  const byParent = new Map<string, FerretSummary[]>();
+  for (const ferret of all) {
+    if (ferret.parent === undefined) continue;
+    byParent.set(ferret.parent, [...(byParent.get(ferret.parent) ?? []), ferret]);
+  }
+  const members: FerretSummary[] = [];
+  const seen = new Set<string>([root.id]);
+  const queue: FerretSummary[] = [root];
+  for (let head = queue.shift(); head !== undefined; head = queue.shift()) {
+    for (const child of byParent.get(head.id) ?? []) {
+      if (seen.has(child.id)) continue;
+      seen.add(child.id);
+      queue.push(child);
+      members.push(child);
+    }
+  }
+  return [root, ...members.sort((a, b) => Date.parse(b.createdAt) - Date.parse(a.createdAt))];
+}
+
+/**
+ * Reads transcripts into folds and assembles the Context answer. The only code here that touches the world is behind
+ * the deps: one page at a time from Conversation, a store for the fold, a clock and a yield.
+ */
+export class ContextAnalyzer {
+  #running = 0;
+  readonly #reads: FoldReads;
+
+  /** `reads` is the daemon's one reader of folds; without one the analyzer makes its own over its deps. */
+  constructor(
+    private readonly deps: ContextAnalyzerDeps,
+    reads?: FoldReads,
+  ) {
+    this.#reads = reads ?? new FoldReads({ ...deps, pageBytes: CONTEXT_LIMITS.pageBytes });
+  }
+
+  /**
+   * One answer, for ONE caller: `mayRead` is that caller's reach and decides which ferrets are in it. What callers share
+   * is only the per-ferret work of folding a transcript ({@link FoldReads}); an answer is assembled for each caller from
+   * the folds it may read, so a caller with less reach can never be handed another's pack. More than
+   * {@link CONTEXT_LIMITS}.analyses answers at once are told to wait (429), so a busy pack can never stack up reads of the daemon.
+   */
+  async analyze(
+    root: FerretId,
+    scope: ContextScope,
+    options: { readonly fresh: boolean; readonly mayRead: (ferret: string) => boolean },
+  ): Promise<ContextAnalysis> {
+    if (this.#running >= CONTEXT_LIMITS.analyses)
+      throw new ApiError(
+        429,
+        `${String(CONTEXT_LIMITS.analyses)} context analyses are already running on this daemon; try again in a moment.`,
+        'context_busy',
+      );
+    this.#running += 1;
+    try {
+      return await this.#analyze(root, scope, options);
+    } finally {
+      this.#running -= 1;
+    }
+  }
+
+  async #analyze(
+    root: FerretId,
+    scope: ContextScope,
+    options: { readonly fresh: boolean; readonly mayRead: (ferret: string) => boolean },
+  ): Promise<ContextAnalysis> {
+    const summary = await this.deps.get(root);
+    if (summary === undefined) throw new ApiError(404, `no ferret ${root}`, 'not_found');
+    const members = (scope === 'self' ? [summary] : packOf(summary, await this.deps.list())).filter(member =>
+      options.mayRead(member.id),
+    );
+    const catalog = await this.deps.rates();
+    const budget: Budget = { bytes: CONTEXT_LIMITS.readBytes, deadline: this.deps.nowMs() + CONTEXT_LIMITS.elapsedMs };
+    const reads: Read[] = new Array<Read>(members.length);
+    let next = 0;
+    const worker = async (): Promise<void> => {
+      for (let at = next++; at < members.length; at = next++) {
+        const member = members[at] as FerretSummary;
+        reads[at] = await this.#reads.read(member.id, catalog, options.fresh, budget);
+      }
+    };
+    await Promise.all(Array.from({ length: Math.min(CONTEXT_LIMITS.ferrets, members.length) }, worker));
+
+    const folded: Folded[] = members.map((member, index) => {
+      const read = reads[index] as Read;
+      return {
+        fold: read.fold,
+        member: {
+          id: member.id,
+          name: member.name,
+          harness: member.harness,
+          status: read.status,
+          ...(read.note === undefined ? {} : { note: read.note }),
+          turns: read.fold.totals.turns,
+          calls: read.fold.totals.calls,
+        },
+      };
+    });
+    const limited = reads.filter(read => read.limited).length;
+    return assembleContext({
+      ferret: root,
+      scope,
+      now: this.deps.nowMs(),
+      folded,
+      partial:
+        limited === 0
+          ? null
+          : {
+              why: `A read limit was reached (${String(CONTEXT_LIMITS.readBytes / 1024 / 1024)} MB or ${String(CONTEXT_LIMITS.elapsedMs / 1000)} seconds), so ${String(limited)} of ${String(members.length)} ferrets were not read to their end. What was read is kept: open Context again to read on.`,
+              readFerrets: members.length - limited,
+              ofFerrets: members.length,
+            },
+    });
+  }
+}
