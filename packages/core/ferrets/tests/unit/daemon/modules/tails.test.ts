@@ -11,6 +11,7 @@ function world() {
   const asked: string[] = [];
   const state: { listener?: (state: HostState) => void } = {};
   const stops: (() => void | Promise<void>)[] = [];
+  const events = new Map<string, (body: unknown) => void>();
   const closed = { ok: false, error: { code: 'closed', sentence: 'closed' } };
   const peer = {
     call: async (_id: string, method: string) => {
@@ -18,7 +19,10 @@ function world() {
       return closed;
     },
     cancel: () => undefined,
-    onEvent: () => () => undefined,
+    onEvent: (name: string, listener: (body: unknown) => void) => {
+      events.set(name, listener);
+      return () => void events.delete(name);
+    },
     open: () => () => undefined,
   };
   const ferrets = [
@@ -48,7 +52,7 @@ function world() {
       },
     }),
   });
-  return { clock, tails, state, stops, asked, calls };
+  return { clock, tails, state, stops, asked, calls, events };
 }
 
 const settled = (): Promise<void> => new Promise(resolve => setTimeout(resolve, 0));
@@ -91,5 +95,28 @@ describe('the tails wiring', () => {
     expect(calls.length).toBeGreaterThan(0);
     expect(state.listener).toBeUndefined();
     expect(asked).toHaveLength(before);
+  });
+
+  test('puts an announced send on the registered delivery, and stops listening on a daemon stop', async () => {
+    // Arrange
+    const { tails, state, stops, calls, events } = world();
+    const texts: string[] = [];
+    tails.port.registerTailDelivery({
+      deliver: async request => {
+        texts.push(request.text);
+        return { result: 'acked' };
+      },
+    });
+    state.listener?.('up');
+
+    // Act
+    events.get('tails.deliver')?.({ ferretId: 'live', sendId: 's1', n: 1, channel: 'typed', text: 'water the fern' });
+    await settled();
+    for (const stop of stops) await stop();
+
+    // Assert
+    expect(texts).toEqual(['water the fern']);
+    expect(calls).toContain('tails.delivered');
+    expect(events.has('tails.deliver')).toBe(false);
   });
 });
