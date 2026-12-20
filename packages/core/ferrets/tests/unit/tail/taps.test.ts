@@ -24,8 +24,10 @@ function fakeRuntime(script: (Result<Ingested, IngestFailure> | 'whole-lines' | 
     at: '',
     calls: [] as { from: number; length: number; file: string }[],
     gate: undefined as Promise<void> | undefined,
+    selectFailure: undefined as IngestFailure | undefined,
   };
-  const runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'skipping'> = {
+  const runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'skipping' | 'select'> = {
+    select: async () => (state.selectFailure === undefined ? ok(undefined) : err(state.selectFailure)),
     skipping: () => false,
     // Progress is kept per file, as the real runtime keeps it: a file it never read starts at 0.
     position: file => (file === state.at ? state.position : 0),
@@ -64,6 +66,23 @@ const rig = (script?: Parameters<typeof fakeRuntime>[0], file = '/t/a.jsonl') =>
 };
 
 describe('a tap', () => {
+  test('a failed durable selection retains the old watch and retries before acknowledging the new file', async () => {
+    const { files, tap, state } = rig();
+    files.append('/t/a.jsonl', line('old'));
+    await tap.settled();
+    files.append('/t/b.jsonl', line('new'));
+    state.selectFailure = { kind: 'log', failure: { kind: 'failed', message: 'invented disk refusal' } };
+    expect(await tap.follow('/t/b.jsonl')).toBe(false);
+    expect(files.watched.get('/t/a.jsonl')?.size).toBe(1);
+    expect(files.watched.get('/t/b.jsonl')?.size ?? 0).toBe(0);
+    state.selectFailure = undefined;
+    expect(await tap.follow('/t/b.jsonl')).toBe(true);
+    await tap.settled();
+    expect(files.watched.get('/t/a.jsonl')?.size).toBe(0);
+    expect(files.watched.get('/t/b.jsonl')?.size).toBe(1);
+    expect(state.calls.map(call => call.file)).toEqual(['/t/a.jsonl', '/t/b.jsonl']);
+    tap.stop();
+  });
   test('an unreadable drain ends by its deadline, joins retries, and ignores late reads while their cleanup finishes', async () => {
     const { files, tap, state, time } = rig();
     const read = files.read;

@@ -30,7 +30,7 @@ export interface Tap {
 export interface TapDeps {
   readonly file: string;
   readonly files: TranscriptFiles;
-  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'skipping'>;
+  readonly runtime: Pick<TailRuntime<never>, 'ingest' | 'position' | 'skipping' | 'select'>;
   readonly clock: Pick<Clock, 'after' | 'sleep' | 'nowMs'>;
   readonly onIngest: () => void;
 }
@@ -237,6 +237,7 @@ export function createTap(deps: TapDeps): Tap {
         deps.onIngest();
         if (!result.ok) return false;
       }
+      if (!(await deps.runtime.select(next)).ok) return false;
       unwatch();
       file = next;
       fromHere = undefined;

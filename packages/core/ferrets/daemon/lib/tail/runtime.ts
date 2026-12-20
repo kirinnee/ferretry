@@ -36,6 +36,7 @@ const offsetSchema = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const cursorSchema = z.string().max(16 * 1024);
 const checkpointSchema = z.object({
   version: z.literal(1),
+  selection: offsetSchema.optional(),
   transcriptOffset: offsetSchema,
   sources: z.record(
     z.string().regex(/^(protocol|pane|transcript:[a-f0-9]{64})$/),
@@ -43,6 +44,7 @@ const checkpointSchema = z.object({
       offset: offsetSchema,
       cursor: cursorSchema,
       identity: z.string().max(128).optional(),
+      file: z.string().max(4096).optional(),
       discarding: z.boolean().optional(),
     }),
   ),
@@ -148,6 +150,10 @@ export interface TailRuntime<E> extends SendPort {
    * `source-rotated`); only a checkpoint that knows no transcript file at all answers its bare offset, the log's resume point.
    */
   position(file: string, identity?: string): number;
+  /** The selected transcript in the saved checkpoint, recovered before following a different desired path. */
+  currentFile(): string | undefined;
+  /** Durably selects a source even before its first bytes exist. Selecting the current source is a no-op. */
+  select(file: string): Promise<Result<void, IngestFailure>>;
   /** The saved offset is inside a line over the cap: continue bounded discard until its newline. */
   skipping(file: string, identity?: string): boolean;
   /** Saves progress an ingest left waiting (see {@link CHECKPOINT_COALESCE_MS}); answers when the log has it or refused it. */
@@ -267,6 +273,52 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     flushTimer ??= deps.clock.after(milliseconds(deps.checkpointEveryMs ?? CHECKPOINT_COALESCE_MS), () => void flush());
   };
 
+  const select = async (file: string, signal: AbortSignal): Promise<Result<void, IngestFailure>> => {
+    const current = Object.entries(checkpoint.sources)
+      .filter(([name]) => isTranscriptKey(name))
+      .at(-1)?.[1].file;
+    if (current === file) return ok(undefined);
+    const key = transcriptKey(file);
+    const held = checkpoint.sources[key];
+    const selected = { ...(held ?? { offset: 0, cursor: '' }), file };
+    const next = withinBudget(
+      {
+        version: 1,
+        selection: (checkpoint.selection ?? 0) + 1,
+        transcriptOffset: selected.offset,
+        sources: withSource(checkpoint.sources, key, selected),
+      },
+      key,
+    );
+    const serialized = JSON.stringify(next);
+    if (!(await prepared(deps.masker, cursorStrings(serialized, ENVELOPE_LIMIT_BYTES) ?? [])))
+      return err({ kind: 'masks-unavailable' });
+    if (
+      !checkpointSchema.safeParse(next).success ||
+      bodyBytes(serialized) > ENVELOPE_LIMIT_BYTES ||
+      !safeCursor(deps.masker, serialized, ENVELOPE_LIMIT_BYTES)
+    )
+      return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
+    if (signal.aborted) return timedOut();
+    // An older coalesced checkpoint may already be queued, but cannot be queued AFTER this selection.
+    flushTimer?.();
+    flushTimer = undefined;
+    const saved = await deps.log.checkpoint({
+      ferret: deps.ferret,
+      sourceOffset: next.transcriptOffset,
+      cursors: serialized,
+      registers: savedRegisters(table.snapshot()),
+      records: [],
+    });
+    if (!saved.ok) {
+      if (dirty) waiting();
+      return logFailure();
+    }
+    checkpoint = next;
+    dirty = false;
+    return ok(undefined);
+  };
+
   const shorten = (
     record: UnifiedRecord,
     via: RecordSourceKind,
@@ -357,11 +409,13 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     const next: Checkpoint = withinBudget(
       {
         version: 1,
+        ...(checkpoint.selection === undefined ? {} : { selection: checkpoint.selection }),
         transcriptOffset: via === 'transcript' ? end : checkpoint.transcriptOffset,
         sources: withSource(checkpoint.sources, key, {
           offset: end,
           cursor: out.cursor,
           ...(identity === undefined ? {} : { identity }),
+          ...(source.source === 'transcript' ? { file: source.file } : {}),
           ...(source.source === 'transcript' && lost?.why === 'line-too-large' && source.bytes.at(-1) !== 10
             ? { discarding: true }
             : {}),
@@ -382,7 +436,11 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
     if (!safeCursor(deps.masker, out.cursor))
       return err({ kind: 'translator', message: 'the translator cursor is unsafe' });
     // Bytes, not units: a cursor of CJK text weighs three bytes a unit, and the budget above was met in bytes.
-    if (byteLength(serialized) > ENVELOPE_LIMIT_BYTES || !safeCursor(deps.masker, serialized, ENVELOPE_LIMIT_BYTES))
+    if (
+      !checkpointSchema.safeParse(next).success ||
+      byteLength(serialized) > ENVELOPE_LIMIT_BYTES ||
+      !safeCursor(deps.masker, serialized, ENVELOPE_LIMIT_BYTES)
+    )
       return err({ kind: 'translator', message: 'the translator checkpoint is unsafe' });
     const finished = (): Result<Ingested, IngestFailure> => {
       for (const proof of out.proofs) notify(proofListeners, proof);
@@ -487,6 +545,14 @@ export function createTailRuntime<E>(deps: TailRuntimeDeps<E>): TailRuntime<E> {
       return ran.ok ? ran.value : err(ran.error);
     },
     registers: () => table.snapshot(),
+    select: async file => {
+      const ran = await lanes.run('translate', signal => select(file, signal).finally(() => deps.masker.done?.()));
+      return ran.ok ? ran.value : err(ran.error);
+    },
+    currentFile: () =>
+      Object.entries(checkpoint.sources)
+        .filter(([key]) => isTranscriptKey(key))
+        .at(-1)?.[1].file,
     skipping: (file, identity) => {
       const held = checkpoint.sources[transcriptKey(file)];
       return held?.discarding === true && (identity === undefined || held.identity === identity);

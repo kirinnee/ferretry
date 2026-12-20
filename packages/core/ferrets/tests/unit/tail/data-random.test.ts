@@ -44,6 +44,8 @@ for (const seed of seeds)
     rig.files.append(file, '');
     await follow();
     for (let n = 0; n < 48; n += 1) {
+      // Simulate missed filesystem notifications. Only the sweep or a later attach can discover these bytes.
+      for (const wakers of rig.files.watched.values()) wakers.clear();
       if (random(5) === 0) rig.db.fail.push({ kind: 'failed', message: 'invented storage outage' });
       const id = `seed-${seed}-record-${n}`;
       const unit = ['plain text', '森林の道', '🌲🦊✨', 'short'][random(4)]!;
@@ -59,6 +61,18 @@ for (const seed of seeds)
       if (random(4) === 0) rig.files.replace(file, contents.get(file)!);
       if (random(5) === 0) await restart();
       if (random(5) === 0) {
+        if (random(2) === 0) {
+          connection.daemon.close('ended');
+          connection.process.close('ended');
+          rig.crash(`seed-${seed}-switch-crash-${n}`);
+          rig.host.start();
+          const lastId = `seed-${seed}-outgoing-${n}`;
+          expected.push(lastId);
+          contents.set(file, (contents.get(file) ?? '') + line(lastId, '最後の言葉 🦊'));
+          // Replace the old object while the host is down, before it learns the different desired path.
+          rig.files.replace(file, contents.get(file)!);
+          connection = await rig.connect();
+        }
         fileNumber += 1;
         file = `/demo/seed-${seed}-${fileNumber}.jsonl`;
         contents.set(file, '');
