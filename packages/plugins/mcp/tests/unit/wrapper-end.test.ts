@@ -7,7 +7,7 @@ import {
 } from '../../daemon/lib/wrapper/lane.ts';
 import { McpWrappers } from '../../daemon/lib/wrapper/directory.ts';
 import { HostOrSpawnLauncher, MCP_LINK_END_WAIT_MS } from '../../daemon/lib/tail/link-wrapper.ts';
-import { linkRig } from '../support/tail-link-rig.ts';
+import { linkRig, refusedBy } from '../support/tail-link-rig.ts';
 import { FakeClock, FakeLauncher, type FakeWrapperProcess, settle } from '../support/wrapper-fakes.ts';
 
 /** Invented values only. */
@@ -162,6 +162,38 @@ describe('a sign-out ENDS the wrapper, over the daemon’s own launcher', () => 
   });
 });
 
+describe('a ferret that starts while the old wrapper is being ended', () => {
+  test('waits for the end: still one process, then exactly one new one, both ferrets get an address, no crash is counted', async () => {
+    const clock = new FakeClock();
+    const launcher = new FakeLauncher();
+    const t = laneOver(launcher, clock);
+    const first = await t.lane.endpoint('f1');
+    const [old] = launcher.processes as [FakeWrapperProcess];
+    old.holdKill = true;
+    t.signOutInStore();
+    const signedOut = t.lane.signedOut();
+    await settle();
+    const second = t.lane.endpoint('f2');
+    await clock.advance(1_000);
+    await settle();
+    expect(launcher.processes).toHaveLength(1);
+    old.crash(null);
+    expect(await signedOut).toBe(true);
+    const url = await second;
+    expect(launcher.processes).toHaveLength(2);
+    expect(url).toBe(`http://127.0.0.1:41000/w/${credentialOf(2)}`);
+    expect(first).toBe(`http://127.0.0.1:41000/w/${credentialOf(1)}`);
+    expect(t.lane.status()).toEqual({ state: 'running' });
+    // Both ferrets are granted on the one new wrapper, which holds no token.
+    expect(
+      new Set((launcher.processes[1] as FakeWrapperProcess).ofType('grant').map(grant => grant.credential)),
+    ).toEqual(new Set([credentialOf(1), credentialOf(2)]));
+    expect(tokensSentTo(launcher.processes[1] as FakeWrapperProcess)).toEqual([]);
+    await clock.advance(10_000);
+    expect(launcher.processes).toHaveLength(2);
+  });
+});
+
 describe('the same over the Tail host, and when the host is gone', () => {
   const hostEnds = (t: ReturnType<typeof linkRig>) => t.calls.filter(call => call.method === 'mcp.wrapper.kill');
   const wrapperOf = (t: ReturnType<typeof linkRig>) =>
@@ -240,6 +272,61 @@ describe('the same over the Tail host, and when the host is gone', () => {
     await t.clock.advance(MCP_LINK_END_WAIT_MS);
     expect(done).toBe(false);
     expect(t.said.some(line => line.includes('not confirmed'))).toBe(true);
+  });
+});
+
+describe('"I do not know" is not a confirmed end, whichever timer runs out first', () => {
+  const wrapperOf = (t: ReturnType<typeof linkRig>) =>
+    (t.calls.find(call => call.method === 'mcp.wrapper.start') as { body: { wrapper: string } }).body.wrapper;
+  const starts = (t: ReturnType<typeof linkRig>) => t.calls.filter(call => call.method === 'mcp.wrapper.start').length;
+
+  async function running(t: ReturnType<typeof linkRig>) {
+    const lane = laneOver(t.launcher, t.clock);
+    void lane.lane.endpoint('f1');
+    await t.settle();
+    t.emit('mcp.wrapper.event', { wrapper: wrapperOf(t), event: { type: 'ready', port: 4321 } });
+    await t.settle();
+    return lane;
+  }
+
+  test('the sign-out’s wait runs out first: false, and a new wrapper starts once the launcher has said it does not know', async () => {
+    const t = linkRig();
+    const lane = await running(t);
+    lane.signOutInStore();
+    let done: boolean | undefined;
+    void lane.lane.signedOut().then(result => (done = result));
+    await t.settle();
+    await t.clock.advance(WRAPPER_END_WAIT_MS);
+    expect(done).toBe(false);
+    expect(starts(t)).toBe(2);
+  });
+
+  test('the host’s wait runs out first (an end that began before the sign-out): false as well, never true with nothing confirmed', async () => {
+    const t = linkRig();
+    // Every command the host is sent is refused: the first one ends the wrapper (the end begins now, its wait is 5 s long).
+    t.byMethod.set('mcp.wrapper.send', () => refusedBy('no'));
+    const lane = await running(t);
+    await t.clock.advance(2_000);
+    lane.signOutInStore();
+    let done: boolean | undefined;
+    void lane.lane.signedOut().then(result => (done = result));
+    await t.settle();
+    expect(done).toBeUndefined();
+    await t.clock.advance(3_000);
+    expect(done).toBe(false);
+    expect(starts(t)).toBe(2);
+  });
+
+  test('a real exit within the wait is the only thing that answers true', async () => {
+    const t = linkRig();
+    const lane = await running(t);
+    lane.signOutInStore();
+    let done: boolean | undefined;
+    void lane.lane.signedOut().then(result => (done = result));
+    await t.settle();
+    t.emit('mcp.wrapper.exit', { wrapper: wrapperOf(t), code: 0 });
+    await t.settle();
+    expect(done).toBe(true);
   });
 });
 

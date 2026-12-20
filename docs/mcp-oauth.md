@@ -513,8 +513,11 @@ stopped and counts as one of the three. A wrapper leaves by itself when its stdi
 gone), then starts a new one on the same port with no token, which answers "sign in again". A token the daemon was fetching for the old
 sign-in when the sign-out happened is dropped. The sign-out answer is not given while the old wrapper may still hold a usable token: if it
 cannot be confirmed gone within 5 s the answer says so and the ending is retried until it is. A kill is never taken for an exit: a
-launcher's `exited` settles when the process is gone (in the Tail host, the host's own word or the host going away), so a replacement
-never starts beside the old wrapper.
+launcher's `exited` settles with a real exit code when the process is gone (in the Tail host, the host's own word or the host going
+away), so a replacement does not start beside the old wrapper. A ferret that asks for an address while the old wrapper is being ended
+waits for the end. **The one exception, as it is:** a Tail host that does not answer within 5 s settles `exited` with `'unconfirmed'`
+("I do not know"), which a sign-out answers as not confirmed, and the new wrapper then starts at once, possibly **beside a hung old
+one** (the host is told again and again to end it; a host that hangs is ended by its missing beats, and its wrappers with it).
 
 **What this does not cover — declared.**
 

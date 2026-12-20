@@ -327,8 +327,12 @@ describe('a wrapper’s exit is true: it settles when the host says the wrapper 
     await t.settle();
     await t.clock.advance(MCP_LINK_END_WAIT_MS - 1);
     expect(exited).toBe(false);
+    let how: unknown;
+    void process.exited.then(code => (how = code));
     await t.clock.advance(1);
     expect(exited).toBe(true);
+    // "I do not know" is a value of its own, never an exit code.
+    expect(how).toBe('unconfirmed');
     expect(t.said.some(line => line.includes('not confirmed'))).toBe(true);
     const tries = t.calls.filter(call => call.method === 'mcp.wrapper.kill').length;
     expect(tries).toBeGreaterThan(3);

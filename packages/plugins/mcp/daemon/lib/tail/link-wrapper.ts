@@ -44,7 +44,7 @@ type Phase = 'waiting' | 'starting' | 'running' | 'gone';
 interface Live {
   readonly id: string;
   readonly onEvent: (event: McpWrapperEvent) => void;
-  readonly settle: (code: number | null) => void;
+  readonly settle: (code: number | null | 'unconfirmed') => void;
   phase: Phase;
   sending: boolean;
   /** Commands in order, with their size. A `token` sits here only until it is written to the host, and is dropped with the wrapper. */
@@ -64,9 +64,9 @@ interface Live {
  *
  *   - A start the host cannot take is a crash like any other, so the lane's own restart rule applies; there is no second one.
  *     While the link is down a start waits (the lane's ten-second ready timeout ends it); it begins when the link is up.
- *   - `exited` is TRUE: it settles when the host says the wrapper is gone, when the host itself goes away (it has then exited every
- *     wrapper it started), or after {@link MCP_LINK_END_WAIT_MS} with a line saying so (the host is still told, again and again,
- *     to end it). A kill is never taken for an exit: a replacement must not start beside a wrapper that is still listening.
+ *   - `exited` is TRUE: it settles with an exit code when the host says the wrapper is gone or when the host itself goes away (it has
+ *     then exited every wrapper it started). After {@link MCP_LINK_END_WAIT_MS} with no word it settles with `'unconfirmed'`, and a
+ *     line says so (the host is still told, again and again, to end it): that is "I do not know", never a real exit. A kill is never taken for an exit: a replacement waits for a real one, and only an `'unconfirmed'` lets it start beside a wrapper that may still be listening.
  *   - A closed link answers in words (the lane's parked reason), never hangs, and a command that was handed over is never
  *     sent again by itself: the wrapper exits and the lane starts a new one and tells it everything afresh.
  *   - TOKENS: a host on another machine is refused in words BEFORE anything is sent (see {@link TOKEN_STAYS_HERE}). A token
@@ -106,8 +106,8 @@ export class LinkWrapperLauncher implements WrapperLauncher {
       throw new Error(TOKEN_STAYS_HERE);
     if (this.deps.link.peer() === undefined) throw new Error(NO_TAIL_HOST);
     const id = this.name();
-    let settle!: (code: number | null) => void;
-    const exited = new Promise<number | null>(resolve => {
+    let settle!: (code: number | null | 'unconfirmed') => void;
+    const exited = new Promise<number | null | 'unconfirmed'>(resolve => {
       settle = resolve;
     });
     const live: Live = {
@@ -282,12 +282,12 @@ export class LinkWrapperLauncher implements WrapperLauncher {
     if (live.phase === 'running') this.endAtHost(live.id);
     live.cancelEndWait = this.deps.clock.after(MCP_LINK_END_WAIT_MS, () => {
       this.deps.say('the Tail host has not confirmed that a wrapper ended; it is being told again');
-      this.finish(live, null);
+      this.finish(live, 'unconfirmed');
     });
   }
 
   /** The wrapper is gone: its queue (and any token in it) is dropped, and the lane's `exited` settles. */
-  private finish(live: Live | undefined, code: number | null): void {
+  private finish(live: Live | undefined, code: number | null | 'unconfirmed'): void {
     if (live === undefined || live.phase === 'gone') return;
     live.phase = 'gone';
     live.cancelEndWait?.();

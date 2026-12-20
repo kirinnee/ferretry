@@ -2065,8 +2065,10 @@ nothing to a caller; it is narrow in these ways at once:
 - **A sign-out ENDS the wrapper.** It is killed and waited for (the host's word that it is gone, or the host going away) before a new
   one starts without a token, and a token that was being fetched for the old sign-in is dropped, not handed to the new wrapper. If
   the old one cannot be confirmed gone in 5 s the sign-out answer says so and the ending is retried until it is.
-- **A kill is not an exit.** A launcher's `exited` settles when the process is gone (the host's exit event, or the host itself gone),
-  or after 5 s with a line saying so: a replacement never starts beside a wrapper that may still hold the token and the port.
+- **A kill is not an exit.** A launcher's `exited` settles with an exit code when the process is gone (the host's exit event, or the host
+  itself gone), and a replacement waits for it. After 5 s with no word from the host it settles with `'unconfirmed'` ("I do not know"),
+  a line says so, and the host is told again and again; a sign-out then answers that the old wrapper was not confirmed ended, and the
+  new wrapper may start **beside a hung old one** (it holds no token: only the store's "sign in again").
 - **Where the token is, besides the wrapper:** a request that carries it is also held by the bus's own in-flight buffers (the engine's
   pending request and the framed transport's write buffer) until the answer or the close. Those are in this process or its child, the
   same user's memory, and are released at settlement; the answer carries no secret (it is `null` or a fixed sentence), so replaying an

@@ -12,8 +12,11 @@ import type { WrapperClock } from './proxy.ts';
 export interface WrapperProcess {
   send(command: McpWrapperCommand): void;
   kill(): void;
-  /** Resolves when the process is gone, with its exit code (`null` when a signal ended it). */
-  readonly exited: Promise<number | null>;
+  /**
+   * Resolves when the process is gone, with its exit code (`null` when a signal ended it), or with `'unconfirmed'` when the launcher
+   * stopped waiting for word that it was gone (a host that did not answer in time): the process may still be alive.
+   */
+  readonly exited: Promise<number | null | 'unconfirmed'>;
 }
 
 /** Starts a wrapper (a child program). Throws, in words, when none can be started (the program is not allowed or not there). */
@@ -73,6 +76,8 @@ export class WrapperLane {
   private renewing: Promise<void> | undefined;
   /** Moves at every sign-out: a token read from the store under an older number is never handed over. */
   private generation = 0;
+  /** Pending while a wrapper is being ended on purpose (a sign-out): a start waits for it, so none starts beside the old one. */
+  private ending: Promise<void> | undefined;
 
   constructor(private readonly deps: WrapperLaneDeps) {}
 
@@ -126,7 +131,10 @@ export class WrapperLane {
    * The sign-in ENDED. The wrapper is not told, it is ended: its process is killed and waited for (the process has really gone, or
    * {@link WRAPPER_END_WAIT_MS} passed), then a new one starts on the same port with nothing but the store's own answer ("sign in
    * again"). A token that was being fetched for the old one is dropped, so no wrapper holds a usable token once this answers `true`.
-   * `false`: the old one could not be confirmed gone in time; it is killed again until it is, and only then is the new one started.
+   * `false`: the old one could not be confirmed gone. A launcher that says it does not know (`'unconfirmed'`) lets the new one start at
+   * once, beside a wrapper that may be hung (accepted: a host that hangs is ended by its missing beats, and its wrappers with it); a
+   * launcher that simply has not answered is killed again until it does, and only then is the new one started. A ferret that asks for an
+   * address while the old one is being ended waits for the end first.
    * This end is not a crash and is not counted as one.
    */
   async signedOut(): Promise<boolean> {
@@ -135,17 +143,29 @@ export class WrapperLane {
     if (old === undefined) return true;
     this.child = undefined;
     this.ready = undefined;
+    // One pending end: a ferret that asks for an address meanwhile waits for it, and starts nothing beside the old wrapper.
+    let release!: () => void;
+    this.ending = new Promise<void>(resolve => {
+      release = resolve;
+    });
+    const done = (): void => {
+      this.ending = undefined;
+      release();
+      this.startAfterSignOut();
+    };
     let waiting!: () => void;
-    const timedOut = new Promise<false>(resolve => {
-      waiting = this.deps.clock.after(WRAPPER_END_WAIT_MS, () => resolve(false));
+    const timedOut = new Promise<'waited'>(resolve => {
+      waiting = this.deps.clock.after(WRAPPER_END_WAIT_MS, () => resolve('waited'));
     });
     old.kill();
-    const confirmed = await Promise.race([old.exited.then(() => true as const), timedOut]);
+    const settled = await Promise.race([old.exited, timedOut]);
     waiting();
-    if (confirmed) {
-      this.startAfterSignOut();
-      return true;
+    if (settled !== 'waited') {
+      done();
+      // 'unconfirmed' is the launcher saying it does not know: not a confirmed end, and no more waiting for it.
+      return settled !== 'unconfirmed';
     }
+    // Our own wait ran out with nothing said: kill again until the launcher says it is gone, then start the new one.
     const again = (): void => {
       old.kill();
       this.deps.clock.after(WRAPPER_RESTART_DELAY_MS, () => {
@@ -155,7 +175,7 @@ export class WrapperLane {
     let gone = false;
     void old.exited.then(() => {
       gone = true;
-      this.startAfterSignOut();
+      done();
     });
     again();
     return false;
@@ -175,7 +195,10 @@ export class WrapperLane {
   }
 
   private start(): Promise<number | undefined> {
-    const attempt = this.begin();
+    const attempt = (async (): Promise<number | undefined> => {
+      await this.ending;
+      return this.stopped ? undefined : await this.begin();
+    })();
     this.ready = attempt;
     return attempt;
   }
@@ -223,7 +246,8 @@ export class WrapperLane {
     return port;
   }
 
-  private ended(child: WrapperProcess, code: number | null): void {
+  private ended(child: WrapperProcess, exit: number | null | 'unconfirmed'): void {
+    const code = exit === 'unconfirmed' ? null : exit;
     if (this.child !== child || this.stopped) return;
     this.child = undefined;
     const now = this.deps.clock.nowMs();
