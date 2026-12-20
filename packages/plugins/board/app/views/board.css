@@ -1539,3 +1539,7 @@
   gap: var(--gap-xs);
   min-width: 0;
 }
+/* On the row the button spans the width the agenda's own answers do (the task page's stays at its own width). */
+.fy-board-spec-gate .fy-work-approve {
+  align-items: stretch;
+}
