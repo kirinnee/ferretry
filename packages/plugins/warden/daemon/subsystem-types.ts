@@ -88,8 +88,6 @@ export interface WardenSubsystem {
   nudgeSweep(trigger: 'turnEnd' | 'question' | 'paneDied'): void;
   /** A ferret was launched (started, resumed, revived, restarted, model switch): its quiet clock starts again now. */
   launched(ferret: string): void;
-  /** A compaction or renewed sign-in opens a quiet grace window. */
-  compacted(ferret: string): void;
   /** A stop of this ferret was attempted (`ferret.stop_intent`): a real stop of a known launch is watched, and looked at again after its grace. */
   stopping(ferret: string, intent: string | undefined, launch: string | undefined): void;
   arm(): () => void;
@@ -103,6 +101,8 @@ export interface WardenDialogs {
   learn(request: DialogLearnRequest): Promise<DialogLearnAnswer>;
 }
 export type WardenApi = WardenSubsystem & {
+  /** A compaction or renewed sign-in opens a quiet grace window. */
+  compacted(ferret: string): void;
   readonly dialogs: WardenDialogs;
   takeBootRecovery(input: AutoResumeDecideInput): Promise<HookDecision>;
 };

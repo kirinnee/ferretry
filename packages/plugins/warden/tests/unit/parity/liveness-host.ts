@@ -80,6 +80,7 @@ export function livenessHost(options: LivenessHostOptions = {}) {
     asks: fakeAsks(),
     usage: () => undefined,
     board: () => undefined,
+    accounts: () => ({ ownerHold: () => false }),
     terminals: () => (options.terminalsOff === true ? undefined : terminals),
     browsers: () => browsers,
     // The tests' thresholds are the quiet host's: this machine's own load must not stretch them.

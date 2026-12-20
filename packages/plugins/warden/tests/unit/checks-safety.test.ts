@@ -106,3 +106,21 @@ test('pace and grace are forgotten when a ferret leaves the watched fleet', asyn
   expect(monitor.checks('f').progress.hungAfterSeconds).toBeUndefined();
   expect(monitor.checks('f').started.state).toBe('not-started');
 });
+
+test('renewed sign-in/compaction grace is wired onto the internal subsystem port', async () => {
+  const { createWardenSubsystem } = await import('../../daemon/subsystem.ts');
+  const { FakeFerrets } = await import('@ferretry/core-ferrets/contract/testing');
+  const { fakeConversation } = await import('@ferretry/plugin-conversation/contract/testing');
+  const { wardenAsks } = await import('../support/asks.ts');
+  const { fakeKernel, wardenConfig } = await import('../support/kernel.ts');
+  const fake = fakeKernel({ config: wardenConfig() });
+  const subsystem = createWardenSubsystem({
+    kernel: fake.kernel,
+    ferrets: new FakeFerrets(),
+    conversation: fakeConversation(),
+    asks: wardenAsks().asks,
+    usage: () => undefined,
+    board: () => undefined,
+  });
+  expect(() => subsystem.compacted('f')).not.toThrow();
+});

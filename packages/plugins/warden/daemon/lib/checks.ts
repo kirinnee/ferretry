@@ -28,7 +28,7 @@ export const GRACE_AFTER_LAUNCH_SECONDS = 180;
 export const GRACE_AFTER_COMPACTION_SECONDS = 120;
 
 /** Hung: this many times the ferret's normal gap … */
-export const HUNG_FACTOR = 3;
+const HUNG_FACTOR = 3;
 /** … but never sooner than this … */
 export const HUNG_FLOOR_SECONDS = 10 * 60;
 
