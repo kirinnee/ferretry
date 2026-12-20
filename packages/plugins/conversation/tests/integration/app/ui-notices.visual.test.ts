@@ -205,6 +205,50 @@ for (const viewport of VIEWPORTS)
           }
         });
 
+      for (const style of ['geist', 'antiposh'])
+        for (const texture of ['off', 'on'] as const)
+          it(`draws no pattern behind the conversation or the composer; the texture is only a faint page-edge layer when asked for (${style}, texture ${texture})`, async () => {
+            const { tab, close } = await open(
+              viewport,
+              scheme,
+              `&style=${style}${texture === 'on' ? '&texture=on' : ''}`,
+            );
+            try {
+              const read = await tab.evaluate(() => {
+                const layer = getComputedStyle(document.documentElement, '::before');
+                const bodyImage = getComputedStyle(document.body).backgroundImage;
+                const surface = getComputedStyle(document.querySelector('.kt-chat-surface') as HTMLElement);
+                const alpha = (colour: string): number => {
+                  const parts = colour.match(/[\d.]+/gu) ?? [];
+                  return parts.length < 4 ? (colour === 'transparent' ? 0 : 1) : Number.parseFloat(parts[3] ?? '1');
+                };
+                return {
+                  layerShown: layer.display !== 'none',
+                  layerImage: layer.backgroundImage,
+                  layerOpacity: Number.parseFloat(layer.opacity),
+                  layerZ: layer.zIndex,
+                  bodyFirstLayer: bodyImage.split(/,(?![^(]*\))/u)[0]?.trim(),
+                  surfaceAlpha: alpha(surface.backgroundColor),
+                };
+              });
+              // The body never draws the pattern, in any style, with the texture off or on.
+              expect(read.bodyFirstLayer).toBe('none');
+              if (texture === 'off') {
+                expect(read.layerShown).toBe(false);
+              } else {
+                expect(read.layerShown).toBe(true);
+                expect(read.layerImage).not.toBe('none');
+                // Faint, under every box that paints a background, and the chat paints the page colour over it: flat to read.
+                expect(read.layerOpacity).toBeLessThanOrEqual(0.5);
+                expect(read.layerZ).toBe('-1');
+                expect(read.surfaceAlpha).toBe(1);
+              }
+              await shot(tab, viewport.name, `texture-${style}-${texture}`, scheme);
+            } finally {
+              await close();
+            }
+          });
+
       it('has no stray dot on the composer’s top edge', async () => {
         const { tab, close } = await open(viewport, scheme, '');
         try {

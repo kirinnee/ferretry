@@ -72,6 +72,12 @@ export const DEFAULT_SUGGESTION_KEYS: SuggestionKeys = 'ladder';
 export type MotionPreference = 'system' | 'reduced';
 
 /**
+ * Settings › Appearance › Background texture. `off` is the default for EVERY style: no style draws its grid, dots or lines behind a
+ * reading surface (owner, 2026-12-20: "grid background kinda annoying"). `on` shows the style's own pattern, faintly, on empty chrome only.
+ */
+export type TexturePreference = 'off' | 'on';
+
+/**
  * WHERE AN ORDINARY LINK OPENS — Settings › Appearance › "Open links in".
  *
  *   browser  outside Ferretry: a new tab, or the real Safari app from the installed app on iOS (the default);
@@ -129,6 +135,8 @@ export interface DeviceControls {
   readonly composerPhoneEnterKey: ComposerEnterKeyPreference | null;
   /** Reduced motion: follow the operating system, or always reduce it on this device. */
   readonly motion: MotionPreference;
+  /** Whether the style's background pattern is drawn on empty chrome (never behind reading surfaces). */
+  readonly texture: TexturePreference;
   /** The Sessions bar's kind filter. null = never chosen on this device, so the bar opens on Mine. */
   readonly sessionsMode: ModeFilter | null;
   /**
@@ -187,6 +195,7 @@ export const DEFAULT_DEVICE_CONTROLS: DeviceControls = Object.freeze({
   composerEnterKey: null,
   composerPhoneEnterKey: null,
   motion: 'system',
+  texture: 'off',
   sessionsMode: null,
   machineOrder: Object.freeze([]),
   wardenDaemon: null,
@@ -301,6 +310,7 @@ const readDeviceControls = (value: unknown): DeviceControls => {
         ? fields.composerPhoneEnterKey
         : null,
     motion: fields.motion === 'reduced' ? 'reduced' : 'system',
+    texture: fields.texture === 'on' ? 'on' : 'off',
     openLinksIn:
       fields.openLinksIn === 'panel' || fields.openLinksIn === 'computer'
         ? fields.openLinksIn

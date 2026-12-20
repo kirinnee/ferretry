@@ -69,6 +69,7 @@ const ALTERED_DEVICE_CONTROLS: DeviceControls = {
   composerEnterKey: 'send',
   composerPhoneEnterKey: 'send',
   motion: 'reduced',
+  texture: 'on',
   sessionsMode: 'auto',
   machineOrder: ['b', 'a'],
   wardenDaemon: 'daemon-b',
@@ -111,6 +112,8 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
       composerEnterKey: null,
       composerPhoneEnterKey: null,
       motion: 'system',
+      // Every style is flat until Background texture is turned on.
+      texture: 'off',
       // Never chosen: the Sessions bar opens on Mine.
       sessionsMode: null,
       groupNeedsYou: true,
@@ -201,6 +204,8 @@ describe('parseControlsRecord — kteam controls cases, on the new nested shape'
     should(Object.keys(read({ showDetails: true }))).not.containEql('showDetails');
     should(read({ motion: 'reduced' }).motion).equal('reduced');
     should(read({ motion: 'none' }).motion).equal('system');
+    should(read({ texture: 'on' }).texture).equal('on');
+    should(read({ texture: 'grid' }).texture).equal('off');
   });
 
   it('lists stopped ferrets only when "Show stopped" was explicitly ticked on this device', () => {

@@ -5,12 +5,14 @@
  *
  *   ?theme=<palette>-<mode>
  *   ?style=<look family>   (the phone's layout follows the window)
+ *   ?texture=on    Settings › Appearance › Background texture on (the shell sets it; off when absent)
  *   ?notice=0|1     the unprovable-transcript notice above the log (with a read failure inside it)
  */
 
 import { WithSlotPanels } from '@ferretry/app/testing/settings-shell';
 import type { PluginClient } from '@ferretry/kernel/manifest';
 import { Brain, Zap } from 'lucide-react';
+import type { ReactNode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { ConversationClientProvider } from '../../../../app/client.ts';
 import { SessionChatPage } from '../../../../app/chat/session-chat-page.tsx';
@@ -21,6 +23,8 @@ import { ferretView } from '../../../support/app/ferret-view.ts';
 const params = new URLSearchParams(window.location.search);
 document.documentElement.dataset.theme = params.get('theme') ?? 'studio-light';
 // `?style=briefing` puts a look family over the palette: Briefing's focus token draws a 6px inset band, the case the owner saw.
+const texture = params.get('texture');
+if (texture === 'on') document.documentElement.dataset.texture = 'on';
 const style = params.get('style');
 if (style !== null) document.documentElement.dataset.style = style;
 
@@ -35,7 +39,7 @@ const entries: readonly TranscriptEntry[] = Array.from(
   }),
 );
 
-const chip = (key: string, text: string, icon?: JSX.Element) => (
+const chip = (key: string, text: string, icon?: ReactNode) => (
   <button
     aria-label={`Change the ${key}`}
     className="kt-btn fy-runtime-chip !w-auto inline-flex min-w-0 items-center justify-center gap-1 px-1 py-1 text-meta"

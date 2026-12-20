@@ -212,6 +212,17 @@ function useAppliedMotion(browser: ShellWindow): void {
   }, [browser, motion]);
 }
 
+/** Settings › This device › Background texture: `on` draws the style's pattern on empty chrome (`<html data-texture="on">`, styles/index.css). */
+function useAppliedTexture(browser: ShellWindow): void {
+  const { device } = useDeviceControls();
+  const texture = device.texture;
+  useEffect(() => {
+    const root = browser.document.documentElement;
+    if (texture === 'on') root.dataset.texture = 'on';
+    else delete root.dataset.texture;
+  }, [browser, texture]);
+}
+
 export interface ShellProviderProps {
   readonly runtime: ShellRuntime;
   readonly themes: ThemePreferenceStore;
@@ -287,6 +298,7 @@ export function ShellProvider({
   const plan = useMemo(() => planFrame(resolveLayout(layout.layout, viewport), views), [layout, viewport, views]);
   useAppliedTheme(browser, preference, dark, plan.density, served?.theme);
   useAppliedMotion(browser);
+  useAppliedTexture(browser);
   // The device context sits ABOVE the shell context, so `WithoutShell` (which hides only the shell) never hides it.
   const device = useMemo<DeviceContextValue>(
     () => ({
