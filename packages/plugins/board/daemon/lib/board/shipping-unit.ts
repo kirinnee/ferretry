@@ -15,13 +15,14 @@
  */
 import type { Task, PrLink } from '../../../contract/index.ts';
 import type { BoardIndex } from './graph.ts';
+import { livePrs } from '../../../contract/pr-selection.ts';
 
 /** A PR still in flight: open, or linked but not polled yet. */
 const inFlight = (pr: Pick<PrLink, 'state'>): boolean => pr.state === 'open' || pr.state === 'unknown';
 
 /** Whether the task ships its own work: a PR of its own in flight or merged. */
-const shipsItsOwn = (task: Pick<Task, 'links'>): boolean =>
-  task.links.prs.some(pr => inFlight(pr) || pr.state === 'merged');
+const shipsItsOwn = (task: Pick<Task, 'links' | 'work'>): boolean =>
+  livePrs(task).some(pr => inFlight(pr) || pr.state === 'merged');
 
 const prKey = (pr: Pick<PrLink, 'repo' | 'number'>): string => `${pr.repo.toLowerCase()}#${String(pr.number)}`;
 
@@ -37,7 +38,7 @@ export class ShippingUnits {
     for (const task of index.cards) {
       if (task.dropped !== null) continue;
       const shipping = this.shippingCard(task);
-      for (const pr of shipping.links.prs.filter(inFlight)) {
+      for (const pr of livePrs(shipping).filter(inFlight)) {
         const first = firstWithPr.get(prKey(pr));
         if (first === undefined) firstWithPr.set(prKey(pr), shipping.id);
         else this.join(first, shipping.id);

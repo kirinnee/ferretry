@@ -263,6 +263,18 @@ export const specSection = (markdown: string, name: string): string | undefined 
 };
 
 /**
+ * The words of the FIRST real section of a spec, by the same scanner the validator reads (a heading shown inside a code block or a
+ * comment is no heading), or `undefined` when no section holds a word. A section with nothing under it is passed over.
+ */
+export const specFirstSectionWords = (markdown: string): string | undefined => {
+  for (const lines of readSectionLines(markdown).values()) {
+    const words = lines.join('\n').trim();
+    if (words !== '') return words;
+  }
+  return undefined;
+};
+
+/**
  * Every source line under a section, unchanged: comments, fence delimiters, indentation and blank lines all count.
  * Section boundaries use the same scanner as the words and list readers; missing sections return `undefined`.
  */

@@ -19,6 +19,7 @@ export * from './work-config.ts';
 export * from './work-plan.ts';
 export * from './work-events.ts';
 export * from './work-lanes.ts';
+export * from './pr-selection.ts';
 export * from './work-moves.ts';
 export * from './work-window.ts';
 export * from './work-wire.ts';

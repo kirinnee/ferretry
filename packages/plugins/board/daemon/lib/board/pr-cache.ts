@@ -36,6 +36,7 @@ import {
 import { lastSentBackMs, mergedBefore } from './lane-facts.ts';
 import { type TaskContext, reconcileFacts, requireStanding, triggerMove, withEvent } from './task-actions.ts';
 import type { PrAlertReason } from './notice-route.ts';
+import { prHistory } from '../../../contract/pr-selection.ts';
 
 /**
  * How often an unchanged OPEN PR's `polledAt` is rewritten. A poll that learns nothing new does not write the
@@ -256,7 +257,7 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
   const ref = formatTaskRef(task);
   let next = task;
   for (const candidate of update.link) {
-    if (next.links.prs.some(pr => samePr(pr.url, candidate.url))) continue;
+    if (prHistory(next).some(pr => samePr(pr.url, candidate.url))) continue;
     const link = unpolled(candidate.url);
     if (link === null) continue;
     next = withEvent(next, { type: 'linked', field: 'pr', value: candidate.url }, context);
@@ -265,11 +266,11 @@ export const applyPrUpdate = (task: Task, update: PrUpdate, context: TaskContext
       { type: 'note', text: `PR #${link.number} linked automatically: ${candidate.because}` },
       context,
     );
-    next = { ...next, links: { ...next.links, prs: [...next.links.prs, { ...link, ...linkedUnder(next.work) }] } };
+    next = { ...next, links: { ...next.links, prs: [...prHistory(next), { ...link, ...linkedUnder(next.work) }] } };
   }
-  const changes = next.links.prs.map(pr => nextLink(pr, update, context.now));
+  const changes = prHistory(next).map(pr => nextLink(pr, update, context.now));
   const prs = changes.map(change => change.link);
-  const linksChanged = prs.some((pr, index) => pr !== next.links.prs[index]);
+  const linksChanged = prs.some((pr, index) => pr !== prHistory(next)[index]);
   if (linksChanged) next = { ...next, links: { ...next.links, prs } };
   const nudges: PrNudge[] = [];
   for (const change of changes) {

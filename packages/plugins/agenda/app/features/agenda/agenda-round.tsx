@@ -57,6 +57,12 @@ export function AgendaRoundView({ id, daemon, read, disabled, pressed, onChoose 
       <WorkProse docKey={`agenda:${id}:premise`} text={agenda.premise} />
       <p className="fy-ask-page__label">Where we are</p>
       <WorkProse docKey={`agenda:${id}:where`} text={agenda.whereWeAre} />
+      {agenda.context === '' ? null : (
+        <div data-agenda-context="">
+          <p className="fy-ask-page__label">What it is for</p>
+          <WorkProse docKey={`agenda:${id}:context`} text={agenda.context} />
+        </div>
+      )}
       {agenda.links.tasks.length === 0 ? null : (
         <div data-agenda-tasks="">
           <span className="fy-ask-page__label">About </span>

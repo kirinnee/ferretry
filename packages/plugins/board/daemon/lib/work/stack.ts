@@ -30,7 +30,7 @@
  * left alone and reported ({@link StackChange.shadowed}) until it is freed.
  */
 import {
-  currentPrs,
+  livePrs,
   endedUnbuilt,
   factsOf,
   formatTaskRef,
@@ -81,9 +81,7 @@ const sameRepo = (left: string, right: string): boolean => left.toLowerCase() ==
 
 const onBranch = (task: Task, repo: string, branch: string, openOnly: boolean): boolean =>
   task.links.branch === branch ||
-  currentPrs(task).some(
-    pr => (!openOnly || pr.state === 'open') && pr.headRefName === branch && sameRepo(pr.repo, repo),
-  );
+  livePrs(task).some(pr => (!openOnly || pr.state === 'open') && pr.headRefName === branch && sameRepo(pr.repo, repo));
 
 /** Whether the task's work is on this branch of this repo: its recorded work branch, or the head of one of its OPEN PRs there. */
 export const worksOn = (task: Task, repo: string, branch: string): boolean => onBranch(task, repo, branch, true);
@@ -92,7 +90,7 @@ export const worksOn = (task: Task, repo: string, branch: string): boolean => on
  * Whether the task's change merged: the stack wait on it is spent, and the sweep's retarget note frees it. Only a PR of the spec that
  * stands counts: a revised task is unfinished until its own PR merges, whatever the version it replaced shipped.
  */
-const hasMerged = (task: Task): boolean => currentPrs(task).some(pr => pr.state === 'merged');
+const hasMerged = (task: Task): boolean => livePrs(task).some(pr => pr.state === 'merged');
 
 const parentOf = (task: Task, index: BoardIndex): Task | undefined =>
   task.parent === null || task.parent === undefined ? undefined : index.get(task.parent);
@@ -154,7 +152,7 @@ export const retargetBase = (
   repo: string | null,
   specBase: string | null,
 ): string => {
-  const prs = currentPrs(lower).filter(pr => repo === null || sameRepo(pr.repo, repo));
+  const prs = livePrs(lower).filter(pr => repo === null || sameRepo(pr.repo, repo));
   const real = (state: string): string | undefined =>
     prs.find(pr => pr.state === state && pr.baseRefName !== undefined)?.baseRefName;
   return real('merged') ?? real('open') ?? specBase ?? INTEGRATION_BRANCH;

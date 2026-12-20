@@ -812,3 +812,55 @@ describe('a PR linked by hand carries the spec version it is linked under', () =
     should(bare.card.links.prs[0]?.specVersion).equal(undefined);
   });
 });
+
+describe('SpecService: a retried mutation follows up for the version it was made for', () => {
+  const owned = (record: TriageRecord) => atSpec(record, {}, { spec: stored1(spec(record)) });
+
+  it('should not withdraw the newer version’s question when v1’s approval is replayed after v2 exists', async () => {
+    const record = triage();
+    const world = workWorld([owned(record)]);
+    const first = await world.spec.approve(F1, { version: 1 }, OWNER, 'approve-1');
+    await world.spec.supersede(F1, { words: 'new words' }, OWNER, 'supersede-1');
+    should(stored(world, F1).work?.spec?.version).equal(2);
+    const before = [...world.raised.withdrawn];
+
+    const again = await world.spec.approve(F1, { version: 1 }, OWNER, 'approve-1');
+
+    should(again.approval).eql(first.approval);
+    should(stored(world, F1).work?.spec?.version).equal(2);
+    should(stored(world, F1).work?.stage).equal('spec');
+    should(world.raised.withdrawn.filter(entry => entry === specEntry(F1, 2))).have.length(0);
+    should(world.raised.withdrawn.slice(before.length)).deepEqual([specEntry(F1, 1)]);
+  });
+
+  it('should finish a follow-up the process never reached, once, on the replay', async () => {
+    const record = triage();
+    const world = workWorld([owned(record)], { firstWithdrawalLost: true });
+
+    await world.spec.approve(F1, { version: 1 }, OWNER, 'approve-1');
+    should(world.raised.withdrawn).deepEqual([]);
+
+    await world.spec.approve(F1, { version: 1 }, OWNER, 'approve-1');
+
+    should(world.raised.withdrawn).deepEqual([specEntry(F1, 1)]);
+    should(stored(world, F1).work?.stage).equal('work');
+  });
+
+  it('should leave the newer version’s question and the pause alone when a write or a supersede is replayed after it', async () => {
+    const record = triage();
+    const paused: TaskId[] = [];
+    const world = workWorld([owned(record)], { pause: async ids => void paused.push(...ids) });
+    await world.spec.write(F1, { markdown: spec(record, { Goal: 'two' }) }, LEAD, 'write-2');
+    await world.spec.write(F1, { markdown: spec(record, { Goal: 'three' }) }, LEAD, 'write-3');
+    const asked = world.raised.approvals.length;
+    const withdrawn = [...world.raised.withdrawn];
+
+    await world.spec.write(F1, { markdown: spec(record, { Goal: 'two' }) }, LEAD, 'write-2');
+
+    should(world.raised.approvals).have.length(asked);
+    should(world.raised.withdrawn.filter(entry => entry === specEntry(F1, 3))).have.length(0);
+    should(world.raised.withdrawn.slice(withdrawn.length)).deepEqual([specEntry(F1, 1)]);
+    should(paused).deepEqual([]);
+    should(stored(world, F1).work?.spec?.version).equal(3);
+  });
+});

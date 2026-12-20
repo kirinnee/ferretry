@@ -136,6 +136,13 @@ interface Done {
   readonly task: Task;
   readonly response: WorkSpecResponse;
   readonly stopped: readonly TaskId[];
+  /**
+   * The spec version THIS mutation was for, kept in its receipt: every follow-up (the questions it withdraws, the one it raises) is
+   * made for that version and never for whatever version the task holds when a retry arrives.
+   */
+  readonly version: number;
+  /** Whether that version is still the one the task holds: a retry after a newer version leaves the newer version's questions alone. */
+  readonly current: boolean;
 }
 
 /** A task as the supersede planner reads it: no Work block reads as `work` (a legacy child). */
@@ -189,9 +196,9 @@ export class SpecService {
       return free ? await this.approved(written, decided, 'none', context) : this.waiting(written, decided, context);
     });
     // A newer version replaces the question about the older one: the owner is asked about the spec that stands.
-    const written = done.task.work?.spec?.version ?? 1;
-    if (written > 1) await this.asks.withdraw(specEntry(id, written - 1), 'superseded').catch(() => undefined);
-    await this.ensureAsks(done.task, caller);
+    if (done.version > 1)
+      await this.asks.withdraw(specEntry(id, done.version - 1), 'superseded').catch(() => undefined);
+    if (done.current) await this.ensureAsks(done.task, caller);
     return done.response;
   }
 
@@ -220,9 +227,7 @@ export class SpecService {
       return await this.approved(held, decided, context.standing === 'owner-human' ? 'owner' : 'lead', context);
     });
     // The yes came another way (or this is the owner's own answer, whose agenda is closed already): no question is left open.
-    await this.asks
-      .withdraw(specEntry(done.task.id, done.task.work?.spec?.version ?? 0), 'withdrawn')
-      .catch(() => undefined);
+    await this.asks.withdraw(specEntry(done.task.id, done.version), 'withdrawn').catch(() => undefined);
     return done.response;
   }
 
@@ -322,11 +327,9 @@ export class SpecService {
           : this.waiting(written, decided, context);
       return { ...settled, retriage: listed, stopped };
     });
-    if (done.stopped.length > 0) await this.effects.pause?.(done.stopped);
-    await this.asks
-      .withdraw(specEntry(done.task.id, (done.task.work?.spec?.version ?? 1) - 1), 'superseded')
-      .catch(() => undefined);
-    await this.ensureAsks(done.task, caller);
+    if (done.current && done.stopped.length > 0) await this.effects.pause?.(done.stopped);
+    await this.asks.withdraw(specEntry(done.task.id, done.version - 1), 'superseded').catch(() => undefined);
+    if (done.current) await this.ensureAsks(done.task, caller);
     return done.response;
   }
 
@@ -420,10 +423,11 @@ export class SpecService {
           ...stored.response,
           retriage: stored.retriage.map(each => ({ id: each })),
         });
+        const version = task.work?.spec?.version ?? 0;
         return {
           task,
-          result: { task, response, stopped: stored.stopped },
-          answer: { response, stopped: stored.stopped },
+          result: { task, response, stopped: stored.stopped, version, current: true },
+          answer: { response, stopped: stored.stopped, version },
         };
       },
       stamp,
@@ -436,11 +440,21 @@ export class SpecService {
 
   /** A replay answers what the first write answered. */
   private async again(id: TaskId, answer: unknown): Promise<Done> {
-    const stored = answer as { response?: unknown; stopped?: readonly TaskId[] } | undefined;
+    const stored = answer as { response?: unknown; stopped?: readonly TaskId[]; version?: unknown } | undefined;
     const response = WorkSpecResponseSchema.safeParse(stored?.response);
     if (!response.success)
       throw new BoardUnavailableError('the stored answer of a spec write holds no readable response');
-    return { task: await this.requireTask(id), response: response.data, stopped: [] };
+    const task = await this.requireTask(id);
+    const held = task.work?.spec?.version ?? 0;
+    // A receipt that names its version is replayed for THAT version; one written before this did not, and reads as the task's own.
+    const version = typeof stored?.version === 'number' ? stored.version : held;
+    return {
+      task,
+      response: response.data,
+      stopped: Array.isArray(stored?.stopped) ? stored.stopped : [],
+      version,
+      current: version === held,
+    };
   }
 
   /** The spec version the owner answered must still be the one waiting for a yes; any other is a refusal that names why. */

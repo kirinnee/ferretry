@@ -140,4 +140,11 @@ describe('specPhaseFacts and specIntent', () => {
     expect(long.endsWith('…')).toBe(true);
     expect(specIntent('no headings')).toBe('');
   });
+  test('a heading shown in a code block or a comment is no section: the intent is the real first one, or the first with words', () => {
+    const fenced = '```md\n## Example\nnot the intent\n```\n\n## Goal\n\nShip the badge.\n\n## Done when\n\n- G1\n';
+    expect(specIntent(fenced)).toBe('Ship the badge.');
+    expect(specIntent('<!--\n## Hidden\nno\n-->\n## Goal\n\nShip it.\n')).toBe('Ship it.');
+    // A heading with nothing under it is passed over, so the owner is never shown an empty intent for a spec that has words.
+    expect(specIntent('## Intent\n\n## Goal\n\nShip it.\n')).toBe('Ship it.');
+  });
 });

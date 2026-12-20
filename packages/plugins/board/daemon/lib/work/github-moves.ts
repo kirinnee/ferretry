@@ -10,7 +10,7 @@
  */
 import { fromMarkdown } from 'mdast-util-from-markdown';
 import { toString as textOf } from 'mdast-util-to-string';
-import { currentPrs, specSection, type Task, workLaneOfTask } from '../../../contract/index.ts';
+import { livePrs, specSection, type Task, workLaneOfTask } from '../../../contract/index.ts';
 import { applyPrUpdate, type PrUpdate, type PrUpdateOutcome } from '../board/pr-cache.ts';
 import { type TaskContext, withEvent } from '../board/task-actions.ts';
 import { type DependencyPorts, type Waiting, waitingOn } from './dependencies.ts';
@@ -151,7 +151,7 @@ const readTree = (tree: Tree, source: string): boolean => {
  */
 const mergedGreen = (task: Task): boolean => {
   // Only a PR linked under the spec that stands counts: an older version's PR is history, never the build of the version that replaced it.
-  const open = currentPrs(task).filter(pr => pr.state !== 'closed');
+  const open = livePrs(task).filter(pr => pr.state !== 'closed');
   return (
     open.length > 0 &&
     open.every(pr => pr.state === 'merged' && pr.checks === 'passing' && pr.checksRevision !== undefined)
