@@ -1,0 +1,45 @@
+import { describe, it } from 'bun:test';
+import should from 'should';
+import { Outbox } from '../../../../daemon/lib/held-pipes/outbox.ts';
+
+const limits = { maxBytes: 100, maxMessages: 3, maxMessageBytes: 60 };
+
+describe('Outbox', () => {
+  it('should accept messages until the bound, then refuse busy without waiting', () => {
+    const outbox = new Outbox(limits);
+
+    should(outbox.offer(50)).equal('accepted');
+    should(outbox.offer(50)).equal('accepted');
+    should(outbox.offer(1)).equal('busy');
+    should(outbox.pendingBytes).equal(100);
+    should(outbox.pendingMessages).equal(2);
+  });
+
+  it('should refuse by message count as well as by bytes', () => {
+    const outbox = new Outbox(limits);
+    outbox.offer(1);
+    outbox.offer(1);
+    outbox.offer(1);
+
+    should(outbox.offer(1)).equal('busy');
+  });
+
+  it('should refuse a message over the largest whole, and count nothing for it', () => {
+    const outbox = new Outbox(limits);
+
+    should(outbox.offer(61)).equal('too-large');
+    should(outbox.pendingBytes).equal(0);
+  });
+
+  it('should settle when the child answers, and take messages again', () => {
+    const outbox = new Outbox(limits);
+    outbox.offer(60);
+    outbox.offer(40);
+    should(outbox.offer(1)).equal('busy');
+
+    outbox.settle();
+
+    should(outbox.offer(60)).equal('accepted');
+    should(outbox.pendingMessages).equal(1);
+  });
+});

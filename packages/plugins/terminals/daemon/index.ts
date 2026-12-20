@@ -56,7 +56,7 @@ import {
   type TerminalsConfig,
   TerminalWaitInputSchema,
 } from '../contract/index.ts';
-import manifest, { JobAttachments, JobFiles } from '../manifest.ts';
+import manifest, { HeldPipeFolders, JobAttachments, JobFiles } from '../manifest.ts';
 import { WorktreeGuard } from './lib/terminal/worktree-guard.ts';
 import { maskedInk, maskedText } from './lib/terminal/redacted-capture.ts';
 import { hostPlatform, hostUserId, readText, realpath, signalProcess, stat } from './adapters/host/fs.ts';
@@ -131,6 +131,9 @@ import { JobService, JobServiceError } from './adapters/jobs/job-service.ts';
 import { executableIdentityOf, trustedExecutables } from './adapters/jobs/executable-identity.ts';
 import { harnessAncestor } from './adapters/jobs/harness-ancestry.ts';
 import type { JobKeeperSource } from '@ferretry/core-ferrets/contract';
+import { HeldFiles } from './adapters/held-pipes/files.ts';
+import { HostProcessProof } from './adapters/held-pipes/process-proof.ts';
+import { HeldPipes } from './adapters/held-pipes/service.ts';
 import { StateJobFiles } from './adapters/jobs/job-files.ts';
 import { JobRuntimeError, TmuxJobRuntime } from './adapters/jobs/tmux-job-runtime.ts';
 import { EMPTY_ATTACHMENTS } from './lib/jobs/attachments.ts';
@@ -908,6 +911,17 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
   /** The ferret limits as a port (docs/ferret-limits.md): the ACP runner puts its children in the ferret's own slice through it. */
   const placement = new LimitsPlacement(processes.limits);
 
+  // Held pipes: a child in a pane of its own on a pipe it holds, for a plugin whose agent must outlive this daemon (the ACP runner).
+  const heldIncarnation = processIncarnationFor(hostPlatform, kernel.spawn);
+  const heldPipes = new HeldPipes(
+    kernel.spawn,
+    kernel.clock,
+    tmux,
+    new HeldFiles(kernel.state, HeldPipeFolders, kernel.spawn),
+    new HostProcessProof(heldIncarnation, signalProcess),
+    hostPlatform === 'linux',
+  );
+
   const routes = terminalRouteHandlers(subsystem);
   return {
     routes: {
@@ -979,7 +993,7 @@ export function buildTerminals(ctx: DaemonContext<TerminalsManifest>, overrides:
       terminal_ask_owner: tool('terminal_ask_owner'),
       terminal_request_input: tool('terminal_request_input'),
     },
-    provides: { terminals: provided, placement },
+    provides: { terminals: provided, placement, heldPipes },
     // At boot, before listeners: a tmux server an earlier daemon started inside a ferret's pane may still hold that
     // ferret's identity. Best effort — a failure is never a boot failure, and no value is read or logged. Each client is
     // killed at its bound, and a server that does not answer one is asked nothing more (one line says so).
