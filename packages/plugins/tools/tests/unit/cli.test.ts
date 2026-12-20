@@ -1,10 +1,11 @@
+import { approvalMark } from '../../contract/index.ts';
 import { describe, expect, test } from 'bun:test';
 import type { PluginClient, VerbInvocation } from '@ferretry/kernel/manifest';
 import { buildToolVerbs, runWords, secretMap } from '../../cli/lib/commands.ts';
 import { type PackageFolder, readPackageFolder } from '../../cli/lib/package-folder.ts';
-import { renderAdd, renderList, renderRemove, renderShow } from '../../cli/lib/render.ts';
+import { renderAdd, renderList, renderNeed, renderRemove, renderShow } from '../../cli/lib/render.ts';
 import type { SkillFile } from '../../contract/index.ts';
-import { addRequest, ID_A, LOCK, manifest, skill, world } from './support.ts';
+import { addRequest, ID_A, ID_B, LOCK, manifest, skill, world } from './support.ts';
 
 const YAML = `name: aws
 title: AWS
@@ -41,7 +42,12 @@ class FakeFolder implements PackageFolder {
   }
 }
 
+const updatesAnswer: { current: unknown } = { current: { rows: [] } };
+const movedAnswer: { current: unknown } = { current: {} };
+/** By project id: the approval `update-offer` answers, or the refusal it throws. */
+const offers: { current: Record<string, unknown> } = { current: {} };
 const runAnswer: { current: unknown } = { current: { exitCode: 0, stdout: '', stderr: '' } };
+const needAnswer: { current: unknown } = { current: { ask: 'A1', repeat: false } };
 
 /** A client that answers each route from the daemon's real service, so the verbs are checked against real answers. */
 function harness(folder: PackageFolder = new FakeFolder(), pwd: string | null = '/work/ferretry') {
@@ -60,10 +66,26 @@ function harness(folder: PackageFolder = new FakeFolder(), pwd: string | null = 
       switch (route) {
         case 'POST /v1/tools/installs':
           return await service.add(body as never);
+        case 'POST /v1/tools/need':
+          return needAnswer.current;
+        case 'GET /v1/tools/updates':
+          return updatesAnswer.current;
+        case 'GET /v1/tools/update-offer': {
+          const wanted = project === '' || project === undefined ? undefined : project;
+          const found = offers.current[wanted === 'ferretry' || wanted === undefined ? ID_A : wanted];
+          if (found instanceof Error) throw found;
+          if (typeof found === 'string') throw found;
+          return found;
+        }
+        case 'POST /v1/tools/update':
+        case 'POST /v1/tools/undo':
+          return movedAnswer.current;
         case 'POST /v1/tools/run':
           return runAnswer.current;
         case 'GET /v1/tools':
           return await service.list(project);
+        case 'GET /v1/tools/:tool/package':
+          return await service.packageFiles(init?.params?.tool as string, project);
         case 'GET /v1/tools/:tool':
           return await service.show(init?.params?.tool as string, project);
         case 'DELETE /v1/tools/installs/:tool/:install':
@@ -87,6 +109,7 @@ describe('fy tool add', () => {
       await run('tool add', ['/pkg'], { project: 'ferretry', as: 'personal', secret: ['AWS_SSO_START_URL=MY_SSO'] }),
     ).toBe(0);
     expect(out.join('')).toContain('Installed aws · personal in ferretry');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the pointer’s own spelling
     expect(out.join('')).toContain('AWS_SSO_START_URL -> ${secret:MY_SSO}');
     expect(out.join('')).toContain('Sign-in: needed');
     expect(calls[0]?.init).toMatchObject({
@@ -178,6 +201,7 @@ describe('the other verbs', () => {
     out.length = 0;
     await run('tool show', ['aws']);
     expect(out.join('')).toContain('AWS (aws)');
+    // biome-ignore lint/suspicious/noTemplateCurlyInString: the pointer’s own spelling
     expect(out.join('')).toContain('AWS_SSO_START_URL -> ${secret:AWS_PERSONAL_AWS_SSO_START_URL}');
     out.length = 0;
     expect(await run('tool use', ['aws', 'work'], { project: 'ferretry' })).toBe(0);
@@ -303,9 +327,11 @@ describe('fy tool run', () => {
     const { calls, out, err } = harness();
     const verbs = buildToolVerbs(
       {
-        call: async (route: string, init: unknown) => (
-          calls.push({ route, init }), { exitCode: 3, stdout: 'hello\n', stderr: 'warn\n', truncated: true }
-        ),
+        call: async (route: string, init: unknown) =>
+          (
+            // biome-ignore lint/complexity/noCommaOperator: record the call and answer it, in one expression
+            calls.push({ route, init }), { exitCode: 3, stdout: 'hello\n', stderr: 'warn\n', truncated: true }
+          ),
       } as unknown as PluginClient,
       { out: (text: string) => void out.push(text), err: (text: string) => void err.push(text), isTty: false },
       new FakeFolder(),
@@ -345,4 +371,212 @@ describe('fy tool run', () => {
     const relative = harness(new FakeFolder(), 'relative');
     expect(await relative.run('tool run', ['aws'])).toBe(1);
   });
+});
+
+describe('fy tool need', () => {
+  test('it sends the tool and the reason, and tells the ferret the owner was asked', async () => {
+    const { run, out, calls } = harness();
+    needAnswer.current = { ask: 'A7', repeat: false };
+    expect(await run('tool need', ['jq'], { why: 'parse JSON' })).toBe(0);
+    expect(calls.at(-1)).toMatchObject({
+      route: 'POST /v1/tools/need',
+      init: { body: { tool: 'jq', why: 'parse JSON' } },
+    });
+    expect(out.join('')).toContain('Asked the owner (^A7)');
+    expect(out.join('')).toContain('fy tool run');
+  });
+
+  test('a repeat says the owner is already asked, an installed tool says how to use it, --json prints the answer', async () => {
+    const { run, out } = harness();
+    needAnswer.current = { ask: 'A7', repeat: true };
+    await run('tool need', ['jq'], { why: 'x' });
+    expect(out.join('')).toContain('The owner is already asked (^A7)');
+    out.length = 0;
+    needAnswer.current = { installed: true, tool: 'jq', project: { id: ID_A, name: 'ferretry' } };
+    await run('tool need', ['jq'], { why: 'x' });
+    expect(out.join('')).toContain('jq is already installed in ferretry');
+    out.length = 0;
+    expect(renderNeed({ ask: 'A1', repeat: false })).toContain('^A1');
+    await run('tool need', ['jq'], { why: 'x', json: true });
+    expect(JSON.parse(out.join(''))).toMatchObject({ installed: true });
+  });
+
+  test('a refusal is the daemon’s sentence on stderr and a failure; a missing tool or reason is a usage error', async () => {
+    const { run, err } = harness();
+    needAnswer.current = { refused: 'no tool jq is known on this machine' };
+    expect(await run('tool need', ['jq'], { why: 'x' })).toBe(1);
+    expect(err.join('')).toBe('no tool jq is known on this machine\n');
+    err.length = 0;
+    expect(await run('tool need', [], { why: 'x' })).toBe(2);
+    expect(err.join('')).toContain('name the tool');
+    expect(await run('tool need', ['jq'], {})).toBe(2);
+    expect(await run('tool need', ['jq'], { why: '  ' })).toBe(2);
+    expect(err.join('')).toContain('say why');
+  });
+});
+
+describe('fy tool update and undo', () => {
+  const project = { id: ID_A, name: 'ferretry' };
+  const rev = 'a'.repeat(40);
+  const lock = (letter: string) => `sha256-${letter.repeat(43)}=`;
+  const from = { ref: 'nixpkgs#jq', lock: lock('A'), version: '1.7.1' };
+  const next = { ref: `github:NixOS/nixpkgs/${rev}#jq`, lock: lock('B'), version: '1.8.0' };
+  const approval = { install: `${ID_A}/jq/then`, from, to: next };
+  const mark = approvalMark(approval);
+  const row = (over: Record<string, unknown> = {}) => ({
+    project,
+    tool: 'jq',
+    install: approval.install,
+    current: from,
+    version: '1.7.1',
+    ...over,
+  });
+  const offering = () => {
+    updatesAnswer.current = { rows: [row({ next: { version: '1.8.0', rev } })] };
+    offers.current = { [ID_A]: approval };
+  };
+
+  test('without --to it shows both programs whole and the exact command; nothing is sent', async () => {
+    offering();
+    const { run, out, calls } = harness();
+    expect(await run('tool update', ['jq'], { project: 'ferretry' })).toBe(0);
+    const said = out.join('');
+    expect(said).toContain('jq in ferretry: 1.7.1 → 1.8.0');
+    expect(said).toContain('now: address nixpkgs#jq');
+    expect(said).toContain(`hash ${lock('A')}`);
+    expect(said).toContain(`new: revision ${rev}`);
+    expect(said).toContain(`hash ${lock('B')}`);
+    expect(said).toContain(`fy tool update jq --project 'ferretry' --to ${rev} --seen ${mark}`);
+    expect(said).toContain('fy tool need jq --update');
+    expect(calls.map(call => call.route)).toEqual(['GET /v1/tools/updates', 'GET /v1/tools/update-offer']);
+  });
+
+  test('says what is building, what can be undone, and why an update cannot be had', async () => {
+    updatesAnswer.current = {
+      rows: [
+        row({ version: '1.8.0', undo: { version: '1.7.1' }, build: { state: 'building' }, runs: { version: '1.7.1' } }),
+        row({ undo: {}, build: { state: 'building' }, runs: {} }),
+        row({ build: { state: 'failed', sentence: 'nix said no' } }),
+        row({ next: { version: '1.8.0', rev } }),
+      ],
+    };
+    const { run, out } = harness();
+    for (const refusal of [new Error('Nix could not fetch that revision'), 'offline']) {
+      offers.current = { [ID_A]: refusal };
+      out.length = 0;
+      await run('tool update', ['jq'], { project: 'ferretry' });
+    }
+    const said = out.join('');
+    expect(said).toContain('still building; 1.7.1 runs meanwhile');
+    expect(said).toContain('still building; the version before runs meanwhile');
+    expect(said).toContain('did not build (nothing built before can run): nix said no');
+    expect(said).toContain('cannot be updated now: offline');
+    expect(said).toContain('undo (back to the version before)');
+    expect(said).toContain('nothing newer in the Nix list');
+  });
+
+  test('says when a tool cannot be updated, or the list cannot be read', async () => {
+    const { run, out } = harness();
+    updatesAnswer.current = { rows: [] };
+    await run('tool update', ['aws']);
+    expect(out.join('')).toContain('aws cannot be updated here');
+    out.length = 0;
+    updatesAnswer.current = { rows: [row()], unavailable: 'offline' };
+    await run('tool update', ['jq']);
+    expect(out.join('')).toContain('offline');
+    expect(out.join('')).not.toContain('nothing newer');
+  });
+
+  test('--to with the mark read sends exactly that approval', async () => {
+    offering();
+    movedAnswer.current = { project, tool: 'jq', version: '1.8.0', from: '1.7.1' };
+    for (const named of [{ project: 'ferretry' }, {} as Record<string, string>]) {
+      const { run, out, calls } = harness();
+      expect(await run('tool update', ['jq'], { to: rev, seen: mark, ...named })).toBe(0);
+      expect(out.join('')).toContain('jq in ferretry is set to 1.8.0 (was 1.7.1)');
+      expect(calls.at(-1)?.init).toMatchObject({ body: { tool: 'jq', approve: approval, ...named } });
+    }
+  });
+
+  test('--to sends nothing when the mark is missing, or what was read has changed', async () => {
+    offering();
+    const { run, err, calls } = harness();
+    expect(await run('tool update', ['jq'], { to: rev })).toBe(2);
+    expect(err.join('')).toContain('--seen <mark>');
+    expect(await run('tool update', ['jq'], { to: rev, seen: '0'.repeat(16) })).toBe(2);
+    expect(await run('tool update', ['jq'], { to: 'c'.repeat(40), seen: mark })).toBe(2);
+    expect(err.join('')).toContain('This changed since you looked');
+    updatesAnswer.current = { rows: [row(), row({ project: { id: ID_B, name: 'liftoff-infra' } })] };
+    offers.current = { [ID_A]: new Error('jq is in two projects; name one with --project') };
+    await expect(run('tool update', ['jq'], { to: rev, seen: mark })).rejects.toThrow('name one with --project');
+    expect(calls.map(call => call.route)).not.toContain('POST /v1/tools/update');
+  });
+
+  test('--to the revision already asked for only starts its build again', async () => {
+    updatesAnswer.current = { rows: [row({ current: next, version: '1.8.0' })] };
+    movedAnswer.current = { project, tool: 'jq' };
+    const { run, out, calls } = harness();
+    expect(await run('tool update', ['jq'], { to: rev })).toBe(0);
+    expect(out.join('')).toContain('is set to the new version.');
+    expect(calls.at(-1)?.init).toMatchObject({
+      body: { approve: { install: approval.install, from: next, to: next } },
+    });
+  });
+
+  test('undo goes back, and a held change is printed as such', async () => {
+    const { run, out } = harness();
+    movedAnswer.current = { project, tool: 'jq' };
+    await run('tool undo', ['jq']);
+    expect(out.join('')).toContain('is back to the version before');
+    offering();
+    movedAnswer.current = { held: true, sentence: 'waits for the owner' };
+    out.length = 0;
+    await run('tool undo', ['jq']);
+    await run('tool update', ['jq'], { to: rev, seen: mark });
+    expect(out.join('')).toBe('waits for the owner\nwaits for the owner\n');
+  });
+
+  test('both need the tool’s name', async () => {
+    const { run, err } = harness();
+    expect(await run('tool update', [])).toBe(2);
+    expect(await run('tool undo', [])).toBe(2);
+    expect(err.join('')).toContain('fy tool undo <tool>');
+  });
+
+  test('a need with --update says so to the daemon and waits longer', async () => {
+    needAnswer.current = { ask: 'A2', repeat: false };
+    const { run, calls } = harness();
+    await run('tool need', ['jq'], { why: 'a fix', update: true });
+    expect(calls[0]?.init).toEqual({ body: { tool: 'jq', why: 'a fix', update: true }, timeoutMs: 240_000 });
+  });
+});
+
+test('tool show --files exports only portable manifest and skill bytes', async () => {
+  const { run, out, calls } = harness();
+  await run('tool add', ['/pkg'], { project: 'ferretry', as: 'personal', secret: ['AWS_SSO_START_URL=PERSON_START'] });
+  out.length = 0;
+  expect(await run('tool show', ['aws'], { files: true })).toBe(0);
+  const exported = JSON.parse(out.join(''));
+  expect(Object.keys(exported).toSorted()).toEqual(['manifest', 'skill']);
+  expect(exported.manifest.name).toBe('aws');
+  expect(exported.skill).toEqual(skill());
+  expect(out.join('')).not.toContain('PERSON_START');
+  expect(calls.at(-1)).toEqual({ route: 'GET /v1/tools/:tool/package', init: { params: { tool: 'aws' } } });
+  await expect(world().service.packageFiles('missing')).rejects.toThrow('no tool missing');
+});
+
+test('portable package files use the selected project’s effective pin and keep the stored recipe', async () => {
+  const subject = world();
+  const original = manifest({ flake: { ref: `github:NixOS/nixpkgs/${'a'.repeat(40)}#aws`, lock: LOCK } });
+  await subject.service.add({
+    project: ID_A,
+    as: 'work',
+    package: { manifest: original, skill: skill() },
+    secrets: { AWS_SSO_START_URL: 'PERSON_START' },
+  });
+  subject.installs.files.get(ID_A)!.tools.aws!.pin = { rev: 'b'.repeat(40), lock: LOCK, version: '2' };
+  const exported = await subject.service.packageFiles('aws', ID_A);
+  expect(exported.manifest.flake.ref).toBe(`github:NixOS/nixpkgs/${'b'.repeat(40)}#aws`);
+  expect((await subject.packages.read('aws'))!.package.flake.ref).toBe(original.flake.ref);
+  await expect(subject.service.packageFiles('aws', ID_B)).rejects.toThrow('not installed');
 });

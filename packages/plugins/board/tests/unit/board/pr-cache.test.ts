@@ -198,6 +198,29 @@ describe('applyPrUpdate', () => {
     ).not.be.null();
   });
 
+  it('should cache the head and base branch of a PR, keep them when a poll does not say, and write a change of base', () => {
+    const open = withPr({ state: 'open', checks: 'passing', polledAt: NOW }, { laneId: 'review' });
+    const read = apply(open, { observed: [observed({ headRef: 'feature/a', baseRef: 'main' })] });
+    should(read.task?.links.prs[0]).match({ headRefName: 'feature/a', baseRefName: 'main' });
+    const kept = withPr(
+      { state: 'open', checks: 'passing', polledAt: NOW, headRefName: 'feature/a', baseRefName: 'main' },
+      { laneId: 'review' },
+    );
+    // A poll that named neither leaves what the cache has; the same names write nothing.
+    should(apply(kept, { observed: [observed({ checks: 'failing' })] }).task?.links.prs[0]).match({
+      headRefName: 'feature/a',
+      baseRefName: 'main',
+    });
+    should(
+      apply(kept, { observed: [observed({ checks: 'passing', headRef: 'feature/a', baseRef: 'main' })] }).task,
+    ).be.null();
+    // A retarget moves the base, and that alone is written.
+    should(
+      apply(kept, { observed: [observed({ checks: 'passing', headRef: 'feature/a', baseRef: 'develop' })] }).task?.links
+        .prs[0]?.baseRefName,
+    ).equal('develop');
+  });
+
   it('should drop a kept kind when a poll that cannot read the files sees another commit, or no commit at all', () => {
     const kept = withPr(
       { state: 'open', checks: 'passing', polledAt: NOW, changes: 'docs-tests', changesRevision: HEAD },
@@ -647,5 +670,44 @@ describe('BoardService.recordPullRequests', () => {
     const snapshot = await new BoardService(ports).snapshot();
     should(snapshot.cards.map(entry => entry.id)).deepEqual(['F1']);
     should([...snapshot.laneSets.keys()]).deepEqual([PROJECT]);
+  });
+});
+
+describe('BoardService.recordPullRequests: what one write reads of the board', () => {
+  /** A store that counts the whole-board scans (`read`) a write makes. */
+  class CountingStore extends MemoryBoardStore {
+    scans = 0;
+    override async read(...parameters: Parameters<MemoryBoardStore['read']>): ReturnType<MemoryBoardStore['read']> {
+      this.scans += 1;
+      return await super.read(...parameters);
+    }
+  }
+  const closed = update({ observed: [observed({ state: 'closed' })] });
+  const board = (): CountingStore => {
+    const others = Array.from({ length: 200 }, (_, at) => boardTask({ id: `F${at + 10}`, laneId: 'review' }));
+    return new CountingStore([withPr({ state: 'open', polledAt: NOW }, { laneId: 'review' }), ...others]);
+  };
+
+  it('should scan no board to judge one task, on a board of two hundred', async () => {
+    const store = board();
+    await new BoardService(world({ store })).githubBatch(
+      async batch => await batch.recordPullRequests('F1', closed, undefined, true),
+    );
+    should(store.scans).equal(0);
+    should(store.writes).have.length(1);
+  });
+
+  it('should settle the clash queue after the write unless the caller batches it, and once when the batch settles', async () => {
+    const settled = board();
+    await new BoardService(world({ store: settled })).recordPullRequests('F1', closed);
+    should(settled.scans).be.above(0);
+    const deferred = board();
+    const service = new BoardService(world({ store: deferred }));
+    await service.githubBatch(async batch => {
+      await batch.recordPullRequests('F1', closed, undefined, true);
+      should(deferred.scans).equal(0);
+      await batch.settle();
+    });
+    should(deferred.scans).equal(1);
   });
 });

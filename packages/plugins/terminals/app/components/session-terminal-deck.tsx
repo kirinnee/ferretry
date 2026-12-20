@@ -71,6 +71,7 @@ import {
   terminalResizeFrame,
 } from '../lib/terminal-co-control.ts';
 import { terminalCloseAsk } from '../lib/terminal-close-ask.ts';
+import { terminalInstance } from '../lib/instance-tabs.ts';
 import { terminalFontFamily } from '../lib/terminal-font.ts';
 import {
   describeHyperlinkMismatch,
@@ -135,6 +136,16 @@ export interface TerminalDeckDependencies {
    * pane waiting out its reopen backoff reopens at once. Absent means panes wait out the backoff.
    */
   onRecovered?(daemon: DaemonConnection, listener: () => void): () => void;
+  /**
+   * "A shell of this session ended" (the daemon's `TerminalChanged` event, change `closed`: closed, reclaimed or its shell
+   * exited); returns how to stop. It is how a shell that ends while ANOTHER tab is selected is heard: its own canvas is detached
+   * then, so its stream never reports the ended code. Absent means only a shell on screen learns that it ended.
+   */
+  onTerminalEnded?(
+    daemon: DaemonConnection,
+    scope: DaemonSessionScope,
+    listener: (terminalId: string) => void,
+  ): () => void;
 }
 
 /** The parts of a deck's dependencies that are this browser's, not the daemon's: emulator, theme, dialogs, clipboard. */
@@ -698,6 +709,8 @@ export function SessionTerminalDeck({
   // nothing of it may come back as a tab. Removed again only if the DELETE fails (the shell is still there).
   const closingRef = useRef<ReadonlySet<string>>(new Set());
   const closeAsk = useCloseSurfaceAsk();
+  // The last view of every shell the listing showed, so a shell that ends while its canvas is detached can still be kept.
+  const lastSeenRef = useRef<ReadonlyMap<string, TerminalView>>(new Map());
 
   // `explicit` is the person pressing Retry: that read is not quiet, so a refused step-up can be answered.
   const refresh = useCallback(
@@ -710,6 +723,10 @@ export function SessionTerminalDeck({
           setError('the daemon answered about a different session');
           return;
         }
+        lastSeenRef.current = new Map([
+          ...lastSeenRef.current,
+          ...next.terminals.map(item => [item.id, item] as const),
+        ]);
         setList(next);
         setActiveId(current =>
           current !== null && (next.terminals.some(terminal => terminal.id === current) || current in endedRef.current)
@@ -730,11 +747,26 @@ export function SessionTerminalDeck({
     return () => clearInterval(timer);
   }, [refresh]);
 
+  // A shell that ended while another tab was selected: keep its last view as an ended tab (its canvas stays mounted, so the
+  // scrollback stays readable) until the person clears it. A close this deck is doing itself is not an ended shell.
+  const onTerminalEnded = dependencies.onTerminalEnded;
+  useEffect(() => {
+    if (onTerminalEnded === undefined) return;
+    return onTerminalEnded(connection, scope, terminalId => {
+      const last = lastSeenRef.current.get(terminalId);
+      if (last === undefined || closingRef.current.has(terminalId)) return;
+      setEndedTerminals(current => (terminalId in current ? current : { ...current, [terminalId]: last }));
+      setLink(current => (current[terminalId] === 'ended' ? current : { ...current, [terminalId]: 'ended' }));
+    });
+  }, [connection, onTerminalEnded, scope]);
+
   const live = list?.terminals ?? [];
   const listed = [...live, ...Object.values(endedTerminals).filter(gone => !live.some(item => item.id === gone.id))];
+  // An ended shell is ended whichever way it was learnt (its own stream, or the daemon's event while its canvas was detached).
+  const linkOf = (id: string): TerminalLinkState => (id in endedTerminals ? 'ended' : (link[id] ?? 'idle'));
   const workspace = useWorkspaceInstanceList(
     'terminals.terminals',
-    listed.map(item => ({ id: item.id, label: item.title })),
+    listed.map(item => terminalInstance(item, linkOf(item.id) === 'ended')),
     {
       select: setActiveId,
       // The tab's × goes through the SAME close as the toolbar: one ask, only when a ferret or a job is using the shell.
@@ -749,8 +781,11 @@ export function SessionTerminalDeck({
   );
   const solo = single || workspace !== null;
   const focusTerminalId = requestedTerminalId ?? (workspace === null ? undefined : (activeId ?? undefined));
-  // A solo body shows its one shell or nothing; it never falls back to whichever shell is first.
-  const terminals = solo ? listed.filter(terminal => terminal.id === focusTerminalId) : listed;
+  // A SINGLE body (a host that asked for one shell) shows that shell or nothing; it never falls back to whichever shell is
+  // first. In the workspace (one tab per shell) every shell stays mounted and only the focused one is shown, so a switch
+  // between two terminals never remounts a canvas (no xterm rebuild, no stream re-attach, no blink in the row below).
+  const terminals = single ? listed.filter(terminal => terminal.id === focusTerminalId) : listed;
+  const shownId = solo ? focusTerminalId : (activeId ?? undefined);
 
   // A tab opened FOR one terminal selects that terminal — once the listing has
   // proved it exists. Before the listing lands there is nothing to prove it
@@ -765,7 +800,7 @@ export function SessionTerminalDeck({
   const active = terminals.find(terminal => terminal.id === (solo ? focusTerminalId : activeId)) ?? null;
   const atSessionCap = list === null ? false : live.length >= list.limits.perSession;
   const atGlobalCap = list === null ? false : list.limits.runningGlobal >= list.limits.global;
-  const activeLink = active === null ? 'idle' : (link[active.id] ?? 'idle');
+  const activeLink = active === null ? 'idle' : linkOf(active.id);
   const ownership = ownershipOf(active);
   const standing = describeCoControl(activeLink, active?.viewers ?? 0, ownership);
   const createTerminal = async (): Promise<void> => {
@@ -818,7 +853,7 @@ export function SessionTerminalDeck({
     }
   };
 
-  const isEnded = (id: string): boolean => (link[id] ?? 'idle') === 'ended' || id in endedTerminals;
+  const isEnded = (id: string): boolean => linkOf(id) === 'ended';
 
   /**
    * THE ONE CLOSE ASK of this deck: the toolbar's close, and the workspace tab's × (workspace instance tabs call this
@@ -930,7 +965,7 @@ export function SessionTerminalDeck({
                 title={`${terminal.title} · ${describeSurfaceOwnership(ownershipOf(terminal)).text.toLowerCase()}`}
                 type="button"
               >
-                <span aria-hidden="true" className="kt-webterm__lamp" data-state={link[terminal.id] ?? 'idle'} />
+                <span aria-hidden="true" className="kt-webterm__lamp" data-state={linkOf(terminal.id)} />
                 <span>{terminal.title}</span>
               </button>
             ))}
@@ -1134,13 +1169,13 @@ export function SessionTerminalDeck({
               <div
                 aria-labelledby={`web-terminal-tab-${terminal.id}`}
                 className="kt-webterm__panel"
-                hidden={terminal.id !== activeId}
+                hidden={terminal.id !== shownId}
                 id={`web-terminal-panel-${terminal.id}`}
                 key={terminal.id}
                 role="tabpanel"
               >
                 <TerminalCanvas
-                  active={streaming && terminal.id === activeId}
+                  active={streaming && terminal.id === shownId && linkOf(terminal.id) !== 'ended'}
                   connection={connection}
                   dependencies={dependencies}
                   interceptInput={interceptInput}

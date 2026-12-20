@@ -74,6 +74,7 @@ function probe(
     installs: { all: () => new Map([[ID_A, { tools }]]) },
     programs: {
       prepare: () => undefined,
+      state: () => ({ state: 'ready' }),
       locate: (_flake, name) => {
         located.push(name);
         return over.locate ?? { ok: true, path: `/nix/store/abc-aws/bin/${name}` };
@@ -604,4 +605,27 @@ describe('the service answers which wrappers a folder gets', () => {
     expect(await service.wrappersForFolder('/nowhere')).toBeUndefined();
     expect(await service.wrappersForFolder('/work/liftoff')).toEqual({ project: expect.any(String), wrappers: [] });
   });
+});
+
+test('a concurrent package replacement never pairs old bindings with the newly selected program', async () => {
+  const p = probe();
+  const read = p.deps.packages.read;
+  p.deps.packages.read = async name => {
+    const result = await read(name);
+    p.deps.installs.all().get(ID_A)!.tools.aws!.installs.work!.secrets = { AWS_PROFILE: '${secret:NEW_PROFILE}' };
+    return result;
+  };
+  const result = await runToolCommand(p.deps, command());
+  expect(result).toEqual({ ran: false, refused: 'aws · work changed while this run was prepared; run it again' });
+  expect(p.asked).toEqual([]);
+  expect(p.spawned).toEqual([]);
+});
+
+test('a command prepared from a replaced package is refused before its secrets are opened', async () => {
+  const p = probe();
+  const expected = manifest({ bin: 'old-aws' });
+  const result = await runToolCommand(p.deps, command(), expected);
+  expect(result.ran).toBe(false);
+  expect(p.asked).toEqual([]);
+  expect(p.spawned).toEqual([]);
 });

@@ -226,7 +226,10 @@ function noticed<Port extends { add(notice: { readonly sessionId: string }): Pro
 
 export function harness(
   options: {
+    readonly investigationsHeld?: () => boolean;
     readonly config?: unknown;
+    /** The settings no longer read the file in effect still states. */
+    readonly unread?: readonly string[];
     readonly state?: unknown;
     readonly fleet?: readonly WardenFleetSession[];
     readonly settings?: Partial<WardenSweepSettings>;
@@ -348,6 +351,7 @@ export function harness(
   };
 
   const ports: WardenSweepPorts = {
+    ...(options.investigationsHeld === undefined ? {} : { investigationsHeld: options.investigationsHeld }),
     guard: settings => {
       guardSettings.push(settings);
       return {
@@ -459,6 +463,7 @@ export function harness(
     },
     config: {
       read: async () => configDocument,
+      unreadKeys: () => options.unread ?? [],
       write: async (value, patch) => {
         configDocument = JSON.parse(JSON.stringify(value));
         return options.held?.(patch) ?? [];

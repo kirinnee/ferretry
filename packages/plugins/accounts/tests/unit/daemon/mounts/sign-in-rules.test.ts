@@ -3,65 +3,38 @@ import { STEP_UP_REQUIRED_CODE } from '@ferretry/core-gate/contract';
 import { ferretStanding } from '@ferretry/core-gate/contract/testing';
 import type { CallStanding, FerretId } from '@ferretry/kernel/contract';
 import should from 'should';
-import type { SignInRuleSuggestionId } from '../../../../contract/routes/index.ts';
+import type { SignInRuleDraft } from '../../../../contract/routes/index.ts';
 import { signInRuleRoutes } from '../../../../daemon/lib/runtime/mounts/sign-in-rules.ts';
-import { SignInRuleSuggestionError, SignInRuleSuggestions } from '../../../../daemon/lib/sign-in-rules/index.ts';
+import { AccountSwitchIsNever } from '../../../../daemon/lib/account-defaults.ts';
 import {
   approved,
   DEVICE,
-  DRAFT,
   evidenceFor,
   GITHUB,
   listing,
-  NOW,
+  DRAFT as PAGE_DRAFT,
+  SUDO,
   UNTAPPED,
   world as rulesWorld,
 } from '../sign-in-rules/support.ts';
 import { allowedDevice, driverOf, machine, without as deviceWithout } from './driver.ts';
 
 /**
- * The owner's standing sign-in rule routes, driven on the route table with a real SignInRuleService and a real
- * SignInRuleSuggestions. Only the ports are fakes: the rules file, the accounts listing, the passkey registry, the agenda.
+ * The owner's standing sign-in rule routes, driven on the route table with a real SignInRuleService. Only the ports
+ * are fakes: the rules file, the accounts listing, the passkey registry. A website sign-in has no rule of its own since W1-12b,
+ * so the rule lifecycle here is a sudo rule's; the page-refusal tests are at the end.
  */
 
 const without = (...capabilities: string[]) => deviceWithout(capabilities, {}, DEVICE);
 const phone = (claims: Parameters<typeof allowedDevice>[0] = {}) => allowedDevice(claims, DEVICE);
 
-class RefusingSuggestions extends SignInRuleSuggestions {
-  constructor(
-    ports: ConstructorParameters<typeof SignInRuleSuggestions>[0],
-    private readonly code: SignInRuleSuggestionError['code'],
-  ) {
-    super(ports);
-  }
-  override list(): never {
-    throw new SignInRuleSuggestionError(this.code, `the suggestions say ${this.code}`);
-  }
-}
-
-function suggestionPorts(): ConstructorParameters<typeof SignInRuleSuggestions>[0] {
-  let cards = 0;
-  let ids = 0;
-  return {
-    accounts: { listing: async () => listing() },
-    agenda: {
-      raise: async () => ({ ok: true, id: `A${String(++cards)}` }),
-      close: async () => undefined,
-    },
-    redact: async text => text,
-    audit: { record: async () => undefined },
-    clock: { now: () => NOW },
-    ids: { suggestionId: () => `srg_${String(++ids).padStart(16, '0')}` as SignInRuleSuggestionId },
-    terminalRules: () => true,
-  };
-}
-
 async function mounted(options: Parameters<typeof rulesWorld>[0] = {}) {
   const w = await rulesWorld(options);
-  const suggestions = new SignInRuleSuggestions(suggestionPorts());
-  return { w, suggestions, call: driverOf(signInRuleRoutes(w.service, suggestions)) };
+  return { w, call: driverOf(signInRuleRoutes(w.service, async () => undefined)) };
 }
 
+/** The one kind of rule made by hand: sudo (the password only, 7 days at most). */
+const DRAFT: SignInRuleDraft = { signIn: SUDO, fields: ['password'] };
 const stageRoute = '/v1/sign-in-rules/stages/:stage';
 const ruleRoute = '/v1/sign-in-rules/:id';
 
@@ -75,10 +48,10 @@ async function stagedBy(m: Awaited<ReturnType<typeof mounted>>, standing: CallSt
 describe('reading the rules', () => {
   it('should list the rules to the owner, all or for one sign-in, and nothing for a sign-in with none', async () => {
     const m = await mounted();
-    await approved(m.w);
+    await approved(m.w, DRAFT);
 
     const all = await m.call('GET', '/v1/sign-in-rules');
-    const one = await m.call('GET', '/v1/sign-in-rules', { query: { signIn: GITHUB } });
+    const one = await m.call('GET', '/v1/sign-in-rules', { query: { signIn: SUDO } });
     const other = await m.call('GET', '/v1/sign-in-rules', { query: { signIn: UNTAPPED } });
 
     should(all.status).equal(200);
@@ -98,10 +71,10 @@ describe('reading the rules', () => {
 
   it('should answer whether a sign-in may have a rule, and refuse to guess which sign-in is meant', async () => {
     const m = await mounted();
-    const ok = await m.call('GET', '/v1/sign-in-rules/eligibility', { query: { signIn: GITHUB } });
+    const ok = await m.call('GET', '/v1/sign-in-rules/eligibility', { query: { signIn: SUDO } });
     const missing = await m.call('GET', '/v1/sign-in-rules/eligibility');
     const denied = await m.call('GET', '/v1/sign-in-rules/eligibility', {
-      query: { signIn: GITHUB },
+      query: { signIn: SUDO },
       standing: without('secrets'),
     });
     should(ok).match({ status: 200, body: { eligible: true } });
@@ -230,10 +203,8 @@ describe('committing a rule', () => {
     should((await m.call('GET', '/v1/sign-in-rules')).body).match({ rules: [] });
   });
 
-  it('should make the rule with the proof over this stage’s bytes, and take the ferret’s suggestions of it off the list', async () => {
+  it('should make the rule with the proof over this stage’s bytes', async () => {
     const m = await mounted();
-    await m.suggestions.suggest('s-one', { signIn: GITHUB, why: 'daily' });
-    should((await m.call('GET', '/v1/sign-in-rules/suggestions')).body).match({ suggestions: [{}] });
     const stage = await stagedBy(m);
     const challenge = m.w.service.challengeOf(stage, DEVICE);
     if (challenge === undefined) throw new Error('no challenge for the device');
@@ -249,10 +220,9 @@ describe('committing a rule', () => {
       }),
     });
 
-    should(made).match({ status: 201, body: { signIn: GITHUB } });
+    should(made).match({ status: 201, body: { signIn: SUDO } });
     should(claims).eql([`approve-sign-in-rule:${stage}`]);
     should((await m.call('GET', '/v1/sign-in-rules')).body).match({ rules: [{}] });
-    should((await m.call('GET', '/v1/sign-in-rules/suggestions')).body).match({ suggestions: [] });
   });
 
   it('should refuse, claiming no proof, when the device may not reach a page or the accounts', async () => {
@@ -302,7 +272,7 @@ describe('committing a rule', () => {
 describe('narrowing and revoking', () => {
   async function withRule() {
     const m = await mounted();
-    const { view } = await approved(m.w);
+    const { view } = await approved(m.w, DRAFT);
     return { m, id: view.id };
   }
 
@@ -341,55 +311,15 @@ describe('narrowing and revoking', () => {
     const { m } = await withRule();
     const route = '/v1/accounts/:id/sign-in-rules/revoke';
 
-    const revoked = await m.call('POST', route, { params: { id: 'GITHUB_WORK' } });
-    const none = await m.call('POST', route, { params: { id: 'GITHUB_WORK' } });
+    const revoked = await m.call('POST', route, { params: { id: 'SUDO' } });
+    const none = await m.call('POST', route, { params: { id: 'SUDO' } });
     const bad = await m.call('POST', route, { params: { id: 'not an account' } });
     const encoded = await m.call('POST', route, { params: { id: '%E0%A4%A' } });
 
-    should(revoked).match({ status: 200, body: { account: 'GITHUB_WORK', revoked: 1 } });
+    should(revoked).match({ status: 200, body: { account: 'SUDO', revoked: 1 } });
     should(none).match({ status: 200, body: { revoked: 0 } });
     should(bad).match({ status: 400, code: 'invalid_account_id' });
     should(encoded).match({ status: 400, code: 'invalid_account_id' });
-  });
-});
-
-describe('the ferrets’ suggestions', () => {
-  it('should list the suggestions waiting, and dismiss one off the owner’s list alone', async () => {
-    const m = await mounted();
-    const suggested = await m.suggestions.suggest('s-one', { signIn: GITHUB, why: 'daily' });
-
-    const listed = await m.call('GET', '/v1/sign-in-rules/suggestions');
-    const dismissed = await m.call('DELETE', '/v1/sign-in-rules/suggestions/:sid', {
-      params: { sid: suggested.suggestion },
-    });
-    const again = await m.call('DELETE', '/v1/sign-in-rules/suggestions/:sid', {
-      params: { sid: suggested.suggestion },
-    });
-
-    should(listed).match({ status: 200, body: { suggestions: [{ id: suggested.suggestion }] } });
-    should(dismissed).match({ status: 200, body: { id: suggested.suggestion, dismissed: true } });
-    should(again).match({ status: 200, body: { dismissed: false } });
-    should((await m.call('GET', '/v1/sign-in-rules/suggestions')).body).match({ suggestions: [] });
-    // The ferret still reads it as waiting: an answer never shows on the ferret's side.
-    should(m.suggestions.waiting('s-one', GITHUB)).be.true();
-  });
-
-  it('should refuse a device denied the accounts the list, and a suggestion name that is not one', async () => {
-    const m = await mounted();
-    const denied = await m.call('GET', '/v1/sign-in-rules/suggestions', { standing: without('secrets') });
-    const bad = await m.call('DELETE', '/v1/sign-in-rules/suggestions/:sid', { params: { sid: 'srg_x' } });
-    should(denied).match({ status: 403, code: 'grant_not_granted' });
-    should(bad).match({ status: 400, code: 'bad_request', body: 'the suggestion in the path is not usable' });
-  });
-
-  it('should answer each refusal of the suggestions as a status the person can act on, never a 500', async () => {
-    const statuses = { bad_request: 400, not_found: 404, capacity: 429, unavailable: 503 } as const;
-    for (const [code, status] of Object.entries(statuses) as [SignInRuleSuggestionError['code'], number][]) {
-      const w = await rulesWorld();
-      const call = driverOf(signInRuleRoutes(w.service, new RefusingSuggestions(suggestionPorts(), code)));
-      const refused = await call('GET', '/v1/sign-in-rules/suggestions');
-      should(refused).match({ status, code, body: `the suggestions say ${code}` });
-    }
   });
 });
 
@@ -409,13 +339,11 @@ describe('who may use these routes', () => {
 
   it('should rethrow a failure that is no refusal of the service rather than dress it as one', async () => {
     const w = await rulesWorld();
-    class Broken extends SignInRuleSuggestions {
-      override list(): never {
-        throw new TypeError('a bug, not a refusal');
-      }
-    }
-    const call = driverOf(signInRuleRoutes(w.service, new Broken(suggestionPorts())));
-    await should(call('GET', '/v1/sign-in-rules/suggestions')).be.rejectedWith(TypeError);
+    w.service.list = (() => {
+      throw new TypeError('a bug, not a refusal');
+    }) as never;
+    const call = driverOf(signInRuleRoutes(w.service, async () => undefined));
+    await should(call('GET', '/v1/sign-in-rules')).be.rejectedWith(TypeError);
   });
 
   it('should refuse a proof that is held by no device at all, as the service says', async () => {
@@ -423,5 +351,147 @@ describe('who may use these routes', () => {
     const refused = await m.call('POST', '/v1/sign-in-rules/stages', { body: DRAFT, standing: phone() });
     should(refused.status).equal(409);
     should(refused.code).be.a.String();
+  });
+});
+
+describe('turning the switch on: POST /v1/accounts/:id/switch/stage (W1-12)', () => {
+  const driven = async (prepare: (account: string) => Promise<void>) => {
+    const base = listing();
+    const w = await rulesWorld({
+      listing: { ...base, signIns: base.signIns.filter(each => each.id === GITHUB || each.id === SUDO) },
+    });
+    const call = driverOf(signInRuleRoutes(w.service, prepare));
+    return { w, call };
+  };
+
+  it('should prepare the account, then stage its one rule from the device that will approve it, approving nothing', async () => {
+    const prepared: string[] = [];
+    const { call } = await driven(async account => void prepared.push(account));
+    const staged = await call('POST', '/v1/accounts/:id/switch/stage', {
+      params: { id: 'GITHUB_WORK' },
+      standing: phone(),
+    });
+    should(staged).match({ status: 201, body: { stage: /^srs_/u, fields: ['username', 'password'] } });
+    should(prepared).eql(['GITHUB_WORK']);
+    should((await call('GET', '/v1/sign-in-rules')).body).match({ rules: [] });
+  });
+
+  it('should answer a Never switch as a refusal that says what to change, and stage nothing', async () => {
+    const { call } = await driven(async account => Promise.reject(new AccountSwitchIsNever(account)));
+    const refused = await call('POST', '/v1/accounts/:id/switch/stage', {
+      params: { id: 'GITHUB_WORK' },
+      standing: phone(),
+    });
+    should(refused).match({ status: 409, code: 'switch_is_never' });
+    should(String(refused.body)).containEql('change it to Ask first');
+  });
+
+  it('should let a failure that is not a Never switch pass through unanswered, so the host reports it', async () => {
+    const { call } = await driven(async () => Promise.reject(new Error('the file is gone')));
+    let thrown: unknown;
+    await call('POST', '/v1/accounts/:id/switch/stage', { params: { id: 'GITHUB_WORK' }, standing: phone() }).catch(
+      (error: unknown) => (thrown = error),
+    );
+    should(thrown).be.instanceOf(Error);
+    should((thrown as Error).message).equal('the file is gone');
+  });
+
+  it('should let a service failure that is not a refusal pass through unanswered too', async () => {
+    const base = listing();
+    const w = await rulesWorld({
+      listing: { ...base, signIns: base.signIns.filter(each => each.id === GITHUB || each.id === SUDO) },
+    });
+    const failing = Object.assign(w.service, {
+      stageForAccount: async () => Promise.reject(new Error('the store is down')),
+    });
+    const call = driverOf(signInRuleRoutes(failing, async () => undefined));
+    let thrown: unknown;
+    await call('POST', '/v1/accounts/:id/switch/stage', { params: { id: 'GITHUB_WORK' }, standing: phone() }).catch(
+      (error: unknown) => (thrown = error),
+    );
+    should((thrown as Error).message).equal('the store is down');
+  });
+
+  it('should demand the accounts and the page permission like any staging, and refuse an account name that is not one', async () => {
+    const { call } = await driven(async () => undefined);
+    for (const denied of ['secrets', 'browser'] as const) {
+      const refused = await call('POST', '/v1/accounts/:id/switch/stage', {
+        params: { id: 'GITHUB_WORK' },
+        standing: without(denied),
+      });
+      should(refused).match({ status: 403, code: 'grant_not_granted' });
+    }
+    const bad = await call('POST', '/v1/accounts/:id/switch/stage', {
+      params: { id: 'not an account' },
+      standing: phone(),
+    });
+    should(bad).match({ status: 400, code: 'invalid_account_id' });
+  });
+
+  it('should say an account with no website sign-in has no switch to turn on', async () => {
+    const { call } = await driven(async () => undefined);
+    const refused = await call('POST', '/v1/accounts/:id/switch/stage', { params: { id: 'SUDO' }, standing: phone() });
+    should(refused.status).equal(409);
+  });
+});
+
+describe('a website sign-in has no standing rule of its own (W1-12b)', () => {
+  const REFUSED = { status: 409, code: 'use_the_switch', body: /Use automatically/u };
+
+  it('should refuse to stage a page rule, from any caller, and hold no stage for it', async () => {
+    const m = await mounted();
+    for (const standing of [phone(), machine()]) {
+      const refused = await m.call('POST', '/v1/sign-in-rules/stages', { body: PAGE_DRAFT, standing });
+      should(refused).match(REFUSED);
+    }
+    // Not even a replacement of a named rule or a ticked code gets a page stage.
+    const widened = await m.call('POST', '/v1/sign-in-rules/stages', {
+      body: { ...PAGE_DRAFT, totp: true, totpAcknowledged: true },
+      standing: phone(),
+    });
+    should(widened).match(REFUSED);
+    should((await m.call('GET', '/v1/sign-in-rules')).body).match({ stages: [] });
+  });
+
+  it('should answer a page sign-in not eligible, because of the switch, and a sudo sign-in as it was', async () => {
+    const m = await mounted();
+    const page = await m.call('GET', '/v1/sign-in-rules/eligibility', { query: { signIn: GITHUB } });
+    const sudo = await m.call('GET', '/v1/sign-in-rules/eligibility', { query: { signIn: SUDO } });
+    should(page).match({ status: 200, body: { signIn: GITHUB, eligible: false, because: 'use-switch' } });
+    should(sudo).match({ status: 200, body: { eligible: true } });
+  });
+
+  it('should find a page rule not there to narrow or revoke by id, and leave it in force', async () => {
+    const m = await mounted();
+    const { view } = await approved(m.w, PAGE_DRAFT);
+    const id = view.id;
+
+    const narrowed = await m.call('POST', '/v1/sign-in-rules/:id/narrow', { params: { id }, body: { uses: 1 } });
+    const revoked = await m.call('DELETE', ruleRoute, { params: { id } });
+
+    should(narrowed).match({ status: 404, code: 'not_found' });
+    should(revoked).match({ status: 404, code: 'not_found' });
+    should((await m.call('GET', '/v1/sign-in-rules')).body).match({ rules: [{ id, status: 'active' }] });
+  });
+
+  it("should revoke an account's sudo rule and leave its page rule (the switch's) alone", async () => {
+    const m = await mounted();
+    await approved(m.w, PAGE_DRAFT);
+    await approved(m.w, DRAFT);
+    const route = '/v1/accounts/:id/sign-in-rules/revoke';
+
+    const page = await m.call('POST', route, { params: { id: 'GITHUB_WORK' } });
+    const sudo = await m.call('POST', route, { params: { id: 'SUDO' } });
+
+    should(page).match({ status: 200, body: { revoked: 0 } });
+    should(sudo).match({ status: 200, body: { revoked: 1 } });
+    should((await m.call('GET', '/v1/sign-in-rules')).body).match({ rules: [{ signIn: GITHUB }] });
+  });
+
+  it('should mount no route that suggests, lists suggestions or makes a rule from a draft of a page', async () => {
+    const m = await mounted();
+    const routes = signInRuleRoutes(m.w.service, async () => undefined).map(each => `${each.method} ${each.path}`);
+    should(routes.filter(each => each.includes('suggestion'))).eql([]);
+    should(routes).containEql('POST /v1/accounts/:id/switch/stage');
   });
 });

@@ -20,7 +20,10 @@ import {
 } from './triage.ts';
 
 /** What the sweep's ports give the question: the guard, the redactor, the settings and state, the journal, the clock. */
-export type StuckAskerPorts = Pick<WardenSweepPorts, 'guard' | 'redactor' | 'config' | 'state' | 'journal' | 'nowMs'>;
+export type StuckAskerPorts = Pick<
+  WardenSweepPorts,
+  'guard' | 'redactor' | 'config' | 'state' | 'journal' | 'nowMs' | 'investigationsHeld'
+>;
 
 export interface StuckAnswer {
   readonly verdict: StuckVerdict;
@@ -32,11 +35,12 @@ export class WardenStuckAsker {
   constructor(private readonly ports: StuckAskerPorts) {}
 
   /**
-   * Ask once. NO call — the verdict is `unavailable` — when the Warden or its Jev layer is off, the day's or hour's cap
-   * is spent, or a provider back-off still runs; with no key the kernel answers `not_set` and nothing leaves the
+   * Ask once. NO call — the verdict is `unavailable` — when machine pressure holds optional work, the Warden or its Jev
+   * layer is off, the day's or hour's cap is spent, or a provider back-off still runs; with no key the kernel answers `not_set` and nothing leaves the
    * machine. What is asked is redacted first: text that cannot be scrubbed is not sent (`unsure`).
    */
   async ask(look: StuckLook): Promise<StuckAnswer> {
+    if (this.ports.investigationsHeld?.() === true) return { verdict: 'unavailable' };
     const config = parseStoredWardenConfig(await this.ports.config.read()).config;
     const nowMs = this.ports.nowMs();
     const state = parseWardenRuntimeState(await this.ports.state.read());
@@ -54,6 +58,8 @@ export class WardenStuckAsker {
       this.ports.journal.record('fleet.warden_guard_unredacted', { sessionId: look.sessionId, kind: 'reflex_quiet' });
       return { verdict: 'unsure' };
     }
+    // Read again: pressure may have risen while the settings, the state and the screen were read.
+    if (this.ports.investigationsHeld?.() === true) return { verdict: 'unavailable' };
     const judgement: JevJudgement = await this.ports
       .guard(config.guard)
       .judge({ snapshot, questions: [STUCK_QUESTION] })

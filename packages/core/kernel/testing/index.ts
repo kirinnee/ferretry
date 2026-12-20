@@ -32,6 +32,19 @@ export {
   suiteFrame,
 } from './carrier-suite.ts';
 export { type DrivenClock, fixedClock } from './clock.ts';
+export { BusEngine, type Admission, type EngineMethod, type RawHandler, type SizedTransport } from '../bus/index.ts';
+export {
+  HELLO,
+  IDENTITY,
+  MemoryTransport,
+  OTHER,
+  OWNER,
+  PRINCIPAL,
+  plugin,
+  rid,
+  settle,
+  welcome,
+} from './memory-bus.ts';
 export { type TestIdentity, testIdentity } from './identity.ts';
 export {
   TEST_PROCESS_UID,

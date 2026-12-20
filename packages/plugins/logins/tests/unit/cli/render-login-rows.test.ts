@@ -21,7 +21,7 @@ const budget = (overrides: Record<string, unknown> = {}) => ({
   ...overrides,
 });
 
-const rowOf = (overrides: Record<string, unknown>): string[] => renderLoginRow(login(overrides) as LoginView, 'fz');
+const rowOf = (overrides: Record<string, unknown>): string[] => renderLoginRow(login(overrides) as LoginView, 'fz', 0);
 
 describe('renderLoginRow — a switched-off login', () => {
   it('says why and until a bare date, with the way back', () => {
@@ -141,5 +141,28 @@ describe('renderLoginRow — where a login is kept', () => {
     should(rowOf({ needsLabel: true })).containEql(
       '  Another login has the same email: give one a label to tell them apart.',
     );
+  });
+});
+
+describe('renderLoginRow — the refresher’s renewal line', () => {
+  const NOW = Date.parse('2026-12-19T20:00:00.000Z');
+  const row = (renewal: unknown): string[] => renderLoginRow(login({ renewal }) as LoginView, 'fz', NOW);
+
+  it('shows the next renewal and the last result', () => {
+    const lines = row({
+      nextAt: '2026-12-19T20:30:00.000Z',
+      last: { at: '2026-12-19T19:00:00.000Z', result: 'renewed' },
+    });
+    should(lines).containEql('  Renewal: Renewed 1 h ago. Next renewal in 30 min.');
+  });
+
+  it('a due Claude login says it needs you to sign in', () => {
+    should(
+      row({ nextAt: '2026-12-19T19:50:00.000Z', last: { at: '2026-12-19T19:50:00.000Z', result: 'needs_you' } }),
+    ).containEql('  Renewal: Needs you to sign in again before it runs out.');
+  });
+
+  it('a login the refresher does not look after has no renewal line', () => {
+    should(rowOf({}).some(line => line.includes('Renewal:'))).be.false();
   });
 });

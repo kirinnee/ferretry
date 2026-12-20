@@ -36,6 +36,11 @@ export interface RawEvent {
 /** A live stream (an event stream, a terminal, a page). Bytes or text frames in, frames out. */
 export interface TransportSocket {
   send(frame: string | Uint8Array): void;
+  /**
+   * Bytes accepted by `send` that have not left yet (a session is a flow-controlled stream: they wait for credit). Absent on a
+   * socket that cannot say; a writer that can produce faster than the carrier drains reads it to hold its output back.
+   */
+  queued?(): number;
   /** Leave on purpose. The code and reason travel to the daemon (a deliberate leave is never spelled as a drop). */
   close(code?: number, reason?: string): void;
 }

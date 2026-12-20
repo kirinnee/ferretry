@@ -86,6 +86,12 @@ export interface WatchedDialog {
   /** Whether the owner drives this ferret's terminal (Ferrets' own word for the session). Absent: not known, read as interactive. */
   readonly mode?: 'auto' | 'interactive';
   readonly dialog: WatchedDialogWords;
+  /**
+   * The REQUEST this prompt is, where there is one: the transcript's own tool-use id, set by the command-prompt handler on a prompt it
+   * handed back. The dialog id is only a digest of what the pane shows, so two prompts with the same words share it; a request id does
+   * not repeat. Absent: the dialog id is the only identity there is.
+   */
+  readonly requestId?: string;
 }
 
 /** The ref a dialog's notice stands under on its ferret's board: one per dialog. */
@@ -137,6 +143,10 @@ export type DialogEpisodes = Readonly<Record<string, readonly string[]>>;
 export interface DialogPlan {
   /** Dialogs whose episode is new: raise their notice. */
   readonly raise: readonly WatchedDialog[];
+  /** Prompts of an autonomous ferret whose episode is new: recorded, and never carded (see {@link isPromptWithoutCard}). */
+  readonly held: readonly WatchedDialog[];
+  /** Held prompts that have now stood for {@link PROMPT_STANDING_LOOKS} looks and whose lead has not been told: tell it, once. */
+  readonly persistent: readonly { readonly watched: WatchedDialog; readonly episode: string }[];
   /** Episodes that ended (the dialog is gone for good or another stands): close their notices. */
   readonly clear: readonly { readonly sessionId: string; readonly dialogId: string }[];
   /** The memory after this look, once the raises and clears land. */
@@ -147,13 +157,55 @@ export interface DialogPlan {
 const dialogsToTell = (dialogs: readonly WatchedDialog[]): readonly WatchedDialog[] =>
   dialogs.filter(each => each.dialog.kind !== USAGE_LIMIT);
 
+/** The third memory field of an episode that stands without a notice. */
+const NO_CARD = 'no-card';
+/** The sixth: the ferret's lead report for this standing prompt was QUEUED in the lead-only outbox (which then retries its delivery). */
+const LEAD_TOLD = 'lead-told';
+
+/** How many looks in a row a held prompt may stand before a report for its lead is queued (three 10-second looks: it is not being answered). */
+export const PROMPT_STANDING_LOOKS = 3;
+
+/**
+ * A held entry as the next look keeps it: [dialog id, misses, 'no-card', looks, episode, 'lead-told' or '-', request id?]. The EPISODE is a
+ * token minted when the prompt first stood; a different REQUEST id under the very same dialog id (the same words, a new call) starts a new
+ * episode, so a new prompt with the same words is a new incident, never the old one's receipt.
+ */
+const heldEntry = (
+  id: string,
+  misses: string,
+  looks: number,
+  episode: string,
+  told: boolean,
+  requestId?: string,
+): readonly string[] => [
+  id,
+  misses,
+  NO_CARD,
+  String(looks),
+  episode,
+  told ? LEAD_TOLD : '-',
+  ...(requestId === undefined ? [] : [requestId]),
+];
+
+/**
+ * A tool-permission prompt of an AUTONOMOUS ferret never makes a card (design: "Prompts make no cards at all now"): Warden
+ * answers it (Yes if safe, else Esc and a hint), and one it could not answer is in the log, not on the owner's list. A prompt of
+ * a ferret the owner drives, or of one not known to be autonomous, still stands as the one notice it always was.
+ */
+const isPromptWithoutCard = (watched: WatchedDialog): boolean =>
+  watched.dialog.kind === 'permission' && watched.mode === 'auto';
+
 /** What to do this look: which notices to raise, which to close, and the memory that stands without them. */
 export function planDialogNotices(input: {
   readonly dialogs: readonly WatchedDialog[];
   readonly memory: DialogEpisodes;
+  /** Mints the token of a new held episode. Absent: a fixed one (a plan that never tells a lead needs none). */
+  readonly mint?: () => string;
 }): DialogPlan {
   const standing = new Map(dialogsToTell(input.dialogs).map(each => [each.sessionId, each]));
   const raise: WatchedDialog[] = [];
+  const held: WatchedDialog[] = [];
+  const persistent: { watched: WatchedDialog; episode: string }[] = [];
   const clear: { sessionId: string; dialogId: string }[] = [];
   const next: Record<string, readonly string[]> = {};
   for (const [sessionId, entry] of Object.entries(input.memory)) {
@@ -161,23 +213,49 @@ export function planDialogNotices(input: {
     if (told === undefined) continue;
     const now = standing.get(sessionId);
     if (now?.dialog.id === told) {
-      next[sessionId] = [told, '0'];
+      if (entry[2] !== NO_CARD) next[sessionId] = [told, '0'];
+      else if (now.requestId !== undefined && entry[6] !== undefined && now.requestId !== entry[6]) {
+        // The same words, but ANOTHER request: the old prompt was replaced between looks. A new episode, not told of yet.
+        held.push(now);
+        next[sessionId] = heldEntry(told, '0', 1, input.mint?.() ?? `${told}:${now.requestId}`, false, now.requestId);
+      } else {
+        const looks = Number(entry[3] ?? '1') + 1;
+        const wasTold = entry[5] === LEAD_TOLD;
+        const episode = entry[4] ?? told;
+        next[sessionId] = heldEntry(told, '0', looks, episode, wasTold, now.requestId ?? entry[6]);
+        if (looks >= PROMPT_STANDING_LOOKS && !wasTold) persistent.push({ watched: now, episode });
+      }
       continue;
     }
     if (now !== undefined) {
       // Another dialog: the old episode is over.
-      clear.push({ sessionId, dialogId: told });
+      if (entry[2] !== NO_CARD) clear.push({ sessionId, dialogId: told });
       continue;
     }
     const misses = Number(entry[1] ?? '0') + 1;
-    if (misses >= GONE_LOOKS) clear.push({ sessionId, dialogId: told });
-    else next[sessionId] = [told, String(misses)];
+    if (misses < GONE_LOOKS)
+      next[sessionId] =
+        entry[2] === NO_CARD
+          ? heldEntry(told, String(misses), Number(entry[3] ?? '1'), entry[4] ?? told, entry[5] === LEAD_TOLD, entry[6])
+          : [told, String(misses)];
+    else if (entry[2] !== NO_CARD) clear.push({ sessionId, dialogId: told });
   }
   for (const [sessionId, watched] of standing) {
     const told = input.memory[sessionId]?.[0];
-    if (told !== watched.dialog.id) raise.push(watched);
+    if (told === watched.dialog.id) continue;
+    if (isPromptWithoutCard(watched)) {
+      held.push(watched);
+      next[sessionId] = heldEntry(
+        watched.dialog.id,
+        '0',
+        1,
+        input.mint?.() ?? watched.dialog.id,
+        false,
+        watched.requestId,
+      );
+    } else raise.push(watched);
   }
-  return { raise, clear, next };
+  return { raise, held, persistent, clear, next };
 }
 
 /** What the Warden's agenda does for this module. */
@@ -188,17 +266,35 @@ export interface DialogNoticePort {
   clear(sessionId: string, ref: string): Promise<void>;
 }
 
+/** Every ferret parked on a dialog, and the ferrets whose prompt could not be read at all this look (not the same as "no prompt"). */
+export interface DialogInventory {
+  readonly dialogs: readonly WatchedDialog[];
+  readonly unreadable: readonly string[];
+}
+
 export interface DialogWatchPorts {
   /** Every ferret that is parked on a dialog right now. Throws when it cannot be read. */
-  dialogs(): Promise<readonly WatchedDialog[]>;
+  dialogs(): Promise<DialogInventory>;
   readonly memory: MachineMembersStore;
   readonly notices: DialogNoticePort;
   /** Leaves the screens a rule knows how to leave, before the owner is told of anything (`dialog-clear.ts`). Absent: none is. */
   readonly clear?: { clear(dialogs: readonly WatchedDialog[]): Promise<{ readonly toTell: readonly WatchedDialog[] }> };
   /** Answers the shell-command prompts the rules judge, after the clear and before the owner is told of anything (`command-prompt.ts`). */
   readonly prompts?: {
-    handle(dialogs: readonly WatchedDialog[]): Promise<{ readonly toTell: readonly WatchedDialog[] }>;
+    handle(
+      dialogs: readonly WatchedDialog[],
+      unreadable?: readonly string[],
+    ): Promise<{ readonly toTell: readonly WatchedDialog[] }>;
   };
+  /**
+   * QUEUES a report for the ferret's LEAD (never an owner card) that a prompt of an autonomous ferret has stood unanswered and Warden
+   * cannot answer it. `true` means only that the lead-only outbox accepted it: delivery is the outbox's, tried again at a bounded pace
+   * and recorded as unheard when it never lands. `false`: it was not queued (tried again next look). Absent: nobody is told (the log
+   * still says so).
+   */
+  readonly lead?: (watched: WatchedDialog, episode: string) => Promise<boolean>;
+  /** Mints the token of a new held episode (the clock's instant). Absent: the dialog id stands in. */
+  readonly episode?: () => string;
   record(type: string, data: Readonly<Record<string, string>>): void;
 }
 
@@ -213,8 +309,11 @@ export class WardenDialogWatch {
     return this.queue.run(async () => {
       const memory = await this.ports.memory.read();
       let dialogs: readonly WatchedDialog[];
+      let unreadable: readonly string[] = [];
       try {
-        dialogs = enabled ? await this.ports.dialogs() : [];
+        const inventory = enabled ? await this.ports.dialogs() : { dialogs: [], unreadable: [] };
+        dialogs = inventory.dialogs;
+        unreadable = inventory.unreadable;
       } catch (error) {
         // An unreadable fleet proves nothing: no episode starts or ends on it.
         this.ports.record('fleet.warden_dialog_unreadable', { reason: String(error).slice(0, 200) });
@@ -231,16 +330,42 @@ export class WardenDialogWatch {
       // A shell-command prompt is answered, never carded: what it hands back is a prompt it may not answer.
       if (enabled && this.ports.prompts !== undefined) {
         try {
-          dialogs = (await this.ports.prompts.handle(dialogs)).toTell;
+          dialogs = (await this.ports.prompts.handle(dialogs, unreadable)).toTell;
         } catch (error) {
           this.ports.record('fleet.warden_command_prompt_unavailable', { reason: String(error).slice(0, 200) });
         }
       }
-      const plan = planDialogNotices({ dialogs, memory });
+      const plan = planDialogNotices({
+        dialogs,
+        memory,
+        ...(this.ports.episode === undefined ? {} : { mint: this.ports.episode }),
+      });
       const next: Record<string, readonly string[]> = { ...plan.next };
       for (const { sessionId, dialogId } of plan.clear) {
         await this.ports.notices.clear(sessionId, dialogNoticeRef(dialogId));
         this.ports.record('fleet.warden_dialog_cleared', { sessionId, dialogId });
+      }
+      for (const watched of plan.held)
+        this.ports.record('fleet.warden_prompt_unanswered', {
+          sessionId: watched.sessionId,
+          dialogId: watched.dialog.id,
+        });
+      for (const { watched, episode } of plan.persistent) {
+        const told = await this.ports.lead?.(watched, episode).catch(() => false);
+        const kept = next[watched.sessionId];
+        if (told === true && kept !== undefined) {
+          next[watched.sessionId] = kept.map((field, at) => (at === 5 ? LEAD_TOLD : field));
+          this.ports.record('fleet.warden_prompt_lead_told', {
+            sessionId: watched.sessionId,
+            dialogId: watched.dialog.id,
+          });
+        }
+        // Not told (no way to, or it failed): kept as it stood, so the next look tries again.
+        else
+          this.ports.record('fleet.warden_prompt_lead_untold', {
+            sessionId: watched.sessionId,
+            dialogId: watched.dialog.id,
+          });
       }
       for (const watched of plan.raise) {
         const written = await this.ports.notices.raise(dialogNotice(watched));

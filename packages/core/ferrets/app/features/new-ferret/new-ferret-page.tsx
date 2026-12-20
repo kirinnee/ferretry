@@ -191,6 +191,8 @@ export interface NewFerretPageProps {
    * daemon's start route still decides whether it may be used.
    */
   readonly initialFolder?: string;
+  /** Words another page handed over in the app (`newFerretHandoff`): they start in the prompt box, editable; nothing starts from them. */
+  readonly initialPrompt?: string;
   /** Open with "Continue a conversation" chosen (`?continue=1`: the Runtimes and setup links to it). */
   readonly initialContinue?: boolean;
   /** What draws the runtime field's slot. The shell's by default; a test hands a stand-in. */
@@ -212,14 +214,15 @@ export function NewFerretPage({
   backPlace,
   initialAgent,
   initialFolder,
+  initialPrompt,
   initialContinue = false,
   AccountSlot = ShellAccountSlot,
 }: NewFerretPageProps) {
-  const [draft, setDraft] = useState<NewFerretDraft>(() =>
-    initialFolder === undefined
-      ? emptyNewFerretDraft
-      : { ...emptyNewFerretDraft, folder: initialFolder, folderExact: initialFolder },
-  );
+  const [draft, setDraft] = useState<NewFerretDraft>(() => ({
+    ...emptyNewFerretDraft,
+    ...(initialFolder === undefined ? {} : { folder: initialFolder, folderExact: initialFolder }),
+    ...(initialPrompt === undefined ? {} : { prompt: initialPrompt }),
+  }));
   const [submitting, setSubmitting] = useState(false);
   const attempt = useRef<StartAttempt | undefined>(undefined);
   const [error, setError] = useState<string | null>(null);

@@ -1,14 +1,16 @@
 /**
- * The program that hosts an added plugin's DAEMON HALF in its own process (`bun run child-main.mjs <entry>`), started only
- * on a copy the owner approved. It loads the entry's default export, `{ routes: { 'GET /v1/<id>/x': handler } }`, says
+ * The embedded program that hosts an added plugin's DAEMON HALF in its own process (`bun --eval <program>`). It loads
+ * only the checked snapshot sent by the daemon. The entry's default export is `{ routes: { 'GET /v1/<id>/x': handler } }`; it says
  * `ready`, then answers one JSON line per request on stdin with one JSON line on stdout (`lib/channel.ts` is the contract).
  * A handler gets `{ method, path, query, params, headers, body, json() }` and answers `{ status?, headers?, json? | text? }`.
- * Its console goes to the plugin's log. No backtick and no `${` here: it is a string the daemon writes to disk.
+ * Its console goes to the plugin's log. No backtick and no `${` here: it is a string embedded in the daemon.
  * Its one load is spelled `import (…)`: this text is never a module of the product, but the repo's module-graph guards read
- * template text as code, and the entry it loads is the approved built file named on the command line, nothing else.
+ * template text as code. A data URL identifies the exact snapshot; no failed resolution may reopen an entry from disk.
  */
-export const CHILD_PROGRAM = String.raw`
-import { pathToFileURL } from 'node:url';
+import { CHILD_HOOKS } from './child-hooks.ts';
+
+export const CHILD_PROGRAM =
+  String.raw`
 const send = message => process.stdout.write(JSON.stringify(message) + '\n');
 const text = value => (typeof value === 'string' ? value : (() => { try { return JSON.stringify(value); } catch { return String(value); } })());
 const log = line => send({ t: 'log', line: String(line).slice(0, 2000) });
@@ -34,9 +36,29 @@ function match(route, path) {
   return got.length === route.parts.length ? params : undefined;
 }
 
-const entry = process.argv[2];
+// One reader owns stdin across startup and requests, so a coalesced first request is never discarded.
+const input = Bun.stdin.stream().getReader();
+let held = '';
+async function line() {
+  for (;;) {
+    const at = held.indexOf('\n');
+    if (at !== -1) { const text = held.slice(0, at); held = held.slice(at + 1); return text; }
+    const next = await input.read();
+    if (next.done) return undefined;
+    held += Buffer.from(next.value).toString('utf8');
+  }
+}
+if (process.argv.includes('--limits-scope')) send({ t: 'prepared', cgroup: await Bun.file('/proc/self/cgroup').text() });
+const startup = await line();
+if (startup === undefined) process.exit(1);
+const snapshot = Buffer.from(JSON.parse(startup).source, 'base64');
+// This identity contains the checked bytes themselves. It has no filesystem resolution or fallback, even for links.
+const entry = 'data:text/javascript;base64,' + snapshot.toString('base64');
 let half;
-try { half = (await import (pathToFileURL(entry).href)).default; } catch (error) { log('could not load the daemon half: ' + (error && error.stack ? error.stack : error)); process.exit(1); }
+try { half = (await import (entry)).default; } catch (error) { log('could not load the daemon half: ' + (error && error.stack ? error.stack : error)); process.exit(1); }
+` +
+  CHILD_HOOKS +
+  String.raw`
 const routes = Object.entries((half && half.routes) || {}).filter(([, handler]) => typeof handler === 'function').map(([key, handler]) => compile(key, handler));
 
 let busy = 0;
@@ -45,10 +67,14 @@ const finish = () => { if (stopping && busy === 0) process.exit(0); };
 async function answer(message) {
   busy += 1;
   try {
+    let result;
+    if (message.method === 'HOOK' && message.path === '/__hooks') result = await answerHook(message);
+    else {
     const route = routes.find(candidate => candidate.method === message.method && match(candidate, message.path) !== undefined);
     if (route === undefined) { send({ t: 'res', id: message.id, status: 404, headers: {}, body: '' }); return; }
     const request = { method: message.method, path: message.path, query: message.query, params: match(route, message.path), headers: message.headers, body: message.body === undefined ? '' : message.body, json() { return JSON.parse(this.body); } };
-    const result = await route.handler(request);
+    result = await route.handler(request);
+    }
     if (result === undefined || result === null) { send({ t: 'res', id: message.id, status: 204, headers: {}, body: '' }); return; }
     const headers = Object.assign({}, result.headers || {});
     let body = '';
@@ -65,17 +91,13 @@ async function answer(message) {
 }
 
 send({ t: 'ready' });
-let held = '';
-for await (const chunk of Bun.stdin.stream()) {
-  held += Buffer.from(chunk).toString('utf8');
-  for (let at = held.indexOf('\n'); at !== -1; at = held.indexOf('\n')) {
-    const line = held.slice(0, at);
-    held = held.slice(at + 1);
+for (;;) {
+    const text = await line();
+    if (text === undefined) break;
     let message;
-    try { message = JSON.parse(line); } catch { continue; }
+    try { message = JSON.parse(text); } catch { continue; }
     if (message.t === 'req') void answer(message);
     else if (message.t === 'stop') { stopping = true; finish(); }
-  }
 }
 process.exit(0);
 `;

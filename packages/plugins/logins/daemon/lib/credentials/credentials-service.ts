@@ -20,9 +20,9 @@
  *   refresh, never a harness launch.
  * - A Codex credential is refreshed through three doors, all under the one per-credential lock so two never spend its
  *   single-use refresh token: a person's Check now ({@link FleetCredentialsService.check}); a Ferret start that finds it
- *   due (`checkForLaunch`, attended); and the login health job (`logins.health`), which renews an IDLE login only —
- *   `store: ferretry`, no live ferret on it, no launch lease held, `last_refresh` older than 6 days, at most two at a
- *   time machine-wide — and starts it without waiting for it. Nothing else refreshes, and Ferretry never calls a provider's
+ *   due (`checkForLaunch`, attended); and the refresher (`logins.health`, every minute), which renews an IDLE login only
+ *   — `store: ferretry`, no live ferret on it, no launch lease held, due at 80 % of the token's life or 10 minutes before
+ *   expiry (whichever is first), at most two at a time machine-wide — and starts it without waiting for it. Nothing else refreshes, and Ferretry never calls a provider's
  *   token endpoint itself: the harness's own command does.
  * - A sign-in or a sign-out launches the harness, and only on an explicit request.
  *
@@ -49,12 +49,13 @@ import {
   type StoredCredentialResolution,
 } from './credentials.ts';
 import {
-  CREDENTIAL_STATUS_LABELS,
+  credentialStatusLabel,
   type CredentialStatusReason,
   type CredentialStatusView,
   type CredentialSubject,
   type CredentialUsage,
   type CredentialViewOptions,
+  type RenewOutcome,
 } from './credential-status.ts';
 import type { Credential } from '../shared/credential.ts';
 import {
@@ -118,6 +119,7 @@ interface CredentialStatusReader {
   view(subject: CredentialSubject, options?: CredentialViewOptions): Promise<CredentialStatusView>;
   observe(subject: CredentialSubject): Promise<CredentialStatusView>;
   checkNow(subject: CredentialSubject): Promise<CredentialStatusView>;
+  renewCodex(subject: CredentialSubject): Promise<RenewOutcome>;
 }
 
 /** Where a credential's display email is recorded. A file the harness writes, or its Codex store. */
@@ -403,7 +405,8 @@ const REASON_SENTENCES: Readonly<Record<CredentialStatusReason, string>> = {
   not_checked_yet: 'This login is present and current. Nothing has checked it with the provider yet.',
   api_key: 'This login uses an API key, so there is nothing to renew.',
   from_environment: 'This login comes from environment variables, so there is no sign-in to check.',
-  host_terminal: 'This login is the sign-in in your terminal. Ferrets start with it; Ferretry does not read it.',
+  host_terminal:
+    'This login is the sign-in in your terminal. Ferrets start with it. Ferretry only checks that it has not expired.',
   credential_unreadable:
     'This login could not be read just now. If it keeps happening, sign in again to replace its sign-in file.',
   access_expired_refreshable: 'The access token has expired. It renews itself the next time it is used.',
@@ -574,7 +577,7 @@ export interface FleetCredentialsServiceDeps {
    * the ended level. A cache read (no store read, no await): absent or throwing, the row carries neither.
    */
   readonly health?: {
-    peek(id: string): Pick<LoginView, 'signInCounter' | 'ended'> | undefined;
+    peek(id: string): Pick<LoginView, 'signInCounter' | 'ended' | 'renewal'> | undefined;
   };
 }
 
@@ -828,6 +831,18 @@ export class FleetCredentialsService {
   }
 
   /**
+   * Inside Logins only: the refresher's renewal of one Codex login. The harness's own refresh under the same per-credential
+   * lock as Check now, and nothing else (no usage read). The closed word it came to; a login that cannot be renewed this way
+   * is `unavailable`, and nothing here throws for it.
+   */
+  async renewAhead(id: string): Promise<RenewOutcome> {
+    const { entries } = await this.deps.catalog.entries();
+    const entry = entries.find(candidate => candidate.id === id);
+    if (entry === undefined || !checkAct(entry).available) return 'unavailable';
+    return await this.deps.status.renewCodex(subjectOf(entry)).finally(() => this.#forgetLists());
+  }
+
+  /**
    * Sign one credential out: the harness's own logout against the one store (§9.4), so Claude revokes
    * the refresh token and Codex removes the canonical file. Every runtime on it needs sign-in after.
    *
@@ -951,7 +966,7 @@ export class FleetCredentialsService {
   }
 
   /** The sign-in counter and ended level the health job holds for a login (neither when it holds none). */
-  #healthFields(id: string): Pick<LoginView, 'signInCounter' | 'ended'> {
+  #healthFields(id: string): Pick<LoginView, 'signInCounter' | 'ended' | 'renewal'> {
     try {
       const held = this.deps.health?.peek(id);
       return held === undefined
@@ -959,6 +974,7 @@ export class FleetCredentialsService {
         : {
             ...(held.signInCounter === undefined ? {} : { signInCounter: held.signInCounter }),
             ...(held.ended === undefined ? {} : { ended: held.ended }),
+            ...(held.renewal === undefined ? {} : { renewal: held.renewal }),
           };
     } catch {
       return {};
@@ -992,7 +1008,7 @@ export class FleetCredentialsService {
       sharedWithTerminal: entry.credential.store === 'host',
       status: {
         word: status.word,
-        label: CREDENTIAL_STATUS_LABELS[status.word],
+        label: credentialStatusLabel(status.word, entry.credential.store),
         reason: status.reason,
         explanation: REASON_SENTENCES[status.reason],
         ...(status.since === undefined ? {} : { since: instant(status.since) }),

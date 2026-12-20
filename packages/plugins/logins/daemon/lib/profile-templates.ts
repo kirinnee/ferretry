@@ -19,7 +19,7 @@ type FileState = 'absent' | 'valid' | 'invalid' | 'held';
 
 /** Every variable of a login across its halves, by name. */
 function variablesOf(file: LoginFile): Readonly<Record<string, string>> {
-  return { ...file.env, ...file.claude?.env, ...file.codex?.env };
+  return { ...file.env, ...file.claude?.env, ...file.codex?.env, ...file.copilot?.env, ...file.opencode?.env };
 }
 
 /** Whether a variable holds a value that is neither plain text nor a reference: it looks like a raw secret. */
@@ -49,6 +49,8 @@ export function environmentTemplates(
               ...(file.codexProvider === undefined ? {} : { codexProvider: file.codexProvider }),
               ...(file.claude === undefined ? {} : { claude: file.claude }),
               ...(file.codex === undefined ? {} : { codex: file.codex }),
+              ...(file.copilot === undefined ? {} : { copilot: file.copilot }),
+              ...(file.opencode === undefined ? {} : { opencode: file.opencode }),
             }
           : { kind: 'withheld', id, harness: file.harness, variables: Object.keys(variables).toSorted() },
       ),

@@ -469,13 +469,13 @@ describe('the step-up acts', () => {
     expect(save.claimFreshStepUp?.(STEP_UP_ACTS.enableAgentControl)).toBe(false);
   });
 
-  test('G61 minting a share needs a fresh share-catalog proof; a ferret may list but never mint', () => {
+  test('G61 minting a share needs a fresh share-registry proof; a ferret may list but never mint', () => {
     const w = world();
     w.enrol('phone');
     w.stepUps.grant(subjectOf('phone'), true, STEP_UP_ACTS.shareLink);
-    expect(standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp?.(STEP_UP_ACTS.shareCatalog)).toBe(false);
-    w.stepUps.grant(subjectOf('phone'), true, STEP_UP_ACTS.shareCatalog);
-    expect(standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp?.(STEP_UP_ACTS.shareCatalog)).toBe(true);
+    expect(standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp?.(STEP_UP_ACTS.shareRegistry)).toBe(false);
+    w.stepUps.grant(subjectOf('phone'), true, STEP_UP_ACTS.shareRegistry);
+    expect(standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp?.(STEP_UP_ACTS.shareRegistry)).toBe(true);
     const mint = person({ method: 'POST', capability: cap('sharing', 'use') });
     expect(admit(w, mint, ferretCall).outcome).toBe('403 owner_only');
     expect(admit(w, descriptor({ capability: cap('sharing', 'use') }), ferretCall).outcome).toBe('admitted');
@@ -491,14 +491,14 @@ describe('the step-up acts', () => {
     expect(admit(w, remove, { device: 'phone' }).outcome).toBe('admitted');
   });
 
-  test('G64 the share-link and share-catalog proofs do not buy each other’s acts', () => {
+  test('G64 the share-link and share-registry proofs do not buy each other’s acts', () => {
     const w = world();
     w.enrol('phone');
-    w.stepUps.grant(subjectOf('phone'), true, STEP_UP_ACTS.shareCatalog);
+    w.stepUps.grant(subjectOf('phone'), true, STEP_UP_ACTS.shareRegistry);
     expect(standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp?.(STEP_UP_ACTS.shareLink)).toBe(false);
     w.stepUps.grant(subjectOf('phone'), true, STEP_UP_ACTS.shareLink);
     const claim = standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp;
-    expect(claim?.(STEP_UP_ACTS.shareCatalog)).toBe(false);
+    expect(claim?.(STEP_UP_ACTS.shareRegistry)).toBe(false);
     expect(claim?.(STEP_UP_ACTS.shareLink)).toBe(true);
   });
 
@@ -514,11 +514,11 @@ describe('the step-up acts', () => {
   test('G80 catalog install and the other add-access acts want their own proof, unlocked or not', () => {
     const w = world();
     w.enrol('phone');
-    expect(standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp?.(STEP_UP_ACTS.catalogInstall)).toBe(false);
+    expect(standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp?.(STEP_UP_ACTS.registryInstall)).toBe(false);
     w.stepUps.grant(subjectOf('phone'), true, STEP_UP_ACTS.addDevice);
-    expect(standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp?.(STEP_UP_ACTS.catalogInstall)).toBe(false);
-    w.stepUps.grant(subjectOf('phone'), true, STEP_UP_ACTS.catalogInstall);
-    expect(standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp?.(STEP_UP_ACTS.catalogInstall)).toBe(true);
+    expect(standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp?.(STEP_UP_ACTS.registryInstall)).toBe(false);
+    w.stepUps.grant(subjectOf('phone'), true, STEP_UP_ACTS.registryInstall);
+    expect(standing(w, fleetUse, { device: 'phone' }).claimFreshStepUp?.(STEP_UP_ACTS.registryInstall)).toBe(true);
   });
 
   test('G84 a proof bound to a staged subject opens no window and a held window is never enough for it', () => {

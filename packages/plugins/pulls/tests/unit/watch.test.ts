@@ -169,6 +169,38 @@ describe('watch: what is asked, and when', () => {
     expect(looks(github)).toBe(6);
   });
 
+  test('a passive read (?passive=1) never speeds a quiet repository up; any other parameter is refused', async () => {
+    const github = new FakeGithub();
+    servePull(github, { ci: passed });
+    const host = await boot(github);
+    await host.runJob('pulls-watch');
+    github.set(LIST, []);
+    github.set(`${BASE}/pulls/7`, closedPull);
+    await host.clock.advance(21_000);
+    await host.runJob('pulls-watch');
+    await host.clock.advance(STEP);
+    await host.runJob('pulls-watch');
+    const quiet = looks(github);
+    const passive = await host.request('GET', '/v1/pulls/watch', { query: { passive: '1' } });
+    expect(passive.status).toBe(200);
+    expect(passive.json<WatchOverview>().projects).toHaveLength(1);
+    await host.clock.advance(61_000);
+    await host.runJob('pulls-watch');
+    expect(looks(github)).toBe(quiet);
+    // The default read still counts as a screen that is open.
+    await host.request('GET', '/v1/pulls/watch');
+    await host.clock.advance(61_000);
+    await host.runJob('pulls-watch');
+    expect(looks(github)).toBe(quiet + 1);
+    const refused: Record<string, string | readonly string[]>[] = [
+      { passive: '0' },
+      { passive: ['1', '1'] },
+      { other: '1' },
+      { passive: '1', other: '1' },
+    ];
+    for (const query of refused) expect((await host.request('GET', '/v1/pulls/watch', { query })).status).toBe(400);
+  });
+
   test("one project's hot repository is looked at on its own cadence while its quiet one is left alone", async () => {
     const github = new FakeGithub();
     servePull(github, { ci: running });
@@ -447,6 +479,34 @@ describe('watch: live, settings and removal', () => {
     ).toBe(404);
     expect((await host.request('PATCH', `/v1/pulls/watch/${P1}`, { body: { watch: 'yes' } })).status).toBe(400);
     expect((await host.request('PATCH', `/v1/pulls/watch/${P1}`, { body: { token: 'x' } })).status).toBe(400);
+  });
+
+  test('two saves of different projects at once both survive (each is written onto the file as it is now)', async () => {
+    const P2 = '22222222-2222-4222-8222-222222222222';
+    const github = new FakeGithub();
+    const host = await boot(github, {
+      projects: [project(), project({ id: P2, name: 'gadgets' })],
+      config: { projects: {} },
+    });
+    const both = await Promise.all([
+      host.request('PATCH', `/v1/pulls/watch/${P1}`, { body: { watch: true } }),
+      host.request('PATCH', `/v1/pulls/watch/${P2}`, { body: { watch: true, notify: { ciPassed: true } } }),
+    ]);
+    expect(both.map(answer => answer.status)).toEqual([200, 200]);
+    const view = (await host.request('GET', '/v1/pulls/watch')).json<WatchOverview>();
+    const byId = (id: string) => view.projects.find(row => row.project === id);
+    expect(byId(P1)).toMatchObject({ watch: true, watchedBy: 'you' });
+    expect(byId(P2)).toMatchObject({ watch: true, watchedBy: 'you', notify: { ciPassed: true } });
+  });
+
+  test('a file that does not check is refused with a sentence naming it, and nothing is written', async () => {
+    const github = new FakeGithub();
+    const host = await boot(github, { config: { projects: 'not a map' } });
+    const moves = host.configChanges.length;
+    const refused = await host.request('PATCH', `/v1/pulls/watch/${P1}`, { body: { watch: true } });
+    expect(refused.status).toBe(422);
+    expect(refused.json<{ error: string }>().error).toContain('config/pulls.yaml does not check');
+    expect(host.configChanges.length).toBe(moves);
   });
 
   test('removing the project, or the account, takes the snapshot with it at once', async () => {

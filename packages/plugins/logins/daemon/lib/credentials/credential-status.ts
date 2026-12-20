@@ -87,6 +87,17 @@ export const CREDENTIAL_STATUS_LABELS: Readonly<Record<CredentialStatusWord, str
 };
 
 /**
+ * What a login kept in the person's own terminal (`store: host`) reads when its file proves it dead: the person signed
+ * out of (or timed out of) Claude Code there, so "Needs sign-in" would not say what happened or where to fix it.
+ */
+const HOST_SIGNED_OUT_LABEL = 'Signed out — sign in again';
+
+/** The words a login's status is published with: the product's four, and the host login's own for a dead one. */
+export function credentialStatusLabel(word: CredentialStatusWord, store: string): string {
+  return word === 'needs_sign_in' && store === 'host' ? HOST_SIGNED_OUT_LABEL : CREDENTIAL_STATUS_LABELS[word];
+}
+
+/**
  * WHY the word is what it is, as a closed set: the daemon publishes a code and each surface owns the
  * sentence. Never a provider message, never anything derived from credential material.
  */
@@ -460,6 +471,25 @@ export function decideClaudeStatus(input: ClaudeStatusInput): CredentialStatus {
   return status('ready', 'not_checked_yet', head);
 }
 
+/**
+ * A Claude login kept in the person's own terminal (`store: host`), judged by the SAME rule as every other Claude login
+ * from the facts of its credential file. Only a login that is PROVABLY dead from that file is condemned: the ended shape,
+ * or an access token past its expiry with no refresh token to renew it. Everything else (a live or renewable login, a file
+ * that says nothing about an OAuth sign-in) keeps the host answer, since Claude Code renews its own login on its next start.
+ */
+export function decideHostClaudeStatus(local: LocalCredentialFacts, now: number): CredentialStatus {
+  const decided = decideClaudeStatus({
+    local: localReadingAt(local, now),
+    head: {},
+    checking: false,
+    now,
+    ...(local.claude?.state === 'ended' ? { endedReason: local.claude.reason } : {}),
+  });
+  return decided.word === 'needs_sign_in' && decided.reason !== 'not_signed_in'
+    ? decided
+    : status('ready', 'host_terminal', {});
+}
+
 export interface CodexStatusInput {
   readonly facts: CodexAuthFacts;
   /** The canonical file's digest now, so a failure recorded against another file does not stand. */
@@ -618,6 +648,19 @@ export function foldCodexRefresh(
   return { ...head, lastCheck: { at, conclusive: false } };
 }
 
+/**
+ * What one renewal came to, closed: `advanced` (the file moved), `unchanged` (the harness ran and judged nothing due, or the
+ * call joined another refresh), `refused` (the provider refused the refresh token), `unavailable` (the harness could not be run).
+ */
+export type RenewOutcome = 'advanced' | 'unchanged' | 'refused' | 'unavailable';
+
+/** One observed Codex refresh as a {@link RenewOutcome}. A transient failure is a refresh that ran and moved nothing. */
+function renewOutcomeOf(observation: CodexRefreshObservation): RenewOutcome {
+  if (observation.kind === 'advanced') return 'advanced';
+  if (observation.kind === 'not_run') return 'unavailable';
+  return observation.failure === 'transient' ? 'unchanged' : 'refused';
+}
+
 /** Whether the canonical file moved between two reads: a newer `last_refresh` or another digest. */
 export function codexFileAdvanced(
   before: { readonly facts: CodexAuthFacts; readonly fingerprint?: string },
@@ -747,6 +790,12 @@ export interface ActiveUsageRead {
   readonly local: LocalCredentialFacts;
 }
 
+/** What reading a host login's file yields: facts with no token in them, or the reason there are none. */
+export type HostCredentialFacts =
+  | { readonly outcome: 'found'; readonly facts: LocalCredentialFacts }
+  | { readonly outcome: 'absent' }
+  | { readonly outcome: 'unreadable'; readonly reason: string };
+
 export interface CredentialStatusPorts {
   /**
    * The store's local facts (`CachedCredentialReads.local`): a classification's inputs and a digest,
@@ -763,6 +812,12 @@ export interface CredentialStatusPorts {
   /** The explicit Codex refresh (Check now only). */
   readonly refresh: FleetTokenRefreshPort;
   readonly heads: CredentialStatusStore;
+  /**
+   * The person's own Claude credential file (`store: host`), read once and already reduced to its expiry and shape by
+   * the adapter: no token reaches this service. Absent when nothing is wired; `absent` / `unreadable` (macOS keeps it in
+   * the keychain) condemns nothing.
+   */
+  hostFacts?(harness: 'claude'): Promise<HostCredentialFacts>;
   /**
    * The NAMES the vault holds (never a value; `undefined` when it cannot be listed). An environment login is Ready only
    * when every `${secret:NAME}` it names is among them. Absent: that is not judged.
@@ -803,6 +858,8 @@ export interface CredentialViewOptions {
  */
 export class CredentialStatusService {
   readonly #flight = new SingleFlight<CredentialStatusView>();
+  /** The automatic renewals running now: a person's Check now shares one and then makes its own usage read. */
+  readonly #renewing = new Map<string, Promise<CredentialStatusView>>();
 
   constructor(private readonly ports: CredentialStatusPorts) {}
 
@@ -856,12 +913,53 @@ export class CredentialStatusService {
    * observed rather than repeated — then the free read for usage.
    */
   async checkNow(subject: CredentialSubject): Promise<CredentialStatusView> {
+    // An automatic renewal is already refreshing this login: that refresh is SHARED (never a second one), and this explicit
+    // Check now then runs its own authorized usage read once, after it.
+    const renewing = this.#renewing.get(subject.id);
+    if (renewing !== undefined) {
+      await renewing.catch(() => undefined);
+      return await this.#flight.run(subject.id, async () => {
+        const resolution = stored(subject.resolution);
+        const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
+        return await this.#view(subject, false, local);
+      });
+    }
     return await this.#flight.run(subject.id, async () => {
       const resolution = stored(subject.resolution);
       if (resolution !== undefined && isHarness(resolution, 'codex')) await this.#codexRefresh(subject.id, resolution);
       const local = resolution === undefined ? undefined : await this.#activeRead(subject.id, resolution);
       return await this.#view(subject, false, local);
     });
+  }
+
+  /**
+   * The refresher's renewal of a Codex login: the SAME refresh as {@link checkNow} (the harness's own command, under the
+   * same per-credential flight) and NOTHING else: no usage read, so no token is sent anywhere by Ferretry. Returns what the
+   * refresh came to, as one closed word: it never says why, and never carries output. A call that joins a refresh already
+   * running (a person's Check now) did not run one itself and reports `unchanged`.
+   */
+  async renewCodex(subject: CredentialSubject): Promise<RenewOutcome> {
+    const resolution = stored(subject.resolution);
+    if (resolution === undefined || !isHarness(resolution, 'codex')) return 'unavailable';
+    let outcome: RenewOutcome = 'unchanged';
+    const joined = this.#flight.busy(subject.id);
+    const running = this.#flight.run(subject.id, async () => {
+      const refreshed = await this.#codexRefresh(subject.id, resolution);
+      outcome = renewOutcomeOf(refreshed.observation);
+      // The view is decided from the facts the refresh JUST read: no further read of the sign-in file.
+      return await this.#view(subject, false, refreshed.local);
+    });
+    if (joined) {
+      await running;
+      return outcome;
+    }
+    this.#renewing.set(subject.id, running);
+    try {
+      await running;
+    } finally {
+      if (this.#renewing.get(subject.id) === running) this.#renewing.delete(subject.id);
+    }
+    return outcome;
   }
 
   /** The free read, folded into the head. The facts of the material it read, when the read happened. */
@@ -891,7 +989,10 @@ export class CredentialStatusService {
     return read?.local;
   }
 
-  async #codexRefresh(id: string, resolution: StoredCredentialResolution): Promise<void> {
+  async #codexRefresh(
+    id: string,
+    resolution: StoredCredentialResolution,
+  ): Promise<{ readonly observation: CodexRefreshObservation; readonly local: LocalCredentialFacts }> {
     // Every read here is FRESH: the refresh is judged by the file before and after, and a kept answer
     // could hide the very write that proves it worked.
     const before = await this.#codexLocal(resolution, true);
@@ -906,7 +1007,8 @@ export class CredentialStatusService {
     } catch {
       attempt = { outcome: 'error', reason: 'the refresh could not be run' };
     }
-    const after = await this.#codexLocal(resolution, true);
+    const afterLocal = await this.#local(resolution, true);
+    const after = codexLocalOf(afterLocal);
     const observation: CodexRefreshObservation = codexFileAdvanced(before, after)
       ? { kind: 'advanced' }
       : attempt.outcome === 'ran'
@@ -917,6 +1019,7 @@ export class CredentialStatusService {
         : { kind: 'not_run' };
     const head = (await this.ports.heads.read(id)) ?? {};
     await this.ports.heads.write(id, foldCodexRefresh(head, observation, this.ports.now(), after));
+    return { observation, local: afterLocal };
   }
 
   /** The status and usage, decided from `known` facts when a read just produced them, else the port's. */
@@ -931,7 +1034,8 @@ export class CredentialStatusService {
       return {
         id: subject.id,
         harness,
-        status: decideStorelessStatus(subject.resolution, await this.#held()),
+        status:
+          (await this.#hostStatus(subject.resolution)) ?? decideStorelessStatus(subject.resolution, await this.#held()),
         usage: chooseCredentialUsage([]),
       };
     }
@@ -960,6 +1064,19 @@ export class CredentialStatusService {
         head.activeUsage,
       ]),
     };
+  }
+
+  /** A Claude login kept in the terminal, from its own file; `undefined` when it cannot be read (then it is not condemned). */
+  async #hostStatus(resolution: CredentialStoreResolution): Promise<CredentialStatus | undefined> {
+    if (resolution.store !== 'host' || !isKind(resolution.harness, 'claude') || this.ports.hostFacts === undefined)
+      return undefined;
+    let read: HostCredentialFacts;
+    try {
+      read = await this.ports.hostFacts('claude');
+    } catch {
+      return undefined;
+    }
+    return read.outcome === 'found' ? decideHostClaudeStatus(read.facts, this.ports.now()) : undefined;
   }
 
   /** The vault's secret names, or `undefined` when they cannot be listed (nothing is condemned for that). */

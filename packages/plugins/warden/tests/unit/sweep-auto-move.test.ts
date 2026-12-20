@@ -18,7 +18,7 @@ const verdictsOnly = (): WardenConfig => moving({ enabled: false });
 /** A ferret sitting on a usage limit that has not reset: nothing the detector flags yet. */
 const limited = (id = 's1'): WardenFleetSession => {
   const view = session({ id, status: 'rate_limited', state: { quota: { resetAt: Date.parse('2099-01-01') } } });
-  return { ...view, config: { ...view.config, agent: 'claude-a-wrapper', harness: 'claude' } };
+  return { ...view, config: { ...view.config, agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' } };
 };
 
 const spent = { usage: { fiveHour: { usedPercent: 100 }, weekly: {} } };
@@ -70,6 +70,7 @@ function mover(
     resume: async sessionId => {
       guard.resumed?.push(sessionId);
     },
+    launchOf: async () => ({ model: 'exact-model' }),
     agentOf: async sessionId => moved.find(entry => entry.sessionId === sessionId)?.agent ?? 'claude-a-wrapper',
     ledger: {
       read: async () => stored.value,
@@ -122,6 +123,7 @@ describe('moving a ferret that hit a limit, in the sweep', () => {
         approval: { askId: 'A-' + id, from, trigger: 'verdict', at: at(-60), rejectedAt: at(-60), rejected: true },
       }),
       facts: async () => facts(),
+      launchOf: async () => ({ model: 'exact-model' }),
       agentOf: async () => 'claude-a-wrapper',
       ownerHold: async () => undefined,
       blockingJobs: async () => [],
@@ -403,7 +405,7 @@ describe('moving in the sweep alongside a budget stop', () => {
 describe('a MOVE verdict, in the sweep', () => {
   const stuck = (): WardenFleetSession => {
     const view = session({ id: 's1', status: 'rate_limited' });
-    return { ...view, config: { ...view.config, agent: 'claude-a-wrapper', harness: 'claude' } };
+    return { ...view, config: { ...view.config, agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' } };
   };
   const verdict = (): Partial<WardenRuntimeState> => ({
     assignments: {
@@ -605,7 +607,12 @@ describe('a MOVE verdict, in the sweep', () => {
     const flagged = session({ id: 's1', status: 'rate_limited', state: { quota: { resetAt: NOW - 60_000 } } });
     const subject = harness({
       config: verdictsOnly(),
-      fleet: [{ ...flagged, config: { ...flagged.config, agent: 'claude-a-wrapper', harness: 'claude' } }],
+      fleet: [
+        {
+          ...flagged,
+          config: { ...flagged.config, agent: 'claude-a-wrapper', harness: 'claude', model: 'exact-model' },
+        },
+      ],
       unobservedAutoMove: mover([], three),
     });
 

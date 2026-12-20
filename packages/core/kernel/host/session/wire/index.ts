@@ -14,7 +14,7 @@ export * from './proofs.ts';
 export * from './records.ts';
 export * from './vocabulary.ts';
 export * from './tunnel-request.ts';
-export * from './catalog-signature.ts';
+export * from './registry-signature.ts';
 export * from './secret-offer.ts';
 export * from './link-store.ts';
 export * from './link.ts';

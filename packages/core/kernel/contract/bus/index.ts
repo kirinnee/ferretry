@@ -8,6 +8,7 @@ export * from './frames.ts';
 export * from './grants.ts';
 export * from './host-methods.ts';
 export * from './hello.ts';
+export * from './hosted.ts';
 export * from './identity.ts';
 export * from './limits.ts';
 export * from './status.ts';

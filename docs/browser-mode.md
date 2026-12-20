@@ -324,6 +324,14 @@ then refuses, in the recovery itself, a step that would raise any sign-in not on
 window; a second `sign_in` for the same ferret while its window is open finds the name taken and stops; the window is a page of the
 ferret's session (so it counts against its page cap and the machine's), not a separate browser. **sign_in on a secure ferret:** the machine still signs the shared home profile in for a ferret that works only in incognito or secure pages; it should stop for a secure ferret once W1-5 (the ferret secure-browser flag) lands. A first-ever sign-in of an account the graph has no edge for in the profile is `stopped` (nothing to run), never a guess.
 
+**A stop in this window is one request with a picture (W1-17).** When the recovery in the machine's window stops (a screen it cannot read, a
+step the account holds nothing for, a consent screen asking for more, a host the recipe is not bound to) and the guide can raise it
+(`BrowserIdentityGuide.stopped`), Browsers takes the window's picture through the ordinary picture act (masked by the capture; refused while a
+value is held), hands Accounts the step, the fixed sentence and the picture, and the answer to `sign_in` is `waiting` with the one request's id. The
+window stays open until the owner chooses: **I'll finish it** hands the window over and, when it is handed back, the recovery reads the page
+again and logs only on the observer's fresh proof; **Stop** closes it and Accounts tells the ferret. Contract and declared gaps:
+[A stopped sign-in shows a picture](input-requests.md#a-stopped-sign-in-shows-a-picture). A page a ferret holds keeps the old hand-over.
+
 ## Stealth
 
 `config/browsers.yaml` has **one** stealth switch:
@@ -434,3 +442,26 @@ browserFirewallFailure: warn # warn (default) | refuse
 
 With `refuse`, a browser start on a fixed port is declined, with one sentence naming the remedy, while your own
 user shows `failed`. A browser that is already running is not stopped. `unverified`, `missing` and `stale` only warn.
+
+## An identity on a worker machine
+
+`identities.<key>.machine: <worker device id>` ([remotes.md](remotes.md); the id shown in Settings › Machines is the recommended value, a worker's name also works for an identity with no proxy sign-in) puts that identity's profile and its Chrome on a worker machine. A
+profile lives on **exactly one** machine, and moving it is an explicit act: a launch for a machine that is not linked refuses with a
+sentence and **never falls back to this one** (that would make a second copy of the profile).
+
+- **The daemon decides, the worker machine carries out.** Mode, proxy (and its sign-in), stealth and the page-id prefix are decided here
+  from the same reads as a local launch and sent as one `launch` document (`RemoteBrowserLaunchSchema`). Chrome, its DevTools port and
+  the proxy sign-in relay all stay on the far machine; the DevTools port is never exposed over the link or the network.
+- **The proxy's sign-in does cross the link** (the declared gap in [secrets.md](secrets.md#a-proxys-sign-in-on-a-worker-machine-a-declared-gap)):
+  only for an identity the owner placed on that worker, only to the worker whose **device id** `machine:` names (a name is refused), only
+  after `browser.proxy-credential.sent` (identity and worker id, no value) is written, inside the end-to-end encrypted session, in that one
+  document. The relay that answers the proxy's challenge runs on the worker, in memory, so Chrome never holds it.
+- **Leaving the worker closes the browser.** When the configuration in effect moves an identity to another machine, changes its proxy
+  or removes it, its browser on the worker is closed over the link and its pages end with "this identity moved off its machine or
+  changed its proxy, so its browser was closed", so the sign-in does not stay in the worker's memory.
+- **What the owner types there goes there.** A value typed into a remote page (`browser_request_input`, `secure_paste`) crosses to the
+  worker, because the page is there ([secrets.md](secrets.md#a-proxys-sign-in-on-a-worker-machine-a-declared-gap)).
+- **What is not carried yet:** downloads, PDFs and uploads (their files are on the worker's disk) refuse in a sentence naming the machine,
+  and the sign-in window does not open for a remote identity.
+- **Offline mid-session:** the page's browser ends, what was waiting is told "The machine "…" went offline, so its browser ended.", and the
+  next launch refuses naming the machine.

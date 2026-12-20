@@ -1,3 +1,4 @@
+import { McpPort } from '@ferretry/plugin-mcp/contract';
 import { definePlugin, route } from '@ferretry/kernel/manifest';
 import { type ConfigDef, policyRef } from '@ferretry/kernel/contract';
 import { FerretsPort, Harnesses, StartDecide } from '@ferretry/core-ferrets/contract';
@@ -35,7 +36,7 @@ export default definePlugin({
   core: false,
   chatSet: true,
   kinds: ['harness'],
-  uses: { logins: LoginsPort, acp: AcpPort, ferrets: FerretsPort },
+  uses: { logins: LoginsPort, acp: AcpPort, ferrets: FerretsPort, mcp: McpPort },
   data: { config: [FERRETRY_HARNESS_CONFIG as ConfigDef], state: [FERRETRY_HARNESS_HOMES] },
   hooks: {
     takes: [
