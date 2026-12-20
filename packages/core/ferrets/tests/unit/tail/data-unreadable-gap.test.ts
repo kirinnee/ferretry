@@ -145,3 +145,31 @@ for (const partial of [false, true])
     await rig.host.stop();
     expect(kinds).toEqual(partial ? ['user', 'turn', 'user'] : ['user', 'user']);
   });
+
+test('detach and resume of a partial Codex line keeps its turn context and writes no rotation gap', async () => {
+  const rig = tailRig({ translators: () => createCodexTranslator() });
+  const file = '/demo/resuming.jsonl';
+  const event = (type: string, payload: object) => `${JSON.stringify({ type, payload })}\n`;
+  const whole = event('event_msg', { type: 'user_message', message: 'invented resumed message' });
+  const half = Math.floor(whole.length / 2);
+  rig.files.append(file, event('event_msg', { type: 'task_started', turn_id: 'invented-turn' }) + whole.slice(0, half));
+  const follow = () => rig.host.handlers['tails.attach']?.({ ferretId: 'oak', harness: 'codex', file });
+  const savedTurn = () => {
+    const view = rig.db.raw.query('SELECT cursors FROM tail_view').get() as { cursors: string };
+    const source = Object.values(JSON.parse(view.cursors).sources as Record<string, { cursor: string }>).at(-1);
+    return source?.cursor ? (JSON.parse(source.cursor) as { t?: string }).t : undefined;
+  };
+  await follow();
+  await settle();
+  expect(savedTurn()).toBe('invented-turn');
+  const detached = await rig.host.handlers['tails.detach']?.({ ferretId: 'oak' });
+  expect(detached).toMatchObject({ ok: true, value: { unread: true } });
+  expect(savedTurn()).toBe('invented-turn');
+  await follow();
+  rig.files.append(file, whole.slice(half));
+  await settle();
+  expect(rig.db.raw.query("SELECT count(*) AS n FROM tail_log WHERE kind = 'user'").get()).toEqual({ n: 1 });
+  expect(rig.db.raw.query("SELECT count(*) AS n FROM tail_log WHERE record_id LIKE 'gap:%'").get()).toEqual({ n: 0 });
+  expect(savedTurn()).toBe('invented-turn');
+  await rig.host.stop();
+});

@@ -19,7 +19,10 @@ export interface TranscriptFiles {
   watch(file: string, wake: () => void): Cancel;
 }
 type TapState = 'idle' | 'missing' | 'waiting' | 'stuck';
-type DrainResult = 'complete' | 'incomplete' | 'refused';
+type DrainResult = {
+  readonly state: 'complete' | 'incomplete' | 'refused';
+  readonly missing?: true;
+};
 type ReadResult = Awaited<ReturnType<TranscriptFiles['read']>>;
 interface Reading {
   readonly answer: Promise<ReadResult>;
@@ -217,7 +220,7 @@ export function createTap(deps: TapDeps): Tap {
     expiresAt = deps.clock.nowMs() + 30_000;
     draining = (async (): Promise<DrainResult> => {
       const target = file;
-      let drained = false;
+      let missing = false;
       let complete = false;
       let fixed: TranscriptRead | undefined;
       for (let attempt = 0; attempt < 3 && !stopped; attempt += 1) {
@@ -238,41 +241,26 @@ export function createTap(deps: TapDeps): Tap {
         if (!snapshot.ok) {
           if (snapshot.error === 'missing') {
             for (const operation of pending) if (operation.file === target) operation.cancel('missing');
-            drained = true;
+            missing = true;
             break;
           }
         } else {
           poke();
           await idle();
           if (state === 'idle' || state === 'missing') {
-            drained = true;
+            missing = state === 'missing';
             complete = state === 'idle' && fixed !== undefined && deps.runtime.position(target, seen) >= fixed.size;
             break;
           }
-          if (state === 'waiting') return 'refused';
+          if (state === 'waiting') return { state: 'refused' };
         }
         if (progress !== before) attempt = -1;
         // A broken old file gets three attempts, each giving the loop a turn, never an unbounded drain.
         await deps.clock.sleep(milliseconds(0));
       }
       await idle();
-      if (stopped) return 'refused';
-      // A whole-line reader can stop at EOF with an unfinished suffix still outside the checkpoint.
-      if (!drained || (fixed !== undefined && deps.runtime.position(target, seen) < fixed.size)) {
-        const result = await deps.runtime.ingest({
-          input: {
-            source: 'transcript',
-            file: target,
-            from: deps.runtime.position(target),
-            bytes: new Uint8Array(),
-            lost: { why: 'source-unreadable' },
-            ...(seen === undefined ? {} : { identity: seen }),
-          },
-        });
-        deps.onIngest();
-        if (!result.ok) return 'refused';
-      }
-      return complete ? 'complete' : 'incomplete';
+      if (stopped) return { state: 'refused' };
+      return { state: complete ? 'complete' : 'incomplete', ...(missing ? { missing: true as const } : {}) };
     })().finally(() => {
       draining = undefined;
       bound = undefined;
@@ -286,7 +274,23 @@ export function createTap(deps: TapDeps): Tap {
     if (next === file) return true;
     nextFile = next;
     changing = (async () => {
-      if ((await drain()) === 'refused' || stopped) return false;
+      const drained = await drain();
+      if (drained.state === 'refused' || stopped) return false;
+      // Only a switch abandons an unread suffix. Detach preserves the cursor to resume that same file later.
+      if (drained.state === 'incomplete' && drained.missing !== true) {
+        const result = await deps.runtime.ingest({
+          input: {
+            source: 'transcript',
+            file,
+            from: deps.runtime.position(file),
+            bytes: new Uint8Array(),
+            lost: { why: 'source-unreadable' },
+            ...(seen === undefined ? {} : { identity: seen }),
+          },
+        });
+        deps.onIngest();
+        if (!result.ok) return false;
+      }
       if (!(await deps.runtime.select(next)).ok) return false;
       unwatch();
       file = next;
@@ -306,7 +310,7 @@ export function createTap(deps: TapDeps): Tap {
   return {
     poke,
     follow,
-    drain: async () => (await drain()) === 'complete',
+    drain: async () => (await drain()).state === 'complete',
     state: () => state,
     settled: async () => {
       await changing;
