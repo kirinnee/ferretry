@@ -10,7 +10,7 @@
  *   `node:crypto` `randomInt`, which rejection-samples; nothing here ever takes a remainder of a random number.
  */
 import { randomInt } from 'node:crypto';
-import { LOGIN_PASSWORD_MIN_LENGTH } from '../../contract/routes/login-entries.ts';
+import { LOGIN_PASSWORD_MAX_LENGTH, LOGIN_PASSWORD_MIN_LENGTH } from '../../contract/routes/login-entries.ts';
 import {
   GENERATOR_DEFAULTS,
   GENERATOR_LIMITS,
@@ -221,6 +221,10 @@ function effectiveRules(request: GenerateRequest): PasswordRules | undefined {
  */
 function withFloor(rules: PasswordRules | undefined): PasswordRules {
   const floored = { required: [], ...rules, minlength: Math.max(rules?.minlength ?? 0, LOGIN_PASSWORD_MIN_LENGTH) };
+  if (floored.minlength > LOGIN_PASSWORD_MAX_LENGTH)
+    throw new GeneratorRefused(
+      `the site needs more than ${String(LOGIN_PASSWORD_MAX_LENGTH)} characters, more than a saved password can hold`,
+    );
   if (floored.maxlength !== undefined && floored.maxlength < floored.minlength)
     throw new GeneratorRefused(
       `the site allows fewer than ${String(LOGIN_PASSWORD_MIN_LENGTH)} characters, too few to keep a password safely`,

@@ -126,6 +126,11 @@ export interface LoginDelivery {
    * task-plan line or a rule. Only a `device` tap writes `tapped`; absent is never one.
    */
   readonly by?: LoginObserverBy;
+  /**
+   * Whether the saved account SUPPLIED the password that landed (false: the owner typed it and the account gave only the
+   * username). A password use is recorded only for the account that supplied or was saved with it. Absent: it did.
+   */
+  readonly accountPassword?: boolean;
 }
 
 /** A one-time code the DAEMON made from a saved 2FA key and typed, then submitted: did it go through? */
@@ -460,12 +465,13 @@ export class LoginObserver {
     const base = { at: place, surface, identity } as const;
     const codeField = delivery.fields.some(field => field.sensitivity === 'code' || field.sensitivity === 'private');
     const passwordField = delivery.fields.some(field => field.sensitivity === 'secret');
+    const passwordUse = passwordField && delivery.accountPassword !== false;
     if (codeField) this.codeSeen(delivery, place);
     const signIn = delivery.signIn;
     if (signIn === undefined) {
       // An account picked by hand at a place with no matching sign-in: no sign-in fact is kept (no steering, no echo
       // looks), but the password typed is still one use of the account, by whom and at the observed destination.
-      if (passwordField && delivery.login !== undefined)
+      if (passwordUse && delivery.login !== undefined)
         await this.ports.sink
           .usedPassword?.(delivery.login, { by: usedBy(delivery), where: place })
           .catch(() => undefined);
@@ -478,7 +484,7 @@ export class LoginObserver {
       ...(masked === undefined ? {} : { masked }),
       ...(tapped === undefined ? {} : { tapped }),
       // A password was typed: that is one use of the account, by the owner (their tap, or the machine's admin token) or by the ferret session.
-      ...(passwordField ? { by: usedBy(delivery) } : {}),
+      ...(passwordUse ? { by: usedBy(delivery) } : {}),
     });
     if (!delivery.submitted || !passwordField) return;
     const waiting: Awaiting = { delivery, place, at: delivery.deliveredAt, settled: false };

@@ -6,7 +6,12 @@
  */
 import { ActionButton, SelectBox } from '@ferretry/app/ui';
 import { type ReactNode, useEffect, useId, useState } from 'react';
-import type { AccountHistoryView, AccountSummary, GeneratedPassword } from '../../../contract/routes/index.ts';
+import type {
+  AccountHistoryView,
+  AccountSummary,
+  GeneratedPassword,
+  SignInSummary,
+} from '../../../contract/routes/index.ts';
 import { localTimeWords } from '../../lib/local-time.ts';
 import {
   generatorBody,
@@ -16,6 +21,7 @@ import {
   lengthDefault,
   lengthRange,
   madeWords,
+  observedSiteRules,
   OLD_KEPT_NOTE,
   REPLACE_WORDS,
   RULES_NOTE,
@@ -28,20 +34,23 @@ import { INPUT, Refusal } from './accounts-parts.tsx';
 
 export interface AccountPasswordProps {
   readonly account: AccountSummary;
+  /** The account's sign-ins: their recipes carry the limits the site's password box was seen to have. */
+  readonly signIns?: readonly SignInSummary[];
   readonly client: AccountsClient;
   readonly busy: boolean;
   /** The list changed (a new password is now current): reload it. */
   readonly onSaved: () => void;
 }
 
-export function AccountPassword({ account, client, busy, onSaved }: AccountPasswordProps): ReactNode {
+export function AccountPassword({ account, signIns = [], client, busy, onSaved }: AccountPasswordProps): ReactNode {
   const [open, setOpen] = useState(false);
+  const seen = observedSiteRules(signIns);
   const [style, setStyle] = useState<GeneratorStyle>('random');
   const [length, setLength] = useState(lengthDefault('random'));
   const [separator, setSeparator] = useState<string>('-');
   const [asking, setAsking] = useState(false);
-  const [maxlength, setMaxlength] = useState('');
-  const [rules, setRules] = useState('');
+  const [maxlength, setMaxlength] = useState(seen.maxlength);
+  const [rules, setRules] = useState(seen.rules);
   const maxlengthId = useId();
   const rulesId = useId();
   const [made, setMade] = useState<GeneratedPassword | null>(null);

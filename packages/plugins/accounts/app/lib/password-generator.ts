@@ -9,6 +9,8 @@ import {
   type GeneratedPassword,
   type GeneratePasswordRequest,
   type PasswordHistorySummary,
+  type SignInSummary,
+  RECIPE_LIMIT_CLASSES,
   type PASSWORD_STYLES,
 } from '../../contract/routes/index.ts';
 
@@ -59,6 +61,34 @@ export function generatorBody(
     ...(maxlength === undefined ? {} : { maxlength }),
     ...(rules === '' ? {} : { rules: rules.slice(0, SITE_RULES_MAX) }),
   };
+}
+
+/**
+ * What this account's recipes saw the password box allow, as the sheet's two site fields: the tightest maximum, the
+ * largest minimum, and only the character classes every step allowed. The owner types nothing for it.
+ */
+export function observedSiteRules(signIns: readonly SignInSummary[]): {
+  readonly maxlength: string;
+  readonly rules: string;
+} {
+  const limits = signIns.flatMap(signIn =>
+    (signIn.recipeSteps ?? []).flatMap(step =>
+      (step.kind === 'password' || step.kind === 'login') && step.limits !== undefined ? [step.limits] : [],
+    ),
+  );
+  const maxes = limits.flatMap(each => each.maxLength ?? []);
+  const mins = limits.flatMap(each => each.minLength ?? []);
+  const withClasses =
+    limits.flatMap(each => each.classes ?? []).length === 0 ? [] : limits.filter(each => each.classes !== undefined);
+  const classes =
+    withClasses.length === 0
+      ? []
+      : RECIPE_LIMIT_CLASSES.filter(name => withClasses.every(each => each.classes?.includes(name)));
+  const parts = [
+    mins.length === 0 ? '' : `minlength: ${String(Math.max(...mins))}`,
+    classes.length === 0 ? '' : `allowed: ${classes.join(', ')}`,
+  ].filter(part => part !== '');
+  return { maxlength: maxes.length === 0 ? '' : String(Math.min(...maxes)), rules: parts.join('; ') };
 }
 
 /** What the site's own field says (its `maxlength` and `passwordrules`), as the owner can type or paste it from the page. */

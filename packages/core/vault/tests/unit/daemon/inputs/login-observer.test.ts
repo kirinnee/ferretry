@@ -274,6 +274,19 @@ describe('what is seen after a submit', () => {
     should(none.used).eql([]);
   });
 
+  it('should record no password use for an account that supplied only the username', async () => {
+    const hand = world({ shows: false });
+    await hand.observer.delivered(delivery({ signIn: undefined, accountPassword: false }));
+    should(hand.used).eql([]);
+    const matched = world({ shows: false });
+    await matched.observer.delivered(delivery({ accountPassword: false }));
+    should(matched.used).eql([]);
+    should(facts(matched.seen).by).be.undefined();
+    const supplied = world({ shows: false });
+    await supplied.observer.delivered(delivery({ signIn: undefined, accountPassword: true }));
+    should(supplied.used).have.length(1);
+  });
+
   it('should drop a use the sink cannot keep, never the delivery', async () => {
     const observer = new LoginObserver({
       sink: {

@@ -480,6 +480,30 @@ describe('a saved value that is typed or kept', () => {
     for (const each of [missing, refused, down, odd]) should(each.w.writes).eql([]);
   });
 
+  it("should tell the observer which account supplied the password: the owner-typed password is not the account's", async () => {
+    const owner = await raised();
+    await owner.w.service.deliver(
+      SESSION,
+      owner.request.id,
+      owner.w.send(owner.request, {
+        entry: 'GITHUB',
+        fields: [{ field: 'pass', padded: padInputValue('owner-typed-password') }],
+      }),
+      OWNER,
+    );
+    await tick();
+    should((owner.w.delivered[0] as { accountPassword?: boolean }).accountPassword).be.false();
+    const account = await raised();
+    await account.w.service.deliver(
+      SESSION,
+      account.request.id,
+      account.w.send(account.request, { entry: 'GITHUB', fields: [{ field: 'user', padded: padInputValue('kirin') }] }),
+      OWNER,
+    );
+    await tick();
+    should((account.w.delivered[0] as { accountPassword?: boolean }).accountPassword).be.true();
+  });
+
   it('should keep the facts of a delivery from a failing observer from failing the delivery', async () => {
     const { w, request } = await raised();
     w.state.observerFails = true;

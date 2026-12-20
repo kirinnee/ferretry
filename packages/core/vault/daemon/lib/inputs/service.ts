@@ -2127,6 +2127,9 @@ export class InputRequestService {
         // EXHAUSTIVE, no default (secrev-1271 L1a): a new actor kind fails typecheck in observerByOf until it is mapped,
         // instead of reaching the observer as the owner's own tap and qualifying a sign-in for a standing rule.
         observerByOf(by),
+        // The saved account supplied the password only where a secret field was NOT typed by the owner, or the typed one was just saved to it.
+        saved?.ok === true ||
+          held.request.fields.every(field => field.sensitivity !== 'secret' || !typed.has(field.id)),
       );
       const made = codeFields.length > 0 && factor !== undefined ? factor : undefined;
       await this.finish(held, 'delivered', undefined, by, {
@@ -2312,6 +2315,7 @@ export class InputRequestService {
     login: LoginEntryId | undefined,
     tapped: SignInId | undefined,
     filledBy: LoginDelivery['by'],
+    accountPassword: boolean,
   ): Promise<void> {
     const observer = this.deps.observer;
     const { request } = held;
@@ -2343,6 +2347,7 @@ export class InputRequestService {
         since: Date.parse(request.raisedAt),
         deliveredAt,
         by: filledBy,
+        accountPassword,
       });
     } catch {
       // A fact not kept is a fact not kept: the delivery already happened.

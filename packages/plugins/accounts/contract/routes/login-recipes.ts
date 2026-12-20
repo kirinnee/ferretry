@@ -276,10 +276,20 @@ const RECIPE_ASKS_MAX = 20;
 const RECIPE_ASK_MAX_LENGTH = 120;
 const RecipeStepKindSchema = z.enum(['username', 'password', 'login', 'code', 'picker', 'consent']);
 export type RecipeStepKind = z.infer<typeof RecipeStepKindSchema>;
+/** What the password box at a step was seen to allow: its length bounds and character classes. Numbers and names only. */
+export const RECIPE_LIMIT_CLASSES = ['upper', 'lower', 'digit', 'special'] as const;
+const RecipeLimitsSchema = z.strictObject({
+  minLength: z.number().int().min(1).max(1024).optional(),
+  maxLength: z.number().int().min(1).max(1024).optional(),
+  classes: z.array(z.enum(RECIPE_LIMIT_CLASSES)).max(4).optional(),
+});
+export type RecipeLimits = z.infer<typeof RecipeLimitsSchema>;
 const RecipeStepSchema = z.strictObject({
   origin: RecipeOriginSchema,
   kind: RecipeStepKindSchema,
   asks: z.array(z.string().min(1).max(RECIPE_ASK_MAX_LENGTH)).max(RECIPE_ASKS_MAX).optional(),
+  /** Seen at a password or sign-in step: the limits the box showed. Generation starts from them. */
+  limits: RecipeLimitsSchema.optional(),
 });
 export type RecipeStep = z.infer<typeof RecipeStepSchema>;
 export const RecipeStepsSchema = z.array(RecipeStepSchema).max(RECIPE_STEPS_MAX);

@@ -3,9 +3,15 @@
  * first in amber; history shows counts, dates and uses and never a value.
  */
 import { afterEach, describe, expect, it } from 'bun:test';
-import type { AccountSummary } from '../../../contract/routes/index.ts';
+import type { AccountSummary, SignInSummary } from '../../../contract/routes/index.ts';
 import { AccountHistory, AccountPassword } from '../../../app/features/accounts/account-password.tsx';
-import { generatorBody, historyWords, madeWords, usedWords } from '../../../app/lib/password-generator.ts';
+import {
+  generatorBody,
+  historyWords,
+  madeWords,
+  observedSiteRules,
+  usedWords,
+} from '../../../app/lib/password-generator.ts';
 import { type Mounted, mount, must } from '../../support/app/dom.ts';
 import { click, settle, typeInto } from '../../support/app/dom-form.ts';
 import { pickOption } from '../../support/app/select-box.ts';
@@ -141,6 +147,53 @@ describe('the generator sheet', () => {
       maxlength: 16,
       rules: 'required: upper, digit; minlength: 10',
     });
+  });
+
+  it('starts from the limits the recipe saw, so one tap makes a password the site takes (no owner input)', async () => {
+    const fake = fakeClient(() => ({
+      account: 'GITHUB',
+      style: 'random',
+      length: 12,
+      ruleApplied: true,
+      keptOld: false,
+    }));
+    const at = 'https://github.com';
+    const signIn = {
+      id: 'si_0000000000000001',
+      account: 'GITHUB',
+      place: { kind: 'site', domain: 'github.com' },
+      method: { kind: 'password' },
+      recipeSteps: [
+        { origin: at, kind: 'username' },
+        {
+          origin: at,
+          kind: 'password',
+          limits: { maxLength: 12, minLength: 10, classes: ['upper', 'lower', 'digit'] },
+        },
+        { origin: at, kind: 'login', limits: { maxLength: 16 } },
+      ],
+      createdAt: AT,
+      updatedAt: AT,
+    } as unknown as SignInSummary;
+    const view = await mount(
+      <AccountPassword
+        account={account({ fields: { password: false } })}
+        busy={false}
+        client={fake.client}
+        onSaved={() => undefined}
+        signIns={[signIn]}
+      />,
+    );
+    mounted.push(view);
+    await click(q(view.container, '[data-accounts-generator-open]'));
+    await click(q(view.container, '[data-accounts-generator-make]'));
+    await settle();
+    expect(fake.calls[0]?.body).toEqual({
+      style: 'random',
+      maxlength: 12,
+      rules: 'minlength: 10; allowed: upper, lower, digit',
+    });
+    expect(observedSiteRules([])).toEqual({ maxlength: '', rules: '' });
   });
 
   it('says why when the daemon refuses, and keeps nothing', async () => {

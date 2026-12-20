@@ -223,7 +223,7 @@ function DetailsTab({
           )}
         </div>
       </form>
-      <AccountPassword account={account} busy={busy} client={client} onSaved={onSaved} />
+      <AccountPassword account={account} busy={busy} client={client} onSaved={onSaved} signIns={signIns} />
       <AccountHistory account={account} client={client} key={account.updatedAt} />
       <AccountSwitchPanel account={account.id} client={client} />
       <AccountLivesIn account={account} client={client} signIns={signIns} />

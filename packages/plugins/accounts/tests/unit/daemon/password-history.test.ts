@@ -201,6 +201,27 @@ describe('generate', () => {
     should(await w.vault.fill('GITHUB', 'password', 0)).equal('00000000');
   });
 
+  it('should refuse a site minimum above what a saved password holds, keeping the current seal', async () => {
+    const w = world(zero);
+    await w.directory.putAccount('GITHUB', GITHUB);
+    await w.directory.generatePassword('GITHUB', { style: 'pin', length: 8 });
+    for (const rules of ['minlength: 1025', 'minlength: 9999']) {
+      const refused = (await w.directory
+        .generatePassword('GITHUB', { style: 'random', rules })
+        .catch((error: unknown) => error)) as { refusal?: string; message?: string };
+      should(refused.refusal).equal('invalid_change');
+      should(String(refused.message)).match(/more than 1024 characters/u);
+    }
+    should(await w.vault.fill('GITHUB', 'password', 0)).equal('00000000');
+  });
+
+  it('should make at most 1024 characters when a site minimum is exactly the limit', async () => {
+    const w = world();
+    await w.directory.putAccount('GITHUB', GITHUB);
+    const made = await w.directory.generatePassword('GITHUB', { style: 'random', rules: 'minlength: 1024' });
+    should(made.length).equal(1024);
+  });
+
   it('should refuse an account that is not there, changing nothing', async () => {
     const w = world();
     const refused = (await w.directory
