@@ -1,0 +1,303 @@
+/** M15: pinned 0.170.0, a shared --remote TUI, isolated homes and a loopback model. No login. */
+import { expect, test } from 'bun:test';
+import {
+  existsSync,
+  mkdtempSync,
+  mkdirSync,
+  readFileSync,
+  readdirSync,
+  readlinkSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { CodexAppServerLink } from '../../daemon/adapters/app-server-link.ts';
+import { sendProtocol } from '../../daemon/harness/parts/inject.ts';
+import { stopProtocol } from '../../daemon/harness/parts/stop.ts';
+import { emptyView, isIdle, reduce, threadView } from '../../daemon/lib/app-server/view.ts';
+import { realClock, realSpawn } from '../support/ports.ts';
+
+const binary = process.env.CODEX_SIT_BINARY;
+const q = (text: string): string => `'${text.replaceAll("'", "'\\''")}'`;
+
+test.skipIf(binary === undefined)(
+  'M15: busy send stays queued until the shared turn ends; stop compares the exact turn',
+  async () => {
+    if (binary === undefined) throw new Error('CODEX_SIT_BINARY must name the pinned release');
+    expect(Bun.spawnSync([binary, '--version']).stdout.toString().trim()).toBe('codex-cli 0.170.0');
+    const root = mkdtempSync(join(tmpdir(), 'fy-p7-sit-'));
+    const home = join(root, 'codex');
+    const socket = `p7-${process.pid}`;
+    const sock = join(home, 'fy', 'app.sock');
+    const work = process.cwd();
+    mkdirSync(join(home, 'fy'), { recursive: true, mode: 0o700 });
+    const gates = Array.from({ length: 3 }, () => Promise.withResolvers<void>());
+    const prompts: string[] = [];
+    const model = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(request) {
+        const body = (await request.json()) as { input?: unknown[] };
+        const n = prompts.length;
+        prompts.push(JSON.stringify(body.input));
+        const id = `msg-${n}`;
+        const item = {
+          type: 'message',
+          id,
+          role: 'assistant',
+          status: 'completed',
+          content: [{ type: 'output_text', text: 'synthetic reply', annotations: [] }],
+        };
+        const response = {
+          id: `response-${n}`,
+          object: 'response',
+          created_at: 1,
+          model: 'fake-model',
+          status: 'completed',
+          output: [item],
+          usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 },
+        };
+        return new Response(
+          new ReadableStream({
+            async start(controller) {
+              const emit = (event: Record<string, unknown>) =>
+                controller.enqueue(
+                  new TextEncoder().encode(`event: ${String(event.type)}\ndata: ${JSON.stringify(event)}\n\n`),
+                );
+              try {
+                emit({ type: 'response.created', response: { ...response, status: 'in_progress', output: [] } });
+                emit({
+                  type: 'response.output_item.added',
+                  output_index: 0,
+                  item: { ...item, status: 'in_progress', content: [] },
+                });
+                emit({
+                  type: 'response.output_text.delta',
+                  item_id: id,
+                  output_index: 0,
+                  content_index: 0,
+                  delta: 'synthetic reply',
+                });
+                await gates[n]?.promise;
+                emit({ type: 'response.output_item.done', output_index: 0, item });
+                emit({ type: 'response.completed', response });
+                controller.close();
+              } catch {
+                /* The interrupted stream's reader may already have closed. */
+              }
+            },
+          }),
+          { headers: { 'content-type': 'text/event-stream' } },
+        );
+      },
+    });
+    writeFileSync(
+      join(home, 'config.toml'),
+      `model = "fake-model"
+model_provider = "fake"
+check_for_update_on_startup = false
+[model_providers.fake]
+name = "fake"
+base_url = "http://127.0.0.1:${model.port}/v1"
+env_key = "FAKE_KEY"
+wire_api = "responses"
+[analytics]
+enabled = false
+[features]
+plugins = false
+apps = false
+responses_websockets = false
+responses_websockets_v2 = false
+[tui]
+screen_reader_detection_done = true
+[projects.${JSON.stringify(work)}]
+trust_level = "trusted"
+`,
+    );
+    const env = {
+      PATH: process.env.PATH ?? '',
+      HOME: root,
+      FY_HOME: join(root, 'fy'),
+      CODEX_HOME: home,
+      CODEX_SQLITE_HOME: home,
+      FAKE_KEY: 'synthetic',
+      OTEL_SDK_DISABLED: 'true',
+      DO_NOT_TRACK: '1',
+      TERM: 'xterm-256color',
+    };
+    const run = (args: string[]) => {
+      const result = Bun.spawnSync(args, { cwd: work, env, stdout: 'pipe', stderr: 'pipe' });
+      if (result.exitCode !== 0) throw new Error(`${args[0]}: ${result.stderr.toString()}`);
+      return result.stdout.toString();
+    };
+    const tmux = (...args: string[]) => run(['tmux', '-L', socket, ...args]);
+    const until = async (what: string, condition: () => boolean, timeout = 20_000) => {
+      const deadline = Date.now() + timeout;
+      while (!condition()) {
+        if (Date.now() >= deadline) throw new Error(`timed out: ${what}; prompts=${prompts.length}`);
+        await Bun.sleep(10);
+      }
+    };
+    let link: CodexAppServerLink | undefined;
+    let reading: Promise<void> | undefined;
+    let made = false;
+    try {
+      tmux(
+        '-f',
+        '/dev/null',
+        'new-session',
+        '-d',
+        '-s',
+        'p7',
+        '-n',
+        'server',
+        '-c',
+        work,
+        binary,
+        'app-server',
+        '--listen',
+        `unix://${sock}`,
+      );
+      made = true;
+      await until('app-server socket', () => existsSync(sock));
+      tmux(
+        'new-window',
+        '-t',
+        'p7',
+        '-n',
+        'tui',
+        '-c',
+        work,
+        binary,
+        '--remote',
+        `unix://${sock}`,
+        '--dangerously-bypass-approvals-and-sandbox',
+        '-m',
+        'fake-model',
+        'FIRST_P7_SYNTHETIC',
+      );
+      await until('first model request from the shared TUI', () => prompts.length === 1, 45_000);
+      const rollouts = readdirSync(join(home, 'sessions'), { recursive: true })
+        .map(String)
+        .filter(file => file.endsWith('.jsonl'));
+      const header = readFileSync(join(home, 'sessions', rollouts[0]!), 'utf8')
+        .split('\n')
+        .map(line => {
+          try {
+            return JSON.parse(line);
+          } catch {
+            return undefined;
+          }
+        })
+        .find(entry => entry?.type === 'session_meta');
+      const threadId = header.payload.id as string;
+      const wrapper = join(root, 'codex-proxy');
+      writeFileSync(
+        wrapper,
+        `#!/bin/sh\nexec env ${Object.entries(env)
+          .map(([key, value]) => `${key}=${q(value)}`)
+          .join(' ')} ${q(binary)} "$@"\n`,
+        { mode: 0o700 },
+      );
+      const spawned = realSpawn();
+      const port = {
+        ...spawned.port,
+        start: (...args: Parameters<typeof spawned.port.start>) => {
+          const child = spawned.port.start(...args);
+          return {
+            ...child,
+            kill: (signal?: string) => {
+              if (existsSync(`/proc/${child.pid}/cwd`)) expect(readlinkSync(`/proc/${child.pid}/cwd`)).toBe(work);
+              child.kill(signal);
+            },
+          };
+        },
+      };
+      link = new CodexAppServerLink({
+        spawn: port,
+        clock: realClock(),
+        binary: wrapper,
+        socketPath: sock,
+        threadId,
+        clientName: 'ferretry-p7-sit',
+        clientVersion: '0',
+        env: { CODEX_HOME: home },
+      });
+      let view = emptyView;
+      const events: { type: string; turnId?: string }[] = [];
+      const stream = link.events();
+      reading = (async () => {
+        for await (const event of stream) {
+          view = reduce(view, event);
+          events.push(event);
+        }
+      })();
+      link.start();
+      await until(
+        'active thread snapshot',
+        () => link?.state === 'ready' && threadView(view, threadId)?.activeTurnId !== undefined,
+      );
+      const thread = { threadId, link, view: () => view };
+      const firstTurn = threadView(view, threadId)!.activeTurnId!;
+      const sent = await sendProtocol(thread, { text: 'QUEUED_P7_SYNTHETIC', expectedTurnId: firstTurn });
+      expect(sent.kind).toBe('queued');
+      expect(threadView(view, threadId)?.activeTurnId).toBe(firstTurn);
+      expect(prompts).toHaveLength(1);
+      gates[0]!.resolve();
+      await until('queued message to start a separate model request', () => prompts.length === 2);
+      await until('second active turn', () => {
+        const id = threadView(view, threadId)?.activeTurnId;
+        return id !== undefined && id !== firstTurn;
+      });
+      const secondTurn = threadView(view, threadId)!.activeTurnId!;
+      expect(prompts[1]).toContain('QUEUED_P7_SYNTHETIC');
+      expect(await sendProtocol(thread, { text: 'STALE_P7_SYNTHETIC', expectedTurnId: firstTurn })).toMatchObject({
+        kind: 'unavailable',
+        reason: 'stale-turn',
+      });
+      expect(await stopProtocol(thread, firstTurn)).toMatchObject({ kind: 'unavailable', reason: 'stale-turn' });
+      const wrong = await link.request('turn/interrupt', { threadId, turnId: firstTurn });
+      expect(wrong.ok).toBe(false);
+      expect(await stopProtocol(thread, secondTurn)).toEqual({ kind: 'interrupted', turnId: secondTurn });
+      await until('idle after interrupt', () => {
+        const current = threadView(view, threadId);
+        return current !== undefined && isIdle(current);
+      });
+      const started = await sendProtocol(thread, { text: 'IDLE_P7_SYNTHETIC' });
+      expect(started.kind).toBe('started');
+      gates[1]!.resolve();
+      gates[2]!.resolve();
+      await until('idle turn reaches model', () => prompts.length === 3);
+      console.log(
+        'M15',
+        JSON.stringify({
+          version: '0.170.0',
+          choice: 'thread/queue/add',
+          queued: sent,
+          firstTurn,
+          secondTurn,
+          wrongInterruptRefused: !wrong.ok,
+          idle: started,
+          modelRequests: prompts.length,
+          turnStarts: events.filter(event => event.type === 'turn-started').length,
+        }),
+      );
+    } finally {
+      for (const gate of gates) gate.resolve();
+      await link?.stop();
+      await reading;
+      if (made) {
+        const pids = [
+          ...tmux('list-panes', '-a', '-F', '#{pane_pid}').trim().split('\n'),
+          tmux('display-message', '-p', '#{pid}').trim(),
+        ];
+        for (const pid of pids) if (existsSync(`/proc/${pid}/cwd`)) expect(readlinkSync(`/proc/${pid}/cwd`)).toBe(work);
+        tmux('kill-server');
+      }
+      model.stop(true);
+      rmSync(root, { recursive: true, force: true });
+    }
+  },
+  90_000,
+);
