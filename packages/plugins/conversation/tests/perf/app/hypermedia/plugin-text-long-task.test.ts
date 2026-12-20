@@ -122,7 +122,7 @@ const walk = async (plugin: 'on' | 'off', width: number): Promise<Walk> => {
   });
   const diag = await page.evaluate(
     () =>
-      `rows=${String(document.querySelectorAll('[data-fy-hypermedia]').length)} runs=${String(document.querySelectorAll('.dh-doc p').length)}`,
+      `rows=${String(document.querySelectorAll('[data-fy-hypermedia]').length)} runs=${String(document.querySelectorAll('.dh-doc p').length)} waiting=${String(document.querySelectorAll('[data-plugin-text="waiting"]').length)} offered=${String(document.querySelectorAll('[data-plugin-text="offered"]').length)}`,
   );
   console.log(`plugin-text diag ${plugin} ${String(width)}px ${diag} ${seen.slice(0, 3).join(' | ')}`);
   await context.close();

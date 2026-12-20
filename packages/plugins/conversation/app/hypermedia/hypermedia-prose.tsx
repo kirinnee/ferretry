@@ -128,6 +128,7 @@ const HypermediaDocument = memo(function HypermediaDocument({
       <div
         className={`fy-hm min-w-0 max-w-full ${className ?? ''}`}
         data-fy-hypermedia=""
+        {...(processed ? { 'data-plugin-text': shown ? 'offered' : 'waiting' } : {})}
         ref={seenRef}
         data-hm-header={header}
         {...(reading.kind === 'pending' ? { [PENDING_READING_ATTRIBUTE]: '' } : {})}
