@@ -10,6 +10,7 @@ import {
 import { readBrowserIdentities, stopBrowserIdentity } from '../../lib/browser-identities.ts';
 import { type BrowsersChange, type BrowsersDocument, newIdentityProblem } from '../../lib/browsers-config.ts';
 import { type CallClient, reasonOf } from '../../lib/clients.ts';
+import { BrowserIdentityPool } from './browser-identity-pool.tsx';
 import { mayChange, type SaveOutcome } from './browser-mode-section.tsx';
 import './browser-identities.css';
 
@@ -210,6 +211,13 @@ export function BrowserIdentitiesSection({
                   ...proxyParts(row),
                   ...(row.running || row.starting === true ? [] : [lastUsedWords(row)]),
                 ]}
+              />
+              <BrowserIdentityPool
+                client={client}
+                identity={row.identity}
+                setting={document.config.identities?.[row.identity]}
+                mayChange={mayChange(authority)}
+                save={save}
               />
               {/* "Signed-in accounts": Accounts fills this (browsers.identity-accounts); without it the row has no list. */}
               {daemon === undefined ? null : (

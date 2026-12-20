@@ -1,4 +1,4 @@
-import { defineConfig, defineState, type Loosens } from '@ferretry/kernel/contract';
+import { defineConfig, definePort, defineState, type Loosens } from '@ferretry/kernel/contract';
 import { z } from 'zod';
 
 export const KIRO = 'kiro';
@@ -37,6 +37,12 @@ export const KIRO_CONFIG = defineConfig({
   axis: 'configure',
   loosens,
 });
+/** What Kiro tells other plugins: one read, so MCP can say whether a `kiro-cli chat` launch trusts the folder it opens. */
+export interface KiroApi {
+  /** Whether `trustWorkspace` is on in `harness-kiro.yaml`, so a chat launch carries `--trust-workspace`. */
+  trustsWorkspace(): boolean;
+}
+export const KiroPort = definePort<KiroApi>('kiro');
 export const KIRO_HOMES = defineState({ name: 'agentHomes', path: 'agent-homes/*', store: 'opaque', format: 1 });
 
 /** A Kiro session id as `--resume-id` takes it: one plain token that can never read as a flag. */

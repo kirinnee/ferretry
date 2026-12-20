@@ -31,6 +31,9 @@ const PLUGIN_AUDIT_EVENT_WORDS: Readonly<Record<string, string>> = {
 export const AUDIT_EVENT_WORDS: Readonly<Record<AuditEvent, string>> = {
   'device.paired': 'A device was paired',
   'device.revoked': 'A device was removed',
+  'host.paired': 'A Tail host was paired',
+  'host.linked': 'A paired Tail host opened its link',
+  'host.revoked': 'A paired Tail host was revoked, and its link ended',
   'device.expired': 'A device’s access expired',
   'worker.registered': 'A worker machine was registered',
   'worker.revoked': 'A worker machine was removed',
@@ -134,6 +137,11 @@ export function auditActorWords(actor: AuditActor): string {
   if (actor.kind === 'warden') return 'a supervising agent';
   // Somebody presenting a pairing code from a device that is not paired: only ever on a refusal.
   if (actor.kind === 'anonymous') return 'someone who is not paired';
+  // A Tail host paired from ANOTHER machine: named as a host, never as this computer or a device.
+  if (actor.kind === 'linked-host') {
+    const hostId = actor.deviceId === undefined ? '' : ` (${auditShortId(actor.deviceId)})`;
+    return actor.deviceName === undefined ? `a linked host${hostId}` : `linked host “${actor.deviceName}”${hostId}`;
+  }
   const id = actor.deviceId === undefined ? '' : ` (${auditShortId(actor.deviceId)})`;
   if (actor.deviceName !== undefined) return `device “${actor.deviceName}”${id}`;
   return actor.deviceId === undefined ? 'a paired device' : `device ${auditShortId(actor.deviceId)}`;

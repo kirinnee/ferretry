@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'bun:test';
+import { afterEach, beforeEach, describe, expect, it } from 'bun:test';
 import { interact, mount, must, settleUntil } from '@ferretry/app/testing';
 import { FIRST_LINES } from '../../../app/features/diff/diff-file.tsx';
 import { FILES_PER_PAGE } from '../../../app/features/diff/files-view.tsx';
@@ -76,6 +76,17 @@ const filterTree = async (container: HTMLElement, query: string): Promise<void> 
     input.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
+
+// Each test starts from a clean window: the viewport is the DOM's default again (a file that ran before may have left it narrow
+// or wide) and nothing holds focus (a focus assertion must see only what THIS test focused).
+beforeEach(() => {
+  try {
+    viewport(1024);
+    if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+  } catch {
+    // no DOM yet: the first mount makes one
+  }
+});
 
 afterEach(() => {
   try {
