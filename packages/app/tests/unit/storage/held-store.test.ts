@@ -450,6 +450,19 @@ describe('DeviceHeldStore as the vault of another store (the sync cache)', () =>
     expect(fresh.store.generation).toBeGreaterThan(0);
   });
 
+  test('a failure of the crypto itself is thrown to the caller, not mistaken for a wipe', async () => {
+    const backing = new MemoryHeldBacking();
+    const broken = {
+      subtle: {
+        generateKey: async () => {
+          throw new Error('crypto unavailable');
+        },
+      },
+    } as unknown as Crypto;
+    const store = new DeviceHeldStore(DAEMON, backing, { now: () => 1, crypto: broken });
+    await expect(store.seal('name-1', 'the words')).rejects.toThrow('crypto unavailable');
+  });
+
   test('a daemon with no key opens nothing', async () => {
     const { store } = world();
     expect(await store.open('name-1', { format: 1 })).toBeUndefined();
