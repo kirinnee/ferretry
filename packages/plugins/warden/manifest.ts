@@ -1,5 +1,4 @@
-import { needs, uses } from './manifest/ports.ts';
-import { WARDEN_BOOT_RECOVERY } from './contract/boot-recovery.ts';
+import { needs, uses, state, network } from './manifest/ports.ts';
 import { TurnEnded } from '@ferretry/plugin-conversation/contract';
 import { appAction, definePlugin, panel, route, screen, settingsTab, verb } from '@ferretry/kernel/manifest';
 import {
@@ -21,15 +20,9 @@ import {
   WardenPort,
   DecisionPort,
   WARDEN_CONFIG,
-  WARDEN_DIALOG_FRAMES,
-  WARDEN_EPISODE_KEY,
   WARDEN_DIALOG_RULES,
   WardenDialogRulesClaude,
   WardenDialogRulesCodex,
-  WARDEN_JEV_CHECKS,
-  WARDEN_REMEMBERED,
-  WARDEN_REPORTS,
-  WARDEN_STATE,
 } from './contract/index.ts';
 
 const warden = cap('use');
@@ -219,15 +212,7 @@ export default definePlugin({
   },
 
   data: {
-    state: [
-      WARDEN_STATE,
-      WARDEN_BOOT_RECOVERY,
-      WARDEN_REPORTS,
-      WARDEN_JEV_CHECKS,
-      WARDEN_REMEMBERED,
-      WARDEN_DIALOG_FRAMES,
-      WARDEN_EPISODE_KEY,
-    ],
+    state: [...state],
     config: [WARDEN_CONFIG, WARDEN_DIALOG_RULES],
     readModels: ['flags', 'verdicts', 'agenda', 'config'],
     publishes: [WardenFlagged, WardenActed, WardenConfigChanged],
@@ -266,5 +251,5 @@ export default definePlugin({
   instructions: [{ id: 'reaching-owner', text: 'instructions/reaching-owner.md', when: { role: 'any' } }],
   doctor: ['warden-sweep'],
   // It reads reports and the Jev guard model over the network; it starts wardens (ferrets) through Ferrets, not a process.
-  permissions: { roots: [], network: ['api.typesafe.ai'], spawn: [], secrets: ['JEV_API_KEY'] },
+  permissions: { roots: [], network: [...network], spawn: [], secrets: ['JEV_API_KEY'] },
 });

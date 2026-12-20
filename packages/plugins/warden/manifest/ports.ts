@@ -1,3 +1,12 @@
+import { WARDEN_BOOT_RECOVERY } from '../contract/boot-recovery.ts';
+import {
+  WARDEN_STATE,
+  WARDEN_REPORTS,
+  WARDEN_JEV_CHECKS,
+  WARDEN_REMEMBERED,
+  WARDEN_DIALOG_FRAMES,
+  WARDEN_EPISODE_KEY,
+} from '../contract/index.ts';
 import { BoardPort } from '@ferretry/plugin-board/contract';
 import { TidyPort } from '@ferretry/plugin-tidy/contract';
 import { BrowsersPort } from '@ferretry/plugin-browsers/contract';
@@ -35,3 +44,15 @@ export const uses = {
   gate: GatePort,
   tidy: TidyPort,
 };
+
+export const state = [
+  WARDEN_STATE,
+  WARDEN_BOOT_RECOVERY,
+  WARDEN_REPORTS,
+  WARDEN_JEV_CHECKS,
+  WARDEN_REMEMBERED,
+  WARDEN_DIALOG_FRAMES,
+  WARDEN_EPISODE_KEY,
+];
+
+export const network = ['api.typesafe.ai'] as const;
