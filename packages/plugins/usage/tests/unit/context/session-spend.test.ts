@@ -37,6 +37,7 @@ class World {
   stored = new Map<string, FerretFold>();
   listFails = false;
   ratesFail = false;
+  stalled = false;
 
   readonly store: FoldStore = {
     read: async ferret => this.stored.get(ferret),
@@ -51,7 +52,7 @@ class World {
       const size = this.sizes.get(ferret);
       if (size === undefined) return err({ code: 'not_found', message: 'none' });
       const from = options.from ?? 0;
-      const end = Math.min(size, from + (options.maxBytes ?? 0));
+      const end = this.stalled ? from : Math.min(size, from + (options.maxBytes ?? 0));
       const page = Math.floor(from / (4 * MiB));
       return ok({
         v: 1,
@@ -99,6 +100,34 @@ class World {
 }
 
 describe('session spend, answered from memory', () => {
+  test('a zero-progress transcript lets the worker go idle; only later demand after backoff retries', async () => {
+    // Arrange: a permanently incomplete record, with a different readable ferret behind it.
+    const w = new World();
+    w.sizes.set('stuck', MiB);
+    w.stalled = true;
+    w.reader.spend(['stuck']);
+
+    // Act: viewers leave. There is no timer or partial requeue to keep the worker alive.
+    await w.settle();
+
+    // Assert: one read, idle worker, and no reads from repeated demands during backoff.
+    expect(w.reader.busy).toBe(false);
+    expect(w.spendOf('stuck')).toMatchObject({ status: 'partial', note: expect.stringContaining('paused') });
+    expect(w.log.filter(line => line.startsWith('read:'))).toHaveLength(1);
+    w.now += SPEND_LIMITS.retryMs - 1;
+    w.reader.spend(['stuck']);
+    expect(w.reader.busy).toBe(false);
+    w.now += 1;
+    w.reader.spend(['stuck']);
+    await w.settle();
+    expect(w.log.filter(line => line.startsWith('read:'))).toHaveLength(2);
+    expect(w.reader.busy).toBe(false);
+    w.stalled = false;
+    w.now += SPEND_LIMITS.retryMs;
+    w.reader.spend(['stuck']);
+    await w.settle();
+    expect(w.spendOf('stuck')).toMatchObject({ status: 'read', calls: 1 });
+  });
   test('60 sessions at once come back in one answer, one entry each, with no transcript read inside the call', () => {
     const w = new World();
     const sessions = Array.from({ length: 60 }, (_, n) => `s${String(n)}`);

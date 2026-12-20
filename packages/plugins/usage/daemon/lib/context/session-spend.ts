@@ -1,7 +1,7 @@
 import type { FerretId, FerretSummary } from '@ferretry/core-ferrets/contract';
 import type { AnalyticsPricingRate, SessionSpend } from '../../../contract/index.ts';
 import { costOfFolds } from './figures.ts';
-import { type Budget, type FoldReads } from './fold-reads.ts';
+import type { Budget, FoldReads } from './fold-reads.ts';
 
 /**
  * THE LIMITS OF SESSION SPEND. A list can ask for 300+ sessions whose transcripts are hundreds of MB, so the answer never
@@ -132,7 +132,7 @@ export class SessionSpendReader {
 
   async #one(session: string, catalog: readonly AnalyticsPricingRate[] | undefined, running: boolean): Promise<void> {
     const checkedAt = this.deps.nowMs();
-    const recheckMs = running ? SPEND_LIMITS.recheckRunningMs : SPEND_LIMITS.recheckStoppedMs;
+    let recheckMs = running ? SPEND_LIMITS.recheckRunningMs : SPEND_LIMITS.recheckStoppedMs;
     if (catalog === undefined) {
       if (!this.#entries.has(session))
         this.#remember(session, {
@@ -155,13 +155,16 @@ export class SessionSpendReader {
     }
     const { fold } = read;
     const whole = read.status === 'read';
+    if (read.stalled) recheckMs = SPEND_LIMITS.retryMs;
     this.#remember(session, {
       spend: {
         status: whole ? 'read' : 'partial',
         ...(whole
           ? {}
           : {
-              note: `Read ${String(Math.min(99, Math.floor((fold.offset / Math.max(1, fold.size)) * 100)))}% of its transcript so far; the rest is being read.`,
+              note: read.stalled
+                ? (read.note ?? 'Reading paused at an incomplete or oversized record.')
+                : `Read ${String(Math.min(99, Math.floor((fold.offset / Math.max(1, fold.size)) * 100)))}% of its transcript so far; the rest is being read.`,
             }),
         turns: fold.totals.turns,
         calls: fold.totals.calls,
@@ -174,7 +177,7 @@ export class SessionSpendReader {
       recheckMs,
     });
     // A bite that stopped short continues behind everything else asked for.
-    if (!whole) this.#enqueue(session);
+    if (!whole && read.limited && !read.stalled) this.#enqueue(session);
   }
 
   #remember(session: string, entry: Entry): void {

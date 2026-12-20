@@ -50,11 +50,24 @@ export interface Read {
   readonly note: string | undefined;
   /** Whether a limit (bytes or time) is why it is not whole. */
   readonly limited: boolean;
+  /** No whole record advanced the cursor. Demand may retry after backoff; a worker must not requeue it. */
+  readonly stalled?: boolean;
   /** Financial figures could not be computed exactly within the accounting bound; never serve the partial amounts. */
   readonly unavailable?: boolean;
   /** This ferret's inherited usage cannot be separated from its own; other members may still be read. */
   readonly ownershipUnknown?: boolean;
 }
+
+/** No self-scheduled retry: a later demand may try a stalled record again after this interval. */
+export const STALLED_RETRY_MS = 60_000;
+const KEPT_STALLS = 2_000;
+const paused = (fold: FerretFold): Read => ({
+  fold,
+  status: 'partial',
+  limited: false,
+  stalled: true,
+  note: 'Reading paused: the next transcript record is incomplete or too large. A later request retries after a minute.',
+});
 
 /**
  * THE ONE READER OF A FERRET'S FOLD: its cached fold, read on from where it stopped until the end of its transcript or a
@@ -66,6 +79,7 @@ export interface Read {
  */
 export class FoldReads {
   readonly #inflight = new Map<string, Promise<Read>>();
+  readonly #stalled = new Map<string, { readonly at: number }>();
 
   constructor(private readonly deps: FoldReadsDeps) {}
 
@@ -76,10 +90,22 @@ export class FoldReads {
     fresh: boolean,
     budget: Budget,
   ): Promise<Read> {
+    const stalled = this.#stalled.get(ferret);
+    if (!fresh && stalled !== undefined && this.deps.nowMs() - stalled.at < STALLED_RETRY_MS)
+      return paused((await this.deps.store.read(ferret)) ?? emptyFold());
     const key = `${ferret}:${String(fresh)}`;
     const joined = this.#inflight.get(key);
     if (joined !== undefined) return await joined;
-    const work = this.#read(ferret, catalog, fresh, budget).finally(() => this.#inflight.delete(key));
+    const work = this.#read(ferret, catalog, fresh, budget)
+      .then(read => {
+        if (read.stalled) {
+          this.#stalled.delete(ferret);
+          this.#stalled.set(ferret, { at: this.deps.nowMs() });
+          if (this.#stalled.size > KEPT_STALLS) this.#stalled.delete(this.#stalled.keys().next().value as string);
+        } else this.#stalled.delete(ferret);
+        return read;
+      })
+      .finally(() => this.#inflight.delete(key));
     this.#inflight.set(key, work);
     return await work;
   }
@@ -168,13 +194,7 @@ export class FoldReads {
                 ? undefined
                 : `${String(fold.carriedCalls)} earlier call${fold.carriedCalls === 1 ? '' : 's'} came with this conversation and ${fold.carriedCalls === 1 ? 'is' : 'are'} not counted as tokens or cost spent by this ferret.`,
           };
-        if (moved === 0)
-          return {
-            fold,
-            status: 'partial',
-            note: 'Not read to its end: a record in its transcript is bigger than one read may take.',
-            limited: false,
-          };
+        if (moved === 0) return paused(fold);
         await this.deps.yieldToLoop();
       }
     } finally {
