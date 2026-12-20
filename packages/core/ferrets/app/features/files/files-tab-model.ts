@@ -168,29 +168,3 @@ export const fileRefusal = (file: FsFile): string | null => {
   if (file.binary) return 'This file is binary, so there is nothing to show as text.';
   return null;
 };
-
-/**
- * What each open file's TAB is called. A file is named by its last segment; two open files with the same name (`index.ts`
- * in two folders) would be two identical tabs, so those say where they are, with the fewest parent folders that tell them
- * apart (`src/index.ts`, `test/index.ts`). A file whose name is unique keeps the bare name. Pure, and total: a path with no
- * folder in it is its own name.
- */
-export const fileTabLabels = (paths: readonly string[]): ReadonlyMap<string, string> => {
-  const segments = (path: string): readonly string[] => path.split('/').filter(part => part !== '');
-  const withDepth = (path: string, depth: number): string => segments(path).slice(-depth).join('/') || path;
-  const labels = new Map<string, string>();
-  const unresolved = new Set(paths);
-  for (let depth = 1; unresolved.size > 0; depth += 1) {
-    const counts = new Map<string, number>();
-    for (const path of unresolved) counts.set(withDepth(path, depth), (counts.get(withDepth(path, depth)) ?? 0) + 1);
-    for (const path of [...unresolved]) {
-      const label = withDepth(path, depth);
-      // A path with no more parents to add is as long as it gets, even when it still collides.
-      if (counts.get(label) === 1 || depth >= segments(path).length) {
-        labels.set(path, label);
-        unresolved.delete(path);
-      }
-    }
-  }
-  return labels;
-};
