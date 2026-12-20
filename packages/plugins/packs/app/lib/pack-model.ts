@@ -131,6 +131,8 @@ export interface PackTotals {
   readonly floors: number;
   /** Members still at work whose cost is the cost so far. */
   readonly running: number;
+  /** Members whose session is read only so far: every token and cost figure of theirs is a floor. */
+  readonly partials: number;
   /** Members with no token reading at all. */
   readonly unmeasured: number;
 }
@@ -151,6 +153,7 @@ export function totalsOf(members: readonly Member[]): PackTotals {
     unpriced: 0,
     floors: 0,
     running: 0,
+    partials: 0,
     unmeasured: 0,
   };
   for (const member of members) {
@@ -170,6 +173,7 @@ export function totalsOf(members: readonly Member[]): PackTotals {
     totals.inputTokens += spend.inputTokens;
     totals.outputTokens += spend.outputTokens;
     totals.cachedInputTokens += spend.cachedInputTokens;
+    if (spend.partial !== undefined) totals.partials += 1;
     if (spend.costUsd === undefined) totals.unpriced += 1;
     else totals.costUsd += spend.costUsd;
     const kind = costKindOf(member);

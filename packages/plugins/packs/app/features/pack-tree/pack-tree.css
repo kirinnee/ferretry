@@ -311,6 +311,26 @@
 .fy-pk-l1 > :not(b) {
   flex: none;
 }
+/* On a card the model gives way first and the name last: a short name is never cut because a long model sits beside it. */
+.fy-pk-l1 b {
+  flex: 0 1 auto;
+  min-width: 3ch;
+}
+.fy-pk-l1 .fy-pk-model {
+  flex: 0 4 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* The reasons under a cost: one line per sentence, the ferrets it is about named first. */
+.fy-pk-reasons {
+  list-style: none;
+  margin: 2px 0 0;
+  padding: 0;
+}
+.fy-pk-reasons li {
+  overflow-wrap: anywhere;
+}
 .fy-pk-link {
   background: none;
   border: 0;

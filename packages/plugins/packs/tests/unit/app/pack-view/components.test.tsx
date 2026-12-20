@@ -81,7 +81,7 @@ describe('the ledger', () => {
     expect(view.container.querySelectorAll('[data-pack-row]')).toHaveLength(5);
     // Nothing is missing or only a floor; the one note says what the ~ on a ferret still at work means.
     expect(view.container.querySelector('[data-pack-ledger-note]')?.textContent).toBe(
-      '~ the cost so far, still at work',
+      'Cost: ~ the cost so far, still at work',
     );
     expect(view.container.querySelector('[data-pack-row="f-tobi"] [data-cost]')?.textContent).toBe('~$5.98');
     expect(view.container.querySelector('[data-pack-row="f-odo"] [data-cost]')?.textContent).toBe('$0.70');
@@ -144,8 +144,41 @@ describe('the ledger', () => {
     expect(view.container.querySelectorAll('.fy-pk-na').length).toBeGreaterThan(0);
     expect(missingReasons(rows)).toHaveLength(2);
     expect(missingReasons([{ ...TOBI, spend: undefined, spendWhy: undefined }])).toEqual([
-      'No cost was read for this ferret.',
+      'tobi: No cost was read for this ferret.',
     ]);
+    // One sentence for many ferrets is one line that names the first few.
+    const many = ['a', 'b', 'c', 'd', 'e'].map(name => ({
+      ...TOBI,
+      id: name,
+      name,
+      spend: undefined,
+      spendWhy: 'Queued.',
+    }));
+    expect(missingReasons(many)).toEqual(['a, b and 3 more: Queued.']);
+    expect(missingReasons(many.slice(0, 2))).toEqual(['a, b: Queued.']);
+  });
+  it('marks token totals as a floor when a session is unread or part-read, and leaves the explaining to the list above when it has one', async () => {
+    const rows = membersOf(readingPack());
+    const drawn = (explained: boolean) => (
+      <PackLedger
+        compact={false}
+        depths={depthsOf(rows)}
+        explained={explained}
+        hiddenEnded={0}
+        members={rows}
+        onOpen={() => {}}
+        totals={totalsOf(rows)}
+      />
+    );
+    view = await mount(drawn(false));
+    const total = view.container.querySelector('[data-pack-total]')?.textContent ?? '';
+    expect(total).toMatch(/≥\d+.*≥/u);
+    expect(view.container.querySelector('[data-pack-ledger-note] .fy-pk-reasons li')?.textContent).toContain(
+      'tobi: Usage has not read this session yet',
+    );
+    await view.render(drawn(true));
+    expect(view.container.querySelector('[data-pack-ledger-note]')?.textContent).toContain('is a floor');
+    expect(view.container.querySelector('[data-pack-ledger-note] .fy-pk-reasons')).toBeNull();
   });
   it('pages a long list and says how many are held back', async () => {
     const big = membersOf(bigPack(60, 300));

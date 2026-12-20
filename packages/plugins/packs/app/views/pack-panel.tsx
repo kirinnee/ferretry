@@ -229,6 +229,7 @@ export const createPanel = (client: PacksClient): AppComponent<PanelProps> =>
                   </h2>
                   <PackLedger
                     compact={!canDrawTree}
+                    explained={!asTree}
                     depths={depths}
                     hiddenEnded={hidden}
                     members={shown}

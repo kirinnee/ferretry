@@ -6,7 +6,7 @@
 import type { PackRow, PackSelfRow } from '../../../contract/index.ts';
 import { heldBack, toneOf, totalsOf } from '../../lib/pack-model.ts';
 import { Button } from '../../ui.ts';
-import { costLegend, missingReasons } from './pack-ledger.tsx';
+import { CostNote, costLegend } from './pack-ledger.tsx';
 import { Cost, ModelName, PrChip, StateDot, StateWord, TaskRef } from './pack-parts.tsx';
 import { useLongPress } from './use-long-press.ts';
 import { usePaged } from './use-paged.ts';
@@ -89,8 +89,7 @@ export function PhoneList({
   const note = heldBack(shown, members.length, 'ferrets');
   // A dash is never unexplained, and a phone has no hover: the reason a price is missing is one line under the list.
   const drawn = members.slice(0, shown);
-  const why = missingReasons(drawn);
-  const legend = costLegend(totalsOf(drawn));
+  const totals = totalsOf(drawn);
   return (
     <div data-pack-list="">
       <ul className="fy-pk-plist">
@@ -112,11 +111,10 @@ export function PhoneList({
           </Button>
         </p>
       )}
-      {legend === '' ? null : (
-        <p className="fy-pk-note" data-pack-price-note="">
-          Cost: {legend}
-          {why.length === 0 ? '' : ` — ${why.join(' ')}`}
-        </p>
+      {costLegend(totals) === '' ? null : (
+        <div className="fy-pk-note" data-pack-price-note="">
+          <CostNote members={drawn} totals={totals} />
+        </div>
       )}
       <p className="fy-pk-hint">Tap → its chat · long-press → last report</p>
     </div>

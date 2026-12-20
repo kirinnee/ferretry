@@ -25,15 +25,39 @@ const WHY_LIMIT = 5;
  * ferret that is merely still at work has nothing to explain: its `~` says it.
  */
 export function missingReasons(members: readonly Member[]): readonly string[] {
-  const reasons = new Set<string>();
+  const named = new Map<string, string[]>();
+  const say = (sentence: string, name: string): void => {
+    named.set(sentence, [...(named.get(sentence) ?? []), name]);
+  };
   for (const member of members) {
     const spend = member.spend;
     if (spend?.costUsd === undefined)
-      reasons.add(spend?.costWhy ?? member.spendWhy ?? 'No cost was read for this ferret.');
-    else if (spend.partial !== undefined) reasons.add(spend.partial);
-    else if (spend.unpricedCalls !== undefined && spend.costWhy !== undefined) reasons.add(spend.costWhy);
+      say(spend?.costWhy ?? member.spendWhy ?? 'No cost was read for this ferret.', member.name);
+    else if (spend.partial !== undefined) say(spend.partial, member.name);
+    else if (spend.unpricedCalls !== undefined && spend.costWhy !== undefined) say(spend.costWhy, member.name);
   }
-  return [...reasons].slice(0, WHY_LIMIT);
+  // The same sentence for many ferrets is one line naming the first few of them: "tobi, wren and 3 more: …".
+  return [...named].slice(0, WHY_LIMIT).map(([sentence, names]) => `${aboutNames(names)}: ${sentence}`);
+}
+
+const aboutNames = (names: readonly string[]): string =>
+  names.length <= 3 ? names.join(', ') : `${names.slice(0, 2).join(', ')} and ${names.length - 2} more`;
+
+/** The marks on screen and why a price is missing or only a floor, one line per sentence; nothing when every figure is final. */
+export function CostNote({ members, totals }: { readonly members: readonly Member[]; readonly totals: PackTotals }) {
+  const reasons = missingReasons(members);
+  return (
+    <>
+      <span>Cost: {costLegend(totals)}</span>
+      {reasons.length === 0 ? null : (
+        <ul className="fy-pk-reasons">
+          {reasons.map(reason => (
+            <li key={reason}>{reason}</li>
+          ))}
+        </ul>
+      )}
+    </>
+  );
 }
 
 /** What the marks on a cost mean, for the marks that are on screen (nothing when every figure is final). */
@@ -54,6 +78,7 @@ export function PackLedger({
   totals,
   compact,
   hiddenEnded,
+  explained = false,
   onOpen,
 }: {
   readonly members: readonly Member[];
@@ -62,12 +87,15 @@ export function PackLedger({
   readonly compact: boolean;
   /** Ended ferrets the page is hiding, so the totals row can say they are not in it. */
   readonly hiddenEnded: number;
+  /** The list above already explains the marks and the missing prices, so the ledger need not say them again. */
+  readonly explained?: boolean;
   readonly onOpen: (id: string) => void;
 }) {
   const { shown, more } = usePaged(members.length, `${members.length}:${members[0]?.id ?? ''}`);
   const rows = members.slice(0, shown);
   const note = heldBack(rows.length, members.length, 'ferrets');
-  const reasons = missingReasons(members);
+  // A total over ferrets with no token reading, or read only in part, is a floor: it says so with the same mark as a cost.
+  const floor = totals.unmeasured + totals.partials > 0 ? '≥' : '';
   const cacheShare =
     totals.inputTokens > 0 ? Math.round((totals.cachedInputTokens / totals.inputTokens) * 100) : undefined;
   return (
@@ -184,9 +212,9 @@ export function PackLedger({
                 {totals.members} ferrets{hiddenEnded > 0 ? `, ${hiddenEnded} ended not counted` : ''}
               </td>
             )}
-            {compact ? null : <td className="r">{totals.turns}</td>}
-            <td className="r">{formatTokens(totals.inputTokens)}</td>
-            {compact ? null : <td className="r">{formatTokens(totals.outputTokens)}</td>}
+            {compact ? null : <td className="r">{`${floor}${totals.turns}`}</td>}
+            <td className="r">{`${floor}${formatTokens(totals.inputTokens)}`}</td>
+            {compact ? null : <td className="r">{`${floor}${formatTokens(totals.outputTokens)}`}</td>}
             <td className="r">{percent(cacheShare)}</td>
             {compact ? null : <td />}
             <td className="r">{formatTotalCost(totals)}</td>
@@ -194,14 +222,13 @@ export function PackLedger({
         </tfoot>
       </table>
       {totalIsFloor(totals) || totals.unmeasured > 0 || totals.running > 0 ? (
-        <p className="fy-pk-note" data-pack-ledger-note="">
+        <div className="fy-pk-note" data-pack-ledger-note="">
           {totalIsFloor(totals)
             ? `${formatTotalCost(totals)} is a floor: ${totals.unpriced + totals.floors} of ${totals.members} ferrets have no complete price. `
             : ''}
           {totals.unmeasured > 0 ? `${totals.unmeasured} have no token reading. ` : ''}
-          {costLegend(totals)}
-          {reasons.length === 0 ? '' : ` — ${reasons.join(' ')}`}
-        </p>
+          {explained || costLegend(totals) === '' ? null : <CostNote members={members} totals={totals} />}
+        </div>
       ) : null}
       {note === undefined ? null : (
         <p className="fy-pk-note" data-pack-held="ledger">
