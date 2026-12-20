@@ -67,6 +67,9 @@ for (const width of [390, 1280])
         );
         await page.locator('[data-mcp-screen-review-link]').waitFor();
         expect(
+          await page.locator('[data-mcp-screen-review-link]').evaluate(node => getComputedStyle(node).borderTopColor),
+        ).not.toBe('rgba(0, 0, 0, 0)');
+        expect(
           await page
             .locator('[data-mcp-screen-review-link]')
             .evaluate(node => parseFloat(getComputedStyle(node).borderTopWidth)),
